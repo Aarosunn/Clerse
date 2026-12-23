@@ -1,22 +1,3 @@
-//! btw: impls on the workbench. The btw panel is a left popup (`.cside`): it grows
-//! out of the chat's left edge (opened from `+` > btw, `B`, or the left radial's clock) and has
-//! two modes, the ask box and the history list. The question is answered at once by `aside.ask`,
-//! nothing goes into the chat, the daemon keeps every answer. Closing (x, Esc) only hides the
-//! panel. "Pin to View" makes a note View (`view.create`).
-//!
-//! The history is the panel's list mode (the clock in its head toggles it): this window's past
-//! btws, newest first (`window_asides`: a branch also lists its parent's up to the turn it forked
-//! from). A row opens in place, one at a time, with Pin as note / Turn into branch / Delete.
-//! Delete has no confirm (`u` restores, `Model::delete_aside`).
-//!
-//! The model says which popup is open and in which mode (`Model::left_popup`); `Panel` keeps what
-//! the model cannot (the window it hangs from, the text box, what was asked) and lives exactly as
-//! long as the model has the btw popup open (`sync_btw_panel`).
-//!
-//! The panel has its own `TextInput` (the second live text box beside the composer's): while it
-//! has the focus the model stays in Normal mode, so `after_model` never pulls the focus to the
-//! composer, and `on_key` leaves its keys alone (`btw_focused`).
-
 use crate::state::IdMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -41,36 +22,26 @@ use crate::markdown::{Block, Inline};
 use crate::popups::after_close;
 use crate::state::BtwMode;
 
-/// The open btw panel.
 pub(crate) struct Panel {
-    /// The thread window it grows out of.
     pub win: WinId,
     pub input: Entity<NoteEditor>,
-    /// What was asked from here (the node and the question): the answer is the newest aside
-    /// that matches. `None` while the box is still open for typing.
     pub asked: Option<(NodeId, String)>,
-    /// Keys the shell's open animation: a new opening restarts it.
     serial: usize,
-    /// The mode it showed last: what it goes on showing while it closes.
     mode: BtwMode,
     _sub: Subscription,
 }
 
-/// A history row as drawn: what the list shows of one btw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryRow {
     pub id: AsideId,
     pub question: String,
-    /// The whole answer, or what stands in for it while there is none.
     pub answer: String,
-    /// `answer` is what went wrong: not markdown.
     pub failed: bool,
     pub age: String,
     pub has_branch: bool,
     pub done: bool,
 }
 
-/// The `canvas-btw` dev fixture: the history list over fixed rows (it has no model).
 struct Fixture {
     open: Option<AsideId>,
     rows: Vec<HistoryRow>,
@@ -79,41 +50,31 @@ struct Fixture {
 #[derive(Default)]
 pub(crate) struct Btw {
     pub panel: Option<Panel>,
-    /// The panel just closed, drawn until the shell's wipe is over. It takes no keys.
     leaving: Option<Panel>,
     serial: usize,
     fixture: Option<Fixture>,
-    /// What was typed in the box of a panel that closed without asking it, per window.
     pub unsent: HashMap<WinId, String>,
 }
 
 impl Btw {
-    /// The question typed in the open panel and not asked, with its window.
     pub(crate) fn typed(&self, cx: &App) -> Option<(WinId, String)> {
         let p = self.panel.as_ref().filter(|p| p.asked.is_none())?;
         let text = p.input.read(cx).text();
         (!text.trim().is_empty()).then(|| (p.win, text.to_string()))
     }
 
-    /// Whether a panel is drawn at all (open or still closing).
     #[cfg(test)]
     pub(crate) fn is_drawn(&self) -> bool {
         self.panel.is_some() || self.leaving.is_some()
     }
 }
 
-// ---------------------------------------------------------------- pure
-
-/// The chat (root node) `id` belongs to: its first message's first attempt
-/// ([`crate::state::Model::root_of`]); `id` itself when it is not loaded.
 pub(crate) fn root_of(model: &crate::state::Model, id: NodeId) -> NodeId {
     model.root_of(id).unwrap_or(id)
 }
 
-/// The btws window `win` lists, newest first (artifact `btwFor`, owner 2026-12-07: inherit +
-/// own). A chat lists the btws asked in it. A branch also lists its parent's, up to the turn it
-/// forked from: those asked about a node on the path from the chat's root to the fork node,
-/// whichever window that node is in. A btw asked in the parent after the fork stays out.
+/// The btws window `win` lists, newest first. A branch also lists its parent's, up to the turn it
+/// forked from.
 pub(crate) fn window_asides<'a>(
     nodes: &[Node],
     win_of_node: &IdMap<NodeId, WinId>,
@@ -121,7 +82,6 @@ pub(crate) fn window_asides<'a>(
     win: WinId,
 ) -> Vec<&'a Aside> {
     let parent_of = |id: NodeId| nodes.iter().find(|n| n.id == id).and_then(|n| n.parent_id);
-    // A window's head is its first node; a branch's head hangs from the fork node.
     let mut inherited = HashSet::new();
     let mut at = parent_of(win as NodeId);
     while let Some(id) = at {
@@ -139,7 +99,6 @@ pub(crate) fn window_asides<'a>(
     v
 }
 
-/// The history rows of `asides` (already in list order), ages as of `now`.
 pub(crate) fn history_rows(asides: &[&Aside], now: i64) -> Vec<HistoryRow> {
     asides
         .iter()
@@ -159,8 +118,6 @@ pub(crate) fn history_rows(asides: &[&Aside], now: i64) -> Vec<HistoryRow> {
         .collect()
 }
 
-/// The message a ring action or a btw in window `win` is about: the selection when it is in
-/// that window, else the window's newest reply (its newest node if it has no reply yet).
 pub(crate) fn pick_node(
     nodes: &[Node],
     win_of_node: &IdMap<NodeId, WinId>,
@@ -182,7 +139,6 @@ pub(crate) fn pick_node(
         .or_else(|| mine().map(|n| n.id).max())
 }
 
-/// The first line of `s`, at most `max` characters (an ellipsis when cut).
 fn first_line(s: &str, max: usize) -> String {
     let shown = crate::terminal_text::shown(s);
     let line = shown
@@ -198,12 +154,10 @@ fn first_line(s: &str, max: usize) -> String {
     }
 }
 
-/// The name of a note pinned from a btw that asked `question`.
 pub(crate) fn pinned_name(question: &str) -> String {
     first_line(question, 40)
 }
 
-/// An answer as it is drawn: markdown, or (`plain`) the words as they are.
 fn answer_blocks(text: &str, plain: bool, streaming: bool) -> Vec<Block> {
     let text = crate::terminal_text::shown(text);
     if plain {
@@ -213,14 +167,11 @@ fn answer_blocks(text: &str, plain: bool, streaming: bool) -> Vec<Block> {
     }
 }
 
-/// The first line of an answer, for the row that is shut: its words without the markdown signs.
 fn answer_line(r: &HistoryRow) -> String {
     answer_start(&r.answer, r.failed, 80)
 }
 
-/// The words of the first line of an answer, at most `max` characters. `plain`: it has no markdown.
 pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
-    // Far more than `max`, whatever signs and links are between the words.
     let cut = answer.char_indices().nth(max * 25);
     let start = &answer[..cut.map_or(answer.len(), |(i, _)| i)];
     let line = (answer_blocks(start, plain, true).iter())
@@ -229,7 +180,6 @@ pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
     first_line(line.as_deref().unwrap_or(start), max)
 }
 
-/// The note "Pin to View" makes: the question as its title, question and answer as text.
 pub(crate) fn pin_item(a: &Aside) -> ViewItem {
     ViewItem {
         kind: ViewKind::Note,
@@ -243,7 +193,6 @@ pub(crate) fn pin_item(a: &Aside) -> ViewItem {
     }
 }
 
-/// The text of an empty history list: a chat's, or a branch's own.
 fn empty_text(branch: bool) -> &'static str {
     if branch {
         "No btw yet in this branch. The clock above asks one on the side."
@@ -252,7 +201,6 @@ fn empty_text(branch: bool) -> &'static str {
     }
 }
 
-/// Absolute box at a world point, in rems (it zooms with the canvas).
 fn at(x: f32, y: f32) -> gpui::Div {
     div().absolute().left(u(x)).top(u(y))
 }
@@ -270,23 +218,17 @@ fn handler(
     })
 }
 
-// ---------------------------------------------------------------- actions
-
 impl Workbench {
-    /// The btw panel's text box has the focus and is on screen (the panel is drawn on the
-    /// canvas only: under the Hub the keys are the Hub's).
     pub(crate) fn btw_focused(&self, window: &Window, cx: &App) -> bool {
         self.on_canvas()
             && self.btw_mode() == Some(BtwMode::Ask)
             && (self.btw.panel.as_ref()).is_some_and(|p| p.input.read(cx).focus.is_focused(window))
     }
 
-    /// The open panel's mode (the model's).
     pub(crate) fn btw_mode(&self) -> Option<BtwMode> {
         self.live_ref().and_then(|l| l.model.btw_mode())
     }
 
-    /// Open the btw panel on the selected chat or branch window (`+` > btw, `B`).
     pub(crate) fn open_btw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(win) = self.scene.selected.filter(|w| self.is_thread(*w)) else {
             if let Some(l) = self.live_mut() {
@@ -312,7 +254,6 @@ impl Workbench {
         }
     }
 
-    /// Whether the CLI of window `win`'s chat answers no side questions; then the status line says so.
     fn refuses_btw(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
         let Some(l) = self.live_mut() else {
             return false;
@@ -328,9 +269,6 @@ impl Workbench {
         refuses
     }
 
-    /// `C.openBtwHistory`, the one entry point (the left radial's clock, `ctrl-b`): the panel
-    /// showing this window's history closes; otherwise it opens on this window, or switches to
-    /// the list.
     pub(crate) fn toggle_btw_history(
         &mut self,
         win: WinId,
@@ -345,8 +283,6 @@ impl Workbench {
         }
     }
 
-    /// Open the panel on `win` in `mode`, a fresh one (a different window's box and answer do
-    /// not carry over). It takes the spot of the Views list, and slides a cut-off canvas right.
     pub(crate) fn open_panel(
         &mut self,
         win: WinId,
@@ -357,7 +293,6 @@ impl Workbench {
         if self.live_ref().is_none() {
             return;
         }
-        // The box takes the keys in Normal mode: leave the composer first.
         self.leave_box(window, cx);
         let input = cx
             .new(|cx| NoteEditor::composer("Ask something about this chat", btw_box(), window, cx));
@@ -387,7 +322,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The box takes the keys in the ask mode; the list leaves them to the canvas.
     fn focus_btw_mode(&mut self, mode: BtwMode, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match (&self.btw.panel, mode) {
             (Some(p), BtwMode::Ask) if p.asked.is_none() => p.input.read(cx).focus.clone(),
@@ -396,7 +330,6 @@ impl Workbench {
         window.focus(&focus);
     }
 
-    /// The clock in the panel's head: the box and the history list take turns.
     pub(crate) fn toggle_btw_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let to_box = matches!(self.btw_mode(), Some(BtwMode::History { .. }));
         if to_box
@@ -416,9 +349,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Keep the panel and the model's left popup in step, every frame: the panel goes when
-    /// another popup took the spot, the project changed, or its window left the canvas (a closed
-    /// chat, a deleted branch).
     pub(crate) fn sync_btw_panel(&mut self, cx: &mut Context<Self>) {
         let mode = self.btw_mode();
         let Some(p) = &mut self.btw.panel else {
@@ -437,7 +367,6 @@ impl Workbench {
         }
     }
 
-    /// The panel is shut: it stays drawn while its wipe closes, then goes.
     fn drop_btw_panel(&mut self, cx: &mut Context<Self>) {
         self.btw.unsent.extend(self.btw.typed(cx));
         let Some(p) = self.btw.panel.take() else {
@@ -452,9 +381,6 @@ impl Workbench {
         });
     }
 
-    /// A refused btw (`busy` at three running, model check): back into the panel's box when the
-    /// panel asked it (it shows the box again, not "asking…"), else into the composer it came
-    /// from. Nothing lands in the chat's composer from the panel.
     pub(crate) fn return_refused_asks(&mut self, cx: &mut Context<Self>) {
         let asks = (self.live_mut()).map(|l| std::mem::take(&mut l.model.refused_asks));
         for ask in asks.unwrap_or_default() {
@@ -477,7 +403,6 @@ impl Workbench {
         }
     }
 
-    /// x / Esc: hide the panel (the answer is kept by the daemon).
     pub(crate) fn close_btw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut() {
             l.model.close_left_popup();
@@ -489,7 +414,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Enter in the panel's box: ask the question about the window's picked (or newest) reply.
     fn ask_btw(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let q = text.trim().to_owned();
         let Some(win) = self.btw.panel.as_ref().map(|p| p.win) else {
@@ -518,7 +442,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The aside the panel shows (once the daemon has it).
     fn panel_aside(&self) -> Option<&Aside> {
         let (node, q) = self.btw.panel.as_ref()?.asked.as_ref()?;
         let l = self.live_ref()?;
@@ -528,8 +451,6 @@ impl Workbench {
             .find(|a| a.node_id == Some(*node) && &a.question == q)
     }
 
-    /// "Pin to View" / "Pin as note": a note View with the question and its answer, at the btw's
-    /// turn.
     fn pin_btw(&mut self, id: AsideId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             let (Some(project_id), Some(a)) =
@@ -549,7 +470,6 @@ impl Workbench {
         });
     }
 
-    /// A click on a history row's part. `ids` are the rows' btws in list order.
     fn history_action(
         &mut self,
         id: AsideId,
@@ -564,9 +484,6 @@ impl Workbench {
                 }
             }
             BtwAction::Pin => self.pin_btw(id, window, cx),
-            // The branch resumes the btw's session (one that has a branch jumps to it). The
-            // camera goes there: the panel does not stay behind offering "Turn into branch" (F
-            // verify4 14).
             BtwAction::Branch | BtwAction::GoToBranch => {
                 self.close_btw(window, cx);
                 self.flash_window(FlashAt::Aside(id), FLASH_MS, cx);
@@ -576,7 +493,6 @@ impl Workbench {
                     l.dirty = true;
                 });
             }
-            // No confirm, `u` brings it back. A deleted row is no longer the open one.
             BtwAction::Delete => self.with_live(window, cx, |l| {
                 if l.model.btw_mode() == (Some(BtwMode::History { open: Some(id) })) {
                     l.model.expand_btw(id);
@@ -596,15 +512,11 @@ impl Workbench {
             .any(|w| w.id == win && w.kind == WinKind::Thread)
     }
 
-    /// Show the history list over fixed rows, the second one open (the `canvas-btw` dev fixture).
     pub fn show_btw_history(&mut self, rows: Vec<HistoryRow>) {
         let open = rows.get(1).map(|r| r.id);
         self.btw.fixture = Some(Fixture { open, rows });
     }
 
-    // ---------------------------------------------------------------- drawing
-
-    /// The btw panel, in world units (the caller zooms and pans it).
     pub(crate) fn btw_items(
         &self,
         rects: &[(WinId, Rect)],
@@ -615,7 +527,6 @@ impl Workbench {
             let (_, r) = rects.iter().find(|(w, _)| *w == id)?;
             Some(self.under_tab(id, *r))
         };
-        // The open panel, or the one on its way out.
         let shown = match (&self.btw.panel, self.btw_mode()) {
             (Some(p), Some(mode)) => Some((p, mode, false)),
             _ => self.btw.leaving.as_ref().map(|p| (p, p.mode, true)),
@@ -633,7 +544,6 @@ impl Workbench {
         vec![]
     }
 
-    /// The history list's rows and what an empty one says, for panel window `win`.
     fn history_of(&self, win: WinId) -> (Vec<HistoryRow>, &'static str) {
         let Some(l) = self.live_ref() else {
             return (vec![], empty_text(false));
@@ -681,7 +591,6 @@ impl Workbench {
         )
     }
 
-    /// The history over the `canvas-btw` fixture's rows: clicks do nothing.
     fn fixture_el(&self, f: &Fixture, r: Rect, cx: &mut Context<Self>) -> AnyElement {
         let on = Rc::new(|_: usize, _: BtwAction, _: &mut Window, _: &mut App| {});
         let this = cx.entity().downgrade();
@@ -696,7 +605,6 @@ impl Workbench {
         )
     }
 
-    /// The head: the tag, the clock (lit with the list open), the x; then the note.
     fn head_el(&self, history: bool, this: Option<&gpui::WeakEntity<Workbench>>) -> AnyElement {
         let go = |f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| -> RingHandler {
             match this {
@@ -718,7 +626,6 @@ impl Workbench {
                             .flex_1()
                             .child(if history { "btw history" } else { "btw" }),
                     )
-                    // `.cside-hb`: 6 px from the x.
                     .child(div().mr(u(-4.)).child(ui::popout_glyph(
                         "btw-history",
                         clerse_theme::Icon::History,
@@ -742,7 +649,6 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// The ask mode's body: the box, or the question and its answer with "Pin to View".
     fn ask_el(
         &self,
         p: &Panel,
@@ -758,12 +664,10 @@ impl Workbench {
                     div()
                         .debug_selector(|| "btw-box".into())
                         .cursor_text()
-                        // Beside its text too (the text itself takes its own clicks).
                         .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
                             w.focus(&focus);
                             cx.stop_propagation();
                         })
-                        // Page `.cside-in`: three 21 px lines in 11 px of padding.
                         .min_h(u(3. * 21. + 22.))
                         .max_h(u(180.))
                         .px(u(13.))
@@ -827,7 +731,6 @@ impl Workbench {
     }
 }
 
-/// The history list's body: the open row shows in full.
 fn history_el(
     rows: &[HistoryRow],
     open: Option<AsideId>,
@@ -840,7 +743,6 @@ fn history_el(
             id: r.id,
             question: r.question.clone().into(),
             answer: answer_line(r).into(),
-            // Only the open row shows it.
             full: if open == Some(r.id) {
                 answer_blocks(&r.answer, r.failed, !r.done)
             } else {
@@ -855,12 +757,6 @@ fn history_el(
     ui::btw_history_list(rows, empty, on).into_any_element()
 }
 
-/// The popup shell around `parts` (laid out in `.cside`'s column), hung from chat `r` (world
-/// units): its bottom `BTW_LIFT` above the chat's bottom, growing up; once its top reaches 10 %
-/// of the chat's height it grows down instead (`posSide`), so at full height it is centred.
-///
-/// `inside`: the chat is in full screen and has no room beside it, so the popup stands over its
-/// left side (`.cside.inside`, M47) with a closed outline.
 fn place(
     r: Rect,
     reveal: (&'static str, usize),
@@ -873,16 +769,12 @@ fn place(
     let (top, bottom, max_h) = ui::left_popup_bottom_place(chat, BTW_LIFT);
     let x = ui::left_popup_origin(ui::left_popup_rect(chat, top, 0.)).x;
     let (room_t, room_b) = (ui::LEFT_POPUP_ROOM.1, ui::LEFT_POPUP_ROOM.2);
-    // `.cside` pads 14 / 16 and spaces its parts 10 apart. The column takes the popup's width,
-    // which is definite, so the list's one-liners cut with an ellipsis instead of widening it.
     let body = div()
         .flex()
         .flex_col()
         .min_h_0()
         .w_full()
         .gap(u(10.))
-        // Page `.cside`: 14 px and 16 px of padding inside a 2 px hairline (none on the right,
-        // where it meets the chat).
         .py(u(16.))
         .pl(u(18.))
         .pr(u(16.))
@@ -895,7 +787,6 @@ fn place(
             ui::left_popup(reveal, closing, lit, Some(max_h), LEFT_POPUP_BARE, body)
         });
     if inside {
-        // No room for joins and shadow to keep: the box rises from the lifted bottom.
         return at(r.x + ui::LEFT_POPUP_INSIDE_INSET, top)
             .flex()
             .flex_col()
@@ -904,8 +795,6 @@ fn place(
             .child(shell)
             .into_any_element();
     }
-    // A column at least as tall as the room between the chat's 10 % line and the lifted bottom,
-    // its popup at the bottom: the popup rises from there and pushes the bottom down once taller.
     at(x, top - room_t)
         .flex()
         .flex_col()
@@ -935,8 +824,6 @@ mod tests {
         }
     }
 
-    /// Chat 1 (1 -> 2 -> 3 -> 4), a branch 10 (10 -> 11) forked from 2, a branch 20 (20 -> 21)
-    /// forked from 11, and chat 30 (30 -> 31).
     fn world() -> (Vec<Node>, IdMap<NodeId, WinId>) {
         let nodes = vec![
             node(1, None, Role::User),
@@ -976,7 +863,6 @@ mod tests {
 
     #[test]
     fn a_chat_lists_only_its_own_btws_newest_first() {
-        // 5 and 7 in chat 1, 6 in chat 30, 8 in the branch.
         let asides = [aside(5, 2), aside(6, 31), aside(7, 4), aside(8, 11)];
         assert_eq!(ids(&asides, 1), [7, 5], "not the branch's, not chat 30's");
         assert_eq!(ids(&asides, 30), [6]);
@@ -984,16 +870,12 @@ mod tests {
 
     #[test]
     fn a_branch_lists_its_parents_btws_up_to_the_fork_then_its_own() {
-        // 5: before the fork (node 2, the fork node itself). 6: after it (node 4).
-        // 7: the branch's own. 8: the sub-branch's.
         let asides = [aside(5, 2), aside(6, 4), aside(7, 11), aside(8, 21)];
         assert_eq!(
             ids(&asides, 10),
             [7, 5],
             "the parent's 6 came after the fork"
         );
-        // A branch of the branch: its parent's up to its fork (node 11) and the chat's up to
-        // the first fork, then its own.
         assert_eq!(ids(&asides, 20), [8, 7, 5]);
     }
 
@@ -1030,7 +912,6 @@ mod tests {
         assert_eq!(rows[0].age, "1 min ago");
     }
 
-    /// The shut row shows the words, not the markdown signs.
     #[test]
     fn an_answer_is_drawn_as_markdown_and_its_shut_row_has_no_signs() {
         let row = |text: &str, failed: bool| {
@@ -1058,7 +939,6 @@ mod tests {
         ] {
             assert_eq!(answer_line(&row(text, false)), line, "{text}");
         }
-        // What a CLI said about an error is no markdown.
         assert_eq!(
             answer_line(&row("no `x` __here__", true)),
             "no `x` __here__"
@@ -1095,7 +975,6 @@ mod tests {
         ];
         let win: IdMap<NodeId, WinId> = (1..=5).map(|n| (n, 1)).collect();
         assert_eq!(pick_node(&nodes, &win, Some(2), 1), Some(2));
-        // A selection in another window does not count: the newest reply, not the draft.
         assert_eq!(pick_node(&nodes, &win, Some(99), 1), Some(4));
         assert_eq!(pick_node(&nodes, &win, None, 7), None);
     }
