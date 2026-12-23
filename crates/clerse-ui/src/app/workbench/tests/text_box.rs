@@ -461,3 +461,27 @@ fn dropped_files_are_in_the_box_of_the_chat_they_fell_on(cx: &mut TestAppContext
         assert_eq!(files_of(&wb, cx, other), [""; 0]);
     }
 }
+
+/// O3: the file picker is open for a while: what it brings is for the chat that asked.
+#[gpui::test]
+fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    let picked = |cx: &mut VisualTestContext, names: &[&str], images_only| {
+        let paths: Vec<_> = names.iter().map(|n| a_file(&dir, n)).collect();
+        wb.update_in(cx, |t, w, cx| {
+            t.attach_for(Some(1), &paths, images_only, w, cx)
+        });
+    };
+    picked(cx, &["a.txt"], false);
+    wb.update_in(cx, |t, w, cx| t.type_in(4, w, cx));
+    cx.simulate_input("other");
+    picked(cx, &["a.txt", "b.txt"], false);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"], "each once");
+    picked(cx, &["c.txt"], true);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(status.contains("c.txt: not an image"), "{status}");
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"]);
+    assert_eq!(files_of(&wb, cx, 4), [""; 0]);
+    assert_eq!(boxed(&wb, cx), (Some(4), "other".into(), 5));
+}
