@@ -502,8 +502,9 @@ fn line(versioned: bool, mut message: Value) -> String {
 
 pub struct Running {
     /// Dropped: the supervisor ends the process.
-    stop: oneshot::Sender<()>,
-    supervisor: JoinHandle<()>,
+    _stop: oneshot::Sender<()>,
+    /// Only tests wait for it.
+    _supervisor: JoinHandle<()>,
     pid: Option<u32>,
 }
 
@@ -514,16 +515,17 @@ impl Running {
     }
 
     /// Closes its stdin, then kills what is left after [`Limits::stop`].
+    #[cfg(test)]
     pub async fn close(self) {
-        drop(self.stop);
-        let _ = self.supervisor.await;
+        drop(self._stop);
+        let _ = self._supervisor.await;
     }
 
     #[cfg(test)]
     pub fn nothing() -> Self {
         Self {
-            stop: oneshot::channel().0,
-            supervisor: tokio::spawn(async {}),
+            _stop: oneshot::channel().0,
+            _supervisor: tokio::spawn(async {}),
             pid: None,
         }
     }
@@ -561,15 +563,16 @@ pub fn start<P: Peer>(
         stopped,
     ));
     let running = Running {
-        stop,
-        supervisor,
+        _stop: stop,
+        _supervisor: supervisor,
         pid,
     };
     Ok((peer, running))
 }
 
 struct Process {
-    tree: KillTree, // before the child, see there
+    /// Before the child, which alone is killed when it is dropped: then nobody knows its children.
+    tree: KillTree,
     child: Child,
     writer: JoinHandle<()>,
     reader: JoinHandle<()>,

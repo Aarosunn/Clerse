@@ -1,26 +1,5 @@
-//! Replay stand-in for `codex app-server` (tests and dev; never spends quota).
-//!
-//! Env: `FAKE_CODEX_FIXTURE` (a recording from `dev/fixtures/codex/`), `FAKE_CODEX_LOG` (append
-//! argv, the names of `OPENAI_*` / `CODEX_*` / `CLERSE_*` variables, and every stdin line),
-//! `FAKE_CODEX_DELAY_MS` (pause between lines), `FAKE_CODEX_SILENT` (comma-separated methods that
-//! get no answer), `FAKE_CODEX_REFUSE` (those that are always refused), `FAKE_CODEX_EXIT_ON` (a method that makes it write to stderr and exit 7),
-//! `FAKE_BREAK` (a file): one line comes damaged, or the process dies there (`fake/damage.rs`).
-//!
-//! A recording is cut into steps: one line the client sent, and all that Codex wrote until the
-//! client's next line. A line on stdin plays the first unplayed step with the same method (one
-//! for the same thread first), under the request's own id. So a client may leave out steps or mix
-//! two threads, but it gets a turn's rest only by doing what the recording did (answer the ask,
-//! interrupt, steer).
-//!
-//! It never invents an outcome: an answer to an ask that differs from the recorded one ends the
-//! process with an error, and a request without a step gets an error reply. Five methods are
-//! answered without a step. Two of them no recording has: `mcpServerStatus/list`, which names no
-//! server; and `thread/settings/update`, which gives a thread started here the sandbox that is asked
-//! for and reports all of its rights, in the real one's words. Three are answered as in
-//! `background-terminals`: `thread/unsubscribe`; `thread/backgroundTerminals/list`, with the terminals
-//! that were named so far and have not ended; and `thread/backgroundTerminals/terminate`, which says
-//! `terminated: true` only for one of those. The end that the real one tells after it comes only from
-//! a step.
+//! Replay stand-in for `codex app-server` (tests and dev; never spends quota). What it plays and its variables:
+//! docs/spec/DRIVERS.md §10.
 
 use clerse_daemon::eprintln;
 use serde_json::{Value, json};

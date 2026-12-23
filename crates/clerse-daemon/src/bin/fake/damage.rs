@@ -1,17 +1,5 @@
-//! Damage to one line that a fake CLI prints, or to the fake itself.
-//!
-//! `FAKE_BREAK` names a file that holds `<n> <how>`: what happens to the `n`-th line (from 0) of the
-//! first process that finds it; that process removes it, so the next one is whole. The damaged line
-//! says first what it is and whose, as the real CLIs do, so its first half does too, whatever order
-//! `serde_json` was built to write.
-//!
-//! - `cut`: only its first half comes, with a line end. `glue`: without one.
-//! - `bytes`: a byte in its middle is no UTF-8. `long`: it is 50 MB long. `type`: its texts are numbers.
-//! - `drop`: it does not come. `twice`: it comes twice. `swap`: it comes after the next one.
-//! - `mute`: nothing comes any more and nothing is read, but the process stays.
-//! - `dies`: half of it comes, then words on stderr and exit code 3. `quiet`: the same without words.
-//!   `leaves`: exit code 0 before it. `killed`: SIGKILL before it. `orphan`: as `dies`, and a child holds
-//!   its stdout and stderr open.
+//! Damage to one line that a fake CLI prints, or to the fake itself: `FAKE_BREAK`,
+//! docs/spec/DRIVERS.md §10.
 
 use serde_json::Value;
 use std::io::{Result, Write};

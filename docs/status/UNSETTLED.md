@@ -23,6 +23,7 @@ the item there; "Copy my answers" gives the same ids back. An answered item: act
 - App-only texts, about 60 in the chat and 100 in Hub, Settings, btw and Views: which stay? `git show 8864c540:docs/status/app-only-text.md`, `app-only-text-hub.md` (tour: status-text)
 - `/co` + Enter picks `/compact`, and a `code...` skill still comes before `/context`: skills are listed before Clerse's own commands. Change? `rank` in `crates/clerse-ui/src/chat/slash.rs` (tour: slash-match)
 - The logo does not show in the dev app (owner, 2026-12-21; the artifact is fine). Not reproduced: the rail, Hub, splash, empty-chat and working marks all draw headless on the same build (2026-12-21 01:57), Intel GPU, scale 1.5, motion on. While Claude works only the cream eye shows, as designed. Needed: which logo, on which screen. (tour: logo-app)
+- `purge_deleted` (hard delete of what was deleted before) is written and tested, but nothing calls it, and SPEC §11 says that deleted branches and btws are never purged. Keep it for later, or remove it? Its tests also hold the fork rule (ADR 0023). `crates/clerse-daemon/src/data/store/purge.rs`
 
 ## Artifact decisions
 None open.
