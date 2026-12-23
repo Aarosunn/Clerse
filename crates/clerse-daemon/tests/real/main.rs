@@ -212,8 +212,6 @@ fn the_builtin_lists_are_the_recorded_marks() {
     }
 }
 
-/// A tool, and free: sanitizes the raw captures and the committed fixtures again after a change of the
-/// rules. `CLERSE_SANITIZE=1 cargo test -p clerse-daemon --test real sanitize_committed_fixtures -- --ignored`
 #[test]
 #[ignore = "tool: rewrites dev/fixtures/claude/ in place, needs CLERSE_SANITIZE=1"]
 fn sanitize_committed_fixtures() {

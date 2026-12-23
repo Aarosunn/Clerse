@@ -1,5 +1,3 @@
-//! ADR 0035.
-
 use super::composer::{chip_names, model_label};
 use super::tips::hover_shows;
 use super::*;

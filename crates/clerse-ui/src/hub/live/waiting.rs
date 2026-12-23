@@ -39,8 +39,6 @@ pub(super) fn glyph(r: &PermissionRequest) -> Glyph {
     }
 }
 
-/// "Always allow" is a rule for the whole tool in that project (PROTOCOL.md, `permission.respond`):
-/// `Edit` allows no `Write`, so the words name the tool.
 fn what(r: &PermissionRequest) -> String {
     plain_line(&r.tool_name)
 }
@@ -327,7 +325,6 @@ fn tag(r: &PermissionRequest) -> Option<String> {
     })
 }
 
-/// `None`: the request waits for the user, or does not say when it was asked (an older daemon).
 pub(super) fn countdown(r: &PermissionRequest, now: i64) -> Option<Countdown> {
     let (from, to) = r.span()?;
     let span = to - from;
@@ -449,7 +446,6 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
     }
 }
 
-/// The same words as the card at the reply, which has the answers and shows the files.
 fn folder_row(cx: &Ctx, first: &Agent, open: bool) -> WaitRow {
     let wait = Wait::Folder(first);
     let agents = (cx.live.folder_waits.iter()).filter(|a| a.project_id == first.project_id);
@@ -585,8 +581,6 @@ impl MenuState {
         self.copied.as_ref().and_then(of)
     }
 
-    /// The reply box, if it is open, closes unsent: its words go to the text box of the chat that
-    /// asked. `pending`: what waits.
     pub fn close_reply(&mut self, pending: &[PermissionRequest]) {
         if self.editing != Editing::Why {
             return;

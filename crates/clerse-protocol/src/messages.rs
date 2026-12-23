@@ -31,7 +31,7 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<ItemState>,
     },
-    /// → `Project[]`, one per update in the order given. When one is refused nothing changes.
+    /// → `Project[]`, one per update in the order given.
     #[serde(rename = "project.update_many")]
     ProjectUpdateMany { updates: Vec<ProjectPatch> },
     /// → `Collection[]`, the Inbox first.
@@ -46,24 +46,22 @@ pub enum Call {
         collection_id: CollectionId,
         to: u32,
     },
-    /// → `ProjectId[]`: the workspaces it held, now in the Inbox. Soft: `collection.restore` undoes it.
+    /// → `ProjectId[]`: the workspaces it held, now in the Inbox.
     #[serde(rename = "collection.delete")]
     CollectionDelete { collection_id: CollectionId },
-    /// → the `Collection`. `project_ids`: the delete's answer; those still in the Inbox move back.
+    /// → the `Collection`.
     #[serde(rename = "collection.restore")]
     CollectionRestore {
         collection_id: CollectionId,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         project_ids: Vec<ProjectId>,
     },
-    /// → the chat root or branch head `Node`. `""` clears a text. An `agent` write never replaces an
-    /// `owner` one: it succeeds and changes nothing.
+    /// → the chat root or branch head `Node`.
     #[serde(rename = "chat.update")]
     ChatUpdate {
         node_id: NodeId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
-        /// The tab shows the title (`content.tab_named`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tab_named: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -74,11 +72,10 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         state: Option<ItemState>,
     },
-    /// → the chat's root `Node`. Closes or reopens a chat on the canvas; a running turn keeps running.
+    /// → the chat's root `Node`.
     #[serde(rename = "chat.canvas")]
     ChatCanvas { node_id: NodeId, off_canvas: bool },
-    /// → the assistant `Node`. Display only (ADR 0019): `content.text` and the CLI's history stay. `""`
-    /// clears `display_text`.
+    /// → the assistant `Node`.
     #[serde(rename = "reply.update")]
     ReplyUpdate {
         node_id: NodeId,
@@ -87,8 +84,7 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display_text: Option<String>,
     },
-    /// → `Project`; the existing one for a known path, restored if it was archived. `collection_id`
-    /// counts for a new one only.
+    /// → `Project`; the existing one for a known path, restored if it was archived.
     #[serde(rename = "project.add")]
     ProjectAdd {
         path: String,
@@ -98,16 +94,14 @@ pub enum Call {
     /// → `Node[]` in tree preorder ([`preorder`](crate::preorder)), without deleted branches.
     #[serde(rename = "node.list")]
     NodeList { project_id: ProjectId },
-    /// → `null`, once the turns running in the branch are stopped and it is gone. Soft: `node.restore`
-    /// undoes it.
+    /// → `null`, once the turns running in the branch are stopped and it is gone.
     #[serde(rename = "node.delete")]
     NodeDelete { node_id: NodeId },
     /// → `Node[]`: what came back, in preorder.
     #[serde(rename = "node.restore")]
     NodeRestore { node_id: NodeId },
     /// → `Node`: an empty draft, the head of a branch window under the reply `parent_id` or beside the
-    /// sent message `message_id`; with neither, of a new chat. The options are the picks its window
-    /// starts with.
+    /// sent message `message_id`; with neither, of a new chat.
     #[serde(rename = "branch.create")]
     BranchCreate {
         project_id: ProjectId,
@@ -121,8 +115,7 @@ pub enum Call {
     /// → the branch head `Node`, docked onto its parent message's version switcher or not.
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
-    /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it. One turn per
-    /// window, at most `global/max_concurrent_turns` in all, else `busy` (ADR 0008).
+    /// → [`TurnStarted`].
     #[serde(rename = "turn.send")]
     TurnSend {
         node_id: NodeId,
@@ -132,16 +125,16 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<AttachmentInput>,
     },
-    /// → [`Aside`](crate::Aside), `streaming`. A running turn never makes it `busy`.
+    /// → [`Aside`](crate::Aside), `streaming`.
     #[serde(rename = "aside.ask")]
     AsideAsk { node_id: NodeId, prompt: String },
     /// → `Aside[]` of the project, newest first.
     #[serde(rename = "aside.list")]
     AsideList { project_id: ProjectId },
-    /// → `null`. It ends `error` "cancelled"; a no-op when it is not running.
+    /// → `null`.
     #[serde(rename = "aside.cancel")]
     AsideCancel { aside_id: AsideId },
-    /// → `null`. A finished one only. Soft: `aside.restore` undoes it.
+    /// → `null`.
     #[serde(rename = "aside.delete")]
     AsideDelete { aside_id: AsideId },
     /// → [`Aside`](crate::Aside).
@@ -154,8 +147,7 @@ pub enum Call {
     /// → [`CanvasLayout`], empty when none was saved.
     #[serde(rename = "canvas.get")]
     CanvasGet { project_id: ProjectId },
-    /// → `null`. `conflict` when another connection has stored one since this connection's last
-    /// `canvas.get` or `canvas.set` of it.
+    /// → `null`.
     #[serde(rename = "canvas.set")]
     CanvasSet {
         project_id: ProjectId,
@@ -176,8 +168,7 @@ pub enum Call {
         state: ViewState,
         item: ViewItem,
     },
-    /// → [`View`](crate::View), with what is given set. Not both: `linked_id` and `unlink`, `place` and
-    /// `tile`.
+    /// → [`View`](crate::View), with what is given set.
     #[serde(rename = "view.update")]
     ViewUpdate {
         view_id: ViewId,
@@ -196,7 +187,7 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tile: bool,
     },
-    /// → `null`. Soft: `view.restore` undoes it.
+    /// → `null`.
     #[serde(rename = "view.delete")]
     ViewDelete { view_id: ViewId },
     /// → [`View`](crate::View).
@@ -205,8 +196,7 @@ pub enum Call {
     /// → [`Attachment`](crate::Attachment).
     #[serde(rename = "attachment.get")]
     AttachmentGet { id: AttachmentId },
-    /// → [`TurnStarted`]. Asks a sent user message again in its place: a retry, or an edit with `prompt`
-    /// (ADR 0024). Without any of `options`: on the message's account, model and effort.
+    /// → [`TurnStarted`].
     #[serde(rename = "turn.resend")]
     TurnResend {
         node_id: NodeId,
@@ -216,7 +206,7 @@ pub enum Call {
         options: TurnOptions,
     },
     /// → `Node`: attempt `node_id`, now standing in its message's place (ADR 0024); `null` if it was
-    /// deleted meanwhile. A turn running in the window is stopped first. Runs nothing.
+    /// deleted meanwhile.
     #[serde(rename = "turn.restore")]
     TurnRestore { node_id: NodeId },
     /// → [`ContextUsage`](crate::ContextUsage): the newest snapshot after assistant node `node_id`, or
@@ -224,20 +214,19 @@ pub enum Call {
     #[serde(rename = "context.usage")]
     ContextUsage { node_id: NodeId },
     /// → as [`Self::ContextUsage`], at once, and asks the CLI again if that costs nothing:
-    /// `context_usage` tells a new answer. None is no error.
+    /// `context_usage` tells a new answer.
     #[serde(rename = "context.refresh")]
     ContextRefresh { node_id: NodeId },
     /// → `PlanTask[]`: the plan of the branch as it stood at `node_id`.
     #[serde(rename = "plan.get")]
     PlanGet { node_id: NodeId },
-    /// → `null`. Stops the turn of `node_id`'s window alone; without `node_id` every running turn.
+    /// → `null`.
     #[serde(rename = "turn.cancel")]
     TurnCancel {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node_id: Option<NodeId>,
     },
-    /// → `PermissionRequest[]` still pending. The connection gets this project's events from then on, in
-    /// place of those of an earlier one.
+    /// → `PermissionRequest[]` still pending.
     #[serde(rename = "events.subscribe")]
     EventsSubscribe { project_id: ProjectId },
     /// → [`Inbox`](crate::Inbox): pending requests of every project, and those decided at or after
@@ -260,22 +249,20 @@ pub enum Call {
     /// → `AllowRule[]` of every workspace, newest first.
     #[serde(rename = "allow_rule.list")]
     AllowRuleList {},
-    /// → `null`. Soft: `allow_rule.restore` undoes it.
+    /// → `null`.
     #[serde(rename = "allow_rule.delete")]
     AllowRuleDelete { rule_id: AllowRuleId },
-    /// → `null`. A no-op when the tool was always-allowed again meanwhile: the newer rule stays.
+    /// → `null`.
     #[serde(rename = "allow_rule.restore")]
     AllowRuleRestore { rule_id: AllowRuleId },
-    /// → [`FolderSettings`](crate::FolderSettings), read from the files now. Only Claude and Antigravity
-    /// are asked about.
+    /// → [`FolderSettings`](crate::FolderSettings), read from the files now.
     #[serde(rename = "folder.get")]
     FolderGet {
         project_id: ProjectId,
         #[serde(default, skip_serializing_if = "Driver::is_claude")]
         driver: Driver,
     },
-    /// → the same record. A yes to files that changed since the record `seen` is from is not taken: the
-    /// record has no `claude`. Antigravity takes only a yes (ADR 0032, 0035).
+    /// → the same record.
     #[serde(rename = "folder.answer")]
     FolderAnswer {
         project_id: ProjectId,
@@ -301,8 +288,7 @@ pub enum Call {
     /// → `Account[]`: every account by id; [`FIRST_ACCOUNT`](crate::FIRST_ACCOUNT) is always there.
     #[serde(rename = "account.list")]
     AccountList {},
-    /// → [`Account`](crate::Account). `config_dir` (absolute): the CLI's own settings folder for this
-    /// login, where the user signs in with the CLI itself. `bin`: a path or a name on `PATH`.
+    /// → [`Account`](crate::Account).
     #[serde(rename = "account.add")]
     AccountAdd {
         driver: Driver,
@@ -312,8 +298,7 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config_dir: Option<String>,
     },
-    /// → [`Account`](crate::Account). `""` clears `bin` or `config_dir`. A running turn is not touched.
-    /// Another folder is another login: the account's limits are forgotten.
+    /// → [`Account`](crate::Account).
     #[serde(rename = "account.update")]
     AccountUpdate {
         account_id: AccountId,
@@ -324,12 +309,10 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         config_dir: Option<String>,
     },
-    /// → `null`, at once; `accounts_updated` has the models. It can start the CLI, but sends no message:
-    /// ask when a picker opens.
+    /// → `null`, at once; `accounts_updated` has the models.
     #[serde(rename = "account.models")]
     AccountModels { account_id: AccountId },
-    /// → `AccountUsage[]`: the last limits each account's CLI reported. One that reported none is not in
-    /// it.
+    /// → `AccountUsage[]`: the last limits each account's CLI reported.
     #[serde(rename = "usage.limits")]
     UsageLimits {},
     /// → as [`Self::UsageLimits`], at once, and asks the CLI (without `account_id`: of every account),
@@ -347,20 +330,17 @@ pub enum Call {
         #[serde(default)]
         tz_offset_min: i32,
     },
-    /// → `SlashCommand[]` of `node_id`'s chat on that account (absent: the node's own). Empty before any
-    /// process of the account ran there.
+    /// → `SlashCommand[]` of `node_id`'s chat on that account (absent: the node's own).
     #[serde(rename = "chat.commands")]
     ChatCommands {
         node_id: NodeId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account_id: Option<AccountId>,
     },
-    /// → [`DaemonVersion`](crate::DaemonVersion). Asked first: a daemon older than the call answers
-    /// `bad_request` (ADR 0027).
+    /// → [`DaemonVersion`](crate::DaemonVersion).
     #[serde(rename = "daemon.version")]
     DaemonVersion {},
-    /// → `null`, then the daemon stops. `busy` while anything runs ([`Work`](crate::Work)), unless
-    /// `force`.
+    /// → `null`, then the daemon stops.
     #[serde(rename = "daemon.stop")]
     DaemonStop {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -369,11 +349,11 @@ pub enum Call {
     /// → `Agent[]` of `node_id`'s chat, oldest first.
     #[serde(rename = "agent.list")]
     AgentList { node_id: NodeId },
-    /// → `Node[]`: the agent's own chat in tree preorder. Mid-turn the node events carry the rest.
+    /// → `Node[]`: the agent's own chat in tree preorder.
     #[serde(rename = "agent.nodes")]
     AgentNodes { agent_id: AgentId },
     /// → [`Agent`](crate::Agent)`[]`: every one that waits for `folder.answer`, in any project, oldest
-    /// first. `agent_updated` of such a one goes to every client until it waits no longer.
+    /// first.
     #[serde(rename = "agent.waiting")]
     AgentWaiting {},
     /// → [`Shell`](crate::Shell)`[]` of `node_id`'s chat, oldest first, ended ones too.
@@ -383,28 +363,24 @@ pub enum Call {
     /// branch was deleted, which no other list has.
     #[serde(rename = "shell.running")]
     ShellRunning {},
-    /// → [`ShellOutput`](crate::ShellOutput) after byte `from` (0, or the `end` of the last answer). No
-    /// event tells of output: ask while somebody looks. `internal`: it cannot be read; an empty text means
-    /// that the shell wrote nothing.
+    /// → [`ShellOutput`](crate::ShellOutput) after byte `from` (0, or the `end` of the last answer).
     #[serde(rename = "shell.output")]
     ShellOutput {
         shell_id: ShellId,
         #[serde(default)]
         from: u64,
     },
-    /// → `null` when it has ended. `internal`: it was not ended and may still run.
+    /// → `null` when it has ended.
     #[serde(rename = "shell.stop")]
     ShellStop { shell_id: ShellId },
     /// → [`Shell`](crate::Shell), `told` now: a turn tells the CLI how it ended, at once or after the
-    /// running one. Once per shell. If that turn cannot start later, `told` goes back (`shell_updated`).
+    /// running one.
     #[serde(rename = "shell.tell")]
     ShellTell { shell_id: ShellId },
-    /// → [`ChatDescribed`], stored on the chat's root as the agent's (ADR 0014). `busy`, too, when the
-    /// owner edited the description meanwhile.
+    /// → [`ChatDescribed`], stored on the chat's root as the agent's (ADR 0014).
     #[serde(rename = "chat.describe")]
     ChatDescribe { node_id: NodeId },
-    /// → [`ChatMode`] of `node_id`'s window (ADR 0023). `bypass` holds for one CLI: that of
-    /// `account_id`, or without it that of the window's last message.
+    /// → [`ChatMode`] of `node_id`'s window (ADR 0023).
     #[serde(rename = "chat.set_mode")]
     ChatSetMode {
         node_id: NodeId,
@@ -415,11 +391,10 @@ pub enum Call {
     /// → [`ChatMode`].
     #[serde(rename = "chat.get_mode")]
     ChatGetMode { node_id: NodeId },
-    /// → [`ChatCleared`]. The window's next turn starts a fresh CLI session; older messages stay in the
-    /// DAG and are never sent again (ADR 0015).
+    /// → [`ChatCleared`].
     #[serde(rename = "chat.clear")]
     ChatClear { node_id: NodeId },
-    /// → [`ProjectFiles`] that match `query`, best first. `limit`: 50 unless given, at most 500.
+    /// → [`ProjectFiles`] that match `query`, best first.
     #[serde(rename = "project.files")]
     ProjectFiles {
         project_id: ProjectId,
@@ -471,7 +446,6 @@ pub struct ChatMode {
 pub struct ChatCleared {
     /// The window's head.
     pub node_id: NodeId,
-    /// The window's `session_epoch` after the call.
     pub session_epoch: u32,
 }
 
@@ -543,7 +517,6 @@ pub enum ErrorCode {
     /// Another connection has stored that canvas since this one last read or stored it: nothing was
     /// stored. `canvas.get`, then the change again on top of it.
     Conflict,
-    /// A code this build does not know (a newer daemon): a failure; show `message`.
     #[serde(other)]
     Unknown,
 }
@@ -561,9 +534,7 @@ impl ServerMsg {
     }
 }
 
-/// One NDJSON line, trailing `\n` included.
 pub fn encode<T: Serialize>(msg: &T) -> String {
-    // serde_json escapes newlines inside strings: one message is one line.
     let mut s = serde_json::to_string(msg).expect("protocol types always serialize");
     s.push('\n');
     s

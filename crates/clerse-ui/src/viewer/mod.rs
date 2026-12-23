@@ -25,7 +25,6 @@ use crate::derive::{attach_kind, attachment_window, file_name, kept_in, str_of};
 use crate::state::Model;
 use crate::terminal_text::shown;
 
-/// Thread windows are node ids.
 const VIEW_TAG: u64 = 1 << 60;
 const LOW: u64 = u32::MAX as u64;
 
@@ -45,7 +44,6 @@ pub fn resting(v: &View) -> bool {
     matches!(v.state, ViewState::Minimised | ViewState::Hidden) && v.place.is_none()
 }
 
-/// An estimate: the text's bytes over 4, plus 12 for the header.
 pub fn view_tokens(model: &Model, v: &View) -> u64 {
     let item = &v.item;
     if item.kind == ViewKind::Image {
@@ -54,7 +52,10 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
     let text = (item.text.clone())
         .or_else(|| match tool_of(model, item) {
             Some((n, t)) => n.content.tools[t].result.clone(),
-            None => v.call.as_ref()?.result.clone(),
+            None => {
+                let shown = |c: &&ToolCall| Some(&c.id) == item.tool_use_id.as_ref();
+                v.calls.iter().find(shown)?.result.clone()
+            }
         })
         .unwrap_or_default();
     if item.kind == ViewKind::Note && text.trim().is_empty() {
@@ -63,8 +64,6 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
     (text.len() as u64).div_ceil(4) + 12
 }
 
-/// What the daemon will add to the next message of the window that starts at `head` and ends at `tip`:
-/// the linked Views its session does not have as they are now (`features/views.rs`, `linked_context`).
 pub fn linked_tokens<'a>(
     model: &'a Model,
     node: impl Fn(NodeId) -> Option<&'a Node>,
@@ -111,7 +110,6 @@ pub fn linked_tokens<'a>(
         .sum()
 }
 
-/// As far as is known here: of an attachment the daemon says the name and the size.
 fn is_copy(a: &AttachmentRef, v: &View) -> bool {
     let title = &v.item.title;
     let named = if title.trim().is_empty() {
@@ -139,14 +137,14 @@ pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize
 fn uses_of<'a>(
     model: &'a Model,
     item: &ViewItem,
-    call: Option<&'a ToolCall>,
+    calls: &'a [ToolCall],
 ) -> Option<Vec<&'a ToolCall>> {
     match tool_of(model, item) {
         Some((n, t)) => {
             let uses = n.content.diff_of(t);
             Some(uses.iter().map(|&i| &n.content.tools[i]).collect())
         }
-        None => call.map(|c| vec![c]),
+        None => (!calls.is_empty()).then(|| calls.iter().collect()),
     }
 }
 
@@ -154,18 +152,18 @@ pub type Shown = (WinKind, Option<String>, Body);
 
 #[cfg(test)]
 pub fn item_window(model: &Model, item: &ViewItem) -> Shown {
-    item_window_with(model, item, None, image_bytes)
+    item_window_with(model, item, &[], image_bytes)
 }
 
 pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> Shown {
     let decode = |t: &ViewItem| cache.decode(v.id, t, model.views_rev);
-    item_window_with(model, &v.item, v.call.as_ref(), decode)
+    item_window_with(model, &v.item, &v.calls, decode)
 }
 
 fn item_window_with(
     model: &Model,
     tab: &ViewItem,
-    call: Option<&ToolCall>,
+    calls: &[ToolCall],
     decode: impl FnOnce(&ViewItem) -> Option<(String, std::sync::Arc<[u8]>)>,
 ) -> Shown {
     let lines = |s: &str| {
@@ -186,7 +184,7 @@ fn item_window_with(
     };
     match tab.kind {
         ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
-            match uses_of(model, tab, call) {
+            match uses_of(model, tab, calls) {
                 Some(uses) => {
                     let w = attachment_window(0, &uses, ZERO);
                     (w.kind, w.meta, w.body)
@@ -371,8 +369,6 @@ fn hash_str(s: &str) -> u64 {
     h.finish()
 }
 
-/// Of the picture as it is stored, before the turn its camera asks for. Not for each draw: a JPEG is
-/// read to its end.
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes));
     reader.with_guessed_format().ok()?.into_dimensions().ok()
@@ -538,8 +534,6 @@ pub fn chat_name(model: &Model, chat: NodeId) -> String {
     node.map(crate::derive::branch_name).unwrap_or_default()
 }
 
-/// By where a View was made (`node_id`), not by its link: one made from a tool line is never
-/// linked, and closing unlinks the rest. One made with no message is no window's.
 pub fn collection(
     model: &Model,
     win_of_node: &IdMap<NodeId, WinId>,
@@ -596,7 +590,6 @@ pub fn state_word(s: ViewState) -> &'static str {
     }
 }
 
-/// One step per line: `- [ ] step` or `- [x] step`.
 pub fn own_items(text: &str) -> Vec<(String, bool)> {
     text.lines()
         .filter_map(|l| {
@@ -736,7 +729,6 @@ pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>)
     (vec![create_call(project_id, node, None, item)], None)
 }
 
-/// (undo, redo); `None` when it is there.
 pub fn state_step(model: &Model, id: ViewId, to: ViewState) -> Option<(Call, Call)> {
     let v = model.views.iter().find(|v| v.id == id)?;
     if v.state == to {
@@ -953,7 +945,6 @@ pub fn note_view(model: &Model, node: Option<NodeId>) -> Result<Vec<Call>, Strin
     empty_note(model, node, None)
 }
 
-/// `head`: the first node of the window it is made in, which its link goes to.
 pub fn linked_note_view(
     model: &Model,
     node: Option<NodeId>,

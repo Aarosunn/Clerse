@@ -17,8 +17,6 @@ use crate::state::{Mode, View};
 
 pub const CACHE_RESET_CUE: &str = "Next message re-reads the chat (cache reset)";
 
-/// From the pick of an account of another CLI until the next send, when the chat was in Bypass:
-/// that was picked for the CLI before (ADR 0023).
 pub const BYPASS_OFF_CUE: &str = "Bypass off here: pick it again if you want it";
 pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
 

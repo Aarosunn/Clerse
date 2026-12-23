@@ -294,7 +294,7 @@ impl Store {
 }
 
 pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, status, content_json,
-    claude_session_id, x, y, created_at, session_epoch,
+    claude_session_id, created_at, session_epoch,
     (SELECT we.session_epoch FROM window_epochs we WHERE we.window_head = nodes.id), account_id,
     resend_of, replaced, agent_id FROM nodes";
 
@@ -354,7 +354,7 @@ pub(super) fn insert_node_on(
             parent_id,
             enum_str(&role),
             enum_str(&status),
-            to_json(&content),
+            stored(&content),
             now,
             content.session_epoch as i64,
             account_id,
@@ -371,8 +371,6 @@ pub(super) fn insert_node_on(
         content,
         account_id,
         claude_session_id: None,
-        x: 0.0,
-        y: 0.0,
         created_at: now,
     })
 }
@@ -383,11 +381,27 @@ pub fn end_thinking(c: &mut NodeContent, at: i64) {
     }
 }
 
-pub(super) fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
-    let kept = node.content.coming.is_some().then(|| NodeContent {
+fn stored(content: &NodeContent) -> String {
+    let in_columns = content.resend_of.is_some()
+        || content.replaced
+        || content.agent_id.is_some()
+        || content.session_epoch != 0
+        || content.window_session_epoch.is_some();
+    if !in_columns && content.coming.is_none() {
+        return to_json(content);
+    }
+    to_json(&NodeContent {
         coming: None,
-        ..node.content.clone()
-    });
+        resend_of: None,
+        replaced: false,
+        agent_id: None,
+        session_epoch: 0,
+        window_session_epoch: None,
+        ..content.clone()
+    })
+}
+
+pub(super) fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
     db.execute(
         "UPDATE nodes SET status = ?2, content_json = ?3, claude_session_id = ?4, updated_at = ?5,
              account_id = ?6
@@ -395,7 +409,7 @@ pub(super) fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
         params![
             node.id,
             enum_str(&node.status),
-            to_json(kept.as_ref().unwrap_or(&node.content)),
+            stored(&node.content),
             node.claude_session_id,
             now_ms(),
             node.account_id
@@ -431,11 +445,11 @@ pub(super) fn node_from_row(r: &Row) -> DbResult<Node> {
     let mut content: NodeContent = serde_json::from_str(r.get_ref(5)?.as_str()?).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
     })?;
-    content.session_epoch = r.get::<_, i64>(10)? as u32;
-    content.window_session_epoch = r.get::<_, Option<i64>>(11)?.map(|v| v as u32);
-    content.resend_of = r.get(13)?;
-    content.replaced = r.get(14)?;
-    content.agent_id = r.get(15)?;
+    content.session_epoch = r.get::<_, i64>(8)? as u32;
+    content.window_session_epoch = r.get::<_, Option<i64>>(9)?.map(|v| v as u32);
+    content.resend_of = r.get(11)?;
+    content.replaced = r.get(12)?;
+    content.agent_id = r.get(13)?;
     Ok(Node {
         id: r.get(0)?,
         project_id: r.get(1)?,
@@ -443,11 +457,9 @@ pub(super) fn node_from_row(r: &Row) -> DbResult<Node> {
         role: enum_from_row(r, 3)?,
         status: enum_from_row(r, 4)?,
         content,
-        account_id: r.get(12)?,
+        account_id: r.get(10)?,
         claude_session_id: r.get(6)?,
-        x: r.get(7)?,
-        y: r.get(8)?,
-        created_at: r.get(9)?,
+        created_at: r.get(7)?,
     })
 }
 
@@ -505,6 +517,50 @@ mod tests {
             Some("t199")
         );
         assert!(s.patch_node(999, |_| Ok::<(), ()>(())).unwrap().is_none());
+    }
+
+    #[test]
+    fn what_the_row_has_in_columns_is_not_kept_twice_in_its_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap().id;
+        let first = s.insert_node(
+            p,
+            None,
+            Role::User,
+            NodeStatus::Done,
+            NodeContent::default(),
+        );
+        let first = first.unwrap();
+        let again = NodeContent {
+            resend_of: Some(first.id),
+            session_epoch: 3,
+            text: "again".into(),
+            ..NodeContent::default()
+        };
+        let mut again = s.insert_node(p, None, Role::User, NodeStatus::Done, again);
+        let again = again.as_mut().unwrap();
+        s.save_node(again).unwrap();
+        let json = |id: NodeId| -> serde_json::Value {
+            let row = s
+                .db()
+                .query_row("SELECT content_json FROM nodes WHERE id = ?1", [id], |r| {
+                    r.get::<_, String>(0)
+                });
+            serde_json::from_str(&row.unwrap()).unwrap()
+        };
+        for id in [first.id, again.id] {
+            let stored = json(id);
+            for key in ["resend_of", "replaced", "agent_id", "session_epoch"] {
+                assert!(stored.get(key).is_none(), "{key} in {stored}");
+            }
+        }
+        assert_eq!(json(again.id)["text"], "again");
+        let (first, again) = (s.get_node(first.id), s.get_node(again.id));
+        let (first, again) = (first.unwrap().unwrap(), again.unwrap().unwrap());
+        assert!(first.content.replaced, "from its column");
+        assert_eq!(again.content.resend_of, Some(first.id));
+        assert_eq!(again.content.session_epoch, 3);
     }
 
     #[test]

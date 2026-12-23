@@ -4,7 +4,7 @@
 use crate::App;
 use crate::data::store::{NewBranch, Step, now_ms};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
-use crate::drivers::{self, AnySession, Gone, Origin, Prompt, Purpose, Setup};
+use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::held::Held;
 use crate::execution::history::{Replay, Retry};
@@ -165,8 +165,6 @@ pub fn restore(app: &App, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-/// ADR 0007. With the btw's answer and session, if it has them; else its question is asked again as a
-/// plain turn from the reply it forked.
 pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     static BRANCHING: Mutex<()> = Mutex::new(());
     let _one = BRANCHING.lock().unwrap_or_else(|e| e.into_inner());
@@ -532,12 +530,13 @@ impl Attempt<'_> {
         tokio::pin!(given_up);
         let opened = tokio::select! {
             biased;
-            why = &mut given_up => Err(why),
+            why = &mut given_up => Err(NotOpen::Failed(why)),
             s = AnySession::open(self.app, self.setup, &self.origin) => s,
         };
         let mut session = match opened {
             Ok(s) => s,
-            Err(why) => return AttemptOutcome::Done(AttemptData::failed(why)),
+            Err(NotOpen::SessionGone(_)) if self.can_retry => return AttemptOutcome::ResumeMiss,
+            Err(not) => return AttemptOutcome::Done(AttemptData::failed(not.into_gone())),
         };
         let prompt = Prompt {
             text: self.text,
@@ -730,7 +729,6 @@ impl AsideSink for BtwSink<'_> {
         }
     }
 
-    /// Saved every few seconds (ADR 0021).
     fn on_text(&mut self, text: String) {
         let whole = &mut self.aside.content.text;
         let offset = u32::try_from(whole.len()).ok();

@@ -1,6 +1,3 @@
-//! What a driver tells the daemon, in the same words for every CLI. A turn starts when its message
-//! is sent, or with [`DriverEvent::Woken`].
-
 use clerse_protocol::{
     Allow, EndReason, FilePatch, RuleSource, ShellStatus, TaskStatus, ToolKind, ToolStop,
     UsageWindow,

@@ -792,7 +792,6 @@ impl Workbench {
         })
     }
 
-    /// Before the derive that first shows it (ADR 0028).
     pub(crate) fn place_arrived(&mut self) {
         let Source::Live(l) = &mut self.source else {
             return;
@@ -824,7 +823,6 @@ impl Workbench {
                     return;
                 };
                 let by = Call::NodeDelete { node_id: n };
-                // Its event can come before the answer that makes the undo step to join (ADR 0028).
                 if !l.model.takes_back(&by) {
                     return;
                 }

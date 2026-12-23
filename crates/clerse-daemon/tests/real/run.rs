@@ -424,7 +424,6 @@ impl RealRun {
 
     fn finish(&mut self) -> Result<(), String> {
         self.recorded = true;
-        // Everything that can fail is done before the provisional row goes.
         let spend = run_spend(self.dir.path(), PROCESS_CAP)?;
         let row = (spend.processes > 0)
             .then(|| {
@@ -459,7 +458,6 @@ impl Drop for RealRun {
             "real tier: {} ended before `record`; recording it now",
             self.test
         );
-        // No panic here: this may run while a panic unwinds.
         if let Err(e) = self.finish() {
             eprintln!("real tier: {e}");
         }

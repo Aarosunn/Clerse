@@ -1,6 +1,3 @@
-//! Live mode of the workbench: the `Model`, the daemon connection and the UI-only state the scene
-//! is derived from (ADR 0004 "UI layers"). The loops over time are in `connection`.
-
 use crate::state::IdMap;
 use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;
@@ -488,8 +485,6 @@ mod tests {
             content: NodeContent::default(),
             account_id: 1,
             claude_session_id: None,
-            x: 0.,
-            y: 0.,
             created_at: started,
         };
         let mut l = Live::new("/w");
@@ -523,7 +518,6 @@ mod tests {
             node_id,
             text: "done".into(),
             cost_usd: None,
-            session_id: None,
             usage: Value::Null,
             is_error: false,
             reason: None,

@@ -53,8 +53,6 @@ impl Workbench {
         }
     }
 
-    /// No Esc ([`Self::focus_canvas`]), which answers what waits: it declines a question, drops a
-    /// new name.
     pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         if let Some(l) = self.live_mut() {
@@ -241,7 +239,6 @@ impl Workbench {
         }
     }
 
-    /// ADR 0004, "Who owns input".
     pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
@@ -558,8 +555,6 @@ impl Workbench {
         }
     }
 
-    /// The window can still draw a thread from before its turn ended or its tool lines folded, so
-    /// `row` is looked up in the one that is there now.
     fn row_event(
         &mut self,
         id: WinId,
@@ -892,7 +887,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The window no longer follows its end: that would take the user past what they opened.
     fn show_all_of_ask(&mut self, win: WinId, id: String, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
@@ -925,7 +919,6 @@ impl Workbench {
         });
     }
 
-    /// `false`: nothing waited there.
     pub(crate) fn folder_not_now(
         &mut self,
         win: WinId,

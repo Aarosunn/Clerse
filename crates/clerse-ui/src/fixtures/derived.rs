@@ -30,8 +30,6 @@ fn node(id: NodeId, parent_id: Option<NodeId>, role: Role, text: &str) -> Node {
         },
         account_id: 1,
         claude_session_id: None,
-        x: 0.,
-        y: 0.,
         created_at: NOW - 4 * 60_000,
     }
 }
@@ -72,7 +70,7 @@ pub(super) fn note(id: ViewId, node_id: NodeId, title: &str, text: &str) -> View
             data: None,
         },
         place: None,
-        call: None,
+        calls: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -106,6 +104,31 @@ pub(super) fn canvas_branches() -> Scene {
     for n in nodes.iter_mut().filter(|n| [5, 7, 9].contains(&n.id)) {
         n.content.branch_head = true;
     }
+    drawn(&model_of(&nodes), &ui_of((400., 260.)))
+}
+
+pub(super) fn canvas_changed() -> Scene {
+    let mut nodes = vec![
+        you(1, None, "Make the permission timeout a setting."),
+        agent(2, Some(1), "A timeout field, clamped to a sane range."),
+        you(3, Some(2), "Try a table keyed by tool instead."),
+        agent(4, Some(3), "Bash 30 s, Edit 120 s, the rest the default."),
+    ];
+    nodes[1].content.tools = vec![clerse_protocol::ToolCall {
+        id: "t1".into(),
+        name: "Edit".into(),
+        kind: clerse_protocol::ToolKind::Edit,
+        input: json!({"file_path": "/w/src/timeout.rs", "old_string": "a", "new_string": "b"}),
+        result: Some("ok".into()),
+        started_at: Some(NOW),
+        finished_at: Some(NOW + 1),
+        ..Default::default()
+    }];
+    nodes[2].content.branch_head = true;
+    nodes[3].content.changed_files = Some(clerse_protocol::ChangedFiles {
+        paths: vec!["/w/notes.md".into(), "/w/src/timeout.rs".into()],
+        shared: false,
+    });
     drawn(&model_of(&nodes), &ui_of((400., 260.)))
 }
 

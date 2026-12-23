@@ -1,5 +1,3 @@
-//! The commands that run on after their turn, as background shells (ADR 0029).
-
 use super::super::connection::Error;
 use super::super::images;
 use super::super::left::{Left, Stop as Ending};

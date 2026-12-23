@@ -2,7 +2,7 @@ use super::super::wire::{
     Answer, FileChange, Item, RateLimits, RequestId, ServerRequest, Status, ThreadEvent, Turn,
     goes_on,
 };
-use super::Routed;
+use super::{Message, Routed};
 use crate::drivers::rpc::AskNumber;
 use crate::drivers::rpc::inbox::Slot;
 use crate::drivers::rpc::link::Error;
@@ -25,6 +25,24 @@ impl OpenAsk {
             _ => None,
         }
     }
+
+    fn holds(&self, thread: &str, item: &str) -> bool {
+        let of = match &self.request {
+            ServerRequest::Command(a) => &a.item_id,
+            ServerRequest::Permissions(a) => &a.item_id,
+            ServerRequest::UserInput(a) => &a.item_id,
+            _ => return false,
+        };
+        self.from == thread && of == item && self.answer != Some(Answer::Allow)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Taken {
+    pub(super) asks: Vec<RequestId>,
+    pub(super) stop: Vec<(String, String)>,
+    pub(super) end: Option<Vec<RunningCommand>>,
+    pub(super) messages: Vec<Message>,
 }
 
 pub(super) fn edit<'a>(
@@ -50,7 +68,7 @@ pub(super) struct RunningCommand {
 }
 
 #[derive(Default)]
-pub(super) struct State {
+pub(in crate::drivers::codex) struct State {
     pub(super) threads: HashMap<String, Slot<Routed>>,
     pub(super) children: HashMap<String, String>,
     pub(super) asks: HashMap<AskNumber, OpenAsk>,
@@ -127,7 +145,94 @@ impl State {
         }
     }
 
-    pub(super) fn note(&mut self, thread_id: &str, event: &ThreadEvent) -> Vec<RequestId> {
+    pub(super) fn happened(&mut self, thread_id: &str, event: ThreadEvent) -> Taken {
+        let root = self.root(thread_id);
+        self.note_child(&root, &event);
+        let changed = match &event {
+            ThreadEvent::ItemStarted(Item::FileChange { id, changes, .. })
+            | ThreadEvent::PatchUpdated {
+                item_id: id,
+                changes,
+            } => (edit(&self.turns, thread_id, id) != Some(changes)).then(|| id.clone()),
+            _ => None,
+        };
+        let mut taken = Taken::default();
+        if let Some((running, asks)) = self.note(thread_id, &event) {
+            taken.asks = asks;
+            let running = running.into_iter().map(|c| c.item_id).collect();
+            (taken.messages).push(Message::TurnOver { end: None, running });
+        }
+        let again = changed.map(|item| self.ask_again(thread_id, &item));
+        if matches!(event, ThreadEvent::TurnStarted { .. }) {
+            self.starting.remove(thread_id);
+            if self.unfollowed(thread_id, &root) {
+                taken.stop.extend(self.stop(thread_id));
+            }
+        }
+        match event {
+            ThreadEvent::TurnCompleted(mut turn) => {
+                if turn.id.is_empty() {
+                    eprintln!("clerse-daemon: warn: codex: the end of a turn cannot be read");
+                }
+                if self.was_stopped(thread_id, &turn) {
+                    turn.status = Status::Interrupted;
+                }
+                if let Some(running) = self.turn_ended(thread_id, &root, &turn, &mut taken) {
+                    let end = Some(turn);
+                    (taken.messages).push(Message::TurnOver { end, running });
+                }
+            }
+            ThreadEvent::RequestResolved(id) => {
+                let gone = self.asks.extract_if(|_, ask| ask.id == id).next();
+                if let Some((number, ask)) = gone {
+                    let is_question = matches!(ask.request, ServerRequest::UserInput(_));
+                    let answer = ask.answer.filter(|_| is_question);
+                    let answer = answer.map(|answer| Message::Answered(number, answer));
+                    taken.messages.extend(answer);
+                    taken.messages.push(Message::AskGone(number));
+                }
+            }
+            event => taken.messages.push(Message::Event(event)),
+        }
+        for (old, new, request) in again.into_iter().flatten() {
+            taken.messages.insert(0, Message::AskGone(old));
+            taken.messages.push(Message::Ask(new, request));
+        }
+        taken
+    }
+
+    fn turn_ended(
+        &mut self,
+        thread_id: &str,
+        root: &str,
+        turn: &Turn,
+        taken: &mut Taken,
+    ) -> Option<Vec<String>> {
+        let (commands, unanswered) = self.end_turn(thread_id, turn)?;
+        taken.asks = unanswered;
+        if thread_id == root {
+            taken.stop = self.stop_all(root);
+        }
+        if turn.status == Status::Interrupted || self.left.contains(root) {
+            self.ends(thread_id, &commands);
+            taken.end = Some(commands).filter(|commands| !commands.is_empty());
+            return Some(Vec::new());
+        }
+        let running = commands.iter().map(|c| c.item_id.clone()).collect();
+        self.leave_running(thread_id, commands);
+        Some(running)
+    }
+
+    fn runs_on(&self, thread: &str, commands: Vec<RunningCommand>) -> Vec<RunningCommand> {
+        let held = |c: &RunningCommand| self.asks.values().any(|a| a.holds(thread, &c.item_id));
+        commands.into_iter().filter(|c| !held(c)).collect()
+    }
+
+    fn note(
+        &mut self,
+        thread_id: &str,
+        event: &ThreadEvent,
+    ) -> Option<(Vec<RunningCommand>, Vec<RequestId>)> {
         match event {
             ThreadEvent::TurnStarted { turn_id } => {
                 let turn = self.turns.entry(thread_id.to_owned()).or_default();
@@ -137,8 +242,9 @@ impl State {
                         ..RunningTurn::default()
                     };
                     let old = std::mem::replace(turn, new);
-                    self.leave_running(thread_id, old.commands);
-                    return self.take_asks(|ask| ask.from == thread_id);
+                    let running = self.runs_on(thread_id, old.commands);
+                    self.leave_running(thread_id, running.clone());
+                    return Some((running, self.take_asks(|ask| ask.from == thread_id)));
                 }
             }
             ThreadEvent::ItemStarted(Item::CommandExecution { id, process_id, .. }) => {
@@ -175,10 +281,10 @@ impl State {
             }
             _ => {}
         }
-        Vec::new()
+        None
     }
 
-    pub(super) fn ask_again(
+    fn ask_again(
         &mut self,
         thread_id: &str,
         item: &str,
@@ -261,7 +367,7 @@ impl State {
         end.status == Status::Unknown && running.is_some_and(|now| now.stopped && end.ends(&now.id))
     }
 
-    pub(super) fn end_turn(
+    fn end_turn(
         &mut self,
         thread_id: &str,
         end: &Turn,
@@ -270,7 +376,45 @@ impl State {
             return None;
         }
         let turn = self.turns.remove(thread_id);
+        let commands = self.runs_on(thread_id, turn.map(|t| t.commands).unwrap_or_default());
         let asks = self.take_asks(|ask| ask.from == thread_id);
-        Some((turn.map(|t| t.commands).unwrap_or_default(), asks))
+        Some((commands, asks))
+    }
+}
+
+#[cfg(test)]
+impl State {
+    pub(in crate::drivers::codex) fn route(
+        &mut self,
+        incoming: super::super::wire::Incoming,
+    ) -> Vec<Routed> {
+        use super::super::wire::Incoming;
+        let (thread_id, messages) = match incoming {
+            Incoming::Event { thread_id, event } => {
+                let messages = self.happened(&thread_id, event).messages;
+                (thread_id, messages)
+            }
+            Incoming::Request { id, request } => {
+                let Some(from) = request.thread_id().map(str::to_owned) else {
+                    return Vec::new();
+                };
+                let ask = AskNumber::next();
+                let open = OpenAsk {
+                    id,
+                    from: from.clone(),
+                    root: self.root(&from),
+                    request: request.clone(),
+                    answer: None,
+                };
+                self.asks.insert(ask, open);
+                (from, vec![Message::Ask(ask, request)])
+            }
+            _ => return Vec::new(),
+        };
+        let routed = |message| Routed {
+            thread_id: thread_id.clone(),
+            message,
+        };
+        messages.into_iter().map(routed).collect()
     }
 }

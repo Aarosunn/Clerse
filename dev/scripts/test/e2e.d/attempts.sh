@@ -62,7 +62,6 @@ wait_still
 full_screen "$chat0" || fail "the chat's arrows did not expand it"
 shot agents-closed
 
-# Retry: ADR 0024.
 agents_id=$(asked agents)
 resent_once() { nodes_ok "[.[] | select(.content.resend_of == $agents_id)] | length == 1"; }
 windows_before=$(ui_jq -c '[.windows[].id]')

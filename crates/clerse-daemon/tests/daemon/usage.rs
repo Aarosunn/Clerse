@@ -146,8 +146,6 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     );
 }
 
-/// Recorded (`tasks_chat`, `tasks_btw`): the total of a btw forked from a chat whose process lives is its
-/// own, without the chat's.
 #[tokio::test]
 async fn a_btw_of_a_live_chat_costs_what_it_spent_and_the_chat_what_it_did() {
     let env = Env::with_aside("tasks_chat", "tasks_btw", "").await;

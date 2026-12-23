@@ -17,7 +17,6 @@ pub enum Driver {
     #[default]
     Claude,
     Codex,
-    /// `agy`, over the Agent Client Protocol.
     Antigravity,
     #[serde(other)]
     Unknown,
@@ -71,14 +70,8 @@ impl Account {
 pub struct Capabilities {
     #[serde(deserialize_with = "crate::records::known_modes")]
     pub modes: Vec<PermissionMode>,
-    pub thinking: bool,
     pub plan: bool,
-    pub questions: bool,
     pub images: bool,
-    pub cost: bool,
-    /// Says what fills the context window, not only how full it is.
-    pub context_categories: bool,
-    pub live_output: bool,
     pub agents: bool,
     pub shells: bool,
     /// `aside.ask` and `chat.describe`.
@@ -106,7 +99,6 @@ pub struct UsageWindow {
     pub group: Option<String>,
     /// Fraction used, 0 to 1 (can pass 1).
     pub used: f64,
-    /// Absent when the CLI does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
 }
@@ -115,7 +107,6 @@ pub struct UsageWindow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountUsage {
     pub account_id: AccountId,
-    /// In the order the CLI first named them.
     pub windows: Vec<UsageWindow>,
     pub received_at: i64,
     /// Its CLI was asked again since, and did not say: the windows are the last known ones.
@@ -150,7 +141,7 @@ mod tests {
             cli_version: None,
             capabilities: Capabilities {
                 modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
-                thinking: true,
+                plan: true,
                 ..Default::default()
             },
             auto_asks: false,
@@ -189,12 +180,12 @@ mod tests {
 
         let newer: Account = serde_json::from_value(json!({
             "id": 3, "driver": "some_cli", "name": "X",
-            "capabilities": {"modes": ["auto", "careful"], "telepathy": true, "cost": true}
+            "capabilities": {"modes": ["auto", "careful"], "telepathy": true, "plan": true}
         }))
         .unwrap();
         assert_eq!(newer.driver, Driver::Unknown);
         assert_eq!(newer.capabilities.modes, [PermissionMode::Auto]);
-        assert!(newer.capabilities.cost && !newer.capabilities.thinking);
+        assert!(newer.capabilities.plan && !newer.capabilities.images);
         assert!(newer.models.is_empty());
     }
 

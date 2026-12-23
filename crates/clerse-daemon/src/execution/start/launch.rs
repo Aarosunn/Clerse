@@ -83,6 +83,8 @@ pub(super) fn new_turn(
         agents: TurnAgents::new(project, reply.id),
         calls: None,
         spawned: None,
+        changes: None,
+        found: None,
         app: app.clone(),
         project_id: project,
         chat_root,
@@ -143,6 +145,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     n.content.error = Some(msg);
     n.content.end = Some(EndReason::Internal);
     cancel_pending(&mut n.content);
+    reply::none_comes(&app, &mut n);
     end_thinking(&mut n.content, now_ms());
     n.content.finished_at = Some(now_ms().max(n.created_at));
     if let Err(e) = app.store.save_node(&n) {

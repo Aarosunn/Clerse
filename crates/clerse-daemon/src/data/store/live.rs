@@ -130,8 +130,6 @@ impl Store {
         &self.text_waits
     }
 
-    /// In memory until the next [`Self::save_live_text`] or `save_node`; a crash before that loses it
-    /// (ADR 0021). Appends in place, so a long reply is not copied for every token.
     pub fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
         self.grow(id, |live| match &mut live.text {
             Some(text) => text.push_str(delta),
@@ -406,27 +404,8 @@ mod tests {
             .unwrap();
         let mut btw = s.insert_aside(p, Some(reply.id), None, "why?").unwrap();
         let mut agent = Agent {
-            id: 0,
-            project_id: p,
-            chat_id: 0,
-            parent_node_id: reply.id,
-            parent_agent_id: None,
-            tool_call_id: "a".into(),
-            child_node_id: None,
             description: "x".into(),
-            agent_type: None,
-            model: None,
-            account_id: None,
-            effort: None,
-            status: AgentStatus::Running,
-            stuck: None,
-            asks_folder: false,
-            tool_call_count: 0,
-            recent_tools: vec![],
-            steps: vec![],
-            answer: None,
-            started_at: 1,
-            ended_at: None,
+            ..Agent::started(p, reply.id, "a", 1)
         };
         agent = s.save_agent(&agent, None).unwrap();
         let raw = rusqlite::Connection::open(&path).unwrap();

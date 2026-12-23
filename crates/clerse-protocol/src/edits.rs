@@ -3,7 +3,6 @@
 
 use crate::{NodeContent, PermissionOutcome, ToolCall, ToolKind, ToolStop};
 
-/// It draws no line of its own, so it stands between nothing.
 pub fn is_task_tool(name: &str) -> bool {
     matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet")
 }
@@ -18,7 +17,6 @@ fn edited(t: &ToolCall) -> Option<&str> {
 }
 
 impl ToolCall {
-    /// It ended without an error, and nobody refused it.
     pub fn applied(&self) -> bool {
         let outcome = self.permission.as_ref().map(|p| p.outcome);
         let refused = matches!(
@@ -80,7 +78,6 @@ impl NodeContent {
             .collect()
     }
 
-    /// Those of [`Self::edits_with`] that applied. One that did not is shown alone, with why.
     pub fn diff_of(&self, t: usize) -> Vec<usize> {
         if !self.tools.get(t).is_some_and(ToolCall::applied) {
             return vec![t];

@@ -197,7 +197,6 @@ impl gpui::Element for ZoomScope {
     ) -> (LayoutId, AnyElement) {
         let mut child = self.child.take().expect("laid out once");
         let rem = self.rem(window);
-        // What is kept (`gpui::kept`) asks here already whether the zoom moves.
         let id = self.with_glyphs(window, |w| {
             w.with_rem_size(Some(rem), |w| child.request_layout(w, cx))
         });
@@ -262,7 +261,6 @@ impl BranchTone {
     }
 }
 
-/// World units from the window's top, for a culled one (ADR 0002).
 pub type LastOffsets = Rc<RefCell<HashMap<Anchor, f32>>>;
 
 pub type RouteCache = Rc<RefCell<Option<(Vec<LinkSpec>, Vec<Rect>, Vec<Vec<RPoint>>)>>>;
@@ -311,7 +309,6 @@ fn paint_lines(
                     last.insert(key, y - j.from_rect.y);
                     y
                 }
-                // Anchor fallback (ADR 0002): a culled window has no probes.
                 None => match last.get(&key) {
                     Some(d) => j.from_rect.y + d,
                     None => j.from_rect.y + j.from_rect.h / 2.,
@@ -435,7 +432,6 @@ fn placed<S: Styled>(s: S, r: Rect) -> S {
     s.absolute().left(u(r.x)).top(u(r.y)).w(u(r.w)).h(u(r.h))
 }
 
-/// Not rendered again while nobody notifies it and its size stays (gpui `layer.rs`).
 fn window_view<V: gpui::Render>(e: &Entity<V>) -> AnyElement {
     let whole = StyleRefinement::default().size_full();
     AnyView::from(e.clone()).cached(whole).into_any_element()

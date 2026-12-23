@@ -402,7 +402,6 @@ impl Workbench {
         }
     }
 
-    /// The message each row of window `id`'s thread belongs to.
     fn nodes_of_rows(&self, id: WinId, body: &Body) -> Vec<Option<NodeId>> {
         match (&self.source, body) {
             (Source::Live(l), Body::Thread { items, .. }) => (0..items.len())
@@ -412,7 +411,6 @@ impl Workbench {
         }
     }
 
-    /// The rows of window `id`'s thread as they stand now.
     pub(super) fn rows_of(&self, id: WinId) -> Vec<RowId> {
         let win = self.scene.windows.iter().find(|w| w.id == id);
         match win.map(|w| &w.body) {
@@ -803,7 +801,6 @@ impl Workbench {
 }
 
 impl Workbench {
-    /// Asks for frames itself: a window off screen draws none.
     pub(crate) fn crumb_title(
         &self,
         window: &mut Window,

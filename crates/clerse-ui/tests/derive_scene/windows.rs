@@ -412,7 +412,7 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
                 data: None,
             },
             place: None,
-            call: None,
+            calls: vec![],
             created_at: 0,
             updated_at: 0,
         },
