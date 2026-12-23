@@ -158,7 +158,12 @@ fn enter_reaches_the_text_box_during_the_grace_period(cx: &mut TestAppContext) {
 }
 
 /// Click decision `key` on the canvas card that shows request `id`.
-fn click_decision_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str, key: &str) {
+pub(super) fn click_decision_of(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: &str,
+    key: &str,
+) {
     let sel = decision_of(wb, cx, id, key);
     click_on(cx, sel);
 }

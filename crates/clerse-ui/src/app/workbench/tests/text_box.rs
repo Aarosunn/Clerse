@@ -365,3 +365,40 @@ fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
         assert!(calls.iter().any(saved), "{calls:?}");
     }
 }
+
+/// Chats 1 and 4, with 1 selected.
+fn open_both(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_said(cx);
+    for (id, parent, role) in [(4, None, Role::User), (5, Some(4), Role::Assistant)] {
+        let node = node(id, parent, role);
+        let ev = Event::NodeCreated { node };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
+    }
+    assert_eq!(boxed(&wb, cx).0, Some(1));
+    (wb, cx)
+}
+
+/// O7: a picker belongs to the box it is on. A request selects another chat: the picker is closed, and
+/// the card there takes its answer.
+#[gpui::test]
+fn a_picker_closes_when_another_chat_gets_the_box(cx: &mut TestAppContext) {
+    use crate::app::ui_state::Menu;
+    for menu in [Menu::Model, Menu::Attach, Menu::Context] {
+        let (wb, cx) = open_both(cx);
+        wb.update_in(cx, |t, w, cx| t.open_menu(menu, w, cx));
+        draw(cx);
+        let open = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.controls.open);
+        assert_eq!(open(cx), Some((menu, 1)));
+        sent(&wb, cx);
+        let mut ask = permission("r2", 1);
+        ask.node_id = 5;
+        let ev = Event::ControlRequest(ask);
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
+        assert_eq!(boxed(&wb, cx).0, Some(4));
+        assert_eq!(open(cx), None);
+        super::requests::set_guard_clock(&wb, cx, 10);
+        super::requests::click_decision_of(&wb, cx, "r2", "y");
+        let calls = sent(&wb, cx);
+        assert_eq!(responses(&calls), [("r2".to_string(), Decision::Allow)]);
+    }
+}

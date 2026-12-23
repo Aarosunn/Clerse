@@ -1,7 +1,7 @@
 //! Model to scene: refresh, derive, follow the selection and sync the window entities.
 
 use super::*;
-use crate::app::ui_state::ComposerView;
+use crate::app::ui_state::{ComposerView, UiAction};
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::derive::{Scope, derive_changed};
@@ -547,6 +547,12 @@ impl Workbench {
             let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
             self.move_draft(box_at.map(line), cx);
             self.new_chat_back(cx);
+        }
+        // A popover stands on its line's box: with that gone nothing shows it, and it would still take
+        // the keys and the clicks.
+        let open = self.controls.open.map(|(_, line)| line);
+        if open.is_some_and(|line| self.composer_win != Some(line)) {
+            self.controls.apply(UiAction::Close);
         }
         self.input_win = box_at.filter(|_| coming.is_none());
         // A status pinned to a node (its turn) shows only in that node's window.
