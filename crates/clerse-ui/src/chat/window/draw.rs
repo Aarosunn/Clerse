@@ -228,7 +228,6 @@ impl ThreadWindow {
                 &w.title,
                 &word,
                 std::rc::Rc::new(self.emit_click(WinEvent::Minimise(id))),
-                None,
             );
             return outer.child(scaled(row.into_any_element()));
         }

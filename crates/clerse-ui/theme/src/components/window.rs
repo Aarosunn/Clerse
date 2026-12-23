@@ -633,7 +633,6 @@ impl RenderOnce for WindowFrame {
             tab_slot(
                 row.into_any_element(),
                 keep.max(0.) + pill_w + super::tab_row::ROW_CLEAR,
-                true,
             )
             .into_any_element()
         } else {

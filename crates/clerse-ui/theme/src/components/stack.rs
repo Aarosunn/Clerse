@@ -10,13 +10,7 @@ fn folded_pad_right(h: f32) -> f32 {
     f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h - 7.
 }
 
-pub fn minimised_view(
-    lead: TabLead,
-    title: &str,
-    meta: &str,
-    on_restore: ClickHandler,
-    on_close: Option<ClickHandler>,
-) -> Div {
+pub fn minimised_view(lead: TabLead, title: &str, meta: &str, on_restore: ClickHandler) -> Div {
     let tab_h = FOLD_TAB;
     let btn = |name: &'static str, i: Icon| {
         div()
@@ -58,11 +52,17 @@ pub fn minimised_view(
                         } else {
                             9.
                         })
-                        .children(tab_label(false, lead, title, Some(meta), None)),
+                        .children(tab_label_with(
+                            false,
+                            lead,
+                            (title, title_text(TYPE_LABEL, title).into_any_element()),
+                            Some(meta),
+                            None,
+                            false,
+                        )),
                 )
         })
         .child(btn("min-restore", Icon::Plus).on_click(move |e, w, cx| on_restore(e, w, cx)))
-        .children(on_close.map(|f| btn("min-close", Icon::X).on_click(move |e, w, cx| f(e, w, cx))))
 }
 
 pub fn section_fill() -> Div {

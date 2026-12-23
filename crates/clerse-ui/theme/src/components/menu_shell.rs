@@ -429,8 +429,8 @@ pub fn menu_side_row_lead(
     div().w_full().h(u(38.)).flex().items_center().child(r)
 }
 
-pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
-    let d = div()
+pub fn menu_sidebar_header(label: &str) -> Div {
+    div()
         .w_full()
         .h(u(29.))
         .pl(u(14.))
@@ -438,12 +438,7 @@ pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(label.to_string())));
-    if add {
-        d.child(icon(Icon::Plus, u(14.), color(TEXT_HINT)))
-    } else {
-        d
-    }
+        .child(text(TYPE_META, TEXT_HINT).child(SharedString::from(label.to_string())))
 }
 
 pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, lit: SideLit, grow: f32) -> Div {

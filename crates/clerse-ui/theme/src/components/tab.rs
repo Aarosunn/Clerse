@@ -392,22 +392,6 @@ pub(super) fn status_pill(pill: Pill, word: &str, size: PillSize) -> Div {
         )
 }
 
-pub(super) fn tab_label(
-    selected: bool,
-    lead: TabLead,
-    title: &str,
-    meta: Option<&str>,
-    pill: Option<Pill>,
-) -> Vec<AnyElement> {
-    let tsize = if selected {
-        TYPE_WINDOW_TITLE
-    } else {
-        TYPE_LABEL
-    };
-    let t = title_text(tsize, title).into_any_element();
-    tab_label_with(selected, lead, (title, t), meta, pill, false)
-}
-
 pub(super) fn tab_time(selected: bool, time: &str) -> Div {
     let (size, c) = if selected {
         (TYPE_TAB_PILL, TAB_TIME_ON_ACCENT)
@@ -504,14 +488,14 @@ fn plain_meta(meta: &str, selected: bool, clay: bool, hover: u32) -> Div {
 
 pub(super) const META_SHRINK: f32 = 1000.;
 
-pub(super) fn tab_slot(tab: AnyElement, keep: f32, fill: bool) -> Div {
+pub(super) fn tab_slot(tab: AnyElement, keep: f32) -> Div {
     div()
         .absolute()
         .top_0()
         .left_0()
         .right(u(keep))
         .flex()
-        .child(div().min_w_0().when(fill, |d| d.flex_1()).child(tab))
+        .child(div().min_w_0().flex_1().child(tab))
 }
 
 pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

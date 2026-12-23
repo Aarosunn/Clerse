@@ -385,7 +385,7 @@ pub fn wrenches(
             };
             let sel = format!("wrench-{key}-{n}");
             let label = tool_label(t);
-            let w = ui::tool_wrench(k, false)
+            let w = ui::tool_wrench(k)
                 .id(SharedString::from(sel.clone()))
                 .debug_selector(move || sel.clone());
             match (on.clone(), click) {

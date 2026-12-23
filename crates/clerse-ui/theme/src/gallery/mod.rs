@@ -109,7 +109,7 @@ fn selected_body() -> Div {
                     prose(TYPE_BODY)
                         .inlines(&said("Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on."))
                         .trail(Some(Trail::new(
-                            div().flex().child(tool_wrench(1., false)),
+                            div().flex().child(tool_wrench(1.)),
                             tool_wrenches_w(1, 1.),
                         ))),
                 )
