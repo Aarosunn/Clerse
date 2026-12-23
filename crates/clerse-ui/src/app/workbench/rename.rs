@@ -148,8 +148,33 @@ impl Workbench {
         })
     }
 
-    /// Close the open field: `typed` is the text to save, `None` cancels (Esc). A name the daemon
-    /// holds cannot be saved while it is away: the field stays, with what was typed.
+    /// A chat's or a branch's name that the daemon refused (the status says why) is in its field
+    /// again, once that is drawn and nothing else has the keys.
+    pub(crate) fn names_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = self.live_ref() else { return };
+        let Some((node, tab, name)) = l.model.names_back.first().cloned() else {
+            return;
+        };
+        if self.renaming.is_some() || l.model.mode != Mode::Normal || !self.on_canvas() {
+            return;
+        }
+        match tab {
+            true => self.start_rename(node as WinId, window, cx),
+            false => self.start_chat_rename(node, FieldAt::Crumb, window, cx),
+        }
+        let Some(f) = &self.renaming else { return };
+        f.input.update(cx, |i, cx| {
+            i.set_text(name);
+            cx.notify();
+        });
+        if let Some(l) = self.live_mut() {
+            l.model.names_back.remove(0);
+        }
+    }
+
+    /// Close the open field: `typed` is the text to save, `None` cancels (Esc). A chat's or a
+    /// branch's name waits for the daemon while it is away (`state::lost`). Any other that the daemon
+    /// holds cannot be saved then: the field stays, with what was typed.
     pub(crate) fn finish_rename(
         &mut self,
         typed: Option<String>,
@@ -159,10 +184,13 @@ impl Workbench {
         let Some(f) = &self.renaming else {
             return;
         };
-        let own = matches!(f.key, TitleKey::File(_));
+        let waits = matches!(
+            f.key,
+            TitleKey::File(_) | TitleKey::Chat(_) | TitleKey::Branch(_)
+        );
         let new = f.r.clone().finish(typed.as_deref()).is_some();
         if new
-            && !own
+            && !waits
             && let Some(l) = self.live_ref()
             && !l.model.connected
             && l.title_key.values().any(|k| *k == f.key)
@@ -182,6 +210,7 @@ impl Workbench {
         let Some(f) = self.renaming.take() else {
             return;
         };
+        self.kept.changed = true;
         // A window closed under the field no longer has the key: nothing to name.
         let key = f.key;
         if let Some(t) = f.r.finish(typed.as_deref())

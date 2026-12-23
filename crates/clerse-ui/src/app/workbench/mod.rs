@@ -751,6 +751,7 @@ impl Render for Workbench {
             self.sync(cx);
         }
         self.shown_edit_back(window, cx);
+        self.names_back(window, cx);
         self.unsent_back(window, cx);
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
