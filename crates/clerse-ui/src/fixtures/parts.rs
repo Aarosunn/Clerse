@@ -198,6 +198,7 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
         key: (*key).into(),
         label: (*label).into(),
         short: None,
+        tip: None,
         primary: i == 0,
         picked: None,
     };

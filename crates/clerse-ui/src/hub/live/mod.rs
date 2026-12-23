@@ -46,8 +46,9 @@ use serde_json::{Value, json};
 
 use crate::canvas::scene::{CodeLang, DiffKind, DiffLine, Dot};
 use crate::derive::{
-    agent_name, always_label, ask_details, ask_files, by_agent, file_count, input_beside,
-    option_text, other_ask, plain_line, plain_text, str_of, target, threads, title_of,
+    agent_name, always_covers, always_label, ask_details, ask_files, by_agent, file_count,
+    input_beside, option_text, other_ask, plain_line, plain_text, str_of, target, threads,
+    title_of,
 };
 use crate::hub::model::*;
 use crate::state::questions;

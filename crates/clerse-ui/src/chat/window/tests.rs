@@ -725,11 +725,12 @@ impl gpui::Render for Ask {
 }
 
 /// An "always" says how far it reaches where a line of the card has room for that, else its tooltip does.
+/// A tip of its own is there at any width.
 #[gpui::test]
 fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::{PermOption, PermissionCard};
     let label = "always allow mcp__docs__search in this project";
-    let mut drawn = |w: f32| {
+    let mut drawn = |w: f32, own: Option<&str>| {
         let mut win = one_turn(WindowKind::Chat);
         win.rect.w = w;
         let Body::Thread { items, .. } = &mut win.body else {
@@ -739,6 +740,7 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
             key: "a".into(),
             label: label.into(),
             short: Some("always allow mcp__docs__search".into()),
+            tip: own.map(String::from),
             primary: false,
             picked: None,
         };
@@ -760,13 +762,16 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(600));
         cx.run_until_parked();
-        let tip = found(cx, format!("text-tip: {label}")).is_some();
+        let tip = found(cx, format!("text-tip: {}", own.unwrap_or(label))).is_some();
         (f32::from(button.size.width), tip)
     };
-    let (narrow, tip) = drawn(390.);
+    let (narrow, tip) = drawn(390., None);
     assert!(tip, "the tooltip has the whole");
-    let (wide, tip) = drawn(860.);
+    let (wide, tip) = drawn(860., None);
     assert!(!tip, "the button has it");
+    for width in [390., 860.] {
+        assert!(drawn(width, Some("any command")).1, "{width}");
+    }
     assert!(narrow < wide, "{narrow} {wide}");
 }
 

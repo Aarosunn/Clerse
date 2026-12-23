@@ -1020,6 +1020,8 @@ pub struct PermOption {
     pub label: String,
     /// Stands for `label` on a card too narrow for it, whose tooltip then has the whole.
     pub short: Option<String>,
+    /// What the button's tooltip says, on a card of any width; it begins with `label`.
+    pub tip: Option<String>,
     /// The highlighted default.
     pub primary: bool,
     /// Whether it is ticked, where several can be.

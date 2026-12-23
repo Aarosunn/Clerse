@@ -282,6 +282,10 @@ fn every_file_of_an_edit_ask_is_named() {
 /// Claude's input says what its card shows, and what it says beside the change is a line of its own.
 #[test]
 fn a_claude_card_says_what_its_edit_does() {
+    let covers = |tool: &str| {
+        let req = request("r1", 1, 4, tool, json!({}));
+        crate::derive::always_covers(&req).unwrap()
+    };
     let input = json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"});
     let card = ask_card(request("r1", 1, 4, "Edit", input));
     assert_eq!(
@@ -292,18 +296,21 @@ fn a_claude_card_says_what_its_edit_does() {
         panic!("{:?}", card.files)
     };
     assert_eq!((file.path.as_str(), file.rows.len()), ("a.rs", 2));
-    assert!(card.details.is_empty());
+    assert_eq!(card.details, [covers("Edit")]);
     let input =
         json!({"file_path": "a.rs", "old_string": "x", "new_string": "y", "replace_all": true});
     let all = ask_card(request("r1", 1, 4, "Edit", input));
     assert_eq!(
         all.details,
-        ["in every place of the file that has this text"]
+        [
+            "in every place of the file that has this text",
+            &covers("Edit")
+        ]
     );
     let input = json!({"notebook_path": "a.ipynb", "cell_id": "c1", "edit_mode": "delete"});
     let cell = ask_card(request("r1", 1, 4, "NotebookEdit", input));
     assert_eq!(cell.command, "a.ipynb");
-    assert_eq!(cell.details, ["delete: cell c1"]);
+    assert_eq!(cell.details, ["delete: cell c1", &covers("NotebookEdit")]);
     let labels: Vec<_> = card.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(
         labels,
@@ -314,6 +321,41 @@ fn a_claude_card_says_what_its_edit_does() {
             "defer"
         ]
     );
+}
+
+/// The button is short; what it opens is on the card, all of it: no part of the command narrows the rule.
+#[test]
+fn a_claude_card_says_how_far_an_always_reaches() {
+    let reach = "in all its chats and by their agents, until removed in the Hub";
+    for (tool, input, covers) in [
+        (
+            "Bash",
+            json!({"command": "ls"}),
+            "any command, also outside its folder",
+        ),
+        (
+            "Edit",
+            json!({"file_path": "/a", "old_string": "a", "new_string": "b"}),
+            "any file, also outside its folder",
+        ),
+        (
+            "mcp__docs__search",
+            json!({"q": "x"}),
+            "whatever it is asked",
+        ),
+    ] {
+        let says = format!("always allow {tool} in this project: {covers}, {reach}");
+        let req = request("r1", 1, 4, tool, input);
+        let card = ask_card(req.clone());
+        assert_eq!(card.details, std::slice::from_ref(&says));
+        let button = card.options.iter().find(|o| o.key == "a").unwrap();
+        assert_eq!(button.tip, Some(says));
+        let once = clerse_protocol::Allow::Once;
+        assert_eq!(
+            ask_card(PermissionRequest { allow: once, ..req }).details,
+            [""; 0]
+        );
+    }
 }
 
 /// An "always" would not keep it from asking again: the card has none, and says whose rule asks.

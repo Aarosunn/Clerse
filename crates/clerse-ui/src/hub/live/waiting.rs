@@ -281,6 +281,7 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
 fn details(r: &PermissionRequest) -> Vec<String> {
     let mut lines = ask_details(r);
     lines.splice(..0, r.agent_id.map(|_| by_agent(None)));
+    lines.extend(always_covers(r));
     match kind(r) {
         Kind::Url if r.driver == Driver::Claude => lines.extend(input_beside(&r.input, &["url"])),
         Kind::Search if r.driver == Driver::Claude => {
@@ -425,7 +426,10 @@ fn buttons(r: &PermissionRequest) -> Vec<Btn> {
         v.push(btn("y", "allow once", BtnStyle::Raised));
     }
     if !limited(r) && r.allow.takes(Decision::AllowAlways) {
-        v.push(btn("a", &always_label(r).0, BtnStyle::Ghost));
+        v.push(Btn {
+            tip: always_covers(r),
+            ..btn("a", &always_label(r).0, BtnStyle::Ghost)
+        });
     }
     v.push(btn("n", "deny", BtnStyle::Ghost));
     v.push(btn("N", "deny, say why", BtnStyle::Ghost));

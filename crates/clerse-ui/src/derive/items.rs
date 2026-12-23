@@ -166,6 +166,26 @@ pub(crate) fn always_label(req: &PermissionRequest) -> (String, Option<String>) 
     }
 }
 
+/// How far the "always" of a request of Claude's reaches beside what its button says: the rule is for the
+/// whole tool, whatever this request is about. Another CLI's says it in its details (ADR 0029).
+pub(crate) fn always_covers(req: &PermissionRequest) -> Option<String> {
+    let has_one = req.allow.takes(clerse_protocol::Decision::AllowAlways);
+    if req.driver != Driver::Claude || !has_one {
+        return None;
+    }
+    let what = match req.kind {
+        ToolKind::Command => "any command, also outside its folder",
+        ToolKind::Edit | ToolKind::Read | ToolKind::Search => "any file, also outside its folder",
+        ToolKind::Web => "any page or search",
+        ToolKind::Agent => "any agent",
+        ToolKind::Question | ToolKind::Other => "whatever it is asked",
+    };
+    Some(format!(
+        "{}: {what}, in all its chats and by their agents, until removed in the Hub",
+        always_label(req).0
+    ))
+}
+
 /// An option of a question with what picking it means, if that is said.
 pub(crate) fn option_text((label, means): &(String, String)) -> String {
     match means.trim() {
@@ -191,6 +211,7 @@ pub(super) fn card(
         key: key.into(),
         label: label.into(),
         short: None,
+        tip: None,
         primary,
         picked: None,
     };
@@ -205,6 +226,8 @@ pub(super) fn card(
         by_agent(agent.filter(|name| !name.is_empty()))
     });
     details.splice(..0, asker);
+    let covers = always_covers(req);
+    details.extend(covers.clone());
     if (req.driver, req.kind) == (Driver::Claude, ToolKind::Command) {
         let words = str_of(&req.input, "description");
         details.extend((!words.is_empty()).then(|| plain_line(&format!("{who} says: {words}"))));
@@ -311,6 +334,7 @@ pub(super) fn card(
     let (always, short) = always_label(req);
     let always = PermOption {
         short,
+        tip: covers,
         ..opt("a", &always, false)
     };
     let deny_why = format!("deny and tell {who} why");
@@ -927,7 +951,11 @@ mod tests {
         let request = ask(Driver::Claude, ToolKind::Command, said);
         assert_eq!(
             card(&Model::new("/p"), &request, true, false, &Clock::at(0)).details,
-            ["a\u{fffd}b", "Claude says: List \u{fffd}all"]
+            [
+                "a\u{fffd}b".into(),
+                always_covers(&request).unwrap(),
+                "Claude says: List \u{fffd}all".into()
+            ]
         );
         let options = serde_json::json!([
             { "label": "A", "description": "keeps\u{202e} it" }, { "label": "B" }]);

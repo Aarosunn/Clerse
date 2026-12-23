@@ -416,7 +416,8 @@ fn e_shows_what_an_edit_changes() {
     let open = open_row(&w).1;
     assert!(!open.code.change);
     assert_eq!(open.code.lines[0].last().unwrap().text, "\u{fffd}y.rs");
-    assert_eq!(open.details, ["does not say what it changes"]);
+    let covers = crate::derive::always_covers(&l.pending[0]).unwrap();
+    assert_eq!(open.details, ["does not say what it changes", &covers]);
 }
 
 /// The code box lays a request out by the parts it knows; the others are said under it.
@@ -425,6 +426,7 @@ fn a_request_of_claudes_says_all_of_its_input() {
     let mut l = asks();
     let mut open = |tool: &str, input: Value| {
         l.pending = vec![req("a", 2, 4, tool, input)];
+        l.pending[0].allow = clerse_protocol::Allow::Once;
         let o = open_row(&waiting_of(&l, &opened(&l))).1;
         let text = |line: &Vec<Tok>| line.iter().map(|t| t.text.as_str()).collect::<String>();
         let code: Vec<_> = o.code.lines.iter().map(text).collect();
