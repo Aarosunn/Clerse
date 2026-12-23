@@ -182,7 +182,7 @@ impl RenderOnce for ModelPicker {
             )
             .with_priority(2),
         );
-        (div().relative().min_w_0().flex())
+        (div().relative().min_w_0())
             .child(self.anchor)
             .children(backdrop)
             .child(marker)

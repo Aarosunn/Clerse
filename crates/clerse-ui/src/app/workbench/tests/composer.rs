@@ -2146,6 +2146,34 @@ fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
     let whole = "text-tip: Fable 5.2 \u{b7} Work account of the Berlin team";
     assert!(super::tips::hover_shows(cx, "composer-model", whole));
     wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
+    cx.run_until_parked();
+    assert_eq!(at(cx, "composer-model-name"), name, "under the open picker");
+    assert_eq!(at(cx, "composer-send"), send);
     let whole = "text-tip: Work account of the Berlin team";
     assert!(super::tips::hover_shows(cx, "picker-account-1", whole));
+}
+
+/// The picker opens over the name of the model: neither the name nor the send button moves.
+#[gpui::test]
+fn the_open_picker_leaves_the_name_and_send_where_they_were(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    // "Opus 5.5" and "Opus 5.5 High" keep their width, "Opus 5.5 Medium" may give way.
+    for level in [None, Some(PickAt::Level(2)), Some(PickAt::Level(1))] {
+        pick_model(&wb, cx, 0, PickAt::Model(1));
+        if let Some(level) = level {
+            pick_model(&wb, cx, 0, level);
+        }
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            ["composer-model", "composer-model-name", "composer-send"]
+                .map(|s| cx.debug_bounds(s).expect(s))
+        };
+        let before = at(cx);
+        wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("picker-panel").is_some());
+        assert_eq!(at(cx), before, "{level:?}");
+        cx.simulate_keystrokes("escape");
+    }
 }
