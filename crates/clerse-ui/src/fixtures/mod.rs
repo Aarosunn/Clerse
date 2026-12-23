@@ -160,8 +160,6 @@ pub const DEV: &[&str] = &[
 ];
 
 pub const MENU: &[&str] = &[
-    "menu-1",
-    "misc-7",
     "hub-sidebar",
     "hub-sidebar-icons",
     "hub-sidebar-field",

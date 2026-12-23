@@ -178,22 +178,37 @@ pub fn text_len<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
     runs.iter().map(|r| r.text.len()).sum()
 }
 
+struct OpenList {
+    ordered: bool,
+    start: u64,
+    items: Vec<ListItem>,
+}
+
+struct OpenCode {
+    lang: Option<String>,
+    text: String,
+}
+
+#[derive(Default)]
+struct OpenTable {
+    in_head: bool,
+    header: Row,
+    rows: Vec<Row>,
+    row: Row,
+}
+
 #[derive(Default)]
 struct Builder {
     cols: Vec<Vec<Block>>,
-    /// (ordered, start, finished items). Parallel to the items being built in `cols`.
-    lists: Vec<(bool, u64, Vec<ListItem>)>,
+    lists: Vec<OpenList>,
     tasks: Vec<Option<bool>>,
     inl: Vec<Inline>,
     bold: u32,
     italic: u32,
     strike: u32,
     link: Vec<String>,
-    /// (language, text so far)
-    code: Option<(Option<String>, String)>,
-    /// (header, rows, row being read)
-    table: Option<(Row, Vec<Row>, Row)>,
-    in_head: bool,
+    code: Option<OpenCode>,
+    table: Option<OpenTable>,
 }
 
 impl Builder {
@@ -232,11 +247,11 @@ impl Builder {
     }
 
     fn event(&mut self, ev: Event) {
-        if let Some((_, buf)) = &mut self.code {
+        if let Some(code) = &mut self.code {
             match ev {
-                Event::Text(t) => buf.push_str(&t),
+                Event::Text(t) => code.text.push_str(&t),
                 Event::End(TagEnd::CodeBlock) => {
-                    if let Some((lang, text)) = self.code.take() {
+                    if let Some(OpenCode { lang, text }) = self.code.take() {
                         self.push_block(Block::CodeBlock { lang, text });
                     }
                 }
@@ -276,8 +291,11 @@ impl Builder {
             }
             Tag::List(start) => {
                 self.flush();
-                self.lists
-                    .push((start.is_some(), start.unwrap_or(1), vec![]));
+                self.lists.push(OpenList {
+                    ordered: start.is_some(),
+                    start: start.unwrap_or(1),
+                    items: vec![],
+                });
             }
             Tag::Item => {
                 self.flush();
@@ -294,14 +312,23 @@ impl Builder {
                         .map(str::to_string),
                     CodeBlockKind::Indented => None,
                 };
-                self.code = Some((lang, String::new()));
+                self.code = Some(OpenCode {
+                    lang,
+                    text: String::new(),
+                });
             }
             Tag::Table(_) => {
                 self.flush();
-                self.table = Some((vec![], vec![], vec![]));
+                self.table = Some(OpenTable::default());
             }
-            Tag::TableHead => self.in_head = true,
+            Tag::TableHead => self.in_head(true),
             _ => {}
+        }
+    }
+
+    fn in_head(&mut self, on: bool) {
+        if let Some(t) = &mut self.table {
+            t.in_head = on;
         }
     }
 
@@ -332,11 +359,16 @@ impl Builder {
                 let blocks = self.cols.pop().unwrap_or_default();
                 let task = self.tasks.pop().flatten();
                 if let Some(l) = self.lists.last_mut() {
-                    l.2.push(ListItem { task, blocks });
+                    l.items.push(ListItem { task, blocks });
                 }
             }
             TagEnd::List(_) => {
-                if let Some((ordered, start, items)) = self.lists.pop() {
+                if let Some(OpenList {
+                    ordered,
+                    start,
+                    items,
+                }) = self.lists.pop()
+                {
                     self.push_block(Block::List {
                         ordered,
                         start,
@@ -346,22 +378,19 @@ impl Builder {
             }
             TagEnd::TableCell => {
                 let cell = std::mem::take(&mut self.inl);
-                if let Some((head, _, row)) = &mut self.table {
-                    if self.in_head {
-                        head.push(cell);
-                    } else {
-                        row.push(cell);
-                    }
+                if let Some(t) = &mut self.table {
+                    let row = if t.in_head { &mut t.header } else { &mut t.row };
+                    row.push(cell);
                 }
             }
-            TagEnd::TableHead => self.in_head = false,
+            TagEnd::TableHead => self.in_head(false),
             TagEnd::TableRow => {
-                if let Some((_, rows, row)) = &mut self.table {
-                    rows.push(std::mem::take(row));
+                if let Some(t) = &mut self.table {
+                    t.rows.push(std::mem::take(&mut t.row));
                 }
             }
             TagEnd::Table => {
-                if let Some((header, rows, _)) = self.table.take() {
+                if let Some(OpenTable { header, rows, .. }) = self.table.take() {
                     self.push_block(Block::Table { header, rows });
                 }
             }
@@ -377,10 +406,7 @@ impl Builder {
 
     fn close(mut self) -> Vec<Block> {
         self.flush();
-        while self.cols.len() > 1 {
-            let inner = self.cols.pop().unwrap_or_default();
-            self.push_block(Block::Quote(inner));
-        }
+        debug_assert!(self.cols.len() <= 1, "each block that starts also ends");
         self.cols.pop().unwrap_or_default()
     }
 }
@@ -429,7 +455,121 @@ fn close(text: &str) -> (String, Vec<usize>) {
         return (s, fresh);
     }
     let (head, para) = text.split_at(tail.min(text.len()));
-    (format!("{head}{}", close_inline(para)), fresh)
+    let para = without_open_link(para);
+    (format!("{head}{}", close_inline(&para)), fresh)
+}
+
+/// `[text](htt`, a link still being written, is `text`; so is that of a picture.
+fn without_open_link(p: &str) -> Cow<'_, str> {
+    let b = p.as_bytes();
+    let mut open = vec![];
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' => {
+                let run = fence_len(&p[i..], '`');
+                let after = i + run;
+                let Some(end) = code_end(&p[after..], run) else {
+                    break;
+                };
+                i = after + end;
+                continue;
+            }
+            b'[' => open.push(i),
+            b']' => {
+                let from = open.pop().filter(|_| b.get(i + 1) == Some(&b'('));
+                if let Some(from) = from
+                    && let Address::Open = address(&p[i + 2..])
+                {
+                    let before = &p[..from];
+                    let before = before.strip_suffix('!').unwrap_or(before);
+                    return format!("{before}{}", &p[from + 1..i]).into();
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    p.into()
+}
+
+/// Where the code ends that a run of `run` backticks began.
+fn code_end(p: &str, run: usize) -> Option<usize> {
+    let mut i = 0;
+    while let Some(at) = p[i..].find('`') {
+        let n = fence_len(&p[i + at..], '`');
+        i += at + n;
+        if n == run {
+            return Some(i);
+        }
+    }
+    None
+}
+
+enum Address {
+    Open,
+    /// How long it is, with its `)`.
+    Whole(usize),
+    /// What stands there makes no link.
+    No,
+}
+
+/// `text` begins behind the `(` of a link. CommonMark: an address without blanks, or in `<>`, and a
+/// title in quotes or brackets may follow it.
+fn address(text: &str) -> Address {
+    let ends = |s: &str, end: char| {
+        let mut escaped = false;
+        s.find(|c| {
+            let is = c == end && !escaped;
+            escaped = c == '\\' && !escaped;
+            is
+        })
+    };
+    let whole = |rest: &str| match rest.chars().next() {
+        None => Address::Open,
+        Some(')') => Address::Whole(text.len() - rest.len() + 1),
+        Some(_) => Address::No,
+    };
+    let to = text.trim_start();
+    let after = if let Some(inner) = to.strip_prefix('<') {
+        match ends(inner, '>') {
+            Some(at) => &inner[at + 1..],
+            None if inner.contains('\n') => return Address::No,
+            None => return Address::Open,
+        }
+    } else {
+        let (mut depth, mut escaped) = (0, false);
+        let end = to.find(|c: char| {
+            let plain = !std::mem::take(&mut escaped);
+            match c {
+                '\\' => escaped = plain,
+                '(' if plain => depth += 1,
+                ')' if plain && depth == 0 => return true,
+                ')' if plain => depth -= 1,
+                _ => return c.is_whitespace(),
+            }
+            false
+        });
+        match end {
+            Some(at) => &to[at..],
+            None => return Address::Open,
+        }
+    };
+    let title = after.trim_start();
+    let close = match title.chars().next() {
+        Some(quote @ ('"' | '\'')) => quote,
+        Some('(') => ')',
+        _ => return whole(title),
+    };
+    if title.len() == after.len() {
+        return Address::No;
+    }
+    let inner = &title[1..];
+    match ends(inner, close) {
+        Some(at) => whole(inner[at + 1..].trim_start()),
+        None => Address::Open,
+    }
 }
 
 fn fence_len(s: &str, c: char) -> usize {
@@ -457,6 +597,13 @@ fn close_inline(p: &str) -> String {
     let mut i = 0;
     while i < n {
         let c = cs[i];
+        if code.is_none() && cs[i..].starts_with(&[']', '(']) {
+            let rest: String = cs[i + 2..].iter().collect();
+            if let Address::Whole(len) = address(&rest) {
+                i += 2 + rest[..len].chars().count();
+                continue;
+            }
+        }
         if !matches!(c, '`' | '*' | '_' | '~') {
             i += 1;
             continue;

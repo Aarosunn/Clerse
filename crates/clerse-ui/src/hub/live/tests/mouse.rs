@@ -17,10 +17,6 @@ fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
 
 #[test]
 fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_waiting() {
-    assert_eq!(KeyBtn::of("y"), Some(KeyBtn::Allow));
-    assert_eq!(KeyBtn::of("a"), Some(KeyBtn::Always));
-    assert_eq!(KeyBtn::of("n"), Some(KeyBtn::Deny));
-    assert_eq!(KeyBtn::of("N"), Some(KeyBtn::Why));
     let mut l = three();
     l.pending
         .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));

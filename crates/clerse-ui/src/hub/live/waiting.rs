@@ -347,17 +347,17 @@ fn project_name(cx: &Ctx, r: &PermissionRequest) -> String {
 fn buttons(r: &PermissionRequest) -> Vec<Btn> {
     let mut v = vec![];
     if !limited(r) && r.allow.takes(Decision::Allow) {
-        v.push(btn("y", "allow once", BtnStyle::Raised));
+        v.push(btn(KeyBtn::Allow, "allow once", BtnStyle::Raised));
     }
     if !limited(r) && r.allow.takes(Decision::AllowAlways) {
         v.push(Btn {
             tip: always_covers(r),
-            ..btn("a", &always_label(r).0, BtnStyle::Ghost)
+            ..btn(KeyBtn::Always, &always_label(r).0, BtnStyle::Ghost)
         });
     }
-    v.push(btn("n", "deny", BtnStyle::Ghost));
-    v.push(btn("N", "deny, say why", BtnStyle::Ghost));
-    v.push(btn("↵", "open thread", BtnStyle::Ghost));
+    v.push(btn(KeyBtn::Deny, "deny", BtnStyle::Ghost));
+    v.push(btn(KeyBtn::Why, "deny, say why", BtnStyle::Ghost));
+    v.push(btn(KeyBtn::Enter, "open thread", BtnStyle::Ghost));
     v
 }
 
@@ -431,7 +431,7 @@ pub(super) fn waiting_sheet(cx: &Ctx) -> Waiting {
     Waiting {
         title: s("Waiting"),
         count: (n > 0).then_some(n as u32),
-        keys_hint: hint("?", "keys"),
+        keys_hint: hint(KeyBtn::Keys, "keys"),
         rows,
         empty: (n == 0).then(|| s("Nothing waiting")),
         say: st.toast.clone(),

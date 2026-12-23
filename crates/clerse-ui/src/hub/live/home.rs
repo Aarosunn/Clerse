@@ -7,7 +7,7 @@ pub(super) fn screen(cx: &Ctx, cur: bool) -> Screen {
         location: location_label(cx.live, cx.view),
         position: format!("{} of {}", pos.map_or(0, |i| i + 1), cx.shown.len()),
         extra: extras(cx),
-        hints: vec![hint("?", "keys")],
+        hints: vec![hint(KeyBtn::Keys, "keys")],
     };
     Screen {
         shell: shell(cx, status),
@@ -23,8 +23,6 @@ pub(super) fn shell(cx: &Ctx, status: StatusLine) -> Shell {
                 text: f.clone(),
                 typing: cx.s.editing == Editing::Filter,
             }),
-            search_key: None,
-            live: 0,
         },
         sidebar: sidebar(cx),
         status,

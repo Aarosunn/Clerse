@@ -27,7 +27,6 @@ fn btns(what: &str, bs: &[Btn]) -> Result<(), String> {
     }
     for b in bs {
         filled(what, &b.label)?;
-        filled(what, &b.key)?;
     }
     Ok(())
 }
@@ -220,11 +219,8 @@ impl MenuScene {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        match (&self.screen, &self.overlay, self.backdrop) {
-            (Some(_), None, Backdrop::None)
-            | (None, Some(_), Backdrop::Menu1)
-            | (Some(_), Some(_), Backdrop::Live) => {}
-            _ => return Err("a scene is a screen, or an overlay over a backdrop".into()),
+        if self.screen.is_none() && self.overlay.is_none() {
+            return Err("a scene is a screen, an overlay or both".into());
         }
         let c = self.cursors();
         let nothing = match &self.overlay {

@@ -16,17 +16,10 @@ pub enum KeyBtn {
 }
 
 impl KeyBtn {
-    pub fn of(keycap: &str) -> Option<Self> {
-        match keycap {
-            "↵" => Some(Self::Enter),
-            "y" => Some(Self::Allow),
-            "a" => Some(Self::Always),
-            "n" => Some(Self::Deny),
-            "N" => Some(Self::Why),
-            "c" => Some(Self::Copy),
-            "e" => Some(Self::Expand),
-            "?" => Some(Self::Keys),
-            _ => None,
+    pub fn cap(self) -> &'static str {
+        match self {
+            Self::Enter => "↵",
+            _ => self.key(),
         }
     }
 
