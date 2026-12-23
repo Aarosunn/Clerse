@@ -1,4 +1,5 @@
 use crate::harness::{Client, Env, clerse_now, last_stdin, setting, sid_of, spawns};
+use crate::resend::last_argv;
 use clerse_daemon::{Config, start};
 use clerse_protocol::{Event, NodeStatus};
 use serde_json::json;
@@ -830,10 +831,4 @@ async fn a_branch_at_the_first_message_cut_loose_by_clear_keeps_its_process() {
     assert!(nodes.iter().any(|n| n.id == branch && n.is_chat()));
     c.turn(reply, "go on").await;
     assert_eq!(spawns(&env), before, "the same process");
-}
-
-fn last_argv(env: &Env) -> String {
-    let log = env.log();
-    let argv = log.lines().rfind(|l| l.starts_with("argv "));
-    argv.unwrap().to_owned()
 }
