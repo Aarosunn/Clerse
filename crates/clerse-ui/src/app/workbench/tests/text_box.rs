@@ -365,3 +365,173 @@ fn what_is_typed_after_new_note_is_in_the_note(cx: &mut TestAppContext) {
         assert!(calls.iter().any(saved), "{calls:?}");
     }
 }
+
+/// Chats 1 and 4, with 1 selected.
+fn open_both(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = open_said(cx);
+    for (id, parent, role) in [(4, None, Role::User), (5, Some(4), Role::Assistant)] {
+        let node = node(id, parent, role);
+        let ev = Event::NodeCreated { node };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
+    }
+    assert_eq!(boxed(&wb, cx).0, Some(1));
+    (wb, cx)
+}
+
+/// O7: a picker belongs to the box it is on. A request selects another chat: the picker is closed, and
+/// the card there takes its answer.
+#[gpui::test]
+fn a_picker_closes_when_another_chat_gets_the_box(cx: &mut TestAppContext) {
+    use crate::app::ui_state::Menu;
+    for menu in [Menu::Model, Menu::Attach, Menu::Context] {
+        let (wb, cx) = open_both(cx);
+        wb.update_in(cx, |t, w, cx| t.open_menu(menu, w, cx));
+        draw(cx);
+        let open = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.controls.open);
+        assert_eq!(open(cx), Some((menu, 1)));
+        sent(&wb, cx);
+        let mut ask = permission("r2", 1);
+        ask.node_id = 5;
+        let ev = Event::ControlRequest(ask);
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(ev)));
+        assert_eq!(boxed(&wb, cx).0, Some(4));
+        assert_eq!(open(cx), None);
+        super::requests::set_guard_clock(&wb, cx, 10);
+        super::requests::click_decision_of(&wb, cx, "r2", "y");
+        let calls = sent(&wb, cx);
+        assert_eq!(responses(&calls), [("r2".to_string(), Decision::Allow)]);
+    }
+}
+
+/// While the branch is on its way, what is typed for it shows where the box was. The text that was
+/// there is back when the user goes back to it.
+#[gpui::test]
+fn what_is_typed_for_a_branch_on_its_way_can_be_seen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    let shown = |cx: &mut VisualTestContext, win: WinId| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            let draft = t.windows[&win].read(cx).draft.clone();
+            draft.map(|d| d.to_string())
+        })
+    };
+    // Most daemons answer at once: nothing changes before the first key.
+    assert_eq!(shown(cx, 1), Some("old".into()));
+    cx.simulate_input(" now");
+    assert_eq!(shown(cx, 1), Some(format!("{ASKED} now")));
+    click_on(cx, "box-1");
+    assert_eq!(boxed(&wb, cx).1, "old");
+    answer(&wb, cx, &made, Ok(json!(new_line(5, Some(1)))));
+    assert_eq!(shown(cx, 5), Some(format!("{ASKED} now")));
+}
+
+/// A file `name` on the disk.
+fn a_file(dir: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
+    let path = dir.path().join(name);
+    std::fs::write(&path, "one").unwrap();
+    path
+}
+
+fn files_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Vec<String> {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let files = match t.composer_win == Some(win) {
+            true => &t.live_ref().unwrap().model.attachments[..],
+            false => t.drafts.get(&win).map_or(&[][..], |d| &d.files),
+        };
+        files.iter().map(|f| f.name.clone()).collect()
+    })
+}
+
+/// O2: files dropped on a chat are in that chat's box, whichever was selected, also while a branch is
+/// on its way.
+#[gpui::test]
+fn dropped_files_are_in_the_box_of_the_chat_they_fell_on(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    for (on, other, branch) in [(4, 1, false), (1, 4, true)] {
+        let (wb, cx) = open_both(cx);
+        if branch {
+            branch_asked(&wb, cx);
+        }
+        let dropped = WinEvent::DropFiles(on, vec![a_file(&dir, "a.txt")]);
+        wb.update_in(cx, |t, w, cx| t.win_event(dropped, w, cx));
+        assert_eq!(boxed(&wb, cx).0, Some(on));
+        assert_eq!(files_of(&wb, cx, on), ["a.txt"]);
+        assert_eq!(files_of(&wb, cx, other), [""; 0]);
+    }
+}
+
+/// O3: the file picker is open for a while: what it brings is for the chat that asked.
+#[gpui::test]
+fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    let picked = |cx: &mut VisualTestContext, names: &[&str], images_only| {
+        let paths: Vec<_> = names.iter().map(|n| a_file(&dir, n)).collect();
+        wb.update_in(cx, |t, w, cx| {
+            t.attach_for(Some(1), &paths, images_only, w, cx)
+        });
+    };
+    picked(cx, &["a.txt"], false);
+    wb.update_in(cx, |t, w, cx| t.type_in(4, w, cx));
+    cx.simulate_input("other");
+    picked(cx, &["a.txt", "b.txt"], false);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"], "each once");
+    picked(cx, &["c.txt"], true);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(status.contains("c.txt: not an image"), "{status}");
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt", "b.txt"]);
+    assert_eq!(files_of(&wb, cx, 4), [""; 0]);
+    assert_eq!(boxed(&wb, cx), (Some(4), "other".into(), 5));
+}
+
+/// Q7: a message sent before its branch was there runs on what the branch runs on, with its files: the
+/// same call as one sent in the branch, also when the user is elsewhere by then.
+#[gpui::test]
+fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = a_file(&dir, "a.txt");
+    let mut head = new_line(5, Some(1));
+    head.account_id = 2;
+    head.content.model = Some("opus".into());
+    head.content.effort = Some("high".into());
+    let mut send = |there: bool, leave: bool| {
+        let (wb, cx) = open_said(cx);
+        let made = branch_asked(&wb, cx);
+        if there {
+            answer(&wb, cx, &made, Ok(json!(head.clone())));
+        }
+        cx.simulate_input(" now");
+        let files = std::slice::from_ref(&file);
+        wb.update_in(cx, |t, w, cx| t.attach_paths(files, false, w, cx));
+        cx.simulate_keystrokes("enter");
+        if leave {
+            click_on(cx, "box-1");
+        }
+        if !there {
+            assert_eq!(sent(&wb, cx), []);
+            answer(&wb, cx, &made, Ok(json!(head.clone())));
+        }
+        let mut calls = sent(&wb, cx);
+        calls.retain(|c| matches!(c, Call::TurnSend { .. }));
+        calls
+    };
+    let at_once = send(true, false);
+    let [
+        Call::TurnSend {
+            options,
+            attachments,
+            ..
+        },
+    ] = &at_once[..]
+    else {
+        panic!("{at_once:?}")
+    };
+    assert_eq!(options.model.as_deref(), Some("opus"));
+    assert_eq!(options.effort.as_deref(), Some("high"));
+    assert_eq!(options.account_id, Some(2));
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(send(false, false), at_once);
+    assert_eq!(send(false, true), at_once);
+}

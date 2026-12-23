@@ -9,9 +9,9 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 mod window;
-#[cfg(test)]
-pub(super) use window::WINDOW_CHILDREN;
 use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
+#[cfg(test)]
+pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP};
 
 /// A CLI session replaced by `chat.clear` and scheduled for transcript deletion after the 7-day
 /// retention window.

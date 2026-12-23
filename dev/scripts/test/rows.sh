@@ -430,8 +430,14 @@ s_M65() { # terminal-only command: said not supported, never sent
   [ "$(user_count)" = "$n" ] || { fail "/vim was sent as a turn"; return 1; }
   live_shot rows/M65-note.png
   # Leave the box empty: the app keeps unsent text over its own restart (ADR 0036). Before the Escape, which leaves the box.
-  keys -M ctrl a -m ctrl -k BackSpace -s 200 -k Escape -s 200
+  until_ok 5 box_kept /vim || { fail "/vim is not in the file of unsent text"; return 1; }
+  keys -M ctrl a -m ctrl -k BackSpace -s 200
+  until_ok 5 box_not_kept /vim || { fail "/vim is still in the box after BackSpace"; return 1; }
+  keys -k Escape -s 200
 }
+# What the box holds is in the app's file of unsent text within a second or so.
+box_kept() { grep -qsF -- "$1" "$CLERSE_DATA_DIR"/unsent/*/unsent.json; }
+box_not_kept() { ! box_kept "$1"; }
 s_M56() { # the mode pill switches auto and bypass; the daemon stores each (P16)
   local c=$(chat) m
   pointer_start

@@ -202,6 +202,21 @@ impl Workbench {
         }
     }
 
+    /// Where in window `win` the text of message `node` is drawn: its bubble, not a `/clear` divider
+    /// above it that belongs to the same node.
+    pub(super) fn item_to_edit(&self, win: WinId, node: NodeId) -> Option<usize> {
+        let l = self.live_ref()?;
+        let w = self.scene.windows.iter().find(|w| w.id == win)?;
+        let Body::Thread { items, .. } = &w.body else {
+            return None;
+        };
+        // A reply in pieces: its last, where its whole text goes while edited.
+        (0..items.len()).rev().find(|&i| {
+            matches!(items[i], Item::User { .. } | Item::Assistant { .. })
+                && l.node_of_item.get(&(win, i)) == Some(&node)
+        })
+    }
+
     /// Open the editor of message `node` again with `text`. False: another one is open, or the
     /// message is not drawn.
     pub(super) fn editor_back(
@@ -215,8 +230,9 @@ impl Workbench {
         let Some(l) = self.live_ref().filter(|_| self.msg_edit.is_none()) else {
             return false;
         };
-        let mut drawn = l.node_of_item.iter();
-        let Some((&(win, _), _)) = drawn.find(|(_, n)| **n == node) else {
+        let mut drawn = l.node_of_item.iter().filter(|(_, n)| **n == node);
+        let Some((&(win, _), _)) = drawn.find(|((w, _), _)| self.item_to_edit(*w, node).is_some())
+        else {
             return false;
         };
         let old = l.editable(node, mode).unwrap_or_default();

@@ -493,6 +493,25 @@ fn a_question_that_takes_several_answers_waits_for_enter() {
     assert_eq!(answers(&calls), json!({"Which?": null}));
 }
 
+/// M3: own words the user took off again are not in the field of the next question.
+#[test]
+fn words_taken_off_one_question_are_not_for_the_next() {
+    let input = json!({"questions": [
+        {"question": "Which?", "multiSelect": true, "options": [{"label": "A"}]},
+        {"question": "And?", "options": [{"label": "B"}]},
+    ]});
+    let mut m = model();
+    let ask = permission("q", "AskUserQuestion", input);
+    m.apply(Event::ControlRequest(ask));
+    m.answer_in_words("q", 0, "mine");
+    // The tick off the words, one on "A", then Done.
+    assert!(press(&mut m, &["2", "1", "enter"]).is_empty());
+    assert_eq!(m.question_index(), 1);
+    press(&mut m, &["2"]);
+    assert!(m.own_words);
+    assert_eq!(m.take_lost_reason("q"), None);
+}
+
 /// A form of Antigravity's: what need not be answered has a row of its own for that.
 #[test]
 fn an_optional_question_can_be_left_empty() {

@@ -354,6 +354,7 @@ pub fn paste_text(st: &mut MenuState, text: &str) -> bool {
     let line = line.chars().filter(|c| !c.is_control());
     match st.editing {
         Editing::None => return false,
+        Editing::Spill => super::waiting::spill_paste(st, line),
         field => field_text(st, field).extend(line),
     }
     true

@@ -497,7 +497,11 @@ impl Workbench {
         // no observer and a sync would go undrawn: the update runs right after it.)
         cx.observe_in(&input, window, |t, _, w, cx| {
             t.kept.changed = true;
-            t.slash_update(w, cx)
+            t.slash_update(w, cx);
+            // The text of a window on its way is drawn as another window's (`typed_for_coming`).
+            if (t.live_ref()).is_some_and(|l| l.model.coming.typing().is_some()) {
+                t.sync(cx);
+            }
         })
         .detach();
         let input_focus = input.read(cx).focus.clone();
@@ -846,6 +850,8 @@ impl Render for Workbench {
                     POPOVER
                 } else if menu_shown {
                     "Menu"
+                } else if (self.live_ref()).is_some_and(|l| l.model.mode == Mode::Modal) {
+                    crate::app::ASKED_CONTEXT
                 } else {
                     CONTEXT
                 },

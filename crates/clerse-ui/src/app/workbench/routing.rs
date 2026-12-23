@@ -30,6 +30,7 @@ impl Workbench {
         };
         l.sync_guard();
         let shown = l.model.selected;
+        let in_path = l.model.mode == Mode::AddProject;
         let menu = l.model.view == View::Menu;
         // The guard protects the card on screen; the menu has none. A held decision key in
         // Waiting would answer one request after another, a held `d` archive row after row:
@@ -40,13 +41,12 @@ impl Workbench {
             // Stop answers no card: the guard against a stray decision key does not hold it back.
             // A held number would answer all the questions a reply left with the same one.
             let digit = key.len() == 1 && key.as_bytes()[0].is_ascii_digit();
-            // Enter answers a question, but on any other card it goes to the text box: dropped,
-            // the text typed after it would land on the card.
-            let to_text = key == "enter"
-                && !held
+            // `i`, and Enter on what is no question, go to the text box: dropped, the text typed
+            // after it would land on the card.
+            let to_text = !held
                 && l.model
                     .front()
-                    .is_some_and(|r| !crate::state::is_question(r));
+                    .is_some_and(|r| key == "i" || key == "enter" && !crate::state::is_question(r));
             // With the keys sheet open a key only closes that.
             held && digit
                 || l.model.mode == Mode::Modal
@@ -56,7 +56,8 @@ impl Workbench {
                     && (held || l.guard.blocks(l.now_ms()))
         };
         // A key that would answer the card, had it the keys.
-        let decision = matches!(key, "y" | "a" | "n" | "d" | "r" | "1" | "2" | "3");
+        let decision =
+            matches!(key, "y" | "a" | "n" | "d" | "r" | "enter" | " ") || key.parse::<u8>().is_ok();
         if blocked {
             if !menu && decision {
                 l.model.status = JUST_CAME.into();
@@ -91,7 +92,7 @@ impl Workbench {
             l.model.menu.narrow = menu_narrow(window);
         }
         // Keys that do nothing to the card, wherever it is.
-        let beside = matches!(key, "ctrl-c" | "tab" | "c" | "?")
+        let beside = matches!(key, "ctrl-c" | "tab" | "c" | "?" | "i")
             || key == "enter" && asked == Some(false)
             || key == "escape";
         if !menu && asked.is_some() && !beside && !self.card_ready(window, cx) {
@@ -127,10 +128,11 @@ impl Workbench {
         if (self.live_mut()).is_some_and(|l| std::mem::take(&mut l.model.own_words)) {
             self.start_perm_reply(None, window, cx);
         }
-        // The key only brought the card on screen: the pause starts when it is seen.
+        // The key only brought the card on screen, or closed the path field before it: the pause
+        // starts when it is seen.
         if let Some(l) = self.live_mut()
             && l.model.mode == Mode::Modal
-            && l.model.selected != shown
+            && (l.model.selected != shown || in_path)
         {
             l.restart_guard();
         }
@@ -404,6 +406,8 @@ impl Workbench {
                 window.focus(&path_input.read(cx).focus.clone());
             }
             Mode::Normal if in_input || in_path => window.focus(&canvas),
+            // The path field closed before a card that waits.
+            Mode::Modal if in_path => window.focus(&canvas),
             _ => {}
         }
         let open_later = crate::hub::live::open_timer(&mut l.model.menu);
@@ -430,10 +434,12 @@ impl Workbench {
         .detach();
     }
 
-    /// Enter / i on the canvas: live mode asks the model (it may answer a question card instead).
+    /// Enter / i on the canvas: live mode asks the model. Where a card has the keys they do not come
+    /// here ([`crate::app::ASKED_CONTEXT`]); one that came since the last frame gets an `i`, which
+    /// answers nothing.
     pub(crate) fn focus_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.live_ref().is_some() {
-            self.model_key("enter", false, window, cx);
+            self.model_key("i", false, window, cx);
             return;
         }
         let f = self.input.read(cx).focus.clone();
@@ -664,6 +670,10 @@ impl Workbench {
         // Handled here, the keystroke is not also typed into the box it may have just focused.
         if self.g3_key(&key, window, cx) {
             return cx.stop_propagation();
+        }
+        // The binding of these did so (see [`Self::focus_composer`]).
+        if self.on_canvas() && matches!(key.as_str(), "enter" | "i") {
+            cx.stop_propagation();
         }
         if !self.model_key(&key, e.is_held, window, cx)
             && let Some(l) = self.live_mut()

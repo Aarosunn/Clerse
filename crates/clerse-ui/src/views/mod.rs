@@ -201,6 +201,9 @@ impl Workbench {
                 cx.notify();
             }
         }
+        // The next app knows a note's text as ours by what is in the kept file: after a crash it would
+        // take one that is not there for another window's.
+        self.keep_now(cx);
     }
 
     /// A window made its first note editor: if it is the new empty note, the keyboard goes there.

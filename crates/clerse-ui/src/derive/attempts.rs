@@ -24,7 +24,7 @@ pub(crate) struct AttemptGroups {
 impl AttemptGroups {
     /// Group `nodes` (`index`: id to position). An attempt whose first one is not loaded, or that
     /// is not beside it, counts as a message of its own.
-    pub(crate) fn new(nodes: &[Node], index: &HashMap<NodeId, usize>) -> Self {
+    pub(crate) fn new(nodes: &[Node], index: &IdMap<NodeId, usize>) -> Self {
         let mut members: HashMap<NodeId, Vec<usize>> = HashMap::new();
         for (i, n) in nodes.iter().enumerate() {
             let first = (n.content.resend_of)

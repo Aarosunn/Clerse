@@ -202,7 +202,7 @@ impl Heights {
         if self.basis != Some(basis) {
             return;
         }
-        if let Some(i) = self.keys.iter().position(|k| *k == key) {
+        if let Some(i) = self.place(key) {
             let (Height::Laid(h) | Height::Scaled(h) | Height::Stale(h) | Height::Guess(h)) =
                 &mut self.rows[i];
             *h += by;
@@ -214,8 +214,17 @@ impl Heights {
 
     /// How tall message `key` is, in px, as last laid out or guessed.
     pub fn px_of(&self, key: RowId) -> Option<f32> {
-        let i = self.keys.iter().position(|k| *k == key)?;
-        Some(self.rows[i].px())
+        Some(self.px_at(self.place(key)?))
+    }
+
+    /// [`Self::px_of`] message `i`.
+    pub fn px_at(&self, i: usize) -> f32 {
+        self.rows.get(i).map_or(0., |r| r.px())
+    }
+
+    /// Where message `key` stands: looked for from the end, where a reply grows.
+    fn place(&self, key: RowId) -> Option<usize> {
+        self.keys.iter().rposition(|k| *k == key)
     }
 
     /// Message `key` was laid out `h` px tall by `basis`.
@@ -223,7 +232,7 @@ impl Heights {
         if self.basis != Some(basis) {
             return;
         }
-        if let Some(i) = self.keys.iter().position(|k| *k == key) {
+        if let Some(i) = self.place(key) {
             self.rows[i] = Height::Laid(h);
             if in_list && let Some(d) = self.drawn.get_mut(i) {
                 *d = h;

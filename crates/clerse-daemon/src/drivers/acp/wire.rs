@@ -166,7 +166,8 @@ fn update(mut params: Value) -> Option<Incoming> {
         "usage_update" => Update::Usage {
             used: u["used"].as_u64()?,
             size: u["size"].as_u64(),
-            turn: serde_json::from_value(u["_meta"]["antigravity"]["turnUsage"].take())
+            // By reference: `take` needs the index that panics when `_meta` is no object.
+            turn: Usage::deserialize(&u["_meta"]["antigravity"]["turnUsage"])
                 .ok()
                 .and_then(Usage::tokens),
         },

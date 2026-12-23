@@ -60,17 +60,22 @@ pub const POPOVER: &str = "Popover";
 /// Key context of the workbench root.
 pub const CONTEXT: &str = "Canvas";
 
+/// The same while a request has the keys: Enter and `i` come to the view's key handler, which knows
+/// a held key from a press.
+pub const ASKED_CONTEXT: &str = "Canvas Asked";
+
 /// Canvas keys. Letters live in "Canvas && !TextInput", so they never fire while the
 /// composer's input has focus: typed text reaches the input through the IME path instead.
 pub fn bind_keys(cx: &mut App) {
     let canvas = Some("Canvas && !TextInput");
+    let write = Some("Canvas && !TextInput && !Asked");
     let text = Some(input::CONTEXT);
     let note = Some(note::NOTE_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("j", SelectNext, canvas),
         KeyBinding::new("k", SelectPrev, canvas),
-        KeyBinding::new("enter", FocusComposer, canvas),
-        KeyBinding::new("i", FocusComposer, canvas),
+        KeyBinding::new("enter", FocusComposer, write),
+        KeyBinding::new("i", FocusComposer, write),
         KeyBinding::new("h", PanLeft, canvas),
         KeyBinding::new("l", PanRight, canvas),
         KeyBinding::new("left", PanLeft, canvas),

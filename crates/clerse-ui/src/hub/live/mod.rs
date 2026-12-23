@@ -79,6 +79,7 @@ use parts::*;
 use settings::*;
 pub use settings::{
     SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
+    rules_changed,
 };
 use sidebar::*;
 pub use sidebar::{collection_deleted, collection_refused, name_refused};
@@ -338,6 +339,15 @@ impl MenuState {
             text: text.into(),
             serial: self.serial(),
         });
+    }
+
+    /// The answers that wait for their undo window to pass, in words.
+    pub fn held_answers(&self) -> Option<String> {
+        match &self.held[..] {
+            [] => None,
+            [h] => Some(format!("your answer to {}", name(&h.request, None))),
+            all => Some(format!("{} answers", all.len())),
+        }
     }
 
     /// The words of [`Self::spill`] once nobody types on; `shown`: the Hub is.

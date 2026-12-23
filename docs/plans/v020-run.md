@@ -28,7 +28,7 @@ Drop order if time runs out: Antigravity base, competitor comparison, `spawn_age
 | 2 | Features (P) and drivers (D) | 22 | Every P and D row merged with its proof |
 | 3 | First benchmark | 23, 02:00-04:00 | v0.1.0 and new build measured back to back |
 | 4 | Feel (V), speed (S), hardening (H) | 23 | Targets met or floor proven; every finding fixed or listed |
-| 5 | Cleanup (C) | 23 evening | Whole-repo review applied, full suite green |
+| 5 | Cleanup (C) | 23 evening | Whole-repo review applied, full suite green; strict senior review after Lauren Tan (owner, 22 Dec 23:14): no comment that excuses code, each excused fault fixed or listed in UNSETTLED.md, a test keeps such comments out |
 | 6 | Final numbers and evidence (E) | 24, 02:00-08:00 | Evidence page ready, state file `status: DONE` |
 
 ## Work

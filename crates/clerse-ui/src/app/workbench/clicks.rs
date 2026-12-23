@@ -668,6 +668,8 @@ impl Workbench {
                 if self.scene.selected != Some(id) {
                     self.click_window(id, None, cx);
                 }
+                self.leave_coming(cx);
+                self.refresh(cx);
                 self.attach_paths(&paths, false, window, cx);
             }
             WinEvent::PermReplyBack(_) => self.cancel_perm_reply(window, cx),

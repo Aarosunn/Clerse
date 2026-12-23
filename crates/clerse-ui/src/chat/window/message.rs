@@ -245,7 +245,7 @@ impl ThreadWindow {
                     })
                     .when_some(column, |d, c| d.w(u(c)))
                     // Its time keeps the room it has under a reply that shows.
-                    .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+                    .when(rows::time_of(&self.turn_times, i).is_some(), |d| {
                         let [_, below] = ui::hidden_reply_margins(after_bubble);
                         d.mb(u(below + turn_time_room(big).0))
                     })
@@ -497,7 +497,7 @@ impl ThreadWindow {
                     .child(probe(&self.anchors, Anchor::Msg(id, i))),
             );
         }
-        if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
+        if let Some(t) = rows::time_of(&self.turn_times, i) {
             let hover = match self.rows.ids().get(i).copied() {
                 Some(k) if self.hover.shown() == Some(k) => TurnHover::On,
                 Some(k) if self.hover.leaving() == Some(k) => TurnHover::Leaving,
@@ -567,7 +567,7 @@ impl ThreadWindow {
                 |d| d.mt(u(PERM_UNDER_TOOL - item_gap(big))),
             )
             // A finished turn's time keeps its room under the reply.
-            .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+            .when(rows::time_of(&self.turn_times, i).is_some(), |d| {
                 d.pb(u(turn_time_room(big).0))
             })
             .when(self.pulled == Some(i), |d| d.opacity(PULLED_OPACITY))

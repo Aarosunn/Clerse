@@ -75,6 +75,7 @@ impl Model {
                 self.status = "edit cancelled: you moved to another thread".into();
             }
             self.selected = Some(id);
+            self.opened_on = Default::default();
             self.followed = None;
             self.named = None;
             self.front_moved();
@@ -308,8 +309,10 @@ impl Model {
         self.front_request() == Some(id)
     }
 
+    /// The card takes the keys. Not from the path field: that one keeps them, and gives them to the
+    /// card when it closes (`set_mode`).
     pub(super) fn enter_modal(&mut self) {
-        if self.mode != Mode::Modal {
+        if !matches!(self.mode, Mode::Modal | Mode::AddProject) {
             self.prev_mode = self.mode;
             self.mode = Mode::Modal;
         }

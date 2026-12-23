@@ -4,8 +4,8 @@ use super::*;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
-    AgentStatus, AllowRule, Aside, EndReason, FolderAnswered, FolderChoice, Node, NodeStatus,
-    PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolKind,
+    AgentStatus, AllowRule, Aside, Compaction, EndReason, FolderAnswered, FolderChoice, Node,
+    NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolKind,
 };
 use proptest::prelude::*;
 
@@ -75,6 +75,59 @@ fn a_change_makes_the_rows_of_its_own_chat(cx: &mut TestAppContext) {
     }
 }
 
+/// However long the chat is, a word more of a reply reads that reply only, and so does what comes
+/// with each call to the model: the other messages are neither parsed again nor compared with what was
+/// parsed of them.
+#[gpui::test]
+fn a_word_more_reads_its_own_reply(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    for turns in [2, 200] {
+        let mut m = many(1);
+        let last = turns * 2;
+        let nodes: Vec<_> = (1..=last)
+            .map(|id| {
+                let role = [Role::Assistant, Role::User][(id % 2) as usize];
+                let mut n = node(id, (id > 1).then_some(id - 1), role);
+                n.content.text = "Some words of a message.\n".repeat(20);
+                n
+            })
+            .collect();
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+        m.nodes[last as usize - 1].status = NodeStatus::Streaming;
+        let said = m.nodes[last as usize - 1].content.text.len();
+        let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+        cx.run_until_parked();
+        for _ in 0..3 {
+            draw(cx);
+        }
+        let fill = |tokens| Event::ContextFill {
+            node_id: last,
+            tokens,
+        };
+        let compaction = Event::Compaction {
+            node_id: last,
+            index: 0,
+            compaction: Compaction {
+                finished_at: Some(1),
+                ..Default::default()
+            },
+        };
+        let changes = [
+            delta(last, "more"),
+            fill(1000),
+            delta(last, " words"),
+            compaction,
+            fill(500),
+        ];
+        for ev in changes {
+            let what = format!("{turns} turns, {ev:?}");
+            let did = work(&wb, cx, ev);
+            assert_eq!((did.derives, did.windows), (1, 1), "{what}");
+            assert!(did.read < said + 20, "{what}: {did:?}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------- random events
 
 const CHATS: i64 = 4;
@@ -82,7 +135,7 @@ const CHATS: i64 = 4;
 const AGENT: i64 = 10;
 /// A message of the first agent's own chat.
 const INNER: i64 = 900;
-const KINDS: usize = 31;
+const KINDS: usize = 33;
 
 /// Four chats, each with a branch beside it, one docked on a message and a message with two attempts.
 /// The third is closed; the fourth was cut loose from the first one's branch. An agent and a shell
@@ -351,6 +404,22 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
             (s.chat_id, s.parent_node_id, s.tool_call_id) = (c * 100 + 1, from, call);
             Event::ShellUpdated { shell: s }
         }
+        30 => Event::ContextFill {
+            node_id: reply,
+            tokens: 1000 * (1 + k as u64),
+        },
+        31 => Event::Compaction {
+            node_id: reply,
+            index: k as u32 % 2,
+            compaction: Compaction {
+                started_at: now,
+                finished_at: (k > 3).then_some(now),
+                failed: k == 9,
+                before_tokens: Some(9000),
+                after_tokens: (k > 5).then_some(2000),
+                ..Default::default()
+            },
+        },
         _ => Event::Error {
             node_id: (k > 2).then_some(reply),
             message: words,
@@ -382,7 +451,9 @@ fn what_an_agent_does_touches_its_chat() {
         ..permission("r", 1)
     };
     let asked = Event::ControlRequest(asks);
-    assert_eq!(m.touches(&asked), Some(vec![1]));
+    // Its chat, the reply that waits for it, and its own.
+    let touches = Some(vec![1, 4, INNER]);
+    assert_eq!(m.touches(&asked), touches);
     m.apply(asked);
     let answered = Event::PermissionResolved {
         request_id: "r".into(),
@@ -395,7 +466,7 @@ fn what_an_agent_does_touches_its_chat() {
         resolved_at: None,
         message: None,
     };
-    assert_eq!(m.touches(&answered), Some(vec![1]));
+    assert_eq!(m.touches(&answered), touches);
     assert_eq!(
         m.touches(&delta(INNER, "word")),
         Some(vec![4]),
@@ -463,6 +534,111 @@ fn a_chat_closed_and_opened_again_goes_and_comes_back() {
     }
 }
 
+/// A step: the kind of event (or what else happens), what it is about and what it brings (`event`),
+/// and how much later than the one before it comes, in ms.
+type Step = (usize, (i64, i64, i64), i64);
+
+/// `ev` comes. Each reply it is heard in is among the messages it touches: else its window would be
+/// kept, and go on saying that nothing comes.
+fn comes(l: &mut Live, ev: Event, now: i64) {
+    let heard = |l: &Live| -> HashMap<NodeId, Option<i64>> {
+        let nodes = l.model.nodes.iter();
+        nodes.map(|n| (n.id, l.model.heard_at(n.id))).collect()
+    };
+    let (touches, before, what) = (l.model.touches(&ev), heard(l), format!("{ev:?}"));
+    l.on_incoming_at(Incoming::msg(ServerMsg::event(ev)), now);
+    let Some(touches) = touches else { return };
+    for (id, at) in heard(l) {
+        let same = before.get(&id).copied().flatten() == at;
+        assert!(
+            same || touches.contains(&id),
+            "heard in {id}, touches {touches:?}: {what}"
+        );
+    }
+}
+
+/// Takes the steps, and compares what is made after each with a whole derive.
+fn play(steps: Vec<Step>) {
+    let mut l = chats();
+    let mut now = 1_000_000;
+    l.take_change();
+    let d = derive_changed(&l.model, &l.ui, now, &Scope::All);
+    (l.win_of_node, l.daemon_window) = (d.win_of_node, d.daemon_window);
+    for (kind, what, later) in steps {
+        now += later;
+        let (c, i, k) = what;
+        match kind {
+            kind if kind < KINDS => {
+                let ev = event(&l, kind, what, now);
+                comes(&mut l, ev, now);
+            }
+            // More text: most of what comes.
+            KINDS => {
+                let ev = event(&l, 3, what, now);
+                comes(&mut l, ev, now);
+            }
+            // The user does something.
+            n if n == KINDS + 1 => {
+                l.model.select(Some(c * 100 + i));
+                l.model.mode =
+                    [crate::state::Mode::Normal, crate::state::Mode::Insert][k as usize % 2];
+                l.dirty = true;
+            }
+            n if n == KINDS + 2 => {
+                l.ui.dock_pick.insert(c * 100 + 3, c * 100 + 7);
+                l.ui.context_open = Some((c * 100 + 1) as WinId);
+                l.dirty = true;
+            }
+            // Time goes by.
+            _ => l.touch([]),
+        }
+        let Some(scope) = l.take_change() else {
+            continue;
+        };
+        let d = derive_changed(&l.model, &l.ui, now, &scope);
+        assert_whole(&d, &l.model, &l.ui, now);
+        (l.win_of_node, l.daemon_window) = (d.win_of_node, d.daemon_window);
+    }
+}
+
+/// An agent of reply 104 does something. The first message of its chat was deleted, so 104 stands in
+/// a chat of another name; its window says all the same no more that nothing came for five minutes.
+/// The random test below found it.
+#[test]
+fn an_agent_is_heard_in_a_chat_whose_first_message_is_gone() {
+    let deleted = (2, (1, 1, 0), 833);
+    let new_chat = |later| (0, (0, 1, 0), later);
+    let comes_back = (1, (1, 4, 2), 6_625);
+    let of_the_agent = (28, (1, 1, 0), 0);
+    let quiet = new_chat(323_643);
+    play(vec![
+        deleted,
+        new_chat(285),
+        new_chat(13_614),
+        comes_back,
+        quiet,
+        of_the_agent,
+    ]);
+}
+
+/// What an agent under another one asks stops the replies above both.
+#[test]
+fn an_agents_request_touches_the_replies_above_it() {
+    let mut l = chats();
+    let mut under = side::agent(AGENT + 1, INNER, "Under");
+    under.parent_agent_id = Some(AGENT);
+    for agent in [side::agent(AGENT, 4, "Outer"), under] {
+        l.model.apply(Event::AgentUpdated { agent });
+    }
+    let asks = PermissionRequest {
+        node_id: INNER + 1,
+        agent_id: Some(AGENT + 1),
+        ..permission("r", 1)
+    };
+    let touches = l.model.touches(&Event::ControlRequest(asks));
+    assert_eq!(touches, Some(vec![1, INNER, 4, INNER + 1]));
+}
+
 proptest! {
     /// Whatever the daemon says and whenever: what is made of the changed chats and the kept windows
     /// is what is made of everything.
@@ -474,42 +650,6 @@ proptest! {
             1..40,
         ),
     ) {
-        let mut l = chats();
-        let mut now = 1_000_000;
-        l.take_change();
-        let d = derive_changed(&l.model, &l.ui, now, &Scope::All);
-        (l.win_of_node, l.daemon_window) = (d.win_of_node, d.daemon_window);
-        for (kind, what, later) in steps {
-            now += later;
-            let (c, i, k) = what;
-            match kind {
-                kind if kind < KINDS => {
-                    let ev = event(&l, kind, what, now);
-                    l.on_incoming_at(Incoming::msg(ServerMsg::event(ev)), now);
-                }
-                // More text: most of what comes.
-                KINDS => {
-                    let ev = event(&l, 3, what, now);
-                    l.on_incoming_at(Incoming::msg(ServerMsg::event(ev)), now);
-                }
-                // The user does something.
-                n if n == KINDS + 1 => {
-                    l.model.select(Some(c * 100 + i));
-                    l.model.mode = [crate::state::Mode::Normal, crate::state::Mode::Insert][k as usize % 2];
-                    l.dirty = true;
-                }
-                n if n == KINDS + 2 => {
-                    l.ui.dock_pick.insert(c * 100 + 3, c * 100 + 7);
-                    l.ui.context_open = Some((c * 100 + 1) as WinId);
-                    l.dirty = true;
-                }
-                // Time goes by.
-                _ => l.touch([]),
-            }
-            let Some(scope) = l.take_change() else { continue };
-            let d = derive_changed(&l.model, &l.ui, now, &scope);
-            assert_whole(&d, &l.model, &l.ui, now);
-            (l.win_of_node, l.daemon_window) = (d.win_of_node, d.daemon_window);
-        }
+        play(steps);
     }
 }

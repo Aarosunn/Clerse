@@ -1,10 +1,11 @@
 //! Model to scene: refresh, derive, follow the selection and sync the window entities.
 
 use super::*;
-use crate::app::ui_state::ComposerView;
+use crate::app::ui_state::{ComposerView, UiAction};
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::derive::{Scope, derive_changed};
+use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::SectionLayout;
 
@@ -269,7 +270,7 @@ impl Workbench {
         scene.inbox = l.model.permissions.len() as u32;
         // "Moved" is a different message, not a different item index: folding tool lines
         // shifts the indices under a cursor that has not moved.
-        let at = |m: &HashMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
+        let at = |m: &IdMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
             c.map(|c| (c.0, m.get(&c).copied()))
         };
         let was = at(&l.node_of_item, self.cursor);
@@ -477,31 +478,13 @@ impl Workbench {
         {
             self.about_edit = None;
         }
-        // The edited message's item in its window; the editor closes when the message is no longer
-        // drawn there (its chat went away, or the pill flipped to another attempt). Its bubble,
-        // not a `/clear` divider above it that belongs to the same node.
-        let edit_at = match (&self.msg_edit, &self.source) {
-            (Some(e), Source::Live(l)) => {
-                let items = (self.scene.windows.iter())
-                    .find(|w| w.id == e.win())
-                    .and_then(|w| match &w.body {
-                        Body::Thread { items, .. } => Some(items),
-                        _ => None,
-                    });
-                items.and_then(|items| {
-                    // A reply in pieces: its last, where its whole text goes while edited.
-                    (0..items.len()).rev().find(|&i| {
-                        matches!(items[i], Item::User { .. } | Item::Assistant { .. })
-                            && l.node_of_item.get(&(e.win(), i)) == Some(&e.node())
-                    })
-                })
-            }
-            _ => None,
-        };
+        // The editor closes when its message is no longer drawn there (its chat went away, or the pill
+        // flipped to another attempt).
+        let edit_at = (self.msg_edit.as_ref()).and_then(|e| self.item_to_edit(e.win(), e.node()));
         // While its workspace loads nothing is drawn yet.
         let drawn = |l: &Live| !l.dirty && l.model.nodes_of == l.model.project;
         if edit_at.is_none() && self.live_ref().is_none_or(drawn) {
-            self.msg_edit = None;
+            self.put_edit_away(cx);
         }
         self.keep_steps(&ids, cx);
         self.windows.retain(|id, _| ids.contains(id));
@@ -512,8 +495,7 @@ impl Workbench {
         if let Source::Live(l) = &self.source
             && (l.model.layout.is_some() || !l.model.nodes.is_empty())
         {
-            let live_nodes: HashSet<WinId> = l.model.nodes.iter().map(|n| n.id as WinId).collect();
-            let keep = |id: WinId| ids.contains(&id) || live_nodes.contains(&id);
+            let keep = |id| ids.contains(&id) || l.model.index_of(id as NodeId).is_some();
             self.history.retain(|&id, _| keep(id));
             self.queue_slide.retain(|&id, _| keep(id));
             self.controls.retain(keep);
@@ -555,6 +537,12 @@ impl Workbench {
             self.move_draft(box_at.map(line), cx);
             self.new_chat_back(cx);
         }
+        // A popover stands on its line's box: with that gone nothing shows it, and it would still take
+        // the keys and the clicks.
+        let open = self.controls.open.map(|(_, line)| line);
+        if open.is_some_and(|line| self.composer_win != Some(line)) {
+            self.controls.apply(UiAction::Close);
+        }
         self.input_win = box_at.filter(|_| coming.is_none());
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
@@ -567,6 +555,7 @@ impl Workbench {
             ),
             Source::Fixture { .. } => (None, None),
         };
+        let for_coming = self.typed_for_coming(cx);
         let shown = self.cursor_shown;
         self.sync_chips(cx);
         self.sync_pictures(cx);
@@ -584,15 +573,9 @@ impl Workbench {
             self.scene.windows.iter().filter(of).count()
         };
         let (chats, own_chats) = (open(|w| w.is_chat()), open(|w| w.is_own_chat()));
-        // Looked up per item below: built once per sync, not searched per item per window.
-        let (mut turn_times, node_at) = match &self.source {
-            Source::Live(l) => (
-                l.turn_times(),
-                (l.model.nodes.iter().enumerate())
-                    .map(|(i, n)| (n.id, i))
-                    .collect::<HashMap<_, _>>(),
-            ),
-            Source::Fixture { turn_times, .. } => (turn_times.clone(), Default::default()),
+        let mut turn_times = match &self.source {
+            Source::Live(l) => l.turn_times(),
+            Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
         for v in window_views(&self.scene, &self.hidden) {
             let id = v.win.id;
@@ -608,8 +591,8 @@ impl Workbench {
             // Its tile shows its name, not its kind's word: the user named it there.
             let named = self.live_ref().is_some_and(|l| match l.title_key.get(&id) {
                 Some(crate::derive::TitleKey::Chat(n) | crate::derive::TitleKey::Branch(n)) => {
-                    (node_at.get(n))
-                        .is_some_and(|&i| crate::derive::tab_name(&l.model.nodes[i]).is_some())
+                    (l.model.index_of(*n))
+                        .is_some_and(|i| crate::derive::tab_name(&l.model.nodes[i]).is_some())
                 }
                 Some(k) => l.ui.titles.contains_key(k),
                 None => false,
@@ -702,6 +685,7 @@ impl Workbench {
                 .map(|d| d.text.as_str())
                 .filter(|t| !t.is_empty());
             let draft = draft.map(|t| gpui::SharedString::from(t.to_string()));
+            let draft = for_coming.clone().filter(|_| full).or(draft);
             let queue = self.queue.paragraphs(line);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
@@ -741,11 +725,10 @@ impl Workbench {
                     (Source::Live(l), Body::Thread { items, .. }) => Some(
                         (0..items.len())
                             .map(|i| {
-                                let Some(nid) = l.node_of_item.get(&(id, i)).copied() else {
+                                let Some(nid) = nodes[i] else {
                                     return Default::default();
                                 };
-                                let n = node_at.get(&nid).map(|&k| &l.model.nodes[k]);
-                                let Some(n) = n.or_else(|| l.model.message(nid)) else {
+                                let Some(n) = l.model.message(nid) else {
                                     return Default::default();
                                 };
                                 // One "edited" mark per reply, after its last words.

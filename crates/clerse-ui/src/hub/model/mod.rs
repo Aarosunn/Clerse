@@ -201,6 +201,7 @@ pub struct Column {
 /// fill, under the cursor too, and a dot at its left; `cut` (`x`): faded until it is pasted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WsRow {
+    pub id: i64,
     pub name: String,
     /// The workspace's main agent: the lead mark.
     pub agent: Driver,

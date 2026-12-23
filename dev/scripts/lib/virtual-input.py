@@ -8,7 +8,7 @@ Commands, one per line; each is answered on stdout with `ok` once the compositor
 drawn the result yet), or `error: ...`:
     move X Y      put the pointer at X Y (layout px, integers): one absolute motion
     down B / up B press / release button B: left, middle or right
-    wheel DY      one vertical wheel step of DY px (signed integer; positive scrolls down)
+    wheel DY      a turn of a mouse wheel: 15 for each notch, as a real one sends (signed; positive scrolls down)
     scroll DY     DY px of a touchpad's vertical scroll (gpui makes 3 px of each)
     keys ARGS     type; ARGS as wtype takes them, split as a shell would (quotes keep spaces): a word is typed,
                   -k NAME one key, -M MOD / -m MOD press / release a modifier, -s MS a pause, -d MS the pause after
@@ -42,7 +42,8 @@ DISPLAY = 1  # wl_display is always object 1; the ids this client makes count up
 MANAGER = "zwlr_virtual_pointer_manager_v1"
 KEY_MANAGER = "zwp_virtual_keyboard_manager_v1"
 # zwlr_virtual_pointer_v1 request opcodes (wlr-virtual-pointer-unstable-v1.xml)
-MOTION_ABSOLUTE, BUTTON, AXIS, FRAME, AXIS_SOURCE = 1, 2, 3, 4, 5
+MOTION_ABSOLUTE, BUTTON, AXIS, FRAME, AXIS_SOURCE, AXIS_DISCRETE = 1, 2, 3, 4, 5, 7
+NOTCH = 15  # the axis value of one wheel notch (libinput: 15 degrees)
 # Linux input event codes (linux/input-event-codes.h)
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
 # zwp_virtual_keyboard_v1 request opcodes (virtual-keyboard-unstable-v1.xml)
@@ -249,15 +250,17 @@ def run(c, pointer, keyboard, width, height, line):
             c.send(pointer, MOTION_ABSOLUTE, now_ms(), int(x), int(y), width, height)
         case ["down" | "up" as verb, button] if button in BUTTONS:
             c.send(pointer, BUTTON, now_ms(), BUTTONS[button], 1 if verb == "down" else 0)
-        case ["wheel", dy] if dy.lstrip("-").isdigit():
+        case ["wheel", dy] if is_int(dy.removeprefix("-")) and int(dy) and int(dy) % NOTCH == 0:
             c.send(pointer, AXIS_SOURCE, 0)  # wheel
-            # axis(time, vertical = 0, wl_fixed value): 24.8 fixed point, signed, sent as its u32 bits
-            c.send(pointer, AXIS, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF)
+            # axis_discrete(time, vertical = 0, wl_fixed value, notches). A wheel says its notches beside the
+            # value; clients scroll by those (gpui drops a wheel's value without them).
+            c.send(pointer, AXIS_DISCRETE, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF, (int(dy) // NOTCH) & 0xFFFFFFFF)
         case ["scroll", dy] if dy.lstrip("-").isdigit():
             c.send(pointer, AXIS_SOURCE, 1)  # finger
+            # axis(time, vertical = 0, wl_fixed value): 24.8 fixed point, signed, sent as its u32 bits
             c.send(pointer, AXIS, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF)
         case _:
-            return f"bad command {line.strip()!r} (move X Y, down B, up B, wheel DY, scroll DY, keys ARGS; B = left, middle, right)"
+            return f"bad command {line.strip()!r} (move X Y, down B, up B, wheel DY, scroll DY, keys ARGS; B = left, middle, right; wheel: 15 per notch)"
     c.send(pointer, FRAME)
     c.roundtrip()
     return None

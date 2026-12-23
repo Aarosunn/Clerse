@@ -6,6 +6,7 @@ use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId, Permission
 use clerse_theme::components::ComposerHit;
 use gpui::{Context, KeyDownEvent, Window};
 
+use super::live::Live;
 use super::mode::{Modes, Runs};
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
@@ -13,7 +14,7 @@ use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::{Body, Composer, WinId};
 use crate::chat::window::PillClick;
-use crate::derive::{Lack, lacks};
+use crate::derive::{EMPTY_WIN, Lack, lacks};
 use crate::state::{Mode, View};
 
 /// Shown in the composer after a model change until the next send (M63, artifact `#demo-cue`).
@@ -27,13 +28,13 @@ pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
 
 /// The permission mode the pill of window `win` shows with `account` picked there: its chat's, or in
 /// an empty project the one its first chat will get.
-fn mode_in(l: &crate::chat::live::Live, win: WinId, account: AccountId) -> Option<PermissionMode> {
+fn mode_in(l: &Live, win: WinId, account: AccountId) -> Option<PermissionMode> {
     match l.daemon_window.get(&win) {
         Some(dw) => {
             let cli = Modes::of(&l.model.accounts, account).driver;
             Some(l.model.mode_on(dw.head, cli))
         }
-        None => (win == crate::derive::EMPTY_WIN).then(|| l.model.first_mode()),
+        None => (win == EMPTY_WIN).then(|| l.model.first_mode()),
     }
 }
 
@@ -402,7 +403,7 @@ impl Workbench {
             // `/clear` on an empty project's "New chat": explained, not run, and the
             // text stays, as for a terminal-only command (clearing it would drop the message).
             Outcome::Native(Native::Clear)
-                if matches!(self.composer_now(), Some((crate::derive::EMPTY_WIN, _))) =>
+                if matches!(self.composer_now(), Some((EMPTY_WIN, _))) =>
             {
                 self.say_send_first(cx)
             }
@@ -518,10 +519,10 @@ impl Workbench {
         self.modes(win).is_none_or(|m| m.bypass)
     }
 
-    /// Why the next message of the composer on screen takes no image. `None`: it does.
-    fn no_images(&self) -> Option<String> {
+    /// Why the next message of `line` takes no image. `None`: it does.
+    fn no_images(&self, line: Option<WinId>) -> Option<String> {
         let accounts = &self.live_ref()?.model.accounts;
-        lacks(accounts, self.runs_on(self.composer_win?), Lack::Images)
+        lacks(accounts, self.runs_on(line?), Lack::Images)
     }
 
     /// The user clicked the pill: ask the daemon for the mode after the stored one of window `win`'s
@@ -698,7 +699,7 @@ impl Workbench {
     ) {
         match row {
             AttachRow::File => self.pick_attachments(false, window, cx),
-            AttachRow::Image => match self.no_images() {
+            AttachRow::Image => match self.no_images(self.composer_win) {
                 Some(why) => self.attach_note(why, window, cx),
                 None => self.pick_attachments(true, window, cx),
             },
@@ -721,6 +722,8 @@ impl Workbench {
     /// Upload a file / Add an image: the system file picker (it has no type filter, so
     /// `images_only` refuses other files after the pick), then a chip for each file.
     fn pick_attachments(&mut self, images_only: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Another chat can have the text box when the picker closes.
+        let asked = self.composer_win;
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
@@ -730,7 +733,7 @@ impl Workbench {
         cx.spawn_in(window, async move |this, cx| {
             let picked = rx.await;
             this.update_in(cx, |t, w, cx| match picked {
-                Ok(Ok(Some(paths))) => t.attach_paths(&paths, images_only, w, cx),
+                Ok(Ok(Some(paths))) => t.attach_for(asked, &paths, images_only, w, cx),
                 Ok(Err(e)) => t.attach_note(format!("file picker: {e}"), w, cx),
                 _ => {} // cancelled
             })
@@ -743,8 +746,7 @@ impl Workbench {
         self.with_live(window, cx, |l| l.model.set_error(msg));
     }
 
-    /// Files picked or dropped: each becomes a chip (or an error on the status line). With
-    /// `images_only`, anything that is not an image is refused.
+    /// Files dropped or pasted: as [`Self::attach_for`], for the text box as it is.
     pub fn attach_paths(
         &mut self,
         paths: &[std::path::PathBuf],
@@ -752,8 +754,36 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let no_images = self.no_images();
+        self.attach_for(self.composer_win, paths, images_only, window, cx);
+    }
+
+    /// Files for line `line`: each becomes a chip in its text box, or in its draft if another line has
+    /// the box (or an error on the status line). With `images_only`, anything that is not an image is
+    /// refused.
+    pub(crate) fn attach_for(
+        &mut self,
+        line: Option<WinId>,
+        paths: &[std::path::PathBuf],
+        images_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let away = line.filter(|_| line != self.composer_win);
+        // The "New chat" that asked is a chat by now, or another workspace's.
+        if away == Some(EMPTY_WIN) {
+            let gone = "the files are not attached: the new chat they were for is gone";
+            return self.attach_note(gone.into(), window, cx);
+        }
+        let no_images = self.no_images(line);
+        let mut draft = away.map(|w| self.drafts.remove(&w).unwrap_or_default());
         self.with_live(window, cx, |l| {
+            // `attach_path` looks at the chips that are there.
+            let mut swap = |l: &mut Live| {
+                if let Some(d) = &mut draft {
+                    std::mem::swap(&mut d.files, &mut l.model.attachments);
+                }
+            };
+            swap(l);
             let mut refused = vec![];
             for p in paths {
                 let done = match &no_images {
@@ -762,6 +792,7 @@ impl Workbench {
                 };
                 refused.extend(done.err());
             }
+            swap(l);
             // Said last: a file that was taken clears the line.
             match &refused[..] {
                 [] => {}
@@ -771,6 +802,10 @@ impl Workbench {
                 }
             }
         });
+        if let Some((line, draft)) = away.zip(draft).filter(|(_, d)| !d.is_empty()) {
+            self.return_to_box(line, draft, cx);
+            self.kept.changed = true;
+        }
     }
 
     /// ctrl-v: the files on the clipboard, or its image, become chips. Its text the box takes.
@@ -780,7 +815,7 @@ impl Workbench {
         if let Some(files) = files {
             return self.attach_paths(files, false, window, cx);
         }
-        if let Some(why) = self.no_images() {
+        if let Some(why) = self.no_images(self.composer_win) {
             return self.attach_note(why, window, cx);
         }
         let img = held.and_then(|c| {

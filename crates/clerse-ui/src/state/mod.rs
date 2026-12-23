@@ -26,6 +26,11 @@ use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::terminal_text::shown;
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
+/// A map by the daemon's ids, for what is built or read once per message on each frame of a reply:
+/// small whole numbers of our own, so the quick hash does.
+pub type IdMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
+pub type IdSet<K> = HashSet<K, rustc_hash::FxBuildHasher>;
+
 /// The CLI of an account and what the user calls who answers there. One that is not known (yet) is
 /// taken for Claude.
 fn driver_and_agent(account: Option<&Account>) -> (Driver, &str) {
@@ -297,14 +302,15 @@ pub const MODAL_GRACE_MS: u64 = 600;
 
 #[derive(Debug, Default)]
 pub struct ModalGuard {
-    front: Option<String>,
+    /// The request, and how many of its questions have an answer: the next one is as new as a card.
+    front: Option<(String, usize)>,
     since_ms: u64,
 }
 
 impl ModalGuard {
-    pub fn sync(&mut self, front: Option<&str>, now_ms: u64) {
-        if self.front.as_deref() != front {
-            self.front = front.map(str::to_string);
+    pub fn sync(&mut self, front: Option<(&str, usize)>, now_ms: u64) {
+        if self.front.as_ref().map(|(id, n)| (id.as_str(), *n)) != front {
+            self.front = front.map(|(id, n)| (id.to_string(), n));
             self.since_ms = now_ms;
         }
     }
@@ -333,7 +339,7 @@ pub struct Model {
     pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
     /// Where messages were found in `nodes` ([`Model::index_of`]).
-    places: RefCell<HashMap<NodeId, usize>>,
+    places: RefCell<IdMap<NodeId, usize>>,
     /// The threads of `nodes` when they were last asked for ([`Model::line_of`]).
     threads: RefCell<Option<crate::derive::KeptThreads>>,
     pub selected: Option<NodeId>,
@@ -579,6 +585,8 @@ pub struct Model {
     select_after_load: Option<NodeId>,
     /// The project was opened at a chat, which is on screen wherever its camera was left.
     pub opened_at_chat: bool,
+    /// Why the chat that is selected is, as long as the user picked none.
+    pub(crate) opened_on: start::OpenedOn,
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
@@ -759,6 +767,7 @@ impl Model {
             timeout_secs: None,
             select_after_load: None,
             opened_at_chat: false,
+            opened_on: Default::default(),
             menu_list_pending: false,
             subscribed: None,
             pick_folder: false,
@@ -1042,6 +1051,11 @@ impl Model {
         self.front().map(|p| p.request_id.as_str())
     }
 
+    /// How many questions of request `id` have an answer: which one its card shows.
+    pub fn given(&self, id: &str) -> usize {
+        self.half_given(id).1.len()
+    }
+
     /// The request the keys answer, whose card is drawn so: of the selected chat, the one whose card
     /// was clicked into, else the oldest. `None`: that chat waits for nothing, and no key answers.
     pub fn front(&self) -> Option<&PermissionRequest> {
@@ -1078,20 +1092,26 @@ impl Model {
 
     /// Message `id`, of a chat or of an agent's own.
     pub fn message(&self, id: NodeId) -> Option<&Node> {
-        self.messages().find(|n| n.id == id)
+        // (The place looked up, not found: an agent's message is not searched for among the others.)
+        (self.kept_place(id).map(|i| &self.nodes[i]))
+            .or_else(|| self.agent_chats.nodes().find(|n| n.id == id))
+            .or_else(|| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
     /// Where message `id` is in `nodes`. Each window asks on each derive, so the places are kept; one
     /// counts only while that message still stands there.
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
-        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
-        let kept = self.places.borrow().get(&id).copied().filter(stands);
-        kept.or_else(|| {
+        self.kept_place(id).or_else(|| {
             let at = self.nodes.iter().position(|n| n.id == id)?;
             let places = self.nodes.iter().enumerate().map(|(i, n)| (n.id, i));
             *self.places.borrow_mut() = places.collect();
             Some(at)
         })
+    }
+
+    fn kept_place(&self, id: NodeId) -> Option<usize> {
+        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
+        self.places.borrow().get(&id).copied().filter(stands)
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -1205,6 +1225,7 @@ pub(crate) use send::inherited_options;
 pub mod shells;
 pub mod side_windows;
 mod start;
+pub(crate) use start::OpenedOn;
 pub mod unsent;
 
 #[cfg(test)]
