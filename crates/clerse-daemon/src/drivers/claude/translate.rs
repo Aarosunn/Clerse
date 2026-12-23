@@ -25,7 +25,7 @@
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
 use super::parser::{
-    CliEvent, Origin, classify, is_resume_miss, kept_output, models_answer, usage_answer,
+    AskLine, CliEvent, Origin, classify, is_resume_miss, kept_output, models_answer, usage_answer,
 };
 use crate::drivers::Question;
 use crate::drivers::event::{
@@ -543,6 +543,7 @@ impl Translator {
             })),
             CliEvent::CanUseTool(a) => {
                 let id = AskId::next();
+                let details = ask_details(&a);
                 let open = OpenAsk {
                     request_id: a.request_id,
                     input: a.input.clone(),
@@ -553,22 +554,24 @@ impl Translator {
                     id,
                     tool_id: a.tool_use_id,
                     agent: a.agent_id,
-                    // An answer to the first two is the user's input, not a policy; by the third, the
-                    // settings want each one asked.
+                    // An answer to the first two is the user's input, not a policy; the others want each
+                    // one asked.
                     allow: if a.requires_user_interaction
                         || a.kind == ToolKind::Question
                         || a.ask_rule.is_some()
+                        || a.hook_asked
+                        || a.safety_check
                     {
                         Allow::Once
                     } else {
                         Allow::Always
                     },
+                    details,
                     tool: a.tool_name,
                     kind: a.kind,
                     input: a.input,
                     files: vec![], // the input names the one file, and its change
                     moves_to: vec![],
-                    details: ask_details(&a.unknown),
                     description: a.description,
                     reason: a.decision_reason,
                     ask_rule: a.ask_rule,
@@ -934,11 +937,23 @@ fn context_now(raw: Value) -> Option<ContextNow> {
 
 /// What a request says beside its tool and input, a line each. `blocked_path` is the path for which
 /// Claude Code asks, as when a command leaves the folders it may work in.
-fn ask_details(more: &[(String, Value)]) -> Vec<String> {
-    (more.iter())
+fn ask_details(ask: &AskLine) -> Vec<String> {
+    let anyway = [
+        (ask.hook_asked, "a hook wants it"),
+        (ask.safety_check, "of Claude's own safety check"),
+    ];
+    let anyway = anyway
+        .into_iter()
+        .filter(|(asks, _)| *asks)
+        .map(|(_, why)| {
+            let tool = &ask.tool_name;
+            format!("Asks because {why}, even if {tool} is always allowed")
+        });
+    (ask.unknown.iter())
         .map(|(name, v)| match (name.as_str(), v.as_str()) {
             ("blocked_path", Some(path)) => format!("Asks because of this path: {path}"),
             _ => format!("Clerse does not know this part: {name} = {v}"),
         })
+        .chain(anyway)
         .collect()
 }

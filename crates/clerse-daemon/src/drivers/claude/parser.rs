@@ -198,6 +198,10 @@ pub(crate) struct AskLine {
     pub decision_reason: Option<String>,
     /// An `ask` rule raised the request, or may have: whose.
     pub ask_rule: Option<RuleSource>,
+    /// A hook asked, alone or beside a rule or a check of the CLI's.
+    pub hook_asked: bool,
+    /// The CLI's own safety check wants a person's yes, as for a dangerous rm.
+    pub safety_check: bool,
     pub requires_user_interaction: bool,
     /// The CLI's id of the agent that asks; `None` for the reply itself.
     pub agent_id: Option<String>,
@@ -221,6 +225,8 @@ const ASK_PARTS: &[&str] = &[
     "decision_reason_rule_source",
     "ask_rule_source",
     "matched_ask_rule",
+    "hook_asked",
+    "classifier_approvable",
     "server_policy_ask_only",
     "permission_suggestions",
     "auto_mode_offered",
@@ -727,6 +733,8 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     description: s(&r["description"]),
                     decision_reason: s(&r["decision_reason"]),
                     ask_rule: ask_rule(r),
+                    hook_asked: r["decision_reason_type"] == "hook" || r["hook_asked"] == true,
+                    safety_check: r["classifier_approvable"] == false,
                     requires_user_interaction: r["requires_user_interaction"]
                         .as_bool()
                         .unwrap_or(false),
