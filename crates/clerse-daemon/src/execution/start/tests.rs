@@ -96,7 +96,7 @@ async fn a_draft_is_sent_once() {
         .unwrap();
     let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
     let mut told = plan(&app, &place, epoch, &second).unwrap();
-    let Err(e) = store(&app, &place, &mut told, vec![], &slot) else {
+    let Err(e) = store(&app, &mut place, &mut told, vec![], &slot) else {
         panic!("sent twice");
     };
     assert_eq!(e.code, ErrorCode::BadRequest);
@@ -124,7 +124,7 @@ async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
     theirs.unwrap();
     let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
     let mut told = plan(&app, &place, epoch, &second).unwrap();
-    let stored = store(&app, &place, &mut told, vec![], &slot).unwrap();
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
     assert!(stored.user.content.branch_head);
     let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
     assert_eq!(head, stored.user.id);
@@ -147,7 +147,7 @@ async fn a_turn_whose_window_was_parted_before_it_was_stored_is_found_in_its_own
     assert_eq!(slot.window(), Some(chat));
     let mut told = plan(&app, &place, epoch, &mine).unwrap();
     (crate::features::chat::restore_branch(&app, old).await).unwrap();
-    let stored = store(&app, &place, &mut told, vec![], &slot).unwrap();
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
     let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
     assert_eq!(head, stored.user.id);
     assert_eq!(slot.window(), Some(head));
@@ -302,11 +302,49 @@ async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
     let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
     let mut plan = plan(&app, &place, epoch, &asked).unwrap();
     (crate::features::chat::delete_branch(&app, message).await).expect("it sees no turn there");
-    let Err(e) = store(&app, &place, &mut plan, asked.attachments, &slot) else {
+    let Err(e) = store(&app, &mut place, &mut plan, asked.attachments, &slot) else {
         panic!("a turn in a deleted branch");
     };
     assert_eq!(e.code, ErrorCode::NotFound);
     assert_eq!(count(&app, reply), 4);
+}
+
+/// A branch's first message is asked again, and before that is stored another client clears the chat it
+/// was made from: the branch is a chat of its own, and so is the new attempt in it.
+#[tokio::test]
+async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
+    let (_dir, app, [first, reply, ..]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let content = NodeContent::default;
+    let draft = (app.store).insert_draft(
+        None,
+        project,
+        Some(reply),
+        content(),
+        Some(PermissionMode::Auto),
+    );
+    let branch = draft.unwrap().id;
+    let sent = |n: &mut Node| n.status = NodeStatus::Done;
+    let (_, answer) = (app.store.send_draft(branch, sent, content()))
+        .unwrap()
+        .unwrap();
+    let status = NodeStatus::Done;
+    app.store.save_node(&Node { status, ..answer }).unwrap();
+
+    let again = Request {
+        resend: true,
+        ..send_from(branch)
+    };
+    let (mut place, wrong) = find(&app, &again).unwrap();
+    assert_eq!(place.root, first);
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &again).unwrap();
+    crate::features::clear::clear_window(&app, first).unwrap();
+    let was = app.store.get_node(branch).unwrap().unwrap();
+    assert_eq!(was.parent_id, None, "the clear cut it loose");
+    let stored = store(&app, &mut place, &mut told, vec![], &slot).unwrap();
+    assert_eq!(stored.user.parent_id, None);
+    assert_eq!(place.root, branch);
 }
 
 #[test]

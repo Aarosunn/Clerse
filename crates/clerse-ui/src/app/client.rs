@@ -110,7 +110,7 @@ impl Conn {
     }
 }
 
-type Connection = (Conn, UnboundedReceiver<Incoming>);
+pub(crate) type Connection = (Conn, UnboundedReceiver<Incoming>);
 
 /// How long a daemon we started may take to answer before the app says that it takes long.
 const START_WAIT: Duration = Duration::from_secs(3);
@@ -618,6 +618,19 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
             }
             _ => format!("Clerse can't start {}: {e}", program.display()),
         })
+}
+
+/// A connection whose other end the test has.
+#[cfg(test)]
+pub(crate) fn pair() -> (Connection, UnixStream) {
+    let (mine, daemon) = UnixStream::pair().unwrap();
+    let link = Link {
+        reader: BufReader::new(mine.try_clone().unwrap()),
+        writer: mine,
+        next_id: 0,
+        put_aside: None,
+    };
+    (link.run().unwrap(), daemon)
 }
 
 #[cfg(test)]

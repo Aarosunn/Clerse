@@ -1,7 +1,7 @@
 //! Storing the nodes of a new turn: the message, its attachments and the reply.
 
-use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes};
-use crate::errors::{bad_request, internal};
+use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
+use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::base64_len;
 use crate::features::mode;
 use crate::features::plan::PlanNote;
@@ -22,7 +22,7 @@ pub(super) struct Stored {
 /// Takes `plan.linked`.
 pub(super) fn store(
     app: &App,
-    place: &Place,
+    place: &mut Place,
     plan: &mut Plan,
     new: Vec<(AttachmentInput, u64)>,
     slot: &TurnSlot,
@@ -30,6 +30,10 @@ pub(super) fn store(
     // A turn that starts a window is not found by `node.delete` until that has its first message.
     let _clear_order = app.clear_changes();
     not_hidden(app, place.target.id)?;
+    // A `/clear` since `find` can have cut the branch loose, with every attempt at its first message.
+    let target = app.store.get_node(place.target.id).map_err(internal)?;
+    place.target = target.ok_or_else(|| not_found("that message is gone"))?;
+    place.root = root_of(app, place.target.id)?;
     let project = place.project.id;
     let mut with = Attached::default();
     if place.resend {

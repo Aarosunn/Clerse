@@ -136,7 +136,11 @@ impl Workbench {
             return;
         }
         let caret = typing.then(|| words.text.len() - after);
-        self.give_words(home, words, caret, cx);
+        let elsewhere = home == EMPTY_WIN && c.project != self.workspace;
+        match c.project.filter(|_| elsewhere) {
+            Some(p) => self.left.entry(p).or_default().new_chat.push_front(words),
+            None => self.give_words(home, words, caret, cx),
+        }
         let now = self.now_ms();
         self.words_back_ms = typing.then_some(now);
         if let Some(l) = self.live_mut() {
