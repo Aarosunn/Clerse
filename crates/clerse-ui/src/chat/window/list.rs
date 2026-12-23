@@ -23,7 +23,16 @@ enum Laid {
     Below,
 }
 
-type BlocksFound = Rc<RefCell<Vec<(Basis, RowId, usize, u64, f32, Laid)>>>;
+struct FoundBlock {
+    basis: Basis,
+    row: RowId,
+    block: usize,
+    hash: u64,
+    height: f32,
+    at: Laid,
+}
+
+type BlocksFound = Rc<RefCell<Vec<FoundBlock>>>;
 
 pub(super) struct MdSpan {
     pub span: Option<BlockSpan>,
@@ -75,16 +84,16 @@ impl ThreadList {
             self.heights.laid(basis, key, h, false);
         }
         if let Some(key) = self.turn.take()
-            && !self.blocks_found.borrow().iter().any(|b| b.1 == key)
+            && !self.blocks_found.borrow().iter().any(|b| b.row == key)
         {
             self.blocks.forget(key);
         }
-        for (basis, key, i, hash, h, at) in self.blocks_found.borrow_mut().drain(..) {
-            let by = self.blocks.laid(basis, key, i, hash, h).unwrap_or(0.);
-            if at != Laid::Inside {
-                self.heights.grow(basis, key, by);
+        for b in self.blocks_found.borrow_mut().drain(..) {
+            let by = (self.blocks.laid(b.basis, b.row, b.block, b.hash, b.height)).unwrap_or(0.);
+            if b.at != Laid::Inside {
+                self.heights.grow(b.basis, b.row, by);
             }
-            if at == Laid::Above {
+            if b.at == Laid::Above {
                 self.blocks_moved += f64::from(by);
             }
         }
@@ -136,7 +145,14 @@ impl ThreadList {
                     Some(s) if i >= s.end => Laid::Below,
                     _ => Laid::Inside,
                 };
-                (found.borrow_mut()).push((basis, key, i, hashes[i], h.into(), at));
+                (found.borrow_mut()).push(FoundBlock {
+                    basis,
+                    row: key,
+                    block: i,
+                    hash: hashes[i],
+                    height: h.into(),
+                    at,
+                });
             }),
         })
     }
