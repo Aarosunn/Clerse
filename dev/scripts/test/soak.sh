@@ -21,12 +21,11 @@ shift $(($# > 2 ? 2 : $#))
 source "$root/dev/scripts/lib/live.sh"
 live_init "$out" || exit 1
 trap live_stop EXIT
-# Each process of the fake asks this file what it is to play, so a phase needs no new daemon.
 printf '#!/bin/sh\n. "%s/play.sh"\nexec "%s" "$@"\n' "$live_work" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
 chmod +x "$live_work/claude.sh"
 : >"$live_work/play.sh"
 export CLERSE_CLAUDE_BIN=$live_work/claude.sh FAKE_CLAUDE_DELAY_MS=0
-unset FAKE_CLAUDE_LOG # it grows by itself
+unset FAKE_CLAUDE_LOG
 chats=0
 for a in "$@"; do case $a in --chats=*) chats=${a#--chats=} ;; esac; done
 if [ "$chats" -gt 0 ]; then

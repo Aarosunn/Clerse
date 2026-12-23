@@ -16,7 +16,7 @@ export CLERSE_AGY_BIN=none
 live_init "$out" || exit 1
 trap live_stop EXIT
 python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
-head -n 30 "$live_work/stream.ndjson" >"$live_work/dies.ndjson" # ends without a result: the process exits as a crashed one
+head -n 30 "$live_work/stream.ndjson" >"$live_work/dies.ndjson"
 cat >"$live_work/claude.sh" <<SH
 #!/bin/sh
 n=\$(flock "$live_work/next" sh -c 'n=\$((\$(cat "\$0") + 1)); echo \$n >"\$0"; echo \$n' "$live_work/next")
@@ -75,7 +75,7 @@ press 10 >"$live_work/keys" || bad "a key was not answered"
 echo "running after the keys: $(streaming_count)"
 { echo "idle: $(sum <"$live_work/idle")"; echo "12 turns: $(sum <"$live_work/keys")"; tr '\n' ' ' <"$live_work/keys"; echo; } | tee "$live_out/keys.txt"
 [ "$(sort -n "$live_work/keys" | tail -1)" -le 2000 ] || bad "a key took longer than 2 s"
-for i in $(seq 8); do # the first press may only bring the card on screen
+for i in $(seq 8); do
   pending_is 0 && break
   live_card_takes_keys 2>/dev/null; sleep 0.7; keys y; sleep 1
 done

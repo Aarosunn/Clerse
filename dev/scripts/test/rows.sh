@@ -1,29 +1,17 @@
 #!/usr/bin/env bash
-# Row-by-row functional pass of the real app against dev/scripts/test/rows.d/rows.txt (the 205 behaviour rows,
-# one `id<TAB>behaviour` per line).
+# Row-by-row pass of the real app against dev/scripts/test/rows.d/rows.txt (`id<TAB>behaviour`, one a line).
 #
 #   dev/scripts/test/rows.sh <out-dir> [--real] [--jobs=N] [row-id ...]
 #
-# --jobs=N runs N sessions side by side. Rows that share a world are one session (`row_units`), with its own sway, daemon
-# and data in <out>/<its first row>, so no row leans on a session before it; the next one starts as soon as one ends.
-# rows.csv and summary.md of all are in <out>. Not with --real (real runs share one ledger lock).
-# One long session (dev/scripts/lib/live.sh: private sway, daemon, app, 10 s sampler). Every row with a step is
-# driven through the REAL WINDOW (the virtual keyboard and pointer of dev/scripts/lib/drive.sh), then asserted
-# on daemon state over the socket (node.list, canvas.get, chat.get_mode, view.list, allow_rule.list, ...)
-# or, where the outcome is purely visual and has a stable look, on the screen: "this click changed the
-# screen, Esc brought it back pixel for pixel" (`opens_and_closes`). Each row writes <out>/rows/<id>.png and a
-# line to <out>/rows.csv: id,status,detail,shot with status PASS / FAIL / NOT-AUTOMATED. A failing row never
-# stops the run; a crashed app marks the rows after it FAIL "not run". <out>/summary.md and <out>/soak.md are
-# written at the end. Rows are ordered so one session flows (chat, tools, cards, modes, branch, Views, drags,
-# folds, Hub, Settings); with row ids given only those run, each preparing what it needs.
-#
-# Rows without a step are recorded NOT-AUTOMATED with the reason from the table at the bottom, never skipped.
-# --real: the app's daemon runs the real claude (haiku, capped); rows that reach a model reply accept any
-# text. It spends quota, so it needs CLERSE_REAL=1 and runs under dev/scripts/lib/realrun.py (ledger lock,
-# $50 check, the spend recorded in docs/status/cost-ledger.csv at exit; `just rows` refuses --real).
-# Fake (default): the deny fixture replays on every turn (a Write card, then "denied" text), so a turn
-# waits on the card.
-# Env: LIVE_REAL_MAX (processes allowed in --real, $0.50 each, default 80).
+# A row with a step is driven through the real window (lib/live.sh, lib/drive.sh), then checked on the daemon's state over
+# the socket or on the screen. <out>/rows.csv: id,status,detail,shot, status PASS / FAIL / NOT-AUTOMATED (with the reason);
+# <out>/rows/<id>.png, summary.md, soak.md. A failing row does not stop the run; after a crash of the app the rest FAIL.
+# With row ids only those run, each preparing what it needs.
+# --jobs: N sessions side by side; rows that share a world (`row_units`) are one session, in <out>/<its first row>.
+# The fake replays the deny fixture on every turn: a Write card, then "denied".
+# --real: the real claude (haiku, capped); spends quota, needs CLERSE_REAL=1, runs under lib/realrun.py; not with --jobs.
+# Env: LIVE_REAL_MAX (processes in --real, $0.50 each, default 80), LIVE_INCLUDE_UNRELIABLE=1 (also the steps that are not
+# reliable headless). Exits 0 whatever the rows say: read summary.md; 1: no session came up; 2: wrong arguments.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=${1:?usage: rows.sh <out-dir> [--real] [--jobs=N] [row-id ...]}
@@ -43,7 +31,7 @@ if [ -n "$real" ] && [ "$jobs" -gt 1 ]; then
   echo "rows.sh: --real runs one session at a time (real runs share one ledger lock); drop --jobs" >&2
   exit 2
 fi
-export LIVE_NO_MOTION=1 # deterministic shots; break.sh runs with motion on
+export LIVE_NO_MOTION=1
 # shellcheck source=lib/live.sh
 source "$root/dev/scripts/lib/live.sh"
 [ -z "$real" ] || live_real_guard test/rows.sh "${LIVE_REAL_MAX:-80}" "$out" bash "$0" "$out" "$@"
@@ -89,7 +77,6 @@ if [ "$jobs" -gt 1 ]; then
   for u in "${row_units[@]}"; do for id in $u; do unit_of[$id]=${u%% *}; done; done
   for id in $all; do want "$id" && unit[${unit_of[$id]:-flow}]+="$id "; done
   mkdir -p "$out"
-  # the longest first: the flow, then by the number of rows
   for u in $(for u in "${!unit[@]}"; do
     n=$(wc -w <<<"${unit[$u]}"); [ "$u" != flow ] || n=999
     echo "$n $u"
@@ -121,7 +108,6 @@ live_start || exit 1
 row_msg=
 row_id=
 crashed=
-# ---------------------------------------------------------------- recording
 record() { # id status detail shot
   local d=${3//\"/\'}
   d=${d//$'\n'/ }
@@ -141,7 +127,7 @@ row_take_shot() {
 row() {
   local id=$1 fn=$2 shot="rows/$1.png" h
   want "$id" || return 0
-  declare -F "row_$id" >/dev/null && fn=row_$id # a step in dev/scripts/test/rows.d/ wins over the one here
+  declare -F "row_$id" >/dev/null && fn=row_$id
   # rowgate_<name> <id> prints the reason when a step of dev/scripts/test/rows.d/ is not reliable headless
   local why
   for h in $(declare -F | awk '$3 ~ /^rowgate_/ {print $3}'); do
@@ -163,14 +149,13 @@ row() {
   else
     sleep 0.3
     row_take_shot "$shot"
-    cp "$CLERSE_UI_MAP" "$live_out/rows/$id.map.json" 2>/dev/null # the names there were
+    cp "$CLERSE_UI_MAP" "$live_out/rows/$id.map.json" 2>/dev/null
     record "$id" FAIL "${row_msg:-check failed}" "$shot"
     row_clean
   fi
-  keys -k Escape -s 200 2>/dev/null # leave any popup the step left open
+  keys -k Escape -s 200 2>/dev/null
 }
-# row_clean: after a row that failed, so that the next one fails only for a reason of its own: no turn of the first
-# chat runs (its card goes with it) and the text box is empty.
+# row_clean: after a row that failed: no turn of the first chat runs and the text box is empty.
 row_clean() {
   [ -n "$(chat 2>/dev/null)" ] || return 0
   if ! streaming_is0; then
@@ -179,20 +164,15 @@ row_clean() {
   fi
   live_focus_composer 2>/dev/null && keys -M ctrl a -m ctrl -k BackSpace
 } 2>/dev/null
-# unreliable <id> <step> <reason>: a step that was written and run but did not give the same answer on every
-# run in the headless sway (a pointer press lost, a layout save that did not appear), so a FAIL from it
-# would say nothing about the app. Recorded NOT-AUTOMATED with the reason unless LIVE_INCLUDE_UNRELIABLE=1.
+# unreliable <id> <step> <reason>: NOT-AUTOMATED with the reason, unless LIVE_INCLUDE_UNRELIABLE=1 or rows.d/ has a step for it.
 unreliable() {
-  if declare -F "row_$1" >/dev/null; then row "$1" "$2"; return; fi # a step in rows.d/ replaces the unreliable one
+  if declare -F "row_$1" >/dev/null; then row "$1" "$2"; return; fi
   if [ -n "${LIVE_INCLUDE_UNRELIABLE:-}" ]; then row "$1" "$2"; else na "$1" "step $2 exists but was not reliable in the proof runs: $3"; fi
 }
 # na <id> <reason>
 na() { want "$1" || return 0; done_rows+="$1 "; record "$1" NOT-AUTOMATED "$2" ""; }
 
-# ---------------------------------------------------------------- prompts
-# The fake replays one fixed reply (a Write card, then "denied"), so any text makes a card. The real claude answers
-# what it is asked: with --real the prompts that need a card name the tool, the others ask for one word and no tool,
-# and /model is typed whole (the real CLI may list skills that start with "mo" above it).
+# With --real a prompt that needs a card names the tool, the others ask for one word and no tool.
 p_hello=hello p_second=second p_third=third p_stop="stop by square" p_model="model check" slash_model=mo pick_model=k
 if [ -n "$real" ]; then
   p_hello="Use the Write tool to create note.txt containing the word hello, then say done."
@@ -200,26 +180,21 @@ if [ -n "$real" ]; then
   p_third="Use the Write tool to create third.txt containing the word three, then say done."
   p_stop="Use the Write tool to create stop.txt containing the word stop, then say done."
   p_model="Reply with the single word ok and use no tools."
-  pick_model="jjj" # the list opens on its first row (Fable); j twice more is Haiku: j alone is Opus, a turn that costs 40 times more
+  pick_model="jjj"
   slash_model=model
 fi
 
-# ---------------------------------------------------------------- helpers
-# ui_wait: seconds a check on the app's reaction may take. With --real the `/` list holds the CLI's 125 commands and the
-# debug build needs about 15 s to draw it (a release build, LIVE_PROFILE=release, about 1 s). Keys typed meanwhile queue
-# and run in order, so only the checks after them wait longer.
+# ui_wait: seconds a check on the app's reaction may take.
 ui_wait=5
 [ -z "$real" ] || ui_wait=45
-# pc X Y [settle]: hover, a pause (a press straight after a `keys` run is lost), press, release, settle.
+# pc X Y [settle]: hover, a pause, press, release, settle.
 pc() { pointer_hover "$1" "$2"; sleep 0.5; pointer_down; sleep 0.08; pointer_up; sleep "${3:-0.7}"; }
 chat() { root_id "${1:-1}"; }
 cvs() { q canvas.get '{"project_id":1}'; }
 snap() { capture "$live_work/$1.png"; echo "$live_work/$1.png"; }
 # ae <a.png> <b.png>: number of pixels that differ (fuzz 6 %), 0 when identical.
 ae() { magick compare -metric AE -fuzz 6% "$1" "$2" null: 2>&1 | awk '{print int($1)}'; }
-# gesture_until <check...> -- <gesture...>: run the gesture, up to three times, until the check passes. A press
-# right after a `keys` run is now and then not delivered (the client binds its pointer again), which leaves
-# the state as it was; a gesture that did take effect is never run again, the check sees it.
+# gesture_until <check...> -- <gesture...>: run the gesture, up to three times, until the check passes.
 gesture_until() {
   local i check=()
   while [ "$1" != -- ]; do check+=("$1"); shift; done
@@ -230,10 +205,8 @@ gesture_until() {
   done
   return 1
 }
-# opens_and_closes <what-it-does...>: run it, the screen must change by more than $OC_MIN px (300); then
-# $OC_CLOSE (Esc) must bring the screen back to within 300 px of how it was. Both ends of that comparison are
-# taken settled (c_settle: the pointer parked on bare ground, two captures alike): the app draws only on input,
-# so a single capture can be a frame behind, and a pointer left on a button draws its hover.
+# opens_and_closes <what-it-does...>: run it, the screen must change by more than $OC_MIN px (300); then $OC_CLOSE (Esc)
+# must bring it back to within 300 px of how it was.
 OC_MIN=300
 OC_CLOSE="keys -k Escape -s 300"
 opens_and_closes() {
@@ -261,8 +234,6 @@ opens_and_closes() {
   }
 }
 mode_is() { [ "$(q chat.get_mode "{\"node_id\":$1}" | jq -r .mode)" = "$2" ]; }
-# allows: how many tool calls claude was allowed to run. Fake: the allow answers in its stdin log. Real: the tool
-# results the real claude printed that are not errors (a denied call comes back as an error result).
 allows() {
   if [ -n "$real" ]; then cat "$live_out"/claude/claude-*.ndjson 2>/dev/null | grep '"type":"tool_result"' | grep -vc '"is_error":true' || true
   else grep -c '"behavior":"allow"' "$FAKE_CLAUDE_LOG" 2>/dev/null || true; fi
@@ -270,14 +241,12 @@ allows() {
 users() { q node.list '{"project_id":1}' | jq -c '[.[] | select(.role == "user" and .status != "draft") | .content.text]'; }
 user_is() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and .content.text == $t)' >/dev/null; }
 user_has() { q node.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; .role == "user" and (.content.text | contains($t)))' >/dev/null; }
-# compose: the composer has the keyboard, or the row fails (its text would run as canvas keys)
 compose() { live_focus_composer || { fail "the composer did not take the keys"; return 1; }; }
-# answer the pending card with a key; waits for it to be gone
 answer() { live_answer_card "$1"; until_ok 10 pending_is 0 || { fail "the card was still pending after $1"; return 1; }; }
 # turn_done: no turn is streaming and no card waits. In fake mode a turn waits on its card: y answers it.
 turn_done() {
   local i n=40
-  [ -z "$real" ] || n=160 # a real model answers in seconds, not milliseconds
+  [ -z "$real" ] || n=160
   for i in $(seq "$n"); do
     if [ "$(streaming_count)" = 0 ]; then return 0; fi
     if [ "$(q events.subscribe '{"project_id":1}' | jq length)" != 0 ]; then live_answer_card y; sleep 1; else sleep 0.5; fi
@@ -290,25 +259,21 @@ prompt() {
   until_ok 10 user_is "$1" || { fail "the message \"$1\" was not stored; nodes: $(nodes)"; return 1; }
 }
 
-first_chat() { # a chat with one finished turn
+first_chat() {
   [ -n "$(chat)" ] && return 0
   live_add_project || return 1
 }
-# retitle_first: with --real the first prompt is a sentence and the title derived from it would widen the head
-# strip the pointer spots are written for; the owner's title is the one the fake run derives.
+# retitle_first: with --real, the title the fake run derives from its first prompt.
 retitle_first() {
   [ -n "$real" ] || return 0
   q chat.update "{\"node_id\":$(chat),\"title\":\"hello\",\"by\":\"owner\"}" >/dev/null
 }
 
-# cw / csec: the first chat's window and its section, by name.
 cw() { echo "win-$(chat)"; }
 csec() { echo "chat-section-$(chat)"; }
 # hover_msg: the pointer on the first message, its buttons shown (retry-, edit-, copy-, branch-<chat>-0).
 hover_msg() { hover_on "$(cw)/msg-$(chat)-0" 0.98 0.5 && wait_for "$(cw)/retry-$(chat)-0"; }
 
-# ================================================================ steps
-# ---- session start: add project, first prompt, permission card (M33-M35, P18 path)
 s_M33() { # the card for a Write, y allows once
   first_chat || return 1
   prompt "$p_hello" || return 1
@@ -330,8 +295,8 @@ s_M34() { # the card carries its deadline (60 s default) that the countdown coun
   row_msg="deadline window $left s"
 }
 s_M69() { # Esc never stops; ctrl+c stops a turn that waits on a card, and so does the stop square
-  pending_is 1 || { first_chat && prompt "$p_second" && until_ok 15 pending_is 1; } || { fail "no turn that waits"; return 1; } # M34 leaves one
-  compose || return 1 # ctrl+c and Esc are keys of the text box
+  pending_is 1 || { first_chat && prompt "$p_second" && until_ok 15 pending_is 1; } || { fail "no turn that waits"; return 1; }
+  compose || return 1
   keys -k Escape -s 400
   [ "$(streaming_count)" -ge 1 ] || { fail "Esc stopped the turn"; return 1; }
   compose || return 1
@@ -352,23 +317,22 @@ stopped() { # <what was used>: no turn streams; else cancel it so the next rows 
 s_M73() { # what one types never answers a card: neither right after a send, nor after an Enter pressed as the card appears
   local text="yes and any day too" tip
   live_send card-one && until_ok 10 user_is card-one || { fail "the first message was not sent"; return 1; }
-  wait_for perm-card && sleep 0.9 # past the 0.6 s in which the app drops keys
+  wait_for perm-card && sleep 0.9
   keys "'$text'"
   typed_not_answered "typing on after a send" || return 1
   answer n || return 1
   until_ok 15 streaming_is0; sleep 0.5
-  # The canvas has the keys; the turn starts over the socket, so nothing but the card changes what they do.
   tip=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id')
   q turn.send "{\"node_id\":$tip,\"prompt\":\"card-two\"}" >/dev/null
   wait_for perm-card || { fail "no second card"; return 1; }
-  keys -k Return -d 90 "'$text'" # 11 keys a second: Enter within the 0.6 s, the rest runs past it
+  keys -k Return -d 90 "'$text'"
   typed_not_answered "Enter as the card appeared, then the text" || return 1
   answer n || return 1
   row_msg="the card stayed unanswered and \"$text\" stood in the box: after a send, and after an Enter in the card's first moment"
 }
 typed_not_answered() { # <how>: the card still waits and the whole text is in the composer, which is emptied
   local whole=
-  until_ok 10 reads "$(cw)/composer-box/note-field" "$text" 2>/dev/null && whole=1 # all keys are through once the text is drawn
+  until_ok 10 reads "$(cw)/composer-box/note-field" "$text" 2>/dev/null && whole=1
   pending_is 1 || { fail "$1: the text answered the card (claude got: $(grep -ao '"behavior":"[a-z]*"' "$FAKE_CLAUDE_LOG" | tail -n 1))"; return 1; }
   [ -n "$whole" ] || { fail "$1: the composer reads: ${ui_read:-}"; return 1; }
   keys -M ctrl a -m ctrl -k BackSpace
@@ -380,7 +344,7 @@ s_M70() { # Enter while busy queues; the queued text goes out when the turn ends
   sleep 1
   user_is queued-one && { fail "the queued text was sent while the turn ran"; return 1; }
   pending_is 1 || { fail "typing the queued text answered the card"; return 1; }
-  keys -k Escape -s 300 # out of the text box: the card has the keys again
+  keys -k Escape -s 300
   answer y || return 1
   until_ok $([ -n "$real" ] && echo 60 || echo 20) user_is queued-one || { fail "the queued text was not sent after the turn ended; users: $(users)"; return 1; }
   until_ok 15 pending_is 1 || true
@@ -429,13 +393,12 @@ s_M65() { # terminal-only command: said not supported, never sent
   [ -z "$real" ] || wait_text "$ui_wait" "supported in" 460x50+720+765 || { fail "no \"not supported\" note after /vim on screen"; return 1; }
   [ "$(user_count)" = "$n" ] || { fail "/vim was sent as a turn"; return 1; }
   live_shot rows/M65-note.png
-  # Leave the box empty: the app keeps unsent text over its own restart (ADR 0036). Before the Escape, which leaves the box.
+  # ADR 0036: the app keeps unsent text over its own restart.
   until_ok 5 box_kept /vim || { fail "/vim is not in the file of unsent text"; return 1; }
   keys -M ctrl a -m ctrl -k BackSpace -s 200
   until_ok 5 box_not_kept /vim || { fail "/vim is still in the box after BackSpace"; return 1; }
   keys -k Escape -s 200
 }
-# What the box holds is in the app's file of unsent text within a second or so.
 box_kept() { grep -qsF -- "$1" "$CLERSE_DATA_DIR"/unsent/*/unsent.json; }
 box_not_kept() { ! box_kept "$1"; }
 s_M56() { # the mode pill switches auto and bypass; the daemon stores each (P16)
@@ -456,20 +419,19 @@ s_M62() { # ctrl+m opens the model picker; j and Enter pick; the next turn uses 
   prompt "$p_model" || return 1
   [ -n "$real" ] || { sleep 1; grep -q -- '--model' "$FAKE_CLAUDE_LOG" || { fail "no --model in claude's argv"; return 1; }; }
   turn_done || return 1
-  [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null # the picker may have moved off haiku
+  [ -z "$real" ] || q settings.set '{"scope":"global","key":"model","value":"haiku"}' >/dev/null
 }
 s_M61() { OC_MIN=150; opens_and_closes click_on "$(cw)/composer-context"; local rc=$?; OC_MIN=300; return $rc; }
 s_M58() { # + menu: New note makes a note View
   local n
   n=$(q view.list '{"project_id":1}' | jq length)
   click_on "$(cw)/composer-attach" && wait_for popover-row-3 || { fail "+ opened no menu"; return 1; }
-  keys -k j -k j -k j -k Return # a menu opened by a click has no row lit: the first j lights the first
+  keys -k j -k j -k j -k Return
   until_ok 8 views_n_gt "$n" ||
     { fail "New note made no View"; return 1; }
   row_msg="New note: $(q view.list '{"project_id":1}' | jq -c '[.[] | {kind: .item.kind, state}]')"
 }
 
-# ---- hover rows under a message
 s_M14() { # hover shows retry / edit / copy / branch
   local a b
   pointer_move 700 600; sleep 0.8; a=$(snap h-a)
@@ -496,10 +458,8 @@ s_M15() { # copy puts the message text on the clipboard
   [ "$got" = "hello" ] || { fail "clipboard holds \"$got\", not the message"; return 1; }
 }
 
-# ---- canvas: zoom, pan, map, drag, resize, expand
 zoom_near() { local z; z=$(cvs | jq '.camera.zoom'); awk -v z="$z" -v w="$1" 'BEGIN { exit !(z > w - 0.06 && z < w + 0.06) }'; }
 s_C2() { # + - and % change the saved zoom; % goes back to 100 % (the row's text)
-  # the fitted view stands at 83 %: the first press goes to 90 %, the next to 100 %
   { press_zoom bar-ZoomIn zoom_near 0.9 && press_zoom bar-ZoomIn zoom_near 1.0; } || { fail "+ did not take the zoom to ~1.0 (now $(cvs | jq .camera.zoom))"; return 1; }
   press_zoom bar-ZoomOut zoom_near 0.9 || { fail "- did not take the zoom to ~0.9 (now $(cvs | jq .camera.zoom))"; return 1; }
   press_zoom bar-ZoomIn zoom_near 1.0 && press_zoom bar-ZoomIn zoom_near 1.1 || true
@@ -558,7 +518,7 @@ s_C11() { # u puts the chat back
   [ "$a" != "${S_MOVED:-x}" ] || { fail "u did not undo the move ($a)"; return 1; }
   keys -M ctrl r -m ctrl; sleep 1.5
   [ "$(cvs | jq -c '[.sections[]? | [.x,.y]]')" = "${S_MOVED:-x}" ] || { fail "ctrl+r did not redo the move"; return 1; }
-  keys -k Escape -s 300 u; sleep 1.5 # leave the chat where it was
+  keys -k Escape -s 300 u; sleep 1.5
   row_msg="undo and redo of the chat move"
 }
 s_C14() { # a new chat is min(860, W-140) x min(900, H-200) at home zoom
@@ -587,7 +547,6 @@ s_C20() { # expand: the window fills the screen; the same button restores
   [ "$(ae "$a" "$(snap exp-b)")" -gt 300 ] || { fail "expanding changed nothing"; return 1; }
 }
 
-# ---- branch, section
 s_M19() { # b opens a branch draft; the prompt makes a branch node under the reply
   keys -k Escape -s 300 b; sleep 1
   compose || return 1; keys "'branch one'" -k Return
@@ -626,16 +585,14 @@ s_C27() { # u takes the gutter drag back
 s_C32() { # a section has no fold: a press where its `-` was changes nothing
   local before
   before=$(cvs | jq -c '.sections')
-  pointer_click $(at "$(csec)" 1 0 -20 -10); sleep 1.2 # above the section's right end, beside its title
+  pointer_click $(at "$(csec)" 1 0 -20 -10); sleep 1.2
   [ "$(cvs | jq -c '.sections')" = "$before" ] || { fail "a press right of the section's tab changed it"; return 1; }
 }
 
-# ---- Views
 s_V13() { # o on the cursor's reply opens its tool row as a View
   local n
-  # the cursor is on the last reply; the fake's replies all carry a Write row, a real reply only when asked for one
   if [ -n "$real" ]; then
-    click_on "$(cw)/composer-box" 0.5 0.3 # the chat's composer (Return alone opened the title editor)
+    click_on "$(cw)/composer-box" 0.5 0.3
     prompt "Use the Write tool to create v13.txt containing the word view, then say done." || return 1
     until_ok 20 pending_is 1 || { fail "no card for the turn that makes the tool row"; return 1; }
     turn_done || return 1
@@ -653,7 +610,6 @@ s_V7() { # the rail's Add drawer opens; Esc closes it
   return $rc
 }
 
-# ---- daemon restart: the app reconnects, state comes back (C10, C33, P14)
 s_RESTART() {
   local before after cam0 cam1
   before=$(q node.list '{"project_id":1}' | jq length)
@@ -672,32 +628,27 @@ s_RESTART() {
 }
 s_C33() { s_RESTART; }
 
-# ---- Hub, Settings
 s_S17() { # logo opens the Hub; click a row selects, click again opens the canvas
   click_on rail-Home && wait_ui '.view == "Menu"' || { fail "the logo did not open the Hub"; return 1; }
   wait_rest ws-row-0
   live_shot rows/S17-hub.png
-  click_on ws-row-0 # the only canvas is the selected one: this click opens it
+  click_on ws-row-0
   until_ok "$ui_wait" live_canvas_ready || { fail "the click on the selected row did not open the canvas"; return 1; }
 }
 s_S4() { opens_and_closes keys '?'; }
 s_S31() { opens_and_closes click_on rail-Settings; }
 
-# reset_view: the canvas as a fresh project shows it (saved camera and layout put back, the app relaunched,
-# the canvas opened from the Hub). Keys that miss the composer pan the canvas and earlier rows move windows;
-# a group of rows that clicks fixed spots starts from here.
+# reset_view: the saved camera and layout put back, the app relaunched, the canvas opened from the Hub.
 reset_view() {
-  [ -z "${only_b:-}" ] || return 0 # only batch B's rows run: they prepare their own world
-  live_stop_ui # first: the app saves its own camera when it goes, over what is set here
+  [ -z "${only_b:-}" ] || return 0
+  live_stop_ui
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":-102.4444580078125,"y":-11.333333015441896,"zoom":0.8999999761581421},"windows":[]}}' >/dev/null
   live_launch_ui || return 1
-  click_on ws-row-0 # the app starts on the Hub, its only canvas selected: a click opens it
+  click_on ws-row-0
   until_ok 10 live_canvas_ready || echo "rows: the canvas did not come back after reset_view" >&2
   sleep 1
 }
 
-# ================================================================ run, in flow order
-# A run of chosen rows still needs a chat with a finished turn.
 only_b=1
 for a in "${ids[@]}"; do case "${B_IDS:- }${!A_GROUP_OF[*]} " in *" $a "*) ;; *) only_b= ;; esac; done
 [ ${#ids[@]} -gt 0 ] || only_b=
@@ -740,7 +691,7 @@ row M50 s_M50
 unreliable C21 s_C21 "the gutter drag saved no section in the proof runs"
 unreliable C27 s_C27 "depends on C21"
 unreliable C32 s_C32 "the section fold press was lost in the proof runs"
-reset_view # `o` acts on the message cursor, which earlier rows leave anywhere; a relaunch puts it on the last reply
+reset_view
 row V13 s_V13
 row V7 s_V7
 row C33 s_C33
@@ -748,7 +699,6 @@ unreliable S17 s_S17 "the Hub row spot (340,260) opened the canvas on the first 
 row S4 s_S4
 row S31 s_S31
 
-# ================================================================ rows with no step
 # Reason classes. A row id listed in no class is recorded with the generic reason.
 reason_for() {
   case $1 in
@@ -775,7 +725,6 @@ for id in $(cut -f1 "$root/dev/scripts/test/rows.d/rows.txt"); do
   esac
 done
 
-# ================================================================ summary
 live_stop
 trap - EXIT
 out=$live_out

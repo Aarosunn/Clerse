@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
 # Two windows of the app side by side on one daemon and one workspace: what one does, the other shows, once.
 #
-#   dev/scripts/test/two.sh <out-dir> [case...]
+#   dev/scripts/test/two.sh <out-dir> [case...]      Build first. <out>/<case>-*.png. Exits 1 when a case fails.
 #
-# One session (lib/live.sh: private sway, daemon, fake claude, no quota), window A on the left half of the screen and B on
-# the right; `on A` / `on B` says which one gets the keys and whose names (names.sh) are meant. Build first. Cases:
+# One session (lib/live.sh, fake claude, no quota): window A on the left half of the screen, B on the right; `on A` / `on B`
+# says which one gets the keys and whose names (names.sh) are meant. Cases:
 #   message    sent from A: B shows it and its reply, once
 #   drafts     half a message typed in each: each keeps its own, also while the other sends
 #   card       a permission card shows in both; answered in B it is gone from both, and the CLI got one answer
 #   crossed    both answer the same card at once: one answer counts, no window keeps the card
 #   both       both send to one chat at once: none is lost, each is stored once (one may have to be sent again)
 #   rename     the chat's name, given in A, is B's too
-#   move       A moves the chat, then B moves it: B's move stands, and what A did is not taken back by a pan in B
-#   clear      /clear in A empties the chat in B
-#   newchat    a chat made and used in A shows in B
+#   move       A moves the chat, then B: B's move stands, a pan in B does not take back what A did
+#   clear      /clear in A empties the chat in B; newchat: a chat made and used in A shows in B
 #   close      a chat closed in A goes from B, `u` brings it back in both
-# <out>/<case>-*.png. Exits 1 when a case fails.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=${1:?usage: two.sh <out-dir> [case...]}
@@ -35,7 +33,7 @@ play() { # text | card: what the next processes of the fake do
   esac >"$live_work/play.sh"
 }
 
-# ---- two windows. The names of one are in its own px: B's stand half a screen to the right.
+# The names of a window are in its own px: B's stand half a screen to the right.
 eval "$(declare -f ui_box | sed '1s/ui_box/ui_box_own/')"
 ui_box() { local b; b=$(ui_box_own "$1") || return; awk -v dx="$win_dx" '{ $1 += dx; print }' <<<"$b"; }
 win_dx=0 pid_a= pid_b=
@@ -51,7 +49,6 @@ start() {
   sway_start "$live_work" 3200 1000 1 live || return
   live_sway_pid=$sway_pid
   live_start_daemon || return
-  # No process waits for the next message: each turn plays what play.sh says by then.
   q settings.set '{"scope":"global","key":"live_memory_mb","value":0}' >/dev/null
   LIVE_ARGS=$live_work/project live_launch_ui || return
   pid_a=$live_ui_pid
@@ -63,7 +60,6 @@ start() {
   on A; sleep 1
 }
 
-# ---- what is there
 chat() { q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null and .content.resend_of == null) | .id] | max'; }
 send() { live_focus_composer && keys "'$1'" -k Return; }
 done_all() { until_ok "${1:-20}" streaming_is0; }
@@ -102,7 +98,6 @@ card() { # <text>: a card in both windows
   on A; wait_for perm-card 10 || return
   on B; wait_for perm-card 10 || return
 }
-# Its card is ready for a key: the composer is left first, and after that the app waits 0.6 s again.
 ready() { on "$1"; live_card_takes_keys && sleep 0.7; }
 c_card() {
   local n; n=$(answers)
@@ -128,16 +123,14 @@ c_both() {
   play text
   on A; live_focus_composer; keys "'left hand'"; on B; live_focus_composer; keys "'right hand'"
   keys -k Return; swaymsg -q "[pid=$pid_a] focus"; keys -k Return
-  # The daemon takes one turn at a time for a chat: a message it refused is still in its box.
   sleep 2; done_all; live_shot both-first.png
   on A; stored_is "left hand" 1 || { echo "both: A's again"; keys -k Return; }
   on B; stored_is "right hand" 1 || { echo "both: B's again"; keys -k Return; }
   until_ok 15 stored_is "left hand" 1 || bad "A's: $(stored "left hand")"
   until_ok 15 stored_is "right hand" 1 || bad "B's: $(stored "right hand")"
   sleep 1; done_all || bad "a turn did not end"
-  # Both to the same reply: the later one may be a branch beside.
   local see_in=chat-section-$C
-  both_see "left hand" some; both_see "right hand" some # a branch has it in its title too
+  both_see "left hand" some; both_see "right hand" some
   live_shot both-after.png
 }
 c_rename() {
@@ -155,11 +148,11 @@ c_move() {
   at=$(place)
   on A; keys -k Escape; drag_to "chat-section-$C/section-title" 90,40; until_ok 6 place_not "$at" || bad "A's move was not stored"
   a=$(place)
-  on B; keys -k Escape; pointer_move 2300 960; sleep 2; cam=$(camera); pointer_wheel 15 3 # a pan stores the camera
+  on B; keys -k Escape; pointer_move 2300 960; sleep 2; cam=$(camera); pointer_wheel 15 3
   until_ok 6 camera_not "$cam" || bad "the wheel in B did not pan: $cam"
   [ "$(place)" = "$a" ] || bad "a pan in B took A's move back: $a, now $(place)"
   live_shot move-panned.png
-  pointer_wheel -15 3; sleep 1 # the title is on the screen again
+  pointer_wheel -15 3; sleep 1
   on B; drag_to "chat-section-$C/section-title" 60,70; until_ok 6 place_not "$a" || bad "B's move was not stored"
   sleep 1; b=$(place); live_shot move-after.png
   echo "place: $at, A $a, B $b"
