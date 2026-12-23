@@ -12,7 +12,6 @@ use std::ops::RangeInclusive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// Lines of a recording (from 0).
 fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("../../dev/fixtures/codex/{name}.jsonl"));
@@ -23,9 +22,7 @@ fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
     all[lines].to_vec()
 }
 
-/// Of `approvals-edit`: the start of the process and of a thread, and its turns.
 pub const START: RangeInclusive<usize> = 0..=4;
-/// Of it: the start of a thread.
 pub const STARTS_A_THREAD: RangeInclusive<usize> = 3..=4;
 pub const SAYS_PINEAPPLE: RangeInclusive<usize> = 5..=20;
 const LISTS_FILES: RangeInclusive<usize> = 21..=38;
@@ -39,7 +36,6 @@ pub fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
         .collect()
 }
 
-/// A fork of the first turn of `approvals-edit` and a turn in it, opened with these rights.
 fn fork(sandbox: &str, approval: &str) -> Vec<Value> {
     let mut fork = recorded("fork", 3..=33);
     let rights = &mut fork[1]["msg"]["result"];
@@ -56,7 +52,6 @@ struct Chat {
     root: i64,
 }
 
-/// A `codex` in the folder of `env` that plays `script`; `extra`: more of the fake's variables.
 pub fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
@@ -423,7 +418,6 @@ async fn an_allowed_command_runs_and_a_denied_one_does_not() {
     assert_eq!(asked.input["command"], command, "as Codex wrote it");
     let says = "Codex says: Do you want to allow creating ../outside/a outside the workspace \
                 sandbox?";
-    // Codex's folder is not the project's: the recording was made elsewhere.
     let [folder, always, last] = &asked.details[..] else {
         panic!("{:?}", asked.details)
     };
@@ -483,7 +477,6 @@ async fn changed_rights_end_the_turn_with_the_reason() {
     assert!(error.starts_with(why), "{error}");
 }
 
-/// Codex sends only the request for it, no call.
 #[tokio::test]
 async fn a_question_that_codex_waits_for_stays_in_the_reply_with_its_answer() {
     let turn = recorded("question", 0..=22);
@@ -521,7 +514,6 @@ async fn a_question_that_codex_waits_for_stays_in_the_reply_with_its_answer() {
     );
 }
 
-/// The recording has no message with the no, so its stand-in refuses that one.
 #[tokio::test]
 async fn the_words_of_a_no_follow_it() {
     let mut chat = chat(&script(&[START, ASKS_AND_IS_DENIED])).await;
@@ -568,9 +560,6 @@ async fn an_always_answers_the_next_ask_but_tells_codex_once() {
     assert_eq!(is, (Driver::Codex, ToolKind::Command, covers));
 }
 
-/// A turn that calls `spawn_agent` with `input`, and then asks for a command. The call, at
-/// [`CALLS`], is not of a recording: no Codex was recorded with an MCP server yet, so its item is as
-/// the schema has it.
 fn starts_an_agent(input: &Value) -> Vec<Value> {
     let mut turn = script(&[ASKS_AND_IS_ALLOWED]);
     let mut call = turn[CALLS].clone();
@@ -610,8 +599,6 @@ fn agent_server(thread: &Value) -> Value {
     thread["config"]["mcp_servers"]["clerse"].clone()
 }
 
-/// The ask is not of a recording: its `_meta` is as the binary of 0.179.0-alpha.5.1 names it, without
-/// the id of the call.
 #[tokio::test]
 async fn codex_asks_about_a_start_and_the_card_says_what_starts() {
     let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
@@ -700,8 +687,6 @@ async fn a_codex_chat_starts_an_agent_on_claude() {
     assert_ne!(key(&first), key(&agent_server(&threads[1])));
 }
 
-/// Codex in Auto may write `.claude/settings.json` unasked (seen with the real one, 2026-12-22), and an
-/// agent on Claude would run the hook in it with the user's rights.
 #[tokio::test]
 async fn a_hook_that_a_codex_chat_wrote_runs_in_no_agent_it_starts() {
     let input = json!({ "name": "Count", "task": "How many files?", "account": 1 });
@@ -846,7 +831,6 @@ async fn an_ask_that_hides_something_cannot_be_allowed() {
     assert_eq!(chat.decisions(), ["decline"]);
 }
 
-/// In no recording: the asks are made to the schema.
 #[tokio::test]
 async fn an_edit_that_changes_gets_a_new_card() {
     let mut all = script(&[START, EDITS_A_FILE]);
@@ -914,7 +898,6 @@ async fn a_yes_that_codex_was_not_told_is_stored_as_a_no() {
     assert_eq!(decided[0]["outcome"], "denied");
 }
 
-/// The recorded side question: a fork of the first turn that is not saved and can only read.
 fn aside() -> Vec<Value> {
     recorded("fork", 3..=33)
 }
@@ -1065,7 +1048,6 @@ async fn a_branch_of_a_side_question_goes_on_with_its_text() {
     }
 }
 
-/// Runs itself again with keys in the environment, which a test cannot set for itself.
 #[tokio::test]
 async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
     let keys = [
@@ -1409,8 +1391,6 @@ async fn a_subagents_run_is_a_chat_of_its_own() {
     assert_eq!(reply.content.tools.len(), 1, "only the agent's call");
 }
 
-/// The start of the process and of `thread`, for a recording that begins with a turn: that of
-/// `interrupt-steer`.
 fn starts(thread: &str) -> Vec<Value> {
     let start = recorded("interrupt-steer", 0..=5).into_iter();
     start
@@ -1423,8 +1403,6 @@ fn starts(thread: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The first turn of `background-terminals` with one of its three commands, `stop`: it goes on after the
-/// turn until `terminate` ends it.
 fn leaves_one_running() -> Vec<Value> {
     let turn = recorded("background-terminals", 0..=89);
     let mut all = starts(turn[0]["msg"]["params"]["threadId"].as_str().unwrap());
