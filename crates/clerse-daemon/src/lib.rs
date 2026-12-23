@@ -35,23 +35,11 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, broadcast};
 use tokio::task::JoinSet;
 
-/// Removes the login variables and `CLERSE_*` from `cmd` (CLAUDE.md, Hard rules). Not
-/// `CLAUDE_CONFIG_DIR`: each account sets or removes its own.
-pub fn scrub_claude_env(cmd: &mut tokio::process::Command) {
-    drivers::process::scrub_inherited_env(cmd);
-}
-
 pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
 pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
-
-pub fn find_codex() -> Option<PathBuf> {
-    drivers::codex::command::found()
-}
-
-pub fn find_agy() -> Option<PathBuf> {
-    drivers::acp::command::found()
-}
-pub use features::transcripts::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
+pub use drivers::process::scrub_inherited_env as scrub_claude_env;
+pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
+pub use features::transcripts::transcripts_dir;
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
