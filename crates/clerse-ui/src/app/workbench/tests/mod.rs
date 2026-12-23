@@ -37,6 +37,7 @@ mod rail;
 mod reconnect;
 mod rename;
 mod requests;
+mod rest;
 mod sections;
 mod shells;
 mod side;

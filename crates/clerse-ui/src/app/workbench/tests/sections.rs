@@ -1213,7 +1213,9 @@ fn typing_ends_with_the_chat_it_was_in(cx: &mut TestAppContext) {
 }
 
 /// A live, empty workspace with its saved canvas loaded: only the "New chat" window.
-fn open_new_chat(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_new_chat(
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_small(cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
