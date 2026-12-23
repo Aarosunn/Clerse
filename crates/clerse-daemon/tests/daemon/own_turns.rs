@@ -369,7 +369,10 @@ async fn a_stop_where_only_agents_work_ends_them() {
 async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     let mut report = asking();
     report.insert(1, says("The report."));
-    let env = env_with(&report, &short("Yours."), "FAKE_CLAUDE_OWN_DELAY_MS=500").await;
+    let signs = tempfile::tempdir().unwrap();
+    let begins = signs.path().join("begins");
+    let sign = format!("FAKE_CLAUDE_OWN_SIGN='{}'", begins.display());
+    let env = env_with(&report, &short("Yours."), &sign).await;
     let (mut c, pid, first) = begin(&env).await;
     end(&env, "a1");
     c.wait_event(
@@ -377,6 +380,7 @@ async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     )
     .await;
     let two = c.start(first, "the second one").await.unwrap();
+    std::fs::write(&begins, "").unwrap(); // the report begins behind the message, never before it
     let two = two["assistant_node"]["id"].as_i64().unwrap();
     let card = c.control_request().await;
     assert_eq!(card.node_id, two);
