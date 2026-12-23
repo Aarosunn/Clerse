@@ -438,6 +438,8 @@ impl Workbench {
         l.dirty = true;
         if now != *was {
             arrange_live(l, was, now, mover, s.grip.label());
+            // As while it is held: a fast drag can end before a frame was drawn of it.
+            self.keep_camera = true;
         }
     }
 
