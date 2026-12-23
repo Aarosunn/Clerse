@@ -43,7 +43,7 @@ impl ThreadWindow {
                 } else {
                     (10., TYPE_SMALL_WINDOW)
                 };
-                let c = ui::Composer::compact(
+                let c = ui::compact_composer(
                     ui::text(size, TEXT_HINT).child(SharedString::from(placeholder.clone())),
                 );
                 let c = if big { c.large() } else { c };
@@ -125,7 +125,10 @@ impl ThreadWindow {
             model: model.into(),
             effort: effort.into(),
             quiet: !self.selected || self.muted || !typable,
-            status: self.status.clone().map(|(s, e)| (s.into(), e)),
+            status: (self.status.clone()).map(|(words, error)| ui::ComposerStatus {
+                words: words.into(),
+                error,
+            }),
         };
         let on = self.on_event.clone();
         let w = self.rect().w / self.win.scale;

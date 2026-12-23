@@ -133,7 +133,7 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
                     .group(name)
                     .cursor_pointer()
                     .tooltip(text_tip(tip))
-                    .on_mouse_down(gpui::MouseButton::Left, keep_press)
+                    .keeps_press()
                     .on_click(h)
                     .into_any_element()
             }
@@ -171,10 +171,6 @@ pub(super) fn ctl_box(look: HeadLook) -> Div {
         .p(u(look.btn_pad))
         .rounded(u(look.btn_radius))
         .hover(|s| s.bg(color(WIN_CTL_HOVER)))
-}
-
-pub(super) fn keep_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
-    cx.stop_propagation();
 }
 
 #[derive(IntoElement)]

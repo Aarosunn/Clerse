@@ -56,6 +56,7 @@ pub fn model() -> Model {
         parent_agent_id: None,
         tool_call_id: call.into(),
         child_node_id: None,
+        reply_node_id: None,
         description: name.into(),
         agent_type: None,
         model: Some("claude-haiku-5-5".into()),

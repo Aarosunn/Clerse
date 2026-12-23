@@ -313,7 +313,7 @@ fn the_closed_drawer_slides_back_and_then_is_gone(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (false, true));
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(
-            clerse_theme::motion::DRAWER_OUT_MS + 10,
+            clerse_theme::motion::DRAWER_OUT.ms + 10,
         ));
     cx.run_until_parked();
     assert_eq!(state(cx), (false, false), "then it is gone");
@@ -324,7 +324,7 @@ fn the_closed_drawer_slides_back_and_then_is_gone(cx: &mut TestAppContext) {
     assert_eq!(
         (
             clerse_theme::motion::DRAWER_IN.ms,
-            clerse_theme::motion::DRAWER_OUT_MS
+            clerse_theme::motion::DRAWER_OUT.ms
         ),
         (280, 180)
     );

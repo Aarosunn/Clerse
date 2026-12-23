@@ -213,7 +213,7 @@ fn the_last_words_of_a_cli_are_in_the_tip_of_the_failed_line() {
 
 #[test]
 fn a_failed_reply_says_whose_cli_failed() {
-    use clerse_protocol::EndReason::{CliError, Crashed, SpawnFailed};
+    use clerse_protocol::EndReason::{Crashed, RateLimited, SpawnFailed};
     let quota = "Individual quota reached. Resets in 80h";
     for (account, end, says) in [
         (
@@ -227,7 +227,7 @@ fn a_failed_reply_says_whose_cli_failed() {
             format!("Could not start Antigravity \u{b7} {quota}"),
         ),
         (4, Crashed, format!("Codex exited early \u{b7} {quota}")),
-        (3, CliError, "Rate limited until Jan 4, 8:00".to_string()),
+        (3, RateLimited, "Rate limited until Jan 4, 8:00".to_string()),
     ] {
         let mut m = chat([account; 3]);
         m.nodes[5].status = NodeStatus::Error;
@@ -236,7 +236,7 @@ fn a_failed_reply_says_whose_cli_failed() {
         let Body::Thread { items, .. } = &window(&m, 1).body else {
             panic!("a chat");
         };
-        let more = (end == CliError).then(|| quota.to_string());
+        let more = (end == RateLimited).then(|| quota.to_string());
         let failed = |it: &Item| {
             *it == Item::Failed {
                 why: says.clone(),

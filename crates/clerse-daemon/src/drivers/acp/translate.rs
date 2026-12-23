@@ -696,6 +696,14 @@ fn turn_end(reason: StopReason, stopped: bool) -> TurnEnd {
     }
 }
 
+pub(super) fn unanswered_kind(said: &str) -> FailureKind {
+    let said = said.to_lowercase();
+    match said.contains("quota") || said.contains("rate limit") {
+        true => FailureKind::UsageLimit,
+        false => FailureKind::Other,
+    }
+}
+
 fn failure(error: RpcError) -> Failure {
     let details = match &error.data {
         Value::Null => None,

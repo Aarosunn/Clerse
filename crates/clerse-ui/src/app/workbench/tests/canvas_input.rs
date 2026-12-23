@@ -432,6 +432,50 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_pointer_that_leaves_the_window_and_comes_back_elsewhere_draws_no_streak(
+    cx: &mut TestAppContext,
+) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let none = Modifiers::default();
+    let frame_at = |cx: &mut VisualTestContext, ms: f64| {
+        wb.update(cx, |t, _| t.frozen_ms = Some(ms));
+        draw(cx);
+    };
+    let (a, b) = (point(px(355.), px(640.)), point(px(355.), px(840.)));
+    frame_at(cx, 0.);
+    cx.simulate_mouse_move(a, None, none);
+    frame_at(cx, 5_000.);
+    cx.simulate_mouse_move(a + point(px(1.), px(0.)), None, none);
+    cx.simulate_event(gpui::MouseExitEvent {
+        position: a,
+        pressed_button: None,
+        modifiers: none,
+    });
+    frame_at(cx, 5_050.);
+    cx.simulate_mouse_move(b, None, none);
+    for ms in [5_067., 5_084., 5_100., 5_150.] {
+        frame_at(cx, ms);
+    }
+    let mid = cx
+        .update(|w, cx| wb.read(cx).stream_point(point(px(355.), px(740.)), w))
+        .unwrap();
+    let near_mid = wb.read_with(cx, |t, _| {
+        let g = clerse_theme::tokens::DOT_GRID;
+        (t.stream.lit(t.now_ms() / 1e3).iter())
+            .filter(|c| (c.i as f32 * g - mid.0).abs() < 1.5 * g)
+            .filter(|c| (c.j as f32 * g - mid.1).abs() < 1.5 * g)
+            .count()
+    });
+    assert_eq!(
+        near_mid, 0,
+        "no stroke from where it left to where it came back"
+    );
+}
+
+#[gpui::test]
 fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
     clerse_theme::motion::force_on();
     use std::time::Duration;

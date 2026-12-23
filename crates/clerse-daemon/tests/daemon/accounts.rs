@@ -147,7 +147,10 @@ async fn each_account_keeps_its_own_commands() {
         (json!({"node_id": a2, "account_id": 1}), "mine"),
     ] {
         let list = c.call("chat.commands", ask.clone()).await;
-        assert_eq!(list, json!([{"name": name}]), "{ask}");
+        assert_eq!(list[0], json!({"name": name}), "{ask}");
+        let rest = list.as_array().unwrap()[1..].iter();
+        assert!(rest.clone().all(|c| c["terminal_only"] == true), "{ask}");
+        assert_eq!(rest.count(), clerse_protocol::CLAUDE_TERMINAL_ONLY.len());
     }
     let unknown = json!({"node_id": a1, "account_id": 99});
     let e = c.try_call("chat.commands", unknown).await.unwrap_err();

@@ -239,7 +239,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
             d.cursor_pointer()
                 .tooltip(text_tip(b.tip.clone()))
                 .when(!b.lit, |d| d.hover(|st| st.bg(color(FAN_BUTTON_HOVER))))
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .keeps_press()
                 .on_click(move |_: &ClickEvent, w, cx| {
                     cx.stop_propagation();
                     on_click(w, cx)

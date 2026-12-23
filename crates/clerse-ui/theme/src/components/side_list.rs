@@ -57,7 +57,7 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
         .cursor_pointer()
         .when(!hot, |d| d.hover(|s| s.bg(color(SIDE_CHIP_ON))))
         .tooltip(text_tip(c.tip))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
             on_click(w, cx)

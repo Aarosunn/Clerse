@@ -362,7 +362,7 @@ fn row_tab(
             .rounded(u(5.))
             .hover(|s| s.bg(color(STACK_X_HOVER_BG)).opacity(1.))
             .tooltip(text_tip(all.close_tip))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .keeps_press()
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
                 on(TabRowHit::Close(id), w, cx)

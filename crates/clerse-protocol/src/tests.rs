@@ -1901,6 +1901,7 @@ fn agent_call_event_and_record_round_trip() {
         agent: Agent {
             parent_agent_id: Some(2),
             child_node_id: Some(40),
+            reply_node_id: None,
             answer: Some("Two files, no notes".into()),
             agent_type: Some("general-purpose".into()),
             model: Some("claude-haiku-5-5".into()),
@@ -1957,4 +1958,23 @@ fn chat_describe_request_and_response_round_trip() {
         json!({"description": "Debugging the Unix socket reconnect loop."})
     );
     assert_eq!(serde_json::from_value::<ChatDescribed>(v).unwrap(), out);
+}
+
+#[test]
+fn the_attachment_limits_are_the_ones_protocol_md_names() {
+    let doc = include_str!("../../../docs/spec/PROTOCOL.md");
+    let mib = |b: u64| b / (1024 * 1024);
+    let said = format!(
+        "<={MAX_ATTACHMENTS} attachments; image <={} MiB decoded; text <={} KiB each and {} MiB in all; {} MiB total; name 1-{MAX_ATTACHMENT_NAME_CHARS} characters",
+        mib(MAX_IMAGE_BYTES),
+        MAX_TEXT_BYTES / 1024,
+        mib(MAX_TEXT_TOTAL),
+        mib(MAX_ATTACHMENT_TOTAL),
+    );
+    assert!(doc.contains(&said), "PROTOCOL.md should say: {said}");
+    assert!(doc.contains("`image/png\\|jpeg\\|gif\\|webp`"));
+    assert_eq!(
+        IMAGE_TYPES.map(|t| t.trim_start_matches("image/")),
+        ["png", "jpeg", "gif", "webp"]
+    );
 }

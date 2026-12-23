@@ -218,7 +218,9 @@ impl Entry {
             match Chat::open(app, &agent, task) {
                 Ok(chat) => {
                     agent.child_node_id = Some(chat.task.id);
+                    agent.reply_node_id = Some(chat.reply.id);
                     self.agent.child_node_id = agent.child_node_id;
+                    self.agent.reply_node_id = agent.reply_node_id;
                     self.chat = Some(chat);
                     agent = app.store.save_agent(&agent, native)?;
                 }
