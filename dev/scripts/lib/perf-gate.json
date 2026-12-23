@@ -110,5 +110,17 @@
     "batches": 972,
     "path_batches": 367,
     "allocs": 349630
+  },
+  "zoom-tiles": {
+    "draws": 120,
+    "views": 1440,
+    "reused_views": 600,
+    "layouts": 159213,
+    "shapes": 394,
+    "glyphs": 60,
+    "primitives": 29737,
+    "batches": 2504,
+    "path_batches": 828,
+    "allocs": 2739564
   }
 }
