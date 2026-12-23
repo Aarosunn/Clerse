@@ -78,6 +78,12 @@ b_colls() { [ "$(q collection.list '{}' | jq -c '[.[].name]')" = "$1" ]; }
 b_rules() { [ "$(q allow_rule.list '{}' | jq length)" = "$1" ]; }
 b_timeout() { q settings.get '{"scope":"global","key":"permission_timeout_secs"}'; }
 b_lacks() { ! b_has "$@"; }
+b_cam_saved() {
+  local cam
+  ui_is '.moving | not' && cam=$(cvs | jq -c '[.camera.x, .camera.y, .camera.zoom]') || return 1
+  ui_jq -e --argjson c "$cam" '((.zoom - $c[2]) | fabs) < 0.0001 and ((.cam[0] - $c[0]) | fabs) < 0.2
+    and ((.cam[1] - $c[1]) | fabs) < 0.2' >/dev/null 2>&1
+}
 nj() { q node.list '{"project_id":1}' | jq -c "$1"; }
 b_eq() { [ "$2" = "$3" ] || { fail "$1: got $2, want $3"; return 1; }; }
 
@@ -634,10 +640,10 @@ row_C1() {
   local hz
   hz=$(zoom_now)
   zoom_within 0.78 0.92 || { fail "home zoom of a fresh canvas: got $hz, want ~0.83 (fit on open)"; return 1; }
-  b_clicks 942 966 26; until_ok 5 cam_saved
+  b_clicks 942 966 26; until_ok 5 b_cam_saved
   local top bottom
   top=$(zoom_now)
-  b_clicks 841 966 36; until_ok 5 cam_saved
+  b_clicks 841 966 36; until_ok 5 b_cam_saved
   bottom=$(zoom_now)
   zoom_within 0.2 0.2001 || { fail "the + button stopped at zoom $top (row: 2.0) and - at $bottom (row: 0.2); camera.rs ZOOM_MAX/MIN say 2.0/0.2 but Camera::zoom_about in canvas/paint.rs clamps to 0.25..3.0"; return 1; }
   [ "$top" = 2 ] || [ "$top" = 2.0 ] || { fail "+ stopped at $top, not 2.0"; return 1; }
@@ -707,7 +713,7 @@ row_C7_trail() {
 }
 row_C10() {
   b_cw fresh || return 1
-  keys -M shift l -m shift; wait_still; keys -M shift j -m shift; until_ok 5 cam_saved
+  keys -M shift l -m shift; wait_still; keys -M shift j -m shift; until_ok 5 b_cam_saved
   local cam a b
   cam=$(cvs | jq -c '.camera')
   a=$(snap c10-a)
@@ -734,7 +740,7 @@ row_C13() {
   pc 1543 965 1
   local c0 c1
   c0=$(cvs | jq -c '.camera')
-  pc 1390 910 1.5; until_ok 5 cam_saved
+  pc 1390 910 1.5; until_ok 5 b_cam_saved
   c1=$(cvs | jq -c '.camera')
   [ "$c0" != "$c1" ] || { fail "a press on the open map left the camera at $c0"; return 1; }
   row_msg="camera $c0 -> $c1 after a press on the map"
