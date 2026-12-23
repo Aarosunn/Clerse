@@ -1287,6 +1287,34 @@ async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
 }
 
+/// What a crash leaves is the row: the text of a block that is still open gets there by itself.
+#[tokio::test]
+async fn the_text_of_an_open_block_is_stored_within_seconds() {
+    let lines = [
+        init_line(),
+        text_start_line(),
+        delta_line("Hel"),
+        delta_line("lo"),
+        ask_line("r1"),
+    ];
+    let env = Env::synthetic(&lines).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    c.control_request().await;
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let text = "SELECT json_extract(content_json, '$.text') FROM nodes WHERE status = 'streaming'";
+    let stored = || db.query_row(text, [], |r| r.get::<_, String>(0)).unwrap();
+    let there = async {
+        while stored() != "Hello" {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let limit = Duration::from_secs(10);
+    (tokio::time::timeout(limit, there).await).expect("stored while the block is open");
+}
+
 /// R36: the first reply of a chat can run for many minutes before the CLI's full answer.
 #[tokio::test]
 async fn what_fills_the_window_is_told_after_each_call_to_the_model() {
