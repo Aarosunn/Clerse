@@ -270,6 +270,16 @@ pub(super) fn same_turn(a: &str, b: &str) -> bool {
     a == b || a.is_empty() || b.is_empty()
 }
 
+/// Whether `turn/started` with `id` is of the turn `now`, which then takes its id. If not, the end of
+/// `now` was lost.
+pub(super) fn goes_on(now: &mut String, id: &str) -> bool {
+    let same = same_turn(now, id);
+    if same && !id.is_empty() {
+        id.clone_into(now);
+    }
+    same
+}
+
 /// `id` is the call's id; asks and deltas name it.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(
