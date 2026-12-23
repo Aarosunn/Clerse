@@ -345,6 +345,10 @@ impl Session for ClaudeSession {
         self.talk.report_due()
     }
 
+    fn untold(&self) -> Vec<String> {
+        self.talk.untold()
+    }
+
     fn stop_task(&mut self, task: &str) {
         self.live.write(lines::stop_task_line(task));
     }

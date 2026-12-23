@@ -184,6 +184,11 @@ impl Talk {
         self.translator.report_comes() || self.events.iter().any(woken)
     }
 
+    /// See [`Translator::untold`].
+    pub(super) fn untold(&self) -> Vec<String> {
+        self.translator.untold()
+    }
+
     /// Between turns it ends the agents that work, and the CLI says that at once, without a turn (recorded
     /// 2026-12-22, CLI 2.1.356).
     pub(super) fn interrupt(&mut self, now: Instant) -> Stop {

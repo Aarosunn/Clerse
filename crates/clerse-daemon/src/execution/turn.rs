@@ -13,7 +13,7 @@ use crate::features::attachments::check_attachments;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{folder, views};
+use crate::features::{folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
@@ -538,6 +538,9 @@ impl Turn {
                 self.park(session, None);
             } else {
                 let mut live = self.live(session);
+                if !stopped {
+                    reports::owe(&self.app, &live);
+                }
                 if self.spawned.is_some() {
                     // A CLI can say that a turn is over before it has ended the turn's commands.
                     self.app.spawn(live.session.close());

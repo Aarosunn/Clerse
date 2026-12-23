@@ -29,7 +29,7 @@ use crate::execution::turn::{add_own_turn, stop_pending};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
-use crate::features::{commands, mode, usage};
+use crate::features::{commands, mode, reports, usage};
 use clerse_protocol::{
     AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
 };
@@ -620,10 +620,14 @@ async fn watch(
                     }
                     continue;
                 }
-                Err(NoPlace::Never) => match live.session.interrupt() {
-                    Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
-                    Stop::MustKill => break,
-                },
+                Err(NoPlace::Never) => {
+                    // Before the interrupt: after it nothing counts as due any more.
+                    reports::owe(&app, &live);
+                    match live.session.interrupt() {
+                        Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
+                        Stop::MustKill => break,
+                    }
+                }
             }
         }
         let Live {
@@ -749,6 +753,7 @@ async fn watch(
 
 /// The parked session `id` ends, and what goes on in it.
 fn over(app: &App, id: u64, mut live: Live) {
+    reports::owe(app, &live);
     drop(live.session);
     live.agents.settle(app, AgentStatus::Stopped);
     app.live.remove(id);

@@ -3,8 +3,8 @@
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::base64_len;
-use crate::features::mode;
 use crate::features::plan::PlanNote;
+use crate::features::{clear, mode, reports};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node, NodeContent,
@@ -62,6 +62,14 @@ pub(super) fn store(
     if deny_from.is_some() {
         with.note(app, project, "Side-question denials", DENY_NOTE.to_owned())?;
     }
+    let resent = place.resend.then_some(place.target.id);
+    let line = clear::epoch_suffix(&place.chain, plan.epoch);
+    let reports = reports::owed(app, line, resent)?;
+    for report in &reports {
+        if let Some((name, text)) = &report.note {
+            with.note(app, project, name, text.clone())?;
+        }
+    }
     for (view_id, a) in std::mem::take(&mut plan.linked) {
         let size = match a.kind {
             AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
@@ -91,6 +99,7 @@ pub(super) fn store(
     {
         eprintln!("clerse-daemon: the denials of node {reply} will be told once more: {e}");
     }
+    reports::told(app, reports, user.id);
     app.emit(
         project,
         Event::NodeCreated {
