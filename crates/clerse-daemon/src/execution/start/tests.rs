@@ -432,6 +432,29 @@ fn model_names_are_one_plain_token() {
     }
 }
 
+/// Its task died, and just then the database could not be read: the reply ends all the same.
+#[tokio::test(start_paused = true)]
+async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
+    let (_dir, app, [.., reply]) = chat();
+    let mut node = app.store.get_node(reply).unwrap().unwrap();
+    node.status = NodeStatus::Streaming;
+    app.store.save_node(&node).unwrap();
+    let mut events = app.events.subscribe();
+    app.store.hide_table("nodes", true);
+    let turn = async { panic!("on purpose") };
+    in_task(&app, node.project_id, reply, turn);
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    let mut told = 0;
+    while let Ok((_, e)) = events.try_recv() {
+        told += usize::from(matches!(&*e, Event::Error { node_id, .. } if *node_id == Some(reply)));
+    }
+    assert_eq!(told, 1);
+    app.store.hide_table("nodes", false);
+    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+    let node = app.store.get_node(reply).unwrap().unwrap();
+    assert_eq!(node.status, NodeStatus::Error);
+}
+
 #[test]
 fn a_cli_is_only_started_in_a_mode_it_has() {
     for mode in [PermissionMode::Auto, PermissionMode::Bypass] {
