@@ -86,7 +86,7 @@ fn ask_user_question_lists_its_options_with_the_cursor() {
         json!({"questions": [{"question": "Which?", "header": "Pick",
             "options": [{"label": "A", "description": ""}, {"label": "B", "description": ""}]}]}),
     )));
-    m.key("j"); // the model is in request mode: j moves the option cursor
+    m.key("j");
     let d = run(&m, &UiState::default());
     let Some(Item::Permission(card)) = items(&d, 1).last() else {
         panic!()

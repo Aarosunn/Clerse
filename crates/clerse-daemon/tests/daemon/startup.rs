@@ -5,11 +5,23 @@ use serde_json::json;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::time::timeout;
+
+pub fn config(dir: &Path, socket: &str, db: &str) -> Config {
+    Config {
+        socket: dir.join(socket),
+        db_path: dir.join(db),
+        claude_bin: "x".into(),
+        codex_bin: None,
+        find_agy: std::sync::Arc::new(|| None),
+        transcripts_dir: dir.join("transcripts"),
+        agent_tools: None,
+    }
+}
 
 #[tokio::test]
 async fn projects_start_empty_and_add_is_idempotent() {
@@ -199,15 +211,7 @@ async fn restart_mid_turn_marks_node_error() {
 async fn second_daemon_on_live_socket_refuses_to_start() {
     let env = Env::new("allow").await;
     let d = env.dir.path();
-    let config = Config {
-        socket: d.join("run/clerse.sock"),
-        db_path: d.join("other.db"),
-        claude_bin: "x".into(),
-        codex_bin: None,
-        find_agy: std::sync::Arc::new(|| None),
-        transcripts_dir: d.join("transcripts"),
-        agent_tools: None,
-    };
+    let config = config(d, "run/clerse.sock", "other.db");
     let err = start(config).await.err().expect("must refuse");
     assert!(err.to_string().contains("already listening"), "{err}");
     let mode = std::fs::metadata(d.join("run"))
@@ -227,15 +231,7 @@ async fn second_daemon_on_same_db_leaves_live_turn_streaming() {
     c.control_request().await;
 
     let d = env.dir.path();
-    let config = Config {
-        socket: d.join("run/clerse.sock"),
-        db_path: d.join("data/clerse.db"),
-        claude_bin: "x".into(),
-        codex_bin: None,
-        find_agy: std::sync::Arc::new(|| None),
-        transcripts_dir: d.join("transcripts"),
-        agent_tools: None,
-    };
+    let config = config(d, "run/clerse.sock", "data/clerse.db");
     let err = start(config).await.err().expect("must refuse");
     assert!(err.to_string().contains("already listening"), "{err}");
     assert_eq!(c.nodes(pid).await[1].status, NodeStatus::Streaming);
@@ -375,15 +371,7 @@ async fn a_daemon_on_another_socket_is_refused_the_same_database() {
     let d = env.dir.path();
     std::os::unix::fs::symlink(d.join("data/clerse.db"), d.join("link.db")).unwrap();
     for db in ["data/clerse.db", "link.db"] {
-        let config = Config {
-            socket: d.join("other.sock"),
-            db_path: d.join(db),
-            claude_bin: "x".into(),
-            codex_bin: None,
-            find_agy: std::sync::Arc::new(|| None),
-            transcripts_dir: d.join("transcripts"),
-            agent_tools: None,
-        };
+        let config = config(d, "other.sock", db);
         let err = start(config).await.err().expect("must refuse").to_string();
         let socket = d.join("run/clerse.sock");
         let holder = format!(
@@ -401,15 +389,7 @@ async fn a_daemon_on_another_socket_is_refused_the_same_database() {
 #[tokio::test(flavor = "multi_thread")]
 async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
     let dir = tempfile::tempdir().unwrap();
-    let cfg = || Config {
-        socket: dir.path().join("run/clerse.sock"),
-        db_path: dir.path().join("data/clerse.db"),
-        claude_bin: "x".into(),
-        codex_bin: None,
-        find_agy: std::sync::Arc::new(|| None),
-        transcripts_dir: dir.path().join("transcripts"),
-        agent_tools: None,
-    };
+    let cfg = || config(dir.path(), "run/clerse.sock", "data/clerse.db");
     let tasks: Vec<_> = (0..4).map(|_| tokio::spawn(start(cfg()))).collect();
     let mut winners = Vec::new();
     for t in tasks {
@@ -427,18 +407,10 @@ async fn racing_daemons_on_the_same_paths_elect_exactly_one() {
 async fn a_daemon_waits_for_one_that_is_stopping() {
     for held in ["clerse.sock.lock", "clerse.db.lock"] {
         let dir = tempfile::tempdir().unwrap();
-        let config = || Config {
-            socket: dir.path().join("clerse.sock"),
-            db_path: dir.path().join("clerse.db"),
-            claude_bin: "x".into(),
-            codex_bin: None,
-            find_agy: std::sync::Arc::new(|| None),
-            transcripts_dir: dir.path().join("transcripts"),
-            agent_tools: None,
-        };
+        let start_one = || config(dir.path(), "clerse.sock", "clerse.db");
         let stopping = std::fs::File::create(dir.path().join(held)).unwrap();
         stopping.lock().unwrap();
-        let waits = tokio::spawn(start(config()));
+        let waits = tokio::spawn(start(start_one()));
         tokio::time::sleep(Duration::from_secs(9)).await;
         assert!(!waits.is_finished(), "it neither gave up nor went ahead");
         drop(stopping);
@@ -446,7 +418,7 @@ async fn a_daemon_waits_for_one_that_is_stopping() {
 
         let stuck = std::fs::File::create(dir.path().join(held)).unwrap();
         stuck.lock().unwrap();
-        let err = start(config()).await.err().expect("must refuse");
+        let err = start(start_one()).await.err().expect("must refuse");
         assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse, "{err}");
     }
 }
@@ -456,15 +428,7 @@ async fn non_socket_at_socket_path_is_not_removed() {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("clerse.sock");
     std::fs::write(&sock, "precious").unwrap();
-    let config = Config {
-        socket: sock.clone(),
-        db_path: dir.path().join("clerse.db"),
-        claude_bin: "x".into(),
-        codex_bin: None,
-        find_agy: std::sync::Arc::new(|| None),
-        transcripts_dir: dir.path().join("transcripts"),
-        agent_tools: None,
-    };
+    let config = config(dir.path(), "clerse.sock", "clerse.db");
     assert!(start(config).await.is_err());
     assert_eq!(std::fs::read_to_string(&sock).unwrap(), "precious");
 }
@@ -486,15 +450,7 @@ async fn pre_existing_dirs_are_not_chmodded() {
     let mine = dir.path().join("mine");
     std::fs::create_dir(&mine).unwrap();
     std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let config = Config {
-        socket: mine.join("clerse.sock"),
-        db_path: mine.join("clerse.db"),
-        claude_bin: "x".into(),
-        codex_bin: None,
-        find_agy: std::sync::Arc::new(|| None),
-        transcripts_dir: dir.path().join("transcripts"),
-        agent_tools: None,
-    };
+    let config = config(dir.path(), "mine/clerse.sock", "mine/clerse.db");
     let handle = start(config).await.unwrap();
     assert_eq!(
         std::fs::metadata(&mine).unwrap().permissions().mode() & 0o777,

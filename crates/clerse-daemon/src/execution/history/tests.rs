@@ -17,8 +17,6 @@ fn node(role: Role, text: &str, tools: Vec<ToolCall>) -> Node {
         },
         account_id: 1,
         claude_session_id: None,
-        x: 0.0,
-        y: 0.0,
         created_at: 0,
     }
 }
@@ -176,7 +174,10 @@ fn an_edit_names_its_files_and_counts_what_does_not_fit() {
         told.ends_with(&format!(" and {} more (failed)", 300 - named)),
         "{told}"
     );
-    assert!(named > 3 && told.chars().count() <= MAX_LINE, "{told}");
+    assert!(
+        named > 3 && told.chars().count() <= MAX_LINE_CHARS,
+        "{told}"
+    );
 }
 
 #[test]
@@ -222,7 +223,7 @@ fn a_line_says_how_the_call_ended() {
     let mut t = ran(&"é ".repeat(500));
     t.is_error = true;
     assert!(line(&t).ends_with("… (failed)"), "{}", line(&t));
-    assert_eq!(line(&t).chars().count(), MAX_LINE);
+    assert_eq!(line(&t).chars().count(), MAX_LINE_CHARS);
 }
 
 #[test]
@@ -376,7 +377,6 @@ fn a_huge_message_is_cut_on_a_character() {
     }
 }
 
-/// Wherever the cut falls: also right before words that stood within a line.
 #[test]
 fn a_cut_does_not_put_a_speaker_at_the_start_of_a_line() {
     for pad in 0..7 {
@@ -518,7 +518,6 @@ proptest! {
     }
 }
 
-/// A file that was attached asked a side question of its own, which read like the user's.
 #[test]
 fn what_is_told_to_a_side_question_cannot_ask_one_and_has_an_end() {
     let ours = [

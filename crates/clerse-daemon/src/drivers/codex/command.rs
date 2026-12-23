@@ -23,7 +23,7 @@ pub(crate) fn installed() -> PathBuf {
     }
 }
 
-pub(crate) fn found() -> Option<PathBuf> {
+pub fn found() -> Option<PathBuf> {
     Some(installed()).filter(|bin| bin.is_file())
 }
 

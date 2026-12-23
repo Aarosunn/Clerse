@@ -723,7 +723,7 @@ mod tests {
             let n = serde_json::json!({
                 "id": 2, "project_id": 1, "parent_id": 1, "role": "assistant", "status": "error",
                 "content": {"text": "", "end": end, "error": error}, "account_id": 1,
-                "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+                "claude_session_id": null, "created_at": 0
             });
             failure_text(&serde_json::from_value(n).unwrap(), Driver::Claude)
         };
@@ -760,7 +760,7 @@ mod tests {
                 "id": 2, "project_id": 1, "parent_id": 1, "role": "assistant", "status": "error",
                 "content": {"text": "", "end": end, "error": error,
                     "finished_at": at.as_millisecond()}, "account_id": 1,
-                "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+                "claude_session_id": null, "created_at": 0
             });
             match failed_item(&serde_json::from_value(n).unwrap(), Driver::Codex, &berlin) {
                 Item::Failed { why, more } => (why, more),
@@ -1170,8 +1170,6 @@ mod tests {
             },
             account_id: 1,
             claude_session_id: None,
-            x: 0.,
-            y: 0.,
             created_at: 0,
         };
         let mut answers = HashMap::new();

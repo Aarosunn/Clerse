@@ -320,8 +320,6 @@ fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
         },
         account_id: 1,
         claude_session_id: None,
-        x: 0.,
-        y: 0.,
         created_at,
     }
 }
@@ -885,8 +883,6 @@ fn waiting_data() -> Live {
     l
 }
 
-/// 40 lines: wide letters, pictures, a line 400 letters long, a heredoc, and marks in strings that
-/// mean nothing there. All but the heredoc show while it is capped.
 fn long_script() -> String {
     let head = [
         "#!/usr/bin/env bash".into(),

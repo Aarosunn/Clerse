@@ -9,14 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const AFTER: Duration = Duration::from_secs(1);
-/// The next call after it loads its code again, a few milliseconds once.
 const QUIET: Duration = Duration::from_secs(30);
 
 pub fn keep_little() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: `mallopt` only sets two numbers of glibc's allocator, and no other thread allocates yet.
     unsafe {
-        // One heap for all threads: each of its own keeps what its busiest moment needed.
         libc::mallopt(libc::M_ARENA_MAX, 1);
         // glibc raises this limit to the largest piece it has seen freed, up to 32 MB, and keeps
         // what is smaller: mallopt(3), M_MMAP_THRESHOLD. 128 KB is its own start value.
@@ -60,8 +58,6 @@ async fn rest(app: &App, page_out: impl Fn()) {
 mod code {
     use std::io;
 
-    /// Unloads what is loaded of this program's file and only this process uses; nothing changes
-    /// for the program but the time its next page takes to load.
     pub(super) fn page_out() -> io::Result<()> {
         let maps = std::fs::read_to_string("/proc/self/maps")?;
         for (start, end) in own(&maps, page_out as *const () as usize) {
@@ -77,7 +73,6 @@ mod code {
         Ok(())
     }
 
-    /// The read-only mappings of the file whose mapping holds `at`.
     pub(super) fn own(maps: &str, at: usize) -> Vec<(usize, usize)> {
         let all: Vec<Mapping> = maps.lines().filter_map(Mapping::parse).collect();
         let Some(file) = all.iter().find(|m| (m.start..m.end).contains(&at)) else {
@@ -118,7 +113,6 @@ mod code {
     }
 }
 
-/// What a test's own thread allocates, without SQLite's memory (that comes from C).
 #[cfg(test)]
 pub(crate) mod counted {
     use std::alloc::{GlobalAlloc, Layout, System};
@@ -135,7 +129,6 @@ pub(crate) mod counted {
     static ALLOCATOR: Counting = Counting;
 
     fn add(bytes: isize) {
-        // A thread that ends frees after its counters are gone.
         let _ = NOW.try_with(|now| {
             now.set(now.get() + bytes);
             let _ = PEAK.try_with(|p| p.set(p.get().max(now.get())));

@@ -433,7 +433,6 @@ def scenario_11_retry_edit_restore(h: DaemonHarness) -> str:
     assert n3["status"] == "done"
     assert "beta" in n3["content"].get("text", "").lower(), f"edit reply={n3['content'].get('text')!r}"
 
-    # ADR 0024
     def replaced():
         nodes = {n["id"]: n for n in c.call("node.list", {"project_id": pid})}
         return [u for u in (u1, u2, u3) if nodes[u]["content"].get("replaced")]

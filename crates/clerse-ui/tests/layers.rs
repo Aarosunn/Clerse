@@ -929,7 +929,6 @@ fn dropping_an_image_draws_the_window_again_from_its_layers(cx: &mut TestAppCont
     assert_eq!(after.reused_views, before.reused_views + 2);
 }
 
-/// A line of code breaks where the UX page breaks it, at its spaces (gpui: `breaks_before`).
 #[gpui::test]
 fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
     let cx = cx.add_empty_window();

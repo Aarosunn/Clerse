@@ -1,6 +1,5 @@
 use super::*;
 
-/// From the CLI's `result.usage`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TurnUsage {
     #[serde(default)]
@@ -14,7 +13,6 @@ pub struct TurnUsage {
 }
 
 impl TurnUsage {
-    /// `None`: not an object, or all zero (a failed turn).
     pub fn from_cli_usage(v: &Value) -> Option<Self> {
         let obj = v.as_object()?;
         let get = |k: &str| obj.get(k).and_then(Value::as_u64).unwrap_or(0);
@@ -62,7 +60,6 @@ impl CostTokens {
     }
 }
 
-/// Archived ones too.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct CostCanvas {
     pub project_id: ProjectId,
@@ -83,7 +80,6 @@ pub struct CostChat {
     pub project_name: String,
     pub branches: u32,
     pub usd: f64,
-    /// `None`: no turn in it recorded any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
 }
@@ -92,7 +88,6 @@ pub struct CostChat {
 pub struct CostModel {
     pub model: String,
     pub usd: f64,
-    /// `None`: no turn for it recorded any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<u64>,
 }
@@ -108,7 +103,6 @@ pub struct CostReport {
     /// One per local day of the window, oldest first.
     #[serde(default)]
     pub days: Vec<CostDay>,
-    /// Of the turns that recorded any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<CostTokens>,
     /// Canvases with spend or recorded tokens, sorted by `usd`, then `tokens`, descending. `usd` is
@@ -145,11 +139,9 @@ pub struct ContextCategory {
     /// never on `name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// The CLI's English label, for display only.
     pub name: String,
     pub tokens: u64,
     pub kind: ContextKind,
-    /// The rows under this category (files, skills, tools), when the CLI listed them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<ContextItem>,
 }
@@ -162,7 +154,6 @@ pub enum ContextKind {
     /// Reserved for auto-compact.
     Buffer,
     Deferred,
-    /// A kind a newer CLI added.
     #[serde(other)]
     Other,
 }

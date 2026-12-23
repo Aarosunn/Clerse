@@ -139,8 +139,6 @@ fn update(mut params: Value) -> Option<Incoming> {
         "usage_update" => Update::Usage {
             used: u["used"].as_u64()?,
             size: u["size"].as_u64(),
-            // By reference: `take` needs the index that panics when `_meta` is no object:
-            // https://docs.rs/serde_json/1/serde_json/enum.Value.html#impl-IndexMut%3CI%3E-for-Value
             turn: Usage::deserialize(&u["_meta"]["antigravity"]["turnUsage"])
                 .ok()
                 .and_then(Usage::tokens),

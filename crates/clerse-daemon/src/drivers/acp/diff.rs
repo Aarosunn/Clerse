@@ -115,7 +115,6 @@ fn next_changes(lines: &[u8]) -> impl Iterator<Item = usize> {
     all.into_iter()
 }
 
-/// The sign of each line of the patch (Myers' shortest edit).
 fn changes(old: &[&str], new: &[&str]) -> Vec<u8> {
     let mut numbers = HashMap::new();
     let mut number = |line| {

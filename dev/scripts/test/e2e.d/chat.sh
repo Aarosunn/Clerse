@@ -25,7 +25,6 @@ wait_for "$w0/reply-$chat0-2" || fail "the finished reply is not drawn"
 wait_still
 shot allowed
 
-# The mode pill in the chat's head: ADR 0023.
 pill=$w0/win-mode-frame-$chat0
 [ "$(mode_of "$chat0")" = auto ] || fail "mode pill: a new chat did not start in auto: $(mode_of "$chat0")"
 click_on "$pill"
@@ -62,7 +61,6 @@ sleep 1
 shot fan-right-gone
 park
 
-# A branch keeps its chat's mode: ADR 0023.
 q chat.set_mode "{\"node_id\":$chat0,\"mode\":\"bypass\"}" >/dev/null
 until_ok $patience mode_is "$chat0" bypass || fail "branch mode: could not put the chat in bypass: $(mode_of "$chat0")"
 sleep 0.6

@@ -14,7 +14,6 @@ use clerse_protocol::{
 };
 use std::path::{Path, PathBuf};
 
-/// For the first turn on a branch of a btw whose tool calls were denied (ADR 0007).
 pub(super) const DENY_NOTE: &str =
     "Earlier tool denials came from side-question mode; tools now go through normal approval.";
 

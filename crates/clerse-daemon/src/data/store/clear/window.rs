@@ -2,8 +2,6 @@ use super::super::{DbResult, Store};
 use clerse_protocol::{Node, NodeId};
 use rusqlite::{Connection, OptionalExtension};
 
-/// A child message of a node, deleted ones included; all attempts at one message are one child
-/// (ADR 0024), by the first attempt's id.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Child {
     pub id: NodeId,

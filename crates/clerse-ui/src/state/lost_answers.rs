@@ -1,7 +1,3 @@
-//! Answers in the user's words that did not arrive as far as anybody knows. They stay with their
-//! request while it can still wait. Once it is gone, the message that asked tells whether the
-//! daemon had them.
-
 use clerse_protocol::{
     AgentId, Call, Decision, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     ProjectId,

@@ -1,6 +1,3 @@
-//! A chat whose first message was retried (ADR 0024): the retry is a root of its own in the DAG,
-//! the chat is still one.
-
 use super::*;
 
 fn retried_chat() -> Model {

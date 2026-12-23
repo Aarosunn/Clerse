@@ -9,13 +9,8 @@ pub(super) struct Th<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Busy {
-    /// A request waits for an answer; the nearest deadline among its requests (unix ms), if one has any.
-    Waiting {
-        deadline_ms: Option<i64>,
-    },
-    Running {
-        since_ms: i64,
-    },
+    Waiting { deadline_ms: Option<i64> },
+    Running { since_ms: i64 },
 }
 
 pub(super) struct Ws<'a> {
@@ -36,7 +31,6 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     let mut out: Vec<Th> = vec![];
     for t in threads(nodes) {
         let chain: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
-        // A chat's title is on the first attempt of its first message (ADR 0024).
         let root = nodes
             .iter()
             .find(|n| n.id == t.head)
@@ -109,11 +103,9 @@ fn chat_hit(w: &Ws, words: &str) -> Option<NodeId> {
     hits.max_by_key(|t| t.last)?.nodes.last().map(|n| n.id)
 }
 
-/// A row of Waiting.
 #[derive(Clone, Copy)]
 pub(super) enum Wait<'a> {
     Request(&'a PermissionRequest),
-    /// The question about a folder's settings, which is answered at `parent_node_id` of this agent.
     Folder(&'a Agent),
 }
 
@@ -188,8 +180,6 @@ impl<'a> Ctx<'a> {
         (!named(w, &words)).then(|| chat_hit(w, &words))?
     }
 
-    /// Pending requests, soonest deadline first (menu.js keeps the list in time-left order), then those
-    /// that wait for the user, the oldest first.
     pub(super) fn pending(&self) -> Vec<Wait<'a>> {
         let folders = folders_asked(&self.live.folder_waits).map(Wait::Folder);
         let requests = waiting(self.live, self.s).map(Wait::Request);
@@ -201,7 +191,6 @@ impl<'a> Ctx<'a> {
         v
     }
 
-    /// What a decision acts on: never the fallback of [`Ctx::request`].
     pub(super) fn exact(&self) -> Option<&'a PermissionRequest> {
         let id = self.s.request.as_ref()?;
         waiting(self.live, self.s).find(|r| &r.request_id == id)

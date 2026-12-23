@@ -1,6 +1,3 @@
-//! The locks that keep two daemons apart: one beside the socket (`communication::socket::claim`),
-//! one beside the database ([`claim_data`]).
-
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write};
