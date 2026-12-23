@@ -81,7 +81,7 @@ A CLI process stays open after its reply, so that the next message starts sooner
 v0.2.0. New since v0.1.0: Codex, the basics of Antigravity, more than one Claude account, agents and background commands you can follow, several Views windows per chat, the folder question, usage per account, and only two modes (Auto and Bypass).
 
 Known limits:
-- All chats and branches of a workspace edit the same folder (no git worktrees), so two that edit the same file can collide. The edit row warns "also edited in …".
+- All chats and branches of a workspace edit the same folder (no git worktrees), so two that edit the same file can collide. The edit row, or the row of files that commands changed, warns "also edited in …".
 - Linux and macOS only, x86_64 Linux for the package.
 - A project with only a `CLAUDE.md` gives Codex and Antigravity no instructions: both read `AGENTS.md` (Antigravity `GEMINI.md` too), unless your own Codex settings name other files.
 - Codex and Antigravity report no dollars, so the Cost page covers Claude only.
@@ -154,4 +154,4 @@ paru -U dev/packaging/clerse-0.2.0-1-x86_64.pkg.tar.zst    # install or update
 | `dev/packaging/` | Arch package (`PKGBUILD`, desktop entry, icon). |
 | `docs/` | [`SPEC.md`](docs/spec/SPEC.md) (decisions, architecture, how the app works), [`PROTOCOL.md`](docs/spec/PROTOCOL.md) (the client contract), [`DECISIONS.md`](docs/spec/DECISIONS.md) (ADRs). |
 
-License: MIT (declared in `Cargo.toml`).
+License: MIT ([`LICENSE`](LICENSE)).
