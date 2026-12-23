@@ -1,3 +1,4 @@
+use super::link::LinksAt;
 use super::md_table::TextWidth;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -26,7 +27,7 @@ struct Part {
     bold: bool,
     italic: bool,
     strike: bool,
-    link: bool,
+    link: Option<SharedString>,
 }
 
 pub fn prose(size: f32) -> Prose {
@@ -63,7 +64,7 @@ impl Prose {
                 bold: i.bold,
                 italic: i.italic,
                 strike: i.strike,
-                link: i.link.is_some(),
+                link: i.link.clone().map(Into::into),
             });
         }
         self
@@ -124,7 +125,7 @@ impl Prose {
                 (false, false) => self.weight,
             };
             // Geist has no italic face and gpui makes none up: italic is one step dimmer.
-            let c = if part.link {
+            let c = if part.link.is_some() {
                 ACCENT_TEXT
             } else if part.italic && !part.code {
                 TEXT_SECONDARY
@@ -136,7 +137,7 @@ impl Prose {
                 font,
                 color: color(c),
                 background_color: part.code.then(|| color(WINDOW_RAISED)),
-                underline: part.link.then(|| gpui::UnderlineStyle {
+                underline: part.link.is_some().then(|| gpui::UnderlineStyle {
                     thickness: gpui::px(1.),
                     color: Some(color(ACCENT_TEXT)),
                     wavy: false,
@@ -152,8 +153,15 @@ impl Prose {
 }
 
 impl RenderOnce for Prose {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (mut whole, runs) = self.styled();
+        let mut end = 0;
+        let links: Vec<_> = (self.parts.iter().zip(&runs))
+            .filter_map(|(part, run)| {
+                end += run.len;
+                Some((end - run.len..end, part.link.clone()?))
+            })
+            .collect();
         let mut runs = match self.fade {
             Some(f) => fade_runs(&whole, runs, f),
             None => runs,
@@ -174,6 +182,13 @@ impl RenderOnce for Prose {
         });
         let styled = StyledText::new(whole).with_runs(runs);
         let layout = styled.layout().clone();
+        let on_press = cx.try_global::<OnLinkPress>().filter(|_| !links.is_empty());
+        let links = on_press.map(|on| LinksAt {
+            layout: layout.clone(),
+            links,
+            on_press: on.clone(),
+            drawn: vec![],
+        });
         let size = self.size;
         let trail = trail.map(|el| TrailAt {
             layout,
@@ -193,7 +208,7 @@ impl RenderOnce for Prose {
             .font_family(ui_font())
             .text_size(u(self.size))
             .line_height(gpui::relative(self.line));
-        d.child(styled).children(trail)
+        d.child(styled).children(links).children(trail)
     }
 }
 

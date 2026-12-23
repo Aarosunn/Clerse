@@ -710,6 +710,13 @@ pub(super) fn parts_page() -> impl IntoElement {
         .child(at((600., 1510., 300., 170.)).child(sent_files_demo()))
         .child(at((40., 1484., 300., 16.)).child(caption("model picker: accounts, models, levels")))
         .child(at((40., 1724., 100., 20.)).child(model_picker_demo()))
+        .child(at((600., 1700., 420., 16.)).child(caption("link in an answer: its address first")))
+        .child(at((600., 1726., 400., 130.)).child(link_panel(LinkPanel {
+            address: s("https://\u{430}pple.com/account?next=/orders"),
+            host: Some(s("xn--pple-43d.com")),
+            on_open: Some(std::rc::Rc::new(|_, _| {})),
+            on_copy: std::rc::Rc::new(|_, _| {}),
+        })))
         .child(at((356., 640., 280., 16.)).child(caption("agents: list, chips, facts")))
         .child(at((356., 660., 272., 230.)).child(side_list_demo()))
         .child(at((1030., 1336., 420., 24.)).child(side_chips_demo()))
