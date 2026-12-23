@@ -3,18 +3,8 @@ use super::*;
 #[gpui::test]
 fn double_clicking_a_viewer_title_renames_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_viewer(cx);
-    let id = crate::derive::pinned_win(0);
-    let title = |cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| {
-            t.scene
-                .windows
-                .iter()
-                .find(|w| w.id == id)
-                .unwrap()
-                .title
-                .clone()
-        })
-    };
+    let id = FILE_CARD;
+    let title = |cx: &mut VisualTestContext| saved_title(&wb, cx, id);
     let old = title(cx);
     let at = |cx: &mut VisualTestContext| {
         draw(cx);
@@ -85,7 +75,7 @@ fn typing_in_the_rename_field_never_reaches_the_model(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_viewer(cx);
     incoming(&wb, cx, request("r1", 1));
     sent(&wb, cx);
-    let id = crate::derive::pinned_win(0);
+    let id = FILE_CARD;
     let state = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
             let m = &t.live_ref().unwrap().model;
@@ -101,16 +91,7 @@ fn typing_in_the_rename_field_never_reaches_the_model(cx: &mut TestAppContext) {
     assert!(sent(&wb, cx).is_empty(), "no Call from typing a name");
     assert_eq!(state(&wb, cx), before, "mode and view unchanged");
     cx.simulate_keystrokes("enter");
-    let title = wb.read_with(cx, |t, _| {
-        t.scene
-            .windows
-            .iter()
-            .find(|w| w.id == id)
-            .unwrap()
-            .title
-            .clone()
-    });
-    assert_eq!(title, "fry i");
+    assert_eq!(saved_title(&wb, cx, id), "fry i");
 }
 
 fn open_field(
@@ -122,7 +103,7 @@ fn open_field(
     gpui::Bounds<Pixels>,
 ) {
     let (wb, cx) = open_with_viewer(cx);
-    let id = crate::derive::pinned_win(0);
+    let id = FILE_CARD;
     draw(cx);
     let p = cx.debug_bounds("win-title").unwrap().center();
     double_click(cx, p);
@@ -131,6 +112,13 @@ fn open_field(
         .debug_bounds(Box::leak(format!("rename-{id}").into_boxed_str()))
         .unwrap();
     (wb, cx, id, b)
+}
+
+/// Once the daemon has answered.
+fn saved_title(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> String {
+    let calls = sent(wb, cx);
+    super::windows::answer_updates(wb, cx, &calls);
+    title_of(wb, cx, id)
 }
 
 fn title_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> String {
@@ -171,7 +159,7 @@ fn a_name_typed_then_a_click_away_is_saved(cx: &mut TestAppContext) {
     cx.simulate_input("Kept");
     click(cx, point(px(5.), px(700.)));
     assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
-    assert_eq!(title_of(&wb, cx, id), "Kept", "a click away saves");
+    assert_eq!(saved_title(&wb, cx, id), "Kept", "a click away saves");
 }
 
 #[gpui::test]
@@ -187,7 +175,7 @@ fn losing_focus_saves_the_name(cx: &mut TestAppContext) {
     wb.update_in(cx, |t, w, _| w.focus(&t.focus));
     draw(cx);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
-    assert_eq!(title_of(&wb, cx, id), "Blurred");
+    assert_eq!(saved_title(&wb, cx, id), "Blurred");
 }
 
 #[gpui::test]
@@ -568,13 +556,13 @@ fn the_crumb_renames_the_chat_in_the_crumb(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_name_kept_in_the_ui_is_undone(cx: &mut TestAppContext) {
+fn the_name_of_a_file_is_undone(cx: &mut TestAppContext) {
     let (wb, cx, id, _) = open_field(cx);
-    let old = title_of(&wb, cx, id);
+    let old = saved_title(&wb, cx, id);
     cx.simulate_input("Notes");
     cx.simulate_keystrokes("enter");
-    assert_eq!(title_of(&wb, cx, id), "Notes");
+    assert_eq!(saved_title(&wb, cx, id), "Notes");
     cx.simulate_keystrokes("u");
     draw(cx);
-    assert_eq!(title_of(&wb, cx, id), old);
+    assert_eq!(saved_title(&wb, cx, id), old);
 }

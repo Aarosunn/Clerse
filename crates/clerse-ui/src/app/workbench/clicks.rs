@@ -593,9 +593,8 @@ impl Workbench {
             WinEvent::BranchPoint(id) => self.jump_to_branch_point(id, window, cx),
             WinEvent::Grab(id, at, n) => {
                 self.pick_view(id, cx);
-                match crate::viewer::view_of_win(id) {
-                    Some(v) => self.grab_card(v, at, n == 2, cx),
-                    None => self.win_drag = Some((id, at)),
+                if let Some(v) = crate::viewer::view_of_win(id) {
+                    self.grab_card(v, at, n == 2, cx);
                 }
             }
             WinEvent::Hold(id, zone, at) => self.start_hold(id, zone, at, cx),

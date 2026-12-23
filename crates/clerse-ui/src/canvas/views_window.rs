@@ -10,7 +10,7 @@ use crate::canvas::section::{self, Open, Solved};
 use crate::canvas::split_tree;
 use clerse_theme::tokens::{SYMBOL, SYMBOL_ABOVE, SYMBOL_GAP, SYMBOL_RIGHT};
 
-/// Bit 59 marks a Views window's id; Views have bit 60, pinned files bit 61.
+/// Bit 59 marks a Views window's id; Views have bit 60.
 const WINDOW_TAG: u64 = 1 << 59;
 const WINDOW_BITS: u32 = 16;
 

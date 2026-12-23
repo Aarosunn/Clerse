@@ -22,7 +22,7 @@ use crate::derive::{attach_kind, attachment_window, file_name, kept_in, str_of};
 use crate::state::Model;
 use crate::terminal_text::shown;
 
-/// Thread windows are node ids; pinned files use bit 61 (`derive`).
+/// Thread windows are node ids.
 const VIEW_TAG: u64 = 1 << 60;
 const LOW: u64 = u32::MAX as u64;
 

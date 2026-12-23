@@ -142,7 +142,6 @@ pub struct Workbench {
     /// already, so its text stays where it is.
     pub(crate) clicked: bool,
     pub(crate) drag: Option<Point<Pixels>>,
-    pub(crate) win_drag: Option<(WinId, Point<Pixels>)>,
     pub(crate) win_hold: Option<crate::canvas::drag::Hold>,
     /// Set by the release that ended a moved drag: the click gpui makes of that press and release
     /// is none.
@@ -449,7 +448,6 @@ impl Workbench {
             cursor_shown: false,
             clicked: false,
             drag: None,
-            win_drag: None,
             win_hold: None,
             suppress_head_click: false,
             from_hub: false,

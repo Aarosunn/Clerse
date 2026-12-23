@@ -1,59 +1,13 @@
 use super::*;
 
 #[gpui::test]
-fn a_viewers_minus_shrinks_it_to_its_tab_and_its_tab_or_plus_restores_it(cx: &mut TestAppContext) {
-    let (wb, cx) = open_with_viewer(cx);
-    let id = crate::derive::pinned_win(0);
-    let before = rect_of(&wb, cx, id);
-    wb.update(cx, |t, _| {
-        t.glide = None;
-        t.camera.pan.x = 400. - before.x * t.camera.zoom;
-    });
-    draw(cx);
-    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
-    let b = cx
-        .debug_bounds(Box::leak(format!("win-{id}").into_boxed_str()))
-        .unwrap();
-    let min_btn = Box::leak(format!("win-min-frame-{id}").into_boxed_str());
-    click_on(cx, min_btn);
-    let folded = rect_of(&wb, cx, id);
-    let is_folded = |cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, _| {
-            t.scene.windows.iter().find(|w| w.id == id).unwrap().folded
-        })
-    };
-    assert!(is_folded(cx));
-    assert_eq!((folded.x, folded.y), (before.x, before.y));
-    assert_eq!(
-        (folded.w, folded.h),
-        (
-            clerse_theme::tokens::MIN_VIEW_W,
-            clerse_theme::tokens::FOLD_TAB
-        )
-    );
-    click(cx, b.origin + point(px(20. * zoom), px(8. * zoom)));
-    assert!(!is_folded(cx));
-    assert_eq!(rect_of(&wb, cx, id), before);
-    click_on(cx, min_btn);
-    assert!(is_folded(cx));
-    draw(cx);
-    assert!(cx.debug_bounds("min-close").is_none());
-    let plus = cx
-        .debug_bounds("min-restore")
-        .expect("restore drawn")
-        .center();
-    click(cx, plus);
-    assert!(!is_folded(cx));
-}
-
-#[gpui::test]
 fn a_lit_card_dips_its_content_and_comes_in_again(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
         return;
     }
     use clerse_theme::motion::{Entry, FLASH_MS, FLASH_TOOL_MS};
     let (wb, cx) = open_with_viewer(cx);
-    let card = wb.read_with(cx, |t, _| t.windows[&crate::derive::pinned_win(0)].clone());
+    let card = wb.read_with(cx, |t, _| t.windows[&FILE_CARD].clone());
     let now = clerse_theme::components::now_ms;
     card.update(cx, |c, cx| {
         c.stand();
@@ -268,7 +222,7 @@ fn the_files_of_a_reply_are_pinned_as_views(cx: &mut TestAppContext) {
     });
     draw(cx);
     sent(&wb, cx);
-    let mut press = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+    let press = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         cx.simulate_keystrokes("shift-p");
         sent(wb, cx)
     };

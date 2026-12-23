@@ -9,8 +9,6 @@ use clerse_protocol::{
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use crate::derive::TitleKey;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Surface {
     Canvas(ProjectId),
@@ -82,12 +80,6 @@ pub enum Local {
         ids: Vec<u64>,
         hide: bool,
     },
-    /// `None` is the window's own word.
-    Title {
-        key: TitleKey,
-        from: Option<String>,
-        to: Option<String>,
-    },
     Side {
         step: crate::state::side_windows::Step,
         back: bool,
@@ -130,11 +122,6 @@ impl Local {
                 win: *win,
                 ids: ids.clone(),
                 hide: !hide,
-            },
-            Local::Title { key, from, to } => Local::Title {
-                key: key.clone(),
-                from: to.clone(),
-                to: from.clone(),
             },
             Local::Side { step, back } => Local::Side {
                 step: step.clone(),

@@ -136,7 +136,7 @@ impl Workbench {
             return;
         }
         if dir == 0. && self.expanded.is_none() {
-            self.clear_positions();
+            self.cancel_hold();
         }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);

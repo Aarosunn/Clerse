@@ -1,7 +1,6 @@
 use super::*;
 use crate::derive::TitleKey;
 use crate::state::unsent::{Made, Named};
-use crate::undo::Local;
 
 const NAME_MAX: usize = 80;
 
@@ -17,7 +16,6 @@ impl RenameField {
 impl Workbench {
     pub(crate) fn start_rename(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.finish_rename(None, window, cx);
-        self.win_drag = None;
         self.carry_home(cx);
         self.cancel_hold();
         let Some(key) = self.live_ref().and_then(|l| l.title_key.get(&id).cloned()) else {
@@ -49,7 +47,6 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.finish_rename(None, window, cx);
-        self.win_drag = None;
         self.cancel_hold();
         let key = TitleKey::Chat(root);
         let known = (self.live_ref()).is_some_and(|l| l.title_key.values().any(|k| *k == key));
@@ -160,10 +157,7 @@ impl Workbench {
         let Some(f) = &self.renaming else {
             return;
         };
-        let waits = matches!(
-            f.key,
-            TitleKey::File(_) | TitleKey::Chat(_) | TitleKey::Branch(_)
-        );
+        let waits = matches!(f.key, TitleKey::Chat(_) | TitleKey::Branch(_));
         let new = f.r.clone().finish(typed.as_deref()).is_some();
         if new
             && !waits
@@ -205,7 +199,6 @@ impl Workbench {
                 }
                 TitleKey::Chat(root) => name_chat(l, root, f.at, clean(&t)),
                 TitleKey::Branch(head) => name_branch(l, head, clean(&t)),
-                TitleKey::File(_) => name_file(l, key, clean(&t)),
             }
             l.dirty = true;
         }
@@ -239,7 +232,6 @@ impl RenameField {
             TitleKey::ViewsWindow(root, window) => (Some(*root), Named::Views { window: *window }),
             TitleKey::Card(v) => (None, Named::Card { view: card(*v)? }),
             TitleKey::Step(v) => (None, Named::Step { view: card(*v)? }),
-            TitleKey::File(_) => return None,
         };
         Some((node, of, text))
     }
@@ -307,15 +299,4 @@ fn send_name(
         l.model.status = said;
         l.send_all(calls);
     }
-}
-
-fn name_file(l: &mut Live, key: TitleKey, name: String) {
-    let step = Local::Title {
-        from: l.ui.titles.get(&key).cloned(),
-        to: Some(name.clone()),
-        key,
-    };
-    (l.model).act_local(&format!("rename file to {name}"), step.clone());
-    l.ui.apply_name(step);
-    l.model.status = format!("file renamed to {name} (u undoes)");
 }
