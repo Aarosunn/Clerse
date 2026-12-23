@@ -239,6 +239,8 @@ Handled rows (deleted or already gone) are removed; a missing key directory (a n
 
 2026-12-23: while text or thinking comes, the rows of the replies and side questions that have some unsaved are also written every 5 s, one write each however many pieces came. A crash in a long block lost all of it, which can be minutes of an answer; now at most the last 5 s. Nothing runs while nothing comes. If such a save fails, the text stays in memory and is tried again after 5 s; the turn ends only when a save at a block's end fails, as before.
 
+2026-12-23, power cuts: a commit is in the log file, and with `synchronous=NORMAL` SQLite syncs that only at a checkpoint, so a power cut could take all messages since then (a crash of the daemon takes none). `FULL` waits for the disk at each commit: 8 ms, four times per send. Instead the daemon syncs the log (`fdatasync` of `clerse.db-wal`, on another thread) after a send is stored and after a reply has ended; nothing waits for it, and two that come together are one. A power cut now loses what came after the last of these: at most the reply that runs and small changes (a title, a moved window). A sync that fails is logged, and the next one tries again.
+
 2026-12-22: what has a row of its own is left out of the other events too (a node's and an aside's `content`, a View's `item`, the text of `result`, input and result of a tool call): each change of a reply logged the whole reply again, two thirds of the database after 800 short turns. `control_request` is logged in full; the inbox reads it back.
 
 ## ADR 0022: No placeholder bodies at low zoom

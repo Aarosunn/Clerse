@@ -334,6 +334,36 @@ fn agents_are_stored_and_end_with_their_turn_or_the_daemon() {
 }
 
 #[test]
+fn an_agents_chat_is_stored_with_its_reply_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::for_test(Store::open(&dir.path().join("clerse.db")).unwrap());
+    let p = app.store.add_project("/tmp/whole", "demo").unwrap().id;
+    let (role, status) = (Role::Assistant, NodeStatus::Streaming);
+    let reply = (app.store)
+        .insert_node(p, None, role, status, Default::default())
+        .unwrap()
+        .id;
+    let mut c = TurnAgents::new(p, reply);
+    app.store.refuse_replies();
+    let a = c.on_spawn("a", &json!({"description": "look"}), 1000);
+    c.publish(&app, a);
+    let agent = list(&app, reply).unwrap().remove(0);
+    assert_eq!(agent.child_node_id, None);
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    let nodes = || {
+        let count = "SELECT count(*) FROM nodes WHERE agent_id IS NOT NULL";
+        db.query_row(count, [], |r| r.get::<_, i64>(0)).unwrap()
+    };
+    assert_eq!(nodes(), 0, "no task without a reply");
+    app.store.take_replies();
+    c.settle(&app, AgentStatus::Done);
+    let agent = list(&app, reply).unwrap().remove(0);
+    let task = app.store.get_node(agent.child_node_id.unwrap()).unwrap();
+    assert_eq!(task.unwrap().content.text, "look");
+    assert_eq!(nodes(), 2);
+}
+
+#[test]
 fn an_agent_that_goes_on_after_its_end_runs_again_until_the_next() {
     let dir = tempfile::tempdir().unwrap();
     let app = App::for_test(Store::open(&dir.path().join("clerse.db")).unwrap());

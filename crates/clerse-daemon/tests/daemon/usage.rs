@@ -148,6 +148,33 @@ async fn the_first_turn_on_a_btw_branch_costs_its_own_total() {
     );
 }
 
+/// Recorded (`tasks_chat`, `tasks_btw`): the total of a btw forked from a chat whose process lives is its
+/// own, without the chat's.
+#[tokio::test]
+async fn a_btw_of_a_live_chat_costs_what_it_spent_and_the_chat_what_it_did() {
+    let env = Env::with_aside("tasks_chat", "tasks_btw", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let asked = json!({"node_id": reply, "prompt": "quick one"});
+    let id = c.call("aside.ask", asked).await["id"].as_i64().unwrap();
+    let aside = c.aside_done(id).await;
+    assert!(env.argv(1).contains("--fork-session"), "{}", env.argv(1));
+    let (chat, btw) = (0.00691687, 0.00360085);
+    let near = |a: Option<f64>, b: f64| (a.expect("a known cost") - b).abs() < 1e-9;
+    let nodes = c.nodes(pid).await;
+    let spent = nodes
+        .iter()
+        .find(|n| n.id == reply)
+        .unwrap()
+        .content
+        .cost_usd;
+    assert!(near(spent, chat), "{spent:?}");
+    assert!(near(aside["content"]["cost_usd"].as_f64(), btw), "{aside}");
+    let report = c.call("usage.cost", json!({})).await;
+    assert!(near(report["total_usd"].as_f64(), chat + btw), "{report}");
+}
+
 #[tokio::test]
 async fn rate_limit_event_updates_the_accounts_limits_and_notifies_every_client() {
     let mut env = Env::new("model_fable_turn").await;

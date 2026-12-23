@@ -61,6 +61,11 @@ pub struct Store {
     late: Mutex<Late>,
     /// See [`Store::text_waits`].
     text_waits: Notify,
+    /// See [`Store::to_disk`].
+    to_disk: Notify,
+    /// How each sync of the log went.
+    #[cfg(test)]
+    pub(crate) synced: Mutex<Vec<bool>>,
     put_aside: Mutex<Option<PathBuf>>,
 }
 
@@ -97,8 +102,9 @@ impl Store {
             return Ok(store);
         }
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        // A crash of the daemon loses no commit, a power cut the last ones (the file stays whole). FULL
-        // waits for the disk at each: 8 ms, and a send makes four (measured 2026-12-23, btrfs, NVMe).
+        // A crash of the daemon loses no commit, a power cut those since the last sync of the log
+        // ([`Store::to_disk`]); the file stays whole. FULL waits for the disk at each: 8 ms, and a send
+        // makes four (measured 2026-12-23, btrfs, NVMe).
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         // Else SQLite prepares a kept statement again when a bound value could change its plan.
@@ -118,6 +124,9 @@ impl Store {
             live_asides: Mutex::default(),
             late: Mutex::default(),
             text_waits: Notify::default(),
+            to_disk: Notify::default(),
+            #[cfg(test)]
+            synced: Mutex::default(),
             put_aside: Mutex::default(),
         })
     }
@@ -127,6 +136,20 @@ impl Store {
         (self.put_aside.lock())
             .unwrap_or_else(|e| e.into_inner())
             .take()
+    }
+
+    /// Rings when a send was stored or a reply has ended: the log is to be synced, so that a power cut
+    /// does not take them (ADR 0021).
+    pub fn to_disk(&self) -> &Notify {
+        &self.to_disk
+    }
+
+    /// Where commits go first. SQLite locks the database file and the `-shm`, never this one, so closing
+    /// it a second time frees no lock of SQLite's. https://sqlite.org/walformat.html#wal_locks
+    pub fn log_file(&self) -> PathBuf {
+        let mut log = self.path.clone().into_os_string();
+        log.push("-wal");
+        log.into()
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {

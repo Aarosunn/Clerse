@@ -534,7 +534,7 @@ pub enum Item {
     },
     /// How long it ran, if known.
     Stopped(Option<String>),
-    /// Nothing has come of the running reply for some minutes.
+    /// Nothing has come of the running reply for some minutes, or a command's output cannot be read.
     Quiet(String),
     /// `more`: the last lines of what the CLI said.
     Failed {

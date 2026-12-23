@@ -25,6 +25,7 @@ impl Store {
     }
 
     /// `account`: `None` = its parent's. With `content.resend_of` it stands in that message's place.
+    #[cfg(test)]
     pub fn insert_node_as(
         &self,
         account: Option<AccountId>,

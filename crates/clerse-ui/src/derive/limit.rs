@@ -142,7 +142,7 @@ mod tests {
                 Some("Dec 25, 23:05"),
             ),
             (
-                "hit your session limit \u{b7} resets 9pm (America/New_York)",
+                "hit your 5-hour limit \u{b7} resets 9pm (America/New_York) \u{b7} out of usage credits",
                 Some("21:00"),
             ),
             ("hit your limit \u{b7} resets 3am (UTC)", Some("22:00")),

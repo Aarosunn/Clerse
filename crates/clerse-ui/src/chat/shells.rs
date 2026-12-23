@@ -129,8 +129,8 @@ impl Book {
         })
     }
 
-    /// `None`: refused. True: there may be more at once.
-    pub fn output_answer(&mut self, id: ShellId, piece: Option<ShellOutput>) -> bool {
+    /// `Err`: why it cannot be read. True: there may be more at once.
+    pub fn output_answer(&mut self, id: ShellId, piece: Result<ShellOutput, String>) -> bool {
         self.output.get_mut(&id).is_some_and(|o| o.answer(piece))
     }
 
@@ -151,6 +151,8 @@ pub struct Output {
     asked: Option<bool>,
     /// The shell is over and nothing is left to read.
     whole: bool,
+    /// Why the last read failed.
+    unread: Option<String>,
 }
 
 impl Output {
@@ -163,12 +165,21 @@ impl Output {
             .map(|(line, n)| (n, line))
     }
 
-    fn answer(&mut self, piece: Option<ShellOutput>) -> bool {
+    pub fn unread(&self) -> Option<&str> {
+        self.unread.as_deref()
+    }
+
+    fn answer(&mut self, piece: Result<ShellOutput, String>) -> bool {
         let over = self.asked.take().unwrap_or(false);
-        let Some(piece) = piece else {
-            self.whole = true;
-            return false;
+        let piece = match piece {
+            Ok(piece) => piece,
+            Err(why) => {
+                self.unread = Some(why);
+                self.whole = over;
+                return false;
+            }
         };
+        self.unread = None;
         if piece.from < self.next {
             self.first += self.lines.len() as u64 + 1;
             self.lines.clear();
@@ -257,8 +268,8 @@ pub(crate) mod tests {
         }
     }
 
-    fn piece(from: u64, text: &str) -> Option<ShellOutput> {
-        Some(ShellOutput {
+    fn piece(from: u64, text: &str) -> Result<ShellOutput, String> {
+        Ok(ShellOutput {
             from,
             end: from + text.len() as u64,
             text: text.into(),
@@ -355,7 +366,23 @@ pub(crate) mod tests {
         assert_eq!(b.output_request(3, true), None, "all of it");
         b.keep_output(&[]);
         assert_eq!(b.output_request(3, true), ask(0), "closed and opened");
-        assert!(!b.output_answer(3, None));
+        assert!(!b.output_answer(3, Err("gone".into())));
         assert_eq!(b.output_request(3, true), None, "refused: not again");
+        assert_eq!(b.output(3).unwrap().unread(), Some("gone"));
+    }
+
+    #[test]
+    fn output_that_cannot_be_read_while_the_shell_runs_is_asked_for_again() {
+        let mut b = Book::default();
+        b.update(shell(3, ShellStatus::Running));
+        b.output_request(3, true).unwrap();
+        b.output_answer(3, piece(0, "one\n"));
+        b.output_request(3, true).unwrap();
+        assert!(!b.output_answer(3, Err("no".into())));
+        assert_eq!(b.output(3).unwrap().unread(), Some("no"));
+        assert_eq!(said(b.output(3).unwrap()), [at(0, "one")], "it stays");
+        assert!(b.output_request(3, true).is_some());
+        b.output_answer(3, piece(4, "two\n"));
+        assert_eq!(b.output(3).unwrap().unread(), None);
     }
 }
