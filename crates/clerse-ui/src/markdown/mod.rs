@@ -3,7 +3,9 @@
 //! The data types live in `clerse-theme` (the components that draw them); this module only builds
 //! them from text with `pulldown-cmark`. Raw HTML is kept as plain text, never interpreted.
 
+use crate::terminal_text::shown;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use std::borrow::Cow;
 
 pub use clerse_theme::components::{Block, Inline, ListItem};
 
@@ -101,6 +103,30 @@ fn fit(blocks: &mut Vec<Block>) {
                     row.shrink_to_fit();
                     row.iter_mut().for_each(runs);
                 }
+            }
+            Block::Rule => {}
+        }
+    }
+}
+
+/// Drops the codes for a terminal from all texts: a reply quotes the output of a command.
+fn without_codes(blocks: &mut [Block]) {
+    fn clean(text: &mut String) {
+        if let Cow::Owned(shown) = shown(text) {
+            *text = shown;
+        }
+    }
+    let runs = |v: &mut Vec<Inline>| v.iter_mut().for_each(|i| clean(&mut i.text));
+    for b in blocks {
+        match b {
+            Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
+            Block::List { items, .. } => {
+                items.iter_mut().for_each(|i| without_codes(&mut i.blocks));
+            }
+            Block::Quote(inner) => without_codes(inner),
+            Block::CodeBlock { text, .. } => clean(text),
+            Block::Table { header, rows } => {
+                (rows.iter_mut().flatten().chain(header)).for_each(runs);
             }
             Block::Rule => {}
         }
@@ -347,7 +373,13 @@ impl Builder {
         }
     }
 
-    fn finish(mut self) -> Vec<Block> {
+    fn finish(self) -> Vec<Block> {
+        let mut blocks = self.close();
+        without_codes(&mut blocks);
+        blocks
+    }
+
+    fn close(mut self) -> Vec<Block> {
         self.flush();
         // Anything still open (cannot happen with a well-formed event stream) is closed outward.
         while self.cols.len() > 1 {

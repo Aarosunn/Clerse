@@ -55,7 +55,7 @@ fn read(command: &str, output: &str, is_error: bool) -> Option<String> {
     if !parts.iter().any(|p| runs_tests(p)) {
         return None;
     }
-    let output = without_colours(output);
+    let output = shown(output);
     let c = match output.split_once(&format!("\n{CUT_MARK}\n")) {
         None if !ended(&output) => return None,
         None => {
@@ -94,17 +94,6 @@ fn ended(output: &str) -> bool {
     };
     // The daemon's words for a command of Codex that did not (`ToolEnd::result`).
     first != "still running in the background" && !output.lines().any(gap)
-}
-
-/// `text` without its terminal sequences (`ESC [ … letter`).
-fn without_colours(text: &str) -> String {
-    let mut pieces = text.split("\u{1b}[");
-    let mut out = pieces.next().unwrap_or_default().to_string();
-    for p in pieces {
-        let end = p.find(|c: char| ('@'..='~').contains(&c));
-        out.push_str(end.map_or("", |i| &p[i + 1..]));
-    }
-    out
 }
 
 /// The commands `command` is made of, each as its words. Separators in quotes do not count.

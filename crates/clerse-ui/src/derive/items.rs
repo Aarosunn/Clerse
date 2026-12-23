@@ -33,7 +33,8 @@ pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
 /// The failed row's text: the typed end reason picks the wording; the CLI's own text is the detail.
 pub(super) fn failure_text(n: &Node, driver: Driver) -> String {
     let detail = n.content.error.as_deref().unwrap_or("turn failed");
-    let detail = plain_line(detail.trim().lines().next().unwrap_or(detail));
+    let detail = shown(detail.trim().lines().next().unwrap_or(detail));
+    let detail = plain_line(&detail);
     let agent = agent_name(driver);
     let label = match n.content.end {
         Some(EndReason::Overloaded) => "Overloaded",
@@ -486,7 +487,7 @@ fn answer_from_input(input: &Value) -> Option<String> {
 }
 
 pub(crate) fn title_of(prompt: &str) -> String {
-    let line = prompt.trim().lines().next().unwrap_or("").trim();
+    let line = shown(prompt.trim().lines().next().unwrap_or("").trim());
     if line.chars().count() > 40 {
         let cut: String = line.chars().take(39).collect();
         format!("{}…", cut.trim_end())

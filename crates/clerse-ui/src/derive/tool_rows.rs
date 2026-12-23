@@ -73,11 +73,7 @@ pub(super) fn said(t: &ToolCall) -> (String, String) {
         // One line only: a heredoc would make the row several lines tall.
         ToolKind::Command => (
             "$".to_string(),
-            str_of(&t.input, "command")
-                .lines()
-                .next()
-                .unwrap_or("")
-                .to_string(),
+            shown(str_of(&t.input, "command").lines().next().unwrap_or("")).into_owned(),
         ),
         ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
         ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
@@ -132,6 +128,7 @@ pub(super) fn reason(t: &ToolCall) -> String {
         .as_deref()
         .and_then(|r| r.lines().next())
         .unwrap_or("");
+    let line = shown(line);
     match line.char_indices().nth(40) {
         Some((i, _)) => format!("{}\u{2026}", &line[..i]),
         None => line.to_string(),
@@ -278,6 +275,36 @@ pub(crate) fn file_name(path: &str) -> String {
 mod tests {
     use super::*;
     use clerse_protocol::ToolPermission;
+
+    /// The row of a coloured command and the window its output opens in show its words.
+    #[test]
+    fn a_coloured_output_shows_without_its_codes() {
+        let t = ToolCall {
+            name: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({"command": "echo '\u{1b}[32mhi'"}),
+            result: Some("\u{1b}[31merror\u{1b}[0m: no\u{7}\n10%\r90%\nend".into()),
+            is_error: true,
+            ..Default::default()
+        };
+        assert_eq!(said(&t).1, "echo 'hi'");
+        assert_eq!(reason(&t), "error: no");
+        let win = attachment_window(
+            0,
+            &[&t],
+            Rect {
+                x: 0.,
+                y: 0.,
+                w: 1.,
+                h: 1.,
+            },
+        );
+        assert_eq!(win.title, "echo 'hi'");
+        let Body::Terminal { lines, .. } = win.body else {
+            panic!("{:?}", win.body);
+        };
+        assert_eq!(lines[..], ["$ echo 'hi'", "error: no", "90%", "end"]);
+    }
 
     #[test]
     fn rejection_label_names_denied_and_timed_out() {
