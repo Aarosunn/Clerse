@@ -94,8 +94,6 @@ fn section_chat_of(d: &Derived, win: WinId) -> Option<NodeId> {
     (d.sections.iter().find(|s| s.id == id)).map(|s| s.layout.root)
 }
 
-/// ADR 0015 amendment: with its own branch and Views, a branch `/clear` cut loose stands where it
-/// stood. It is a chat for everything else.
 #[test]
 fn a_branch_cut_loose_by_clear_stays_a_tile_with_its_branch_and_views() {
     use clerse_ui::chat::pane::WindowKind;

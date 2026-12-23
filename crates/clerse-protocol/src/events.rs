@@ -36,10 +36,8 @@ pub enum Event {
         node_id: NodeId,
         index: u32,
         text: String,
-        /// As in [`Event::AssistantDelta`], of the stretch's text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         offset: Option<u32>,
-        /// The stretch's `started_at`, with its first piece.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
     },
@@ -69,7 +67,6 @@ pub enum Event {
         input: Value,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         started_at: Option<i64>,
-        /// The call's [`ToolCall::text_offset`](crate::ToolCall).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text_offset: Option<u32>,
     },
@@ -78,19 +75,16 @@ pub enum Event {
         tool_use_id: String,
         content: String,
         is_error: bool,
-        /// The call's [`ToolCall::stopped`](crate::ToolCall).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stopped: Option<ToolStop>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         finished_at: Option<i64>,
-        /// The call's [`ToolCall::files`](crate::ToolCall).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<FilePatch>,
     },
     /// Append. Not stored: the call's `result` has the output once it ended.
     ToolOutput {
         node_id: NodeId,
-        /// The [`ToolCall::id`](crate::ToolCall).
         id: String,
         text: String,
     },
@@ -104,7 +98,6 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         counts_from: Option<i64>,
     },
-    /// Answered by any client, timed out, or dropped.
     PermissionResolved {
         request_id: String,
         allowed: bool,
@@ -121,7 +114,6 @@ pub enum Event {
         outcome: Option<PermissionOutcome>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved_at: Option<i64>,
-        /// Same as the tool's `permission.message`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
@@ -133,7 +125,6 @@ pub enum Event {
         #[serde(default)]
         usage: Value,
         is_error: bool,
-        /// Same as the node's `content.end`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<EndReason>,
     },
@@ -141,7 +132,6 @@ pub enum Event {
     AsideDelta {
         aside_id: AsideId,
         text: String,
-        /// As in [`Event::AssistantDelta`]: an `aside.list` read meanwhile may have the piece.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         offset: Option<u32>,
     },
@@ -204,7 +194,6 @@ pub enum Event {
         node_id: NodeId,
         #[serde(deserialize_with = "crate::records::mode_or_auto")]
         mode: PermissionMode,
-        /// As [`ChatMode::bypass_cli`](crate::ChatMode::bypass_cli).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bypass_cli: Option<Driver>,
     },
@@ -222,7 +211,6 @@ pub enum Event {
     Error {
         node_id: Option<NodeId>,
         message: String,
-        /// Same as the node's `content.end`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<EndReason>,
     },

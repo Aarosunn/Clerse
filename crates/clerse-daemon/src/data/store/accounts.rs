@@ -1,5 +1,3 @@
-//! ADR 0025.
-
 use super::{DbResult, Store, enum_str, to_json};
 use clerse_protocol::{AccountId, AccountUsage, Driver, Model};
 use rusqlite::{OptionalExtension, Row, params};

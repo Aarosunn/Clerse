@@ -17,7 +17,6 @@ pub enum Driver {
     #[default]
     Claude,
     Codex,
-    /// `agy`, over the Agent Client Protocol.
     Antigravity,
     #[serde(other)]
     Unknown,
@@ -100,7 +99,6 @@ pub struct UsageWindow {
     pub group: Option<String>,
     /// Fraction used, 0 to 1 (can pass 1).
     pub used: f64,
-    /// Absent when the CLI does not say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
 }
@@ -109,7 +107,6 @@ pub struct UsageWindow {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountUsage {
     pub account_id: AccountId,
-    /// In the order the CLI first named them.
     pub windows: Vec<UsageWindow>,
     pub received_at: i64,
     /// Its CLI was asked again since, and did not say: the windows are the last known ones.

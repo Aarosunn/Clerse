@@ -121,7 +121,6 @@ fn start(cli: &Cli) -> Command {
     cmd
 }
 
-/// In both, a request the CLI sends goes through our bridge (ADR 0023).
 fn mode_flag(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Auto => "auto",
@@ -231,7 +230,6 @@ pub(crate) fn aside_command(
     })
 }
 
-/// `chat.describe` (ADR 0014).
 pub(crate) fn describe_command(
     cli: &Cli,
     cwd: &Path,

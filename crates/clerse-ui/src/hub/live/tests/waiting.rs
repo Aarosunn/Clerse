@@ -587,7 +587,6 @@ fn the_reply_box_leaves_with_its_request() {
     let w = waiting_of(&l, &st);
     assert_eq!(w.rows[open_row(&w).0].text, "make");
     assert_eq!(open_row(&w).1.reply, None);
-    // What is typed on goes with a's words: it never answers b.
     assert_eq!(key(&mut st, &l, "y"), None);
     assert!(st.held.is_empty());
     key(&mut st, &l, "enter");
@@ -597,7 +596,6 @@ fn the_reply_box_leaves_with_its_request() {
     key(&mut st, &l, "y");
     assert_eq!(st.toast_text(), Some("Allowed once: Bash make · u undoes"));
 
-    // The only request leaves while its box is open: Waiting is empty, and the words are kept.
     let mut l = asks();
     l.pending.retain(|r| r.request_id == "b");
     let mut st = opened(&l);
@@ -612,7 +610,6 @@ fn the_reply_box_leaves_with_its_request() {
     assert_eq!(st.take_spill(true).map(|s| s.1).as_deref(), Some("x"));
 }
 
-/// A click on another row closes the reply box: its words go to the chat that asked.
 #[test]
 fn selecting_another_request_keeps_what_was_typed() {
     let l = asks();
@@ -690,7 +687,6 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
     assert_eq!(always, "always, in this project: ma\u{fffd}il");
 }
 
-/// As the card on the canvas says it.
 #[test]
 fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
     let mut l = asks();
@@ -783,8 +779,6 @@ fn a_paste_after_the_request_left_goes_with_the_words() {
     );
 }
 
-/// A question that waits for the user stands after those that count down. It says since when, and has
-/// no clock and no bar; when its time begins, the bar is full.
 #[test]
 fn a_question_that_waits_shows_since_when_and_no_countdown() {
     let mut l = asks();
@@ -810,7 +804,6 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
     );
     let (i, open) = open_row(&w);
     assert_eq!((i, open.bar, w.rows[3].soon), (3, None, false));
-    // Its answer is held for its undo time, whatever the clock says.
     key(&mut st, &l, "n");
     assert_eq!(due(&mut st, &l.pending, NOW), []);
     let q = &mut l.pending[0];
@@ -823,7 +816,6 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
         says.starts_with("No answer in time, the agent decides: "),
         "{says}"
     );
-    // One that hides an approval was a request for a permission.
     l.pending[0].allow = clerse_protocol::Allow::No;
     let mut st = opened(&l);
     timed_out(&mut st, &l.pending[0], None);

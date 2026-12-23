@@ -58,7 +58,6 @@ pub(crate) enum No {
     Unasked,
 }
 
-/// What a CLI reads when the user did not answer its question in time (ADR 0037).
 pub(crate) const AWAY: &str = "The user is away. Decide yourself and say what you assumed. \
     This is not a yes to anything that needs their permission.";
 

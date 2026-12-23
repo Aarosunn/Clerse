@@ -425,6 +425,28 @@ fn thinking_streams_by_stretch_and_is_kept_with_its_place() {
 }
 
 #[test]
+fn files_changed_by_commands_are_kept_with_the_reply_and_say_when_another_turn_ran() {
+    let content = NodeContent {
+        changed_files: Some(ChangedFiles {
+            paths: vec!["/w/a.rs".into(), "/w/b.rs".into()],
+            shared: true,
+        }),
+        ..Default::default()
+    };
+    let v = serde_json::to_value(&content).unwrap();
+    assert_eq!(
+        v["changed_files"],
+        json!({"paths": ["/w/a.rs", "/w/b.rs"], "shared": true})
+    );
+    assert_eq!(serde_json::from_value::<NodeContent>(v).unwrap(), content);
+    let alone = json!({"changed_files": {"paths": ["/w/a.rs"]}});
+    let alone: NodeContent = serde_json::from_value(alone).unwrap();
+    assert!(!alone.changed_files.unwrap().shared);
+    let none = serde_json::to_value(NodeContent::default()).unwrap();
+    assert!(none.get("changed_files").is_none());
+}
+
+#[test]
 fn a_compaction_is_told_whole_and_kept_with_its_place() {
     let running = Compaction {
         text_offset: 3,
@@ -895,12 +917,12 @@ fn view_calls_records_and_events_round_trip() {
         state: ViewState::Hidden,
         item,
         place: None,
-        call: None,
+        calls: vec![],
         created_at: 5,
         updated_at: 6,
     };
     let v = serde_json::to_value(&view).unwrap();
-    assert!(v.get("call").is_none(), "{v}");
+    assert!(v.get("calls").is_none(), "{v}");
     assert_eq!(v["state"], "hidden");
     assert_eq!(serde_json::from_value::<View>(v).unwrap(), view);
     let t: ViewItem = serde_json::from_value(json!({"kind": "terminal", "title": "t"})).unwrap();
@@ -1707,7 +1729,6 @@ fn shell_calls_event_and_record_round_trip() {
     assert_eq!(status, ShellStatus::Unknown);
 }
 
-/// A request that waits has no deadline on the wire, and one that began to count later says since when.
 #[test]
 fn a_deadline_can_be_absent_come_and_go() {
     let mut asked: PermissionRequest = serde_json::from_value(json!({
@@ -1766,7 +1787,6 @@ fn an_unknown_or_missing_allow_reads_as_no() {
     assert_eq!(offers(Allow::Always), [true; 4]);
 }
 
-/// A source that a newer daemon names is still a rule: read as none, the card would not say why it asks.
 #[test]
 fn a_request_says_whose_rule_asks() {
     let read = |rule: Value| -> PermissionRequest {

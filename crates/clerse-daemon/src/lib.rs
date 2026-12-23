@@ -72,8 +72,6 @@ pub(crate) struct App {
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
     pub(crate) undo_order: tokio::sync::Mutex<()>,
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
-    /// At most one per window and `max_turns` in all (ADR 0008), and beside them `max_agents` agents
-    /// that chats started (ADR 0031).
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
@@ -85,6 +83,7 @@ pub(crate) struct App {
     pub(crate) shells: features::shells::Shells,
     pub(crate) agents_running: Arc<AtomicU32>,
     pub(crate) folder_files: features::folder::Known,
+    pub(crate) changing: features::changed::Running,
     pub(crate) looking: in_time::Late,
     pub(crate) folder_answered: Notify,
     pub(crate) limits_asked: features::usage::Asked,
@@ -534,6 +533,7 @@ impl App {
             shells: Default::default(),
             agents_running: Default::default(),
             folder_files: Default::default(),
+            changing: Default::default(),
             looking: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),

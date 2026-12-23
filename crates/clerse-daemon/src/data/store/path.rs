@@ -5,7 +5,6 @@ use rusqlite::{Connection, OptionalExtension, Row};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Step {
     pub id: NodeId,
-    /// The first attempt at the message; `id` unless this is a retry or an edit (ADR 0024).
     pub first: NodeId,
     pub role: Role,
     pub status: NodeStatus,

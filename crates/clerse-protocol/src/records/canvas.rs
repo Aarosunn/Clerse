@@ -1,6 +1,5 @@
 use super::*;
 
-/// One thing to look at, a card (ADR 0011).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct View {
     pub id: ViewId,
@@ -16,10 +15,10 @@ pub struct View {
     /// Where a loose View sits on the canvas. `None` = inside its chat's Views window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<ViewPlace>,
-    /// The tool call `item` shows, while the reply that made it is in no `node.list` (a deleted
+    /// The tool calls `item` shows, while the reply that made them is in no `node.list` (a deleted
     /// branch's, an agent's): the card keeps its content. Read from the DAG each time, never stored.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub call: Option<ToolCall>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<ToolCall>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -62,11 +61,9 @@ pub enum ViewKind {
     Output,
     Note,
     Image,
-    /// The chat's plan (`plan.get`).
     Progress,
     /// A checklist the user keeps: `text` holds `- [ ] step` / `- [x] step` lines.
     List,
-    /// A value this build does not know (a newer daemon). Never accepted on create/update.
     #[serde(other)]
     Unknown,
 }
@@ -81,7 +78,6 @@ pub struct CanvasLayout {
     /// The first message of its window; kept as sent when that is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<NodeId>,
-    /// Free-standing placements. Loose Views have [`View::place`], chats [`CanvasLayout::sections`].
     pub windows: Vec<WindowPlacement>,
     /// One per chat whose section was arranged or moved; a chat without one gets the default.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -108,18 +104,15 @@ impl CanvasLayout {
 /// chat on top ([`SectionLayout::col`]) and the tiles right of it ([`SectionLayout::tree`]).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct SectionLayout {
-    /// The chat's root node.
     pub root: NodeId,
     pub x: f64,
     pub y: f64,
     pub w: f64,
     pub h: f64,
-    /// Width of the left column as drawn.
     pub chat_w: f64,
     /// The left column: the chat is its top tile, full width; what is stacked stands below it.
     #[serde(default = "chat_alone")]
     pub col: TileTree<SectionTile>,
-    /// `None`: nothing stands right of the left column.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree: Option<TileTree<SectionTile>>,
     /// Each tile's own width: the one it opened with or was given by hand. What is drawn follows
@@ -129,10 +122,8 @@ pub struct SectionLayout {
     /// Where tiles that left (minimised, closed) go when they come back; the last to leave is last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub away: Vec<AwayTile<SectionTile>>,
-    /// In the order they were made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub windows: Vec<ViewsWindow>,
-    /// Views windows that share one place, a tab each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stacks: Vec<ViewsStack>,
 }
@@ -176,21 +167,17 @@ pub struct ViewsWindow {
     pub name: String,
     /// Opened by hand, with no View in it yet.
     pub empty: bool,
-    /// Its Views stay in it.
     pub minimised: bool,
     /// The higher, the later it was used: a new View goes to the window used last.
     pub used: u64,
-    /// The Views that belong to it, open or not.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<ViewId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tree: Option<TileTree<ViewId>>,
-    /// [`SectionLayout::away`] for its Views.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub away: Vec<AwayTile<ViewId>>,
 }
 
-/// Its tabs in the order of the row.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ViewsStack {
     pub tabs: Vec<ViewsWindowId>,
@@ -236,7 +223,6 @@ pub struct AwayTile<T> {
     pub section: Option<SectionWas>,
 }
 
-/// A section's width, and the chat's own width then.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct SectionWas {
     pub w: f64,
@@ -262,7 +248,6 @@ impl TileTree<SectionTile> {
 }
 
 impl<T> TileTree<T> {
-    /// Left to right and top to bottom.
     pub fn leaves(&self) -> Vec<&T> {
         match self {
             TileTree::Leaf(t) => vec![t],
@@ -312,7 +297,6 @@ pub enum WindowKind {
     Chat,
     Branch,
     View,
-    /// A value this build does not know (a newer client). Never accepted by `canvas.set`.
     #[serde(other)]
     Unknown,
 }
@@ -325,7 +309,6 @@ pub enum ViewState {
     Minimised,
     Hidden,
     Closed,
-    /// A value this build does not know (a newer daemon). Never accepted on create/update.
     #[serde(other)]
     Unknown,
 }

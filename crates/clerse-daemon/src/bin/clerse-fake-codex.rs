@@ -16,6 +16,7 @@ mod recording;
 use recording::{find, steps};
 
 const LOG: &str = "FAKE_CODEX_LOG";
+const COMMAND_AFTER: Duration = Duration::from_millis(30);
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,6 +46,8 @@ fn main() {
     let silent = std::env::var("FAKE_CODEX_SILENT").unwrap_or_default();
     let refuse = std::env::var("FAKE_CODEX_REFUSE").unwrap_or_default();
     let exit_on = std::env::var("FAKE_CODEX_EXIT_ON").unwrap_or_default();
+    let writes = std::env::var("FAKE_CODEX_WRITES").unwrap_or_default();
+    let mut writes = writes.split(';').enumerate();
 
     let terminals = RefCell::new(BTreeMap::new());
     let mut started: HashMap<String, Value> = HashMap::new();
@@ -74,6 +77,18 @@ fn main() {
             step.received.iter().for_each(&mut write);
             continue;
         };
+        let thread = message["params"]["threadId"].as_str().unwrap_or_default();
+        let cwd = started.get(thread).and_then(|s| s["cwd"].as_str());
+        if method == "turn/start"
+            && let Some(cwd) = cwd
+            && let Some((turn, names)) = writes.next()
+        {
+            std::thread::sleep(COMMAND_AFTER);
+            for name in names.split(',').filter(|n| !n.is_empty()) {
+                let path = std::path::Path::new(cwd).join(name);
+                std::fs::write(path, format!("turn {turn}\n")).expect("write FAKE_CODEX_WRITES");
+            }
+        }
         if method == exit_on {
             fail(7, "told to exit");
         }

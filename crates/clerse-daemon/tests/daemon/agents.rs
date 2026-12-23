@@ -441,7 +441,6 @@ async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer(
     assert!(said[0].contains(r#""behavior":"allow""#));
 }
 
-/// Recorded: the request names the inner agent, and comes after the reply is over.
 #[tokio::test]
 async fn an_agent_of_a_background_agent_asks_in_its_own_name_after_the_turn() {
     let lines = recorded("agent_nested_ask");
@@ -479,7 +478,6 @@ fn request_id(line: &str) -> String {
     line["request_id"].as_str().unwrap().to_owned()
 }
 
-/// Recorded (`interrupt_agent_ask`): the CLI takes the request back.
 #[tokio::test]
 async fn a_stop_ends_an_agent_that_asks_and_a_yes_after_it_is_no_yes() {
     let started = recorded("agent_background")
