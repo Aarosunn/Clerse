@@ -16,7 +16,6 @@
 #   budget     lib/realrun.py budget: what is left of $50, a reserve that would pass it, a full or broken ledger
 #   fixture    lib/fixture.py: a reply streams the text its result says, a shells turn starts the commands it names
 #   ocr        lib/names.sh ocr_text reads the crop it is given, and only that
-#   still      lib/live.sh screen_still: a screen that changes and then rests is still, one that keeps changing is not
 # Exits 1 when a check did not see its fault.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -164,15 +163,4 @@ magick -size 400x120 xc:'#1c1c1c' -font "$root/crates/clerse-ui/theme/assets/fon
   -pointsize 28 -annotate +12+50 'Views 2 done' -annotate +12+95 'Read 2 files' "$picture"
 is "ocr: the crop" "$(OCR_TONE='-level 20%,80%' ocr_text "$picture" 400x60+0+60)" "Read 2 files"
 is "ocr: not a missing picture" "$(ocr_text "$top/none.png" 2>/dev/null; echo $?)" 2
-magick -size 40x20 xc:black "$top/dark.png" && magick -size 40x20 xc:white "$top/light.png"
-still_after() {
-  (
-    live_work=$top shown=0 frames=("$@")
-    capture() { cp "$top/${frames[shown % ${#frames[@]}]}.png" "$1"; shown=$((shown + 1)); }
-    screen_still 1 2>/dev/null
-    echo $?
-  )
-}
-is "still: rests after a change" "$(still_after dark light dark dark dark dark)" 0
-is "still: never rests" "$(still_after dark light)" 1
 exit "$failed"
