@@ -783,6 +783,12 @@ fn retry_and_edit_run_on_what_the_text_box_shows(cx: &mut TestAppContext) {
     click_on(cx, "retry");
     assert_eq!(resent_on(&wb, cx), shown);
     assert_eq!(cue(cx), None, "said until something is sent");
+    save_edit(&wb, cx);
+    assert_eq!(resent_on(&wb, cx), shown);
+}
+
+/// Message 1 is edited and saved.
+fn save_edit(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     let (w, i) = wb.read_with(cx, |t, _| {
         let of = &t.live_ref().unwrap().node_of_item;
         *of.iter().find(|(_, n)| **n == 1).unwrap().0
@@ -793,7 +799,86 @@ fn retry_and_edit_run_on_what_the_text_box_shows(cx: &mut TestAppContext) {
         editor.update(cx, |e, cx| e.set_text("Fix it now", cx));
         t.finish_msg_edit(clerse_theme::components::EditEnd::Save, window, cx);
     });
-    assert_eq!(resent_on(&wb, cx), shown);
+}
+
+/// The folder question of a message that is asked again is about the CLI it goes to, which is not the
+/// one it ran on: asked about the other, its answer lets nothing go.
+#[gpui::test]
+fn the_folder_is_asked_about_the_cli_that_a_retry_goes_to(cx: &mut TestAppContext) {
+    use clerse_protocol::{Driver, ErrorCode, FolderChoice, RpcError};
+    // From Claude to Antigravity, and from Codex, which is never asked about, to Claude.
+    let ways = [
+        (1, "picker-account-2", Driver::Antigravity),
+        (4, "picker-account-0", Driver::Claude),
+    ];
+    for ((ran_on, pick, driver), edit) in ways.into_iter().flat_map(|w| [(w, false), (w, true)]) {
+        let says = format!("{ran_on} to {driver:?}, edit: {edit}");
+        let (wb, cx) = failed_on_codex(cx, |m| {
+            for n in &mut m.nodes {
+                n.account_id = ran_on;
+            }
+        });
+        for sel in ["composer-model", pick, "picker-model-0"] {
+            click_on(cx, sel);
+            draw(cx);
+        }
+        sent(&wb, cx);
+        match edit {
+            true => save_edit(&wb, cx),
+            false => click_on(cx, "retry"),
+        }
+        let calls = sent(&wb, cx);
+        let [again @ Call::TurnResend { .. }] = &calls[..] else {
+            panic!("{says}: {calls:?}");
+        };
+        let mut answered = |call: &Call, with| {
+            wb.update_in(cx, |t, w, cx| {
+                let mut next = vec![];
+                t.with_live(w, cx, |l| {
+                    next = l.model.on_response(call, with);
+                    l.dirty = true;
+                });
+                next
+            })
+        };
+        let get = Call::FolderGet {
+            project_id: 1,
+            driver,
+        };
+        let why = RpcError::new(ErrorCode::FolderQuestion, "ask");
+        assert_eq!(
+            answered(again, Err(why)),
+            std::slice::from_ref(&get),
+            "{says}"
+        );
+        let mut record = json!({"project_id": 1, "driver": driver, "seen": "ab",
+            "files": ["AGENTS.md"], "found": [], "problems": []});
+        assert_eq!(answered(&get, Ok(record.clone())), [], "{says}");
+        draw(cx);
+        draw(cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(
+                crate::state::MODAL_GRACE_MS + 50,
+            ));
+        click_on(cx, "folder-yes-1");
+        let yes = Call::FolderAnswer {
+            project_id: 1,
+            driver,
+            claude: FolderChoice::Yes,
+            seen: Some("ab".into()),
+        };
+        assert_eq!(sent(&wb, cx), std::slice::from_ref(&yes), "{says}");
+        // It goes out once more, as it was, and nothing waits any longer.
+        record["claude"] = json!("yes");
+        let next = wb.update_in(cx, |t, w, cx| {
+            let mut next = vec![];
+            t.with_live(w, cx, |l| next = l.model.on_response(&yes, Ok(record)));
+            next
+        });
+        assert_eq!(next, calls, "{says}");
+        draw(cx);
+        assert_eq!(cx.debug_bounds("folder-yes-1"), None, "{says}");
+    }
 }
 
 /// Nobody picked anything: the account of the chat's last message is what its box shows, also for an

@@ -237,6 +237,7 @@ fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
     click_decision_of(&wb, cx, "p", "1");
     assert_eq!(shown(cx), ["p 2?", "q 1?", "same 1?"]);
     click_decision_of(&wb, cx, "same", "2");
+    rest(&wb, cx); // the other card of this window may have moved
     click_decision_of(&wb, cx, "q", "1");
     assert_eq!(shown(cx), ["p 2?", "q 2?", "same 2?"], "each at its own");
     assert_eq!(responses(&sent(&wb, cx)), []);
@@ -245,6 +246,7 @@ fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
         ("same", "1", json!({"same 1?": "B", "same 2?": "A"})),
         ("q", "1", json!({"q 1?": "A", "q 2?": "A"})),
     ] {
+        rest(&wb, cx);
         click_decision_of(&wb, cx, id, key);
         let calls = sent(&wb, cx);
         assert_eq!(responses(&calls), to(id, Decision::Allow));
