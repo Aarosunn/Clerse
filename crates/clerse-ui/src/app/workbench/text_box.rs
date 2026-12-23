@@ -189,7 +189,16 @@ impl Workbench {
         true
     }
 
-    /// The text box while its window is on its way: nothing shows it, and the keys still go through it.
+    /// What the user typed so far for a window that is on its way: the selected window shows it where
+    /// the box was. Nothing before the first key, for the daemon mostly answers sooner.
+    pub(super) fn typed_for_coming(&self, cx: &App) -> Option<gpui::SharedString> {
+        let coming = &self.live_ref()?.model.coming;
+        let c = coming.at(coming.typing()?)?;
+        let typed = self.input.read(cx).text();
+        (typed != c.starts_with).then(|| typed.to_string().into())
+    }
+
+    /// The text box while its window is on its way: it is not drawn, and the keys still go through it.
     pub(super) fn box_without_window(&self) -> Option<impl IntoElement + use<>> {
         self.live_ref()?.model.coming.typing()?;
         let input = div()

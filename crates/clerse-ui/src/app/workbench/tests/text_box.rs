@@ -402,3 +402,26 @@ fn a_picker_closes_when_another_chat_gets_the_box(cx: &mut TestAppContext) {
         assert_eq!(responses(&calls), [("r2".to_string(), Decision::Allow)]);
     }
 }
+
+/// While the branch is on its way, what is typed for it shows where the box was. The text that was
+/// there is back when the user goes back to it.
+#[gpui::test]
+fn what_is_typed_for_a_branch_on_its_way_can_be_seen(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    let shown = |cx: &mut VisualTestContext, win: WinId| {
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            let draft = t.windows[&win].read(cx).draft.clone();
+            draft.map(|d| d.to_string())
+        })
+    };
+    // Most daemons answer at once: nothing changes before the first key.
+    assert_eq!(shown(cx, 1), Some("old".into()));
+    cx.simulate_input(" now");
+    assert_eq!(shown(cx, 1), Some(format!("{ASKED} now")));
+    click_on(cx, "box-1");
+    assert_eq!(boxed(&wb, cx).1, "old");
+    answer(&wb, cx, &made, Ok(json!(new_line(5, Some(1)))));
+    assert_eq!(shown(cx, 5), Some(format!("{ASKED} now")));
+}
