@@ -18,7 +18,11 @@ pub const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub fn transcripts_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os(TRANSCRIPTS_DIR_ENV)
+    transcripts_dir_from(std::env::var_os(TRANSCRIPTS_DIR_ENV))
+}
+
+fn transcripts_dir_from(variable: Option<std::ffi::OsString>) -> PathBuf {
+    if let Some(p) = variable
         && !p.is_empty()
     {
         return PathBuf::from(p);

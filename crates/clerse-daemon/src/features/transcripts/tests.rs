@@ -1,83 +1,19 @@
 use super::*;
 use clerse_protocol::{NodeContent, NodeStatus, Role};
-use std::ffi::OsString;
-use std::sync::{Mutex, MutexGuard};
 
-static ENV_LOCK: Mutex<()> = Mutex::new(());
+struct Transcripts(tempfile::TempDir);
 
-fn require_temp_transcripts_dir() -> Result<PathBuf, String> {
-    let raw = std::env::var_os(TRANSCRIPTS_DIR_ENV)
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| {
-            format!("refusing to run /clear or sweep test: {TRANSCRIPTS_DIR_ENV} is not set")
-        })?;
-    let path = PathBuf::from(raw);
-    let canon_tmp = std::fs::canonicalize(std::env::temp_dir())
-        .map_err(|e| format!("cannot canonicalize temp_dir: {e}"))?;
-    let canon_path = std::fs::canonicalize(&path).map_err(|e| {
-        format!(
-            "refusing to run test: {TRANSCRIPTS_DIR_ENV} ({}) does not exist: {e}",
-            path.display()
-        )
-    })?;
-    if !canon_path.starts_with(&canon_tmp) {
-        return Err(format!(
-            "refusing to run test: {TRANSCRIPTS_DIR_ENV} ({}) is outside temp dir ({})",
-            canon_path.display(),
-            canon_tmp.display()
-        ));
-    }
-    if canon_path
-        .components()
-        .any(|c| c == Component::Normal(OsStr::new(".claude")))
-    {
-        return Err(format!(
-            "refusing to run test: {TRANSCRIPTS_DIR_ENV} ({}) points into .claude",
-            canon_path.display()
-        ));
-    }
-    Ok(canon_path)
-}
-
-struct TranscriptsEnvGuard {
-    _lock: MutexGuard<'static, ()>,
-    prev: Option<OsString>,
-    dir: tempfile::TempDir,
-}
-
-impl TranscriptsEnvGuard {
+impl Transcripts {
     fn new() -> Self {
-        let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = std::env::var_os(TRANSCRIPTS_DIR_ENV);
-        let dir = tempfile::tempdir().unwrap();
-        // SAFETY: serialized by `ENV_LOCK` for the lifetime of this guard.
-        unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, dir.path()) };
-        require_temp_transcripts_dir().expect("guard must produce a verified temp dir");
-        Self {
-            _lock: lock,
-            prev,
-            dir,
-        }
+        Self(tempfile::tempdir().unwrap())
     }
 
     fn root(&self) -> PathBuf {
-        require_temp_transcripts_dir().expect("CLERSE_TRANSCRIPTS_DIR must stay valid")
+        self.0.path().canonicalize().unwrap()
     }
 
     fn temp_path(&self) -> &Path {
-        self.dir.path()
-    }
-}
-
-impl Drop for TranscriptsEnvGuard {
-    fn drop(&mut self) {
-        // SAFETY: serialized by `ENV_LOCK`.
-        unsafe {
-            match &self.prev {
-                Some(v) => std::env::set_var(TRANSCRIPTS_DIR_ENV, v),
-                None => std::env::remove_var(TRANSCRIPTS_DIR_ENV),
-            }
-        }
+        self.0.path()
     }
 }
 
@@ -97,37 +33,12 @@ fn write_transcript(root: &Path, cwd: &str, sid: &str) -> PathBuf {
 }
 
 #[test]
-fn test_helper_refuses_missing_or_non_temp_transcripts_dir() {
-    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let prev = std::env::var_os(TRANSCRIPTS_DIR_ENV);
-
-    unsafe { std::env::remove_var(TRANSCRIPTS_DIR_ENV) };
-    assert!(require_temp_transcripts_dir().is_err());
-
-    unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, "") };
-    assert!(require_temp_transcripts_dir().is_err());
-
-    unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, env!("CARGO_MANIFEST_DIR")) };
-    assert!(require_temp_transcripts_dir().is_err());
-
-    let tmp = tempfile::tempdir().unwrap();
-    let dot_claude = tmp.path().join(".claude").join("projects");
-    std::fs::create_dir_all(&dot_claude).unwrap();
-    unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, &dot_claude) };
-    assert!(require_temp_transcripts_dir().is_err());
-
-    let ok_dir = tmp.path().join("ok");
-    std::fs::create_dir_all(&ok_dir).unwrap();
-    unsafe { std::env::set_var(TRANSCRIPTS_DIR_ENV, &ok_dir) };
-    assert!(require_temp_transcripts_dir().is_ok());
-    assert_eq!(transcripts_dir(), ok_dir);
-
-    unsafe {
-        match prev {
-            Some(v) => std::env::set_var(TRANSCRIPTS_DIR_ENV, v),
-            None => std::env::remove_var(TRANSCRIPTS_DIR_ENV),
-        }
-    }
+fn the_transcripts_are_where_the_variable_says_unless_it_is_empty() {
+    let ours = PathBuf::from("/tmp/clerse-transcripts");
+    assert_eq!(transcripts_dir_from(Some(ours.clone().into())), ours);
+    let claudes = Path::new(".claude").join("projects");
+    assert!(transcripts_dir_from(Some("".into())).ends_with(&claudes));
+    assert!(transcripts_dir_from(None).ends_with(&claudes));
 }
 
 #[test]
@@ -145,7 +56,7 @@ fn cwd_key_matches_recorded_fixture_rule() {
 
 #[test]
 fn sweep_deletes_expired_regular_transcript_and_removes_row() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let store_dir = tempfile::tempdir().unwrap();
     let store = test_store(store_dir.path());
@@ -167,7 +78,7 @@ fn sweep_deletes_expired_regular_transcript_and_removes_row() {
 
 #[test]
 fn deletion_refuses_wrong_file_name() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let key = cwd_key("/tmp/clerse-fixture-proj");
     let pdir = root.join(&key);
@@ -199,7 +110,7 @@ fn deletion_refuses_wrong_file_name() {
 
 #[test]
 fn deletion_refuses_wrong_parent_traversal() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let outer = tempfile::tempdir().unwrap();
     let sub_root = outer.path().join("transcripts");
@@ -234,7 +145,7 @@ fn deletion_refuses_wrong_parent_traversal() {
 #[cfg(unix)]
 #[test]
 fn deletion_refuses_symlinked_file() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let key = cwd_key("/tmp/clerse-fixture-proj");
     let pdir = root.join(&key);
@@ -259,7 +170,7 @@ fn deletion_refuses_symlinked_file() {
 #[cfg(unix)]
 #[test]
 fn deletion_refuses_symlinked_parent_dir() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let key = cwd_key("/tmp/clerse-fixture-proj");
 
@@ -277,7 +188,7 @@ fn deletion_refuses_symlinked_parent_dir() {
 
 #[test]
 fn deletion_refuses_directory_named_like_transcript() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let key = cwd_key("/tmp/clerse-fixture-proj");
     let dir_target = root.join(&key).join(format!("{UUID_A}.jsonl"));
@@ -290,7 +201,7 @@ fn deletion_refuses_directory_named_like_transcript() {
 
 #[test]
 fn sweep_keeps_transcript_when_retention_not_elapsed() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let store = test_store(guard.temp_path());
     let cwd = "/tmp/clerse-fixture-proj";
@@ -309,7 +220,7 @@ fn sweep_keeps_transcript_when_retention_not_elapsed() {
 
 #[test]
 fn sweep_protects_current_session_of_any_window() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let store = test_store(guard.temp_path());
     let cwd = "/tmp/clerse-fixture-proj";
@@ -389,7 +300,7 @@ fn sweep_protects_current_session_of_any_window() {
 
 #[test]
 fn sweep_looks_in_the_folder_the_account_had_when_the_session_was_replaced() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let store = test_store(guard.temp_path());
     let own = guard.temp_path().join("second");
     let second = store
@@ -420,7 +331,7 @@ fn sweep_looks_in_the_folder_the_account_had_when_the_session_was_replaced() {
 
 #[test]
 fn the_sweep_ignores_codex_sessions() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let store = test_store(guard.temp_path());
     let own = guard.temp_path().join("codex");
     let add = |config_dir| {
@@ -450,7 +361,7 @@ fn the_sweep_ignores_codex_sessions() {
 
 #[test]
 fn sweep_removes_row_without_error_when_file_already_gone() {
-    let guard = TranscriptsEnvGuard::new();
+    let guard = Transcripts::new();
     let root = guard.root();
     let store = test_store(guard.temp_path());
     let cwd = "/tmp/clerse-fixture-proj";
