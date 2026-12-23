@@ -145,7 +145,7 @@ Proposed 2026-12-21; the owner put the decision off (decision 28 of the list). R
 
 ### Primer
 Owner, 2026-12-21: a later Rust engine for live figures in the chat, named Primer (crate `clerse-primer`). One drawing is a "figure".
-It grows out of the trial `dev/genui` on the branch `genui` (not merged), which already reads, lays out, forms and paints figures from a
+It grows out of the trial `dev/genui` (on main since 2026-12-23, not used by the app), which already reads, lays out, forms and paints figures from a
 `ui` block in Claude's reply.
 
 **Decided:** a figure forms in the chat and is dragged into a Views window or loose onto the canvas like any View card (no click to keep,
