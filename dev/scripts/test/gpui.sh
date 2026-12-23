@@ -12,11 +12,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 target=$(realpath -m "${CARGO_TARGET_DIR:-$root/.target}")
 copy=$target/gpui-tests/crates/vendor/gpui
-mkdir -p "$copy"
+mkdir -p "$copy" "$target/gpui-tests/crates/vendor/taffy"
 ln -sfn "$root/crates/clerse-ui" "$target/gpui-tests/crates/clerse-ui"
 # By content, and with the time of the copy: with the file's own, cargo would miss a change older than its last build.
 rsync -rlpc --delete --exclude=/Cargo.toml --exclude=/Cargo.lock --exclude=/Cargo.lock.app "$root/crates/vendor/gpui/" "$copy/"
-manifest=$(cat "$root/crates/vendor/gpui/Cargo.toml" && printf '\n[workspace]\n')
+rsync -rlpc --delete "$root/crates/vendor/taffy/" "$target/gpui-tests/crates/vendor/taffy/"
+manifest=$(cat "$root/crates/vendor/gpui/Cargo.toml" && printf '\n[workspace]\n\n[patch.crates-io]\ntaffy = { path = "../taffy" }\n')
 [ "$manifest" = "$(cat "$copy/Cargo.toml" 2>/dev/null)" ] || printf '%s\n' "$manifest" >"$copy/Cargo.toml"
 if ! cmp -s "$root/Cargo.lock" "$copy/Cargo.lock.app"; then
   cp "$root/Cargo.lock" "$copy/Cargo.lock"
