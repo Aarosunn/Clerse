@@ -419,7 +419,10 @@ fn next_message(
         if r["type"] == "user" {
             return true;
         }
-        if let Some(id) = input.interrupt(&line) {
+        // Without an agent: not recorded, so it says nothing.
+        if input.shells.has_agents()
+            && let Some(id) = input.interrupt(&line)
+        {
             stopped_between_turns(&id, input, out);
             continue;
         }
@@ -490,6 +493,10 @@ impl Shells {
         let list = serde_json::json!({"type": "system", "subtype": "background_tasks_changed",
             "tasks": self.running});
         say(out, &list);
+    }
+
+    fn has_agents(&self) -> bool {
+        self.running.iter().any(|t| t["task_type"] != "local_bash")
     }
 
     fn end_agents(&mut self) -> Vec<String> {
