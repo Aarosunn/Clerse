@@ -409,8 +409,6 @@ pub struct ThreadWindow {
     born: std::time::Instant,
     work: crate::chat::work::Work,
     now: f64,
-    /// The item this event names by its index: wrong while a held change still draws the old thread
-    /// (`hold`).
 }
 
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
@@ -659,9 +657,8 @@ impl ThreadWindow {
         Self::probe_into(&self.cards_at, self.row(i))
     }
 
-    /// The part of the request card at item `i` that shows, when that is enough of it
-    /// ([`shows_enough`]).
-    /// The part of the request card in row `row` that shows (px, where the window was drawn), when that
+    /// The part of the request card in row `row` that shows (px, where the window was drawn), when
+    /// that is enough of it ([`shows_enough`]).
     pub(crate) fn card_shows(&self, row: RowId) -> Option<Bounds<Pixels>> {
         let card = *self.cards_at.borrow().get(&row)?;
         let body = self.scroll.bounds();

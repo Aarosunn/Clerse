@@ -52,8 +52,6 @@ pub(super) fn length(change: Change, n: usize) -> Duration {
         Change::Clear => motion::dur(ClearSchedule::new(n, false).out_total_ms(false)),
         Change::Fold => motion::dur(motion::FOLD_MS),
     }
-/// While `held` is set the old thread is still drawn: an event naming an item index is dropped,
-/// because the workbench would resolve that index against the new thread.
 }
 
 pub(super) struct Hold {
@@ -207,8 +205,6 @@ impl ThreadWindow {
         ))
     }
 
-    /// Over what fades away on `/clear`: its buttons are none any more, so the pointer does not reach
-    /// them. A press there is one on the window.
     pub(super) fn cover_leaving(&self) -> Option<gpui::Div> {
         self.hold.as_ref().filter(|h| h.change == Change::Clear)?;
         let press = self.emit_down(WinEvent::Select(self.win.id));
@@ -231,7 +227,6 @@ impl ThreadWindow {
         }
     }
 
-    /// Show the thread that waits at once.
     pub fn land_change(&mut self, cx: &mut Context<Self>) {
         if self.in_hold() {
             self.end_hold();
@@ -257,7 +252,7 @@ impl ThreadWindow {
             mine.map(|h| h.wait)
         };
         cx.spawn(async move |this, cx| {
-            // It may have become longer meanwhile (`show_win`), or have ended before its time.
+            // It may have become longer meanwhile (`show_win`).
             let mut waited = Duration::ZERO;
             while let Ok(Some(wait)) = this.read_with(cx, |t, _| wait_of(t))
                 && wait > waited

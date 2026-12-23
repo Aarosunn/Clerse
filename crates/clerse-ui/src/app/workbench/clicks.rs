@@ -508,8 +508,8 @@ impl Workbench {
         }
     }
 
-    /// What was done on row `row` of window `id` counts for that row, wherever it stands now: tool lines
-    /// fold while the window still shows them, and a turn may have ended since it was drawn.
+    /// The window can still draw a thread from before its turn ended or its tool lines folded, so
+    /// `row` is looked up in the one that is there now.
     fn row_event(
         &mut self,
         id: WinId,
@@ -519,7 +519,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let rows = self.rows_of(id);
-        // A tool line that folded away is a wrench in its reply, which says all the click needs.
+        // A folded tool line is a wrench in its reply.
         let of_tool = matches!(hit, RowHit::Tool(_)) && row.0 > 0;
         let i = (rows.iter().position(|r| *r == row))
             .or_else(|| rows.iter().position(|r| of_tool && r.0 == row.0));
@@ -850,7 +850,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The card of request `id` in `win` shows all of its change, until it is answered. The window
+    /// The window no longer follows its end: that would take the user past what they opened.
     fn show_all_of_ask(&mut self, win: WinId, id: String, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;

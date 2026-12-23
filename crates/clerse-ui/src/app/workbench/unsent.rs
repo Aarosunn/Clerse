@@ -25,11 +25,8 @@ const LAST_CALLS: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub(crate) struct Kept {
     keeper: Option<Keeper>,
-    /// What could not be brought back, until the workspace is there and the status line stands.
     unread: Vec<String>,
-    /// What the status line says while the last write failed.
     not_saved: Option<String>,
-    /// The window stayed open once to say that.
     told_at_end: bool,
     pub(crate) changed: bool,
     /// How many batches of other apps are part of what is here.
@@ -66,7 +63,6 @@ impl Workbench {
             }
         });
         self._tasks.push(task);
-        // The window is to close. If the text cannot be saved it stays, once, and says so.
         let me = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             me.update(cx, |t, cx| t.may_close(cx)).unwrap_or(true)
@@ -100,8 +96,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// It stands in the status line for as long as it is so: another message there is replaced at the
-    /// next try.
     fn say_not_saved(&mut self, why: &str) {
         let next = match self.kept.told_at_end {
             true => "close Clerse again to lose it",
@@ -117,7 +111,6 @@ impl Workbench {
         }
     }
 
-    /// What could not be brought back is said once the workspace is there.
     fn say_unread(&mut self) {
         let ready = (self.live_ref()).is_some_and(|l| l.model.connected && l.model.loaded);
         if !ready || self.kept.unread.is_empty() {
@@ -130,8 +123,7 @@ impl Workbench {
         }
     }
 
-    /// Whether the window closes now. The user is told what they would lose, and closes it again if that
-    /// is what they want.
+    /// `false` once, if the text cannot be saved: the user is told, and loses it by closing again.
     fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.keep_now(cx);
         let saved = self.kept.keeper.as_ref().map_or(Ok(()), Keeper::done);
