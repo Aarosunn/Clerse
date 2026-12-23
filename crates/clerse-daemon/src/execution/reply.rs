@@ -44,10 +44,8 @@ pub(crate) async fn save_running(app: Arc<App>) {
     }
 }
 
-/// Syncs the log of the store when [`Store::to_disk`] rings. Nobody waits for it, and what rings while
-/// it writes is one more round.
-///
-/// [`Store::to_disk`]: crate::data::store::Store::to_disk
+/// Syncs the log of the store when [`crate::data::store::Store::to_disk`] rings. Nobody waits for it,
+/// and what rings while it writes is one more round.
 pub(crate) async fn keep_on_disk(app: Arc<App>) {
     loop {
         app.store.to_disk().notified().await;
