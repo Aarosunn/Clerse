@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{Account, TurnOptions};
+use clerse_protocol::{Account, NodeId, TurnOptions};
 use clerse_theme::components::{FileChip, PickAt, PickerView};
 
 use super::picker::{self, Now, Own, Picker};
@@ -125,10 +125,22 @@ pub struct Row {
     pub disabled: bool,
 }
 
+/// What the user picked for the next message of a thread, and the newest message there was then.
+pub type Pick = (WinId, TurnOptions, Option<NodeId>);
+
+fn unsent(
+    of: &HashMap<WinId, Option<NodeId>>,
+    choice: &HashMap<WinId, TurnOptions>,
+) -> impl Iterator<Item = Pick> {
+    of.iter()
+        .filter_map(|(win, newest)| Some((*win, choice.get(win)?.clone(), *newest)))
+}
+
 /// What was picked in the windows of a workspace that is not open, and what their boxes say of it.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Picks {
     choice: HashMap<WinId, TurnOptions>,
+    unsent: HashMap<WinId, Option<NodeId>>,
     cache_reset: HashSet<WinId>,
     bypass_off: HashSet<WinId>,
 }
@@ -137,6 +149,11 @@ impl Picks {
     /// As [`Controls::options`].
     pub fn options(&self, win: WinId) -> TurnOptions {
         self.choice.get(&win).cloned().unwrap_or_default()
+    }
+
+    /// As [`Controls::unsent`].
+    pub fn unsent(&self) -> impl Iterator<Item = Pick> {
+        unsent(&self.unsent, &self.choice)
     }
 }
 
@@ -152,6 +169,8 @@ pub struct Controls {
     accounts: Vec<Account>,
     /// What was picked (or inherited) per thread, by id: a list can change under it.
     choice: HashMap<WinId, TurnOptions>,
+    /// The threads whose choice the user made, and no message went out on it yet ([`Pick`]).
+    unsent: HashMap<WinId, Option<NodeId>>,
     /// Windows showing the cache-reset cue until their next send (M63).
     cache_reset: HashSet<WinId>,
     /// Threads whose Bypass ended with the pick of another CLI: said until their next send, or
@@ -272,6 +291,7 @@ impl Controls {
     pub fn change_picks(&mut self, there: Picks) -> Picks {
         Picks {
             choice: std::mem::replace(&mut self.choice, there.choice),
+            unsent: std::mem::replace(&mut self.unsent, there.unsent),
             cache_reset: std::mem::replace(&mut self.cache_reset, there.cache_reset),
             bypass_off: std::mem::replace(&mut self.bypass_off, there.bypass_off),
         }
@@ -280,6 +300,7 @@ impl Controls {
     /// Drop per-window choices for windows that no longer exist.
     pub fn retain(&mut self, mut keep: impl FnMut(WinId) -> bool) {
         self.choice.retain(|&w, _| keep(w));
+        self.unsent.retain(|&w, _| keep(w));
         self.cache_reset.retain(|&w| keep(w));
         self.bypass_off.retain(|&w| keep(w));
     }
@@ -296,6 +317,17 @@ impl Controls {
     pub fn sent(&mut self, win: WinId) {
         self.set_cache_reset(win, false);
         self.set_bypass_off(win, false);
+        self.unsent.remove(&win);
+    }
+
+    /// The user picked what the next message of `win` runs on, after message `newest`.
+    pub fn picked(&mut self, win: WinId, newest: Option<NodeId>) {
+        self.unsent.insert(win, newest);
+    }
+
+    /// Every such pick that no message went out on.
+    pub fn unsent(&self) -> impl Iterator<Item = Pick> {
+        unsent(&self.unsent, &self.choice)
     }
 
     /// What the box of `win` says about its next message.

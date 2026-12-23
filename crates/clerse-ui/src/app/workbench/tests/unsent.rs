@@ -405,6 +405,72 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "half a thou");
 }
 
+/// F55: what was picked for the next message is kept without a text beside it, by one app after the
+/// other, until a message goes out on it.
+#[gpui::test]
+fn a_pick_outlives_the_app_though_the_box_is_empty(cx: &mut TestAppContext) {
+    use super::composer::pick_model;
+    use clerse_theme::components::PickAt;
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    assert_eq!(left(&wb, cx), []);
+    pick_model(&wb, cx, 1, PickAt::Model(1));
+    let options = wb.read_with(cx, |t, _| t.controls.options(1));
+    assert_eq!(options.account_id, Some(2));
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 1, "{all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all.clone());
+    assert_eq!(left(&wb, cx), all);
+    select(&wb, cx, 2);
+    let cue = wb.read_with(cx, |t, cx| {
+        let view = t.windows[&1].read(cx).composer_ui.clone();
+        view.and_then(|v| v.cue)
+    });
+    assert_eq!(cue.as_deref(), Some(crate::chat::CACHE_RESET_CUE));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go on");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let on = calls.iter().find_map(|c| match c {
+        Call::TurnSend { options, .. } => Some(options),
+        _ => None,
+    });
+    assert_eq!(on, Some(&options), "{calls:?}");
+    assert!(left(&wb, cx).iter().all(|u| u.what != all[0].what));
+
+    // Another app sent in that chat since: that message says what the next one runs on.
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.push(said(4, Some(2), Role::User, "from elsewhere"));
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, all);
+    assert_eq!(left(&wb, cx), []);
+}
+
+/// The same for the "New chat" of a workspace without a chat, also while another one is open.
+#[gpui::test]
+fn a_pick_for_a_new_chat_outlives_the_app(cx: &mut TestAppContext) {
+    use super::composer::pick_model;
+    use clerse_theme::components::PickAt;
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    open_workspace(&wb, cx, 2, &[]);
+    pick_model(&wb, cx, 1, PickAt::Model(1));
+    let options = wb.read_with(cx, |t, _| t.controls.options(EMPTY_WIN));
+    assert_eq!(options.account_id, Some(2));
+    open_workspace(&wb, cx, 1, &chat(NodeStatus::Done));
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 1, "{all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all.clone());
+    assert_eq!(left(&wb, cx), all, "it waits for its workspace");
+    open_workspace(&wb, cx, 2, &[]);
+    draw(cx);
+    let again = wb.read_with(cx, |t, _| t.controls.options(EMPTY_WIN));
+    assert_eq!(again, options);
+}
+
 /// No workspace was open: it is for the first one that is.
 #[gpui::test]
 fn a_text_typed_before_any_workspace_was_open_is_for_the_first(cx: &mut TestAppContext) {

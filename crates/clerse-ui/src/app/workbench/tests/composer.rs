@@ -330,7 +330,12 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
 }
 
 /// Pick `at` of account `account` in the model picker of the chat that is showing.
-fn pick_model(wb: &Entity<Workbench>, cx: &mut VisualTestContext, account: usize, at: PickAt) {
+pub(super) fn pick_model(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    account: usize,
+    at: PickAt,
+) {
     use crate::app::ui_state::UiAction;
     wb.update_in(cx, |t, w, cx| {
         t.open_menu(Menu::Model, w, cx);
