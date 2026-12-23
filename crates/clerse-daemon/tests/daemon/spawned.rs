@@ -332,6 +332,8 @@ async fn the_fourth_is_refused_and_turn_slots_are_free() {
     assert_eq!((&work["turns"], &work["agents"]), (&json!(1), &json!(3)));
 
     // Two turns at once are allowed: the chat's is one.
+    let two = json!({"scope": "global", "key": "max_concurrent_turns", "value": 2});
+    c.call("settings.set", two).await;
     let other = c.new_chat(pid).await;
     c.start(other, "hi").await.unwrap();
     let third = c.new_chat(pid).await;
