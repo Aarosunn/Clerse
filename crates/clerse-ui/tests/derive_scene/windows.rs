@@ -328,7 +328,7 @@ fn selection_gives_exactly_one_full_composer_and_the_cursor() {
     assert_eq!(
         (
             branch.as_str(),
-            mode.as_str(),
+            *mode,
             context_tokens.as_str(),
             model.as_str()
         ),

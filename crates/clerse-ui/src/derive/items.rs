@@ -140,14 +140,14 @@ pub(super) fn card(
     req: &PermissionRequest,
     front: bool,
     open: bool,
-    now_ms: i64,
+    clock: &Clock,
 ) -> PermissionCard {
     let opt = |key: &str, label: &str, primary| PermOption {
         key: key.into(),
         label: label.into(),
         primary,
     };
-    let seconds_left = ((req.deadline_ms - now_ms).max(0) as u64).div_ceil(1000) as u32;
+    let seconds_left = clock.seconds_to(req.deadline_ms);
     let who = match req.driver {
         Driver::Unknown => model.agent_of(req.node_id),
         known => agent_name(known),
@@ -331,7 +331,7 @@ pub(super) fn reply_items(
     started: impl Fn(&ToolCall) -> bool,
     left: &Left,
     shells: &[&Shell],
-    now_ms: i64,
+    clock: &Clock,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
     let class = |kind: ToolKind| match kind {
@@ -416,7 +416,7 @@ pub(super) fn reply_items(
                 continue;
             }
         }
-        let mut row = tool_row(n, i, t, pending, now_ms);
+        let mut row = tool_row(n, i, t, pending, clock);
         row.opens |= started(t);
         if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
             shells::show_on(&mut row, s);
@@ -594,7 +594,7 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
                 r.also = also_edited_by(&edits, id, &r.target);
             }
         };
-        for it in items {
+        for it in items.iter_mut() {
             match it {
                 Item::Tool(r) => mark(r),
                 Item::ToolGroup(g) => {
@@ -753,7 +753,13 @@ mod tests {
             mode: Default::default(),
         };
         let shown = |driver, kind, input| {
-            let card = card(&Model::new("/p"), &ask(driver, kind, input), true, false, 0);
+            let card = card(
+                &Model::new("/p"),
+                &ask(driver, kind, input),
+                true,
+                false,
+                &Clock::at(0),
+            );
             (card.title, card.command, card.whole)
         };
         for hides in [
@@ -792,7 +798,7 @@ mod tests {
         let said = serde_json::json!({ "command": "ls", "description": "List \u{202e}all" });
         let request = ask(Driver::Claude, ToolKind::Command, said);
         assert_eq!(
-            card(&Model::new("/p"), &request, true, false, 0).details,
+            card(&Model::new("/p"), &request, true, false, &Clock::at(0)).details,
             ["a\u{fffd}b", "Claude says: List \u{fffd}all"]
         );
         let options = serde_json::json!([
@@ -800,7 +806,7 @@ mod tests {
         let question = serde_json::json!({ "questions": [
             { "question": "Which?", "header": "H", "options": options }] });
         let request = ask(Driver::Claude, ToolKind::Question, question);
-        let options = card(&Model::new("/p"), &request, true, false, 0).options;
+        let options = card(&Model::new("/p"), &request, true, false, &Clock::at(0)).options;
         let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(labels, ["A: keeps\u{fffd} it", "B", "decline"]);
         let host = serde_json::json!({ "url": "https://a.example" });
@@ -844,7 +850,7 @@ mod tests {
             agent_id: Some(7),
             ..edit
         };
-        let card = card(&Model::new("/p"), &by_agent, true, false, 0);
+        let card = card(&Model::new("/p"), &by_agent, true, false, &Clock::at(0));
         assert_eq!(card.details[0], "asked by an agent it started");
         let always = card.options.iter().find(|o| o.key == "a").unwrap();
         assert_eq!(always.label, "always, in this project: mail\u{fffd}");
@@ -859,7 +865,7 @@ mod tests {
                 title,
                 ZERO,
                 Body::Thread {
-                    items,
+                    items: items.into(),
                     composer: Composer::Compact {
                         placeholder: String::new(),
                     },
@@ -1046,7 +1052,7 @@ mod tests {
             |_| false,
             &Left::Nothing,
             &[],
-            0,
+            &Clock::at(0),
         );
         assert_eq!(items.len(), 1);
         match &items[0] {

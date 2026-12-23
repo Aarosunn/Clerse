@@ -98,7 +98,7 @@ impl ThreadWindow {
                     SEND_QUIET_INK
                 },
             )
-            .child(SharedString::from(placeholder.clone()))
+            .child(placeholder.clone())
             .into_any_element(),
         };
         // Where the text box comes when this window is selected: a click there types at once.
@@ -119,7 +119,7 @@ impl ThreadWindow {
             busy: typable && turn_runs(&self.win),
             agents: *agents,
             branch: branch.clone().into(),
-            mode: mode.clone().into(),
+            mode: (*mode).into(),
             context: ui::ContextMeter {
                 share: (!context_tokens.is_empty()).then_some(*context_fill),
                 inherited: *context_base,

@@ -11,7 +11,7 @@ fn chat_of(items: Vec<Item>, scroll_end: bool) -> Scene {
     let w = main_chat(&mut scene);
     w.scroll_end = scroll_end;
     if let Body::Thread { items: old, .. } = &mut w.body {
-        *old = items;
+        *old = items.into();
     }
     scene
 }

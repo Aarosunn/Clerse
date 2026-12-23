@@ -287,12 +287,12 @@ pub(crate) fn main_composer() -> Composer {
     Composer::Full {
         branch: "main".into(),
         placeholder: "Reply, or press / for commands".into(),
-        mode: "normal".into(),
+        mode: "normal",
         context_tokens: "11.8k".into(),
         agents: 0,
         context_fill: 0.1,
         context_base: None,
-        context: Box::new(sample_context()),
+        context: sample_context().into(),
         model: "Opus 5.5".into(),
     }
 }
@@ -368,7 +368,10 @@ pub(crate) fn win(
 }
 
 pub(crate) fn thread(items: Vec<Item>, composer: Composer) -> Body {
-    Body::Thread { items, composer }
+    Body::Thread {
+        items: items.into(),
+        composer,
+    }
 }
 
 pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {

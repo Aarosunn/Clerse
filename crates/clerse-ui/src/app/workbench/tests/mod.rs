@@ -30,6 +30,7 @@ mod motion_off;
 mod new_canvas;
 mod notes;
 mod panels;
+mod partial;
 mod parts;
 mod pictures;
 mod rail;
@@ -203,7 +204,7 @@ fn permission(id: &str, project: i64) -> PermissionRequest {
 }
 
 fn incoming(wb: &Entity<Workbench>, cx: &mut VisualTestContext, msg: Incoming) {
-    wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| l.on_incoming(msg)));
+    wb.update_in(cx, |t, w, cx| t.hear(w, cx, [msg]));
     cx.run_until_parked();
 }
 

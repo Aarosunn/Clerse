@@ -247,7 +247,10 @@ fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext)
             ..
         } = &mut w.body
         {
-            let skills = context.rows.iter_mut().find(|r| r.name == "Skills");
+            let skills = std::sync::Arc::make_mut(context)
+                .rows
+                .iter_mut()
+                .find(|r| r.name == "Skills");
             let one = ("a-skill".to_string(), "1k".to_string());
             skills.expect("the sample has skills").items = vec![one; 60];
         }

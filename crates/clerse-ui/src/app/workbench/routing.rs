@@ -197,6 +197,14 @@ impl Workbench {
     /// The view follows the model: focus goes where the mode says, a refused prompt goes back
     /// into the input, and the scene is re-derived on the next frame.
     pub(crate) fn after_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(l) = self.live_mut() {
+            l.dirty = true;
+        }
+        self.follow_model(window, cx);
+    }
+
+    /// [`Self::after_model`], when what is to be derived again is marked already.
+    pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A window held when the canvas went away (Tab to the Hub mid-drag) is let go unsaved.
         if !self.on_canvas() {
             self.cancel_hold();
@@ -221,7 +229,6 @@ impl Workbench {
         let Some(l) = self.live_mut() else { return };
         // The user asked for the box (a new chat, a branch).
         elsewhere &= !std::mem::take(&mut l.model.keys_to_box);
-        l.dirty = true;
         // Waiting's `c` (a view action, like the folder picker).
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));

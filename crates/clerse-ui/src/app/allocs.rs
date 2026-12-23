@@ -17,6 +17,15 @@ pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, isize) {
     (out, counting::HELD.get() - before)
 }
 
+/// Runs `check`, a test's own look at the app's work, without counting what it allocates.
+#[cfg(test)]
+pub(crate) fn uncounted(check: impl FnOnce()) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let before = counting::COUNT.load(Relaxed);
+    check();
+    counting::COUNT.fetch_sub(counting::COUNT.load(Relaxed) - before, Relaxed);
+}
+
 #[cfg(any(test, feature = "perf-counters"))]
 mod counting {
     use std::alloc::{GlobalAlloc, Layout, System};
