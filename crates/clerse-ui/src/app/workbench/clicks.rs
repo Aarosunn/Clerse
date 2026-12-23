@@ -563,6 +563,12 @@ impl Workbench {
                 self.pick_view(id, cx);
                 self.click_window(id, None, cx)
             }
+            WinEvent::Type(id) => {
+                self.win_event(WinEvent::Select(id), window, cx);
+                let input = self.input.read(cx).focus.clone();
+                window.focus(&input);
+                self.adopt_focus(window, cx);
+            }
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.fold(Some(id), window, cx),
             WinEvent::Focus(_) => {

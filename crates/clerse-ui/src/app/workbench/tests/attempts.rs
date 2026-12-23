@@ -534,6 +534,42 @@ fn a_new_chat_has_the_keys_though_an_editor_is_open(cx: &mut TestAppContext) {
     assert!(typing);
 }
 
+/// One click into the box of a window that is not selected: the words go there. They were taken for
+/// keys of the canvas ("e": rename).
+#[gpui::test]
+fn a_click_into_another_windows_box_types_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            branch_3_made(&mut l.model);
+            let mut reply = node(4, Some(3), Role::Assistant);
+            reply.content.text = "ok".into();
+            l.model.nodes[2].content.text = "in the branch".into();
+            l.model.apply(Event::NodeCreated { node: reply });
+            l.model.select(Some(2));
+            l.model.mode = Mode::Normal;
+        });
+        w.focus(&t.focus);
+    });
+    draw(cx);
+    let (main, _) = at(&wb, cx, 2);
+    let (branch, _) = at(&wb, cx, 4);
+    assert_ne!(main, branch);
+    wb.update(cx, |t, _| {
+        (t.glide, t.camera_auto) = (None, false);
+        (t.camera.zoom, t.camera.pan) = (0.5, point(100., 100.));
+    });
+    draw(cx);
+    for (win, typed) in [(branch, "question one"), (main, "e two")] {
+        click_on(cx, sel(format!("box-{win}")));
+        cx.simulate_input(typed);
+        draw(cx);
+        assert_eq!(boxed(&wb, cx), typed);
+        let at = wb.read_with(cx, |t, _| (t.composer_win, t.renaming.is_some()));
+        assert_eq!(at, (Some(win), false));
+    }
+}
+
 /// What was changed in a message waits in its editor while another workspace is open.
 #[gpui::test]
 fn an_open_editor_is_there_again_with_its_workspace(cx: &mut TestAppContext) {
