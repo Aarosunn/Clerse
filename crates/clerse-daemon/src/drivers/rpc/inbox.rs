@@ -9,7 +9,7 @@ use super::link::{Exit, Limits, Link};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::time::timeout;
 
 /// Why no more messages come.
@@ -64,6 +64,8 @@ pub struct Slot<M> {
     room: Arc<Semaphore>,
     bytes: usize,
     first: mpsc::UnboundedSender<M>,
+    /// How many messages the chat has not taken in ([`Self::unread`]).
+    waiting: Arc<watch::Sender<usize>>,
     /// Also tells two owners of the same conversation apart.
     end: Arc<OnceLock<End>>,
     /// Microseconds it has held the reader back. Only the reader uses it.
@@ -77,6 +79,7 @@ impl<M> Clone for Slot<M> {
             room: self.room.clone(),
             bytes: self.bytes,
             first: self.first.clone(),
+            waiting: self.waiting.clone(),
             end: self.end.clone(),
             stalled: self.stalled.clone(),
         }
@@ -87,6 +90,9 @@ impl<M> Clone for Slot<M> {
 pub struct Inbox<M> {
     queue: mpsc::Receiver<Queued<M>>,
     first: mpsc::UnboundedReceiver<M>,
+    waiting: Arc<watch::Sender<usize>>,
+    /// The last message came from `queue`, and is one of `waiting` until the next is asked for.
+    taking: bool,
     end: Arc<OnceLock<End>>,
 }
 
@@ -94,18 +100,22 @@ pub fn inbox<M>(limits: &Limits) -> (Slot<M>, Inbox<M>) {
     let (queue, messages) = mpsc::channel(limits.queue.max(1));
     let bytes = limits.queue_bytes.clamp(1, u32::MAX as usize);
     let (first, jumped) = mpsc::unbounded_channel();
+    let waiting = Arc::new(watch::Sender::new(0));
     let end = Arc::default();
     let slot = Slot {
         queue,
         room: Arc::new(Semaphore::new(bytes)),
         bytes,
         first,
+        waiting: waiting.clone(),
         end: Arc::clone(&end),
         stalled: Arc::default(),
     };
     let inbox = Inbox {
         queue: messages,
         first: jumped,
+        waiting,
+        taking: false,
         end,
     };
     (slot, inbox)
@@ -130,15 +140,33 @@ impl<M> Slot<M> {
         let _ = self.first.send(message);
     }
 
+    /// Has something arrived that the chat has not taken in? It has once it asks for the next message.
+    pub fn unread(&self) -> bool {
+        *self.waiting.borrow() > 0
+    }
+
+    /// Waits until it has all, or is gone.
+    pub async fn all_read(&self) {
+        let mut waiting = self.waiting.subscribe();
+        tokio::select! {
+            _ = waiting.wait_for(|n| *n == 0) => {}
+            () = self.queue.closed() => {}
+        }
+    }
+
     /// Queues `message` from beside the reader, so it may wait: for `limit`, and then it is lost.
     pub async fn queue(&self, message: M, limit: Duration) {
-        let _ = self.queue.send_timeout((message, None), limit).await;
+        self.waiting.send_modify(|n| *n += 1);
+        if (self.queue.send_timeout((message, None), limit).await).is_err() {
+            self.waiting.send_modify(|n| *n -= 1);
+        }
     }
 
     /// Queues `message` from the reader, waiting for at most `Limits::stall` in all since the chat
     /// last caught up, and for no more than the link's [`Patience`].
     /// `false`: nobody gets it, and the slot should be forgotten.
     pub async fn deliver(&self, message: M, link: &Link) -> bool {
+        self.waiting.send_modify(|n| *n += 1); // if it does not get there, the slot is over
         let stall = link.limits.stall;
         let half_free = |free: usize, all: usize| free * 2 >= all;
         if half_free(self.queue.capacity(), self.queue.max_capacity())
@@ -185,10 +213,16 @@ impl<M> Slot<M> {
 impl<M> Inbox<M> {
     /// The next message; after the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<M, End> {
+        if std::mem::take(&mut self.taking) {
+            self.waiting.send_modify(|n| *n -= 1);
+        }
         let message = tokio::select! {
             biased;
             Some(message) = self.first.recv() => Some(message),
-            queued = self.queue.recv() => queued.map(|(message, _)| message),
+            queued = self.queue.recv() => {
+                self.taking = queued.is_some();
+                queued.map(|(message, _)| message)
+            }
         };
         message.ok_or_else(|| self.end.get().cloned().unwrap_or(End::Replaced))
     }
