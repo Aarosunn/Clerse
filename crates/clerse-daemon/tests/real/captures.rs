@@ -397,7 +397,6 @@ async fn real_capture_model_alias_fable() {
     capture_model_alias("fable").await;
 }
 
-/// `/model` answers locally, so the API has not seen the alias before this turn.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_model_fable_turn() {

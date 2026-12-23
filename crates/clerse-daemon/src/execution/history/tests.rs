@@ -376,7 +376,6 @@ fn a_huge_message_is_cut_on_a_character() {
     }
 }
 
-/// Wherever the cut falls: also right before words that stood within a line.
 #[test]
 fn a_cut_does_not_put_a_speaker_at_the_start_of_a_line() {
     for pad in 0..7 {
@@ -518,7 +517,6 @@ proptest! {
     }
 }
 
-/// A file that was attached asked a side question of its own, which read like the user's.
 #[test]
 fn what_is_told_to_a_side_question_cannot_ask_one_and_has_an_end() {
     let ours = [

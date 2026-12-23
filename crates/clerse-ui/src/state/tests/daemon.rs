@@ -1,7 +1,6 @@
 use super::super::daemon::{READING, push_new};
 use super::*;
 
-/// Of two notes asked for alike, the second was refused: the first answer is the first one's.
 #[test]
 fn a_note_goes_by_the_answer_to_its_own_call() {
     let mut m = Model::new("/w");
@@ -1465,8 +1464,6 @@ fn a_reason_for_a_no_that_was_lost_is_there_again_only_if_the_request_still_wait
     }
 }
 
-/// The answers of a card in the user's words, when the last one got lost: the card has them again, or
-/// they are in the chat's box, or the daemon had them.
 #[test]
 fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     use clerse_protocol::PermissionOutcome::{self, Allowed, Cancelled, Pending};
@@ -1595,8 +1592,6 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     assert_eq!((m.returned.len(), m.permissions.len()), (0, 0));
 }
 
-/// A new database counts from 1 again: the request there has the id of the one that was answered, and
-/// neither its card nor its chat gets a word that was for that one.
 #[test]
 fn a_lost_answer_does_not_go_to_a_request_of_a_new_database() {
     let question = |q: &str| json!({"question": q, "options": [{"label": "A"}]});
@@ -1658,8 +1653,6 @@ fn a_lost_answer_does_not_go_to_a_request_of_a_new_database() {
     assert_eq!((m.returned.len(), m.set_aside.len()), (0, 1));
 }
 
-/// The request of an agent whose window is not open is gone: its own chat tells whether the answer
-/// arrived, and until it is read the words are neither in the box nor lost.
 #[test]
 fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
     use clerse_protocol::PermissionOutcome::{self, Cancelled, Denied, Pending};
@@ -1730,8 +1723,6 @@ fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
     assert_eq!(m.on_response(&list, Ok(nodes)), [read]);
 }
 
-/// The answers of a card with two questions, taken over from an app that ended: the card stands at
-/// the question whose words are in its field, and Enter gives the same answer again.
 #[test]
 fn a_question_goes_on_where_an_earlier_app_lost_its_answer() {
     let question = |q: &str| json!({"question": q, "options": [{"label": "A"}]});
@@ -1966,7 +1957,6 @@ fn an_ask_that_ended_by_itself_is_said_in_the_window_that_asked() {
     }
 }
 
-/// The agent decides what the user was to choose, and nothing that needed their permission.
 #[test]
 fn a_question_nobody_answered_says_who_decides() {
     use clerse_protocol::Allow;

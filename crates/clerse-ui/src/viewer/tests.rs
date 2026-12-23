@@ -1148,7 +1148,6 @@ fn meter(m: &Model, head: NodeId, tip: NodeId) -> u64 {
     linked_tokens(m, |id| m.nodes.iter().find(|n| n.id == id), head, tip)
 }
 
-/// The rows of the daemon's `linked_context`: what its session has is not sent again.
 #[test]
 fn a_linked_view_counts_until_the_chat_has_it_as_it_is() {
     let mut m = model();

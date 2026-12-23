@@ -612,7 +612,6 @@ fn the_reply_box_leaves_with_its_request() {
     assert_eq!(st.take_spill(true).map(|s| s.1).as_deref(), Some("x"));
 }
 
-/// A click on another row closes the reply box: its words go to the chat that asked.
 #[test]
 fn selecting_another_request_keeps_what_was_typed() {
     let l = asks();
@@ -690,7 +689,6 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
     assert_eq!(always, "always, in this project: ma\u{fffd}il");
 }
 
-/// As the card on the canvas says it.
 #[test]
 fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
     let mut l = asks();
@@ -783,8 +781,6 @@ fn a_paste_after_the_request_left_goes_with_the_words() {
     );
 }
 
-/// A question that waits for the user stands after those that count down. It says since when, and has
-/// no clock and no bar; when its time begins, the bar is full.
 #[test]
 fn a_question_that_waits_shows_since_when_and_no_countdown() {
     let mut l = asks();

@@ -44,7 +44,6 @@ fn edit(grant_root: Option<&str>) -> AskKind {
     }
 }
 
-/// The table of ADR 0029, one line per kind of ask.
 #[test]
 fn every_kind_of_ask_has_its_offer_and_its_name() {
     let rights = json!({ "network": { "enabled": true } });

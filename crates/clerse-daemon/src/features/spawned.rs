@@ -618,7 +618,6 @@ mod tests {
         }
     }
 
-    /// Its end can be neither stored nor read back: the clients hear of it.
     #[tokio::test]
     async fn an_end_that_cannot_be_saved_is_told() {
         let dir = tempfile::tempdir().unwrap();

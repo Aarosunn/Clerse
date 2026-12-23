@@ -1707,7 +1707,6 @@ fn shell_calls_event_and_record_round_trip() {
     assert_eq!(status, ShellStatus::Unknown);
 }
 
-/// A request that waits has no deadline on the wire, and one that began to count later says since when.
 #[test]
 fn a_deadline_can_be_absent_come_and_go() {
     let mut asked: PermissionRequest = serde_json::from_value(json!({
@@ -1766,7 +1765,6 @@ fn an_unknown_or_missing_allow_reads_as_no() {
     assert_eq!(offers(Allow::Always), [true; 4]);
 }
 
-/// A source that a newer daemon names is still a rule: read as none, the card would not say why it asks.
 #[test]
 fn a_request_says_whose_rule_asks() {
     let read = |rule: Value| -> PermissionRequest {
