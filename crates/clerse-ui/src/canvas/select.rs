@@ -316,6 +316,7 @@ mod tests {
         let o = |key: &str, primary| PermOption {
             key: key.into(),
             label: String::new(),
+            short: None,
             primary,
             picked: None,
         };

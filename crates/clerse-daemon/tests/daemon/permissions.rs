@@ -4,7 +4,9 @@ use crate::harness::{
     Client, Env, ask_line, clerse_now, delta_line, init_line, perm_of, result_line, spawns,
     text_start_line, tool_result_line, tool_use_line, wire_code,
 };
-use clerse_protocol::{EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome};
+use clerse_protocol::{
+    Allow, EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome, RuleSource,
+};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -247,6 +249,77 @@ async fn allow_always_is_never_remembered_for_questions() {
         };
         parent = node_id;
     }
+}
+
+/// The requests of this turn are real ones, only their ids are ours (recorded, CLI 2.1.353 to 2.1.356).
+/// The project's settings had `"ask": ["Bash(python3 *)"]`: that one is a card although Bash is always
+/// allowed by then, and the tool stays allowed for what comes after it.
+#[tokio::test]
+async fn an_ask_rule_of_the_settings_makes_a_card_for_a_tool_always_allowed() {
+    let ask = |id: &str, request: &str| {
+        let mut request: Value = serde_json::from_str(request).unwrap();
+        request["tool_use_id"] = json!(id);
+        json!({"type": "control_request", "request_id": id, "request": request}).to_string()
+    };
+    let env = Env::synthetic(&[
+        init_line(),
+        tool_use_line("t1"),
+        ask(
+            "t1",
+            r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"sh check.sh","description":"Run check.sh once in the demo directory"},"description":"Run check.sh once in the demo directory","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"sh check.sh"}],"behavior":"allow","destination":"localSettings"}],"decision_reason":"This command requires approval","decision_reason_type":"other"}"#,
+        ),
+        tool_use_line("t2"),
+        ask(
+            "t2",
+            r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"python3 -c print(6*7)","description":"Run the python3 -c print(6*7) command as written"},"description":"Run the python3 -c print(6*7) command as written","decision_reason_type":"rule","decision_reason_rule_source":"projectSettings","server_policy_ask_only":false}"#,
+        ),
+        tool_use_line("t3"),
+        ask(
+            "t3",
+            r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"git rev-parse --is-inside-work-tree 2>&1; rtk git branch --show-current 2>&1","description":"Check whether project is a git repo"},"description":"Check whether project is a git repo","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"rtk git *"}],"behavior":"allow","destination":"localSettings"}],"decision_reason_type":"subcommandResults"}"#,
+        ),
+        result_line("done"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
+        .await;
+    let always = |id: &str| json!({"request_id": id, "decision": "allow_always"});
+
+    let plain = c.control_request().await;
+    assert_eq!((plain.allow, plain.ask_rule), (Allow::Always, None));
+    c.call("permission.respond", always(&plain.request_id))
+        .await;
+    assert_eq!(c.resolved().await, (true, "allowed always".into()));
+
+    let by_rule = c.control_request().await;
+    assert_eq!(by_rule.input["command"], "python3 -c print(6*7)");
+    assert_eq!(
+        (by_rule.allow, by_rule.ask_rule),
+        (Allow::Once, Some(RuleSource::Project))
+    );
+    assert_eq!(by_rule.details, [""; 0]);
+    c.call("permission.respond", always(&by_rule.request_id))
+        .await;
+    assert_eq!(c.resolved().await, (true, "allowed".into()));
+
+    let after = c
+        .wait_event(|e| {
+            matches!(
+                e,
+                Event::ControlRequest(_) | Event::PermissionResolved { .. }
+            )
+        })
+        .await;
+    assert!(
+        matches!(&after, Event::PermissionResolved { reason, .. } if reason.contains("always allowed")),
+        "{after:?}"
+    );
+    c.wait_event(|e| matches!(e, Event::Result { .. })).await;
+    let rules = c.call("allow_rule.list", json!({})).await;
+    assert_eq!(rules.as_array().unwrap().len(), 1, "{rules}");
+    assert_eq!(rules[0]["project_id"], pid);
 }
 
 /// H7b (ADR 0012): an "allow always" answer is a stored rule. Every connection hears the list,

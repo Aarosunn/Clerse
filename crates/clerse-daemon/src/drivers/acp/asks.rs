@@ -139,6 +139,7 @@ pub(super) fn present(id: AskId, ask: Ask, folder: &str) -> event::Ask {
         details,
         description: None,
         reason: None,
+        ask_rule: None,
         allow: offer,
     }
 }
