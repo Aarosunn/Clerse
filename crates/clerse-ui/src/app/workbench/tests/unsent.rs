@@ -818,3 +818,35 @@ fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// The daemon died with the name on its way to it, and the app ended before it heard of that.
+#[gpui::test]
+fn a_name_on_its_way_is_sent_by_the_next_app(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let ((conn, _said), _daemon) = crate::app::client::pair();
+    wb.update(cx, |t, _| t.live_mut().unwrap().conn = Some(conn));
+    for name in ["first", "second"] {
+        renames(&wb, cx, 3, name);
+        cx.simulate_keystrokes("enter");
+    }
+    let all = left(&wb, cx);
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all.clone());
+    assert_eq!(titles(&sent(&wb, cx)), ["second"]);
+
+    // It got the first one and died with the second.
+    let named = |name: &str| {
+        let mut nodes = chat(NodeStatus::Done);
+        nodes[2].content.title = Some(name.into());
+        nodes[2].content.title_by = Some(clerse_protocol::Author::Owner);
+        nodes
+    };
+    let (wb, cx) = app(cx, named("first"));
+    finds(&wb, cx, all.clone());
+    assert_eq!(titles(&sent(&wb, cx)), ["second"]);
+
+    let (wb, cx) = app(cx, named("theirs"));
+    finds(&wb, cx, all);
+    assert_eq!(titles(&sent(&wb, cx)), Vec::<String>::new());
+}

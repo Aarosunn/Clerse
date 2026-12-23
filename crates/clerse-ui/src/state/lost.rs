@@ -447,18 +447,38 @@ impl Model {
     }
 
     /// The names the user typed that the daemon has not confirmed, for the next start of the app:
-    /// what each is of, the value, and what the daemon may have.
-    pub(crate) fn names_unsaved(&self) -> impl Iterator<Item = (&Of, &Value, &[Value])> {
-        let named = |id: NodeId| {
-            let of = Of::Chat(id, ChatField::Name);
-            (self.again.iter()).any(|a| a.of == of && of.typed(&a.value).is_some())
-        };
-        (self.again.iter())
-            .filter(move |a| match a.of {
-                Of::Chat(id, ChatField::TabNamed) => named(id),
-                _ => a.of.typed(&a.value).is_some(),
+    /// what each is of, the value, and what the daemon may have. `wire`: the connection's calls
+    /// without an answer, by request id.
+    pub(crate) fn names_unsaved<'a>(
+        &self,
+        wire: impl Iterator<Item = (u64, &'a Call)>,
+    ) -> Vec<(Of, Value, Vec<Value>)> {
+        let mut wire: Vec<_> = wire.collect();
+        wire.sort_by_key(|(request, _)| *request);
+        let mut out: Vec<(Of, Value, Vec<Value>)> = vec![];
+        for (of, value) in wire.into_iter().flat_map(|(_, call)| sets(call)) {
+            if self.again.iter().any(|a| a.of == of) {
+                continue; // `sending` has it there
+            }
+            if let Some((_, last, known)) = out.iter_mut().find(|o| o.0 == of) {
+                known.push(std::mem::replace(last, value));
+            } else if let Some(now) = self.now(&of) {
+                out.push((of, value, vec![now]));
+            }
+        }
+        let again = (self.again.iter()).map(|a| (a.of.clone(), a.value.clone(), a.known.clone()));
+        let all: Vec<_> = again.chain(out).collect();
+        let typed: Vec<bool> = (all.iter())
+            .map(|(of, value, _)| match of {
+                Of::Chat(id, ChatField::TabNamed) => {
+                    let name = Of::Chat(*id, ChatField::Name);
+                    (all.iter()).any(|(of, value, _)| *of == name && of.typed(value).is_some())
+                }
+                _ => of.typed(value).is_some(),
             })
-            .map(|a| (&a.of, &a.value, &a.known[..]))
+            .collect();
+        let typed = all.into_iter().zip(typed).filter(|(_, typed)| *typed);
+        typed.map(|(name, _)| name).collect()
     }
 
     /// An app that ended left these ([`Self::names_unsaved`]). Returns the calls to send.

@@ -287,14 +287,15 @@ impl Workbench {
                 None => on_card(m.project, what, &mut all),
             }
         }
-        for (of, value, known) in m.names_unsaved() {
-            let what = What::Again {
-                of: of.clone(),
-                value: value.clone(),
-                known: known.to_vec(),
+        let wire = || l.conn.iter().flat_map(|conn| conn.unanswered());
+        for (of, value, known) in m.names_unsaved(wire()) {
+            let chat = match of {
+                Of::Chat(id, _) => Some(id),
+                _ => None,
             };
-            match of {
-                Of::Chat(id, _) => at(*id, what, &mut all),
+            let what = What::Again { of, value, known };
+            match chat {
+                Some(id) => at(id, what, &mut all),
                 _ => all.push(Unsent {
                     project: None,
                     node: None,
@@ -310,8 +311,7 @@ impl Workbench {
             at(win as NodeId, ASKED(text.clone()), &mut all);
         }
         // What went out without an answer, and what still waits to go out.
-        let wire = l.conn.iter().flat_map(|conn| conn.unanswered());
-        for (node, what) in m.sent_unanswered(wire) {
+        for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
         }
         for call in m.never_sent() {
