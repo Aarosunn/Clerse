@@ -485,3 +485,53 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
     assert_eq!(files_of(&wb, cx, 4), [""; 0]);
     assert_eq!(boxed(&wb, cx), (Some(4), "other".into(), 5));
 }
+
+/// Q7: a message sent before its branch was there runs on what the branch runs on, with its files: the
+/// same call as one sent in the branch, also when the user is elsewhere by then.
+#[gpui::test]
+fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = a_file(&dir, "a.txt");
+    let mut head = new_line(5, Some(1));
+    head.account_id = 2;
+    head.content.model = Some("opus".into());
+    head.content.effort = Some("high".into());
+    let mut send = |there: bool, leave: bool| {
+        let (wb, cx) = open_said(cx);
+        let made = branch_asked(&wb, cx);
+        if there {
+            answer(&wb, cx, &made, Ok(json!(head.clone())));
+        }
+        cx.simulate_input(" now");
+        let files = std::slice::from_ref(&file);
+        wb.update_in(cx, |t, w, cx| t.attach_paths(files, false, w, cx));
+        cx.simulate_keystrokes("enter");
+        if leave {
+            click_on(cx, "box-1");
+        }
+        if !there {
+            assert_eq!(sent(&wb, cx), []);
+            answer(&wb, cx, &made, Ok(json!(head.clone())));
+        }
+        let mut calls = sent(&wb, cx);
+        calls.retain(|c| matches!(c, Call::TurnSend { .. }));
+        calls
+    };
+    let at_once = send(true, false);
+    let [
+        Call::TurnSend {
+            options,
+            attachments,
+            ..
+        },
+    ] = &at_once[..]
+    else {
+        panic!("{at_once:?}")
+    };
+    assert_eq!(options.model.as_deref(), Some("opus"));
+    assert_eq!(options.effort.as_deref(), Some("high"));
+    assert_eq!(options.account_id, Some(2));
+    assert_eq!(attachments.len(), 1);
+    assert_eq!(send(false, false), at_once);
+    assert_eq!(send(false, true), at_once);
+}

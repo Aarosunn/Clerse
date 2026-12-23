@@ -87,6 +87,8 @@ impl Workbench {
         let line = m.own_line(node);
         let (win, tip) = line.map_or((node, node), |l| (l.head, l.tip));
         let win = win as WinId;
+        // As the composer does when it first shows the line, which comes after this.
+        self.controls.seed(win, m.inherited_options(tip));
         let mut words = self.drafts.remove(&c.line);
         if self.composer_win == Some(c.line) {
             // What is in the box is its own from here on.
