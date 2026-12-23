@@ -181,7 +181,7 @@ quiesce() {
   local i
   for i in $(seq $(($1 * 2))); do
     [ "$(streaming_count)" = 0 ] && return 0
-    [ "$(pending_n)" != 0 ] && sleep "$live_grace" && leave_composer 1 2>/dev/null && keys y
+    [ "$(pending_n)" != 0 ] && wait_ui .card_takes_keys 2 2>/dev/null && leave_composer 1 2>/dev/null && keys y
     sleep 0.5
   done
   return 1
