@@ -130,6 +130,7 @@ pub(crate) async fn tell(app: &App, node: NodeId, found: Option<Found>) {
 async fn snapshot(root: PathBuf, also: Vec<PathBuf>) -> Option<Snapshot> {
     let mut git = tokio::process::Command::new("git");
     git.arg("-C").arg(&root);
+    git.args(["-c", "core.fsmonitor=false"]);
     git.args([
         "status",
         "--porcelain=v1",
