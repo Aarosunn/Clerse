@@ -1942,3 +1942,22 @@ fn chat_describe_request_and_response_round_trip() {
     );
     assert_eq!(serde_json::from_value::<ChatDescribed>(v).unwrap(), out);
 }
+
+#[test]
+fn the_attachment_limits_are_the_ones_protocol_md_names() {
+    let doc = include_str!("../../../docs/spec/PROTOCOL.md");
+    let mib = |b: u64| b / (1024 * 1024);
+    let said = format!(
+        "<={MAX_ATTACHMENTS} attachments; image <={} MiB decoded; text <={} KiB each and {} MiB in all; {} MiB total; name 1-{MAX_ATTACHMENT_NAME_CHARS} characters",
+        mib(MAX_IMAGE_BYTES),
+        MAX_TEXT_BYTES / 1024,
+        mib(MAX_TEXT_TOTAL),
+        mib(MAX_ATTACHMENT_TOTAL),
+    );
+    assert!(doc.contains(&said), "PROTOCOL.md should say: {said}");
+    assert!(doc.contains("`image/png\\|jpeg\\|gif\\|webp`"));
+    assert_eq!(
+        IMAGE_TYPES.map(|t| t.trim_start_matches("image/")),
+        ["png", "jpeg", "gif", "webp"]
+    );
+}

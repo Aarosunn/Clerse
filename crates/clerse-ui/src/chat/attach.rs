@@ -3,14 +3,10 @@
 
 use base64::Engine;
 use clerse_protocol::{AttachmentInput, AttachmentKind};
+pub use clerse_protocol::{MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
 use clerse_theme::tokens::SENT_PICTURE;
 use image::imageops::FilterType;
 use std::path::Path;
-
-/// The daemon's limits (`PROTOCOL.md`).
-pub const MAX_ATTACHMENTS: usize = 20;
-pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
-pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
 
 pub fn is_image(path: &Path) -> bool {
     image_type(path).is_some()

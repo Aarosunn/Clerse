@@ -418,6 +418,16 @@ pub struct AttachmentInput {
     pub data: String,
 }
 
+/// The limits of `turn.send` attachments (`PROTOCOL.md` "Attachments"); a client checks them
+/// before it reads a file, the daemon refuses a message over them.
+pub const MAX_ATTACHMENTS: usize = 20;
+pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
+pub const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
+pub const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
+pub const MAX_ATTACHMENT_NAME_CHARS: usize = 200;
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
 /// Reading a node takes a kind it does not know; sending one is refused.
 fn known_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AttachmentKind, D::Error> {
     match AttachmentKind::deserialize(d)? {
