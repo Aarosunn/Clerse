@@ -1,70 +1,38 @@
-//! Boxy, lane-routed connection lines. Pure: no gpui.
-//!
-//! Model: windows merge into vertical *bands* (columns: overlapping x-ranges); the free strips
-//! between bands are *gutters*. A line leaves its anchor horizontally, runs vertically in a gutter
-//! lane, and enters the target's left edge at tab height. A target in a band further right is
-//! reached through every gutter in between, crossing each band in between through a horizontal
-//! gap between its windows. A target in the same band (canvas-4: rows below the main window) or a
-//! band further left is reached through the gutter on the source band's left.
-//!
-//! Each line gets its own lane in every gutter it uses. Lanes are ordered so lines do not cross:
-//! for every pair, both orders are tried and an order that makes them touch is ruled out; the
-//! rest is a topological sort, ties broken by "the line whose target is higher sits nearest the
-//! source". Kind (attachment or branch) does not change routing: canvas-1 interleaves them
-//! (branch, attachment, branch from the source outwards), so there is no kind grouping.
-//!
-//! Precondition for zero crossings (the layout's job): within one gutter, lines must not be in
-//! opposite vertical order at their two ends, because two lines whose ends swap order in a strip
-//! must cross. Such lines are still routed, just not crossing-free.
+//! Boxy connection lines. *Bands* are columns of windows (overlapping x-ranges), *gutters* the free strips
+//! between them: a line runs down a *lane* of a gutter and crosses a band on a *track* between its windows.
+//! Two lines whose ends swap their order within one gutter have to cross.
 
 use crate::canvas::scene::Rect;
 
-/// Distance between neighbouring tracks (vertical crossings of a band) when there is room.
 pub const LANE_GAP: f32 = 7.0;
-/// The lanes of one gutter share a band this wide: 2 lanes are 14 apart (canvas-2/4/5), 3 lanes
-/// 7 apart (canvas-1); more lanes stay [`MIN_LANE_GAP`] apart (see [`lane_gap`]).
 pub const LANE_BAND: f32 = 14.0;
-/// Closest two lanes get, so many lines from one column stay distinct.
 pub const MIN_LANE_GAP: f32 = 5.0;
-/// First lane's distance from the sources' window edge in a gutter between two windows (canvas-1: 23).
 pub const LANE_OFFSET: f32 = 23.0;
-/// First lane's distance from the window in a gutter with no window on its far side (canvas-4: 24).
 pub const OPEN_OFFSET: f32 = 24.0;
-/// Lines enter a target at the middle of its tab (unselected tab is 31 tall; canvas-1: +15).
 pub const TAB_MID: f32 = clerse_theme::tokens::TAB_WINDOW / 2.;
 
-/// A canvas-space point.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
     pub x: f32,
     pub y: f32,
 }
 
-/// One line to route.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LinkSpec {
-    /// Anchor: attachment icon in the margin, or the message's top corner on the window edge
-    /// facing the gutter (see [`exits_left`]). The path starts exactly here.
     pub from: Point,
     pub from_win: Rect,
     pub to_win: Rect,
 }
 
-/// Whether a link leaves through the source's left side, so the caller should anchor it on the
-/// window's left edge. True unless the target starts right of the source or [`drops`] below it.
 pub fn exits_left(from_win: &Rect, to_win: &Rect) -> bool {
     to_win.x < from_win.x + from_win.w && !drops(from_win, to_win)
 }
 
-/// A target below its source that starts inside its x-range (a branch of the chat): its line
-/// leaves the source's right edge, goes out [`DROP_OUT`] and drops onto the target's top edge.
 pub fn drops(from_win: &Rect, to_win: &Rect) -> bool {
     to_win.x > from_win.x && to_win.x < from_win.x + from_win.w && to_win.y > from_win.y
 }
 
-/// How far a dropping line runs out of its source before it turns down (preview: 18).
 pub const DROP_OUT: f32 = 18.;
-/// A dropping line lands at least this far inside its target's top edge (preview: 26).
 const DROP_INSET: f32 = 26.;
 
 fn drop_path(l: &LinkSpec) -> Vec<Point> {
@@ -75,7 +43,6 @@ fn drop_path(l: &LinkSpec) -> Vec<Point> {
     simplify(vec![l.from, Point { x, y: l.from.y }, Point { x, y: t.y }])
 }
 
-/// Where a line enters `to_win`.
 pub fn entry(to_win: &Rect) -> Point {
     Point {
         x: to_win.x,
@@ -83,13 +50,7 @@ pub fn entry(to_win: &Rect) -> Point {
     }
 }
 
-/// Route every link around `windows` (all rects on the canvas). One axis-aligned polyline per
-/// link, same order, for `clerse_theme::shapes::boxy_line`. A [`drops`] link is one elbow onto
-/// its target's top. The rest are routed in clusters: links whose windows share a y-range (one
-/// chat row) go together, among only the windows in that range, so the columns of one row do
-/// not merge with another row's.
-// ponytail: a path that detours through the open gap under a cluster can still meet a window
-// of the row below; route against every window if that shows up.
+/// One axis-aligned polyline per link, in the order of `links`.
 pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     let mut out: Vec<Vec<Point>> = vec![vec![]; links.len()];
     let span = |l: &LinkSpec| {
@@ -128,9 +89,6 @@ pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     out
 }
 
-// ponytail: bands are merged x-ranges over the whole canvas, which assumes a columnar layout.
-// A window bridging two columns merges them into one band; switch to per-span channel search
-// if layouts stop being columnar.
 fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     let mut all: Vec<Rect> = windows.to_vec();
     all.extend(links.iter().flat_map(|l| [l.from_win, l.to_win]));
@@ -141,7 +99,6 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
             .position(|b| b.0 <= r.x && r.x <= b.1)
             .unwrap_or(0)
     };
-    // Free vertical intervals of each band, open at both ends.
     let gaps: Vec<Vec<(f32, f32)>> = bands
         .iter()
         .map(|b| {
@@ -171,7 +128,6 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
         (lo, hi)
     };
 
-    // 1. Which gutters each link runs in, and which bands it crosses between them.
     struct Plan {
         right: bool,
         gutters: Vec<isize>,
@@ -200,8 +156,6 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
         })
         .collect();
 
-    // 2. Tracks: each band crossing takes the gap nearest the target, one track per line,
-    //    ordered by target height so the gutters on either side keep the lines' order.
     // ((band, gap), target y, anchor y, link, crossing index)
     type Crossing = ((usize, usize), f32, f32, usize, usize);
     let mut by_gap: Vec<Crossing> = vec![];
@@ -228,8 +182,6 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
         }
     }
 
-    // 3. Hops: one per gutter, with the y it enters and leaves at and the x its horizontal
-    //    stubs reach to (the wall it comes through, or the anchor / target edge at the ends).
     let mut hops: Vec<Hop> = vec![];
     for (i, (l, p)) in links.iter().zip(&plans).enumerate() {
         let mut ys = vec![l.from.y];
@@ -254,21 +206,18 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
         }
     }
 
-    // 4. Lanes, gutter by gutter.
     let mut lane = vec![0.; hops.len()];
     let mut ids: Vec<usize> = (0..hops.len()).collect();
     ids.sort_by_key(|&h| hops[h].gutter);
     for group in ids.chunk_by(|&a, &b| hops[a].gutter == hops[b].gutter) {
         let (lo, hi) = gutter(hops[group[0]].gutter);
         let hs: Vec<&Hop> = group.iter().map(|&h| &hops[h]).collect();
-        // The band starts at the wall most lines come from.
         let from_left = 2 * hs.iter().filter(|h| h.x_in < h.x_out).count() >= hs.len();
         for (k, &h) in order(&hs, lo, hi).iter().enumerate() {
             lane[group[h]] = lane_x(lo, hi, k, group.len(), from_left);
         }
     }
 
-    // 5. Polylines.
     let mut paths: Vec<Vec<Point>> = links.iter().map(|l| vec![l.from]).collect();
     for (h, hop) in hops.iter().enumerate() {
         let path = &mut paths[hop.link];
@@ -287,7 +236,6 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     paths.into_iter().map(simplify).collect()
 }
 
-/// One link's passage through one gutter.
 struct Hop {
     link: usize,
     gutter: isize,
@@ -298,7 +246,6 @@ struct Hop {
 }
 
 impl Hop {
-    /// The three segments with the lane at `x`, as closed boxes (x0, y0, x1, y1).
     fn segs(&self, x: f32) -> [(f32, f32, f32, f32); 3] {
         let bx =
             |x0: f32, y0: f32, x1: f32, y1: f32| (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1));
@@ -310,7 +257,6 @@ impl Hop {
     }
 }
 
-/// Lane order (left to right, as indices into `hs`) that keeps lines from touching.
 fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
     let n = hs.len();
     let (xa, xb) = (place(lo, hi, 0, 2), place(lo, hi, 1, 2));
@@ -335,16 +281,14 @@ fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
                     after[j].push(i);
                     indeg[i] += 1;
                 }
-                _ => {} // free either way, or crossing is forced by the layout
+                _ => {}
             }
         }
     }
-    // Tie-break: lines free either way keep the links' input order (hs is in link order).
     let key: Vec<f32> = (0..n).map(|i| i as f32).collect();
     let mut done = vec![false; n];
     let mut out = Vec::with_capacity(n);
     while out.len() < n {
-        // ponytail: O(n³) over one gutter's lines; fine for tens of lines.
         let Some(i) = (0..n).filter(|&i| !done[i]).min_by(|&a, &b| {
             (indeg[a] > 0)
                 .cmp(&(indeg[b] > 0))
@@ -361,7 +305,6 @@ fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
     out
 }
 
-/// Distance between neighbouring lanes when `n` lines share a gutter: clamp(14 / (n - 1), 5, 14).
 pub fn lane_gap(n: usize) -> f32 {
     if n > 1 {
         (LANE_BAND / (n - 1) as f32).clamp(MIN_LANE_GAP, LANE_BAND)
@@ -370,9 +313,6 @@ pub fn lane_gap(n: usize) -> f32 {
     }
 }
 
-/// Lane `k` of `n` (ascending x) in the gutter (lo, hi): a [`LANE_BAND`]-wide band starting
-/// [`LANE_OFFSET`] from the wall the lines come from ([`OPEN_OFFSET`] when the far side is open).
-/// A gutter too narrow for that squeezes the lanes evenly round its middle.
 fn lane_x(lo: f32, hi: f32, k: usize, n: usize, from_left: bool) -> f32 {
     let (kf, nf) = (k as f32, n as f32);
     let gap = lane_gap(n);
@@ -391,7 +331,6 @@ fn lane_x(lo: f32, hi: f32, k: usize, n: usize, from_left: bool) -> f32 {
     }
 }
 
-/// Position `k` of `n` evenly spaced tracks in the channel (lo, hi), ascending, centred.
 fn place(lo: f32, hi: f32, k: usize, n: usize) -> f32 {
     let (k, n) = (k as f32, n as f32);
     match (lo.is_finite(), hi.is_finite()) {
@@ -401,11 +340,10 @@ fn place(lo: f32, hi: f32, k: usize, n: usize) -> f32 {
         }
         (false, true) => hi - OPEN_OFFSET - (n - 1. - k) * LANE_BAND,
         (true, false) => lo + OPEN_OFFSET + k * LANE_BAND,
-        (false, false) => k * LANE_GAP, // no windows at all; nothing to avoid
+        (false, false) => k * LANE_GAP,
     }
 }
 
-/// Sort and merge overlapping or touching intervals.
 fn merge(mut iv: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     iv.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out: Vec<(f32, f32)> = vec![];
@@ -418,7 +356,6 @@ fn merge(mut iv: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     out
 }
 
-/// Drop repeated points and middle points of straight runs (boxy_line needs real corners).
 fn simplify(pts: Vec<Point>) -> Vec<Point> {
     let mut out: Vec<Point> = Vec::with_capacity(pts.len());
     for p in pts {
@@ -448,7 +385,6 @@ mod tests {
         let rects: Vec<Rect> = scene.windows.iter().map(|w| w.rect).collect();
         let main = rect(1);
         let edge = main.x + main.w;
-        // Anchors measured on the canvas-1-workbench mockup (2x px / 2).
         let anchor = |l: &crate::canvas::scene::Link| match (l.kind, l.from_item) {
             (LinkKind::Branch, 1) => Point { x: edge, y: 263. },
             (LinkKind::Branch, _) => Point { x: edge, y: 426. },
@@ -505,15 +441,12 @@ mod tests {
             p[0],
             vec![from, Point { x, y: 400. }, Point { x, y: branch.y }]
         );
-        // A window right of or straight below its source is not a drop.
         assert!(!drops(&chat, &r(960., 124., 588., 220.)));
         assert!(!drops(&chat, &r(382., 950., 511., 220.)));
     }
 
     #[test]
     fn rows_route_apart_so_one_rows_columns_do_not_merge_with_anothers() {
-        // Row 1: chat and a Viewer right of it. Row 2 (below): a wide window bridging the gutter
-        // of row 1. Routed together, it would merge the two columns into one band.
         let chat = r(382., 124., 511., 773.);
         let viewer = r(960., 124., 600., 200.);
         let wide = r(382., 1000., 1400., 600.);
