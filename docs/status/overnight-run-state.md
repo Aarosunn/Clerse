@@ -1,11 +1,14 @@
 # v0.2.0 run: state
 status: RUNNING
-until: 2026-12-24 08:00
+until: 2026-12-23 17:00 (owner, 23 Dec 11:50; was 2026-12-24 08:00)
 plan: docs/plans/v020-run.md (rules: docs/plans/autonomous-runs.md). Tag before the run: `pre-v020-run`.
 Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`..`wt-L7`, target `.runs/target-L<n>`.
 Briefs: `.runs/briefs/V-<row>.md` (common part `.runs/briefs/V-COMMON.md`). Gate: `.runs/run3/gate L<n> "<msg>"`.
 
 ## Now
+23 Dec 11:50, the owner's finish line: all done by 17:00 (`.runs/briefs/FINISH.md`). Reliable in 95 % of ordinary use is enough; the rest is v0.3.0. 14:00 cleanup stops, 15:45 last merge, then release build, checks, package, tag, map, report.
+
+Before:
 Phase 2, features and drivers. Phase 1 closed on `9c5680b3` at 03:35: 2065 tests, doc tests, clippy, clippy with replay, fmt all green; only the complete `e2e.sh` run is still open (row E2E).
 
 ## Rows
