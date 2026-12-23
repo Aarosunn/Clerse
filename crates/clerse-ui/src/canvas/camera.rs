@@ -371,14 +371,14 @@ impl Ease {
 }
 
 impl Glide {
-    /// (pan, zoom) at `now_ms`, eased with `ease`; `to` once the time is up.
+    /// (pan, zoom) at `now_ms`, eased with `ease`; `from` before it starts, `to` once the time is up.
     pub fn at(&self, now_ms: f64) -> ((f32, f32), f32) {
         if self.dur_ms <= 0. || now_ms >= self.start_ms + self.dur_ms {
             return self.to;
         }
         let t = self
             .ease
-            .at(((now_ms - self.start_ms) / self.dur_ms) as f32);
+            .at(((now_ms - self.start_ms) / self.dur_ms).max(0.) as f32);
         let lerp = |a: f32, b: f32| a + (b - a) * t;
         let ((fx, fy), fz) = self.from;
         let ((tx, ty), tz) = self.to;

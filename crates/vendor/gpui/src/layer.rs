@@ -36,7 +36,8 @@
 //! layer that has moved since is therefore called with the event (and `Window::mouse_position`)
 //! put back to where that was. A press, a release or a drop first renders the view under the pointer
 //! where it now is, so what it does with a position is right on the canvas too. A wheel does so if
-//! the view is at another scale: how far it can scroll is in px of what was rendered. The same
+//! the view is at another scale: how far it can scroll is in px of what was rendered. Motion stands
+//! still in that draw ([`crate::motion_held`]): the event hits what was under the pointer. The same
 //! happens once nothing has moved for [`REST`]; then hover is worked out again, as in a browser
 //! after scrolling.
 //!
@@ -702,6 +703,7 @@ impl Window {
         if !self.live_asks.get() || self.invalidator.is_dirty() {
             return false;
         }
+        self.drawn_at = Some(crate::motion_now());
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.invalidator.set_phase(DrawPhase::Paint);
         self.run_live_painters(cx);
@@ -855,8 +857,15 @@ impl Window {
             _ => return,
         };
         if let Some(view) = (self.rendered_frame).view_at(self.mouse_position(), settles) {
+            // What waits for the next frame is drawn in it again: here, for some of it, it is too early.
+            let waiting = self.invalidator.take_views();
+            self.invalidator.replace_views(waiting.clone());
+            self.on_next_frame(move |_, cx| waiting.into_iter().for_each(|view| cx.notify(view)));
             self.mark_view_dirty(view);
-            self.draw(cx).clear();
+            // At the time of the frame that shows: were a glide to go on, something else than what
+            // was pressed could come under the pointer.
+            let shown = self.drawn_at.unwrap_or_else(crate::motion_now);
+            crate::hold_motion(shown, || self.draw(cx).clear());
         }
     }
 

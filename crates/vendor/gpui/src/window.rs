@@ -834,6 +834,8 @@ pub struct Window {
     awaited_assets: FxHashSet<(TypeId, u64, EntityId)>,
     /// Set while drawing when a layer stands elsewhere than in the frame before.
     pub(crate) layers_moved: bool,
+    /// The time of motion in the last frame.
+    pub(crate) drawn_at: Option<Instant>,
     /// What is painted now goes into a layer.
     pub(crate) in_layer: bool,
     /// The live painters run ([`crate::live`]).
@@ -1240,6 +1242,7 @@ impl Window {
             released_element_states: Vec::new(),
             awaited_assets: FxHashSet::default(),
             layers_moved: false,
+            drawn_at: None,
             in_layer: false,
             painting_live: false,
             live_asks,
@@ -2011,6 +2014,7 @@ impl Window {
 
         self.take_back_input_handler();
         self.states_list = self.new_states_list();
+        self.drawn_at = Some(crate::motion_now());
         self.draw_roots(cx);
         self.dirty_views.clear();
         self.next_frame.window_active = self.active.get();

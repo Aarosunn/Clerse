@@ -30,9 +30,10 @@ impl Workbench {
         self.step_glide(window, cx);
         if self.glide.is_some() {
             self.key_pan.cancel();
-        } else if let Some((pan, running)) = self
-            .key_pan
-            .step((self.camera.pan.x, self.camera.pan.y), motion::disabled())
+        } else if !gpui::motion_held()
+            && let Some((pan, running)) = self
+                .key_pan
+                .step((self.camera.pan.x, self.camera.pan.y), motion::disabled())
         {
             self.camera.pan = point(pan.0, pan.1);
             if running {

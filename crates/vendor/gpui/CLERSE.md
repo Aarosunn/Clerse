@@ -169,6 +169,10 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.
+  A press, or a wheel over a scaled view, draws the window before it is handled
+  (`settle_layer_under_pointer`): in that draw the clock stands at the time of the frame that shows
+  (`hold_motion`, `Window::drawn_at`), and what steps by frames asks `motion_held`. A glide went on in it, and
+  the press hit what that brought under the pointer, which nobody had seen yet.
 
 Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 
