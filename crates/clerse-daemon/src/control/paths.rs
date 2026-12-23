@@ -2,6 +2,7 @@
 //! else, or to a file whose text would be lost.
 
 use crate::drivers::event::Ask;
+use crate::in_time::Late;
 use clerse_protocol::{FileChange, ToolKind};
 use serde_json::Value;
 use std::io::ErrorKind;
@@ -17,8 +18,9 @@ const LIMIT: Duration = Duration::from_secs(1);
 const UNSEEN: &str = "Clerse could not see where this path leads";
 
 /// Puts what the paths of an edit do not say before the other details of `ask`. `folder`: where the
-/// chat works. Its turn waits for this, so that what the CLI says stays in order.
-pub(crate) async fn look(ask: &mut Ask, folder: &Path) {
+/// chat works. Its turn waits for this, so that what the CLI says stays in order. `looking`: one look at
+/// a time in each folder.
+pub(crate) fn look(looking: &Late, ask: &mut Ask, folder: &Path) {
     let paths = edited(ask);
     let Some((first, _)) = paths.first() else {
         return;
@@ -32,28 +34,16 @@ pub(crate) async fn look(ask: &mut Ask, folder: &Path) {
         true => UNSEEN.to_owned(),
         false => format!("Clerse could not see where {first} and the other paths lead"),
     };
-    let folder = folder.to_owned();
-    let said = within(LIMIT, move || {
+    let at = folder.to_owned();
+    let said = looking.run(folder, LIMIT, move |_| {
         let facts = |(path, change): &(String, FileChange)| {
-            let facts = facts(path, &folder, *change).into_iter();
+            let facts = facts(path, &at, *change).into_iter();
             facts.map(|fact| named(path, fact)).collect::<Vec<_>>()
         };
         paths.iter().flat_map(facts).collect()
     });
-    let said = said.await.unwrap_or_else(|| vec![unseen]);
+    let said = said.unwrap_or_else(|| vec![unseen]);
     ask.details.splice(0..0, said);
-}
-
-/// What `work` returns, or `None` once it takes longer than `limit`. It has a thread of its own: one
-/// of the runtime's would keep the daemon from ending as long as it hangs.
-async fn within<T: Send + 'static>(
-    limit: Duration,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Option<T> {
-    let (done, result) = tokio::sync::oneshot::channel();
-    let worker = std::thread::Builder::new().name("paths".into());
-    let _worker = worker.spawn(move || done.send(work()).ok()).ok()?;
-    tokio::time::timeout(limit, result).await.ok()?.ok()
 }
 
 /// The paths an edit writes to, and what it does there.
@@ -192,8 +182,25 @@ mod tests {
         assert_eq!(said("b", FileChange::Added), [""; 0]);
     }
 
-    #[tokio::test]
-    async fn an_edits_request_says_what_is_on_disk() {
+    fn ask(kind: ToolKind, input: Value) -> Ask {
+        Ask {
+            id: crate::drivers::event::AskId::next(),
+            tool_id: None,
+            agent: None,
+            tool: "X".into(),
+            kind,
+            input,
+            files: vec![],
+            moves_to: vec![],
+            details: vec!["last".into()],
+            description: None,
+            reason: None,
+            allow: clerse_protocol::Allow::Always,
+        }
+    }
+
+    #[test]
+    fn an_edits_request_says_what_is_on_disk() {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(folder.path().join("a"), "12345").unwrap();
         let file = |path: &str| FilePatch {
@@ -227,30 +234,38 @@ mod tests {
             ),
         ] {
             let mut ask = Ask {
-                id: crate::drivers::event::AskId::next(),
-                tool_id: None,
-                agent: None,
-                tool: "X".into(),
-                kind,
-                input,
                 files,
                 moves_to,
-                details: vec!["last".into()],
-                description: None,
-                reason: None,
-                allow: clerse_protocol::Allow::Always,
+                ..ask(kind, input)
             };
-            look(&mut ask, folder.path()).await;
+            look(&Late::default(), &mut ask, folder.path());
             let want: Vec<_> = said.into_iter().chain(["last"]).collect();
             assert_eq!(ask.details, want);
         }
     }
 
-    #[tokio::test]
-    async fn a_disk_that_hangs_is_not_waited_for() {
-        let (_hold, held) = std::sync::mpsc::channel::<()>();
-        let hangs = move || held.recv().is_ok();
-        assert_eq!(within(Duration::from_millis(20), hangs).await, None);
-        assert_eq!(within(LIMIT, || 1).await, Some(1));
+    /// Each request left one more thread behind.
+    #[test]
+    fn a_folder_that_hangs_keeps_one_thread_and_is_not_waited_for_again() {
+        let (looking, folder) = (Late::default(), tempfile::tempdir().unwrap());
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let hangs = move |_| held.recv().is_ok();
+        let late = looking.run(folder.path(), Duration::from_millis(1), hangs);
+        assert_eq!(late, None);
+        let edit = json!({ "file_path": "a", "content": "x" });
+        for _ in 0..3 {
+            let mut ask = ask(ToolKind::Edit, edit.clone());
+            let since = std::time::Instant::now();
+            look(&looking, &mut ask, folder.path());
+            assert_eq!(ask.details, [UNSEEN, "last"]);
+            assert!(since.elapsed() < LIMIT, "it is known to hang");
+        }
+        drop(hold);
+        while looking.is_at_work(folder.path()) {
+            std::thread::yield_now();
+        }
+        let mut ask = ask(ToolKind::Edit, edit);
+        look(&looking, &mut ask, folder.path());
+        assert_eq!(ask.details, ["last"], "it answers again");
     }
 }
