@@ -181,7 +181,6 @@ fn bash_tool(id: NodeId) -> ToolCall {
     }
 }
 
-/// Main chain: 4 turns (ids 1 to 8). Each other thread forks from one of its replies and has 1-2 turns.
 fn tree(rng: &mut Rng, threads: usize) -> Vec<Node> {
     let mut nodes = vec![];
     let mut parent = None;
@@ -248,7 +247,6 @@ fn deltas(rng: &mut Rng, n: usize) -> Vec<String> {
         .collect()
 }
 
-/// One `turn.send` on the last reply of the main chain, which streams `n_deltas` deltas `gap_ms` apart.
 pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     let nodes = tree(&mut rng, threads.max(1));

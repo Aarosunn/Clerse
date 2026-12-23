@@ -115,7 +115,6 @@ async fn real_capture_background_agent() {
     assert!(!of_agents(&text).is_empty(), "no line of an agent");
 }
 
-/// Costs nothing: it never gets as far as a request.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_not_logged_in() {
@@ -123,7 +122,6 @@ async fn real_capture_not_logged_in() {
         return;
     };
     let proj = record::project(&run);
-    // In the project, so that the sanitizer writes its path like the project's.
     let folder = proj.join("no-login");
     std::fs::create_dir(&folder).unwrap();
     let mut chat = Direct::spawn_in(&run, &proj, &chat_args("auto", run.model()), &folder);
@@ -225,7 +223,6 @@ async fn real_capture_permission_mode_plan() {
     assert_eq!(init.len(), 1);
 }
 
-/// The names of the CLI's transcripts of `proj`; none is read.
 fn transcripts(proj: &Path) -> Vec<String> {
     let key: String = proj
         .to_string_lossy()
@@ -251,7 +248,6 @@ fn session_of(turn: &DirectTurn) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Three processes: a turn, `/clear` and a question; a fork of that first session; a fresh one.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_fresh_session_and_clear() {

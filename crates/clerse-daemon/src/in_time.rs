@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 
 use tokio::runtime::{Handle, RuntimeFlavor};
 
-/// The daemon has two threads for all its tasks: another one takes over what this one would have done
-/// meanwhile. In a runtime of one thread (a test's) nobody could.
 pub(crate) fn in_place<T>(work: impl FnOnce() -> T) -> T {
     let is_of_many = |h: Handle| h.runtime_flavor() == RuntimeFlavor::MultiThread;
     match Handle::try_current().is_ok_and(is_of_many) {
@@ -20,11 +18,9 @@ pub(crate) fn in_place<T>(work: impl FnOnce() -> T) -> T {
     }
 }
 
-/// `on`, locked. Who has to wait for it does so [`in_place`].
 pub(crate) fn lock<T>(on: &Mutex<T>) -> MutexGuard<'_, T> {
     match on.try_lock() {
         Ok(locked) => locked,
-        // What a panic left behind is whole: each change under these locks is one step.
         Err(TryLockError::Poisoned(e)) => e.into_inner(),
         Err(TryLockError::WouldBlock) => in_place(|| on.lock().unwrap_or_else(|e| e.into_inner())),
     }
@@ -35,15 +31,11 @@ pub(crate) struct Late(Arc<AtWork>);
 
 #[derive(Default)]
 struct AtWork {
-    /// Those somebody works for. True: it takes too long, and nobody waits for it any more.
     folders: Mutex<HashMap<PathBuf, bool>>,
     news: Condvar,
 }
 
 impl Late {
-    /// One work at a time for each folder. `None`: `limit` was not enough, or is known not to be since the
-    /// last time. `work` gets a flag that says when to stop. Not on tokio's threads for blocking work:
-    /// those are waited for when the daemon ends.
     pub fn run<T: Send + 'static>(
         &self,
         folder: &Path,
@@ -78,7 +70,6 @@ impl Late {
         let thread = std::thread::Builder::new().name("folder".into());
         thread
             .spawn(move || {
-                // Goes after `tx`, also when the work panics.
                 let _one = one;
                 let tx = tx;
                 let _ = tx.send(work(its));
@@ -88,7 +79,6 @@ impl Late {
             Ok(done) => Some(done),
             Err(RecvTimeoutError::Disconnected) => None,
             Err(RecvTimeoutError::Timeout) => {
-                // It takes the folder out when it is done, so it must not be done before this.
                 let mut folders = self.folders();
                 let done = rx.try_recv();
                 if matches!(done, Err(TryRecvError::Empty)) {

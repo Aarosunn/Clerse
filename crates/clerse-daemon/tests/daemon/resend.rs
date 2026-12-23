@@ -1,5 +1,3 @@
-//! Branches, retries and edits (ADR 0005, 0024).
-
 use crate::harness::{Client, Env, last_stdin, sid_of, spawns, two_turns};
 use clerse_protocol::{EndReason, Event, NodeStatus, Role};
 use serde_json::{Value, json};

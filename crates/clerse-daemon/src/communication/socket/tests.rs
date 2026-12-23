@@ -231,7 +231,6 @@ async fn shutdown_returns_only_after_an_in_flight_async_handler_is_gone() {
     );
 }
 
-/// While it is there, nothing that changes a workspace or a window goes on.
 struct Held {
     _until: std::sync::mpsc::Sender<()>,
 }
@@ -270,7 +269,6 @@ impl Client {
         self.wr.write_all(line.as_bytes()).await.unwrap();
     }
 
-    /// The id of the next answer ("no" before that of a refusal), or the name of the next event.
     async fn next(&mut self) -> String {
         let line = tokio::time::timeout(LONG, self.lines.next_line()).await;
         let line = line.expect("in time").unwrap().expect("it is served");
@@ -283,7 +281,6 @@ impl Client {
     }
 }
 
-/// A workspace, and in it a chat with its reply.
 fn chat_in(app: &App) -> (ProjectId, NodeId, NodeId) {
     use clerse_protocol::{NodeStatus, Role};
     let project = app.store.add_project("/p", "p").unwrap().id;
@@ -296,7 +293,6 @@ fn chat_in(app: &App) -> (ProjectId, NodeId, NodeId) {
     (project, message, add(Some(message), Role::Assistant))
 }
 
-/// An app with a workspace, and in it a chat with its reply.
 fn with_chat(dir: &tempfile::TempDir) -> (Arc<App>, ProjectId, NodeId, NodeId) {
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
     let app = App::for_test(store);
@@ -304,7 +300,6 @@ fn with_chat(dir: &tempfile::TempDir) -> (Arc<App>, ProjectId, NodeId, NodeId) {
     (app, project, message, reply)
 }
 
-/// Asks to run a command, and gives the id of the request.
 fn asks(app: &Arc<App>, asks: &mut permissions::Asks, project: ProjectId, reply: NodeId) -> String {
     let ask = permissions::Ask {
         id: crate::drivers::event::AskId::next(),
@@ -328,7 +323,6 @@ fn asks(app: &Arc<App>, asks: &mut permissions::Asks, project: ProjectId, reply:
     app.perms.pending()[0].request_id.clone()
 }
 
-/// Two slow calls stopped the daemon for every window, its Stop and its permission cards too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_and_an_answer_get_through_while_other_calls_are_slow() {
     let dir = tempfile::tempdir().unwrap();
@@ -340,7 +334,7 @@ async fn a_stop_and_an_answer_get_through_while_other_calls_are_slow() {
     let held = hold(&app);
     for _ in 0..2 {
         let app_c = app.clone();
-        app.spawn(async move { drop(app_c.clear_changes()) }); // turns that end now
+        app.spawn(async move { drop(app_c.clear_changes()) });
     }
     let slow = json!({"project_id": project, "state": "active"});
     let mut clients = [Client::of(&app), Client::of(&app), Client::of(&app)];
@@ -369,8 +363,6 @@ async fn is_stopped(slot: &crate::TurnSlot) -> bool {
     tokio::time::timeout(Duration::ZERO, stopped).await.is_ok()
 }
 
-/// A Stop behind slow calls ends what runs, and what those start. A turn that another client has
-/// started there meanwhile is none of its business.
 #[tokio::test]
 async fn a_stop_ends_what_the_calls_before_it_start_and_no_later_turn() {
     let dir = tempfile::tempdir().unwrap();
@@ -401,7 +393,6 @@ async fn a_stop_ends_what_the_calls_before_it_start_and_no_later_turn() {
     );
 }
 
-/// The first turn of a new chat learns its window when its reply is stored.
 #[tokio::test]
 async fn a_stop_finds_the_turn_whose_window_could_not_be_read_at_its_start_or_says_so() {
     let dir = tempfile::tempdir().unwrap();
@@ -424,7 +415,6 @@ async fn a_stop_finds_the_turn_whose_window_could_not_be_read_at_its_start_or_sa
     assert!(is_stopped(&slot).await);
 }
 
-/// A session with an agent at work, that no turn has. It is over 50 ms after an interrupt.
 fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers::script::Script {
     let (mut session, script) = crate::drivers::script::session(1);
     session.agents_open = true;
@@ -462,7 +452,6 @@ fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers
     script
 }
 
-/// The agents work in the session of the reply before: this turn still waits for it, or runs in another.
 #[tokio::test(start_paused = true)]
 async fn a_stop_of_a_turn_ends_all_agents_of_its_window_or_says_that_it_could_not() {
     let dir = tempfile::tempdir().unwrap();
@@ -526,7 +515,6 @@ async fn a_stop_of_a_turn_ends_all_agents_of_its_window_or_says_that_it_could_no
     stop(&app, Some(reply)).expect("nobody works, there or elsewhere");
 }
 
-/// Over the socket: the Stop acts at once, is answered once in its place, and spares a later turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_behind_a_send_acts_at_once_and_spares_the_turn_of_another_client() {
     let dir = tempfile::tempdir().unwrap();
@@ -541,7 +529,6 @@ async fn a_stop_behind_a_send_acts_at_once_and_spares_the_turn_of_another_client
     let mut client = Client::of(&app);
     let slow = json!({"project_id": project, "state": "active"});
     client.ask(1, "project.update", slow).await;
-    // It starts none, but it could.
     let send = json!({"node_id": 99, "prompt": "go on"});
     client.ask(2, "turn.send", send).await;
     let stop = json!({"node_id": reply});
@@ -550,7 +537,7 @@ async fn a_stop_behind_a_send_acts_at_once_and_spares_the_turn_of_another_client
     let stopped = tokio::time::timeout(LONG, slot.cancel.notified()).await;
     stopped.expect("at once");
     drop(slot);
-    let later = runs(&app); // of another client
+    let later = runs(&app);
     drop(held);
     for id in ["1", "no 2", "3", "4"] {
         assert_eq!(client.next().await, id, "each is answered once");
@@ -558,7 +545,6 @@ async fn a_stop_behind_a_send_acts_at_once_and_spares_the_turn_of_another_client
     assert!(!is_stopped(&later).await, "it was sent after the Stop");
 }
 
-/// A client takes the events after an answer as newer than it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
     let dir = tempfile::tempdir().unwrap();
@@ -573,7 +559,6 @@ async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
         let change = json!({"project_id": project, "state": state});
         client.ask(id, "project.update", change).await;
     }
-    // The answer is for the mode that was set before it.
     let mode = json!({"node_id": message, "mode": "auto"});
     client.ask(4, "chat.set_mode", mode).await;
     let yes = json!({"request_id": request, "decision": "allow"});
@@ -591,8 +576,6 @@ async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
     assert_eq!(said, want);
 }
 
-/// The user says no to the folder's settings, or changes the login, and then allows an agent: it had
-/// started with what was there before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_answer_waits_for_what_was_refused_or_changed_before_it() {
     let dir = tempfile::tempdir().unwrap();

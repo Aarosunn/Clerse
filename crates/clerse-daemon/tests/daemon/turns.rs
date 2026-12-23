@@ -1,6 +1,3 @@
-//! Turns: send, stream, errors, model and effort, context usage, concurrent turns, streaming
-//! writes.
-
 use crate::harness::{
     Client, Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line,
     setting, text_start_line, tool_result_line, tool_use_line, wire_code,

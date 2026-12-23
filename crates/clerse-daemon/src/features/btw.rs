@@ -296,7 +296,6 @@ fn can_be_forked(n: &Step) -> bool {
     n.role == Role::Assistant && n.status == NodeStatus::Done && n.has_session
 }
 
-/// Another account's messages say nothing: its CLI has other models.
 fn picked(
     app: &App,
     chain: &[Step],
@@ -317,9 +316,7 @@ fn picked(
 }
 
 pub(crate) struct ForkContext {
-    /// The last finished turn of `account`. `None`: it has no session of this chat.
     pub fork_idx: Option<usize>,
-    /// That of the newest message.
     pub account: AccountId,
     pub resume: Option<String>,
     pub resume_node: Option<NodeId>,
@@ -375,7 +372,6 @@ pub(crate) fn resolve_fork(app: &Arc<App>, chain: &[Step]) -> Result<ForkContext
     })
 }
 
-/// The text, and what to ask again when `--resume` misses.
 pub(crate) fn compose_prompt(
     history: &Replay,
     fork_idx: Option<usize>,
@@ -390,11 +386,8 @@ pub(crate) fn compose_prompt(
 pub(crate) struct OneShotResult {
     pub text: String,
     pub content: NodeContent,
-    pub end: EndReason,
-    pub error: Option<String>,
 }
 
-/// Once more without `origin`'s session, with `retry` as the text, if that is gone.
 pub(crate) async fn run_one_shot(
     app: &Arc<App>,
     setup: &Setup,
@@ -445,14 +438,12 @@ pub(crate) async fn run_one_shot(
         api_status: data.api_status,
         end: Some(data.end),
         finished_at: Some(now_ms().max(started)),
-        error: data.error.clone(),
+        error: data.error,
         ..Default::default()
     };
     OneShotResult {
         text: data.text,
         content,
-        end: data.end,
-        error: data.error,
     }
 }
 
@@ -520,7 +511,6 @@ struct Attempt<'a> {
     text: String,
     cost_base: Option<f64>,
     cancel: Option<&'a Notify>,
-    /// Report a missing session as [`AttemptOutcome::ResumeMiss`], for another try.
     can_retry: bool,
 }
 
@@ -644,7 +634,6 @@ impl Attempt<'_> {
     }
 }
 
-/// `said`: the text as it was shown; the CLI's final text is the one that counts.
 fn answered(turn: TurnEnd, said: String, cost_base: Option<f64>) -> AttemptData {
     let (end, api_status, error) = match turn.end {
         End::Completed => (EndReason::Completed, None, None),
@@ -692,8 +681,6 @@ struct Run {
     retry: Option<Retry>,
 }
 
-/// A run stopped before `finish` (the daemon shut down and aborted its task): keep what its
-/// clients were shown. The row stays `streaming`; startup recovery marks it ended.
 impl Drop for Run {
     fn drop(&mut self) {
         if self.aside.status == NodeStatus::Streaming {
@@ -770,7 +757,6 @@ impl AsideSink for BtwSink<'_> {
             kind: tool.kind,
             input: tool.input,
             started_at: Some(now_ms()),
-            // The answer kept is the CLI's final one, written after every call.
             text_offset: Some(0),
             ..Default::default()
         });
@@ -815,7 +801,6 @@ impl Run {
         }
     }
 
-    /// True: the session it forks is gone and nothing was shown or saved; the caller asks again.
     async fn attempt(&mut self, origin: Origin, text: String) -> bool {
         let attempt = Attempt {
             app: &self.app,
@@ -865,7 +850,7 @@ impl Run {
             a.status = NodeStatus::Error;
             a.content.end = Some(EndReason::NotSaved);
             a.content.error = Some(self.app.store.why_unsaved(&e));
-            save_running(&self.app, a); // so that it reads as ended until it can be written
+            save_running(&self.app, a);
         }
         self.app.store.to_disk().notify_one();
         self.app
@@ -949,7 +934,6 @@ mod tests {
         assert_eq!((fork.account, fork.model.as_deref()), (1, Some("opus")));
     }
 
-    /// The first turn is over at once, its agent never is.
     #[tokio::test]
     async fn the_time_of_a_side_question_holds_while_it_waits_for_an_agent() {
         use std::os::unix::fs::PermissionsExt;

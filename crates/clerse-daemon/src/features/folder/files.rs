@@ -38,7 +38,6 @@ const REST: &str = "the rest of this folder";
 const LATE: &str = "not in time";
 const RUN: &str = " (run as a script)";
 const TOO_FAR: &str = "too much to follow";
-/// A file changed less than this ago can change again without a new time on it.
 const SETTLED: Duration = Duration::from_secs(2);
 /// Endings of data, often written by the very hook or server that names them. What this misses: ADR 0032.
 const DATA: [&str; 24] = [
@@ -47,33 +46,25 @@ const DATA: [&str; 24] = [
 ];
 const MAX_NESTED: usize = 4;
 
-/// By name: the path from the folder, or the whole path of a file elsewhere.
 pub(super) type Prints = BTreeMap<String, String>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
     Settings,
     Servers,
-    /// Only [`pages::acts`] of it counts, and is its content.
     Page,
     Plugin,
-    /// Antigravity's JSON. Its reader takes more than ours: comments, a byte order mark.
     Own,
-    /// Antigravity's other files. What they speak of does not run.
     Free,
-    /// Antigravity's instructions: only a new one is asked about.
     Words,
     Workflow,
-    /// The CLI writes this file too.
     Tasks,
-    /// Named by one of the others: only its print counts.
     Script,
 }
 
 pub(super) struct Found {
     pub name: String,
     pub kind: Kind,
-    /// Err: why it cannot be shown.
     pub content: Result<Vec<u8>, String>,
 }
 
@@ -81,7 +72,6 @@ struct Place {
     path: PathBuf,
     way: Way,
     kind: Kind,
-    /// What its paths may start from. Real paths.
     from: Vec<PathBuf>,
 }
 
@@ -94,10 +84,8 @@ impl Place {
     }
 }
 
-/// By its real path.
 type Named = Result<PathBuf, Unsure>;
 
-/// All read at one time: the content shown is the content of the prints.
 #[derive(Default)]
 pub(super) struct Look {
     pub settings: Vec<Found>,
@@ -114,12 +102,9 @@ pub(crate) struct Known {
 #[derive(Clone)]
 struct OneRead {
     stamp: Stamp,
-    /// Empty: a page that runs and allows nothing.
     print: String,
     words: Vec<String>,
-    /// In bytes. Err: why nothing can be shown.
     shown: Result<u64, String>,
-    /// That was too much: the words were not kept.
     is_cut: bool,
 }
 
@@ -129,7 +114,6 @@ impl OneRead {
     }
 }
 
-/// Nobody but root can set `changed` back.
 #[derive(Clone, Debug, PartialEq)]
 struct Stamp {
     place: (u64, u64),
@@ -200,7 +184,6 @@ impl Look {
     }
 }
 
-/// Reads only what changed since the last look.
 pub(super) fn now(known: &Known, folder: &Path, driver: Driver) -> Look {
     known.look_in_time(folder, move |known, stop, folder| {
         now_with(known, &Steps::new(stop), folder, driver)
@@ -226,13 +209,11 @@ fn look_now(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look
     })
 }
 
-/// Of a look that did not end in time.
 pub(super) fn are_late(prints: &Prints) -> bool {
     prints.get(FOLDER).is_some_and(|print| print == LATE)
 }
 
 impl Look {
-    /// Of the files that the CLI reads by itself and does not write.
     pub fn settings_prints(mut self) -> Prints {
         let settings =
             (self.settings.into_iter()).filter(|f| !matches!(f.kind, Kind::Tasks | Kind::Script));
@@ -244,14 +225,12 @@ impl Look {
 
 type Got = (OneRead, Vec<u8>);
 
-/// In one order, so that a look which ends early ends at the same place the next time.
 fn look_with(
     folder: &Path,
     driver: Driver,
     steps: &Steps,
     read: impl Fn(&Path, &Metadata, Kind, u64) -> Got,
 ) -> Look {
-    // A process knows the real path of the folder it is in.
     let folder = &folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let mut look = Look::default();
     let mut left = MAX_TOGETHER;
@@ -316,7 +295,6 @@ fn look_with(
             content,
             name,
         });
-        // A plugin's settings can lie in any file they name, one that only holds data too.
         let data = kind == Kind::Plugin;
         let named = named(steps, &words, &from, data);
         if path.ends_with(pages::MANIFEST) {
@@ -342,7 +320,6 @@ fn look_with(
             name,
         });
     }
-    // Their print is not one of all they hold.
     let in_part = |f: &&Found| matches!(f.kind, Kind::Page | Kind::Tasks | Kind::Words);
     let in_part: HashSet<_> = look
         .settings
@@ -373,7 +350,7 @@ fn look_with(
                     name += RUN;
                 }
                 while look.prints.contains_key(&name) {
-                    name.push('\''); // a file can have any name, the one with RUN too
+                    name.push('\'');
                 }
                 let (got, _) = read(&path, &meta, Kind::Script, 0);
                 look.prints.insert(name.clone(), got.print);
@@ -394,7 +371,6 @@ fn name(folder: &Path, path: &Path) -> String {
     text(path.strip_prefix(folder).unwrap_or(path))
 }
 
-/// Another text for each path, else a change of one file could hide behind another.
 fn text(path: &Path) -> String {
     let mut text = String::new();
     for part in path.as_os_str().as_bytes().utf8_chunks() {
@@ -436,9 +412,7 @@ fn home() -> Option<PathBuf> {
 #[derive(Default)]
 struct Roots {
     top: Option<PathBuf>,
-    /// Folders below `top` where it cannot be told whether a `.git` is there.
     maybe: Vec<PathBuf>,
-    /// Of the main checkout, if this is a worktree.
     main: Option<PathBuf>,
     unsure: Vec<Unsure>,
 }
@@ -495,7 +469,7 @@ fn main_root(steps: &Steps, root: &Path, git: &Path) -> Result<Option<PathBuf>, 
         return Ok(None);
     };
     let Some(file) = to(way(steps, &own, "commondir".as_ref()))? else {
-        return Ok(None); // a submodule
+        return Ok(None);
     };
     let Some(common) = line(&file)? else {
         return Ok(None);
@@ -526,7 +500,6 @@ fn open(path: &Path) -> std::io::Result<File> {
 }
 
 impl Known {
-    /// As if its drive did not answer until the result is dropped.
     #[cfg(test)]
     pub fn hang(&self, folder: &Path) -> std::sync::mpsc::Sender<()> {
         while self.late.is_at_work(folder) {
@@ -538,7 +511,6 @@ impl Known {
         tx
     }
 
-    /// Off the threads that serve the clients: it can meet a drive that does not answer.
     fn look_in_time(
         &self,
         folder: &Path,
@@ -549,7 +521,6 @@ impl Known {
         found.unwrap_or_else(Look::late)
     }
 
-    /// `left`: so much text may still be shown. `with_text`: that text is wanted.
     fn read(&self, path: &Path, meta: &Metadata, kind: Kind, left: u64, with_text: bool) -> Got {
         let key = (path.to_owned(), kind);
         let now = SystemTime::now();
@@ -575,7 +546,6 @@ impl Known {
 
 const NO_FILE: &str = "is not a file";
 
-/// What cannot be read counts, and its print says why.
 fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     let failed = |why: String, stamp| {
         let print = format!("not read: {why}");
@@ -593,7 +563,7 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
         place: (0, 0),
         size: 0,
         modified: (0, 0),
-        changed: (i64::MAX, 0), // never settled: tried again each time
+        changed: (i64::MAX, 0),
     };
     let could_not = |e: std::io::Error| format!("could not be read ({e})");
     if !meta.is_file() {
@@ -651,13 +621,11 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
             };
         }
     } else if whole && kind == Kind::Workflow {
-        // An apostrophe in a comment must not hide what follows.
         let text = String::from_utf8_lossy(&content);
         words = text.lines().map(str::to_owned).collect();
     } else if whole {
         words = match serde_json::from_slice(&content) {
             Ok(Value::Object(all)) if kind == Kind::Settings => said(&all),
-            // Of two equal keys we see the last alone.
             Ok(_) if kind == Kind::Own && twice::has_a_key_twice(&content) => {
                 pieces(&String::from_utf8_lossy(&content))
             }
@@ -685,7 +653,6 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     (read, content)
 }
 
-/// The CLI writes `lastFiredAt` with every run. True: there is no task.
 fn without_times(all: &mut Value) -> bool {
     let Value::Object(all) = all else {
         return false;
@@ -722,7 +689,6 @@ fn said(settings: &serde_json::Map<String, Value>) -> Vec<String> {
     settings.iter().flat_map(of).collect()
 }
 
-/// Whatever its key: a setting this build does not know can name a script too.
 fn strings(v: &Value) -> Vec<String> {
     match v {
         Value::String(s) => vec![s.clone()],
@@ -732,7 +698,6 @@ fn strings(v: &Value) -> Vec<String> {
     }
 }
 
-/// Of a file that is no JSON for us, while the CLI may read it. One quote too many must hide nothing.
 fn pieces(raw: &str) -> Vec<String> {
     // In UTF-16, as JSON writes a character that is not in its first plane.
     let mut all: Vec<Vec<u16>> = vec![vec![]];
@@ -801,7 +766,6 @@ fn named(steps: &Steps, texts: &[String], from: &[PathBuf], data: bool) -> BTree
     files
 }
 
-/// If it can be run (with `data`: any) and somebody but root can change it.
 fn script(path: &Path, way: Way, data: bool) -> Option<Named> {
     let (real, meta) = match way {
         Way::Nothing => return None,
@@ -865,7 +829,6 @@ fn rules(text: &str) -> Vec<String> {
     files
 }
 
-/// As a shell would see them, without its variables; what stands in quotes as a whole, and its own words too.
 fn split(text: &str, depth: usize, words: &mut Vec<String>) {
     let (mut word, mut quote, mut spaced) = (String::new(), None, false);
     let mut written = false;
@@ -903,8 +866,6 @@ fn split(text: &str, depth: usize, words: &mut Vec<String>) {
     end(&mut word, &mut spaced, &mut written);
 }
 
-/// All of it, the parts of `NAME=path`, `Bash(path:*)` and a list, and what follows a variable
-/// (`$CLAUDE_PROJECT_DIR/hooks/x.sh`).
 fn paths(word: &str) -> Vec<&str> {
     let mut all = vec![word];
     all.extend(word.split(['=', ':', ',', '{', '}', '[', ']']));
@@ -914,7 +875,6 @@ fn paths(word: &str) -> Vec<&str> {
             all.extend(rest.find('/').map(|slash| &rest[slash + 1..]));
         }
     }
-    // `${CLAUDE_PROJECT_DIR:-.}/x.sh` and `$(git rev-parse --show-toplevel)/x.sh` leave "/x.sh".
     for part in all.clone() {
         all.push(part.trim_start_matches('/'));
     }
@@ -1729,7 +1689,6 @@ mod tests {
         for (at, to) in links {
             let at = d.join(at);
             let to = to.replace("ROOT", d.to_str().unwrap());
-            // Never through a link that leads out of here: that would write there.
             let is_here = |of: &Path| of.canonicalize().is_ok_and(|real| real.starts_with(&d));
             let above = at.parent().unwrap();
             let there = above.ancestors().find(|up| up.symlink_metadata().is_ok());

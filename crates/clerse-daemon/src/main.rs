@@ -44,9 +44,6 @@ fn answer(arg: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-// Two workers, not one per core: the daemon serves one user, and more threads only cost stacks and
-// allocator arenas. A call of a client, and who waits for a lock, leaves its worker to the other tasks
-// (`in_time::in_place`).
 #[tokio::main(worker_threads = 2)]
 async fn daemon() -> ExitCode {
     let program = std::env::current_exe().ok();

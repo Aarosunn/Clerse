@@ -16,8 +16,6 @@ const LIMIT: Duration = Duration::from_secs(1);
 
 const UNSEEN: &str = "Clerse could not see where this path leads";
 
-/// Puts what the paths of an edit do not say before the other details of `ask`. Its turn waits for
-/// this, so that what the CLI says stays in order.
 pub(crate) fn look(looking: &Late, ask: &mut Ask, folder: &Path) {
     let paths = edited(ask);
     let Some((first, _)) = paths.first() else {
@@ -64,7 +62,6 @@ fn edited(ask: &Ask) -> Vec<(String, FileChange)> {
         .collect()
 }
 
-/// `Added`: the file is written whole, there or not.
 fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String> {
     let named = folder.join(path);
     let real = match (change, named.parent(), named.file_name()) {
@@ -93,7 +90,6 @@ fn facts(path: &str, folder: &Path, change: FileChange) -> Vec<String> {
     facts
 }
 
-/// Where a write to `path` ends, also if nothing is there yet. `None`: that cannot be told.
 pub(crate) fn real(path: &Path) -> Option<PathBuf> {
     let mut at = path.to_owned();
     let mut missing = vec![];

@@ -8,7 +8,6 @@ pub fn is_task_tool(name: &str) -> bool {
     matches!(name, "TaskCreate" | "TaskUpdate" | "TaskList" | "TaskGet")
 }
 
-/// `None` for any other tool, and for an edit of several files.
 fn edited(t: &ToolCall) -> Option<&str> {
     match &t.files[..] {
         _ if t.kind != ToolKind::Edit => None,
@@ -38,13 +37,11 @@ impl ToolCall {
     pub fn stop(&self, reply_over: bool) -> Option<ToolStop> {
         let unfinished = reply_over && self.result.is_none();
         match self.permission.as_ref().map(|p| p.outcome) {
-            // The request it waited on went with its turn.
             Some(PermissionOutcome::Cancelled) if unfinished || self.is_error => {
                 Some(ToolStop::BeforeRun)
             }
             _ if !unfinished => self.stopped,
             Some(PermissionOutcome::Allowed) => Some(ToolStop::DuringRun),
-            // A question of a CLI that ends its turn with one waits for the next message.
             None if self.kind != ToolKind::Question => Some(ToolStop::DuringRun),
             _ => Some(ToolStop::BeforeRun),
         }

@@ -1,6 +1,3 @@
-//! Two logins in one daemon (ADR 0025): each account's turns run on its own. Only the folder's path
-//! is handed on; nothing in either folder is read.
-
 use crate::client::run_daemon;
 use crate::record;
 use crate::run::RealRun;
@@ -13,16 +10,13 @@ use std::time::Duration;
 const ASK: &str = "Reply with exactly the word OK and nothing else.";
 
 struct TwoLogins {
-    /// A turn on account 1, one on account 2, and account 2's next one in a new process.
     replies: [Option<Node>; 3],
     limits: Vec<AccountUsage>,
     modes: Vec<Option<String>>,
 }
 
-/// The third turn names its model another way, so account 2's process is replaced and its session resumed.
 async fn two_logins(run: RealRun, second: &Path, again: &str, wait: Duration) -> TwoLogins {
     let (daemon, mut c) = run_daemon(&run).await;
-    // `run_daemon` gave account 1 this shell's folder: here that one is account 2's.
     c.call("account.update", json!({"account_id": 1, "config_dir": ""}))
         .await;
     let added = json!({"driver": "claude", "name": "Second", "config_dir": second});

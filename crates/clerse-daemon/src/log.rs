@@ -33,8 +33,6 @@ fn keep_newest(mut log: &File, max: u64, kept: u64) -> io::Result<()> {
     log.write_all(&newest[cut..])
 }
 
-/// Tell the app that started this daemon what it is doing before it listens, or why it gives up.
-/// Each text replaces the last. Without such an app, nothing.
 pub fn tell_starter(text: &str) {
     if let Some(note) = std::env::var_os(NOTE_ENV) {
         write_note(note.as_ref(), text);

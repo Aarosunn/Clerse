@@ -1,5 +1,3 @@
-//! Collections: added, moved, deleted, restored, and told to every connection.
-
 use crate::harness::{Client, Env};
 use crate::projects::updated_until_list_change;
 use clerse_protocol::Event;
