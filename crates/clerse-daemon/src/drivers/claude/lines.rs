@@ -80,7 +80,7 @@ pub(crate) fn unsupported_line(request_id: &str) -> Line {
     control_response(json!({
         "subtype": "error",
         "request_id": request_id,
-        "error": "unsupported in clerse v0",
+        "error": "not supported by Clerse",
     }))
 }
 
