@@ -232,7 +232,6 @@ impl Element for NoteText {
     }
 }
 
-/// Rounded: added-up line heights drift past or skip the last row.
 pub(super) fn selection_rows(a: Point<Pixels>, b: Point<Pixels>, lh: Pixels) -> usize {
     if f32::from(lh) <= 0. {
         return 0;

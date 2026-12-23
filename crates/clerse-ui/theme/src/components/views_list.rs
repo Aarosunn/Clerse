@@ -15,7 +15,6 @@ pub struct ViewsRow {
 type RowHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type PanelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// `on_row` is called with the row's index. `empty` shows when there are none.
 pub fn views_list(
     rows: Vec<ViewsRow>,
     empty: &'static str,

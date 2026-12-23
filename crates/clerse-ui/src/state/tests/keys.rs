@@ -1061,8 +1061,6 @@ fn a_reason_typed_in_the_hub_goes_to_the_chats_box_when_its_request_leaves() {
     assert!(m.menu.held.is_empty());
 }
 
-/// A reason half typed in the Hub when the Hub goes, or when a canvas that was added comes: it is in
-/// the text box of the chat that asked.
 #[test]
 fn a_reason_half_typed_in_the_hub_outlives_its_box() {
     let ask = Event::ControlRequest(permission("r1", "Bash", json!({"command": "ls"})));
@@ -1180,13 +1178,10 @@ fn own_words_are_quoted_in_what_was_chosen() {
 
 #[derive(Debug, Clone)]
 enum Step {
-    /// A request comes at message `.0`, a question if `.1`.
     Comes(NodeId, bool),
-    /// The `n`th that waits is taken back.
     Goes(usize),
     Select(NodeId),
     Key(&'static str),
-    /// A click on the `n`th card.
     Click(usize, &'static str),
 }
 

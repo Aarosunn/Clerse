@@ -102,8 +102,6 @@ impl HandleSpec {
     }
 }
 
-/// Laid over a window of `w` x `h` design px with the same origin. The corner comes last, on top of
-/// the strips it overlaps.
 pub fn resize_handles(
     spec: &HandleSpec,
     w: f32,

@@ -8,8 +8,6 @@ use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement, Render, SharedString, Styled, Window, div,
 };
 
-/// `page`: 0 the canvas family, 1 the menu family, 2 markdown, 3 the shared canvas pieces, 4 every
-/// motion.
 pub struct Gallery {
     pub page: usize,
 }
@@ -340,12 +338,12 @@ fn canvas_page() -> impl IntoElement {
                             .text("control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it."),
                     )
                     .into_any_element(),
-                tool_row(TYPE_TOOL_LINE, true, ["Edit", "src/settings.rs", "+22 \u{2212}4"], None, ToolMark::Done)
+                tool_row(TYPE_TOOL_LINE, true, ToolText { lead: "Edit", rest: "src/settings.rs", note: "+22 \u{2212}4", ..Default::default() }, None, ToolMark::Done)
                     .into_any_element(),
                 tool_row_warned(
                     TYPE_TOOL_LINE,
                     Some(TEXT_HINT),
-                    ["Edit", "views/input.rs", "", "+2 \u{2212}4"],
+                    ToolText { lead: "Edit", rest: "views/input.rs", note: "+2 \u{2212}4", ..Default::default() },
                     None,
                     ToolMark::Done,
                     Some(also_edited_line(TYPE_TOOL_LINE, "also edited in Per-tool timeouts").into_any_element()),
@@ -354,7 +352,7 @@ fn canvas_page() -> impl IntoElement {
                 tool_row_warned(
                     TYPE_TOOL_LINE,
                     Some(ACCENT_TEXT),
-                    ["Edited 2 files", "", "+24 \u{2212}8", "3.1s"],
+                    ToolText { lead: "Edited 2 files", counts: "+24 \u{2212}8", note: "3.1s", ..Default::default() },
                     None,
                     ToolMark::Done,
                     Some(warn_mark(TYPE_TOOL_LINE).into_any_element()),

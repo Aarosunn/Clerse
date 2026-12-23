@@ -1,6 +1,3 @@
-//! The text, caret, selection and undo history of a note editor. Offsets are UTF-8 bytes; the
-//! caret and the anchor stand between two characters (`text_pos`).
-
 use std::ops::Range;
 
 use super::text_pos::{ceil_boundary, fit, floor_boundary, next_boundary, prev_boundary};
@@ -13,9 +10,7 @@ struct Snapshot {
     cursor: usize,
 }
 
-/// An IME composition: `before` is what undo goes back to once it is committed.
 struct Composition {
-    /// `None` while the IME shows an empty preedit.
     marked: Option<Range<usize>>,
     before: Snapshot,
 }
@@ -24,12 +19,9 @@ struct Composition {
 pub struct NoteBuffer {
     text: String,
     cursor: usize,
-    /// The other end of the selection; equal to `cursor` when nothing is selected.
     anchor: usize,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    /// Where the last edit left the caret if it was one typed character: a run of typing is one
-    /// undo step.
     typing_end: Option<usize>,
     limit: Option<usize>,
     composing: Option<Composition>,
@@ -68,7 +60,6 @@ impl NoteBuffer {
         self.composing.as_ref().and_then(|c| c.marked.clone())
     }
 
-    /// Drops the undo history: its snapshots are of other text.
     pub fn reset(&mut self, text: &str) {
         let at = floor_boundary(text, self.cursor);
         *self = Self {
@@ -79,7 +70,6 @@ impl NoteBuffer {
         };
     }
 
-    /// `select` keeps the anchor.
     pub fn move_to(&mut self, to: usize, select: bool) {
         self.settle();
         self.cursor = floor_boundary(&self.text, to);
@@ -95,7 +85,6 @@ impl NoteBuffer {
         self.cursor = self.text.len();
     }
 
-    /// Left: collapse a selection to its start, else one character back.
     pub fn left(&mut self, select: bool) {
         let to = match (select, self.selection()) {
             (false, r) if !r.is_empty() => r.start,
@@ -103,7 +92,6 @@ impl NoteBuffer {
         };
         self.move_to(to, select);
     }
-    /// Right: collapse a selection to its end, else one character forward.
     pub fn right(&mut self, select: bool) {
         let to = match (select, self.selection()) {
             (false, r) if !r.is_empty() => r.end,
@@ -122,8 +110,6 @@ impl NoteBuffer {
         self.move_to(to, select);
     }
 
-    /// Replaces `range` (the selection when `None`). Mid-composition, the preedit is kept as typed
-    /// text and the step goes back to the text before it.
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) {
         let composed = self.composing.take().map(|c| c.before);
         let range = range.unwrap_or_else(|| self.selection());
@@ -141,8 +127,6 @@ impl NoteBuffer {
         self.typing_end = typed.then_some(self.cursor);
     }
 
-    /// Shows the uncommitted preedit `text` in `range` (the current preedit, else the selection,
-    /// when `None`), without an undo step. `sel` is a UTF-8 range relative to `text`.
     pub fn replace_preedit(
         &mut self,
         range: Option<Range<usize>>,
@@ -176,8 +160,6 @@ impl NoteBuffer {
         self.typing_end = None;
     }
 
-    /// The IME commits `text`. Returns whether the text changed: a cancelled composition commits
-    /// nothing, and is no step.
     pub fn commit(&mut self, range: Option<Range<usize>>, text: &str) -> bool {
         let range = range
             .or_else(|| self.marked())
@@ -199,8 +181,6 @@ impl NoteBuffer {
         true
     }
 
-    /// Ends a composition, keeping the preedit as typed text. True: the text changed and needs
-    /// saving.
     pub fn settle(&mut self) -> bool {
         let Some(c) = self.composing.take() else {
             return false;
@@ -213,7 +193,6 @@ impl NoteBuffer {
         true
     }
 
-    /// Backspace: the selection, or the character before the caret. Returns whether anything changed.
     pub fn backspace(&mut self) -> bool {
         let r = self.selection();
         let r = if r.is_empty() {
@@ -227,7 +206,6 @@ impl NoteBuffer {
         self.replace(Some(r), "");
         true
     }
-    /// Delete: the selection, or the character after the caret. Returns whether anything changed.
     pub fn delete(&mut self) -> bool {
         let r = self.selection();
         let r = if r.is_empty() {
@@ -242,8 +220,6 @@ impl NoteBuffer {
         true
     }
 
-    /// False when there is none. A composition in progress is dropped first; that alone is not a
-    /// step.
     pub fn undo(&mut self) -> bool {
         self.drop_preedit();
         let Some(s) = self.undo.pop() else {
@@ -387,7 +363,6 @@ mod tests {
         }
     }
 
-    /// Two halves that come together are one character, and the caret is not inside it.
     #[test]
     fn the_caret_goes_behind_a_character_that_an_edit_makes() {
         let mut b = NoteBuffer::new("🇩x🇪");

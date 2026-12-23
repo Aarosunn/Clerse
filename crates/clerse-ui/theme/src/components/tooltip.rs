@@ -32,7 +32,6 @@ impl gpui::Render for TextTip {
             .border_color(color(WINDOW_HAIRLINE))
             .child({
                 let t = self.0.clone();
-                // Tests find a tip by its text (`text-tip: <text>`).
                 text(TYPE_LABEL, TEXT)
                     .max_w(max_w)
                     .whitespace_normal()

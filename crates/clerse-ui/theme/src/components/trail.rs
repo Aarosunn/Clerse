@@ -10,8 +10,6 @@ use gpui::{
     Styled, TextLayout, Window, div, point, prelude::FluentBuilder,
 };
 
-/// `w`: what `el` takes of the line in design px, its left margin included. `el` is laid out in a
-/// box one line tall.
 pub struct Trail {
     pub el: AnyElement,
     pub w: f32,
@@ -26,8 +24,6 @@ impl Trail {
     }
 }
 
-/// An opening bracket, which gpui's wrapper may break before, then digits, which it never breaks
-/// between. At least two characters: the trail's place is read off the second one.
 pub fn placeholder(w: f32, size: f32) -> String {
     let n = (w / (size * MONO_ADVANCE)).round().max(2.) as usize;
     let mut s = String::with_capacity(n);
@@ -36,8 +32,6 @@ pub fn placeholder(w: f32, size: f32) -> String {
     s
 }
 
-/// Lays `child` out on its own and puts it where the placeholder at byte `at` of `layout`'s text
-/// begins. Prepaint it after the text.
 pub struct TrailAt {
     pub layout: TextLayout,
     pub at: usize,
@@ -87,8 +81,6 @@ impl Element for TrailAt {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // The second character: at a wrap gpui puts the first one's index at the end of the line
-        // before.
         let Some(p) = self.layout.position_for_index(self.at + 1) else {
             return;
         };
@@ -138,13 +130,10 @@ pub fn tool_wrench(k: f32, on: bool) -> Div {
         )
 }
 
-/// Each with its margin.
 pub fn tool_wrenches_w(n: usize, k: f32) -> f32 {
     n as f32 * (TOOL_WRENCH_W + TOOL_WRENCH_GAP) * k
 }
 
-/// `time` and `mark` at the right end of a sentence's last line. `unfold`: the caller's
-/// [`tool_unfold`].
 pub fn tool_tail(k: f32, time: &str, mark: ToolMark, unfold: AnyElement) -> Div {
     div()
         .flex()
@@ -172,8 +161,6 @@ pub fn tool_unfold(k: f32) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        // Clear, not hidden: a hidden element of gpui takes no pointer, so its tip would wait for
-        // the pointer's next move after it shows.
         .opacity(0.)
         .group_hover("ttail", |s| s.opacity(1.))
         .group("tunfold")
@@ -185,7 +172,6 @@ pub fn tool_unfold(k: f32) -> Div {
         )
 }
 
-/// Design px.
 pub fn tool_tail_w(time: &str, k: f32) -> f32 {
     let time_w = time.chars().count() as f32 * TOOL_TAIL_TYPE * MONO_ADVANCE;
     let gaps = if time.is_empty() { 1. } else { 2. };

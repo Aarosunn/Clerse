@@ -15,15 +15,11 @@ pub enum ViewsWinHit {
     Minimise,
     Close,
     Rename,
-    /// A press on the tab (in a stack: on the row's free end), at this screen point.
     Hold(gpui::Point<gpui::Pixels>),
-    /// A press on the tab of this window of the stack, at this screen point, and the tab's box on
-    /// screen. A release in place is a click.
     HoldTab(i64, gpui::Point<gpui::Pixels>, Bounds<gpui::Pixels>),
     Show(i64),
     CloseTab(i64),
     RenameTab(i64),
-    /// A click on a minimised window's symbol.
     Back,
 }
 
@@ -31,11 +27,8 @@ type TabLaid = Box<dyn Fn(i64, Bounds<gpui::Pixels>, gpui::Pixels)>;
 
 type ViewsWinHandler = Rc<dyn Fn(ViewsWinHit, &mut Window, &mut App)>;
 
-/// A tab, or one for each window of a stack, the buttons and the frame. It fills its parent, `size`
-/// design px. The cards are windows drawn over it.
 #[derive(IntoElement)]
 pub struct ViewsWindow {
-    /// Unique among the windows drawn; a stack keeps it whichever tab shows.
     id: u64,
     label: SharedString,
     size: (f32, f32),
@@ -70,12 +63,10 @@ pub fn views_window(
 }
 
 impl ViewsWindow {
-    /// The windows that share its place, itself among them; none when it stands alone.
     pub fn tabs(mut self, tabs: Vec<RowTab>) -> Self {
         self.tabs = tabs;
         self
     }
-    /// The tab in the hand.
     pub fn held_tab(mut self, id: Option<i64>) -> Self {
         self.held = id;
         self
@@ -87,7 +78,6 @@ impl ViewsWindow {
         self.laid = Some(Box::new(f));
         self
     }
-    /// A rename field in place of the shown label.
     pub fn field(mut self, field: Option<NameField>) -> Self {
         self.field =
             field.map(|f| (div().ml(u(-NAME_FIELD_PAD)).min_w_0().child(f)).into_any_element());
@@ -277,7 +267,6 @@ pub fn symbol_tip(name: &str, cards: usize) -> String {
 
 type SymbolHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A minimised Views window. It fills its parent.
 #[derive(IntoElement)]
 pub struct ViewsSymbol {
     id: u64,
@@ -287,7 +276,6 @@ pub struct ViewsSymbol {
     on: SymbolHandler,
 }
 
-/// `id`: unique among the symbols drawn.
 pub fn views_symbol(
     id: u64,
     tip: impl Into<SharedString>,
@@ -303,12 +291,10 @@ pub fn views_symbol(
 }
 
 impl ViewsSymbol {
-    /// It holds cards of the selected window.
     pub fn own(mut self, on: bool) -> Self {
         self.own = on;
         self
     }
-    /// Another section is the selected one.
     pub fn dim(mut self, on: bool) -> Self {
         self.dim = on;
         self
@@ -349,7 +335,6 @@ impl RenderOnce for ViewsSymbol {
                     .debug_selector(move || format!("symbol-tip-at-{:.1}", shown))
                     .child(self.tip),
             );
-        // Discs behind it: gpui draws no shadow without a blur.
         let ring = |c: u32| {
             let disc = |c: u32, reach: f32| {
                 div()

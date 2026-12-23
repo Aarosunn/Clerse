@@ -1,6 +1,3 @@
-//! The popup that grows out of a chat's left edge. It only draws: which one is open is app state.
-//! Geometry is in design px, scaled by `k` (canvas zoom) where it is painted.
-
 use super::*;
 use crate::motion;
 use crate::shapes::{self, Outline};
@@ -9,7 +6,6 @@ use gpui::{
     ParentElement, Pixels, Point, Styled, canvas, div, fill, point, px, size,
 };
 
-/// Room the element keeps around the popup for its joins and shadow, design px: left, top, bottom.
 pub const LEFT_POPUP_ROOM: (f32, f32, f32) = (60., 22., 60.);
 
 pub fn left_popup_rect(chat: Bounds<f32>, top: f32, height: f32) -> Bounds<f32> {
@@ -24,8 +20,6 @@ pub fn left_popup_place(chat: Bounds<f32>) -> (f32, f32) {
     (chat.origin.y + (h * 0.1).round(), (h * 0.8).round())
 }
 
-/// `(top, bottom, max_h)` in the chat's units. Its bottom edge sits `lift` above the chat's and it
-/// grows upward until its top reaches `top`; past `max_h` it scrolls.
 pub fn left_popup_bottom_place(chat: Bounds<f32>, lift: f32) -> (f32, f32, f32) {
     let h = chat.size.height;
     (
@@ -35,7 +29,6 @@ pub fn left_popup_bottom_place(chat: Bounds<f32>, lift: f32) -> (f32, f32, f32) 
     )
 }
 
-/// The popup's origin less [`LEFT_POPUP_ROOM`].
 pub fn left_popup_origin(rect: Bounds<f32>) -> Point<f32> {
     point(
         rect.origin.x - LEFT_POPUP_ROOM.0,
@@ -43,8 +36,6 @@ pub fn left_popup_origin(rect: Bounds<f32>) -> Point<f32> {
     )
 }
 
-/// The outline for a popup at `popup` (screen px, `k` px per design px), along the hairline's
-/// centre. The last segment runs along the chat's border, so [`shapes::rim`] leaves it out.
 pub fn left_popup_outline(popup: Bounds<f32>, k: f32) -> Outline {
     let half = POPOUT_LINE_W * k / 2.;
     let right = popup.origin.x + popup.size.width;
@@ -61,8 +52,6 @@ pub fn left_popup_outline(popup: Bounds<f32>, k: f32) -> Outline {
     )
 }
 
-/// The strip of the popup's fill over the chat's border, joins included, so that the seam has no
-/// hairline.
 pub fn left_popup_seam(popup: Bounds<f32>, k: f32) -> Bounds<f32> {
     let (lo, hi) = left_popup_outline(popup, k).extent();
     let right = popup.origin.x + popup.size.width;
@@ -70,7 +59,6 @@ pub fn left_popup_seam(popup: Bounds<f32>, k: f32) -> Bounds<f32> {
     Bounds::new(point(x, lo.y), size(right - x, hi.y - lo.y))
 }
 
-/// Top, right, bottom, left (design px).
 pub type Pad = (f32, f32, f32, f32);
 
 pub fn left_popup(
@@ -179,8 +167,6 @@ pub fn left_popup(
         .into_any_element()
 }
 
-/// The close runs under its own id: under the open's id gpui would find that animation already
-/// finished and draw the popup shut at once.
 fn wipe(clip: gpui::Div, reveal: ElementId, closing: bool, full: f32) -> AnyElement {
     if closing {
         motion::play(
@@ -205,8 +191,6 @@ pub fn popup_shadow(k: f32) -> [BoxShadow; 1] {
     }]
 }
 
-/// Where a popup hangs while its chat is in full screen: this many design px in from the chat's
-/// left edge.
 pub const LEFT_POPUP_INSIDE_INSET: f32 = 14.;
 
 pub fn left_popup_inside(

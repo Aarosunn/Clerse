@@ -5,9 +5,7 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Opening {
-    /// Not asked for yet, or not answered.
     Folder(String),
-    /// Its chats and its canvas are on their way.
     Canvas(ProjectId),
 }
 
@@ -20,8 +18,6 @@ pub(crate) enum OpenedOn {
 }
 
 impl Model {
-    /// The chat that was selected on the saved canvas, unless one was picked meanwhile or it is
-    /// gone.
     pub(super) fn select_last(&mut self) {
         let last = self.layout.as_ref().and_then(|l| l.selected);
         let (OpenedOn::Newest, Some(last)) = (self.opened_on, last) else {
@@ -32,7 +28,6 @@ impl Model {
         }
     }
 
-    /// `false`: it is not on the canvas.
     pub(crate) fn select_window(&mut self, head: NodeId) -> bool {
         let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
         let tip = self.own_line(head).map(|l| l.tip);
@@ -51,7 +46,6 @@ impl Model {
         self.opening = Some(Opening::Folder(folder));
     }
 
-    /// What the app was started for is there to show, or can't come.
     pub fn ready(&self) -> bool {
         self.unreachable.is_some() || (self.loaded && self.opening.is_none())
     }
@@ -77,13 +71,11 @@ impl Model {
         calls
     }
 
-    /// The folder can't be opened: the user picks one on Home, which says why.
     pub(super) fn start_refused(&mut self) {
         self.opening = None;
         self.start_in_menu();
     }
 
-    /// The last answer about the workspace `id` is in.
     pub(super) fn start_loaded(&mut self, id: ProjectId) {
         if self.opening != Some(Opening::Canvas(id)) {
             return;

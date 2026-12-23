@@ -1,17 +1,10 @@
-//! Dot stream, the canvas's cursor effect: which grid dots are lit, how strongly, how old. The view
-//! feeds it the pointer (`aim` / `leave` / `splash`) and calls `step` once per frame for as long as
-//! it returns true. Positions are world px measured from a grid dot: cell (i, j) is the dot at (i,
-//! j) * DOT_GRID. Time is in seconds.
-
 use std::collections::HashMap;
 
 use clerse_theme::motion::STREAM_LIFE_MS;
 use clerse_theme::tokens::DOT_GRID as G;
 
 const LIFE: f64 = STREAM_LIFE_MS as f64 / 1e3;
-/// The nozzle closes this share of its gap to the pointer every 1/60 s.
 const EASE: f32 = 0.16;
-/// In grid steps: a slow stroke, and what a fast one (`FAST` px/s and up) adds.
 const RADIUS: f32 = 2.3;
 const RADIUS_FAST: f32 = 1.9;
 const FAST: f32 = 1400.;
@@ -21,7 +14,6 @@ const GAP: f64 = 0.25;
 struct Cell {
     born: f64,
     strength: f32,
-    /// 0..1, fixed per cell; low ones go out early.
     seed: f32,
 }
 
@@ -29,7 +21,6 @@ struct Cell {
 pub struct Lit {
     pub i: i32,
     pub j: i32,
-    /// 1 = a fresh dot on the centre line.
     pub glow: f32,
 }
 
@@ -67,7 +58,6 @@ impl Stream {
         }
     }
 
-    /// Returns whether another frame is needed.
     pub fn step(&mut self, now: f64) -> bool {
         let dt = (now - self.stepped).clamp(0., 0.05) as f32;
         self.stepped = now;

@@ -188,7 +188,6 @@ fn name_of(l: &Live, (chat, id): WinKey) -> Option<String> {
     views_window::find(&s.layout, id).map(views_window::name)
 }
 
-/// The line for a window that is only a round symbol now, with `n` cards.
 fn away_line(name: &str, n: usize) -> String {
     let with = match n {
         0 => String::new(),
@@ -197,7 +196,6 @@ fn away_line(name: &str, n: usize) -> String {
     format!("{name} minimised{with}: the round symbol at the section's top right brings it back")
 }
 
-/// Of the window that loses its last card in sight when `view` is minimised.
 pub(crate) fn last_card_line(l: &Live, view: ViewId) -> Option<String> {
     let key = window_of(l, view)?;
     let cards = cards_of(l, key);
@@ -264,7 +262,6 @@ pub(crate) fn change(
     arrange(l, chat, settled, Some(label));
 }
 
-/// Section `d` as `now` with the cards `open`, in one undo step with the calls (undo, redo).
 fn settle_with(
     l: &mut Live,
     d: &section::Drawn,

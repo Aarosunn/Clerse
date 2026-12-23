@@ -2,7 +2,6 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
-/// UTC by default, so that fixtures and tests read the same on every machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tz(pub TimeZone);
 
@@ -71,7 +70,6 @@ pub fn last_active(at_ms: i64, now_ms: i64, tz: &Tz) -> String {
     }
 }
 
-/// Since when something waits: "since 14:05", of another day "since Dec 22 23:47".
 pub fn since(at_ms: i64, now_ms: i64, tz: &Tz) -> String {
     let format = match tz.days_before(at_ms, now_ms) {
         ..=0 => "since %-H:%M",
@@ -97,7 +95,6 @@ mod tests {
         s.parse::<Timestamp>().unwrap().as_millisecond()
     }
 
-    /// No DST: local midnight is 05:00 UTC.
     fn minus_five() -> Tz {
         Tz(TimeZone::fixed(Offset::constant(-5)))
     }
@@ -197,7 +194,6 @@ mod tests {
     #[test]
     fn a_dst_change_reads_each_time_on_its_own_offset() {
         let z = Tz(TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap());
-        // 2025-03-09: the clocks go from 02:00 EST to 03:00 EDT (07:00 UTC).
         let now = utc("2025-03-09T16:00:00Z");
         assert_eq!(
             last_active(utc("2025-03-09T06:30:00Z"), now, &z),

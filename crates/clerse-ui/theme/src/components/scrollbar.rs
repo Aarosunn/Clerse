@@ -1,6 +1,3 @@
-//! Floating pill scrollbars outside a window's edges: geometry ([`ScrollbarGeom`]), state
-//! ([`ScrollbarState`]) and element ([`FloatingScrollbar`]).
-
 use super::*;
 use crate::motion::{self, SCROLL_FADE_MS};
 use gpui::{
@@ -19,7 +16,6 @@ pub enum ScrollAxis {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScrollbarGeom {
-    /// Design px, as every length here.
     pub track: f32,
     pub thumb_len: f32,
     pub thumb_pos: f32,
@@ -28,14 +24,13 @@ pub struct ScrollbarGeom {
 }
 
 impl ScrollbarGeom {
-    /// `None` when the content overflows by less than 2 px.
     pub fn compute(axis_len: f32, visible: f32, total: f32, offset: f32) -> Option<Self> {
         let over = total - visible;
         if over < 2. || visible <= 0. || total <= 0. {
             return None;
         }
         let track = (axis_len - 2. * SCROLL_INSET).max(SCROLL_TRACK_MIN);
-        let thumb_len = (track * visible / total).clamp(SCROLL_THUMB_MIN, track);
+        let thumb_len = (track * visible / total).clamp(SCROLL_THUMB_MIN.min(track), track);
         let frac = (offset / over).clamp(0., 1.);
         let thumb_pos = (track - thumb_len) * frac;
         Some(ScrollbarGeom {
@@ -47,13 +42,11 @@ impl ScrollbarGeom {
         })
     }
 
-    /// `delta_px`: design px along the track, from where the thumb stood at `start_offset`.
     pub fn drag_offset(&self, start_offset: f32, delta_px: f32) -> f32 {
         let travel = (self.track - self.thumb_len).max(1.);
         (start_offset + delta_px * self.over / travel).clamp(0., self.over)
     }
 
-    /// `click_track_px`: from the track's start. `None` when the click landed on the thumb.
     pub fn page_offset(&self, current_offset: f32, click_track_px: f32) -> Option<f32> {
         if click_track_px >= self.thumb_pos && click_track_px <= self.thumb_pos + self.thumb_len {
             return None;
@@ -102,8 +95,6 @@ impl ScrollbarState {
         1. - motion::SCROLLBAR_OUT.at((now_ms - t) as f32 - SCROLL_FADE_MS as f32)
     }
 
-    /// How long until the pill looks different by itself: the rest of its hold after a scroll, zero
-    /// while it fades. `None` while the pointer holds it or it is gone.
     pub fn next_draw(&self, now_ms: f64) -> Option<Duration> {
         if self.dragging || self.hovered {
             return None;
@@ -143,7 +134,6 @@ impl ScrollbarState {
     }
 }
 
-/// One clock for scrollbars and motion: it only moves forward.
 pub use crate::motion::now_ms;
 
 #[derive(Default)]
@@ -166,8 +156,6 @@ impl SeenThumb {
     }
 }
 
-/// The first frame only records where the thumb is, so that a window that is merely drawn shows no
-/// pill. Asks for frames while the pill fades.
 pub fn scroll_pill_opacity(
     id: &ElementId,
     thumb: (f32, f32),
@@ -190,8 +178,6 @@ pub fn scroll_pill_opacity(
 
 const LIST_HOLD_MS: f64 = 900.;
 
-/// A list whose thumb shows while it scrolls. A wheel over it goes no further, so that it never
-/// pans the canvas behind.
 #[derive(IntoElement)]
 pub struct ScrollList {
     key: ElementId,
@@ -201,14 +187,12 @@ pub struct ScrollList {
 }
 
 impl ScrollList {
-    /// Scrolls to child `i` when it is another one than in the last frame.
     pub fn in_view(mut self, i: Option<usize>) -> Self {
         self.in_view = i;
         self
     }
 }
 
-/// `frame` holds the list in its place; `list` is the div with `overflow_y_scroll`.
 pub fn scroll_list(key: impl Into<ElementId>, frame: Div, list: Stateful<Div>) -> ScrollList {
     ScrollList {
         key: key.into(),
@@ -242,7 +226,6 @@ impl ListState {
     }
 }
 
-/// `(top, height)` in a list `visible` tall showing `over` more. `None` when it all fits.
 fn list_thumb(visible: f32, over: f32, offset: f32) -> Option<(f32, f32)> {
     if over < 1. || visible <= 0. {
         return None;
@@ -319,9 +302,7 @@ pub type ScrollHoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 #[derive(Clone, Copy)]
 enum ThumbPos {
-    /// Design px, from [`ScrollbarGeom`].
     Px { pos: f32, len: f32 },
-    /// Fractions (0..1) of the track.
     Frac { pos: f32, len: f32 },
 }
 
@@ -559,6 +540,13 @@ mod tests {
         assert_eq!(g.page_offset(600., 350.), Some(960.));
         let tiny = ScrollbarGeom::compute(400., 100., 50_000., 0.).unwrap();
         assert_eq!(tiny.thumb_len, SCROLL_THUMB_MIN);
+    }
+
+    #[test]
+    fn a_window_shorter_than_the_thumb_minimum_gets_a_thumb_as_long_as_its_track() {
+        let g = ScrollbarGeom::compute(30., 30., 3000., 0.).unwrap();
+        assert_eq!(g.track, SCROLL_TRACK_MIN);
+        assert_eq!(g.thumb_len, SCROLL_TRACK_MIN);
     }
 
     #[test]

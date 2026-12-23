@@ -32,7 +32,6 @@ fn update(id: ViewId, place: Option<ViewPlace>, link: Option<NodeId>) -> Call {
     }
 }
 
-/// The calls back, and there. `to`: loose at that place, or `None` for its chat's Views window.
 pub fn step(
     model: &Model,
     id: ViewId,

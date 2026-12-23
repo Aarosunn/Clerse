@@ -5,10 +5,8 @@ use super::*;
 
 const QUIET_MINUTES: i64 = 5;
 
-/// In characters.
 const COMMAND_MAX: usize = 40;
 
-/// `None` while it waits for the user.
 pub(super) fn line(model: &Model, n: &Node, clock: &Clock) -> Option<String> {
     if n.status != NodeStatus::Streaming {
         return None;

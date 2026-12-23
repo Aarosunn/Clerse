@@ -12,7 +12,6 @@ fn folded_pad_right(h: f32) -> f32 {
     f32::from(TabGeom::for_height(px(h)).slant_width(px(h))) + 0.62 * h - 7.
 }
 
-/// A minimised View: only its tab. Needs an id scope (`min-restore`, `min-close`).
 pub fn minimised_view(
     lead: TabLead,
     title: &str,
@@ -75,8 +74,6 @@ pub struct StackTab {
     pub pill: Option<Pill>,
 }
 
-/// Tabs offset to the right and one step lower each; the last one is the front window, whose body
-/// and controls show.
 #[derive(IntoElement)]
 pub struct TabStack {
     tabs: Vec<StackTab>,
@@ -99,7 +96,6 @@ pub fn tab_stack(tabs: Vec<StackTab>) -> TabStack {
 }
 
 impl TabStack {
-    /// Tab `i`, back to front. Call inside an id scope.
     pub fn on_tab(
         mut self,
         f: impl Fn(usize, &ClickEvent, &mut Window, &mut App) + 'static,
@@ -227,7 +223,6 @@ impl TabStack {
     }
 }
 
-/// Fill the parent; its last child should be [`section_fill`].
 pub fn section(label: &str, count: Option<u32>) -> Div {
     let mut head = div()
         .flex()
@@ -258,11 +253,9 @@ pub struct Lane {
     pub detail: Option<SharedString>,
     pub dot: DotState,
     pub inset: f32,
-    /// With its head, in design px.
     pub size: (f32, f32),
 }
 
-/// `id` tells it from its neighbours.
 pub fn lane(id: impl Into<ElementId>, lane: Lane) -> gpui::Kept<Lane> {
     gpui::kept(id, px(lane.size.0), lane, |lane, _, _| {
         let head = div()

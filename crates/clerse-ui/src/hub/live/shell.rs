@@ -10,7 +10,6 @@ const KEYWORDS: [&str; 16] = [
     "esac", "function", "return", "exit",
 ];
 
-/// The first that fits is taken, so a longer one stands before its own beginning.
 const OPS: [&str; 19] = [
     "&&", "||", "2>&1", "&>>", "&>", ">>", ">&", ">(", "<&", "<<<", "<<-", "<<", "<(", "|&", "|",
     ";", ">", "<", "&",
@@ -69,24 +68,18 @@ struct Piece {
 
 #[derive(Clone, Copy, PartialEq)]
 enum In {
-    /// `( )`, or as part of a word: `$( )`, `<( )`.
-    Sub {
-        word: bool,
-    },
+    Sub { word: bool },
     Case,
     Quote,
     Tick,
     Brace,
-    /// How many `(` are open in it.
     Math(u32),
     Doc,
 }
 
-/// Its text starts at the next line.
 struct Heredoc {
     end: String,
     tabs: bool,
-    /// Its delimiter is quoted: nothing in it runs.
     literal: bool,
 }
 
@@ -106,9 +99,7 @@ struct Scan<'a> {
     pending: VecDeque<Heredoc>,
     quotes: usize,
     ticks: usize,
-    /// The next word is a command.
     expect: bool,
-    /// No word is open: a `#` starts a comment.
     fresh: bool,
 }
 

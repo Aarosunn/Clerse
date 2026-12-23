@@ -3,7 +3,8 @@
 
 use super::*;
 
-/// Unix ms. Replies in the own chats of agents whose windows are open are included.
+const AGENT_CHAIN_MAX: usize = 17;
+
 #[derive(Default)]
 pub(super) struct Heard(HashMap<NodeId, i64>);
 
@@ -26,12 +27,10 @@ impl Heard {
 }
 
 impl Model {
-    /// `None`: not running, or not connected.
     pub fn heard_at(&self, id: NodeId) -> Option<i64> {
         self.heard.0.get(&id).copied()
     }
 
-    /// Before `ev` is applied: that forgets the request it answers.
     pub fn hear(&mut self, ev: &Event, now_ms: i64) {
         let id = match ev {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
@@ -82,22 +81,16 @@ impl Model {
         }
     }
 
-    /// A message of an agent's own chat does not say which agent's: each reply that waits for one
-    /// counts as heard.
     fn waiting_for_agents(&self) -> Vec<NodeId> {
         let waits = |id: &NodeId| self.agents.any_running_of(*id);
         self.heard.0.keys().copied().filter(waits).collect()
     }
 
-    /// The chats whose windows `ev` can change, each by one of its messages; `None`: any. Asked
-    /// before `ev` is applied: that forgets the request it answers.
     pub fn touches(&self, ev: &Event) -> Option<Vec<NodeId>> {
         let of = |id: NodeId| match self.index_of(id) {
             Some(_) => vec![id],
             None => self.waiting_for_agents(),
         };
-        // Beside its chat: when that one's first message is gone, the replies stand in a chat of
-        // another name.
         let agent = |a: &clerse_protocol::Agent| -> Vec<NodeId> {
             let chat = std::iter::once(a.chat_id);
             chat.chain(self.replies_above(a)).collect()
@@ -185,7 +178,6 @@ impl Model {
         }
     }
 
-    /// Heard are its own reply and each one that waits for it.
     fn hear_agent(&mut self, agent: clerse_protocol::Agent, now_ms: i64) {
         let own = self.agent_chat(agent.id).iter().map(|n| n.id);
         let ids: Vec<NodeId> = own.chain(self.replies_above(&agent)).collect();
@@ -212,7 +204,6 @@ impl Model {
         }
     }
 
-    /// Its own request, or that of an agent it waits for.
     pub fn stops(&self, req: &PermissionRequest, n: &Node) -> bool {
         let agent = req.agent_id.and_then(|id| self.agents.find(id));
         let Some(agent) = agent else {
@@ -229,12 +220,11 @@ impl Model {
         self.up_from(agent).map(|a| a.parent_node_id)
     }
 
-    /// The outermost last.
     fn up_from<'a>(
         &'a self,
         agent: &'a clerse_protocol::Agent,
     ) -> impl Iterator<Item = &'a clerse_protocol::Agent> {
         let outer = |a: &&'a clerse_protocol::Agent| self.agents.find(a.parent_agent_id?);
-        std::iter::successors(Some(agent), outer).take(17)
+        std::iter::successors(Some(agent), outer).take(AGENT_CHAIN_MAX)
     }
 }
