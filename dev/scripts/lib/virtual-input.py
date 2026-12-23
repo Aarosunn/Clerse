@@ -4,7 +4,7 @@
 Prints `ready`, then reads commands on stdin, one a line, and answers each with `ok` once the compositor has handled it (the
 client may not have drawn the result yet) or `error: ...`:
     move X Y | down B | up B      layout px, whole; B: left, middle or right
-    wheel DY | scroll DY          a mouse wheel, 15 for each notch | px of a touchpad (gpui makes 3 px of each); + is down
+    wheel DY                      a mouse wheel, 15 for each notch; + is down
     keys ARGS                     as wtype takes them, split as a shell would: a word, -k NAME, -M MOD / -m MOD (press /
                                   release), -s MS a pause, -d MS the pause after each key (10); US keys, others are an error
 
@@ -26,7 +26,7 @@ DISPLAY = 1  # wl_display is always object 1; the ids this client makes count up
 MANAGER = "zwlr_virtual_pointer_manager_v1"
 KEY_MANAGER = "zwp_virtual_keyboard_manager_v1"
 # zwlr_virtual_pointer_v1 request opcodes (wlr-virtual-pointer-unstable-v1.xml)
-MOTION_ABSOLUTE, BUTTON, AXIS, FRAME, AXIS_SOURCE, AXIS_DISCRETE = 1, 2, 3, 4, 5, 7
+MOTION_ABSOLUTE, BUTTON, FRAME, AXIS_SOURCE, AXIS_DISCRETE = 1, 2, 4, 5, 7
 NOTCH = 15  # the axis value of one wheel notch (libinput: 15 degrees)
 # Linux input event codes (linux/input-event-codes.h)
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
@@ -225,11 +225,8 @@ def run(c, pointer, keyboard, width, height, line):
         case ["wheel", dy] if is_int(dy.removeprefix("-")) and int(dy) and int(dy) % NOTCH == 0:
             c.send(pointer, AXIS_SOURCE, 0)
             c.send(pointer, AXIS_DISCRETE, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF, (int(dy) // NOTCH) & 0xFFFFFFFF)
-        case ["scroll", dy] if dy.lstrip("-").isdigit():
-            c.send(pointer, AXIS_SOURCE, 1)
-            c.send(pointer, AXIS, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF)
         case _:
-            return f"bad command {line.strip()!r} (move X Y, down B, up B, wheel DY, scroll DY, keys ARGS; B = left, middle, right; wheel: 15 per notch)"
+            return f"bad command {line.strip()!r} (move X Y, down B, up B, wheel DY, keys ARGS; B = left, middle, right; wheel: 15 per notch)"
     c.send(pointer, FRAME)
     c.roundtrip()
     return None
