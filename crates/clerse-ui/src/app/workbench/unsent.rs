@@ -20,6 +20,8 @@ use crate::state::BtwMode;
 use crate::state::unsent::{Made, Of, Unsent, What};
 
 const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
+const EDIT_IS_KEPT: &str =
+    "the text you changed is kept: its editor opens again when the message is back";
 
 #[derive(Default)]
 pub(crate) struct Kept {
@@ -672,6 +674,33 @@ impl Workbench {
             if !back {
                 self.kept.steps.push(u);
             }
+        }
+    }
+
+    /// The message that is edited is not drawn any more: what was changed waits until it is, as after a
+    /// restart (`edit_again`).
+    pub(super) fn put_edit_away(&mut self, cx: &App) {
+        let Some(edit) = self.msg_edit.take() else {
+            return;
+        };
+        let Some(text) = edit.typed(cx) else { return };
+        let Some(m) = self.live_ref().map(|l| &l.model) else {
+            return;
+        };
+        // One that was deleted is known from the last time everything was written down.
+        let was = || self.kept.places.get(&edit.node()).copied();
+        let Some((project, node)) = m.made(edit.node()).or_else(was) else {
+            return;
+        };
+        let reply = edit.mode() == EditMode::ReplyEdit;
+        self.kept.edits.push(Unsent {
+            project: Some(project),
+            node: Some(node),
+            what: What::Edit { reply, text },
+        });
+        self.kept.changed = true;
+        if let Some(l) = self.live_mut() {
+            l.model.notice(EDIT_IS_KEPT.into());
         }
     }
 
