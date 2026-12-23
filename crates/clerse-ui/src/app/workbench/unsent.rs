@@ -7,6 +7,7 @@
 //! a failed reply, for the user to look at and send.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use clerse_protocol::{Call, NodeStatus, ProjectId, Role, TurnOptions};
 use clerse_theme::components::EditMode;
@@ -22,6 +23,9 @@ use crate::state::unsent::{Made, Of, Unsent, What};
 const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
 const EDIT_IS_KEPT: &str =
     "the text you changed is kept: its editor opens again when the message is back";
+
+/// The longest the app's end waits for the daemon to take the last calls.
+const LAST_CALLS: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 pub(crate) struct Kept {
@@ -107,6 +111,9 @@ impl Workbench {
         if let Some(l) = self.live_mut() {
             let calls = crate::viewer::apply_note_edits(&mut l.model, notes);
             l.send_all(calls);
+            if let Some(conn) = &l.conn {
+                conn.finish(LAST_CALLS);
+            }
         }
         self.keep_now(cx);
         if let Some(keeper) = &self.kept.keeper {

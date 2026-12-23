@@ -502,3 +502,61 @@ fn a_typed_path_that_got_lost_is_in_its_field() {
         (Mode::AddProject, "/srv/x")
     );
 }
+
+/// The daemon stood still and went away with these still waiting in the app: it is known that none
+/// of them arrived.
+#[test]
+fn what_was_never_written_is_as_if_it_was_not_sent() {
+    let mut m = model();
+    let calls = [
+        rename(&mut m, "Planner").remove(0),
+        Call::ShellStop { shell_id: 1 },
+        Call::PermissionRespond {
+            request_id: "r".into(),
+            decision: Decision::Allow,
+            updated_input: None,
+            message: None,
+        },
+        Call::TurnSend {
+            node_id: 2,
+            prompt: "hello".into(),
+            options: Default::default(),
+            attachments: vec![],
+        },
+    ];
+    go_out(&mut m, 1, &calls);
+    for (i, c) in calls.iter().enumerate() {
+        m.on_never_written(1 + i as u64, c);
+    }
+    assert_eq!(m.returned.len(), 1, "the message is in its box at once");
+    m.on_closed("gone");
+    assert_eq!(title(&m), Some("Planner"));
+    let nodes = nodes(&m, None);
+    assert_eq!(back(&mut m, nodes), [calls[0].clone()]);
+    m.on_response(&Call::ProjectList {}, Ok(json!(m.projects)));
+    m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(json!([])));
+    let said = "connection lost — not done: stop a shell, your answer";
+    assert_eq!(m.status, said);
+}
+
+/// Said while it lasts.
+#[test]
+fn a_daemon_that_does_not_read_is_said_until_it_does() {
+    let mut m = model();
+    m.on_stuck(true);
+    let said = m.status.clone();
+    assert!(
+        m.status_is_error() && said.contains("does not answer"),
+        "{said}"
+    );
+    m.on_stuck(false);
+    assert_eq!(m.status, "");
+    m.on_stuck(true);
+    m.status = "message copied".into();
+    m.on_stuck(false);
+    assert_eq!(m.status, "message copied");
+    m.on_stuck(true);
+    m.on_closed("gone");
+    connect_again(&mut m);
+    assert_ne!(m.status, said);
+}
