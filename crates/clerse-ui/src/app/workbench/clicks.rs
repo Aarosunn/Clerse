@@ -520,9 +520,9 @@ impl Workbench {
     ) {
         let rows = self.rows_of(id);
         // A folded tool line is a wrench in its reply.
-        let of_tool = matches!(hit, RowHit::Tool(_)) && row.0 > 0;
+        let of_tool = matches!(hit, RowHit::Tool(_)) && row.node > 0;
         let i = (rows.iter().position(|r| *r == row))
-            .or_else(|| rows.iter().position(|r| of_tool && r.0 == row.0));
+            .or_else(|| rows.iter().position(|r| of_tool && r.node == row.node));
         let Some(i) = i else {
             if hit == RowHit::Press {
                 self.click_window(id, None, cx);

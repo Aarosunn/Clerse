@@ -150,6 +150,7 @@ impl BlockHeights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::window::RowKind;
 
     const BASIS: Basis = Basis {
         scale: 1.,
@@ -157,7 +158,7 @@ mod tests {
         big: true,
         column: true,
     };
-    const KEY: RowId = (7, 1, 0);
+    const KEY: RowId = RowId::new(7, RowKind::Reply, 0);
 
     fn laid(n: usize) -> (BlockHeights, Vec<u64>) {
         let hashes: Vec<u64> = (0..n as u64).collect();
@@ -211,7 +212,17 @@ mod tests {
             (s.shown, s.above, s.below),
             (6..20, 6. * 40. + 5. * 10., 0.)
         );
-        assert_eq!(b.span(BASIS, (8, 1, 0), &hashes, 10., 0., 100.), None);
+        assert_eq!(
+            b.span(
+                BASIS,
+                RowId::new(8, RowKind::Reply, 0),
+                &hashes,
+                10.,
+                0.,
+                100.
+            ),
+            None
+        );
     }
 
     #[test]
@@ -265,7 +276,7 @@ mod tests {
     #[test]
     fn replies_that_left_the_thread_are_forgotten() {
         let (mut b, _) = laid(10);
-        b.retain(&[(1, 1, 0)]);
+        b.retain(&[RowId::new(1, RowKind::Reply, 0)]);
         assert!(b.replies.is_empty());
     }
 }

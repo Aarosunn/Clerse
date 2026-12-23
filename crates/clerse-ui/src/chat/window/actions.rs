@@ -229,7 +229,7 @@ impl ThreadWindow {
         let on = self.on_event.clone();
         let me = self.me.clone();
         let key = self.row(i);
-        let stored = self.nodes.is_empty() || key.0 > 0;
+        let stored = self.nodes.is_empty() || key.node > 0;
         let actions: Vec<_> = (self.look().map_or(&[][..], |l| l.reply_actions).iter())
             .copied()
             .filter(|a| stored || *a == ReplyAction::Copy)
@@ -282,12 +282,9 @@ impl ThreadWindow {
         let key = self.rows.ids()[i];
         let id = gpui::ElementId::Name(
             format!(
-                "mact-{}-{}-{}-{}-{}",
+                "mact-{}-{}-{key}",
                 if shown { "in" } else { "out" },
                 self.win.id,
-                key.0,
-                key.1,
-                key.2
             )
             .into(),
         );

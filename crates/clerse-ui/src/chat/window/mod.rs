@@ -903,8 +903,8 @@ mod note;
 mod picture;
 mod rows;
 mod side;
-pub use rows::RowId;
 pub(crate) use rows::row_ids;
+pub use rows::{RowId, RowKind};
 
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverHold, HoverPart, message_field};

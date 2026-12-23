@@ -15,8 +15,7 @@ impl ThreadWindow {
         if self.settled.as_ref().is_none_or(|s| s.contains(k)) {
             return el;
         }
-        let key =
-            gpui::ElementId::Name(format!("bump-{}-{}-{}-{}", self.win.id, k.0, k.1, k.2).into());
+        let key = gpui::ElementId::Name(format!("bump-{}-{k}", self.win.id).into());
         let rises = matches!(it, Item::User { .. });
         let handoff =
             rises && self.queue_slide > 0 && i + 1 >= self.rows.ids().len().saturating_sub(1);
@@ -24,7 +23,7 @@ impl ThreadWindow {
             return motion::play(
                 div().relative().child(el),
                 gpui::ElementId::Name(
-                    format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.0).into(),
+                    format!("qslide-{}-{}-{}", self.win.id, self.queue_slide, k.node).into(),
                 ),
                 motion::QUEUE_SLIDE,
                 move |d, e| d.top(u(QUEUE_SLIDE_FROM * (1. - e))),

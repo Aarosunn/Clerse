@@ -425,7 +425,10 @@ fn text_after_a_tool_does_not_refollow() {
 fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
     let mut h = HoverHold::default();
     use HoverPart::{Buttons, Message};
-    let (m3, m5): (RowId, RowId) = ((3, 1, 0), (5, 0, 0));
+    let (m3, m5) = (
+        RowId::new(3, RowKind::Reply, 0),
+        RowId::new(5, RowKind::User, 0),
+    );
     assert!(
         h.enter(m3, Message),
         "the pointer on message 3 shows its buttons"
@@ -583,7 +586,7 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     });
     let on = t.read_with(cx, |t, _| t.on_event.clone());
     let click = |cx: &mut gpui::VisualTestContext, e: WinEvent| cx.update(|w, cx| on(e, w, cx));
-    let copy = WinEvent::Row(id, (1, 0, 0), RowHit::Copy);
+    let copy = WinEvent::Row(id, RowId::new(1, RowKind::User, 0), RowHit::Copy);
     click(cx, copy.clone());
     click(cx, WinEvent::Select(id));
     assert_eq!(*got.borrow(), vec![copy, WinEvent::Select(id)]);
