@@ -383,7 +383,7 @@ mod tests {
         assert!(!line(&runs, Running, None).2);
     }
 
-    /// F40: "Read /home/me/work/app/src/main.rs", in the workspace /home/me/work/app.
+    /// "Read /home/me/work/app/src/main.rs", in the workspace /home/me/work/app.
     #[test]
     fn a_path_inside_the_workspace_is_shown_from_there() {
         let call = |kind| ToolCall {

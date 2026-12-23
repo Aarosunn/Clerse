@@ -124,8 +124,8 @@ impl Element for PathText {
     ) {
         if let Some(line) = line {
             let height = bounds.size.height;
-            // A frame without it is drawn again with the next change of its row.
-            let _ = line.paint(bounds.origin, height, TextAlign::Left, None, window, cx);
+            line.paint(bounds.origin, height, TextAlign::Left, None, window, cx)
+                .ok();
         }
     }
 }

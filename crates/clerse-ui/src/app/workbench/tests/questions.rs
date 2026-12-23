@@ -51,7 +51,7 @@ fn press_key(cx: &mut VisualTestContext, key: &str, held: bool) {
     draw(cx);
 }
 
-/// Q1: `i` came as Enter and sent the first option.
+/// `i` leads to the text box and is no answer.
 #[gpui::test]
 fn i_goes_to_the_text_box_and_answers_no_card(cx: &mut TestAppContext) {
     for questions in [1, 2, 0] {
@@ -68,7 +68,7 @@ fn i_goes_to_the_text_box_and_answers_no_card(cx: &mut TestAppContext) {
     }
 }
 
-/// Q2: the next question stands where the last one did, and had the second click unread.
+/// The next question stands where the last one did: it takes a click only once it can be read.
 #[gpui::test]
 fn a_double_click_or_a_quick_second_key_answers_one_question(cx: &mut TestAppContext) {
     for click in [true, false] {
@@ -111,7 +111,7 @@ fn two_clicks_in_one_frame_answer_one_question(cx: &mut TestAppContext) {
     assert_eq!(responses(&sent(&wb, cx)), []);
 }
 
-/// Q4: a held Enter went on to the next question, and to the next card.
+/// A held Enter is one press: it reaches neither the next question nor the next card.
 #[gpui::test]
 fn a_held_enter_answers_one_question(cx: &mut TestAppContext) {
     let (wb, cx) = asked(cx, 3);
