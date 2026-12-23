@@ -250,7 +250,11 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
 /// When the user has not picked a model: what the next turn on the thread's account is sent with
 /// (`sent`, else the setting, which is Claude's), else the model of the account's newest reply on
 /// this thread, else anywhere. A later account of the same CLI is named too.
-fn thread_model_label(ctx: &Ctx, visible: &[&Node], sent: Option<String>) -> String {
+fn thread_model_label(
+    ctx: &Ctx,
+    visible: &[&Node],
+    sent: Option<String>,
+) -> (Option<String>, String) {
     let model = ctx.model;
     let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
     let own = model.accounts.iter().find(|a| a.id == account);
@@ -264,12 +268,12 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node], sent: Option<String>) -> Str
         .or_else(|| model.model_name.clone().filter(|_| claude))
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| ctx.said_model(account));
-    let name = match (raw, own) {
-        (Some(raw), _) => model_display(&model.accounts, account, &raw),
-        (None, Some(a)) if !claude => return a.name.clone(),
+    let name = match (&raw, own) {
+        (Some(raw), _) => model_display(&model.accounts, account, raw),
+        (None, Some(a)) if !claude => return (None, a.name.clone()),
         (None, _) => "Model".into(),
     };
-    with_account(&model.accounts, account, name)
+    (raw, with_account(&model.accounts, account, name))
 }
 
 /// A thread's messages from before it are not shown (ADR 0015).
@@ -842,7 +846,7 @@ fn composer(
     let sent = nodes.last().map_or_else(Default::default, |tip| {
         crate::state::inherited_options(tip.id, node)
     });
-    let label = thread_model_label(ctx, nodes, sent.model);
+    let (model_id, label) = thread_model_label(ctx, nodes, sent.model);
     let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
     let passed =
         |u: &&clerse_protocol::ContextUsage| nodes.last().is_none_or(|n| n.id != u.node_id);
@@ -873,6 +877,7 @@ fn composer(
         context_base: base.map(|u| (u.total_tokens as f64 / window).min(1.) as f32),
         context: context.into(),
         model: label,
+        model_id,
         effort: (sent.effort.as_deref()).map_or_else(String::new, super::effort_label),
         agents: agents_a_stop_ends(model, nodes),
     }

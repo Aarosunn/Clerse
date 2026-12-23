@@ -748,6 +748,7 @@ pub enum Composer {
         context_base: Option<f32>,
         context: std::sync::Arc<clerse_theme::components::ContextData>,
         model: String,
+        model_id: Option<String>,
         effort: String,
         agents: usize,
     },

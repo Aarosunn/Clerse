@@ -431,7 +431,7 @@ impl Workbench {
     fn runs_on(&self, line: WinId) -> AccountId {
         self.controls.options(line).account_id.unwrap_or_else(|| {
             let win = self.live_ref().map_or(line, |l| l.win_of_line(line));
-            self.own(win, "").account
+            self.own(win, "", None).account
         })
     }
 
@@ -541,14 +541,16 @@ impl Workbench {
         let at = self.live_ref().map_or(win, |l| l.win_of_line(win));
         match &self.scene.windows.iter().find(|w| w.id == at)?.body {
             Body::Thread {
-                composer: Composer::Full { model, .. },
+                composer: Composer::Full {
+                    model, model_id, ..
+                },
                 ..
-            } => Some((win, self.own(at, model))),
+            } => Some((win, self.own(at, model, model_id.as_deref()))),
             _ => None,
         }
     }
 
-    pub(crate) fn own(&self, win: WinId, label: &str) -> Own {
+    pub(crate) fn own(&self, win: WinId, label: &str, model: Option<&str>) -> Own {
         let account = self.live_ref().and_then(|l| {
             let tip = l.model.index_of(l.daemon_window.get(&win)?.tip)?;
             Some(l.model.nodes[tip].account_id)
@@ -556,6 +558,7 @@ impl Workbench {
         Own {
             account: account.unwrap_or(clerse_protocol::FIRST_ACCOUNT),
             label: label.to_string(),
+            model: model.map(Into::into),
         }
     }
 
