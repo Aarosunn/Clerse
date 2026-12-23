@@ -370,6 +370,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - **Rule from the owner, 00:36 on the 23rd:** when this account's week reaches 95 %, claude2 takes over most of the running of the speed measurements and the builds (`.runs/run3/launch`, Opus 5.6; `.runs/tmp/BENCH/README.md` has every command). This session then only merges to main, decides and answers the owner. Real Claude, Codex and compile limits stay the same.
 - 00:36: main db942057 has all eight findings of Codex review 4 and F57. Behaviour pass 164 of 165, the one failure (C9) was its measurement, corrected in dev/scripts. **The 02:00 comparison measures `db94205761918cb55c952c189608f4d283d2a376` if its build is in `.runs/tmp/BENCH/new/INFO`**, else ede16ac5 (copy in `BENCH/new-ede16ac5`). Until 01:36 free tests: soak, two windows, break.
 
+- 00:48: no agent, Codex or claude2 job runs. Free tests on db942057 until 01:36 (logs `.runs/logs/{SOAK-0035,BREAK-0035,night-dry-0040}.log`; two windows 5 of 5). **The 02:00 comparison starts by itself** from a background command (log `.runs/logs/night-0200.log`): do not start a second one; before 01:50 read the rehearsal's Trouble list (`.runs/tmp/BENCH/results/1223-0035-night-dry/summary.md`) and end everything else. From 04:00: speed findings first, then `.runs/tmp/MORNING.md` with the owner's rule for rare faults (only lost work, unapproved actions, a stuck app).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
