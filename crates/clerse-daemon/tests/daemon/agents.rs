@@ -597,7 +597,8 @@ async fn a_yes_that_an_agent_after_its_turn_never_got_is_not_stored_as_one() {
     assert!(!allowed && why.contains("takes no more answers"), "{why}");
 
     let inbox = c.call("inbox.list", json!({})).await;
-    assert_eq!(inbox, json!({ "decided": [], "pending": [] }));
+    assert_eq!(inbox, json!({ "pending": [] }));
+    assert_eq!(crate::harness::decided_in_log(&env), []);
     std::fs::write(dir.join("over"), "").unwrap();
     c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
         .await;

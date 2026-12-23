@@ -473,6 +473,26 @@ impl Client {
     }
 }
 
+pub fn decided_in_log(env: &Env) -> Vec<(String, String)> {
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let mut stmt = db
+        .prepare(
+            "SELECT payload_json FROM events WHERE kind = 'permission_resolved' ORDER BY id DESC",
+        )
+        .unwrap();
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    let rows = rows.map(|r| serde_json::from_str::<Value>(&r.unwrap()).unwrap());
+    let last = rows.filter(|v| seen.insert(v["request_id"].to_string()));
+    let last = last.map(|v| {
+        (
+            v["request_id"].as_str().unwrap().to_owned(),
+            v["outcome"].as_str().unwrap_or_default().to_owned(),
+        )
+    });
+    last.filter(|(_, outcome)| outcome != "cancelled").collect()
+}
+
 pub const PNG_B64: &str = "iVBORw0KGgo=";
 
 impl Client {

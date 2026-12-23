@@ -480,7 +480,7 @@ fn the_hub_loads_the_inbox_and_a_resolved_request_leaves_it() {
     let req = permission("r1", "Bash", json!({"command": "ls"}));
     m.on_response(
         &Call::InboxList {},
-        Ok(json!({"pending": [req], "decided": []})),
+        Ok(json!({"pending": [req]})),
     );
     assert_eq!(m.permissions.len(), 1);
     m.apply(Event::PermissionResolved {

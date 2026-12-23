@@ -863,10 +863,9 @@ async fn an_edit_that_changes_gets_a_new_card() {
     let tool = &chat.node(reply).await.content.tools[0];
     let outcome = tool.permission.as_ref().unwrap().outcome;
     assert_eq!(outcome, PermissionOutcome::Allowed);
-    let inbox = chat.c.call("inbox.list", json!({})).await;
-    let decided = inbox["decided"].as_array().unwrap();
-    assert_eq!(decided.len(), 1, "{inbox}");
-    assert_eq!(decided[0]["request"]["request_id"], new.request_id);
+    let decided = crate::harness::decided_in_log(&chat.env);
+    assert_eq!(decided.len(), 1, "{decided:?}");
+    assert_eq!(decided[0].0, new.request_id);
 }
 
 #[tokio::test]
@@ -889,10 +888,9 @@ async fn a_yes_that_codex_was_not_told_is_stored_as_a_no() {
     let tool = &chat.node(reply).await.content.tools[0];
     let outcome = tool.permission.as_ref().unwrap().outcome;
     assert_eq!(outcome, PermissionOutcome::Denied);
-    let inbox = chat.c.call("inbox.list", json!({})).await;
-    let decided = inbox["decided"].as_array().unwrap();
-    assert_eq!(decided.len(), 1, "{inbox}");
-    assert_eq!(decided[0]["outcome"], "denied");
+    let decided = crate::harness::decided_in_log(&chat.env);
+    assert_eq!(decided.len(), 1, "{decided:?}");
+    assert_eq!(decided[0].1, "denied");
 }
 
 fn aside() -> Vec<Value> {
@@ -982,7 +980,8 @@ async fn an_ask_in_a_side_question_is_refused() {
     let log = chat.log();
     assert!(log.contains("\"decision\":\"decline\"") && !log.contains("\"accept"));
     let inbox = chat.c.call("inbox.list", json!({})).await;
-    assert_eq!(inbox, json!({ "decided": [], "pending": [] }));
+    assert_eq!(inbox, json!({ "pending": [] }));
+    assert_eq!(crate::harness::decided_in_log(&chat.env), []);
 }
 
 #[tokio::test]
