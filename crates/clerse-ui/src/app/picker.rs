@@ -333,7 +333,12 @@ impl Picker {
             PickAt::Model(i) => {
                 let id = was.and_then(|a| a.models.get(i)).map(|m| &m.id);
                 let models = &new[self.shown].models;
-                PickAt::Model(models.iter().position(|m| Some(&m.id) == id).unwrap_or(0))
+                // From the one row there was before the list came, to the chat's model in it.
+                let own = made
+                    .model
+                    .filter(|_| id.is_none() && made.account == Some(self.shown));
+                let same = models.iter().position(|m| Some(&m.id) == id);
+                PickAt::Model(same.or(own).unwrap_or(0))
             }
             PickAt::Effort => PickAt::Effort,
             PickAt::Level(i) => level(i).map_or(PickAt::Effort, PickAt::Level),

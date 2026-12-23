@@ -256,6 +256,15 @@ fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
     c.apply(c.hit(Hit::Model, 1, on_codex("gpt-6.2-sol")));
     c.apply(UiAction::PickRow(Mod(0)));
     assert_eq!(c.options(1), picked(4, "gpt-6.3-astra", None));
+    // The list comes while it is open: the cursor goes to the chat's model in it.
+    let full = accounts();
+    let last = full[3].models.len() - 1;
+    c.seed(2, picked(4, &full[3].models[last].id, None));
+    c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol")));
+    c.set_accounts(&full);
+    let view = c.picker().unwrap();
+    assert!(last > 0 && view.rows.model == Some(last));
+    assert_eq!(view.cursor, Mod(last));
 }
 
 #[test]
