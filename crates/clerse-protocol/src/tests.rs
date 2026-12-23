@@ -426,6 +426,65 @@ fn thinking_streams_by_stretch_and_is_kept_with_its_place() {
 }
 
 #[test]
+fn a_compaction_is_told_whole_and_kept_with_its_place() {
+    let running = Compaction {
+        text_offset: 3,
+        tools_before: 1,
+        started_at: 5,
+        ..Default::default()
+    };
+    let ev = Event::Compaction {
+        node_id: 1,
+        index: 0,
+        compaction: running.clone(),
+    };
+    let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+    assert_eq!(
+        v,
+        json!({"event": "compaction", "node_id": 1, "index": 0,
+               "compaction": {"text_offset": 3, "tools_before": 1, "started_at": 5}})
+    );
+    assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    let content = NodeContent {
+        compactions: vec![Compaction {
+            finished_at: Some(9),
+            before_tokens: Some(98_000),
+            after_tokens: Some(12_000),
+            ..running
+        }],
+        ..Default::default()
+    };
+    let v = serde_json::to_value(&content).unwrap();
+    assert_eq!(
+        v["compactions"],
+        json!([{"text_offset": 3, "tools_before": 1, "started_at": 5, "finished_at": 9,
+                "before_tokens": 98000, "after_tokens": 12000}])
+    );
+    assert_eq!(serde_json::from_value::<NodeContent>(v).unwrap(), content);
+    let none = serde_json::to_value(NodeContent::default()).unwrap();
+    assert!(none.get("compactions").is_none());
+    // Fields that are missing are no reason to lose the node.
+    let bare: NodeContent = serde_json::from_str(r#"{"compactions":[{}]}"#).unwrap();
+    assert_eq!(bare.compactions, [Compaction::default()]);
+}
+
+#[test]
+fn what_fills_the_window_is_told_while_a_reply_runs() {
+    let ev = Event::ContextFill {
+        node_id: 1,
+        tokens: 38_914,
+    };
+    let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+    assert_eq!(
+        v,
+        json!({"event": "context_fill", "node_id": 1, "tokens": 38914})
+    );
+    assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    let none = serde_json::to_value(NodeContent::default()).unwrap();
+    assert!(none.get("context_tokens").is_none());
+}
+
+#[test]
 fn end_reason_unknown_values_do_not_break_a_node() {
     let c: NodeContent = serde_json::from_str(r#"{"end":"some_future_reason"}"#).unwrap();
     assert_eq!(c.end, Some(EndReason::Unknown));

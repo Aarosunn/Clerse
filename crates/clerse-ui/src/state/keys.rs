@@ -467,9 +467,17 @@ impl Model {
         match key {
             "j" => self.step(1),
             "k" => self.step(-1),
-            "g" if was_g => self.select(self.shown().first().map(|&i| self.nodes[i].id)),
+            "g" if was_g => {
+                if let Some(&i) = self.shown().first() {
+                    self.select_named(self.nodes[i].id);
+                }
+            }
             "g" => self.pending_g = true,
-            "G" => self.select(self.shown().last().map(|&i| self.nodes[i].id)),
+            "G" => {
+                if let Some(&i) = self.shown().last() {
+                    self.select_named(self.nodes[i].id);
+                }
+            }
             // `b` branches from the selected message (btw opens from `+` / the radial).
             "b" => return self.branch(),
             "E" => self.arm_description(),

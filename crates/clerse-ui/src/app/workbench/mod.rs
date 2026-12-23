@@ -250,6 +250,8 @@ pub struct Workbench {
     pub controls: Controls,
     /// The input had the focus when the open popover opened: it gets it back on close.
     pub(crate) refocus_input: bool,
+    /// The text field with the keys, and whether its window has had the colour since it got them.
+    keys_at: Option<(keys_at::Field, bool)>,
     /// The composer's `/` list (C20b): filtered from the input's text, drawn on the composer.
     pub(crate) slash: crate::chat::slash::SlashMenu,
     /// Cached base `/` rows with a monotonic revision id.
@@ -609,6 +611,7 @@ impl Workbench {
             logo_turn: 0,
             parts: Default::default(),
             refocus_input: false,
+            keys_at: None,
             slash: Default::default(),
             slash_rows_cache: None,
             map_drag: None,
@@ -728,6 +731,7 @@ mod attempts;
 mod clicks;
 mod held;
 mod jump;
+mod keys_at;
 pub(crate) use jump::{FlashAt, PendingFlash};
 mod overlays;
 mod parts;
@@ -772,6 +776,7 @@ impl Render for Workbench {
         self.sync_left_slide();
         self.sync_window_flash(cx);
         self.sync_radial(cx);
+        self.settle_keys(window, cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test. The composer field is drawn by its window, which
         // gpui may replay from its cache without painting the field again: its bounds stay

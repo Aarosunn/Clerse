@@ -47,6 +47,43 @@ fn look(c: &ContextCategory) -> (u32, Icon) {
     }
 }
 
+/// What a CLI said of the window after its last full answer.
+#[derive(Clone, Copy)]
+pub(super) enum Since {
+    /// All that fills it.
+    All(u64),
+    /// What the chat takes of it, now that it was summarised.
+    Chat(u64),
+}
+
+/// `u` with what was said since: only the chat grew or shrank, the rest is as it was. `None`: `u` does
+/// not say how much of it the chat was, and that is needed.
+pub(super) fn brought_up(u: &ContextUsage, since: Since) -> Option<ContextUsage> {
+    let mut u = u.clone();
+    let row = |u: &ContextUsage, is: fn(&ContextCategory) -> bool| {
+        u.categories.as_ref()?.iter().position(is)
+    };
+    let chat = row(&u, |c| c.id.as_deref() == Some("messages"));
+    let of_chat = chat.map(|i| u.categories.as_ref().map_or(0, |c| c[i].tokens));
+    let was = u.total_tokens;
+    u.total_tokens = match since {
+        Since::All(now) => now,
+        Since::Chat(now) => was.saturating_sub(of_chat?.checked_sub(now)?),
+    };
+    let moved = |tokens: u64, from: u64, to: u64| tokens.saturating_add(to).saturating_sub(from);
+    let free = row(&u, |c| c.kind == ContextKind::Free);
+    let now = u.total_tokens;
+    if let Some(rows) = &mut u.categories {
+        if let Some(i) = chat {
+            rows[i].tokens = moved(rows[i].tokens, was, now);
+        }
+        if let Some(i) = free {
+            rows[i].tokens = moved(rows[i].tokens, now, was);
+        }
+    }
+    Some(u)
+}
+
 /// The panel for one chat.
 ///
 /// `snapshot` is the daemon's breakdown at the end of the last finished turn; without it the

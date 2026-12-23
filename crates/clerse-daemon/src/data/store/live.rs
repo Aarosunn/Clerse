@@ -24,6 +24,8 @@ pub(super) struct LiveText {
     pub(super) text: Option<String>,
     /// The open stretch of thinking, and its index in `NodeContent::thinking`.
     pub(super) thinking: Option<(usize, Thinking)>,
+    /// `NodeContent::context_tokens`.
+    pub(super) context_tokens: Option<u64>,
 }
 
 /// A node as it should have been saved (the disk is full, say), and why it was not, for the user.
@@ -53,6 +55,7 @@ impl Store {
                 unsaved: Some(u),
                 text: None,
                 thinking: None,
+                context_tokens: None,
             } => save_node_on(db, &u.node).is_err(),
             _ => true,
         });
@@ -79,6 +82,11 @@ impl Store {
             Some((i, open)) if *i == index => open.text.push_str(delta),
             other => *other = Some((index, whole.clone())),
         }
+    }
+
+    /// [`Self::append_live_text`] for what fills the context window after node `id`'s last call.
+    pub fn set_live_context(&self, id: NodeId, tokens: u64) {
+        self.live().entry(id).or_default().context_tokens = Some(tokens);
     }
 
     /// [`Self::append_live_text`] for running btw `id`.
@@ -166,6 +174,9 @@ impl Store {
             }
             if let Some(t) = &live.text {
                 n.content.text.clone_from(t);
+            }
+            if live.context_tokens.is_some() {
+                n.content.context_tokens = live.context_tokens;
             }
             if let Some((i, open)) = &live.thinking {
                 n.content.thinking.truncate(*i);

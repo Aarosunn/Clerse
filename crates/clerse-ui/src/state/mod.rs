@@ -342,6 +342,10 @@ pub struct Model {
     /// (`select`: j/k, a click) drops it, and moving onto a streaming reply never sets it, so
     /// that move only scrolls to the reply.
     pub followed: Option<NodeId>,
+    /// The selection was moved to this message because it was asked for: Up / Down, a card. The view
+    /// takes it and scrolls there. Any other move to another window only goes to that chat, which
+    /// stands as it was left.
+    pub named: Option<NodeId>,
     /// The chat closed last while the selection was in it: once it is gone the camera goes to the
     /// chat the selection went to. Closing any other chat leaves the camera where it is.
     pub left: Option<NodeId>,
@@ -651,6 +655,7 @@ impl Model {
             places: RefCell::default(),
             selected: None,
             followed: None,
+            named: None,
             left: None,
             mode: Mode::Normal,
             view: View::Canvas,
@@ -1196,6 +1201,7 @@ pub mod no_daemon;
 mod notes;
 mod picked_mode;
 mod send;
+pub(crate) use send::inherited_options;
 pub mod shells;
 pub mod side_windows;
 mod start;

@@ -636,6 +636,8 @@ impl Attempt<'_> {
                 DriverEvent::TurnEnd(end) => break Ok(end),
                 // A btw shows its answer only.
                 DriverEvent::Thinking(_)
+                | DriverEvent::Compaction(_)
+                | DriverEvent::Filled(_)
                 | DriverEvent::Agent(_)
                 | DriverEvent::Commands(_)
                 | DriverEvent::Plan(_)

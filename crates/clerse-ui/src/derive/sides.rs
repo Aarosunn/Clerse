@@ -17,14 +17,6 @@ use crate::state::side_windows::{SideId, SideKey, SideKind, SideTabs};
 /// Every list, by whose it is.
 pub type Sides = HashMap<SideKey, Vec<Entry>>;
 
-/// The agents window with the colour, as [`views_window::Selected`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SideSel {
-    pub key: SideKey,
-    /// The chat or branch window selected then; it takes the colour back when another is.
-    pub over: Option<WinId>,
-}
-
 /// The lists of chats `roots`, each in the order it is shown: what wants the user first, and right
 /// under each agent those it started. `d` has the windows' items already.
 pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>) -> Sides {
@@ -156,7 +148,7 @@ pub(super) fn window(
             mark: e.mark,
         })
     };
-    let lit = (ctx.ui.side_sel).is_some_and(|s| s.key == key && s.over == ctx.selected_win);
+    let lit = ctx.ui.lit_over(ctx.selected_win) == Some(LitOn::Side(key));
     Some(Win {
         section: owner.section,
         // What runs in the background is no turn.
@@ -472,6 +464,7 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
         context_base: None,
         context: context_data(None, None, 0, CONTEXT_MAX as u64, &model).into(),
         model,
+        effort: String::new(),
     }
 }
 
