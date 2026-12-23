@@ -342,6 +342,22 @@ fn a_card_that_a_rule_raised_says_whose_and_offers_no_always() {
         let keys: String = card.options.iter().map(|o| o.key.as_str()).collect();
         assert_eq!(keys, "yndr");
     }
+    let mut req = request(
+        "r1",
+        1,
+        4,
+        "Bash",
+        json!({"command": "touch a && python3 x.py"}),
+    );
+    req.allow = clerse_protocol::Allow::Once;
+    req.ask_rule = Some(clerse_protocol::RuleSource::Unnamed);
+    assert_eq!(
+        ask_card(req).details,
+        [
+            "asks because: a part of this command is on an ask list or needs a yes of its own \
+          (Claude does not say which), even if Bash is always allowed"
+        ]
+    );
 }
 
 #[test]

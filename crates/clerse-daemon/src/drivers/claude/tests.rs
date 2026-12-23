@@ -826,7 +826,13 @@ fn in_short(evs: &[DriverEvent]) -> String {
 
 /// Every recording, with what it has to say. The right side was read off the recordings, not
 /// printed by the code under test.
-const TOLD: [(&str, &str); 43] = [
+const TOLD: [(&str, &str); 44] = [
+    (
+        "ask_rule",
+        "opened model Bash ask done start text end completed opened model Bash ask done start text end \
+         completed opened model Bash done start text end completed opened model Bash ask done start \
+         text end completed opened model thinking end Bash done start text end completed",
+    ),
     (
         "agent_background",
         "opened model thinking end Agent agent background done agent start text end completed agent \

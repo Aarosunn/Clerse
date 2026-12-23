@@ -582,10 +582,10 @@ fn can_use_tool_says_if_it_needs_the_user_and_which_agent_asks() {
     }
 }
 
-/// Only the type `rule` is one. Recorded: `projectSettings`, with these parts (CLI 2.1.356).
+/// Recorded: the type `rule` with `projectSettings`, and `subcommandResults` (CLI 2.1.356).
 #[test]
-fn an_ask_rule_says_whose_it_is_and_nothing_else_is_one() {
-    let read = |why: Value| {
+fn an_ask_rule_is_read_wherever_the_cli_says_that_one_asks() {
+    let read = |why: &Value| {
         let mut line = json!({"type": "control_request", "request_id": "r", "request":
             {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}});
         let request = line["request"].as_object_mut().unwrap();
@@ -605,19 +605,32 @@ fn an_ask_rule_says_whose_it_is_and_nothing_else_is_one() {
         ("policySettings", RuleSource::Managed),
         ("mcpServerPolicy", RuleSource::Other),
     ] {
-        let rule = json!({"decision_reason_type": "rule", "decision_reason_rule_source": word,
-            "server_policy_ask_only": false});
-        assert_eq!(read(rule), Some(source), "{word}");
+        for rule in [
+            json!({"decision_reason_type": "rule", "decision_reason_rule_source": word,
+                "server_policy_ask_only": false}),
+            json!({"decision_reason_type": "subcommandResults", "ask_rule_source": word}),
+            json!({"decision_reason_type": "other", "ask_rule_source": word}),
+        ] {
+            assert_eq!(read(&rule), Some(source), "{rule}");
+        }
     }
-    let unsaid = json!({"decision_reason_type": "rule"});
-    assert_eq!(read(unsaid), Some(RuleSource::Other));
-    assert_eq!(read(json!({})), None);
-    for other in ["asyncAgent", "other", "subcommandResults", "someday"] {
-        assert_eq!(
-            read(json!({"decision_reason_type": other})),
-            None,
-            "{other}"
-        );
+    for unsaid in [
+        json!({"decision_reason_type": "rule"}),
+        json!({"decision_reason_type": "other", "matched_ask_rule": true}),
+        json!({"matched_ask_rule": "Bash(python3 *)"}),
+    ] {
+        assert_eq!(read(&unsaid), Some(RuleSource::Other), "{unsaid}");
+    }
+    let parts = json!({"decision_reason_type": "subcommandResults"});
+    assert_eq!(read(&parts), Some(RuleSource::Unnamed));
+    for none in [
+        json!({}),
+        json!({"matched_ask_rule": false}),
+        json!({"decision_reason_type": "asyncAgent"}),
+        json!({"decision_reason_type": "other"}),
+        json!({"decision_reason_type": "someday"}),
+    ] {
+        assert_eq!(read(&none), None, "{none}");
     }
 }
 

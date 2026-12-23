@@ -4,9 +4,7 @@ use crate::harness::{
     Client, Env, ask_line, clerse_now, delta_line, init_line, perm_of, result_line, spawns,
     text_start_line, tool_result_line, tool_use_line, wire_code,
 };
-use clerse_protocol::{
-    Allow, EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome, RuleSource,
-};
+use clerse_protocol::{Allow, EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -251,36 +249,50 @@ async fn allow_always_is_never_remembered_for_questions() {
     }
 }
 
-/// The requests of this turn are real ones, only their ids are ours (recorded, CLI 2.1.353 to 2.1.356).
-/// The project's settings had `"ask": ["Bash(python3 *)"]`: that one is a card although Bash is always
-/// allowed by then, and the tool stays allowed for what comes after it.
+/// What the real CLI asked in the recording `name`, in its order.
+fn recorded_asks(name: &str) -> Vec<Value> {
+    let path = format!(
+        "{}/../../dev/fixtures/claude/{name}.ndjson",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let lines = std::fs::read_to_string(path).unwrap();
+    let lines = lines.lines().map(|l| serde_json::from_str(l).unwrap());
+    lines
+        .filter(|l: &Value| l["type"] == "control_request")
+        .map(|mut l| l["request"].take())
+        .collect()
+}
+
+/// Real requests, only their ids are ours. The project's settings had `"ask": ["Bash(python3 *)"]`:
+/// python3 alone and as a part of a command is a card each time, although Bash is always allowed by
+/// then, and the tool stays allowed for what comes after.
 #[tokio::test]
 async fn an_ask_rule_of_the_settings_makes_a_card_for_a_tool_always_allowed() {
-    let ask = |id: &str, request: &str| {
-        let mut request: Value = serde_json::from_str(request).unwrap();
+    let ask = |id: &str, mut request: Value| {
         request["tool_use_id"] = json!(id);
         json!({"type": "control_request", "request_id": id, "request": request}).to_string()
     };
-    let env = Env::synthetic(&[
-        init_line(),
-        tool_use_line("t1"),
-        ask(
-            "t1",
-            r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"sh check.sh","description":"Run check.sh once in the demo directory"},"description":"Run check.sh once in the demo directory","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"sh check.sh"}],"behavior":"allow","destination":"localSettings"}],"decision_reason":"This command requires approval","decision_reason_type":"other"}"#,
-        ),
-        tool_use_line("t2"),
-        ask(
-            "t2",
-            r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"python3 -c print(6*7)","description":"Run the python3 -c print(6*7) command as written"},"description":"Run the python3 -c print(6*7) command as written","decision_reason_type":"rule","decision_reason_rule_source":"projectSettings","server_policy_ask_only":false}"#,
-        ),
-        tool_use_line("t3"),
-        ask(
-            "t3",
-            r#"{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"git rev-parse --is-inside-work-tree 2>&1; rtk git branch --show-current 2>&1","description":"Check whether project is a git repo"},"description":"Check whether project is a git repo","permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"rtk git *"}],"behavior":"allow","destination":"localSettings"}],"decision_reason_type":"subcommandResults"}"#,
-        ),
-        result_line("done"),
-    ])
-    .await;
+    // Recorded, CLI 2.1.355.
+    let usual = json!({"subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash",
+        "input": {"command": "sh check.sh", "description": "Run check.sh once in the demo directory"},
+        "description": "Run check.sh once in the demo directory",
+        "permission_suggestions": [{"type": "addRules",
+            "rules": [{"toolName": "Bash", "ruleContent": "sh check.sh"}],
+            "behavior": "allow", "destination": "localSettings"}],
+        "decision_reason": "This command requires approval", "decision_reason_type": "other"});
+    let [alone, after_touch, in_a_pipe] = recorded_asks("ask_rule").try_into().unwrap();
+    let mut lines = vec![init_line()];
+    for (id, request) in [
+        ("t1", usual.clone()),
+        ("t2", alone),
+        ("t3", after_touch),
+        ("t4", in_a_pipe),
+        ("t5", usual),
+    ] {
+        lines.extend([tool_use_line(id), ask(id, request)]);
+    }
+    lines.push(result_line("done"));
+    let env = Env::synthetic(&lines).await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     c.call("turn.send", json!({"node_id": root, "prompt": "go"}))
@@ -293,16 +305,20 @@ async fn an_ask_rule_of_the_settings_makes_a_card_for_a_tool_always_allowed() {
         .await;
     assert_eq!(c.resolved().await, (true, "allowed always".into()));
 
-    let by_rule = c.control_request().await;
-    assert_eq!(by_rule.input["command"], "python3 -c print(6*7)");
-    assert_eq!(
-        (by_rule.allow, by_rule.ask_rule),
-        (Allow::Once, Some(RuleSource::Project))
-    );
-    assert_eq!(by_rule.details, [""; 0]);
-    c.call("permission.respond", always(&by_rule.request_id))
-        .await;
-    assert_eq!(c.resolved().await, (true, "allowed".into()));
+    for (command, whose) in [
+        ("python3 -c 'print(1)'", "project"),
+        ("touch a.txt && python3 -c 'print(1)'", "unnamed"),
+        ("echo hi | python3 -c 'print(2)'", "unnamed"),
+    ] {
+        let by_rule = c.control_request().await;
+        assert_eq!(by_rule.input["command"], command);
+        assert_eq!(by_rule.allow, Allow::Once, "{command}");
+        assert_eq!(json!(by_rule.ask_rule), whose, "{command}");
+        assert_eq!(by_rule.details, [""; 0]);
+        c.call("permission.respond", always(&by_rule.request_id))
+            .await;
+        assert_eq!(c.resolved().await, (true, "allowed".into()));
+    }
 
     let after = c
         .wait_event(|e| {
