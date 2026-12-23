@@ -18,6 +18,7 @@ import threading
 import time
 from pathlib import Path
 
+from fixture import reply, shells, word_pieces
 from proc_cpu import CLK, cpu_ticks
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/claude"
@@ -75,34 +76,8 @@ class Client:
                 return reply
 
 
-def text_fixture():
-    def piece(event):
-        return {"type": "stream_event", "event": event, "parent_tool_use_id": None}
-
-    words = [f"word {n} of a reply that says nothing. " for n in range(40)]
-    yield {"type": "system", "subtype": "init", "session_id": "s", "model": "m"}
-    yield piece({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
-    for w in words:
-        yield piece({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": w}})
-    yield {"type": "assistant", "parent_tool_use_id": None,
-           "message": {"model": "m", "content": [{"type": "text", "text": "".join(words)}]}}
-    yield {"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "s"}
-
-
-def shell_fixture(output):
-    yield {"type": "system", "subtype": "init", "session_id": "s", "model": "m"}
-    yield {"type": "assistant", "parent_tool_use_id": None, "session_id": "s", "message": {"content": [
-        {"type": "tool_use", "id": "toolu_b", "name": "Bash", "input": {"command": "run b", "run_in_background": True}}]}}
-    yield {"type": "system", "subtype": "task_started", "task_id": "b", "tool_use_id": "toolu_b", "description": "Wait",
-           "is_backgrounded": True, "task_type": "local_bash"}
-    yield {"type": "user", "parent_tool_use_id": None, "session_id": "s", "message": {"role": "user", "content": [
-        {"type": "tool_result", "tool_use_id": "toolu_b", "is_error": False, "content": "Command running in background"}]},
-        "tool_use_result": {"backgroundTaskId": "b", "backgroundOutputPath": output}}
-    yield {"type": "result", "subtype": "success", "is_error": False, "result": "started", "session_id": "s"}
-
-
 def seed(work, chats):
-    Path(work, "text.ndjson").write_text("".join(json.dumps(line) + "\n" for line in text_fixture()))
+    Path(work, "text.ndjson").write_text("".join(json.dumps(line) + "\n" for line in reply(word_pieces(40))))
     Path(work, "play.sh").write_text(f"export FAKE_CLAUDE_FIXTURE='{work}/text.ndjson'\n")
     first = Client(f"{work}/clerse.sock")
     first.call("project.add", path=f"{work}/project")
@@ -145,10 +120,8 @@ class Soak:
         self.took = 0
         self.hung = False
         self.titles, self.shown = [], -1
-        self.write("text", text_fixture())
-        output = self.work / "tasks/b.output"
-        output.write_text("said by b\n")
-        self.write("shells", shell_fixture(str(output)))
+        self.write("text", reply(word_pieces(40)))
+        self.write("shells", shells(self.work / "tasks", ["b"]))
         self.plays("text", True)
         self.first = self.last
         self.c.turn(self.first, "the first chat")

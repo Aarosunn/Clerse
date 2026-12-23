@@ -78,7 +78,7 @@ live_init "$out" $real || exit 1
 mkdir -p "$live_out/break"
 printf 'case,round,status,detail,shot\n' >"$live_out/break.csv"
 : >"$live_work/sent.txt"
-python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
+python3 "$root/dev/scripts/lib/fixture.py" reply "$live_work/stream.ndjson"
 fake_bin=$live_bin/clerse-fake-claude
 real_bin=${CLERSE_CLAUDE_BIN}
 trap 'live_stop' EXIT

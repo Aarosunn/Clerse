@@ -14,7 +14,7 @@ out=${1:?usage: crowd.sh <out-dir>}
 source "$root/dev/scripts/lib/live.sh"
 live_init "$out" || exit 1
 trap live_end EXIT
-python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
+python3 "$root/dev/scripts/lib/fixture.py" reply "$live_work/stream.ndjson"
 head -n 30 "$live_work/stream.ndjson" >"$live_work/dies.ndjson"
 cat >"$live_work/claude.sh" <<SH
 #!/bin/sh

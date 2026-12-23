@@ -88,7 +88,7 @@ case "$scenario" in
     ;;
 
   stream)
-    python3 "$perf_py" gen-stream "$work/stream.ndjson"
+    python3 "$root/dev/scripts/lib/fixture.py" reply "$work/stream.ndjson"
     export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
     export FAKE_CLAUDE_DELAY_MS=10
     start_daemon
@@ -112,7 +112,7 @@ case "$scenario" in
     ;;
 
   drag)
-    python3 "$perf_py" gen-stream "$work/stream.ndjson"
+    python3 "$root/dev/scripts/lib/fixture.py" reply "$work/stream.ndjson"
     export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
     export FAKE_CLAUDE_DELAY_MS=0
     start_daemon
@@ -138,7 +138,7 @@ case "$scenario" in
     ;;
 
   zoom)
-    python3 "$perf_py" gen-stream "$work/stream.ndjson"
+    python3 "$root/dev/scripts/lib/fixture.py" reply "$work/stream.ndjson"
     export FAKE_CLAUDE_FIXTURE="$work/stream.ndjson"
     export FAKE_CLAUDE_DELAY_MS=0
     start_daemon

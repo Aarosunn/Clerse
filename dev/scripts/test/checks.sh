@@ -15,6 +15,8 @@
 #   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
 #   budget     lib/realrun.py budget, the one owner of the $50 rule: what is left, a reserve that could pass it, a full or
 #              broken ledger
+#   fixture    lib/fixture.py, the one maker of the fake's turns: a reply streams the text its result says, word by word
+#              when asked, and a shells turn starts each command it names with the output it says
 #   ocr        lib/names.sh ocr_text, the one OCR recipe: it reads the crop it is given, and only that
 # Exits 1 when a check did not see its fault.
 set -uo pipefail
@@ -27,7 +29,7 @@ is() {
 }
 session() {
   live_init "$top/$1" || exit 1
-  python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
+  python3 "$root/dev/scripts/lib/fixture.py" reply "$live_work/stream.ndjson"
   printf '#!/bin/sh\n%s\nexec "%s" "$@"\n' "${2:-}" "$live_bin/clerse-fake-claude" >"$live_work/claude.sh"
   chmod +x "$live_work/claude.sh"
   export CLERSE_CLAUDE_BIN=$live_work/claude.sh FAKE_CLAUDE_FIXTURE=$live_work/stream.ndjson FAKE_CLAUDE_DELAY_MS=20
@@ -150,6 +152,14 @@ printf 'date,test,model,total_cost_usd\nd,t,haiku,50\n' >"$ledger"
 is "budget: nothing left" "$(budget)" " 1"
 printf 'date,test,model,total_cost_usd\nd,t,haiku,1' >"$ledger"
 is "budget: a cut ledger" "$(budget)" " 1"
+fixture() { python3 "$root/dev/scripts/lib/fixture.py" "$@" && jq -sc "$jq_says" "${2:?}"; }
+jq_says='{pieces: [.[] | .event.delta.text? // empty] | length, whole: ([.[] | .event.delta.text? // empty] | add) == (.[-1].result),
+  started: [.[] | select(.subtype == "task_started") | .task_id], end: .[-1].type}'
+is "fixture: a reply" "$(fixture reply "$top/reply.ndjson")" '{"pieces":800,"whole":true,"started":[],"end":"result"}'
+is "fixture: a reply of words" "$(fixture reply "$top/reply.ndjson" --words 3)" '{"pieces":3,"whole":true,"started":[],"end":"result"}'
+is "fixture: shells" "$(fixture shells "$top/shells.ndjson" "$top/tasks" b1 b2)" \
+  '{"pieces":0,"whole":false,"started":["b1","b2"],"end":"result"}'
+is "fixture: what a shell says" "$(cat "$top/tasks/b2.output")" "said by b2"
 picture=$top/ocr.png
 magick -size 400x120 xc:'#1c1c1c' -font "$root/crates/clerse-ui/theme/assets/fonts/Geist-Bold.ttf" -fill '#e8e8e8' \
   -pointsize 28 -annotate +12+50 'Views 2 done' -annotate +12+95 'Read 2 files' "$picture"
