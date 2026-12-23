@@ -336,7 +336,7 @@ async fn a_moved_chat_tells_what_was_done_and_takes_no_model_along() {
     let nodes = c.nodes(pid).await;
     let content = |id: i64| &nodes.iter().find(|n| n.id == id).unwrap().content;
     assert_eq!(content(a1).replayed, None);
-    assert_eq!(content(a2).replayed, Some(Replayed { left_out: 0 }));
+    assert_eq!(content(a2).replayed, Some(Replayed::default()));
     assert!(!content(a2).resume_fallback, "nothing was lost");
     assert_eq!(content(u2).permission_mode, Some(PermissionMode::Bypass));
     let a3 = c.turn(a2, "three").await;
@@ -412,7 +412,7 @@ async fn a_message_asked_again_runs_on_what_the_resend_names() {
         (Some(a1), Some(u2))
     );
     assert!(node(u2).content.replaced && !node(a3).content.replaced);
-    assert_eq!(node(a4).content.replayed, Some(Replayed { left_out: 0 }));
+    assert_eq!(node(a4).content.replayed, Some(Replayed::default()));
 
     let (u5, _) = c.resent(json!({"node_id": u2, "model": "haiku"})).await;
     let (u6, _) = c.resent(json!({"node_id": u2})).await;

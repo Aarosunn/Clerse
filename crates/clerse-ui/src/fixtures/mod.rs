@@ -200,6 +200,7 @@ pub const MENU: &[&str] = &[
     "hub-waiting-long",
     "hub-waiting-long-all",
     "hub-waiting-question",
+    "hub-waiting-folder",
     "hub-waiting-files",
     "hub-waiting-change",
     "hub-waiting-keys",

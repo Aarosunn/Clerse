@@ -79,6 +79,7 @@ impl Model {
             Call::AllowRuleList {},
             Call::FolderList {},
             Call::ShellRunning {},
+            Call::AgentWaiting {},
             Call::SettingsGet {
                 scope: "global".into(),
                 key: ON_TIMEOUT.into(),
@@ -126,6 +127,7 @@ impl Model {
             collections: self.collections.clone(),
             nodes,
             pending: self.permissions.clone(),
+            folder_waits: self.folder_waits.clone(),
             timeout_secs: self.timeout_secs,
             model: self.model_name.clone(),
             connected: !self.is_away(),
@@ -271,9 +273,9 @@ impl Model {
                 self.pick_folder = true;
                 vec![]
             }
-            Action::RestartDaemon => {
+            Action::RestartDaemon(press) => {
                 if let Some(no) = &mut self.unreachable
-                    && let Some(press) = no.offers()
+                    && no.offers() == Some(press)
                 {
                     no.pressed(press);
                     self.pressed = Some(press);
@@ -388,6 +390,7 @@ impl Model {
                 | Call::DaemonStop { .. }
                 | Call::AgentList { .. }
                 | Call::AgentNodes { .. }
+                | Call::AgentWaiting { .. }
                 | Call::ShellList { .. }
                 | Call::ShellRunning { .. }
                 | Call::ShellOutput { .. }
