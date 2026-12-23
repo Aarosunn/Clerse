@@ -537,6 +537,34 @@ async fn agents_that_do_not_stop_end_with_their_process() {
     assert!(scripts[1].stdin.try_recv().is_err() && scripts[2].stdin.try_recv().is_err());
 }
 
+/// Between an agent's end and the turn with its report nothing else runs: an update would stop the
+/// daemon there.
+#[tokio::test(start_paused = true)]
+async fn a_report_that_is_due_counts_as_work() {
+    let (_dir, app) = app(&[]);
+    let (session, script) = script::session(1);
+    let due = session.report_due.clone();
+    due.store(true, Ordering::SeqCst);
+    let whose = Parked {
+        tip: 1,
+        project_id: 1,
+        chat_root: 1,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(&app, whose, live(&app, session));
+    until(|| app.work().agents == 1).await;
+    // It did not come, or came and is over.
+    due.store(false, Ordering::SeqCst);
+    let said = DriverEvent::OwnTurn { cost: None };
+    script.says.send(said).unwrap();
+    until(|| !app.work().any()).await;
+    due.store(true, Ordering::SeqCst);
+    script.says.send(started("a")).unwrap();
+    until(|| app.work().agents == 1).await;
+    drop(script);
+    until(|| !app.work().any()).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_budget_applies_when_the_last_task_ends() {
     let (_dir, app) = app(&[("live_memory_mb", 0)]);

@@ -177,6 +177,12 @@ impl Talk {
         self.translator.agents_open() || self.translator.report_comes()
     }
 
+    /// The turn with an agent's report is to come, or has come and nobody has heard of it.
+    pub(super) fn report_due(&self) -> bool {
+        let woken = |e: &DriverEvent| matches!(e, DriverEvent::Woken(_));
+        self.translator.report_comes() || self.events.iter().any(woken)
+    }
+
     /// Between turns it ends the agents that work, and the CLI says that at once, without a turn (recorded
     /// 2026-12-22, CLI 2.1.356).
     pub(super) fn interrupt(&mut self, now: Instant) -> Stop {

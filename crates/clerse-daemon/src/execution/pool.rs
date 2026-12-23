@@ -544,6 +544,7 @@ async fn watch(
     let mut worked = false;
     loop {
         agents_by = agents_by.filter(|_| agents_need(&live));
+        (live.running).report_due(live.woken.is_some() || live.session.report_due());
         has_agents.store(agents_need(&live), Ordering::Relaxed);
         let works = busy.is() || has_agents.load(Ordering::Relaxed);
         if worked && !works {
@@ -636,7 +637,10 @@ async fn watch(
                     session.answer(verdict);
                 }
             }
-            said = session.next() => match said {
+            said = session.next() => {
+                let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
+                running.report_due(wakes || session.report_due());
+                match said {
                 Ok(DriverEvent::SelfTurn) => {
                     self_turn(session);
                     break;
@@ -690,6 +694,7 @@ async fn watch(
                 }
                 Ok(_) => {} // about a turn that is over
                 Err(_) => break,
+                }
             }
         }
     }

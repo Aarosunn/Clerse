@@ -109,6 +109,10 @@ pub(crate) trait Session {
     fn agents_open(&self) -> bool {
         false
     }
+    /// Has an agent just ended, and is the CLI's turn with its report still to come?
+    fn report_due(&self) -> bool {
+        false
+    }
     /// Ends one task in the background, by the CLI's id for it; [`DriverEvent::Background`] says when.
     /// It may have ended already.
     fn stop_task(&mut self, task: &str);
@@ -411,6 +415,10 @@ impl AnySession {
 
     pub(crate) fn agents_open(&self) -> bool {
         each!(self, s => s.agents_open())
+    }
+
+    pub(crate) fn report_due(&self) -> bool {
+        each!(self, s => s.report_due())
     }
 
     pub(crate) fn stop_task(&mut self, task: &str) {

@@ -340,6 +340,10 @@ impl Session for ClaudeSession {
         self.talk.agents_open()
     }
 
+    fn report_due(&self) -> bool {
+        self.talk.report_due()
+    }
+
     fn stop_task(&mut self, task: &str) {
         self.live.write(lines::stop_task_line(task));
     }

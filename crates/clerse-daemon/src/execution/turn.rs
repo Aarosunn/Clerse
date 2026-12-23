@@ -429,6 +429,8 @@ impl Turn {
                     break if failed { Left::Spent } else { Left::Free };
                 }
                 said = session.next() => {
+                    let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
+                    self.running.report_due(wakes || session.report_due());
                     let stopping = stop_by.is_some();
                     let mut ev = match said {
                         Ok(ev) => ev,
