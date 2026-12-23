@@ -13,7 +13,7 @@ personal is left. What is dropped is listed in dev/fixtures/codex/README.md.
 import json, os, pathlib, re, socket, sys
 
 OUT = pathlib.Path(__file__).resolve().parents[2] / "fixtures" / "codex"
-NAMES = {  # raw name -> fixture
+NAMES = {
     "t1": "models-limits",
     "turns": "approvals-edit",
     "t4-t6": "subagent-question",
@@ -22,11 +22,11 @@ NAMES = {  # raw name -> fixture
     "resume-badmodel": "resume-badmodel",
     "background-terminals": "background-terminals",
 }
-DROP = {  # methods the driver ignores and that echo the account, its config or moderation data
+DROP = {
     "account/updated", "config/read", "mcpServer/startupStatus/updated", "remoteControl/status/changed",
     "skills/changed", "thread/readState/changed", "turn/moderationMetadata",
 }
-DROP_KEYS = {  # inside messages we keep: account state, content hashes, OpenAI's own prompt text
+DROP_KEYS = {
     "accountId", "availableAccessPrograms", "developer_instructions", "itemsRevision",
     "credits", "daybreakEnabled", "daybreakProgramPropagationEnrolled", "gitInfo", "individualLimit", "ordinaryUsageAllowed", "planType",
     "rateLimitReachedType", "rateLimitResetCredits", "rateLimitUpsell", "spendControlReached",
@@ -34,7 +34,7 @@ DROP_KEYS = {  # inside messages we keep: account state, content hashes, OpenAI'
 PROJECT = "/tmp/clerse-fixture"
 RAW_PROJECT = re.compile(r"/home/user/[\w./-]*?/tmp/CAP\b")
 PROBE_FOLDER = re.compile(r"/tmp/clerse-probe-\w+")
-PROBE_TAG = re.compile(r"(?<=: )(ends|stop|left|gone)[0-9a-f]{8}\b")  # by it the recorder found its commands
+PROBE_TAG = re.compile(r"(?<=: )(ends|stop|left|gone)[0-9a-f]{8}\b")
 HOME = re.compile(r"/(?:home|Users)/[\w.-]+")
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 RAW_ID = re.compile(rf"(?!0{{8}}-0000-)\b{UUID}\b|(?<=\bmsg_)(?!0{{6}})[0-9a-f]{{16,}}\b")
@@ -64,7 +64,6 @@ def clean(value):
 
 
 def number_ids(raw, last):
-    """`raw` with a number for each real id, from `last` + 1 on: the same id is the same number."""
     numbers = {}
 
     def number(m):
@@ -75,7 +74,6 @@ def number_ids(raw, last):
 
 
 def last_number(but):
-    """The highest one in the fixtures that are not named in `but`."""
     texts = [p.read_text() for p in OUT.glob("*.jsonl") if p.name not in but]
     return max((int(a or b) for t in texts for a, b in NUMBER.findall(t)), default=0)
 

@@ -23,7 +23,6 @@ def say(*words):
 
 
 def ordered(line):
-    """What to do at this call: "before", "after" or nothing."""
     try:
         method, when = open(order).read().split()
     except (OSError, ValueError):
@@ -58,7 +57,7 @@ class Link:
                 if when != "before":
                     self.daemon.sendall(line)
                 if when == "after":
-                    time.sleep(0.5)  # it does it
+                    time.sleep(0.5)
                 if when:
                     break
         self.close()

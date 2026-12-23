@@ -66,7 +66,6 @@ def check_usage_limit_text(text: str | None) -> bool:
 
 
 def raise_on_usage_limit(node: dict[str, Any]) -> None:
-    """Raises UsageLimitError when `node` ended because the account's limit is reached."""
     content = node.get("content", {})
     if node.get("status") == "error" and (
         content.get("end") == "rate_limited"
@@ -194,7 +193,6 @@ class DaemonClient:
                 if on_control_request is not None:
                     on_control_request(ev)
                 else:
-                    # Default backstop: deny so nothing hangs or writes unexpectedly.
                     self.call(
                         "permission.respond",
                         {"request_id": ev["request_id"], "decision": "deny", "message": "default deny"},
@@ -281,7 +279,7 @@ class DaemonHarness:
             self.sock_path.unlink()
         env = os.environ.copy()
         env["CLERSE_CLAUDE_BIN"] = str(self.claude_bin)
-        env["CLERSE_CODEX_BIN"] = "none"  # or the daemon gives the one on this computer an account
+        env["CLERSE_CODEX_BIN"] = "none"
         env["CLERSE_AGY_BIN"] = "none"
         env["CLERSE_SOCKET"] = str(self.sock_path)
         env["CLERSE_DATA_DIR"] = str(self.data_dir)
@@ -302,7 +300,6 @@ class DaemonHarness:
             if self.sock_path.exists():
                 try:
                     self.client = DaemonClient(self.sock_path)
-                    # A global/claude_bin setting would run claude without the wrapper's cap.
                     bin_set = self.client.call("settings.get", {"scope": "global", "key": "claude_bin"})
                     if bin_set is not None:
                         raise RuntimeError(

@@ -16,7 +16,6 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 state_file=${OBSERVE_STATE_FILE:-${XDG_RUNTIME_DIR:-/tmp}/clerse-observe.current}
 
-# Global session state read by the EXIT trap (cannot be local to cmd_run under set -u).
 _obs_cleaned=0
 _obs_out_dir=""
 _obs_ui_pid=""
@@ -831,7 +830,6 @@ cmd_run() {
     [ "$_obs_cleaned" = "0" ] || return 0
     _obs_cleaned=1
 
-    # Stop app first if still alive (e.g. Ctrl-C) so FrameStats::drop flushes frames.log.
     if [ -n "$_obs_ui_pid" ] && kill -0 "$_obs_ui_pid" 2>/dev/null; then
       kill -TERM "$_obs_ui_pid" 2>/dev/null || true
       local i
@@ -876,7 +874,6 @@ cmd_run() {
     export CLERSE_TRANSCRIPTS_DIR="$sb/transcripts"
     export CLERSE_TASKS_DIR="$sb/tasks"
     export CLERSE_CLAUDE_BIN="$fake_bin"
-    # No Codex: the daemon would give the one on this computer an account.
     export CLERSE_CODEX_BIN=none
     export CLERSE_AGY_BIN=none
     export FAKE_CLAUDE_DELAY_MS=${FAKE_CLAUDE_DELAY_MS:-40}

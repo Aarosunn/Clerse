@@ -2,27 +2,19 @@
 """Sampler and process counter for dev/scripts/lib/live.sh (functional passes of the real window).
 
   live-sampler.py run <out-dir> <work-dir> [interval-s]
-      every <interval-s> (default 10) appends a row to <out-dir>/samples.csv:
-        time (unix s), ui_rss_kb, daemon_rss_kb, ui_cpu_pct, claude_procs, state
-      (claude_procs: as `count` below)
-      reads the pids from <work-dir>/ui.pid and <work-dir>/daemon.pid (the files live.sh keeps current;
-      a pid file that is missing or empty means "not started yet" or "stopped on purpose": no check).
-      Every sample also captures the screen to <work-dir>/last.png (the one before it stays as
-      last-good.png). A pid that was alive and is gone (or a zombie) is a crash: the sampler copies the
-      two shots and the logs to <out-dir>/crash/, writes <out-dir>/FAILED with what died and when, keeps
-      sampling (so soak.md still has numbers) and does not report the same death twice.
-      Stops when <work-dir>/sampler.stop exists, after a last look at both.
+      every <interval-s> (default 10) a row in <out-dir>/samples.csv and the screen in <work-dir>/last.png, for the
+      pids in <work-dir>/ui.pid and daemon.pid (missing or empty: no check), until <work-dir>/sampler.stop exists and
+      both were looked at once more. A pid that is gone, or a zombie, is a crash: the last two shots and the logs go to
+      <out-dir>/crash/, a line to <out-dir>/FAILED, once for each death; it goes on sampling.
   live-sampler.py count <work-dir>
-      prints how many processes the session's daemon has started that run now: its CLIs and what those
-      started. Not the daemon's guard.
+      how many processes the session's daemon has started that run: its CLIs and what those started, not its guard.
   live-sampler.py left <work-dir>
-      the same and the guard, one pid per line with its command line (for the leftover report).
+      the same and the guard, one pid a line with its command line.
   live-sampler.py note <work-dir>
-      keeps in <work-dir>/tree what stands under the daemon now, for `left` once the daemon is gone.
+      keeps in <work-dir>/tree what stands under the daemon, for `left` once the daemon is gone.
 
-What belongs to a session: live.sh starts the daemon and the app with LIVE_SESSION=<work-dir>, and whatever they start
-inherits it. (Not CLERSE_SOCKET: the daemon takes every CLERSE_ variable from its CLIs.) The daemon's guard gets an empty
-environment, so it is found below the daemon, by `note`.
+A session's processes are known by LIVE_SESSION=<work-dir>, which live.sh gives the daemon and which they inherit (the daemon
+takes every CLERSE_ variable from its CLIs). Its guard gets an empty environment and is found below the daemon, by `note`.
 """
 import os
 import shutil
@@ -42,7 +34,6 @@ def read_pid(path):
 
 
 def proc_status(pid):
-    """(state letter, VmRSS kB) or None when the process is gone."""
     try:
         with open(f"/proc/{pid}/status") as f:
             text = f.read()
@@ -123,7 +114,6 @@ def count(work):
 
 
 def capture(work):
-    """grim inside the session's sway, to last.png (the previous one becomes last-good.png)."""
     last, good = f"{work}/last.png", f"{work}/last-good.png"
     tmp = f"{work}/sampler-shot.png"
     done = f"{work}/sampler-shot.done"
@@ -156,7 +146,7 @@ def run(out, work, interval):
         with open(csv, "w") as f:
             f.write("time,ui_rss_kb,daemon_rss_kb,ui_cpu_pct,claude_procs,state\n")
     reported = set()
-    prev = {}  # pid -> (ticks, wall)
+    prev = {}
     last = False
     while not last:
         last = os.path.exists(f"{work}/sampler.stop")
