@@ -41,6 +41,7 @@ pub struct MenuView {
     wait_scroll: gpui::ScrollHandle,
     /// The canvas list's scroll and the cursor row it last brought into view.
     follow: table::Follow,
+    page: table::Follow,
     /// Counts collapse/expand toggles; `None` until the first, so a fresh menu does not animate.
     side_slide: Option<(u64, Instant)>,
     /// The sidebar the running slide started from: (collapsed, wide_anyway).
@@ -133,6 +134,8 @@ pub struct Tx {
     pub wait_scroll: gpui::ScrollHandle,
     /// The canvas list's scroll, which follows the cursor row.
     pub follow: table::Follow,
+    /// The Usage page's, which follows the row or the form that has the keys.
+    pub page: table::Follow,
     /// The sidebar was just collapsed or expanded: animate its width (the serial restarts it).
     pub slide: Option<u64>,
     /// The sidebar state the slide starts from: (collapsed, wide_anyway).
@@ -299,6 +302,7 @@ impl MenuView {
             side_scroll: Default::default(),
             wait_scroll: Default::default(),
             follow: Default::default(),
+            page: Default::default(),
             side_slide: None,
             entered: None,
             bumped: Vec::new(),
@@ -520,6 +524,13 @@ impl MenuView {
                 && cost_days(&scene) == cost_days(&self.scene))
             .then_some(self.local.cost_hover)
             .flatten();
+            let usage = |s: &MenuScene| match &s.overlay {
+                Some(Overlay::Settings(x)) => matches!(x.page, Page::Usage(_)),
+                _ => false,
+            };
+            if !usage(&scene) {
+                self.page = Default::default();
+            }
             match (timeout(&scene), timeout(&self.scene)) {
                 (Some(now), Some(before)) => self.local.scene_changed(now, before),
                 (None, _) => {
@@ -816,6 +827,7 @@ impl Render for MenuView {
             scroll: self.side_scroll.clone(),
             wait_scroll: self.wait_scroll.clone(),
             follow: self.follow.clone(),
+            page: self.page.clone(),
             slide: playing(self.side_slide),
             slide_from: self.slide_from,
             ink,

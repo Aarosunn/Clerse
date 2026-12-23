@@ -356,36 +356,6 @@ a_M32() { # a group of several items opens a panel on the chat's left edge; Esc 
 }
 view_kinds() { q view.list '{"project_id":1}' | jq -c '[.[] | "\(.item.kind):\(.item.title)"] | sort'; }
 views_are() { [ "$(view_kinds)" = "$1" ]; }
-click_until() { # click_until <check...> -- <x> <y> [settle]: a click on a spot of the screen, again if its effect is not there
-  local check=()
-  while [ "$1" != -- ]; do check+=("$1"); shift; done
-  shift
-  gesture_until "${check[@]}" -- pc "$@"
-}
-# a_card_win <title>: the card window of the View of that title
-a_card_win() { echo "win-$(c_card "$(q view.list '{"project_id":1}' | jq --arg t "$1" '[.[] | select(.item.title == $t)][0].id')")"; }
-# a_open_diffs: the "Edited 3 files" row lists its files in the panel, one row each (hello.txt's two edits are one), and
-# opens nothing by itself; a click on each file's row opens that file's diff. Esc closes the panel.
-a_open_diffs() {
-  local row i file before
-  before=$(view_kinds)
-  row=$(ui_names '/tools-[0-9]+-[0-9]+$' | sed -n 2p)
-  reads "$row" 'Edited 3 files' || { fail "the second group of the reply is not \"Edited 3 files\": $ui_read"; return 1; }
-  click_on "$row" && wait_for tools-panel || { fail "the Edited row opened no list of its files"; return 1; }
-  wait_rest tools-panel/tools-row-2 && ! ui_box tools-panel/tools-row-3 >/dev/null ||
-    { fail "the panel does not list three files: $(ui_names tools-row)"; return 1; }
-  views_are "$before" || { fail "the Edited row opened a View by itself: $(view_kinds)"; return 1; }
-  for file in README hello notes; do # in any order: each row's own name says which diff it must open
-    row=
-    for i in 0 1 2; do reads "tools-panel/tools-row-$i" "$file" 2>/dev/null && row=tools-panel/tools-row-$i; done
-    [ -n "$row" ] || { fail "no row for $file in the panel"; return 1; }
-    click_on "$row" && until_ok 8 a_has_diff "$file" || { fail "the row of $file made: $(view_kinds)"; return 1; }
-  done
-  keys -k Escape -s 300
-  wait_gone tools-panel || { fail "Esc did not close the panel"; return 1; }
-  views_are '["diff:README.md","diff:hello.txt","diff:notes.md","output:cat hello.txt"]' || { fail "the file rows made: $(view_kinds)"; return 1; }
-}
-a_has_diff() { jq -e --arg f "diff:$1" 'any(.[]; startswith($f))' >/dev/null <<<"$(view_kinds)"; }
 
 # ---------------------------------------------------------------- group plan: a turn that builds a plan; a btw on the side
 a_define plan "M41 M42 M45 M46 M49 M47" "FAKE_CLAUDE_FIXTURE=@repo/plan_tasks.ndjson FAKE_CLAUDE_ASIDE_FIXTURE=@repo/btw_tasks.ndjson"
@@ -600,17 +570,6 @@ a_M44() { # the chip opens the list, its row the agent's window (read only); Esc
 a_na M24 "step written and run three times: the reply's hover row drew 6 px (the row is painted a moment after the pointer and only partly under the headless sway), so a pass or a fail would say nothing about the app"
 a_na M25 "depends on M24's hover row: the hide button press did not land in 3 of 3 runs (the row was not drawn when the press came)"
 
-views_have() { q view.list '{"project_id":1}' | jq -e --arg t "$1" 'any(.[]; tostring | contains($t))' >/dev/null; }
-# a_rename_card <new name> <title>: double click on the title of that card in the Views window, type, Enter.
-a_rename_card() {
-  local card
-  card=$(a_card_win "$2")
-  dblclick_on "$card/win-title" || return 1
-  sleep 1
-  keys -M ctrl a -m ctrl -s 200 "'$1'" -s 200 -k Return
-  until_ok 8 views_have "$1" || { fail "no View holds the new name $1: $(view_kinds)"; return 1; }
-}
-
 a_M3() { # a stopped turn leaves its own "stopped" row with the turn's time in the thread
   a_reads 15 "$(cw)" 'stopped.{1,4}[0-9lI]+ ?s' || return 1 # the tab says "stopped" without a time
   row_msg="the thread shows the stopped turn's own row (\"stopped\" with its time)"
@@ -644,25 +603,3 @@ a_M57() { # the composer's tag is N in the normal mode, I after i (typing), R wh
 a_M46() { # no radial on the right of the chat
   a_right_quiet
 }
-# a_click_text "<words>": clicks the first place on screen where those words read (tesseract's word boxes).
-# a_text_xy "<words>": sets A_XY to the middle of the first word of that phrase as tesseract reads it on a fresh capture.
-a_text_xy() {
-  local png=$live_work/ct.png
-  a_wake
-  capture "$png" || return 1
-  magick "$png" -colorspace Gray -level 0%,60% -negate -resize 200% "$live_work/ct-c.png" || return 1
-  tesseract "$live_work/ct-c.png" "$live_work/ct" --psm 11 tsv >/dev/null 2>&1 || return 1
-  A_XY=$(python3 -I - "$live_work/ct.tsv" "$1" <<'PY'
-import csv, sys
-rows = [r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t", quoting=csv.QUOTE_NONE) if r["text"].strip()]
-want = sys.argv[2].split()
-for i in range(len(rows) - len(want) + 1):
-    if all(rows[i + k]["text"].strip().lower().strip(".,") == w.lower() for k, w in enumerate(want)):
-        r = rows[i]
-        print(int(r["left"]) // 2 + int(r["width"]) // 4, int(r["top"]) // 2 + int(r["height"]) // 4)
-        break
-PY
-  )
-  [ -n "$A_XY" ]
-}
-a_click_text() { a_text_xy "$1" || return 1; pc ${A_XY% *} ${A_XY#* } 1; }

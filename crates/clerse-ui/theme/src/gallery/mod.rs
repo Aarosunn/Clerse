@@ -69,7 +69,7 @@ fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
         key("a", "always allow clippy", false),
         key("n", "deny", false),
     ];
-    permission_card_with(title, command, "41 s left", buttons, preview)
+    permission_card_with_soon(title, command, "41 s left", false, buttons, preview)
 }
 
 fn selected_body() -> Div {
@@ -147,8 +147,8 @@ fn selected_body() -> Div {
         .child(folder_card(
                 "This folder has its own Claude settings",
             [
-                ("Hook Stop \u{b7} .claude/settings.json".into(), Some("make lint".into())),
-                ("Sets variables \u{b7} .claude/settings.json".into(), Some("RUST_LOG=debug".into())),
+                ("Hook Stop \u{b7} .claude/settings.json".into(), vec!["make lint".into()]),
+                ("Sets variables \u{b7} .claude/settings.json".into(), vec!["RUST_LOG=debug".into(), "PORT=8080".into()]),
             ]
             .into_iter(),
             "Use them? 1 hook. Hooks and servers run by themselves, without a card.".into(),

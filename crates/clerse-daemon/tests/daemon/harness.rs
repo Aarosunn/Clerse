@@ -150,6 +150,21 @@ impl Env {
         }
     }
 
+    /// The CLI's next processes use more than 4 MB, held by something they start; alone they use
+    /// little. The file returned is there once one holds it.
+    pub fn cli_holds_memory(&self) -> PathBuf {
+        let cli = self.dir.path().join("claude.sh");
+        let ready = self.dir.path().join("ready");
+        let holds = format!(
+            "#!/bin/sh\nsh -c 'x=$(head -c 4000000 /dev/zero | tr \"\\0\" a); touch \"{}\"; sleep 600; echo $x' \
+             >/dev/null 2>&1 </dev/null &\n",
+            ready.display()
+        );
+        let script = std::fs::read_to_string(&cli).unwrap();
+        std::fs::write(&cli, script.replacen("#!/bin/sh\n", &holds, 1)).unwrap();
+        ready
+    }
+
     pub fn proj(&self) -> PathBuf {
         self.dir.path().join("proj")
     }

@@ -546,7 +546,7 @@ async fn a_request_without_tool_use_id_still_works() {
 
 #[tokio::test]
 async fn a_request_that_arrives_before_its_tool_use_is_still_recorded_on_the_tool() {
-    // Synthetic order: can_use_tool, (answered), then the tool_use and a denied result. Review-3 #6:
+    // Synthetic order: can_use_tool, (answered), then the tool_use and a denied result:
     // the request found no tool on the node, so no `permission` was ever stored.
     let ask = json!({"type":"control_request","request_id":"r1","request":{
         "subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"x"}}})
@@ -648,7 +648,7 @@ async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() 
     let mut env = Env::new("deny").await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
-    let t0 = wall_ms();
+    let t0 = clerse_now();
     let started = c
         .call("turn.send", json!({"node_id": root, "prompt": "write it"}))
         .await;
@@ -681,13 +681,6 @@ async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() 
     // "Decided today": nothing after a later cutoff.
     let later = c.call("inbox.list", json!({"since": i64::MAX})).await;
     assert_eq!(later["decided"], json!([]));
-}
-
-fn wall_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64
 }
 
 // ---------- permission modes: Auto, Bypass (ADR 0023) ----------

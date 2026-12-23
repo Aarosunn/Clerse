@@ -65,8 +65,7 @@ fn a_kept_head_does_what_the_last_frame_said(cx: &mut TestAppContext) {
     let (view, cx) = head(cx);
     let layouts = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().layouts);
     let before = layouts(cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let anew = layouts(cx) - before;
     view.update(cx, |t, cx| {
         t.turn = 1;
@@ -140,8 +139,7 @@ fn a_kept_head_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         let kept = cx.scene();
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         assert_eq!(kept, cx.scene(), "{step}");
         assert!(!looks.contains(&kept), "{step}: nothing changed");
         looks.push(kept);

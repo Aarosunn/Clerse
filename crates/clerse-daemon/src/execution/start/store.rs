@@ -74,7 +74,7 @@ pub(super) fn store(
     let stored = if place.is_draft {
         send_draft(app, place, plan, with.refs, reply)
     } else {
-        store_message(app, place, plan, with.refs, reply, slot)
+        store_message(app, place, plan, with.refs, reply)
     };
     let (user, assistant) = stored.inspect_err(|_| {
         if let Some((_, n)) = &plan_note {
@@ -82,6 +82,7 @@ pub(super) fn store(
         }
     })?;
     // The reply is there from here on, and needs its turn: nothing may fail any more.
+    slot.writes(assistant.id);
     if let Some(reply) = deny_from
         && let Err(e) = app.store.take_deny_note(reply, user.id)
     {
@@ -187,7 +188,7 @@ fn send_draft(
         n.content.permission_mode = Some(plan.mode);
         n.content.send_id = plan.send_id;
         n.status = NodeStatus::Done;
-        crate::features::chat::apply_initial_auto_meta(n, &plan.prompt);
+        crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
     let (n, reply) = (app.store.send_draft(target.id, sent, reply))
         .map_err(internal)?
@@ -204,7 +205,6 @@ fn store_message(
     plan: &Plan,
     attachments: Vec<AttachmentRef>,
     reply: NodeContent,
-    slot: &TurnSlot,
 ) -> Result<(Node, Node), RpcError> {
     let project = place.project.id;
     let (parent, starts_window) = (place.after(), place.head.is_none());
@@ -227,11 +227,11 @@ fn store_message(
     // A direct fork / branch turn gets its auto-title (<= 32) and auto-description (<= 200)
     // from its first message (P12, P13).
     if !place.resend && starts_window && parent.is_some() {
-        if let Some(t) = crate::features::chat::auto_branch_title(&plan.prompt) {
+        if let Some(t) = crate::features::describe::auto_branch_title(&plan.prompt) {
             content.title = Some(t);
             content.title_by = Some(clerse_protocol::Author::Agent);
         }
-        if let Some(d) = crate::features::chat::auto_branch_description(&plan.prompt) {
+        if let Some(d) = crate::features::describe::auto_branch_description(&plan.prompt) {
             content.description = Some(d);
             content.described_by = Some(clerse_protocol::Author::Agent);
         }
@@ -245,9 +245,8 @@ fn store_message(
     let (n, reply) = (app.store)
         .insert_turn(plan.account, project, parent, content, reply, starts)
         .map_err(internal)?;
-    if starts_window {
-        slot.in_window(n.id);
-    } else if !place.resend
+    if !starts_window
+        && !place.resend
         && let Some(head) = place.head
         && plan.last.is_none()
         && plan.shell.is_none()
@@ -257,7 +256,7 @@ fn store_message(
         let mut meta_changed = false;
         let titled = app.store.patch_visible_node(head, |h| {
             let before = (h.content.title.clone(), h.content.description.clone());
-            crate::features::chat::apply_initial_auto_meta(h, &plan.prompt);
+            crate::features::describe::apply_initial_auto_meta(h, &plan.prompt);
             meta_changed = (h.content.title.clone(), h.content.description.clone()) != before;
             Ok::<(), RpcError>(())
         });

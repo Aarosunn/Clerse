@@ -93,24 +93,12 @@ icons! {
     CornerDownLeft => "corner-down-left",
     File => "file",
     FolderTree => "folder-tree",
-    // Drawn on Lucide paths (ISC) for the menu mockups (and the reading mockup, since removed):
-    // Note with the fold at the bottom-right.
-    Note => "note",
-    // Narrow file with two short lines (PDF).
-    FileLines => "file-lines",
     // Single-arrow rerun (Lucide rotate-cw).
     RotateCw => "rotate-cw",
-    // Edit a sent message (Lucide pencil).
     // Terminal as a wide rounded rectangle (tabs and margin).
     TerminalWide => "terminal-wide",
-    // Two boxes joined by an elbow with clear space (Lucide workflow).
-    Flow => "flow",
     // Closed folder with the tab bar (Lucide folder-closed): menu collections and breadcrumbs.
     FolderClosed => "folder-closed",
-    // Info circle (Lucide info): settings "About".
-    Info => "info",
-    // Wide rounded window with a header line (Lucide app-window, ticks removed): "Appearance".
-    AppWindow => "app-window",
     // Two stacked sheets (Lucide copy): the copy button under a message of yours.
     Copy => "copy",
     // Tool lines of a thread (owner's preview): the wrench before each, the ring that turns while one runs.

@@ -64,37 +64,10 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
 #[gpui::test]
 fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let ev = |e| Incoming::msg(ServerMsg::event(e));
     for (id, path) in [("t0", "a.rs"), ("t1", "b.rs")] {
-        incoming(
-            &wb,
-            cx,
-            ev(Event::ToolUse {
-                node_id: 2,
-                id: id.into(),
-                name: "Read".into(),
-                kind: crate::fixtures::kind_of("Read"),
-                input: json!({"file_path": path}),
-                started_at: None,
-                text_offset: None,
-            }),
-        );
-        incoming(
-            &wb,
-            cx,
-            ev(Event::ToolResult {
-                files: vec![],
-                node_id: 2,
-                tool_use_id: id.into(),
-                content: "ok".into(),
-                is_error: false,
-                stopped: None,
-                finished_at: None,
-            }),
-        );
+        tool_ran(&wb, cx, id, "Read", json!({"file_path": path}));
     }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (win, reply) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
@@ -125,19 +98,7 @@ fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, us
             offset: None,
         }),
     );
-    incoming(
-        wb,
-        cx,
-        ev(Event::ToolUse {
-            node_id: 2,
-            id: "t0".into(),
-            name: "Bash".into(),
-            kind: crate::fixtures::kind_of("Bash"),
-            input: json!({"command": "ls"}),
-            started_at: None,
-            text_offset: None,
-        }),
-    );
+    tool_runs(wb, cx, "t0", "Bash", json!({"command": "ls"}));
     // Done: a streaming reply has no action row.
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -145,8 +106,7 @@ fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, us
         n.status = clerse_protocol::NodeStatus::Done;
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (win, reply) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
@@ -155,8 +115,7 @@ fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, us
     let text = drawn(cx, format!("reply-{win}-{reply}")).expect("drawn");
     cx.simulate_mouse_move(text.center(), None, Modifiers::none());
     cx.run_until_parked();
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     (win, reply)
 }
 
@@ -206,7 +165,6 @@ fn the_replys_buttons_stay_when_the_pointer_jumps_onto_them(cx: &mut TestAppCont
 #[gpui::test]
 fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let ev = |e| Incoming::msg(ServerMsg::event(e));
     for (id, name, input) in [
         ("t0", "Read", json!({"file_path": "a.rs"})),
         ("t1", "Grep", json!({"pattern": "x"})),
@@ -216,35 +174,9 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
             json!({"file_path": "b.rs", "old_string": "a", "new_string": "b"}),
         ),
     ] {
-        incoming(
-            &wb,
-            cx,
-            ev(Event::ToolUse {
-                node_id: 2,
-                id: id.into(),
-                name: name.into(),
-                kind: crate::fixtures::kind_of(name),
-                input,
-                started_at: None,
-                text_offset: None,
-            }),
-        );
-        incoming(
-            &wb,
-            cx,
-            ev(Event::ToolResult {
-                files: vec![],
-                node_id: 2,
-                tool_use_id: id.into(),
-                content: "ok".into(),
-                is_error: false,
-                stopped: None,
-                finished_at: None,
-            }),
-        );
+        tool_ran(&wb, cx, id, name, input);
     }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // Items of node 2: the reply, then the summary line, then the edit.
     let (win, reply) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
@@ -309,8 +241,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     ));
     click_on(cx, min);
     wb.read_with(cx, |t, _| assert!(t.live_ref().unwrap().ui.tools_min));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // The lines fold shut over 220 ms (page `setMin`) before the wrenches stand in for them.
     if !clerse_theme::motion::disabled() {
         assert!(
@@ -322,8 +253,7 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
                 clerse_theme::motion::FOLD_MS + 20,
             ));
         cx.run_until_parked();
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     }
     // (debug bounds of lines that left are not cleared: the wrench being drawn is the proof.)
     assert!(cx.debug_bounds(chip).is_some());
@@ -355,25 +285,12 @@ fn a_tool_summary_line_unfolds_and_a_single_line_opens_its_window(cx: &mut TestA
     ));
     click_on(cx, chip);
     wb.read_with(cx, |t, _| assert!(!t.live_ref().unwrap().ui.tools_min));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// Reply 2 makes a plan with its Task tools: "a" done, "b" to do.
 fn add_plan(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
-    incoming(
-        wb,
-        cx,
-        Incoming::msg(ServerMsg::event(Event::ToolUse {
-            node_id: 2,
-            id: "p".into(),
-            name: "TaskCreate".into(),
-            kind: crate::fixtures::kind_of("TaskCreate"),
-            input: json!({"subject": "b"}),
-            started_at: None,
-            text_offset: None,
-        })),
-    );
+    tool_runs(wb, cx, "p", "TaskCreate", json!({"subject": "b"}));
     let task = |id: &str, status| clerse_protocol::PlanTask {
         id: id.into(),
         subject: id.into(),
@@ -406,8 +323,7 @@ fn long_reply_read_from_top(wb: &Entity<Workbench>, cx: &mut VisualTestContext) 
             w.scroll.set_offset(point(px(0.), px(0.)));
         });
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// Index of the first item of window 1 that `pick` matches.
@@ -448,8 +364,7 @@ fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppCo
     // The floating plan pill is always pinned at the top-right of the chat body (M41).
     long_reply_read_from_top(&wb, cx);
     add_plan(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(item_of(&wb, cx, |i| i.plan_card().is_some()).is_some());
     let view = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds());
     let pill = cx.debug_bounds("plan-pill");
@@ -458,8 +373,7 @@ fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppCo
         "floating plan pill is pinned in view: {pill:?} vs {view:?}"
     );
     click_on(cx, "plan-pill");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let card = cx.debug_bounds("plan-dismiss");
     assert!(
         card.is_some_and(|b| b.top() >= view.top() && b.bottom() <= view.bottom()),
@@ -481,12 +395,10 @@ fn the_plan_card_under_a_long_reply_is_drawn_when_scrolled_to(cx: &mut TestAppCo
 fn scrolling_to_a_reply_that_grew_while_culled_shows_its_end(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     add_plan(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     click_on(cx, "plan-pill");
     click_on(cx, "plan-dismiss");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     long_reply_read_from_top(&wb, cx);
     // (Looked up after the reply has words: the note now follows them.)
     let note = item_of(&wb, cx, |i| i.plan_note().is_some()).expect("the note");
@@ -519,13 +431,11 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
             })
         })
     };
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(has(&wb, cx, true));
     click_on(cx, "plan-pill");
     click_on(cx, "plan-dismiss");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(has(&wb, cx, false), "the card became the note");
     // A long reply above, read from the top: the card floats, so nothing has to scroll.
     long_reply_read_from_top(&wb, cx);
@@ -541,8 +451,7 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
     };
     assert!(open(&wb, cx), "unfolded");
     // While the card shows, the note unfolds it too and does not dismiss it.
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     click_on(cx, "plan-pill");
     assert!(!open(&wb, cx));
     wb.update(cx, |t, cx| {
@@ -556,8 +465,7 @@ fn the_plan_card_dismisses_to_a_note_and_the_note_reopens_it(cx: &mut TestAppCon
 fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     add_plan(&wb, cx);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     click_on(cx, "plan-pill");
     click_on(cx, "plan-pin");
@@ -594,8 +502,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         t.live_mut().unwrap().dirty = true;
         cx.notify();
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         item_of(&wb, cx, |i| i.plan_card().is_some()).is_none(),
         "plan card hidden while pinned"
@@ -615,8 +522,7 @@ fn the_plan_card_pins_to_a_progress_view_and_its_note_shows_it(cx: &mut TestAppC
         t.live_mut().unwrap().dirty = true;
         cx.notify();
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     click_on(cx, "plan-note");
     let calls = sent(&wb, cx);
@@ -654,8 +560,7 @@ fn editing_a_reply_in_pieces_edits_the_whole_reply(cx: &mut TestAppContext) {
         }];
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let of_reply = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
             let l = t.live_ref().unwrap();
@@ -759,8 +664,7 @@ fn only_j_and_k_mark_a_message_and_a_chats_reply_has_no_mark(cx: &mut TestAppCon
     let (win, mine) = at(&wb, cx, 1);
     let (_, reply) = at(&wb, cx, 2);
     let marked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         wb.read_with(cx, |t, cx| {
             let w = t.windows[&win].read(cx);
             [mine, reply].map(|i| w.mark(i))

@@ -131,6 +131,28 @@ async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
     assert!(app.is_window_busy(head));
 }
 
+/// The window is taken, and before the message is there an undo brings back the one that was sent from
+/// the same reply before.
+#[tokio::test]
+async fn a_turn_whose_window_was_parted_before_it_was_stored_is_found_in_its_own() {
+    let (_dir, app, [chat, _, _, answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let (user, done) = (Role::User, NodeStatus::Done);
+    let old = (app.store).insert_node(project, Some(answer), user, done, NodeContent::default());
+    let old = old.unwrap().id;
+    app.store.soft_delete_node(old).unwrap();
+    let mine = send_from(answer);
+    let (mut place, wrong) = find(&app, &mine).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    assert_eq!(slot.window(), Some(chat));
+    let mut told = plan(&app, &place, epoch, &mine).unwrap();
+    (crate::features::chat::restore_branch(&app, old).await).unwrap();
+    let stored = store(&app, &place, &mut told, vec![], &slot).unwrap();
+    let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
+    assert_eq!(head, stored.user.id);
+    assert_eq!(slot.window(), Some(head));
+}
+
 /// A turn that goes on in a session needs the last reply, not the chat: v0.1.0 read all of it
 /// twice for each turn, and the process stayed as large as that.
 #[tokio::test]

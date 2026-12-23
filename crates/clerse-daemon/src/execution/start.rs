@@ -311,7 +311,7 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
     // can be sent from does not.
     let wrong = wrong_target(&target, resend);
     if wrong.is_none() {
-        crate::features::chat::restore_on_send(app, &project)?;
+        crate::features::projects::restore_on_send(app, &project)?;
     }
     let is_draft = !resend && target.role == Role::User && target.status == NodeStatus::Draft;
     let mut chain = app.store.context(target.id).map_err(internal)?;

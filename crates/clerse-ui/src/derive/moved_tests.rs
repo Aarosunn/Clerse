@@ -135,3 +135,34 @@ fn a_moved_chats_texts_name_the_agent_that_answers_next() {
     m.nodes[5].status = NodeStatus::Error;
     assert_eq!(texts(&m), (Driver::Codex, "Claude".to_string()));
 }
+
+/// A reply that failed names the agent of its chat, and why, also when that starts with an empty line.
+#[test]
+fn a_failed_reply_says_whose_cli_failed() {
+    use clerse_protocol::EndReason::{CliError, Crashed, SpawnFailed};
+    let quota = "Individual quota reached. Resets in 80h";
+    for (account, end, says) in [
+        (
+            1,
+            SpawnFailed,
+            format!("Could not start Claude \u{b7} {quota}"),
+        ),
+        (
+            3,
+            SpawnFailed,
+            format!("Could not start Antigravity \u{b7} {quota}"),
+        ),
+        (4, Crashed, format!("Codex exited early \u{b7} {quota}")),
+        (3, CliError, quota.to_string()),
+    ] {
+        let mut m = chat([account; 3]);
+        m.nodes[5].status = NodeStatus::Error;
+        m.nodes[5].content.end = Some(end);
+        m.nodes[5].content.error = Some(format!("\n{quota}\n"));
+        let Body::Thread { items, .. } = &window(&m, 1).body else {
+            panic!("a chat");
+        };
+        let failed = |it: &Item| matches!(it, Item::Failed(why) if *why == says);
+        assert!(items.iter().any(failed), "{says}: {items:?}");
+    }
+}

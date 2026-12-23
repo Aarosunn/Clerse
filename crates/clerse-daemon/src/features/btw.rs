@@ -262,8 +262,8 @@ pub fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     let user = match session {
         Some(sid) => {
             let (title, about) = (
-                crate::features::chat::auto_branch_title(&a.question),
-                crate::features::chat::auto_branch_description(&a.question),
+                crate::features::describe::auto_branch_title(&a.question),
+                crate::features::describe::auto_branch_description(&a.question),
             );
             let agent = clerse_protocol::Author::Agent;
             let message = NodeContent {

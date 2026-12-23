@@ -274,7 +274,7 @@ fn a_new_permission_card_refollows() {
     assert_eq!(t.first_card(), None, "the user scrolls it");
 }
 
-/// Review 5: a reply that runs a tool between two pieces of text is one turn streaming
+/// A reply that runs a tool between two pieces of text is one turn streaming
 /// throughout; the text after the tool does not re-follow a user who scrolled up.
 #[test]
 fn text_after_a_tool_does_not_refollow() {
@@ -454,9 +454,7 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
 fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
     cx: &mut gpui::TestAppContext,
 ) {
-    if clerse_theme::motion::disabled() {
-        return; // CLERSE_NO_MOTION=1: nothing is held.
-    }
+    clerse_theme::motion::force_on(); // without motion nothing is held
     let thread = |items| Body::Thread {
         items,
         composer: Composer::Compact {
@@ -680,10 +678,11 @@ impl gpui::Render for Ask {
         let preview = crate::chat::items::perm_preview(&self.0, "0", on_more);
         gpui::div()
             .w(gpui::px(self.1))
-            .child(clerse_theme::components::permission_card_with(
+            .child(clerse_theme::components::permission_card_with_soon(
                 &self.0.title,
                 &self.0.command,
                 "",
+                false,
                 vec![],
                 preview,
             ))
@@ -976,9 +975,11 @@ fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
                 .flex_col()
                 .child(ui::account_line(1., line))
                 .child(ui::composer_cue(cue.join(" \u{b7} ")))
+                .child(ui::failed_row(13., line))
                 .into_any_element()
         });
-        ["account-line-words", "composer-cache-cue"].map(|s| cx.debug_bounds(s).expect(s))
+        ["account-line-words", "composer-cache-cue", "failed-why"]
+            .map(|s| cx.debug_bounds(s).expect(s))
     };
     let wide = drawn(2000.);
     for (narrow, wide) in drawn(330.).into_iter().zip(wide) {

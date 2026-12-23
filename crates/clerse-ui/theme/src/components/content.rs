@@ -842,7 +842,8 @@ pub fn tool_row_warned(
 }
 
 /// A failed turn's line (UX page `.terr`): read like a tool row, a 15 px alert, "Failed" in
-/// semibold pink, the reason cut with an ellipsis; the caller adds [`failed_retry`] after it.
+/// semibold pink, the reason, and the caller adds [`failed_retry`] after it. The page cuts the
+/// reason; its own is short. Here it is what a CLI said, so it goes on below.
 pub fn failed_row(size: f32, why: &str) -> Div {
     let k = size / TOOL_ROW_TYPE;
     div()
@@ -852,20 +853,27 @@ pub fn failed_row(size: f32, why: &str) -> Div {
         .px(u(8. * k))
         .py(u(5. * k))
         .flex()
-        .items_center()
+        .items_start()
         .gap(u(9. * k))
-        .child(icon(Icon::CircleAlert, u(15. * k), color(FAILED_ICON)))
         .child(
             mono(size, FAILED_WORD)
                 .font_weight(WEIGHT_SEMIBOLD)
                 .flex_none()
+                .h(u(FAILED_LINE_H * k))
+                .flex()
+                .items_center()
+                .gap(u(9. * k))
+                .child(icon(Icon::CircleAlert, u(15. * k), color(FAILED_ICON)))
                 .child("Failed"),
         )
         .child(
             mono(size, TEXT_SECONDARY)
+                .debug_selector(|| "failed-why".into())
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .whitespace_normal()
+                .line_height(u(FAILED_WHY_LINE * k))
+                .py(u((FAILED_LINE_H - FAILED_WHY_LINE) / 2. * k))
                 .child(SharedString::from(why.to_string())),
         )
 }

@@ -1,7 +1,6 @@
 //! The Views list's body (the left popup naming every View of a chat).
 
 use super::*;
-use gpui::prelude::FluentBuilder;
 use gpui::{
     App, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
     Window, div,
@@ -77,27 +76,32 @@ pub fn views_list(
         .flex_col()
         .gap(u(LEFT_POPUP_GAP))
         .child(head)
-        .child(super::scroll_list(
-            "views-list-thumb",
-            div(),
-            div()
-                .id("views-list")
-                .flex()
-                .flex_col()
-                .gap(u(2.))
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(list)
-                .when(none, |d| {
-                    d.child(
-                        text(TYPE_LABEL, TEXT_PLACEHOLDER)
-                            .whitespace_normal()
-                            .px(u(8.))
-                            .py(u(10.))
-                            .child(empty),
-                    )
-                }),
-        ))
+        .child(list_rows("views-list", list, none.then_some(empty)))
+}
+
+/// The rows of a list in the left popup, which scroll under its head, or the word that there are none.
+pub(super) fn list_rows(
+    id: &'static str,
+    rows: impl IntoIterator<Item = impl gpui::IntoElement>,
+    none: Option<&'static str>,
+) -> impl gpui::IntoElement {
+    let none = none.map(|word| {
+        text(TYPE_LABEL, TEXT_PLACEHOLDER)
+            .whitespace_normal()
+            .px(u(8.))
+            .py(u(10.))
+            .child(word)
+    });
+    let list = div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap(u(2.))
+        .min_h_0()
+        .overflow_y_scroll()
+        .children(rows)
+        .children(none);
+    super::scroll_list(gpui::SharedString::from(format!("{id}-thumb")), div(), list)
 }
 
 /// The head of a list in the left popup: its tag and a close x, `id` for tests.

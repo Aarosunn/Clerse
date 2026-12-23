@@ -314,19 +314,7 @@ fn one_answer_clears_both_cards(cx: &mut TestAppContext) {
         responses(&sent(&wb, cx)),
         vec![("r1".to_string(), Decision::Allow)]
     );
-    incoming(
-        &wb,
-        cx,
-        Incoming::msg(ServerMsg::event(Event::PermissionResolved {
-            request_id: "r1".into(),
-            allowed: true,
-            reason: String::new(),
-            outcome: None,
-            resolved_at: None,
-            message: None,
-            tool_use_id: None,
-        })),
-    );
+    resolved(&wb, cx, "r1", true);
     settle(&wb, cx);
     assert_eq!(cards(cx), vec![]);
 }
@@ -602,14 +590,7 @@ fn a_new_branch_is_shown_with_its_chat(cx: &mut TestAppContext) {
         t.glide = None;
         t.camera.pan = gpui::point(0., -4000.);
         let l = t.live_mut().unwrap();
-        let made = Call::BranchCreate {
-            project_id: 1,
-            parent_id: Some(2),
-            message_id: None,
-            options: Default::default(),
-        };
-        let branch = heads_branch(node(3, Some(2), Role::User));
-        l.model.on_response(&made, Ok(json!(branch)));
+        branch_3_made(&mut l.model);
         l.dirty = true;
     });
     draw(cx);

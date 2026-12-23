@@ -236,6 +236,22 @@ fn a_symbol_stands_for_a_minimised_window_and_brings_it_back(cx: &mut TestAppCon
     );
     let id = crate::canvas::views_window::window_id(1, symbols[0].id);
     let symbol: &'static str = Box::leak(format!("views-symbol-{id}").into_boxed_str());
+    // Its name fades in under the pointer and out again, 120 ms each (`.vsym .tip`).
+    let mut now = clerse_theme::motion::now_ms();
+    let mut after = |cx: &mut VisualTestContext, ms: f64| {
+        now += ms;
+        clerse_theme::motion::hold_clock(now);
+        draw(cx);
+    };
+    let at = cx.debug_bounds(symbol).unwrap().center();
+    after(cx, 0.);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    after(cx, 0.);
+    after(cx, 60.);
+    assert!(cx.debug_bounds("symbol-tip-at-0.8").is_some(), "half way");
+    assert!(cx.debug_bounds("symbol-tip-at-1.0").is_none());
+    after(cx, 60.);
+    assert!(cx.debug_bounds("symbol-tip-at-1.0").is_some());
     click_on(cx, symbol);
     let (after, symbols, lit) = shown(&wb, cx);
     assert_eq!(
