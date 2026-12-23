@@ -769,8 +769,39 @@ fn the_send_button_stops_agents_while_the_box_is_empty(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("composer-stop").is_none());
 }
 
-/// As far as anyone knows an agent keeps the mode of its process, so the chat says that it does, with a
-/// Stop. That ends every agent, and while a reply runs it would end that instead: then there is none.
+/// The branch waits for an answer: a Stop in the chat beside it ends that chat's agents, and the card
+/// stays unanswered.
+#[gpui::test]
+fn a_stop_of_agents_is_for_the_selected_chat_and_no_answer(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(vec![agent(10, 2, "Count the lines")], cx);
+    let mut request = permission("p1", 1);
+    request.node_id = 4;
+    let event = Event::ControlRequest(request);
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(event)));
+    // The card took the selection with it. The user goes back.
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(2));
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    sent(&wb, cx);
+    let stop = [Call::TurnCancel { node_id: Some(2) }];
+    cx.simulate_keystrokes("ctrl-c");
+    assert_eq!(sent(&wb, cx), stop);
+    wb.update_in(cx, |t, w, cx| {
+        t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx)
+    });
+    assert_eq!(sent(&wb, cx), stop);
+    // The square that is drawn last is the branch's, which waits: it stops the branch.
+    click_on(cx, "composer-stop");
+    assert_eq!(sent(&wb, cx), [Call::TurnCancel { node_id: Some(4) }]);
+    let waits = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.permissions.len());
+    assert_eq!(waits, 1);
+}
+
+/// An agent is taken to keep the mode of its process, so the chat says that it does, with a Stop. That
+/// ends every agent, and while a reply runs it would end that instead: then there is none.
 #[gpui::test]
 fn agents_with_the_rights_of_a_bypass_that_is_over_can_be_stopped_in_the_chat(
     cx: &mut TestAppContext,
