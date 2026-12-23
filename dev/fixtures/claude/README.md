@@ -80,7 +80,10 @@ lines are kept as they are. Rules:
   window's `status` is `allowed_warning`, 1.0 when `rejected`), `resetsAt` 1800000000 for
   `five_hour` and other windows, 1800604800 for `seven_day`, `surpassedThreshold` 0.9,
   `overageStatus` `rejected`, `overageDisabledReason` `redacted`, `isUsingOverage` and
-  `overageEnabled` false.
+  `overageEnabled` false. The message and the `result` of a reached limit (`api_error:
+  "usage_limit_reached"`) get the same values, and of their text only what was hit and "resets 8am
+  (UTC)" stay: the CLI writes the machine's time zone there, and after it what else the account can
+  spend.
 - **Left alone**: ids; the context answer's aggregates (`totalTokens`, `percentage`,
   `apiUsage`), `slashCommands` counts and the other attachment sizes: sizes of a mix of the CLI's
   and the user's config, with no names in them; `apiKeySource: "none"`.
@@ -99,7 +102,14 @@ process's stdout after `sanitize`.
 |---|---|---|
 | `ask_rule` | 0.009145 | sent: a yes to each request. `python3 -c 'print(1)'` alone asks with the type `rule` and `projectSettings`. `touch a.txt && python3 -c 'print(1)'` and `echo hi \| python3 -c 'print(2)'` ask with the type `subcommandResults` and name no rule, no part and no source. `ls` and `ls; touch b.txt` ask nothing |
 
-The same probe ran the last two commands with python3 in a project without the rule: no request for either
+`usage_limit` is the stdout of another process of that run, started by the daemon itself for a message in a
+chat: the account's 5-hour limit was reached, which nobody had planned. Also after `sanitize`.
+
+| fixture | cost | shows |
+|---|---|---|
+| `usage_limit` | 0 | a `rate_limit_event` with the status `rejected`, a `<synthetic>` message with `error: rate_limit`, `api_error: usage_limit_reached` and the limit in `api_error_params`, then a result with `is_error: true`, `subtype: "success"`, `api_error_status: 429` and the same text; last the answer to the daemon's question about the context |
+
+The probe of `ask_rule` ran the last two commands with python3 in a project without the rule: no request for either
 (not kept as a fixture, nothing in it asks).
 
 ### CLI 2.1.355 (2026-12-22, Haiku)

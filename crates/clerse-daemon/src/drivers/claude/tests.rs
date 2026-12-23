@@ -698,7 +698,8 @@ fn told_all(name: &str) -> Vec<DriverEvent> {
                 | "agent_background"
                 | "agent_nested_ask"
                 | "interrupt_agents"
-                | "moved_to_background" => true,
+                | "moved_to_background"
+                | "usage_limit" => true,
                 "own_turn_interrupted" => !own,
                 "own_turn_first" => own,
                 _ => false,
@@ -781,7 +782,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
 }
 
 /// The right side was read off the recordings, not printed by the code under test.
-const TOLD: [(&str, &str); 44] = [
+const TOLD: [(&str, &str); 45] = [
     (
         "ask_rule",
         "opened model Bash ask done start text end completed opened model Bash ask done start text end \
@@ -917,6 +918,7 @@ const TOLD: [(&str, &str); 44] = [
         "opened model ToolSearch done TaskCreate done TaskUpdate done start text end completed \
          context",
     ),
+    ("usage_limit", "opened model error context"),
 ];
 
 #[test]
@@ -1080,6 +1082,33 @@ fn a_session_is_gone_only_while_the_turn_has_said_nothing() {
     t.begin();
     let evs: Vec<_> = told(&mut t, gone()).events.into();
     assert_eq!(turn_ends(&evs)[0].end, End::SessionGone);
+}
+
+#[test]
+fn a_reached_limit_ends_the_turn_and_is_shown_as_used_up() {
+    let events = told_all("usage_limit");
+    let ends = turn_ends(&events);
+    assert_eq!(ends.len(), 1);
+    let End::Failed {
+        reason: EndReason::RateLimited,
+        api_status: Some(429),
+        message,
+    } = &ends[0].end
+    else {
+        panic!("{events:?}")
+    };
+    assert_eq!(
+        message,
+        "You've hit your 5-hour limit \u{b7} resets 8am (UTC)"
+    );
+    let limits = events.iter().find_map(|e| match e {
+        DriverEvent::Limits(windows) => Some(windows),
+        _ => None,
+    });
+    let used: Vec<_> = (limits.unwrap().iter())
+        .map(|w| (w.id.as_str(), w.used))
+        .collect();
+    assert_eq!(used, [("five_hour", 1.0), ("seven_day", 0.5)]);
 }
 
 #[test]

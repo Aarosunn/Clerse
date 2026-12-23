@@ -740,7 +740,7 @@ mod tests {
         let until = |s: &str| format!("Rate limited until {s}");
         let codex = "You\u{2019}ve hit your usage limit. Upgrade to Pro \
                      (https://chatgpt.com/explore/pro) or try again at 11:41 PM.";
-        let claude = "You've hit your session limit \u{b7} resets 3am (Europe/Berlin)";
+        let claude = "You've hit your 5-hour limit \u{b7} resets 3am (Europe/Berlin) \u{b7} out of usage credits";
         let agy = "Individual quota reached. Please upgrade. Resets in 80h23m11s.";
         for (end, said, says) in [
             ("rate_limited", codex, "23:41"),

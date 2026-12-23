@@ -272,6 +272,37 @@ fn rate_limit_events_keep_their_shape_with_placeholder_values() {
 }
 
 #[test]
+fn a_reached_limit_names_no_time_zone_and_no_credits() {
+    let said =
+        "You've hit your 5-hour limit \u{b7} resets 4:10pm (Asia/Tokyo) \u{b7} out of credits";
+    let clean = "You've hit your 5-hour limit \u{b7} resets 8am (UTC)";
+    let result =
+        |text| json!({"type": "result", "api_error": "usage_limit_reached", "result": text});
+    let message = |text, resets: i64, reason| {
+        json!({"type": "assistant", "api_error": "usage_limit_reached",
+            "api_error_params": {"limit_kind": "session", "rate_limit_info": {
+                "status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets,
+                "overageDisabledReason": reason}},
+            "message": {"content": [{"type": "text", "text": text}]}})
+    };
+    let raw = message(said, 1796041800, "out_of_credits");
+    for (raw, want) in [
+        (result(said), result(clean)),
+        (raw, message(clean, 1_800_000_000, "redacted")),
+    ] {
+        assert_eq!(findings(&line(raw.clone()), &me()).len(), 1, "{raw}");
+        assert_eq!(sanitized(raw, None), want);
+        assert_eq!(findings(&line(want), &me()), [""; 0]);
+    }
+    let other = json!({"type": "result", "result": said});
+    assert_eq!(
+        sanitized(other.clone(), None),
+        other,
+        "a model's words stay"
+    );
+}
+
+#[test]
 fn hook_lines_are_dropped_and_credentials_too() {
     let hook = json!({"type": "system", "subtype": "hook_response", "output": "my notes",
         "hook_name": "SessionStart:startup", "exit_code": 0});
