@@ -98,7 +98,7 @@ fn answered(
         t.with_live(w, cx, |l| {
             let next = l.model.on_response(call, with);
             l.send_all(next);
-        })
+        });
     });
     draw(cx);
 }
@@ -221,7 +221,7 @@ fn a_message_behind_one_that_asks_about_the_folder_waits_with_it(cx: &mut TestAp
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(&one, Err(why));
-        })
+        });
     });
     assert_eq!(held(&wb, cx), ["two"]);
     wb.update_in(cx, |t, w, cx| t.folder_not_now(1, w, cx));
@@ -624,7 +624,7 @@ fn a_turn_waiting_on_a_card_stops_by_key_and_by_square(cx: &mut TestAppContext) 
     assert_eq!(sent(&wb, cx), stop, "ctrl-c on the canvas");
     draw(cx);
     wb.update_in(cx, |t, w, cx| {
-        t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx)
+        t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx);
     });
     assert_eq!(sent(&wb, cx), stop, "the stop square");
 }
@@ -752,7 +752,7 @@ fn answer(
         t.with_live(w, cx, |l| {
             let next = l.model.on_response(call, result);
             l.send_all(next);
-        })
+        });
     });
     draw(cx);
 }
@@ -818,7 +818,7 @@ fn a_refused_message_of_another_workspace_waits_for_it(cx: &mut TestAppContext) 
     let turn = turns(&wb, cx).remove(0);
     let open = |cx: &mut VisualTestContext, project_id, nodes: serde_json::Value| {
         wb.update(cx, |t, _| {
-            drop(t.live_mut().unwrap().model.open_project(project_id))
+            drop(t.live_mut().unwrap().model.open_project(project_id));
         });
         answer(&wb, cx, &Call::NodeList { project_id }, Ok(nodes));
     };

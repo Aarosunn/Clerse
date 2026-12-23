@@ -17,7 +17,7 @@ pub(crate) fn check_prompt(prompt: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub fn check_model(m: &str) -> Result<(), RpcError> {
+pub(crate) fn check_model(m: &str) -> Result<(), RpcError> {
     if m.is_empty() || m.chars().count() > 100 {
         return Err(bad_request("model must be 1-100 characters"));
     }

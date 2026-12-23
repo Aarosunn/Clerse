@@ -12,13 +12,13 @@ pub(super) fn timeout_of(live: &Live) -> u64 {
         .clamp(1, clerse_protocol::PERMISSION_TIMEOUT_MAX_SECS.into())
 }
 
-pub const SLIDER: RangeInclusive<u64> = 10..=120;
+pub(super) const SLIDER: RangeInclusive<u64> = 10..=120;
 
 pub(super) const ROW_TIMEOUT: usize = 0;
 pub(super) const ROW_WHEN: usize = 1;
 pub(super) const FIRST_RULE: usize = 2;
 
-pub const WHEN: [(&str, &str, &str); 2] = [
+pub(super) const WHEN: [(&str, &str, &str); 2] = [
     (
         "Deny and keep going",
         "The agent carries on without it.",
@@ -671,7 +671,10 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
         _ => default_date_range(live.now_ms, &live.tz.0),
     };
     let priced = rep.total_usd.is_finite() && rep.total_usd > 0.0;
-    let told = rep.tokens.as_ref().map_or(0, |t| t.total());
+    let told = rep
+        .tokens
+        .as_ref()
+        .map_or(0, clerse_protocol::CostTokens::total);
     if !(priced || told > 0) || rep.days.is_empty() {
         return (range, empty_cost());
     }

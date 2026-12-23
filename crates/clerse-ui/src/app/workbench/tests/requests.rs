@@ -35,7 +35,7 @@ fn request_keys_wait_for_the_grace_period(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     sent(&wb, cx);
     let set_clock = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, at: Instant| {
-        wb.update(cx, |t, _| t.live_mut().unwrap().started = at)
+        wb.update(cx, |t, _| t.live_mut().unwrap().started = at);
     };
     set_clock(&wb, cx, motion::now() + Duration::from_secs(3600));
     incoming(&wb, cx, request("r1", 1));
@@ -221,7 +221,7 @@ fn a_click_on_the_rows_left_out_shows_them(cx: &mut TestAppContext) {
     let more = more.replace("-y", "-0");
     click_on(cx, Box::leak(more.into_boxed_str()));
     assert_eq!(open(cx), (12, true));
-    let mut other = ask.clone();
+    let mut other = ask;
     other.request_id = "r2".into();
     incoming(&wb, cx, arrives(&other));
     assert_eq!(open(cx), (12, true));
@@ -263,7 +263,7 @@ fn a_tall_card_opens_at_what_it_asks(cx: &mut TestAppContext) {
         let (view, yes) = (view(cx), cx.debug_bounds(yes).expect("the button"));
         assert!(yes.bottom() < view.bottom(), "{yes:?} in {view:?}");
     }
-    let mut other = ask.clone();
+    let mut other = ask;
     other.request_id = "r2".into();
     incoming(&wb, cx, arrives(&other));
     let first = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).first_card());
@@ -506,7 +506,7 @@ fn a_dropped_esc_leaves_the_focus_in_the_composer(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_keystrokes("enter");
     wb.update(cx, |t, _| {
-        t.live_mut().unwrap().started = motion::now() + std::time::Duration::from_secs(3600)
+        t.live_mut().unwrap().started = motion::now() + std::time::Duration::from_secs(3600);
     });
     incoming(&wb, cx, request("r1", 1));
     cx.simulate_keystrokes("escape");
@@ -537,7 +537,7 @@ fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut 
         });
         draw(cx);
         wb.update(cx, |t, cx| {
-            t.input.update(cx, |i, _| i.fill("half a thought".into()))
+            t.input.update(cx, |i, _| i.fill("half a thought".into()));
         });
         assert_eq!(wb.read_with(cx, |t, _| t.scene.selected), Some(3));
         wb.update_in(cx, |t, w, cx| t.rail(RailAction::Inbox, w, cx));
@@ -547,7 +547,7 @@ fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut 
             wb.update_in(cx, |t, w, cx| t.model_key("enter", false, w, cx));
         } else {
             wb.update_in(cx, |t, w, cx| {
-                t.menu_click(Click::Key(KeyBtn::Enter), w, cx)
+                t.menu_click(Click::Key(KeyBtn::Enter), w, cx);
             });
         }
         draw(cx);
@@ -741,7 +741,7 @@ fn several_answers_are_ticked_and_sent_with_done(cx: &mut TestAppContext) {
 fn the_keys_of_a_card_work_once_the_text_box_is_left(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
-    wb.update_in(cx, |t, w, cx| t.focus_composer(w, cx));
+    wb.update_in(cx, super::super::Workbench::focus_composer);
     let mut ask = permission("q1", 1);
     ask.tool_name = "AskUserQuestion".into();
     ask.kind = crate::fixtures::kind_of("AskUserQuestion");
@@ -800,7 +800,7 @@ fn the_keys_of_a_card_work_once_the_text_box_is_left(cx: &mut TestAppContext) {
 #[gpui::test]
 fn typing_answers_no_permission_card_and_the_card_says_so(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    wb.update_in(cx, |t, w, cx| t.focus_composer(w, cx));
+    wb.update_in(cx, super::super::Workbench::focus_composer);
     incoming(&wb, cx, request("r1", 1));
     land_rows(&wb, cx);
     let in_box =
@@ -905,7 +905,7 @@ fn a_request_leaves_the_path_field_alone(cx: &mut TestAppContext) {
                 t.with_live(w, cx, |l| {
                     l.model.permissions.push(permission("r1", 1));
                     l.model.open_project(1);
-                })
+                });
             });
         } else {
             incoming(&wb, cx, request("r1", 1));

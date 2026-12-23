@@ -28,7 +28,7 @@ fn from_row(r: &Row) -> DbResult<Shell> {
     })
 }
 
-pub struct ShellEnd {
+pub(crate) struct ShellEnd {
     pub status: ShellStatus,
     pub exit_code: Option<i32>,
     pub at: i64,
@@ -37,7 +37,7 @@ pub struct ShellEnd {
 }
 
 impl Store {
-    pub fn insert_shell(&self, s: &Shell, native_id: &str) -> DbResult<Shell> {
+    pub(crate) fn insert_shell(&self, s: &Shell, native_id: &str) -> DbResult<Shell> {
         let db = self.db();
         let chat = chat_of(&db, s.parent_node_id)?;
         db.query_row(
@@ -61,7 +61,7 @@ impl Store {
         )
     }
 
-    pub fn shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
+    pub(crate) fn shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
         self.db()
             .query_row(
                 &format!("SELECT {COLUMNS} FROM shells WHERE id = ?1"),
@@ -71,7 +71,7 @@ impl Store {
             .optional()
     }
 
-    pub fn shells(&self, chat_id: NodeId) -> DbResult<Vec<Shell>> {
+    pub(crate) fn shells(&self, chat_id: NodeId) -> DbResult<Vec<Shell>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "SELECT {COLUMNS} FROM shells WHERE chat_id = ?1 ORDER BY id"
@@ -79,7 +79,7 @@ impl Store {
         stmt.query_map([chat_id], from_row)?.collect()
     }
 
-    pub fn running_shells(&self) -> DbResult<Vec<Shell>> {
+    pub(crate) fn running_shells(&self) -> DbResult<Vec<Shell>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "SELECT {COLUMNS} FROM shells WHERE status = 'running' ORDER BY id"
@@ -87,7 +87,7 @@ impl Store {
         stmt.query_map([], from_row)?.collect()
     }
 
-    pub fn set_shell_output(&self, id: ShellId, file: &Path) -> DbResult<()> {
+    pub(crate) fn set_shell_output(&self, id: ShellId, file: &Path) -> DbResult<()> {
         self.db().execute(
             "UPDATE shells SET output_file = ?2 WHERE id = ?1",
             params![id, file.as_os_str().as_bytes()],
@@ -95,7 +95,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn shell_output(&self, id: ShellId) -> DbResult<(Option<PathBuf>, String)> {
+    pub(crate) fn shell_output(&self, id: ShellId) -> DbResult<(Option<PathBuf>, String)> {
         self.db().query_row(
             "SELECT CAST(output_file AS BLOB), tail FROM shells WHERE id = ?1",
             [id],
@@ -107,7 +107,7 @@ impl Store {
         )
     }
 
-    pub fn end_shell(&self, id: ShellId, end: &ShellEnd) -> DbResult<Option<Shell>> {
+    pub(crate) fn end_shell(&self, id: ShellId, end: &ShellEnd) -> DbResult<Option<Shell>> {
         self.db()
             .query_row(
                 &format!(
@@ -129,26 +129,26 @@ impl Store {
             .optional()
     }
 
-    pub fn shell_heard(&self, id: ShellId) -> DbResult<Option<Shell>> {
+    pub(crate) fn shell_heard(&self, id: ShellId) -> DbResult<Option<Shell>> {
         self.set_told(id, "told = 1", "told = 0")
     }
 
-    pub fn tell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
+    pub(crate) fn tell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
         let may = "told = 0 AND status IN ('done', 'failed')";
         self.set_told(id, "told = 1, tell_waits = 1", may)
     }
 
-    pub fn untell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
+    pub(crate) fn untell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
         self.set_told(id, "told = 0, tell_waits = 0", "TRUE")
     }
 
-    pub fn shells_to_tell(&self) -> DbResult<Vec<ShellId>> {
+    pub(crate) fn shells_to_tell(&self) -> DbResult<Vec<ShellId>> {
         let db = self.db();
         let mut stmt = db.prepare("SELECT id FROM shells WHERE tell_waits = 1 ORDER BY id")?;
         stmt.query_map([], |r| r.get(0))?.collect()
     }
 
-    pub fn untell_waiting(&self) -> DbResult<()> {
+    pub(crate) fn untell_waiting(&self) -> DbResult<()> {
         let sql = "UPDATE shells SET told = 0, tell_waits = 0 WHERE tell_waits = 1";
         self.db().execute(sql, [])?;
         Ok(())

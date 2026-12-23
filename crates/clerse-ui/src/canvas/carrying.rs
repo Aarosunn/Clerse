@@ -466,7 +466,9 @@ impl Workbench {
             let this = cx.entity().downgrade();
             c._keys = Some(cx.intercept_keystrokes(move |e, _, cx| {
                 if e.keystroke.key == "escape" {
-                    let ended = this.update(cx, |t, cx| t.carry_home(cx)).unwrap_or(false);
+                    let ended = this
+                        .update(cx, super::super::app::workbench::Workbench::carry_home)
+                        .unwrap_or(false);
                     if ended {
                         cx.stop_propagation();
                     }
@@ -1035,7 +1037,7 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<(Comes, Vec<Call>)> {
     let (calls, comes) = match what {
         Pull::Undock { head } => {
             let n = l.model.nodes.iter().find(|n| n.id == *head);
-            let name = n.map(crate::derive::branch_name).unwrap_or_default();
+            let name = n.map_or_default(crate::derive::branch_name);
             let calls = l.model.dock_branch(*head, false, &name);
             (calls, Comes::Branch(*head))
         }

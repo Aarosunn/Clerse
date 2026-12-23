@@ -13,21 +13,21 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 const TOOLS: &str = "Task,Bash,Read,Edit,Write,Glob,Grep,NotebookEdit,WebSearch,WebFetch,Skill,\
 ToolSearch,Monitor,TaskStop,TaskCreate,TaskUpdate,TaskList,AskUserQuestion";
 
-pub fn fixtures_dir() -> PathBuf {
+pub(crate) fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/fixtures/claude")
 }
 
-pub fn raw_dir() -> PathBuf {
+pub(crate) fn raw_dir() -> PathBuf {
     Path::new(env!("CARGO_TARGET_TMPDIR")).join("fixture-raw")
 }
 
-pub fn project(run: &RealRun) -> PathBuf {
+pub(crate) fn project(run: &RealRun) -> PathBuf {
     let dir = run.dir().join("proj");
     std::fs::create_dir_all(&dir).expect("create the capture's project dir");
     dir
 }
 
-pub fn save(run: &RealRun, n: u32, name: &str) -> Result<String, String> {
+pub(crate) fn save(run: &RealRun, n: u32, name: &str) -> Result<String, String> {
     let from = run.dir().join(format!("claude-{n}.ndjson"));
     let raw = std::fs::read_to_string(&from)
         .map_err(|e| format!("cannot read {}: {e}", from.display()))?;
@@ -45,7 +45,7 @@ pub fn save(run: &RealRun, n: u32, name: &str) -> Result<String, String> {
     write_fixture(name, &raw, &project)
 }
 
-pub fn write_fixture(name: &str, raw: &str, project: &Path) -> Result<String, String> {
+pub(crate) fn write_fixture(name: &str, raw: &str, project: &Path) -> Result<String, String> {
     let me = Personal::of_this_machine();
     let text = sanitize(raw, &me, Some(project));
     let found = findings(&text, &me);
@@ -68,7 +68,7 @@ fn held_settings() -> String {
     json!({"hooks": {"ConfigChange": [hook]}}).to_string()
 }
 
-pub fn chat_args(mode: &str, model: &str) -> Vec<String> {
+pub(crate) fn chat_args(mode: &str, model: &str) -> Vec<String> {
     [
         "-p",
         "--input-format",
@@ -96,24 +96,24 @@ pub fn chat_args(mode: &str, model: &str) -> Vec<String> {
 }
 
 #[derive(Debug, Default)]
-pub struct DirectTurn {
+pub(crate) struct DirectTurn {
     pub ended: bool,
     pub asked: Vec<String>,
     pub result: Option<Value>,
 }
 
-pub struct Direct {
+pub(crate) struct Direct {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Lines<BufReader<ChildStdout>>,
 }
 
 impl Direct {
-    pub fn spawn(run: &RealRun, cwd: &Path, args: &[String]) -> Direct {
+    pub(crate) fn spawn(run: &RealRun, cwd: &Path, args: &[String]) -> Direct {
         Direct::start(run, cwd, args, None)
     }
 
-    pub fn spawn_in(run: &RealRun, cwd: &Path, args: &[String], folder: &Path) -> Direct {
+    pub(crate) fn spawn_in(run: &RealRun, cwd: &Path, args: &[String], folder: &Path) -> Direct {
         Direct::start(run, cwd, args, Some(folder))
     }
 
@@ -139,7 +139,7 @@ impl Direct {
         }
     }
 
-    pub async fn send(&mut self, text: &str) {
+    pub(crate) async fn send(&mut self, text: &str) {
         let line = json!({"type": "user", "message": {"role": "user", "content": text}});
         self.write(&line).await;
     }
@@ -153,7 +153,7 @@ impl Direct {
         }
     }
 
-    pub async fn turn(&mut self, wait: Duration) -> DirectTurn {
+    pub(crate) async fn turn(&mut self, wait: Duration) -> DirectTurn {
         let mut seen = DirectTurn::default();
         let _ = tokio::time::timeout(wait, async {
             while let Ok(Some(line)) = self.lines.next_line().await {
@@ -188,7 +188,7 @@ impl Direct {
         seen
     }
 
-    pub async fn close(mut self) {
+    pub(crate) async fn close(mut self) {
         drop(self.stdin.take());
         if tokio::time::timeout(Duration::from_secs(30), self.child.wait())
             .await

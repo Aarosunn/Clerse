@@ -27,7 +27,7 @@ fn typed_in_all(cx: &mut TestAppContext) -> App<'_> {
     cx.simulate_resize(gpui::size(px(1800.), px(1000.)));
     for (n, (id, text)) in TYPED.into_iter().enumerate() {
         wb.update_in(cx, |t, w, cx| {
-            t.with_live(w, cx, |l| l.model.select(Some(id)))
+            t.with_live(w, cx, |l| l.model.select(Some(id)));
         });
         super::sections::settle(&wb, cx);
         if n == 0 {
@@ -55,7 +55,7 @@ fn is_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId, how: &s
         let drawn = wb.read_with(cx, |t, cx| t.windows[&(n as WinId)].read(cx).draft.clone());
         let want = (n as WinId != win).then_some(text);
         assert_eq!(
-            drawn.as_ref().map(|d| d.as_ref()),
+            drawn.as_ref().map(std::convert::AsRef::as_ref),
             want,
             "{how}: the box of {n}"
         );

@@ -397,7 +397,7 @@ impl Workbench {
                 t.with_live(w, cx, |l| {
                     let calls = l.model.menu_open_due(serial);
                     l.send_all(calls);
-                })
+                });
             })
             .ok();
         })
@@ -632,7 +632,7 @@ impl Workbench {
 
     fn land_change(&mut self, cx: &mut Context<Self>) {
         if let Some(w) = self.scene.selected.and_then(|id| self.windows.get(&id)) {
-            w.update(cx, |w, cx| w.land_change(cx));
+            w.update(cx, crate::chat::window::ThreadWindow::land_change);
         }
     }
 
@@ -667,7 +667,7 @@ impl Workbench {
                         Ok(p) => Some(p),
                         Err(msg) => {
                             this.update_in(cx, |t, w, cx| {
-                                t.with_live(w, cx, |l| l.model.notice(msg))
+                                t.with_live(w, cx, |l| l.model.notice(msg));
                             })
                             .ok();
                             return;
@@ -679,8 +679,8 @@ impl Workbench {
                 this.update_in(cx, |t, w, cx| {
                     t.with_live(w, cx, |l| {
                         let calls = l.model.add_folder(path);
-                        l.send_all(calls)
-                    })
+                        l.send_all(calls);
+                    });
                 })
                 .ok();
             }

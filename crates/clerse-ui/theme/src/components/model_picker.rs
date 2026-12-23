@@ -304,7 +304,7 @@ fn row(at: PickAt, view: &PickerView, on: &Option<HitHandler>) -> Stateful<Div> 
             d.on_click(move |_, w, cx| f(ComposerHit::Picker(at), w, cx))
                 .on_hover(move |over, w, cx| {
                     if *over {
-                        hover(ComposerHit::PickerHover(at), w, cx)
+                        hover(ComposerHit::PickerHover(at), w, cx);
                     }
                 })
         })

@@ -367,7 +367,7 @@ fn window_boundary_functions_agree_on_random_dags() {
             for s in store.window_children(p).unwrap() {
                 match s.deleted_seq {
                     Some(seq) if s.candidate && s.id < n.id && seq >= n.id => {
-                        deleted_after_made += 1
+                        deleted_after_made += 1;
                     }
                     Some(_) if s.candidate && s.id < n.id => deleted_before_made += 1,
                     _ => {}
@@ -549,7 +549,7 @@ fn sessions(store: &Store) -> HashSet<String> {
 }
 
 fn set(ids: &[&str]) -> HashSet<String> {
-    ids.iter().map(|s| s.to_string()).collect()
+    ids.iter().map(std::string::ToString::to_string).collect()
 }
 
 struct Br5 {

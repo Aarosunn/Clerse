@@ -4,7 +4,7 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Copy)]
-pub enum Harm {
+pub(super) enum Harm {
     Cut(usize),
     Drop,
     Repeat,
@@ -12,7 +12,7 @@ pub enum Harm {
     Retype(usize),
 }
 
-pub fn harms() -> impl Strategy<Value = Vec<(usize, Harm)>> {
+pub(super) fn harms() -> impl Strategy<Value = Vec<(usize, Harm)>> {
     let harm = prop_oneof![
         (0..5000_usize).prop_map(Harm::Cut),
         Just(Harm::Drop),
@@ -53,7 +53,7 @@ fn retype(v: &mut Value, n: usize) {
     *at(v, &mut place).expect("counted") = others[n % others.len()].clone();
 }
 
-pub fn harmed(mut lines: Vec<String>, harms: &[(usize, Harm)]) -> Vec<String> {
+pub(super) fn harmed(mut lines: Vec<String>, harms: &[(usize, Harm)]) -> Vec<String> {
     for (at, harm) in harms {
         if lines.is_empty() {
             break;

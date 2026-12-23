@@ -6,7 +6,7 @@ use gpui::{App, IntoElement, RenderOnce, Styled, Window};
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct BulgeRow {
+pub(super) struct BulgeRow {
     pub item: SideItem,
     pub label: String,
     pub count: Option<u32>,
@@ -15,7 +15,7 @@ pub struct BulgeRow {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct BulgeFrame {
+pub(super) struct BulgeFrame {
     pub row: BulgeRow,
     pub leaving: bool,
     pub reveal: f32,
@@ -26,7 +26,7 @@ pub struct BulgeFrame {
 }
 
 #[derive(Debug, Clone)]
-pub struct BulgeMotion {
+pub(super) struct BulgeMotion {
     row: Option<BulgeRow>,
     open: bool,
     reveal: Tween,
@@ -49,7 +49,7 @@ impl Default for BulgeMotion {
 }
 
 impl BulgeMotion {
-    pub fn aim(&mut self, target: Option<BulgeRow>, natural: f32, now: f64) {
+    pub(super) fn aim(&mut self, target: Option<BulgeRow>, natural: f32, now: f64) {
         let out = self.reveal.value(now);
         match target {
             Some(row) => {
@@ -91,7 +91,7 @@ impl BulgeMotion {
         (e < 1.).then_some(from + (natural - from) * e)
     }
 
-    pub fn frame(&self, natural: f32, now: f64) -> Option<BulgeFrame> {
+    pub(super) fn frame(&self, natural: f32, now: f64) -> Option<BulgeFrame> {
         let row = self.row.clone()?;
         let reveal = self.reveal.value(now);
         let moving = self.reveal.running(now)

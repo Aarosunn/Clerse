@@ -12,7 +12,7 @@ impl Connection {
     /// [`Error::OtherRights`] if Codex does not give exactly the access asked for, or if a new
     /// thread marks a folder as trusted: that would let the folder's own settings change later
     /// chats (ADR 0029).
-    pub async fn open_thread(
+    pub(crate) async fn open_thread(
         &self,
         open: &Open,
         options: &ThreadOptions,

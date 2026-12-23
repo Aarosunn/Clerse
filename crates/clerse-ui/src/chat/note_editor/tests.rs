@@ -203,11 +203,11 @@ fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
                 NoteEvent::Blurred => "blurred",
                 NoteEvent::Submitted => "submitted",
                 NoteEvent::Cancelled => "cancelled",
-            })
+            });
         })
     });
     e.update_in(cx, |e, w, cx| {
-        e.replace_and_mark_text_in_range(None, "ka", None, w, cx)
+        e.replace_and_mark_text_in_range(None, "ka", None, w, cx);
     });
     cx.update(|w, _| w.blur());
     cx.run_until_parked();
@@ -238,13 +238,13 @@ fn heard(
     let _subs = cx.update(|_, app| {
         (
             app.subscribe(e, move |_, ev: &Submitted, _| {
-                a.borrow_mut().push(format!("sent {:?}", ev.0))
+                a.borrow_mut().push(format!("sent {:?}", ev.0));
             }),
             app.subscribe(e, move |_, ev: &HistoryStep, _| {
-                b.borrow_mut().push(format!("history {}", ev.0))
+                b.borrow_mut().push(format!("history {}", ev.0));
             }),
             app.subscribe(e, move |_, _: &PasteFiles, _| {
-                c.borrow_mut().push("files".into())
+                c.borrow_mut().push("files".into());
             }),
         )
     });
@@ -365,7 +365,7 @@ fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     e.update_in(cx, |e, w, cx| {
-        e.replace_text_in_range(None, &"line\n".repeat(12), w, cx)
+        e.replace_text_in_range(None, &"line\n".repeat(12), w, cx);
     });
     cx.run_until_parked();
     let (caret, lh) = e.read_with(cx, |e, _| {

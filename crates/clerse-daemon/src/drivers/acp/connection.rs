@@ -15,20 +15,20 @@ use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
-pub use crate::drivers::rpc::AskNumber;
-pub use crate::drivers::rpc::inbox::End as SessionEnd;
-pub use crate::drivers::rpc::link::{Error, Exit, Limits};
+pub(super) use crate::drivers::rpc::AskNumber;
+pub(super) use crate::drivers::rpc::inbox::End as SessionEnd;
+pub(super) use crate::drivers::rpc::link::{Error, Exit, Limits};
 
 const NAME: &str = "agy";
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Said {
+pub(super) struct Said {
     pub in_turn: bool,
     pub message: Message,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Message {
+pub(super) enum Message {
     Update(Update),
     Ask(AskNumber, AgentRequest),
     AskGone {
@@ -112,7 +112,7 @@ struct Shared {
     runtime: Handle,
 }
 
-pub struct Connection {
+pub(super) struct Connection {
     shared: Arc<Shared>,
     process: Running,
     agent: Agent,
@@ -120,7 +120,7 @@ pub struct Connection {
 }
 
 impl Connection {
-    pub async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
+    pub(super) async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
         let (shared, process) = start(launch.server(), NAME, true, limits, Shared::new)?;
         let client = json!({
             "protocolVersion": VERSION,
@@ -139,36 +139,36 @@ impl Connection {
         })
     }
 
-    pub fn agent(&self) -> &Agent {
+    pub(super) fn agent(&self) -> &Agent {
         &self.agent
     }
 
-    pub fn pid(&self) -> Option<u32> {
+    pub(super) fn pid(&self) -> Option<u32> {
         self.process.pid()
     }
 
-    pub fn ended(&self) -> Option<Exit> {
+    pub(super) fn ended(&self) -> Option<Exit> {
         self.shared.link.exit()
     }
 
-    pub fn answers(&self) -> bool {
+    pub(super) fn answers(&self) -> bool {
         !self.shared.hangs.load(Ordering::Relaxed) && self.ended().is_none()
     }
 
-    pub fn has_open(&self, session: &str) -> bool {
+    pub(super) fn has_open(&self, session: &str) -> bool {
         self.shared.state().sessions.contains_key(session)
     }
 
     #[cfg(test)]
-    pub async fn close(self) {
+    pub(super) async fn close(self) {
         self.process.close().await;
     }
 
-    pub fn kill(&self) {
+    pub(super) fn kill(&self) {
         self.shared.link.kill();
     }
 
-    pub async fn open_session(
+    pub(super) async fn open_session(
         &self,
         open: &Open,
         options: &SessionOptions,
@@ -202,7 +202,7 @@ impl Connection {
         Ok((opened, events))
     }
 
-    pub async fn configure(
+    pub(super) async fn configure(
         &self,
         session: &str,
         mut now: Settings,
@@ -255,11 +255,11 @@ impl Connection {
         })
     }
 
-    pub async fn prompt(&self, session: &str, text: &str) -> Result<(), Error> {
+    pub(super) async fn prompt(&self, session: &str, text: &str) -> Result<(), Error> {
         self.say(session, text, false).await
     }
 
-    pub async fn steer(&self, session: &str, text: &str) -> Result<(), Error> {
+    pub(super) async fn steer(&self, session: &str, text: &str) -> Result<(), Error> {
         self.say(session, text, true).await
     }
 
@@ -284,7 +284,7 @@ impl Connection {
         Err(link.exit().map_or(Error::NotOpen, Error::Closed))
     }
 
-    pub async fn interrupt(&self, session: &str) -> Result<(), Error> {
+    pub(super) async fn interrupt(&self, session: &str) -> Result<(), Error> {
         self.shared.cancel(session).await?;
         let link = &self.shared.link;
         let ended = async {
@@ -353,18 +353,18 @@ fn cancelled(ask: OpenAsk) -> Value {
     json!({ "id": ask.id, "result": ask.request.cancelled() })
 }
 
-pub struct SessionEvents {
+pub(super) struct SessionEvents {
     session_id: String,
     messages: Inbox<Said>,
     shared: Arc<Shared>,
 }
 
 impl SessionEvents {
-    pub fn session_id(&self) -> &str {
+    pub(super) fn session_id(&self) -> &str {
         &self.session_id
     }
 
-    pub async fn next(&mut self) -> Result<Said, SessionEnd> {
+    pub(super) async fn next(&mut self) -> Result<Said, SessionEnd> {
         self.messages.next().await
     }
 }
@@ -424,7 +424,9 @@ impl Shared {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     async fn cancel(&self, session: &str) -> Result<(), Error> {

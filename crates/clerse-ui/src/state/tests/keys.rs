@@ -467,7 +467,7 @@ fn a_question_that_takes_several_answers_waits_for_enter() {
     let back: Vec<_> = m.returned.iter().map(|(_, w)| w.text.as_str()).collect();
     assert_eq!(back, ["mine"]);
 
-    let mut left = one.clone();
+    let mut left = one;
     left["questions"][0]["optional"] = json!(true);
     let calls = press(&mut asked(&left), &["1", "4"]);
     assert_eq!(answers(&calls), json!({"Which?": null}));

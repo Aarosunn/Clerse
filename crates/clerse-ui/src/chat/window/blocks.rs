@@ -36,18 +36,25 @@ pub(super) struct BlockHeights {
 }
 
 impl BlockHeights {
-    pub fn retain(&mut self, keys: &[RowId]) {
+    pub(super) fn retain(&mut self, keys: &[RowId]) {
         if self.replies.len() > keys.len() || self.replies.keys().any(|k| !keys.contains(k)) {
             let keep: std::collections::HashSet<&RowId> = keys.iter().collect();
             self.replies.retain(|k, _| keep.contains(k));
         }
     }
 
-    pub fn forget(&mut self, key: RowId) {
+    pub(super) fn forget(&mut self, key: RowId) {
         self.replies.remove(&key);
     }
 
-    pub fn laid(&mut self, basis: Basis, key: RowId, i: usize, hash: u64, h: f32) -> Option<f32> {
+    pub(super) fn laid(
+        &mut self,
+        basis: Basis,
+        key: RowId,
+        i: usize,
+        hash: u64,
+        h: f32,
+    ) -> Option<f32> {
         let r = self.replies.entry(key).or_default();
         if !r.basis.is_some_and(|b| b.wraps_as(basis)) {
             r.rows.clear();
@@ -65,7 +72,7 @@ impl BlockHeights {
         was.map(|k| h - k.h * basis.scale)
     }
 
-    pub fn beside(
+    pub(super) fn beside(
         &self,
         basis: Basis,
         key: RowId,
@@ -91,7 +98,7 @@ impl BlockHeights {
         0..0
     }
 
-    pub fn span(
+    pub(super) fn span(
         &self,
         basis: Basis,
         key: RowId,

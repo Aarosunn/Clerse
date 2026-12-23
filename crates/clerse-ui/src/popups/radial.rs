@@ -325,10 +325,10 @@ impl Workbench {
         gpui::canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                let this = this.clone();
+                let this = this;
                 window.on_mouse_event(move |e: &gpui::MouseMoveEvent, _, _, cx| {
                     this.update(cx, |t, cx| {
-                        t.radial_move(e.position, e.pressed_button.is_some(), cx)
+                        t.radial_move(e.position, e.pressed_button.is_some(), cx);
                     })
                     .ok();
                 });
@@ -364,7 +364,7 @@ impl Workbench {
             icon: Icon::ViewsPanel,
             lit: self.views_owner() == Some(id),
             badge: badges[0].and_then(Badge::count),
-            on_click: act(|t, w, win, cx| t.ring_collection(w, win, cx)),
+            on_click: act(super::super::app::workbench::Workbench::ring_collection),
         }];
         let kinds = (crate::chat::side::FAN.into_iter()).filter(|k| match k {
             SideKind::Agents => {
@@ -411,7 +411,7 @@ impl Workbench {
                     Some(crate::state::BtwMode::History { .. })
                 ),
             badge: badges[1].and_then(Badge::count),
-            on_click: act(|t, w, win, cx| t.toggle_btw_history(w, win, cx)),
+            on_click: act(super::super::app::workbench::Workbench::toggle_btw_history),
         });
         out
     }

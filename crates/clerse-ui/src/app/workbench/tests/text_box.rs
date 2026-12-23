@@ -15,10 +15,7 @@ fn boxed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Option<WinId>, 
 fn draft_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> String {
     draw(cx);
     wb.read_with(cx, |t, _| {
-        t.drafts
-            .get(&win)
-            .map(|d| d.text.clone())
-            .unwrap_or_default()
+        t.drafts.get(&win).map_or_default(|d| d.text.clone())
     })
 }
 
@@ -36,7 +33,7 @@ fn answer(
         t.with_live(w, cx, |l| {
             let next = l.model.on_response(call, said);
             l.send_all(next);
-        })
+        });
     });
     draw(cx);
 }
@@ -164,7 +161,7 @@ fn a_branch_refused_from_another_workspace_gives_the_words_to_its_chat(cx: &mut 
     let there = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
     let open = |cx: &mut VisualTestContext, project_id, nodes| {
         wb.update(cx, |t, _| {
-            drop(t.live_mut().unwrap().model.open_project(project_id))
+            drop(t.live_mut().unwrap().model.open_project(project_id));
         });
         answer(&wb, cx, &Call::NodeList { project_id }, Ok(nodes));
     };
@@ -230,7 +227,7 @@ fn every_new_line_has_the_keys_from_the_start(cx: &mut TestAppContext) {
                 let list = Call::AsideList { project_id: 1 };
                 l.model.on_response(&list, Ok(json!([aside(None)])));
                 l.model.select(Some(2));
-            })
+            });
         });
         draw(cx);
         sent(&wb, cx);
@@ -244,7 +241,7 @@ fn every_new_line_has_the_keys_from_the_start(cx: &mut TestAppContext) {
                 t.with_live(w, cx, |l| {
                     let calls = l.model.aside_branch(7);
                     l.send_all(calls);
-                })
+                });
             }),
         }
         let made = asks(&wb, cx);
@@ -546,7 +543,7 @@ fn files_picked_for_a_branch_on_its_way_follow_it(cx: &mut TestAppContext) {
         let paths = [a_file(&dir, "a.txt")];
         wb.update_in(cx, |t, w, cx| {
             let to = t.files_come(to);
-            t.attach_for(to, &paths, false, w, cx)
+            t.attach_for(to, &paths, false, w, cx);
         });
         assert_eq!(files_of(&wb, cx, win), ["a.txt"]);
     }

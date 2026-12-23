@@ -23,16 +23,16 @@ const FRESH_MS: i64 = 30_000;
 const BY_RESUME: &str = "context_by_resume";
 const MAX_STORED_BYTES: usize = 256 * 1024;
 
-pub const SETTING_KEY: &str = "context_usage";
+pub(crate) const SETTING_KEY: &str = "context_usage";
 const RESUMED: &str = "resumed";
 const FAILED_KEY: &str = "context_failed";
 const TRY_AGAIN_MS: i64 = 60 * 60_000;
 
-pub fn setting_scope(node_id: NodeId) -> String {
+pub(crate) fn setting_scope(node_id: NodeId) -> String {
     format!("node:{node_id}")
 }
 
-pub fn raw_to_store(mut raw: Value, captured_at: i64) -> Value {
+pub(crate) fn raw_to_store(mut raw: Value, captured_at: i64) -> Value {
     if let Some(o) = raw.as_object_mut() {
         o.remove("gridRows");
     }
@@ -56,7 +56,7 @@ pub fn raw_to_store(mut raw: Value, captured_at: i64) -> Value {
     json!({"captured_at": captured_at, "raw": raw})
 }
 
-pub fn normalise(stored: &Value, node_id: NodeId) -> Option<ContextUsage> {
+pub(crate) fn normalise(stored: &Value, node_id: NodeId) -> Option<ContextUsage> {
     let raw = &stored["raw"];
     let total_tokens = raw["totalTokens"].as_u64()?;
     let max_tokens = raw["maxTokens"].as_u64().filter(|&m| m > 0)?;
@@ -177,12 +177,17 @@ struct Asking(Arc<App>, NodeId);
 impl Asking {
     fn begin(app: &App, node_id: NodeId) -> bool {
         !app.live.is_settling(node_id)
-            && (app.contexts_asked.lock().unwrap_or_else(|e| e.into_inner())).insert(node_id)
+            && (app
+                .contexts_asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner))
+            .insert(node_id)
     }
 }
 impl Drop for Asking {
     fn drop(&mut self) {
-        let mut asked = (self.0.contexts_asked.lock()).unwrap_or_else(|e| e.into_inner());
+        let mut asked =
+            (self.0.contexts_asked.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
         asked.remove(&self.1);
     }
 }

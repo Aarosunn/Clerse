@@ -5,7 +5,7 @@ use clerse_protocol::{Call, View, ViewId, ViewItem, ViewKind};
 use super::item_call;
 use crate::state::Model;
 
-pub const NOTE_NAME_MAX: usize = 28;
+pub(super) const NOTE_NAME_MAX: usize = 28;
 
 pub const SAVE_AFTER_MS: u64 = 500;
 
@@ -35,7 +35,7 @@ pub fn note_name_after(item: &ViewItem, text: &str) -> String {
     }
 }
 
-pub fn note_text_call(model: &Model, view: ViewId, text: &str) -> Option<Call> {
+pub(super) fn note_text_call(model: &Model, view: ViewId, text: &str) -> Option<Call> {
     let v: &View = model.views.iter().find(|v| v.id == view)?;
     let mut item = v.item.clone();
     if item.kind != ViewKind::Note {

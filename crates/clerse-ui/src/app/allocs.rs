@@ -25,7 +25,7 @@ mod counting {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    pub static COUNT: AtomicU64 = AtomicU64::new(0);
+    pub(super) static COUNT: AtomicU64 = AtomicU64::new(0);
 
     #[cfg(test)]
     thread_local! {

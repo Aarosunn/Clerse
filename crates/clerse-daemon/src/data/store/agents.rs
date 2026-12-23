@@ -136,7 +136,7 @@ fn save_agent_on(db: &Connection, a: &Agent, native_id: Option<&str>) -> DbResul
 const IN_ITS_CLI: &str = "json_extract(info_json, '$.account_id') IS NULL";
 
 impl Store {
-    pub fn agents_that_wait(&self) -> DbResult<Vec<Agent>> {
+    pub(crate) fn agents_that_wait(&self) -> DbResult<Vec<Agent>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "SELECT {COLUMNS} FROM agents
@@ -157,7 +157,7 @@ impl Store {
         Ok(waits)
     }
 
-    pub fn agent_parent(&self, id: AgentId) -> DbResult<Option<NodeId>> {
+    pub(crate) fn agent_parent(&self, id: AgentId) -> DbResult<Option<NodeId>> {
         self.db()
             .query_row(
                 "SELECT parent_node_id FROM agents WHERE id = ?1",
@@ -167,7 +167,7 @@ impl Store {
             .optional()
     }
 
-    pub fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
+    pub(crate) fn save_agent(&self, a: &Agent, native_id: Option<&str>) -> DbResult<Agent> {
         let db = self.db();
         let saved = save_agent_on(&db, a, native_id);
         match saved {
@@ -187,7 +187,7 @@ impl Store {
         }
     }
 
-    pub fn insert_agent(
+    pub(crate) fn insert_agent(
         &self,
         a: &Agent,
         task: NodeContent,
@@ -213,7 +213,7 @@ impl Store {
         Ok((agent, task, reply))
     }
 
-    pub fn agent(&self, id: AgentId) -> DbResult<Option<Agent>> {
+    pub(crate) fn agent(&self, id: AgentId) -> DbResult<Option<Agent>> {
         let db = self.db();
         let sql = format!("SELECT {COLUMNS} FROM agents WHERE id = ?1");
         let stored = db.query_row(&sql, [id], from_row).optional()?;
@@ -224,7 +224,7 @@ impl Store {
         }))
     }
 
-    pub fn refile_agent(&self, id: AgentId, parent: NodeId) -> DbResult<()> {
+    pub(crate) fn refile_agent(&self, id: AgentId, parent: NodeId) -> DbResult<()> {
         self.db().execute(
             "UPDATE agents SET parent_node_id = ?2 WHERE id = ?1",
             [id, parent],
@@ -232,7 +232,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn agent_nodes(&self, id: AgentId) -> DbResult<Vec<Node>> {
+    pub(crate) fn agent_nodes(&self, id: AgentId) -> DbResult<Vec<Node>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "WITH RECURSIVE gone(id) AS (
@@ -245,11 +245,11 @@ impl Store {
             .collect()
     }
 
-    pub fn agents_chat(&self, node: NodeId) -> DbResult<NodeId> {
+    pub(crate) fn agents_chat(&self, node: NodeId) -> DbResult<NodeId> {
         chat_of(&self.db(), node)
     }
 
-    pub fn agents(&self, chat_id: NodeId) -> DbResult<Vec<Agent>> {
+    pub(crate) fn agents(&self, chat_id: NodeId) -> DbResult<Vec<Agent>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "SELECT {COLUMNS} FROM agents WHERE chat_id = ?1 ORDER BY id"
@@ -265,7 +265,7 @@ impl Store {
             .collect()
     }
 
-    pub fn end_agents(
+    pub(crate) fn end_agents(
         &self,
         node: Option<NodeId>,
         status: AgentStatus,

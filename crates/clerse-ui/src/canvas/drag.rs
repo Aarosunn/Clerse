@@ -253,7 +253,9 @@ impl Workbench {
     }
 
     fn select_pressed(&mut self, root: NodeId, cx: &mut Context<Self>) {
-        let now = self.live_ref().and_then(|l| l.selected_section());
+        let now = self
+            .live_ref()
+            .and_then(super::super::chat::live::Live::selected_section);
         if root == crate::derive::NO_CHAT || now == Some(root) {
             return;
         }

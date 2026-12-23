@@ -129,7 +129,7 @@ pub fn resize_handles(
                 .tooltip(text_tip(RESIZE_TIP))
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                     cx.stop_propagation();
-                    on(zone, e, w, cx)
+                    on(zone, e, w, cx);
                 });
             (zone, el)
         })

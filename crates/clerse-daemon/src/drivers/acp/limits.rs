@@ -50,6 +50,6 @@ fn window(group: &Value, b: Bucket) -> UsageWindow {
         id: b.id,
         group: group.as_str().map(Into::into),
         used: 1.0 - b.remaining_fraction,
-        resets_at: resets.map(|t| t.as_millisecond()),
+        resets_at: resets.map(jiff::Timestamp::as_millisecond),
     }
 }

@@ -18,7 +18,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 const OUTGOING_QUEUE: usize = 256;
 
 #[derive(Debug, Clone)]
-pub struct Limits {
+pub(crate) struct Limits {
     pub request: Duration,
     pub open: Duration,
     pub stop: Duration,
@@ -41,14 +41,14 @@ impl Default for Limits {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Exit {
+pub(crate) struct Exit {
     pub status: String,
     pub stderr_tail: String,
     pub asked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Error {
+pub(crate) enum Error {
     Spawn(String),
     Refused {
         method: &'static str,
@@ -72,7 +72,7 @@ pub enum Error {
 }
 
 impl Error {
-    pub fn not_served(&self) -> bool {
+    pub(crate) fn not_served(&self) -> bool {
         let Self::Refused { method, error } = self else {
             return false;
         };
@@ -84,7 +84,7 @@ impl Error {
         error.code == NOT_SERVED || (error.code == REFUSED && unknown())
     }
 
-    pub fn text(&self, agent: &str) -> String {
+    pub(crate) fn text(&self, agent: &str) -> String {
         match self {
             Self::Spawn(e) => format!("cannot start {agent}: {e}"),
             Self::Refused { method, error } => format!(
@@ -121,7 +121,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-pub trait Peer: Send + Sync + 'static {
+pub(crate) trait Peer: Send + Sync + 'static {
     fn link(&self) -> &Link;
 
     fn receive(self: &Arc<Self>, line: &[u8]) -> impl Future<Output = ()> + Send;
@@ -150,7 +150,7 @@ struct Calls {
     exit: Option<Exit>,
 }
 
-pub struct Link {
+pub(crate) struct Link {
     pub(super) agent: &'static str,
     versioned: bool,
     pub limits: Limits,
@@ -164,7 +164,7 @@ pub struct Link {
     commands: tokio::sync::Notify,
 }
 
-pub struct Place<'a> {
+pub(crate) struct Place<'a> {
     link: &'a Link,
     permit: mpsc::Permit<'a, Outgoing>,
 }
@@ -175,11 +175,11 @@ enum Outgoing {
 }
 
 impl Place<'_> {
-    pub fn send(self, message: Value) {
+    pub(crate) fn send(self, message: Value) {
         self.send_all([message]);
     }
 
-    pub fn send_all(self, messages: impl IntoIterator<Item = Value>) {
+    pub(crate) fn send_all(self, messages: impl IntoIterator<Item = Value>) {
         let lines = messages.into_iter().map(|m| self.link.line(m)).collect();
         self.permit.send(Outgoing::Line(lines));
     }
@@ -207,7 +207,7 @@ pub(in crate::drivers) struct Written {
 pub(in crate::drivers) struct Lines(mpsc::Receiver<Outgoing>);
 
 impl Lines {
-    pub async fn recv(&mut self) -> Option<String> {
+    pub(crate) async fn recv(&mut self) -> Option<String> {
         loop {
             let line = match self.0.recv().await? {
                 Outgoing::Line(line) => Some(line),
@@ -220,7 +220,7 @@ impl Lines {
     }
 
     #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -255,14 +255,18 @@ impl Link {
     }
 
     fn calls(&self) -> MutexGuard<'_, Calls> {
-        self.calls.lock().unwrap_or_else(|e| e.into_inner())
+        self.calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(super) fn patience(&self) -> MutexGuard<'_, Patience> {
-        self.patience.lock().unwrap_or_else(|e| e.into_inner())
+        self.patience
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn reads(&self, bytes: usize) {
+    pub(crate) fn reads(&self, bytes: usize) {
         self.line_bytes.store(bytes, Ordering::Relaxed);
     }
 
@@ -274,11 +278,11 @@ impl Link {
         line(self.versioned, message)
     }
 
-    pub fn exit(&self) -> Option<Exit> {
+    pub(crate) fn exit(&self) -> Option<Exit> {
         self.calls().exit.clone()
     }
 
-    pub fn closed(&self) -> Error {
+    pub(crate) fn closed(&self) -> Error {
         Error::Closed(self.exit().unwrap_or_else(|| Exit {
             status: "its input closed".into(),
             stderr_tail: String::new(),
@@ -286,19 +290,19 @@ impl Link {
         }))
     }
 
-    pub fn kill(&self) {
+    pub(crate) fn kill(&self) {
         self.kill.notify_one();
     }
 
-    pub fn command_changes(&self) {
+    pub(crate) fn command_changes(&self) {
         self.commands.notify_one();
     }
 
-    pub fn next_id(&self) -> i64 {
+    pub(crate) fn next_id(&self) -> i64 {
         self.next.fetch_add(1, Ordering::Relaxed)
     }
 
-    pub async fn place(&self, limit: Duration) -> Result<Place<'_>, Error> {
+    pub(crate) async fn place(&self, limit: Duration) -> Result<Place<'_>, Error> {
         match timeout(limit, self.outgoing.reserve()).await {
             Ok(Ok(permit)) => Ok(Place { link: self, permit }),
             Ok(Err(_)) => Err(self.closed()),
@@ -308,16 +312,20 @@ impl Link {
         }
     }
 
-    pub async fn send(&self, message: Value) -> Result<(), Error> {
+    pub(crate) async fn send(&self, message: Value) -> Result<(), Error> {
         self.place(self.limits.request).await?.send(message);
         Ok(())
     }
 
-    pub async fn request(&self, method: &'static str, params: Value) -> Result<Value, Error> {
+    pub(crate) async fn request(
+        &self,
+        method: &'static str,
+        params: Value,
+    ) -> Result<Value, Error> {
         self.call(method, params, None, self.limits.request).await
     }
 
-    pub async fn call(
+    pub(crate) async fn call(
         &self,
         method: &'static str,
         params: Value,
@@ -353,11 +361,11 @@ impl Link {
         }
     }
 
-    pub fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) -> bool {
+    pub(crate) fn replied(&self, id: &RequestId, result: Result<Value, RpcError>) -> bool {
         self.answered(id, Some(result))
     }
 
-    pub fn replied_unread(&self, id: &RequestId) {
+    pub(crate) fn replied_unread(&self, id: &RequestId) {
         self.answered(id, None);
     }
 
@@ -377,15 +385,15 @@ impl Link {
         true
     }
 
-    pub fn refuse(&self, id: RequestId, code: i64, why: &str) {
+    pub(crate) fn refuse(&self, id: RequestId, code: i64, why: &str) {
         self.refuse_with(json!({ "id": id, "error": { "code": code, "message": why } }));
     }
 
-    pub fn refuse_with(&self, answer: Value) {
+    pub(crate) fn refuse_with(&self, answer: Value) {
         let _ = self.refusals.send(self.line(answer));
     }
 
-    pub async fn allow(
+    pub(crate) async fn allow(
         &self,
         take: impl FnOnce() -> Result<Value, Error> + Send + 'static,
     ) -> Result<(), Error> {
@@ -402,21 +410,21 @@ impl Link {
         told.await.unwrap_or_else(|_| Err(self.closed()))
     }
 
-    pub fn why(&self, e: Error) -> Error {
+    pub(crate) fn why(&self, e: Error) -> Error {
         match e {
             Error::AskGone => self.exit().map_or(e, Error::Closed),
             e => e,
         }
     }
 
-    pub fn deny(&self, answer: Value) {
+    pub(crate) fn deny(&self, answer: Value) {
         match self.outgoing.try_reserve() {
             Ok(permit) => Place { link: self, permit }.send(answer),
             Err(_) => self.refuse_with(answer),
         }
     }
 
-    pub fn refuse_unserved(&self, id: RequestId, method: &str) {
+    pub(crate) fn refuse_unserved(&self, id: RequestId, method: &str) {
         eprintln!(
             "clerse-daemon: warn: {}: refused its request {method}",
             self.agent
@@ -424,7 +432,7 @@ impl Link {
         self.refuse(id, NOT_SERVED, "not supported by this client");
     }
 
-    pub fn refuse_unread(&self, id: RequestId) {
+    pub(crate) fn refuse_unread(&self, id: RequestId) {
         eprintln!(
             "clerse-daemon: warn: {}: refused a request that cannot be read",
             self.agent
@@ -432,7 +440,7 @@ impl Link {
         self.refuse(id, REFUSED, "too long or too deep to read");
     }
 
-    pub fn skipped(&self) {
+    pub(crate) fn skipped(&self) {
         eprintln!("clerse-daemon: warn: {}: skipped a huge line", self.agent);
     }
 
@@ -453,25 +461,25 @@ fn line(versioned: bool, mut message: Value) -> String {
     line
 }
 
-pub struct Running {
+pub(crate) struct Running {
     _stop: oneshot::Sender<()>,
     _supervisor: JoinHandle<()>,
     pid: Option<u32>,
 }
 
 impl Running {
-    pub fn pid(&self) -> Option<u32> {
+    pub(crate) fn pid(&self) -> Option<u32> {
         self.pid
     }
 
     #[cfg(test)]
-    pub async fn close(self) {
+    pub(crate) async fn close(self) {
         drop(self._stop);
         let _ = self._supervisor.await;
     }
 
     #[cfg(test)]
-    pub fn nothing() -> Self {
+    pub(crate) fn nothing() -> Self {
         Self {
             _stop: oneshot::channel().0,
             _supervisor: tokio::spawn(async {}),
@@ -480,7 +488,7 @@ impl Running {
     }
 }
 
-pub fn start<P: Peer>(
+pub(crate) fn start<P: Peer>(
     mut command: Command,
     agent: &'static str,
     versioned: bool,

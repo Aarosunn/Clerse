@@ -38,6 +38,6 @@ impl gpui::Render for TextTip {
                     .debug_selector(move || format!("text-tip: {t}"))
                     .child(self.0.clone())
             });
-        motion::play(tip, "text-tip-in", motion::HINT, |d, t| d.opacity(t))
+        motion::play(tip, "text-tip-in", motion::HINT, gpui::Styled::opacity)
     }
 }

@@ -34,7 +34,7 @@ pub fn popout_glyph(
         .hover(|st| st.bg(color(LEFT_POPUP_X_HOVER)))
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
-            on_click(w, cx)
+            on_click(w, cx);
         })
         .group("popout-glyph")
         .tooltip(text_tip(tip))
@@ -64,7 +64,7 @@ pub fn popout_button(
         .hover(move |st| st.bg(color(SEND_HOVER)))
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
-            on_click(w, cx)
+            on_click(w, cx);
         })
         .child(label.into())
 }
@@ -242,7 +242,7 @@ pub fn round_button(b: RoundButton, scale: f32, live: bool, k: f32) -> gpui::Sta
                 .keeps_press()
                 .on_click(move |_: &ClickEvent, w, cx| {
                     cx.stop_propagation();
-                    on_click(w, cx)
+                    on_click(w, cx);
                 })
         })
         .child(icon(b.icon, u(FAN_GLYPH * scale), color(TEXT)))

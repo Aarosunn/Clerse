@@ -107,7 +107,7 @@ impl Live {
 
     pub(crate) async fn reap(&mut self) -> String {
         match tokio::time::timeout(Duration::from_secs(10), self.child.wait()).await {
-            Ok(s) => s.map(|s| s.to_string()).unwrap_or_else(|e| e.to_string()),
+            Ok(s) => s.map_or_else(|e| e.to_string(), |s| s.to_string()),
             Err(_) => {
                 self.tree.kill();
                 let _ = self.child.wait().await;

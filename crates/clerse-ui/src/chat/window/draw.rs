@@ -336,7 +336,7 @@ impl ThreadWindow {
                 .on_minimize(self.emit_click(WinEvent::Minimise(id)))
                 .on_head_down(move |e, w, cx| {
                     cx.stop_propagation();
-                    on(WinEvent::Grab(id, e.position, e.click_count), w, cx)
+                    on(WinEvent::Grab(id, e.position, e.click_count), w, cx);
                 });
             if !tiled {
                 frame = frame.on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
@@ -351,14 +351,14 @@ impl ThreadWindow {
                     WinEvent::Hold(id, clerse_theme::components::HitZone::Head, e.position),
                     w,
                     cx,
-                )
+                );
             });
             if look.is_some_and(|l| l.tab_moves) {
                 let on = self.on_event.clone();
                 frame = frame.on_tab_down(move |e, w, cx| {
                     cx.stop_propagation();
                     on(WinEvent::Select(id), w, cx);
-                    on(WinEvent::TabHold(id, e.position), w, cx)
+                    on(WinEvent::TabHold(id, e.position), w, cx);
                 });
             }
         }
@@ -419,7 +419,7 @@ impl ThreadWindow {
                 .child(body)
                 .when(takes, |d| {
                     d.on_drop(move |p: &gpui::ExternalPaths, w, cx| {
-                        on(WinEvent::DropFiles(id, p.paths().to_vec()), w, cx)
+                        on(WinEvent::DropFiles(id, p.paths().to_vec()), w, cx);
                     })
                 })
                 .into_any_element()
@@ -433,9 +433,9 @@ impl ThreadWindow {
                 move |zone, e, w, cx| {
                     on(WinEvent::Select(id), w, cx);
                     if e.click_count == 2 {
-                        on(WinEvent::ResetSize(id), w, cx)
+                        on(WinEvent::ResetSize(id), w, cx);
                     } else {
-                        on(WinEvent::Hold(id, zone, e.position), w, cx)
+                        on(WinEvent::Hold(id, zone, e.position), w, cx);
                     }
                 },
             )

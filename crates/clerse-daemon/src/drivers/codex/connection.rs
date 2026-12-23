@@ -8,10 +8,10 @@ use super::wire::{
     Answer, Input, Model, RateLimits, ServerRequest, ThreadEvent, Turn, TurnStart, same_turn,
 };
 use crate::drivers::Users;
-pub use crate::drivers::rpc::AskNumber;
-pub use crate::drivers::rpc::inbox::End as ThreadEnd;
+pub(super) use crate::drivers::rpc::AskNumber;
+pub(super) use crate::drivers::rpc::inbox::End as ThreadEnd;
 use crate::drivers::rpc::inbox::{Inbox, Slot};
-pub use crate::drivers::rpc::link::{Error, Exit, Limits};
+pub(super) use crate::drivers::rpc::link::{Error, Exit, Limits};
 use crate::drivers::rpc::link::{Link, Running, start};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,13 +36,13 @@ const MAX_PAGES: usize = 20;
 const STOPPED: [&str; 2] = ["disabled", "stopped"];
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Routed {
+pub(crate) struct Routed {
     pub thread_id: String,
     pub message: Message,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Message {
+pub(crate) enum Message {
     Event(ThreadEvent),
     TurnOver {
         end: Option<Turn>,
@@ -65,14 +65,14 @@ struct Shared {
     runtime: Handle,
 }
 
-pub struct Connection {
+pub(crate) struct Connection {
     shared: Arc<Shared>,
     process: Running,
     pub(crate) users: Users,
 }
 
 impl Connection {
-    pub async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
+    pub(crate) async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
         let (shared, process) = start(launch.app_server(), NAME, false, limits, Shared::new)?;
         let connection = Self {
             shared,
@@ -90,23 +90,23 @@ impl Connection {
     }
 
     #[cfg(test)]
-    pub async fn close(self) {
+    pub(crate) async fn close(self) {
         self.process.close().await;
     }
 
-    pub fn kill(&self) {
+    pub(crate) fn kill(&self) {
         self.shared.link.kill();
     }
 
-    pub fn pid(&self) -> Option<u32> {
+    pub(crate) fn pid(&self) -> Option<u32> {
         self.process.pid()
     }
 
-    pub fn ended(&self) -> Option<Exit> {
+    pub(crate) fn ended(&self) -> Option<Exit> {
         self.shared.link.exit()
     }
 
-    pub async fn start_turn(&self, turn: &TurnStart) -> Result<String, Error> {
+    pub(crate) async fn start_turn(&self, turn: &TurnStart) -> Result<String, Error> {
         let method = "turn/start";
         let reply = self.begin(method, &turn.thread_id, turn.params()).await?;
         let id = reply["turn"]["id"].as_str();
@@ -128,19 +128,24 @@ impl Connection {
         reply
     }
 
-    pub async fn steer(&self, thread: &str, turn_id: &str, input: &[Input]) -> Result<(), Error> {
+    pub(crate) async fn steer(
+        &self,
+        thread: &str,
+        turn_id: &str,
+        input: &[Input],
+    ) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "expectedTurnId": turn_id, "input": input });
         self.request("turn/steer", params).await.map(drop)
     }
 
-    pub async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
+    pub(crate) async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
         if let Some(turn) = self.shared.state().turns.get_mut(thread) {
             turn.stopped |= same_turn(&turn.id, turn_id);
         }
         self.shared.interrupt(thread, turn_id).await
     }
 
-    pub async fn end_command(&self, thread: &str, item: &str) -> Result<(), Error> {
+    pub(crate) async fn end_command(&self, thread: &str, item: &str) -> Result<(), Error> {
         let known = {
             let state = self.shared.state();
             let mut left = state.left_running.get(thread).into_iter().flatten();
@@ -157,15 +162,18 @@ impl Connection {
         self.shared.terminate(thread, &terminal).await.map(drop)
     }
 
-    pub async fn left_running(&self, thread: &str) -> Result<HashMap<String, String>, Error> {
+    pub(crate) async fn left_running(
+        &self,
+        thread: &str,
+    ) -> Result<HashMap<String, String>, Error> {
         self.shared.terminals(thread).await
     }
 
-    pub fn is_stopping(&self, thread: &str) -> bool {
+    pub(crate) fn is_stopping(&self, thread: &str) -> bool {
         self.shared.state().is_stopping(thread)
     }
 
-    pub async fn commands_ended(&self, thread: &str) {
+    pub(crate) async fn commands_ended(&self, thread: &str) {
         loop {
             let ended = self.shared.commands_ended.notified();
             tokio::pin!(ended);
@@ -177,14 +185,14 @@ impl Connection {
         }
     }
 
-    pub fn outlive_commands(self: &Arc<Self>, thread: &str) {
+    pub(crate) fn outlive_commands(self: &Arc<Self>, thread: &str) {
         if self.is_stopping(thread) {
             let (connection, thread) = (self.clone(), thread.to_owned());
             (self.shared.runtime).spawn(async move { connection.commands_ended(&thread).await });
         }
     }
 
-    pub async fn compact(&self, thread: &str) -> Result<(), Error> {
+    pub(crate) async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
         let method = "thread/compact/start";
         self.begin(method, thread, params).await.map(drop)
@@ -215,7 +223,7 @@ impl Connection {
         said.await.map_err(|e| link.why(e))
     }
 
-    pub async fn models(&self) -> Result<Vec<Model>, Error> {
+    pub(crate) async fn models(&self) -> Result<Vec<Model>, Error> {
         let entries = self.shared.list("model/list", json!({})).await?;
         let models = entries
             .into_iter()
@@ -223,7 +231,7 @@ impl Connection {
         Ok(models.filter(|m| !m.hidden).collect())
     }
 
-    pub async fn read_limits(&self) -> Result<Vec<LimitWindow>, Error> {
+    pub(crate) async fn read_limits(&self) -> Result<Vec<LimitWindow>, Error> {
         let mut reply = self.request("account/rateLimits/read", Value::Null).await?;
         let mut all = vec![take(&mut reply, "rateLimits")];
         if let Value::Object(by_id) = take(&mut reply, "rateLimitsByLimitId") {
@@ -237,7 +245,7 @@ impl Connection {
         Ok(self.shared.windows.borrow().clone())
     }
 
-    pub fn limits(&self) -> Option<watch::Receiver<Vec<LimitWindow>>> {
+    pub(crate) fn limits(&self) -> Option<watch::Receiver<Vec<LimitWindow>>> {
         let given = self.shared.limits_given.swap(true, Ordering::Relaxed);
         (!given).then(|| self.shared.windows.subscribe())
     }
@@ -247,18 +255,18 @@ impl Connection {
     }
 }
 
-pub struct ThreadEvents {
+pub(crate) struct ThreadEvents {
     thread_id: String,
     messages: Inbox<Routed>,
     shared: Arc<Shared>,
 }
 
 impl ThreadEvents {
-    pub fn thread_id(&self) -> &str {
+    pub(crate) fn thread_id(&self) -> &str {
         &self.thread_id
     }
 
-    pub async fn next(&mut self) -> Result<Routed, ThreadEnd> {
+    pub(crate) async fn next(&mut self) -> Result<Routed, ThreadEnd> {
         self.messages.next().await
     }
 }
@@ -284,7 +292,9 @@ impl Shared {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     async fn list(&self, method: &'static str, mut params: Value) -> Result<Vec<Value>, Error> {
@@ -316,7 +326,7 @@ impl Shared {
 }
 
 fn take(reply: &mut Value, field: &str) -> Value {
-    reply.get_mut(field).map(Value::take).unwrap_or_default()
+    reply.get_mut(field).map_or_default(Value::take)
 }
 
 fn warn(what: &str, error: &Error) {

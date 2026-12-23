@@ -435,7 +435,7 @@ impl RenderOnce for ContextPanel {
             .w(u(CTX_PANEL_W))
             .flex()
             .flex_col()
-            .when_some(self.popup, |d, h| d.max_h(h))
+            .when_some(self.popup, gpui::Styled::max_h)
             .pt(u(14.))
             .px(u(14.))
             .pb(u(10.))
@@ -576,7 +576,7 @@ impl RenderOnce for ContextPopup {
         let height = geo.read(cx).height.clone();
         let measured = height.get();
         let probe = {
-            let height = height.clone();
+            let height = height;
             gpui::canvas(
                 move |b, _, _| {
                     if height.get() == Pixels::ZERO {

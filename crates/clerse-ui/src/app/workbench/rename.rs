@@ -81,9 +81,9 @@ impl Workbench {
         let focus = input.read(cx).focus.clone();
         let subs = [
             cx.subscribe_in(&input, window, |t, _, e: &Submitted, w, cx| {
-                t.finish_rename(Some(e.0.clone()), w, cx)
+                t.finish_rename(Some(e.0.clone()), w, cx);
             }),
-            cx.on_blur(&focus, window, |t, w, cx| t.save_rename(w, cx)),
+            cx.on_blur(&focus, window, super::Workbench::save_rename),
             cx.observe(&input, |t, _, _| t.kept.changed = true),
         ];
         window.focus(&focus);
@@ -191,7 +191,7 @@ impl Workbench {
                     l.send_all(calls);
                 }
                 TitleKey::ViewsWindow(root, window) => {
-                    crate::views::window::rename(l, root, window, t)
+                    crate::views::window::rename(l, root, window, t);
                 }
                 TitleKey::Card(v) => {
                     let calls = crate::viewer::place::rename(&mut l.model, v, &t);

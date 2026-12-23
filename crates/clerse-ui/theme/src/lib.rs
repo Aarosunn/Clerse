@@ -12,7 +12,7 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod mark;
-#[allow(clippy::approx_constant)]
+#[expect(clippy::approx_constant)]
 pub mod mark_data;
 pub mod motion;
 pub mod shapes;

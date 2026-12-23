@@ -69,8 +69,7 @@ fn grown(old: &MenuScene, new: &MenuScene) -> Vec<SideItem> {
     let rows = |s: &MenuScene| {
         s.screen
             .as_ref()
-            .map(|s| s.shell.sidebar.collections.clone())
-            .unwrap_or_default()
+            .map_or_default(|s| s.shell.sidebar.collections.clone())
     };
     let before = rows(old);
     rows(new)
@@ -154,7 +153,7 @@ impl Tx {
         let once = matches!(&c, Click::Key(k) if k.answers());
         move |e, w, cx| {
             if !(once && e.click_count() > 1) {
-                tx.send(c.clone(), w, cx)
+                tx.send(c.clone(), w, cx);
             }
         }
     }
@@ -607,7 +606,7 @@ fn screen(s: &Screen, w: f32, tx: &Tx) -> AnyElement {
                     card()
                         .debug_selector(|| "menu-main-card".into())
                         .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                            list.send(Click::List, w, cx)
+                            list.send(Click::List, w, cx);
                         })
                         .flex_1()
                         .min_w_0()
@@ -645,7 +644,7 @@ fn sidebar_slid(side: gpui::Div, from: f32, to: f32, tx: &Tx) -> AnyElement {
 fn keys_sheet_over(k: &KeysSheet, tx: &Tx) -> AnyElement {
     let close = tx.clone();
     keys_sheet_element(k, KeysGrid::HUB, move |w, cx| {
-        close.send(Click::SheetKeys, w, cx)
+        close.send(Click::SheetKeys, w, cx);
     })
 }
 
@@ -719,12 +718,13 @@ impl Render for MenuView {
         let bare = self.bare();
         let scrim = overlay.map(|_| {
             let dismiss = tx.clone();
-            let scrim = menu_scrim(bare)
-                .occlude()
-                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                    dismiss.send(Click::Dismiss, w, cx)
-                });
-            motion::play(scrim, "menu-scrim", motion::HUB_IN, |s, t| s.opacity(t))
+            let scrim =
+                menu_scrim(bare)
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                        dismiss.send(Click::Dismiss, w, cx);
+                    });
+            motion::play(scrim, "menu-scrim", motion::HUB_IN, gpui::Styled::opacity)
         });
         let root = div().size_full().relative();
         let root = if bare { root } else { root.bg(color(MENU_APP)) };

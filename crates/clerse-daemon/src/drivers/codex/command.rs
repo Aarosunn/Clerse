@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::process::Command;
 
-pub use crate::drivers::rpc::command::Tested;
+pub(crate) use crate::drivers::rpc::command::Tested;
 
 const ENV: EnvRules = EnvRules {
     prefixes: &["OPENAI_", "CODEX_"],
@@ -28,7 +28,7 @@ pub fn found() -> Option<PathBuf> {
 }
 
 #[derive(Debug, Clone)]
-pub struct Launch {
+pub(crate) struct Launch {
     pub bin: PathBuf,
     pub home: Option<PathBuf>,
     folder: PathBuf,
@@ -36,7 +36,7 @@ pub struct Launch {
 }
 
 impl Launch {
-    pub fn new(bin: impl Into<PathBuf>, folder: impl Into<PathBuf>) -> Self {
+    pub(crate) fn new(bin: impl Into<PathBuf>, folder: impl Into<PathBuf>) -> Self {
         Self {
             bin: bin.into(),
             home: None,
@@ -63,7 +63,7 @@ impl Launch {
         cmd
     }
 
-    pub async fn version(&self, limit: Duration) -> Result<Version, String> {
+    pub(crate) async fn version(&self, limit: Duration) -> Result<Version, String> {
         let output = tokio::time::timeout(limit, self.command().arg("--version").output())
             .await
             .map_err(|_| format!("{} --version did not answer", self.bin.display()))?
@@ -75,7 +75,7 @@ impl Launch {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Version {
+pub(crate) struct Version {
     pub numbers: Numbers,
     pub text: String,
 }
@@ -90,18 +90,18 @@ impl Version {
         })
     }
 
-    pub fn tested(&self) -> Tested {
+    pub(crate) fn tested(&self) -> Tested {
         Tested::within(self.numbers, TESTED)
     }
 
-    pub fn shown(&self) -> String {
+    pub(crate) fn shown(&self) -> String {
         match self.tested() {
             Tested::Yes => self.text.clone(),
             Tested::Older | Tested::Newer => format!("{}, not tested with this Clerse", self.text),
         }
     }
 
-    pub fn doubt(&self) -> Option<String> {
+    pub(crate) fn doubt(&self) -> Option<String> {
         let ((major, first), (_, last)) = TESTED;
         let mut range = format!("{major}.{first}");
         if last != first {
@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(v.tested(), Tested::Yes);
         let tested = |s| Version::parse(s).unwrap().tested();
         assert_eq!(tested("codex 0.178.9"), Tested::Older);
-        assert_eq!((v.shown(), v.doubt()), (v.text.clone(), None));
+        assert_eq!((v.shown(), v.doubt()), (v.text, None));
         let newer = Version::parse("codex-cli 0.181.0").unwrap();
         assert_eq!(newer.shown(), "0.181.0, not tested with this Clerse");
         let doubt = "Codex 0.181.0 was not tested with this Clerse (0.179)";

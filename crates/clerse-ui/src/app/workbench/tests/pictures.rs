@@ -117,7 +117,7 @@ fn a_picture_far_from_the_view_is_not_asked_for(cx: &mut TestAppContext) {
             t.windows[&1].update(cx, |w, cx| {
                 w.follow_tail = true;
                 cx.notify();
-            })
+            });
         });
         draw(cx);
     };
@@ -140,7 +140,7 @@ fn a_lost_picture_is_asked_for_again_a_refused_one_is_not(cx: &mut TestAppContex
     assert_eq!(asked(&wb, cx), [7]);
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
-            l.model.on_lost(1, &Call::AttachmentGet { id: 7 })
+            l.model.on_lost(1, &Call::AttachmentGet { id: 7 });
         });
     });
     draw(cx);

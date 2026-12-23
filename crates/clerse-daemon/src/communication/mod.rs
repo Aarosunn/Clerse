@@ -1,2 +1,2 @@
-pub mod agent_socket;
-pub mod socket;
+pub(crate) mod agent_socket;
+pub(crate) mod socket;

@@ -148,25 +148,25 @@ pub(in super::super) fn play(limits: Limits, places: usize) -> Played {
 }
 
 impl Played {
-    pub async fn says(&self, message: Value) {
+    pub(crate) async fn says(&self, message: Value) {
         let line = message.to_string();
         self.connection.shared.receive(line.as_bytes()).await;
     }
 
-    pub async fn tells(&self, method: &str, thread: &str, mut params: Value) {
+    pub(crate) async fn tells(&self, method: &str, thread: &str, mut params: Value) {
         params["threadId"] = json!(thread);
         self.says(json!({ "method": method, "params": params }))
             .await;
     }
 
-    pub async fn asks(&self, id: i64, thread: &str) {
+    pub(crate) async fn asks(&self, id: i64, thread: &str) {
         let params = json!({ "threadId": thread, "itemId": "i", "command": "ls" });
         let method = "item/commandExecution/requestApproval";
         self.says(json!({ "id": id, "method": method, "params": params }))
             .await;
     }
 
-    pub async fn sent(&mut self) -> Value {
+    pub(crate) async fn sent(&mut self) -> Value {
         let line = timeout(SOON, self.lines.recv()).await.expect("a line");
         serde_json::from_str(&line.unwrap()).unwrap()
     }
@@ -177,12 +177,12 @@ impl Played {
         heard
     }
 
-    pub async fn beside(&mut self) -> Value {
+    pub(crate) async fn beside(&mut self) -> Value {
         let line = timeout(SOON, self.refused.recv()).await.expect("a line");
         serde_json::from_str(&line.unwrap()).unwrap()
     }
 
-    pub async fn serves(&mut self, method: &str, reply: Value) -> Value {
+    pub(crate) async fn serves(&mut self, method: &str, reply: Value) -> Value {
         let sent = self.sent().await;
         assert_eq!(sent["method"], method, "{sent}");
         let mut reply = reply;
@@ -191,7 +191,7 @@ impl Played {
         sent["params"].clone()
     }
 
-    pub async fn opens(&mut self, thread: &str) -> ThreadEvents {
+    pub(crate) async fn opens(&mut self, thread: &str) -> ThreadEvents {
         let settings = settings(json!({ "type": "workspaceWrite" }));
         self.opens_as(thread, Access::Auto, settings)
             .await
@@ -250,12 +250,12 @@ impl Played {
         }
     }
 
-    pub async fn is_quiet(&mut self) {
+    pub(crate) async fn is_quiet(&mut self) {
         let line = timeout(Duration::from_millis(50), self.lines.recv()).await;
         assert!(line.is_err(), "{line:?}");
     }
 
-    pub fn refusals(&mut self) -> Vec<Value> {
+    pub(crate) fn refusals(&mut self) -> Vec<Value> {
         std::iter::from_fn(|| self.refused.try_recv().ok())
             .map(|l| serde_json::from_str::<Value>(&l).unwrap())
             .inspect(|m| assert!(m["error"]["code"].is_number(), "{m}"))

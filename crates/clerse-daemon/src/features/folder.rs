@@ -92,7 +92,7 @@ pub(crate) fn is_protected_setting(key: &str) -> bool {
     ASKED.into_iter().any(|d| setting_key(d) == Some(key))
 }
 
-pub fn get(app: &App, id: ProjectId, driver: Driver) -> Result<FolderSettings, RpcError> {
+pub(crate) fn get(app: &App, id: ProjectId, driver: Driver) -> Result<FolderSettings, RpcError> {
     let folder = card(app, id, driver, None)?;
     if !matches!(decided(app, &project(app, id)?, driver)?, Stands::Ask(_)) {
         app.folder_answered.notify_waiters();
@@ -145,7 +145,7 @@ fn card(
     })
 }
 
-pub fn answer(
+pub(crate) fn answer(
     app: &App,
     id: ProjectId,
     driver: Driver,
@@ -228,7 +228,7 @@ fn asked_about(driver: Driver) -> Result<&'static str, RpcError> {
     setting_key(driver).ok_or_else(|| bad_request("nobody is asked about the files of this CLI"))
 }
 
-pub fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
+pub(crate) fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
     let mut all = vec![];
     for driver in ASKED {
         let stored = app.store.settings_named(asked_about(driver)?);
@@ -615,7 +615,7 @@ impl Found<'_> {
                     for (name, server) in servers {
                         match server {
                             Value::Object(s) => {
-                                self.item(FolderItemKind::Server, name, server_text(s))
+                                self.item(FolderItemKind::Server, name, server_text(s));
                             }
                             _ => self.item(
                                 FolderItemKind::Other,
@@ -850,7 +850,7 @@ mod tests {
             format!("{:?} {:?}", card.problems, card.seen),
             format!("{:?} {:?}", again.problems, again.changed),
             format!("{refused:?}"),
-            format!("{:?}", stored),
+            format!("{stored:?}"),
         ];
         for text in elsewhere {
             assert!(!text.is_empty() && !text.contains("s3cret"), "{text}");

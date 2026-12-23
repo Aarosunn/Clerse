@@ -28,7 +28,7 @@ pub(crate) async fn give_back(app: Arc<App>) {
             eprintln!("clerse-daemon: could not give back the pages of the program: {e}");
         }
     })
-    .await
+    .await;
 }
 
 async fn rest(app: &App, page_out: impl Fn()) {
@@ -199,7 +199,7 @@ mod tests {
             rest(&resting, || {
                 count.fetch_add(1, Ordering::SeqCst);
             })
-            .await
+            .await;
         });
         let given = || given.load(Ordering::SeqCst);
         app.worked.notify_one();

@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 impl Store {
-    pub fn insert_attachment(
+    pub(crate) fn insert_attachment(
         &self,
         project_id: ProjectId,
         a: &AttachmentInput,
@@ -39,7 +39,10 @@ impl Store {
         })
     }
 
-    pub fn views_left_out(&self, replies: &[NodeId]) -> DbResult<HashMap<NodeId, Vec<ViewId>>> {
+    pub(crate) fn views_left_out(
+        &self,
+        replies: &[NodeId],
+    ) -> DbResult<HashMap<NodeId, Vec<ViewId>>> {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT n.id, v.value ->> '$.view_id'
@@ -54,7 +57,7 @@ impl Store {
         Ok(all)
     }
 
-    pub fn view_attachments(
+    pub(crate) fn view_attachments(
         &self,
         ids: &[AttachmentId],
     ) -> DbResult<Vec<(ViewId, AttachmentInput)>> {
@@ -85,7 +88,7 @@ impl Store {
         .collect()
     }
 
-    pub fn attachment_texts(
+    pub(crate) fn attachment_texts(
         &self,
         ids: &[AttachmentId],
         chars: usize,
@@ -105,7 +108,7 @@ impl Store {
         .collect()
     }
 
-    pub fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
+    pub(crate) fn get_attachment(&self, id: AttachmentId) -> DbResult<Option<Attachment>> {
         self.db()
             .query_row(
                 "SELECT id, kind, name, media_type, size, data, view_id FROM attachments WHERE id = ?1",

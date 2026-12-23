@@ -17,7 +17,7 @@ fn reply_of(sent: Value) -> i64 {
     sent["assistant_node"]["id"].as_i64().unwrap()
 }
 
-pub async fn no_cli_left(env: &Env) {
+pub(crate) async fn no_cli_left(env: &Env) {
     let log = |name| std::fs::read_to_string(env.dir.path().join(name)).unwrap_or_default();
     let logs = log("fake.log") + &log("second.log");
     let gone = |pid: &str| {
@@ -290,7 +290,7 @@ fn pids(cli: &Path) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
 }
 
-pub fn ended(pid: &String) -> bool {
+pub(crate) fn ended(pid: &String) -> bool {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     stat.is_empty() || stat.contains(") Z ")
 }

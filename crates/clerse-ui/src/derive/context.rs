@@ -7,7 +7,7 @@ use clerse_theme::{
 
 use super::{format_tokens, format_window};
 
-pub const LINKED_ROW: &str = "View (linked)";
+pub(super) const LINKED_ROW: &str = "View (linked)";
 
 const WARN_AT: f64 = 0.75;
 

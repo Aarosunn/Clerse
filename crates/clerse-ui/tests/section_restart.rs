@@ -10,7 +10,7 @@ use crate::canvas::section::Drawn;
 use crate::derive::{UiState, derive};
 use crate::state::Model;
 
-pub fn config(dir: &Path) -> Config {
+pub(crate) fn config(dir: &Path) -> Config {
     Config {
         agent_tools: None,
         socket: dir.join("run/clerse.sock"),
@@ -22,14 +22,14 @@ pub fn config(dir: &Path) -> Config {
     }
 }
 
-pub struct Client {
+pub(crate) struct Client {
     rd: BufReader<UnixStream>,
     wr: UnixStream,
     next: u64,
 }
 
 impl Client {
-    pub fn connect(dir: &Path) -> Client {
+    pub(crate) fn connect(dir: &Path) -> Client {
         let s = UnixStream::connect(dir.join("run/clerse.sock")).expect("the daemon answers");
         s.set_read_timeout(Some(std::time::Duration::from_secs(10)))
             .unwrap();
@@ -40,7 +40,7 @@ impl Client {
         }
     }
 
-    pub fn call(&mut self, call: Call) -> Value {
+    pub(crate) fn call(&mut self, call: Call) -> Value {
         let id = self.next;
         self.next += 1;
         let mut line = serde_json::to_string(&Request { id, call }).unwrap();

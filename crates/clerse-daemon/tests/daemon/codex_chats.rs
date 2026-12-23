@@ -19,15 +19,15 @@ fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
     all[lines].to_vec()
 }
 
-pub const START: RangeInclusive<usize> = 0..=4;
-pub const STARTS_A_THREAD: RangeInclusive<usize> = 3..=4;
-pub const SAYS_PINEAPPLE: RangeInclusive<usize> = 5..=20;
+pub(crate) const START: RangeInclusive<usize> = 0..=4;
+pub(crate) const STARTS_A_THREAD: RangeInclusive<usize> = 3..=4;
+pub(crate) const SAYS_PINEAPPLE: RangeInclusive<usize> = 5..=20;
 const LISTS_FILES: RangeInclusive<usize> = 21..=38;
 const ASKS_AND_IS_ALLOWED: RangeInclusive<usize> = 39..=60;
-pub const ASKS_AND_IS_DENIED: RangeInclusive<usize> = 61..=84;
+pub(crate) const ASKS_AND_IS_DENIED: RangeInclusive<usize> = 61..=84;
 const EDITS_A_FILE: RangeInclusive<usize> = 85..=103;
 
-pub fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
+pub(crate) fn script(parts: &[RangeInclusive<usize>]) -> Vec<Value> {
     (parts.iter())
         .flat_map(|lines| recorded("approvals-edit", lines.clone()))
         .collect()
@@ -49,7 +49,7 @@ struct Chat {
     root: i64,
 }
 
-pub fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
+pub(crate) fn codex_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(dir.join("codex.jsonl"), lines).unwrap();

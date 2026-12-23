@@ -65,7 +65,7 @@ fn waits(text: &str, after_stop: bool) -> What {
 
 pub(super) fn select(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node: NodeId) {
     wb.update_in(cx, |t, w, cx| {
-        t.with_live(w, cx, |l| l.model.select(Some(node)))
+        t.with_live(w, cx, |l| l.model.select(Some(node)));
     });
     draw(cx);
 }
@@ -228,7 +228,7 @@ fn open_editors_and_side_questions_come_back(cx: &mut TestAppContext) {
     assert_eq!(asked, Some((1, "why?".into())));
     assert_eq!(left(&wb, cx).len(), 3, "the second editor waits");
     wb.update_in(cx, |t, w, cx| {
-        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx);
     });
     draw(cx);
     draw(cx);
@@ -330,7 +330,7 @@ fn a_side_question_without_an_answer_is_there_or_back(cx: &mut TestAppContext) {
             t.with_live(w, cx, |l| {
                 let list = Call::AsideList { project_id: 1 };
                 l.model.on_response(&list, Ok(json!(asides)));
-            })
+            });
         });
         draw(cx);
         let back = if arrived { "" } else { "why?" };
@@ -395,7 +395,7 @@ fn a_camera_that_rests_is_saved_when_the_window_closes(cx: &mut TestAppContext) 
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     wb.update_in(cx, |t, w, cx| {
-        t.keep_unsent_in(dir.path().join("unsent"), w, cx)
+        t.keep_unsent_in(dir.path().join("unsent"), w, cx);
     });
     camera_saved(&wb, cx);
     wb.update(cx, |t, cx| {
@@ -607,7 +607,7 @@ fn what_was_typed_on_a_card_comes_back_to_it(cx: &mut TestAppContext) {
             t.with_live(w, cx, |l| {
                 let call = Call::ViewList { project_id: 1 };
                 l.model.on_response(&call, Ok(json!(cards.clone())));
-            })
+            });
         });
         draw(cx);
         draw(cx);
@@ -642,7 +642,7 @@ fn a_description_stays_in_its_field_while_the_daemon_is_away(cx: &mut TestAppCon
     draw(cx);
     cx.simulate_input("about this");
     wb.update(cx, |t, _| {
-        t.live_mut().unwrap().model.on_disconnected("gone")
+        t.live_mut().unwrap().model.on_disconnected("gone");
     });
     cx.simulate_keystrokes("enter");
     let typed = wb.read_with(cx, |t, cx| {
@@ -657,7 +657,7 @@ fn a_description_in_the_text_box_is_back_there_and_not_saved(cx: &mut TestAppCon
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     select(&wb, cx, 2);
     wb.update_in(cx, |t, w, cx| {
-        t.with_live(w, cx, |l| l.model.arm_description())
+        t.with_live(w, cx, |l| l.model.arm_description());
     });
     draw(cx);
     cx.simulate_input("half a sent");
@@ -715,7 +715,7 @@ fn a_text_whose_message_comes_after_all_leaves_the_box(cx: &mut TestAppContext) 
         arrived.content.send_id = Some(77);
         wb.update_in(cx, |t, w, cx| {
             let made = Event::NodeCreated { node: arrived };
-            t.with_live(w, cx, |l| l.model.apply(made))
+            t.with_live(w, cx, |l| l.model.apply(made));
         });
         draw(cx);
         assert_eq!(box_text(&wb, cx), stays);
@@ -754,7 +754,7 @@ fn a_saved_name_the_daemon_does_not_have_is_sent_by_the_next_app(cx: &mut TestAp
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     renames(&wb, cx, 3, "a branch");
     wb.update(cx, |t, _| {
-        t.live_mut().unwrap().model.on_disconnected("gone")
+        t.live_mut().unwrap().model.on_disconnected("gone");
     });
     cx.simulate_keystrokes("enter");
     let all = left(&wb, cx);
@@ -792,7 +792,7 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
                 m.on_response(&Call::NodeList { project_id }, Ok(json!(nodes)));
                 m.on_response(&Call::ViewList { project_id }, Ok(views));
                 l.dirty = true;
-            })
+            });
         });
         draw(cx);
         draw(cx);
@@ -802,12 +802,12 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
             t.with_live(w, cx, |l| {
                 l.model.open_project(id);
                 l.dirty = true;
-            })
+            });
         });
         draw(cx);
     };
     let list = a_view(4, item);
-    answers(cx, 1, chat(NodeStatus::Done), json!([list.clone()]));
+    answers(cx, 1, chat(NodeStatus::Done), json!([list]));
     wb.update_in(cx, |t, w, cx| {
         let list = t.windows[&crate::viewer::view_win(4)].clone();
         assert!(list.update(cx, |l, cx| l.step_again("half a st", w, cx)));
@@ -849,7 +849,7 @@ fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
             }
             m.open_project(project_id);
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     wb.update_in(cx, |t, w, cx| {
@@ -857,7 +857,7 @@ fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
             l.model
                 .on_response(&Call::NodeList { project_id }, Ok(json!(nodes)));
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     draw(cx);
@@ -889,7 +889,7 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
             let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "no");
             let next = l.model.on_response(made, Err(no));
             l.send_all(next);
-        })
+        });
     });
     draw(cx);
     assert_eq!(box_text(&wb, cx), "");
@@ -913,7 +913,7 @@ fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppCont
     let comes = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, to| {
         wb.update_in(cx, |t, w, cx| {
             let to = t.files_come(to);
-            t.attach_for(to, std::slice::from_ref(&path), false, w, cx)
+            t.attach_for(to, std::slice::from_ref(&path), false, w, cx);
         });
         draw(cx);
         draw(cx);
@@ -963,7 +963,7 @@ fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppCont
             l.model.on_response(&list, Ok(json!(nodes)));
             l.model.select(Some(2));
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     select(&wb, cx, 5);
@@ -990,7 +990,7 @@ fn a_refused_first_message_says_which_workspace_has_it(cx: &mut TestAppContext) 
             let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "no");
             let next = l.model.on_response(made, Err(no));
             l.send_all(next);
-        })
+        });
     });
     draw(cx);
     assert_eq!(box_text(&wb, cx), "");

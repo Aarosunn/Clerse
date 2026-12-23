@@ -169,17 +169,17 @@ impl Look {
         look
     }
 
-    pub fn shown(&self) -> String {
+    pub(super) fn shown(&self) -> String {
         let shown = self.prints.iter().filter(|(name, _)| !self.names(name));
         sha256(&serde_json::json!(shown.collect::<BTreeMap<_, _>>()).to_string())
     }
 
-    pub fn named_prints(&self) -> Prints {
+    pub(super) fn named_prints(&self) -> Prints {
         let named = self.prints.iter().filter(|(name, _)| self.names(name));
         named.map(|(n, print)| (n.clone(), print.clone())).collect()
     }
 
-    pub fn names(&self, name: &String) -> bool {
+    pub(super) fn names(&self, name: &String) -> bool {
         self.named.binary_search(name).is_ok()
     }
 }
@@ -214,7 +214,7 @@ pub(super) fn are_late(prints: &Prints) -> bool {
 }
 
 impl Look {
-    pub fn settings_prints(mut self) -> Prints {
+    pub(super) fn settings_prints(mut self) -> Prints {
         let settings =
             (self.settings.into_iter()).filter(|f| !matches!(f.kind, Kind::Tasks | Kind::Script));
         let settings: HashSet<_> = settings.map(|f| f.name).collect();
@@ -300,7 +300,7 @@ fn look_with(
         if path.ends_with(pages::MANIFEST) {
             let json = (named.iter().flatten()).filter(|p| p.extension() == Some("json".as_ref()));
             places.extend(
-                json.filter(|p| of_plugins.insert(p.to_path_buf()))
+                json.filter(|p| of_plugins.insert((*p).clone()))
                     .map(|p| Place {
                         path: p.clone(),
                         way: way::way(steps, folder, p),
@@ -514,7 +514,7 @@ fn open(path: &Path) -> std::io::Result<File> {
 
 impl Known {
     #[cfg(test)]
-    pub fn hang(&self, folder: &Path) -> std::sync::mpsc::Sender<()> {
+    pub(crate) fn hang(&self, folder: &Path) -> std::sync::mpsc::Sender<()> {
         while self.late.is_at_work(folder) {
             std::thread::yield_now();
         }
@@ -537,7 +537,11 @@ impl Known {
     fn read(&self, path: &Path, meta: &Metadata, kind: Kind, left: u64, with_text: bool) -> Got {
         let key = (path.to_owned(), kind);
         let now = SystemTime::now();
-        let all = || self.files.lock().unwrap_or_else(|e| e.into_inner());
+        let all = || {
+            self.files
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
         if let Some(known) = all().get(&key)
             && known.stamp == Stamp::of(meta)
             && !(known.fits(left) && (known.is_cut || with_text))

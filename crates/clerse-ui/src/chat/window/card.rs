@@ -37,7 +37,7 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
         move |b, _, _| seen.set(b),
         move |_, _, window, _| {
             let area = bounds.get();
-            let scroll = scroll.clone();
+            let scroll = scroll;
             let view = window.current_view();
             window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, window, cx| {
                 if phase != gpui::DispatchPhase::Capture || !area.contains(&e.position) {

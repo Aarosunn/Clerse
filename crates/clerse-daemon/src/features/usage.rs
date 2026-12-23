@@ -31,7 +31,10 @@ struct Login {
 
 impl Asked {
     fn login<T>(&self, cli: &Cli, f: impl FnOnce(&mut Login) -> T) -> T {
-        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         f(all
             .entry((cli.account, cli.config_dir.clone()))
             .or_default())

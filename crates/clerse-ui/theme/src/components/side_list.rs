@@ -60,7 +60,7 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
         .keeps_press()
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
-            on_click(w, cx)
+            on_click(w, cx);
         })
         .child(eye)
         .child(
@@ -213,7 +213,7 @@ fn list_row(
             .mr(u(-4.))
             .on_click(move |_, w, cx| {
                 cx.stop_propagation();
-                stop(w, cx)
+                stop(w, cx);
             })
     });
     let lines = div().flex_1().min_w_0().flex().flex_col().gap(u(2.));

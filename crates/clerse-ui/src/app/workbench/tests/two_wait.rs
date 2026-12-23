@@ -273,7 +273,7 @@ fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAp
         let l = t.live_ref().unwrap();
         let mut drawn = l.request_of_item.iter();
         let (win, _) = *drawn.find(|(_, r)| *r == "a").expect("still drawn").0;
-        t.click_decision(win, "a", "y", w, cx)
+        t.click_decision(win, "a", "y", w, cx);
     });
     assert_eq!(responses(&sent(&wb, cx)), []);
     assert!(status(&wb, cx).contains("does not wait any more"));
@@ -340,7 +340,7 @@ fn a_slow_click_in_another_chat_answers_there(cx: &mut TestAppContext) {
             w.follow_tail = true;
             w.user_scrolled(px(-1e6));
             cx.notify();
-        })
+        });
     });
     pause(&wb, cx);
     let button = decision_of(&wb, cx, "old", "n");

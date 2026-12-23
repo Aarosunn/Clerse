@@ -122,7 +122,7 @@ pub fn sidebar(s: &Sidebar, icons: bool, tx: &Tx) -> Div {
                 .px(u(12.))
                 .flex()
                 .flex_col()
-                .when(icons, |d| d.items_center())
+                .when(icons, gpui::Styled::items_center)
                 .child(new_button(s, icons, tx))
                 .child(if icons {
                     icon_rows(s, tx).into_any_element()

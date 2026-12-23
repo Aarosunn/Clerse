@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
-pub async fn run_daemon(run: &RealRun) -> (Handle, Client) {
+pub(crate) async fn run_daemon(run: &RealRun) -> (Handle, Client) {
     let socket = run.dir().join("run/clerse.sock");
     clerse_daemon::guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
     let daemon = start(Config {
@@ -54,7 +54,7 @@ fn own_login(config_dir: Option<OsString>) -> Option<Value> {
     Some(json!({"account_id": 1, "config_dir": dir}))
 }
 
-pub struct Client {
+pub(crate) struct Client {
     lines: Lines<BufReader<OwnedReadHalf>>,
     wr: OwnedWriteHalf,
     next_id: u64,
@@ -80,7 +80,7 @@ impl Client {
         Some(serde_json::from_str(&line).unwrap_or_else(|e| panic!("bad server line {line}: {e}")))
     }
 
-    pub async fn call(&mut self, method: &str, params: Value) -> Value {
+    pub(crate) async fn call(&mut self, method: &str, params: Value) -> Value {
         self.try_call(method, params)
             .await
             .unwrap_or_else(|e| panic!("{e}"))
@@ -118,7 +118,7 @@ impl Client {
         }
     }
 
-    pub async fn new_chat(&mut self, proj: &Path) -> (i64, i64) {
+    pub(crate) async fn new_chat(&mut self, proj: &Path) -> (i64, i64) {
         let pid = self.call("project.add", json!({"path": proj})).await["id"]
             .as_i64()
             .unwrap();
@@ -130,11 +130,11 @@ impl Client {
         (pid, root)
     }
 
-    pub async fn send(&mut self, node_id: i64, prompt: &str) -> i64 {
+    pub(crate) async fn send(&mut self, node_id: i64, prompt: &str) -> i64 {
         self.send_with(node_id, prompt, json!({})).await
     }
 
-    pub async fn send_with(&mut self, node_id: i64, prompt: &str, options: Value) -> i64 {
+    pub(crate) async fn send_with(&mut self, node_id: i64, prompt: &str, options: Value) -> i64 {
         let mut params = json!({"node_id": node_id, "prompt": prompt});
         params
             .as_object_mut()
@@ -144,14 +144,14 @@ impl Client {
         started["assistant_node"]["id"].as_i64().unwrap()
     }
 
-    pub async fn aside(&mut self, node_id: i64, prompt: &str) -> i64 {
+    pub(crate) async fn aside(&mut self, node_id: i64, prompt: &str) -> i64 {
         let aside = self
             .call("aside.ask", json!({"node_id": node_id, "prompt": prompt}))
             .await;
         aside["id"].as_i64().unwrap()
     }
 
-    pub async fn ended(&mut self, id: i64, wait: Duration) -> Option<Node> {
+    pub(crate) async fn ended(&mut self, id: i64, wait: Duration) -> Option<Node> {
         self.wait_for(wait, |e| match e {
             Event::NodeUpdated { node }
                 if node.id == id && node.status != NodeStatus::Streaming =>
@@ -163,7 +163,7 @@ impl Client {
         .await
     }
 
-    pub async fn aside_ended(&mut self, id: i64, wait: Duration) -> Option<Aside> {
+    pub(crate) async fn aside_ended(&mut self, id: i64, wait: Duration) -> Option<Aside> {
         self.wait_for(wait, |e| match e {
             Event::AsideUpdated { aside }
                 if aside.id == id && aside.status != NodeStatus::Streaming =>
