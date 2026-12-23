@@ -383,6 +383,97 @@ fn a_box_that_is_left_names_what_was_picked_in_it(cx: &mut TestAppContext) {
     assert_eq!(picked(&wb, cx), None, "its own box says it");
 }
 
+/// Message `id` of another client, after `parent`, and its reply.
+fn from_elsewhere(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    id: NodeId,
+    parent: NodeId,
+    runs_on: &clerse_protocol::TurnOptions,
+) {
+    let mut asks = node(id, Some(parent), Role::User);
+    asks.account_id = runs_on.account_id.unwrap();
+    asks.content.model = runs_on.model.clone();
+    asks.content.effort = runs_on.effort.clone();
+    let mut answers = node(id + 1, Some(id), Role::Assistant);
+    answers.account_id = asks.account_id;
+    for node in [asks, answers] {
+        incoming(
+            wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::NodeCreated { node })),
+        );
+    }
+    draw(cx);
+}
+
+fn runs_on(account: i64, model: &str, effort: Option<&str>) -> clerse_protocol::TurnOptions {
+    clerse_protocol::TurnOptions {
+        account_id: Some(account),
+        model: Some(model.into()),
+        effort: effort.map(Into::into),
+    }
+}
+
+/// An app on a chat that ran on Haiku, its text box open.
+fn haiku_chat(cx: &mut TestAppContext) -> super::unsent::App<'_> {
+    let mut nodes = super::unsent::chat(clerse_protocol::NodeStatus::Done);
+    nodes[0].content.model = Some("haiku".into());
+    let (wb, cx) = super::unsent::app(cx, nodes);
+    wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(2), w, cx));
+    draw(cx);
+    assert_eq!(options(&wb, cx).model.as_deref(), Some("haiku"));
+    (wb, cx)
+}
+
+fn options(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> clerse_protocol::TurnOptions {
+    wb.read_with(cx, |t, _| t.controls.options(1))
+}
+
+/// F57: another client moved the chat to another account. Its next message runs on what the chat
+/// runs on now, and the box says so.
+#[gpui::test]
+fn a_box_nobody_picked_in_follows_the_last_message_of_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = haiku_chat(cx);
+    let moved = runs_on(4, "gpt-6.3-astra", Some("high"));
+    from_elsewhere(&wb, cx, 10, 2, &moved);
+    let says = wb.read_with(cx, |t, cx| {
+        let view = t.windows[&1].read(cx).composer_ui.clone();
+        view.map(|v| (v.model, v.effort))
+    });
+    let (model, effort) = says.unwrap();
+    assert!(!model.contains("Haiku"), "{model}");
+    assert_eq!(effort.as_deref(), Some("High"));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("go on");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let on = calls.iter().find_map(|c| match c {
+        Call::TurnSend { options, .. } => Some(options),
+        _ => None,
+    });
+    assert_eq!(on, Some(&moved), "{calls:?}");
+}
+
+/// A pick stays while other clients send in the chat, until the chat leaves the account it was
+/// picked for.
+#[gpui::test]
+fn a_pick_stays_until_its_account_is_not_the_chats_any_more(cx: &mut TestAppContext) {
+    let (wb, cx) = haiku_chat(cx);
+    pick_model(&wb, cx, 0, PickAt::Model(1));
+    from_elsewhere(&wb, cx, 10, 2, &runs_on(1, "sonnet", None));
+    assert_eq!(options(&wb, cx), runs_on(1, "opus", None));
+    let moved = runs_on(4, "gpt-6.3-astra", None);
+    from_elsewhere(&wb, cx, 12, 11, &moved);
+    assert_eq!(options(&wb, cx), moved);
+    let kept = wb.update(cx, |t, cx| t.unsent(cx));
+    assert_eq!(kept, [], "the pick is over");
+    // Picked for an account the chat was not on: the chat does not leave that one.
+    pick_model(&wb, cx, 1, PickAt::Model(1));
+    from_elsewhere(&wb, cx, 14, 13, &runs_on(4, "gpt-6-luna", None));
+    assert_eq!(options(&wb, cx), runs_on(2, "opus", None));
+}
+
 /// The next message reads the whole chat again only when what it runs on changed.
 #[gpui::test]
 fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestAppContext) {

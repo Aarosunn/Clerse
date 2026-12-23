@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{Account, NodeId, TurnOptions};
+use clerse_protocol::{Account, AccountId, FIRST_ACCOUNT, NodeId, TurnOptions};
 use clerse_theme::components::{FileChip, PickAt, PickerView};
 
 use super::picker::{self, Now, Own, Picker};
@@ -136,11 +136,16 @@ fn unsent(
         .filter_map(|(win, newest)| Some((*win, choice.get(win)?.clone(), *newest)))
 }
 
+fn account_of(o: &TurnOptions) -> AccountId {
+    o.account_id.unwrap_or(FIRST_ACCOUNT)
+}
+
 /// What was picked in the windows of a workspace that is not open, and what their boxes say of it.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Picks {
     choice: HashMap<WinId, TurnOptions>,
     unsent: HashMap<WinId, Option<NodeId>>,
+    chat: HashMap<WinId, (NodeId, TurnOptions)>,
     cache_reset: HashSet<WinId>,
     bypass_off: HashSet<WinId>,
 }
@@ -171,6 +176,8 @@ pub struct Controls {
     choice: HashMap<WinId, TurnOptions>,
     /// The threads whose choice the user made, and no message went out on it yet ([`Pick`]).
     unsent: HashMap<WinId, Option<NodeId>>,
+    /// Per thread its newest message, and what the thread runs on by that ([`Controls::follow`]).
+    chat: HashMap<WinId, (NodeId, TurnOptions)>,
     /// Windows showing the cache-reset cue until their next send (M63).
     cache_reset: HashSet<WinId>,
     /// Threads whose Bypass ended with the pick of another CLI: said until their next send, or
@@ -292,6 +299,7 @@ impl Controls {
         Picks {
             choice: std::mem::replace(&mut self.choice, there.choice),
             unsent: std::mem::replace(&mut self.unsent, there.unsent),
+            chat: std::mem::replace(&mut self.chat, there.chat),
             cache_reset: std::mem::replace(&mut self.cache_reset, there.cache_reset),
             bypass_off: std::mem::replace(&mut self.bypass_off, there.bypass_off),
         }
@@ -301,6 +309,7 @@ impl Controls {
     pub fn retain(&mut self, mut keep: impl FnMut(WinId) -> bool) {
         self.choice.retain(|&w, _| keep(w));
         self.unsent.retain(|&w, _| keep(w));
+        self.chat.retain(|&w, _| keep(w));
         self.cache_reset.retain(|&w| keep(w));
         self.bypass_off.retain(|&w| keep(w));
     }
@@ -318,6 +327,10 @@ impl Controls {
         self.set_cache_reset(win, false);
         self.set_bypass_off(win, false);
         self.unsent.remove(&win);
+        let on = self.options(win);
+        if let Some((_, chat)) = self.chat.get_mut(&win) {
+            *chat = on;
+        }
     }
 
     /// The user picked what the next message of `win` runs on, after message `newest`.
@@ -380,6 +393,66 @@ impl Controls {
     pub fn seed(&mut self, win: WinId, inherited: TurnOptions) {
         if !self.chosen(win) && inherited != TurnOptions::default() {
             self.choice.insert(win, inherited);
+        }
+    }
+
+    /// [`Self::follow`] was asked for thread `win` before.
+    pub fn follows(&self, win: WinId) -> bool {
+        self.chat.contains_key(&win)
+    }
+
+    /// The newest message of thread `win` is `tip`, by which it runs on what `inherited` gives. What
+    /// the user did not pick follows that. A pick stays, unless the thread left the account it was
+    /// made on for another than the picked one.
+    pub fn follow(&mut self, win: WinId, tip: NodeId, inherited: impl FnOnce() -> TurnOptions) {
+        let known = self.chat.get(&win).is_some_and(|(at, _)| *at == tip);
+        if known && self.chosen(win) {
+            return;
+        }
+        let now = inherited();
+        let Some((_, was)) = self.chat.insert(win, (tip, now.clone())) else {
+            return self.seed(win, now);
+        };
+        if now == was {
+            return;
+        }
+        let account = account_of(&now);
+        let moved = account != account_of(&was);
+        let pick = self.options(win);
+        let next = if !self.unsent.contains_key(&win) || (moved && account != account_of(&pick)) {
+            if self.unsent.remove(&win).is_some() {
+                self.set_cache_reset(win, false);
+            }
+            now
+        } else if moved || account != account_of(&pick) {
+            pick
+        } else {
+            let mut next = pick;
+            let mut chat = now;
+            // A picked value stays apart from the chat's, also when both are the same for a while.
+            for (next, chat, was) in [
+                (&mut next.model, &mut chat.model, was.model),
+                (&mut next.effort, &mut chat.effort, was.effort),
+            ] {
+                match *next == was {
+                    true => next.clone_from(chat),
+                    false => *chat = was,
+                }
+            }
+            self.chat.insert(win, (tip, chat));
+            next
+        };
+        let next = picker::fitted(&self.accounts, next);
+        if next == TurnOptions::default() {
+            self.choice.remove(&win);
+        } else {
+            self.choice.insert(win, next);
+        }
+        if let Some((_, w)) = self.open
+            && w == win
+            && let Some(p) = &mut self.picker
+        {
+            p.moved(account, self.choice.get(&win));
         }
     }
 

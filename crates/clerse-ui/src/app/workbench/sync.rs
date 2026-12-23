@@ -627,23 +627,20 @@ impl Workbench {
             } else {
                 None
             };
+            if (full || self.controls.follows(line))
+                && let Source::Live(l) = &self.source
+            {
+                let tip = l.daemon_window.get(&id).map_or(line as NodeId, |w| w.tip);
+                (self.controls).follow(line, tip, || l.model.inherited_options(tip));
+            }
             let mut composer_ui = match &v.win.body {
                 Body::Thread {
                     composer: Composer::Full { model, .. },
                     ..
-                } if full => {
-                    if let Source::Live(l) = &self.source
-                        && !self.controls.chosen(line)
-                    {
-                        // From its last message: a chat may have changed its model on the way.
-                        let tip = l.daemon_window.get(&id).map_or(line as NodeId, |w| w.tip);
-                        self.controls.seed(line, l.model.inherited_options(tip));
-                    }
-                    Some(ComposerView {
-                        suggest: self.slash.view(),
-                        ..self.controls.composer(line, self.own(id, model))
-                    })
-                }
+                } if full => Some(ComposerView {
+                    suggest: self.slash.view(),
+                    ..self.controls.composer(line, self.own(id, model))
+                }),
                 _ => None,
             };
             let mode = v.win.mode.map(|(mode, _)| mode);
