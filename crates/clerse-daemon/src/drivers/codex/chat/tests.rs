@@ -740,6 +740,49 @@ async fn a_no_finds_its_way_past_a_full_queue() {
     }
 }
 
+/// The words for a user who is away are nobody's answer: whatever becomes of them, the question timed
+/// out, and no news of a yes that was not said changes that.
+#[tokio::test]
+async fn words_for_a_user_who_is_away_are_no_yes() {
+    let limits = Limits {
+        request: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let mut chat = chat_with_queue(limits, 1).await;
+    chat.runs("x").await;
+    // Codex does not read, and takes only the no beside the queue.
+    let ask = chat.asks_two(5).await.id;
+    let connection = chat.codex.connection.clone();
+    tokio::spawn(async move { connection.models().await });
+    tokio::task::yield_now().await;
+    chat.deny(ask, No::Away);
+    let next = chat.next().await;
+    assert!(
+        matches!(&next, DriverEvent::Warning(why) if why.contains("told no")),
+        "{next:?}"
+    );
+    let none = json!({ "id": 5, "result": { "answers": {} } });
+    assert_eq!(chat.codex.beside().await, none);
+    assert_eq!(chat.codex.sent().await["method"], "model/list");
+    // Codex closes the question while the words wait in the queue.
+    let mut chat = chat_with_queue(Limits::default(), 1).await;
+    chat.runs("x").await;
+    let ask = chat.asks_two(6).await.id;
+    let connection = chat.codex.connection.clone();
+    tokio::spawn(async move { connection.models().await });
+    tokio::task::yield_now().await;
+    chat.deny(ask, No::Away);
+    tokio::task::yield_now().await;
+    let resolved = json!({ "requestId": 6 });
+    chat.codex
+        .tells("serverRequest/resolved", "t", resolved)
+        .await;
+    assert_eq!(chat.codex.sent().await["method"], "model/list");
+    chat.codex.is_quiet().await;
+    let more = timeout(Duration::from_millis(100), chat.session.next()).await;
+    assert!(more.is_err(), "{more:?}");
+}
+
 /// Codex changes an edit while its card is open: that card goes, and a new one shows the change.
 /// A yes to the old one says nothing to Codex.
 #[tokio::test]

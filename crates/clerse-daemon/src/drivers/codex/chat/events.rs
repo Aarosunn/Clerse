@@ -156,7 +156,7 @@ impl CodexSession {
         if !matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
             // Of a subagent that has not heard yet that its parent's turn is over, or of a turn
             // nobody sent for: there is no reply that could show it.
-            return self.reply(id, Answer::Deny, None);
+            return self.reply(id, Answer::Deny, None, false);
         }
         if self.stopping {
             return; // refused at the turn's end
@@ -223,7 +223,7 @@ impl CodexSession {
         self.our_calls.clear();
         // Codex takes back its own. These are of its subagents, which are over with it.
         for ask in self.asks.keys().copied().collect::<Vec<_>>() {
-            self.reply(ask, Answer::Deny, None);
+            self.reply(ask, Answer::Deny, None, false);
         }
         let mut text = std::mem::take(&mut self.said);
         let end = match end {
@@ -257,8 +257,16 @@ impl CodexSession {
     /// Codex waits until it hears something. So if it cannot take a yes, or may not get it, it is
     /// told no: a yes is said once and never tried again.
     ///
-    /// `words` follow the answer as a message in the running turn, if it still runs.
-    pub(super) fn reply(&mut self, ask: AskId, answer: Answer, words: Option<String>) {
+    /// `words` follow the answer as a message in the running turn, if it still runs. `is_yes`: the user
+    /// gave the answer. What Codex reads for one who is away ([`asks::away`]) is nobody's, and if it does
+    /// not get there the question has timed out all the same.
+    pub(super) fn reply(
+        &mut self,
+        ask: AskId,
+        answer: Answer,
+        words: Option<String>,
+        is_yes: bool,
+    ) {
         let (Some(asked), Some(thread)) = (self.asks.remove(&ask), &self.thread) else {
             return;
         };
@@ -290,17 +298,22 @@ impl CodexSession {
             };
             let (told_no, why) = match said.await {
                 Ok(()) => return Done::Answered(None),
-                Err(Error::AskGone | Error::Closed(_)) => (false, GONE.to_owned()),
+                Err(Error::AskGone | Error::Closed(_)) => (false, None),
                 // The ask is still open.
                 Err(e) => match no.await {
-                    Ok(()) => (
-                        true,
-                        format!("Codex could not take the yes; it was told no: {e}"),
-                    ),
-                    Err(Error::AskGone | Error::Closed(_)) => (false, GONE.to_owned()),
-                    Err(e) => (false, could_not(e)),
+                    Ok(()) => {
+                        let what = if is_yes { "yes" } else { "answer" };
+                        let why = format!("Codex could not take the {what}; it was told no: {e}");
+                        (true, Some(why))
+                    }
+                    Err(Error::AskGone | Error::Closed(_)) => (false, None),
+                    Err(e) => (false, Some(could_not(e))),
                 },
             };
+            if !is_yes {
+                return Done::Answered(why);
+            }
+            let why = why.unwrap_or_else(|| GONE.into());
             Done::NotSaid { ask, told_no, why }
         });
     }
