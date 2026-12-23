@@ -75,6 +75,16 @@ impl Now {
     }
 }
 
+/// `options` with an effort that their model has, if the account is known.
+pub fn fitted(accounts: &[Account], options: TurnOptions) -> TurnOptions {
+    let now = Now::of(accounts, &Own::first(""), Some(&options));
+    if account(accounts, now.account).is_none() {
+        return options;
+    }
+    let effort = (options.effort).and_then(|e| fitting(now.levels(accounts), e));
+    TurnOptions { effort, ..options }
+}
+
 /// The composer's model label: what was picked, else what the scene says.
 pub fn label(accounts: &[Account], own: Own, choice: Option<&TurnOptions>) -> String {
     let id = choice.and_then(|c| c.account_id).unwrap_or(own.account);
@@ -237,6 +247,13 @@ impl Picker {
             p.side(1);
         }
         Some(p)
+    }
+
+    /// The chat went on to account `id`, and its next message runs on `choice`.
+    pub fn moved(&mut self, id: AccountId, choice: Option<&TurnOptions>) {
+        self.own.account = id;
+        let accounts = self.accounts.clone();
+        self.follow(&accounts, choice);
     }
 
     pub fn view(&self) -> PickerView {

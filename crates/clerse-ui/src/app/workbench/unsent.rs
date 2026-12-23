@@ -439,6 +439,10 @@ impl Workbench {
                 return;
             }
             let win = line.map_or(EMPTY_WIN, |line| line as WinId);
+            let tip = line.and_then(|line| m.own_line(line)).map(|l| l.tip);
+            if let Some((tip, chat)) = tip.map(|tip| (tip, m.inherited_options(tip))) {
+                self.controls.follow(win, tip, || chat);
+            }
             self.controls.pick_again(win, options);
             return self.pick_for_next(win, newest);
         }
@@ -470,7 +474,10 @@ impl Workbench {
                 if m.sent_since(line as NodeId, &message.text, newest, None) {
                     return;
                 }
-                self.controls.pick_again(line, options);
+                let old = m.spoken_since(line as NodeId, newest);
+                if !old {
+                    self.controls.pick_again(line, options);
+                }
                 self.kept.late.push(Late {
                     line,
                     text: message.text.clone(),
@@ -486,7 +493,10 @@ impl Workbench {
                 after_stop,
                 options,
             } => {
-                self.controls.pick_again(line, options);
+                let old = m.spoken_since(line as NodeId, Some(reply.id));
+                if !old {
+                    self.controls.pick_again(line, options);
+                }
                 self.place_held(line, reply, messages, after_stop, cx);
             }
             What::Edit { .. } => self.kept.edits.push(u),

@@ -6,10 +6,10 @@ use crate::state::unsent::{Made, Unsent, What};
 use clerse_protocol::{Aside, AttachmentInput, AttachmentKind, NodeStatus, TurnOptions};
 use clerse_theme::components::EditMode;
 
-type App<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
+pub(super) type App<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
 /// An app on workspace 1, which has `nodes`.
-fn app(cx: &mut TestAppContext, nodes: Vec<clerse_protocol::Node>) -> App<'_> {
+pub(super) fn app(cx: &mut TestAppContext, nodes: Vec<clerse_protocol::Node>) -> App<'_> {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
@@ -21,7 +21,7 @@ fn app(cx: &mut TestAppContext, nodes: Vec<clerse_protocol::Node>) -> App<'_> {
 }
 
 /// Message 1, its reply 2 and the branch 3 at it.
-fn chat(reply: NodeStatus) -> Vec<clerse_protocol::Node> {
+pub(super) fn chat(reply: NodeStatus) -> Vec<clerse_protocol::Node> {
     let mut nodes = vec![
         said(1, None, Role::User, "a question"),
         said(2, Some(1), Role::Assistant, "an answer"),
@@ -446,6 +446,29 @@ fn a_pick_outlives_the_app_though_the_box_is_empty(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, nodes);
     finds(&wb, cx, all);
     assert_eq!(left(&wb, cx), []);
+}
+
+/// F57: another app moved the chat while this one was closed. The text in its box comes back, and
+/// goes out on what the chat runs on now.
+#[gpui::test]
+fn a_text_comes_back_without_its_old_model_when_the_chat_went_on(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half a thought");
+    wb.update(cx, |t, _| t.controls.pick_again(1, picked()));
+    let all = left(&wb, cx);
+
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.push(said(4, Some(2), Role::User, "from elsewhere"));
+    nodes[3].content.model = Some("opus".into());
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, all);
+    select(&wb, cx, 4);
+    assert_eq!(box_text(&wb, cx), "half a thought");
+    let options = wb.read_with(cx, |t, _| t.controls.options(1));
+    assert_eq!(options.model.as_deref(), Some("opus"));
+    assert_eq!(options.account_id, None);
 }
 
 /// The same for the "New chat" of a workspace without a chat, also while another one is open.
