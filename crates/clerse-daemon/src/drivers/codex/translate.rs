@@ -3,15 +3,16 @@
 //! `agent`, whose id is the subagent's thread; what it does itself comes wrapped in
 //! [`Event::Child`].
 
+use super::asks;
 use super::connection::{AskNumber, Message, Routed};
 use super::diff::{asked_patches, file_patches};
 use super::wire::{
-    AgentActivity, AsyncQuestion, CommandAction, CommandAskKind, FileChange, Item, RateLimits,
-    ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, same_turn,
+    AgentActivity, Answer, AsyncQuestion, CommandAction, CommandAskKind, FileChange, Item,
+    RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, same_turn,
 };
 use crate::drivers::claude::{kept_output, truncate};
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
-use clerse_protocol::UsageWindow;
+use clerse_protocol::{Driver, UsageWindow};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -102,6 +103,7 @@ impl Translator {
         let thread = self.threads.get_mut(&thread_id).expect("just inserted");
         match message {
             Message::Ask(ask, request) => thread.ask(ask, request, out),
+            Message::Answered(ask, answer) => thread.answered(ask, &answer, out),
             Message::AskGone(ask) => thread.ask_gone(ask, out),
             Message::StillRunning(ids) => thread.still_running(ids, out),
             Message::OthersEnded(n) => out.push_back(Event::OthersEnded(n)),
@@ -144,6 +146,8 @@ struct WaitingAsk {
     number: AskNumber,
     tool_id: Option<String>,
     can_allow: bool,
+    /// Of an ask that has its own call in the reply.
+    questions: Vec<InputQuestion>,
 }
 
 struct OpenTool {
@@ -526,14 +530,60 @@ impl Thread {
         out.push_back(Event::ToolEnd(tool_end(open, item, kind)));
     }
 
+    /// Codex sends no call for a question that it waits for, only the request (recorded: `question`).
+    fn question_start(&mut self, id: &str, questions: &[InputQuestion], out: &mut VecDeque<Event>) {
+        self.open.push(open_tool(id, &[]));
+        out.push_back(Event::ToolStart(ToolStart {
+            id: id.to_owned(),
+            kind: ToolKind::Question,
+            name: "question".into(),
+            input: asks::questions_shown(questions, Driver::Codex).1,
+        }));
+    }
+
+    fn question_end(
+        &mut self,
+        id: &str,
+        (outcome, output): (ToolOutcome, String),
+        out: &mut VecDeque<Event>,
+    ) {
+        if let Some(at) = self.open.iter().position(|t| t.id == id) {
+            self.open.remove(at);
+            out.push_back(Event::ToolEnd(ToolEnd {
+                id: id.to_owned(),
+                outcome,
+                output,
+                exit_code: None,
+                files: Vec::new(),
+            }));
+        }
+    }
+
+    fn answered(&mut self, ask: AskNumber, answer: &Answer, out: &mut VecDeque<Event>) {
+        let ask = self.asks.iter().find(|a| a.number == ask);
+        if let Some(ask) = ask.filter(|a| !a.questions.is_empty())
+            && let Some(id) = ask.tool_id.clone()
+        {
+            let result = asks::result(&ask.questions, answer);
+            self.question_end(&id, result, out);
+        }
+    }
+
     fn ask_gone(&mut self, ask: AskNumber, out: &mut VecDeque<Event>) {
-        self.asks.retain(|a| a.number != ask);
         out.push_back(Event::AskGone(ask));
+        let Some(at) = self.asks.iter().position(|a| a.number == ask) else {
+            return;
+        };
+        let ask = self.asks.remove(at);
+        if let Some(id) = ask.tool_id.filter(|_| !ask.questions.is_empty()) {
+            self.question_end(&id, (ToolOutcome::Stopped, String::new()), out);
+        }
     }
 
     fn ask(&mut self, ask: AskNumber, request: ServerRequest, out: &mut VecDeque<Event>) {
         let mut can_allow = request.can_allow();
         let mut unknown = request.unknown();
+        let mut questions = Vec::new();
         let (tool_id, what) = match request {
             ServerRequest::Command(a) => (
                 Some(a.item_id),
@@ -580,7 +630,14 @@ impl Thread {
                     reason: a.reason.get(),
                 },
             ),
-            ServerRequest::UserInput(a) => (Some(a.item_id), AskKind::Question(a.questions)),
+            ServerRequest::UserInput(a) => {
+                let has_call = self.open.iter().any(|t| t.id == a.item_id);
+                if !has_call && !asks::approves_a_call(&a.questions) {
+                    self.question_start(&a.item_id, &a.questions, out);
+                    questions.clone_from(&a.questions);
+                }
+                (Some(a.item_id), AskKind::Question(a.questions))
+            }
             ServerRequest::Elicitation(a) => (
                 None,
                 AskKind::Server {
@@ -597,6 +654,7 @@ impl Thread {
             number: ask,
             tool_id: tool_id.clone(),
             can_allow,
+            questions,
         });
         out.push_back(Event::Ask(Ask {
             id: ask,

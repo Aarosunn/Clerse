@@ -419,6 +419,25 @@ fn a_picked_level_stays_while_the_model_follows_the_chat() {
     assert_eq!(next, picked(1, "opus", Some(&level)));
 }
 
+/// The models of a CLI are known once its process has run: another client's first message is there
+/// before.
+#[test]
+fn the_effort_of_a_chat_stays_while_the_models_are_not_known() {
+    let mut list = accounts();
+    let models = std::mem::take(&mut list[3].models);
+    let mut c = Controls::default();
+    c.set_accounts(&list);
+    after(&mut c, 1, TurnOptions::default());
+    let chat = picked(4, "gpt-6.3-astra", Some("low"));
+    assert_eq!(after(&mut c, 2, chat.clone()), chat);
+    open(&mut c, 1, "x");
+    c.apply(UiAction::PickRow(Mod(0)));
+    assert_eq!(c.options(1), chat, "its only row is the one it runs on");
+    list[3].models = models;
+    c.set_accounts(&list);
+    assert_eq!(after(&mut c, 2, chat.clone()), chat);
+}
+
 #[test]
 fn a_pick_made_while_the_last_message_is_on_its_way_stays() {
     let mut c = controls();

@@ -483,6 +483,44 @@ async fn changed_rights_end_the_turn_with_the_reason() {
     assert!(error.starts_with(why), "{error}");
 }
 
+/// Codex sends only the request for it, no call.
+#[tokio::test]
+async fn a_question_that_codex_waits_for_stays_in_the_reply_with_its_answer() {
+    let turn = recorded("question", 0..=22);
+    let mut script = starts(turn[0]["msg"]["params"]["threadId"].as_str().unwrap());
+    script.extend(turn);
+    let mut chat = chat(&script).await;
+    let reply = chat.start().await;
+    let asked = chat.c.control_request().await;
+    assert_eq!(asked.kind, ToolKind::Question);
+    let mut input = asked.input.clone();
+    input["answers"] = json!({ "Which colour?": "Blue" });
+    let answer = json!({ "request_id": asked.request_id, "decision": "allow",
+        "updated_input": input });
+    chat.c.call("permission.respond", answer).await;
+    chat.c.finished(reply).await;
+
+    let node = chat.node(reply).await;
+    let [question, shell] = &node.content.tools[..] else {
+        panic!("{:?}", node.content.tools);
+    };
+    assert_eq!(shell.kind, ToolKind::Command);
+    assert_eq!(
+        (question.kind, &question.input),
+        (ToolKind::Question, &asked.input)
+    );
+    assert_eq!(asked.tool_use_id.as_ref(), Some(&question.id));
+    assert_eq!(
+        question.result.as_deref(),
+        Some(r#""Which colour?"="Blue""#)
+    );
+    let outcome = question.permission.as_ref().unwrap().outcome;
+    assert_eq!(
+        (outcome, question.is_error),
+        (PermissionOutcome::Allowed, false)
+    );
+}
+
 /// The recording has no message with the no, so its stand-in refuses that one.
 #[tokio::test]
 async fn the_words_of_a_no_follow_it() {
@@ -1371,23 +1409,25 @@ async fn a_subagents_run_is_a_chat_of_its_own() {
     assert_eq!(reply.content.tools.len(), 1, "only the agent's call");
 }
 
+/// The start of the process and of `thread`, for a recording that begins with a turn: that of
+/// `interrupt-steer`.
+fn starts(thread: &str) -> Vec<Value> {
+    let start = recorded("interrupt-steer", 0..=5).into_iter();
+    start
+        .take_while(|entry| entry["msg"]["method"] != "turn/start")
+        .map(|entry| {
+            let text = entry.to_string();
+            let there = text.replace("00000000-0000-0000-0000-000000000051", thread);
+            serde_json::from_str(&there).unwrap()
+        })
+        .collect()
+}
+
 /// The first turn of `background-terminals` with one of its three commands, `stop`: it goes on after the
-/// turn until `terminate` ends it. The recording begins with the turn, so the start of the process and
-/// of the thread is that of `interrupt-steer`.
+/// turn until `terminate` ends it.
 fn leaves_one_running() -> Vec<Value> {
     let turn = recorded("background-terminals", 0..=89);
-    let start = recorded("interrupt-steer", 0..=5);
-    let of = |e: &Value| e["msg"]["params"]["threadId"].as_str().map(str::to_owned);
-    let thread = of(&turn[0]).unwrap();
-    let mut all = Vec::new();
-    for entry in start {
-        if entry["msg"]["method"] == "turn/start" {
-            break;
-        }
-        let text = entry.to_string();
-        let there = text.replace("00000000-0000-0000-0000-000000000051", &thread);
-        all.push(serde_json::from_str(&there).unwrap());
-    }
+    let mut all = starts(turn[0]["msg"]["params"]["threadId"].as_str().unwrap());
     let others: Vec<_> = (turn.iter())
         .filter(|e| e["msg"]["method"] == "item/started")
         .map(|e| &e["msg"]["params"]["item"])
