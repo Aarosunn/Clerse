@@ -123,7 +123,6 @@ hold_to() {
 
 drag_to() { hold "${1-}" && hold_to "${2-}" && pointer_up; }
 
-# ocr_text PNG [WxH+X+Y]: what tesseract reads in a crop, tuned by OCR_TURN, OCR_SCALE, OCR_TONE, OCR_FINISH, OCR_PSM
 ocr_text() {
   local png=${1:?ocr_text PNG [CROP]} out=${1%.png}-ocr.png crop=()
   [ -z "${2:-}" ] || crop=(-crop "$2" +repage)

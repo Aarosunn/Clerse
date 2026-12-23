@@ -240,8 +240,6 @@ fn unread(stream: &UnixStream) -> usize {
     }
 }
 
-/// A closed peer's queue is freed by the kernel (`unix_release_sock`), so its unread count falls to 0
-/// as if it had read everything; `poll` reports `POLLHUP` for it (`unix_poll`).
 fn hung_up(stream: &UnixStream) -> bool {
     let mut at = libc::pollfd {
         fd: stream.as_raw_fd(),

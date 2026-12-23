@@ -13,9 +13,6 @@
 #   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not
 #   wrappers   lib/realrun.py runs-dir, which tools/perf.sh and perf-gate.sh ask for cap-run, finds .runs from a linked worktree
 #   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
-#   budget     lib/realrun.py budget: what is left of $50, a reserve that would pass it, a full or broken ledger
-#   fixture    lib/fixture.py: a reply streams the text its result says, a shells turn starts the commands it names
-#   ocr        lib/names.sh ocr_text reads the crop it is given, and only that
 # Exits 1 when a check did not see its fault.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
