@@ -540,8 +540,48 @@ pub(super) fn close_waiting(st: &mut MenuState) {
 /// The daemon denied `r` at its deadline: over Waiting, the say line tells (menu.js 503).
 pub fn timed_out(st: &mut MenuState, r: &PermissionRequest, home: Option<&str>) {
     if st.layer == Layer::Waiting {
-        st.say(format!("Timed out, denied: {}", name(r, home)));
+        let spills = if st.editing == Editing::Spill {
+            SPILLS
+        } else {
+            ""
+        };
+        st.say(format!("Timed out, denied: {}{spills}", name(r, home)));
     }
+}
+
+/// What the say line adds when the reply box's request left.
+const SPILLS: &str = " \u{b7} what you wrote goes to the chat\u{2019}s box";
+
+/// `r` waits no more. What was typed in its reply box is kept, and so is what is typed on
+/// ([`Editing::Spill`]). Returns the reason of a deny that was held for `u` and now goes to nobody.
+pub fn request_left(
+    st: &mut MenuState,
+    r: &PermissionRequest,
+    home: Option<&str>,
+) -> Option<String> {
+    if st.editing == Editing::Why && st.request.as_ref() == Some(&r.request_id) {
+        st.editing = Editing::Spill;
+        st.spill = Some((r.node_id, std::mem::take(&mut st.text)));
+        st.say(format!("No longer asked: {}{SPILLS}", name(r, home)));
+    }
+    let held = (st.held.iter()).position(|h| h.request.request_id == r.request_id)?;
+    match st.held.remove(held).call {
+        Call::PermissionRespond { message, .. } => message,
+        _ => None,
+    }
+}
+
+/// A key typed on after the reply box's request left.
+pub(super) fn spill_key(st: &mut MenuState, live: &Live, key: &str) {
+    let Some((_, words)) = st.spill.as_mut().filter(|_| typed(key)) else {
+        st.editing = Editing::None;
+        pin(st, live);
+        return;
+    };
+    type_into(words, key);
+    let end: Vec<char> = words.chars().rev().take(40).collect();
+    let end: String = end.into_iter().rev().collect();
+    st.say(format!("In the chat\u{2019}s box: {end}"));
 }
 
 /// Select row `i` (a click on it); a reply box on another request closes.
@@ -553,6 +593,9 @@ pub(super) fn select(st: &mut MenuState, live: &Live, i: usize) {
     else {
         return;
     };
+    if st.editing == Editing::Spill {
+        st.editing = Editing::None;
+    }
     if st.request.as_ref() != Some(&id) && st.editing == Editing::Why {
         st.editing = Editing::None;
         st.text.clear();

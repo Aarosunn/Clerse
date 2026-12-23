@@ -331,7 +331,10 @@ impl Model {
                 calls
             }
             Action::Send(call) => match &call {
-                Call::PermissionRespond { .. } => vec![call],
+                Call::PermissionRespond { .. } => {
+                    self.answer_sent(&call);
+                    vec![call]
+                }
                 // Archive and collection: the owner's own writes (never the agent's).
                 Call::ProjectUpdate { .. } => vec![call],
                 // The sidebar's name field (its move and delete go through `Do`).
@@ -518,24 +521,24 @@ impl Model {
         // The request leaves the queue on `permission_resolved`, which every
         // client receives — so two windows stay in sync.
         self.status.clear();
-        vec![Call::PermissionRespond {
+        self.answered_with(Call::PermissionRespond {
             request_id: req.request_id,
             decision,
             updated_input: None,
             message: None,
-        }]
+        })
     }
 
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
         // Declining must work whatever the question data looks like.
         if matches!(key, "n" | "escape") {
             self.status.clear();
-            return vec![Call::PermissionRespond {
+            return self.answered_with(Call::PermissionRespond {
                 request_id: req.request_id.clone(),
                 decision: Decision::Deny,
                 updated_input: None,
                 message: None,
-            }];
+            });
         }
         if !req.allow.takes(Decision::Allow) {
             return vec![];
@@ -629,22 +632,98 @@ impl Model {
             );
         }
         self.status.clear();
-        vec![Call::PermissionRespond {
+        self.answered_with(Call::PermissionRespond {
             request_id: req.request_id.clone(),
             decision: Decision::Allow,
             updated_input: Some(input),
             message: None,
-        }]
+        })
     }
 
-    /// The answer to request `id` did not reach the daemon. If it still waits, a question's last
-    /// choice is made again, and `reason` is there when its box opens again.
-    pub(super) fn not_answered(&mut self, id: &str, reason: Option<&str>) {
-        let Some(req) = self.permissions.iter().find(|p| p.request_id == id) else {
+    fn answered_with(&mut self, call: Call) -> Vec<Call> {
+        self.answer_sent(&call);
+        vec![call]
+    }
+
+    /// `call` answers a request and goes out now: what the user wrote in it is kept until the
+    /// daemon has it, and what was kept from before is not wanted any more.
+    pub fn answer_sent(&mut self, call: &Call) {
+        let Call::PermissionRespond {
+            request_id: id,
+            decision,
+            message,
+            ..
+        } = call
+        else {
             return;
         };
+        self.lost_reasons.remove(id);
+        let Some(req) = self.permissions.iter().find(|p| p.request_id == *id) else {
+            return;
+        };
+        let front = self.front_request() == Some(id);
+        let words = match message {
+            Some(m) => m.clone(),
+            None if front && *decision == Decision::Allow => self.own_answers(req).join("\n\n"),
+            None => String::new(),
+        };
+        self.sent_words.insert(id.clone(), (req.node_id, words));
+    }
+
+    /// The answers so far to the questions of `req`, the front request, that are the user's own
+    /// words.
+    fn own_answers(&self, req: &PermissionRequest) -> Vec<String> {
+        let own = |q: Question| match self.answers.get(&q.question) {
+            Some(Value::String(said)) if q.options.iter().all(|o| o.0 != *said) => {
+                Some(said.clone())
+            }
+            _ => None,
+        };
+        questions(req).into_iter().filter_map(own).collect()
+    }
+
+    /// The card of `req` is gone, whoever took it away: what the user wrote for it, and what did not
+    /// reach the daemon, goes to its chat's text box.
+    pub(super) fn give_words_back(&mut self, req: &PermissionRequest, was_front: bool) {
+        let id = &req.request_id;
+        let mut words: Vec<String> = vec![];
+        words.extend(self.lost_reasons.remove(id).map(|w| w.1));
+        // Of an answer that is on its way the daemon says what became of it.
+        if was_front && !self.sent_words.contains_key(id) {
+            words.extend(self.own_answers(req));
+        }
+        words.extend(crate::hub::live::request_left(
+            &mut self.menu,
+            req,
+            self.home.as_deref(),
+        ));
+        if !words.is_empty() {
+            (self.returned).push((req.node_id, words.join("\n\n").into()));
+        }
+    }
+
+    /// What was typed in the Hub for a request that left while it was typed: once that is over, it
+    /// goes to the chat's text box ([`crate::hub::live::request_left`]).
+    pub fn take_spill(&mut self) {
+        let shown = self.view == View::Menu;
+        if let Some((node, words)) = self.menu.take_spill(shown) {
+            self.returned.push((node, words.into()));
+        }
+    }
+
+    /// The answer to request `id` did not reach the daemon, or came too late. If it still waits, a
+    /// question's last choice is made again, and the words are there when its field opens again;
+    /// if not, they go to the chat's text box.
+    pub(super) fn not_answered(&mut self, id: &str, reason: Option<&str>) {
+        let sent = self.sent_words.remove(id);
+        let Some(req) = self.permissions.iter().find(|p| p.request_id == id) else {
+            let sent = sent.filter(|(_, words)| !words.is_empty());
+            (self.returned).extend(sent.map(|(node, words)| (node, words.into())));
+            return;
+        };
+        let node = req.node_id;
         if let Some(reason) = reason {
-            self.lost_reasons.insert(id.into(), reason.into());
+            self.lost_reasons.insert(id.into(), (node, reason.into()));
         }
         let last = questions(req).pop();
         if self.front_request() == Some(id)
@@ -655,14 +734,23 @@ impl Model {
             if let Some(Value::String(words)) = said
                 && last.options.iter().all(|o| o.0 != words)
             {
-                self.lost_reasons.insert(id.into(), words);
+                self.lost_reasons.insert(id.into(), (node, words));
             }
         }
     }
 
-    /// The reason written for denying request `id` that did not arrive, once.
+    /// The field of request `id` closed, not by the user, while the request waits: `words` are
+    /// there when it opens again.
+    pub fn keep_words(&mut self, id: &str, words: String) {
+        let req = self.permissions.iter().find(|p| p.request_id == id);
+        if let Some(req) = req.filter(|_| !words.trim().is_empty()) {
+            self.lost_reasons.insert(id.into(), (req.node_id, words));
+        }
+    }
+
+    /// The words written for request `id` that did not arrive, once.
     pub fn take_lost_reason(&mut self, id: &str) -> Option<String> {
-        self.lost_reasons.remove(id)
+        self.lost_reasons.remove(id).map(|w| w.1)
     }
 
     /// Deny a permission request with a written message to the agent (M36, P18).
@@ -675,12 +763,12 @@ impl Model {
             return vec![];
         }
         self.status.clear();
-        vec![Call::PermissionRespond {
+        self.answered_with(Call::PermissionRespond {
             request_id: request_id.to_string(),
             decision: Decision::Deny,
             updated_input: None,
             message: Some(trimmed.to_string()),
-        }]
+        })
     }
 
     /// Index of the question the modal is showing (AskUserQuestion only).

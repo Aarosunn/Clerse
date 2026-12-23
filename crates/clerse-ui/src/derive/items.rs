@@ -444,7 +444,7 @@ pub(super) fn reply_items(
             if leaves_question(t) && (*left != Left::Nothing || t.result.is_some()) {
                 let row = match left {
                     Left::Chose(c) if Some(i) == first_left => ("You chose:", c.clone()),
-                    Left::Words | Left::Nothing => ("Asked:", first_question(&t.input)),
+                    Left::Words | Left::Nothing => (ASKED, asked(&t.input)),
                     _ => continue,
                 };
                 flush(&mut run, &mut items);
@@ -518,17 +518,17 @@ pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     out
 }
 
-/// The first question of a `question` call, on one line.
-fn first_question(input: &Value) -> String {
-    let q = input
-        .pointer("/questions/0/question")
-        .and_then(Value::as_str);
-    plain_line(
-        &q.unwrap_or_default()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+/// What the row of a question without an answer begins with.
+pub(super) use clerse_theme::components::ASKED;
+
+/// The questions of a `question` call, one after the other.
+pub(super) fn asked(input: &Value) -> String {
+    let all = input.get("questions").and_then(Value::as_array);
+    let all = all.into_iter().flatten();
+    let words = all
+        .filter_map(|q| q.get("question")?.as_str())
+        .flat_map(str::split_whitespace);
+    plain_line(&words.collect::<Vec<_>>().join(" "))
 }
 
 /// Extract an answered AskUserQuestion choice from its `input.answers` object (M38 fallback).

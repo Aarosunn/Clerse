@@ -208,6 +208,8 @@ impl Workbench {
 
     /// [`Self::after_model`], when what is to be derived again is marked already.
     pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_gone_field(window, cx);
+        self.take_returned(cx);
         // A window held when the canvas went away (Tab to the Hub mid-drag) is let go unsaved.
         if !self.on_canvas() {
             self.cancel_hold();

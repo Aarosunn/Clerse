@@ -632,3 +632,72 @@ fn a_question_is_answered_in_own_words(cx: &mut TestAppContext) {
     assert_eq!(answers, Some(said), "{calls:?}");
     assert!(!open(cx).0);
 }
+
+/// A card that goes away while its field is typed in: the words are in the chat's box, in front of
+/// what is there, and what is typed on goes on in them. Nothing is sent, no other card answered.
+#[gpui::test]
+fn the_words_of_a_card_that_goes_away_go_on_in_the_box(cx: &mut TestAppContext) {
+    use clerse_protocol::PermissionOutcome::{Allowed, Cancelled, TimedOut};
+    let gone = |outcome| {
+        Incoming::msg(ServerMsg::event(Event::PermissionResolved {
+            request_id: "q1".into(),
+            allowed: outcome == Allowed,
+            reason: "gone".into(),
+            outcome: Some(outcome),
+            resolved_at: None,
+            message: None,
+            tool_use_id: None,
+        }))
+    };
+    let question = || {
+        let mut ask = permission("q1", 1);
+        ask.tool_name = "AskUserQuestion".into();
+        ask.kind = crate::fixtures::kind_of("AskUserQuestion");
+        ask.input = json!({"questions": [{"question": "Which?", "options": [{"label": "A"}]}]});
+        ask
+    };
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    sent(&wb, cx);
+    // (the request, the key of its field, why it goes, another card waits)
+    let bash = || permission("q1", 1);
+    for (ask, key, why, other) in [
+        (question(), "2", TimedOut, false),
+        (question(), "2", Cancelled, true),
+        (question(), "2", Allowed, false),
+        (bash(), "r", TimedOut, false),
+        (bash(), "r", Cancelled, true),
+    ] {
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("draft");
+        cx.simulate_keystrokes("escape");
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::ControlRequest(ask))),
+        );
+        if other {
+            incoming(&wb, cx, request("r2", 1));
+        }
+        cx.run_until_parked();
+        let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+        cx.executor().advance_clock(grace);
+        cx.simulate_keystrokes(key);
+        assert!(wb.read_with(cx, |t, _| t.perm_reply.is_some()), "{key}");
+        cx.simulate_input("my long ");
+        incoming(&wb, cx, gone(why));
+        cx.simulate_input("answer");
+        cx.run_until_parked();
+        cx.simulate_input(" y");
+        assert!(wb.read_with(cx, |t, _| t.perm_reply.is_none()));
+        assert_eq!(box_text(&wb, cx), "my long answer y\n\ndraft", "{why:?}");
+        let calls = sent(&wb, cx);
+        assert!(responses(&calls).is_empty(), "{calls:?}");
+        assert!(!calls.iter().any(|c| matches!(c, Call::TurnSend { .. })));
+        if other {
+            resolved(&wb, cx, "r2", false);
+        }
+        cx.simulate_keystrokes("ctrl-a backspace escape");
+        assert_eq!(box_text(&wb, cx), "");
+    }
+}
