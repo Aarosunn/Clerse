@@ -126,6 +126,87 @@ fn turns_whose_cost_is_unknown_are_counted_and_never_priced() {
     assert_eq!((r.turns_without_cost, r.total_usd), (2, 1.0));
 }
 
+/// Codex tells tokens and no price: its chats are in the report with them, after what has a price.
+#[test]
+fn turns_without_a_price_bring_their_tokens() {
+    let (_dir, store) = open_store();
+    let codex = store.add_project("/p/codex", "codex").unwrap().id;
+    let both = store.add_project("/p/both", "both").unwrap().id;
+    let now = 20_795 * DAY_MS;
+    let turn = |project, prompt, model, cost_usd, input_tokens| {
+        let usage = Some(TurnUsage {
+            input_tokens,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 30,
+            output_tokens: 7,
+        });
+        let spec = TurnSpec {
+            parent: None,
+            prompt,
+            title: None,
+            cost_usd,
+            session_cost_usd: None,
+            model: Some(model),
+            usage,
+            created_at: now,
+        };
+        insert_turn(&store, project, spec);
+    };
+    turn(codex, "small", "gpt-6.2", None, 100);
+    turn(codex, "large", "gpt-6.2", None, 1_000);
+    turn(both, "priced", "claude-opus-5-5", Some(0.5), 10);
+    let aside = AsideSpec {
+        node_id: None,
+        cost_usd: None,
+        session_cost_usd: None,
+        model: Some("gpt-6.2"),
+        usage: Some(TurnUsage {
+            input_tokens: 1,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 0,
+        }),
+        created_at: now,
+    };
+    insert_aside_with_cost(&store, both, aside);
+
+    let r = store.cost_report(1, 0, now).unwrap();
+    assert_eq!((r.total_usd, r.turns_without_cost), (0.5, 3));
+    let t = r.tokens.unwrap();
+    assert_eq!(
+        (t.input_uncached, t.input_cached, t.output),
+        (1_111, 90, 21)
+    );
+    let chats: Vec<_> = (r.by_chat.iter())
+        .map(|c| (&*c.name, c.usd, c.tokens))
+        .collect();
+    assert_eq!(
+        chats,
+        [
+            ("priced", 0.5, Some(47)),
+            ("large", 0., Some(1_037)),
+            ("small", 0., Some(137))
+        ]
+    );
+    let canvases: Vec<_> = (r.by_canvas.iter())
+        .map(|c| (&*c.name, c.usd, c.tokens))
+        .collect();
+    assert_eq!(
+        canvases,
+        [("both", 0.5, Some(48)), ("codex", 0., Some(1_174))]
+    );
+    let models: Vec<_> = (r.by_model.iter())
+        .map(|m| (&*m.model, m.usd, m.tokens))
+        .collect();
+    assert_eq!(
+        models,
+        [
+            ("claude-opus-5-5", 0.5, Some(47)),
+            ("gpt-6.2", 0., Some(1_175))
+        ]
+    );
+}
+
 /// Aggregates per-turn `cost_usd` (never `session_cost_usd`), respects local-day timezone
 /// boundaries, includes archived canvases, counts branches, and mixes turns with/without usage.
 #[test]

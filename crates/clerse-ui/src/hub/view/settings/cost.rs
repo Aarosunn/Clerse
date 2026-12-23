@@ -19,7 +19,8 @@ use std::{cell::Cell, rc::Rc};
 
 /// The Cost page (menu.js `costHtml` 589-648, menu.css 438-501; Claude only): 30-day headline
 /// total, Claude 100% tile, 3-cell token card, custom-painted daily bar chart with hover tooltip,
-/// and "Where it went" segmented table (Canvas / Section / Model).
+/// and "Where it went" segmented table (Canvas / Section / Model). Without any price: the tokens
+/// and the table.
 pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
     if c.empty {
         return settings_card()
@@ -47,7 +48,13 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
                 .line_height(relative(1.1))
                 .debug_selector(|| "settings-cost-total".into())
                 .child(sh(&c.total)),
-        );
+        )
+        .children(c.note.as_ref().map(|note| {
+            text(TYPE_LABEL, TEXT_HINT)
+                .line_height(relative(HUB_LINE_HEIGHT))
+                .debug_selector(|| "settings-cost-note".into())
+                .child(sh(note))
+        }));
 
     let provider = div()
         .mb(u(16.))
@@ -360,9 +367,9 @@ pub(super) fn cost(c: &Cost, tx: &Tx, local: &SheetUi) -> Div {
         .flex_col()
         .debug_selector(|| "settings-cost".into())
         .child(total)
-        .child(provider)
+        .children(c.priced.then_some(provider))
         .child(tokens)
-        .child(chart)
+        .children(c.priced.then_some(chart))
         .child(table_head)
         .child(table)
         .child(div().h(u(28.)).flex_none())

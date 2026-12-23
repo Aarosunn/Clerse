@@ -1402,6 +1402,21 @@ fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAp
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-cost-empty").is_some());
     assert!(cx.debug_bounds("settings-cost-plot").is_none());
+
+    // Tokens and no price: a chart of money would be flat.
+    let tokens = menu_fixtures::load("hub-settings-cost-tokens").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(tokens));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let shown = [
+        "settings-cost-note",
+        "settings-cost-tokens",
+        "settings-cost-table",
+        "settings-cost-plot",
+        "settings-cost-provider",
+    ]
+    .map(|s| cx.debug_bounds(s).is_some());
+    assert_eq!(shown, [true, true, true, false, false]);
 }
 
 // ---- Waiting (H6): wiring and geometry; its behaviour is in hub::live::tests::waiting ----------
