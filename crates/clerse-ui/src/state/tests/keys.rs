@@ -1124,6 +1124,34 @@ fn a_reason_typed_in_the_hub_goes_to_the_chats_box_when_its_request_leaves() {
     assert!(m.menu.held.is_empty());
 }
 
+/// A reason half typed in the Hub when the Hub goes, or when a canvas that was added comes: it is in
+/// the text box of the chat that asked.
+#[test]
+fn a_reason_half_typed_in_the_hub_outlives_its_box() {
+    let ask = Event::ControlRequest(permission("r1", "Bash", json!({"command": "ls"})));
+    let typing = || {
+        let mut m = model();
+        press(&mut m, &["tab"]);
+        m.apply(ask.clone());
+        let add = m.add_folder("/home/me/x".into()).remove(0);
+        m.menu.layer = crate::hub::live::Layer::Waiting;
+        press(&mut m, &["y", "N", "n", "o"]);
+        assert_eq!(m.menu.text, "no");
+        (m, add)
+    };
+    let left = |m: &mut Model, _: &Call| m.leave_menu(View::Canvas);
+    let added = |m: &mut Model, add: &Call| {
+        m.on_response(add, Ok(json!(project(7, "x"))));
+    };
+    for goes in [&left as &dyn Fn(&mut Model, &Call), &added] {
+        let (mut m, add) = typing();
+        goes(&mut m, &add);
+        m.take_spill();
+        assert_eq!(m.returned, [(2, "no".into())]);
+        assert!(m.menu.text.is_empty() && m.permissions.len() == 1);
+    }
+}
+
 /// The same for a card that waits behind another one, half answered in words.
 #[test]
 fn words_on_a_card_behind_another_one_go_to_the_box_too() {

@@ -14,9 +14,10 @@ use clerse_theme::tokens::*;
 use clerse_theme::{Icon, icon, motion};
 use gpui::{
     AnyElement, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels,
-    SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
     prelude::FluentBuilder,
 };
+use std::rc::Rc;
 
 /// An answered Waiting row collapsing out of the list over 520 ms (`ux-menu.js` `leave`).
 #[derive(Debug, Clone, PartialEq)]
@@ -51,6 +52,61 @@ pub fn width(w: f32) -> f32 {
 /// the box's border and its padding (14 left, 84 right, where Copy sits).
 pub fn code_w(sheet_w: f32) -> f32 {
     sheet_w - 2. - 40. - 2. - 14. - 84.
+}
+
+/// What an open row is laid out from.
+#[derive(Debug, Clone, PartialEq)]
+struct Of {
+    lines: Vec<Vec<Tok>>,
+    numbered: bool,
+    details: Vec<String>,
+    reason: Option<String>,
+    sheet_w: f32,
+    rem: Pixels,
+}
+
+impl Of {
+    fn is(&self, o: &WaitOpen, sheet_w: f32, rem: Pixels) -> bool {
+        (self.sheet_w, self.rem, self.numbered) == (sheet_w, rem, o.code.numbered)
+            && self.reason == o.reason
+            && self.details == o.details
+            && self.lines == o.code.lines
+    }
+}
+
+/// How the open rows on screen are laid out: measured once, and again when the text, the sheet's
+/// width or the size of the letters is another.
+#[derive(Default)]
+pub struct Kept(Vec<(Of, Rc<Laid>)>);
+
+impl Kept {
+    fn laid(&mut self, o: &WaitOpen, sheet_w: f32, window: &Window) -> Rc<Laid> {
+        let rem = window.rem_size();
+        if let Some((_, laid)) = self.0.iter().find(|(of, _)| of.is(o, sheet_w, rem)) {
+            return laid.clone();
+        }
+        let of = Of {
+            lines: o.code.lines.clone(),
+            numbered: o.code.numbered,
+            details: o.details.clone(),
+            reason: o.reason.clone(),
+            sheet_w,
+            rem,
+        };
+        let laid = Rc::new(Laid::new(o, sheet_w, window));
+        self.0.push((of, laid.clone()));
+        laid
+    }
+
+    /// Those that nobody holds are let go: this draw did not take them.
+    fn drop_unused(&mut self) {
+        self.0.retain(|(_, laid)| Rc::strong_count(laid) > 1);
+    }
+
+    #[cfg(test)]
+    pub fn all(&self) -> Vec<Rc<Laid>> {
+        self.0.iter().map(|(_, laid)| laid.clone()).collect()
+    }
 }
 
 /// The text of an open row, broken into the rows it is drawn as.
@@ -500,7 +556,7 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
 
 /// The selected row's body (menu.js `.wr-x`): the bar, then why, the code box, the buttons and
 /// the reply box.
-fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Div {
+fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> Stateful<Div> {
     let bar = o.bar.as_ref().map(|c| {
         let full = sheet_w - 2.;
         let fraction = c.fraction;
@@ -551,7 +607,9 @@ fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> 
                     .child("Enter sends and denies · Esc goes back"),
             )
     });
-    div().flex().flex_col().children(bar).child(
+    // A press on a button is for the request it was pressed on.
+    let body = div().id(SharedString::from(o.request.clone()));
+    body.flex().flex_col().children(bar).child(
         div()
             .pt(u(16.))
             .px(u(20.))
@@ -600,7 +658,14 @@ fn times(r: &WaitRow, since_c: u32, clock_c: u32) -> impl Iterator<Item = Div> {
 }
 
 /// One request row (menu.js `row`); the open one has the accent header and its body.
-fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx, window: &Window) -> AnyElement {
+fn row(
+    i: usize,
+    r: &WaitRow,
+    laid: Option<&Laid>,
+    sheet_w: f32,
+    ui_: &WaitUi,
+    tx: &Tx,
+) -> AnyElement {
     let open = r.open.is_some();
     let (glyph_c, place_c, clock_c) = if open {
         (CURSOR_TEXT, WAIT_PLACE_ON_ACCENT, WAIT_LIT)
@@ -656,11 +721,10 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx, window: &Wind
     if i > 0 {
         el = el.border_t_1().border_color(color(ROW_DIVIDER));
     }
-    if let Some(o) = &r.open {
-        let laid = Laid::new(o, sheet_w, window);
-        let body = open_body(o, &laid, sheet_w, ui_, tx);
+    if let (Some(o), Some(laid)) = (&r.open, laid) {
+        let body = open_body(o, laid, sheet_w, ui_, tx);
         let divider = if i == 0 { 0. } else { 1. };
-        let body_h = (open_h(o, &laid, i == 0) - divider - WAIT_ROW_H).max(0.);
+        let body_h = (open_h(o, laid, i == 0) - divider - WAIT_ROW_H).max(0.);
         let child = match &ui_.opening {
             Some((id, serial)) if *id == o.request => motion::play(
                 div().overflow_hidden().child(body),
@@ -686,10 +750,10 @@ fn row(i: usize, r: &WaitRow, sheet_w: f32, ui_: &WaitUi, tx: &Tx, window: &Wind
 
 /// An answered row collapsing out of the list over 520 ms (`ux-menu.css` `.wr.out`). Non-interactive
 /// and without the live row's debug selectors so clicks and queries target the new open row.
-fn leaving_row(l: &WaitLeaving, sheet_w: f32, window: &Window) -> AnyElement {
-    let full_h = match &l.row.open {
-        Some(o) => open_h(o, &Laid::new(o, sheet_w, window), l.index == 0),
-        None => WAIT_ROW_H + if l.index == 0 { 0. } else { 1. },
+fn leaving_row(l: &WaitLeaving, laid: Option<&Laid>) -> AnyElement {
+    let full_h = match (&l.row.open, laid) {
+        (Some(o), Some(laid)) => open_h(o, laid, l.index == 0),
+        _ => WAIT_ROW_H + if l.index == 0 { 0. } else { 1. },
     };
     let open = l.row.open.is_some();
     let (glyph_c, place_c, clock_c) = if open {
@@ -753,9 +817,14 @@ pub fn sheet(
     (w, h): (f32, f32),
     tx: &Tx,
     ui_: &WaitUi,
+    kept: &mut Kept,
     window: &Window,
 ) -> AnyElement {
     let sheet_w = width(w);
+    let mut laid = |r: &WaitRow| (r.open.as_ref()).map(|o| kept.laid(o, sheet_w, window));
+    let rows_laid: Vec<_> = s.rows.iter().map(&mut laid).collect();
+    let leaving_laid = ui_.leaving.as_ref().and_then(|l| laid(&l.row));
+    kept.drop_unused();
     let header = div()
         .h(u(56.))
         .flex_none()
@@ -787,12 +856,13 @@ pub fn sheet(
     let mut items: Vec<AnyElement> = s
         .rows
         .iter()
+        .zip(&rows_laid)
         .enumerate()
-        .map(|(i, r)| row(i, r, sheet_w, ui_, tx, window))
+        .map(|(i, (r, laid))| row(i, r, laid.as_deref(), sheet_w, ui_, tx))
         .collect();
     if let Some(l) = &ui_.leaving {
         let at = l.index.min(items.len());
-        items.insert(at, leaving_row(l, sheet_w, window));
+        items.insert(at, leaving_row(l, leaving_laid.as_deref()));
     }
     let body = div()
         .id("wait-list")

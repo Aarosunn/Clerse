@@ -452,6 +452,7 @@ impl Model {
     }
 
     pub(super) fn leave_menu(&mut self, to: View) {
+        self.menu.close_reply(&self.permissions);
         // Nothing open on a sheet keeps the keys once the Hub is gone.
         self.menu.drop_open_choice();
         self.menu.layer = Layer::None;

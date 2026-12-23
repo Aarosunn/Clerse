@@ -250,6 +250,16 @@ impl Model {
         Some(req)
     }
 
+    /// `req` is in the daemon's list of what waits. One that is here already stays as it is, with what
+    /// was picked and typed for it, but for its time: that may have changed while nobody listened.
+    pub(super) fn request_waits(&mut self, req: PermissionRequest) {
+        let mut here = self.permissions.iter_mut();
+        match here.find(|p| p.request_id == req.request_id) {
+            Some(p) => (p.deadline_ms, p.counts_from) = (req.deadline_ms, req.counts_from),
+            None => self.push_permission(req),
+        }
+    }
+
     pub(super) fn push_permission(&mut self, req: PermissionRequest) {
         if self
             .permissions

@@ -203,6 +203,7 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
     };
     PermissionCard {
         request_id: String::new(),
+        question: 0,
         active: true,
         title: title.into(),
         command: command.into(),

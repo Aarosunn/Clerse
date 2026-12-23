@@ -1162,7 +1162,7 @@ impl Model {
             Call::InboxList { .. } => {
                 if let Some(inbox) = parse::<Inbox>(value) {
                     for req in inbox.pending {
-                        self.push_permission(req);
+                        self.request_waits(req);
                     }
                 }
                 vec![]
@@ -1186,7 +1186,7 @@ impl Model {
                         }
                     }
                     for req in waiting {
-                        self.push_permission(req);
+                        self.request_waits(req);
                     }
                 }
                 vec![]

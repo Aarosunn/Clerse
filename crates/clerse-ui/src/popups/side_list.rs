@@ -132,6 +132,7 @@ impl Workbench {
         let now = crate::chat::live::unix_ms();
         let rows = (of.iter())
             .map(|e| SideRow {
+                id: e.id,
                 depth: e.depth,
                 mark: e.mark,
                 name: e.name.clone().into(),

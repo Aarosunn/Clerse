@@ -397,6 +397,50 @@ fn a_decision_click_on_a_queued_card_answers_that_card(cx: &mut TestAppContext) 
     assert_eq!(active(&wb, cx), ["r1"]);
 }
 
+/// Pressed on Allow of one card, let go over Allow of the next, which has come into its place: neither
+/// is answered.
+#[gpui::test]
+fn a_press_on_a_card_never_ends_on_the_next_one(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    set_guard_clock(&wb, cx, -3600);
+    incoming(&wb, cx, request("r1", 1));
+    incoming(&wb, cx, request("r2", 1));
+    set_guard_clock(&wb, cx, 10);
+    sent(&wb, cx);
+    let first = decision_of(&wb, cx, "r1", "y");
+    press_on(cx, first);
+    resolved(&wb, cx, "r1", true);
+    super::clear::later(cx, 1000);
+    let next = decision_of(&wb, cx, "r2", "y");
+    assert_eq!(next, first, "it stands in the other one's place");
+    let_go_on(cx, next);
+    assert_eq!(responses(&sent(&wb, cx)), []);
+    // Pressed anew, it counts.
+    click_on(cx, next);
+    let want = [("r2".to_string(), Decision::Allow)];
+    assert_eq!(responses(&sent(&wb, cx)), want);
+}
+
+pub(super) fn press_on(cx: &mut VisualTestContext, sel: &'static str) {
+    let (at, m) = (
+        cx.debug_bounds(sel).expect(sel).center(),
+        Modifiers::default(),
+    );
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.run_until_parked();
+}
+
+pub(super) fn let_go_on(cx: &mut VisualTestContext, sel: &'static str) {
+    let (at, m) = (
+        cx.debug_bounds(sel).expect(sel).center(),
+        Modifiers::default(),
+    );
+    cx.simulate_mouse_move(at, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(at, MouseButton::Left, m);
+    cx.run_until_parked();
+}
+
 #[gpui::test]
 fn a_decision_click_answers_while_the_composer_has_the_focus(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
