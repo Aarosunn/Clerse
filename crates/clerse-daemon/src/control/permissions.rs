@@ -97,9 +97,9 @@ pub(crate) struct Decided {
     pub update: Option<PermUpdate>,
     /// `None`: the CLI has taken the ask back.
     pub verdict: Option<Verdict>,
-    /// "Deny and stop": whichever turn has the session now stops instead of saying this no, unless
-    /// that ends an agent.
-    pub stop: bool,
+    /// "Deny and stop": this reply, which asked, stops instead of saying the no, unless that ends an
+    /// agent. A later one that has the session by now says it and goes on.
+    pub stop: Option<NodeId>,
     pub outlives: bool,
 }
 
@@ -478,7 +478,7 @@ pub(crate) fn on_request(
         let _ = turn.send(Decided {
             update,
             verdict: Some(verdict),
-            stop: false,
+            stop: None,
             outlives: ask.outlives,
         });
         return;
@@ -627,7 +627,7 @@ fn refuse(
     let _ = turn.send(Decided {
         update,
         verdict: Some(verdict),
-        stop: false,
+        stop: None,
         outlives: ask.outlives,
     });
 }
@@ -772,7 +772,7 @@ fn resolve(
     let decided = Decided {
         update,
         verdict: Some(verdict),
-        stop,
+        stop: stop.then_some(p.node_id),
         outlives: p.outlives,
     };
     if let Err(SendError(lost)) = p.turn.send(decided)
@@ -868,7 +868,7 @@ pub(crate) fn withdraw(app: &App, ask: AskId) {
     let _ = p.turn.send(Decided {
         update,
         verdict: None,
-        stop: false,
+        stop: None,
         outlives: p.outlives,
     });
     tell_cancelled(app, p.req, "no longer asked");

@@ -496,6 +496,37 @@ async fn deny_and_stop_needs_no_window_to_stop_its_own_turn() {
     assert!(stop_pending(&turn.cancel));
 }
 
+/// A deadline can be decided once the reply that asked is over and the next one has the session.
+#[tokio::test]
+async fn a_late_deny_and_stop_stops_no_later_reply() {
+    let (_dir, app, mut turn) = new_turn();
+    deny_and_stop(&app);
+    let slot = app.claim_turn(Some(turn.chat_root), 1).unwrap();
+    slot.writes(turn.node.id);
+    turn.cancel = slot.cancel.clone();
+    turn.slot = Some(slot);
+    let (mut session, mut script) = script::session(1);
+    session.deaf_while_it_asks = false;
+    script.says.send(bash_ask()).unwrap();
+    let mut idle = parked(&turn, session);
+    let Ok(DriverEvent::Ask(ask)) = idle.session.next().await else {
+        panic!("it asks");
+    };
+    let ask = permissions::Ask::new(ask, Driver::Claude, Default::default(), None);
+    let before = turn.chat_root;
+    idle.asks.ask(turn.project_id, before, ask);
+    let user = async {
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        permissions::on_timeout_expired(&app, &open_request(&app).await, i64::MAX);
+        let heard = script.stdin.recv().await;
+        assert_eq!(heard.as_deref(), Some("Deny(TimedOut)"));
+        script.says.send(completed(false)).unwrap();
+    };
+    let prompt = prompt();
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+    assert_eq!(turn.node.status, NodeStatus::Done);
+}
+
 #[tokio::test]
 async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
     for answered in [false, true] {

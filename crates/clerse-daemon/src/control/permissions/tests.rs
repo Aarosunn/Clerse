@@ -132,7 +132,7 @@ async fn deny_and_stop_goes_to_who_has_the_session_with_the_no_to_say() {
         on_timeout_expired(&app, &id, deadline);
         let decided = turn_rx.try_recv().expect("the turn is told");
         assert!(turn_rx.try_recv().is_err(), "once");
-        assert_eq!(decided.stop, stops);
+        assert_eq!(decided.stop, stops.then_some(asst));
         assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::TimedOut);
         let line = crate::drivers::claude::answer_line("r", json!({}), decided.verdict.unwrap());
         let line = line.as_str();
@@ -512,7 +512,7 @@ async fn an_unanswered_question_is_handed_back_and_the_turn_goes_on() {
     let id = app.perms.pending()[0].request_id.clone();
     on_timeout_expired(&app, &id, i64::MAX);
     let decided = turn.try_recv().unwrap();
-    assert!(!decided.stop);
+    assert_eq!(decided.stop, None);
     assert_eq!(decided.update.unwrap().outcome, PermissionOutcome::TimedOut);
     assert_eq!(decided.verdict.unwrap().into_say(), Say::Deny(No::Away));
 }
@@ -531,7 +531,7 @@ async fn a_question_that_can_only_be_declined_times_out_as_a_permission() {
         on_timeout_expired(&app, &id, i64::MAX);
         let decided = turn.try_recv().expect("it has a deadline");
         assert_eq!(decided.verdict.unwrap().into_say(), Say::Deny(No::TimedOut));
-        assert_eq!(decided.stop, stop);
+        assert_eq!(decided.stop, stop.then_some(asst));
     }
 }
 
@@ -570,5 +570,5 @@ async fn a_turn_stops_when_it_cannot_be_read_whether_it_should() {
     let id = app.perms.pending()[0].request_id.clone();
     app.store.hide_table("settings", true);
     on_timeout_expired(&app, &id, i64::MAX);
-    assert!(turn.try_recv().unwrap().stop);
+    assert_eq!(turn.try_recv().unwrap().stop, Some(asst));
 }

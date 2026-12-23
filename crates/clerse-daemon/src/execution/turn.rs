@@ -370,7 +370,7 @@ impl Turn {
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
-                    let stops = decided.stop && self.stops_at_deadline(&session);
+                    let stops = decided.stop == Some(self.node.id) && self.stops_at_deadline(&session);
                     if let Some(verdict) = decided.verdict.filter(|_| !stops) {
                         session.answer(verdict);
                     }
