@@ -1,0 +1,172 @@
+{
+"prompt": "Compare how n, n log n and n^2 grow.",
+"model": "claude-haiku-5-5",
+"output_tokens": 510,
+"cost_usd": 0.00123358,
+"deltas": [
+[
+2234,
+"Doubling n do"
+],
+[
+2248,
+"ubles the work for"
+],
+[
+2267,
+" n, slightly"
+],
+[
+2286,
+" more than doubles"
+],
+[
+2310,
+" it for n log n,"
+],
+[
+2332,
+" and quadruples it"
+],
+[
+2356,
+" for n².\n\n```"
+],
+[
+2378,
+"ui\nroot = Col"
+],
+[
+2400,
+"([chart, note])"
+],
+[
+2424,
+"\nchart = Pl"
+],
+[
+2447,
+"ot(\"Growth of"
+],
+[
+2470,
+" n, n log n and"
+],
+[
+2490,
+" n^2\", [\""
+],
+[
+2512,
+"n\", \"n*log"
+],
+[
+2536,
+"2(n)\", \""
+],
+[
+2555,
+"n^2\"], ["
+],
+[
+2577,
+"0, 20], \""
+],
+[
+2598,
+"n\", \"steps\")"
+],
+[
+2625,
+"\nnote = Text(\""
+],
+[
+2641,
+"At n = 1000"
+],
+[
+2663,
+": n = 1,"
+],
+[
+2684,
+"000; n log n "
+],
+[
+2705,
+"≈ 10,"
+],
+[
+2727,
+"000; n² = "
+],
+[
+2747,
+"1,000,000"
+],
+[
+2768,
+".\")\n```"
+],
+[
+2788,
+"\n\nThe straight line n"
+],
+[
+2811,
+" grows slowest"
+],
+[
+2829,
+", and n log n"
+],
+[
+2850,
+" stays close to it"
+],
+[
+2871,
+", bending upward"
+],
+[
+2891,
+" only slightly."
+],
+[
+2914,
+" The n² curve"
+],
+[
+2935,
+" pulls away fast"
+],
+[
+2960,
+", so a quadrat"
+],
+[
+2984,
+"ic algorithm that"
+],
+[
+3005,
+" is fine at"
+],
+[
+3027,
+" 100 items"
+],
+[
+3049,
+" can become unus"
+],
+[
+3069,
+"able at 100"
+],
+[
+3092,
+",000."
+]
+]
+}

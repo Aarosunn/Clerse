@@ -1,0 +1,140 @@
+{
+"prompt": "topological order of: shirt before tie, tie before jacket, trousers before shoes, trousers before belt, belt before jacket",
+"model": "claude-opus-5-6",
+"output_tokens": 221,
+"cost_usd": 0.0392796,
+"deltas": [
+[
+1643,
+"One"
+],
+[
+2162,
+" valid order is sh"
+],
+[
+2162,
+"irt, t"
+],
+[
+2163,
+"ie, trousers, sho"
+],
+[
+2163,
+"es, belt, jacket"
+],
+[
+2163,
+".\n\n```ui\nroot ="
+],
+[
+2163,
+" Col([order, deps])"
+],
+[
+2163,
+"\norder = Array(\"Top"
+],
+[
+2163,
+"ological order\", [\"shirt"
+],
+[
+2164,
+"\", \"tie\", \"trous"
+],
+[
+2164,
+"ers\", \"shoes\", \""
+],
+[
+2205,
+"belt\", \"jacket\""
+],
+[
+2253,
+"])\ndeps = Flow"
+],
+[
+2676,
+"(\"Must"
+],
+[
+2676,
+" come before\", [\"shirt"
+],
+[
+2676,
+" -> tie\", \"tie"
+],
+[
+2676,
+" -> jacket\", \"tr"
+],
+[
+2676,
+"ousers -> sh"
+],
+[
+2676,
+"oes\", \"trousers -"
+],
+[
+2676,
+"> belt\", \"belt -"
+],
+[
+2676,
+"> jacket\"])\n```"
+],
+[
+2683,
+"\n\nThe"
+],
+[
+2730,
+" order is"
+],
+[
+2782,
+"n't unique: the sh"
+],
+[
+2827,
+"irt and trousers chains"
+],
+[
+3120,
+" can be interleaved fre"
+],
+[
+3120,
+"ely, and shoes can go"
+],
+[
+3120,
+" anywhere after trousers"
+],
+[
+3120,
+", even last. Every"
+],
+[
+3120,
+" valid order star"
+],
+[
+3120,
+"ts with shirt or trous"
+],
+[
+3163,
+"ers and ends with jacket"
+],
+[
+3208,
+" or shoes."
+]
+]
+}

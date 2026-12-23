@@ -1,0 +1,264 @@
+{
+"prompt": "drive a relay coil from an arduino pin with an npn, show the schematic",
+"model": "claude-sonnet-5-6",
+"output_tokens": 404,
+"cost_usd": 0.0236698,
+"deltas": [
+[
+965,
+"Dr"
+],
+[
+1175,
+"ive the relay through"
+],
+[
+1175,
+" a low"
+],
+[
+1175,
+"-side NPN switch:"
+],
+[
+1175,
+" the pin feeds the base"
+],
+[
+1175,
+" through a resistor, and a"
+],
+[
+1175,
+" flyback diode sits across"
+],
+[
+1195,
+" the coil.\n\n```ui"
+],
+[
+1230,
+"\nroot = Col"
+],
+[
+1269,
+"([c, t])\nc ="
+],
+[
+1305,
+" Circuit(\"Ar"
+],
+[
+1341,
+"duino relay driver\","
+],
+[
+1377,
+" [Down([V(\"V"
+],
+[
+1413,
+"cc\", \"5 V\")"
+],
+[
+1450,
+"]), Down([In(\"D"
+],
+[
+1485,
+"8"
+],
+[
+1521,
+"\","
+],
+[
+1556,
+" R(\""
+],
+[
+1593,
+"Rb\", \"1 k"
+],
+[
+1635,
+"Ω\")), Tap(\""
+],
+[
+1667,
+"B\"), R(\"Rp"
+],
+[
+1703,
+"d\", \"10 kΩ"
+],
+[
+1739,
+"\")]), Down(["
+],
+[
+1781,
+"Par([L(\"K1\", \""
+],
+[
+1812,
+"5 V coil\"), D"
+],
+[
+1848,
+"Up(\"D1\", \"1"
+],
+[
+1886,
+"N4148\")]), NP"
+],
+[
+1922,
+"N(\"Q1\", \"B"
+],
+[
+1961,
+"\")])])\nt = Table"
+],
+[
+2001,
+"(\"Parts\", [\""
+],
+[
+2032,
+"Part\", \"Value\", \""
+],
+[
+2066,
+"Job\"], [[\"Q1"
+],
+[
+2107,
+"\", \"2N2222 "
+],
+[
+2136,
+"/ PN2222A"
+],
+[
+2170,
+"\", \"switches coil"
+],
+[
+2201,
+"\"], [\"R"
+],
+[
+2235,
+"b\", \"1 k"
+],
+[
+2270,
+"Ω\", \"about"
+],
+[
+2306,
+" 4.3 mA"
+],
+[
+2347,
+" base drive\"], [\""
+],
+[
+2382,
+"Rpd\", \"10"
+],
+[
+2422,
+" kΩ\", \""
+],
+[
+2461,
+"off during reset\"], "
+],
+[
+2499,
+"[\"D1\", \"1N"
+],
+[
+2537,
+"4148, stripe to"
+],
+[
+2572,
+" 5 V\","
+],
+[
+2607,
+" \"clamps tur"
+],
+[
+2643,
+"n-off spike"
+],
+[
+2675,
+"\"]])\n```"
+],
+[
+2714,
+"\n\nThis suits co"
+],
+[
+2746,
+"ils up to about "
+],
+[
+2781,
+"100 mA;"
+],
+[
+2815,
+" check your relay's"
+],
+[
+2851,
+" coil current. If"
+],
+[
+2890,
+" the coil has its own"
+],
+[
+2931,
+" supply (e.g"
+],
+[
+2971,
+". 12 V),"
+],
+[
+3007,
+" use it in place of"
+],
+[
+3045,
+" 5 V,"
+],
+[
+3080,
+" use a relay r"
+],
+[
+3116,
+"ated for that volt"
+],
+[
+3153,
+"age, and connect"
+],
+[
+3188,
+" its ground to"
+],
+[
+3224,
+" Arduino GND."
+]
+]
+}

@@ -15,7 +15,7 @@
 - `artifact/map/` -> the feature map: every feature and plan on one canvas (Clerse Artifact > Workhub > Feature map); the data is
   in `map-data.js` (its head explains the fields), the still pictures in `pictures/` (made by `pictures/capture.cjs`)
 - `artifact/` -> the published HTML prototype "Clerse Artifact" (every screen, the deck, the benchmark data); the design
-  source the app is ported from. Files load each other by relative path. Layout: `CLAUDE.md`. `versions/before/` is a
+  source the app is ported from. `versions/v2/` shows what the app does in v0.2.0: change it together with the app. Files load each other by relative path. Layout: `CLAUDE.md`. `versions/before/` is a
   frozen snapshot: never edit
 - `media/` -> images and gifs used by the root `README.md`
 

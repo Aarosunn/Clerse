@@ -1,0 +1,408 @@
+{
+"prompt": "Plan moving a Node app's auth from server sessions to JWT. The user table and the login route are already migrated, I'm on the middleware now.",
+"model": "claude-haiku-5-5",
+"output_tokens": 928,
+"cost_usd": 0.00144818,
+"deltas": [
+[
+3531,
+"A"
+],
+[
+3548,
+" JWT midd"
+],
+[
+3570,
+"leware can repl"
+],
+[
+3590,
+"ace the session l"
+],
+[
+3610,
+"ookup in place"
+],
+[
+3632,
+", once you dec"
+],
+[
+3654,
+"ide how tok"
+],
+[
+3675,
+"ens reach the"
+],
+[
+3695,
+" client and how log"
+],
+[
+3716,
+"out works."
+],
+[
+3737,
+"\n\n```ui"
+],
+[
+3757,
+"\nroot = Col"
+],
+[
+3784,
+"([plan, not"
+],
+[
+3804,
+"es])\nplan"
+],
+[
+3825,
+" = Steps(\""
+],
+[
+3847,
+"Session to JW"
+],
+[
+3866,
+"T: middleware"
+],
+[
+3886,
+"\", [Step(\""
+],
+[
+3909,
+"User table\", \"done"
+],
+[
+3928,
+"\", \"migrated"
+],
+[
+3949,
+"\"), Step(\""
+],
+[
+3970,
+"Login route\", \""
+],
+[
+3989,
+"done\", \"issues"
+],
+[
+4016,
+" JWT\"),"
+],
+[
+4042,
+" Step(\"Verify midd"
+],
+[
+4059,
+"leware\", \"active"
+],
+[
+4081,
+"\", \"check sig,"
+],
+[
+4103,
+" exp, iss,"
+],
+[
+4125,
+" aud; pin al"
+],
+[
+4146,
+"g\"), Step(\""
+],
+[
+4168,
+"Attach req.user"
+],
+[
+4191,
+"\", \"todo\", \""
+],
+[
+4212,
+"from claims, no session"
+],
+[
+4234,
+" read\"), Step(\""
+],
+[
+4255,
+"Revocation\", \""
+],
+[
+4278,
+"todo\", \"tok"
+],
+[
+4300,
+"enVersion column or"
+],
+[
+4315,
+" short expiry\""
+],
+[
+4341,
+"), Step(\"Rem"
+],
+[
+4361,
+"ove session store\", \"tod"
+],
+[
+4382,
+"o\", \"drop express"
+],
+[
+4404,
+"-session\"), Step"
+],
+[
+4426,
+"(\"Tests\", \""
+],
+[
+4448,
+"todo\", \"expired"
+],
+[
+4470,
+", bad sig,"
+],
+[
+4492,
+" alg none, wr"
+],
+[
+4513,
+"ong aud\"),"
+],
+[
+4535,
+" Step(\"Cutover"
+],
+[
+4557,
+"\", \"todo\", \""
+],
+[
+4577,
+"accept both,"
+],
+[
+4597,
+" then JWT"
+],
+[
+4618,
+" only\")])"
+],
+[
+4637,
+"\nnotes ="
+],
+[
+4656,
+" Text(\"**"
+],
+[
+4677,
+"Decide first:"
+],
+[
+4696,
+"** cookie"
+],
+[
+4716,
+" (httpO"
+],
+[
+4740,
+"nly, Sec"
+],
+[
+4766,
+"ure, SameS"
+],
+[
+4792,
+"ite) or Auth"
+],
+[
+4815,
+"orization header. A"
+],
+[
+4837,
+" cookie needs"
+],
+[
+4857,
+" CSRF prot"
+],
+[
+4878,
+"ection.\")\n```"
+],
+[
+4900,
+"\n\nPin the"
+],
+[
+4920,
+" algorithm in"
+],
+[
+4941,
+" `jwt."
+],
+[
+4962,
+"verify` (for"
+],
+[
+4984,
+" example `algorith"
+],
+[
+5005,
+"ms: [\"H"
+],
+[
+5027,
+"S256\"]`"
+],
+[
+5046,
+") so tokens"
+],
+[
+5073,
+" with `alg: none"
+],
+[
+5090,
+"` are rej"
+],
+[
+5109,
+"ected. Log"
+],
+[
+5126,
+"out cannot"
+],
+[
+5145,
+" delete a J"
+],
+[
+5169,
+"WT on the server"
+],
+[
+5192,
+", so either bump"
+],
+[
+5215,
+" a `token"
+],
+[
+5237,
+"Version` on"
+],
+[
+5260,
+" the user row or ke"
+],
+[
+5284,
+"ep access tokens"
+],
+[
+5308,
+" short-lived with"
+],
+[
+5331,
+" a refresh fl"
+],
+[
+5348,
+"ow."
+],
+[
+5366,
+" I ha"
+],
+[
+5384,
+"ven't"
+],
+[
+5406,
+" read your midd"
+],
+[
+5428,
+"leware or"
+],
+[
+5453,
+" login code,"
+],
+[
+5475,
+" so tell"
+],
+[
+5497,
+" me the file"
+],
+[
+5519,
+" paths and"
+],
+[
+5542,
+" I can check"
+],
+[
+5564,
+" the current session"
+],
+[
+5587,
+" checks and"
+],
+[
+5607,
+" draft"
+],
+[
+5630,
+" the repl"
+],
+[
+5652,
+"acement."
+]
+]
+}

@@ -1,0 +1,15 @@
+{
+"1-compare": "I'm building a local desktop app in Rust with one user and a few hundred MB of data. SQLite or Postgres?",
+"2-numbers": "My Rust build takes 74 s: codegen 31, type checking 17, linking 14, build scripts 8, proc macros 4. Last month it was 96 s. Where should I look first?",
+"3-plan": "Plan moving a Node app's auth from server sessions to JWT. The user table and the login route are already migrated, I'm on the middleware now.",
+"4-system": "Explain how this app works: a GPUI desktop client talks to a Rust daemon over a unix socket, the daemon keeps the conversation tree in SQLite and starts the claude CLI, whose streamed JSON it parses and sends back to the client as events.",
+"5-findings": "Write up this code review: src/auth.rs:42 compares tokens with == (timing attack), src/db.rs:118 builds SQL with format! from user input, src/api.rs:77 unwrap on a missing header, src/util.rs:9 unused import, src/cache.rs:203 lock held across an await.",
+"6a-bst": "Show me how inserting 5 into a binary search tree with 8, 3, 10, 1, 6, 14 works.",
+"6b-binary-search": "Show one step of binary search for 23 in [2, 5, 8, 12, 16, 23, 38, 56, 72, 91].",
+"6c-hash": "How does a hash table with chaining handle collisions? Use 7 buckets and keys 10, 17, 24, 5, 12.",
+"6d-dijkstra": "Draw a small weighted graph with 6 nodes for practising Dijkstra and highlight the shortest path.",
+"6e-growth": "Compare how n, n log n and n^2 grow.",
+"7a-adder": "Draw a full adder with logic gates.",
+"7b-lowpass": "Show me an RC low-pass filter and how its output falls with frequency.",
+"7c-amplifier": "Draw a common-emitter amplifier with voltage divider bias."
+}

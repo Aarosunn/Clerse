@@ -1,0 +1,8 @@
+{
+ "s-two-circuits": "how do I wire an LED to 5V with a switch, and separately how do I drive a motor with an nmos from a gpio",
+ "s-two-topics": "show me the tcp handshake, and also what a max heap looks like after inserting 4, 10, 3, 5, 1, 8",
+ "s-overview": "give me an overview of my project: 412 tests passed 7 failed, release checklist: changelog done, build doing, tag todo. Architecture: ui talks to daemon, daemon to sqlite. Build time went 71, 60, 42 s",
+ "k-filter": "RC low-pass filter with its response curve",
+ "k-compare": "compare quicksort and mergesort, and show how n log n and n^2 grow",
+ "k-budget": "I spent 1200 on rent, 430 food, 150 transport, 90 subscriptions, 260 fun this month, income 2900. how am I doing"
+}

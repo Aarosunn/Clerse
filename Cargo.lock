@@ -777,6 +777,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerse-genui"
+version = "0.2.0"
+dependencies = [
+ "clerse-theme",
+ "gpui",
+ "serde_json",
+]
+
+[[package]]
 name = "clerse-protocol"
 version = "0.2.0"
 dependencies = [

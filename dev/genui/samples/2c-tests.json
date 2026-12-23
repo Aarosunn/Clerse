@@ -1,0 +1,136 @@
+{
+"prompt": "test run: 412 passed, 7 failed, 12 skipped, 48 s. 5 of the failures are in the parser. summarise",
+"model": "claude-sonnet-5-6",
+"output_tokens": 201,
+"cost_usd": 0.0208398,
+"deltas": [
+[
+1252,
+"Of"
+],
+[
+1539,
+" 431"
+],
+[
+1540,
+" tests, 412 pass"
+],
+[
+1540,
+"ed, and"
+],
+[
+1540,
+" most of"
+],
+[
+1541,
+" the 7 failures (5"
+],
+[
+1541,
+") are in the parser."
+],
+[
+1541,
+"\n\n```ui\nroot = Col"
+],
+[
+1560,
+"([nums, chart])"
+],
+[
+1597,
+"\nnums = Row([p,"
+],
+[
+1635,
+" f, s, t])\np"
+],
+[
+1669,
+" = Stat(\"Passed"
+],
+[
+1706,
+"\", 412)\nf ="
+],
+[
+1804,
+" Stat(\"Failed\", "
+],
+[
+1804,
+"7)"
+],
+[
+1814,
+"\ns = Stat(\""
+],
+[
+1851,
+"Skipped\", 12)"
+],
+[
+1891,
+"\nt = Stat(\"Run"
+],
+[
+1925,
+" time\", \"48 s\")"
+],
+[
+1960,
+"\nchart = Bar(\""
+],
+[
+1996,
+"Failures by area"
+],
+[
+2034,
+"\", [\"par"
+],
+[
+2072,
+"ser\", \"elsewhere"
+],
+[
+2107,
+"\"], [5, 2],"
+],
+[
+2140,
+" \"t"
+],
+[
+2178,
+"ests\")\n```\n\nStart with"
+],
+[
+2213,
+" the parser, since its"
+],
+[
+2249,
+" failures may share a cause,"
+],
+[
+2288,
+" though the"
+],
+[
+2322,
+" counts alone don't show that"
+],
+[
+2358,
+". The failure output would let"
+],
+[
+2394,
+" me check."
+]
+]
+}

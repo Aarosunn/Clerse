@@ -1,0 +1,196 @@
+{
+"prompt": "I'm building a local desktop app in Rust with one user and a few hundred MB of data. SQLite or Postgres?",
+"model": "claude-haiku-5-5",
+"output_tokens": 623,
+"cost_usd": 0.00129428,
+"deltas": [
+[
+3050,
+"**Use SQ"
+],
+[
+3070,
+"Lite.** A"
+],
+[
+3092,
+" single-user deskt"
+],
+[
+3114,
+"op app with a few"
+],
+[
+3138,
+" hundred MB"
+],
+[
+3162,
+" of data is what it"
+],
+[
+3184,
+"'s built for."
+],
+[
+3206,
+"\n\n```ui\nroot"
+],
+[
+3230,
+" = Row([s"
+],
+[
+3253,
+"qlite, post"
+],
+[
+3276,
+"gres])\ns"
+],
+[
+3303,
+"qlite = Option"
+],
+[
+3323,
+"(\"SQLite\","
+],
+[
+3341,
+" \"embedded file,"
+],
+[
+3361,
+" no server\", [\"z"
+],
+[
+3380,
+"ero setup, single file"
+],
+[
+3398,
+"\", \"fast for one"
+],
+[
+3418,
+" user\", \"ships in"
+],
+[
+3442,
+"side the app\"], [\""
+],
+[
+3467,
+"one writer at a time\","
+],
+[
+3490,
+" \"weaker for many conc"
+],
+[
+3515,
+"urrent writers\"],"
+],
+[
+3538,
+" true)\npostgres ="
+],
+[
+3561,
+" Option(\"Postgres"
+],
+[
+3581,
+"\", \"separate"
+],
+[
+3599,
+" server process\", "
+],
+[
+3616,
+"[\"rich features"
+],
+[
+3634,
+"\", \"scales"
+],
+[
+3658,
+" to many clients\""
+],
+[
+3681,
+"], [\"server to"
+],
+[
+3704,
+" install and run\", \""
+],
+[
+3727,
+"heavy for a"
+],
+[
+3751,
+" desktop app\""
+],
+[
+3772,
+"], false)\n```"
+],
+[
+3797,
+"\n\nEnable W"
+],
+[
+3819,
+"AL mode and"
+],
+[
+3839,
+" use `rus"
+],
+[
+3857,
+"qlite`"
+],
+[
+3877,
+" or `sq"
+],
+[
+3897,
+"lx` with"
+],
+[
+3915,
+" SQLite"
+],
+[
+3935,
+". Choose"
+],
+[
+3958,
+" Postgres only"
+],
+[
+3983,
+" if you later need mult"
+],
+[
+4007,
+"iple machines writ"
+],
+[
+4030,
+"ing to one database or"
+],
+[
+4056,
+" a sync server."
+]
+]
+}
