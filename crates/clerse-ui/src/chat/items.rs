@@ -571,7 +571,9 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
         | ComposerHit::QueueEdit
         | ComposerHit::QueueClear
         | ComposerHit::Chip(_)
-        | ComposerHit::Suggest(_) => return None,
+        | ComposerHit::Suggest(_)
+        | ComposerHit::Press
+        | ComposerHit::Type => return None,
         ComposerHit::Attach => Hit::Attach,
         ComposerHit::Model => Hit::Model,
         ComposerHit::Context => Hit::Context,

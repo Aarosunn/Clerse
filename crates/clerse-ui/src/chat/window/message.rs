@@ -357,13 +357,23 @@ impl ThreadWindow {
                 ui::folder_card(title, parts, f.question.clone(), buttons, note).into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
-                // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key.
+                // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key. Only
+                // the front card, which has the cursor, has the open field of "Other…", the row
+                // before "decline".
+                let has_cursor = p.options.iter().any(|o| o.primary);
+                let field = (self.perm_reply.as_ref()).filter(|_| has_cursor);
+                let other = p.options.len().saturating_sub(2);
                 let rows = p
                     .options
                     .iter()
                     .enumerate()
                     .map(|(k, o)| {
-                        let primary = option_role(o) == OptionRole::Primary;
+                        if let Some(input) = field.filter(|_| k == other) {
+                            let input = input.clone().into_any_element();
+                            return ui::question_field(o.key.clone(), input).into_any_element();
+                        }
+                        // The open field is what the keys are for.
+                        let primary = field.is_none() && option_role(o) == OptionRole::Primary;
                         let on = decision_key(p, o)
                             .map(|key| (key, self.emit_click(WinEvent::Decide(id, i, key))));
                         let sel = on.as_ref().map(|(key, _)| format!("decide-{id}-{i}-{key}"));

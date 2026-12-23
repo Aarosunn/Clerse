@@ -354,6 +354,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 - 20:32: on main `9d8799f2`: FEEL1 (all), FEEL2 part 1, H4, CX3 part 0 (Stop before `turn/started`); in the check: F22 (coloured output froze the app: 23 s -> 0.4 s, debug), FEEL2 part 2. Running: CX4 (typed text over a close), CX3 part 1, FEEL2's last part, RC (real Claude workflows, `.runs/tmp/RC/FINDINGS.md`, from 21:12), CX sessions.
 - For the owner at the end: questions can only be denied or opened in the Hub's Waiting list, as designed (answer there too?); Codex: a card for each `git commit` (sandbox keeps `.git` read-only) and for each `agent_result`; 26 chats stand in one column; edits made by a script show no diff; own messages are shown as typed, without Markdown (as in the artifact).
 
+- 20:40: tonight's build is `ede16ac5` (code): behaviour pass and release build (`prepare.sh`) run; then `night.sh --dry`. On main since 20:32: F22, FEEL2 part 2 ("Other…" on question cards, clicks in the box), CX3 part 1 (four approval faults). Review of the permission changes by claude2 at 21:12 (`.runs/briefs/V-REV6b.prompt.md`, answer `.runs/tmp/REV2/K.md`; move `wt-rev` to main first). CX5 (L7) works on the hung CLI.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

@@ -345,7 +345,7 @@ fn answers_go_back_by_question_id() {
         ask.input,
         json!({ "questions": [
             { "question": "Which?", "header": "H", "options": options, "multiSelect": false },
-            { "question": "Which? (2)", "header": "", "options": [], "multiSelect": false },
+            { "question": "Which? (2)", "header": "", "options": [], "multiSelect": false, "typed": true },
         ]})
     );
     let say = |answers: Value| choices(&questions, &json!({ "answers": answers }));

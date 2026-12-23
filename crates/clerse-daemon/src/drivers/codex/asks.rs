@@ -417,6 +417,9 @@ fn question(q: &InputQuestion, title: String) -> Value {
     if q.optional {
         shown["optional"] = json!(true);
     }
+    if q.is_other {
+        shown["typed"] = json!(true);
+    }
     shown
 }
 
