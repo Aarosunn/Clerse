@@ -380,6 +380,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 23 Dec 05:58: everything for the second measurement is on main (38b7bce8). Codex's reviews 5 and 6 (16 faults): all fixed. Behaviour pass of ea9769dd: 165 pass, 0 fail; running now on 38b7bce8, with the rough-handling pass (15670053, until 06:12) and the release build (`BENCH/prepare.sh 38b7bce8`, log prepare-final2.log). Then `night.sh --dry 38b7bce8 --again startup,drag`, everything stops at 07:10, `night.sh 38b7bce8 --again` 07:15-08:45. After it: zoom comparison main against the spread redraw (`.runs/tmp/BENCH-S/run.sh --only zoom,tiles-20,tiles-200-far`, old = BENCH/new, new = BENCH/new-spread), an owner's decision about four drawing limits; both real Claude retests (RC); the comment branches.
 
+- 23 Dec 06:15: the comment review of all code and scripts is on main (5c707b5c, the same code as 38b7bce8, the version that is measured; 26,000 comment lines in .rs to 7,301). Release build and trials of both measurements done. Rough-handling pass on 15670053: 308 pass, 1 fail ("no frame within 10 s", app or check: being looked at). At work until 06:55: lost answers (L14), three small Codex and folder faults (L12), that check (L2), the evidence page's data. 07:05 silence, 07:15 `night.sh 38b7bce8 --again`, 08:45 `BENCH-S/run.sh --minutes 10 --only zoom,tiles-20,tiles-200-far`, 08:50 the real Claude retests (RC).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
