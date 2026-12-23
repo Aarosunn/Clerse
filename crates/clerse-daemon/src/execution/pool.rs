@@ -20,7 +20,7 @@
 
 use crate::App;
 use crate::control::paths;
-use crate::control::permissions::{self, Asks};
+use crate::control::permissions::{self, Asks, Decided};
 use crate::drivers::event::{DriverEvent, Woke};
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::execution::reply;
@@ -573,26 +573,34 @@ async fn watch(
     let mut agents_by = None;
     let mut worked = false;
     if let Some(at) = store_at {
-        // Not read meanwhile: what the CLI says is the reply that is to be stored.
-        tokio::select! {
-            biased;
-            back = &mut asked => {
-                if let Ok(back) = back {
-                    return give(&app, whose, live, back);
-                }
-                return over(&app, id, live);
-            }
-            _ = stop.notified() => {
-                live.woken = None;
-                match live.session.interrupt() {
-                    Stop::Asked(limit) => {
-                        ends_by = Some(Instant::now() + limit);
-                        agents_by = ends_by;
+        // Not read meanwhile: what the CLI says is the reply that is to be stored. What the user says to
+        // the rest of it is passed on.
+        loop {
+            tokio::select! {
+                biased;
+                back = &mut asked => {
+                    if let Ok(back) = back {
+                        return give(&app, whose, live, back);
                     }
-                    Stop::MustKill => return over(&app, id, live),
+                    return over(&app, id, live);
                 }
+                _ = stop.notified() => {
+                    live.woken = None;
+                    match live.session.interrupt() {
+                        Stop::Asked(limit) => {
+                            ends_by = Some(Instant::now() + limit);
+                            agents_by = ends_by;
+                        }
+                        Stop::MustKill => return over(&app, id, live),
+                    }
+                    break;
+                }
+                Some(task) = live.running.stop_asked() => live.session.stop_task(&task),
+                Some(decided) = live.asks.decided() => {
+                    tell_decided(&app, decided, &mut live.agents, &mut live.session);
+                }
+                _ = tokio::time::sleep_until(at) => break,
             }
-            _ = tokio::time::sleep_until(at) => {}
         }
     }
     loop {
@@ -685,14 +693,7 @@ async fn watch(
             Some(question) = to_ask.recv() => session.ask(question),
             Some(task) = running.stop_asked() => session.stop_task(&task),
             // Before the CLI, as in a turn.
-            Some(decided) = asks.decided() => {
-                if let Some(update) = decided.update {
-                    agents.answer_tool(&app, &update);
-                }
-                if let Some(verdict) = decided.verdict {
-                    session.answer(verdict);
-                }
-            }
+            Some(decided) = asks.decided() => tell_decided(&app, decided, agents, session),
             said = session.next() => {
                 let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                 running.report_due(wakes || session.report_due());
@@ -765,6 +766,16 @@ async fn watch(
         }
     }
     over(&app, id, live);
+}
+
+/// What was decided about a request of an agent in a parked session: for the agent's chat, and for the CLI.
+fn tell_decided(app: &App, decided: Decided, agents: &mut TurnAgents, session: &mut AnySession) {
+    if let Some(update) = decided.update {
+        agents.answer_tool(app, &update);
+    }
+    if let Some(verdict) = decided.verdict {
+        session.answer(verdict);
+    }
 }
 
 /// The parked session `id` ends, and what goes on in it.
