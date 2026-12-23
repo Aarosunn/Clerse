@@ -20,7 +20,7 @@ use crate::canvas::section::Drawn;
 use crate::derive::{UiState, derive};
 use crate::state::Model;
 
-fn config(dir: &Path) -> Config {
+pub fn config(dir: &Path) -> Config {
     Config {
         agent_tools: None,
         socket: dir.join("run/clerse.sock"),
@@ -34,14 +34,14 @@ fn config(dir: &Path) -> Config {
 }
 
 /// A line-per-message client on the daemon's socket.
-struct Client {
+pub struct Client {
     rd: BufReader<UnixStream>,
     wr: UnixStream,
     next: u64,
 }
 
 impl Client {
-    fn connect(dir: &Path) -> Client {
+    pub fn connect(dir: &Path) -> Client {
         let s = UnixStream::connect(dir.join("run/clerse.sock")).expect("the daemon answers");
         s.set_read_timeout(Some(std::time::Duration::from_secs(10)))
             .unwrap();
@@ -53,7 +53,7 @@ impl Client {
     }
 
     /// Send `call` and return its result (events in between are skipped).
-    fn call(&mut self, call: Call) -> Value {
+    pub fn call(&mut self, call: Call) -> Value {
         let id = self.next;
         self.next += 1;
         let mut line = serde_json::to_string(&Request { id, call }).unwrap();

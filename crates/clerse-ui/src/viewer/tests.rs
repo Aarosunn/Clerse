@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::IdMap;
 use clerse_protocol::{Event, NodeContent, NodeStatus, Role, ToolCall};
 use serde_json::json;
 
@@ -136,8 +137,8 @@ fn view_of(id: ViewId, item: ViewItem) -> View {
 }
 
 /// Node 1 and 2 are the chat's window 1; node 3 is a branch window 3.
-fn windows() -> std::collections::HashMap<NodeId, WinId> {
-    [(1, 1), (2, 1), (3, 3)].into()
+fn windows() -> IdMap<NodeId, WinId> {
+    [(1, 1), (2, 1), (3, 3)].into_iter().collect()
 }
 
 #[test]

@@ -3,6 +3,7 @@
 //! sends calls and feeds responses and events into the model. The loops that do so over time are
 //! in `connection`.
 
+use crate::state::IdMap;
 use std::collections::{BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -14,7 +15,7 @@ use serde_json::Value;
 use crate::app::client::{Conn, Incoming};
 use crate::app::stats::FrameStats;
 use crate::canvas::scene::WinId;
-use crate::derive::{Scope, UiState};
+use crate::derive::{Lit, LitOn, Scope, UiState};
 use crate::state::{ModalGuard, Model};
 
 /// A finished turn's time as a window draws it: under item `item`, the last one of the reply.
@@ -40,10 +41,12 @@ pub struct Live {
     /// Only the chats of these messages did (none: time went by), unless `dirty`.
     touched: Option<BTreeSet<NodeId>>,
     /// Which node each thread item shows / which window shows a node (from the last derive).
-    pub node_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), NodeId>,
-    pub win_of_node: std::collections::HashMap<NodeId, crate::canvas::scene::WinId>,
+    pub node_of_item: IdMap<(crate::canvas::scene::WinId, usize), NodeId>,
+    pub win_of_node: IdMap<NodeId, crate::canvas::scene::WinId>,
     /// Which pending request each canvas card shows (from the last canvas derive).
     pub request_of_item: std::collections::HashMap<(crate::canvas::scene::WinId, usize), String>,
+    /// The requests each window shows cards of, in order, and since when it is these.
+    cards_since: HashMap<WinId, (Vec<String>, u64)>,
     /// Which windows can be renamed, and the key their title is kept under (from the last derive).
     pub title_key: std::collections::HashMap<crate::canvas::scene::WinId, crate::derive::TitleKey>,
     /// The daemon window each thread window shows (`Derived::daemon_window`, from the last
@@ -54,7 +57,7 @@ pub struct Live {
     /// is in, and the nodes drawn nowhere (from the last derive).
     pub docks: Vec<crate::derive::Dock>,
     pub counters_of: std::collections::HashMap<(crate::canvas::scene::WinId, usize), Vec<NodeId>>,
-    pub folded: std::collections::HashMap<NodeId, crate::canvas::scene::WinId>,
+    pub folded: IdMap<NodeId, crate::canvas::scene::WinId>,
     /// Each chat's and branch's agents (and shells), as listed.
     pub sides: crate::derive::Sides,
     pub hidden: std::collections::HashSet<NodeId>,
@@ -139,6 +142,7 @@ impl Live {
             node_of_item: Default::default(),
             win_of_node: Default::default(),
             request_of_item: Default::default(),
+            cards_since: Default::default(),
             title_key: Default::default(),
             daemon_window: Default::default(),
             docks: vec![],
@@ -208,6 +212,32 @@ impl Live {
         self.guard.sync(self.model.front_request(), now);
     }
 
+    /// The cards were drawn anew: since when each window has the ones it has.
+    pub fn note_cards(&mut self) {
+        let now = self.now_ms();
+        let mut cards: HashMap<WinId, Vec<(usize, String)>> = HashMap::new();
+        for ((win, item), id) in &self.request_of_item {
+            (cards.entry(*win).or_default()).push((*item, id.clone()));
+        }
+        let was = std::mem::take(&mut self.cards_since);
+        for (win, mut ids) in cards {
+            ids.sort_unstable();
+            let ids: Vec<String> = ids.into_iter().map(|(_, id)| id).collect();
+            let since = match was.get(&win) {
+                Some((same, since)) if *same == ids => *since,
+                _ => now,
+            };
+            self.cards_since.insert(win, (ids, since));
+        }
+    }
+
+    /// The cards of window `win` are not the ones that stood there a moment ago: a click there may
+    /// have been meant for what was under the pointer before.
+    pub fn cards_just_came(&self, win: WinId) -> bool {
+        let since = self.cards_since.get(&win).map(|c| c.1);
+        since.is_none_or(|at| self.now_ms().saturating_sub(at) < crate::state::MODAL_GRACE_MS)
+    }
+
     /// The grace period starts again from now.
     pub fn restart_guard(&mut self) {
         let now = self.now_ms();
@@ -236,15 +266,17 @@ impl Live {
     /// Sends calls that only read: nothing shown changes by asking, unless they do not get out.
     pub fn ask(&mut self, calls: Vec<Call>) {
         // Undo tokens, given back as each call is written or fails. A test's outbox is answered
-        // by call (`Model::on_response`), so its handed-out calls stay unsent.
-        let tokens = if cfg!(test) && self.conn.is_none() {
+        // by call (`Model::on_response`), so its handed-out calls stay unsent. With the daemon away
+        // it is as in the app: they are not written.
+        let outbox = cfg!(test) && self.conn.is_none() && self.model.connected;
+        let tokens = if outbox {
             vec![None; calls.len()]
         } else {
             self.model.batch_tokens(&calls)
         };
         for (call, token) in calls.into_iter().zip(tokens) {
             #[cfg(test)]
-            if self.conn.is_none() {
+            if outbox {
                 self.outbox.push(call);
                 continue;
             }
@@ -256,11 +288,12 @@ impl Live {
                 Ok(req) => self.model.on_sent(req, token),
                 Err(e) => {
                     self.dirty = true;
-                    self.model.on_unwritten(&call, token); // prompts come back
+                    let again = self.model.on_unwritten(&call, token); // prompts come back
                     match e.kind() {
-                        ErrorKind::NotConnected => self.model.set_error("not connected".into()),
+                        ErrorKind::NotConnected => self.model.not_connected(&call, again),
                         // As if it had been on its way: `Incoming::Closed` is among what waits.
-                        ErrorKind::BrokenPipe => {}
+                        ErrorKind::BrokenPipe if again => {}
+                        ErrorKind::BrokenPipe => self.model.lost_click(&call),
                         _ => self.model.set_error(format!("send failed: {e}")),
                     }
                 }
@@ -384,27 +417,30 @@ fn answer_touches(call: &Call) -> Option<Vec<NodeId>> {
 }
 
 impl Live {
+    /// `on` takes the colour from the selected window.
+    pub(crate) fn light(&mut self, on: LitOn) {
+        let over = (self.model.selected).and_then(|n| self.win_of_node.get(&n).copied());
+        self.ui.lit = Some(Lit { on, over });
+        self.dirty = true;
+    }
+
     /// The finished turns shown in each window, each under the last item of its reply (after
     /// its tool lines). The time is the daemon's (`finished_at - created_at`), so it exists for
     /// every turn whose end the daemon recorded, not only the ones this UI watched. Uses the
     /// item map of the last derive. One pass over the items for all windows.
     pub fn turn_times(&self) -> HashMap<WinId, Vec<TurnTime>> {
-        let nodes: HashMap<NodeId, &clerse_protocol::Node> =
-            self.model.messages().map(|n| (n.id, n)).collect();
-        let mut last: HashMap<(WinId, NodeId), usize> = HashMap::new();
+        let mut last: IdMap<(WinId, NodeId), usize> = IdMap::default();
         for (&(w, item), &node) in &self.node_of_item {
-            let Some(n) = nodes.get(&node) else {
-                continue;
-            };
-            // A stopped reply shows its time in its own "stopped" line.
-            if n.content.finished_at.is_some() && !crate::derive::was_cancelled(n) {
-                let e = last.entry((w, node)).or_insert(item);
-                *e = (*e).max(item);
-            }
+            let e = last.entry((w, node)).or_insert(item);
+            *e = (*e).max(item);
         }
         let mut out: HashMap<WinId, Vec<TurnTime>> = HashMap::new();
         for ((w, node), item) in last {
-            let n = nodes[&node];
+            // A stopped reply shows its time in its own "stopped" line.
+            let n = (self.model.message(node)).filter(|n| !crate::derive::was_cancelled(n));
+            let Some(n) = n else {
+                continue;
+            };
             let (Some(ms), Some(ended_ms)) = (crate::derive::turn_ms(n), n.content.finished_at)
             else {
                 continue;
@@ -536,7 +572,8 @@ mod tests {
     fn a_turn_shows_the_daemons_finished_at_not_this_uis_clock() {
         let mut l = live_with_streaming_reply(1_000);
         // Running, or ended with no recorded end (a daemon restart): no time.
-        l.node_of_item = [((1, 0), 1), ((1, 1), 2), ((1, 2), 2), ((7, 0), 2)].into();
+        l.node_of_item
+            .extend([((1, 0), 1), ((1, 1), 2), ((1, 2), 2), ((7, 0), 2)]);
         assert!(turn_times(&l, 1).is_empty());
         // The daemon's node_updated carries `finished_at`; the Result event alone does not.
         l.model.apply(result(2));
@@ -593,7 +630,7 @@ mod tests {
     fn a_stopped_turn_shows_its_time_in_its_own_row_not_under_the_reply() {
         use clerse_protocol::EndReason;
         let mut l = live_with_streaming_reply(1_000);
-        l.node_of_item = [((1, 1), 2)].into();
+        l.node_of_item = [((1, 1), 2)].into_iter().collect();
         l.model.apply(Event::Error {
             node_id: Some(2),
             message: "cancelled".into(),

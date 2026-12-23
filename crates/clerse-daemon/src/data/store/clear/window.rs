@@ -2,7 +2,7 @@
 
 use super::super::{DbResult, Store};
 use clerse_protocol::{Node, NodeId};
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 
 /// One child message of a node as the window rule sees it, deleted ones included. The attempts at
 /// one message (ADR 0024) are one child, by the first attempt's id: which of them stands changes
@@ -75,12 +75,26 @@ pub(crate) fn line_epoch(cleared: Option<u32>, head: u32, last: u32) -> u32 {
     cleared.unwrap_or(0).max(head).max(last)
 }
 
+/// Whether message `$id` (a first attempt) is marked as the head of a window of its own, in SQL:
+/// [`Store::is_marked_window_head`].
+macro_rules! marked {
+    ($id:literal) => {
+        concat!(
+            "EXISTS(SELECT 1 FROM settings WHERE scope = 'window:' || ",
+            $id,
+            " AND key = 'permission_mode' AND json_valid(value_json))"
+        )
+    };
+}
+
 /// [`Store::window_children`]'s query: every child of `?1` by its first attempt, deleted ones
-/// included, by id. Each window walk runs it once per node, so it must use the
-/// `nodes(parent_id)` index.
-pub(in crate::data::store) const WINDOW_CHILDREN: &str =
-    "SELECT id, deleted_seq, role = 'user', status = 'draft'
-    FROM nodes WHERE parent_id = ?1 AND resend_of IS NULL ORDER BY id";
+/// included, by id.
+pub(in crate::data::store) const WINDOW_CHILDREN: &str = concat!(
+    "SELECT id, deleted_seq, ",
+    marked!("nodes.id"),
+    ", role = 'user', status = 'draft'
+    FROM nodes WHERE parent_id = ?1 AND resend_of IS NULL ORDER BY id"
+);
 
 /// The way from a window's head down to one of its nodes.
 pub struct WindowPath {
@@ -90,11 +104,61 @@ pub struct WindowPath {
     pub stands: bool,
 }
 
-/// What the window rule asks of message `?1`: its parent, whether the user wrote it, its first
-/// attempt when it is another one, and whether it was replaced. Never the content: a turn walks its
-/// chat several times, and reading every message whole each time made a send slower with each turn.
-const WINDOW_STEP: &str =
-    "SELECT parent_id, role = 'user', resend_of, replaced FROM nodes WHERE id = ?1";
+/// The way up from message `?1`, nearest first, as far as it is read: what the window rule asks of
+/// each. Its parent, its first attempt, whether it was replaced, whether that first attempt is marked,
+/// and whether it is the user's and has siblings, so that it can have forked off beside one.
+///
+/// One statement for the whole way, never one per message: a turn walks its chat several times, and
+/// each send was slower than the one before.
+pub(in crate::data::store) const WINDOW_UP: &str = concat!(
+    "WITH RECURSIVE up(parent_id, first, replaced, user) AS (
+         SELECT parent_id, COALESCE(resend_of, id), replaced, role = 'user'
+         FROM nodes WHERE id = ?1
+         UNION ALL SELECT n.parent_id, COALESCE(n.resend_of, n.id), n.replaced, n.role = 'user'
+         FROM up JOIN nodes n ON n.id = up.parent_id)
+     SELECT parent_id, first, replaced, ",
+    marked!("up.first"),
+    ", user AND EXISTS(SELECT 1 FROM nodes b WHERE b.parent_id = up.parent_id
+                       AND b.resend_of IS NULL AND b.id <> up.first)
+     FROM up"
+);
+
+/// The way down from the attempt that stands in the place of `?1`, for as long as the window rule has
+/// nothing to decide: each message has one child, which is there and not marked, so that one goes on
+/// ([`continuation`]). In one statement, as [`WINDOW_UP`].
+pub(in crate::data::store) const WINDOW_DOWN: &str = concat!(
+    "WITH RECURSIVE line(id) AS (
+         SELECT COALESCE((SELECT id FROM nodes WHERE replaced = 0 AND COALESCE(resend_of, id) =
+                             (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)), ?1)
+         UNION ALL
+         SELECT CASE WHEN c.replaced THEN COALESCE(
+                    (SELECT s.id FROM nodes s
+                     WHERE s.replaced = 0 AND COALESCE(s.resend_of, s.id) = +c.id), c.id)
+                ELSE c.id END
+         FROM line JOIN nodes c ON c.parent_id = line.id
+         WHERE c.resend_of IS NULL AND c.deleted_seq IS NULL
+           AND NOT EXISTS(SELECT 1 FROM nodes b WHERE b.parent_id = line.id
+                          AND b.resend_of IS NULL AND b.id <> c.id)
+           AND NOT ",
+    marked!("c.id"),
+    ")
+     SELECT id FROM line"
+);
+
+/// See [`Store::window_children`].
+fn children(db: &Connection, parent_id: NodeId) -> DbResult<Vec<Child>> {
+    db.prepare_cached(WINDOW_CHILDREN)?
+        .query_map([parent_id], |r| {
+            Ok(Child {
+                id: r.get(0)?,
+                deleted_seq: r.get(1)?,
+                candidate: !r.get::<_, bool>(2)?,
+                user: r.get(3)?,
+                draft: r.get(4)?,
+            })
+        })?
+        .collect()
+}
 
 impl Store {
     /// True when `id` is explicitly marked as a branch/fork window head via
@@ -108,25 +172,7 @@ impl Store {
     /// Every child of `parent_id`, deleted ones included, ordered by id, as the window rule
     /// sees them.
     pub(super) fn window_children(&self, parent_id: NodeId) -> DbResult<Vec<Child>> {
-        let rows: Vec<(NodeId, Option<NodeId>, bool, bool)> = {
-            let db = self.db();
-            let mut stmt = db.prepare_cached(WINDOW_CHILDREN)?;
-            stmt.query_map([parent_id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?
-            .collect::<DbResult<_>>()?
-        };
-        rows.into_iter()
-            .map(|(id, deleted_seq, user, draft)| {
-                Ok(Child {
-                    id,
-                    deleted_seq,
-                    candidate: !self.is_marked_window_head(id)?,
-                    user,
-                    draft,
-                })
-            })
-            .collect()
+        children(&self.db(), parent_id)
     }
 
     /// The message that continues `parent_id`'s own window ([`continuation`]), by its first
@@ -147,28 +193,25 @@ impl Store {
     /// node: walks up to the nearest [`is_window_boundary`]. A retry or an edit is in the window
     /// of the message it asks again (ADR 0024).
     pub fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
+        let db = self.db();
+        let mut stmt = db.prepare_cached(WINDOW_UP)?;
+        let mut up = stmt.query([node_id])?;
         let mut path: Option<WindowPath> = None;
-        let mut next = Some(node_id);
-        while let Some(at) = next {
-            let step: Option<(Option<NodeId>, bool, Option<NodeId>, bool)> = (self.db())
-                .prepare_cached(WINDOW_STEP)?
-                .query_row([at], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-                .optional()?;
-            // Only `node_id` can be missing (a parent is a foreign key).
-            let Some((parent, user, resend_of, replaced)) = step else {
-                break;
-            };
-            let id = resend_of.unwrap_or(at);
-            let marked = self.is_marked_window_head(id)?;
+        while let Some(r) = up.next()? {
+            let (parent, id): (Option<NodeId>, NodeId) = (r.get(0)?, r.get(1)?);
+            let (replaced, marked, has_siblings): (bool, bool, bool) =
+                (r.get(2)?, r.get(3)?, r.get(4)?);
             let forked = match parent {
-                Some(p) if !marked && user => forked_off(&self.window_children(p)?, id),
+                Some(p) if !marked && has_siblings => forked_off(&children(&db, p)?, id),
                 _ => false,
             };
             path = Some(WindowPath {
                 head: id,
                 stands: !replaced && path.is_none_or(|p| p.stands),
             });
-            next = parent.filter(|_| !is_window_boundary(parent, marked, forked));
+            if is_window_boundary(parent, marked, forked) {
+                break;
+            }
         }
         Ok(path)
     }
@@ -189,12 +232,16 @@ impl Store {
 
     /// [`Store::window_line`] by id, for who needs a few of its nodes: no message is read.
     pub fn window_line_ids(&self, head: NodeId) -> DbResult<Vec<NodeId>> {
-        let mut line = Vec::new();
+        let db = self.db();
+        let mut down = db.prepare_cached(WINDOW_DOWN)?;
+        let mut line: Vec<NodeId> = Vec::new();
         let mut next = Some(head);
         while let Some(first) = next {
-            let cur = self.standing(first)?;
-            next = self.window_continuation(cur)?;
-            line.push(cur);
+            for id in down.query_map([first], |r| r.get(0))? {
+                line.push(id?);
+            }
+            let last = line.last().expect("the head at least");
+            next = continuation(&children(&db, *last)?);
         }
         Ok(line)
     }

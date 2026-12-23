@@ -207,7 +207,7 @@ pub enum WinEvent {
     /// The Choose button of an empty image or file card: pick the file that fills it.
     Choose(WinId),
     /// The permission-mode pill in a chat or branch window's head: ask for the next mode.
-    Mode(WinId),
+    Mode(WinId, PillClick),
     /// A chat's x (close it: off the canvas) or a branch's bin (delete it). No confirm; `u`.
     Close(WinId),
     /// Own item `i` of a View's progress tab: tick or untick it.
@@ -345,6 +345,8 @@ pub struct ThreadWindow {
     pub status: Option<(String, bool)>,
     /// UI-only composer state (model label, open popover); full composer only.
     pub composer_ui: Option<ComposerView>,
+    /// The model and the effort picked for the next message, while the box is not the one in use.
+    pub picked: Option<(String, String)>,
     /// Finished turns this UI clocked, by the item they are drawn under (live mode).
     pub turn_times: Vec<TurnTime>,
     /// Messages held while this window's turn runs (the tray on the full composer).
@@ -426,11 +428,13 @@ pub struct ThreadWindow {
     unfolded: Option<(u64, std::time::Instant)>,
     /// Incremented when a queued message hands off at turn end (M70: 380 ms slide).
     pub queue_slide: u64,
-    /// Inline deny-reason input open inside a Bash permission card (M36).
     /// Of an agents or shells window: its row of tabs, which it shares with the windows of its
     /// other tabs.
     pub(crate) tab_row: ui::TabRowPlace,
+    /// Inline deny-reason input open inside a Bash permission card (M36).
     pub perm_reply: Option<Entity<TextInput>>,
+    /// The caret is in this window's text box: a card says that its keys wait for Esc.
+    pub(crate) in_box: bool,
     /// Per-item reply metadata (hidden / edited / showing original) parallel to `items` (M25, M26).
     pub reply_meta: Vec<ReplyMeta>,
     /// Whether this root chat can show its close button (M7: only when 2+ are open).
@@ -450,6 +454,9 @@ pub struct ThreadWindow {
     /// out of. Not `anchors`: those are emptied every frame, and a window drawn from its cache
     /// does not put them back.
     drawn_at: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+    /// Where each request card was drawn when the window last was, by item: one scrolled away is not
+    /// in it.
+    cards_at: Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
     /// The message lit for a moment after a branch point jumped to it.
     pub flash: Option<usize>,
     /// It is the selected window, but the colour is at a Views window: its tab and send button
@@ -687,6 +694,7 @@ impl ThreadWindow {
             open_h: 0.,
             status: None,
             composer_ui: None,
+            picked: None,
             turn_times: vec![],
             queue: vec![],
             on_event,
@@ -725,6 +733,7 @@ impl ThreadWindow {
             unfolded: None,
             tab_row: Default::default(),
             perm_reply: None,
+            in_box: false,
             reply_meta: vec![],
             can_close_chat: false,
             lit_line: None,
@@ -732,6 +741,7 @@ impl ThreadWindow {
             branch_from: None,
             pulled: None,
             drawn_at: Default::default(),
+            cards_at: Default::default(),
             flash: None,
             muted: false,
             lit: None,
@@ -745,7 +755,37 @@ impl ThreadWindow {
 
     /// Records where item `i` is drawn; fills its parent.
     fn drawn_probe(&self, i: usize) -> impl IntoElement + use<> {
-        let at = self.drawn_at.clone();
+        Self::probe_into(&self.drawn_at, i)
+    }
+
+    fn card_probe(&self, i: usize) -> impl IntoElement + use<> {
+        Self::probe_into(&self.cards_at, i)
+    }
+
+    /// The part of the request card at item `i` that shows (px, where the window was drawn), when that
+    /// is at least half of what can.
+    pub(crate) fn card_shows(&self, i: usize) -> Option<Bounds<Pixels>> {
+        let card = *self.cards_at.borrow().get(&i)?;
+        let body = self.scroll.bounds();
+        let seen = card.intersect(&body);
+        let can = card.size.height.min(body.size.height);
+        (seen.size.height > gpui::px(0.) && seen.size.height * 2. >= can).then_some(seen)
+    }
+
+    /// What the keys do on card `p`.
+    fn card_keys(&self, p: &crate::canvas::scene::PermissionCard) -> ui::CardKeys {
+        match (p.active, self.in_box) {
+            (false, _) => ui::CardKeys::Elsewhere,
+            (true, true) => ui::CardKeys::InBox,
+            (true, false) => ui::CardKeys::Work,
+        }
+    }
+
+    fn probe_into(
+        at: &Rc<RefCell<HashMap<usize, Bounds<Pixels>>>>,
+        i: usize,
+    ) -> impl IntoElement + use<> {
+        let at = at.clone();
         canvas(
             move |b, _, _| {
                 at.borrow_mut().insert(i, b);
@@ -790,7 +830,7 @@ impl ThreadWindow {
             .filter_map(|(it, k)| match it {
                 Item::Assistant {
                     blocks, streaming, ..
-                } => Some((*k, &blocks[..], *streaming)),
+                } if *streaming || self.reveals.paces(*k) => Some((*k, &blocks[..], *streaming)),
                 _ => None,
             })
             .collect();
@@ -1033,7 +1073,8 @@ fn pill(s: &TabStatus) -> Option<Pill> {
         | TabStatus::Reading
         | TabStatus::Editing
         | TabStatus::Running
-        | TabStatus::Writing => Some(Pill::Live),
+        | TabStatus::Writing
+        | TabStatus::Compacting => Some(Pill::Live),
     }
 }
 
@@ -1082,6 +1123,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::Quiet(_)
         | Item::Woken(_)
         | Item::NowOn(_)
+        | Item::Compacted(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. }
         | Item::AgentRights { .. } => 1,
@@ -1124,6 +1166,7 @@ use rows::RowId;
 
 pub use about::{ABOUT_CONTEXT, about_field};
 pub use actions::{HoverHold, HoverPart, message_field};
+pub use draw::PillClick;
 
 #[cfg(test)]
 mod tests;

@@ -17,7 +17,7 @@ use super::*;
 use crate::app::unsent::Keeper;
 use crate::chat::queue::{Held, Message};
 use crate::state::BtwMode;
-use crate::state::unsent::{Made, Unsent, What};
+use crate::state::unsent::{Made, Of, Unsent, What};
 
 const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
 
@@ -37,8 +37,10 @@ pub(crate) struct Kept {
     abouts: Vec<Unsent>,
     /// What went back into a text box, while its message can still arrive.
     late: Vec<Late>,
-    /// Texts for the "Add a step" lines of cards that are not drawn yet.
+    /// Texts for the "Add a step" lines of cards that are not drawn (yet, or any more).
     steps: Vec<Unsent>,
+    /// The workspace and the card of each window with such a line.
+    cards: HashMap<WinId, (Made, Made)>,
     /// The btw panel of this window was open.
     btw: Option<WinId>,
     /// The scene changed: one of these two may be possible now.
@@ -169,25 +171,32 @@ impl Workbench {
         {
             at(node, what(std::mem::take(&mut typed.text)), &mut all);
         }
-        match line {
-            Some(win) if !typed.is_empty() => at(win as NodeId, draft(win, typed), &mut all),
-            Some(_) => {}
-            None => new_chat(self.workspace, typed, self.picked(EMPTY_WIN), &mut all),
-        }
-        // The other lines and workspaces.
-        for (&win, message) in self
-            .drafts
-            .iter()
-            .filter(|(_, message)| !message.is_empty())
-        {
-            match win == EMPTY_WIN {
-                true => {
-                    let options = self.picked(win);
-                    new_chat(self.workspace, message.clone(), options, &mut all)
+        // And those of the other lines. What was typed for a window that is on its way is in the box
+        // the user came from: after a restart nobody waits for that window.
+        let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), typed)];
+        boxes.extend(
+            self.drafts
+                .iter()
+                .map(|(&win, message)| (win, message.clone())),
+        );
+        for (win, message) in &mut boxes {
+            if let Some(c) = m.coming.at(*win) {
+                *win = self.home_of(c);
+                if message.text == c.starts_with {
+                    message.text.clear();
                 }
-                false => at(win as NodeId, draft(win, message.clone()), &mut all),
             }
         }
+        for c in m.coming.all() {
+            boxes.push((self.home_of(c), Message::whole(c.sent.clone())));
+        }
+        for (win, message) in boxes.into_iter().filter(|(_, message)| !message.is_empty()) {
+            match win == EMPTY_WIN {
+                true => new_chat(self.workspace, message, self.picked(win), &mut all),
+                false => at(win as NodeId, draft(win, message), &mut all),
+            }
+        }
+        // The other workspaces.
         for (&project, left) in &self.left {
             let options = left.picks.options(EMPTY_WIN);
             new_chat(Some(project), left.new_chat.clone(), options, &mut all);
@@ -260,6 +269,21 @@ impl Workbench {
                 None => on_card(m.project, what, &mut all),
             }
         }
+        for (of, value, known) in m.names_unsaved() {
+            let what = What::Again {
+                of: of.clone(),
+                value: value.clone(),
+                known: known.to_vec(),
+            };
+            match of {
+                Of::Chat(id, _) => at(*id, what, &mut all),
+                _ => all.push(Unsent {
+                    project: None,
+                    node: None,
+                    what,
+                }),
+            }
+        }
         // Side questions.
         if let Some((win, text)) = self.btw.typed(cx) {
             at(win as NodeId, What::Question { text, open: true }, &mut all);
@@ -290,6 +314,7 @@ impl Workbench {
                 Call::TurnResend {
                     node_id,
                     prompt: Some(text),
+                    ..
                 } => at(node_id, EDITED(text), &mut all),
                 _ => {}
             }
@@ -374,6 +399,13 @@ impl Workbench {
             }
             return;
         }
+        if let What::Again { of, value, known } = what {
+            if node.is_none_or(|n| m.has(n)) {
+                let calls = m.name_again(of, value, known);
+                l.send_all(calls);
+            }
+            return;
+        }
         let Some(node) = node else {
             let (
                 What::Draft {
@@ -434,7 +466,7 @@ impl Workbench {
                 l.send_all(calls);
             }
             What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
-            What::Note { .. } | What::Step { .. } => {} // on a card
+            What::Note { .. } | What::Step { .. } | What::Again { .. } => {} // above
             What::Sent {
                 call,
                 request,
@@ -588,6 +620,41 @@ impl Workbench {
             l.model.arm_description();
             l.model.prompt.set(&text);
         });
+    }
+
+    /// Only the windows `ids` stay: what stands in the "Add a step" line of another waits for its
+    /// return (another workspace was opened, a tab was closed).
+    pub(super) fn keep_steps(&mut self, ids: &HashSet<WinId>, cx: &App) {
+        let gone = |id: &WinId| !ids.contains(id);
+        for (&win, &(project, view)) in self.kept.cards.iter().filter(|(id, _)| gone(id)) {
+            if let Some(text) = self
+                .windows
+                .get(&win)
+                .and_then(|w| w.read(cx).step_typed(cx))
+            {
+                self.kept.steps.push(Unsent {
+                    project: Some(project),
+                    node: None,
+                    what: What::Step { view, text },
+                });
+                self.kept.changed = true;
+            }
+        }
+        self.kept.cards.retain(|id, _| !gone(id));
+        let Source::Live(l) = &self.source else {
+            return;
+        };
+        let m = &l.model;
+        for w in &self.scene.windows {
+            if matches!(w.body, Body::Progress { .. })
+                && !self.kept.cards.contains_key(&w.id)
+                && let Some(project) = m.current_project()
+                && let Some(id) = crate::viewer::view_of_win(w.id)
+                && let Some(v) = m.views.iter().find(|v| v.id == id)
+            {
+                self.kept.cards.insert(w.id, (project.into(), v.into()));
+            }
+        }
     }
 
     fn steps_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {

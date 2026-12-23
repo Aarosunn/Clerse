@@ -3,6 +3,7 @@
 //! and the canvas layout stores where the card sits (`placement`). Answers and `view_updated`
 //! events update `Model::views`, so nothing here changes local state optimistically.
 
+use crate::state::IdMap;
 use std::collections::HashMap;
 
 use clerse_protocol::{Call, Node, NodeId, ToolCall, View, ViewId, ViewItem, ViewKind, ViewState};
@@ -601,7 +602,7 @@ pub fn chat_name(model: &Model, chat: NodeId) -> String {
 /// window's.
 pub fn collection(
     model: &Model,
-    win_of_node: &HashMap<NodeId, WinId>,
+    win_of_node: &IdMap<NodeId, WinId>,
     sections: &[Drawn],
     owner: WinId,
 ) -> Vec<CollectionRow> {

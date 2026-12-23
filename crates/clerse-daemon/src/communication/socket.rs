@@ -936,9 +936,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),
         },
-        Call::TurnResend { node_id, prompt } => {
-            to_value(start::resend_turn(app, node_id, prompt, id)?)
-        }
+        Call::TurnResend {
+            node_id,
+            prompt,
+            options,
+        } => to_value(start::resend_turn(app, node_id, prompt, options, id)?),
         Call::ContextUsage { node_id } => to_value(context::stored(app, node_id)?),
         Call::ContextRefresh { node_id } => to_value(context::refresh(app, node_id)?),
         Call::TurnCancel { node_id } => {

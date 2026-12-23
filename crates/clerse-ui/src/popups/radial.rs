@@ -11,6 +11,7 @@
 //! puts them in the workbench's `hidden` set, so each keeps its own open / folded state and
 //! comes back as it was.
 
+use crate::state::IdMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -90,7 +91,7 @@ pub(crate) fn fan_allowed(folded: bool, popup_here: bool) -> bool {
 /// chat only (a branch's fan counts none), then the window's btws.
 pub(crate) fn fan_badges(
     model: &Model,
-    win_of_node: &HashMap<NodeId, WinId>,
+    win_of_node: &IdMap<NodeId, WinId>,
     sections: &[crate::canvas::section::Drawn],
     win: WinId,
 ) -> [Option<usize>; 2] {

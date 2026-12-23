@@ -17,6 +17,10 @@ const WAITING_BYTES: usize = 2 * MAX_LINE_BYTES;
 /// What is kept of a line that is too long: enough to know what it was.
 const LINE_START_BYTES: usize = 4096;
 
+/// Read at once. Each process that rests keeps so much, and there can be a hundred: the pipe holds
+/// the rest of a long line meanwhile.
+const READ_BYTES: usize = 8 * 1024;
+
 /// A line of stdout, with the room it takes until it is read.
 pub(crate) struct Printed(pub String, pub OwnedSemaphorePermit);
 
@@ -162,7 +166,7 @@ impl Live {
 /// too long the start, and bytes that are no UTF-8 replaced.
 async fn read_lines(stdout: impl AsyncRead + Unpin, to: mpsc::Sender<Printed>) {
     let room = Arc::new(Semaphore::new(WAITING_BYTES));
-    let mut stdout = BufReader::with_capacity(64 * 1024, stdout);
+    let mut stdout = BufReader::with_capacity(READ_BYTES, stdout);
     loop {
         let mut line = Vec::new();
         match read_line(&mut stdout, &mut line, MAX_LINE_BYTES).await {

@@ -39,7 +39,8 @@ pub(super) fn view_window(
 pub(super) struct Ctx<'a> {
     pub(super) model: &'a Model,
     /// Node id to its position in `model.nodes`.
-    pub(super) index: &'a HashMap<NodeId, usize>,
+    pub(super) index: &'a IdMap<NodeId, usize>,
+    pub(super) scope: &'a Scope,
     /// The attempts of each message (ADR 0024).
     pub(super) groups: &'a AttemptGroups,
     /// The branches docked on messages, and what each window shows (M20).
@@ -60,6 +61,15 @@ impl Ctx<'_> {
     fn said_model(&self, account: AccountId) -> Option<String> {
         let said = self.said_model.get_or_init(|| said_models(self.model));
         said.get(&account).map(|m| m.to_string())
+    }
+
+    /// Nothing changed the text of `n` since the last derive. What changes a message of an agent's own
+    /// chat does not name it ([`Model::touches`]): not known of those.
+    pub(super) fn untouched(&self, n: &Node) -> bool {
+        let Scope::Chats(touched) = self.scope else {
+            return false;
+        };
+        !touched.contains(&n.id) && self.index.contains_key(&n.id)
     }
 
     /// `/clear` cut chat `n` loose from a branch (true) or a chat (or what is gone by now).
@@ -106,7 +116,7 @@ pub(crate) struct Threads {
 
 /// All that [`thread_map`] and [`kept::Found`] read of a message.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Shape {
+pub struct Shape {
     id: NodeId,
     parent: Option<NodeId>,
     resend_of: Option<NodeId>,
@@ -132,6 +142,28 @@ impl Shape {
     }
 }
 
+/// The threads of a list of messages, as long as it still reads the same.
+#[derive(Debug)]
+pub struct KeptThreads(Vec<Shape>, std::rc::Rc<Threads>);
+
+impl KeptThreads {
+    pub(crate) fn of(
+        kept: &std::cell::RefCell<Option<KeptThreads>>,
+        nodes: &[Node],
+    ) -> std::rc::Rc<Threads> {
+        let shapes = || nodes.iter().map(Shape::of);
+        let mut kept = kept.borrow_mut();
+        if let Some(KeptThreads(of, map)) = &*kept
+            && shapes().eq(of.iter().copied())
+        {
+            return map.clone();
+        }
+        let map = std::rc::Rc::new(thread_map(nodes));
+        *kept = Some(KeptThreads(shapes().collect(), map.clone()));
+        map
+    }
+}
+
 /// Threads in tree order (see `thread_map`).
 pub(crate) fn threads(nodes: &[Node]) -> Vec<Thread> {
     thread_map(nodes).list
@@ -141,7 +173,7 @@ pub(crate) fn threads(nodes: &[Node]) -> Vec<Thread> {
 /// preorder (a parent before its children). A branch starts a thread of its own
 /// ([`Node::is_branch`]). What it reads of a message is in [`Shape`].
 pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
-    let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let index: IdMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);
     let parent_of = |n: &Node| n.parent_id.filter(|p| index.contains_key(p));
     let first_of = |n: &Node| &nodes[index[&groups.origin(n.id)]];
@@ -158,7 +190,7 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
         let e = first.entry(p).or_insert(rank);
         *e = (*e).min(rank);
     }
-    let next: HashMap<NodeId, usize> = first
+    let next: IdMap<NodeId, usize> = first
         .into_iter()
         .map(|(p, (_, o))| (p, groups.shown(nodes, index[&o])))
         .collect();
@@ -225,11 +257,11 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
 }
 
 /// The name the composer's model button shows when the user has not picked a model, as the page
-/// spells it ("Opus 5.5"): what the next turn on the thread's account is sent with, so the model
-/// setting (it is Claude's), else the model of the account's newest reply on this thread, else of
-/// its newest reply anywhere. With none of them the model is not known yet: "Model", or the name of
+/// spells it ("Opus 5.5"): what the next turn on the thread's account is sent with, so the model its
+/// messages were sent with (`sent`), else the model setting (it is Claude's), else the model of the
+/// account's newest reply on this thread, else of its newest reply anywhere. With none of them the model is not known yet: "Model", or the name of
 /// a CLI that is not Claude. A later account of the same CLI is named too.
-fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
+fn thread_model_label(ctx: &Ctx, visible: &[&Node], sent: Option<String>) -> String {
     let model = ctx.model;
     let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
     let own = model.accounts.iter().find(|a| a.id == account);
@@ -239,7 +271,8 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
             .then(|| n.content.model.clone())
             .flatten()
     };
-    let raw = (model.model_name.clone().filter(|_| claude))
+    let raw = sent
+        .or_else(|| model.model_name.clone().filter(|_| claude))
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
@@ -252,7 +285,7 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
 
 /// The `/clear` epoch of the daemon window with head `head`: a thread's messages from before it
 /// are not shown.
-fn epoch_of(model: &Model, index: &HashMap<NodeId, usize>, head: NodeId) -> u32 {
+fn epoch_of(model: &Model, index: &IdMap<NodeId, usize>, head: NodeId) -> u32 {
     (index.get(&head))
         .and_then(|&i| model.nodes[i].content.window_session_epoch)
         .unwrap_or(0)
@@ -268,7 +301,7 @@ fn daemon_head(model: &Model, t: &[usize]) -> Option<NodeId> {
 /// The nodes of thread `t` that are shown. M72: `/clear` starts a fresh session in the same
 /// window, and only what came after it is shown, so a freshly cleared chat displays the empty-chat
 /// welcome screen instead of the history behind a divider.
-pub(super) fn seen_of(model: &Model, index: &HashMap<NodeId, usize>, t: &Thread) -> Vec<usize> {
+pub(super) fn seen_of(model: &Model, index: &IdMap<NodeId, usize>, t: &Thread) -> Vec<usize> {
     let epoch = daemon_head(model, &t.nodes).map_or(0, |h| epoch_of(model, index, h));
     let seen = |&i: &usize| model.nodes[i].content.session_epoch >= epoch;
     t.nodes.iter().copied().filter(seen).collect()
@@ -417,7 +450,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                     let (blocks, files) = match unsent {
                         true => (unsent_text(ctx, n), vec![]),
                         false => (
-                            written_by_you(n.id, &n.content.text),
+                            written_by_you(n.id, &n.content.text, ctx.untouched(n)),
                             // Not the cards linked to the chat: each shows its link itself.
                             (n.content.attachments.iter())
                                 .filter(|a| a.view_id.is_none())
@@ -671,10 +704,11 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         })
         .collect();
     let last = pieces.len() - 1;
-    let said = (pieces.into_iter().enumerate())
+    let untouched = ctx.untouched(n);
+    let mut said: Vec<(usize, Item)> = (pieces.into_iter().enumerate())
         .map(|(k, (at, text))| {
             let it = Item::Assistant {
-                blocks: parsed(n.id, k, text, streaming && k == last),
+                blocks: parsed(n.id, k, text, streaming && k == last, untouched),
                 attachments: std::mem::take(&mut attachments),
                 streaming,
                 after: Default::default(),
@@ -682,6 +716,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
             (at, it)
         })
         .collect();
+    put_compactions(&mut said, n, streaming, model.agent_of(n.id));
     let mine: Vec<&PermissionRequest> = model
         .permissions
         .iter()
@@ -705,6 +740,52 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         shells,
         &ctx.clock,
     )
+}
+
+/// Where in the reply `n` of `who` its chat was summarised, a line stands among its pieces `said`. A
+/// reply that is nothing else (`/compact`) is the line alone.
+fn put_compactions(said: &mut Vec<(usize, Item)>, n: &Node, runs: bool, who: &str) {
+    let mut any = false;
+    for c in &n.content.compactions {
+        let Some(words) = compacted(c, runs && compacting(c, n), who) else {
+            continue;
+        };
+        any = true;
+        let at = c.tools_before as usize;
+        // Before what was said after the last call, unless that was said already.
+        let call = at.checked_sub(1).and_then(|i| n.content.tools.get(i));
+        let after = c.text_offset > call.and_then(|t| t.text_offset).unwrap_or(0);
+        let place = said.partition_point(|(k, it)| {
+            *k < at || *k == at && (after || matches!(it, Item::Compacted(_)))
+        });
+        said.insert(place, (at, Item::Compacted(words)));
+    }
+    if any && !runs && n.content.tools.is_empty() {
+        said.retain(|(_, it)| !matches!(it, Item::Assistant { blocks, .. } if blocks.is_empty()));
+    }
+}
+
+/// The CLI is at `c` now, in the running reply `n`: nothing came after it, whether or not it said how
+/// that ended.
+fn compacting(c: &clerse_protocol::Compaction, n: &Node) -> bool {
+    c.finished_at.is_none()
+        && c.text_offset as usize == n.content.text.len()
+        && c.tools_before as usize == n.content.tools.len()
+}
+
+/// What the line of `c` says, which `runs` or not. `None`: it changed nothing.
+fn compacted(c: &clerse_protocol::Compaction, runs: bool, who: &str) -> Option<String> {
+    if c.failed {
+        return None;
+    }
+    if c.finished_at.is_none() {
+        return runs.then(|| "compacting\u{2026}".to_string());
+    }
+    let sizes = match (c.before_tokens, c.after_tokens) {
+        (Some(a), Some(b)) => format!(", {} to {} tokens", format_tokens(a), format_tokens(b)),
+        _ => String::new(),
+    };
+    Some(format!("{who} summarised the chat so far{sizes}"))
 }
 
 /// The reply a plan stands at when no tool line says so (a CLI other than Claude's sends its plan
@@ -737,6 +818,14 @@ struct BoxOf<'a> {
     forked_from: Option<NodeId>,
 }
 
+/// What fills the window after reply `n`, as far as its CLI said while it worked.
+fn said_since(n: &Node) -> Option<context::Since> {
+    let c = &n.content;
+    let done = |c: &&clerse_protocol::Compaction| c.finished_at.is_some() && !c.failed;
+    let chat = || (c.compactions.iter().rev().filter(done)).find_map(|c| c.after_tokens);
+    (c.context_tokens.map(context::Since::All)).or_else(|| chat().map(context::Since::Chat))
+}
+
 /// The text box under a thread: what its session runs on and how full it is.
 fn composer(
     ctx: &Ctx,
@@ -760,19 +849,41 @@ fn composer(
     // The daemon's snapshot at the end of the thread's last finished turn (exact total and
     // window); without one, the header-only meter from the last `result` event.
     let snapshot = (nodes.iter().rev().find_map(|n| model.context.get(&n.id))).or(base);
-    let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
+    // What a running reply said is newer than the last full answer.
+    let since = (nodes.iter().rev())
+        .take_while(|n| !model.context.contains_key(&n.id))
+        .find_map(|n| Some((*n, said_since(n)?)));
+    let now = (snapshot.zip(since)).and_then(|(u, (_, s))| context::brought_up(u, s));
+    let snapshot = now.as_ref().or(snapshot);
+    let fill = since.and_then(|(n, s)| match s {
+        context::Since::All(tokens) => Some((n, tokens)),
+        context::Since::Chat(_) => None,
+    });
+    let tokens = (snapshot.map(|u| u.total_tokens)).or(fill.map(|f| f.1));
+    let tokens = tokens.or_else(|| {
         (!nodes.is_empty())
             .then(|| ctx.ui.context_tokens.get(&(line as NodeId)).copied())
             .flatten()
     });
-    let window = snapshot.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
+    // The first reply of a chat does not say how large the window is. Another chat's may have.
+    let alike = || {
+        let on = fill?.0.content.model.as_deref()?;
+        let of_it = model.context.values().filter(|u| u.model == on);
+        of_it.max_by_key(|u| u.captured_at)
+    };
+    let sized = snapshot.or_else(alike);
+    let window = sized.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
     let linked = chat_root.map_or(0, |r| {
         (viewer::linked_tokens(model, r.id).iter())
             .map(|(_, t)| t)
             .sum()
     });
     let selected = ctx.selected_win == Some(id);
-    let label = thread_model_label(ctx, nodes);
+    let sent = nodes.last().map_or_else(Default::default, |tip| {
+        let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
+        crate::state::inherited_options(tip.id, node)
+    });
+    let label = thread_model_label(ctx, nodes, sent.model);
     let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
     // Only what came after it makes a snapshot old, not the time.
     let passed =
@@ -804,6 +915,7 @@ fn composer(
         context_base: base.map(|u| (u.total_tokens as f64 / window).min(1.) as f32),
         context: context.into(),
         model: label,
+        effort: (sent.effort.as_deref()).map_or_else(String::new, super::effort_label),
         agents: agents_a_stop_ends(model, nodes),
     }
 }
@@ -906,6 +1018,9 @@ pub(super) fn tab_status(nodes: &[&Node], waiting: bool, clock: &Clock) -> TabSt
         return TabStatus::Waiting;
     }
     if let Some(n) = nodes.iter().find(|n| n.status == NodeStatus::Streaming) {
+        if (n.content.compactions.last()).is_some_and(|c| compacting(c, n)) {
+            return TabStatus::Compacting;
+        }
         return match n.content.tools.last() {
             None if n.content.text.is_empty() => TabStatus::Thinking,
             Some(t) if t.result.is_none() => match t.kind {

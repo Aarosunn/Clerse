@@ -573,6 +573,31 @@ async fn stop_ends_the_children() {
     assert_eq!(agents(&mut c, root).await, [agent], "and stays as it is");
 }
 
+/// Its account refuses it: the record says why, not the last it said before.
+#[tokio::test]
+async fn a_child_that_failed_says_why_in_its_record() {
+    let input = count_files(2);
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let limit = "You've hit your usage limit.\nTry again at 11:41 PM.";
+    let refused = json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+        "result": limit, "session_id": "s"});
+    let child = [
+        init_line(),
+        assistant_text_line("Let me look."),
+        refused.to_string(),
+    ];
+    second_account(&env, &mut c, &child, "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&input).await.unwrap();
+    let agent = ended(&mut c, id).await;
+    assert_eq!(agent.status, AgentStatus::Failed);
+    let why = agent.answer.as_deref();
+    assert_eq!(why, Some("You've hit your usage limit."));
+}
+
 /// It answered without waiting for them: they end with it, and none is called done.
 #[tokio::test]
 async fn a_finished_parent_leaves_none_running() {

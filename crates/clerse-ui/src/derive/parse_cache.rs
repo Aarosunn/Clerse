@@ -21,6 +21,8 @@ struct ParseEntry {
     /// two parts, before and after `cut`.
     hash: (u64, u64),
     len: usize,
+    /// Where the source was in memory when it was last read ([`ParseCache::untouched`]).
+    at: usize,
     /// While it streams, what is before this is parsed for good.
     cut: Cut,
     blocks: Blocks,
@@ -29,8 +31,8 @@ struct ParseEntry {
 
 #[derive(Default)]
 struct ParseCache {
-    entries: HashMap<ParseKey, ParseEntry>,
-    visited: std::collections::HashSet<ParseKey>,
+    entries: IdMap<ParseKey, ParseEntry>,
+    visited: IdSet<ParseKey>,
     total_bytes: usize,
     seq: u64,
 }
@@ -45,6 +47,22 @@ fn hash_of(text: &str) -> u64 {
 }
 
 impl ParseCache {
+    /// What piece `piece` of a message that nothing touched since the last derive was parsed to,
+    /// without reading the text again: a reply that streams derives its whole chat on each delta.
+    /// That nothing touched it is what the kept windows go by too (`Model::touches`); the text has to be
+    /// where it was, too, and as long.
+    fn untouched(&mut self, key: ParseKey, text: &str, streaming: bool) -> Option<Blocks> {
+        let e = self.entries.get_mut(&key)?;
+        let same = (e.streaming, e.at, e.len) == (streaming, text.as_ptr() as usize, text.len());
+        if !same {
+            return None;
+        }
+        self.visited.insert(key);
+        self.seq = self.seq.wrapping_add(1);
+        e.seq = self.seq;
+        Some(e.blocks.clone())
+    }
+
     fn get_or_parse(
         &mut self,
         id: NodeId,
@@ -55,6 +73,8 @@ impl ParseCache {
         max_bytes: usize,
     ) -> Blocks {
         let key = (id, piece);
+        #[cfg(test)]
+        worked(|w| w.read += text.len());
         self.visited.insert(key);
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
@@ -73,7 +93,7 @@ impl ParseCache {
             && (e.hash, e.len) == (hash, text.len())
             && (!e.blocks.is_empty() || text.is_empty())
         {
-            e.seq = seq;
+            (e.seq, e.at) = (seq, text.as_ptr() as usize);
             return e.blocks.clone();
         }
         #[cfg(test)]
@@ -92,6 +112,7 @@ impl ParseCache {
             streaming,
             hash: if cut == from { hash } else { hashed(cut) },
             len: text.len(),
+            at: text.as_ptr() as usize,
             cut,
             blocks: blocks.clone(),
             seq,
@@ -145,18 +166,30 @@ thread_local! {
 }
 
 /// `markdown::written` of message `id` of yours, remembered like [`parsed`].
-pub(super) fn written_by_you(id: NodeId, text: &str) -> Blocks {
-    parsed(id, WRITTEN, text, false)
+pub(super) fn written_by_you(id: NodeId, text: &str, untouched: bool) -> Blocks {
+    parsed(id, WRITTEN, text, false, untouched)
 }
 
 /// `markdown::parse`, remembered per node and piece (`reply_pieces`)
 /// while its text and streaming flag are unchanged: a streaming reply parses only the end of its last
 /// piece on each delta ([`Cut`]) and overwrites its streaming entry in place when finished. Swept at the
 /// end of each [`derive`] so cleared/closed/deleted messages are dropped immediately, and LRU
-/// capped by entries and source bytes.
-pub(super) fn parsed(id: NodeId, piece: usize, text: &str, streaming: bool) -> Blocks {
+/// capped by entries and source bytes. `untouched`: nothing changed the message since the last derive
+/// ([`Ctx::untouched`]).
+pub(super) fn parsed(
+    id: NodeId,
+    piece: usize,
+    text: &str,
+    streaming: bool,
+    untouched: bool,
+) -> Blocks {
     PARSED.with(|c| {
-        c.borrow_mut().get_or_parse(
+        let c = &mut *c.borrow_mut();
+        let kept = untouched.then(|| c.untouched((id, piece), text, streaming));
+        if let Some(blocks) = kept.flatten() {
+            return blocks;
+        }
+        c.get_or_parse(
             id,
             piece,
             text,
@@ -254,10 +287,32 @@ mod tests {
         assert_eq!(*done.0, *markdown::parse(&other, false));
     }
 
+    /// A text that nothing touched is not read again; one that grew, moved or began to stream is.
+    #[test]
+    fn an_untouched_text_is_not_read_again() {
+        let mut text = String::with_capacity(64);
+        text.push_str("a *reply*");
+        let read = |text: &str, streaming, untouched| {
+            WORK.take();
+            let got = parsed(1, 0, text, streaming, untouched);
+            assert_eq!(*got.0, *markdown::parse(text, streaming));
+            WORK.take().read
+        };
+        assert_eq!(read(&text, false, true), text.len(), "never seen");
+        assert_eq!(read(&text, false, true), 0);
+        assert_eq!(read(&text, false, false), text.len(), "it may have changed");
+        assert_eq!(read(&text, true, true), text.len());
+        text.push_str(" goes on");
+        assert_eq!(read(&text, true, true), text.len());
+        assert_eq!(read(&text.clone(), true, true), text.len());
+        sweep_parsed();
+        sweep_parsed();
+    }
+
     #[test]
     fn a_long_chat_is_not_parsed_again_on_each_derive() {
         let derive = || -> Vec<Blocks> {
-            let all = (1..=2000).map(|id| parsed(id, 0, "a *reply*", false));
+            let all = (1..=2000).map(|id| parsed(id, 0, "a *reply*", false, false));
             let all = all.collect();
             sweep_parsed();
             all

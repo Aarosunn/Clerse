@@ -20,6 +20,7 @@
 //! Heights use it now: a height is good for the version it was taken at (`list`).
 
 use super::*;
+use crate::state::IdMap;
 
 /// (node id, or `-(index + 1)` without one, or the number of a line of output; kind tag; nth item of
 /// that kind in the node).
@@ -27,7 +28,7 @@ pub(super) type RowId = (i64, u8, usize);
 
 /// Stable identity per item: the same reply keeps its id when tool lines fold or unfold.
 pub(super) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<RowId> {
-    let mut seen: HashMap<(i64, u8), usize> = HashMap::new();
+    let mut seen: IdMap<(i64, u8), usize> = IdMap::default();
     items
         .iter()
         .enumerate()
@@ -117,10 +118,16 @@ fn content<'a>(items: &'a [Item], i: usize, b: Beside<'a>) -> Content<'a> {
         before: i.checked_sub(1).map(|p| std::mem::discriminant(&items[p])),
         last: i + 1 == items.len(),
         meta: b.metas.get(i).copied().unwrap_or_default(),
-        time: b.times.iter().find(|t| t.item == i),
+        time: time_of(b.times, i),
         anchored: b.anchored.contains(&i),
         closed,
     }
+}
+
+/// The turn time under item `i`; `times` go from top to bottom.
+pub(super) fn time_of(times: &[TurnTime], i: usize) -> Option<&TurnTime> {
+    let at = times.binary_search_by_key(&i, |t| t.item).ok()?;
+    Some(&times[at])
 }
 
 fn items_of(win: &Win) -> &[Item] {
@@ -150,15 +157,23 @@ impl RowList {
         }
         let items = items_of(win);
         let ids = row_ids(items, b.nodes);
-        let was: HashMap<RowId, usize> = (self.ids.iter().copied()).zip(0..).collect();
+        // Most rows stand where they stood: the others are looked for.
+        let was: std::cell::OnceCell<IdMap<RowId, usize>> = Default::default();
+        let was = |i: usize, id: &RowId| {
+            if self.ids.get(i) == Some(id) {
+                return Some(i);
+            }
+            let was = was.get_or_init(|| (self.ids.iter().copied()).zip(0..).collect());
+            was.get(id).copied()
+        };
         let mut newest = self.newest;
         let versions = (ids.iter().enumerate())
             .map(|(i, id)| {
-                let kept = self.source.as_ref().zip(was.get(id)).filter(|(s, at)| {
-                    content(items_of(&s.win), **at, s.beside()) == content(items, i, b)
+                let kept = self.source.as_ref().zip(was(i, id)).filter(|(s, at)| {
+                    content(items_of(&s.win), *at, s.beside()) == content(items, i, b)
                 });
                 match kept {
-                    Some((_, &at)) => self.versions[at],
+                    Some((_, at)) => self.versions[at],
                     None => {
                         newest += 1;
                         newest

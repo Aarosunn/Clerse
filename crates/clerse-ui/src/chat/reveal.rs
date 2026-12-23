@@ -411,6 +411,11 @@ impl<K> Default for Reveals<K> {
 }
 
 impl<K: Copy + Eq + Hash> Reveals<K> {
+    /// Reply `key` is on its way or not all shown yet. The others say nothing to [`Self::step`].
+    pub fn paces(&self, key: K) -> bool {
+        self.replies.keys().any(|k| *k == key)
+    }
+
     /// Step every reply to `now` (seconds). `replies`: each reply in the window as (key, what was
     /// received, still streaming). A reply first seen streaming starts with what it already has;
     /// one first seen finished is never paced. A reveal ends once a finished reply shows

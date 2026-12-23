@@ -252,7 +252,7 @@ fn a_notice_shows_as_the_hub_toast_and_on_the_canvas_status() {
 }
 
 /// H2b: the sidebar's name field adds through `collection.add`; a name the daemon refuses is a
-/// quiet no-op (no error in the status); `d d` and `< <` on a collection go through the Hub's
+/// told, and in its field again; `d d` and `< <` on a collection go through the Hub's
 /// undo stack, so `u` restores or moves it back.
 #[test]
 fn the_sidebar_adds_moves_and_deletes_collections_through_the_daemon() {
@@ -281,14 +281,14 @@ fn the_sidebar_adds_moves_and_deletes_collections_through_the_daemon() {
     for code in [ErrorCode::AlreadyExists, ErrorCode::BadRequest] {
         m.status = "ready".into();
         m.on_response(&add, Err(RpcError::new(code, "no")));
-        assert_eq!(
-            (m.status.as_str(), m.error_status.as_deref()),
-            ("ready", None)
-        );
+        assert!(m.status_is_error());
+        assert_eq!(m.status, "No");
+        assert_eq!(press(&mut m, &["enter"]), std::slice::from_ref(&add));
     }
-    // Any other failure still says so.
+    // Any other failure says so too.
     m.on_response(&add, Err(RpcError::new(ErrorCode::Internal, "disk")));
     assert!(m.status_is_error());
+    press(&mut m, &["escape"]);
     // Delete Work (it holds workspace 2), then undo. The click on "New collection" left the
     // sidebar's keys there: Play, then Work, are above it.
     assert!(press(&mut m, &["ctrl-h", "k", "k"]).is_empty());
@@ -386,6 +386,7 @@ fn a_refused_collection_change_is_the_hub_toast_and_a_refused_delete_rolls_back(
     };
     m.on_response(&add, Err(RpcError::new(ErrorCode::Internal, "disk full")));
     assert_eq!(toast(&m).as_deref(), Some("Disk full"));
+    press(&mut m, &["escape"]); // the name's field, open again
     // Offline nothing is sent: the focus goes back too, and the toast says why.
     m.connected = false;
     assert!(press(&mut m, &["d", "d"]).is_empty());
@@ -469,6 +470,8 @@ fn menu_sends_only_answers_and_the_two_settings() {
         m.perform(Action::Send(Call::TurnCancel { node_id: None }))
             .is_empty()
     );
+    // Not without a word.
+    assert_eq!(m.menu.toast_text(), Some("Not sent: turn.cancel"));
 }
 
 /// H2a: the Hub names each workspace's collection, so the model keeps the daemon's list: asked
@@ -1070,7 +1073,8 @@ fn a_refused_edit_stays_an_edit() {
         m.submit("edited"),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: Some("edited".into())
+            prompt: Some("edited".into()),
+            options: Default::default(),
         }]
     );
 }
@@ -1410,24 +1414,27 @@ fn the_hubs_undo_and_redo_toast_verbatim_and_a_refused_step_leaves_the_stack() {
 /// Hfix: an undo or redo step that gets no answer (the write failed, or it was in flight when
 /// the socket closed) did not surely happen: its entry leaves the stack, and nothing of it is
 /// left in flight, so a later answer to the same call is never taken for that step (its error
-/// is the toast, not swallowed as a gone step's).
+/// is the toast, not swallowed as a gone step's). One that only sets values goes again
+/// instead (`lost.rs`).
 #[test]
 fn a_step_that_gets_no_answer_leaves_the_stack_and_matches_no_later_answer() {
-    use crate::hub::live::Click;
     use clerse_protocol::{ErrorCode, RpcError};
     let mut m = filed_model();
     let toast = |m: &Model| m.menu.toast_text().map(str::to_string);
-    let move_to_work = |m: &mut Model| {
-        m.menu_click(Click::Nav(0));
-        m.menu_click(Click::List);
-        press(m, &["space", "x"]);
-        m.menu_click(Click::Collection(1));
-        m.menu_click(Click::List);
-        let moved = press(m, &["p"]);
-        m.on_response(&moved[0], Ok(json!([])));
+    let move_up = |m: &mut Model| {
+        let to = |to| Call::CollectionMove {
+            collection_id: 3,
+            to,
+        };
+        let moved = m.perform(Action::Do {
+            label: "move collection Other".into(),
+            undo: vec![to(2)],
+            redo: vec![to(1)],
+        });
+        m.on_response(&moved[0], Ok(json!(null)));
     };
     // The undo's write fails.
-    move_to_work(&mut m);
+    move_up(&mut m);
     let back = press(&mut m, &["u"]);
     assert_eq!(back.len(), 1);
     let t = m.batch_tokens(&back);
@@ -1445,7 +1452,7 @@ fn a_step_that_gets_no_answer_leaves_the_stack_and_matches_no_later_answer() {
     assert_eq!(toast(&m).as_deref(), Some("No canvas 1"));
 
     // The socket closes with an undo in flight that no connection drained.
-    move_to_work(&mut m);
+    move_up(&mut m);
     let back = press(&mut m, &["u"]);
     m.on_disconnected("gone");
     m.on_connected();
@@ -1536,4 +1543,48 @@ fn the_hub_reads_each_workspaces_agents_from_its_replies() {
     });
     m.menu_refresh();
     assert_eq!(agents(&m, 1), Some(vec![Driver::Unknown, Driver::Claude]));
+}
+
+/// A card waits on the canvas: ctrl-n in the Hub opens the path field all the same.
+#[test]
+fn ctrl_n_in_the_hub_opens_the_path_field_over_a_card() {
+    let mut m = menu_model();
+    m.push_permission(permission("r1", "Bash", json!({"command": "ls"})));
+    assert_eq!(m.mode, Mode::Modal);
+    press(&mut m, &["ctrl-n"]);
+    assert_eq!((m.view, m.mode), (View::Canvas, Mode::AddProject));
+    assert_eq!(m.path_input.text, "/home/me");
+    press(&mut m, &["escape"]);
+    assert_eq!(m.mode, Mode::Modal, "the card has the keys");
+}
+
+/// The daemon goes away within the 5 s in which `u` takes an answer back.
+#[test]
+fn an_answer_held_when_the_daemon_goes_away_is_said() {
+    use crate::hub::live::Click;
+    let mut m = menu_model();
+    m.push_permission(permission("r1", "Bash", json!({"command": "ls"})));
+    m.menu_click(Click::Waiting);
+    assert_eq!(press(&mut m, &["y"]), []);
+    assert_eq!(m.menu.held.len(), 1);
+    m.on_disconnected("gone");
+    assert!(m.menu.held.is_empty());
+    let said = "connection lost \u{2014} not sent: your answer to Bash ls";
+    assert_eq!(m.menu.toast_text(), Some(said));
+}
+
+/// The daemon's list of rules is the one under the cursor (`rules_changed`).
+#[test]
+fn a_rule_that_arrives_does_not_move_the_cursor() {
+    use crate::hub::{live::Click, model::Section};
+    let rule = |id| json!({"id": id, "project_id": 1, "tool": "Bash", "kind": "command", "created_at": id});
+    let mut m = menu_model();
+    m.on_response(&Call::AllowRuleList {}, Ok(json!([rule(2), rule(1)])));
+    m.menu_click(Click::Settings);
+    m.menu_click(Click::Section(Section::Permissions));
+    press(&mut m, &["l", "j", "j", "j", "d"]);
+    let rules = serde_json::from_value(json!([rule(3), rule(2), rule(1)])).unwrap();
+    m.apply(Event::AllowRulesUpdated { rules });
+    let removed = press(&mut m, &["d", "d"]);
+    assert_eq!(removed, [Call::AllowRuleDelete { rule_id: 1 }]);
 }

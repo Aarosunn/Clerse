@@ -80,6 +80,7 @@ impl ThreadWindow {
             context_base,
             context,
             model,
+            effort,
         } = composer
         else {
             return None;
@@ -118,6 +119,8 @@ impl ThreadWindow {
             slot
         };
         let turn = turn_runs(&self.win);
+        let own = || (model.clone(), effort.clone());
+        let (model, effort) = self.picked.clone().unwrap_or_else(own);
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
             // While only agents work a message can be sent: then the button is for that.
@@ -133,8 +136,8 @@ impl ThreadWindow {
                 label: context_tokens.clone().into(),
                 open: false,
             },
-            model: model.clone().into(),
-            effort: "".into(),
+            model: model.into(),
+            effort: effort.into(),
             // One window has the colour.
             quiet: !self.selected || self.muted || !typable,
             status: self.status.clone().map(|(s, e)| (s.into(), e)),

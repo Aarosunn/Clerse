@@ -222,9 +222,8 @@ fn finish(reply: &mut Node, status: AgentStatus, error: Option<&str>) {
 impl Entry {
     /// Stores `agent`, the entry's as it is now, and its chat.
     fn write(&mut self, app: &App, mut agent: Agent) -> DbResult<Agent> {
-        agent.answer = (self.chat.as_ref())
-            .filter(|_| agent.status != AgentStatus::Running)
-            .and_then(|chat| last_words(&chat.reply.content));
+        let said = self.chat.as_ref().map(|chat| &chat.reply.content);
+        agent.answer = in_short(agent.status, said, self.error.as_deref());
         if agent.id != 0 && self.filed_under != agent.parent_node_id {
             app.store.refile_agent(agent.id, agent.parent_node_id)?;
         }
@@ -384,8 +383,26 @@ fn short_line(s: &str) -> String {
     }
 }
 
+/// What the record of an agent says of its end: why it failed, when that is known, else the last it
+/// said. One line; `None` while it runs.
+pub(crate) fn in_short(
+    status: AgentStatus,
+    said: Option<&NodeContent>,
+    error: Option<&str>,
+) -> Option<String> {
+    let line = |e: &str| {
+        let first = e.lines().find(|l| !l.trim().is_empty())?;
+        Some(short_line(first))
+    };
+    match status {
+        AgentStatus::Running => None,
+        AgentStatus::Failed => error.and_then(line).or_else(|| last_words(said?)),
+        _ => last_words(said?),
+    }
+}
+
 /// The first line of the last an agent said.
-pub(crate) fn last_words(reply: &NodeContent) -> Option<String> {
+fn last_words(reply: &NodeContent) -> Option<String> {
     let line = last_said(reply)?.lines().next()?;
     Some(short_line(line))
 }

@@ -19,9 +19,10 @@ impl Model {
     }
 
     /// Record an undoable action on the focused surface; returns `redo` (the action) to send.
-    /// Offline nothing is recorded or sent.
+    /// Offline nothing is recorded or sent, but values that go out later ([`Self::waits_for_daemon`]).
     pub fn act(&mut self, label: &str, undo: Vec<Call>, redo: Vec<Call>) -> Vec<Call> {
-        if !self.connected {
+        let mut calls = undo.iter().chain(&redo);
+        if !self.connected && !(!redo.is_empty() && calls.all(|c| self.waits_for_daemon(c))) {
             self.status = "not connected".into();
             return vec![];
         }
@@ -40,8 +41,8 @@ impl Model {
     }
 
     /// Name chat or branch `head` in one undo step `label`; `tab`: whether its own tab shows the
-    /// name from then on (`None`: as before). Returns the calls to send: none offline, and then
-    /// nothing changed.
+    /// name from then on (`None`: as before). Returns the calls to send, offline too: the name goes
+    /// out once the daemon is back (`state::lost`).
     pub fn name_thread(
         &mut self,
         label: &str,
@@ -50,10 +51,6 @@ impl Model {
         tab: Option<bool>,
     ) -> Vec<Call> {
         use clerse_protocol::Author::{Agent, Owner};
-        if !self.connected {
-            self.status = "not connected".into();
-            return vec![];
-        }
         let title = |t: String, tab_named, by| Call::ChatUpdate {
             node_id: head,
             title: Some(t),
@@ -113,9 +110,10 @@ impl Model {
             return vec![];
         };
         if let Some(next) = self.undo.next(s, back) {
-            // A step the UI alone does needs no daemon; anything else does.
+            // A step the UI alone does needs no daemon, and one that sets values waits for it.
             let ui_only = next.local.is_some() && next.placements.is_none() && next.undo.is_empty();
-            if !self.connected && !ui_only {
+            let waits = next.only_calls(|c| self.waits_for_daemon(c));
+            if !self.connected && !ui_only && !waits {
                 self.status = "not connected".into();
                 return vec![];
             }
@@ -905,7 +903,7 @@ impl Model {
                 self.select(Some(id));
                 vec![]
             }
-            None => vec![Call::AsideBranch { aside_id }],
+            None => self.go_to_new(Call::AsideBranch { aside_id }, String::new()),
         }
     }
 

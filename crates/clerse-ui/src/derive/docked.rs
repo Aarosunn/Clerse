@@ -81,7 +81,7 @@ fn place(nodes: &[Node], map: &Threads, at_of: &Places, head: &Node) -> Option<D
 
 /// The docked branches (`content.docked`) that have a place, oldest first. One without a place
 /// keeps its window.
-pub(crate) fn docks(nodes: &[Node], index: &HashMap<NodeId, usize>, map: &Threads) -> Vec<Dock> {
+pub(crate) fn docks(nodes: &[Node], index: &IdMap<NodeId, usize>, map: &Threads) -> Vec<Dock> {
     let heads = map.list.iter().map(|t| &nodes[index[&t.head]]);
     let heads: Vec<&Node> = heads.filter(|head| head.content.docked).collect();
     if heads.is_empty() {

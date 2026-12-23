@@ -34,12 +34,12 @@ fn said(app: &App, id: AccountId) -> Option<ModelsSaid> {
     })
 }
 
-/// The models of Claude account `id`: what its CLI last said, else the aliases every CLI has.
+/// The models of Claude account `id`: what its CLI last said, else the aliases every CLI has. In one order.
 pub(crate) fn of(app: &App, id: AccountId) -> ModelList {
     let known = said(app, id).map(|s| s.list);
     known
         .filter(|l| !l.offered.is_empty())
-        .unwrap_or_else(claude::aliases)
+        .map_or_else(claude::aliases, claude::in_order)
 }
 
 /// The models that the Codex or the Antigravity of account `id` said last, also to an earlier daemon.
@@ -162,6 +162,23 @@ pub(crate) fn ask(app: &Arc<App>, cli: &Cli) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_known_models_come_first_in_one_order_then_the_others_in_the_clis() {
+        let model = |id: &str| Model {
+            id: id.into(),
+            name: id.into(),
+            efforts: vec![],
+        };
+        let said = ["opus", "new-b", "sonnet", "new-a", "fable", "haiku"];
+        let list = claude::in_order(ModelList {
+            offered: said.map(model).into(),
+            older: vec![],
+        });
+        let ids: Vec<_> = list.offered.iter().map(|m| m.id.as_str()).collect();
+        let want = ["fable", "opus", "sonnet", "haiku", "new-b", "new-a"];
+        assert_eq!(ids, want);
+    }
 
     #[test]
     fn a_list_holds_for_a_day_and_for_one_build() {

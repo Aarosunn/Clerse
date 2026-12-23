@@ -308,12 +308,12 @@ pub(super) fn step(st: &mut MenuState, live: &Live, d: isize) {
     st.ws = next.or(st.ws);
 }
 
-/// Enter: the cursor canvas, on the canvas.
+/// Enter: the cursor canvas, on the canvas; at the chat the filter found it by.
 pub(super) fn open(st: &mut MenuState, live: &Live) -> Option<Action> {
     let cx = Ctx::new(live, st);
     cx.ws().map(|w| Action::Open {
         project: w.p.id,
-        node: None,
+        node: cx.found_chat(w),
     })
 }
 
@@ -354,6 +354,7 @@ pub fn paste_text(st: &mut MenuState, text: &str) -> bool {
     let line = line.chars().filter(|c| !c.is_control());
     match st.editing {
         Editing::None => return false,
+        Editing::Spill => super::waiting::spill_paste(st, line),
         field => field_text(st, field).extend(line),
     }
     true

@@ -234,11 +234,13 @@ fn new_collection_opens_the_name_field_enter_adds_and_esc_or_a_click_away_cancel
     );
     assert_eq!(field(&st), None);
     assert_eq!(sidebar_of(&l, &st).focus, Some(SideItem::AddCollection));
-    // A name the list already has: nothing is sent (menu.js `addCollection`).
+    // A name the list already has: nothing is sent, and it stays in the field.
     click(&mut st, &l, Click::AddCollection);
     keys(&mut st, &l, &["C", "l", "e", "r", "s", "e"]);
     assert_eq!(key(&mut st, &l, "enter"), None);
-    assert_eq!(field(&st), None);
+    assert_eq!(field(&st).as_deref(), Some("Clerse"));
+    assert_eq!(st.toast_text(), Some("A collection already has that name"));
+    key(&mut st, &l, "escape");
     // Nothing typed: nothing is sent.
     click(&mut st, &l, Click::AddCollection);
     keys(&mut st, &l, &[" ", " "]);
@@ -653,4 +655,23 @@ fn u_is_ignored_in_a_text_field_and_under_the_keys_sheet() {
     key(&mut st, &l, "?");
     click(&mut st, &l, Click::SheetKeys);
     assert!(!st.keys);
+}
+
+/// A canvas that comes to the top of the list does not get under the cursor.
+#[test]
+fn the_cursor_stays_on_its_canvas_when_another_becomes_the_newest() {
+    let mut l = filed();
+    let mut st = MenuState::default();
+    click(&mut st, &l, Click::Nav(0));
+    let open = |st: &mut MenuState, l: &Live| match key(st, l, "enter") {
+        Some(Action::Open { project, .. }) => project,
+        other => panic!("{other:?}"),
+    };
+    click(&mut st, &l, Click::List);
+    let first = open(&mut st, &l);
+    let other = (l.projects.iter_mut())
+        .find(|p| p.id != first && p.state == clerse_protocol::ItemState::Active)
+        .unwrap();
+    other.restored_at = Some(i64::MAX);
+    assert_eq!(open(&mut st, &l), first);
 }

@@ -151,6 +151,8 @@ pub struct Workbench {
     pub(crate) msg_edit: Option<attempts::MsgEdit>,
     /// Inline deny-reason box open in a Bash permission card (M36).
     pub(crate) perm_reply: Option<PermReply>,
+    /// The text box has the caret: a key there is text, never an answer to a card.
+    pub(crate) in_box: bool,
     /// The add-project field (ctrl-n).
     pub path_input: Entity<TextInput>,
     /// The window whose full composer holds `input` (the last sync's), if any.
@@ -168,6 +170,8 @@ pub struct Workbench {
     /// The line whose draft is in the input now: a window's id, or that of the docked branch shown in
     /// place in it (`Live::line_in`).
     pub(crate) composer_win: Option<WinId>,
+    /// When words came back from a window that was refused, while the user was typing them (ms).
+    pub(crate) words_back_ms: Option<f64>,
     /// The workspace whose drafts and picks the text box has now ([`Workbench::change_workspace`]),
     /// and what waits in the others.
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
@@ -246,6 +250,8 @@ pub struct Workbench {
     pub controls: Controls,
     /// The input had the focus when the open popover opened: it gets it back on close.
     pub(crate) refocus_input: bool,
+    /// The text field with the keys, and whether its window has had the colour since it got them.
+    keys_at: Option<(keys_at::Field, bool)>,
     /// The composer's `/` list (C20b): filtered from the input's text, drawn on the composer.
     pub(crate) slash: crate::chat::slash::SlashMenu,
     /// Cached base `/` rows with a monotonic revision id.
@@ -255,6 +261,8 @@ pub struct Workbench {
     pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
+    /// Sections or windows moved by themselves in the last frame.
+    pub(crate) sections_move: bool,
     /// Set while the wheel or a pinch zooms, and a moment after: its end draws the text again
     /// at its exact size (`paint::picture_zoom`).
     pub(crate) zooming: Option<gpui::Task<()>>,
@@ -506,10 +514,11 @@ impl Workbench {
         })
         .detach();
         cx.subscribe_in(&path_input, window, |t, _, e: &Submitted, w, cx| {
-            if let Some(l) = t.live_mut() {
+            // A card may have taken the keys since: this Enter is no answer to it.
+            if let Some(l) = (t.live_mut()).filter(|l| l.model.mode == Mode::AddProject) {
                 l.model.path_input.set(&e.0);
+                t.model_key("enter", false, w, cx);
             }
-            t.model_key("enter", false, w, cx);
         })
         .detach();
         let pictures = cx.new(|_| crate::chat::pictures::SentPictures::default());
@@ -550,6 +559,7 @@ impl Workbench {
             about_edit: None,
             msg_edit: None,
             perm_reply: None,
+            in_box: false,
             path_input,
             anchors: Rc::default(),
             last: Rc::new(RefCell::new(HashMap::new())),
@@ -559,6 +569,7 @@ impl Workbench {
             queue: Default::default(),
             queue_slide: HashMap::new(),
             composer_win: None,
+            words_back_ms: None,
             workspace: None,
             left: HashMap::new(),
             kept: Default::default(),
@@ -600,10 +611,12 @@ impl Workbench {
             logo_turn: 0,
             parts: Default::default(),
             refocus_input: false,
+            keys_at: None,
             slash: Default::default(),
             slash_rows_cache: None,
             map_drag: None,
             glide: None,
+            sections_move: false,
             zooming: None,
             section_fit: None,
             keep_camera: false,
@@ -718,6 +731,7 @@ mod attempts;
 mod clicks;
 mod held;
 mod jump;
+mod keys_at;
 pub(crate) use jump::{FlashAt, PendingFlash};
 mod overlays;
 mod parts;
@@ -726,6 +740,7 @@ mod rename;
 mod routing;
 mod side;
 mod sync;
+mod text_box;
 mod unsent;
 mod versions;
 
@@ -742,7 +757,16 @@ impl Render for Workbench {
         .then(std::time::Instant::now);
         self.measure_new_chat(window);
         self.refresh(cx);
+        // Asked for where no window was at hand (a drop): the keys go to the box before the next one.
+        if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
+            self.follow_model(window, cx);
+        }
+        let in_box = self.input.read(cx).focus.is_focused(window);
+        if std::mem::replace(&mut self.in_box, in_box) != in_box {
+            self.sync(cx);
+        }
         self.shown_edit_back(window, cx);
+        self.names_back(window, cx);
         self.unsent_back(window, cx);
         self.sync_views_popup(cx);
         self.sync_side_list(cx);
@@ -752,6 +776,7 @@ impl Render for Workbench {
         self.sync_left_slide();
         self.sync_window_flash(cx);
         self.sync_radial(cx);
+        self.settle_keys(window, cx);
         // Painted fields rewrite their bounds below; one not drawn this frame keeps no dead
         // rectangle for the shift-pan test. The composer field is drawn by its window, which
         // gpui may replay from its cache without painting the field again: its bounds stay
@@ -850,6 +875,10 @@ impl Render for Workbench {
                     && !e.keystroke.modifiers.platform
                     && t.on_canvas()
                     && !t.typing_or_modal(w, cx)
+                    // Space ticks a row of the card that has the keys.
+                    && !(t.live_ref()).is_some_and(|l| {
+                        l.model.mode == Mode::Modal && l.model.takes_several()
+                    })
                 {
                     t.space_held = true;
                     cx.stop_propagation();
@@ -1008,6 +1037,7 @@ impl Render for Workbench {
                 }
             }))
             .child(content)
+            .children(self.box_without_window())
             .children(menu)
             .children(adding.then(|| self.add_project_overlay(win_h)))
             .children(help.then(|| self.help_overlay(cx)))

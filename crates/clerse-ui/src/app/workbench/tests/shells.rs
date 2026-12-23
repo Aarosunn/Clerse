@@ -13,7 +13,7 @@ const CHAT: SideKey = SideKey {
     owner: 1,
 };
 
-fn open_with(
+pub(super) fn open_with(
     shells: Vec<Shell>,
     cx: &mut TestAppContext,
 ) -> (Entity<Workbench>, &mut VisualTestContext) {

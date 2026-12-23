@@ -588,3 +588,122 @@ fn a_text_whose_message_comes_after_all_leaves_the_box(cx: &mut TestAppContext) 
         assert_eq!(box_text(&wb, cx), stays);
     }
 }
+
+/// The app starts in the chat with the newest message, which is another one: the description is in
+/// the box of its own chat, and nothing of it in the other's.
+#[gpui::test]
+fn a_description_comes_back_in_the_box_of_its_own_chat(cx: &mut TestAppContext) {
+    let two = || {
+        let mut nodes = chat(NodeStatus::Done);
+        nodes.push(said(4, None, Role::User, "another chat"));
+        nodes.push(said(5, Some(4), Role::Assistant, "ok"));
+        nodes
+    };
+    let (wb, cx) = app(cx, two());
+    let half = What::AboutInBox {
+        text: "half a sent".into(),
+    };
+    select(&wb, cx, 5);
+    assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(4));
+    finds(&wb, cx, vec![at(1, half)]);
+    let at_1 = wb.read_with(cx, |t, _| t.composer_win);
+    assert_eq!((at_1, box_text(&wb, cx)), (Some(1), "half a sent".into()));
+    assert_eq!(draft_of(&wb, cx, 4), None);
+    cx.simulate_input("ence");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ChatUpdate { node_id: 1, description: Some(d), .. }] if d == "half a sentence"),
+        "{calls:?}"
+    );
+}
+
+/// The app ended before the daemon had a name that was saved: the next one sends it, unless another
+/// window has named the chat since.
+#[gpui::test]
+fn a_saved_name_the_daemon_does_not_have_is_sent_by_the_next_app(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    renames(&wb, cx, 3, "a branch");
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.on_disconnected("gone")
+    });
+    cx.simulate_keystrokes("enter");
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 2, "the name, and that the tab shows it: {all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all.clone());
+    assert_eq!(titles(&sent(&wb, cx)), ["a branch"]);
+
+    let mut nodes = chat(NodeStatus::Done);
+    nodes[2].content.title = Some("theirs".into());
+    nodes[2].content.title_by = Some(clerse_protocol::Author::Owner);
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, all);
+    assert_eq!(titles(&sent(&wb, cx)), Vec::<String>::new());
+}
+
+/// What stands in the "Add a step" line of a list is there again after a visit to another workspace,
+/// and an app that ends meanwhile leaves it to the next.
+#[gpui::test]
+fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
+    let item = clerse_protocol::ViewItem {
+        kind: clerse_protocol::ViewKind::List,
+        title: "a list".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some(String::new()),
+        media_type: None,
+        data: None,
+    };
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let answers = |cx: &mut VisualTestContext, project_id: i64, nodes, views: serde_json::Value| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let m = &mut l.model;
+                m.on_response(&Call::NodeList { project_id }, Ok(json!(nodes)));
+                m.on_response(&Call::ViewList { project_id }, Ok(views));
+                l.dirty = true;
+            })
+        });
+        draw(cx);
+        draw(cx);
+    };
+    let open = |cx: &mut VisualTestContext, id: i64| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.open_project(id);
+                l.dirty = true;
+            })
+        });
+        draw(cx);
+    };
+    let list = a_view(4, item);
+    answers(cx, 1, chat(NodeStatus::Done), json!([list.clone()]));
+    wb.update_in(cx, |t, w, cx| {
+        let list = t.windows[&crate::viewer::view_win(4)].clone();
+        assert!(list.update(cx, |l, cx| l.step_again("half a st", w, cx)));
+        let mut other = t.live_ref().unwrap().model.projects[0].clone();
+        other.id = 2;
+        t.live_mut().unwrap().model.projects.push(other);
+    });
+    open(cx, 2);
+    let mut other = said(9, None, Role::User, "elsewhere");
+    other.project_id = 2;
+    answers(cx, 2, vec![other], json!([]));
+    let kept = left(&wb, cx);
+    assert!(
+        matches!(&kept[..], [Unsent { what: What::Step { text, .. }, project: Some(p), .. }]
+            if text == "half a st" && p.id == 1),
+        "{kept:?}"
+    );
+    open(cx, 1);
+    answers(cx, 1, chat(NodeStatus::Done), json!([list]));
+    let typed = wb.read_with(cx, |t, cx| {
+        let w = t.windows.get(&crate::viewer::view_win(4))?;
+        w.read(cx).step_typed(cx)
+    });
+    assert_eq!(typed.as_deref(), Some("half a st"));
+    assert_eq!(left(&wb, cx).len(), 1);
+}

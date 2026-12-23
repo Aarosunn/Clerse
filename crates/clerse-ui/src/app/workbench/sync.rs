@@ -5,6 +5,7 @@ use crate::app::ui_state::ComposerView;
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::derive::{Scope, derive_changed};
+use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::SectionLayout;
 
@@ -114,7 +115,8 @@ impl Workbench {
             self.cancel_hold();
             self.drop_carry(cx);
         }
-        self.place_new_view();
+        self.settle_coming(cx);
+        self.place_new_view(cx);
         self.place_arrived();
         self.return_refused_asks(cx);
         self.say_clear_refused(cx);
@@ -268,13 +270,16 @@ impl Workbench {
         scene.inbox = l.model.permissions.len() as u32;
         // "Moved" is a different message, not a different item index: folding tool lines
         // shifts the indices under a cursor that has not moved.
-        let at = |m: &HashMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
+        let at = |m: &IdMap<(WinId, usize), NodeId>, c: Option<(WinId, usize)>| {
             c.map(|c| (c.0, m.get(&c).copied()))
         };
         let was = at(&l.node_of_item, self.cursor);
         l.node_of_item = d.node_of_item;
         l.win_of_node = d.win_of_node;
         l.request_of_item = d.request_of_item;
+        l.note_cards();
+        // The selection may have gone to another chat: its card has just become the one with keys.
+        l.sync_guard();
         l.title_key = d.title_key;
         l.daemon_window = d.daemon_window;
         l.docks = d.docks;
@@ -339,6 +344,10 @@ impl Workbench {
         if followed {
             l.model.followed = None;
         }
+        // Another window than before: it stands where it was left, unless a message in it was asked for.
+        let named = l.model.named.take();
+        let came = now.map(|(w, _)| w) != was.map(|(w, _)| w)
+            && (named.is_none() || named != now.and_then(|(_, n)| n));
         self.cursor = d.cursor;
         let clicked = std::mem::take(&mut self.clicked);
         // The selection following a turn onto its reply marks nothing (only j / k does).
@@ -384,7 +393,7 @@ impl Workbench {
         {
             if followed {
                 self.follow_tail(w, cx);
-            } else if !clicked {
+            } else if !clicked && !came {
                 self.scroll_to(w, i, cx);
             }
         }
@@ -495,6 +504,7 @@ impl Workbench {
         if edit_at.is_none() && self.live_ref().is_none_or(drawn) {
             self.msg_edit = None;
         }
+        self.keep_steps(&ids, cx);
         self.windows.retain(|id, _| ids.contains(id));
         self.hidden.retain(|id| ids.contains(id));
         if let Source::Live(l) = &self.source {
@@ -503,8 +513,7 @@ impl Workbench {
         if let Source::Live(l) = &self.source
             && (l.model.layout.is_some() || !l.model.nodes.is_empty())
         {
-            let live_nodes: HashSet<WinId> = l.model.nodes.iter().map(|n| n.id as WinId).collect();
-            let keep = |id: WinId| ids.contains(&id) || live_nodes.contains(&id);
+            let keep = |id| ids.contains(&id) || l.model.index_of(id as NodeId).is_some();
             self.history.retain(|&id, _| keep(id));
             self.queue_slide.retain(|&id, _| keep(id));
             self.controls.retain(keep);
@@ -538,10 +547,15 @@ impl Workbench {
             self.drafts
                 .extend(texts.map(|(n, t)| (n as WinId, t.as_str().into())));
         }
-        let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
-        self.move_draft(box_at.map(line), cx);
-        self.new_chat_back(cx);
-        self.input_win = box_at;
+        let coming = self.live_ref().and_then(|l| l.model.coming.typing());
+        if coming.is_some() {
+            self.move_draft(coming, cx);
+        } else {
+            let line = |win| self.live_ref().map_or(win, |l| l.line_in(win));
+            self.move_draft(box_at.map(line), cx);
+            self.new_chat_back(cx);
+        }
+        self.input_win = box_at.filter(|_| coming.is_none());
         // A status pinned to a node (its turn) shows only in that node's window.
         let (status, status_win) = match &self.source {
             Source::Live(l) => (
@@ -570,15 +584,9 @@ impl Workbench {
             self.scene.windows.iter().filter(of).count()
         };
         let (chats, own_chats) = (open(|w| w.is_chat()), open(|w| w.is_own_chat()));
-        // Looked up per item below: built once per sync, not searched per item per window.
-        let (mut turn_times, node_at) = match &self.source {
-            Source::Live(l) => (
-                l.turn_times(),
-                (l.model.nodes.iter().enumerate())
-                    .map(|(i, n)| (n.id, i))
-                    .collect::<HashMap<_, _>>(),
-            ),
-            Source::Fixture { turn_times, .. } => (turn_times.clone(), Default::default()),
+        let mut turn_times = match &self.source {
+            Source::Live(l) => l.turn_times(),
+            Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
         for v in window_views(&self.scene, &self.hidden) {
             let id = v.win.id;
@@ -589,12 +597,13 @@ impl Workbench {
                 .cursor
                 .filter(|(cw, _)| shown && *cw == id)
                 .map(|(_, i)| i);
-            let input = full.then(|| self.input.clone());
+            let has_box = self.input_win == Some(id);
+            let input = has_box.then(|| self.input.clone());
             // Its tile shows its name, not its kind's word: the user named it there.
             let named = self.live_ref().is_some_and(|l| match l.title_key.get(&id) {
                 Some(crate::derive::TitleKey::Chat(n) | crate::derive::TitleKey::Branch(n)) => {
-                    (node_at.get(n))
-                        .is_some_and(|&i| crate::derive::tab_name(&l.model.nodes[i]).is_some())
+                    (l.model.index_of(*n))
+                        .is_some_and(|i| crate::derive::tab_name(&l.model.nodes[i]).is_some())
                 }
                 Some(k) => l.ui.titles.contains_key(k),
                 None => false,
@@ -613,6 +622,7 @@ impl Workbench {
                 .as_ref()
                 .filter(|e| e.win() == id)
                 .map(|e| e.editor.clone());
+            let in_box = has_box && self.in_box;
             let perm_reply = self
                 .perm_reply
                 .as_ref()
@@ -642,6 +652,16 @@ impl Workbench {
                 }
                 _ => None,
             };
+            // A box that is left keeps naming what was picked in it.
+            let picked = match &v.win.body {
+                Body::Thread {
+                    composer: Composer::Full { model, .. },
+                    ..
+                } if !full && self.controls.chosen(line) => {
+                    Some(self.controls.names(line, self.own(id, model)))
+                }
+                _ => None,
+            };
             let can_close_chat = match v.win.is_chat() {
                 true => chats >= 2,
                 false => own_chats >= 2,
@@ -663,7 +683,7 @@ impl Workbench {
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
             // A box that is left keeps showing its words, as each window's own field does on the page.
-            let draft = (self.drafts.get(&line).filter(|_| !full))
+            let draft = (self.drafts.get(&line).filter(|_| !has_box))
                 .map(|d| d.text.as_str())
                 .filter(|t| !t.is_empty());
             let draft = draft.map(|t| gpui::SharedString::from(t.to_string()));
@@ -706,11 +726,10 @@ impl Workbench {
                     (Source::Live(l), Body::Thread { items, .. }) => Some(
                         (0..items.len())
                             .map(|i| {
-                                let Some(nid) = l.node_of_item.get(&(id, i)).copied() else {
+                                let Some(nid) = nodes[i] else {
                                     return Default::default();
                                 };
-                                let n = node_at.get(&nid).map(|&k| &l.model.nodes[k]);
-                                let Some(n) = n.or_else(|| l.model.message(nid)) else {
+                                let Some(n) = l.model.message(nid) else {
                                     return Default::default();
                                 };
                                 // One "edited" mark per reply, after its last words.
@@ -778,6 +797,10 @@ impl Workbench {
                     t.status = status;
                     changed = true;
                 }
+                if t.picked != picked {
+                    t.picked = picked;
+                    changed = true;
+                }
                 if t.composer_ui != composer_ui {
                     t.composer_ui = composer_ui;
                     changed = true;
@@ -802,6 +825,10 @@ impl Workbench {
                     != perm_reply.as_ref().map(Entity::entity_id)
                 {
                     t.perm_reply = perm_reply;
+                    changed = true;
+                }
+                if t.in_box != in_box {
+                    t.in_box = in_box;
                     changed = true;
                 }
                 if let Some(rm) = reply_meta

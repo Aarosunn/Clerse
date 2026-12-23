@@ -26,6 +26,11 @@ use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::terminal_text::shown;
 use crate::undo::{Entry, Placements, Surface, Token, Undo};
 
+/// A map by the daemon's ids, for what is built or read once per message on each frame of a reply:
+/// small whole numbers of our own, so the quick hash does.
+pub type IdMap<K, V> = HashMap<K, V, rustc_hash::FxBuildHasher>;
+pub type IdSet<K> = HashSet<K, rustc_hash::FxBuildHasher>;
+
 /// The CLI of an account and what the user calls who answers there. One that is not known (yet) is
 /// taken for Claude.
 fn driver_and_agent(account: Option<&Account>) -> (Driver, &str) {
@@ -184,18 +189,27 @@ pub struct Ticks {
     pub options: std::collections::BTreeSet<usize>,
     /// The user's own words, "Other\u{2026}".
     pub words: Option<String>,
+    /// Enter came with nothing ticked: the card says why nothing went out.
+    pub none: bool,
 }
 
-/// An entry of `answers` as one reads it: the label or words, or all of them.
-pub fn said_text(answer: &Value) -> Option<String> {
-    match answer {
-        Value::String(said) => Some(said.clone()),
-        Value::Array(all) => {
-            let all: Vec<_> = all.iter().filter_map(Value::as_str).collect();
-            (!all.is_empty()).then(|| all.join(", "))
-        }
-        _ => None,
+/// `answers` to `qs` as one reads them. The user's own words stand in quotes: a comma in them does not
+/// begin another answer.
+pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
+    let mut all = vec![];
+    for (question, said) in answers {
+        let q = qs.iter().find(|q| q.question == *question);
+        let own = |said: &str| q.is_some_and(|q| q.options.iter().all(|o| o.0 != said));
+        let said = match said {
+            Value::Array(several) => &several[..],
+            one => std::slice::from_ref(one),
+        };
+        all.extend(said.iter().filter_map(Value::as_str).map(|s| match own(s) {
+            true => format!("\u{201c}{s}\u{201d}"),
+            false => s.to_string(),
+        }));
     }
+    all.join(", ")
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
@@ -210,7 +224,7 @@ pub fn questions(req: &PermissionRequest) -> Vec<Question> {
 }
 
 /// The questions in a `question` call's input.
-fn questions_in(input: &Value) -> Vec<Question> {
+pub(crate) fn questions_in(input: &Value) -> Vec<Question> {
     let Some(list) = input.get("questions").and_then(Value::as_array) else {
         return vec![];
     };
@@ -324,13 +338,19 @@ pub struct Model {
     pub nodes_of: Option<ProjectId>,
     pub depth: Vec<usize>,
     /// Where messages were found in `nodes` ([`Model::index_of`]).
-    places: RefCell<HashMap<NodeId, usize>>,
+    places: RefCell<IdMap<NodeId, usize>>,
+    /// The threads of `nodes` when they were last asked for ([`Model::line_of`]).
+    threads: RefCell<Option<crate::derive::KeptThreads>>,
     pub selected: Option<NodeId>,
     /// The reply the selection just moved to by itself because its turn started (`follow_turn`):
     /// the view takes it (`Workbench::refresh`) and follows that reply's stream. A user move
     /// (`select`: j/k, a click) drops it, and moving onto a streaming reply never sets it, so
     /// that move only scrolls to the reply.
     pub followed: Option<NodeId>,
+    /// The selection was moved to this message because it was asked for: Up / Down, a card. The view
+    /// takes it and scrolls there. Any other move to another window only goes to that chat, which
+    /// stands as it was left.
+    pub named: Option<NodeId>,
     /// The chat closed last while the selection was in it: once it is gone the camera goes to the
     /// chat the selection went to. Closing any other chat leaves the camera where it is.
     pub left: Option<NodeId>,
@@ -342,8 +362,10 @@ pub struct Model {
     prev_mode: Mode,
     pub prompt: Input,
     pub path_input: Input,
-    /// Pending permission requests, oldest first; the front one is on screen.
+    /// Pending permission requests, oldest first ([`Model::front`]: the one the keys answer).
     pub permissions: Vec<PermissionRequest>,
+    /// The request whose card was clicked into: it has the keys of its chat until it is gone.
+    picked_card: Option<String>,
     /// Answered AskUserQuestion choice labels by `tool_use_id` (M38: "You chose: X").
     pub question_answers: HashMap<String, String>,
     /// AskUserQuestion: highlighted option, and answers so far (question → label).
@@ -413,8 +435,17 @@ pub struct Model {
     /// The `view.create`s of texts by another window that ours went over, until each is made;
     /// whether it is on its way.
     other_texts: Vec<(Call, bool)>,
-    /// What has to go out for those two.
+    /// What has to go out for those two, and for `again`.
     pub(crate) view_calls: Vec<Call>,
+    /// Values the user set that did not get to the daemon, or nobody knows (`state::lost`).
+    again: Vec<lost::Again>,
+    /// Other calls that got no answer, until a list tells whether they were done.
+    lost_clicks: Vec<lost::LostClick>,
+    /// Those that were not since the connection broke, and whether that is sure.
+    lost_said: Vec<(&'static str, bool)>,
+    /// Names of chats and branches the daemon refused, for their fields; whether it was the one in
+    /// the tab.
+    pub(crate) names_back: Vec<(NodeId, bool, String)>,
     /// Descriptions the owner wrote that the daemon has not confirmed; whether it has to go again.
     abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
     /// Bumped each time View content comes into `views` (a list, an update, an answer): every
@@ -509,6 +540,8 @@ pub struct Model {
     /// The user did something whose next words go in the text box: it takes the keys from any other
     /// field.
     pub(crate) keys_to_box: bool,
+    /// Windows on their way, one of which may have the text box already.
+    pub(crate) coming: coming::AllComing,
     /// Edits of a reply's shown text on their way, and those that did not arrive: for their editor
     /// ([`Model::shown_edit_back`]).
     shown_edits_out: Vec<(NodeId, String)>,
@@ -549,6 +582,8 @@ pub struct Model {
     pub timeout_secs: Option<u64>,
     /// The node a menu Open asked for, selected once its project has loaded.
     select_after_load: Option<NodeId>,
+    /// The project was opened at a chat, which is on screen wherever its camera was left.
+    pub opened_at_chat: bool,
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
@@ -621,9 +656,11 @@ impl Model {
             nodes: vec![],
             nodes_of: None,
             depth: vec![],
+            threads: Default::default(),
             places: RefCell::default(),
             selected: None,
             followed: None,
+            named: None,
             left: None,
             mode: Mode::Normal,
             view: View::Canvas,
@@ -632,6 +669,7 @@ impl Model {
             prompt: Input::default(),
             path_input: Input::default(),
             permissions: vec![],
+            picked_card: None,
             question_answers: HashMap::new(),
             option_cursor: 0,
             own_words: false,
@@ -682,6 +720,10 @@ impl Model {
             sent_words: HashMap::new(),
             clear_busy: false,
             cleared: vec![],
+            again: vec![],
+            lost_clicks: vec![],
+            lost_said: vec![],
+            names_back: vec![],
             files_answer: None,
             files_asked: None,
             desc_armed: None,
@@ -711,6 +753,7 @@ impl Model {
             asks_out: Vec::new(),
             lost_sends: Vec::new(),
             keys_to_box: false,
+            coming: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -720,6 +763,7 @@ impl Model {
             left_selection: HashMap::new(),
             timeout_secs: None,
             select_after_load: None,
+            opened_at_chat: false,
             menu_list_pending: false,
             subscribed: None,
             pick_folder: false,
@@ -983,20 +1027,51 @@ impl Model {
         self.commands_rev = self.commands_rev.wrapping_add(1);
     }
 
-    /// Request id of the permission on screen: the oldest one whose card is drawn, i.e. in the
-    /// current project, on a loaded node, in a chat on the canvas. Only this one takes keys.
-    /// Requests for other projects, closed chats or nodes not loaded only count in the inbox
-    /// badge and are answered in the Hub (review-p4 high 1).
-    pub fn front_request(&self) -> Option<&str> {
-        self.front().map(|p| p.request_id.as_str())
-    }
-
-    pub fn front(&self) -> Option<&PermissionRequest> {
-        self.permissions.iter().find(|p| {
+    /// The requests whose cards are drawn, the oldest first: in the current project, on a loaded
+    /// node, in a chat on the canvas. Those for other projects, closed chats or nodes not loaded only
+    /// count in the inbox badge and are answered in the Hub (review-p4 high 1).
+    fn drawn_requests(&self) -> impl Iterator<Item = &PermissionRequest> {
+        self.permissions.iter().filter(|p| {
             Some(p.project_id) == self.project
                 && self.index_of(p.node_id).is_some()
                 && !self.is_off_canvas(p.node_id)
         })
+    }
+
+    /// The request that waits longest of those with a card, in whichever chat.
+    pub fn oldest_request(&self) -> Option<&PermissionRequest> {
+        self.drawn_requests().next()
+    }
+
+    pub fn front_request(&self) -> Option<&str> {
+        self.front().map(|p| p.request_id.as_str())
+    }
+
+    /// The request the keys answer, whose card is drawn so: of the selected chat, the one whose card
+    /// was clicked into, else the oldest. `None`: that chat waits for nothing, and no key answers.
+    pub fn front(&self) -> Option<&PermissionRequest> {
+        let at = self.live_selected()?;
+        let here = |p: &&PermissionRequest| p.node_id == at || self.same_window(at, p.node_id);
+        let mut waits = self.drawn_requests().filter(here);
+        let oldest = waits.next()?;
+        let picked = |p: &&PermissionRequest| self.picked_card.as_ref() == Some(&p.request_id);
+        if picked(&oldest) {
+            return Some(oldest);
+        }
+        Some(waits.find(picked).unwrap_or(oldest))
+    }
+
+    /// How far the card of request `id` is: the row of its cursor, its answers and its ticks.
+    pub fn half_given(&self, id: &str) -> (usize, &Map<String, Value>, &Ticks) {
+        static NONE: std::sync::LazyLock<(Map<String, Value>, Ticks)> =
+            std::sync::LazyLock::new(Default::default);
+        if self.answers_of.as_deref() == Some(id) {
+            return (self.option_cursor, &self.answers, &self.ticked);
+        }
+        match self.answers_kept.get(id) {
+            Some((cursor, answers, ticks)) => (*cursor, answers, ticks),
+            None => (0, &NONE.0, &NONE.1),
+        }
     }
 
     // ---------- reading ----------
@@ -1008,20 +1083,26 @@ impl Model {
 
     /// Message `id`, of a chat or of an agent's own.
     pub fn message(&self, id: NodeId) -> Option<&Node> {
-        self.messages().find(|n| n.id == id)
+        // (The place looked up, not found: an agent's message is not searched for among the others.)
+        (self.kept_place(id).map(|i| &self.nodes[i]))
+            .or_else(|| self.agent_chats.nodes().find(|n| n.id == id))
+            .or_else(|| self.index_of(id).map(|i| &self.nodes[i]))
     }
 
     /// Where message `id` is in `nodes`. Each window asks on each derive, so the places are kept; one
     /// counts only while that message still stands there.
     pub fn index_of(&self, id: NodeId) -> Option<usize> {
-        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
-        let kept = self.places.borrow().get(&id).copied().filter(stands);
-        kept.or_else(|| {
+        self.kept_place(id).or_else(|| {
             let at = self.nodes.iter().position(|n| n.id == id)?;
             let places = self.nodes.iter().enumerate().map(|(i, n)| (n.id, i));
             *self.places.borrow_mut() = places.collect();
             Some(at)
         })
+    }
+
+    fn kept_place(&self, id: NodeId) -> Option<usize> {
+        let stands = |i: &usize| self.nodes.get(*i).is_some_and(|n| n.id == id);
+        self.places.borrow().get(&id).copied().filter(stands)
     }
 
     pub fn selected_index(&self) -> Option<usize> {
@@ -1119,16 +1200,19 @@ mod answer;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
+pub(crate) mod coming;
 mod daemon;
 mod folder;
 mod heard;
 mod keys;
 pub mod looks;
+mod lost;
 mod nav;
 pub mod no_daemon;
 mod notes;
 mod picked_mode;
 mod send;
+pub(crate) use send::inherited_options;
 pub mod shells;
 pub mod side_windows;
 mod start;

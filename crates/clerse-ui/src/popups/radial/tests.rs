@@ -1,5 +1,6 @@
 use super::*;
 use crate::canvas::scene::{Link, LinkKind};
+use crate::state::IdMap;
 
 fn link(from: WinId, to: WinId) -> Link {
     Link {
@@ -143,14 +144,14 @@ fn aside(id: i64) -> Aside {
 }
 
 /// Chat 1 (user 1 -> assistant 2) with a branch window 3 off reply 2; nodes to windows.
-fn badge_model() -> (Model, HashMap<NodeId, WinId>) {
+fn badge_model() -> (Model, IdMap<NodeId, WinId>) {
     let mut m = Model::new("/w");
     m.nodes = vec![
         node(1, None, Role::User),
         node(2, Some(1), Role::Assistant),
         node(3, Some(2), Role::User),
     ];
-    (m, [(1, 1), (2, 1), (3, 3)].into())
+    (m, [(1, 1), (2, 1), (3, 3)].into_iter().collect())
 }
 
 fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {

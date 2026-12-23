@@ -29,7 +29,7 @@ impl Side {
 pub struct Chip {
     pub kind: SideKind,
     pub text: String,
-    /// One asks or is stuck.
+    /// One asks or is stuck, or failed and none goes on.
     pub hot: bool,
     pub running: bool,
     /// Its list is open.
@@ -103,8 +103,8 @@ pub struct Entry {
     pub now: String,
     /// "8 tools \u{b7} 12m".
     pub nums: String,
-    /// How long an agent has run, in whole minutes, at least 1.
-    pub mins: i64,
+    /// How long an agent has run, in seconds.
+    pub secs: i64,
     /// A shell that runs, since then (unix ms): its time goes after `now` as it is drawn.
     pub since: Option<i64>,
     /// A shell that failed, and whose output was not looked at since.
@@ -194,20 +194,23 @@ pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
     let n = |f: &dyn Fn(SideMark) -> bool| of.iter().filter(|e| f(e.mark)).count();
     let asks = n(&|m| m == SideMark::Asks);
     let stuck = n(&|m| m == SideMark::Stuck);
+    let going = n(&unfinished);
+    let failed = n(&|m| m == SideMark::Failed);
     let w = words(kind);
     let text = match of.len() {
         0 => return None,
         _ if asks == 1 => "1 needs permission".into(),
         _ if asks > 1 => format!("{asks} need permission"),
         _ if stuck > 0 => format!("{stuck} stuck"),
-        1 if n(&unfinished) > 0 => format!("1 {}", w.one),
-        all if n(&unfinished) > 0 => format!("{all} {}", w.many),
+        1 if going > 0 => format!("1 {}", w.one),
+        all if going > 0 => format!("{all} {}", w.many),
+        _ if failed > 0 => format!("{failed} failed"),
         all => format!("{all} done"),
     };
     Some(Chip {
         kind,
         text,
-        hot: asks + stuck > 0,
+        hot: asks + stuck > 0 || (going == 0 && failed > 0),
         running: n(&|m| m == SideMark::Running) > 0,
         open,
     })
@@ -227,7 +230,16 @@ pub fn badge(kind: SideKind, of: &[Entry]) -> Option<(String, bool)> {
     }
 }
 
-/// The line over the list: "2 running \u{b7} 12m", the minutes of the longest. Shells say their time
+/// How long an agent ran: whole minutes, or the seconds of one that ended sooner. One that goes on
+/// says at least 1 minute: it is not drawn again every second.
+pub fn ran_for(secs: i64, going: bool) -> String {
+    match secs.max(0) {
+        secs @ 0..60 if !going => format!("{secs}s"),
+        secs => format!("{}m", (secs / 60).max(1)),
+    }
+}
+
+/// The line over the list: "2 running \u{b7} 12m", the time of the longest. Shells say their time
 /// one by one.
 pub fn note(kind: SideKind, of: &[Entry]) -> String {
     let going = of.iter().filter(|e| unfinished(e.mark)).count();
@@ -239,13 +251,18 @@ pub fn note(kind: SideKind, of: &[Entry]) -> String {
     }
     let longest = |f: &dyn Fn(&Entry) -> bool| {
         (of.iter().filter(|e| f(e)))
-            .map(|e| e.mins)
+            .map(|e| e.secs)
             .max()
-            .unwrap_or(1)
+            .unwrap_or(0)
     };
-    match going {
-        0 => format!("All finished \u{b7} {}m", longest(&|_| true)),
-        n => format!("{n} running \u{b7} {}m", longest(&|e| unfinished(e.mark))),
+    if going > 0 {
+        let ran = ran_for(longest(&|e| unfinished(e.mark)), true);
+        return format!("{going} running \u{b7} {ran}");
+    }
+    let ran = ran_for(longest(&|_| true), false);
+    match of.iter().filter(|e| e.mark == SideMark::Failed).count() {
+        0 => format!("All finished \u{b7} {ran}"),
+        n => format!("{n} failed \u{b7} {ran}"),
     }
 }
 
@@ -271,7 +288,7 @@ pub fn side_win(kind: SideKind, id: SideId) -> WinId {
 mod tests {
     use super::*;
 
-    fn entry(id: SideId, mark: SideMark, mins: i64) -> Entry {
+    fn entry(id: SideId, mark: SideMark, secs: i64) -> Entry {
         Entry {
             id,
             depth: 0,
@@ -280,7 +297,7 @@ mod tests {
             whose: None,
             now: String::new(),
             nums: String::new(),
-            mins,
+            secs,
             since: None,
             unseen: false,
         }
@@ -288,7 +305,7 @@ mod tests {
 
     fn of(marks: &[SideMark]) -> Vec<Entry> {
         (marks.iter().enumerate())
-            .map(|(i, m)| entry(i as SideId, *m, 1 + i as i64))
+            .map(|(i, m)| entry(i as SideId, *m, 60 * (1 + i as i64)))
             .collect()
     }
 
@@ -308,7 +325,9 @@ mod tests {
         assert_eq!(says(&[Stuck, Done]), is("1 stuck", true, false));
         assert_eq!(says(&[Running]), is("1 agent", false, true));
         assert_eq!(says(&[Running, Done, Failed]), is("3 agents", false, true));
-        assert_eq!(says(&[Done, Failed]), is("2 done", false, false));
+        assert_eq!(says(&[Done, Failed]), is("1 failed", true, false));
+        assert_eq!(says(&[Failed, Stuck]), is("1 stuck", true, false));
+        assert_eq!(says(&[Done, Stopped]), is("2 done", false, false));
     }
 
     #[test]
@@ -316,10 +335,26 @@ mod tests {
         use SideMark::*;
         let says = |marks: &[SideMark]| note(SideKind::Agents, &of(marks));
         assert_eq!(says(&[Running, Stuck, Done]), "2 running \u{b7} 2m");
-        assert_eq!(says(&[Done, Failed]), "All finished \u{b7} 2m");
+        assert_eq!(says(&[Done, Stopped]), "All finished \u{b7} 2m");
+        assert_eq!(says(&[Done, Failed]), "1 failed \u{b7} 2m");
         let says = |marks: &[SideMark]| note(SideKind::Shells, &of(marks));
         assert_eq!(says(&[Running, Running, Done]), "2 running");
         assert_eq!(says(&[Done]), "None running");
+    }
+
+    #[test]
+    fn an_agent_that_ended_within_a_minute_says_its_seconds() {
+        for (secs, going, says) in [
+            (3, false, "3s"),
+            (59, false, "59s"),
+            (60, false, "1m"),
+            (754, false, "12m"),
+            (-5, false, "0s"),
+            (3, true, "1m"),
+            (754, true, "12m"),
+        ] {
+            assert_eq!(ran_for(secs, going), says, "{secs} {going}");
+        }
     }
 
     #[test]

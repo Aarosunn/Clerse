@@ -3,8 +3,6 @@
 
 use gpui::{AnyElement, Context, Entity, IntoElement, Subscription, Window, div, prelude::*};
 
-use clerse_theme::tokens::u;
-
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::scene::Body;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
@@ -26,6 +24,17 @@ impl ThreadWindow {
     /// The focus handle of the note editor.
     pub fn note_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
         Some(self.note.as_ref()?.editor.read(cx).focus.clone())
+    }
+
+    /// What was typed before the note was there; the caret is behind it.
+    pub fn fill_note(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(s) = &mut self.note {
+            s.unsaved = true;
+            s.editor.update(cx, |e, cx| {
+                e.fill(text);
+                cx.notify();
+            });
+        }
     }
 
     /// Whether this window's note editor (or its progress step input) has the keyboard.
@@ -101,15 +110,15 @@ impl ThreadWindow {
         }
     }
 
-    /// The note card's body: the editor in a scrolling page with the artifact's padding.
+    /// The note card's body: the editor, all of it (its padding and the room below the text too).
     pub(super) fn note_body(&self) -> AnyElement {
         div()
             .id(("note", self.win.id as usize))
             .size_full()
+            .flex()
+            .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .px(u(16.))
-            .py(u(14.))
             .children(self.note.as_ref().map(|s| s.editor.clone()))
             .into_any_element()
     }

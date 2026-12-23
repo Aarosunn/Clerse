@@ -178,6 +178,76 @@ fn control_response_parses_success_and_error() {
     );
 }
 
+/// The lines of a `/compact` and of one the CLI made by itself (recorded, CLI 2.1.356).
+#[test]
+fn a_compaction_says_that_it_runs_and_what_came_of_it() {
+    let status = |rest: &str| {
+        let line = format!(r#"{{"type":"system","subtype":"status","session_id":"s",{rest}}}"#);
+        parse_line(&line)
+    };
+    let told = |now| vec![CliEvent::Compacting(now)];
+    assert_eq!(
+        status(r#""status":"compacting","compact_output_chars":0"#),
+        told(Compacting::Began)
+    );
+    let unsized_done = Compacting::Done {
+        before: None,
+        after: None,
+    };
+    assert_eq!(
+        status(r#""status":null,"compact_result":"success""#),
+        told(unsized_done)
+    );
+    assert_eq!(
+        status(r#""status":null,"compact_result":"failed","compact_error":"too_few_groups""#),
+        told(Compacting::Failed)
+    );
+    assert_eq!(status(r#""status":null,"compact_result":"brand_new""#), []);
+    assert_eq!(status(r#""status":null,"compact_result":7"#), []);
+    let boundary = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":67590,"post_tokens":17679,"duration_ms":13397}}"#;
+    assert_eq!(
+        parse_line(boundary),
+        told(Compacting::Done {
+            before: Some(67_590),
+            after: Some(17_679),
+        })
+    );
+    // Without its sizes it happened all the same.
+    assert_eq!(
+        parse_line(r#"{"type":"system","subtype":"compact_boundary"}"#),
+        told(unsized_done)
+    );
+}
+
+#[test]
+fn what_a_call_read_and_wrote_fills_the_window() {
+    let filled = |line: &str| {
+        let mut said = parse_line(line).into_iter();
+        said.find_map(|e| match e {
+            CliEvent::Filled(n) => Some(n),
+            _ => None,
+        })
+    };
+    let usage = r#"{"input_tokens":2,"cache_read_input_tokens":21055,"cache_creation_input_tokens":3197,"output_tokens":306}"#;
+    let delta = |usage: &str| {
+        filled(&format!(
+            r#"{{"type":"stream_event","event":{{"type":"message_delta","usage":{usage}}}}}"#
+        ))
+    };
+    assert_eq!(delta(usage), Some(24_560));
+    let whole = |usage: &str, parent: &str| {
+        filled(&format!(
+            r#"{{"type":"assistant","parent_tool_use_id":{parent},"message":{{"content":[],"usage":{usage}}}}}"#
+        ))
+    };
+    assert_eq!(whole(usage, "null"), Some(24_560));
+    assert_eq!(whole(usage, r#""t1""#), None, "an agent has its own window");
+    let zeros = r#"{"input_tokens":0,"output_tokens":0}"#;
+    assert_eq!(whole(zeros, "null"), None, "the CLI wrote that line");
+    assert_eq!(delta(r#"{"output_tokens":306}"#), None);
+    assert_eq!(delta("null"), None);
+}
+
 #[test]
 fn junk_and_unknown_lines_are_ignored() {
     assert_eq!(parse_line("not json"), vec![]);

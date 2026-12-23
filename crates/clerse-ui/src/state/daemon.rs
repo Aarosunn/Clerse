@@ -1,6 +1,7 @@
 //! Daemon traffic into the model: connection, responses (`on_response`) and events (`apply`).
 
 use super::*;
+use lost::Of;
 
 /// The connection is back, the workspace takes long.
 pub(super) const READING: &str = "reading the chats again…";
@@ -45,6 +46,11 @@ impl Model {
                 tz_offset_min: self.tz_offset_min(),
             });
         }
+        for call in self.lists_of_lost() {
+            if !calls.contains(&call) {
+                calls.push(call);
+            }
+        }
         calls
     }
 
@@ -74,6 +80,13 @@ impl Model {
     pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
+        self.lost_said.clear();
+        // A change of the canvas that was on its way goes on top of what the daemon has then.
+        // Not where the camera was alone: another window's look at it stands.
+        if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
+            self.layout_refused |=
+                (&own.windows, &own.sections) != (&stored.windows, &stored.sections);
+        }
         self.layout_old = self.layout.is_some();
         // A description Claude was writing is not coming (the daemon's answer died with the socket).
         self.describing.clear();
@@ -120,17 +133,26 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // The daemon re-sends pending permissions on the next events.subscribe.
-        let front = self.front_request().map(str::to_string);
+        let unsent = self.menu.held_answers();
         for req in std::mem::take(&mut self.permissions) {
-            self.give_words_back(&req, front.as_ref() == Some(&req.request_id));
+            self.give_words_back(&req);
+        }
+        if let Some(unsent) = unsent {
+            self.notice(format!("connection lost — not sent: {unsent}"));
         }
         self.reset_question();
+        self.picked_card = None;
         self.answers_kept.clear();
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
         self.leave_modal();
         self.shell_ask = None;
         self.drop_folder_asks();
+    }
+
+    fn set_allow_rules(&mut self, rules: Vec<clerse_protocol::AllowRule>) {
+        menu_live::rules_changed(&mut self.menu, &self.allow_rules, &rules);
+        self.allow_rules = rules;
     }
 
     /// There is no daemon, for so long that the user is told.
@@ -153,6 +175,7 @@ impl Model {
     ///
     /// [`Undo::tokens_for`]: crate::undo::Undo::tokens_for
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
+        self.sending(calls);
         // Turns on their way until answered or failed (`turn_answered`).
         for c in calls {
             if let Call::AsideAsk { node_id, .. } = c {
@@ -201,13 +224,21 @@ impl Model {
     /// Request `req` (`call`) got no answer and never will: the socket closed with it in flight.
     /// An undo or redo step it was may or may not have happened, so its entry leaves the stack
     /// until the daemon's lists tell ([`Undo::lost`]). So may what it was to start: a list tells too
-    /// ([`Self::settle_lost_sends`], [`Self::settle_lost_asks`]). Anything else is a failed send.
+    /// ([`Self::settle_lost_sends`], [`Self::settle_lost_asks`]). A value that was set goes out again
+    /// (`state::lost`). Anything else is a failed send.
     /// (`on_answer`'s refusals settle before calling [`Model::on_send_failed`] themselves: never
     /// this, so nothing settles twice.)
     ///
     /// [`Undo::lost`]: crate::undo::Undo::lost
     pub fn on_lost(&mut self, req: u64, call: &Call) {
+        let entry = self.undo.entry_of(req);
+        if self.goes_again(call, entry) {
+            self.undo.goes_again(req);
+            return self.set_again(call, entry);
+        }
         self.undo.lost(req);
+        self.lost_click(call);
+        self.path_back(call);
         match self.turn_answered(call) {
             Some(out) => (self.lost_sends).push((
                 TurnOut {
@@ -235,6 +266,9 @@ impl Model {
                 continue;
             };
             let Some(message) = nodes.iter().find(|n| out.made(from, &call, n)).cloned() else {
+                if let Call::TurnResend { prompt: None, .. } = call {
+                    self.not_done("ask again", true);
+                }
                 self.on_send_failed(&call);
                 continue;
             };
@@ -274,15 +308,25 @@ impl Model {
 
     /// Writing `call` (undo `token`) failed: the daemon never got it, so the undo entry it
     /// carried leaves the stack, an action's included ([`Undo::unwritten`]); then it is a failed
-    /// send.
+    /// send. True: it goes out once there is a daemon (`state::lost`), and its entry stays.
     ///
     /// [`Undo::unwritten`]: crate::undo::Undo::unwritten
-    pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) {
+    pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) -> bool {
+        let entry = token.and_then(|t| self.undo.entry_waiting(t));
+        if self.goes_again(call, entry) {
+            if let Some(t) = token {
+                self.undo.waits_again(t);
+            }
+            self.set_again(call, entry);
+            return true;
+        }
         if let Some(t) = token {
             self.undo.unwritten(t);
         }
         self.turn_answered(call);
+        self.path_back(call);
         self.on_send_failed(call);
+        false
     }
 
     /// A call never reached the daemon (write failed, or the socket closed with
@@ -315,6 +359,7 @@ impl Model {
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
+                ..
             } if self.resend.is_some()
                 || !self.prompt.text.is_empty()
                 || !(self.live_selected()).is_some_and(|s| self.same_window(s, *node_id)) =>
@@ -324,6 +369,7 @@ impl Model {
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
+                ..
             } => {
                 self.prompt.set(prompt);
                 self.resend = Some(*node_id);
@@ -339,7 +385,9 @@ impl Model {
                 }
             }
             Call::BranchCreate { .. } => {
-                self.first_message_back();
+                if !self.new_refused(call) {
+                    self.first_message_back();
+                }
                 self.first_mode_moves();
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
@@ -373,7 +421,13 @@ impl Model {
                 item: Some(item),
                 ..
             } => self.not_saved(*view_id, item.text.as_deref().unwrap_or_default()),
-            Call::ViewCreate { .. } => self.other_text_answered(call, false),
+            Call::ViewCreate { .. } => {
+                self.new_refused(call);
+                self.other_text_answered(call, false)
+            }
+            Call::AsideBranch { .. } => {
+                self.new_refused(call);
+            }
             Call::ChatUpdate {
                 node_id,
                 description: Some(text),
@@ -399,6 +453,7 @@ impl Model {
     /// Subscribe to and load project `id`.
     pub(crate) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
         if self.project != Some(id) {
+            self.coming.leave();
             // The status said something about where we were: the workspace we leave (e.g.
             // "redid delete branch"), or there being none yet.
             self.status.clear();
@@ -441,11 +496,12 @@ impl Model {
         }
         // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
+        self.opened_at_chat = false;
         self.project = Some(id);
         self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
         // A request already pending for this project takes the keys now that its card shows.
-        if self.front().is_some() {
+        if self.oldest_request().is_some() {
             self.enter_modal();
         } else {
             self.leave_modal();
@@ -490,9 +546,16 @@ impl Model {
         let carried = self.undo.answered(req, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
+        self.answered_all(call, ok, next)
+    }
+
+    /// What every answer has at its end: `next` with what has to go out for texts and values.
+    fn answered_all(&mut self, call: &Call, ok: bool, mut next: Vec<Call>) -> Vec<Call> {
         if ok {
             self.settle_lost_steps(call);
+            self.tell_lost_clicks(call);
         }
+        next.append(&mut self.view_calls);
         next
     }
 
@@ -568,10 +631,7 @@ impl Model {
         let carried = self.undo.answered_unsent(call, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
-        if ok {
-            self.settle_lost_steps(call);
-        }
-        next
+        self.answered_all(call, ok, next)
     }
 
     /// The daemon answered `call`, a `node.list`, and the connection has read the nodes already
@@ -582,8 +642,7 @@ impl Model {
         };
         self.undo.answered(req, false);
         let next = self.list_nodes(*project_id, nodes);
-        self.settle_lost_steps(call);
-        next
+        self.answered_all(call, true, next)
     }
 
     /// These are the nodes of a project now: of the open one, or of another for the menu.
@@ -593,8 +652,14 @@ impl Model {
             // From before this connection. The nodes tell until the next change.
             self.activity.remove(&project_id);
         }
+        let listed: HashSet<NodeId> = match self.again.is_empty() {
+            true => HashSet::new(),
+            false => nodes.iter().map(|n| n.id).collect(),
+        };
+        let listed = |of: &Of| matches!(of, Of::Chat(id, _) if listed.contains(id));
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
+            self.heard_of(listed);
             self.settle_lost_sends(project_id);
             self.read_agents(project_id);
             return vec![];
@@ -607,6 +672,7 @@ impl Model {
         };
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
+        self.heard_of(listed);
         self.reorder();
         if opened {
             calls.extend(self.context_of_windows());
@@ -618,6 +684,7 @@ impl Model {
         }
         self.read_agents(project_id);
         if let Some(n) = self.select_after_load.take() {
+            self.opened_at_chat = true;
             calls.extend(self.open_node(n));
             // If a card has the keys, it is the one on screen (y / a / n answer it).
             self.show_front();
@@ -702,14 +769,6 @@ impl Model {
         }
         let value = match result {
             Ok(v) => v,
-            // The name field's add, refused for its name (taken, empty, too long): a quiet no-op,
-            // as menu.js ignores a name the list has.
-            Err(e)
-                if matches!(call, Call::CollectionAdd { .. })
-                    && matches!(e.code, ErrorCode::AlreadyExists | ErrorCode::BadRequest) =>
-            {
-                return vec![];
-            }
             // The form that sent it says why and keeps what was typed.
             Err(e)
                 if matches!(call, Call::AccountAdd { .. })
@@ -760,6 +819,7 @@ impl Model {
                 if e.code == ErrorCode::FolderQuestion
                     && let Some(calls) = self.keep_for_folder(call) =>
             {
+                self.new_refused(call);
                 return calls;
             }
             Err(e) => {
@@ -783,6 +843,7 @@ impl Model {
                 // A refused delete / close / move: what the Hub moved for it goes back (its
                 // undo entry left above).
                 self.hub_refused(call);
+                self.set_refused(call);
                 // Don't lose a prompt the daemon refused (e.g. `busy`).
                 self.on_send_failed(call);
                 match call {
@@ -805,6 +866,21 @@ impl Model {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
                     }
+                    // A refused name is in its field again.
+                    Call::CollectionAdd { name } => {
+                        let shows = self.view == View::Menu;
+                        menu_live::name_refused(&mut self.menu, name, shows);
+                    }
+                    Call::ChatUpdate {
+                        node_id,
+                        title: Some(name),
+                        tab_named,
+                        by: clerse_protocol::Author::Owner,
+                        ..
+                    } if !step && !name.is_empty() && e.code != ErrorCode::NotFound => {
+                        let tab = *tab_named == Some(true);
+                        self.names_back.push((*node_id, tab, name.clone()));
+                    }
                     // The View that spot waits for will never exist.
                     Call::ViewCreate { .. } => self.views_refused += 1,
                     _ => {}
@@ -812,9 +888,11 @@ impl Model {
                 return vec![];
             }
         };
+        self.set_answered(call);
         match call {
             Call::ProjectList { .. } => {
                 self.projects = parse(value).unwrap_or_default();
+                self.heard_of(|of| matches!(of, Of::Canvas(..)));
                 self.loaded = true;
                 let keep = self
                     .project
@@ -891,7 +969,10 @@ impl Model {
             // connection the `collections_updated` that follows, workspace open or not.
             Call::CollectionList {} => {
                 match parse(value) {
-                    Some(list) => self.collections = list,
+                    Some(list) => {
+                        self.collections = list;
+                        self.heard_of(|of| matches!(of, Of::Collection(_)));
+                    }
                     // Keep the list it had: an empty one would show every workspace as "—".
                     None => self.unread(call),
                 }
@@ -926,7 +1007,9 @@ impl Model {
                     } else if let Some(list) = self.menu_nodes.get_mut(&node.project_id)
                         && let Some(n) = list.iter_mut().find(|n| n.id == node.id)
                     {
+                        let id = node.id;
                         *n = node;
+                        self.heard_of(|of| matches!(of, Of::Chat(n, _) if *n == id));
                     }
                 }
                 vec![]
@@ -987,14 +1070,18 @@ impl Model {
             }
             // The btw is a branch now (or already was): jump to it. Its nodes arrive as events.
             Call::AsideBranch { .. } => {
-                if let Some(a) = parse::<Aside>(value)
-                    && Some(a.project_id) == self.project
-                {
-                    if let Some(id) = a.branch_node_id {
-                        self.select(Some(id));
+                if let Some(a) = parse::<Aside>(value) {
+                    let go = (a.branch_node_id).filter(|&id| {
+                        self.new_is_there(call, id).unwrap_or(true)
+                            && Some(a.project_id) == self.project
+                    });
+                    if go.is_some() {
+                        self.select(go);
                         self.status.clear();
                     }
-                    self.upsert_aside(a);
+                    if Some(a.project_id) == self.project {
+                        self.upsert_aside(a);
+                    }
                 }
                 vec![]
             }
@@ -1016,7 +1103,7 @@ impl Model {
             }
             Call::ViewList { project_id } if Some(*project_id) == self.project => {
                 self.list_views(parse(value).unwrap_or_default());
-                std::mem::take(&mut self.view_calls)
+                vec![]
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
                 self.other_text_answered(call, true);
@@ -1028,7 +1115,7 @@ impl Model {
                     }
                     self.upsert_view(v);
                 }
-                std::mem::take(&mut self.view_calls)
+                vec![]
             }
             Call::ViewDelete { view_id } => {
                 self.views.retain(|v| v.id != *view_id);
@@ -1101,7 +1188,9 @@ impl Model {
                     self.branch_made(&node);
                 }
                 let id = node.id;
-                let first = (self.first_message).take_if(|m| m.project == node.project_id);
+                let go = self.new_is_there(call, id);
+                let first =
+                    (self.first_message).take_if(|m| go.is_none() && m.project == node.project_id);
                 let turn = first.map(|m| {
                     self.first_mode_to(m.project, id);
                     Call::TurnSend {
@@ -1115,20 +1204,20 @@ impl Model {
                     // The workspace changed meanwhile; the message still goes to its chat.
                     return turn.map_or_else(Vec::new, |t| self.turn(t));
                 }
-                let beside = message_id.and_then(|m| self.index_of(m));
-                let text = beside.map(|i| self.nodes[i].content.text.clone());
                 self.upsert(node);
-                self.select(Some(id));
+                if go != Some(false) {
+                    self.select(Some(id));
+                }
                 if let Some(turn) = turn {
                     return self.turn(turn);
                 }
-                if let Some(text) = text {
-                    self.first_texts.push((id, text));
+                if go.is_none() {
                     self.focus_composer_over_card();
+                }
+                if message_id.is_some() {
                     self.status = "a new branch: change the message and send it (u undoes)".into();
                     self.scope_status(id);
                 } else {
-                    self.focus_composer_over_card();
                     self.status.clear();
                 }
                 self.first_mode_moves();
@@ -1170,7 +1259,10 @@ impl Model {
                 let Some(t) = parse::<TurnStarted>(value) else {
                     return vec![];
                 };
-                if let Call::TurnResend { node_id, prompt } = call {
+                if let Call::TurnResend {
+                    node_id, prompt, ..
+                } = call
+                {
                     let old = turn.and_then(|t| t.stood).unwrap_or(*node_id);
                     self.replaced_turn(&t.user_node, old, prompt.is_some());
                 }
@@ -1262,11 +1354,13 @@ impl Model {
             }
             Call::SettingsGet { key, .. } if key == "model" => {
                 self.model_name = value.as_str().map(str::to_string);
+                self.heard_of(|of| matches!(of, Of::Setting(k) if k == key));
                 vec![]
             }
             // Another project's snapshot, for the menu.
             Call::SettingsGet { scope, key } if scope == "global" && key == MENU_SETTINGS[0] => {
                 self.timeout_secs = value.as_u64();
+                self.heard_of(|of| matches!(of, Of::Setting(k) if k == key));
                 vec![]
             }
             Call::SettingsGet { scope, key } if scope == "global" && key == ON_TIMEOUT => {
@@ -1345,7 +1439,7 @@ impl Model {
             }
             Call::AllowRuleList {} => {
                 match parse(value) {
-                    Some(rules) => self.allow_rules = rules,
+                    Some(rules) => self.set_allow_rules(rules),
                     // Keep the list it had rather than show every rule gone.
                     None => self.unread(call),
                 }
@@ -1440,6 +1534,30 @@ impl Model {
                     if let Some(t) = c.thinking.get_mut(index) {
                         push_new(&mut t.text, &text, offset);
                     }
+                }
+            }
+            Event::ContextFill { node_id, tokens } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.content.context_tokens = Some(tokens);
+                }
+            }
+            Event::Compaction {
+                node_id,
+                index,
+                compaction,
+            } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.status = NodeStatus::Streaming;
+                    if compaction.finished_at.is_some() && !compaction.failed {
+                        n.content.context_tokens = None;
+                    }
+                    let known = &mut n.content.compactions;
+                    let at = index as usize;
+                    if at < known.len() {
+                        known[at] = compaction;
+                    } else if at == known.len() {
+                        known.push(compaction);
+                    } // else one before it was missed: `node_updated` has them all
                 }
             }
             Event::ToolUse {
@@ -1607,12 +1725,17 @@ impl Model {
             }
             Event::ProjectUpdated { project } => {
                 // A workspace changes in place (collection, archive).
-                self.projects.retain(|p| p.id != project.id);
+                let id = project.id;
+                self.projects.retain(|p| p.id != id);
                 self.projects.push(project);
                 self.projects.sort_by_key(|p| p.id);
+                self.heard_of(|of| matches!(of, Of::Canvas(p, _) if *p == id));
             }
-            Event::CollectionsUpdated { collections } => self.collections = collections,
-            Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
+            Event::CollectionsUpdated { collections } => {
+                self.collections = collections;
+                self.heard_of(|of| matches!(of, Of::Collection(_)));
+            }
+            Event::AllowRulesUpdated { rules } => self.set_allow_rules(rules),
             // It also lets go what waited for it, which has calls to send: `Live::on_incoming`.
             Event::FolderAnswered(_) => {}
             Event::UsageUpdated { usage } => {

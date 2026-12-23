@@ -1,6 +1,7 @@
 //! What the CLI is told for a turn: which session it goes on from, the history and the notes.
 
 use super::{Place, Request, check_effort, check_mode, check_model, check_prompt};
+use crate::data::store::Step;
 use crate::drivers::{Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::{Replay, Retry, Told, other_agents_last};
@@ -38,7 +39,21 @@ pub(crate) fn task_list_id(
     account: AccountId,
 ) -> Result<String, RpcError> {
     let context = app.store.context(node).map_err(internal)?;
-    let context = clear::epoch_suffix(&context, epoch);
+    task_list_after(app, &context, node, epoch, account)
+}
+
+/// [`task_list_id`] for who has read the messages down to `node` already ([`Store::context`], with
+/// `node` itself or without).
+///
+/// [`Store::context`]: crate::data::store::Store::context
+fn task_list_after(
+    app: &App,
+    context: &[Step],
+    node: NodeId,
+    epoch: u32,
+    account: AccountId,
+) -> Result<String, RpcError> {
+    let context = clear::epoch_suffix(context, epoch);
     let start = context.first().map_or(node, |s| s.id);
     let mut root = mode::window_head(&app.store, start)?;
     // A branch made at the epoch's first message has nothing before it: it goes by that message.
@@ -125,10 +140,14 @@ pub(super) fn plan(
     let (prompt, options) = if place.resend {
         let prompt = (asked.prompt.clone()).unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
-        let options = TurnOptions {
-            account_id: Some(target.account_id),
-            model: target.content.model.clone(),
-            effort: target.content.effort.clone(),
+        // All of the one or all of the other: a model means nothing to another account.
+        let options = match asked.options == TurnOptions::default() {
+            true => TurnOptions {
+                account_id: Some(target.account_id),
+                model: target.content.model.clone(),
+                effort: target.content.effort.clone(),
+            },
+            false => asked.options.clone(),
         };
         (prompt, options)
     } else {
@@ -148,9 +167,12 @@ pub(super) fn plan(
     let account = options.account_id.unwrap_or(target.account_id);
     let mode = match asked.new_window {
         Some(mode) => mode,
-        None => mode::for_account(&app.store, target.id, account)?,
+        None => match place.head {
+            Some(head) => mode::for_window(&app.store, head, account)?,
+            None => mode::for_account(&app.store, target.id, account)?,
+        },
     };
-    let task_list = task_list_id(app, target.id, epoch, account)?;
+    let task_list = task_list_after(app, &place.chain, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
     if let Some(why) = drivers::no_command(cli.driver, &prompt) {

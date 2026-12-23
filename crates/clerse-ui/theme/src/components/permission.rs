@@ -1,6 +1,7 @@
 //! The inline permission card: its options, timeout label, and the reply box.
 
 use super::*;
+use crate::tokens::DIM_OPACITY;
 use crate::{Icon, icon};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
@@ -13,14 +14,31 @@ pub fn perm_timeout_soon(seconds_left: u32) -> bool {
     seconds_left <= 10
 }
 
-/// The permission card's countdown label (M34, artifact `times out in Ns`).
-pub fn perm_timeout_label(seconds_left: u32) -> String {
-    format!("times out in {seconds_left}s")
+/// The permission card's countdown label (M34, artifact `times out in Ns`), after what answers it now
+/// when that is no key.
+pub fn perm_timeout_label(seconds_left: u32, keys: CardKeys) -> String {
+    let how = match keys {
+        CardKeys::Work => "",
+        CardKeys::InBox => "Esc for keys \u{b7} ",
+        CardKeys::Elsewhere => "click to answer \u{b7} ",
+    };
+    format!("{how}times out in {seconds_left}s")
+}
+
+/// What the keys on a request card do now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardKeys {
+    /// They answer it.
+    Work,
+    /// They are text: the caret is in the chat's text box.
+    InBox,
+    /// They answer another card, or none.
+    Elsewhere,
 }
 
 /// A permission card's keycap (UX page `.tperm-keys kbd`, `.tq kbd`): 20 px, the primary
 /// option's orange, the others dark.
-fn perm_kbd(key: SharedString, primary: bool) -> Div {
+fn perm_kbd(key: SharedString, primary: bool, off: bool) -> Div {
     let (bg, fg) = if primary {
         (MODE_REQUEST, MODE_REQUEST_TEXT)
     } else {
@@ -33,6 +51,7 @@ fn perm_kbd(key: SharedString, primary: bool) -> Div {
         .px(u(4.))
         .rounded(u(5.))
         .bg(color(bg))
+        .when(off, |d| d.opacity(DIM_OPACITY))
         .flex()
         .items_center()
         .justify_center()
@@ -43,12 +62,14 @@ fn perm_kbd(key: SharedString, primary: bool) -> Div {
 }
 
 /// Compact inline keycap + label button for a permission card (UX page `.tperm-keys button`):
-/// padded 3 8 3 3, the label 12.5 px; under the pointer a dark fill and cream text.
+/// padded 3 8 3 3, the label 12.5 px; under the pointer a dark fill and cream text. `off`: its key
+/// does nothing now, only the click.
 pub fn perm_key_button(
     id: impl Into<ElementId>,
     key: impl Into<SharedString>,
     label: impl Into<SharedString>,
     primary: bool,
+    off: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     div()
@@ -66,7 +87,7 @@ pub fn perm_key_button(
         .cursor_pointer()
         .hover(|s| s.bg(color_a(PERM_HOVER)))
         .on_click(on_click)
-        .child(perm_kbd(key.into(), primary))
+        .child(perm_kbd(key.into(), primary, off))
         .child(
             // It says what the answer covers: a long one wraps.
             text(TYPE_PERM_KEY, PERM_MUTED)
@@ -79,12 +100,13 @@ pub fn perm_key_button(
 
 /// One answer of a question card (UX page `.tq .tq-opts button`): a row with its number key,
 /// padded 5 9 5 5, 13.5 px; under the pointer a dark fill and cream text. `picked`: whether it is
-/// ticked, where several can be (a tick box, as in a task list).
+/// ticked, where several can be (a tick box, as in a task list). `off`: as in [`perm_key_button`].
 pub fn question_option(
     id: impl Into<ElementId>,
     key: impl Into<SharedString>,
     label: impl Into<SharedString>,
     primary: bool,
+    off: bool,
     picked: Option<bool>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -102,7 +124,7 @@ pub fn question_option(
         .cursor_pointer()
         .hover(|s| s.bg(color_a(PERM_HOVER)))
         .on_click(on_click)
-        .child(perm_kbd(key.into(), primary))
+        .child(perm_kbd(key.into(), primary, off))
         .children(picked.map(|on| super::markdown::task_box(on, TYPE_PERM)))
         .child(
             text(TYPE_PERM, QUESTION_OPTION)
@@ -123,7 +145,7 @@ pub fn question_field(key: impl Into<SharedString>, input: AnyElement) -> Div {
         .items_center()
         .gap(u(9.))
         .pl(u(5.))
-        .child(perm_kbd(key.into(), true))
+        .child(perm_kbd(key.into(), true, false))
         .child(
             div()
                 .flex_1()
@@ -325,7 +347,7 @@ pub fn perm_file(
 /// nobody waits for has none (`time_left` empty). A long question or answer wraps.
 pub fn question_card(
     question: &str,
-    several: bool,
+    several: Option<CardKeys>,
     time_left: &str,
     soon: bool,
     rows: Vec<AnyElement>,
@@ -350,8 +372,11 @@ pub fn question_card(
                         d.child(perm_time(time_left, soon).pt(u(PERM_TIME_DROP)))
                     }),
             )
-            .children(several.then(|| {
-                let hint = "Pick one or more: 1-9 or Space, then Enter";
+            .children(several.map(|keys| {
+                let hint = match keys {
+                    CardKeys::Work => "Pick one or more: 1-9 or Space, then Enter",
+                    CardKeys::InBox | CardKeys::Elsewhere => "Pick one or more, then done",
+                };
                 text(TYPE_PERM_KEY, PERM_MUTED).child(hint)
             }))
             .child(div().flex().flex_col().gap(u(3.)).children(rows)),

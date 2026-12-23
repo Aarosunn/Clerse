@@ -528,6 +528,7 @@ fn model_picker_demo() -> impl IntoElement {
             account(AgentLook::Codex, "Codex", &["GPT-5.6 Sol", "GPT-5.6 Terra"]),
         ],
         levels: ["Low", "Medium", "High", "Max"].map(Into::into).to_vec(),
+        model_rows: 3,
         level_rows: 4,
         account: Some(0),
         model: Some(0),
@@ -538,6 +539,7 @@ fn model_picker_demo() -> impl IntoElement {
         rows: std::sync::Arc::new(rows),
         shown: 1,
         cursor: PickAt::Level(1),
+        by_key: false,
     };
     model_picker(text(TYPE_LABEL, TEXT).child("Opus 5.5"), Some(view), None)
 }

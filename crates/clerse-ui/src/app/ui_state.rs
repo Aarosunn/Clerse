@@ -221,8 +221,8 @@ impl Controls {
         };
         let old = self.choice.get(&win);
         let chosen = match a {
-            UiAction::PickRow(at) => p.pick(at, &self.accounts, old),
-            UiAction::Choose => p.enter(&self.accounts, old),
+            UiAction::PickRow(at) => p.pick(at, old),
+            UiAction::Choose => p.enter(old),
             UiAction::Point(at) => return p.point(at),
             UiAction::Move(d) => return p.step(d),
             UiAction::Side(d) => return p.side(d),
@@ -245,12 +245,12 @@ impl Controls {
         if self.accounts == accounts {
             return;
         }
-        let old = std::mem::replace(&mut self.accounts, accounts.to_vec());
+        self.accounts = accounts.to_vec();
         if accounts.is_empty() && self.picker.is_some() {
             self.close();
         }
         if let (Some(p), Some((_, w))) = (&mut self.picker, self.open) {
-            p.follow(&old, accounts, self.choice.get(&w));
+            p.follow(accounts, self.choice.get(&w));
         }
     }
 
@@ -382,6 +382,15 @@ impl Controls {
             Hit::Point(at) => UiAction::Point(at),
             Hit::Dismiss => UiAction::Close,
         }
+    }
+
+    /// The model and the effort of thread `win`'s next message, as its box names them.
+    pub fn names(&self, win: WinId, own: Own) -> (String, String) {
+        let effort = self.choice.get(&win).and_then(|c| c.effort.as_deref());
+        (
+            self.model_label(win, own),
+            effort.map(effort_label).unwrap_or_default(),
+        )
     }
 
     /// Thread `win`'s composer.

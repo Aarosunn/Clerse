@@ -245,7 +245,7 @@ impl ThreadWindow {
                     })
                     .when_some(column, |d, c| d.w(u(c)))
                     // Its time keeps the room it has under a reply that shows.
-                    .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+                    .when(rows::time_of(&self.turn_times, i).is_some(), |d| {
                         let [_, below] = ui::hidden_reply_margins(after_bubble);
                         d.mb(u(below + turn_time_room(big).0))
                     })
@@ -276,6 +276,7 @@ impl ThreadWindow {
             | Item::Failed { .. }
             | Item::Woken(_)
             | Item::NowOn(_)
+            | Item::Compacted(_)
             | Item::ShellEnded { .. }
             | Item::ShellRights { .. }
             | Item::AgentRights { .. } => {
@@ -310,13 +311,14 @@ impl ThreadWindow {
                                 key,
                                 label.clone(),
                                 k == 0,
+                                false,
                                 None,
                                 click,
                             ))
                             .into_any_element()
                     })
                     .collect();
-                ui::question_card(question, false, "", false, rows).into_any_element()
+                ui::question_card(question, None, "", false, rows).into_any_element()
             }
             Item::Folder(f, later) => {
                 use clerse_protocol::{
@@ -360,10 +362,9 @@ impl ThreadWindow {
             }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key. Only
-                // the front card, which has the cursor, has the open field of "Other…", the last
-                // row with a number.
-                let has_cursor = p.options.iter().any(|o| o.primary);
-                let field = (self.perm_reply.as_ref()).filter(|_| has_cursor);
+                // the card with the keys has the open field of "Other…", the last row with a number.
+                let field = (self.perm_reply.as_ref()).filter(|_| p.active);
+                let keys = self.card_keys(p);
                 let other = p.options.iter().rposition(|o| o.key.parse::<u32>().is_ok());
                 let rows = p
                     .options
@@ -384,6 +385,7 @@ impl ThreadWindow {
                             o.key.clone(),
                             o.label.clone(),
                             primary,
+                            !p.active,
                             o.picked,
                             move |e, w, cx| {
                                 if let Some((_, f)) = &on {
@@ -400,8 +402,8 @@ impl ThreadWindow {
                     .collect();
                 ui::question_card(
                     &p.title,
-                    p.takes_several(),
-                    &ui::perm_timeout_label(p.seconds_left),
+                    p.takes_several().then_some(keys),
+                    &ui::perm_timeout_label(p.seconds_left, keys),
                     ui::perm_timeout_soon(p.seconds_left),
                     rows,
                 )
@@ -409,10 +411,11 @@ impl ThreadWindow {
             }
             Item::Permission(p) => {
                 let command = if p.whole { "" } else { &p.command };
+                let time_left = ui::perm_timeout_label(p.seconds_left, self.card_keys(p));
                 let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, i)));
                 let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
-                // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
-                // through the same grace period and "card on screen" rule as the keyboard.
+                // A click on a decision is its key (`WinEvent::Decide`), for this card whichever one
+                // the keyboard answers.
                 let buttons = p
                     .options
                     .iter()
@@ -425,6 +428,7 @@ impl ThreadWindow {
                                 o.key.clone(),
                                 o.label.clone(),
                                 primary,
+                                !p.active,
                                 |_, _, _| {},
                             )
                             .into_any_element();
@@ -437,12 +441,14 @@ impl ThreadWindow {
                                 o.key.clone(),
                                 o.label.clone(),
                                 primary,
+                                !p.active,
                                 self.emit_click(WinEvent::Decide(id, i, key)),
                             ))
                             .into_any_element()
                     })
                     .collect();
                 if let Some(input) = &self.perm_reply
+                    && p.active
                     && p.options.iter().any(|o| o.key == "r")
                 {
                     let on_back = self.on_event.clone();
@@ -450,7 +456,7 @@ impl ThreadWindow {
                     ui::permission_card_reply(
                         &p.title,
                         command,
-                        &ui::perm_timeout_label(p.seconds_left),
+                        &time_left,
                         ui::perm_timeout_soon(p.seconds_left),
                         facts,
                         input.clone().into_any_element(),
@@ -462,7 +468,7 @@ impl ThreadWindow {
                     ui::permission_card_with_soon(
                         &p.title,
                         command,
-                        &ui::perm_timeout_label(p.seconds_left),
+                        &time_left,
                         ui::perm_timeout_soon(p.seconds_left),
                         buttons,
                         facts,
@@ -472,6 +478,9 @@ impl ThreadWindow {
             }
         };
         let mut main = div().relative().child(content);
+        if matches!(it, Item::Permission(_)) {
+            main = main.child(self.card_probe(i));
+        }
         // A request card sits in the text column, 19 px in (UX page `.tperm`).
         main = match column {
             Some(c) => main.w(u(c)).flex_none(),
@@ -489,7 +498,7 @@ impl ThreadWindow {
                     .child(probe(&self.anchors, Anchor::Msg(id, i))),
             );
         }
-        if let Some(t) = self.turn_times.iter().find(|t| t.item == i) {
+        if let Some(t) = rows::time_of(&self.turn_times, i) {
             let hover = match self.rows.ids().get(i).copied() {
                 Some(k) if self.hover.shown() == Some(k) => TurnHover::On,
                 Some(k) if self.hover.leaving() == Some(k) => TurnHover::Leaving,
@@ -559,7 +568,7 @@ impl ThreadWindow {
                 |d| d.mt(u(PERM_UNDER_TOOL - item_gap(big))),
             )
             // A finished turn's time keeps its room under the reply.
-            .when(self.turn_times.iter().any(|t| t.item == i), |d| {
+            .when(rows::time_of(&self.turn_times, i).is_some(), |d| {
                 d.pb(u(turn_time_room(big).0))
             })
             .when(self.pulled == Some(i), |d| d.opacity(PULLED_OPACITY))

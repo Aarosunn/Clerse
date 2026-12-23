@@ -9,6 +9,7 @@
 //! not drawn. One window per thread, keyed by its head id (a message's first attempt), so window
 //! ids survive re-derivation.
 
+use crate::state::{IdMap, IdSet};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
@@ -27,7 +28,7 @@ use crate::chat::pane;
 use crate::chat::side::side_win;
 use crate::markdown;
 use crate::state::{
-    Left, Mode, Model, is_question, is_task_tool, leaves_question, questions, said_text,
+    Left, Mode, Model, chosen, is_question, is_task_tool, leaves_question, questions, questions_in,
 };
 use crate::terminal_text::shown;
 use crate::viewer;
@@ -98,8 +99,8 @@ pub struct UiState {
     /// The line whose context panel is open: only its numbers say how old they are, so no other
     /// window changes with the minute.
     pub context_open: Option<WinId>,
-    /// The Views window with the colour.
-    pub views_sel: Option<views_window::Selected>,
+    /// What has the colour instead of the selected chat's or branch's window.
+    pub lit: Option<Lit>,
     /// Whose each View is, as last known: the message it was made at may be deleted while the
     /// View stands.
     pub view_owners: HashMap<clerse_protocol::ViewId, ViewOwner>,
@@ -113,8 +114,33 @@ pub struct UiState {
     /// The open agents and shells windows and their tabs. In memory only: after a restart all are
     /// closed.
     pub sides: crate::state::side_windows::SideWindows,
-    /// The one of them with the colour.
-    pub side_sel: Option<SideSel>,
+}
+
+/// The one window with the colour when that is not the selected chat's or branch's: its tab is
+/// brick, and that one's is not (`C.selW`). Its text field, if it has one, has the keys
+/// (`Workbench::follow_keys`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lit {
+    pub on: LitOn,
+    /// The chat or branch window selected then: it takes the colour back when another is.
+    pub over: Option<WinId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LitOn {
+    /// This Views window of this chat (root node).
+    Views(NodeId, clerse_protocol::ViewsWindowId),
+    /// This agents or shells window.
+    Side(crate::state::side_windows::SideKey),
+    /// This View, which stands free: only while its text has the keys.
+    Card(clerse_protocol::ViewId),
+}
+
+impl UiState {
+    /// What has the colour while window `selected` is the selected one.
+    fn lit_over(&self, selected: Option<WinId>) -> Option<LitOn> {
+        self.lit.filter(|l| l.over == selected).map(|l| l.on)
+    }
 }
 
 /// Whose a View is: the chat (root node) and, when it was made in a branch in its section, that
@@ -201,7 +227,7 @@ impl UiState {
     /// Drop per-node UI state for nodes that are no longer in the open project (deleted branches,
     /// switched workspaces).
     pub fn retain_nodes(&mut self, nodes: &[Node]) {
-        let live: std::collections::HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+        let live: IdSet<NodeId> = nodes.iter().map(|n| n.id).collect();
         self.homes.retain(|id, _| live.contains(id));
         self.laid.retain(|id, _| live.contains(id));
         self.context_tokens.retain(|id, _| live.contains(id));
@@ -291,8 +317,8 @@ pub struct DaemonWindow {
 pub struct Derived {
     pub scene: Scene,
     /// Which node each thread item shows.
-    pub node_of_item: HashMap<(WinId, usize), NodeId>,
-    pub win_of_node: HashMap<NodeId, WinId>,
+    pub node_of_item: IdMap<(WinId, usize), NodeId>,
+    pub win_of_node: IdMap<NodeId, WinId>,
     /// Where `Model.selected` is.
     pub cursor: Option<(WinId, usize)>,
     /// Permission card item → request_id.
@@ -319,7 +345,7 @@ pub struct Derived {
     /// place.
     pub in_place: HashMap<NodeId, NodeId>,
     /// The docked branch each of its nodes is in.
-    pub folded: HashMap<NodeId, WinId>,
+    pub folded: IdMap<NodeId, WinId>,
     /// The agents (and shells) of each chat and branch, as their lists show them.
     pub sides: Sides,
 }
@@ -332,6 +358,8 @@ pub(crate) struct Work {
     /// Chats and branches whose rows were made, and those rows.
     pub windows: usize,
     pub rows: usize,
+    /// Bytes of messages compared with what was parsed of them.
+    pub read: usize,
     /// Bytes of messages parsed.
     pub parsed: usize,
 }
@@ -397,8 +425,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             // on the scene after each derive.
             expanded: None,
         },
-        node_of_item: HashMap::new(),
-        win_of_node: HashMap::new(),
+        node_of_item: IdMap::default(),
+        win_of_node: IdMap::default(),
         cursor: None,
         request_of_item: HashMap::new(),
         title_key: HashMap::new(),
@@ -409,7 +437,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         docks: vec![],
         counters_of: HashMap::new(),
         in_place: HashMap::new(),
-        folded: HashMap::new(),
+        folded: IdMap::default(),
         sides: Sides::new(),
     };
     let Some(project) = model.current_project() else {
@@ -422,14 +450,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     let (map, closed_threads) = (&found.open, &found.closed);
     d.hidden = map.stand_in.keys().copied().collect();
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
-    let index: HashMap<NodeId, usize> = model
+    let index: IdMap<NodeId, usize> = model
         .nodes
         .iter()
         .enumerate()
         .map(|(i, n)| (n.id, i))
         .collect();
     // The chat (root node) of every node. Tree order: what a head hangs off is in an earlier thread.
-    let mut chat_of: HashMap<NodeId, NodeId> = HashMap::new();
+    let mut chat_of: IdMap<NodeId, NodeId> = IdMap::default();
     for t in map.list.iter().chain(closed_threads) {
         let chat = (t.from.and_then(|p| chat_of.get(&p).copied())).unwrap_or(t.head);
         for &i in &t.nodes {
@@ -562,6 +590,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     let ctx = Ctx {
         model,
         index: &index,
+        scope,
         groups: &map.groups,
         docks: &docks,
         lines: &lines,
@@ -724,9 +753,12 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let solved = section::solve(&drawn.layout);
         let mut views_wins = views_window::drawn(&drawn.layout, &drawn.open, &solved);
         // The window with the colour; in a stack the tab that shows has it.
-        let sel = (ui.views_sel)
-            .filter(|s| s.chat == *root && s.over == selected_win)
-            .map(|s| views_window::top(&drawn.layout, &drawn.open, s.id));
+        let sel = match ui.lit_over(selected_win) {
+            Some(LitOn::Views(chat, id)) if chat == *root => {
+                Some(views_window::top(&drawn.layout, &drawn.open, id))
+            }
+            _ => None,
+        };
         for w in views_wins.iter_mut().filter(|w| Some(w.id) == sel) {
             w.sel = true;
             d.scene.views_lit = true;
@@ -822,6 +854,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     let pinned_rects = pinned.as_ref().map_or(vec![], |c| c.rects.clone());
     d.scene.sections.extend(pinned.map(|c| c.section));
 
+    if let Some(LitOn::Card(id)) = ui.lit_over(selected_win) {
+        d.scene.views_lit |= (model.views.iter()).any(|v| v.id == id && viewer::drawn(v));
+    }
     // The cards of the selected window, wherever they are: none while a Views window has the
     // colour.
     let own: HashSet<clerse_protocol::ViewId> = (model.views.iter())
@@ -1067,14 +1102,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
 }
 
 /// Chat `chat` was closed (`chat.canvas`).
-fn closed(model: &Model, index: &HashMap<NodeId, usize>, chat: NodeId) -> bool {
+fn closed(model: &Model, index: &IdMap<NodeId, usize>, chat: NodeId) -> bool {
     (index.get(&chat)).is_some_and(|&i| model.nodes[i].content.off_canvas)
 }
 
 /// The chat in whose section the windows of chat `chat` stand: its own, but a branch `/clear` cut
 /// loose stays where it was while that chat is on the canvas. Only the place: what is sent, the
 /// mode, the title and the lists go by the chat itself (`chat_of`, `Model::root_of`).
-fn section_of(model: &Model, index: &HashMap<NodeId, usize>, chat: NodeId) -> NodeId {
+fn section_of(model: &Model, index: &IdMap<NodeId, usize>, chat: NodeId) -> NodeId {
     let node = |id: NodeId| index.get(&id).map(|&i| &model.nodes[i]);
     match clerse_protocol::section_chat(node, chat) {
         at if closed(model, index, at) => chat,
@@ -1172,7 +1207,7 @@ fn last_item(d: &Derived, win: WinId) -> Option<usize> {
 /// Every attempt of the message whose first attempt is `first` (ADR 0024), oldest first. Just
 /// `[first]` when it was never retried.
 pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
-    let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let index: IdMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);
     match groups.members(first) {
         [] => vec![first],
@@ -1183,6 +1218,8 @@ pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
 mod ask;
 mod attachment;
 mod attempts;
+#[cfg(test)]
+mod compacted_tests;
 mod context;
 mod docked;
 mod folder;
@@ -1220,10 +1257,11 @@ pub use lacks::{Lack, lacks, not_with};
 use parse_cache::{parsed, sweep_parsed, written_by_you};
 pub use shells::command_line;
 pub(crate) use shells::{run_time, shell_ran, shell_word};
+pub use sides::Sides;
 pub(crate) use sides::agent_text;
-pub use sides::{SideSel, Sides};
 use tested::{sweep_test_counts, test_counts};
 pub(crate) use tool_rows::*;
+pub use windows::KeptThreads;
 pub(crate) use windows::written;
 pub(crate) use windows::*;
 

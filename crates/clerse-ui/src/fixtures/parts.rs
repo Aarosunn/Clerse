@@ -201,6 +201,7 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
         picked: None,
     };
     PermissionCard {
+        active: true,
         title: title.into(),
         command: command.into(),
         whole: false,
@@ -295,6 +296,7 @@ pub(crate) fn main_composer() -> Composer {
         context_base: None,
         context: sample_context().into(),
         model: "Opus 5.5".into(),
+        effort: String::new(),
     }
 }
 

@@ -462,6 +462,17 @@ impl Translator {
                 self.model_answered = true;
                 self.model(Some(m), out);
             }
+            // Outside a turn there is no reply that it belongs to.
+            CliEvent::Compacting(now) => {
+                if self.in_turn || self.woken {
+                    out.events.push_back(DriverEvent::Compaction(now));
+                }
+            }
+            CliEvent::Filled(tokens) => {
+                if self.in_turn || self.woken {
+                    out.events.push_back(DriverEvent::Filled(tokens));
+                }
+            }
             CliEvent::ThinkingStart => {
                 // Its whole block did not come: the one before ends all the same.
                 if matches!(self.thought, Some((_, true))) {
@@ -731,6 +742,8 @@ impl Translator {
                 origin: _,
             } => {
                 (self.in_turn, self.woken) = (false, false);
+                // The process may rest for an hour now: what the reply was compared with goes.
+                (self.streamed, self.thought) = (String::new(), None);
                 // Which agents work on, and so may still get an answer, only the bridge says
                 // (`TurnAgents::asking`): the turn refuses what that drops.
                 self.asks.retain(|_, o| o.agent.is_some());
@@ -871,6 +884,8 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::BackgroundOutput { .. }
         | CliEvent::TaskEnded { .. }
         | CliEvent::Requesting
+        | CliEvent::Compacting(_)
+        | CliEvent::Filled(_)
         | CliEvent::SubagentResult(_) => false,
     }
 }

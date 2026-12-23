@@ -6,6 +6,7 @@ use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
 use super::rows::RowList;
 use super::*;
+use crate::state::IdMap;
 use clerse_theme::components::{Block, BlockSeen, BlockSpan, MD_BLOCK_GAP};
 
 /// The list's padding in design px.
@@ -128,7 +129,7 @@ impl ThreadList {
     fn rest(&mut self, basis: Basis, frame: Frame, offset: f32, items: &[Item], block_gap: f32) {
         let (tops, margin) = (self.heights.tops(frame, offset), frame.view * OVERDRAW);
         let next = |heights: &Heights, i: usize| {
-            let h = heights.px_of(self.of.0[i]).unwrap_or(0.);
+            let h = heights.px_at(i);
             tops[i] < -margin && tops[i] + h > -margin - frame.view
         };
         let up_next: Vec<usize> = (0..items.len())
@@ -228,9 +229,20 @@ impl ThreadList {
             self.heights.update(basis, ids, |_| false, guess);
             return;
         }
-        self.blocks.retain(ids);
-        let was: HashMap<RowId, u64> = (self.of.0.drain(..)).zip(self.of.1.drain(..)).collect();
-        let changed = |i: usize| was.get(&ids[i]) != Some(&versions[i]);
+        if self.of.0 != ids {
+            self.blocks.retain(ids);
+        }
+        let of = std::mem::take(&mut self.of);
+        // Most rows stand where they stood: the others are looked for.
+        let was = std::cell::OnceCell::new();
+        let changed = |i: usize| {
+            if of.0.get(i) == Some(&ids[i]) {
+                return of.1[i] != versions[i];
+            }
+            let was: &IdMap<RowId, u64> =
+                was.get_or_init(|| (of.0.iter().copied()).zip(of.1.iter().copied()).collect());
+            was.get(&ids[i]) != Some(&versions[i])
+        };
         self.heights.update(basis, ids, changed, guess);
         self.of = (ids.to_vec(), versions.to_vec());
     }

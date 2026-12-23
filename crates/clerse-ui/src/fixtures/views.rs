@@ -108,9 +108,8 @@ pub fn views_window(look: Look) -> Scene {
         m.apply(Event::ViewUpdated { view });
     }
     let ui = UiState {
-        views_sel: (look == Look::Lit).then_some(crate::canvas::views_window::Selected {
-            chat: 1,
-            id: 1,
+        lit: (look == Look::Lit).then_some(crate::derive::Lit {
+            on: crate::derive::LitOn::Views(1, 1),
             over: Some(1),
         }),
         ..ui_of(size)
