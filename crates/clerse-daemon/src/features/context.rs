@@ -1,13 +1,5 @@
-//! Context usage: asking the turn's own `claude` process what fills its window, keeping the
-//! answer per assistant node, and normalising it for clients (ADR 0006); asking again when a client
-//! looks at it (ADR 0033).
-//!
-//! Recorded against the real CLI (`dev/fixtures/claude/context_usage.json`): `claude -p` answers
-//! a host `get_context_usage` request sent after `result`. Real answers include
-//! `system_tools_deferred` (kind `deferred`, NOT part of `totalTokens`) and `autocompact_buffer`
-//! (kind `buffer`). Still UNVERIFIED: the shape of `mcpTools` / `agents` / `memoryFiles` rows when
-//! non-empty (the recording had none). Everything here is defensive: a missing field skips that
-//! piece, an unknown value becomes `Other`, nothing is an error.
+//! What fills a chat's context window, as its CLI says after a turn (ADR 0006), asked again when a
+//! client looks at it (ADR 0033).
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -26,28 +18,21 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-/// A snapshot younger than this is not asked for again.
 const FRESH_MS: i64 = 30_000;
-/// `global/context_by_resume` (false or absent): `false` asks nothing about a chat without a process.
-/// Else a new one resumes its session only for the question. Seen with the real CLI (2.1.355): no
-/// cost, the transcript as it was, no new file, an answer after 0.4 s (ADR 0033).
+/// `false`: a chat without a process is not asked about (ADR 0033).
 const BY_RESUME: &str = "context_by_resume";
-/// Largest raw answer stored per node; above it only the totals and category rows are kept.
 const MAX_STORED_BYTES: usize = 256 * 1024;
 
 pub const SETTING_KEY: &str = "context_usage";
 /// In the stored value: see [`resumed_as`]. Not there: the chat's own process has said it.
 const RESUMED: &str = "resumed";
-/// Beside it: when a process started for the question gave no answer (unix ms).
 const FAILED_KEY: &str = "context_failed";
-/// How long no other process is started for that reply then.
 const TRY_AGAIN_MS: i64 = 60 * 60_000;
 
 pub fn setting_scope(node_id: NodeId) -> String {
     format!("node:{node_id}")
 }
 
-/// What to keep of the CLI's answer: no terminal drawing grid, and capped in size.
 pub fn raw_to_store(mut raw: Value, captured_at: i64) -> Value {
     if let Some(o) = raw.as_object_mut() {
         o.remove("gridRows");
@@ -72,7 +57,7 @@ pub fn raw_to_store(mut raw: Value, captured_at: i64) -> Value {
     json!({"captured_at": captured_at, "raw": raw})
 }
 
-/// The stored value (`raw_to_store`) → the protocol record. `None` when it has no usable totals.
+/// `None`: no usable totals.
 pub fn normalise(stored: &Value, node_id: NodeId) -> Option<ContextUsage> {
     let raw = &stored["raw"];
     let total_tokens = raw["totalTokens"].as_u64()?;
@@ -133,14 +118,11 @@ fn items(list: &Value, name_key: &str) -> Vec<ContextItem> {
         .collect()
 }
 
-/// How long a finished turn's process is kept open for the answer. The next message waits as long,
-/// so after a Stop or an error, where people are quick to go on, it is less.
 pub(crate) fn answer_wait(completed: bool) -> Duration {
     Duration::from_secs(if completed { 3 } else { 1 })
 }
 
-/// Keeps what the CLI said about the window after `node_id` and tells the clients. `resumed`: what a
-/// process started for the question had resumed ([`resumed_as`]).
+/// `resumed`: what a process started for the question had resumed ([`resumed_as`]).
 pub(crate) fn keep(
     app: &App,
     project_id: ProjectId,
@@ -168,7 +150,6 @@ fn node(app: &App, id: NodeId) -> Result<Node, RpcError> {
     (app.store.get_node(id).map_err(internal)?).ok_or_else(|| not_found(format!("no node {id}")))
 }
 
-/// `context.usage`.
 pub(crate) fn stored(app: &App, node_id: NodeId) -> Result<Option<ContextUsage>, RpcError> {
     let node = node(app, node_id)?;
     let stored = (app.store)
@@ -177,7 +158,6 @@ pub(crate) fn stored(app: &App, node_id: NodeId) -> Result<Option<ContextUsage>,
     Ok(stored.and_then(|v| normalise(&v, node.id)))
 }
 
-/// `context.refresh`: what is stored, and asks again if the snapshot is not from just now.
 pub(crate) fn refresh(app: &Arc<App>, node_id: NodeId) -> Result<Option<ContextUsage>, RpcError> {
     let stored = stored(app, node_id)?;
     let node = node(app, node_id)?;
@@ -196,12 +176,9 @@ pub(crate) fn refresh(app: &Arc<App>, node_id: NodeId) -> Result<Option<ContextU
     Ok(stored)
 }
 
-/// A reply whose context is being asked for, until this is dropped.
 struct Asking(Arc<App>, NodeId);
 impl Asking {
-    /// False: it is already.
     fn begin(app: &App, node_id: NodeId) -> bool {
-        // Its turn has just ended and asks by itself.
         !app.live.is_settling(node_id)
             && (app.contexts_asked.lock().unwrap_or_else(|e| e.into_inner())).insert(node_id)
     }
@@ -213,12 +190,10 @@ impl Drop for Asking {
     }
 }
 
-/// The answer and, from a process started for it, what that resumed. `None`: the last snapshot stays
-/// the newest.
 async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)> {
     let cli = accounts::cli(app, node.account_id).ok()?;
     if cli.driver != Driver::Claude {
-        return None; // Codex says it with each reply
+        return None;
     }
     let (tell, answer) = oneshot::channel();
     if app.live.ask(&cli, Some(node.id), Question::Context(tell)) {
@@ -263,8 +238,7 @@ fn resumed_as(setup: &Setup, origin: &Origin) -> Value {
     json!({"account": setup.cli.account, "model": setup.model, "session": session, "at": at})
 }
 
-/// A process that has the conversation up to `node`, for questions only. `None`: that has no session
-/// of its own to resume.
+/// `None`: `node` has no session of its own to resume.
 fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcError> {
     let chain = app.store.context(node.id).map_err(internal)?;
     let fork = btw::resolve_fork(app, &chain)?;
@@ -294,7 +268,6 @@ mod tests {
 
     const FAKE: &str = include_str!("../../../../dev/fixtures/claude/context_usage.json");
 
-    /// The inner `response.response` of the recorded answer.
     fn sample() -> Value {
         serde_json::from_str::<Value>(FAKE).unwrap()["response"]["response"].clone()
     }
@@ -309,7 +282,6 @@ mod tests {
         let by = |id: &str| categories.iter().find(|c| c.id.as_deref() == Some(id));
         assert_eq!(by("skills").unwrap().items.len(), 15);
         assert_eq!(by("skills").unwrap().items[0].name, "dataviz");
-        // The recorded `messageBreakdown` is not parts of the Messages row: no items.
         assert!(by("messages").unwrap().items.is_empty());
         assert_eq!(
             by("system_tools_deferred").unwrap().kind,
@@ -318,7 +290,6 @@ mod tests {
         assert_eq!(by("free_space").unwrap().kind, ContextKind::Free);
         assert_eq!(by("autocompact_buffer").unwrap().kind, ContextKind::Buffer);
         assert!(by("system_prompt").unwrap().items.is_empty());
-        // Deferred tools are listed but not counted in the total.
         let used: u64 = categories
             .iter()
             .filter(|c| c.kind == ContextKind::Used)
@@ -333,7 +304,6 @@ mod tests {
             {"id": "x", "name": "New", "tokens": 1, "kind": "someday"}]}});
         let categories = normalise(&v, 1).unwrap().categories.unwrap();
         assert_eq!(categories[0].kind, ContextKind::Other);
-        // Totals and nothing about what fills them: said, not an empty list.
         let v = json!({"raw": {"totalTokens": 5, "maxTokens": 9}});
         assert_eq!(normalise(&v, 1).unwrap().categories, None);
     }
@@ -361,10 +331,8 @@ mod tests {
         for junk in [json!({}), json!(null), json!([1]), json!({"raw": 5})] {
             assert_eq!(normalise(&junk, 1), None, "{junk}");
         }
-        // No window size: refuse (the meter would divide by zero).
         let no_max = json!({"raw": {"totalTokens": 5, "maxTokens": 0, "categories": []}});
         assert_eq!(normalise(&no_max, 1), None);
-        // A row missing its tokens is skipped, the rest stay.
         let v = json!({"raw": {"totalTokens": 5, "maxTokens": 9, "categories": [
             {"name": "a", "kind": "used"}, {"name": "b", "tokens": 2, "kind": "used"}]}});
         let categories = normalise(&v, 1).unwrap().categories.unwrap();

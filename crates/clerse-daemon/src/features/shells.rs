@@ -1,9 +1,4 @@
-//! Commands a reply leaves running in the background (`shell.*`, `shell_updated`; ADR 0026).
-//!
-//! Whoever holds a session also holds its [`Running`]: what that process runs in the background, by
-//! what its driver said ([`BackgroundLine`]). Every change of a shell is stored (table `shells`),
-//! then announced. A shell that ends starts no turn (the driver sees to that); the user can have
-//! its result told, once, as a turn of its own ([`tell`]).
+//! Commands a reply leaves running in the background (ADR 0026).
 
 use crate::App;
 use crate::data::store::{ShellEnd, now_ms};
@@ -26,34 +21,23 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
-/// The most one `shell.output` returns.
 const MAX_PIECE: u64 = 256 * 1024;
-/// What is kept of the output when the shell has ended: the CLI may delete its file.
 const MAX_TAIL: u64 = 64 * 1024;
-/// How much of it the model is told.
 const MAX_TOLD: usize = 8 * 1024;
-/// How long a shell waits to be told after a turn ended: a message the user has waiting for the
-/// same turn goes first. It is a client that sends it, on hearing of the end.
 const USER_FIRST: Duration = Duration::from_millis(500);
 
-/// How long `shell.stop` waits for what came of it: longer than a driver takes to find out.
 const STOP_WAIT: Duration = Duration::from_secs(20);
 
-/// The background shells of all processes.
 #[derive(Default)]
 pub(crate) struct Shells {
-    /// How to end each that runs.
     running: Mutex<HashMap<ShellId, Ends>>,
     /// How many run, those that could not be stored too.
     count: AtomicU32,
-    /// Held while a shell is told, so that it is told once.
     telling: Mutex<()>,
 }
 
 struct Ends {
-    /// To whoever holds its session.
     stop: mpsc::UnboundedSender<String>,
-    /// The CLI's id for it.
     task: String,
     /// The `shell.stop` calls that wait: each hears why it goes on, or is dropped when it is over.
     waiting: Vec<oneshot::Sender<String>>,
@@ -69,7 +53,6 @@ impl Shells {
     }
 }
 
-/// Is anything of a process running in the background? Seen from outside its session's holder.
 #[derive(Clone, Default)]
 pub(crate) struct Busy(Arc<AtomicUsize>);
 
@@ -79,15 +62,13 @@ impl Busy {
     }
 }
 
-/// What one process runs in the background. Dropped (after its session, which kills the process),
-/// its shells are over.
+/// Dropped after its session, which kills the process: then its shells are over.
 pub(crate) struct Running {
     app: Arc<App>,
     project_id: ProjectId,
     /// By the CLI's id. Those that ended stay: the model can hear of it later in the same turn.
     tasks: HashMap<String, Task>,
     busy: Busy,
-    /// 1 while [`Self::report_due`].
     due: agents::Counted,
     stop: mpsc::UnboundedSender<String>,
     stops: mpsc::UnboundedReceiver<String>,
@@ -122,14 +103,13 @@ impl Running {
         &self.busy
     }
 
-    /// An agent has ended, and the CLI is about to tell what it found: that counts as an agent that works
-    /// ([`App::work`]), or an update could stop the daemon before the report. Said for each event of the
-    /// session before it is handled: the event can end what counted until then.
+    /// An agent has ended, and the CLI is about to tell what it found: that counts as work
+    /// ([`App::work`]), or an update could stop the daemon before the report.
     pub(crate) fn report_due(&mut self, due: bool) {
         self.due.set(&self.app.agents_running, u32::from(due));
     }
 
-    /// The next task the user wants ended, by the CLI's id. Cancel safe; never `None`.
+    /// Cancel safe; never `None`.
     pub(crate) async fn stop_asked(&mut self) -> Option<String> {
         self.stops.recv().await
     }
@@ -183,7 +163,7 @@ impl Running {
                     .map(|e| std::mem::take(&mut e.waiting))
                     .unwrap_or_default()
                 {
-                    let _ = call.send(why.clone()); // Err: it waits no more
+                    let _ = call.send(why.clone());
                 }
             }
             BackgroundLine::Ended {
@@ -213,7 +193,6 @@ impl Running {
         }
     }
 
-    /// Stores the command of the tool call `call`, one of `tools`.
     fn start<'a>(
         &self,
         task: &str,
@@ -222,7 +201,6 @@ impl Running {
         reply: NodeId,
         tools: impl IntoIterator<Item = &'a ToolCall>,
     ) -> Option<ShellId> {
-        // A call nobody saw: then the CLI's few words for it must do.
         let command = (tools.into_iter().find(|t| t.id == call))
             .and_then(|t| t.input["command"].as_str())
             .unwrap_or(&title);
@@ -281,7 +259,6 @@ impl Task {
                 waited,
             };
             announce(app, id, app.store.end_shell(id, &end));
-            // After it is stored: who waits for the end asks for the record next.
             app.shells.running().remove(&id);
         }
         if let Some(path) = self.output.take_if(|_| self.ours)
@@ -304,7 +281,6 @@ impl Drop for Running {
     }
 }
 
-/// Tells the clients what became of shell `id`, if it changed.
 fn announce(app: &App, id: ShellId, changed: rusqlite::Result<Option<Shell>>) {
     match changed {
         Ok(Some(shell)) => app.emit(shell.project_id, Event::ShellUpdated { shell }),
@@ -312,8 +288,6 @@ fn announce(app: &App, id: ShellId, changed: rusqlite::Result<Option<Shell>>) {
         Err(e) => eprintln!("clerse-daemon: could not save background shell {id}: {e}"),
     }
 }
-
-// ---------- output ----------
 
 /// Only a plain file: a link there would show another file's content, a pipe would block.
 fn open(path: &Path) -> io::Result<File> {
@@ -340,7 +314,7 @@ fn read(path: &Path, from: u64, most: u64, grows: bool) -> io::Result<ShellOutpu
     let mut got = 0;
     while got < bytes.len() {
         match file.read_at(&mut bytes[got..], start + got as u64)? {
-            0 => break, // it was cut meanwhile
+            0 => break,
             n => got += n,
         }
     }
@@ -359,7 +333,6 @@ fn piece(bytes: &[u8], start: u64, cut: bool, grows: bool) -> ShellOutput {
     };
     let mut whole = &bytes[skip..];
     if grows {
-        // The last character begins within the last 4 bytes.
         let back = whole.iter().rev().take(3).take_while(inside).count() + 1;
         if let Some(at) = whole.len().checked_sub(back)
             && let Err(e) = std::str::from_utf8(&whole[at..])
@@ -377,7 +350,6 @@ fn piece(bytes: &[u8], start: u64, cut: bool, grows: bool) -> ShellOutput {
     }
 }
 
-/// `shell.output`: what shell `id` wrote after byte `from`. The file is the one its CLI named.
 pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, RpcError> {
     let shell = get(app, id)?;
     let (file, kept) = app.store.shell_output(id).map_err(internal)?;
@@ -387,8 +359,7 @@ pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, R
     {
         return Ok(piece);
     }
-    // The file is gone (or not there yet): the end of it is all there is, counted from its own start.
-    // So who has read some of the file begins again, unless that was all.
+    // `kept` counts from its own start: who has read some of the file begins again, unless that was all.
     let from = match kept.len() as u64 == from {
         true => kept.len(),
         false => 0,
@@ -396,20 +367,16 @@ pub(crate) fn output(app: &App, id: ShellId, from: u64) -> Result<ShellOutput, R
     Ok(piece(&kept.as_bytes()[from..], from as u64, false, false))
 }
 
-// ---------- the calls ----------
-
 fn get(app: &App, id: ShellId) -> Result<Shell, RpcError> {
     (app.store.shell(id).map_err(internal)?).ok_or_else(|| not_found(format!("no shell {id}")))
 }
 
-/// `shell.list`: every shell of the chat `node_id` is in; those its agents started too.
 pub(crate) fn list(app: &App, node_id: NodeId) -> Result<Vec<Shell>, RpcError> {
     let root = root_of(app, node_id)?;
     let chat = app.store.agents_chat(root).map_err(internal)?;
     app.store.shells(chat).map_err(internal)
 }
 
-/// `shell.stop`: answers when it has ended, or says why it goes on.
 pub(crate) async fn stop(app: &App, id: ShellId) -> Result<(), RpcError> {
     get(app, id)?;
     let ended = {
@@ -419,18 +386,16 @@ pub(crate) async fn stop(app: &App, id: ShellId) -> Result<(), RpcError> {
         };
         let (tell, told) = oneshot::channel();
         ends.waiting.push(tell);
-        let _ = ends.stop.send(ends.task.clone()); // Err: its process ends just now, and it with it
+        let _ = ends.stop.send(ends.task.clone());
         told
     };
     match timeout(STOP_WAIT, ended).await {
-        Ok(Err(_)) => Ok(()), // it is over
+        Ok(Err(_)) => Ok(()),
         Ok(Ok(why)) => Err(internal(why)),
         Err(_) => Err(internal("it was asked to end, and still runs")),
     }
 }
 
-/// `shell.tell`: a turn at the end of its window that says how shell `id` ended, now or when the
-/// window (and the limit of turns) is free.
 pub(crate) fn tell(app: &Arc<App>, id: ShellId) -> Result<Shell, RpcError> {
     let Some(shell) = app.store.tell_shell(id).map_err(internal)? else {
         return Err(bad_request(match get(app, id)? {
@@ -444,11 +409,10 @@ pub(crate) fn tell(app: &Arc<App>, id: ShellId) -> Result<Shell, RpcError> {
     get(app, id)
 }
 
-/// Err: it can't be told, and the user can try again.
 fn tell_now(app: &Arc<App>, id: ShellId) -> Result<(), RpcError> {
     let _one = (app.shells.telling.lock()).unwrap_or_else(|e| e.into_inner());
     if !(app.store.shells_to_tell().map_err(internal)?).contains(&id) {
-        return Ok(()); // it was told a moment ago
+        return Ok(());
     }
     match start_turn(app, id) {
         Ok(_) => Ok(()),
@@ -466,7 +430,6 @@ fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
     let line = app.store.window_line(head).map_err(internal)?;
     let tip = (line.iter().rfind(|n| n.role == Role::Assistant))
         .ok_or_else(|| bad_request("its chat has no reply any more"))?;
-    // As a client does: what the last message was sent with. So the process that is there fits.
     let options = (line.iter())
         .rfind(|n| n.role == Role::User && n.status != NodeStatus::Draft)
         .map_or_else(TurnOptions::default, |n| TurnOptions {
@@ -478,7 +441,6 @@ fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
     start_shell_turn(app, tip.id, report(&shell, &kept), options, id)
 }
 
-/// What the model reads: whose words are whose must be plain, the output can say anything.
 fn report(shell: &Shell, output: &str) -> String {
     let how = match (shell.status, shell.exit_code) {
         (ShellStatus::Done, Some(code)) => format!("finished, exit code {code}"),
@@ -495,7 +457,6 @@ fn report(shell: &Shell, output: &str) -> String {
     let said = if last.is_empty() {
         "It wrote nothing.".to_owned()
     } else {
-        // Longer than any fence in it, so the output cannot end its own block.
         let longest = last.split(|c| c != '`').map(str::len).max().unwrap_or(0);
         let fence = "`".repeat(longest.max(2) + 1);
         let what = if at > 0 { "The end of its" } else { "Its" };
@@ -511,7 +472,6 @@ fn report(shell: &Shell, output: &str) -> String {
     )
 }
 
-/// A turn's place is free: tell what waits for it.
 pub(crate) fn turn_over(app: &Arc<App>) {
     match app.store.shells_to_tell() {
         Ok(waiting) if waiting.is_empty() => {}
@@ -536,7 +496,6 @@ mod tests {
     use crate::data::store::Store;
     use clerse_protocol::{NodeContent, Role};
 
-    /// An app with a chat, and its reply.
     fn chat() -> (tempfile::TempDir, Arc<App>, NodeId, NodeId) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -601,12 +560,9 @@ mod tests {
             let rest = read(&file, first.end, MAX_PIECE, true).unwrap();
             assert_eq!(first.text + &rest.text, text, "{written}");
         }
-        // More than fits: its end, from a whole character on.
         let end = read(&file, 0, 6, false).unwrap();
         assert_eq!((end.from, end.text.as_str()), (6, "😀"));
-        // It was cut: from its start again.
         assert_eq!(read(&file, 99, MAX_PIECE, true).unwrap().from, 0);
-        // What is no text at all is not held back for ever.
         std::fs::write(&file, [b'a', 0xff]).unwrap();
         assert_eq!(read(&file, 0, MAX_PIECE, true).unwrap().end, 2);
     }
@@ -649,7 +605,6 @@ mod tests {
         assert!(!get(&app, id).unwrap().waited, "its turn was over");
     }
 
-    /// Of a CLI that names no file the driver writes one.
     #[test]
     fn a_file_of_ours_goes_when_its_shell_is_over() {
         let (dir, app, _root, reply) = chat();
@@ -710,7 +665,6 @@ mod tests {
         assert_eq!(stop(&app, shells[0].id).await, Ok(()), "nothing happens");
     }
 
-    /// An update must not end it because the disk was full when it started.
     #[test]
     fn a_shell_that_could_not_be_stored_counts_as_running() {
         let (dir, app, _root, reply) = chat();
@@ -725,7 +679,6 @@ mod tests {
         assert!(!app.work().any());
     }
 
-    /// Only its task knew of the agents earlier turns had left in the session.
     #[test]
     fn a_turn_that_panics_ends_the_agents_in_its_process() {
         let (_dir, app, _root, reply) = chat();
@@ -744,7 +697,6 @@ mod tests {
         assert_eq!(agents[0].status, AgentStatus::Stopped);
     }
 
-    /// A daemon that was killed could say nothing.
     #[test]
     fn running_shells_are_stopped_after_a_restart() {
         let (_dir, app, _root, reply) = chat();
@@ -765,7 +717,6 @@ mod tests {
         assert!(app.store.shells_to_tell().unwrap().is_empty());
     }
 
-    /// Clients ask at the same moment, again and again: nobody gets it while another one has it.
     #[test]
     fn only_one_client_at_a_time_gets_to_tell_a_shell() {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -793,7 +744,6 @@ mod tests {
         assert_eq!(twice.into_inner(), 0);
     }
 
-    /// The daemon dies as soon as the message that tells it is stored.
     #[tokio::test]
     async fn a_shell_whose_report_is_in_the_chat_is_told_even_if_the_daemon_dies_then() {
         let (_dir, app, _root, reply) = chat();

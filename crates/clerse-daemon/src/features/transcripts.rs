@@ -1,26 +1,5 @@
 //! The transcripts that `/clear` leaves behind: how long they stay, and what is checked before one is
-//! deleted (C21d, ADR 0015).
-//!
-//! When a chat or branch window is cleared, its replaced CLI session(s) are recorded in the
-//! `replaced_sessions` table and kept on disk for a **7-day retention window**
-//! so branches or side questions from pre-clear nodes can still `--resume` the old session.
-//!
-//! At daemon startup and hourly thereafter, [`sweep_replaced_sessions`] unlinks transcripts whose
-//! retention window has elapsed — ONLY when every deletion safety check passes:
-//! 1. Root is `$CLERSE_TRANSCRIPTS_DIR`, else Claude Code's own projects directory
-//!    (`<home>/.claude/projects`, resolved via `directories::BaseDirs`, never a hard-coded
-//!    separator).
-//! 2. The file name is strictly `<uuid>.jsonl` where `<uuid>` parses as a 128-bit RFC 4122 UUID
-//!    and re-formats identically to the recorded `session_id` (no globbing, no path separators).
-//! 3. The `cwd` key is a single normal path component matching Claude Code CLI's project key rule
-//!    (see [`cwd_key`]), and `canonicalize(<root>/<key>) == canonicalize(<root>).join(<key>)`.
-//! 4. Neither `<root>`, `<root>/<key>`, nor `<root>/<key>/<uuid>.jsonl` is a symlink
-//!    (`symlink_metadata`); the target is a regular file (never a directory).
-//! 5. Retention has elapsed (`replaced_at + 7 days <= now`).
-//! 6. The session id is NOT the current session of any visible window in the store.
-//!
-//! Anything that fails any check is logged to stderr and kept untouched. Rows whose file was
-//! deleted or is already gone are removed from `replaced_sessions`.
+//! deleted (ADR 0015).
 
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
@@ -31,18 +10,14 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Environment override for the Claude transcripts root (default: `<home>/.claude/projects`).
-/// Every `/clear` and sweep test sets this to a temporary directory.
+/// Default: `<home>/.claude/projects`.
 pub const TRANSCRIPTS_DIR_ENV: &str = "CLERSE_TRANSCRIPTS_DIR";
 
-/// 7-day retention window before a replaced session's CLI JSONL transcript is unlinked.
+/// ADR 0015.
 pub const RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
-/// Interval between background sweeps after the initial startup sweep.
 pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// Resolve the Claude Code transcripts root: `$CLERSE_TRANSCRIPTS_DIR` when set and non-empty,
-/// otherwise `<home>/.claude/projects` via the `directories` crate (no hard-coded separators).
 pub fn transcripts_dir() -> PathBuf {
     if let Some(p) = std::env::var_os(TRANSCRIPTS_DIR_ENV)
         && !p.is_empty()
@@ -58,25 +33,14 @@ pub fn transcripts_dir() -> PathBuf {
         })
 }
 
-/// Convert a project working directory path into Claude Code CLI's project directory key under
-/// `~/.claude/projects/<key>/`.
-///
-/// Rule: every character that is not ASCII alphanumeric (`[A-Za-z0-9]`) is replaced with `'-'`.
-///
-/// Source: verified against recorded real CLI 2.1.339 fixtures (`dev/fixtures/claude/session_clear.ndjson`
-/// and `dev/fixtures/claude/session_fresh.ndjson`: `"cwd": "/tmp/clerse-fixture-proj"` ->
-/// `"memory_paths": {"auto": "/home/user/.claude/projects/-tmp-clerse-fixture-proj/memory/"}`),
-/// `dev/fixtures/claude/README.md`, and `crates/clerse-daemon/tests/real/captures.rs::transcripts`.
+/// The folder of a project in Claude's transcripts. Recorded: `cwd` and `memory_paths` in
+/// `dev/fixtures/claude/session_clear.ndjson`.
 pub(crate) fn cwd_key(cwd: &str) -> String {
     cwd.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
 }
 
-/// Parse `s` strictly as a canonical lowercase RFC 4122 hyphenated UUID (`8-4-4-4-12` hex
-/// digits), decode it into 16 bytes, re-format it, and return it ONLY if the re-formatted string
-/// matches `s` byte-for-byte. Rejects globs, path separators, suffixes, uppercase, and arbitrary
-/// strings.
 pub(crate) fn parse_canonical_uuid(s: &str) -> Option<String> {
     let b = s.as_bytes();
     if b.len() != 36 {
@@ -128,19 +92,16 @@ pub(crate) fn parse_canonical_uuid(s: &str) -> Option<String> {
     (formatted == s).then_some(formatted)
 }
 
-/// Outcome of attempting to unlink one transcript file under `root`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DeleteOutcome {
     Deleted,
     AlreadyGone,
-    /// `<root>/<key>` directory does not exist (either never created/already cleaned, or newer
-    /// CLI shortened a long cwd key with a hash suffix). Logged distinctly; row is still dropped.
+    /// Gone already, or a CLI that shortens long keys with a hash (ADR 0015).
     ParentMissing,
     Refused(&'static str),
 }
 
-/// Unlink `<root>/<key>/<session_id>.jsonl` ONLY when every path, UUID, canonical-parent,
-/// symlink, and regular-file invariant holds. Anything else is logged and kept untouched.
+/// Only when every check of ADR 0015 holds; else the file stays.
 pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> DeleteOutcome {
     let Some(canonical_uuid) = parse_canonical_uuid(session_id) else {
         eprintln!(
@@ -150,7 +111,6 @@ pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> 
     };
     let expected_name = format!("{canonical_uuid}.jsonl");
 
-    // `key` must be a single normal path component (never empty, `.`, `..`, or containing `/`/`\`).
     if key.is_empty() || key.contains(['/', '\\', '\0']) {
         eprintln!(
             "clerse-daemon: transcript sweep refused key {key:?} for {canonical_uuid}: invalid cwd key; kept"
@@ -165,7 +125,6 @@ pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> 
         return DeleteOutcome::Refused("invalid_cwd_key");
     }
 
-    // Root must exist and must not itself be a symlink.
     let root_meta = match std::fs::symlink_metadata(root) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return DeleteOutcome::AlreadyGone,
@@ -189,8 +148,6 @@ pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> 
     let parent_meta = match std::fs::symlink_metadata(&parent) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            // Newer CLIs shorten long cwd keys with a hash suffix; log distinctly so a cwd_key
-            // mismatch is visible in logs rather than silently identical to a missing `.jsonl`.
             eprintln!(
                 "clerse-daemon: transcript sweep parent dir missing for {canonical_uuid}: {} \
                  (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
@@ -221,7 +178,6 @@ pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> 
         return DeleteOutcome::Refused("parent_not_dir");
     }
 
-    // Canonical parent dir must equal canonical `<root>/<key>` directly under canonical `<root>`.
     let canon_root = match std::fs::canonicalize(root) {
         Ok(p) => p,
         Err(e) => {
@@ -261,7 +217,6 @@ pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> 
         return DeleteOutcome::Refused("wrong_file_name");
     }
 
-    // Never follow symlinks and never delete directories.
     let file_meta = match std::fs::symlink_metadata(&candidate) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return DeleteOutcome::AlreadyGone,
@@ -301,7 +256,6 @@ pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> 
     }
 }
 
-/// Summary of one transcript retention sweep.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct SweepReport {
     pub deleted: usize,
@@ -311,11 +265,8 @@ pub(crate) struct SweepReport {
     pub refused: usize,
 }
 
-/// Run one retention sweep over `replaced_sessions` at `now` (unix ms UTC). `root` is the
-/// transcripts root of the CLI's default folder; the session of an account with its own folder is in
-/// the `projects` of the one it had at the `/clear`. Sessions of other CLIs than Claude are left
-/// alone: their files are theirs, and elsewhere. Removes rows whose transcript was deleted or was
-/// already gone; keeps everything else.
+/// `root`: the transcripts of Claude's default folder; an account with its own folder has them in
+/// `projects` there. The files of other CLIs are left alone.
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
     let mut report = SweepReport::default();
     let rows: Vec<ReplacedSession> = match store.list_replaced_sessions() {
@@ -380,12 +331,10 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     report
 }
 
-/// Run a sweep immediately against `app`'s store and configured `transcripts_dir`.
 pub(crate) fn sweep_now(app: &App) -> SweepReport {
     sweep_replaced_sessions(&app.store, &app.transcripts_dir, now_ms())
 }
 
-/// Spawn the hourly background sweep task on `app`'s task set (stopped automatically on shutdown).
 pub(crate) fn spawn_hourly_sweep(app: &Arc<App>) {
     let app_c = app.clone();
     app.spawn(async move {

@@ -11,9 +11,8 @@ use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, R
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// Keep only the contiguous tail of `chain` made in `epoch` (after the latest `/clear` boundary).
-/// Ensures a cleared window (and any branch, fork, retry, btw, or resume-miss fallback made after
-/// the clear) never resumes or re-injects pre-clear messages.
+/// The tail of `chain` since the latest `/clear`: a cleared window, and what branches off it, never
+/// resumes or replays older messages (ADR 0015).
 pub(crate) fn epoch_suffix(chain: &[Step], epoch: u32) -> &[Step] {
     let start = chain
         .iter()
@@ -22,10 +21,7 @@ pub(crate) fn epoch_suffix(chain: &[Step], epoch: u32) -> &[Step] {
     &chain[start..]
 }
 
-/// `chat.clear` (ADR 0015): evict any idle live process for `node_id`'s window, bump its
-/// `session_epoch`, record replaced sessions for the 7-day retention sweep, and emit
-/// `Event::ChatCleared`. Refused with `busy` while a turn runs in that window. Idempotent no-op
-/// (no epoch increment, no event) when the current epoch has no non-draft messages yet.
+/// `busy` while a turn runs in the window; nothing changes when nothing was said since the last clear.
 pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleared, RpcError> {
     let node = app
         .store
@@ -48,7 +44,6 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             "cannot clear while a turn is running in this window",
         ));
     }
-    // Replaced attempts too: they are cleared with the rest, and their sessions go.
     let nodes = app.store.window_nodes(head).map_err(internal)?;
     if nodes.iter().any(|n| n.status == NodeStatus::Streaming) {
         return Err(RpcError::new(
@@ -57,8 +52,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         ));
     }
 
-    // Evict any idle live process parked for this window (ADR 0009 / 0015). Snapshot first so the
-    // pool mutex and store mutex are never nested.
+    // Snapshot first: the pool's mutex and the store's are never nested.
     for (id, tip, _) in app.live.list() {
         if mode::window_head(&app.store, tip).ok() == Some(head) {
             app.live.expire(id);
@@ -87,9 +81,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
             replaced_sids.push((n.account_id, sid.clone()));
         }
     }
-    // P15: visible branches hanging off this window's cleared messages become root chats of their
-    // own that name it in `detached_from` (sub-branches stay under their branch). One made
-    // at the first message of the chat, or after an earlier `/clear`, has no parent among them.
+    // Branches of the cleared messages become chats of their own (ADR 0015, `detached_from`).
     let window_ids: HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
     let epoch_ids: HashSet<NodeId> = epoch_nodes.iter().map(|n| n.id).collect();
     let visible = app
@@ -106,7 +98,6 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         })
         .map(|n| n.id)
         .collect();
-    // Views stay untouched.
     let changed = app
         .store
         .clear_window(

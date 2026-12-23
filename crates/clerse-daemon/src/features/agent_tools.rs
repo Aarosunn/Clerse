@@ -1,6 +1,5 @@
-//! The two tools the daemon gives the CLI of a chat (ADR 0031): `spawn_agent` starts an agent on any
-//! account, `agent_result` waits for its answer. They are an MCP server: JSON-RPC, one message per
-//! line. This file is what is said on that line; who may say it is `communication/agent_socket.rs`.
+//! The two tools the daemon gives the CLI of a chat (ADR 0031), as an MCP server: JSON-RPC, one
+//! message per line. Who may say it is `communication/agent_socket.rs`.
 
 use crate::App;
 use crate::communication::agent_socket::{KEY_ENV, Key, RELAY_ARG, SOCKET_ENV, Server};
@@ -12,11 +11,9 @@ use clerse_protocol::{Account, AccountId, Driver, Model, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-/// The name of our server in a CLI's settings.
 pub(crate) const SERVER: &str = "clerse";
 pub(crate) const SPAWN: &str = "spawn_agent";
 pub(crate) const RESULT: &str = "agent_result";
-/// What the rows of their calls are named, whatever a CLI calls them: no tool of a CLI is named so.
 pub(crate) const SPAWN_ROW: &str = "Start an agent";
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
 
@@ -27,13 +24,11 @@ pub(crate) fn ours(name: &str) -> Option<&str> {
         .strip_prefix("__")
 }
 
-/// [`ours`] the other way. A card names our tool so, whatever CLI asks.
 pub(crate) fn full_name(tool: &str) -> String {
     format!("mcp__{SERVER}__{tool}")
 }
 
-/// A reply's call of our tool `tool` as its row has it, the same for every CLI: name, kind and input.
-/// [`SPAWN_ROW`] has beside its input what its kind promises. `None`: it is no tool of ours.
+/// `None`: it is no tool of ours.
 pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, Value)> {
     let mut input = input.clone();
     match tool {
@@ -51,9 +46,8 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
     }
 }
 
-/// The longest wait of [`RESULT`]. Claude moves a call that takes over 2 minutes to the background.
+/// Claude moves a call that takes over 2 minutes to the background (docs/spec/DRIVERS.md).
 pub(crate) const MAX_WAIT_SECS: u64 = 100;
-/// The longest name of an agent, in characters.
 pub(crate) const MAX_NAME: usize = 40;
 
 /// The versions of MCP whose messages are the ones below. The last is for a CLI that asks for another.
@@ -62,17 +56,14 @@ const VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-11-25", "2025-06-
 const NO_SUCH_METHOD: i64 = -32601;
 const BAD_PARAMS: i64 = -32602;
 
-/// Who does what the tools say.
 pub(crate) trait Tools {
-    /// The tools, as `tools/list` has them.
     fn list(&self) -> Value;
     /// Err: why not, in one sentence for the model.
     fn call(&self, tool: &str, input: &Value)
     -> impl Future<Output = Result<Value, String>> + Send;
 }
 
-/// The answer to one line of the CLI, with its newline. `None`: it takes none (a notification), or
-/// cannot be read.
+/// `None`: the line takes no answer (a notification), or cannot be read.
 pub(crate) async fn answer(line: &str, tools: &impl Tools) -> Option<String> {
     let message: Value = serde_json::from_str(line).ok()?;
     let method = message["method"].as_str()?;
@@ -120,21 +111,17 @@ async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)
     })
 }
 
-/// Whom a key was made for.
 pub(crate) enum Caller {
-    /// A chat: the calls of its running reply.
     Chat(Arc<Calls>),
     /// It has the tools only so that its CLI sees the same list as its chat's (another list loses
     /// the prompt cache, ADR 0007). Whatever it calls is refused with these words.
     Refused(&'static str),
 }
 
-/// Do the CLIs of chats get the tools now?
 pub(crate) fn offered(app: &App) -> bool {
     app.agent_server.is_some() && max_agents(app) > 0
 }
 
-/// The tools as one CLI session has them. It keeps this as long as it lives: with it goes the key.
 pub(crate) struct Given {
     server: Server,
     key: Key,
@@ -142,7 +129,6 @@ pub(crate) struct Given {
     pub calls: Option<Arc<Calls>>,
 }
 
-/// The tools for a new session that is to have them.
 pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
     let server = app.agent_server.clone().filter(|_| setup.agent_tools)?;
     let (caller, calls) = match setup.purpose {
@@ -161,8 +147,6 @@ pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
 }
 
 impl Given {
-    /// The MCP server as a CLI's settings name one: the program to start. Its two variables stand
-    /// here and not in the CLI's own environment, which every command of the agent would inherit.
     pub(crate) fn server(&self) -> Value {
         json!({
             "command": self.server.program,
@@ -172,7 +156,6 @@ impl Given {
     }
 }
 
-/// The tools as one [`Caller`] has them.
 pub(crate) struct Offer {
     pub app: Arc<App>,
     pub caller: Arc<Caller>,
@@ -440,7 +423,6 @@ mod tests {
         }
     }
 
-    /// One with two models, one whose models are not known yet, one that cannot run agents.
     fn accounts() -> [Account; 3] {
         let account = |id, driver, name: &str, models| Account {
             id,
@@ -467,7 +449,6 @@ mod tests {
         ]
     }
 
-    /// A model wrote them: nothing but what the list has is taken, least of all a flag or a path.
     #[test]
     fn an_account_model_or_level_that_is_not_listed_is_refused() {
         let accounts = accounts();
@@ -501,7 +482,6 @@ mod tests {
         }
     }
 
-    /// The model chooses from what stands there, so it must be what the accounts have.
     #[test]
     fn the_description_lists_accounts_models_and_levels() {
         let tools = list_for(&accounts());

@@ -1,5 +1,4 @@
-//! Views (ADR 0011): cards holding one item each, stored so the Views list
-//! survives restarts. Clients create and change them; delete is soft (undo).
+//! Views (ADR 0011).
 
 use crate::App;
 use crate::data::store::Step;
@@ -14,7 +13,6 @@ use std::collections::{HashMap, HashSet};
 
 const MAX_TITLE: usize = 200;
 
-/// A node of `project` that is not in a deleted branch.
 fn check_node(app: &App, project: ProjectId, id: NodeId) -> Result<(), RpcError> {
     match app.store.get_node(id).map_err(internal)? {
         Some(n) if n.project_id == project => crate::execution::start::not_hidden(app, id),
@@ -68,8 +66,6 @@ fn check_place(p: ViewPlace) -> Result<(), RpcError> {
     }
 }
 
-/// What makes two items the same thing, so that one View holds it: the kind and the file (else
-/// the title). Notes, lists, images and empty cards are each their own thing.
 fn same_thing_key(t: &ViewItem) -> Option<(ViewKind, &str)> {
     let has_content = t.tool_use_id.is_some() || t.text.is_some() || t.data.is_some();
     match t.kind {
@@ -108,8 +104,6 @@ fn holder(
     Ok(None)
 }
 
-/// `view.create`. The same thing twice is one View: it is returned (in `state`), and a newer
-/// content of it (a later edit of a file) replaces what it shows.
 pub fn create(
     app: &App,
     project_id: ProjectId,
@@ -132,7 +126,6 @@ pub fn create(
     }
     check_item(app, project_id, &item)?;
     if let Some(mut v) = holder(app, project_id, node_id, &item)? {
-        // The progress card's text is the user's own steps: asking for it again changes nothing.
         let newer = item.kind != ViewKind::Progress && v.item != item;
         if newer || v.state != state {
             if newer {
@@ -152,7 +145,6 @@ pub fn create(
     Ok(v)
 }
 
-/// What `view.update` changes; only what is given.
 #[derive(Debug, Default)]
 pub struct Patch {
     pub state: Option<ViewState>,
@@ -163,7 +155,6 @@ pub struct Patch {
     pub tile: bool,
 }
 
-/// `view.update`: sets what is given.
 pub fn update(app: &App, id: ViewId, patch: Patch) -> Result<View, RpcError> {
     if patch.unlink && patch.linked_id.is_some() {
         return Err(bad_request("give linked_id or unlink, not both"));
@@ -198,13 +189,11 @@ pub fn update(app: &App, id: ViewId, patch: Patch) -> Result<View, RpcError> {
     if patch.tile {
         v.place = None;
     }
-    // ponytail: read-change-write without a lock; two clients editing one View at once: last wins.
     app.store.save_view(&mut v).map_err(internal)?;
     app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
 }
 
-/// `view.delete`: soft.
 pub fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
     let v = app
         .store
@@ -216,7 +205,6 @@ pub fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// `view.restore`: undo `view.delete` (no event when it was not deleted).
 pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
     let restored = app.store.restore_view(id).map_err(internal)?;
     let v = app
@@ -230,9 +218,6 @@ pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
     Ok(v)
 }
 
-/// The replies `nodes` were just hidden or brought back (`node.delete`, `node.restore`): tell
-/// clients what the cards made from their tool calls hold now ([`View::call`]). What was asked is
-/// done by then, so Views that cannot be read are no reason to refuse it.
 pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
     let views = app.store.list_views(project_id).unwrap_or_else(|e| {
         eprintln!("clerse-daemon: could not read the Views of workspace {project_id}: {e}");
@@ -246,13 +231,10 @@ pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<N
     }
 }
 
-/// Views, and what each adds to a message.
 pub type Linked = Vec<(ViewId, AttachmentInput)>;
 
-/// What linked Views add to a message: every View linked to one of
-/// `windows` (the chat/branch nodes on the new message's path) whose rendering differs from what
-/// `chain` last sent for it, read back from the chain's own attachments. So a fork from before a
-/// View was sent gets it again, and an unchanged View is sent once. Unlinked Views send nothing.
+/// Every View linked to one of `windows` whose rendering differs from what `chain` last sent for it.
+/// So a fork from before a View was sent gets it again, and an unchanged one is sent once.
 pub fn linked_context(
     app: &App,
     project_id: ProjectId,
@@ -269,12 +251,7 @@ pub fn linked_context(
     if views.is_empty() {
         return Ok(vec![]);
     }
-    // The newest send of each View.
-    // ponytail: one query per user node of the chain. Ceiling: very long chains; index by
-    // (view_id, node) if it ever shows.
     let mut sent: HashMap<ViewId, AttachmentInput> = HashMap::new();
-    // A message whose reply failed or was stopped never reached Claude's session (its rows are
-    // written before the process starts): its attachments do not count as sent.
     let answered = |i: usize| {
         chain
             .get(i + 1)
@@ -330,11 +307,8 @@ pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<(Vec<ViewId>, Linked
     Ok((brought, linked))
 }
 
-/// A View as an attachment. One made by a reply already in `chain` is skipped because this
-/// chat's session already has it; so is the progress card whose originating window
-/// (`window_head`) is the receiving one (a branch's plan linked to the main chat still goes
-/// there). Blank notes, empty cards and Views whose tool call is gone add nothing.
-/// The progress card holds the originating chat's plan items plus the user's own steps.
+/// `None`: nothing to send, or the receiving chat has it: the View was made by a reply in `chain`, or
+/// is the progress card of the receiving window itself.
 fn render(
     app: &App,
     v: &View,
@@ -366,7 +340,6 @@ fn render(
     };
     match t.kind {
         ViewKind::Unknown => None,
-        // A note nobody has written in yet (the Add menu makes it empty) has nothing to send.
         ViewKind::Note | ViewKind::List => {
             t.text.clone().filter(|x| !x.trim().is_empty()).map(note)
         }
@@ -401,8 +374,6 @@ fn render(
     }
 }
 
-/// The progress card's content: the originating chat's current plan items (if any) plus the
-/// user's own checklist steps in its text. Returns `None` when neither has anything.
 fn progress_text(app: &App, v: &View) -> Option<String> {
     let t = &v.item;
     let mut parts = Vec::new();
@@ -442,9 +413,6 @@ fn progress_text(app: &App, v: &View) -> Option<String> {
     }
 }
 
-/// A Claude-made item's content from its tool call in the DAG: the inputs of the edits its diff
-/// shows ([`clerse_protocol::NodeContent::diff_of`]), else the result (or the written `content`).
-/// Returns `None` when the node is missing or soft-deleted.
 fn tool_text(app: &App, t: &ViewItem) -> Option<String> {
     let node_id = t.node_id?;
     if app.store.is_hidden(node_id).ok().unwrap_or(true) {

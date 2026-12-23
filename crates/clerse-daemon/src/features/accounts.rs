@@ -14,7 +14,6 @@ use std::sync::Arc;
 const MAX_NAME: usize = 40;
 const MAX_PATH: usize = 4096;
 
-/// How to start an account's CLI: part of what makes a parked process fit a turn.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Cli {
     pub account: AccountId,
@@ -57,8 +56,6 @@ fn row(app: &App, id: AccountId) -> Result<AccountRow, RpcError> {
     (app.store.account(id).map_err(internal)?).ok_or_else(|| not_found(format!("no account {id}")))
 }
 
-/// The error of a turn that `cli` ended for want of a login: what to do first, then what it said.
-/// Codex's driver says it itself (`drivers/codex/chat.rs`).
 pub(crate) fn not_signed_in(app: &App, cli: &Cli, said: String) -> String {
     match (cli.driver, row(app, cli.account)) {
         (Driver::Claude, Ok(a)) => {
@@ -78,7 +75,6 @@ pub(crate) fn sign_in_line(app: &App, cli: &Cli) -> String {
 fn sign_in(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> String {
     let quoted = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
     let (var, bin, login) = match driver {
-        // It asks for a login when it starts, and takes its folder as an argument.
         Driver::Antigravity => {
             let bin = own_bin.map_or_else(|| "agy".to_owned(), quoted);
             let folder = folder.map(|f| format!(" --gemini-dir={}", quoted(&f.to_string_lossy())));
@@ -89,7 +85,6 @@ fn sign_in(driver: Driver, folder: Option<&Path>, own_bin: Option<&str>) -> Stri
     };
     let folder = match folder {
         Some(f) => format!("{var}={}", quoted(&f.to_string_lossy())),
-        // The terminal may have another login's.
         None => format!("env -u {var}"),
     };
     let bin = own_bin.map_or_else(|| bin.to_owned(), quoted);
@@ -105,13 +100,10 @@ pub(crate) fn default_model(app: &App, id: AccountId) -> Result<Option<String>, 
     })
 }
 
-/// The Antigravity of account `a`: its own, else the one found when the daemon started.
 fn agy_bin(app: &App, a: &AccountRow) -> Option<PathBuf> {
     (a.bin.as_ref().map(PathBuf::from)).or_else(|| app.agy_bin.clone())
 }
 
-/// The Codex of account `a`: its own, else the one found when the daemon started, else (there was
-/// none, or it was moved since) the installed one.
 fn codex_bin(app: &App, a: &AccountRow) -> PathBuf {
     let found = || app.codex_bin.clone().filter(|bin| bin.is_file());
     (a.bin.as_ref().map(PathBuf::from))
@@ -119,7 +111,6 @@ fn codex_bin(app: &App, a: &AccountRow) -> PathBuf {
         .unwrap_or_else(codex::command::installed)
 }
 
-/// `said`, or if its CLI has not said its models since the daemon started, what it said last.
 fn or_kept(app: &App, id: AccountId, said: Vec<Model>) -> Vec<Model> {
     match said.is_empty() {
         true => models::kept(app, id),
@@ -164,14 +155,11 @@ fn full(app: &App, a: AccountRow) -> Account {
     }
 }
 
-/// `account.list`.
 pub(crate) fn list(app: &App) -> Result<Vec<Account>, RpcError> {
     let rows = app.store.accounts().map_err(internal)?;
     Ok(rows.into_iter().map(|a| full(app, a)).collect())
 }
 
-/// `account.models`: asks an Antigravity or a Codex that has not said its models since the daemon
-/// started, and a Claude whose models are due.
 pub(crate) fn ask_models(app: &Arc<App>, id: AccountId) -> Result<(), RpcError> {
     let driver = row(app, id)?.driver;
     if driver == Driver::Unknown {
@@ -188,8 +176,6 @@ pub(crate) fn ask_models(app: &Arc<App>, id: AccountId) -> Result<(), RpcError> 
     Ok(())
 }
 
-/// One spelling per folder: no `//`, `/./` or slash at the end. Links are not resolved: that needs
-/// the folder to exist, and a wrong guess only shows one login twice.
 fn tidy_folder(dir: &str) -> Result<String, RpcError> {
     let dir = Path::new(dir);
     if !dir.is_absolute() {
@@ -204,7 +190,6 @@ fn tidy_folder(dir: &str) -> Result<String, RpcError> {
     Ok(tidy.to_string_lossy().into_owned())
 }
 
-/// The folder `a`'s login is in: its own, else its CLI's default one (`None`: no home folder).
 fn login_folder(a: &AccountRow) -> Option<PathBuf> {
     if let Some(dir) = &a.config_dir {
         return Some(dir.into());
@@ -218,7 +203,6 @@ fn login_folder(a: &AccountRow) -> Option<PathBuf> {
     Some(directories::BaseDirs::new()?.home_dir().join(default))
 }
 
-/// Checks what the user entered and puts it in stored form ("" = none).
 fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
     if a.driver == Driver::Unknown {
         return Err(bad_request("unknown driver"));
@@ -237,7 +221,6 @@ fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
             return Err(bad_request(format!("not a path: {p:?}")));
         }
     }
-    // A bare name is looked up on PATH; `./x` would be looked up in each workspace's folder.
     if let Some(bin) = &a.bin
         && !Path::new(bin).is_absolute()
         && Path::new(bin).components().count() != 1
@@ -247,7 +230,6 @@ fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
         ));
     }
     a.config_dir = a.config_dir.as_deref().map(tidy_folder).transpose()?;
-    // Two accounts on one folder would be one login counted twice.
     let folder = login_folder(&a);
     let taken = (app.store.accounts().map_err(internal)?.into_iter())
         .find(|o| o.id != a.id && o.driver == a.driver && login_folder(o) == folder);
@@ -261,7 +243,7 @@ fn check(app: &App, mut a: AccountRow) -> Result<AccountRow, RpcError> {
     Ok(a)
 }
 
-/// Tells every client the accounts. The caller holds [`App::account_changes`].
+/// The caller holds [`App::account_changes`].
 pub(crate) fn changed(app: &App) -> Result<(), RpcError> {
     app.emit_to_all(Event::AccountsUpdated {
         accounts: list(app)?,
@@ -269,7 +251,6 @@ pub(crate) fn changed(app: &App) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Tells the clients when a CLI that was started has said its version or its models.
 pub(crate) fn tell_news(app: &Arc<App>) {
     let (mut versions, mut models) = (app.codex.versions(), app.codex.all_models());
     let mut agy = app.agy.news();
@@ -296,8 +277,6 @@ pub(crate) fn tell_news(app: &Arc<App>) {
     });
 }
 
-/// Gives each CLI found on this computer an account, unless one is there: its login, if the user
-/// has one, is the CLI's default. At the daemon's start.
 pub(crate) fn add_found(app: &Arc<App>) {
     for (bin, driver, name) in [
         (&app.codex_bin, Driver::Codex, "Codex"),
@@ -319,7 +298,6 @@ pub(crate) fn add_found(app: &Arc<App>) {
     }
 }
 
-/// `account.add`.
 pub(crate) fn add(
     app: &Arc<App>,
     driver: Driver,
@@ -343,8 +321,6 @@ pub(crate) fn add(
     Ok(full(app, a))
 }
 
-/// `account.update`: `None` leaves a field as it is, `""` clears it. Another folder is another
-/// login: the limits of the old one are forgotten.
 pub(crate) fn update(
     app: &Arc<App>,
     id: AccountId,
@@ -440,7 +416,6 @@ mod tests {
         assert_eq!(default_model(&app, 1).unwrap().as_deref(), Some("opus"));
         assert_eq!(default_model(&app, codex).unwrap(), None);
 
-        // A side question takes the account of the chat it was asked from.
         let p = app.store.add_project("/tmp/notes", "demo").unwrap();
         for (account, model) in [(1, Some("opus")), (codex, None)] {
             let (role, status) = (Role::User, NodeStatus::Done);
@@ -453,8 +428,6 @@ mod tests {
         }
     }
 
-    /// The first message ran on Claude with a model and failed; the next one runs on Codex, which has
-    /// no reply yet.
     #[tokio::test]
     async fn a_side_question_does_not_take_the_model_of_another_account() {
         let dir = tempfile::tempdir().unwrap();
@@ -492,7 +465,6 @@ mod tests {
     async fn clients_hear_the_version_of_a_codex_that_was_started() {
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("codex");
-        // Not an app-server: the version counts also when the start fails.
         std::fs::write(&bin, "#!/bin/sh\necho codex-cli 0.181.0\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
         let app = app(dir.path());
