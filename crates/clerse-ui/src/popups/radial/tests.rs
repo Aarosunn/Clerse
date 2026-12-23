@@ -937,3 +937,21 @@ fn hiding_and_showing_children_are_undo_steps(cx: &mut TestAppContext) {
         "undid show all children"
     );
 }
+
+/// The left fan's pictures from the top, the page's own (`RI` in `versions/ux/index.html`).
+#[gpui::test]
+fn the_left_fan_has_the_pages_icons(cx: &mut TestAppContext) {
+    use clerse_theme::icons::Icon;
+    let (wb, cx) = open(cx);
+    let icons: Vec<Icon> = wb.update(cx, |t, cx| {
+        let l = t.live_ref().unwrap();
+        t.fan_buttons(l, 1, cx).iter().map(|b| b.icon).collect()
+    });
+    let page = [
+        Icon::ViewsPanel,
+        Icon::Bot,
+        Icon::ShellPrompt,
+        Icon::History,
+    ];
+    assert_eq!(icons, page);
+}

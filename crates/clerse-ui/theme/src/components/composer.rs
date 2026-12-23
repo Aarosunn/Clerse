@@ -86,6 +86,10 @@ pub enum ComposerHit {
     Dismiss,
     /// Row `i` of the suggestion list (the `/` menu).
     Suggest(usize),
+    /// A press on a control of the box, before its click: nothing else may take the press.
+    Press,
+    /// A press on the box where it has no control: the text is typed there.
+    Type,
 }
 
 /// Which control the open popover hangs from.
@@ -269,6 +273,15 @@ impl Composer {
     }
 }
 
+/// A press on `d` is told as `hit`, and to nothing under it.
+fn on_press<E: InteractiveElement>(d: E, hit: ComposerHit, on: &HitHandler) -> E {
+    let on = on.clone();
+    d.on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
+        cx.stop_propagation();
+        on(hit, w, cx)
+    })
+}
+
 /// `d` reports `hit` when clicked (pointer cursor too); without a handler it stays a plain div.
 fn clickable(
     d: Div,
@@ -292,7 +305,7 @@ fn clickable_tip(
     match on {
         Some(h) => {
             let h = h.clone();
-            d.id(id)
+            on_press(d.id(id), ComposerHit::Press, &h)
                 .debug_selector(move || id.to_string())
                 .cursor_pointer()
                 .hover(hover)
@@ -323,7 +336,7 @@ fn pressable(
                 .items_center()
                 .justify_center()
                 .child(
-                    d.id(id)
+                    on_press(d.id(id), ComposerHit::Press, &h)
                         .debug_selector(move || id.to_string())
                         .cursor_pointer()
                         .hover(hover)
@@ -401,7 +414,7 @@ fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
                     let x = match on {
                         Some(h) => {
                             let h = h.clone();
-                            x.id(("composer-chip-x", i))
+                            on_press(x.id(("composer-chip-x", i)), ComposerHit::Press, &h)
                                 .debug_selector(move || format!("composer-chip-x-{i}"))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(color(RAISED_BUTTON_FILL)))
@@ -1014,6 +1027,7 @@ impl RenderOnce for Composer {
                     })
                     .bg(color(if typing { PILL_FOCUS } else { PILL }))
                     .when(off, |d| d.cursor(gpui::CursorStyle::OperationNotAllowed))
+                    .when_some(on.clone(), |d, on| on_press(d, ComposerHit::Type, &on))
                     .debug_selector(|| "composer-box".into())
                     .relative()
                     .child(probe(geo.boxed.clone()))

@@ -101,14 +101,13 @@ impl ThreadWindow {
             .child(placeholder.clone())
             .into_any_element(),
         };
-        // Where the text box comes when this window is selected: a click there types at once.
+        let id = self.win.id;
+        // Where the text box comes when this window is selected.
         let slot = if typable && self.input.is_none() {
-            let id = self.win.id;
             div()
                 .debug_selector(move || format!("box-{id}"))
                 .w_full()
                 .cursor_text()
-                .on_mouse_down(gpui::MouseButton::Left, self.emit_down(WinEvent::Type(id)))
                 .child(slot)
                 .into_any_element()
         } else {
@@ -153,7 +152,14 @@ impl ThreadWindow {
             self.composer_drawn.as_ref(),
             context,
             composer_w,
-            move |h, w, cx| on(WinEvent::Composer(h), w, cx),
+            move |h, w, cx| {
+                let ev = match h {
+                    ui::ComposerHit::Type => WinEvent::Type(id),
+                    ui::ComposerHit::Press => WinEvent::Select(id),
+                    h => WinEvent::Composer(h),
+                };
+                on(ev, w, cx)
+            },
         );
         let composer = if new_chat {
             composer.empty(self.box_glide())

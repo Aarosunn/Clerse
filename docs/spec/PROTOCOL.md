@@ -255,12 +255,12 @@ After a daemon crash mid-turn, `streaming` nodes become `error` (`daemon_restart
 
 ## Questions
 
-A question is a tool call of `kind` `question`; `input.questions` is `[{question, header?, options: [{label, description?}], multiSelect?, optional?}]`. While the CLI waits for the answer, it is also a `control_request` of that `kind`. Answer `allow` with `updated_input` = the original `input` plus `answers`, a map from question text to the chosen option's label; for a `multiSelect` one also a list of labels (`["A", "B"]`, never one text of several, since a label can hold a comma); for an `optional` one `null`, or no entry, leaves it without an answer (the texts of one request differ: a second "Which?" is "Which? (2)"):
+A question is a tool call of `kind` `question`; `input.questions` is `[{question, header?, options: [{label, description?}], multiSelect?, optional?, typed?}]`. While the CLI waits for the answer, it is also a `control_request` of that `kind`. Answer `allow` with `updated_input` = the original `input` plus `answers`, a map from question text to the chosen option's label; for a `multiSelect` one also a list of labels (`["A", "B"]`, never one text of several, since a label can hold a comma); for an `optional` one `null`, or no entry, leaves it without an answer (the texts of one request differ: a second "Which?" is "Which? (2)"):
 
     {"id": 9, "method": "permission.respond", "params": {"request_id": "r1", "decision": "allow",
       "updated_input": {"questions": [...], "answers": {"Which DB?": "SQLite"}}}}
 
-A question whose `allow` is `no` can only be declined; `details` says why (it asks for a secret, or its answer would approve something it does not show). An answer that is none of the options is passed on only if the CLI takes a typed one; otherwise the CLI is told no.
+A question whose `allow` is `no` can only be declined; `details` says why (it asks for a secret, or its answer would approve something it does not show). An answer that is none of the options is the user's own words, as they are, in the place of a label: Claude takes one for every question, another CLI for one with `typed`. To any other question the CLI is told no.
 
 A CLI may also ask and end its turn (Codex, outside plan mode): then the call has no request and no `permission`, and the answer is the next `turn.send`.
 

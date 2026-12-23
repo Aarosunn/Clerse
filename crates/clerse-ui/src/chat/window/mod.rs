@@ -130,8 +130,7 @@ fn probe(anchors: &Anchors, key: Anchor) -> impl IntoElement {
 pub enum WinEvent {
     /// Mouse down anywhere on the window: select it.
     Select(WinId),
-    /// Mouse down on the text of this window's box while the box is another window's: select it and
-    /// type there.
+    /// Mouse down in this window's box, on none of its controls: select it and type there.
     Type(WinId),
     /// Mouse down on message `item`: the message cursor goes there (j / k).
     Message(WinId, usize),
