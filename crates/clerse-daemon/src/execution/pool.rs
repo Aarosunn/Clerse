@@ -25,24 +25,18 @@ use std::time::Duration;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
-/// `global/live_memory_mb`: for all idle processes together; 0 keeps none.
 const DEFAULT_MEMORY_MB: u64 = 4096;
 pub(crate) const MAX_MEMORY_MB: u64 = 1024 * 1024;
-/// `global/live_idle_secs`: 1-86400.
 pub(crate) const DEFAULT_IDLE_SECS: u64 = 3600;
 const LOOK_SECS: u64 = 60;
-/// How long a turn of the CLI's own waits for its window's turn to take the session.
 const TAKE_WAIT: Duration = Duration::from_secs(1);
-/// How long until a turn of the CLI's own that could not be stored is stored again.
 const STORE_AGAIN: Duration = Duration::from_secs(5);
 
-/// In this order: the process dies before anything of it is said to be over.
 pub(crate) struct Live {
     pub session: AnySession,
     pub running: Running,
     pub agents: TurnAgents,
     pub asks: Asks,
-    /// A turn the CLI started by itself runs in it, and has no reply yet.
     pub woken: Option<Woke>,
 }
 
@@ -50,19 +44,14 @@ struct Idle {
     id: u64,
     tip: NodeId,
     setup: Setup,
-    /// Sessions can share one.
     pid: Option<u32>,
-    /// The sessions of that process, those with a turn too.
     users: Option<Users>,
     busy: Busy,
     agents: Arc<AtomicBool>,
-    /// No turn goes on in it: it ends once nothing runs in it any more.
     retired: bool,
-    /// Asks the task for the session. Dropped unasked, the session is dropped too.
     give_back: oneshot::Sender<oneshot::Sender<Live>>,
     questions: mpsc::UnboundedSender<Question>,
     stop: Arc<Notify>,
-    /// Told to stop by the user, and not over yet: no turn gets it.
     stopping: Arc<AtomicBool>,
 }
 
@@ -72,20 +61,15 @@ impl Idle {
     }
 }
 
-/// In bytes; one that cannot be read is missing.
 type Memory = Arc<dyn Fn(&[u32]) -> HashMap<u32, u64> + Send + Sync>;
 
 pub(crate) struct Pool {
-    /// Least recently used first.
     idle: Mutex<Vec<Idle>>,
-    /// [`keep`] runs. Changed only with `idle` locked.
     kept: AtomicBool,
     look: Notify,
     idle_for: tokio::sync::watch::Sender<Duration>,
     memory: Memory,
     next_id: AtomicU64,
-    /// Tips whose turn is over but still holds the session: a turn from there waits for it. `true`:
-    /// the user has stopped its agents meanwhile.
     settling: Mutex<HashMap<NodeId, bool>>,
     changed: Notify,
 }
@@ -132,8 +116,6 @@ impl Pool {
         self.idle.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Waits for a turn that is just finishing with that session. A window other than `tip`'s gets
-    /// no process in which something runs: a Stop there could end it.
     pub(crate) async fn take_wait(
         app: &App,
         tip: NodeId,
@@ -147,7 +129,6 @@ impl Pool {
             let changed = pool.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            // Asked before the pool is: a turn parks its session first and then stops settling.
             let settling = pool
                 .settling
                 .lock()
@@ -163,9 +144,7 @@ impl Pool {
         }
     }
 
-    /// `own`: it may have something running.
     async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {
-        /// Given up on with the session already on its way, it is over like any other.
         struct Coming<'a>(&'a App, oneshot::Receiver<Live>);
         impl Drop for Coming<'_> {
             fn drop(&mut self) {
@@ -190,8 +169,6 @@ impl Pool {
         (&mut coming.1).await.ok()
     }
 
-    /// The user's Stop in the window of `node`, for the sessions there that no turn has. Err: it cannot
-    /// be read whether some agents work there, and they run on; those known to are stopped all the same.
     pub(crate) fn stop_agents(app: &App, node: NodeId) -> Result<(), RpcError> {
         let unread = Cell::new(None);
         let head = |id| app.store.window_head(id);
@@ -215,7 +192,6 @@ impl Pool {
     }
 
     fn stop_in(&self, here: impl Fn(NodeId) -> bool) {
-        // With the lock held under which a session is taken away: see `watch`.
         for p in self.idle().iter() {
             if p.agents.load(Ordering::Relaxed) && here(p.tip) {
                 p.stopping.store(true, Ordering::Relaxed);
@@ -224,8 +200,6 @@ impl Pool {
         }
     }
 
-    /// To the idle session of `cli` that produced `tip`, else to the last used one. False: there is
-    /// none. If the session goes meanwhile, the question is dropped.
     pub(crate) fn ask(&self, cli: &Cli, tip: Option<NodeId>, question: Question) -> bool {
         let idle = self.idle();
         let one =
@@ -276,7 +250,6 @@ impl Pool {
             .collect()
     }
 
-    /// At once, or when nothing runs in it any more.
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
             let mut idle = self.idle();
@@ -300,7 +273,6 @@ impl Pool {
         drop(ended);
     }
 
-    /// False: it was not here any more.
     fn remove(&self, id: u64) -> bool {
         let mut idle = self.idle();
         let was = idle.len();
@@ -323,7 +295,6 @@ struct IdleProcess {
     sessions: Vec<u64>,
 }
 
-/// Longest unused first; one with several sessions was used when the last of them was.
 fn idle_processes(idle: &[Idle]) -> Vec<IdleProcess> {
     let mut all: Vec<IdleProcess> = vec![];
     for p in idle.iter().rev() {
@@ -337,7 +308,6 @@ fn idle_processes(idle: &[Idle]) -> Vec<IdleProcess> {
     }
     all.retain(|a| {
         let mut parked = idle.iter().filter(|p| a.sessions.contains(&p.id));
-        // A session of it that is not parked has a turn, or is a side question.
         let all_parked = |u: &Users| u.sessions(a.sessions.len()) <= a.sessions.len();
         parked.all(|p| p.rests() && p.users.as_ref().is_none_or(all_parked))
     });
@@ -363,7 +333,6 @@ fn over_budget(idle: &mut Vec<Idle>, budget: u64, used: &HashMap<u32, u64>) -> V
 async fn keep(app: Arc<App>) {
     let mut unread = HashSet::new();
     loop {
-        // Read before the pool is locked: its lock and the store's are never nested.
         let budget = budget(&app);
         let pids: Vec<_> = (idle_processes(&app.live.idle()).iter())
             .filter_map(|p| p.pid)
@@ -379,7 +348,6 @@ async fn keep(app: Arc<App>) {
                 }
             }
         }
-        // Some may have been taken for a turn meanwhile, or ended.
         let evicted = over_budget(&mut app.live.idle(), budget, &used);
         drop(evicted);
         {
@@ -394,14 +362,12 @@ async fn keep(app: Arc<App>) {
     }
 }
 
-/// `None`: it cannot be read.
 fn setting(app: &App, key: &str, default: u64) -> Option<u64> {
     let set = app.store.global(key);
     let set = set.inspect_err(|e| eprintln!("clerse-daemon: {e}")).ok()?;
     Some(set.unwrap_or(default))
 }
 
-/// In bytes. While the setting cannot be read, no process ends for its memory.
 fn budget(app: &App) -> u64 {
     let set = setting(app, "live_memory_mb", DEFAULT_MEMORY_MB);
     set.map_or(u64::MAX, |mb| mb.min(MAX_MEMORY_MB) * 1024 * 1024)
@@ -428,12 +394,10 @@ impl Parked {
     }
 }
 
-/// Returns the session's id here.
 pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
     park_until(app, whose, live, None, false)
 }
 
-/// `store_at`: when the turn that its CLI has started is stored again. `stopped`: by the user, before that.
 pub(super) fn park_until(
     app: &Arc<App>,
     whose: Parked,
@@ -448,7 +412,6 @@ pub(super) fn park_until(
     let stop = Arc::new(Notify::new());
     {
         let mut idle = app.live.idle();
-        // Under the lock: a Stop has left its mark here by now, or finds the entry.
         let settling = app.live.settling.lock();
         let settling = settling.unwrap_or_else(|e| e.into_inner());
         let stopped = stopped || settling.get(&whose.tip) == Some(&true);
@@ -472,7 +435,6 @@ pub(super) fn park_until(
             stop: stop.clone(),
             stopping: stopping.clone(),
         });
-        // Under the lock: a session that ends at once has to find its entry, to remove it.
         app.spawn(watch(
             app.clone(),
             id,
@@ -494,8 +456,6 @@ fn agents_need(live: &Live) -> bool {
     live.woken.is_some() || live.session.agents_open()
 }
 
-/// Not one that has ended with a reply still to be stored: the turn that asked starts a process, and that
-/// reply gets its place.
 fn give(app: &Arc<App>, whose: Parked, mut live: Live, back: oneshot::Sender<Live>) {
     if live.woken.is_some() && live.session.has_exited() {
         drop(back);
@@ -503,7 +463,6 @@ fn give(app: &Arc<App>, whose: Parked, mut live: Live, back: oneshot::Sender<Liv
         return;
     }
     if let Err(live) = back.send(live) {
-        // The turn that asked was stopped meanwhile, and a Stop ends the agents of the window.
         park_until(app, whose, live, None, true);
     }
 }
@@ -526,15 +485,11 @@ async fn watch(
     let timer = tokio::time::sleep(*limit.borrow());
     tokio::pin!(timer);
     let busy = live.running.busy().clone();
-    // Its window's turn had its time to take the session.
     let mut apart = false;
-    // When the CLI's own turn, interrupted here, must have ended.
     let mut ends_by = None;
-    // When the agents, stopped by the user, must be over.
     let mut agents_by = None;
     let mut worked = false;
     if let Some(at) = store_at {
-        // Nothing is read meanwhile: what the CLI says belongs to the reply that is to be stored.
         loop {
             tokio::select! {
                 biased;
@@ -583,7 +538,6 @@ async fn watch(
         worked = works;
         if let Some(woke) = live.woken.take() {
             match own_place(&app, &whose, apart) {
-                // No longer here: somebody asked for it.
                 Ok(place) if app.live.remove(id) => {
                     if stop_pending(&stop) {
                         place.slot.cancel.notify_one();
@@ -595,7 +549,6 @@ async fn watch(
                     return store_later(&app, whose, live, woke, &e, store_at.is_none(), stopped);
                 }
                 Ok(_) | Err(NoPlace::Busy | NoPlace::Failed(_)) => {
-                    // Not read meanwhile: what the CLI says is for who gets the session.
                     match tokio::time::timeout(TAKE_WAIT, &mut asked).await {
                         Ok(Ok(back)) => {
                             live.woken = Some(woke);
@@ -607,7 +560,6 @@ async fn watch(
                     continue;
                 }
                 Err(NoPlace::Never) => {
-                    // Before the interrupt: after it nothing counts as due any more.
                     reports::owe(&app, &live.session, &live.agents);
                     match live.session.interrupt() {
                         Stop::Asked(limit) => ends_by = Some(Instant::now() + limit),
@@ -674,7 +626,6 @@ async fn watch(
                 Ok(DriverEvent::Agent(line)) => {
                     agents.on_event(&app, line, &whose.setup.cwd, None);
                 }
-                // Of the turn that was interrupted: the CLI takes it back.
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
                 Ok(DriverEvent::Ask(mut ask)) => {
                     paths::look(&app.looking, &mut ask, &whose.setup.cwd);
@@ -753,12 +704,10 @@ fn tell_own_turn(
     let cancel = place.slot.cancel.clone();
     if let Err(back) = start_own_turn(app, whose, place, &woke, live) {
         let (e, whose, live) = *back;
-        // The slot is free again: a Stop that found it has nobody else to hear it.
         store_later(app, whose, live, woke, &e, first, stop_pending(&cancel));
     }
 }
 
-/// Tried again, unless the user has `stopped` it. The user hears of it the `first` time.
 fn store_later(
     app: &Arc<App>,
     whose: Parked,
@@ -773,7 +722,6 @@ fn store_later(
         ..live
     };
     if e.code != ErrorCode::Internal {
-        // Its place went away just now: a new look says what becomes of the turn.
         park_until(app, whose, live, None, stopped);
         return;
     }
@@ -793,14 +741,13 @@ fn tell_unsaved(app: &App, whose: &Parked, e: &RpcError) {
         STORE_AGAIN.as_secs()
     );
     let error = Event::Error {
-        node_id: None, // the last reply is a good one
+        node_id: None,
         message,
         reason: Some(EndReason::NotSaved),
     };
     app.emit(whose.project_id, error);
 }
 
-/// A turn nobody sent for that its driver could not hold must not go on unseen.
 pub(crate) fn self_turn(session: &mut AnySession) {
     eprintln!(
         "clerse-daemon: process {:?} started a turn on its own; killed",

@@ -12,14 +12,10 @@ use tokio::time::timeout;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
     Closed(Exit),
-    /// The queue stayed full. The conversation may still be working: interrupt its turn.
     TooSlow,
-    /// The same conversation was opened again, and the newer owner gets its messages.
     Replaced,
 }
 
-/// How long full queues may still hold the reader back, all together: at most two `Limits::stall`
-/// at once; a quarter of the time that passes is won back.
 pub struct Patience {
     left: Duration,
     at: Instant,
@@ -46,20 +42,15 @@ impl Patience {
     }
 }
 
-/// With the room it takes until it is read.
 type Queued<M> = (M, Option<OwnedSemaphorePermit>);
 
 pub struct Slot<M> {
     queue: mpsc::Sender<Queued<M>>,
-    /// Bytes that may still wait, of `bytes` in all.
     room: Arc<Semaphore>,
     bytes: usize,
     first: mpsc::UnboundedSender<M>,
-    /// How many messages the chat has not taken in.
     waiting: Arc<watch::Sender<usize>>,
-    /// Also tells two owners of the same conversation apart.
     end: Arc<OnceLock<End>>,
-    /// Microseconds it has held the reader back.
     stalled: Arc<AtomicU64>,
 }
 
@@ -81,7 +72,6 @@ pub struct Inbox<M> {
     queue: mpsc::Receiver<Queued<M>>,
     first: mpsc::UnboundedReceiver<M>,
     waiting: Arc<watch::Sender<usize>>,
-    /// The last message came from `queue`, and is one of `waiting` until the next is asked for.
     taking: bool,
     end: Arc<OnceLock<End>>,
 }
@@ -120,18 +110,14 @@ impl<M> Slot<M> {
         Arc::ptr_eq(&self.end, &other.end)
     }
 
-    /// The first reason counts. Before the slot is let go of, always.
     pub fn end(&self, why: End) {
         let _ = self.end.set(why);
     }
 
-    /// Puts `message` before all that waits. Never waits: for the few that a chat causes itself.
     pub fn jump(&self, message: M) {
         let _ = self.first.send(message);
     }
 
-    /// Has something arrived that the chat has not taken in? It has once it asks for the next
-    /// message.
     pub fn unread(&self) -> bool {
         *self.waiting.borrow() > 0
     }
@@ -144,8 +130,6 @@ impl<M> Slot<M> {
         }
     }
 
-    /// From beside the reader, so it may wait: for `limit`. `false`: nobody gets it, and the slot should be
-    /// forgotten.
     pub async fn queue(&self, message: M, limit: Duration) -> bool {
         self.waiting.send_modify(|n| *n += 1);
         let sent = (self.queue.send_timeout((message, None), limit).await).is_ok();
@@ -156,7 +140,6 @@ impl<M> Slot<M> {
         sent
     }
 
-    /// From the reader. `false`: nobody gets it, and the slot should be forgotten.
     pub async fn deliver(&self, message: M, link: &Link) -> bool {
         self.waiting.send_modify(|n| *n += 1);
         let stall = link.limits.stall;
@@ -170,7 +153,6 @@ impl<M> Slot<M> {
         let since = Instant::now();
         let in_all = link.patience().left(stall, since);
         let left = stall.saturating_sub(stalled).min(in_all);
-        // A line longer than all of the room takes all of it.
         let bytes = link.line_bytes().min(self.bytes) as u32;
         let sent = timeout(left, async {
             let place = self.queue.reserve().await.ok()?;
@@ -202,7 +184,6 @@ impl<M> Slot<M> {
 }
 
 impl<M> Inbox<M> {
-    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<M, End> {
         if std::mem::take(&mut self.taking) {
             self.waiting.send_modify(|n| *n -= 1);

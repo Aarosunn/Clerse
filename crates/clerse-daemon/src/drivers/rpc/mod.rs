@@ -10,8 +10,6 @@ pub mod message;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// An agent's ids start again in every process, so an old card could otherwise answer another
-/// chat's ask.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AskNumber(u64);
 

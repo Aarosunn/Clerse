@@ -7,22 +7,15 @@ use tokio::process::Command;
 
 pub use crate::drivers::rpc::command::Tested;
 
-/// Codex must use the login of its own config folder. `OPENAI_*` also holds a base URL or
-/// organisation that would send the user's turns elsewhere; `CODEX_*` is also what a Codex that
-/// started this daemon left behind.
 const ENV: EnvRules = EnvRules {
     prefixes: &["OPENAI_", "CODEX_"],
     keep: &["CODEX_SQLITE_HOME", "CODEX_CA_CERTIFICATE"],
 };
-/// Codex's config folder, which is its login. Set from the account, never inherited.
 pub(crate) const HOME_ENV: &str = "CODEX_HOME";
 
-/// Names the Codex of accounts that name none.
 const BIN_ENV: &str = "CLERSE_CODEX_BIN";
-/// The desktop app's own copy: the last choice.
 const DESKTOP_FOLDER: &str = "/usr/lib/chatgpt/resources";
 
-/// Looked up each time, so installing it needs no restart of the daemon.
 pub(crate) fn installed() -> PathBuf {
     match std::env::var_os(BIN_ENV) {
         Some(bin) if !bin.is_empty() => bin.into(),
@@ -37,13 +30,8 @@ pub(crate) fn found() -> Option<PathBuf> {
 #[derive(Debug, Clone)]
 pub struct Launch {
     pub bin: PathBuf,
-    /// `CODEX_HOME`; `None`: the CLI's default, whatever we inherited. We only pass the path on and
-    /// never open the folder.
     pub home: Option<PathBuf>,
-    /// Never a project: Codex reads the settings of this folder, and one process serves the chats
-    /// of many.
     folder: PathBuf,
-    /// Set after the scrub (the fake CLI's settings, in tests and dev).
     pub env: Vec<(OsString, OsString)>,
 }
 
@@ -86,14 +74,12 @@ impl Launch {
     }
 }
 
-/// `text` keeps what `--version` printed after the numbers (`-alpha.5.1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub numbers: Numbers,
     pub text: String,
 }
 
-/// First and last tested `major.minor`.
 const TESTED: ((u32, u32), (u32, u32)) = ((0, 179), (0, 179));
 
 impl Version {
@@ -108,7 +94,6 @@ impl Version {
         Tested::within(self.numbers, TESTED)
     }
 
-    /// `0.179.0`, or `0.181.0, not tested with this Clerse`.
     pub fn shown(&self) -> String {
         match self.tested() {
             Tested::Yes => self.text.clone(),
@@ -116,7 +101,6 @@ impl Version {
         }
     }
 
-    /// `None`: this version is tested.
     pub fn doubt(&self) -> Option<String> {
         let ((major, first), (_, last)) = TESTED;
         let mut range = format!("{major}.{first}");
@@ -132,7 +116,6 @@ impl Version {
     }
 }
 
-/// Codex takes UTF-8 paths only.
 pub(super) fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -173,7 +156,6 @@ mod tests {
     #[test]
     fn the_accounts_folder_is_passed_on_and_no_other() {
         let mut launch = Launch::new("codex", "/neutral");
-        // Also when the daemon was started from a shell with another one.
         assert!(removed(&launch.app_server()).contains(&HOME_ENV.to_owned()));
         launch.home = Some("/tmp/second-account".into());
         let cmd = launch.app_server();

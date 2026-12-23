@@ -17,7 +17,6 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 const MAX_PATCH_BYTES: usize = 64 * 1024;
-/// For a turn whose `result` line is damaged.
 const UNREADABLE_END: &str =
     "Clerse could not read how Claude ended this reply, so its end may be missing";
 
@@ -34,21 +33,15 @@ pub(crate) enum CliEvent {
     CommandsChanged(Vec<CommandMeta>),
     TextStart,
     TextDelta(String),
-    /// Usually already seen as deltas.
     AssistantText(String),
     ThinkingStart,
-    /// Never empty: the CLI prints empty ones when it is not asked for the text.
     ThinkingDelta(String),
-    /// Usually already seen as deltas.
     AssistantThinking(String),
     /// The model that answered. It may differ from `Init.model` (ADR 0013; recorded:
     /// `mode_plan.ndjson`).
     AssistantModel(String),
-    /// The last one of a turn is the point a fork resumes at (`--resume-session-at`).
     MessageUuid(String),
-    /// The model begins a new message: what it had begun before and not said whole is void.
     MessageStart,
-    /// The model starts to write a call: its input comes in pieces, then whole as `ToolUse`.
     ToolStart {
         id: String,
         name: String,
@@ -65,7 +58,6 @@ pub(crate) enum CliEvent {
         content: String,
         is_error: bool,
         stopped: Option<ToolStop>,
-        /// What an Edit or Write changed.
         files: Vec<FilePatch>,
     },
     CanUseTool(AskLine),
@@ -74,11 +66,9 @@ pub(crate) enum CliEvent {
         request_id: String,
         response: Option<Value>,
     },
-    /// Must be answered too, or `claude` waits for ever.
     OtherControl {
         request_id: String,
     },
-    /// A control request of which no more than this could be read.
     UnreadControl {
         request_id: String,
     },
@@ -100,44 +90,34 @@ pub(crate) enum CliEvent {
     TaskUpdated {
         task_id: String,
         status: Option<String>,
-        /// It ran in the foreground until now. In the CLI's own schema, not recorded: a command
-        /// that is moved is started only then (`moved_to_background`).
         background: bool,
     },
     TaskNotification(TaskNotificationLine),
-    /// Commands in the foreground print the same line without `is_backgrounded`.
     BackgroundStarted {
         task: String,
         call: Option<String>,
         title: String,
         shell: bool,
     },
-    /// From the result of its call.
     BackgroundOutput {
         task: String,
         path: PathBuf,
     },
-    /// The agents that work in the background now, by their tasks' ids.
     AgentsOpen(Vec<String>),
-    /// In the foreground too.
     TaskEnded {
         task: String,
-        /// The turn the CLI starts for it names it by this ([`Origin::run`]).
         run: Option<String>,
         status: ShellStatus,
         exit_code: Option<i32>,
         output: Option<PathBuf>,
     },
-    /// What ended before this line is in the question to the model.
     Requesting,
     Compacting(Compacting),
-    /// What one call to the model read and wrote, which is what fills the window.
     Filled(u64),
     SubagentResult(SubagentResultLine),
     Result {
         text: String,
         is_error: bool,
-        /// Our `interrupt` ended it.
         aborted: bool,
         session_id: Option<String>,
         cost_usd: Option<f64>,
@@ -150,18 +130,13 @@ pub(crate) enum CliEvent {
         model: Option<String>,
         /// Tool calls the CLI itself refused (recorded: `aside_deny.ndjson`).
         denials: usize,
-        /// Set on a turn the CLI started by itself.
         origin: Option<Origin>,
     },
 }
 
-/// Why the CLI started a turn by itself: a background task ended (`task-notification`), or an agent
-/// in the background handed its report over (`peer`).
 #[derive(Debug, PartialEq)]
 pub(crate) struct Origin {
-    /// The ended task's `run_id`; not on a hand-over.
     pub run: Option<String>,
-    /// The task of the agent that hands over.
     pub from: Option<String>,
 }
 
@@ -174,23 +149,15 @@ pub(crate) struct AskLine {
     pub input: Value,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
-    /// An `ask` rule raised the request, or may have: whose.
     pub ask_rule: Option<RuleSource>,
-    /// A hook asked, alone or beside a rule or a check of the CLI's.
     pub hook_asked: bool,
-    /// The CLI's own safety check wants a person's yes, as for a dangerous rm.
     pub safety_check: bool,
-    /// The CLI wants no lasting yes offered for this request.
     pub no_always: bool,
     pub requires_user_interaction: bool,
-    /// `None`: the reply itself.
     pub agent_id: Option<String>,
-    /// What else the request says, by the names it has there.
     pub unknown: Vec<(String, Value)>,
 }
 
-/// The parts of a `can_use_tool` that [`AskLine`] has or that say nothing about what is asked.
-/// `permission_suggestions` is what Claude would remember for an "always": Clerse has its own rules.
 const ASK_PARTS: &[&str] = &[
     "subtype",
     "tool_use_id",
@@ -213,13 +180,10 @@ const ASK_PARTS: &[&str] = &[
     "agent_id",
 ];
 
-/// It is there and not `false`: a value we do not know counts as a yes.
 fn is_set(part: &Value) -> bool {
     !matches!(part, Value::Null | Value::Bool(false))
 }
 
-/// Whose `ask` rule raised `request`, if one did or may have. By the CLI's text for `ask_rule_source`, an
-/// ask rule asks wherever that part is; for `matched_ask_rule` it has a name and no text (2.1.356).
 fn ask_rule(request: &Value) -> Option<RuleSource> {
     let says = |part: &str| is_set(&request[part]);
     let kind = &request["decision_reason_type"];
@@ -255,7 +219,6 @@ const HAND_BACK: &str = "SubagentHandback";
 /// The CLI gives no API status then (recorded: `not_logged_in.ndjson`).
 const NOT_LOGGED_IN: &str = "Not logged in";
 
-/// `None` for the lines the CLI writes itself, which have zeros.
 fn filled(usage: &Value) -> Option<CliEvent> {
     let n = |k: &str| usage[k].as_u64();
     let read = n("input_tokens")?;
@@ -281,14 +244,11 @@ pub(crate) fn classify(is_error: bool, api_status: Option<u16>, text: &str) -> E
     }
 }
 
-/// The line the CLI prints for every few tokens, read without a JSON tree. `None`: [`parse_line`]
-/// reads it in full.
 fn parse_block_delta(line: &str) -> Option<Vec<CliEvent>> {
     #[derive(Deserialize)]
     struct Line<'a> {
         #[serde(borrow, rename = "type")]
         ty: Cow<'a, str>,
-        /// Present and not null on a subagent's line.
         parent_tool_use_id: Option<IgnoredAny>,
         #[serde(borrow)]
         event: StreamEvent<'a>,
@@ -338,8 +298,6 @@ pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
     }
 }
 
-/// A line that is no JSON, or of which only the start was kept. An ask may be mended: a yes sends
-/// back the input that was shown, and Claude runs that.
 fn parse_broken(line: &str) -> Vec<CliEvent> {
     let mended = json::mend(line.as_bytes());
     let line = mended.as_deref().unwrap_or(line);
@@ -358,11 +316,8 @@ fn parse_broken(line: &str) -> Vec<CliEvent> {
     out
 }
 
-/// What must not get lost of a line whose end is missing: that the turn is over, and what the CLI
-/// waits for an answer to.
 fn parse_part(line: &str) -> Vec<CliEvent> {
     let text = |path: &[&str]| text_at(line.as_bytes(), path);
-    // The CLI does not always say first what a `result` is; no other line has this field.
     let is_result = || {
         line.contains(r#""duration_api_ms":"#)
             .then(|| "result".to_owned())
@@ -393,8 +348,6 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
     let s = |v: &Value| v.as_str().map(str::to_owned);
     let mut out = Vec::new();
     let ty = v["type"].as_str().unwrap_or("");
-    // A subagent's lines are never the reply's text, calls or uuids. The text of an API error is
-    // not its words: the call's result says it.
     if matches!(ty, "assistant" | "user" | "stream_event") && !v["parent_tool_use_id"].is_null() {
         let Some(parent) = s(&v["parent_tool_use_id"]).filter(|p| !p.is_empty()) else {
             return out;
@@ -543,7 +496,6 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
         }
         "system" if v["subtype"] == "background_tasks_changed" => {
             let tasks = v["tasks"].as_array().into_iter().flatten();
-            // A kind of task that is not known may be one that an interrupt ends too.
             let agents = tasks.filter(|t| t["task_type"] != "local_bash");
             out.push(CliEvent::AgentsOpen(
                 agents.filter_map(|t| s(&t["task_id"])).collect(),
@@ -789,8 +741,6 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
     out
 }
 
-/// The exit code stands only at the end of `summary`, after free text (recorded with 2.1.355).
-/// Other words give no code, never 0.
 fn task_end(status: &str, summary: &str) -> (ShellStatus, Option<i32>) {
     let summary = summary.trim_end();
     let after = |words: &str, close: &str| -> Option<i32> {
@@ -804,7 +754,6 @@ fn task_end(status: &str, summary: &str) -> (ShellStatus, Option<i32>) {
     }
 }
 
-/// Only a whole path to a file of that name.
 fn output_path(v: &Value, task: &str) -> Option<PathBuf> {
     let path = PathBuf::from(v.as_str()?);
     let own = path.file_name()?.to_str()? == format!("{task}.output");
@@ -819,7 +768,6 @@ fn real_model(v: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Subagents' included. `None` when an entry lacks the number.
 fn turn_cost(v: &Value) -> Option<f64> {
     let map = v["model_usage_since_last_result"].as_object()?;
     map.values().map(|entry| entry["costUSD"].as_f64()).sum()
@@ -842,7 +790,6 @@ fn result_model(v: &Value) -> Option<String> {
         .map(|(_, _, name)| name)
 }
 
-/// `None` for the result of any other tool.
 fn parse_subagent_result(v: &Value, tool_use_id: Option<String>) -> Option<SubagentResultLine> {
     let obj = v.as_object()?;
     let tool_use_id = tool_use_id.filter(|id| !id.is_empty())?;
@@ -866,7 +813,6 @@ fn parse_subagent_result(v: &Value, tool_use_id: Option<String>) -> Option<Subag
     })
 }
 
-/// Prefers `menuDescription`: a skill's `description` can be a page long.
 fn parse_commands_changed(v: &Value) -> Vec<CommandMeta> {
     const MAX_DESC_CHARS: usize = 160;
     let non_empty = |val: &Value| {
@@ -958,9 +904,6 @@ fn parse_rate_limit(info: &Value) -> Vec<UsageWindow> {
     out
 }
 
-/// In no public document (tried with 2.1.355): under its name each window has a `utilization` in
-/// percent and `resets_at` in ISO 8601 or null. What does not look like one is left out, never read
-/// as 0 %.
 pub(super) fn usage_answer(answer: &Value) -> Vec<UsageWindow> {
     let windows = answer["rate_limits"].as_object();
     let window = |(name, w): (&String, &Value)| {
@@ -1008,7 +951,6 @@ pub(super) fn models_answer(answer: &Value) -> Option<ModelList> {
     (!list.offered.is_empty()).then_some(list)
 }
 
-/// A user's MCP tool is `Other`.
 pub(crate) fn tool_kind(name: &str) -> ToolKind {
     match name {
         "Bash" => ToolKind::Command,
@@ -1022,7 +964,6 @@ pub(crate) fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
-/// A reply's call as its row has it: name, kind and input.
 pub(super) fn call_row(name: String, input: Value) -> (String, ToolKind, Value) {
     match agent_tools::ours(&name).and_then(|tool| agent_tools::row(tool, &input)) {
         Some((name, kind, input)) => (name.into(), kind, input),
@@ -1046,7 +987,6 @@ fn file_patch(result: &Value) -> Option<FilePatch> {
     })
 }
 
-/// Empty when the shape is not the one we know, or they are too large to keep.
 fn patch_hunks(patch: &[Value]) -> Vec<PatchHunk> {
     let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
     let mut bytes = 0;
@@ -1065,7 +1005,6 @@ fn patch_hunks(patch: &[Value]) -> Vec<PatchHunk> {
             })
         })
         .collect();
-    // Half a patch would show wrong gaps.
     hunks
         .filter(|_| bytes <= MAX_PATCH_BYTES)
         .unwrap_or_default()
@@ -1091,7 +1030,6 @@ fn result_text(content: &Value) -> String {
     }
 }
 
-/// To at most `max` bytes, the marker included.
 pub(crate) fn truncate(mut s: String, max: usize) -> String {
     if s.len() > max {
         let mark = format!("\n{CUT_MARK}");
@@ -1105,7 +1043,6 @@ pub(crate) fn truncate(mut s: String, max: usize) -> String {
     s
 }
 
-/// In at most `max` bytes, with `mark` in place of the middle.
 fn cut_middle(mut s: String, max: usize, mark: &str) -> String {
     if s.len() > max {
         let mark = format!("\n{mark}\n");
@@ -1129,7 +1066,6 @@ fn stopped(v: &Value, call: &Value) -> Option<ToolStop> {
     }
 }
 
-/// Without what the CLI tells the model when a Stop ended the call: that the user rejected it.
 fn own_words(result: String, stopped: Option<ToolStop>) -> String {
     match stopped {
         Some(_) if result.starts_with("The user doesn't want to proceed") => String::new(),
@@ -1137,7 +1073,6 @@ fn own_words(result: String, stopped: Option<ToolStop>) -> String {
     }
 }
 
-/// A command says at its end how it went; the lines of a file have to stay together.
 pub(crate) fn kept_output(output: String, is_command: bool) -> String {
     match is_command {
         true => cut_middle(output, MAX_OUTPUT_BYTES, CUT_MARK),

@@ -38,20 +38,15 @@ fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<N
     insert_node_on(db, None, project, parent, role, runs, content)
 }
 
-/// What is stored with a new message, all or nothing.
 #[derive(Default)]
 pub struct Along<'a> {
-    /// The message starts a branch.
     pub starts: Option<NewBranch>,
-    /// The agents whose reports it tells.
     pub reports: &'a [AgentId],
 }
 
-/// A branch that a turn starts.
 #[derive(Clone, Copy)]
 pub struct NewBranch {
     pub mode: PermissionMode,
-    /// The btw whose question it asks again: linked to it in the same step.
     pub aside: Option<AsideId>,
 }
 
@@ -74,7 +69,6 @@ impl Store {
         Ok(standing.unwrap_or(id))
     }
 
-    /// The message and its reply, whose turn starts: both or none.
     pub fn insert_turn(
         &self,
         account: AccountId,
@@ -112,7 +106,6 @@ impl Store {
         Ok((message, reply))
     }
 
-    /// `None`: there is no such draft; another send had it first.
     pub fn send_draft(
         &self,
         id: NodeId,
@@ -136,7 +129,6 @@ impl Store {
         Ok(Some((message, reply)))
     }
 
-    /// The nodes that changed: the one it replaces, then itself.
     pub fn stand(&self, id: NodeId) -> DbResult<Vec<Node>> {
         let before = self.standing(id)?;
         if before == id {

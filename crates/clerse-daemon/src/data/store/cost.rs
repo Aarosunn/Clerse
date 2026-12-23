@@ -84,7 +84,6 @@ fn format_epoch_day(days: i64) -> String {
 }
 
 impl Store {
-    /// API-equivalent spend over the last `days` local days, today included.
     pub fn cost_report(&self, days: u32, tz_offset_min: i32, now_ms: i64) -> DbResult<CostReport> {
         let days = days.clamp(1, 365);
         let tz_ms = i64::from(tz_offset_min) * 60_000;
@@ -106,7 +105,7 @@ impl Store {
             let sql = format!(
                 "{spend}
                  SELECT
-                   CAST((created_at - ?1) / 86400000 AS INTEGER) AS bucket,
+                   CAST((created_at - ?1) / {DAY_MS} AS INTEGER) AS bucket,
                    SUM(usd)
                  FROM spend
                  GROUP BY bucket"

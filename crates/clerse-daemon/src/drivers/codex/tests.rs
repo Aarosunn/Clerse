@@ -72,7 +72,7 @@ fn translate(name: &str, thread: &str, child: &str) -> Vec<Event> {
         if let Some(routed) = router.route(parse(&message))
             && (routed.thread_id == root || routed.thread_id == child)
         {
-            translator.sent(true); // every turn of a recording was asked for
+            translator.sent(true);
             translator.push(routed, &mut out);
         }
     }
@@ -219,8 +219,6 @@ fn a_subagent_is_a_child_with_its_own_events() {
     );
 }
 
-/// Codex sends no call for it, but a `wait` of the parent that would look like a second agent
-/// (recorded).
 #[test]
 fn a_subagent_is_one_agent_call() {
     let events = translate("subagent-question", "030", "034");
@@ -278,7 +276,6 @@ fn a_question_in_a_message_is_a_finished_question_call() {
 #[test]
 fn an_interrupted_command_ends_once() {
     let events = translate("interrupt-steer", "051", "051");
-    // The command's own end comes after the next turn has started: not shown again.
     assert_eq!(
         show(&events),
         [
@@ -348,14 +345,11 @@ fn tokens_are_those_of_the_turn_and_context_those_of_the_last_request() {
             })
             .collect::<Vec<_>>()
     };
-    // The thread's running totals were 14310 and 60515.
     assert_eq!(
         turns("interrupt-steer", "051"),
         [Some(14310), Some(60515 - 14310)]
     );
-    // Resumed at 60515, ended at 76520.
     assert_eq!(turns("resume-badmodel", "051"), [Some(76520 - 60515)]);
-    // A fork starts with its parent's count, which it never tells apart: only its one request.
     let events = translate("fork", "069", "069");
     let context = events.iter().find_map(|e| match e {
         Event::Context { used, max } => Some((*used, *max)),
@@ -549,7 +543,6 @@ fn a_message_ends_once_whether_or_not_it_was_streamed() {
 
 #[test]
 fn a_command_that_outlives_a_finished_turn_is_in_the_background() {
-    // An approved command has no `processId` while it runs.
     for terminal in [json!("9"), Value::Null] {
         let item = json!({ "type": "commandExecution", "id": "c", "processId": terminal });
         let end = |status: &str| {
@@ -569,8 +562,6 @@ fn a_command_that_outlives_a_finished_turn_is_in_the_background() {
     }
 }
 
-/// The same rules as the connection's, which ends the commands (its test
-/// `a_stop_finds_the_commands_of_its_turn_however_it_was_announced`).
 #[test]
 fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
     let start = |id: Value| ("turn/started", json!({ "turn": { "id": id } }));
@@ -1208,7 +1199,6 @@ fn no_field_of_a_real_ask_is_unknown() {
         (
             "McpServerElicitationRequestParams",
             "mcpServer/elicitation/request",
-            // Signed by the user's device: never one we allow.
             &["challenge", "environmentId"],
         ),
     ] {
@@ -1334,7 +1324,6 @@ proptest! {
         let (mut router, mut out) = (Router::default(), VecDeque::new());
         translator.sent(true);
         let lines = harmed(lines.iter().map(Value::to_string).collect(), &harms);
-        // A start that names another turn is no damage: the end of this one says nothing about that.
         let id = |m: &Value| m["params"]["turn"]["id"].as_str().map(str::to_owned);
         let other = lines.iter().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|m| {
             m["method"] == "turn/started" && id(&m).is_some_and(|now| Some(now) != id(&end))
@@ -1371,8 +1360,6 @@ fn the_end_of_a_turn_that_cannot_be_read_still_arrives() {
     assert_eq!(parse_line(other.as_bytes()), Incoming::Ignored);
 }
 
-/// Must a damaged copy of a message we route still be routed? Yes if what says where it belongs
-/// is unharmed.
 fn still_belongs(before: &Value, after: &Value) -> bool {
     let method = before["method"].as_str().unwrap_or_default();
     let mut needed = vec!["/method", "/id", "/params/threadId"];
@@ -1391,7 +1378,6 @@ fn still_belongs(before: &Value, after: &Value) -> bool {
 
 #[test]
 fn broken_messages_are_never_fatal() {
-    // xorshift: the same damage in every run.
     let mut seed = 0x2545_f491_4f6c_dd1d_u64;
     let mut random = move |below: usize| {
         seed ^= seed << 13;
@@ -1468,6 +1454,7 @@ fn broken_messages_are_never_fatal() {
 
 /// The same message with its keys in alphabetical order. Built with the UI, `serde_json` keeps the
 /// recording's order; without this the same seed would damage other bytes than in a daemon-only build.
+/// https://doc.rust-lang.org/cargo/reference/features.html#feature-unification
 fn sorted(value: Value) -> Value {
     match value {
         Value::Object(fields) => {
@@ -1560,7 +1547,6 @@ fn requests_match_the_pinned_schema() {
         ],
         model: Some("m".into()),
         effort: Some("low".into()),
-        access: Some(Access::Bypass),
     };
     for (schema, params) in [
         ("ThreadStartParams", new.request(&options).1),
@@ -1597,7 +1583,8 @@ fn requests_match_the_pinned_schema() {
         json!({ "type": "text", "text": "hi" })
     );
     assert_eq!(turn.params()["input"][1]["type"], "localImage");
-    assert_eq!(turn.params()["sandboxPolicy"]["type"], "dangerFullAccess");
+    let bypass = new.widen(Access::Bypass, "t").unwrap();
+    assert_eq!(bypass["sandboxPolicy"]["type"], "dangerFullAccess");
 }
 
 #[test]
@@ -1650,8 +1637,6 @@ fn every_open_pins_network_and_roots() {
 
 #[test]
 fn other_rights_are_named() {
-    // As 0.179.0-alpha.5.1 reports them after a change (seen on 2026-12-22), without what we do not
-    // read.
     let good = json!({
         "cwd": "/p",
         "environments": [
@@ -1822,7 +1807,6 @@ fn a_wider_sandbox_is_not_the_access_we_name() {
     }
 }
 
-/// The full check is `dev/scripts/tools/codex-fixtures.py --check`.
 #[test]
 fn recordings_name_nobody() {
     for file in std::fs::read_dir(fixtures()).unwrap() {
@@ -1866,7 +1850,6 @@ fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
     assert!(read.starts_with("FIRST\n") && read.ends_with("\n[truncated by clerse]"));
 }
 
-/// A word for the end that Codex has not said so far must not look like success.
 #[test]
 fn a_call_that_ended_in_an_unknown_way_is_not_done() {
     let ends = |code: Value| {

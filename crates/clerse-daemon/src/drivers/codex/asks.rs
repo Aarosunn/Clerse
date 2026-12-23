@@ -11,8 +11,6 @@ use clerse_protocol::{Allow, Driver, ToolKind};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-/// Allow rules are kept under these names. In Auto Codex asks when something has to leave its
-/// sandbox, whatever tool that is, so a rule named after the tool would say less than it allows.
 const COMMANDS: &str = "any command outside the sandbox";
 const EDITS: &str = "any edit outside the sandbox";
 
@@ -55,9 +53,6 @@ impl NoAnswer {
 const WHICH: &str = "Codex does not say which call of the agent tools this is about, so it can only \
 be denied";
 
-/// What Codex says of an MCP tool's call in the `_meta` of its ask, and the card of one of ours has
-/// already, or needs not. Read in the binary of 0.179.0-alpha.5.1, but for the last two, which are
-/// a guess; none was seen on the wire.
 const OF_THE_CALL: [&str; 6] = [
     "tool_name",
     "tool_params",
@@ -68,8 +63,6 @@ const OF_THE_CALL: [&str; 6] = [
 ];
 const KIND: (&str, &str) = ("codex_approval_kind", "mcp_tool_call");
 
-/// The id of a question with which Codex asks for the approval of an MCP tool begins so. Read in
-/// the binary of 0.179.0-alpha.5.1, never seen on the wire.
 const APPROVAL_ID: &str = "mcp_tool_call_approval";
 const LASTING_YES: [&str; 2] = ["Allow for this session", "Allow and don't ask me again"];
 
@@ -95,8 +88,6 @@ pub(super) struct OurCall {
     pub asked: bool,
 }
 
-/// Codex names the call by its input and not by its id; if that fits none, the only one that is
-/// open is meant. `ask`: as [`present`] made it.
 pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::Ask {
     let meta = ask.input["meta"].clone();
     let (tool, params) = (meta["tool_name"].as_str(), &meta["tool_params"]);
@@ -114,7 +105,6 @@ pub(super) fn about_ours(mut ask: event::Ask, calls: &mut [OurCall]) -> event::A
     let said = std::mem::take(&mut ask.input);
     ask.tool_id = Some(call.id.clone());
     ask.tool = agent_tools::full_name(&call.tool);
-    // What starts must be the same (`features/spawned.rs`).
     ask.input = match params {
         Value::Null => call.input.clone(),
         params => params.clone(),
@@ -135,7 +125,6 @@ pub(super) fn approves_a_call(questions: &[InputQuestion]) -> bool {
     questions.iter().any(|q| q.id.starts_with(APPROVAL_ID))
 }
 
-/// The id of such a question ends in that of the call.
 pub(super) fn questioned<'a>(
     questions: &[InputQuestion],
     calls: &'a [OurCall],
@@ -145,7 +134,6 @@ pub(super) fn questioned<'a>(
     calls.iter().find(|c| q.id.ends_with(&c.id))
 }
 
-/// `agent`: the subagent that asks; `folder`: where the chat works.
 pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) -> event::Ask {
     let mut files = Vec::new();
     let mut moves_to = Vec::new();
@@ -169,7 +157,6 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
                         Some(command) => format!("for the command: {command}"),
                         None => "Codex did not say for which command".into(),
                     });
-                    // A rule goes by the host's name, so that has to be readable.
                     let clear = host.chars().all(|c| c.is_ascii_graphic());
                     let offer = match clear && !more_rights && !input {
                         true => Allow::Always,
@@ -263,10 +250,8 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
             _ => format!("Clerse does not know this part: {name} = {value}"),
         });
     }
-    // Codex takes no `Answer::Allow` for a question, so `can_allow` says nothing about one.
     let question = kind == ToolKind::Question;
     let allow = match offer {
-        // A rule would allow the next one with such a part unseen.
         Allow::Always if ask.can_allow && !ask.details.is_null() => Allow::Once,
         offer if ask.can_allow || question => offer,
         _ => Allow::No,
@@ -275,7 +260,6 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
         details.insert(0, HIDDEN.into());
     }
     details.extend((allow == Allow::Always).then(|| always(kind)));
-    // They are the model's words, not ours.
     details.extend(reason.map(|r| format!("Codex says: {r}")));
     event::Ask {
         id,
@@ -294,7 +278,6 @@ pub(super) fn present(id: AskId, ask: Ask, agent: Option<String>, folder: &str) 
     }
 }
 
-/// With it, why they can only be declined, if so.
 pub(in crate::drivers) fn questions_shown(
     questions: &[InputQuestion],
     cli: Driver,
@@ -331,8 +314,6 @@ fn no_answer(questions: &[InputQuestion]) -> Option<NoAnswer> {
     }
 }
 
-/// An answer names its question by this text, so each is another: the second of two that are the
-/// same ends in " (2)".
 fn titles(questions: &[InputQuestion]) -> Vec<String> {
     let mut titles = Vec::new();
     for q in questions {
@@ -343,8 +324,6 @@ fn titles(questions: &[InputQuestion]) -> Vec<String> {
     titles
 }
 
-/// `input`: that of the ask, with the `answers` by question text: an option's label or the user's
-/// own words, or a list of them. `None`: one is missing, or was not to be chosen.
 pub(in crate::drivers) fn choices(questions: &[InputQuestion], input: &Value) -> Option<Answer> {
     if no_answer(questions).is_some() {
         return None;
@@ -370,13 +349,11 @@ pub(in crate::drivers) fn choices(questions: &[InputQuestion], input: &Value) ->
     Some(Answer::Choices(picked.into_iter().collect()))
 }
 
-/// Codex hands the texts to the model as they are. `None`: these questions take none.
 pub(super) fn away(questions: &[InputQuestion]) -> Option<Answer> {
     let says = |q: &InputQuestion| (q.id.clone(), vec![AWAY.to_owned()]);
     (no_answer(questions).is_none()).then(|| Answer::Choices(questions.iter().map(says).collect()))
 }
 
-/// What the reply shows as heard of the answer to these questions, in the words of Claude's.
 pub(super) fn result(questions: &[InputQuestion], answer: &Answer) -> (ToolOutcome, String) {
     let Answer::Choices(given) = answer else {
         return (ToolOutcome::Declined, String::new());
@@ -392,8 +369,6 @@ pub(super) fn result(questions: &[InputQuestion], answer: &Answer) -> (ToolOutco
     (ToolOutcome::Done, told.collect::<Vec<_>>().join(", "))
 }
 
-/// The CLI's answer to an ask has no place for words. `None`: the no alone says it. `by_agent`: a
-/// subagent asked, and the one that started it reads this.
 pub(in crate::drivers) fn words(no: No, by_agent: bool) -> Option<String> {
     let that = match by_agent {
         true => "what one of your agents asked for",
@@ -404,7 +379,6 @@ pub(in crate::drivers) fn words(no: No, by_agent: bool) -> Option<String> {
         No::PutOff => Some(format!("The user put off {that}: go on without it for now")),
         No::Away if by_agent => Some(format!("One of your agents asked something. {AWAY}")),
         No::Away => Some(AWAY.into()),
-        // Of a deadline Codex would hear that the user said something.
         No::Plain | No::Unanswered | No::TimedOut | No::TooMany | No::Unasked => None,
     }
 }

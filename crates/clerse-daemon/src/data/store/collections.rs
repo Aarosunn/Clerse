@@ -1,6 +1,3 @@
-//! `sort_order` numbers every row, deleted ones too, 0, 1, 2 ...; `position` is the rank among the live
-//! ones. So a restored collection comes back between its old neighbours.
-
 use super::{DbResult, PROJECT_COLS, Store, now_ms, project_from_row};
 use clerse_protocol::{Collection, CollectionId, INBOX, Project, ProjectId};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -9,7 +6,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub enum Refusal {
     NoCollection(CollectionId),
     NoProject(ProjectId),
-    /// The Inbox is first and stays: it is not deleted or moved, nothing goes before it.
     InboxLocked,
     NameTaken,
     PastTheEnd,
@@ -46,7 +42,6 @@ impl Store {
         }))
     }
 
-    /// False: it already was at `to`.
     pub fn move_collection(&self, id: CollectionId, to: u32) -> Outcome<(Collection, bool)> {
         let mut db = self.db();
         let Some((c, from_order)) = live(&db, id)? else {
@@ -89,7 +84,6 @@ impl Store {
         Ok(Ok((Collection { position: to, ..c }, true)))
     }
 
-    /// The workspaces that moved to the Inbox.
     pub fn delete_collection(&self, id: CollectionId) -> Outcome<Vec<Project>> {
         let mut db = self.db();
         if id == INBOX {
@@ -116,8 +110,6 @@ impl Store {
         Ok(Ok(moved))
     }
 
-    /// `projects` still in the Inbox move back into it. The workspaces that moved; `None`: it was not
-    /// deleted.
     pub fn restore_collection(
         &self,
         id: CollectionId,
@@ -173,7 +165,6 @@ impl Store {
         Ok(Ok((c, Some(moved))))
     }
 
-    /// A `path` that is a workspace already comes back as it is, in its own collection.
     pub fn add_project_in(&self, path: &str, name: &str, id: CollectionId) -> Outcome<Project> {
         let db = self.db();
         let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1");
@@ -195,7 +186,6 @@ pub(super) fn is_live(db: &Connection, id: CollectionId) -> DbResult<bool> {
     Ok(live(db, id)?.is_some())
 }
 
-/// With its `sort_order`.
 fn live(db: &Connection, id: CollectionId) -> DbResult<Option<(Collection, i64)>> {
     db.query_row(
         "SELECT c.id, c.name, c.sort_order,

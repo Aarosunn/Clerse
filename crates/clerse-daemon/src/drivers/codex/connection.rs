@@ -30,14 +30,10 @@ use state::{RunningCommand, State};
 
 const NAME: &str = "codex";
 
-/// A list longer than this many pages is an error: what is on the next one would count as not there.
 const MAX_PAGES: usize = 20;
 
-/// No recording has an MCP server that is off. Not `notStarted`: Codex can start a server at its
-/// first use.
 const STOPPED: [&str; 2] = ["disabled", "stopped"];
 
-/// `thread_id`: the opened thread, or a subagent it started.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Routed {
     pub thread_id: String,
@@ -47,28 +43,20 @@ pub struct Routed {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Event(ThreadEvent),
-    /// Codex waits for [`Connection::answer`] with this number.
     Ask(AskNumber, ServerRequest),
-    /// The ask needs no answer any more, or goes on under another number ([`State::ask_again`]).
-    /// Also follows our own answer.
-    /// Codex has our answer to a question. [`Self::AskGone`] follows.
     Answered(AskNumber, Answer),
     AskGone(AskNumber),
-    /// Item ids of commands of a stopped turn that could not be ended.
     StillRunning(Vec<String>),
-    /// Codex could not end the commands of a stopped turn alone: it ended so many of earlier turns too.
     OthersEnded(usize),
 }
 
 struct Shared {
     link: Link,
     state: Mutex<State>,
-    /// Commands that had to end were ended, or could not be.
     commands_ended: Notify,
     windows: watch::Sender<Vec<LimitWindow>>,
     limits_given: AtomicBool,
     unchecked: Once,
-    /// A chat can be dropped where there is none.
     runtime: Handle,
 }
 
@@ -86,7 +74,6 @@ impl Connection {
             process,
             users: Users::default(),
         };
-        // `experimentalApi`: background terminals and `excludeTurns` are only there with it.
         let client = json!({
             "clientInfo": { "name": "clerse", "title": "Clerse", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": { "experimentalApi": true },
@@ -102,7 +89,6 @@ impl Connection {
         self.process.close().await;
     }
 
-    /// Every thread of it ends, so only when it ignores a stop.
     pub fn kill(&self) {
         self.shared.link.kill();
     }
@@ -115,7 +101,6 @@ impl Connection {
         self.shared.link.exit()
     }
 
-    /// Returns the turn's id.
     pub async fn start_turn(&self, turn: &TurnStart) -> Result<String, Error> {
         let method = "turn/start";
         let reply = self.begin(method, &turn.thread_id, turn.params()).await?;
@@ -123,7 +108,6 @@ impl Connection {
         id.map(str::to_owned).ok_or(Error::BadReply { method })
     }
 
-    /// Without a clear no, the turn can still start later.
     async fn begin(
         &self,
         method: &'static str,
@@ -139,14 +123,11 @@ impl Connection {
         reply
     }
 
-    /// Refused if `turn_id` is not running any more.
     pub async fn steer(&self, thread: &str, turn_id: &str, input: &[Input]) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "expectedTurnId": turn_id, "input": input });
         self.request("turn/steer", params).await.map(drop)
     }
 
-    /// Goes on asking while the turn runs. Its commands are ended after that, whether or not
-    /// anybody reads the thread.
     pub async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
         if let Some(turn) = self.shared.state().turns.get_mut(thread) {
             turn.stopped |= same_turn(&turn.id, turn_id);
@@ -154,8 +135,6 @@ impl Connection {
         self.shared.interrupt(thread, turn_id).await
     }
 
-    /// `Ok`: it was asked, or knows no such command; that it is over, its own end says, or
-    /// [`Self::left_running`].
     pub async fn end_command(&self, thread: &str, item: &str) -> Result<(), Error> {
         let known = {
             let state = self.shared.state();
@@ -173,7 +152,6 @@ impl Connection {
         self.shared.terminate(thread, &terminal).await.map(drop)
     }
 
-    /// Those that run without their turn: Codex's name for the terminal, by item.
     pub async fn left_running(&self, thread: &str) -> Result<HashMap<String, String>, Error> {
         self.shared.terminals(thread).await
     }
@@ -182,12 +160,11 @@ impl Connection {
         self.shared.state().is_stopping(thread)
     }
 
-    /// Its chat was told of those that could not be ended.
     pub async fn commands_ended(&self, thread: &str) {
         loop {
             let ended = self.shared.commands_ended.notified();
             tokio::pin!(ended);
-            ended.as_mut().enable(); // before the look: an end in between must wake us
+            ended.as_mut().enable();
             if !self.is_stopping(thread) {
                 return;
             }
@@ -195,7 +172,6 @@ impl Connection {
         }
     }
 
-    /// This can be the last chat that holds the process.
     pub fn outlive_commands(self: &Arc<Self>, thread: &str) {
         if self.is_stopping(thread) {
             let (connection, thread) = (self.clone(), thread.to_owned());
@@ -203,16 +179,12 @@ impl Connection {
         }
     }
 
-    /// As a turn of its own.
     pub async fn compact(&self, thread: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread });
         let method = "thread/compact/start";
         self.begin(method, thread, params).await.map(drop)
     }
 
-    /// After an error other than [`Error::AskGone`] and [`Error::Closed`] the ask is still open. A
-    /// yes does not go out after a Stop, nor for an ask that has changed by then
-    /// ([`State::ask_again`]). Only `Session::answer` knows whether a card showed all it allows.
     pub(in crate::drivers::codex) async fn answer(
         &self,
         thread: &str,
@@ -246,7 +218,6 @@ impl Connection {
         Ok(models.filter(|m| !m.hidden).collect())
     }
 
-    /// The answer also arrives at [`Self::limits`].
     pub async fn read_limits(&self) -> Result<Vec<LimitWindow>, Error> {
         let mut reply = self.request("account/rateLimits/read", Value::Null).await?;
         let mut all = vec![take(&mut reply, "rateLimits")];
@@ -261,8 +232,6 @@ impl Connection {
         Ok(self.shared.windows.borrow().clone())
     }
 
-    /// Empty: not known yet. Only for the first who asks, because all chats of the process have the
-    /// same. Does not keep the process.
     pub fn limits(&self) -> Option<watch::Receiver<Vec<LimitWindow>>> {
         let given = self.shared.limits_given.swap(true, Ordering::Relaxed);
         (!given).then(|| self.shared.windows.subscribe())
@@ -273,8 +242,6 @@ impl Connection {
     }
 }
 
-/// Dropping it gives the thread up: asks still open are refused, its turn and those of its
-/// subagents are stopped, and what they left running is ended.
 pub struct ThreadEvents {
     thread_id: String,
     messages: Inbox<Routed>,
@@ -286,7 +253,6 @@ impl ThreadEvents {
         &self.thread_id
     }
 
-    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Routed, ThreadEnd> {
         self.messages.next().await
     }
@@ -331,13 +297,11 @@ impl Shared {
         Err(Error::TooLong { method })
     }
 
-    /// Returns all of them as Codex then reports them.
     async fn change(&self, thread: &str, params: Value) -> Result<Value, Error> {
         let method = "thread/settings/update";
         let (tell, told) = oneshot::channel();
         self.state().settings.insert(thread.to_owned(), tell);
         self.link.request(method, params).await?;
-        // The reply is empty; the settings come as a notification.
         match timeout(self.link.limits.request, told).await {
             Ok(Ok(settings)) => Ok(settings),
             Ok(Err(_)) => Err(self.link.closed()),
@@ -346,7 +310,6 @@ impl Shared {
     }
 }
 
-/// `null`: it has none.
 fn take(reply: &mut Value, field: &str) -> Value {
     reply.get_mut(field).map(Value::take).unwrap_or_default()
 }
