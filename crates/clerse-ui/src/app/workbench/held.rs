@@ -114,30 +114,12 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Put `message` in front of whatever is typed for window `win`, its files before the ones there.
-    pub(crate) fn return_to_box(&mut self, win: WinId, message: Message, cx: &mut Context<Self>) {
-        if self.composer_win == Some(win) {
-            let Message { text, files } = message;
-            let input = self.input.read(cx);
-            let (typed, caret) = (input.text().to_string(), input.caret());
-            self.input.update(cx, |i, cx| {
-                let all = Message::in_front(&text, &typed);
-                // The caret stays where it was in what is typed.
-                let at = all.len() - (typed.len() - caret).min(all.len());
-                i.fill_at(all, at);
-                cx.notify();
-            });
-            if let Some(l) = self.live_mut() {
-                l.model.attachments.splice(0..0, files);
-            }
-        } else {
-            self.drafts.entry(win).or_default().push_front(message);
-        }
-    }
-
     /// Enter in the composer. A prompt the model sent on joins the history (a refused one comes
     /// back into the input instead); the same prompt twice in a row is kept once.
     pub(crate) fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.not_for_this_chat(&text, cx) {
+            return;
+        }
         // A turn is running in this window: hold the message instead of sending (an edit-and-resend
         // is not a continuation of the running turn: it goes to the daemon, which says `busy`).
         // A description (`E`) or a side question (`b`) is not a prompt at all: never held, never

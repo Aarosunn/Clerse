@@ -531,6 +531,8 @@ pub struct Model {
     /// The user did something whose next words go in the text box: it takes the keys from any other
     /// field.
     pub(crate) keys_to_box: bool,
+    /// Windows on their way, one of which may have the text box already.
+    pub(crate) coming: coming::AllComing,
     /// Edits of a reply's shown text on their way, and those that did not arrive: for their editor
     /// ([`Model::shown_edit_back`]).
     shown_edits_out: Vec<(NodeId, String)>,
@@ -741,6 +743,7 @@ impl Model {
             asks_out: Vec::new(),
             lost_sends: Vec::new(),
             keys_to_box: false,
+            coming: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -1181,6 +1184,7 @@ mod answer;
 pub use about::{DESCRIPTION_MAX, edited};
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
+pub(crate) mod coming;
 mod daemon;
 mod folder;
 mod heard;

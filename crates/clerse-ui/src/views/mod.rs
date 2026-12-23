@@ -13,6 +13,7 @@ use gpui::{Context, Window};
 
 use crate::app::workbench::{Source, Workbench};
 use crate::canvas::scene::{Rect, WinId};
+use crate::chat::queue::Message;
 use crate::derive::attach_kind;
 use crate::state::Model;
 use crate::viewer;
@@ -204,16 +205,45 @@ impl Workbench {
 
     /// A window made its first note editor: if it is the new empty note, the keyboard goes there.
     pub(crate) fn note_made(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.focus_note != Some(win) {
-            return;
-        }
-        if let Some(focus) = self
+        let Some(note) = self
             .windows
             .get(&win)
-            .and_then(|w| w.read(cx).note_focus(cx))
-        {
-            self.focus_note = None;
-            window.focus(&focus);
+            .filter(|_| self.focus_note == Some(win))
+        else {
+            return;
+        };
+        let (note, Some(focus)) = (note.clone(), note.read(cx).note_focus(cx)) else {
+            return;
+        };
+        self.focus_note = None;
+        // What was typed since it was asked for is in the text box until now.
+        if let Some(c) = self.live_mut().and_then(|l| l.model.coming.take_note()) {
+            let words = self.take_words(&c, None, cx);
+            if let Some(l) = self.live_mut() {
+                l.model.keys_moved(false);
+                l.model.coming.leave();
+                l.dirty = true;
+            }
+            if !words.text.is_empty() {
+                note.update(cx, |w, cx| w.fill_note(words.text, cx));
+                self.note_edited(win, window, cx);
+            }
+            self.files_back(&c, words.files, cx);
+            cx.notify();
+        }
+        window.focus(&focus);
+    }
+
+    /// A note takes no files: those put in the box for `c` are in the one the user came from.
+    fn files_back(
+        &mut self,
+        c: &crate::state::coming::Coming,
+        files: Vec<clerse_protocol::AttachmentInput>,
+        cx: &mut Context<Self>,
+    ) {
+        if !files.is_empty() {
+            let text = String::new();
+            self.return_to_box(self.home_of(c), Message { text, files }, cx);
         }
     }
 
@@ -276,7 +306,16 @@ impl Workbench {
                     let newest = l.model.views.iter().map(|v| v.id).max().unwrap_or(0);
                     self.new_view_at.push(newest);
                 }
-                l.send_all(calls);
+                // The user writes in a new note at once.
+                let is_note =
+                    |c: &Call| matches!(c, Call::ViewCreate { item, .. } if empty_note(item));
+                for call in calls {
+                    let calls = match is_note(&call) {
+                        true => l.model.go_to_new(call, String::new()),
+                        false => vec![call],
+                    };
+                    l.send_all(calls);
+                }
             }
             Err(e) => l.model.set_error(e),
         }
@@ -288,7 +327,7 @@ impl Workbench {
     /// of its file) comes to sight (artifact `cardShow`); a new empty note made from a menu takes
     /// the keyboard (artifact `vwNewNote`: focus when empty), on the frame it comes in, before its
     /// editor is made (`note_made`).
-    pub(crate) fn place_new_view(&mut self) {
+    pub(crate) fn place_new_view(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -297,16 +336,29 @@ impl Workbench {
         }
         self.new_view_at
             .refused(std::mem::take(&mut l.model.views_refused));
+        let mut left = vec![];
         for id in self.new_view_at.arrived(l.model.views.iter().map(|v| v.id)) {
-            if l.model.views.iter().any(|v| {
-                v.id == id
-                    && v.item.kind == clerse_protocol::ViewKind::Note
-                    && v.item.text.as_deref().is_none_or(str::is_empty)
-            }) {
-                self.focus_note = Some(viewer::view_win(id));
+            if !(l.model.views.iter()).any(|v| v.id == id && empty_note(&v.item)) {
+                continue;
+            }
+            // The user went elsewhere since: it takes the words typed for it, not the keys.
+            match l.model.coming.take_left_note() {
+                Some(c) => left.push((id, c)),
+                None => self.focus_note = Some(viewer::view_win(id)),
             }
         }
+        for (id, c) in left {
+            let words = self.take_words(&c, None, cx);
+            if !words.text.is_empty() {
+                self.save_notes(vec![(id, words.text)], cx);
+            }
+            self.files_back(&c, words.files, cx);
+        }
     }
+}
+
+fn empty_note(item: &clerse_protocol::ViewItem) -> bool {
+    item.kind == clerse_protocol::ViewKind::Note && item.text.as_deref().is_none_or(str::is_empty)
 }
 
 /// The window on top at canvas point `(x, y)` (`windows` in paint order, last on top), unless it

@@ -46,6 +46,7 @@ mod start;
 mod stream;
 mod tab_row;
 mod tables;
+mod text_box;
 mod tips;
 mod two_wait;
 mod unsent;
