@@ -76,7 +76,7 @@ pub(crate) fn several_files_ask(node_id: NodeId, now: i64) -> PermissionRequest 
             .then(|| PatchHunk {
                 old_start: at,
                 new_start: at,
-                lines: lines.iter().map(|l| l.to_string()).collect(),
+                lines: lines.iter().map(std::string::ToString::to_string).collect(),
             })
             .into_iter()
             .collect(),
@@ -407,7 +407,7 @@ pub(super) fn canvas_codex() -> Scene {
         hunks: vec![PatchHunk {
             old_start: 12,
             new_start: 12,
-            lines: lines.iter().map(|l| l.to_string()).collect(),
+            lines: lines.iter().map(std::string::ToString::to_string).collect(),
         }],
         ..Default::default()
     };

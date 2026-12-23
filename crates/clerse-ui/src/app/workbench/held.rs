@@ -248,8 +248,7 @@ impl Workbench {
         let mut sent = false;
         let options = self
             .composer_win
-            .map(|w| self.controls.options(w))
-            .unwrap_or_default();
+            .map_or_default(|w| self.controls.options(w));
         self.with_live(window, cx, |l| {
             l.model.turn_options = options;
             let calls = l.model.submit(&text);
@@ -270,7 +269,10 @@ impl Workbench {
     }
 
     fn seed_history(&mut self, key: WinId) {
-        let needs = self.history.get(&key).is_none_or(|h| h.is_empty());
+        let needs = self
+            .history
+            .get(&key)
+            .is_none_or(crate::chat::SentHistory::is_empty);
         if !needs {
             return;
         }
@@ -301,7 +303,10 @@ impl Workbench {
         let key = self.history_key();
         if step < 0
             && current.is_empty()
-            && !self.history.get(&key).is_some_and(|h| h.is_walking())
+            && !self
+                .history
+                .get(&key)
+                .is_some_and(crate::chat::SentHistory::is_walking)
             && let Some(win) = self.composer_win
         {
             if let Some(message) = self.queue.pop_last(win) {

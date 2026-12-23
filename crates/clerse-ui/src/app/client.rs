@@ -170,9 +170,8 @@ impl Finder {
     ) -> Result<Connection, NoDaemon> {
         use NoDaemon::Down;
         loop {
-            let mut link = match self.open(socket, &start)? {
-                Some(link) => link,
-                None => continue,
+            let Some(mut link) = self.open(socket, &start)? else {
+                continue;
             };
             let age = match link.age().map_err(Down)? {
                 Age::Replaced { .. } if self.connected => Age::Same,

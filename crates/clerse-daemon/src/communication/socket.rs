@@ -25,7 +25,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
-pub async fn claim(path: &Path) -> io::Result<File> {
+pub(crate) async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
         crate::create_private_dir(dir, 0o700)?;
     }
@@ -59,7 +59,7 @@ pub async fn claim(path: &Path) -> io::Result<File> {
     Ok(lock)
 }
 
-pub fn listen(path: &Path) -> io::Result<UnixListener> {
+pub(crate) fn listen(path: &Path) -> io::Result<UnixListener> {
     let listener = UnixListener::bind(path).map_err(|e| {
         io::Error::new(
             e.kind(),
@@ -70,7 +70,7 @@ pub fn listen(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
+pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     app: Arc<App>,
     listener: UnixListener,
     serve: fn(Arc<App>, UnixStream) -> F,
@@ -95,7 +95,7 @@ pub async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
 
 /// Its events wait while one of its requests is carried out: a client sees an answer, then what it
 /// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
-pub async fn serve(app: Arc<App>, stream: UnixStream) {
+pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
     let mut buf = Vec::new();
@@ -1097,7 +1097,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 .map_err(internal)?
                 .ok_or_else(|| not_found(format!("no node {node_id}")))?;
             let tasks = store.plan_at(node_id).map_err(internal)?;
-            to_value(tasks.map(|p| p.0).unwrap_or_default())
+            to_value(tasks.map_or_default(|p| p.0))
         }
         Call::BranchCreate {
             project_id,
@@ -1390,7 +1390,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             started_at: app.started_at,
             work: app.work(),
             put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
-            replaced: (app.program.as_ref()).is_some_and(|p| p.replaced()),
+            replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;

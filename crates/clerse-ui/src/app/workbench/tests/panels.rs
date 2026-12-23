@@ -176,7 +176,7 @@ fn the_view_glides_back_when_the_last_left_popup_shuts(cx: &mut TestAppContext) 
     wb.update_in(cx, |t, w, cx| t.toggle_btw_history(1, w, cx));
     cx.run_until_parked();
     assert!(same(camera(cx), slid));
-    wb.update_in(cx, |t, w, cx| t.close_btw(w, cx));
+    wb.update_in(cx, super::super::Workbench::close_btw);
     cx.run_until_parked();
     assert!(same(camera(cx), before), "and goes back with the last one");
 }

@@ -59,7 +59,7 @@ fn place(named: Option<OsString>, of_a_test: bool) -> Place {
 }
 
 #[derive(Debug, Clone)]
-pub struct Launch {
+pub(crate) struct Launch {
     pub bin: PathBuf,
     pub home: Option<PathBuf>,
     pub folder: PathBuf,
@@ -67,7 +67,7 @@ pub struct Launch {
 }
 
 impl Launch {
-    pub fn new(bin: impl Into<PathBuf>, folder: impl Into<PathBuf>) -> Self {
+    pub(crate) fn new(bin: impl Into<PathBuf>, folder: impl Into<PathBuf>) -> Self {
         Self {
             bin: bin.into(),
             home: None,
@@ -103,7 +103,7 @@ impl Launch {
 
 const TESTED: ((u32, u32), (u32, u32)) = ((1, 6), (1, 6));
 
-pub fn tested(version: &str) -> Option<Tested> {
+pub(crate) fn tested(version: &str) -> Option<Tested> {
     version_in(version).map(|(numbers, _)| Tested::within(numbers, TESTED))
 }
 

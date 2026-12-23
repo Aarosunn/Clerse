@@ -21,9 +21,13 @@ pub fn from_env() {
     let path = PathBuf::from(path);
     let last = Mutex::new(String::new());
     gpui::on_marks(move |marks, size| {
-        let scene = SCENE.lock().unwrap_or_else(|e| e.into_inner());
+        let scene = SCENE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = map(&scene, marks, size).to_string();
-        let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if *last != now {
             match write(&path, &now) {
                 Ok(()) => *last = now,
@@ -34,7 +38,9 @@ pub fn from_env() {
 }
 
 pub fn card_takes_keys(now: bool) {
-    *CARD_TAKES_KEYS.lock().unwrap_or_else(|e| e.into_inner()) = now;
+    *CARD_TAKES_KEYS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = now;
 }
 
 pub fn scene(
@@ -47,7 +53,9 @@ pub fn scene(
     if gpui::marks_on() {
         let mut now = facts(scene, view, cam, moving);
         now["typing"] = json!(typing);
-        *SCENE.lock().unwrap_or_else(|e| e.into_inner()) = now;
+        *SCENE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = now;
     }
 }
 
@@ -120,7 +128,9 @@ fn map(scene: &Value, marks: &[Mark], size: Size<Pixels>) -> Value {
         json!([round(size.width), round(size.height)]),
     );
     out.insert("marks".into(), marks.into());
-    let card = *CARD_TAKES_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    let card = *CARD_TAKES_KEYS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     out.insert("card_takes_keys".into(), card.into());
     out.into()
 }

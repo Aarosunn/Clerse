@@ -253,12 +253,12 @@ pub(crate) mod tests {
         }
     }
 
-    fn piece(from: u64, text: &str) -> Result<ShellOutput, String> {
-        Ok(ShellOutput {
+    fn piece(from: u64, text: &str) -> ShellOutput {
+        ShellOutput {
             from,
             end: from + text.len() as u64,
             text: text.into(),
-        })
+        }
     }
 
     fn said(o: &Output) -> Vec<(u64, String)> {
@@ -290,29 +290,29 @@ pub(crate) mod tests {
     fn output_keeps_600_lines() {
         let mut o = Output::default();
         let text: String = (0..700).map(|i| format!("line {i}\n")).collect();
-        o.answer(piece(0, &text));
+        o.answer(Ok(piece(0, &text)));
         let lines = said(&o);
         assert_eq!(lines.len(), KEPT_LINES);
         assert_eq!(lines[0], at(100, "line 100"));
         assert_eq!(lines[599], at(699, "line 699"));
-        o.answer(piece(text.len() as u64, "half"));
+        o.answer(Ok(piece(text.len() as u64, "half")));
         let lines = said(&o);
         assert_eq!((lines.len(), &lines[0].0), (KEPT_LINES, &101));
         assert_eq!(lines[599], at(700, "half"));
-        o.answer(piece(text.len() as u64 + 4, " a line\nnext"));
+        o.answer(Ok(piece(text.len() as u64 + 4, " a line\nnext")));
         assert_eq!(said(&o)[598..], [at(700, "half a line"), at(701, "next")]);
     }
 
     #[test]
     fn a_gap_is_shown_and_a_shorter_file_begins_again() {
         let mut o = Output::default();
-        o.answer(piece(0, "a\nb"));
-        o.answer(piece(90, "z\n"));
+        o.answer(Ok(piece(0, "a\nb")));
+        o.answer(Ok(piece(90, "z\n")));
         assert_eq!(
             said(&o),
             [at(0, "a"), at(1, "b"), at(2, LEFT_OUT), at(3, "z")]
         );
-        o.answer(piece(0, "new\n"));
+        o.answer(Ok(piece(0, "new\n")));
         assert_eq!(said(&o), [at(5, "new")], "no number is used twice");
         assert_eq!(o.next, 4);
     }
@@ -326,10 +326,10 @@ pub(crate) mod tests {
             LINE_CHARS + 1
         );
         let mut o = Output::default();
-        o.answer(piece(0, "10%\r20%\r"));
+        o.answer(Ok(piece(0, "10%\r20%\r")));
         assert_eq!(said(&o), [at(0, "20%")]);
-        o.answer(piece(8, "30%\r"));
-        o.answer(piece(12, "\nend\r\n"));
+        o.answer(Ok(piece(8, "30%\r")));
+        o.answer(Ok(piece(12, "\nend\r\n")));
         assert_eq!(said(&o), [at(0, "30%"), at(1, "end")]);
     }
 
@@ -340,14 +340,14 @@ pub(crate) mod tests {
         let ask = |from| Some(Call::ShellOutput { shell_id: 3, from });
         assert_eq!(b.output_request(3, true), ask(0));
         assert_eq!(b.output_request(3, true), None, "one at a time");
-        assert!(!b.output_answer(3, piece(0, "ab")), "it runs: later");
+        assert!(!b.output_answer(3, Ok(piece(0, "ab"))), "it runs: later");
         assert_eq!(b.output_request(3, true), ask(2));
         b.update(shell(3, ShellStatus::Done));
-        assert!(!b.output_answer(3, piece(2, "")));
+        assert!(!b.output_answer(3, Ok(piece(2, ""))));
         assert_eq!(b.output_request(3, true), ask(2));
-        assert!(b.output_answer(3, piece(2, "c")), "maybe there is more");
+        assert!(b.output_answer(3, Ok(piece(2, "c"))), "maybe there is more");
         assert_eq!(b.output_request(3, true), ask(3));
-        assert!(!b.output_answer(3, piece(3, "")));
+        assert!(!b.output_answer(3, Ok(piece(3, ""))));
         assert_eq!(b.output_request(3, true), None, "all of it");
         b.keep_output(&[]);
         assert_eq!(b.output_request(3, true), ask(0), "closed and opened");
@@ -361,13 +361,13 @@ pub(crate) mod tests {
         let mut b = Book::default();
         b.update(shell(3, ShellStatus::Running));
         b.output_request(3, true).unwrap();
-        b.output_answer(3, piece(0, "one\n"));
+        b.output_answer(3, Ok(piece(0, "one\n")));
         b.output_request(3, true).unwrap();
         assert!(!b.output_answer(3, Err("no".into())));
         assert_eq!(b.output(3).unwrap().unread(), Some("no"));
         assert_eq!(said(b.output(3).unwrap()), [at(0, "one")], "it stays");
         assert!(b.output_request(3, true).is_some());
-        b.output_answer(3, piece(4, "two\n"));
+        b.output_answer(3, Ok(piece(4, "two\n")));
         assert_eq!(b.output(3).unwrap().unread(), None);
     }
 }

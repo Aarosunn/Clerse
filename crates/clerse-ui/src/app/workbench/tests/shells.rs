@@ -89,13 +89,13 @@ fn closing_the_window_sends_no_stop(cx: &mut TestAppContext) {
     assert!(sent(&wb, cx).contains(&read(0)));
     answer(&wb, cx, 0, "one\ntwo\n");
     assert_eq!(sent(&wb, cx), [], "not at once: it runs");
-    wb.update(cx, |t, cx| t.tick_shells(cx));
+    wb.update(cx, super::super::Workbench::tick_shells);
     assert_eq!(sent(&wb, cx), [read(8)]);
     click_on(cx, "shell-stop");
     assert_eq!(sent(&wb, cx), [Call::ShellStop { shell_id: 3 }]);
     let win = crate::chat::side::side_win(SideKind::Shells, 3);
     wb.update(cx, |t, cx| {
-        t.side_event(win, crate::chat::window::SideHit::Close, cx)
+        t.side_event(win, crate::chat::window::SideHit::Close, cx);
     });
     settle(&wb, cx);
     assert_eq!(tabs(&wb, cx, CHAT), None);
@@ -123,7 +123,7 @@ fn scrolled_up_it_stays_and_counts_new_lines(cx: &mut TestAppContext) {
     });
     settle(&wb, cx);
     assert!(cx.debug_bounds("shell-end").is_some());
-    wb.update(cx, |t, cx| t.tick_shells(cx));
+    wb.update(cx, super::super::Workbench::tick_shells);
     answer(&wb, cx, text.len() as u64, "a\nb\nc\n");
     assert!((at(cx) - end - px(100.)).abs() < px(1.), "it stays");
     let (label, came) = view.read_with(cx, |w, _| (w.to_end_label(), at_end(w)));

@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 impl Store {
-    pub fn get_setting(&self, scope: &str, key: &str) -> DbResult<Option<Value>> {
+    pub(crate) fn get_setting(&self, scope: &str, key: &str) -> DbResult<Option<Value>> {
         let raw = self.raw_setting(scope, key)?;
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
@@ -17,7 +17,7 @@ impl Store {
             .optional()
     }
 
-    pub fn global<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, String> {
+    pub(crate) fn global<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, String> {
         let failed = |e: &dyn std::fmt::Display| format!("the setting {key} cannot be read: {e}");
         match self.raw_setting("global", key).map_err(|e| failed(&e))? {
             Some(raw) => serde_json::from_str(&raw).map_err(|e| failed(&e)),
@@ -25,7 +25,7 @@ impl Store {
         }
     }
 
-    pub fn set_setting_aside(&self, scope: &str, key: &str, at: i64) -> DbResult<bool> {
+    pub(crate) fn set_setting_aside(&self, scope: &str, key: &str, at: i64) -> DbResult<bool> {
         let moved = self.db().execute(
             "UPDATE settings SET key = key || '_unread:' || ?3 WHERE scope = ?1 AND key = ?2",
             params![scope, key, at],
@@ -33,7 +33,7 @@ impl Store {
         Ok(moved > 0)
     }
 
-    pub fn settings_named(&self, key: &str) -> DbResult<Vec<(String, Value)>> {
+    pub(crate) fn settings_named(&self, key: &str) -> DbResult<Vec<(String, Value)>> {
         let db = self.db();
         let mut q = db.prepare("SELECT scope, value_json FROM settings WHERE key = ?1")?;
         let rows = q.query_map([key], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
@@ -45,7 +45,7 @@ impl Store {
             .collect())
     }
 
-    pub fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
+    pub(crate) fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
         set_setting_on(&self.db(), scope, key, value)
     }
 }

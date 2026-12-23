@@ -131,7 +131,7 @@ pub(super) fn paste(st: &mut MenuState, live: &Live, c: CollectionId) -> Option<
     let before = Picks::of(st);
     st.cut.clear();
     let action = move_to(st, live, &moving, c, &name);
-    remember(st, before, action)
+    Some(remember(st, before, action))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -151,13 +151,13 @@ impl Picks {
     }
 }
 
-pub(super) fn remember(st: &mut MenuState, before: Picks, action: Action) -> Option<Action> {
+pub(super) fn remember(st: &mut MenuState, before: Picks, action: Action) -> Action {
     if let Action::Do { redo, .. } = &action
         && let [call] = &redo[..]
     {
         st.taken = Some((call.clone(), before));
     }
-    Some(action)
+    action
 }
 
 pub fn update_answered(st: &mut MenuState, call: &Call) {
@@ -241,7 +241,7 @@ pub(super) fn archive_targets(st: &mut MenuState, live: &Live) -> Option<Action>
         0 => format!("Archived {n}"),
         k => format!("Archived {n}, {k} running kept"),
     });
-    remember(
+    Some(remember(
         st,
         before,
         Action::Do {
@@ -249,7 +249,7 @@ pub(super) fn archive_targets(st: &mut MenuState, live: &Live) -> Option<Action>
             undo: vec![Call::ProjectUpdateMany { updates: undo }],
             redo: vec![Call::ProjectUpdateMany { updates: redo }],
         },
-    )
+    ))
 }
 
 fn cursor_after(cx: &Ctx, leaving: &[ProjectId]) -> (Option<ProjectId>, Option<ProjectId>) {

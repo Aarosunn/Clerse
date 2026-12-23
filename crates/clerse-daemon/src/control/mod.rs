@@ -1,2 +1,2 @@
 pub(crate) mod paths;
-pub mod permissions;
+pub(crate) mod permissions;

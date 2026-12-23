@@ -32,7 +32,7 @@ pub(super) fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
                 }]
             );
             l.model.on_response(&next[0], Ok(record));
-        })
+        });
     });
     draw(cx);
     draw(cx);
@@ -70,7 +70,7 @@ fn a_press_on_a_folders_card_never_ends_on_what_was_read_since(cx: &mut TestAppC
             let record = json!({"project_id": 1, "seen": "cd", "found": found, "problems": [],
                                 "files": [".claude/settings.json"]});
             l.model.on_response(&read, Ok(record));
-        })
+        });
     });
     draw(cx);
     draw(cx);
@@ -140,7 +140,7 @@ fn the_card_is_about_the_cli_of_an_account_added_elsewhere(cx: &mut TestAppConte
                 std::slice::from_ref(&get)
             );
             l.model.on_response(&get, Ok(record.clone()));
-        })
+        });
     });
     draw(cx);
     draw(cx);
@@ -161,7 +161,7 @@ fn the_card_is_about_the_cli_of_an_account_added_elsewhere(cx: &mut TestAppConte
                 calls,
                 "sent once more"
             );
-        })
+        });
     });
 }
 

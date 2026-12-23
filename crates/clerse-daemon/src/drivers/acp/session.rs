@@ -7,14 +7,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker};
 
-pub struct Session {
+pub(super) struct Session {
     messages: SessionEvents,
     translator: Translator,
     ready: VecDeque<Event>,
 }
 
 impl Session {
-    pub async fn open(
+    pub(super) async fn open(
         connection: &Connection,
         open: &Open,
         options: &SessionOptions,
@@ -28,11 +28,11 @@ impl Session {
         Ok((opened, session))
     }
 
-    pub fn session_id(&self) -> &str {
+    pub(super) fn session_id(&self) -> &str {
         self.messages.session_id()
     }
 
-    pub fn answer(
+    pub(super) fn answer(
         &mut self,
         connection: &Arc<Connection>,
         ask: AskNumber,
@@ -56,7 +56,7 @@ impl Session {
         }
     }
 
-    pub async fn next(&mut self) -> Result<Event, SessionEnd> {
+    pub(super) async fn next(&mut self) -> Result<Event, SessionEnd> {
         loop {
             if let Some(event) = self.ready.pop_front() {
                 return Ok(event);

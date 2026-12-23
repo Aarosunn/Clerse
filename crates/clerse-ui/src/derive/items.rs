@@ -369,7 +369,10 @@ pub(super) fn reply_pieces<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "separate borrows of the caller's state"
+)]
 pub(super) fn reply_items<'a>(
     n: &Node,
     folder: &str,
@@ -521,7 +524,7 @@ pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
         }
         match out.last_mut() {
             Some(Item::Assistant { blocks, after, .. }) if !blocks.is_empty() => {
-                after.tools.push(it)
+                after.tools.push(it);
             }
             Some(Item::ToolsFolded(v)) => v.push(it),
             _ => out.push(Item::ToolsFolded(vec![it])),
@@ -571,7 +574,7 @@ fn also_edited_by(
     })
 }
 
-pub const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
+pub(crate) const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
 
 pub const CUT_TIP: &str =
     "The message this branch forked from was cleared. The branch keeps its own session.";
@@ -591,8 +594,8 @@ fn edits_file(r: &ToolRow) -> bool {
     matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
-pub const CHANGED_BY_COMMANDS: &str = "Changed by commands";
-pub const MAYBE_CHANGED: &str = "Maybe changed by commands";
+pub(crate) const CHANGED_BY_COMMANDS: &str = "Changed by commands";
+pub(crate) const MAYBE_CHANGED: &str = "Maybe changed by commands";
 const NAMES_SHOWN: usize = 3;
 
 pub(super) fn changed_row(n: &Node, folder: &str) -> Option<ChangedRow> {

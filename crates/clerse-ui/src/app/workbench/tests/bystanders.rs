@@ -40,7 +40,7 @@ fn half_answered() -> PermissionRequest {
 
 fn into_the_box(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update_in(cx, |t, w, cx| {
-        t.win_event(crate::chat::window::WinEvent::Type(1), w, cx)
+        t.win_event(crate::chat::window::WinEvent::Type(1), w, cx);
     });
     draw(cx);
     assert!(wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w)));
@@ -107,7 +107,7 @@ fn no_button_says_not_now(cx: &mut TestAppContext, typing: bool) {
         if typing {
             into_the_box(&wb, cx);
         } else {
-            wb.update_in(cx, |t, w, cx| t.leave_box(w, cx));
+            wb.update_in(cx, super::super::Workbench::leave_box);
         }
         draw(cx);
         press(&wb, cx, button);
@@ -143,7 +143,7 @@ fn the_enter_of_the_path_field_answers_no_card(cx: &mut TestAppContext) {
     cx.executor().advance_clock(wait);
     let path = wb.read_with(cx, |t, _| t.path_input.clone());
     path.update(cx, |_, cx| {
-        cx.emit(crate::chat::input::Submitted("/w/x".into()))
+        cx.emit(crate::chat::input::Submitted("/w/x".into()));
     });
     cx.run_until_parked();
     let answered = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.question_index());

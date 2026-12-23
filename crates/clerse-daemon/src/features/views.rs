@@ -102,7 +102,7 @@ fn holder(
     Ok(None)
 }
 
-pub fn create(
+pub(crate) fn create(
     app: &App,
     project_id: ProjectId,
     node_id: Option<NodeId>,
@@ -145,7 +145,7 @@ pub fn create(
 }
 
 #[derive(Debug, Default)]
-pub struct Patch {
+pub(crate) struct Patch {
     pub state: Option<ViewState>,
     pub item: Option<ViewItem>,
     pub linked_id: Option<NodeId>,
@@ -154,9 +154,14 @@ pub struct Patch {
     pub tile: bool,
 }
 
-pub type Seen = HashMap<ViewId, u64>;
+pub(crate) type Seen = HashMap<ViewId, u64>;
 
-pub fn update(app: &App, id: ViewId, patch: Patch, seen: &mut Seen) -> Result<View, RpcError> {
+pub(crate) fn update(
+    app: &App,
+    id: ViewId,
+    patch: Patch,
+    seen: &mut Seen,
+) -> Result<View, RpcError> {
     if patch.unlink && patch.linked_id.is_some() {
         return Err(bad_request("give linked_id or unlink, not both"));
     }
@@ -208,7 +213,11 @@ pub fn update(app: &App, id: ViewId, patch: Patch, seen: &mut Seen) -> Result<Vi
     Ok(v)
 }
 
-pub fn list(app: &App, project_id: ProjectId, seen: &mut Seen) -> Result<Vec<View>, RpcError> {
+pub(crate) fn list(
+    app: &App,
+    project_id: ProjectId,
+    seen: &mut Seen,
+) -> Result<Vec<View>, RpcError> {
     let written = app.view_changes();
     let views = app.store.list_views(project_id).map_err(internal)?;
     for v in &views {
@@ -217,7 +226,7 @@ pub fn list(app: &App, project_id: ProjectId, seen: &mut Seen) -> Result<Vec<Vie
     Ok(views)
 }
 
-pub fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
+pub(crate) fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
     let _order = app.view_changes();
     let v = app
         .store
@@ -229,7 +238,7 @@ pub fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
+pub(crate) fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
     let _order = app.view_changes();
     let restored = app.store.restore_view(id).map_err(internal)?;
     let v = app
@@ -266,9 +275,9 @@ pub(crate) fn agent_over(app: &App, node: &Node) {
     }
 }
 
-pub type Linked = Vec<(ViewId, AttachmentInput)>;
+pub(crate) type Linked = Vec<(ViewId, AttachmentInput)>;
 
-pub fn linked_context(
+pub(crate) fn linked_context(
     app: &App,
     project_id: ProjectId,
     windows: &[NodeId],

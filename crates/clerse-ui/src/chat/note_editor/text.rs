@@ -33,8 +33,8 @@ fn shape(
     window
         .text_system()
         .shape_text(text.clone(), sh.font_size, &[run], wrap, None)
-        .map(|lines| lines.into_vec())
         .unwrap_or_default()
+        .into_vec()
 }
 
 impl Element for NoteText {

@@ -15,7 +15,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 const WAIT: Duration = Duration::from_secs(10);
 
-pub struct Env {
+pub(crate) struct Env {
     pub dir: tempfile::TempDir,
     pub daemon: Option<Handle>,
     pub codex_bin: Option<PathBuf>,
@@ -23,7 +23,7 @@ pub struct Env {
 }
 
 impl Env {
-    pub async fn new(fixture: &str) -> Env {
+    pub(crate) async fn new(fixture: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = format!(
             "{}/../../dev/fixtures/claude/{fixture}.ndjson",
@@ -32,7 +32,7 @@ impl Env {
         Env::build(dir, &path, "").await
     }
 
-    pub async fn with_context(fixture: &str, context: &str) -> Env {
+    pub(crate) async fn with_context(fixture: &str, context: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = format!(
             "{}/../../dev/fixtures/claude/{fixture}.ndjson",
@@ -41,7 +41,7 @@ impl Env {
         Env::build(dir, &path, &format!("FAKE_CLAUDE_CONTEXT='{context}'")).await
     }
 
-    pub async fn with_resumed(fixture: &str, resumed: &str) -> Env {
+    pub(crate) async fn with_resumed(fixture: &str, resumed: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = |f: &str| {
             format!(
@@ -53,7 +53,7 @@ impl Env {
         Env::build(dir, &path(fixture), &extra).await
     }
 
-    pub async fn with_aside(fixture: &str, aside: &str, extra: &str) -> Env {
+    pub(crate) async fn with_aside(fixture: &str, aside: &str, extra: &str) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = |f: &str| {
             format!(
@@ -65,14 +65,14 @@ impl Env {
         Env::build(dir, &path(fixture), &extra).await
     }
 
-    pub async fn synthetic(lines: &[String]) -> Env {
+    pub(crate) async fn synthetic(lines: &[String]) -> Env {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fixture.ndjson");
         std::fs::write(&path, lines.join("\n")).unwrap();
         Env::build(dir, path.to_str().unwrap(), "").await
     }
 
-    pub async fn build(dir: tempfile::TempDir, fixture: &str, extra_env: &str) -> Env {
+    pub(crate) async fn build(dir: tempfile::TempDir, fixture: &str, extra_env: &str) -> Env {
         let script = dir.path().join("claude.sh");
         std::fs::write(
             &script,
@@ -96,7 +96,7 @@ impl Env {
         env
     }
 
-    pub async fn start(&mut self) {
+    pub(crate) async fn start(&mut self) {
         guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
         let d = self.dir.path();
         for _ in 0..200 {
@@ -113,7 +113,7 @@ impl Env {
             match start(config).await {
                 Ok(h) => return self.daemon = Some(h),
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                    tokio::time::sleep(Duration::from_millis(10)).await
+                    tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 Err(e) => panic!("daemon starts: {e}"),
             }
@@ -121,12 +121,12 @@ impl Env {
         panic!("daemon never got the socket lock");
     }
 
-    pub async fn restart(&mut self) {
+    pub(crate) async fn restart(&mut self) {
         self.daemon.take().unwrap().shutdown().await;
         self.start().await;
     }
 
-    pub async fn client(&self) -> Client {
+    pub(crate) async fn client(&self) -> Client {
         let s = UnixStream::connect(self.dir.path().join("run/clerse.sock"))
             .await
             .unwrap();
@@ -139,7 +139,7 @@ impl Env {
         }
     }
 
-    pub fn cli_holds_memory(&self) -> PathBuf {
+    pub(crate) fn cli_holds_memory(&self) -> PathBuf {
         let cli = self.dir.path().join("claude.sh");
         let ready = self.dir.path().join("ready");
         let holds = format!(
@@ -152,23 +152,23 @@ impl Env {
         ready
     }
 
-    pub fn proj(&self) -> PathBuf {
+    pub(crate) fn proj(&self) -> PathBuf {
         self.dir.path().join("proj")
     }
 
-    pub fn log(&self) -> String {
+    pub(crate) fn log(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("fake.log")).unwrap_or_default()
     }
 }
 
-pub fn wire_code(code: ErrorCode) -> String {
+pub(crate) fn wire_code(code: ErrorCode) -> String {
     match serde_json::to_value(code) {
         Ok(Value::String(s)) => s,
         other => panic!("an error code serializes to a string: {other:?}"),
     }
 }
 
-pub struct Client {
+pub(crate) struct Client {
     pub lines: Lines<BufReader<OwnedReadHalf>>,
     pub wr: OwnedWriteHalf,
     pub next_id: u64,
@@ -176,7 +176,7 @@ pub struct Client {
 }
 
 impl Client {
-    pub async fn read(&mut self) -> ServerMsg {
+    pub(crate) async fn read(&mut self) -> ServerMsg {
         let line = tokio::time::timeout(WAIT, self.lines.next_line())
             .await
             .expect("daemon answered in time")
@@ -185,7 +185,7 @@ impl Client {
         serde_json::from_str(&line).unwrap_or_else(|e| panic!("bad server line {line}: {e}"))
     }
 
-    pub async fn raw(&mut self, line: &str) -> Response {
+    pub(crate) async fn raw(&mut self, line: &str) -> Response {
         self.wr.write_all(line.as_bytes()).await.unwrap();
         loop {
             match self.read().await {
@@ -195,7 +195,7 @@ impl Client {
         }
     }
 
-    pub async fn try_call(
+    pub(crate) async fn try_call(
         &mut self,
         method: &str,
         params: Value,
@@ -212,7 +212,7 @@ impl Client {
         }
     }
 
-    pub async fn burst(&mut self, calls: &[(&str, Value)]) -> Vec<Value> {
+    pub(crate) async fn burst(&mut self, calls: &[(&str, Value)]) -> Vec<Value> {
         let first = self.next_id;
         self.next_id += calls.len() as u64;
         let line = |(id, (method, params)): (u64, &(&str, Value))| {
@@ -234,13 +234,13 @@ impl Client {
         answers.into_iter().map(given).collect()
     }
 
-    pub async fn call(&mut self, method: &str, params: Value) -> Value {
+    pub(crate) async fn call(&mut self, method: &str, params: Value) -> Value {
         self.try_call(method, params)
             .await
             .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
     }
 
-    pub async fn wait_event(&mut self, pred: impl Fn(&Event) -> bool) -> Event {
+    pub(crate) async fn wait_event(&mut self, pred: impl Fn(&Event) -> bool) -> Event {
         while let Some(e) = self.events.pop_front() {
             if pred(&e) {
                 return e;
@@ -255,7 +255,7 @@ impl Client {
         }
     }
 
-    pub async fn setup(&mut self, proj: &Path) -> (i64, i64) {
+    pub(crate) async fn setup(&mut self, proj: &Path) -> (i64, i64) {
         let p = self.call("project.add", json!({"path": proj})).await;
         let pid = p["id"].as_i64().unwrap();
         self.call("events.subscribe", json!({"project_id": pid}))
@@ -264,7 +264,7 @@ impl Client {
         (pid, root["id"].as_i64().unwrap())
     }
 
-    pub async fn turn(&mut self, node_id: i64, prompt: &str) -> i64 {
+    pub(crate) async fn turn(&mut self, node_id: i64, prompt: &str) -> i64 {
         let started = self
             .call("turn.send", json!({"node_id": node_id, "prompt": prompt}))
             .await;
@@ -274,7 +274,12 @@ impl Client {
         aid
     }
 
-    pub async fn turn_with(&mut self, node_id: i64, prompt: &str, extra: Value) -> (i64, i64) {
+    pub(crate) async fn turn_with(
+        &mut self,
+        node_id: i64,
+        prompt: &str,
+        extra: Value,
+    ) -> (i64, i64) {
         let mut params = json!({"node_id": node_id, "prompt": prompt});
         params
             .as_object_mut()
@@ -287,7 +292,7 @@ impl Client {
         (started["user_node"]["id"].as_i64().unwrap(), aid)
     }
 
-    pub async fn resent(&mut self, params: Value) -> (i64, i64) {
+    pub(crate) async fn resent(&mut self, params: Value) -> (i64, i64) {
         let started = self.call("turn.resend", params).await;
         let [user, reply] =
             ["user_node", "assistant_node"].map(|n| started[n]["id"].as_i64().unwrap());
@@ -296,11 +301,11 @@ impl Client {
         (user, reply)
     }
 
-    pub async fn nodes(&mut self, pid: i64) -> Vec<Node> {
+    pub(crate) async fn nodes(&mut self, pid: i64) -> Vec<Node> {
         serde_json::from_value(self.call("node.list", json!({"project_id": pid})).await).unwrap()
     }
 
-    pub async fn control_request(&mut self) -> clerse_protocol::PermissionRequest {
+    pub(crate) async fn control_request(&mut self) -> clerse_protocol::PermissionRequest {
         match self
             .wait_event(|e| matches!(e, Event::ControlRequest(_)))
             .await
@@ -310,7 +315,7 @@ impl Client {
         }
     }
 
-    pub async fn resolved(&mut self) -> (bool, String) {
+    pub(crate) async fn resolved(&mut self) -> (bool, String) {
         match self
             .wait_event(|e| matches!(e, Event::PermissionResolved { .. }))
             .await
@@ -324,7 +329,7 @@ impl Client {
 }
 
 impl Env {
-    pub fn task_list(&self, n: usize) -> String {
+    pub(crate) fn task_list(&self, n: usize) -> String {
         self.log()
             .lines()
             .filter_map(|l| l.strip_prefix("task_list "))
@@ -333,7 +338,7 @@ impl Env {
             .to_owned()
     }
 
-    pub fn argv(&self, n: usize) -> String {
+    pub(crate) fn argv(&self, n: usize) -> String {
         self.log()
             .lines()
             .filter(|l| l.starts_with("argv "))
@@ -343,51 +348,51 @@ impl Env {
     }
 }
 
-pub fn init_line() -> String {
+pub(crate) fn init_line() -> String {
     json!({"type":"system","subtype":"init","session_id":"s","model":"m"}).to_string()
 }
 
-pub fn text_start_line() -> String {
+pub(crate) fn text_start_line() -> String {
     json!({"type":"stream_event","parent_tool_use_id":null,
         "event":{"type":"content_block_start","content_block":{"type":"text"}}})
     .to_string()
 }
 
-pub fn delta_line(t: &str) -> String {
+pub(crate) fn delta_line(t: &str) -> String {
     json!({"type":"stream_event","parent_tool_use_id":null,
         "event":{"type":"content_block_delta","delta":{"type":"text_delta","text":t}}})
     .to_string()
 }
 
-pub fn assistant_text_line(t: &str) -> String {
+pub(crate) fn assistant_text_line(t: &str) -> String {
     json!({"type":"assistant","parent_tool_use_id":null,
         "message":{"content":[{"type":"text","text":t}]}})
     .to_string()
 }
 
-pub fn tool_use_line(id: &str) -> String {
+pub(crate) fn tool_use_line(id: &str) -> String {
     json!({"type":"assistant","parent_tool_use_id":null,
         "message":{"content":[{"type":"tool_use","id":id,"name":"Bash","input":{}}]}})
     .to_string()
 }
 
-pub fn tool_result_line(id: &str) -> String {
+pub(crate) fn tool_result_line(id: &str) -> String {
     json!({"type":"user","parent_tool_use_id":null,
         "message":{"content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}})
     .to_string()
 }
 
-pub fn ask_line(id: &str) -> String {
+pub(crate) fn ask_line(id: &str) -> String {
     json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool",
         "tool_name":"Bash","input":{"command":"ls"}}})
     .to_string()
 }
 
-pub fn result_line(t: &str) -> String {
+pub(crate) fn result_line(t: &str) -> String {
     json!({"type":"result","is_error":false,"result":t,"session_id":"s"}).to_string()
 }
 
-pub fn perm_of(nodes: &[Node]) -> ToolPermission {
+pub(crate) fn perm_of(nodes: &[Node]) -> ToolPermission {
     nodes
         .iter()
         .rev()
@@ -396,7 +401,7 @@ pub fn perm_of(nodes: &[Node]) -> ToolPermission {
         .expect("a tool with a permission")
 }
 
-pub fn sid_of(nodes: &[Node], id: i64) -> String {
+pub(crate) fn sid_of(nodes: &[Node], id: i64) -> String {
     nodes
         .iter()
         .find(|n| n.id == id)
@@ -406,14 +411,14 @@ pub fn sid_of(nodes: &[Node], id: i64) -> String {
         .unwrap()
 }
 
-pub fn clerse_now() -> i64 {
+pub(crate) fn clerse_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64
 }
 
-pub fn last_stdin(env: &Env) -> String {
+pub(crate) fn last_stdin(env: &Env) -> String {
     env.log()
         .lines()
         .rfind(|l| l.starts_with("stdin ") && !l.contains("get_context_usage"))
@@ -421,7 +426,7 @@ pub fn last_stdin(env: &Env) -> String {
         .to_owned()
 }
 
-pub async fn two_turns(env: &Env, c: &mut Client) -> (i64, i64, i64) {
+pub(crate) async fn two_turns(env: &Env, c: &mut Client) -> (i64, i64, i64) {
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "first").await;
     let a2 = c.turn(a1, "second").await;
@@ -437,17 +442,21 @@ pub async fn two_turns(env: &Env, c: &mut Client) -> (i64, i64, i64) {
 }
 
 impl Client {
-    pub async fn new_chat(&mut self, pid: i64) -> i64 {
+    pub(crate) async fn new_chat(&mut self, pid: i64) -> i64 {
         let n = self.call("branch.create", json!({"project_id": pid})).await;
         n["id"].as_i64().unwrap()
     }
 
-    pub async fn start(&mut self, node: i64, prompt: &str) -> Result<Value, (String, String)> {
+    pub(crate) async fn start(
+        &mut self,
+        node: i64,
+        prompt: &str,
+    ) -> Result<Value, (String, String)> {
         self.try_call("turn.send", json!({"node_id": node, "prompt": prompt}))
             .await
     }
 
-    pub async fn finished(&mut self, aid: i64) -> Event {
+    pub(crate) async fn finished(&mut self, aid: i64) -> Event {
         self.wait_event(|e| match e {
             Event::Result { node_id, .. }
             | Event::Error {
@@ -459,7 +468,7 @@ impl Client {
         .await
     }
 
-    pub async fn parked(&mut self) {
+    pub(crate) async fn parked(&mut self) {
         let free = async {
             loop {
                 let work = self.call("daemon.version", json!({})).await;
@@ -473,7 +482,7 @@ impl Client {
     }
 }
 
-pub fn decided_in_log(env: &Env) -> Vec<(String, String)> {
+pub(crate) fn decided_in_log(env: &Env) -> Vec<(String, String)> {
     let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     let mut stmt = db
         .prepare(
@@ -493,10 +502,10 @@ pub fn decided_in_log(env: &Env) -> Vec<(String, String)> {
     last.filter(|(_, outcome)| outcome != "cancelled").collect()
 }
 
-pub const PNG_B64: &str = "iVBORw0KGgo=";
+pub(crate) const PNG_B64: &str = "iVBORw0KGgo=";
 
 impl Client {
-    pub async fn aside_done(&mut self, id: i64) -> Value {
+    pub(crate) async fn aside_done(&mut self, id: i64) -> Value {
         match self
             .wait_event(|e| {
                 matches!(e, Event::AsideUpdated { aside }
@@ -510,14 +519,14 @@ impl Client {
     }
 }
 
-pub fn give_command(cli: &Path) {
+pub(crate) fn give_command(cli: &Path) {
     let script = std::fs::read_to_string(cli).unwrap();
     let run =
         "#!/bin/sh\nsetsid sleep 600 >/dev/null 2>&1 </dev/null &\necho $! >> \"$0.commands\"\n";
     std::fs::write(cli, script.replacen("#!/bin/sh\n", run, 1)).unwrap();
 }
 
-pub async fn command_gone(cli: &Path, when: &str) {
+pub(crate) async fn command_gone(cli: &Path, when: &str) {
     let pids = std::fs::read_to_string(format!("{}.commands", cli.display())).unwrap();
     let [pid] = pids.lines().collect::<Vec<_>>()[..] else {
         panic!("{when}: not one: {pids}")
@@ -532,7 +541,7 @@ pub async fn command_gone(cli: &Path, when: &str) {
     panic!("{when}: the command {pid} lives on");
 }
 
-pub async fn setting(c: &mut Client, key: &str, value: Value) {
+pub(crate) async fn setting(c: &mut Client, key: &str, value: Value) {
     c.call(
         "settings.set",
         json!({"scope": "global", "key": key, "value": value}),
@@ -540,6 +549,11 @@ pub async fn setting(c: &mut Client, key: &str, value: Value) {
     .await;
 }
 
-pub fn spawns(env: &Env) -> usize {
+pub(crate) fn spawns(env: &Env) -> usize {
     env.log().matches("argv ").count()
+}
+
+pub(crate) fn send_signal(pid: i32, signal: i32) {
+    // SAFETY: `kill` takes two integers and touches no memory of this process.
+    unsafe { libc::kill(pid, signal) };
 }

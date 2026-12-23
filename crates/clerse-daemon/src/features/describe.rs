@@ -31,12 +31,12 @@ impl Drop for DescribeSlot {
         self.0
             .describing
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.1);
     }
 }
 
-pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, RpcError> {
+pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, RpcError> {
     crate::execution::start::not_hidden(app, node_id)?;
     let chat_id = crate::execution::start::root_of(app, node_id)?;
     crate::execution::start::not_hidden(app, chat_id)?;
@@ -59,7 +59,10 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     let fork = btw::resolve_fork(app, &chain)?;
 
     {
-        let mut active = app.describing.lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = app
+            .describing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         app.not_stopping()?;
         if active.contains(&chat_id) {
             return Err(RpcError::new(

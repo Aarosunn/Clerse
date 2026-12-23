@@ -11,7 +11,7 @@ pub(crate) fn not_found(msg: impl Into<String>) -> RpcError {
     RpcError::new(ErrorCode::NotFound, msg)
 }
 
-pub fn internal(e: impl Display + 'static) -> RpcError {
+pub(crate) fn internal(e: impl Display + 'static) -> RpcError {
     let full = (&e as &dyn Any).downcast_ref().is_some_and(store::is_full);
     let why = match full {
         true => "the disk is full. Free some space, then try again.".into(),

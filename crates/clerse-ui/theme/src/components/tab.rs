@@ -187,7 +187,7 @@ impl RenderOnce for FolderTab {
         let shape = if waiting {
             let rem = window.rem_size();
             let pulsing = motion::pulse_live(motion::WAIT_PULSE, move |b, t, window, _| {
-                window.with_rem_size(Some(rem), |window| paint(b, wait_border(t), window))
+                window.with_rem_size(Some(rem), |window| paint(b, wait_border(t), window));
             });
             pulsing.absolute().size_full().into_any_element()
         } else {
@@ -200,7 +200,7 @@ impl RenderOnce for FolderTab {
             .relative()
             .h(u(h))
             .flex_none()
-            .when(tile, |d| d.w_full())
+            .when(tile, gpui::Styled::w_full)
             .max_w_full()
             .child(shape)
             .child(
@@ -513,7 +513,7 @@ pub(super) fn clickable_tab(
         (Some(_), Some(h)) => tab
             .id("win-tab")
             .group(TAB_GROUP)
-            .when(!drags, |t| t.cursor_pointer())
+            .when(!drags, gpui::Styled::cursor_pointer)
             .on_click(h)
             .into_any_element(),
         _ => tab.into_any_element(),

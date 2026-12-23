@@ -415,11 +415,7 @@ fn a_batch_pairs_handed_out_calls_in_order_and_leaves_the_rest() {
     u.push(c, del(1));
     u.push(c, del(2));
     let other = Call::NodeDelete { node_id: 9 };
-    let batch = [
-        other.clone(),
-        Call::NodeDelete { node_id: 2 },
-        other.clone(),
-    ];
+    let batch = [other.clone(), Call::NodeDelete { node_id: 2 }, other];
     let (tokens, left) = u.tokens_for(&batch);
     assert_eq!(tokens.iter().filter(|t| t.is_some()).count(), 1);
     assert!(tokens[1].is_some(), "the delete of 2 is the handed-out one");

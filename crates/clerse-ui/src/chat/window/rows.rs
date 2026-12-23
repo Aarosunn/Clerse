@@ -152,7 +152,7 @@ pub(super) struct RowList {
 }
 
 impl RowList {
-    pub fn update(&mut self, win: &Rc<Win>, b: Beside) -> bool {
+    pub(super) fn update(&mut self, win: &Rc<Win>, b: Beside) -> bool {
         if self.source.as_ref().is_some_and(|s| s.is(win, b)) {
             return false;
         }
@@ -195,11 +195,11 @@ impl RowList {
         true
     }
 
-    pub fn ids(&self) -> &[RowId] {
+    pub(super) fn ids(&self) -> &[RowId] {
         &self.ids
     }
 
-    pub fn versions(&self) -> &[u64] {
+    pub(super) fn versions(&self) -> &[u64] {
         &self.versions
     }
 }

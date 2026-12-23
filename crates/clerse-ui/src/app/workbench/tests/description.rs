@@ -55,7 +55,7 @@ fn answered(
         t.with_live(w, cx, |l| {
             l.model.on_response(&Call::ChatDescribe { node_id: 1 }, r);
             l.dirty = true;
-        })
+        });
     });
     cx.run_until_parked();
 }

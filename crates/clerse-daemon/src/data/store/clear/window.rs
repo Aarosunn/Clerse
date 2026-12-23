@@ -59,7 +59,7 @@ pub(in crate::data::store) const WINDOW_CHILDREN: &str = concat!(
     FROM nodes WHERE parent_id = ?1 AND resend_of IS NULL ORDER BY id"
 );
 
-pub struct WindowPath {
+pub(crate) struct WindowPath {
     pub head: NodeId,
     pub stands: bool,
 }
@@ -111,7 +111,7 @@ fn children(db: &Connection, parent_id: NodeId) -> DbResult<Vec<Child>> {
 }
 
 impl Store {
-    pub fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
+    pub(crate) fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
         Ok(self
             .get_setting(&format!("window:{id}"), "permission_mode")?
             .is_some())
@@ -121,16 +121,16 @@ impl Store {
         children(&self.db(), parent_id)
     }
 
-    pub fn window_continuation(&self, parent_id: NodeId) -> DbResult<Option<NodeId>> {
+    pub(crate) fn window_continuation(&self, parent_id: NodeId) -> DbResult<Option<NodeId>> {
         Ok(continuation(&self.window_children(parent_id)?))
     }
 
-    pub fn child_left(&self, parent_id: NodeId) -> DbResult<bool> {
+    pub(crate) fn child_left(&self, parent_id: NodeId) -> DbResult<bool> {
         Ok((self.window_children(parent_id)?.iter())
             .any(|c| c.candidate && !c.draft && c.deleted_seq.is_none()))
     }
 
-    pub fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
+    pub(crate) fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
         let db = self.db();
         let mut stmt = db.prepare_cached(WINDOW_UP)?;
         let mut up = stmt.query([node_id])?;
@@ -154,17 +154,17 @@ impl Store {
         Ok(path)
     }
 
-    pub fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
+    pub(crate) fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
         Ok(self.window_path(node_id)?.map(|p| p.head))
     }
 
-    pub fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
+    pub(crate) fn window_line(&self, head: NodeId) -> DbResult<Vec<Node>> {
         (self.window_line_ids(head)?.into_iter())
             .filter_map(|id| self.get_node(id).transpose())
             .collect()
     }
 
-    pub fn window_line_ids(&self, head: NodeId) -> DbResult<Vec<NodeId>> {
+    pub(crate) fn window_line_ids(&self, head: NodeId) -> DbResult<Vec<NodeId>> {
         let db = self.db();
         let mut down = db.prepare_cached(WINDOW_DOWN)?;
         let mut line: Vec<NodeId> = Vec::new();
@@ -179,7 +179,7 @@ impl Store {
         Ok(line)
     }
 
-    pub fn window_nodes(&self, head: NodeId) -> DbResult<Vec<Node>> {
+    pub(crate) fn window_nodes(&self, head: NodeId) -> DbResult<Vec<Node>> {
         let mut nodes = Vec::new();
         let mut messages = vec![head];
         while let Some(first) = messages.pop() {
@@ -191,7 +191,7 @@ impl Store {
         Ok(nodes)
     }
 
-    pub fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
+    pub(crate) fn window_epoch(&self, head: NodeId) -> DbResult<u32> {
         let line = self.window_line_ids(head)?;
         let epoch_of = |id: Option<&NodeId>| -> DbResult<u32> {
             let node = id.map(|id| self.get_node(*id)).transpose()?.flatten();

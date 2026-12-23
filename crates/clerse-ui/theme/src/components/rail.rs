@@ -308,11 +308,11 @@ fn logo(turn: u64, on: &Option<RailHandler>) -> AnyElement {
     let b = rail_cell(RailAction::Home)
         .relative()
         .group(GROUP)
-        .child(layer("logo-rest", TEXT_SECONDARY).group_hover(GROUP, |s| s.invisible()))
+        .child(layer("logo-rest", TEXT_SECONDARY).group_hover(GROUP, gpui::Styled::invisible))
         .child(
             layer("logo-hover", TEXT_PROSE)
                 .invisible()
-                .group_hover(GROUP, |s| s.visible()),
+                .group_hover(GROUP, gpui::Styled::visible),
         );
     clickable(b, RailAction::Home, on)
 }
@@ -391,7 +391,7 @@ impl RenderOnce for BrandMark {
                     .items_center()
                     .justify_center()
                     .invisible()
-                    .group_hover(group, |s| s.visible())
+                    .group_hover(group, gpui::Styled::visible)
                     .child(face(c))
             }))
     }
@@ -412,7 +412,7 @@ fn press_scale(window: &mut Window, cx: &mut App) -> (f32, Stateful<Div>) {
             pressed.update(cx, |p, cx| {
                 *p = v;
                 cx.notify();
-            })
+            });
         }
     };
     let (on, off, out) = (set(true), set(false), set(false));

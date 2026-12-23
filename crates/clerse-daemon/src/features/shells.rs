@@ -43,7 +43,9 @@ struct Ends {
 
 impl Shells {
     fn running(&self) -> MutexGuard<'_, HashMap<ShellId, Ends>> {
-        self.running.lock().unwrap_or_else(|e| e.into_inner())
+        self.running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn count(&self) -> u32 {
@@ -148,10 +150,7 @@ impl Running {
                 eprintln!("clerse-daemon: warn: shell {shell:?} was not ended: {why}");
                 let mut running = self.app.shells.running();
                 let ends = shell.and_then(|id| running.get_mut(&id));
-                for call in ends
-                    .map(|e| std::mem::take(&mut e.waiting))
-                    .unwrap_or_default()
-                {
+                for call in ends.map_or_default(|e| std::mem::take(&mut e.waiting)) {
                     let _ = call.send(why.clone());
                 }
             }
@@ -426,7 +425,7 @@ pub(crate) fn tell(app: &Arc<App>, id: ShellId) -> Result<Shell, RpcError> {
 }
 
 fn tell_now(app: &Arc<App>, id: ShellId) -> Result<(), RpcError> {
-    let _one = (app.shells.telling.lock()).unwrap_or_else(|e| e.into_inner());
+    let _one = (app.shells.telling.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
     if !(app.store.shells_to_tell().map_err(internal)?).contains(&id) {
         return Ok(());
     }
@@ -449,7 +448,7 @@ pub(crate) fn untell(
     if waiting()?.is_empty() {
         return Ok(());
     }
-    let _one = (app.shells.telling.lock()).unwrap_or_else(|e| e.into_inner());
+    let _one = (app.shells.telling.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
     let window = |id| mode::window_head(&app.store, id);
     let head = node_id.map(window).transpose()?;
     for id in waiting()? {

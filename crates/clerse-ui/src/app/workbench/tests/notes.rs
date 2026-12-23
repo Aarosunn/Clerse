@@ -211,7 +211,7 @@ fn picking_a_project_flushes_pending_note_edits(cx: &mut TestAppContext) {
     sent(&wb, cx);
     wb.update_in(cx, |t, w, cx| {
         t.folder_picker = || Ok(None);
-        t.pick_project(w, cx)
+        t.pick_project(w, cx);
     });
     assert_eq!(
         saved_text(&sent(&wb, cx)),
@@ -272,7 +272,7 @@ fn list_views(
             let next =
                 (l.model).on_response(&Call::ViewList { project_id: 1 }, Ok(json!(views.clone())));
             l.send_all(next);
-        })
+        });
     });
     draw(cx);
 }

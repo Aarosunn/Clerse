@@ -53,7 +53,9 @@ fn pill_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, item: usize) -> O
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
             Body::Thread { items, .. } => match items.get(item) {
-                Some(Item::User { attempts, .. }) => attempts.first().map(|a| a.label()),
+                Some(Item::User { attempts, .. }) => attempts
+                    .first()
+                    .map(clerse_theme::components::Attempts::label),
                 _ => None,
             },
             _ => None,
@@ -83,7 +85,7 @@ fn docked(wb: &Entity<Workbench>, cx: &mut VisualTestContext, on: bool) {
                 Ok(json!(branch_5(on))),
             );
             l.dirty = true;
-        })
+        });
     });
     cx.run_until_parked();
 }
@@ -655,7 +657,7 @@ fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestApp
         t.windows[&1].update(cx, |w, _| {
             w.follow_tail = false;
             w.scroll.set_offset(point(px(0.), px(0.)));
-        })
+        });
     });
     let row = on_bubble(cx, ask);
     let (ctrl, left) = (Modifiers::control(), Some(MouseButton::Left));
@@ -740,7 +742,7 @@ fn a_jump_to_another_workspace_shows_the_docked_branch_it_is_for(cx: &mut TestAp
             t.with_live(w, cx, |l| {
                 f(&mut l.model);
                 l.dirty = true;
-            })
+            });
         });
         draw(cx);
     };
@@ -749,7 +751,7 @@ fn a_jump_to_another_workspace_shows_the_docked_branch_it_is_for(cx: &mut TestAp
         node: Some(26),
     };
     change(cx, &|m| {
-        m.projects.push(crate::state::tests::project(2, "b"))
+        m.projects.push(crate::state::tests::project(2, "b"));
     });
     change(cx, &|m| drop(m.perform(there.clone())));
     change(cx, &|m| {

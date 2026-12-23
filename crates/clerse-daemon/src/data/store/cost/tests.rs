@@ -713,7 +713,7 @@ fn the_read_of_a_cost_report_holds_up_no_save() {
         let store = &store;
         s.spawn(move || {
             done.send(store.add_project("/p", "p").map(|p| p.id))
-                .unwrap()
+                .unwrap();
         });
         let saved = saved.recv_timeout(std::time::Duration::from_secs(5));
         let id = saved.expect("a save while the report reads").unwrap();

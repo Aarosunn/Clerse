@@ -541,7 +541,7 @@ mod tests {
             hunks: vec![clerse_protocol::PatchHunk {
                 old_start: 1,
                 new_start: 1,
-                lines: lines.iter().map(|l| l.to_string()).collect(),
+                lines: lines.iter().map(std::string::ToString::to_string).collect(),
             }],
         };
         let t = ToolCall {

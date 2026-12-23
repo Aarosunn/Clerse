@@ -30,7 +30,11 @@ struct Entry {
 impl Entry {
     fn join(app: &Arc<App>, root: PathBuf) -> Entry {
         let shared = Arc::new(AtomicBool::new(false));
-        let mut running = app.changing.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut running = app
+            .changing
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (_, other) in running.iter().filter(|(r, _)| *r == root) {
             other.store(true, Ordering::Relaxed);
             shared.store(true, Ordering::Relaxed);
@@ -52,7 +56,7 @@ impl Drop for Entry {
             .changing
             .0
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         running.retain(|(_, flag)| !Arc::ptr_eq(flag, &self.shared));
     }
 }
@@ -201,6 +205,10 @@ mod tests {
 
     const START: SystemTime = SystemTime::UNIX_EPOCH;
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a `Seen` beside the `None` of a gone file"
+    )]
     fn at(secs: u64) -> Seen {
         Some((1, START + Duration::from_secs(secs)))
     }

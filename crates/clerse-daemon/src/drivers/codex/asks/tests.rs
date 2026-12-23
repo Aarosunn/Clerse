@@ -368,7 +368,7 @@ fn several_answers_are_a_list_and_an_optional_question_can_be_left_out() {
     questions[1].optional = true;
     let say = |answers: Value| choices(&questions, &json!({ "answers": answers }));
     let q = |said: &[&str]| {
-        let said = said.iter().map(|s| s.to_string()).collect();
+        let said = said.iter().map(std::string::ToString::to_string).collect();
         Some(Answer::Choices([("q".to_owned(), said)].into()))
     };
     assert_eq!(say(json!({ "Which?": "A, B" })), q(&["A, B"]));

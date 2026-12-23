@@ -70,8 +70,7 @@ impl Workbench {
     fn side_name(&self, key: SideKey, id: SideId) -> String {
         (self.live_ref())
             .and_then(|l| l.sides.get(&key)?.iter().find(|e| e.id == id))
-            .map(|e| e.name.clone())
-            .unwrap_or_default()
+            .map_or_default(|e| e.name.clone())
     }
 
     pub(crate) fn side_event(&mut self, id: WinId, hit: SideHit, cx: &mut Context<Self>) {
@@ -180,8 +179,7 @@ impl Workbench {
         let opened = l.ui.sides.open(key, tab);
         let what = (l.sides.get(&key).into_iter().flatten())
             .find(|e| e.id == tab)
-            .map(|e| e.now.clone())
-            .unwrap_or_default();
+            .map_or_default(|e| e.now.clone());
         l.model.status = match opened {
             Opened::Already => format!("{name} is shown already"),
             _ if key.kind == SideKind::Shells => {

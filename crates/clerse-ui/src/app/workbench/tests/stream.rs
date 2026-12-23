@@ -28,7 +28,7 @@ pub(super) fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(&calls[0], Ok(json!(started)));
-        })
+        });
     });
     draw(cx);
 }
@@ -78,7 +78,7 @@ fn moving_onto_a_streaming_reply_does_not_follow_it(cx: &mut TestAppContext) {
         t.windows[&1].update(cx, |w, _| {
             w.follow_tail = false;
             w.scroll.set_offset(point(px(0.), px(0.)));
-        })
+        });
     });
     for key in ["k", "j"] {
         cx.simulate_keystrokes(key);
@@ -114,7 +114,7 @@ fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
             assert_ne!(m.selected, Some(reply));
             m.select(Some(reply));
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
@@ -303,7 +303,7 @@ fn set_off_canvas(wb: &Entity<Workbench>, cx: &mut VisualTestContext, off: bool)
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             l.model.on_response(&call, Ok(json!(root)));
-        })
+        });
     });
     draw(cx);
 }
@@ -318,7 +318,7 @@ fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
     assert_eq!(off, -max, "first shown at its tail");
     for sel in [1, 4] {
         wb.update_in(cx, |t, w, cx| {
-            t.with_live(w, cx, |l| l.model.select(Some(sel)))
+            t.with_live(w, cx, |l| l.model.select(Some(sel)));
         });
         set_off_canvas(&wb, cx, true);
         assert!(
@@ -416,7 +416,7 @@ fn a_chat_scrolled_up_stays_where_it_is_read(cx: &mut TestAppContext) {
         t.windows[&1].update(cx, |w, _| {
             w.scroll.set_offset(point(px(0.), read_at));
             w.user_scrolled(read_at);
-        })
+        });
     });
     super::sections::settle(&wb, cx);
     click_on(cx, "win-head-frame-1");
@@ -715,17 +715,17 @@ const WAYS: [(&str, Way); 4] = [
         cx.simulate_keystrokes(if to == 1 { "up enter" } else { "down enter" });
     }),
     ("the next chat's key", |_, cx, to| {
-        cx.simulate_keystrokes(if to == 1 { "[" } else { "]" })
+        cx.simulate_keystrokes(if to == 1 { "[" } else { "]" });
     }),
     ("a press on its window", |wb, cx, to| {
-        wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(to), w, cx))
+        wb.update_in(cx, |t, w, cx| t.win_event(WinEvent::Select(to), w, cx));
     }),
     ("its ring", |wb, cx, to| {
         wb.update_in(cx, |t, w, cx| {
             t.go_to_window(to, cx);
             cx.notify();
             w.refresh();
-        })
+        });
     }),
 ];
 
@@ -741,7 +741,7 @@ fn a_chat_one_comes_back_to_stands_where_it_was_left(cx: &mut TestAppContext) {
                     w.follow_tail = at == -max;
                     w.scroll.set_offset(point(px(0.), at));
                     cx.notify();
-                })
+                });
             });
             draw(cx);
             for to in [5, 1] {

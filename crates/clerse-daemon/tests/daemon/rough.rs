@@ -17,7 +17,7 @@ fn reply_of(sent: Value) -> i64 {
     sent["assistant_node"]["id"].as_i64().unwrap()
 }
 
-pub async fn no_cli_left(env: &Env) {
+pub(crate) async fn no_cli_left(env: &Env) {
     let log = |name| std::fs::read_to_string(env.dir.path().join(name)).unwrap_or_default();
     let logs = log("fake.log") + &log("second.log");
     let gone = |pid: &str| {
@@ -246,11 +246,10 @@ async fn killed_while_it_ends_its_clis() {
         .await;
         let clis = pids(&daemon.env, "fake.log", "pid ");
         let id = daemon.child.id().unwrap() as i32;
-        // SAFETY: plain system calls, on a child that is not waited for yet.
-        unsafe { libc::kill(id, libc::SIGTERM) };
+        send_signal(id, libc::SIGTERM);
         while daemon.child.try_wait().unwrap().is_none() {
             if clis.iter().any(|cli| state(*cli) == Some('T')) {
-                unsafe { libc::kill(id, libc::SIGKILL) };
+                send_signal(id, libc::SIGKILL);
                 hits += 1;
                 break;
             }
@@ -266,7 +265,7 @@ async fn killed_while_it_ends_its_clis() {
         for command in commands {
             let comm = std::fs::read_to_string(format!("/proc/{command}/comm"));
             if comm.is_ok_and(|name| name == "sleep\n") {
-                unsafe { libc::kill(command, libc::SIGKILL) };
+                send_signal(command, libc::SIGKILL);
             }
         }
         daemon.child = Daemon::spawn(&daemon.env).await;
@@ -290,7 +289,7 @@ fn pids(cli: &Path) -> Vec<String> {
     text.split_whitespace().map(str::to_owned).collect()
 }
 
-pub fn ended(pid: &String) -> bool {
+pub(crate) fn ended(pid: &String) -> bool {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     stat.is_empty() || stat.contains(") Z ")
 }
@@ -312,8 +311,7 @@ async fn dies_before(daemon: &mut Daemon, cli: &Path, signal: i32) {
     let mut all = pids(cli);
     all.extend(guard_of(id));
     assert!(!all.iter().any(ended));
-    // SAFETY: a plain system call, on a child that is not waited for yet.
-    unsafe { libc::kill(id as i32, signal) };
+    send_signal(id as i32, signal);
     daemon.child.wait().await.unwrap();
     until("the CLI, its command and the guard end", || {
         all.iter().all(ended)

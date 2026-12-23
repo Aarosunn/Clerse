@@ -436,7 +436,7 @@ fn a_drag_begun_before_the_stored_canvas_came_is_not_saved_over_it(cx: &mut Test
             let get = Call::CanvasGet { project_id: 1 };
             l.model.on_response(&get, Ok(json!(canvas)));
             l.dirty = true;
-        })
+        });
     });
     draw(cx);
     cx.simulate_mouse_move(at + point(px(80.), px(0.)), MouseButton::Left, m);
@@ -587,7 +587,7 @@ fn a_kept_section_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
         ("moved by parts of a pixel", |t, cx| t.pan_by(7.3, 4.6, cx)),
         ("zoomed", |t, cx| t.set_zoom(0.53, point(300., 200.), cx)),
         ("its title half out of view", |t, cx| {
-            t.pan_by(0., -t.camera.pan.y - 6., cx)
+            t.pan_by(0., -t.camera.pan.y - 6., cx);
         }),
         ("back", |t, cx| t.pan_by(0., 90., cx)),
         ("renamed", |t, _| {
@@ -600,7 +600,7 @@ fn a_kept_section_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
                 clerse_protocol::NodeStatus::Streaming;
         }),
         ("smaller", |t, _| {
-            t.live_mut().unwrap().ui.new_chat_size = Some((380., 260.))
+            t.live_mut().unwrap().ui.new_chat_size = Some((380., 260.));
         }),
         ("moved again", |t, cx| t.pan_by(-20., 11., cx)),
     ];
@@ -841,7 +841,7 @@ fn a_tab_pulled_out_of_a_stack_becomes_a_window_of_its_own(cx: &mut TestAppConte
             };
             drag::arrange_live(l, &d.layout, s, mover, "add a Views window");
             l.dirty = true;
-        })
+        });
     });
     cx.run_until_parked();
     sent(&wb, cx);
@@ -1075,7 +1075,7 @@ fn the_camera_goes_to_the_chat_a_close_or_its_undo_selects(cx: &mut TestAppConte
             t.glide = None;
             t.camera.zoom = 0.5;
             t.camera.pan = point(-3000., -3000.);
-        })
+        });
     };
     tell(cx, false);
     wb.update_in(cx, |t, w, cx| {
@@ -1273,7 +1273,7 @@ fn the_windows_of_a_section_are_those_that_name_it(cx: &mut TestAppContext) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             (l.model).on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
-        })
+        });
     });
     draw(cx);
     wb.read_with(cx, |t, _| {

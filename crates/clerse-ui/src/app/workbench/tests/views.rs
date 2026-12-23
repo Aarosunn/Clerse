@@ -298,7 +298,7 @@ fn the_chain_is_shown_and_does_nothing(cx: &mut TestAppContext) {
     view_answer(&wb, cx, linked);
     wb.read_with(cx, |t, _| {
         let v = crate::viewer::view_win(1);
-        assert!(t.scene.windows.iter().any(|w| w.id == v && w.linked))
+        assert!(t.scene.windows.iter().any(|w| w.id == v && w.linked));
     });
     click_on(cx, "win-link");
     assert_eq!(sent(&wb, cx), vec![], "nor on a linked one");
@@ -405,7 +405,7 @@ fn the_views_panel_lists_a_closed_view_and_a_click_opens_it(cx: &mut TestAppCont
     );
     click_on(cx, "views-close");
     wb.read_with(cx, |t, _| {
-        assert!(!t.live_ref().unwrap().model.views_open())
+        assert!(!t.live_ref().unwrap().model.views_open());
     });
 }
 
@@ -428,7 +428,7 @@ fn g_in_the_views_panel_does_nothing_and_esc_closes_it(cx: &mut TestAppContext) 
     );
     cx.simulate_keystrokes("escape");
     wb.read_with(cx, |t, _| {
-        assert!(!t.live_ref().unwrap().model.views_open())
+        assert!(!t.live_ref().unwrap().model.views_open());
     });
 }
 

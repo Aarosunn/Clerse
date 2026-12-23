@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio::time::timeout;
 
-pub const ONE: &str = "00000000-0000-0000-0000-000000000628";
+pub(crate) const ONE: &str = "00000000-0000-0000-0000-000000000628";
 
 fn send(msg: Value) -> Value {
     json!({ "dir": "send", "msg": msg })
@@ -22,7 +22,7 @@ fn recv(msg: Value) -> Value {
     json!({ "dir": "recv", "msg": msg })
 }
 
-pub fn start() -> Vec<Value> {
+pub(crate) fn start() -> Vec<Value> {
     recorded("startup")
 }
 
@@ -70,7 +70,7 @@ fn ends(id: i64, reason: &str) -> Value {
     recv(json!({ "id": id, "result": { "stopReason": reason, "usage": usage } }))
 }
 
-pub fn turn(session: &str, id: i64, said: &str) -> Vec<Value> {
+pub(crate) fn turn(session: &str, id: i64, said: &str) -> Vec<Value> {
     vec![
         prompt(session, id),
         text(session, said),
@@ -98,7 +98,7 @@ fn chooses(option: &str) -> Value {
     send(json!({ "id": 90, "result": { "outcome": outcome } }))
 }
 
-pub fn agy_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
+pub(crate) fn agy_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(dir.join("agy.jsonl"), lines).unwrap();

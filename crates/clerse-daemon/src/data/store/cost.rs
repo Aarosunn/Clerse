@@ -84,7 +84,12 @@ fn format_epoch_day(days: i64) -> String {
 }
 
 impl Store {
-    pub fn cost_report(&self, days: u32, tz_offset_min: i32, now_ms: i64) -> DbResult<CostReport> {
+    pub(crate) fn cost_report(
+        &self,
+        days: u32,
+        tz_offset_min: i32,
+        now_ms: i64,
+    ) -> DbResult<CostReport> {
         let days = days.clamp(1, 365);
         let tz_ms = i64::from(tz_offset_min) * 60_000;
         let today_day = (now_ms + tz_ms).div_euclid(DAY_MS);

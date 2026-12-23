@@ -172,7 +172,11 @@ impl Workbench {
                 }
             }),
             Rc::new(move |_, cx| {
-                b.update(cx, |t, cx| t.close_views_list(cx)).ok();
+                b.update(
+                    cx,
+                    super::super::app::workbench::Workbench::close_views_list,
+                )
+                .ok();
             }),
         );
         let (top, max_h) = ui::left_popup_place(chat);

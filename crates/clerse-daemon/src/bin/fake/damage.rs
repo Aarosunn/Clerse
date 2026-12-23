@@ -6,7 +6,7 @@ use std::io::{Result, Write};
 use std::process::{Command, exit};
 use std::time::Duration;
 
-pub struct Damaged<W> {
+pub(crate) struct Damaged<W> {
     out: W,
     line: Vec<u8>,
     written: usize,
@@ -15,7 +15,7 @@ pub struct Damaged<W> {
 }
 
 impl<W: Write> Damaged<W> {
-    pub fn new(out: W) -> Self {
+    pub(crate) fn new(out: W) -> Self {
         let damage = std::env::var_os("FAKE_BREAK").and_then(|path| {
             let text = std::fs::read_to_string(&path).ok()?;
             std::fs::remove_file(path).ok()?;

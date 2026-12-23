@@ -177,7 +177,7 @@ async fn a_look_at_the_context_uses_the_folders_settings_only_after_a_yes() {
         match claude {
             "" => {}
             "changed since" => {
-                std::fs::write(env.proj().join(".claude/settings.json"), changed).unwrap()
+                std::fs::write(env.proj().join(".claude/settings.json"), changed).unwrap();
             }
             claude => drop(say(&mut c, pid, claude).await),
         }

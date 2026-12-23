@@ -126,7 +126,7 @@ fn opened(cx: &mut VisualTestContext) {
         motion::LEFT_POPUP_IN,
         motion::LEFT_POPUP_OUT,
     ]
-    .map(|m| m.dur())
+    .map(clerse_theme::motion::Motion::dur)
     .into_iter()
     .max();
     cx.executor().advance_clock(longest.unwrap());
@@ -407,7 +407,7 @@ fn view_made(
         t.with_live(w, cx, |l| {
             let next = l.model.on_response(call, Ok(json!(v)));
             l.send_all(next);
-        })
+        });
     });
     draw(cx);
 }
@@ -524,7 +524,7 @@ fn play_tape_drawn(
                     };
                     l.model.on_response(&calls[&r.id], res);
                 }
-            })
+            });
         };
     let lines = &tape[range.start.min(tape.len())..range.end.min(tape.len())];
     for together in lines.chunks(every) {

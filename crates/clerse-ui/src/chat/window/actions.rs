@@ -13,7 +13,7 @@ pub enum HoverPart {
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct HoverHold {
+pub(super) struct HoverHold {
     shown: Option<RowId>,
     leaving: Option<RowId>,
     /// One mouse move runs every hover listener, the one painted last first (gpui `div.rs`), so a
@@ -23,15 +23,15 @@ pub struct HoverHold {
 }
 
 impl HoverHold {
-    pub fn shown(&self) -> Option<RowId> {
+    pub(super) fn shown(&self) -> Option<RowId> {
         self.shown
     }
 
-    pub fn leaving(&self) -> Option<RowId> {
+    pub(super) fn leaving(&self) -> Option<RowId> {
         self.leaving
     }
 
-    pub fn end_leave(&mut self, key: RowId) -> bool {
+    pub(super) fn end_leave(&mut self, key: RowId) -> bool {
         if self.leaving != Some(key) {
             return false;
         }
@@ -39,7 +39,7 @@ impl HoverHold {
         true
     }
 
-    pub fn enter(&mut self, key: RowId, part: HoverPart) -> bool {
+    pub(super) fn enter(&mut self, key: RowId, part: HoverPart) -> bool {
         self.seq += 1;
         self.over = Some((key, part));
         self.leaving = None;
@@ -48,7 +48,7 @@ impl HoverHold {
         changed
     }
 
-    pub fn leave(&mut self, key: RowId, part: HoverPart) -> Option<u64> {
+    pub(super) fn leave(&mut self, key: RowId, part: HoverPart) -> Option<u64> {
         if self.over != Some((key, part)) {
             return None;
         }
@@ -57,7 +57,7 @@ impl HoverHold {
         Some(self.seq)
     }
 
-    pub fn expire(&mut self, ticket: u64) -> bool {
+    pub(super) fn expire(&mut self, ticket: u64) -> bool {
         if ticket != self.seq || self.shown.is_none() {
             return false;
         }
@@ -65,7 +65,7 @@ impl HoverHold {
         true
     }
 
-    pub fn retain(&mut self, keys: &[RowId]) {
+    pub(super) fn retain(&mut self, keys: &[RowId]) {
         if self.shown.is_some_and(|k| !keys.contains(&k))
             || self.leaving.is_some_and(|k| !keys.contains(&k))
         {
@@ -73,7 +73,7 @@ impl HoverHold {
         }
     }
 
-    pub fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.seq += 1;
         self.over = None;
         self.shown = None;
@@ -145,11 +145,11 @@ impl ThreadWindow {
                 name,
                 a,
                 Rc::new(move |hit: AttemptsHit, w, cx| {
-                    on(WinEvent::Row(id, row, RowHit::Attempt(k, hit)), w, cx)
+                    on(WinEvent::Row(id, row, RowHit::Attempt(k, hit)), w, cx);
                 }),
                 grabs.then(|| {
                     Rc::new(move |at, w: &mut Window, cx: &mut App| {
-                        grab(WinEvent::Row(id, row, RowHit::VersionGrab(k, at)), w, cx)
+                        grab(WinEvent::Row(id, row, RowHit::VersionGrab(k, at)), w, cx);
                     }) as _
                 }),
             )
@@ -199,11 +199,11 @@ impl ThreadWindow {
                         MsgAction::Branch => RowHit::Branch,
                     };
                     if a == MsgAction::Copy
-                        && let Some(me) = me.as_ref().and_then(|m| m.upgrade())
+                        && let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade)
                     {
                         me.update(cx, |t, cx| t.flash_copied(key, cx));
                     }
-                    on(WinEvent::Row(id, key, hit), w, cx)
+                    on(WinEvent::Row(id, key, hit), w, cx);
                 }),
             )
             .id(("msg-actions", i))
@@ -245,11 +245,11 @@ impl ThreadWindow {
                     ReplyAction::Edit => RowHit::ReplyEdit,
                 };
                 if a == ReplyAction::Copy
-                    && let Some(me) = me.as_ref().and_then(|m| m.upgrade())
+                    && let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade)
                 {
                     me.update(cx, |t, cx| t.flash_copied(key, cx));
                 }
-                on(WinEvent::Row(id, key, hit), w, cx)
+                on(WinEvent::Row(id, key, hit), w, cx);
             }),
         )
         .id(("reply-actions", i))
@@ -301,7 +301,7 @@ impl ThreadWindow {
         let me = self.me.clone();
         let key = self.rows.ids()[i];
         move |hovered, _, cx| {
-            if let Some(me) = me.as_ref().and_then(|m| m.upgrade()) {
+            if let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
                 me.update(cx, |t, cx| t.msg_hover(key, part, *hovered, cx));
             }
         }

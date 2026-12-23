@@ -17,7 +17,9 @@ const LIMIT: Duration = Duration::from_secs(2);
 static GUARD: Mutex<Guard> = Mutex::new(Guard::new());
 
 fn guard() -> MutexGuard<'static, Guard> {
-    GUARD.lock().unwrap_or_else(|e| e.into_inner())
+    GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub fn guard_with(program: PathBuf) {
@@ -129,7 +131,7 @@ const GONE: &str = "gone";
 fn line(word: &str, root: Proc, others: &[Proc]) -> String {
     let mut line = word.to_owned();
     for p in std::iter::once(&root).chain(others) {
-        let start = p.started.map(|t| t.to_string()).unwrap_or_default();
+        let start = p.started.map_or_default(|t| t.to_string());
         line += &format!(" {}/{start}", p.pid);
     }
     line + "\n"

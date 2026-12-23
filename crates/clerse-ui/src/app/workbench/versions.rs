@@ -18,8 +18,8 @@ impl Workbench {
             return false;
         }
         let n = l.model.nodes.iter().find(|n| n.id == head);
-        let name = n.map(branch_name).unwrap_or_default();
-        if n.is_some_and(|n| n.is_chat()) {
+        let name = n.map_or_default(branch_name);
+        if n.is_some_and(clerse_protocol::Node::is_chat) {
             l.model.status = format!(
                 "the message {name} forks was cleared, so there is nowhere to minimise it to"
             );

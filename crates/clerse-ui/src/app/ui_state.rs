@@ -410,7 +410,7 @@ impl Controls {
         let effort = self.choice.get(&win).and_then(|c| c.effort.as_deref());
         (
             self.model_label(win, own),
-            effort.map(effort_label).unwrap_or_default(),
+            effort.map_or_default(effort_label),
         )
     }
 

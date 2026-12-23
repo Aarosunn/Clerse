@@ -83,7 +83,7 @@ impl Outline {
             match *seg {
                 Seg::Line(to) => b.line_to(pp(to)),
                 Seg::Arc { to, radius, sweep } => {
-                    b.arc_to(point(px(radius), px(radius)), px(0.), false, sweep, pp(to))
+                    b.arc_to(point(px(radius), px(radius)), px(0.), false, sweep, pp(to));
                 }
             }
         }

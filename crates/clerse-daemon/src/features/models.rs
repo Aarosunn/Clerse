@@ -36,7 +36,7 @@ pub(crate) fn of(app: &App, id: AccountId) -> ModelList {
 }
 
 pub(crate) fn kept(app: &App, id: AccountId) -> Vec<Model> {
-    said(app, id).map(|s| s.list.offered).unwrap_or_default()
+    said(app, id).map_or_default(|s| s.list.offered)
 }
 
 pub(crate) fn keep(app: &App, a: &Account) {
@@ -79,7 +79,11 @@ pub(crate) fn begin(app: &Arc<App>, cli: &Cli) -> Option<Asking> {
     if !due(said(app, cli.account).as_ref(), build.as_deref(), now_ms()) {
         return None;
     }
-    let mut asked = app.models_asked.0.lock().unwrap_or_else(|e| e.into_inner());
+    let mut asked = app
+        .models_asked
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     asked
         .insert((cli.account, cli.config_dir.clone()))
         .then(|| Asking {
@@ -91,7 +95,8 @@ pub(crate) fn begin(app: &Arc<App>, cli: &Cli) -> Option<Asking> {
 
 impl Drop for Asking {
     fn drop(&mut self) {
-        let mut asked = (self.app.models_asked.0.lock()).unwrap_or_else(|e| e.into_inner());
+        let mut asked =
+            (self.app.models_asked.0.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
         asked.remove(&(self.cli.account, self.cli.config_dir.take()));
     }
 }

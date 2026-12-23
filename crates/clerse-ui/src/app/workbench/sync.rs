@@ -118,7 +118,7 @@ impl Workbench {
         };
         let editing = (self.msg_edit.as_ref())
             .filter(|e| e.mode() == clerse_theme::components::EditMode::ReplyEdit)
-            .map(|e| e.node());
+            .map(super::attempts::MsgEdit::node);
         l.look(self.in_front);
         if std::mem::replace(&mut l.ui.reply_editing, editing) != editing
             || std::mem::take(&mut l.dirty)
@@ -520,7 +520,10 @@ impl Workbench {
             let of = |w: &&_| own(w) && w.id != crate::derive::EMPTY_WIN;
             self.scene.windows.iter().filter(of).count()
         };
-        let (chats, own_chats) = (open(|w| w.is_chat()), open(|w| w.is_own_chat()));
+        let (chats, own_chats) = (
+            open(crate::canvas::scene::Win::is_chat),
+            open(crate::canvas::scene::Win::is_own_chat),
+        );
         let mut turn_times = match &self.source {
             Source::Live(l) => l.turn_times(),
             Source::Fixture { turn_times, .. } => turn_times.clone(),
@@ -649,9 +652,8 @@ impl Workbench {
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
                     (self.windows.values()).any(|e| e.read(cx).win.side.key() == Some(k))
                 });
-            let tab_row = (v.win.side.key())
-                .map(|k| self.side_rows.entry(k).or_default().clone())
-                .unwrap_or_default();
+            let tab_row =
+                (v.win.side.key()).map_or_default(|k| self.side_rows.entry(k).or_default().clone());
             let entity = self
                 .windows
                 .entry(id)

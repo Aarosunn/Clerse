@@ -37,11 +37,11 @@ impl ThreadWindow {
             .collect();
         let (on, hold) = (self.on_event.clone(), self.on_event.clone());
         let row = ui::tab_row(w.tab, tone, tabs, "Close this tab", move |hit, w, cx| {
-            on(WinEvent::Side(id, SideHit::Tab(hit)), w, cx)
+            on(WinEvent::Side(id, SideHit::Tab(hit)), w, cx);
         })
         .place(self.tab_row.clone())
         .on_hold_tab(move |_, at, _, w, cx| {
-            hold(WinEvent::Side(id, SideHit::Tab(TabRowHit::Hold(at))), w, cx)
+            hold(WinEvent::Side(id, SideHit::Tab(TabRowHit::Hold(at))), w, cx);
         });
         let hit = |h| self.emit_click(WinEvent::Side(id, h));
         frame
@@ -121,7 +121,7 @@ impl ThreadWindow {
         let label = self.to_end_label()?;
         let me = self.me.clone();
         let go = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            if let Some(m) = me.as_ref().and_then(|m| m.upgrade()) {
+            if let Some(m) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
                 m.update(cx, |t, cx| {
                     t.follow_tail = true;
                     cx.notify();

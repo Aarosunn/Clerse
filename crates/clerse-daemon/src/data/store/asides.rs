@@ -14,7 +14,7 @@ const DENY_NOTE_OWED: &str = "aside_id IN (
     AND NOT EXISTS (SELECT 1 FROM nodes t WHERE t.id = taken_by AND t.deleted_at IS NULL)";
 
 impl Store {
-    pub fn record_internal_aside_cost(
+    pub(crate) fn record_internal_aside_cost(
         &self,
         project_id: ProjectId,
         node_id: NodeId,
@@ -33,7 +33,7 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub fn insert_aside(
+    pub(crate) fn insert_aside(
         &self,
         project_id: ProjectId,
         node_id: Option<NodeId>,
@@ -43,7 +43,7 @@ impl Store {
         self.insert_aside_as(None, project_id, node_id, fork_node_id, question)
     }
 
-    pub fn insert_aside_as(
+    pub(crate) fn insert_aside_as(
         &self,
         account: Option<AccountId>,
         project_id: ProjectId,
@@ -78,13 +78,13 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub fn set_aside_branch(&self, id: AsideId, node: NodeId) -> DbResult<()> {
+    pub(crate) fn set_aside_branch(&self, id: AsideId, node: NodeId) -> DbResult<()> {
         set_aside_branch_on(&self.db(), id, node)
     }
 
     /// The btw's question and answer as a branch under `parent`. It resumes the same transcript, so a
     /// deny note that was told is owed again (ADR 0007).
-    pub fn insert_aside_branch(
+    pub(crate) fn insert_aside_branch(
         &self,
         a: &Aside,
         parent: NodeId,
@@ -122,7 +122,7 @@ impl Store {
         Ok((message, reply))
     }
 
-    pub fn set_aside_session(&self, id: AsideId, sid: &str) -> DbResult<()> {
+    pub(crate) fn set_aside_session(&self, id: AsideId, sid: &str) -> DbResult<()> {
         self.db().execute(
             "UPDATE asides SET claude_session_id = ?2 WHERE id = ?1",
             params![id, sid],
@@ -130,7 +130,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn set_aside_deny_note(&self, id: AsideId, denied: bool) -> DbResult<()> {
+    pub(crate) fn set_aside_deny_note(&self, id: AsideId, denied: bool) -> DbResult<()> {
         let sql = match denied {
             true => {
                 "INSERT INTO deny_notes (aside_id) VALUES (?1)
@@ -142,7 +142,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn deny_note_owed(&self, reply: NodeId) -> DbResult<bool> {
+    pub(crate) fn deny_note_owed(&self, reply: NodeId) -> DbResult<bool> {
         self.db().query_row(
             &format!("SELECT EXISTS (SELECT 1 FROM deny_notes WHERE {DENY_NOTE_OWED})"),
             [reply],
@@ -150,7 +150,7 @@ impl Store {
         )
     }
 
-    pub fn take_deny_note(&self, reply: NodeId, user: NodeId) -> DbResult<bool> {
+    pub(crate) fn take_deny_note(&self, reply: NodeId, user: NodeId) -> DbResult<bool> {
         let n = self.db().execute(
             &format!("UPDATE deny_notes SET taken_by = ?2 WHERE {DENY_NOTE_OWED}"),
             params![reply, user],
@@ -158,7 +158,7 @@ impl Store {
         Ok(n > 0)
     }
 
-    pub fn aside_session(&self, id: AsideId) -> DbResult<Option<String>> {
+    pub(crate) fn aside_session(&self, id: AsideId) -> DbResult<Option<String>> {
         Ok(self
             .db()
             .query_row(
@@ -170,7 +170,7 @@ impl Store {
             .flatten())
     }
 
-    pub fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
+    pub(crate) fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
         Ok(self
             .db()
             .query_row("SELECT fork_node_id FROM asides WHERE id = ?1", [id], |r| {
@@ -180,7 +180,7 @@ impl Store {
             .flatten())
     }
 
-    pub fn aside_deleted(&self, id: AsideId) -> DbResult<bool> {
+    pub(crate) fn aside_deleted(&self, id: AsideId) -> DbResult<bool> {
         Ok(self
             .db()
             .query_row(
@@ -192,7 +192,7 @@ impl Store {
             .unwrap_or(false))
     }
 
-    pub fn save_aside(&self, a: &Aside) -> DbResult<()> {
+    pub(crate) fn save_aside(&self, a: &Aside) -> DbResult<()> {
         let db = self.db();
         let saved = save_aside_on(&db, a);
         self.live_asides().remove(&a.id);
@@ -216,7 +216,7 @@ impl Store {
         a
     }
 
-    pub fn get_aside(&self, id: AsideId) -> DbResult<Option<Aside>> {
+    pub(crate) fn get_aside(&self, id: AsideId) -> DbResult<Option<Aside>> {
         let db = self.db();
         let a = db
             .query_row(
@@ -228,7 +228,7 @@ impl Store {
         Ok(a.map(|a| self.overlay_aside(a)))
     }
 
-    pub fn list_asides(&self, project_id: ProjectId) -> DbResult<Vec<Aside>> {
+    pub(crate) fn list_asides(&self, project_id: ProjectId) -> DbResult<Vec<Aside>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
             "{ASIDE_SELECT} WHERE project_id = ?1 AND deleted_at IS NULL AND status != 'internal' ORDER BY id DESC"
@@ -238,21 +238,21 @@ impl Store {
             .collect()
     }
 
-    pub fn soft_delete_aside(&self, id: AsideId) -> DbResult<bool> {
+    pub(crate) fn soft_delete_aside(&self, id: AsideId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE asides SET deleted_at = ?2 WHERE id = ?1 AND deleted_at IS NULL AND status != 'internal'",
             params![id, now_ms()],
         )? > 0)
     }
 
-    pub fn restore_aside(&self, id: AsideId) -> DbResult<bool> {
+    pub(crate) fn restore_aside(&self, id: AsideId) -> DbResult<bool> {
         Ok(self.db().execute(
             "UPDATE asides SET deleted_at = NULL WHERE id = ?1 AND deleted_at IS NOT NULL AND status != 'internal'",
             [id],
         )? > 0)
     }
 
-    pub fn fail_streaming_asides(&self) -> DbResult<usize> {
+    pub(crate) fn fail_streaming_asides(&self) -> DbResult<usize> {
         let stuck: Vec<Aside> = {
             let db = self.db();
             let mut stmt = db.prepare(&format!("{ASIDE_SELECT} WHERE status = 'streaming'"))?;

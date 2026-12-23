@@ -35,7 +35,7 @@ impl Render for Head {
             .on_head_down(move |_, _, cx| head(cx))
             .on_tab_down(move |_, _, cx| {
                 cx.stop_propagation();
-                tab(cx)
+                tab(cx);
             });
         div()
             .size_full()

@@ -197,7 +197,7 @@ impl RenderOnce for ViewsWindow {
                     TabRowHit::Rename(id) => ViewsWinHit::RenameTab(id),
                     TabRowHit::Hold(at) => ViewsWinHit::Hold(at),
                 };
-                on(hit, w, cx)
+                on(hit, w, cx);
             });
             let row = row
                 .free_end()
@@ -212,7 +212,7 @@ impl RenderOnce for ViewsWindow {
                 .child(
                     row.field(self.field)
                         .on_hold_tab(move |id, at, tab, w, cx| {
-                            hold(ViewsWinHit::HoldTab(id, at, tab), w, cx)
+                            hold(ViewsWinHit::HoldTab(id, at, tab), w, cx);
                         }),
                 )
                 .into_any_element()
@@ -329,10 +329,10 @@ impl RenderOnce for ViewsSymbol {
             .bg(color(VIEWS_WIN_BTN_HOVER_BG))
             .whitespace_nowrap()
             .opacity(shown)
-            .when(shown <= 0., |d| d.invisible())
+            .when(shown <= 0., gpui::Styled::invisible)
             .child(
                 text_w(TYPE_SYMBOL_TIP, TEXT, WEIGHT_MEDIUM)
-                    .debug_selector(move || format!("symbol-tip-at-{:.1}", shown))
+                    .debug_selector(move || format!("symbol-tip-at-{shown:.1}"))
                     .child(self.tip),
             );
         let ring = |c: u32| {
@@ -372,13 +372,13 @@ impl RenderOnce for ViewsSymbol {
                 over.update(cx, |o, cx| {
                     *o = *on;
                     cx.notify();
-                })
+                });
             })
             .children(self.own.then(|| ring(BRICK)))
             .child(
                 ring(VIEWS_WIN_LABEL)
                     .invisible()
-                    .group_hover(group.clone(), |s| s.visible()),
+                    .group_hover(group.clone(), gpui::Styled::visible),
             )
             .child(
                 div()

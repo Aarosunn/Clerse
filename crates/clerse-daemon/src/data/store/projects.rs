@@ -4,13 +4,13 @@ use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
 
 impl Store {
-    pub fn list_projects(&self) -> DbResult<Vec<Project>> {
+    pub(crate) fn list_projects(&self) -> DbResult<Vec<Project>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!("SELECT {PROJECT_COLS} FROM projects ORDER BY id"))?;
         stmt.query_map([], project_from_row)?.collect()
     }
 
-    pub fn get_project(&self, id: ProjectId) -> DbResult<Option<Project>> {
+    pub(crate) fn get_project(&self, id: ProjectId) -> DbResult<Option<Project>> {
         self.db()
             .query_row(
                 &format!("SELECT {PROJECT_COLS} FROM projects WHERE id = ?1"),
@@ -20,7 +20,7 @@ impl Store {
             .optional()
     }
 
-    pub fn add_project(&self, path: &str, name: &str) -> DbResult<Project> {
+    pub(crate) fn add_project(&self, path: &str, name: &str) -> DbResult<Project> {
         let db = self.db();
         db.execute(
             "INSERT OR IGNORE INTO projects (path, name, created_at) VALUES (?1, ?2, ?3)",
@@ -33,7 +33,7 @@ impl Store {
         )
     }
 
-    pub fn project_at(&self, path: &str) -> DbResult<Option<Project>> {
+    pub(crate) fn project_at(&self, path: &str) -> DbResult<Option<Project>> {
         self.db()
             .query_row(
                 &format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1"),
@@ -43,7 +43,7 @@ impl Store {
             .optional()
     }
 
-    pub fn update_project(
+    pub(crate) fn update_project(
         &self,
         id: ProjectId,
         collection_id: Option<CollectionId>,
@@ -59,7 +59,10 @@ impl Store {
             .map(|mut done| done.pop().expect("one patch, one answer")))
     }
 
-    pub fn update_projects(&self, patches: &[ProjectPatch]) -> Outcome<Vec<(Project, bool)>> {
+    pub(crate) fn update_projects(
+        &self,
+        patches: &[ProjectPatch],
+    ) -> Outcome<Vec<(Project, bool)>> {
         let mut db = self.db();
         let tx = db.transaction()?;
         let mut done = Vec::with_capacity(patches.len());
@@ -97,7 +100,7 @@ impl Store {
         Ok(Ok(done))
     }
 
-    pub fn restore_project(&self, id: ProjectId) -> DbResult<Option<(Project, bool)>> {
+    pub(crate) fn restore_project(&self, id: ProjectId) -> DbResult<Option<(Project, bool)>> {
         let db = self.db();
         let changed = db.execute(
             "UPDATE projects SET state = ?2, restored_at = ?3 WHERE id = ?1 AND state = ?4",

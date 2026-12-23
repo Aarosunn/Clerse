@@ -5,11 +5,11 @@ use clerse_protocol::{Collection, CollectionId, ErrorCode, Event, Project, Proje
 
 const MAX_NAME: usize = 60;
 
-pub fn list(app: &App) -> Result<Vec<Collection>, RpcError> {
+pub(crate) fn list(app: &App) -> Result<Vec<Collection>, RpcError> {
     app.store.list_collections().map_err(internal)
 }
 
-pub fn add(app: &App, name: &str) -> Result<Collection, RpcError> {
+pub(crate) fn add(app: &App, name: &str) -> Result<Collection, RpcError> {
     let name = check_name(name)?;
     let _order = app.workspace_changes();
     let c = app
@@ -21,7 +21,7 @@ pub fn add(app: &App, name: &str) -> Result<Collection, RpcError> {
     Ok(c)
 }
 
-pub fn move_to(app: &App, id: CollectionId, to: u32) -> Result<Collection, RpcError> {
+pub(crate) fn move_to(app: &App, id: CollectionId, to: u32) -> Result<Collection, RpcError> {
     let _order = app.workspace_changes();
     let (c, moved) = app
         .store
@@ -34,7 +34,7 @@ pub fn move_to(app: &App, id: CollectionId, to: u32) -> Result<Collection, RpcEr
     Ok(c)
 }
 
-pub fn delete(app: &App, id: CollectionId) -> Result<Vec<ProjectId>, RpcError> {
+pub(crate) fn delete(app: &App, id: CollectionId) -> Result<Vec<ProjectId>, RpcError> {
     let _order = app.workspace_changes();
     let moved = app
         .store
@@ -45,7 +45,7 @@ pub fn delete(app: &App, id: CollectionId) -> Result<Vec<ProjectId>, RpcError> {
     Ok(moved.iter().map(|p| p.id).collect())
 }
 
-pub fn restore(
+pub(crate) fn restore(
     app: &App,
     id: CollectionId,
     project_ids: &[ProjectId],

@@ -467,7 +467,7 @@ impl AcpSession {
             }
             Event::TurnEnd { end, tokens, .. } => {
                 self.worked |= tokens.is_some();
-                return self.turn_end(end, tokens.map(usage).unwrap_or_default());
+                return self.turn_end(end, tokens.map_or_default(usage));
             }
             Event::Plan(_)
             | Event::Commands(_)

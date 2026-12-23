@@ -3,7 +3,7 @@ use clerse_protocol::{AccountId, Node, NodeId, NodeStatus, Role};
 use rusqlite::{Connection, OptionalExtension, Row};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Step {
+pub(crate) struct Step {
     pub id: NodeId,
     pub first: NodeId,
     pub role: Role,
@@ -14,17 +14,17 @@ pub struct Step {
 }
 
 impl Store {
-    pub fn chat_head(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+    pub(crate) fn chat_head(&self, id: NodeId) -> DbResult<Option<NodeId>> {
         Ok(chat_head(&self.db(), id).optional()?.map(|n| n.id))
     }
 
-    pub fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
+    pub(crate) fn path(&self, id: NodeId) -> DbResult<Vec<Step>> {
         self.path_on(&self.db(), id)
     }
 
     /// [`Self::path`], and above a chat that `/clear` made of a branch what that branch was made
     /// from (ADR 0015): only for what the CLI is told.
-    pub fn context(&self, id: NodeId) -> DbResult<Vec<Step>> {
+    pub(crate) fn context(&self, id: NodeId) -> DbResult<Vec<Step>> {
         let db = self.db();
         let mut chain = self.path_on(&db, id)?;
         while let Some(root) = chain.first() {
