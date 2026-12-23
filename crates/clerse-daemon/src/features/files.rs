@@ -138,26 +138,6 @@ fn subsequence_span(haystack: &str, needle: &[char]) -> Option<usize> {
     unreachable!("forward scan proved needle is a subsequence of haystack[..end_byte]")
 }
 
-#[cfg(test)]
-pub(crate) fn filter_and_sort(
-    paths: impl IntoIterator<Item = String>,
-    query: &str,
-    limit: usize,
-) -> ProjectFiles {
-    let prepared = PreparedQuery::new(query);
-    let mut ranked: Vec<((u8, usize), String)> = paths
-        .into_iter()
-        .filter_map(|p| rank_prepared(&p, &prepared).map(|r| (r, p)))
-        .collect();
-    ranked.sort_unstable_by(|(ra, pa), (rb, pb)| ra.cmp(rb).then_with(|| pa.cmp(pb)));
-    let truncated = ranked.len() > limit;
-    ranked.truncate(limit);
-    ProjectFiles {
-        files: ranked.into_iter().map(|(_, p)| p).collect(),
-        truncated,
-    }
-}
-
 fn walk_files_bounded(
     root: &Path,
     query: &str,
@@ -241,10 +221,7 @@ fn walk_files_bounded(
             continue;
         }
         if visited >= max_entries
-            || max_duration.is_zero()
-            || (visited > 0
-                && visited.is_multiple_of(TIME_CHECK_INTERVAL)
-                && start.elapsed() >= max_duration)
+            || (visited.is_multiple_of(TIME_CHECK_INTERVAL) && start.elapsed() >= max_duration)
         {
             walk_truncated = true;
             break;
@@ -275,13 +252,17 @@ fn walk_files_bounded(
         walk_truncated = true;
     }
 
+    Ok(best(matches, limit, walk_truncated))
+}
+
+fn best(mut matches: Vec<((u8, usize), String)>, limit: usize, walk_truncated: bool) -> ProjectFiles {
     matches.sort_unstable_by(|(ra, pa), (rb, pb)| ra.cmp(rb).then_with(|| pa.cmp(pb)));
     let truncated = walk_truncated || matches.len() > limit;
     matches.truncate(limit);
-    Ok(ProjectFiles {
+    ProjectFiles {
         files: matches.into_iter().map(|(_, p)| p).collect(),
         truncated,
-    })
+    }
 }
 
 #[cfg(test)]
@@ -290,6 +271,14 @@ mod tests {
     use crate::data::store::Store;
     use clerse_protocol::ErrorCode;
     use std::fs;
+
+    fn filter_and_sort(paths: Vec<String>, query: &str, limit: usize) -> ProjectFiles {
+        let prepared = PreparedQuery::new(query);
+        let ranked = (paths.into_iter())
+            .filter_map(|p| rank_prepared(&p, &prepared).map(|r| (r, p)))
+            .collect();
+        best(ranked, limit, false)
+    }
 
     fn paths(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
