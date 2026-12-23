@@ -15,7 +15,7 @@ use clerse_protocol::{
 };
 use serde_json::Value;
 
-use clerse_theme::tokens::{FOLD_STRIP, FOLD_TAB, MIN_VIEW_W, TAB_SELECTED, TILE_TAB};
+use clerse_theme::tokens::{FOLD_STRIP, TAB_SELECTED, TILE_TAB};
 
 use crate::canvas::scene::*;
 use crate::canvas::section::{self, Drawn, Home, Open};
@@ -38,8 +38,6 @@ type ChatRow = (NodeId, Option<usize>, Vec<usize>);
 pub struct UiState {
     /// Chats (root nodes) folded in place to their head and a strip.
     pub folded_chats: BTreeSet<NodeId>,
-    /// Local files pinned as read-only viewer windows.
-    pub pinned_files: Vec<PinnedFile>,
     pub minimap: bool,
     pub focus: bool,
     pub zoom_percent: u32,
@@ -50,8 +48,6 @@ pub struct UiState {
     pub plan_hidden: BTreeSet<NodeId>,
     /// Edit requests whose card shows all of the change, by request id.
     pub asks_open: BTreeSet<String>,
-    /// Pinned files the user dragged: top-left in canvas px.
-    pub win_pos: HashMap<WinId, (f32, f32)>,
     /// The size of a View held by a resize handle.
     pub win_size: HashMap<WinId, (f32, f32)>,
     /// Where the user put each empty workspace's "New chat" ([`NO_CHAT`]): there is no node to save
@@ -62,11 +58,7 @@ pub struct UiState {
     /// Tabs a held card opened on its way (`canvas::carrying`): drawn as shown, not stored. A later
     /// one of the same stack wins.
     pub peeked: Vec<(NodeId, clerse_protocol::ViewsWindowId)>,
-    /// Pinned files only: a View's state is the daemon's.
-    pub win_min: BTreeSet<WinId>,
     pub view_sel: Option<clerse_protocol::ViewId>,
-    /// Names the user gave pinned files (`TitleKey::File`).
-    pub titles: HashMap<TitleKey, String>,
     /// `None` until the canvas is measured.
     pub new_chat_size: Option<(f32, f32)>,
     /// Each chat's first layout, by root node, fixed the first time it is laid out with its canvas
@@ -163,21 +155,6 @@ impl UiState {
             .unwrap_or((layout::CHAT_MAX_W, layout::CHAT_MAX_H))
     }
 
-    pub fn apply_name(&mut self, l: crate::undo::Local) {
-        fn set<K: Eq + std::hash::Hash, V>(m: &mut HashMap<K, V>, k: K, v: Option<V>) {
-            match v {
-                Some(v) => m.insert(k, v),
-                None => m.remove(&k),
-            };
-        }
-        match l {
-            crate::undo::Local::Title { key, to, .. } => set(&mut self.titles, key, to),
-            crate::undo::Local::Kids { .. }
-            | crate::undo::Local::Side { .. }
-            | crate::undo::Local::Queue { .. } => {}
-        }
-    }
-
     /// Fix the first layout of each chat `d` laid out for the first time.
     pub fn keep_homes(&mut self, d: &Derived) {
         for s in d.sections.iter().filter(|s| s.layout.root != NO_CHAT) {
@@ -219,7 +196,6 @@ pub enum TitleKey {
     /// By its first node: its title is the daemon's (`chat.update`).
     Chat(NodeId),
     Branch(NodeId),
-    File(String),
     /// Not a title: the field of a progress or list card that adds one of your own steps.
     Step(clerse_protocol::ViewId),
     /// A chat's Views window (root node): its name is stored with the chat's section.
@@ -231,36 +207,6 @@ pub enum TitleKey {
 /// The name the user gave `head` in its own tab, which shows it from then on.
 pub fn tab_name(head: &Node) -> Option<&String> {
     (head.content.title.as_ref()).filter(|_| head.content.tab_named)
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PinnedFile {
-    pub path: String,
-    pub lines: Vec<String>,
-}
-
-impl PinnedFile {
-    pub fn read(path: &str) -> Self {
-        use std::io::Read;
-        let mut buf = vec![];
-        let r = std::fs::File::open(path).and_then(|f| f.take(200_000).read_to_end(&mut buf));
-        let lines = match r {
-            Ok(_) => shown(&String::from_utf8_lossy(&buf))
-                .lines()
-                .map(str::to_string)
-                .collect(),
-            Err(e) => vec![format!("cannot read: {e}")],
-        };
-        PinnedFile {
-            path: path.into(),
-            lines,
-        }
-    }
-}
-
-/// Tagged apart from node ids and attachments.
-pub fn pinned_win(i: usize) -> WinId {
-    (1 << 61) | i as u64
 }
 
 /// The daemon resolves the window from any node in it, so `chat.get_mode`, `chat.set_mode` and
@@ -634,7 +580,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     };
     let mut view_rect: Vec<Option<(Rect, Option<SectionId>)>> = vec![None; views.len()];
     let mut top = layout::FLOW_Y;
-    let mut widest = 0f32;
     let chat_of: HashMap<WinId, NodeId> = (chats.iter().zip(&chat_w))
         .flat_map(|((root, ..), (main, branches))| {
             (std::iter::once(main).chain(branches)).map(|w| (w.id, *root))
@@ -731,7 +676,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let foot = section::footprint(&drawn.layout);
         let below = foot.y + foot.h - drawn.layout.y as f32;
         top = section::top_under(top + below) as f32;
-        widest = widest.max(layout::right(&solved.frame));
         d.scene.sections.push(Section {
             id,
             label: main.title.clone(),
@@ -781,9 +725,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         }
         d.sections.push(drawn);
     }
-    let pinned = layout::pinned(ui.pinned_files.len(), widest);
-    let pinned_rects = pinned.as_ref().map_or(vec![], |c| c.rects.clone());
-    d.scene.sections.extend(pinned.map(|c| c.section));
 
     if let Some(LitOn::Card(id)) = ui.lit_over(selected_win) {
         d.scene.views_lit |= (model.views.iter()).any(|v| v.id == id && viewer::drawn(v));
@@ -888,39 +829,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         }
         d.scene.windows.push(w);
     }
-    for (i, (f, rect)) in ui.pinned_files.iter().zip(&pinned_rects).enumerate() {
-        let key = TitleKey::File(f.path.clone());
-        d.title_key.insert(pinned_win(i), key.clone());
-        d.scene.windows.push(Win {
-            section: Some(layout::PINNED),
-            meta: Some("pinned".into()),
-            ..Win::new(
-                pinned_win(i),
-                WinKind::File,
-                ui.titles
-                    .get(&key)
-                    .cloned()
-                    .unwrap_or_else(|| file_name(&f.path)),
-                *rect,
-                Body::Terminal {
-                    lines: f.lines.clone().into(),
-                    footer: Some(f.path.clone()),
-                },
-            )
-        });
-    }
 
     for w in &mut d.scene.windows {
-        if let Some(&(x, y)) = ui.win_pos.get(&w.id) {
-            (w.rect.x, w.rect.y) = (x, y);
-        }
         if let Some(&(cw, ch)) = ui.win_size.get(&w.id) {
             (w.rect.w, w.rect.h) = (cw, ch);
-        }
-        if w.kind != WinKind::Thread && ui.win_min.contains(&w.id) {
-            w.folded = true;
-            w.body = Body::Empty;
-            (w.rect.w, w.rect.h) = (MIN_VIEW_W, FOLD_TAB);
         }
     }
 

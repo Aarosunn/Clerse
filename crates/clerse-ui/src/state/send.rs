@@ -322,6 +322,8 @@ impl Model {
     }
 }
 
+/// What the nearest message at or above `from` that names a model or a level was sent with: where it
+/// names only one, the other was the CLI's own choice.
 pub(crate) fn inherited_options<'a>(
     from: NodeId,
     node: impl Fn(NodeId) -> Option<&'a Node>,
@@ -335,9 +337,8 @@ pub(crate) fn inherited_options<'a>(
                 break;
             }
             let c = &n.content;
-            out.model = out.model.or_else(|| c.model.clone());
-            out.effort = out.effort.or_else(|| c.effort.clone());
-            if out.model.is_some() && out.effort.is_some() {
+            if c.model.is_some() || c.effort.is_some() {
+                (out.model, out.effort) = (c.model.clone(), c.effort.clone());
                 break;
             }
         }

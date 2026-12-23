@@ -379,7 +379,11 @@ impl Model {
             }
             Call::BranchCreate { .. } => {
                 if !self.new_refused(call) {
+                    let of = self.first_message.as_ref().map(|m| m.project);
                     self.first_message_back();
+                    if of.is_some() && of != self.project {
+                        self.say_words_back(of);
+                    }
                 }
                 self.first_mode_moves();
             }

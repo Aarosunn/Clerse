@@ -108,7 +108,7 @@ fn a_waiting_chat_draws_nothing(cx: &mut TestAppContext) {
 fn a_lit_card_shows_its_content_and_its_light_goes_out(cx: &mut TestAppContext) {
     desktop_asks(true);
     let (wb, cx) = open_with_viewer(cx);
-    let card = wb.read_with(cx, |t, _| t.windows[&crate::derive::pinned_win(0)].clone());
+    let card = wb.read_with(cx, |t, _| t.windows[&FILE_CARD].clone());
     let now = clerse_theme::components::now_ms;
     let lit = |cx: &mut VisualTestContext| card.read_with(cx, |c, _| c.lit_strength(now()) > 0.);
     card.update(cx, |c, cx| {
