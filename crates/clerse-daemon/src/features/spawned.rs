@@ -24,7 +24,7 @@ use tokio::time::Instant;
 const LINE_WAIT: Duration = Duration::from_secs(2);
 const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
-    "Waits for the user's answer about this folder's own Claude settings.";
+    "Waits for the user's answer about this folder's own settings.";
 const SAME_FAILURES: usize = 3;
 
 /// What the running reply of one CLI session called of the agent tools. Its turn writes here what it
@@ -801,6 +801,31 @@ mod tests {
             left_out.contains("the default of that account, haiku"),
             "{left_out}"
         );
+    }
+
+    #[test]
+    fn a_start_on_antigravity_names_its_files_and_not_claudes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("c.db")).unwrap();
+        let path = dir.path().join("p");
+        std::fs::create_dir(&path).unwrap();
+        store.add_project(path.to_str().unwrap(), "p").unwrap();
+        let app = App::for_test(store);
+        std::fs::write(path.join("AGENTS.md"), "x").unwrap();
+        let agy = clerse_protocol::Driver::Antigravity;
+        let account = accounts::add(&app, agy, "agy".into(), None, None)
+            .unwrap()
+            .id;
+        let by = Setup {
+            cwd: path,
+            ..setup()
+        };
+        let says = start_says(&app, &by, &json!({"model": "m", "account": account})).join("; ");
+        assert!(
+            says.contains("this folder has files that Antigravity reads by itself"),
+            "{says}"
+        );
+        assert!(!says.contains("Claude"), "{says}");
     }
 
     #[test]

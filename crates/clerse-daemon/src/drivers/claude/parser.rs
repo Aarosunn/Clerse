@@ -1,7 +1,7 @@
 use crate::data::store::ModelList;
 use crate::drivers::event::{
-    CommandMeta, Compacting, Said, SubagentResultLine, SubagentToolResultLine, SubagentToolUseLine,
-    TaskNotificationLine, TaskProgressLine, TaskStartedLine,
+    CommandMeta, Compacting, SESSION_LIMIT, Said, SubagentResultLine, SubagentToolResultLine,
+    SubagentToolUseLine, TaskNotificationLine, TaskProgressLine, TaskStartedLine, WEEK_LIMIT,
 };
 use crate::drivers::json;
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
@@ -92,7 +92,6 @@ pub(crate) enum CliEvent {
     TaskUpdated {
         task_id: String,
         status: Option<String>,
-        end_time: Option<i64>,
         /// It ran in the foreground until now. In the CLI's own schema, not recorded: a command
         /// that is moved is started only then (`moved_to_background`).
         background: bool,
@@ -546,7 +545,6 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                 out.push(CliEvent::TaskUpdated {
                     task_id,
                     status: s(&patch["status"]).or_else(|| s(&v["status"])),
-                    end_time: patch["end_time"].as_i64(),
                     background: patch["is_backgrounded"] == true,
                 });
             }
@@ -899,8 +897,8 @@ fn shorten_chars(s: &str, max_chars: usize) -> String {
 
 fn limit_label(name: &str) -> String {
     match name {
-        "five_hour" => "Current session".into(),
-        "seven_day" => "This week".into(),
+        "five_hour" => SESSION_LIMIT.into(),
+        "seven_day" => WEEK_LIMIT.into(),
         "seven_day_overage_included" => "This week, extra usage included".into(),
         other => other.replace('_', " "),
     }

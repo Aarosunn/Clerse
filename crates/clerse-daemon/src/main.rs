@@ -60,7 +60,7 @@ async fn daemon() -> ExitCode {
             .map(PathBuf::from)
             .unwrap_or_else(|| "claude".into()),
         codex_bin: clerse_daemon::find_codex(),
-        agy_bin: clerse_daemon::find_agy(),
+        find_agy: std::sync::Arc::new(clerse_daemon::find_agy),
         transcripts_dir: clerse_daemon::transcripts_dir(),
         agent_tools: program,
     };

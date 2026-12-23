@@ -11,6 +11,7 @@ use super::wire::{
     RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError, goes_on,
 };
 use crate::drivers::claude::{kept_output, truncate};
+use crate::drivers::event::{SESSION_LIMIT, WEEK_LIMIT};
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use clerse_protocol::{Driver, UsageWindow};
 use serde_json::{Value, json};
@@ -56,8 +57,8 @@ pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> +
 /// By its length, in the words of Claude's two.
 pub(super) fn usage_window(w: LimitWindow) -> UsageWindow {
     let length = |minutes: u32| match minutes {
-        300 => "Current session".to_owned(),
-        10_080 => "This week".to_owned(),
+        300 => SESSION_LIMIT.to_owned(),
+        10_080 => WEEK_LIMIT.to_owned(),
         m if m % 1440 == 0 => format!("{} days", m / 1440),
         m if m % 60 == 0 => format!("{} hours", m / 60),
         m => format!("{m} minutes"),

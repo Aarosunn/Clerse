@@ -179,7 +179,7 @@ impl Direct {
                                 "behavior": "deny", "message": "real-tier recording: not approved"}})
                         } else {
                             json!({"subtype": "error", "request_id": id,
-                                "error": "unsupported in clerse v0"})
+                                "error": "not supported by Clerse"})
                         };
                         self.write(&json!({"type": "control_response", "response": response}))
                             .await;

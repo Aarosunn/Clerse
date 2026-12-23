@@ -13,7 +13,7 @@ use crate::features::spawned::{Calls, Spawned};
 use crate::features::{folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, AttachmentId, Driver, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
+    AgentStatus, AttachmentId, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode,
     ProjectId, ViewId,
 };
 use std::collections::HashMap;
@@ -366,7 +366,7 @@ impl Turn {
                     break Left::Stopped;
                 }
                 // Before the CLI, so a user's answer is on the node before the tool's result.
-                Some(decided) = self.asks.decided() => {
+                decided = self.asks.decided() => {
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
@@ -375,7 +375,7 @@ impl Turn {
                         session.answer(verdict);
                     }
                 }
-                Some(task) = self.running.stop_asked() => session.stop_task(&task),
+                task = self.running.stop_asked() => session.stop_task(&task),
                 _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
                     if self.ctx_deadline.is_some() =>
                 {
@@ -463,8 +463,8 @@ impl Turn {
             let still_current_epoch = epoch == Some(self.node.content.session_epoch);
             let failed = self.node.status == NodeStatus::Error && !stopped;
             // The process has the folder's files from before the user's answer (ADR 0032).
-            let old_files = self.setup.cli.driver == Driver::Claude
-                && folder::answered_since(&self.app, self.project_id, session.opened_at());
+            let old_files = (session.files_since())
+                .is_some_and(|at| folder::answered_since(&self.app, self.project_id, at));
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
