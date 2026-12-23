@@ -741,6 +741,32 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
     }
 }
 
+/// A Stop that comes when the report has its slot and is not stored yet counts, also when storing it
+/// fails then.
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_a_report_is_stored_is_not_forgotten_when_that_fails() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let (session, mut script) = script::session(1);
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: message,
+        setup: setup(PermissionMode::Auto),
+    };
+    let place = own_place(&app, &whose, false).ok().unwrap();
+    assert!(app.cancel_turns(Some(message)));
+    app.store.refuse_replies();
+    let live = live(&app, session);
+    tell_own_turn(&app, whose, place, Woke::Unknown, live, true);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+    app.store.take_replies();
+    tokio::time::sleep(STORE_AGAIN * 2).await;
+    let nodes = app.store.list_visible_nodes(1).unwrap();
+    assert!(nodes.iter().all(|n| !n.content.woken));
+}
+
 /// It comes after the end of the stopped reply that it is about.
 #[tokio::test]
 async fn what_the_user_must_know_of_the_last_reply_is_told_and_kept_there() {
