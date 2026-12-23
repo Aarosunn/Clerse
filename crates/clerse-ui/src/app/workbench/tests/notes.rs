@@ -333,6 +333,33 @@ fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
     );
 }
 
+/// M4: a note's save goes out: the kept file has that text at once. The app can end without a word, and
+/// the next one would take a text it does not know for another window's.
+#[gpui::test]
+fn a_saved_note_is_in_the_kept_file_at_once(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    let (wb, cx) = focused_note(cx);
+    wb.update(cx, |t, cx| t.keep_unsent_in(root.clone(), cx));
+    cx.simulate_input("abcd");
+    wb.update(cx, |t, _| t.frozen_ms = Some(1600.));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_eq!(saved_text(&sent(&wb, cx)).len(), 1);
+    let kept = || {
+        let apps = std::fs::read_dir(&root).into_iter().flatten().flatten();
+        apps.filter_map(|d| std::fs::read_to_string(d.path().join("unsent.json")).ok())
+            .collect::<String>()
+    };
+    // The thread that writes is a real one.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !kept().contains("abcd") && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(kept().contains("abcd"), "{}", kept());
+}
+
 /// A note with the keyboard in it, at rest, shows what another window wrote: else the next key
 /// would write over it.
 #[gpui::test]
