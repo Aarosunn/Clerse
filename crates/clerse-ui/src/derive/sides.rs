@@ -395,7 +395,7 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
     if let Some(answer) = answer_of(model, a) {
         items.push(match mark {
             SideMark::Failed => Item::Failed {
-                why: first_line(answer),
+                why: first_line(&shown(answer)),
                 more: last_words(answer),
             },
             _ => Item::reply(parsed(-a.id, 0, answer, false), vec![], false),

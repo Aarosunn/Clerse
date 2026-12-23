@@ -23,6 +23,7 @@ use crate::canvas::section::Drawn;
 use crate::canvas::views_window;
 use crate::derive::{attach_kind, attachment_window, file_name, kept_in, str_of};
 use crate::state::Model;
+use crate::terminal_text::shown;
 
 /// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
 const VIEW_TAG: u64 = 1 << 60;
@@ -126,7 +127,8 @@ fn item_window_with(
     decode: impl FnOnce(&ViewItem) -> Option<(String, std::sync::Arc<[u8]>)>,
 ) -> Shown {
     let lines = |s: &str| {
-        s.lines()
+        shown(s)
+            .lines()
             .map(str::to_string)
             .collect::<std::sync::Arc<[_]>>()
     };
@@ -437,7 +439,7 @@ pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
     };
     let path = Some(str_of(&tc.input, "file_path")).filter(|p| !p.is_empty());
     let title = match kind {
-        ViewKind::Output => str_of(&tc.input, "command"),
+        ViewKind::Output => shown(&str_of(&tc.input, "command")).into_owned(),
         _ => file_name(path.as_deref().unwrap_or(&tc.name)),
     };
     Some(ViewItem {

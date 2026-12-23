@@ -39,6 +39,27 @@ fn text_len_counts_visible_text() {
     assert_eq!(text_len(&parse("**ab** cd\n\n- e", false)), "ab cd e".len());
 }
 
+/// A reply with the output of a command in it, whole and as it comes: no code for a terminal is
+/// drawn, nor half of one.
+#[test]
+fn codes_for_a_terminal_are_not_drawn() {
+    let text = "It says \u{1b}[1mok\u{1b}[0m\n\n- \u{1b}[31mred\u{1b}[0m\n\n\
+                | a |\n|---|\n| \u{7}b |\n\n```\n\u{1b}[32mline\u{1b}[0m 1\n\u{1b}]0;t\u{7}two\n```\n";
+    let drawn = parse(text, false);
+    assert_eq!(drawn[0], p(vec![t("It says ok")]));
+    let Some(Block::CodeBlock { text: code, .. }) = drawn.last() else {
+        panic!("{drawn:?}");
+    };
+    assert_eq!(code, "line 1\ntwo\n");
+    for (at, _) in text.char_indices() {
+        let drawn = format!("{:?}", parse(&text[..at], true));
+        let part = ["\\u{", "[3", "[1m", "[0m", "]0;"]
+            .iter()
+            .find(|c| drawn.contains(**c));
+        assert_eq!(part, None, "{drawn}");
+    }
+}
+
 #[test]
 fn paragraph_and_breaks() {
     assert_eq!(

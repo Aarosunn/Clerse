@@ -3,6 +3,7 @@
 //! it shows: no event carries it), and what only this app knows, such as whether a failure was
 //! looked at. How a window shows them: `derive::shells`, `derive::sides`.
 
+use crate::terminal_text::shown;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -246,39 +247,14 @@ impl Output {
     }
 }
 
-/// A line as it is drawn: without colours and other codes for a terminal, tabs as spaces.
+/// A line as it is drawn: without the codes for a terminal, tabs as spaces.
 fn clean(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut chars = line.chars().peekable();
-    let mut n = 0;
-    while let Some(c) = chars.next() {
-        match c {
-            '\u{1b}' => match chars.next() {
-                // ESC [ … a letter: colours, the cursor.
-                Some('[') => {
-                    chars.find(|c| ('@'..='~').contains(c));
-                }
-                // ESC ] … BEL or ESC \: a title, a link.
-                Some(']') => {
-                    while let Some(c) = chars.next() {
-                        if c == '\u{7}' || c == '\u{1b}' && chars.next_if_eq(&'\\').is_some() {
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            '\t' => out.push_str("    "),
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-        n += 1;
-        if n == LINE_CHARS && chars.peek().is_some() {
-            out.push_str(LEFT_OUT);
-            break;
-        }
+    let mut line = shown(line).replace('\t', "    ");
+    if let Some((at, _)) = line.char_indices().nth(LINE_CHARS) {
+        line.truncate(at);
+        line.push_str(LEFT_OUT);
     }
-    out
+    line
 }
 
 #[cfg(test)]
