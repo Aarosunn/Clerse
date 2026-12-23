@@ -211,6 +211,36 @@ fn the_head_of_a_diff_is_as_wide_as_its_card(cx: &mut TestAppContext) {
     assert_eq!(head, width);
 }
 
+/// R32: a file that is new or gone has one side, and that takes the card's whole width: lines that
+/// fit there do not wrap. A change has two.
+#[gpui::test]
+fn a_diff_with_one_side_is_one_column(cx: &mut TestAppContext) {
+    let text = format!("{}\n", "x".repeat(60)).repeat(100);
+    let changed = text.replace('x', "y");
+    let mut height = |old: &str, new: &str| {
+        let mut scene = fixtures::load("canvas-diff").unwrap();
+        let diff = |w: &&mut Win| matches!(w.body, Body::Unified { .. });
+        let w = scene.windows.iter_mut().find(diff).unwrap();
+        w.rect.w = 640.;
+        let id = w.id;
+        if let Body::Unified { rows, .. } = &mut w.body {
+            *rows = crate::derive::unified(old, new).into();
+        }
+        let (wb, cx) = open(scene, cx);
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows[&id].read(cx);
+            w.scroll.max_offset().height / t.camera.zoom
+        })
+    };
+    let (new, gone) = (height("", &text), height(&text, ""));
+    let both = height(&text, &changed);
+    assert!(new * 1.6 < both, "a new file: {new:?}, a change: {both:?}");
+    assert!(
+        (gone - new).abs() < px(2.),
+        "a deleted one: {gone:?}, {new:?}"
+    );
+}
+
 #[gpui::test]
 fn zoom_keys(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
