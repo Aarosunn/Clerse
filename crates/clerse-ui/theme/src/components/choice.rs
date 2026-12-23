@@ -148,25 +148,9 @@ impl RenderOnce for Choice {
         let menu = crate::motion::play(menu, "choice-in", crate::motion::CHOICE_IN, |d, t| {
             d.opacity(t).mt(u(-crate::motion::RISE * (1. - t)))
         });
-        let vp = window.viewport_size();
-        let backdrop = self.on_dismiss.map(|f| {
-            deferred(
-                anchored()
-                    .position(gpui::point(gpui::px(0.), gpui::px(0.)))
-                    .child(
-                        div()
-                            .id("choice-backdrop")
-                            .occlude()
-                            .w(vp.width)
-                            .h(vp.height)
-                            .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                                cx.stop_propagation();
-                                f(w, cx)
-                            }),
-                    ),
-            )
-            .with_priority(1)
-        });
+        let backdrop = self
+            .on_dismiss
+            .map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));
         let marker = div().absolute().right_0().top(u(CHOICE_MENU_TOP));
         wrap.children(backdrop).child(
             marker.child(

@@ -251,6 +251,7 @@ pub(super) fn unroll(panel: impl IntoElement, full: f32, fade: Option<f32>) -> g
     })
 }
 
+/// Over the whole window: a press outside what is open closes it and reaches nothing else.
 pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Window) -> AnyElement {
     let vp = window.viewport_size();
     deferred(
@@ -260,6 +261,7 @@ pub(super) fn backdrop(f: impl Fn(&mut Window, &mut App) + 'static, window: &Win
                 div()
                     .id("popover-backdrop")
                     .occlude()
+                    .flex_none()
                     .w(vp.width)
                     .h(vp.height)
                     .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
