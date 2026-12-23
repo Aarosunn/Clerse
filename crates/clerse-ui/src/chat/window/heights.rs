@@ -3,7 +3,8 @@
 //! out yet has an estimate, and a few of those are measured per frame, nearest the view first.
 //! No frame ever builds a whole long thread (gpui keeps the memory of its largest frame).
 //!
-//! Pure: heights and offsets in, what to build out. Px are screen px at the current scale.
+//! Pure: heights and offsets in, what to build out. Px are screen px at the current scale. Heights are
+//! added up as `f64`: a long chat is a million px tall, where the next `f32` is 0.06 px away.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -71,7 +72,7 @@ impl Height {
 pub(super) enum Part {
     Item(usize),
     /// The messages `range`, out of view: a blank box this tall.
-    Blank(Range<usize>, f32),
+    Blank(Range<usize>, f64),
 }
 
 /// A frame's scroll list.
@@ -232,35 +233,35 @@ impl Heights {
 
     /// How much further down the message at the top of the view sits than in the last frame,
     /// because heights above it were corrected: the list scrolls by this to keep it in place.
-    pub fn shift(&self, f: Frame, offset: f32) -> f32 {
+    pub fn shift(&self, f: Frame, offset: f32) -> f64 {
         if self.drawn.len() != self.rows.len() {
             return 0.;
         }
-        let (mut top, mut moved) = (f.pad_top, 0.);
+        let (mut top, mut moved) = (f64::from(f.pad_top + offset), 0.);
         for (was, now) in self.drawn.iter().zip(&self.rows) {
-            if top + was + offset > 0. {
+            let (was, now) = (f64::from(*was), f64::from(now.px()));
+            if top + was > 0. {
                 break;
             }
-            top += was + f.gap;
-            moved += now.px() - was;
+            top += was + f64::from(f.gap);
+            moved += now - was;
         }
         moved
     }
 
-    fn content(&self, f: Frame) -> f32 {
-        let gaps = self.rows.len().saturating_sub(1) as f32 * f.gap;
-        f.pad_top + self.rows.iter().map(|r| r.px()).sum::<f32>() + gaps + f.pad_bottom
+    fn content(&self, f: Frame) -> f64 {
+        let rows: f64 = self.rows.iter().map(|r| f64::from(r.px())).sum();
+        let gaps = self.rows.len().saturating_sub(1) as f64 * f64::from(f.gap);
+        f64::from(f.pad_top) + rows + gaps + f64::from(f.pad_bottom)
     }
 
     /// The offset the list will have once `goal` is reached.
     pub fn offset(&self, f: Frame, goal: Goal) -> f32 {
-        let end = (f.view - self.content(f)).min(0.);
+        let end = (f64::from(f.view) - self.content(f)).min(0.) as f32;
         let above = |i| {
-            self.rows
-                .iter()
-                .take(i)
-                .map(|r| r.px() + f.gap)
-                .sum::<f32>()
+            let rows = self.rows.iter().take(i);
+            rows.map(|r| f64::from(r.px()) + f64::from(f.gap))
+                .sum::<f64>() as f32
         };
         match goal {
             Goal::Stay(at) => at.clamp(end, 0.),
@@ -284,11 +285,11 @@ impl Heights {
     /// Where each message's top is, in px below the top of the view, for a view `offset` down
     /// the list (by the heights the last `plan` went by).
     pub fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
-        let mut top = f.pad_top + offset;
+        let mut top = f64::from(f.pad_top + offset);
         (self.rows.iter())
             .map(|r| {
-                let at = top;
-                top += r.px() + f.gap;
+                let at = top as f32;
+                top += f64::from(r.px()) + f64::from(f.gap);
                 at
             })
             .collect()
@@ -305,7 +306,11 @@ impl Heights {
         keep: Option<usize>,
         weight: impl Fn(usize) -> usize,
     ) -> Plan {
-        let margin = f.view * OVERDRAW;
+        let (margin, view, gap) = (
+            f64::from(f.view * OVERDRAW),
+            f64::from(f.view),
+            f64::from(f.gap),
+        );
         let (mut to_measure, mut guess_weight) = (0usize, 0usize);
         for (i, r) in self.rows.iter().enumerate() {
             if matches!(r, Height::Guess(_)) {
@@ -324,11 +329,12 @@ impl Heights {
             ..Default::default()
         };
         // Unmeasured messages left out, with how far from the view they are.
-        let mut waiting: Vec<(f32, usize)> = vec![];
-        let mut top = f.pad_top + offset;
+        let mut waiting: Vec<(f64, usize)> = vec![];
+        let mut top = f64::from(f.pad_top + offset);
         for (i, row) in self.rows.iter().enumerate() {
-            let bottom = top + row.px();
-            let away = (-bottom).max(top - f.view);
+            let h = f64::from(row.px());
+            let bottom = top + h;
+            let away = (-bottom).max(top - view);
             let guess = matches!(row, Height::Guess(_));
             if away <= margin || keep == Some(i) || in_parts == Some(i) || (guess && at_once) {
                 plan.parts.push(Part::Item(i));
@@ -337,14 +343,14 @@ impl Heights {
                     waiting.push((away, i));
                 }
                 match plan.parts.last_mut() {
-                    Some(Part::Blank(range, h)) => {
+                    Some(Part::Blank(range, blank)) => {
                         range.end = i + 1;
-                        *h += f.gap + row.px();
+                        *blank += gap + h;
                     }
-                    _ => plan.parts.push(Part::Blank(i..i + 1, row.px())),
+                    _ => plan.parts.push(Part::Blank(i..i + 1, h)),
                 }
             }
-            top = bottom + f.gap;
+            top = bottom + gap;
         }
         if in_parts.is_some() {
             waiting.clear();

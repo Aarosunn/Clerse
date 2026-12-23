@@ -1366,13 +1366,16 @@ impl Element for Div {
             bounds.size
         } else if let Some(scroll_handle) = self.interactivity.tracked_scroll_handle.as_ref() {
             let mut state = scroll_handle.0.borrow_mut();
+            let room = px(state.room_above as f32 / window.scale_factor());
             state.child_bounds = Vec::with_capacity(request_layout.child_layout_ids.len());
             state.child_heights.clear();
             for child_layout_id in &request_layout.child_layout_ids {
                 let child_bounds = window.layout_bounds(*child_layout_id);
                 child_min = child_min.min(&child_bounds.origin);
                 child_max = child_max.max(&child_bounds.bottom_right());
-                state.child_bounds.push(child_bounds);
+                let mut in_whole = child_bounds;
+                in_whole.origin.y += room;
+                state.child_bounds.push(in_whole);
                 (state.child_heights).push(window.exact_layout_room(*child_layout_id));
             }
             (child_max - child_min).into()
@@ -1393,6 +1396,9 @@ impl Element for Div {
             scroll_handle.scroll_to_active_item();
         }
 
+        let room_above = (self.interactivity.tracked_scroll_handle.as_ref())
+            .map_or(0, |handle| handle.0.borrow().room_above);
+
         self.interactivity.prepaint(
             global_id,
             inspector_id,
@@ -1409,7 +1415,9 @@ impl Element for Div {
                 // By whole device pixels: between two, edges are soft, and what snaps to pixels by
                 // itself (text, kept layers) moves against what does not.
                 let scale = window.scale_factor();
-                let scrolled = scroll_offset.map(|v| (v * scale).round() / scale);
+                let mut scrolled = scroll_offset.map(|v| (v * scale).round());
+                scrolled.y += px(room_above as f32);
+                let scrolled = scrolled.map(|v| v / scale);
                 window.with_element_offset(scrolled, |window| {
                     for child in &mut self.children {
                         child.prepaint(window, cx);
@@ -1745,9 +1753,18 @@ impl Interactivity {
             // high for the maximum scroll, we round the scroll max to 2 decimal
             // places here.
             let padded_content_size = self.content_size + padding_size;
-            let scroll_max = (padded_content_size - bounds.size)
-                .map(round_to_two_decimals)
-                .max(&Default::default());
+            let over = padded_content_size - bounds.size;
+            let mut scroll_max = over.map(round_to_two_decimals);
+            if let Some(state) = tracked_scroll_handle.as_deref()
+                && state.room_above > 0
+            {
+                // What it is scrolled by at its end is whole device pixels: a part of one would be
+                // rounded up or down by how much room there is.
+                let scale = window.scale_factor();
+                let pixels = state.room_above as f32 + (over.height * scale).round().0;
+                scroll_max.height = px(pixels / scale);
+            }
+            let scroll_max = scroll_max.max(&Default::default());
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -3081,6 +3098,7 @@ struct ScrollHandleState {
     max_offset: Size<Pixels>,
     child_bounds: Vec<Bounds<Pixels>>,
     child_heights: Vec<Pixels>,
+    room_above: u32,
     scroll_to_bottom: bool,
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
@@ -3241,6 +3259,15 @@ impl ScrollHandle {
             None => Some(active_item),
         };
         state.active_item = active_item;
+    }
+
+    /// Above its children the element has this much more room, in device pixels: as if a box that tall
+    /// came first, but the layout does not know of it. Where children stand is added up in `f32`,
+    /// and under a box a million pixels tall that is off by a sixteenth of a pixel, up or down by
+    /// how tall it is: whenever that changed they would be rounded otherwise. Offsets and the
+    /// bounds of items are those with the room.
+    pub fn set_room_above(&self, pixels: u32) {
+        self.0.borrow_mut().room_above = pixels;
     }
 
     /// Scrolls to the bottom.
