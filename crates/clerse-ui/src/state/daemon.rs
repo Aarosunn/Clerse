@@ -1,6 +1,7 @@
 //! Daemon traffic into the model: connection, responses (`on_response`) and events (`apply`).
 
 use super::*;
+use lost::Of;
 
 /// The connection is back, the workspace takes long.
 pub(super) const READING: &str = "reading the chats again…";
@@ -45,6 +46,11 @@ impl Model {
                 tz_offset_min: self.tz_offset_min(),
             });
         }
+        for call in self.lists_of_lost() {
+            if !calls.contains(&call) {
+                calls.push(call);
+            }
+        }
         calls
     }
 
@@ -74,6 +80,13 @@ impl Model {
     pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
+        self.lost_said.clear();
+        // A change of the canvas that was on its way goes on top of what the daemon has then.
+        // Not where the camera was alone: another window's look at it stands.
+        if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
+            self.layout_refused |=
+                (&own.windows, &own.sections) != (&stored.windows, &stored.sections);
+        }
         self.layout_old = self.layout.is_some();
         // A description Claude was writing is not coming (the daemon's answer died with the socket).
         self.describing.clear();
@@ -153,6 +166,7 @@ impl Model {
     ///
     /// [`Undo::tokens_for`]: crate::undo::Undo::tokens_for
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
+        self.sending(calls);
         // Turns on their way until answered or failed (`turn_answered`).
         for c in calls {
             if let Call::AsideAsk { node_id, .. } = c {
@@ -201,13 +215,21 @@ impl Model {
     /// Request `req` (`call`) got no answer and never will: the socket closed with it in flight.
     /// An undo or redo step it was may or may not have happened, so its entry leaves the stack
     /// until the daemon's lists tell ([`Undo::lost`]). So may what it was to start: a list tells too
-    /// ([`Self::settle_lost_sends`], [`Self::settle_lost_asks`]). Anything else is a failed send.
+    /// ([`Self::settle_lost_sends`], [`Self::settle_lost_asks`]). A value that was set goes out again
+    /// (`state::lost`). Anything else is a failed send.
     /// (`on_answer`'s refusals settle before calling [`Model::on_send_failed`] themselves: never
     /// this, so nothing settles twice.)
     ///
     /// [`Undo::lost`]: crate::undo::Undo::lost
     pub fn on_lost(&mut self, req: u64, call: &Call) {
+        let entry = self.undo.entry_of(req);
+        if self.goes_again(call, entry) {
+            self.undo.goes_again(req);
+            return self.set_again(call, entry);
+        }
         self.undo.lost(req);
+        self.lost_click(call);
+        self.path_back(call);
         match self.turn_answered(call) {
             Some(out) => (self.lost_sends).push((
                 TurnOut {
@@ -235,6 +257,9 @@ impl Model {
                 continue;
             };
             let Some(message) = nodes.iter().find(|n| out.made(from, &call, n)).cloned() else {
+                if let Call::TurnResend { prompt: None, .. } = call {
+                    self.not_done("ask again", true);
+                }
                 self.on_send_failed(&call);
                 continue;
             };
@@ -274,15 +299,25 @@ impl Model {
 
     /// Writing `call` (undo `token`) failed: the daemon never got it, so the undo entry it
     /// carried leaves the stack, an action's included ([`Undo::unwritten`]); then it is a failed
-    /// send.
+    /// send. True: it goes out once there is a daemon (`state::lost`), and its entry stays.
     ///
     /// [`Undo::unwritten`]: crate::undo::Undo::unwritten
-    pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) {
+    pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) -> bool {
+        let entry = token.and_then(|t| self.undo.entry_waiting(t));
+        if self.goes_again(call, entry) {
+            if let Some(t) = token {
+                self.undo.waits_again(t);
+            }
+            self.set_again(call, entry);
+            return true;
+        }
         if let Some(t) = token {
             self.undo.unwritten(t);
         }
         self.turn_answered(call);
+        self.path_back(call);
         self.on_send_failed(call);
+        false
     }
 
     /// A call never reached the daemon (write failed, or the socket closed with
@@ -450,6 +485,7 @@ impl Model {
         }
         // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
+        self.opened_at_chat = false;
         self.project = Some(id);
         self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
@@ -499,9 +535,16 @@ impl Model {
         let carried = self.undo.answered(req, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
+        self.answered_all(call, ok, next)
+    }
+
+    /// What every answer has at its end: `next` with what has to go out for texts and values.
+    fn answered_all(&mut self, call: &Call, ok: bool, mut next: Vec<Call>) -> Vec<Call> {
         if ok {
             self.settle_lost_steps(call);
+            self.tell_lost_clicks(call);
         }
+        next.append(&mut self.view_calls);
         next
     }
 
@@ -577,10 +620,7 @@ impl Model {
         let carried = self.undo.answered_unsent(call, refused);
         let ok = result.is_ok();
         let next = self.respond(call, result, carried);
-        if ok {
-            self.settle_lost_steps(call);
-        }
-        next
+        self.answered_all(call, ok, next)
     }
 
     /// The daemon answered `call`, a `node.list`, and the connection has read the nodes already
@@ -591,8 +631,7 @@ impl Model {
         };
         self.undo.answered(req, false);
         let next = self.list_nodes(*project_id, nodes);
-        self.settle_lost_steps(call);
-        next
+        self.answered_all(call, true, next)
     }
 
     /// These are the nodes of a project now: of the open one, or of another for the menu.
@@ -602,8 +641,14 @@ impl Model {
             // From before this connection. The nodes tell until the next change.
             self.activity.remove(&project_id);
         }
+        let listed: HashSet<NodeId> = match self.again.is_empty() {
+            true => HashSet::new(),
+            false => nodes.iter().map(|n| n.id).collect(),
+        };
+        let listed = |of: &Of| matches!(of, Of::Chat(id, _) if listed.contains(id));
         if Some(project_id) != self.project {
             self.menu_nodes.insert(project_id, nodes);
+            self.heard_of(listed);
             self.settle_lost_sends(project_id);
             self.read_agents(project_id);
             return vec![];
@@ -616,6 +661,7 @@ impl Model {
         };
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
+        self.heard_of(listed);
         self.reorder();
         if opened {
             calls.extend(self.context_of_windows());
@@ -627,6 +673,7 @@ impl Model {
         }
         self.read_agents(project_id);
         if let Some(n) = self.select_after_load.take() {
+            self.opened_at_chat = true;
             calls.extend(self.open_node(n));
             // If a card has the keys, it is the one on screen (y / a / n answer it).
             self.show_front();
@@ -711,14 +758,6 @@ impl Model {
         }
         let value = match result {
             Ok(v) => v,
-            // The name field's add, refused for its name (taken, empty, too long): a quiet no-op,
-            // as menu.js ignores a name the list has.
-            Err(e)
-                if matches!(call, Call::CollectionAdd { .. })
-                    && matches!(e.code, ErrorCode::AlreadyExists | ErrorCode::BadRequest) =>
-            {
-                return vec![];
-            }
             // The form that sent it says why and keeps what was typed.
             Err(e)
                 if matches!(call, Call::AccountAdd { .. })
@@ -793,6 +832,7 @@ impl Model {
                 // A refused delete / close / move: what the Hub moved for it goes back (its
                 // undo entry left above).
                 self.hub_refused(call);
+                self.set_refused(call);
                 // Don't lose a prompt the daemon refused (e.g. `busy`).
                 self.on_send_failed(call);
                 match call {
@@ -815,6 +855,21 @@ impl Model {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
                     }
+                    // A refused name is in its field again.
+                    Call::CollectionAdd { name } => {
+                        let shows = self.view == View::Menu;
+                        menu_live::name_refused(&mut self.menu, name, shows);
+                    }
+                    Call::ChatUpdate {
+                        node_id,
+                        title: Some(name),
+                        tab_named,
+                        by: clerse_protocol::Author::Owner,
+                        ..
+                    } if !step && !name.is_empty() && e.code != ErrorCode::NotFound => {
+                        let tab = *tab_named == Some(true);
+                        self.names_back.push((*node_id, tab, name.clone()));
+                    }
                     // The View that spot waits for will never exist.
                     Call::ViewCreate { .. } => self.views_refused += 1,
                     _ => {}
@@ -822,9 +877,11 @@ impl Model {
                 return vec![];
             }
         };
+        self.set_answered(call);
         match call {
             Call::ProjectList { .. } => {
                 self.projects = parse(value).unwrap_or_default();
+                self.heard_of(|of| matches!(of, Of::Canvas(..)));
                 self.loaded = true;
                 let keep = self
                     .project
@@ -901,7 +958,10 @@ impl Model {
             // connection the `collections_updated` that follows, workspace open or not.
             Call::CollectionList {} => {
                 match parse(value) {
-                    Some(list) => self.collections = list,
+                    Some(list) => {
+                        self.collections = list;
+                        self.heard_of(|of| matches!(of, Of::Collection(_)));
+                    }
                     // Keep the list it had: an empty one would show every workspace as "—".
                     None => self.unread(call),
                 }
@@ -936,7 +996,9 @@ impl Model {
                     } else if let Some(list) = self.menu_nodes.get_mut(&node.project_id)
                         && let Some(n) = list.iter_mut().find(|n| n.id == node.id)
                     {
+                        let id = node.id;
                         *n = node;
+                        self.heard_of(|of| matches!(of, Of::Chat(n, _) if *n == id));
                     }
                 }
                 vec![]
@@ -1030,7 +1092,7 @@ impl Model {
             }
             Call::ViewList { project_id } if Some(*project_id) == self.project => {
                 self.list_views(parse(value).unwrap_or_default());
-                std::mem::take(&mut self.view_calls)
+                vec![]
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
                 self.other_text_answered(call, true);
@@ -1042,7 +1104,7 @@ impl Model {
                     }
                     self.upsert_view(v);
                 }
-                std::mem::take(&mut self.view_calls)
+                vec![]
             }
             Call::ViewDelete { view_id } => {
                 self.views.retain(|v| v.id != *view_id);
@@ -1278,11 +1340,13 @@ impl Model {
             }
             Call::SettingsGet { key, .. } if key == "model" => {
                 self.model_name = value.as_str().map(str::to_string);
+                self.heard_of(|of| matches!(of, Of::Setting(k) if k == key));
                 vec![]
             }
             // Another project's snapshot, for the menu.
             Call::SettingsGet { scope, key } if scope == "global" && key == MENU_SETTINGS[0] => {
                 self.timeout_secs = value.as_u64();
+                self.heard_of(|of| matches!(of, Of::Setting(k) if k == key));
                 vec![]
             }
             Call::SettingsGet { scope, key } if scope == "global" && key == ON_TIMEOUT => {
@@ -1623,11 +1687,16 @@ impl Model {
             }
             Event::ProjectUpdated { project } => {
                 // A workspace changes in place (collection, archive).
-                self.projects.retain(|p| p.id != project.id);
+                let id = project.id;
+                self.projects.retain(|p| p.id != id);
                 self.projects.push(project);
                 self.projects.sort_by_key(|p| p.id);
+                self.heard_of(|of| matches!(of, Of::Canvas(p, _) if *p == id));
             }
-            Event::CollectionsUpdated { collections } => self.collections = collections,
+            Event::CollectionsUpdated { collections } => {
+                self.collections = collections;
+                self.heard_of(|of| matches!(of, Of::Collection(_)));
+            }
             Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
             // It also lets go what waited for it, which has calls to send: `Live::on_incoming`.
             Event::FolderAnswered(_) => {}

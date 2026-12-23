@@ -315,7 +315,7 @@ impl ThreadWindow {
                             .into_any_element()
                     })
                     .collect();
-                ui::question_card(question, false, "", false, rows).into_any_element()
+                ui::question_card(question, None, "", false, rows).into_any_element()
             }
             Item::Folder(f, later) => {
                 use clerse_protocol::{
@@ -399,8 +399,8 @@ impl ThreadWindow {
                     .collect();
                 ui::question_card(
                     &p.title,
-                    p.takes_several(),
-                    &ui::perm_timeout_label(p.seconds_left),
+                    p.takes_several().then_some(self.in_box),
+                    &ui::perm_timeout_label(p.seconds_left, self.in_box),
                     ui::perm_timeout_soon(p.seconds_left),
                     rows,
                 )
@@ -449,7 +449,7 @@ impl ThreadWindow {
                     ui::permission_card_reply(
                         &p.title,
                         command,
-                        &ui::perm_timeout_label(p.seconds_left),
+                        &ui::perm_timeout_label(p.seconds_left, self.in_box),
                         ui::perm_timeout_soon(p.seconds_left),
                         facts,
                         input.clone().into_any_element(),
@@ -461,7 +461,7 @@ impl ThreadWindow {
                     ui::permission_card_with_soon(
                         &p.title,
                         command,
-                        &ui::perm_timeout_label(p.seconds_left),
+                        &ui::perm_timeout_label(p.seconds_left, self.in_box),
                         ui::perm_timeout_soon(p.seconds_left),
                         buttons,
                         facts,

@@ -1,6 +1,7 @@
 //! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
 
 use super::*;
+use lost::Of;
 use std::path::Path;
 
 /// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
@@ -113,6 +114,7 @@ impl Model {
     /// The accounts are `accounts` now: every project's agents are read again.
     pub(super) fn set_accounts(&mut self, accounts: Vec<Account>) {
         self.accounts = accounts;
+        self.heard_of(|of| matches!(of, Of::Account(_)));
         let known: Vec<ProjectId> = (self.menu_nodes.keys().copied())
             .chain(self.project)
             .collect();
@@ -356,8 +358,77 @@ impl Model {
                 {
                     vec![call]
                 }
+                // Settings > Permissions: a folder's own Claude settings.
+                Call::FolderAnswer { .. } => vec![call],
                 Call::ShellStop { shell_id } => self.stop_shell(*shell_id),
-                _ => vec![],
+                // Not the Hub's to send. Every call is named here, so that a new one has to be sorted.
+                Call::ProjectList { .. }
+                | Call::ProjectUpdateMany { .. }
+                | Call::CollectionList { .. }
+                | Call::CollectionMove { .. }
+                | Call::CollectionDelete { .. }
+                | Call::CollectionRestore { .. }
+                | Call::ChatUpdate { .. }
+                | Call::ChatCanvas { .. }
+                | Call::ReplyUpdate { .. }
+                | Call::ProjectAdd { .. }
+                | Call::NodeList { .. }
+                | Call::NodeDelete { .. }
+                | Call::NodeRestore { .. }
+                | Call::BranchCreate { .. }
+                | Call::BranchDock { .. }
+                | Call::TurnSend { .. }
+                | Call::AsideAsk { .. }
+                | Call::AsideList { .. }
+                | Call::AsideCancel { .. }
+                | Call::AsideDelete { .. }
+                | Call::AsideRestore { .. }
+                | Call::AsideBranch { .. }
+                | Call::CanvasGet { .. }
+                | Call::CanvasSet { .. }
+                | Call::ViewList { .. }
+                | Call::ViewCreate { .. }
+                | Call::ViewUpdate { .. }
+                | Call::ViewDelete { .. }
+                | Call::ViewRestore { .. }
+                | Call::AttachmentGet { .. }
+                | Call::TurnResend { .. }
+                | Call::TurnRestore { .. }
+                | Call::ContextUsage { .. }
+                | Call::ContextRefresh { .. }
+                | Call::PlanGet { .. }
+                | Call::TurnCancel { .. }
+                | Call::EventsSubscribe { .. }
+                | Call::InboxList { .. }
+                | Call::AllowRuleList { .. }
+                | Call::AllowRuleDelete { .. }
+                | Call::AllowRuleRestore { .. }
+                | Call::FolderGet { .. }
+                | Call::FolderList { .. }
+                | Call::SettingsGet { .. }
+                | Call::SettingsSet { .. }
+                | Call::AccountList { .. }
+                | Call::AccountModels { .. }
+                | Call::UsageLimits { .. }
+                | Call::UsageRefresh { .. }
+                | Call::UsageCost { .. }
+                | Call::ChatCommands { .. }
+                | Call::DaemonVersion { .. }
+                | Call::DaemonStop { .. }
+                | Call::AgentList { .. }
+                | Call::AgentNodes { .. }
+                | Call::ShellList { .. }
+                | Call::ShellRunning { .. }
+                | Call::ShellOutput { .. }
+                | Call::ShellTell { .. }
+                | Call::ChatDescribe { .. }
+                | Call::ChatSetMode { .. }
+                | Call::ChatGetMode { .. }
+                | Call::ChatClear { .. }
+                | Call::ProjectFiles { .. } => {
+                    self.menu.say(format!("Not sent: {}", method_name(&call)));
+                    vec![]
+                }
             },
         }
     }
@@ -613,6 +684,7 @@ impl Model {
             },
         };
         self.option_cursor = row;
+        self.ticked.none = false;
         if q.optional && row + 1 == count {
             let label = q.options[row].0.clone();
             return self.answer(req, q, Value::Null, label);
@@ -634,7 +706,7 @@ impl Model {
         let picked = self.ticked.options.iter().map(|&i| q.options[i].0.clone());
         let said: Vec<String> = picked.chain(self.ticked.words.clone()).collect();
         if said.is_empty() {
-            self.set_error("nothing is picked yet: 1-9 or Space picks, n declines".into());
+            self.ticked.none = true;
             return vec![];
         }
         self.answer(req, q, said.into(), String::new())
@@ -664,6 +736,7 @@ impl Model {
                     Some(same) => drop(self.ticked.options.insert(same)),
                     None => self.ticked.words = Some(words.into()),
                 }
+                self.ticked.none = false;
                 self.option_cursor = q.options.len() + 1;
                 vec![]
             }
@@ -692,12 +765,7 @@ impl Model {
             obj.insert("answers".into(), Value::Object(self.answers.clone()));
         }
         if let Some(tid) = &req.tool_use_id {
-            let summary: String = self
-                .answers
-                .values()
-                .filter_map(said_text)
-                .collect::<Vec<_>>()
-                .join(", ");
+            let summary = super::chosen(&self.answers, &questions(req));
             self.question_answers.insert(
                 tid.clone(),
                 if summary.is_empty() {
@@ -811,7 +879,11 @@ impl Model {
                 // Ticked as they were: only "Done" is asked again.
                 let place = |v: &Value| last.options.iter().position(|o| Some(&*o.0) == v.as_str());
                 let options = all.iter().filter_map(place).collect();
-                *ticked = Ticks { options, words };
+                *ticked = Ticks {
+                    options,
+                    words,
+                    none: false,
+                };
             } else if let Some(words) = words {
                 // What the user wrote is there again when "Other…" is picked again.
                 self.lost_reasons.insert(id.into(), (node, words));

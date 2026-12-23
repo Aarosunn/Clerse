@@ -217,12 +217,14 @@ impl LineLayout {
 
 /// A line may break before `ch`, which follows `prev` (`'\0'`: it is the first): as in a browser
 /// after a space, the indent of a line too, and after a slash in a path; before what no space
-/// separates (`你`); not before the ASCII signs inside a word (`f(x)`, `a>b`).
+/// separates (`你`); not before the ASCII signs inside a word (`f(x)`, `a>b`), nor, but for one after a
+/// space, before a no-break space.
 pub fn breaks_before(prev: char, ch: char) -> bool {
     match prev {
         '\0' => false,
         _ if ch == ' ' => false,
         ' ' => true,
+        _ if matches!(ch, '\u{a0}' | '\u{202f}') => false,
         '/' if ch.is_alphabetic() => true,
         _ => !ch.is_ascii() && !LineWrapper::is_word_char(ch),
     }

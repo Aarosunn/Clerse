@@ -256,15 +256,62 @@ fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
     c.apply(c.hit(Hit::Model, 1, on_codex("gpt-6.2-sol")));
     c.apply(UiAction::PickRow(Mod(0)));
     assert_eq!(c.options(1), picked(4, "gpt-6.3-astra", None));
-    // The list comes while it is open: the cursor goes to the chat's model in it.
+    // The list comes while it is open: the chat's model stays the first row, under the cursor.
     let full = accounts();
     let last = full[3].models.len() - 1;
     c.seed(2, picked(4, &full[3].models[last].id, None));
     c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol")));
     c.set_accounts(&full);
     let view = c.picker().unwrap();
-    assert!(last > 0 && view.rows.model == Some(last));
-    assert_eq!(view.cursor, Mod(last));
+    assert!(last > 0 && view.rows.model == Some(0));
+    assert_eq!(view.cursor, Mod(0));
+    let name = |m: usize| full[3].models[m].name.clone();
+    assert_eq!(view.rows.accounts[3].models, [name(last), name(0)]);
+    c.apply(UiAction::PickRow(Mod(0)));
+    assert_eq!(c.options(2), picked(4, &full[3].models[last].id, None));
+    // The next time it has the order of its CLI.
+    c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol")));
+    let rows = c.picker().unwrap().rows;
+    assert_eq!(rows.accounts[3].models, [name(0), name(last)]);
+    assert_eq!(rows.model, Some(last));
+}
+
+#[test]
+fn no_row_of_an_open_picker_moves_when_the_accounts_change() {
+    let mut c = controls();
+    c.seed(1, picked(1, "opus", Some("xhigh")));
+    open(&mut c, 1, "Opus 5.5");
+    c.apply(UiAction::Point(Mod(2)));
+    // Another order, one more, one that is gone, and Opus without its fourth level.
+    let mut list = accounts();
+    let named = |id: &str, name: &str| clerse_protocol::Model {
+        id: id.into(),
+        name: name.into(),
+        efforts: ["low", "medium", "high", "max"].map(Into::into).into(),
+    };
+    list[0].models = vec![
+        named("opus", "Opus 5.6"),
+        named("new", "New"),
+        named("sonnet", "Sonnet 5.6"),
+        named("fable", "Fable 5.3"),
+    ];
+    list.reverse();
+    c.set_accounts(&list);
+    let view = c.picker().unwrap();
+    let names: Vec<_> = view.rows.accounts.iter().map(|a| a.name.clone()).collect();
+    assert_eq!(names, ["Claude", "Claude 2", "Antigravity", "Codex"]);
+    let models = ["Fable 5.3", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "New"];
+    assert_eq!(view.rows.accounts[0].models, models);
+    assert_eq!((view.shown, view.cursor), (0, Mod(2)));
+    assert_eq!(view.rows.model_rows, 4, "the box is as big");
+    let levels = ["Low", "Medium", "High", "Extra high", "Max"];
+    assert_eq!(view.rows.levels, levels);
+    // A press gets what the row says; a level the model came without is its highest.
+    let mut other = c.clone();
+    other.apply(UiAction::PickRow(Mod(2)));
+    assert_eq!(other.options(1), picked(1, "sonnet", Some("max")));
+    c.apply(UiAction::PickRow(Level(3)));
+    assert_eq!(c.options(1), picked(1, "opus", Some("max")));
 }
 
 #[test]
@@ -319,18 +366,18 @@ fn an_open_picker_follows_its_rows_when_the_accounts_change() {
     open(&mut c, 1, "Opus 5.5");
     c.apply(UiAction::PickRow(Acct(1)));
     c.apply(UiAction::Point(Mod(2)));
-    // An account comes before it, and a model before the cursor's.
+    // An account comes before it, and a model before the cursor's: here they come last.
     let mut list = accounts();
     let mut first = list[1].models[0].clone();
     first.id = "new".into();
     list[1].models.insert(0, first);
     list.insert(0, crate::fixtures::account(9, "Other"));
     c.set_accounts(&list);
-    assert_eq!(at(&c), (2, Mod(3)));
+    assert_eq!(at(&c), (1, Mod(2)));
     // The account shown is gone: the chat's own, on the same model.
     list.remove(2);
     c.set_accounts(&list);
-    assert_eq!(at(&c), (1, Mod(2)));
+    assert_eq!(at(&c), (0, Mod(2)));
     c.set_accounts(&[]);
     assert_eq!(c.open, None);
     // With no account there is nothing to pick from.

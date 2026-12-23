@@ -1,6 +1,8 @@
 //! Tool rows and their one-line groups: what a row says, how it stands, how long it ran.
 
 use super::*;
+use crate::state::side_windows::SideKind;
+use clerse_protocol::{Agent, AgentStatus};
 
 pub(super) fn tool_row(
     n: &Node,
@@ -65,7 +67,7 @@ pub(super) fn tool_row(
         index,
         opens: attach_kind(t.kind).is_some(),
         also: None,
-        shell: None,
+        background: None,
     }
 }
 
@@ -82,8 +84,37 @@ pub(super) fn said(t: &ToolCall) -> (String, String) {
         ToolKind::Read => ("Read".to_string(), target(&t.input)),
         ToolKind::Search => ("Search".to_string(), str_of(&t.input, "pattern")),
         ToolKind::Question if !asked(&t.input).is_empty() => (ASKED.to_string(), asked(&t.input)),
+        ToolKind::Agent => (t.name.clone(), agent_task(t, None)),
         _ => (t.name.clone(), target(&t.input)),
     }
+}
+
+/// What the agent of the call `t` has to do, in a few words: `a` is its record, once there is one.
+pub(super) fn agent_task(t: &ToolCall, a: Option<&Agent>) -> String {
+    let known = a.map(|a| a.description.clone()).filter(|d| !d.is_empty());
+    plain_line(&known.unwrap_or_else(|| str_of(&t.input, "description")))
+}
+
+/// The line of the call `t` that started the agent `a`. The CLI answers the call at once when it runs
+/// the agent in the background, so by itself the line would say it is done.
+pub(super) fn show_agent(row: &mut ToolRow, t: &ToolCall, a: &Agent) {
+    row.target = agent_task(t, Some(a));
+    // Of an agent the reply waits for, the call ends with it.
+    let goes_on = |end: i64| t.finished_at.is_some_and(|answered| end - answered >= 1000);
+    let running = a.status == AgentStatus::Running;
+    if t.result.is_none() || t.is_error || !(running || a.ended_at.is_some_and(goes_on)) {
+        return;
+    }
+    let ran = (a.ended_at).map(|end| shells::run_time((end - a.started_at) / 1000));
+    row.background = Some(SideKind::Agents);
+    (row.state, row.stat, row.time) = match a.status {
+        AgentStatus::Running => (ToolState::Running, Some(shells::IN_BACKGROUND.into()), None),
+        AgentStatus::Done => (ToolState::Done, None, ran),
+        AgentStatus::Failed => (ToolState::Failed, Some("failed \u{b7}".into()), ran),
+        AgentStatus::Stopped | AgentStatus::Unknown => {
+            (ToolState::Stopped, Some("stopped".into()), None)
+        }
+    };
 }
 
 /// The user denied the tool or put it off, or the approval timed out (the daemon's typed outcome).
@@ -278,6 +309,65 @@ pub(crate) fn file_name(path: &str) -> String {
 mod tests {
     use super::*;
     use clerse_protocol::ToolPermission;
+
+    /// Its call has its answer at once: the line goes by the agent, not by the call.
+    #[test]
+    fn the_line_of_a_background_agent_says_how_that_stands() {
+        use AgentStatus::*;
+        let call = ToolCall {
+            name: "Agent".into(),
+            kind: ToolKind::Agent,
+            input: serde_json::json!({"description": "Asked for", "prompt": "Run it"}),
+            result: Some("Async agent launched".into()),
+            started_at: Some(1_000),
+            finished_at: Some(1_400),
+            ..Default::default()
+        };
+        let n = Node {
+            status: NodeStatus::Done,
+            ..crate::state::tests::node(2, Some(1), Role::Assistant)
+        };
+        let line = |t: &ToolCall, status, ended_at| {
+            let a = Agent {
+                description: "Sleep 40 then say ONE".into(),
+                started_at: 1_000,
+                ended_at,
+                ..crate::chat::agents::tests::agent("a", status, 0)
+            };
+            let mut row = tool_row(&n, 0, t, &[], &Clock::at(90_000));
+            assert_eq!(row.target, "Asked for");
+            show_agent(&mut row, t, &a);
+            assert_eq!(row.target, "Sleep 40 then say ONE");
+            (row.note(), row.state, row.background.is_some())
+        };
+        for (status, ended_at, note, state) in [
+            (Running, None, "running in background", ToolState::Running),
+            (Done, Some(43_000), "42s", ToolState::Done),
+            (
+                Failed,
+                Some(43_000),
+                "failed \u{b7}  42s",
+                ToolState::Failed,
+            ),
+            (Stopped, Some(43_000), "stopped", ToolState::Stopped),
+        ] {
+            let want = (note.to_string(), state, true);
+            assert_eq!(line(&call, status, ended_at), want);
+        }
+        // One the reply waits for: the call's own time and end.
+        let waited = ToolCall {
+            finished_at: Some(43_003),
+            ..call.clone()
+        };
+        let want = ("42.0s".to_string(), ToolState::Done, false);
+        assert_eq!(line(&waited, Done, Some(43_000)), want);
+        let runs = ToolCall {
+            result: None,
+            finished_at: None,
+            ..call
+        };
+        assert!(!line(&runs, Running, None).2);
+    }
 
     /// The row of a coloured command and the window its output opens in show its words.
     #[test]

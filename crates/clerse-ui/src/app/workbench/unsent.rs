@@ -17,7 +17,7 @@ use super::*;
 use crate::app::unsent::Keeper;
 use crate::chat::queue::{Held, Message};
 use crate::state::BtwMode;
-use crate::state::unsent::{Made, Unsent, What};
+use crate::state::unsent::{Made, Of, Unsent, What};
 
 const QUEUE_IS_BACK: &str = "a queued message is back in its text box: the reply it waited for ended while Clerse was closed";
 
@@ -37,8 +37,10 @@ pub(crate) struct Kept {
     abouts: Vec<Unsent>,
     /// What went back into a text box, while its message can still arrive.
     late: Vec<Late>,
-    /// Texts for the "Add a step" lines of cards that are not drawn yet.
+    /// Texts for the "Add a step" lines of cards that are not drawn (yet, or any more).
     steps: Vec<Unsent>,
+    /// The workspace and the card of each window with such a line.
+    cards: HashMap<WinId, (Made, Made)>,
     /// The btw panel of this window was open.
     btw: Option<WinId>,
     /// The scene changed: one of these two may be possible now.
@@ -267,6 +269,21 @@ impl Workbench {
                 None => on_card(m.project, what, &mut all),
             }
         }
+        for (of, value, known) in m.names_unsaved() {
+            let what = What::Again {
+                of: of.clone(),
+                value: value.clone(),
+                known: known.to_vec(),
+            };
+            match of {
+                Of::Chat(id, _) => at(*id, what, &mut all),
+                _ => all.push(Unsent {
+                    project: None,
+                    node: None,
+                    what,
+                }),
+            }
+        }
         // Side questions.
         if let Some((win, text)) = self.btw.typed(cx) {
             at(win as NodeId, What::Question { text, open: true }, &mut all);
@@ -381,6 +398,13 @@ impl Workbench {
             }
             return;
         }
+        if let What::Again { of, value, known } = what {
+            if node.is_none_or(|n| m.has(n)) {
+                let calls = m.name_again(of, value, known);
+                l.send_all(calls);
+            }
+            return;
+        }
         let Some(node) = node else {
             let (
                 What::Draft {
@@ -441,7 +465,7 @@ impl Workbench {
                 l.send_all(calls);
             }
             What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
-            What::Note { .. } | What::Step { .. } => {} // on a card
+            What::Note { .. } | What::Step { .. } | What::Again { .. } => {} // above
             What::Sent {
                 call,
                 request,
@@ -595,6 +619,41 @@ impl Workbench {
             l.model.arm_description();
             l.model.prompt.set(&text);
         });
+    }
+
+    /// Only the windows `ids` stay: what stands in the "Add a step" line of another waits for its
+    /// return (another workspace was opened, a tab was closed).
+    pub(super) fn keep_steps(&mut self, ids: &HashSet<WinId>, cx: &App) {
+        let gone = |id: &WinId| !ids.contains(id);
+        for (&win, &(project, view)) in self.kept.cards.iter().filter(|(id, _)| gone(id)) {
+            if let Some(text) = self
+                .windows
+                .get(&win)
+                .and_then(|w| w.read(cx).step_typed(cx))
+            {
+                self.kept.steps.push(Unsent {
+                    project: Some(project),
+                    node: None,
+                    what: What::Step { view, text },
+                });
+                self.kept.changed = true;
+            }
+        }
+        self.kept.cards.retain(|id, _| !gone(id));
+        let Source::Live(l) = &self.source else {
+            return;
+        };
+        let m = &l.model;
+        for w in &self.scene.windows {
+            if matches!(w.body, Body::Progress { .. })
+                && !self.kept.cards.contains_key(&w.id)
+                && let Some(project) = m.current_project()
+                && let Some(id) = crate::viewer::view_of_win(w.id)
+                && let Some(v) = m.views.iter().find(|v| v.id == id)
+            {
+                self.kept.cards.insert(w.id, (project.into(), v.into()));
+            }
+        }
     }
 
     fn steps_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
