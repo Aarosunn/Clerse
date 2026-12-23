@@ -530,8 +530,14 @@ fn agents_need(live: &Live) -> bool {
     live.woken.is_some() || live.session.agents_open()
 }
 
-/// Gives a parked session to the turn that asked for it.
-fn give(app: &Arc<App>, whose: Parked, live: Live, back: oneshot::Sender<Live>) {
+/// Gives a parked session to the turn that asked for it. Not one that has ended with a reply of its own
+/// still to be stored: that turn starts a process, and the reply gets its place.
+fn give(app: &Arc<App>, whose: Parked, mut live: Live, back: oneshot::Sender<Live>) {
+    if live.woken.is_some() && live.session.has_exited() {
+        drop(back);
+        park(app, whose, live);
+        return;
+    }
     if let Err(live) = back.send(live) {
         // The turn that asked was stopped meanwhile: it stays for the next one.
         park(app, whose, live);
@@ -621,7 +627,10 @@ async fn watch(
                 Ok(_) | Err(NoPlace::Busy | NoPlace::Failed(_)) => {
                     // Not read meanwhile: what the CLI says is for who gets the session.
                     match tokio::time::timeout(TAKE_WAIT, &mut asked).await {
-                        Ok(Ok(back)) => return give(&app, whose, live, back),
+                        Ok(Ok(back)) => {
+                            live.woken = Some(woke);
+                            return give(&app, whose, live, back);
+                        }
                         Ok(Err(_)) => break,
                         Err(_) => (live.woken, apart) = (Some(woke), true),
                     }

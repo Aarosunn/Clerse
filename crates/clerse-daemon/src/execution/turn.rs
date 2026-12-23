@@ -337,6 +337,7 @@ impl Turn {
                 session.kill();
                 self.ended(&mut session).await;
                 let mut over = self.live(session);
+                reports::owe(&self.app, &over);
                 drop(over.session);
                 over.agents.settle(&self.app, AgentStatus::Stopped);
                 if *origin == Origin::New && self.retry.is_some() {

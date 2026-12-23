@@ -767,6 +767,32 @@ async fn a_stop_while_a_report_is_stored_is_not_forgotten_when_that_fails() {
     assert!(nodes.iter().all(|n| !n.content.woken));
 }
 
+/// The CLI has written its report and ended, and the report waits to be stored: the window's next turn
+/// does not get that session, and the report still gets its reply.
+#[tokio::test(start_paused = true)]
+async fn a_report_of_a_cli_that_has_ended_outlives_the_next_turn() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let Script { says, .. } = parked(&app, tip, 1);
+    app.store.refuse_replies();
+    says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+    says.send(DriverEvent::Text("it is done".into())).unwrap();
+    says.send(turn_end()).unwrap();
+    drop(says);
+    tokio::time::sleep(STORE_AGAIN / 2).await;
+    app.store.take_replies();
+    let slot = app.claim_turn(Some(message), 1).unwrap();
+    let wanted = setup(PermissionMode::Auto);
+    let taken = Pool::take_wait(&app, tip, Some(message), &wanted).await;
+    assert!(taken.is_none());
+    tokio::time::sleep(STORE_AGAIN * 2).await;
+    drop(slot);
+    let nodes = app.store.list_visible_nodes(1).unwrap();
+    let woken = nodes.iter().find(|n| n.content.woken).unwrap();
+    let reply = nodes.iter().find(|n| n.parent_id == Some(woken.id));
+    assert_eq!(reply.unwrap().content.text, "it is done");
+}
+
 /// It comes after the end of the stopped reply that it is about.
 #[tokio::test]
 async fn what_the_user_must_know_of_the_last_reply_is_told_and_kept_there() {
