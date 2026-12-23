@@ -15,23 +15,17 @@ pub(crate) struct ScriptSession {
     pid: Option<u32>,
     stdin: UnboundedSender<String>,
     questions: UnboundedSender<Question>,
-    /// Asks that wait for an answer.
     asks: usize,
-    /// For a process with several sessions.
     pub users: Option<Users>,
     /// A Stop while it asks has to kill it.
     pub deaf_while_it_asks: bool,
-    /// Only the driver knows of an agent in it.
     pub agents_open: bool,
-    /// The CLI is about to tell what an agent found.
     pub report_due: Arc<AtomicBool>,
     /// Killed, it is over only once the other end is dropped.
     pub dies: Option<oneshot::Receiver<()>>,
-    /// What it still says once it is killed.
     last: VecDeque<DriverEvent>,
-    /// What became of what it left running, and whether that is over ([`ScriptSession::leaving`]).
+    /// What became of what it left running, and whether that is over.
     left: (Vec<BackgroundLine>, bool),
-    /// Alive as long as the session: see [`Script::open`].
     _alive: Arc<()>,
 }
 
@@ -73,7 +67,6 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
 }
 
 impl ScriptSession {
-    /// Asked to end what it left running, it says `line`, and with `over` none of it goes on.
     pub(crate) fn leaving(mut self, line: BackgroundLine, over: bool) -> Self {
         self.left = (vec![line], over);
         self
@@ -81,7 +74,6 @@ impl ScriptSession {
 }
 
 impl Script {
-    /// Somebody still has the session (dropping it is what kills a real one).
     pub(crate) fn open(&self) -> bool {
         self.alive.strong_count() > 0
     }

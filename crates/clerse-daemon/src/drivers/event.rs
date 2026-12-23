@@ -1,8 +1,5 @@
-//! What a driver tells the daemon while a CLI works, in the same words for every CLI.
-//!
-//! "In a turn" starts when a message is sent, not when the CLI says that a turn began, or with
-//! [`DriverEvent::Woken`]. What a CLI does outside a turn is only [`DriverEvent::OwnTurn`] or
-//! [`DriverEvent::SelfTurn`]: its text, tools and asks belong to no node.
+//! What a driver tells the daemon, in the same words for every CLI. A turn starts when its message
+//! is sent, or with [`DriverEvent::Woken`].
 
 use clerse_protocol::{
     Allow, EndReason, FilePatch, RuleSource, ShellStatus, TaskStatus, ToolKind, ToolStop,
@@ -12,72 +9,62 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// No catch-all where these are read: a new one must be decided about everywhere.
 #[derive(Debug, PartialEq)]
 pub(crate) enum DriverEvent {
-    /// The CLI's id of the conversation. Can come again in every turn.
+    /// Can come again in every turn.
     Opened {
         session_id: String,
     },
-    /// The model that answers; the driver has decided which of the CLI's lines counts.
     Model(String),
-    /// A new piece of text begins.
     TextStart,
     Text(String),
     Thinking(String),
-    /// A piece of text or thinking is whole (a moment to save). Also ends an open thought.
+    /// A piece of text or thinking is whole.
     BlockEnd,
-    /// The CLI summarises the chat to make room, or has.
     Compaction(Compacting),
-    /// So many tokens fill the context window after the last call to the model.
+    /// Tokens in the context window after the last call to the model.
     Filled(u64),
     ToolStart(ToolStart),
-    /// A piece of a running call's output. [`Self::ToolEnd`] has what is kept of it.
+    /// [`Self::ToolEnd`] has what is kept of it.
     ToolOutput {
         id: String,
         text: String,
     },
     ToolEnd(ToolEnd),
-    /// The CLI waits for the user's decision.
     Ask(Ask),
-    /// The CLI takes no answer to this ask any more. Not said of an ask that was answered: a yes it
-    /// did not hear is [`Self::YesNotSaid`].
+    /// The CLI takes no answer to this ask any more. Not said of one that was answered.
     AskGone(AskId),
     /// The bridge said yes to this ask, and the CLI never heard it.
     YesNotSaid {
         ask: AskId,
-        /// It was told no instead. Else it took the ask back, or asks something else by now.
+        /// It was told no instead.
         told_no: bool,
         why: String,
     },
-    /// Something about an agent the reply started.
     Agent(AgentLine),
     Commands(CommandsLine),
-    /// The CLI's list of steps: always the whole list, and empty when it has none any more.
+    /// The CLI's list of steps, always whole.
     Plan(Vec<PlanStep>),
-    /// The account's usage windows that this report names.
     Limits(Vec<UsageWindow>),
-    /// How full the context window is. `None`: the CLI has answered, but not with that.
+    /// `None`: the CLI has answered, but not with that.
     Context(Option<ContextNow>),
     /// The conversation can be forked here. The last one before a completed end counts.
     ResumeAt(String),
     /// Exactly one for each message sent, and for each [`Self::Woken`] outside a turn, unless the
     /// process ends first.
     TurnEnd(TurnEnd),
-    /// The CLI has started a turn by itself that must not be interrupted: what follows is that turn,
-    /// a reply like any other. In a turn of ours that the CLI has not begun with, it is told as the
-    /// start of that one and ends with [`Self::OwnTurn`].
+    /// The CLI has started a turn by itself, which becomes a reply. If a message of ours waits, it
+    /// is told as the start of its turn and ends with [`Self::OwnTurn`].
     Woken(Woke),
     /// The CLI does something nobody sent for, and its driver cannot hold it.
     SelfTurn,
-    /// The CLI had started a turn by itself, and its driver has ended it; or there was nothing in it, or it
-    /// did not come though it was due. What it cost, if known.
+    /// A turn that the CLI had started by itself is over, or did not come though it was due.
     OwnTurn {
         cost: Option<f64>,
     },
     /// Something the CLI leaves running when a turn ends. Can come at any time.
     Background(BackgroundLine),
-    /// A word of the CLI, or of its driver, that is no part of the reply: for the log.
+    /// For the log.
     Warning(String),
     /// What the user must know of the last reply, and what came too late for it.
     Notice(String),
@@ -86,7 +73,7 @@ pub(crate) enum DriverEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Compacting {
     Began,
-    /// The model goes on from a summary. Can come twice for one: the sizes with the second.
+    /// Can come twice for one: the sizes with the second.
     Done {
         before: Option<u64>,
         after: Option<u64>,
@@ -94,30 +81,24 @@ pub(crate) enum Compacting {
     Failed,
 }
 
-/// What made the CLI start a turn by itself.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Woke {
-    /// This task in the background ended.
     Task {
-        /// It is a command, not an agent.
         shell: bool,
-        /// The CLI's few words for it.
         title: String,
         failed: bool,
     },
     Unknown,
 }
 
-/// What is said of a task in the background, by the CLI's id for it.
 #[derive(Debug, PartialEq)]
 pub(crate) enum BackgroundLine {
-    /// `shell`: it is a command; its tool call, and the CLI's few words for it.
+    /// `shell`: its tool call, and the CLI's few words for it.
     Started {
         task: String,
         shell: Option<(String, String)>,
     },
-    /// Where its output goes. `ours`: the driver writes that file for a CLI that has none; whoever
-    /// is told removes it when the task is over.
+    /// `ours`: the driver writes that file; whoever is told removes it when the task is over.
     Output {
         task: String,
         path: PathBuf,
@@ -126,12 +107,12 @@ pub(crate) enum BackgroundLine {
     /// Exactly one for each start, unless the process ends first.
     Ended {
         task: String,
-        /// `Done`, `Failed` or `Stopped`; `Unknown` if the CLI only says that it is gone.
+        /// `Unknown`: the CLI only says that it is gone.
         status: ShellStatus,
         exit_code: Option<i32>,
         output: Option<PathBuf>,
     },
-    /// The user wanted it ended, and the CLI could not: it still runs, or may.
+    /// It still runs, or may.
     NotEnded { task: String, why: String },
     /// It ended in the turn that runs, and the model knows.
     Told { task: String },
@@ -151,15 +132,14 @@ pub(crate) struct ToolEnd {
     pub id: String,
     pub output: String,
     pub is_error: bool,
-    /// A Stop ended it, not the call itself. `is_error` is true then.
+    /// `is_error` is true then.
     pub stopped: Option<ToolStop>,
-    /// What an edit has changed. Empty if it was not made.
+    /// Empty if the edit was not made.
     pub files: Vec<FilePatch>,
 }
 
-/// Names one ask in this run of the daemon. Ours, because each CLI process numbers its own from the
-/// start: two chats could ask under the same id. The driver alone knows which of the CLI's it is.
-/// A later ask is greater.
+/// One ask in this run of the daemon. Each CLI process numbers its own from the start, so two chats
+/// could ask under the same id. A later one is greater.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct AskId(u64);
 
@@ -179,7 +159,6 @@ impl std::fmt::Display for AskId {
 #[derive(Debug, PartialEq)]
 pub(crate) struct Ask {
     pub id: AskId,
-    /// The tool call it is about, if any.
     pub tool_id: Option<String>,
     /// The CLI's id of the agent that asks; `None`: the reply itself.
     pub agent: Option<String>,
@@ -190,18 +169,17 @@ pub(crate) struct Ask {
     pub files: Vec<FilePatch>,
     /// Where an edit moves files to, which `files` has no place for.
     pub moves_to: Vec<String>,
-    /// What else an allow covers, one line each: the user sees every one of them.
+    /// What else an allow covers: the user sees every line.
     pub details: Vec<String>,
     pub description: Option<String>,
     pub reason: Option<String>,
     /// As in [`clerse_protocol::PermissionRequest`].
     pub ask_rule: Option<RuleSource>,
-    /// What the CLI takes for an answer.
     pub allow: Allow,
 }
 
-/// How a line of [`Ask::details`] begins that says how far an "always" reaches. No line that has a
-/// CLI's or a model's words begins with them.
+/// How a line of [`Ask::details`] begins that says how far an "always" reaches. None with a CLI's
+/// or a model's words begins so.
 pub(crate) const ALWAYS_COVERS: &str = "\"always\" covers ";
 
 impl Ask {
@@ -224,57 +202,50 @@ pub(crate) struct PlanStep {
 pub(crate) struct ContextNow {
     pub used: u64,
     pub max: u64,
-    /// The whole answer, for the details it may hold.
     pub raw: Value,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct TurnEnd {
     pub end: End,
-    /// The CLI's final text (of a failed turn: its error).
+    /// Of a failed turn: its error.
     pub text: String,
     pub session_id: Option<String>,
-    /// Token counts, in Claude's words.
+    /// In Claude's words.
     pub usage: Value,
     /// Tool calls the CLI itself refused.
     pub denied: usize,
-    /// What this turn cost, by the CLI's own count.
+    /// By the CLI's own count.
     pub cost_turn: Option<f64>,
-    /// What the session has cost so far.
     pub cost_session: Option<f64>,
     /// A [`DriverEvent::Context`] for this turn is still to come.
     pub context_follows: bool,
-    /// The CLI never got the message. What was told before this is of turns of its own.
+    /// The CLI never got the message.
     pub unsent: bool,
 }
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum End {
     Completed,
-    /// By `Session::interrupt`: what was said and done until then has been told.
     Interrupted,
     Failed {
         reason: EndReason,
         api_status: Option<u16>,
         message: String,
     },
-    /// The conversation to go on with is gone, and nothing was said or done yet: the same message
-    /// can be sent to a new one.
+    /// The conversation to go on with is gone, and nothing was said or done yet.
     SessionGone,
 }
 
-/// The slash commands a CLI has.
 #[derive(Debug, PartialEq)]
 pub(crate) enum CommandsLine {
-    /// All names, without a word about them.
+    /// All names.
     Names {
         commands: Vec<String>,
-        /// Those that are skills.
         skills: Vec<String>,
         /// Those that work in a terminal only.
         terminal: Vec<String>,
     },
-    /// What some of them do.
     About(Vec<CommandMeta>),
 }
 
@@ -285,8 +256,6 @@ pub(crate) struct CommandMeta {
     pub argument_hint: Option<String>,
 }
 
-/// What a CLI says about the agents a reply started. The one place with Claude's shape: its lines,
-/// as plain data.
 #[derive(Debug, PartialEq)]
 pub(crate) enum AgentLine {
     Started(TaskStartedLine),
@@ -306,7 +275,6 @@ pub(crate) enum AgentLine {
     Result(SubagentResultLine),
 }
 
-/// An agent's own words. As for a reply, a whole message is a start, its text and an end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Said {
     /// The task it was given, word for word.
@@ -315,7 +283,6 @@ pub(crate) enum Said {
     Text(String),
     Thinking(String),
     BlockEnd,
-    /// A piece of a running call's output.
     ToolOutput {
         id: String,
         text: String,
@@ -341,9 +308,7 @@ pub(crate) struct SubagentToolResultLine {
     pub tool_use_id: String,
     pub content: String,
     pub is_error: bool,
-    /// As [`ToolEnd::stopped`].
     pub stopped: Option<ToolStop>,
-    /// As [`ToolEnd::files`].
     pub files: Vec<FilePatch>,
 }
 

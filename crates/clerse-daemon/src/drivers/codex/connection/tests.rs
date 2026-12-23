@@ -1,5 +1,3 @@
-//! Tests of the connection against a played `codex app-server`.
-
 use super::super::session::Session;
 use super::super::translate::Event;
 use super::super::wire::Granted;
@@ -15,7 +13,6 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
-/// What Codex waits for, and the end of a turn, count also when their line is too long.
 #[tokio::test]
 async fn a_huge_line_is_not_lost_when_it_matters() {
     let mut codex = play(Limits::default(), 8);
@@ -28,7 +25,6 @@ async fn a_huge_line_is_not_lost_when_it_matters() {
         r#"{{"method":"turn/completed","params":{{"threadId":"t","turn":{{"id":"x","items":["{long}"]}}}}}}"#
     );
     let lines = [ask, text, end].join("\n");
-    // In small parts, as a pipe brings it.
     let (mut stdin, stdout) = tokio::io::duplex(64);
     let read = link::read_lines(stdout, 200, codex.connection.shared.clone());
     let write = async move { stdin.write_all(lines.as_bytes()).await.unwrap() };
@@ -45,7 +41,6 @@ async fn a_huge_line_is_not_lost_when_it_matters() {
     assert!(codex.connection.shared.state().turns.is_empty());
 }
 
-/// A connection whose Codex is played by the test.
 pub(in super::super) struct Played {
     pub connection: Arc<Connection>,
     lines: Lines,
@@ -74,7 +69,6 @@ impl Played {
         self.connection.shared.receive(line.as_bytes()).await;
     }
 
-    /// A notification or request of `thread`.
     pub async fn tells(&self, method: &str, thread: &str, mut params: Value) {
         params["threadId"] = json!(thread);
         self.says(json!({ "method": method, "params": params }))
@@ -93,20 +87,17 @@ impl Played {
         serde_json::from_str(&line.unwrap()).unwrap()
     }
 
-    /// Reads the yes that `answer` sends: until then it does not count as said.
     async fn hears(&mut self, answer: impl Future<Output = Result<(), Error>>) -> Value {
         let (said, heard) = tokio::join!(answer, self.sent());
         assert_eq!(said, Ok(()));
         heard
     }
 
-    /// The next line that went out beside the queue.
     pub async fn beside(&mut self) -> Value {
         let line = timeout(SOON, self.refused.recv()).await.expect("a line");
         serde_json::from_str(&line.unwrap()).unwrap()
     }
 
-    /// Takes the next request, checks it and answers it.
     pub async fn serves(&mut self, method: &str, reply: Value) -> Value {
         let sent = self.sent().await;
         assert_eq!(sent["method"], method, "{sent}");
@@ -124,8 +115,8 @@ impl Played {
             .unwrap()
     }
 
-    /// Opens a new thread, and returns what was sent for it, but for the looks at the config
-    /// and the MCP servers. `settings`: what Codex reports after a change (`null`: nothing).
+    /// Returns what was sent for it, but for the looks at the config and the MCP servers.
+    /// `settings`: what Codex reports after a change (`null`: nothing).
     async fn opens_as(
         &mut self,
         thread: &str,
@@ -162,7 +153,6 @@ impl Played {
                 lines.push(json!({ "method": method, "params": params }));
             }
             if sent["method"] == "thread/start" && access != Access::Aside {
-                // What it may do before it gets its access must not reach the chat.
                 let settings = settings_of(Access::Aside);
                 let params = json!({ "threadId": thread, "threadSettings": settings });
                 let method = "thread/settings/updated";
@@ -178,13 +168,11 @@ impl Played {
         }
     }
 
-    /// Nothing is sent for a while.
     pub async fn is_quiet(&mut self) {
         let line = timeout(Duration::from_millis(50), self.lines.recv()).await;
         assert!(line.is_err(), "{line:?}");
     }
 
-    /// The ids refused so far.
     pub fn refusals(&mut self) -> Vec<Value> {
         std::iter::from_fn(|| self.refused.try_recv().ok())
             .map(|l| serde_json::from_str::<Value>(&l).unwrap())
@@ -198,7 +186,6 @@ pub(in super::super) fn done() -> Value {
     json!({ "result": {} })
 }
 
-/// The settings of a thread in "/p" with these rights.
 pub(in super::super) fn settings_of(access: Access) -> Value {
     let (sandbox, approval) = match access {
         Access::Auto => ("workspaceWrite", "on-request"),
@@ -210,7 +197,6 @@ pub(in super::super) fn settings_of(access: Access) -> Value {
     settings
 }
 
-/// A thread's settings with the rights of `Access::Auto` and this sandbox.
 fn settings(sandbox: Value) -> Value {
     json!({
         "cwd": "/p",
@@ -234,7 +220,6 @@ async fn ask_of(events: &mut ThreadEvents) -> AskNumber {
     }
 }
 
-/// Reads until a turn's end or a message about commands that run on.
 async fn next_end(events: &mut ThreadEvents) -> Message {
     loop {
         let routed = timeout(SOON, events.next()).await.expect("a message");
@@ -289,7 +274,6 @@ async fn stopped_turn(codex: &mut Played) -> ThreadEvents {
     events
 }
 
-/// The terminals of the next `n` commands that are ended.
 async fn terminated(codex: &mut Played, n: usize) -> Vec<String> {
     let mut ended = Vec::new();
     for _ in 0..n {
@@ -314,7 +298,6 @@ async fn a_stop_ends_the_turns_commands_and_no_other() {
     let page = json!({ "data": [entry("approved", "9")], "nextCursor": null });
     let asked = codex.serves(list, json!({ "result": page })).await;
     assert_eq!(asked["cursor"], "c");
-    // The first is refused, which says nothing about the other.
     let refusal = json!({ "error": { "code": -32600, "message": "no such terminal" } });
     let first = codex.serves(terminate, refusal).await;
     let ended_one = json!({ "result": { "terminated": true } });
@@ -322,17 +305,13 @@ async fn a_stop_ends_the_turns_commands_and_no_other() {
     let mut ended = [first, second].map(|p| p["processId"].as_str().unwrap().to_owned());
     ended.sort();
     assert_eq!(ended, ["2", "9"]);
-    codex.is_quiet().await; // nothing else is ended
-    // With its chat goes what still runs: the older one, and the one that was not ended.
+    codex.is_quiet().await;
     drop(events);
     assert_eq!(terminated(&mut codex, 2).await, ["1", "2"]);
-    // Now Codex may unload it.
     codex.serves("thread/unsubscribe", done()).await;
     codex.is_quiet().await;
 }
 
-/// Nobody would see it any more. A subagent's too, and one of a turn that ends by itself just
-/// when its chat is closed.
 #[tokio::test]
 async fn a_command_left_running_ends_with_its_chat() {
     let mut codex = play(Limits::default(), 8);
@@ -357,7 +336,6 @@ async fn a_command_left_running_ends_with_its_chat() {
     let connection = codex.connection.clone();
     drop(events);
     connection.outlive_commands("t");
-    // The Stop of the running turn goes out at the same time.
     let mut ended = Vec::new();
     for _ in 0..3 {
         let sent = codex.sent().await;
@@ -373,7 +351,6 @@ async fn a_command_left_running_ends_with_its_chat() {
     codex.tells("turn/completed", "t", end).await;
     assert_eq!(terminated(&mut codex, 1).await, ["4"]);
     codex.serves("thread/unsubscribe", done()).await;
-    // Nothing keeps the process now.
     let only = async {
         while Arc::strong_count(&connection) > 2 {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -402,7 +379,6 @@ async fn one_command_is_ended_and_no_other() {
         terminated(&mut codex, 1).await
     });
     assert_eq!((asked, ended), (Ok(()), vec!["9".to_owned()]));
-    // One that Codex does not list: there is nothing to end.
     let (asked, _) = tokio::join!(
         connection.end_command("t", "gone"),
         codex.serves(list, json!({ "result": page }))
@@ -494,14 +470,12 @@ async fn the_chat_hears_of_commands_that_a_stop_did_not_end() {
     }
     let end = turn("x", "interrupted");
     codex.tells("turn/completed", "t", end).await;
-    // A list of another shape.
     codex.serves(list, json!({ "result": [] })).await;
     let refusal = json!({ "error": { "code": REFUSED, "message": "no" } });
     let done = |ended: bool| json!({ "result": { "terminated": ended } });
     codex.serves(terminate, refusal.clone()).await;
     codex.serves(terminate, done(false)).await;
     codex.serves(terminate, done(true)).await;
-    // This one reports its own end before Codex refuses.
     let over = command("late", Some("4"));
     codex.tells("item/completed", "t", over).await;
     codex.serves(terminate, refusal).await;
@@ -527,7 +501,6 @@ async fn a_reply_of_another_shape_is_an_empty_list() {
     }
 }
 
-/// The commands that a stop of `x` ends, after `messages`.
 async fn ended_by_a_stop(messages: &[(&str, Value)], end: Value) -> Vec<String> {
     let mut codex = play(Limits::default(), 8);
     let _events = codex.opens("t").await;
@@ -555,17 +528,14 @@ async fn a_stop_finds_the_commands_of_its_turn_however_it_was_announced() {
     let run = || ("item/started", command("c", Some("1")));
     let stopped = || turn("x", "interrupted");
     let ended = ["1"];
-    // Before its turn's start; with the start told twice; with an id we cannot read.
     let early = [run(), start(json!("x"))];
     assert_eq!(ended_by_a_stop(&early, stopped()).await, ended);
     let twice = [start(json!("x")), run(), start(json!("x"))];
     assert_eq!(ended_by_a_stop(&twice, stopped()).await, ended);
     let unread = [start(json!("x")), run(), start(json!(1))];
     assert_eq!(ended_by_a_stop(&unread, stopped()).await, ended);
-    // An end we cannot read, after we asked for the stop.
     let plain = [start(json!("x")), run()];
     assert_eq!(ended_by_a_stop(&plain, json!({})).await, ended);
-    // One of an earlier turn, whose end was lost, is not this turn's.
     let older = [start(json!("w")), run(), start(json!("x"))];
     assert!(ended_by_a_stop(&older, stopped()).await.is_empty());
 }
@@ -583,14 +553,12 @@ async fn an_end_with_an_id_we_cannot_read_ends_the_running_turn() {
     codex.tells("turn/completed", "t", unreadable).await;
     assert_eq!(codex.refusals(), [json!(1)]);
     assert!(codex.connection.shared.state().turns.is_empty());
-    // So does the start of the next turn, if the end was lost.
     codex.tells("turn/started", "t", turn("y", "")).await;
     codex.asks(2, "t").await;
     codex.tells("turn/started", "t", turn("z", "")).await;
     assert_eq!(codex.refusals(), [json!(2)]);
 }
 
-/// "Always allow", or anything else that answers without looking, must not get past this.
 #[tokio::test]
 async fn an_edit_that_was_not_shown_cannot_be_allowed() {
     let edit = |diff: Value| {
@@ -604,7 +572,6 @@ async fn an_edit_that_was_not_shown_cannot_be_allowed() {
         (Some(good.clone()), None, true),
         (None, None, false),
         (Some(json!({})), None, false),
-        // It changed after the user had seen it: another ask.
         (Some(good), Some(updated), false),
     ] {
         let mut codex = play(Limits::default(), 8);
@@ -667,7 +634,6 @@ fn stuck_chats_together_leave_time_for_a_stop() {
     let limits = Limits::default();
     let begin = Instant::now();
     let mut patience = Patience::new(limits.stall);
-    // One chat after the other is stuck; between them the reader works for a moment.
     let (mut now, mut held) = (begin, Duration::ZERO);
     while now - begin < limits.stop {
         let wait = patience.left(limits.stall, now).min(limits.stall);
@@ -677,7 +643,6 @@ fn stuck_chats_together_leave_time_for_a_stop() {
         now += Duration::from_millis(10);
     }
     assert!(held < limits.stop * 7 / 10, "{held:?}");
-    // After a quiet time all of it is back, and not more.
     now += Duration::from_secs(3600);
     assert_eq!(patience.left(limits.stall, now), limits.stall * 2);
 }
@@ -756,7 +721,6 @@ async fn an_old_card_cannot_answer_another_ask() {
     let sent = (second.hears(connection.answer("b", new, &Answer::Allow))).await;
     assert_eq!(connection.answer("b", new, &Answer::Deny).await, gone);
     assert_eq!(sent, json!({ "id": 0, "result": { "decision": "accept" } }));
-    // Codex confirms with its own id; the chat hears which ask that was.
     let resolved = json!({ "requestId": 0 });
     second.tells("serverRequest/resolved", "b", resolved).await;
     let gone = timeout(SOON, b.next()).await.unwrap().unwrap();
@@ -770,13 +734,11 @@ async fn a_reopened_chat_gets_the_asks_of_its_old_subagents() {
     let started = activity("c1", "started");
     codex.tells("item/started", "t", started).await;
     drop(events);
-    // Nobody is there to ask.
     codex.asks(1, "c1").await;
     assert_eq!(codex.refusals(), [json!(1)]);
     let mut events = codex.opens("t").await;
     codex.asks(2, "c1").await;
     ask_of(&mut events).await;
-    // One from before a restart, which the parent writes to.
     let written_to = activity("c2", "interacted");
     codex.tells("item/completed", "t", written_to).await;
     codex.asks(3, "c2").await;
@@ -784,7 +746,6 @@ async fn a_reopened_chat_gets_the_asks_of_its_old_subagents() {
     assert!(codex.refusals().is_empty());
 }
 
-/// A Stop while the thread opens: nobody waits for the reply any more, and Codex has the thread.
 #[tokio::test]
 async fn a_thread_that_opens_after_its_chat_gave_up_is_unloaded() {
     let options = ThreadOptions {
@@ -823,7 +784,6 @@ async fn a_thread_that_opens_after_its_chat_gave_up_is_unloaded() {
             .await;
         let left = codex.serves("thread/unsubscribe", done()).await;
         assert_eq!(left, json!({ "threadId": "t" }));
-        // A late reply about a thread that a chat has takes it from nobody.
         let other = json!({ "thread": { "id": "other" } });
         codex.says(json!({ "id": 999, "result": other })).await;
         codex.is_quiet().await;
@@ -848,7 +808,6 @@ async fn a_closed_chats_turn_is_interrupted() {
     stopped.sort_by_key(|(thread, _)| thread.to_string());
     let expected = [("c", "y"), ("t", "x")].map(|(t, u)| (json!(t), json!(u)));
     assert_eq!(stopped, expected);
-    // Its messages must still come until all of it is over: they end its commands.
     let run = command("i", Some("1"));
     codex.tells("item/started", "c", run).await;
     let end = turn("x", "interrupted");
@@ -890,7 +849,6 @@ async fn what_a_chat_leaves_unread_is_limited_in_bytes() {
     let codex = play(limits.clone(), 8);
     let (slot, mut inbox) = inbox(&limits);
     let link = &codex.connection.shared.link;
-    // One longer than all of the room gets in alone.
     for bytes in [400, 600, 5000] {
         link.reads(bytes);
         assert!(slot.deliver(bytes, link).await);
@@ -919,7 +877,6 @@ async fn a_turn_that_starts_after_its_chat_closed_is_interrupted() {
         effort: None,
         access: None,
     };
-    // Codex does not answer in time, but it can still do it.
     let started = codex.connection.start_turn(&message).await;
     assert!(
         matches!(started, Err(Error::TimedOut { .. })),
@@ -958,11 +915,9 @@ async fn children_stop_with_their_parent() {
         codex.tells("turn/completed", "t", turn("x", end)).await;
         let stopped = codex.serves("turn/interrupt", done()).await;
         assert_eq!(stopped, json!({ "threadId": "works", "turnId": "y" }));
-        // Asked for before the parent's end, and started after it.
         codex.tells("turn/started", "late", turn("z", "")).await;
         let stopped = codex.serves("turn/interrupt", done()).await;
         assert_eq!(stopped, json!({ "threadId": "late", "turnId": "z" }));
-        // Nothing else is stopped, and the thread stays loaded for the next message.
         codex.is_quiet().await;
     }
 }
@@ -1003,7 +958,6 @@ async fn a_thread_with_other_rights_is_given_up_before_anything_is_sent() {
         (still_closed, "sandbox"),
         (open, "network"),
         (json!({}), "sandbox"),
-        // Codex says yes, and never which rights the thread has.
         (Value::Null, "in time"),
     ] {
         let mut codex = play(limits.clone(), 8);
@@ -1028,7 +982,6 @@ async fn an_ask_is_never_lost() {
     let mut events = codex.opens("t").await;
     codex.asks(1, "t").await;
     let ask = ask_of(&mut events).await;
-    // Codex does not read: the answer fails, and the ask stays open.
     let shared = codex.connection.shared.clone();
     shared.link.send(json!({ "id": "full" })).await.unwrap();
     let answered = codex.connection.answer("t", ask, &Answer::Allow).await;
@@ -1043,24 +996,20 @@ async fn an_ask_is_never_lost() {
     let heard = codex.hears(connection.answer("t", ask, &Answer::Allow));
     assert_eq!(heard.await["id"], 1);
 
-    // One we cannot read.
     let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
     let line = format!(r#"{{"method":"x","id":3,"params":{deep}}}"#);
     shared.receive(line.as_bytes()).await;
     assert_eq!(codex.refusals(), [json!(3)]);
-    // One that is open when its turn ends, but not the answered one.
     codex.asks(4, "t").await;
     codex
         .tells("turn/completed", "t", turn("x", "completed"))
         .await;
     assert_eq!(codex.refusals(), [json!(4)]);
-    // And one that is open when the chat closes.
     codex.asks(5, "t").await;
     drop(events);
     assert_eq!(codex.refusals(), [json!(5)]);
 }
 
-/// With one place it waits for that, with more it waits in the queue.
 #[tokio::test]
 async fn a_yes_that_waited_does_not_follow_a_stop() {
     for places in [1, 8] {
@@ -1092,7 +1041,6 @@ async fn a_yes_after_a_stop(places: usize) {
         assert_eq!(codex.sent().await["id"], "full");
         let (late, ()) = tokio::join!(timeout(SOON, yes), codex.is_quiet());
         assert_eq!(late.unwrap(), Err(Error::AskGone), "from {from}");
-        // A no does no harm.
         let no = connection.answer("t", ask, &Answer::Deny).await;
         assert_eq!(no, Ok(()));
         assert_eq!(codex.sent().await["id"], id);
@@ -1112,7 +1060,6 @@ async fn two_asks_with_one_id_are_both_refused() {
     assert_eq!(gone.message, Message::AskGone(first));
     let late = codex.connection.answer("t", first, &Answer::Allow).await;
     assert_eq!(late, Err(Error::AskGone));
-    // The id is free again, and so is that of an answered one.
     codex.asks(5, "t").await;
     let next = ask_of(&mut events).await;
     let no = codex.connection.answer("t", next, &Answer::Deny).await;

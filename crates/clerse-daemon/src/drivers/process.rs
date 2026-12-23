@@ -1,6 +1,3 @@
-//! What every driver's child process shares: which inherited variables it never sees, how its lines
-//! are read, and that nothing of it outlives its owner.
-
 pub mod guard;
 
 use std::collections::{HashMap, HashSet};
@@ -9,21 +6,16 @@ use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
 
-/// What is kept of a process's stderr, for the message when it dies.
 pub(crate) const STDERR_TAIL_BYTES: usize = 2048;
-/// A longer line is skipped, not kept in memory. Command output comes whole at a command's end.
 pub(crate) const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
-/// What is kept of a skipped line's end, where its id can be.
 pub(crate) const LINE_END_BYTES: usize = 256;
 
-/// What carries or picks a login: `claude` must find its own (keychain / its config), never
-/// inherit one from us. The names below the first four are in the 2.1.354 binary; what each does
-/// was not tested. The settings folder is not here: the driver sets or removes it per account.
+/// What carries or picks a login (CLAUDE.md, hard rules). The names from
+/// `ANTHROPIC_FEDERATION_RULE_ID` on are in the 2.1.354 binary.
 pub(crate) const SCRUBBED_ENV: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
-    // Any header of a request, so also one with a login.
     "ANTHROPIC_CUSTOM_HEADERS",
     "ANTHROPIC_FEDERATION_RULE_ID",
     "ANTHROPIC_IDENTITY_TOKEN_FILE",
@@ -32,7 +24,7 @@ pub(crate) const SCRUBBED_ENV: &[&str] = &[
     "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
     "CLAUDE_SECURESTORAGE_CONFIG_DIR",
 ];
-/// Also dropped by prefix. `CLERSE_*` keeps the agent (and its Bash) from finding our socket.
+/// `CLERSE_*` keeps the agent and its commands from finding our socket.
 const SCRUBBED_ENV_PREFIXES: &[&str] = &[
     "CLAUDE_CODE_API_KEY_",
     "CLAUDE_CODE_GATEWAY_TOKEN_",
@@ -41,8 +33,6 @@ const SCRUBBED_ENV_PREFIXES: &[&str] = &[
     "CLERSE_",
 ];
 
-/// Removes from `cmd` what `claude` must never inherit from this process: [`SCRUBBED_ENV`] and
-/// every variable starting with one of [`SCRUBBED_ENV_PREFIXES`].
 pub(crate) fn scrub_inherited_env(cmd: &mut Command) {
     scrub_env(cmd, std::env::vars_os().map(|(k, _)| k));
 }
@@ -59,36 +49,22 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
     }
 }
 
-/// A child process and everything it started, all killed when this is dropped (turn end, cancel, panic,
-/// eviction, shutdown). Its process group is not enough: `claude` runs each command in a session of its
-/// own (measured 2026-12-22), so its descendants are looked up, by parent, right before the kill: once
-/// their parent is dead nothing says whose they were. A process that has left the tree by then
-/// (`setsid x &`, whose shell has ended) is not found and lives on.
-///
-/// The child has to be the leader of its own group (`process_group(0)`). Where there is no `/proc`
-/// (macOS: `rows` and `row` below would ask libproc), only the group is killed.
-///
-/// They are stopped before they are killed. If the daemon itself dies, then or at any other time, the
-/// [`guard`] sees to them.
-///
-/// Keep it before the [`tokio::process::Child`] in a struct: that one kills the child when dropped, and
-/// this one must come first.
+/// A child, the leader of its process group, and everything it started; dropped, it kills them all.
+/// `claude` runs each command in a session of its own, so the group is not enough: the others are
+/// found by parent, which only works while that one lives. Without `/proc` only the group is
+/// killed. Keep it before the [`tokio::process::Child`] in a struct: that kills the child when
+/// dropped, and this must come first.
 pub(crate) struct KillTree {
     root: Option<Proc>,
-    /// Its descendants when it was last looked at: they are ended too if the child is dead by the time
-    /// of the kill.
+    /// They are ended too if the child is dead by the time of the kill.
     seen: Vec<Proc>,
-    /// The next look, and how long after it the one after that comes.
     look: Option<(Instant, Duration)>,
 }
 
-/// The first look after a command may have started or ended.
 const FIRST_LOOK: Duration = Duration::from_millis(100);
-/// Each later one waits longer, as a command may wait before it starts. The last is after 34 s.
 const LOOK_FACTOR: u32 = 4;
 const LAST_WAIT: Duration = Duration::from_secs(30);
 
-/// A process that cannot be mistaken for a later one with the same id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Proc {
     pid: i32,
@@ -99,15 +75,13 @@ struct Proc {
 struct Row {
     proc: Proc,
     parent: i32,
-    /// It has ended, and nobody has asked how: what it started has another parent already.
+    /// Not reaped yet: what it started has another parent already.
     ended: bool,
 }
 
-/// How often the tree is looked at again for what was started meanwhile.
 const LOOKS: usize = 10;
 
 impl KillTree {
-    /// Of a child that was just started, and not waited for yet: its id is still its own.
     pub(crate) fn new(child: &Child) -> Self {
         let root = child.id().map(|pid| {
             let pid = pid as i32;
@@ -122,7 +96,6 @@ impl KillTree {
         tree
     }
 
-    /// For the guard, which was told of it.
     fn of(root: Proc, seen: Vec<Proc>) -> Self {
         Self {
             root: Some(root),
@@ -131,13 +104,11 @@ impl KillTree {
         }
     }
 
-    /// Remembers what runs in it now, for a child that may end before it is killed. What has left the
-    /// tree since the last time is forgotten, unless it left because the child is dead.
+    /// Remembers what runs in it now, for a child that may end before it is killed.
     pub(crate) fn note(&mut self) {
         let mut known = self.known();
         let mut below = descendants(&known, &rows());
         if self.known() != known {
-            // The child died while we looked: what it had started is no longer below it.
             known = self.known();
             below = descendants(&known, &rows());
         }
@@ -149,13 +120,11 @@ impl KillTree {
         }
     }
 
-    /// A command may start or end about now: [`Self::note`] is due a few times ([`Self::look_at`]).
-    /// It is known from the first time its shell is seen: what that starts later is found by it.
     pub(crate) fn expect_change(&mut self) {
         self.look = Some((Instant::now() + FIRST_LOOK, FIRST_LOOK * LOOK_FACTOR));
     }
 
-    /// When whoever owns this has to call [`Self::look`]. `None`: nothing has changed for a while.
+    /// When its owner has to call [`Self::look`].
     pub(crate) fn look_at(&self) -> Option<Instant> {
         self.look.map(|(at, _)| at)
     }
@@ -167,7 +136,6 @@ impl KillTree {
             .map(|(_, wait)| (Instant::now() + wait, wait * LOOK_FACTOR));
     }
 
-    /// Where a search for the whole tree begins.
     fn known(&self) -> Vec<Proc> {
         match self.root {
             Some(root) if root.runs() => vec![root],
@@ -182,8 +150,7 @@ impl KillTree {
     }
 
     /// The whole tree, stopped, so that nobody in it starts another one, or ends and frees its id,
-    /// while the rest is looked up. The guard knows each before it is stopped; without a guard none is
-    /// stopped.
+    /// while the rest is looked up. The guard knows each before it is stopped.
     fn stop(&self) -> Vec<Proc> {
         let mut tree = self.known();
         if !tree.iter().any(Proc::runs) {
@@ -197,7 +164,6 @@ impl KillTree {
         stop(&tree, &tree);
         for _ in 0..LOOKS {
             let mut new = descendants(&tree, &rows());
-            // More than before if the child has died since: see `note`.
             let known = self.known().into_iter();
             let more: Vec<_> = known
                 .filter(|p| !tree.contains(p) && !new.contains(p))
@@ -212,18 +178,16 @@ impl KillTree {
         tree
     }
 
-    /// What was noted and `more` are in this tree. False: nobody ends them if this process dies.
+    /// False: nobody ends them if this process dies.
     fn tell_guard(&self, more: &[Proc], ending: bool) -> bool {
         let others = [&self.seen, more].concat();
         (self.root).is_some_and(|root| guard::knows(root, &others, ending))
     }
 
-    /// For the guard: whether the child may be there. Where that is not known: yes.
     fn may_run(&self) -> bool {
         (self.root).is_some_and(|root| root.started.is_none() || root.runs())
     }
 
-    /// The child is reaped and its group killed: nothing is left to do.
     pub(crate) fn forget(&mut self) {
         if let Some(root) = self.root.take() {
             guard::gone(root);
@@ -231,8 +195,8 @@ impl KillTree {
         (self.seen, self.look) = (vec![], None);
     }
 
-    /// To the child's group, which outlives it as long as somebody is in it. Not if the id went to
-    /// another process: then the group was empty.
+    /// The group outlives the child as long as somebody is in it. If the id went to another
+    /// process, it was empty.
     fn signal_group(&self, signal: i32) {
         let Some(root) = self.root else { return };
         if row(root.pid).is_some_and(|now| root.started.is_some() && now.proc != root) {
@@ -259,7 +223,6 @@ impl Proc {
         self.started.is_some() && row(self.pid).is_some_and(|now| now.proc == *self && !now.ended)
     }
 
-    /// Only if it is still the process that was looked up.
     fn signal(&self, signal: i32) {
         if self.lives() {
             // SAFETY: a plain system call; a process that has just ended gives ESRCH.
@@ -268,7 +231,6 @@ impl Proc {
     }
 }
 
-/// What the processes of `tree` that still live have started, directly or not, and is not in it.
 fn descendants(tree: &[Proc], rows: &[Row]) -> Vec<Proc> {
     let mut parents: HashSet<i32> = (rows.iter())
         .filter(|r| tree.contains(&r.proc))
@@ -288,17 +250,14 @@ fn descendants(tree: &[Proc], rows: &[Row]) -> Vec<Proc> {
     }
 }
 
-/// What each process uses in bytes, with everything it started: commands and MCP servers count, though
-/// they are in groups of their own. As PSS: memory that several share counts once in all, where RSS
-/// counts it in each. A process that cannot be read is missing, always so without `/proc` (macOS).
-/// Reads `/proc`: not for a task that must not wait.
+/// Bytes used by each process and all it started, as PSS: RSS counts shared memory in each. One
+/// that cannot be read is missing. Reads `/proc`: not for a task that must not wait.
 pub(crate) fn memory(pids: &[u32]) -> HashMap<u32, u64> {
     let all = rows();
     let of = |pid: u32| {
         let root = row(pid as i32)?.proc;
         let own = pss(root.pid)?;
         let below = descendants(&[root], &all);
-        // One that has just ended uses nothing.
         Some(own + below.iter().filter_map(|p| pss(p.pid)).sum::<u64>())
     };
     pids.iter().filter_map(|&p| Some((p, of(p)?))).collect()
@@ -309,7 +268,6 @@ fn pss(pid: i32) -> Option<u64> {
     parse_pss(&std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?)
 }
 
-/// The line `Pss:    1234 kB`; others start alike (`Pss_Anon:`).
 #[cfg(target_os = "linux")]
 fn parse_pss(rollup: &str) -> Option<u64> {
     let line = rollup.lines().find_map(|l| l.strip_prefix("Pss:"))?;
@@ -322,7 +280,6 @@ fn pss(_pid: i32) -> Option<u64> {
     None
 }
 
-/// Every process there is.
 #[cfg(target_os = "linux")]
 fn rows() -> Vec<Row> {
     let Ok(dir) = std::fs::read_dir("/proc") else {
@@ -339,7 +296,7 @@ fn row(pid: i32) -> Option<Row> {
     parse_stat(pid, &String::from_utf8_lossy(&stat))
 }
 
-/// `pid (name) state parent …`, the start as the 22nd. The name can hold anything, `)` too.
+/// proc_pid_stat(5): the name can hold anything, `)` too; the start is field 22.
 #[cfg(target_os = "linux")]
 fn parse_stat(pid: i32, stat: &str) -> Option<Row> {
     let mut rest = stat[stat.rfind(')')? + 1..].split_ascii_whitespace();
@@ -364,7 +321,6 @@ fn row(_pid: i32) -> Option<Row> {
     None
 }
 
-/// Aborts the task when dropped, so nothing we spawn outlives the owner that created it.
 pub(crate) struct AbortOnDrop<T = ()>(pub(crate) JoinHandle<T>);
 impl<T> Drop for AbortOnDrop<T> {
     fn drop(&mut self) {
@@ -375,7 +331,7 @@ impl<T> Drop for AbortOnDrop<T> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Read {
     Whole,
-    /// The output ended without a line end: what a dying process was saying.
+    /// The output ended without a line end.
     Last,
     /// With its last [`LINE_END_BYTES`].
     TooLong {
@@ -384,7 +340,7 @@ pub(crate) enum Read {
     End,
 }
 
-/// Reads one line into `line`, without its end. Of a line over `max` bytes only the start is kept.
+/// Without its line end. Of a line over `max` bytes only the start is kept.
 pub(crate) async fn read_line(
     from: &mut (impl AsyncBufRead + Unpin),
     line: &mut Vec<u8>,
@@ -447,8 +403,6 @@ mod tests {
         use super::super::*;
         use std::time::Duration;
 
-        /// A child that starts `sleep`s in sessions of their own, one of them two steps down, and says
-        /// their ids; then it does `then`.
         async fn child(then: &str) -> (Child, Vec<Proc>) {
             use tokio::io::{AsyncBufReadExt, BufReader};
             let script = format!(
@@ -498,7 +452,6 @@ mod tests {
             other.wait().unwrap();
         }
 
-        /// It ended by itself, and its commands have another parent by now.
         #[tokio::test]
         async fn what_was_noted_ends_although_the_child_is_dead() {
             let (mut child, started) = child("wait").await;
@@ -510,13 +463,11 @@ mod tests {
             all_gone(&started).await;
         }
 
-        /// `setsid x &` of a command: noted while its shell ran, and nobody's by the time of the kill.
         #[tokio::test]
         async fn what_left_the_tree_after_it_was_noted_lives_on() {
             let (mut child, started) = child("wait").await;
             let mut tree = KillTree::new(&child);
             tree.note();
-            // The shell with a `sleep` below it ends: that has another parent then.
             let below = |of: &Proc| {
                 let child = |p: &&Proc| row(p.pid).unwrap().parent == of.pid;
                 started.iter().find(child).copied()
@@ -536,7 +487,6 @@ mod tests {
             left.signal(libc::SIGKILL);
         }
 
-        /// A look reads all of `/proc`: only around a change, and never without end.
         #[tokio::test(start_paused = true)]
         async fn a_change_is_followed_by_a_few_looks() {
             let (child, _started) = child("wait").await;
@@ -553,7 +503,6 @@ mod tests {
             assert_eq!(tree.seen.len(), 3);
         }
 
-        /// The daemon dies: its end of the pipe closes, and nothing else happens.
         #[tokio::test]
         async fn the_guard_ends_what_a_dead_daemon_left_and_nobody_else() {
             let root = |child: &Child| row(child.id().unwrap() as i32).unwrap().proc;
@@ -561,7 +510,6 @@ mod tests {
                 pid: p.pid,
                 started: p.started.map(|t| t - 1),
             };
-            // Neither minds that its input closes. Of the second it knows ids that had another owner.
             let (mut hangs, below) = child("wait").await;
             let (mut other, others) = child("wait").await;
             let mut guard = guard::Guard::new();
@@ -577,7 +525,6 @@ mod tests {
             all_gone(&others).await;
         }
 
-        /// It may have something to write; what it leaves running ends too.
         #[tokio::test]
         async fn a_cli_has_time_to_end_by_itself_after_the_daemon() {
             let (mut ends, below) = child("sleep 0.5; exit 7").await;
@@ -589,7 +536,6 @@ mod tests {
             all_gone(&below).await;
         }
 
-        /// It was killed too, before the daemon: the next word about any tree starts another one.
         #[tokio::test]
         async fn a_new_guard_knows_what_the_last_one_did() {
             let (mut one, below_one) = child("wait").await;
@@ -606,7 +552,6 @@ mod tests {
             assert!(!two.wait().await.unwrap().success());
         }
 
-        /// Their ids went to other processes meanwhile.
         #[tokio::test]
         async fn a_process_with_the_same_id_and_another_start_is_left_alone() {
             let (mut child, started) = child("wait").await;
@@ -638,7 +583,6 @@ mod tests {
             let own = pss(pid as i32).unwrap();
             let below: Vec<_> = started.iter().map(|p| pss(p.pid).unwrap()).collect();
             assert!(below.iter().all(|b| *b > 0));
-            // Shared pages move a little between two readings.
             assert!(used[&pid] > own + below.iter().sum::<u64>() / 2);
         }
 
@@ -658,7 +602,6 @@ mod tests {
         }
     }
 
-    /// On made-up environments (changing our own would race other tests).
     #[test]
     fn inherited_login_variables_are_removed() {
         let gone = [
@@ -680,7 +623,6 @@ mod tests {
             "CLERSE_SOCKET",
             "CLERSE_TRANSCRIPTS_DIR",
         ];
-        // The user's network and tools, and the folder the driver decides on.
         let kept = [
             "ANTHROPIC_BASE_URL",
             "HTTPS_PROXY",

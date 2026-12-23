@@ -40,7 +40,6 @@ fn app(settings: &[(&str, u64)]) -> (tempfile::TempDir, Arc<App>) {
 
 const GB: u64 = 1 << 30;
 
-/// What the test says each process uses.
 type Sizes = Arc<Mutex<HashMap<u32, u64>>>;
 
 fn sized(settings: &[(&str, u64)], sizes: &[(u32, u64)]) -> (tempfile::TempDir, Arc<App>, Sizes) {
@@ -55,7 +54,6 @@ fn sized(settings: &[(&str, u64)], sizes: &[(u32, u64)]) -> (tempfile::TempDir, 
     (dir, app, sizes)
 }
 
-/// Longer than between two looks.
 async fn a_look_later() {
     tokio::time::sleep(Duration::from_secs(LOOK_SECS + 1)).await;
 }
@@ -70,7 +68,6 @@ fn live(app: &Arc<App>, session: script::ScriptSession) -> Live {
     }
 }
 
-/// A session of process `pid`, parked under `tip`.
 fn parked(app: &Arc<App>, tip: NodeId, pid: u32) -> Script {
     let (session, script) = script::session(pid);
     let whose = Parked {
@@ -83,7 +80,6 @@ fn parked(app: &Arc<App>, tip: NodeId, pid: u32) -> Script {
     script
 }
 
-/// A stored chat: its message and the reply.
 fn chat(app: &App) -> (NodeId, NodeId) {
     let project = app.store.add_project("/p", "p").unwrap().id;
     let node = |parent, role| {
@@ -99,7 +95,6 @@ fn tips(app: &App) -> Vec<NodeId> {
     app.live.list().into_iter().map(|(_, tip, _)| tip).collect()
 }
 
-/// Lets the pool's tasks do what they have to.
 async fn until(what: impl Fn() -> bool) {
     let done = async {
         while !what() {
@@ -129,7 +124,6 @@ async fn a_parked_session_comes_back_only_for_its_node_and_a_setup_that_fits() {
     assert!(!script.open());
 }
 
-/// The turn that asked was stopped just when the session was on its way to it.
 #[tokio::test]
 async fn a_session_nobody_receives_is_over_with_its_agents() {
     let (_dir, app) = app(&[]);
@@ -162,7 +156,6 @@ async fn a_session_nobody_receives_is_over_with_its_agents() {
         let mut asked = std::pin::pin!(Pool::take(&app, reply, true, &auto));
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(asked.as_mut().poll(&mut cx).is_pending());
-        // One task: the pool's runs only while this one waits, and then hands it over.
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
@@ -214,7 +207,7 @@ async fn the_limits_of_a_login_the_account_no_longer_has_are_not_kept() {
     account.config_dir = Some("/x/other".into());
     app.store.save_account(&account).unwrap();
     script.says.send(limits()).unwrap();
-    script.says.send(DriverEvent::SelfTurn).unwrap(); // both were read once this ends it
+    script.says.send(DriverEvent::SelfTurn).unwrap();
     until(|| tips(&app).is_empty()).await;
     assert_eq!(app.store.usage_limits().unwrap(), []);
 }
@@ -248,7 +241,7 @@ async fn sessions_of_one_process_count_once_and_end_together() {
     let (_dir, app, sizes) = sized(&[], &[(10, 3 * GB), (20, GB)]);
     let old = parked(&app, 1, 10);
     let other = parked(&app, 2, 20);
-    let new = parked(&app, 3, 10); // so process 10 was used last
+    let new = parked(&app, 3, 10);
     a_look_later().await;
     assert_eq!(tips(&app), [1, 2, 3], "4 GB, not 7");
 
@@ -387,7 +380,6 @@ async fn a_turn_waits_for_the_session_of_one_that_settles() {
     drop(settling);
     assert!(waits.await.unwrap(), "it goes on in that session");
 
-    // One that settles without parking (it was killed) is not waited for any longer.
     let settling = Pool::settling(&app, 6);
     let waits = {
         let app = app.clone();
@@ -416,7 +408,6 @@ fn asks_for(task: &str) -> DriverEvent {
     })
 }
 
-/// The user changed the model meanwhile, so the window's turn runs in another process.
 #[tokio::test]
 async fn deny_and_stop_tells_an_idle_session_no_and_stops_no_turn_of_another() {
     let (_dir, app) = app(&[]);
@@ -453,7 +444,6 @@ async fn a_process_that_runs_something_is_given_to_its_own_window_only() {
     let _idle = parked(&app, tip, 1);
     assert!((Pool::take_wait(&app, tip, Some(branch), &auto).await).is_some());
 
-    // Only its driver knows of the agent in it.
     let (mut session, _script) = script::session(1);
     session.agents_open = true;
     let whose = Parked {
@@ -467,7 +457,6 @@ async fn a_process_that_runs_something_is_given_to_its_own_window_only() {
 }
 
 fn started(task: &str) -> DriverEvent {
-    // An agent: it keeps its process as a shell does, and has no record of its own here.
     DriverEvent::Background(BackgroundLine::Started {
         task: task.into(),
         shell: None,
@@ -546,8 +535,6 @@ async fn an_agent_only_the_driver_knows_of_keeps_its_process() {
     assert!(script.open() && tips(&app) == [1]);
 }
 
-/// A Stop where no turn runs: agents that do not end in time end with their process. One in another
-/// window, or that only runs a shell, goes on.
 #[tokio::test(start_paused = true)]
 async fn agents_that_do_not_stop_end_with_their_process() {
     let (_dir, app) = app(&[]);
@@ -575,8 +562,6 @@ async fn agents_that_do_not_stop_end_with_their_process() {
     assert!(scripts[1].stdin.try_recv().is_err() && scripts[2].stdin.try_recv().is_err());
 }
 
-/// Between an agent's end and the turn with its report nothing else runs: an update would stop the
-/// daemon there.
 #[tokio::test(start_paused = true)]
 async fn a_report_that_is_due_counts_as_work() {
     let (_dir, app) = app(&[]);
@@ -591,7 +576,6 @@ async fn a_report_that_is_due_counts_as_work() {
     };
     park(&app, whose, live(&app, session));
     until(|| app.work().agents == 1).await;
-    // It did not come, or came and is over.
     due.store(false, Ordering::SeqCst);
     let said = DriverEvent::OwnTurn { cost: None };
     script.says.send(said).unwrap();
@@ -606,7 +590,6 @@ async fn a_report_that_is_due_counts_as_work() {
 #[tokio::test(start_paused = true)]
 async fn the_budget_applies_when_the_last_task_ends() {
     let (_dir, app) = app(&[("live_memory_mb", 0)]);
-    // Parked while it runs something, as after a turn that left it.
     let (session, script) = script::session(1);
     let mut running = Running::new(&app, 1);
     for ev in [started("a"), started("b")] {
@@ -634,7 +617,6 @@ async fn the_budget_applies_when_the_last_task_ends() {
     assert!(tips(&app).is_empty());
 }
 
-/// The CLI starts a turn as one of ours begins in the window: ours gets the session if it takes it,
 /// else the CLI's reply is a branch. Whether or not the message of ours is stored by then.
 #[tokio::test(start_paused = true)]
 async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session() {
@@ -882,8 +864,6 @@ async fn a_retired_session_takes_no_turn_and_ends_with_its_last_task() {
     until(|| !script.open() && tips(&app).is_empty()).await;
 }
 
-/// The process has the folder's hooks, and the user has said "no" to them meanwhile: it may end what
-/// it does, and begins nothing.
 #[tokio::test(start_paused = true)]
 async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
     use crate::features::folder;
@@ -972,7 +952,6 @@ fn turn_end() -> DriverEvent {
     })
 }
 
-/// The CLI of account 1, which cannot be started, and its idle session.
 fn account_with_session() -> (tempfile::TempDir, Arc<App>, Script) {
     let (dir, app) = app(&[]);
     let gone = dir.path().join("no-claude");
@@ -1018,7 +997,6 @@ async fn an_idle_session_that_does_not_say_the_limits_leaves_the_old_ones() {
     assert_eq!(now[0].windows, before[0].windows);
     assert_eq!(now[0].received_at, before[0].received_at);
     assert!(script.open(), "the session stays");
-    // The next report is as good as an answer.
     usage::record(&app, &cli, five_hours(0.4));
     assert!(!app.store.usage_limits().unwrap()[0].refresh_failed);
 }

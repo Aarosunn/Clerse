@@ -1,11 +1,6 @@
-//! The part of the Agent Client Protocol we use, as types. Pure: bytes in, values out.
-//!
-//! Defensive by design: a method, update or field we do not know is ignored, and a field with an
-//! unexpected shape becomes its default, so that a new agent can never make us lose the end of a
-//! turn. Only the ids that say where a message belongs are required.
-//!
-//! Asks are the exception: what the user must see before allowing is [`Shown`], which remembers
-//! that it could not be read, and then the ask can only be denied.
+//! The part of the Agent Client Protocol we use. A field with an unexpected shape becomes its
+//! default, so that a new agent can never make us lose the end of a turn. What the user must see
+//! before allowing is [`Shown`]: an ask that could not be read can only be denied.
 
 use crate::drivers::rpc::command::version_in;
 use crate::drivers::rpc::link::Error;
@@ -19,22 +14,18 @@ use std::path::PathBuf;
 pub use crate::drivers::rpc::event::{Answer, PlanStep, SlashCommand, Status, Tokens};
 pub use crate::drivers::rpc::message::{RequestId, RpcError, Shown};
 
-/// The protocol version we speak.
 pub(super) const VERSION: i64 = 1;
 /// "Resource not found": the session does not exist any more.
 const SESSION_GONE: i64 = -32002;
 /// "Authentication required".
 pub(super) const SIGNED_OUT: i64 = -32000;
 
-/// One line from the agent.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
-    /// The answer to one of our requests.
     Reply {
         id: RequestId,
         result: Result<Value, RpcError>,
     },
-    /// The agent waits until this is answered.
     Request {
         id: RequestId,
         request: AgentRequest,
@@ -45,7 +36,6 @@ pub enum Incoming {
     },
     /// The agent waits for an answer to something we could not read.
     Unreadable(RequestId),
-    /// Known not to matter, unknown, or broken.
     Ignored,
 }
 
@@ -56,7 +46,6 @@ pub fn parse_line(line: &[u8]) -> Incoming {
             request: AgentRequest::parse(method, params),
         },
         Line::Reply { id, result } => Incoming::Reply { id, result },
-        // It can be the end of a turn, which must not get lost.
         Line::Notification { method, params } if method == "session/update" => {
             update(params).unwrap_or(Incoming::Ignored)
         }
@@ -65,13 +54,12 @@ pub fn parse_line(line: &[u8]) -> Incoming {
     }
 }
 
-/// What a line was of which only the `start` and the `end` were kept.
 pub(super) fn parse_unread(start: &[u8], end: &[u8]) -> Incoming {
     unread_line(message::unread(start, end), start)
 }
 
-/// What still counts of a message that cannot be read: the agent waits for an answer, a prompt has
-/// its reply (the turn would never end without it), or something changed in a session.
+/// The agent waits for an answer, a prompt has its reply (the turn would never end without it), or
+/// something changed in a session.
 fn unread_line(line: Line, start: &[u8]) -> Incoming {
     match line {
         Line::UnreadRequest(id) => Incoming::Unreadable(id),
@@ -91,22 +79,18 @@ fn unread_line(line: Line, start: &[u8]) -> Incoming {
     }
 }
 
-/// Is this the agent's word for a session it does not have (any more)?
 pub fn is_session_gone(error: &Error) -> bool {
     matches!(error, Error::Refused { error, .. } if error.code == SESSION_GONE)
 }
 
-/// Must the user sign in first, in a terminal?
 pub fn is_signed_out(error: &Error) -> bool {
     matches!(error, Error::Refused { error, .. } if error.code == SIGNED_OUT)
 }
 
-/// What happened in a session.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     Text(Chunk),
     Thought(Chunk),
-    /// A new tool call.
     ToolCall(ToolChange),
     ToolChanged(ToolChange),
     Plan(Vec<PlanStep>),
@@ -118,14 +102,13 @@ pub enum Update {
         used: u64,
         size: Option<u64>,
         /// What the turn has used so far (agy's own addition). `None`: this only says how full the
-        /// session is, which also comes when it is opened.
+        /// session is.
         turn: Option<Tokens>,
     },
     /// It can have changed what a tool call is about to do.
     Unreadable,
 }
 
-/// A piece of a message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chunk {
     /// The same for all pieces of a message. A fork can start after it.
@@ -176,7 +159,6 @@ fn update(mut params: Value) -> Option<Incoming> {
     Some(Incoming::Update { session_id, update })
 }
 
-/// The entries of a list that can be read.
 fn entries<T: DeserializeOwned>(list: Value) -> impl Iterator<Item = T> {
     let list = match list {
         Value::Array(list) => list,
@@ -192,7 +174,7 @@ fn chunk(update: &Value) -> Chunk {
     }
 }
 
-/// A content block as text; what is not text is named.
+/// What is not text is named.
 fn block_text(block: &Value) -> String {
     let text = |v: &Value| v.as_str().map(str::to_owned);
     text(&block["text"])
@@ -204,7 +186,7 @@ fn block_text(block: &Value) -> String {
         })
 }
 
-/// What a message says about a tool call: only what is new. A list replaces the earlier one.
+/// Only what is new. A list replaces the earlier one.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolChange {
@@ -220,7 +202,7 @@ pub struct ToolChange {
     pub content: Shown<Vec<ToolContent>>,
     #[serde(default)]
     pub locations: Shown<Vec<Location>>,
-    /// Any JSON; `null` is "not said".
+    /// `null` is "not said".
     #[serde(default)]
     pub raw_input: Value,
     #[serde(default)]
@@ -295,12 +277,11 @@ impl<'de> Deserialize<'de> for ToolContent {
     }
 }
 
-/// Something the agent waits for. Nothing in this module answers one by itself.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AgentRequest {
     Permission(Box<PermissionAsk>),
     Form(FormAsk),
-    /// A request we do not serve: a file, a terminal, or a page to open.
+    /// A file, a terminal, or a page to open.
     Unsupported {
         method: String,
     },
@@ -328,8 +309,7 @@ struct PermissionOption {
 }
 
 impl PermissionAsk {
-    /// The only option of this kind; `None` also if there are several, because then they differ in
-    /// something we do not show.
+    /// `None` also if there are several, because then they differ in something we do not show.
     fn only(&self, kind: &str) -> Option<&PermissionOption> {
         let mut of_kind = self.options.iter().filter(|o| o.kind == kind);
         of_kind.next().filter(|_| of_kind.next().is_none())
@@ -341,7 +321,7 @@ impl PermissionAsk {
     }
 }
 
-/// The agent asks the user to fill in a form: its questions, or those of an MCP server.
+/// Its questions, or those of an MCP server.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormAsk {
@@ -385,8 +365,7 @@ pub struct FieldOption {
     pub label: String,
 }
 
-/// The fields of a form's JSON schema, the required ones first and in their order (a JSON object
-/// has none).
+/// The required ones first and in their order (a JSON object has none).
 fn read_fields<'de, D: Deserializer<'de>>(d: D) -> Result<Shown<Vec<Field>>, D::Error> {
     let schema = Value::deserialize(d)?;
     let properties = match &schema {
@@ -471,7 +450,7 @@ fn field_options(of: &Value) -> Option<Vec<FieldOption>> {
 }
 
 impl Field {
-    /// The JSON value for what the user picked or typed; `None`: it does not fit.
+    /// `None`: it does not fit.
     fn value(&self, given: &[String]) -> Option<Value> {
         let one = || match given {
             [one] => Some(one.as_str()),
@@ -506,7 +485,6 @@ impl Field {
     }
 }
 
-/// The options shown for a yes-or-no field.
 pub(super) const YES: &str = "Yes";
 pub(super) const NO: &str = "No";
 
@@ -520,7 +498,7 @@ impl FormAsk {
         }
     }
 
-    /// The form filled in; `None` if an answer does not fit or a required one is missing.
+    /// `None` if an answer does not fit or a required one is missing.
     fn content(&self, choices: &BTreeMap<String, Vec<String>>) -> Option<Value> {
         let Shown::Is(fields) = &self.fields else {
             return None;
@@ -568,7 +546,7 @@ impl AgentRequest {
         }
     }
 
-    /// Can [`Answer::Allow`] be sent? The translator also knows what the tool call said before.
+    /// The translator also knows what the tool call said before.
     pub fn can_allow(&self) -> bool {
         match self {
             Self::Permission(a) => a.only("allow_once").is_some() && a.tool_call.readable(),
@@ -577,13 +555,13 @@ impl AgentRequest {
         }
     }
 
-    /// The `result` to send for `answer`; `None` if this request cannot take it.
+    /// `None` if this request cannot take it.
     pub fn result(&self, answer: &Answer) -> Option<Value> {
         let selected = |option: &PermissionOption| json!({ "outcome": { "outcome": "selected", "optionId": option.option_id } });
         match (self, answer) {
             (_, Answer::Allow) if !self.can_allow() => None,
             (Self::Permission(a), Answer::Allow) => a.only("allow_once").map(selected),
-            // Any option of the kind says no; "always" is a rule in the agent, which we never make.
+            // "always" is a rule in the agent, which we never make.
             (Self::Permission(a), Answer::Deny) => Some(
                 (a.options.iter().find(|o| o.kind == "reject_once"))
                     .map_or_else(|| self.cancelled(), selected),
@@ -596,7 +574,7 @@ impl AgentRequest {
         }
     }
 
-    /// The `result` that says nobody decided, because the turn was stopped.
+    /// Nobody decided, because the turn was stopped.
     pub fn cancelled(&self) -> Value {
         match self {
             Self::Form(_) => json!({ "action": "cancel" }),
@@ -605,13 +583,12 @@ impl AgentRequest {
     }
 }
 
-/// What a session may do without asking. There is no Bypass: agy has it only as a flag of the
-/// process, which we never pass.
+/// There is no Bypass: agy has it only as a flag of the process, which we never pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     /// Edits in the project, and commands in agy's sandbox; it asks for the rest.
     Auto,
-    /// agy's `default`: asks before edits and commands. Its own settings can still allow some.
+    /// Asks before edits and commands. agy's own settings can still allow some.
     Ask,
 }
 
@@ -623,8 +600,8 @@ impl Access {
         }
     }
 
-    /// May a session that was opened for this run in `mode`? A stricter one is fine: agy has no
-    /// Auto without its sandbox, for example. A mode we do not know is not.
+    /// A stricter one is fine: agy has no Auto without its sandbox, for example. A mode we do not
+    /// know is not.
     pub fn covers(self, mode: &str) -> bool {
         mode == self.mode() || mode == ASK_MODE || mode == "plan"
     }
@@ -632,7 +609,6 @@ impl Access {
 
 pub(super) const ASK_MODE: &str = "default";
 
-/// The settings of a session, as the agent reports them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Settings {
     /// `None`: the agent has no modes, or did not say.
@@ -640,13 +616,12 @@ pub struct Settings {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub models: Vec<Model>,
-    /// The efforts of the current model.
+    /// Of the current model.
     pub efforts: Vec<Choice>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
-    /// What [`SessionOptions::model`] takes.
     pub id: String,
     pub name: String,
     /// Empty: it has no choice of effort, or the agent did not say.
@@ -661,7 +636,6 @@ pub struct Choice {
     pub name: String,
 }
 
-/// A setting that can be changed, by its category in the protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Setting {
     Model,
@@ -681,7 +655,6 @@ impl Setting {
 }
 
 impl Settings {
-    /// Reads them from the reply that opened a session, or that changed one, or from an update.
     pub(super) fn parse(from: &Value) -> Self {
         let option = |setting: Setting| {
             let options = from["configOptions"].as_array().into_iter().flatten();
@@ -708,7 +681,7 @@ impl Settings {
     }
 }
 
-/// The options of a setting, which can come in groups.
+/// They can come in groups.
 fn choices(options: &Value) -> Vec<Choice> {
     (options.as_array().into_iter().flatten())
         .flat_map(|option| match option["options"].as_array() {
@@ -742,8 +715,7 @@ fn with_efforts(models: Vec<Choice>, listed: &Value) -> Vec<Model> {
         .collect()
 }
 
-/// Settings of a session, sent whenever one is opened so that nothing comes from the user's own
-/// agy settings by accident.
+/// Sent whenever one is opened, so that nothing comes from the user's own agy settings.
 #[derive(Debug, Clone)]
 pub struct SessionOptions {
     pub cwd: PathBuf,
@@ -752,19 +724,17 @@ pub struct SessionOptions {
     /// Left out if the model does not have it.
     pub effort: Option<String>,
     pub access: Access,
-    /// MCP servers of ours, beside those the agent has itself.
     pub mcp_servers: Vec<Value>,
 }
 
-/// Which conversation to open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Open {
     New,
     Resume {
         session_id: String,
     },
-    #[allow(dead_code)] // Not used until a real run has shown that agy cuts where we say.
-    /// A copy that ends after the turn with `message_id` (`None`: the whole session).
+    #[allow(dead_code)]
+    /// Ends after the turn with `message_id` (`None`: the whole session).
     Fork {
         session_id: String,
         message_id: Option<String>,
@@ -799,7 +769,7 @@ impl Open {
         (method, params)
     }
 
-    /// The id of the opened session. Only the reply to a resume does not repeat it.
+    /// Only the reply to a resume does not repeat it.
     pub(super) fn opened(&self, reply: &Value) -> Option<String> {
         match (self, reply["sessionId"].as_str()) {
             (_, Some(id)) => Some(id.to_owned()),
@@ -809,21 +779,19 @@ impl Open {
     }
 }
 
-/// A session as the agent opened it, after our settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opened {
     pub session_id: String,
-    /// `settings.mode` is the mode to show: it can be stricter than asked.
+    /// `settings.mode` can be stricter than asked.
     pub settings: Settings,
 }
 
-/// Who answers, and what it can do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
     pub name: String,
     pub version: String,
     pub images: bool,
-    /// Files with their content in the message, PDFs too.
+    /// Files with their content in the message.
     pub embedded: bool,
     pub resume: bool,
     pub fork: bool,
@@ -854,8 +822,8 @@ impl Agent {
         })
     }
 
-    /// Can a fork start after an older turn? That is agy's own addition. An agent that does not
-    /// know it would ignore the field and copy the whole conversation, without a word.
+    /// agy's own addition: an agent that does not know it would ignore the field and copy the whole
+    /// conversation.
     pub fn forks_at_message(&self) -> bool {
         self.fork
             && self.name.starts_with("Antigravity")
@@ -863,18 +831,17 @@ impl Agent {
     }
 }
 
-/// One part of a user message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     Text(String),
-    #[allow(dead_code)] // Pictures are not offered yet (ADR 0035).
+    #[allow(dead_code)]
     /// Base64.
     Image {
         mime: String,
         data: String,
     },
-    #[allow(dead_code)] // As the pictures.
-    /// A file with its content in base64, e.g. a PDF.
+    #[allow(dead_code)]
+    /// Base64, e.g. a PDF.
     File {
         uri: String,
         mime: String,
@@ -902,7 +869,6 @@ pub(super) fn prompt(session_id: &str, input: &[Input]) -> Value {
     json!({ "sessionId": session_id, "prompt": blocks })
 }
 
-/// Why a prompt ended, from its reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
@@ -916,7 +882,6 @@ pub enum StopReason {
     Unknown,
 }
 
-/// The reply to a prompt.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PromptReply {

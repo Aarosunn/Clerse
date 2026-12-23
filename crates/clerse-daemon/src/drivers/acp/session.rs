@@ -1,5 +1,3 @@
-//! One chat on an ACP session: its messages, translated.
-
 use super::connection::{AskNumber, Connection, Error, SessionEnd, SessionEvents};
 use super::translate::{Event, Translator};
 use super::wire::{Answer, Open, Opened, SessionOptions};
@@ -34,11 +32,9 @@ impl Session {
         self.messages.session_id()
     }
 
-    /// Answers an ask of this chat, as [`Connection::answer`] does; `connection` is the one the
-    /// chat was opened on. The only caller of that, because only the translator knows whether the
-    /// user could see all that `Allow` allows: a tool call can say more, or change, after its ask.
-    /// It takes in all that has arrived, and looks now; the returned future looks again when the yes
-    /// is written.
+    /// The only caller of [`Connection::answer`]: only the translator knows whether the user could
+    /// see all that `Allow` allows, and a tool call can change after its ask. Looks now, and once
+    /// more when the yes is written.
     pub fn answer(
         &mut self,
         connection: &Arc<Connection>,
@@ -64,7 +60,7 @@ impl Session {
         }
     }
 
-    /// The next event; after the last one, why there are no more. Cancel safe.
+    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Event, SessionEnd> {
         loop {
             if let Some(event) = self.ready.pop_front() {

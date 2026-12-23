@@ -1,5 +1,3 @@
-//! One line of a JSON-RPC agent. Pure: bytes in, values out.
-
 use crate::drivers::json::mend;
 use serde::de::{DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -10,7 +8,7 @@ use std::fmt;
 pub const NOT_SERVED: i64 = -32601;
 pub const REFUSED: i64 = -32600;
 
-/// Reads any JSON value; one that does not fit `T` becomes `T::default()`.
+/// One that does not fit `T` becomes `T::default()`.
 pub fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     d: D,
 ) -> Result<T, D::Error> {
@@ -49,7 +47,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Shown<T> {
     }
 }
 
-/// The agent's requests and ours count separately; the two kinds of id are never mixed.
+/// The agent's requests and ours count separately.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RequestId {
@@ -63,20 +61,16 @@ pub struct RpcError {
     pub code: i64,
     #[serde(default, deserialize_with = "lenient")]
     pub message: String,
-    /// Free-form details (`null`: none).
     #[serde(default)]
     pub data: Value,
 }
 
-/// One line, before anybody looks at its method.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
-    /// The answer to one of our requests.
     Reply {
         id: RequestId,
         result: Result<Value, RpcError>,
     },
-    /// The agent waits until this is answered.
     Request {
         id: RequestId,
         method: String,
@@ -134,8 +128,8 @@ pub fn read(line: &[u8]) -> Line {
     }
 }
 
-/// What a line was that cannot be read as a whole: nested too deep, or so long that only its
-/// `start` and `end` were kept. The id can stand before the long part (Codex) or after it (agy).
+/// Nested too deep, or so long that only its `start` and `end` were kept. The id can stand before
+/// the long part (Codex) or after it (agy).
 pub fn unread(start: &[u8], end: &[u8]) -> Line {
     #[derive(Default)]
     struct Head {
@@ -173,7 +167,7 @@ pub fn unread(start: &[u8], end: &[u8]) -> Line {
     }
 }
 
-/// The text at `path`, if it stands before the part of `line` that cannot be read. Skips any depth.
+/// If it stands before the part of `line` that cannot be read.
 pub fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
     struct Find<'a> {
         path: &'a [&'a str],
@@ -219,7 +213,7 @@ pub fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
     found
 }
 
-/// The id at the very end of a message: `…,"id":7}`. Only the message itself can close there.
+/// `…,"id":7}`. Only the message itself can close there.
 fn last_id(end: &[u8]) -> Option<RequestId> {
     const KEY: &[u8] = b"\"id\":";
     let end = end.trim_ascii_end().strip_suffix(b"}")?;
@@ -249,7 +243,6 @@ mod tests {
         assert_eq!(read(after.as_bytes()), Line::UnreadRequest(seven()));
         let reply = format!(r#"{{"jsonrpc":"2.0","result":{deep},"id":7}}"#);
         assert_eq!(read(reply.as_bytes()), Line::UnreadReply(seven()));
-        // Only the ends of a huge line were kept.
         let start = br#"{"method":"m","params":{"x":"aaaa"#;
         assert_eq!(
             unread(start, br#"aaaa"},"id":7}"#),
@@ -260,7 +253,6 @@ mod tests {
             unread(start, br#"a"},"id": "a"}"#),
             Line::UnreadRequest(text)
         );
-        // An id inside the params is not the message's.
         assert_eq!(unread(start, br#"aaaa","id":7}}"#), Line::Broken);
     }
 }

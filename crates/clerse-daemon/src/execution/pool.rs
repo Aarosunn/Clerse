@@ -1,22 +1,5 @@
-//! Persistent sessions (ADR 0009).
-//!
-//! A `claude -p --input-format stream-json` process takes a second user message after `result`,
-//! so a turn that continues from the node a session last produced can go on in it instead of
-//! paying a spawn + `--resume` (recorded: `dev/fixtures/claude/multiturn.ndjson`).
-//!
-//! Ownership: an [`AnySession`] is owned by exactly one place. While a turn runs in it, the `Turn`
-//! owns it (so it is neither idle nor evictable). When the turn ends well a task of the [`Pool`]
-//! gets it ([`watch`]), under the assistant node it produced (its "tip"); the next turn from that
-//! node asks the task for it back. That task goes on reading: a CLI can say things while idle, or
-//! end, or start a turn of its own. Dropping a session kills its process (Claude: the whole
-//! group), so eviction, idle timeout and daemon shutdown all just drop it.
-//!
-//! A process that runs something in the background ([`Running::busy`], the one place that says so) is
-//! not idle, though no turn runs in it: it is neither evicted nor counted, its idle time starts when
-//! the last of it ends, and only its own end, "Stop" on a shell or the daemon's end stops that.
-//!
-//! How many stay is a question of memory, not of number: [`keep`] looks at what the idle ones use when
-//! one is parked and every [`LOOK_SECS`], and ends those unused longest until the rest fits.
+//! Sessions kept between turns (ADR 0009). A session has one owner: its `Turn` while one runs, else
+//! its [`watch`] task here. Dropping it kills its process.
 
 use crate::App;
 use crate::control::paths;
@@ -40,20 +23,18 @@ use std::time::Duration;
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
-/// `global/live_memory_mb`: what all idle processes together may use; 0 keeps none.
+/// `global/live_memory_mb`: for all idle processes together; 0 keeps none.
 const DEFAULT_MEMORY_MB: u64 = 4096;
 pub(crate) const MAX_MEMORY_MB: u64 = 1024 * 1024;
-/// `global/live_idle_secs`: an idle process is killed after this (1-86400, default 1 hour).
+/// `global/live_idle_secs`: 1-86400.
 const DEFAULT_IDLE_SECS: u64 = 3600;
-/// How often the memory of the idle ones is looked at: it can grow without a turn.
 const LOOK_SECS: u64 = 60;
-/// How long a turn of the CLI's own waits for the turn that runs in its window to take its session.
+/// How long a turn of the CLI's own waits for its window's turn to take the session.
 const TAKE_WAIT: Duration = Duration::from_secs(1);
 /// How long until a turn of the CLI's own that could not be stored is stored again.
 const STORE_AGAIN: Duration = Duration::from_secs(5);
 
-/// A session and all that goes on in its process beside a turn. In this order: the process dies
-/// before anything of it is said to be over.
+/// In this order: the process dies before anything of it is said to be over.
 pub(crate) struct Live {
     pub session: AnySession,
     pub running: Running,
@@ -63,37 +44,31 @@ pub(crate) struct Live {
     pub woken: Option<Woke>,
 }
 
-/// A parked session, as its [`watch`] task knows it.
 struct Idle {
     id: u64,
     tip: NodeId,
-    /// What its last turn ran with.
     setup: Setup,
-    /// Its process; sessions can share one.
+    /// Sessions can share one.
     pid: Option<u32>,
     /// The sessions of that process, those with a turn too.
     users: Option<Users>,
     busy: Busy,
-    /// See [`agents_need`].
     agents: Arc<AtomicBool>,
     /// No turn goes on in it: it ends once nothing runs in it any more.
     retired: bool,
     /// Asks the task for the session. Dropped unasked, the session is dropped too.
     give_back: oneshot::Sender<oneshot::Sender<Live>>,
-    /// For the session ([`Pool::ask`]).
     questions: mpsc::UnboundedSender<Question>,
-    /// The user stops its agents ([`Pool::stop_agents`]).
     stop: Arc<Notify>,
 }
 
 impl Idle {
-    /// Nothing runs in it.
     fn rests(&self) -> bool {
         !self.busy.is() && !self.agents.load(Ordering::Relaxed)
     }
 }
 
-/// What processes use, in bytes; one that cannot be read is missing.
+/// In bytes; one that cannot be read is missing.
 type Memory = Arc<dyn Fn(&[u32]) -> HashMap<u32, u64> + Send + Sync>;
 
 pub(crate) struct Pool {
@@ -101,14 +76,11 @@ pub(crate) struct Pool {
     idle: Mutex<Vec<Idle>>,
     /// [`keep`] runs. Changed only with `idle` locked.
     kept: AtomicBool,
-    /// Asks [`keep`] to look now.
     look: Notify,
-    /// How long one may be idle, as [`Pool::trim`] last read it.
     idle_for: tokio::sync::watch::Sender<Duration>,
     memory: Memory,
     next_id: AtomicU64,
-    /// Tips whose turn has its result but still holds the session (waiting for the context
-    /// answer, up to 3 s). A turn from such a tip waits for it instead of forking.
+    /// Tips whose turn is over but still holds the session: a turn from there waits for it.
     settling: Mutex<HashSet<NodeId>>,
     changed: Notify,
 }
@@ -128,7 +100,6 @@ impl Default for Pool {
     }
 }
 
-/// Marks `tip` as settling until dropped (after the process was parked or killed).
 pub(crate) struct Settling(Arc<App>, NodeId);
 impl Drop for Settling {
     fn drop(&mut self) {
@@ -156,9 +127,8 @@ impl Pool {
         self.idle.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// [`Self::take`] for a turn in `window`, first waiting for one that is just finishing with that
-    /// session. Another window than `tip`'s gets no process in which something runs: a Stop or a
-    /// failure there could end it, and it belongs to the window that started it.
+    /// Waits for a turn that is just finishing with that session. A window other than `tip`'s gets
+    /// no process in which something runs: a Stop there could end it.
     pub(crate) async fn take_wait(
         app: &App,
         tip: NodeId,
@@ -171,7 +141,7 @@ impl Pool {
         loop {
             let changed = pool.changed.notified();
             tokio::pin!(changed);
-            changed.as_mut().enable(); // before the checks: a change in between must wake us
+            changed.as_mut().enable();
             // Asked before the pool is: a turn parks its session first and then stops settling.
             let settling = pool
                 .settling
@@ -188,10 +158,9 @@ impl Pool {
         }
     }
 
-    /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives; if
-    /// something runs in it, only for the window that is its `own`.
+    /// `own`: it may have something running.
     async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {
-        /// Given up on (a Stop) with the session already on its way, it is over like any other.
+        /// Given up on with the session already on its way, it is over like any other.
         struct Coming<'a>(&'a App, oneshot::Receiver<Live>);
         impl Drop for Coming<'_> {
             fn drop(&mut self) {
@@ -205,7 +174,6 @@ impl Pool {
         let entry = {
             let mut idle = app.live.idle();
             let i = idle.iter().position(|p| {
-                // Asked with the lock that hands it out held: it can have been parked just now.
                 let may = own || p.rests();
                 p.tip == tip && may && !p.retired && drivers::fits(&p.setup, wanted)
             })?;
@@ -214,11 +182,10 @@ impl Pool {
         let (tx, rx) = oneshot::channel();
         let mut coming = Coming(app, rx);
         entry.give_back.send(tx).ok()?;
-        (&mut coming.1).await.ok() // Err: it ended just now
+        (&mut coming.1).await.ok()
     }
 
-    /// The user's Stop in the window `head`, where no turn runs: ends the agents that work in its idle
-    /// sessions, and what these would still have woken the CLI for.
+    /// The user's Stop in the window `head`, where no turn runs.
     pub(crate) fn stop_agents(app: &Arc<App>, head: NodeId) {
         let here = |tip: NodeId| mode::window_head(&app.store, tip).is_ok_and(|h| h == head);
         let settling: Vec<NodeId> = {
@@ -228,7 +195,6 @@ impl Pool {
         };
         app.live.stop_in(here);
         if !settling.is_empty() {
-            // The reply is over, and its session is parked in a moment.
             let app = app.clone();
             app.clone().spawn(async move {
                 app.live.settled().await;
@@ -237,7 +203,6 @@ impl Pool {
         }
     }
 
-    /// Stops the agents of the idle sessions whose tip is `here`.
     fn stop_in(&self, here: impl Fn(NodeId) -> bool) {
         // With the lock held under which a session is taken away: see `watch`.
         for p in self.idle().iter() {
@@ -247,9 +212,8 @@ impl Pool {
         }
     }
 
-    /// Puts `question` to an idle session of `cli`: to the one that produced `tip` if that is given,
-    /// else to the last used one. False: there is none. The session stays where it is, no younger
-    /// than before; if it goes meanwhile, the question is dropped.
+    /// To the idle session of `cli` that produced `tip`, else to the last used one. False: there is
+    /// none. If the session goes meanwhile, the question is dropped.
     pub(crate) fn ask(&self, cli: &Cli, tip: Option<NodeId>, question: Question) -> bool {
         let idle = self.idle();
         let one =
@@ -257,17 +221,15 @@ impl Pool {
         one.is_some_and(|p| p.questions.send(question).is_ok())
     }
 
-    /// Whether the turn of `tip` is over and its process still being asked about the context.
     pub(crate) fn is_settling(&self, tip: NodeId) -> bool {
         (self.settling.lock().unwrap_or_else(|e| e.into_inner())).contains(&tip)
     }
 
-    /// Waits for the turns that are just finishing with their sessions: those are idle then.
     pub(crate) async fn settled(&self) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
-            changed.as_mut().enable(); // before the check, as in `take_wait`
+            changed.as_mut().enable();
             let none = (self.settling.lock().unwrap_or_else(|e| e.into_inner())).is_empty();
             if none {
                 return;
@@ -276,8 +238,6 @@ impl Pool {
         }
     }
 
-    /// Something became idle, or a setting changed. With no budget all idle ones end here; else
-    /// [`keep`] looks what they use. Another time limit counts for those that are idle already.
     pub(crate) fn trim(&self, app: &App) {
         if let Some(set) = idle_for(app) {
             (self.idle_for).send_if_modified(|now| std::mem::replace(now, set) != set);
@@ -289,7 +249,6 @@ impl Pool {
         self.look.notify_one();
     }
 
-    /// Nothing runs in session `id` any more: it was used until now.
     fn used_until_now(&self, id: u64) {
         let mut idle = self.idle();
         if let Some(i) = idle.iter().position(|p| p.id == id) {
@@ -298,8 +257,6 @@ impl Pool {
         }
     }
 
-    /// `(entry_id, tip, purpose)` of every session idle now, so a caller can decide which to evict
-    /// without holding the pool lock across store reads.
     pub(crate) fn list(&self) -> Vec<(u64, NodeId, Purpose)> {
         self.idle()
             .iter()
@@ -307,7 +264,7 @@ impl Pool {
             .collect()
     }
 
-    /// End session `id` if it is still here: at once, or when nothing runs in it any more.
+    /// At once, or when nothing runs in it any more.
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
             let mut idle = self.idle();
@@ -333,7 +290,7 @@ impl Pool {
         drop(ended);
     }
 
-    /// Session `id` is over, or runs a turn. False: it was not here any more.
+    /// False: it was not here any more.
     fn remove(&self, id: u64) -> bool {
         let mut idle = self.idle();
         let was = idle.len();
@@ -345,14 +302,12 @@ impl Pool {
         self.idle().iter().any(|p| p.id == id && p.retired)
     }
 
-    /// Something runs in the background of a process without a turn.
     #[cfg(test)]
     fn any_busy(&self) -> bool {
         self.idle().iter().any(|p| p.busy.is())
     }
 }
 
-/// A process with nothing but idle sessions.
 struct IdleProcess {
     pid: Option<u32>,
     sessions: Vec<u64>,
@@ -380,8 +335,8 @@ fn idle_processes(idle: &[Idle]) -> Vec<IdleProcess> {
     all
 }
 
-/// Takes the processes unused longest out, with all their sessions, until those left use at most
-/// `budget`. One of unknown size frees nothing that is known, so it stays, except when none may.
+/// Takes out the longest unused until the rest uses at most `budget`. One of unknown size stays,
+/// except when none may.
 fn over_budget(idle: &mut Vec<Idle>, budget: u64, used: &HashMap<u32, u64>) -> Vec<Idle> {
     let of = |p: &IdleProcess| p.pid.and_then(|pid| used.get(&pid)).copied().unwrap_or(0);
     let processes = idle_processes(idle);
@@ -397,7 +352,6 @@ fn over_budget(idle: &mut Vec<Idle>, budget: u64, used: &HashMap<u32, u64>) -> V
     cut
 }
 
-/// Ends idle processes until the others fit the budget, for as long as any session is parked.
 async fn keep(app: Arc<App>) {
     let mut unread = HashSet::new();
     loop {
@@ -417,7 +371,7 @@ async fn keep(app: Arc<App>) {
                 }
             }
         }
-        // Meanwhile some may have been taken for a turn, or ended: only what is idle now is counted.
+        // Some may have been taken for a turn meanwhile, or ended.
         let evicted = over_budget(&mut app.live.idle(), budget, &used);
         drop(evicted);
         {
@@ -450,17 +404,14 @@ fn idle_for(app: &App) -> Option<Duration> {
     Some(Duration::from_secs(set.clamp(1, 86_400)))
 }
 
-/// Whose session is parked: where what it says while idle belongs.
 pub(crate) struct Parked {
     pub tip: NodeId,
     pub project_id: ProjectId,
-    /// Root of the tip's chat.
     pub chat_root: NodeId,
     pub setup: Setup,
 }
 
 impl Parked {
-    /// The mode its process runs in.
     pub(crate) fn mode(&self) -> PermissionMode {
         match self.setup.purpose {
             Purpose::Chat { mode } => mode,
@@ -469,8 +420,7 @@ impl Parked {
     }
 }
 
-/// Keep a finished turn's session for the next turn from its node, as far as the budget allows.
-/// Returns its id here.
+/// Returns the session's id here.
 pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
     park_until(app, whose, live, None, false)
 }
@@ -525,7 +475,6 @@ fn park_until(
     id
 }
 
-/// An agent works in it that its driver knows of, or the CLI is about to tell what one has found.
 fn agents_need(live: &Live) -> bool {
     live.woken.is_some() || live.session.agents_open()
 }
@@ -539,14 +488,11 @@ fn give(app: &Arc<App>, whose: Parked, mut live: Live, back: oneshot::Sender<Liv
         return;
     }
     if let Err(live) = back.send(live) {
-        // The turn that asked was stopped meanwhile: it stays for the next one.
+        // The turn that asked was stopped meanwhile.
         park(app, whose, live);
     }
 }
 
-/// Owns a parked session until it is asked for, evicted, idle for longer than `limit`, or over. What its agents
-/// do meanwhile goes into their own chats; they are over with it. A turn the CLI starts by itself, and
-/// that must not be interrupted, becomes a reply of its own.
 async fn watch(
     app: Arc<App>,
     id: u64,
@@ -567,9 +513,9 @@ async fn watch(
     let busy = live.running.busy().clone();
     // Its window's turn had its time to take the session.
     let mut apart = false;
-    // A turn of the CLI's own was interrupted here: when it must have ended.
+    // When the CLI's own turn, interrupted here, must have ended.
     let mut ends_by = None;
-    // The user stopped the agents: when they must be over.
+    // When the agents, stopped by the user, must be over.
     let mut agents_by = None;
     let mut worked = false;
     if let Some(at) = store_at {
@@ -612,7 +558,6 @@ async fn watch(
             if app.live.is_retired(id) {
                 break;
             }
-            // Idle from now on.
             idle_since = Instant::now();
             timer.as_mut().reset(idle_since + *limit.borrow());
             app.live.used_until_now(id);
@@ -624,7 +569,7 @@ async fn watch(
                 // No longer here: somebody asked for it.
                 Ok(place) if app.live.remove(id) => {
                     if stop_pending(&stop) {
-                        place.slot.cancel.notify_one(); // that turn is what there is to stop now
+                        place.slot.cancel.notify_one();
                     }
                     return tell_own_turn(&app, whose, place, woke, live, store_at.is_none());
                 }
@@ -664,7 +609,6 @@ async fn watch(
         tokio::select! {
             biased;
             back = &mut asked => {
-                // Err: evicted, so the session ends here.
                 let Ok(back) = back else { break };
                 return give(&app, whose, live, back);
             }
@@ -692,7 +636,6 @@ async fn watch(
             _ = &mut timer, if !works => break,
             Some(question) = to_ask.recv() => session.ask(question),
             Some(task) = running.stop_asked() => session.stop_task(&task),
-            // Before the CLI, as in a turn.
             Some(decided) = asks.decided() => tell_decided(&app, decided, agents, session),
             said = session.next() => {
                 let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
@@ -705,7 +648,6 @@ async fn watch(
                 Ok(DriverEvent::OwnTurn { cost }) => add_own_turn(&app, whose.tip, cost),
                 Ok(DriverEvent::Woken(woke)) => *woken = Some(woke),
                 Ok(DriverEvent::TurnEnd(turn)) => {
-                    // The one interrupted here.
                     ends_by = None;
                     add_own_turn(&app, whose.tip, turn.cost_turn);
                 }
@@ -717,7 +659,6 @@ async fn watch(
                 }
                 // Of the turn that was interrupted: the CLI takes it back.
                 Ok(DriverEvent::Ask(ask)) if ends_by.is_some() && ask.agent.is_none() => {}
-                // Only an agent asks now. The request is of the last reply's window.
                 Ok(DriverEvent::Ask(mut ask)) => {
                     paths::look(&app.looking, &mut ask, &whose.setup.cwd);
                     if let Some(tool) = &ask.tool_id {
@@ -749,6 +690,7 @@ async fn watch(
                     };
                     commands::record(&app, whose.project_id, list, &line);
                 }
+                Ok(_) => {}
                 Ok(DriverEvent::Warning(text)) => {
                     eprintln!("clerse-daemon: warn: after node {}: {text}", whose.tip);
                 }
@@ -759,7 +701,6 @@ async fn watch(
                     });
                     reply::notice(&app, whose.project_id, text);
                 }
-                Ok(_) => {} // about a turn that is over
                 Err(_) => break,
                 }
             }
@@ -847,9 +788,7 @@ fn tell_unsaved(app: &App, whose: &Parked, e: &RpcError) {
     app.emit(whose.project_id, error);
 }
 
-/// What happens when a CLI starts a turn nobody sent for and its driver could not hold it
-/// ([`DriverEvent::OwnTurn`] says that one did). Decided here and nowhere else: the session ends, so
-/// that it cannot go on unseen; the next message forks.
+/// A turn nobody sent for that its driver could not hold must not go on unseen.
 pub(crate) fn self_turn(session: &mut AnySession) {
     eprintln!(
         "clerse-daemon: process {:?} started a turn on its own; killed",

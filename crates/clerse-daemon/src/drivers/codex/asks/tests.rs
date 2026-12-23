@@ -44,8 +44,7 @@ fn edit(grant_root: Option<&str>) -> AskKind {
     }
 }
 
-/// The table of ADR 0029, one line per kind of ask. Whatever the kind, an ask that hides
-/// something can only be denied.
+/// The table of ADR 0029, one line per kind of ask.
 #[test]
 fn every_kind_of_ask_has_its_offer_and_its_name() {
     let rights = json!({ "network": { "enabled": true } });
@@ -167,7 +166,6 @@ fn every_kind_of_ask_has_its_offer_and_its_name() {
     }
 }
 
-/// As Codex sends them.
 fn asked(questions: Value) -> Vec<InputQuestion> {
     serde_json::from_value(questions).unwrap()
 }
@@ -185,7 +183,6 @@ fn our_call(id: &str, account: i64) -> OurCall {
     }
 }
 
-/// Codex names the call by its input only.
 #[test]
 fn an_ask_of_our_own_server_has_the_card_of_its_call() {
     let about = |calls: &mut [OurCall], meta: Value| {
@@ -216,7 +213,6 @@ fn an_ask_of_our_own_server_has_the_card_of_its_call() {
         ("mcp__clerse__spawn_agent", &start_on(2))
     );
     assert_eq!(ask.details, ["Codex asks: Allow it?"]);
-    // The other one is left. The card has what Codex says, and all that is new in it.
     let mut other = named(3);
     other["codex_approval_kind"] = "x".into();
     other["new"] = 1.into();
@@ -234,7 +230,6 @@ fn an_ask_of_our_own_server_has_the_card_of_its_call() {
         (ask.tool_id.as_deref(), &ask.input),
         (Some("c"), &start_on(1))
     );
-    // None is open; one of two, and not said which; another tool.
     for (calls, meta) in [
         (&mut calls[..], named(1)),
         (&mut [our_call("d", 1), our_call("e", 2)][..], Value::Null),
@@ -285,7 +280,6 @@ fn a_secret_question_can_only_be_denied() {
             json!([q("a", json!({ "isSecret": true }))]),
             Some(NoAnswer::Secret),
         ),
-        // We cannot read whether it is one.
         (
             json!([q("a", json!({ "isSecret": "no" }))]),
             Some(NoAnswer::Secret),
@@ -323,7 +317,6 @@ fn a_secret_question_can_only_be_denied() {
         assert_eq!(ask.allow, offer, "{questions}");
         let says = why.map(|why: NoAnswer| why.says(Driver::Codex));
         assert_eq!(ask.details, Vec::from_iter(says), "{questions}");
-        // The bridge refuses it first; this is the driver's own look.
         let input = json!({ "answers": { "Which?": "A", "Which? (2)": "B" } });
         assert_eq!(
             choices(&list, &input).is_none(),
@@ -360,7 +353,6 @@ fn answers_go_back_by_question_id() {
         json!({ "Which?": "A" }),
         json!({ "Which?": "A", "Which? (2)": " " }),
         json!({ "Which?": "A", "Which? (2)": ["x"] }),
-        // Not one of its options, and it takes no other.
         json!({ "Which?": "B", "Which? (2)": "x" }),
     ] {
         assert_eq!(say(wrong.clone()), None, "{wrong}");
@@ -368,7 +360,7 @@ fn answers_go_back_by_question_id() {
     assert_eq!(choices(&questions, &Value::Null), None);
 }
 
-/// Antigravity's forms. A label can hold the comma that would part two of them in a text.
+/// A label can hold the comma that would part two of them in a text.
 #[test]
 fn several_answers_are_a_list_and_an_optional_question_can_be_left_out() {
     let options = json!([{ "label": "A" }, { "label": "B" }, { "label": "A, B" }]);
@@ -398,7 +390,6 @@ fn several_answers_are_a_list_and_an_optional_question_can_be_left_out() {
         json!({ "Which?": [] }),
         json!({ "Why?": "A" }),
         json!({ "Which?": "A", "Why?": "C" }),
-        // It takes only one.
         json!({ "Which?": "A", "Why?": ["A"] }),
     ] {
         assert_eq!(say(wrong.clone()), None, "{wrong}");
@@ -441,7 +432,6 @@ fn a_no_is_passed_on_in_the_users_words() {
     }
 }
 
-/// A text that already ends in a number is not taken for the second of two.
 #[test]
 fn every_question_has_a_text_of_its_own() {
     let list = ["a", "a (2)", "a", "a"].map(|q| json!({ "id": "i", "question": q }));

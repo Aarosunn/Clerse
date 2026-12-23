@@ -1,6 +1,3 @@
-//! The pure layers on real recordings (`dev/fixtures/codex/`), on broken input, and against the
-//! pinned schema. The process side is in `process_tests.rs`.
-
 use super::asks::present;
 use super::connection::{AskNumber, Message, Routed};
 use super::translate::{
@@ -20,7 +17,6 @@ fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../dev/fixtures/codex")
 }
 
-/// What Codex wrote in a recording.
 fn received(name: &str) -> Vec<Value> {
     let text = std::fs::read_to_string(fixtures().join(format!("{name}.jsonl"))).unwrap();
     (text.lines())
@@ -41,7 +37,6 @@ fn parse(message: &Value) -> Incoming {
     parse_line(message.to_string().as_bytes())
 }
 
-/// What the connection makes of a message, with its numbers for Codex's request ids.
 #[derive(Default)]
 struct Router(HashMap<RequestId, AskNumber>);
 
@@ -67,7 +62,6 @@ impl Router {
     }
 }
 
-/// The thread whose id ends with `thread`, as the connection would hand it over (with `child`).
 fn translate(name: &str, thread: &str, child: &str) -> Vec<Event> {
     let id = |short: &str| format!("00000000-0000-0000-0000-000000000{short}");
     let (root, child) = (id(thread), id(child));
@@ -85,7 +79,6 @@ fn translate(name: &str, thread: &str, child: &str) -> Vec<Event> {
     out.into()
 }
 
-/// One word or two per event, with the pieces of a text joined.
 fn show(events: &[Event]) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for event in events {
@@ -226,8 +219,8 @@ fn a_subagent_is_a_child_with_its_own_events() {
     );
 }
 
-/// Codex sends no call for it, but a `wait` of the parent that would look like a second agent, and
-/// says more than once that the same one works.
+/// Codex sends no call for it, but a `wait` of the parent that would look like a second agent
+/// (recorded).
 #[test]
 fn a_subagent_is_one_agent_call() {
     let events = translate("subagent-question", "030", "034");
@@ -257,7 +250,6 @@ fn a_subagent_is_one_agent_call() {
     let done = [start, "end Done \"\"", "Interrupted"];
     let again = ["started", "completed", "interacted", "completed"];
     assert_eq!(shown(&again), done);
-    // Of a chat that was opened again.
     assert_eq!(shown(&["completed"]), ["Interrupted"]);
 }
 
@@ -303,7 +295,6 @@ fn an_interrupted_command_ends_once() {
     );
 }
 
-/// What the user saw it write is kept: its own end, with all of it, comes after the turn's.
 #[test]
 fn a_stopped_command_keeps_what_it_wrote() {
     let command = json!({ "type": "commandExecution", "id": "c", "command": "make" });
@@ -334,7 +325,6 @@ fn a_stopped_command_keeps_what_it_wrote() {
     assert_eq!(ends, [(ToolOutcome::Stopped, "1\n2\n")]);
 }
 
-/// It took 38 s and nothing said so.
 #[test]
 fn a_compaction_that_codex_makes_by_itself_has_a_line_from_its_begin_to_its_end() {
     let item = json!({ "item": { "type": "contextCompaction", "id": "z" } });
@@ -391,7 +381,6 @@ fn an_unknown_model_fails_the_turn_with_a_typed_error() {
     assert!(!events.iter().any(|e| matches!(e, Event::ResumeAt(_))));
 }
 
-/// Feeds messages of thread `t`.
 fn feed(translator: &mut Translator, messages: &[(&str, Value)]) -> Vec<Event> {
     let mut router = Router::default();
     let mut out = VecDeque::new();
@@ -422,7 +411,6 @@ fn an_edit_ask_carries_the_diff_of_every_file() {
                 "item/fileChange/requestApproval",
                 json!({ "itemId": "e", "grantRoot": "/r" }),
             ),
-            // The turn ends with the ask still open.
             (
                 "turn/completed",
                 json!({ "turn": { "id": "x", "status": "interrupted" } }),
@@ -444,12 +432,10 @@ fn an_edit_ask_carries_the_diff_of_every_file() {
     assert_eq!(lines(2), None);
     assert!(!ask.can_allow, "one file's change cannot be shown");
     assert!(events.contains(&Event::AskGone(ask.id)));
-    // It was not made, so no file has changed.
     assert!(events.iter().any(|e| matches!(e, Event::ToolEnd(end)
         if end.outcome == ToolOutcome::Stopped && end.files.is_empty())));
 }
 
-/// The file would land somewhere the card does not name.
 #[test]
 fn a_move_whose_target_cannot_be_read_cannot_be_allowed() {
     let can_allow = |target: Value| {
@@ -483,7 +469,6 @@ fn thinking_output_plan_and_retries() {
         &mut Translator::new("t"),
         &[
             ("item/reasoning/summaryTextDelta", delta(0, "a")),
-            // The same thought in full: not shown twice.
             (
                 "item/reasoning/textDelta",
                 json!({ "itemId": "r", "contentIndex": 0, "delta": "x" }),
@@ -605,7 +590,6 @@ fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
         shown.retain(|line| line != "turn");
         assert_eq!(shown, [row, "end Stopped \"\"", "Interrupted"]);
     }
-    // The end of the turn before was lost: its command is not stopped with this one.
     let messages = [start(json!("w")), run(), start(json!("x")), stop()];
     let shown = show(&feed(&mut Translator::new("t"), &messages));
     let background = "end Background \"\"";
@@ -616,8 +600,6 @@ fn a_command_belongs_to_the_turn_that_a_stop_would_end_it_with() {
     );
 }
 
-/// The end comes later, under the turn that started it. What came before the turn's end is told with
-/// the start.
 #[test]
 fn a_command_left_running_is_told_until_it_ends() {
     let events = translate("background-terminals", "073", "073");
@@ -701,7 +683,6 @@ fn a_command_left_running_is_told_until_it_ends() {
     assert_eq!(feed(&mut translator, &over), [ended]);
     assert_eq!(feed(&mut translator, &[wrote("c")]), []);
 
-    // One that a Stop could not end.
     let mut translator = Translator::new("t");
     feed(
         &mut translator,
@@ -717,7 +698,6 @@ fn a_command_left_running_is_told_until_it_ends() {
     assert_eq!(out, [Event::StillRunning { ids }, left("")]);
 }
 
-/// PROTOCOL.md, "ToolKind": a client draws a call by its kind, from these fields.
 #[test]
 fn inputs_keep_the_kinds_promise() {
     let raw = "/usr/bin/zsh -lc 'x'";
@@ -754,7 +734,6 @@ fn inputs_keep_the_kinds_promise() {
             Read,
             json!({ "file_path": "/a", "raw": raw }),
         ),
-        // Several files, or one we cannot name: no read.
         (
             run(json!([read("/a"), read("/b")])),
             Command,
@@ -873,9 +852,7 @@ fn an_unsent_turn_is_a_self_turn() {
         show(out.as_slices().0)[0].clone()
     };
     assert_eq!(turn("a", "t", true), "turn");
-    // It held for one turn only.
     assert_eq!(turn("b", "t", false), "SelfTurn");
-    // A subagent's turn is its parent's doing, and does not use up what was sent.
     assert_eq!(turn("c", "child", true), "  turn");
     assert_eq!(turn("d", "t", false), "turn");
     translator.sent(true);
@@ -986,7 +963,6 @@ fn answers_hold_for_one_request_only() {
         "decline"
     );
 
-    // Older, unknown or unreadable requests are never something to allow.
     for (method, params) in [
         ("execCommandApproval", ids(json!({}))),
         (
@@ -1000,7 +976,6 @@ fn answers_hold_for_one_request_only() {
     }
 }
 
-/// What the user cannot be shown is not offered for "Allow", and `result` refuses it too.
 #[test]
 fn an_ask_that_hides_something_can_only_be_denied() {
     let command = "item/commandExecution/requestApproval";
@@ -1017,13 +992,11 @@ fn an_ask_that_hides_something_can_only_be_denied() {
             true,
             json!({ "command": "ls", "kind": null, "environmentId": "local" }),
         ),
-        // Elsewhere: the card says where.
         (
             command,
             true,
             json!({ "command": "ls", "environmentId": "elsewhere" }),
         ),
-        // Nothing in the ask says what the input is.
         (
             command,
             false,
@@ -1123,7 +1096,6 @@ fn an_ask_that_hides_something_can_only_be_denied() {
     }
 }
 
-/// A part of an ask that we do not know is on its card by name, and no rule covers it.
 #[test]
 fn a_part_of_an_ask_that_is_not_known_is_shown_and_allowed_once() {
     let command = "item/commandExecution/requestApproval";
@@ -1140,7 +1112,6 @@ fn a_part_of_an_ask_that_is_not_known_is_shown_and_allowed_once() {
         let sent = [("item/started", json!({ "item": item })), (method, params)];
         let events = feed(&mut Translator::new("t"), &sent);
         let mut shown = present(AskId::next(), asks(&events)[0].clone(), None, "/p");
-        // How far an "always" reaches stands on the card that offers one.
         let reach = |line: &String| line.starts_with("\"always\" covers");
         let offered = shown.allow == clerse_protocol::Allow::Always;
         assert_eq!(shown.details.iter().any(reach), offered);
@@ -1211,8 +1182,6 @@ fn a_part_of_an_ask_that_is_not_known_is_shown_and_allowed_once() {
     }
 }
 
-/// Every field of an ask in the pinned schema is read, or left out by name; the recorded asks have
-/// no other.
 #[test]
 fn no_field_of_a_real_ask_is_unknown() {
     for (name, method, unknown) in [
@@ -1296,7 +1265,6 @@ fn an_ask_shows_what_it_is_about() {
     };
     assert_eq!(message, "Pay\n5 euro");
 
-    // An edit whose files Codex never told us about.
     let edit = what("item/fileChange/requestApproval", json!({ "itemId": "e" }));
     assert!(!edit.0, "{edit:?}");
 }
@@ -1320,7 +1288,6 @@ fn a_large_edit_is_shown_whole_when_it_is_asked_about() {
     assert_eq!(files[0].hunks.as_ref().unwrap()[0].lines.len(), 100_000);
 }
 
-/// Cut off or nested too deep: Codex still waits for an answer, so the id must be found.
 #[test]
 fn a_request_that_cannot_be_read_still_has_its_id() {
     let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
@@ -1348,13 +1315,11 @@ fn half_a_line_costs_not_the_line_that_follows_it() {
     let glued = |half: &str| parse_line(format!("{half}{whole}").as_bytes());
     let half = r#"{"method":"item/completed","params":{"item":{"text":"a {\"b"#;
     assert_eq!(glued(half), parse_line(whole.as_bytes()));
-    // An answer to us is not left waiting.
     let reply = Incoming::UnreadReply(RequestId::Number(3));
     assert_eq!(glued(r#"{"id":3,"result":{"#), reply);
 }
 
 proptest! {
-    /// Whatever happens to the lines of a turn before its end: nothing panics, and the turn ends.
     #[test]
     fn a_damaged_turn_still_ends(
         name in proptest::sample::select(&["approvals-edit", "interrupt-steer", "subagent-question"]),
@@ -1385,7 +1350,6 @@ proptest! {
     }
 }
 
-/// Without it the chat would go on "working".
 #[test]
 fn the_end_of_a_turn_that_cannot_be_read_still_arrives() {
     let deep = format!("{}{}", "[".repeat(300), "]".repeat(300));
@@ -1399,7 +1363,6 @@ fn the_end_of_a_turn_that_cannot_be_read_still_arrives() {
     let whole = line("turn/completed");
     assert_eq!(parse_line(whole.as_bytes()), end);
     assert_eq!(parse_unread(&whole.as_bytes()[..80], b""), end);
-    // Cut before it says whose turn it is; or not a turn's end.
     assert_eq!(
         parse_unread(&whole.as_bytes()[..50], b""),
         Incoming::Ignored
@@ -1426,8 +1389,6 @@ fn still_belongs(before: &Value, after: &Value) -> bool {
     usage && (needed.iter()).all(|path| before.pointer(path) == after.pointer(path))
 }
 
-/// Every message of every recording, damaged in many ways: nothing may panic, and a message whose
-/// ids survive is still understood.
 #[test]
 fn broken_messages_are_never_fatal() {
     // xorshift: the same damage in every run.
@@ -1519,7 +1480,6 @@ fn sorted(value: Value) -> Value {
     }
 }
 
-/// Replaces one value somewhere in `value` with one of another type.
 fn damage(value: &mut Value, random: &mut impl FnMut(usize) -> usize) {
     let inner = match value {
         Value::Object(fields) if !fields.is_empty() => {
@@ -1573,11 +1533,9 @@ fn the_end_of_a_turn_survives_fields_we_cannot_read() {
     assert!(is_failed(ends(json!("x"), failed(json!({ "new": "x" })))));
     assert!(is_failed(ends(json!(1), failed(json!("x")))));
     assert!(ends(json!("x"), json!(["x"])).is_some());
-    // An older turn's end is still not the running one's.
     assert_eq!(ends(json!("x"), failed(json!("w"))), None);
 }
 
-/// Our requests against the pinned schema: no unknown field, no missing one.
 #[test]
 fn requests_match_the_pinned_schema() {
     let options = ThreadOptions {
@@ -1632,7 +1590,6 @@ fn requests_match_the_pinned_schema() {
             assert!(sent.contains_key(key.as_str().unwrap()), "{key} is missing");
         }
     }
-    // The values themselves, as recorded.
     let start = new.request(&options).1;
     assert_eq!(start["sandbox"], "read-only");
     let forked = fork.request(&options).1;
@@ -1647,8 +1604,6 @@ fn requests_match_the_pinned_schema() {
     assert_eq!(turn.params()["sandboxPolicy"]["type"], "dangerFullAccess");
 }
 
-/// With a writable sandbox `thread/start` marks the folder as trusted; without the two settings the
-/// user's config can open the network or more folders.
 #[test]
 fn every_open_pins_network_and_roots() {
     let thread_id = || "t".to_owned();
@@ -1671,7 +1626,6 @@ fn every_open_pins_network_and_roots() {
             (Access::Bypass, "danger-full-access"),
             (Access::Aside, "read-only"),
         ] {
-            // Not even our own caller can leave them out.
             let wider = json!({ "network_access": true });
             let config = Map::from_iter([("sandbox_workspace_write".to_owned(), wider)]);
             let options = ThreadOptions {
@@ -1759,7 +1713,6 @@ fn other_rights_are_named() {
         assert_eq!(said.is_empty(), says.is_empty(), "{path} {value}: {said}");
         assert!(said.contains(says), "{path} {value}: {said}");
     }
-    // Bypass has no sandbox to be wider than.
     let all = differs(
         Access::Bypass,
         "/sandboxPolicy",
@@ -1768,8 +1721,6 @@ fn other_rights_are_named() {
     assert!(all.contains("on-request") && !all.contains(';'), "{all}");
 }
 
-/// The names we read in replies and notifications, where a missing one would only look like an
-/// empty value.
 #[test]
 fn what_we_read_is_in_the_pinned_schema() {
     let rights = [
@@ -1900,7 +1851,6 @@ fn recordings_name_nobody() {
     }
 }
 
-/// The end of a long output says how the command went; a file's lines are kept from the first on.
 #[test]
 fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
     let long = format!("FIRST\n{}LAST", "line\n".repeat(2000));

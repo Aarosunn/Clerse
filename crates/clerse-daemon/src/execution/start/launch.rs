@@ -1,5 +1,3 @@
-//! Making the [`Turn`] of stored nodes and running it in a task that is watched.
-
 use super::{Place, Plan, Stored};
 use crate::control::permissions::Asks;
 use crate::data::store::{cancel_pending, end_thinking, now_ms};
@@ -21,7 +19,6 @@ use std::time::Duration;
 /// How long until a reply that could not be read is read again.
 const READ_AGAIN: Duration = Duration::from_secs(5);
 
-/// Starts the turn's task, which has the slot from here on.
 pub(super) fn launch(
     app: &Arc<App>,
     place: Place,
@@ -60,7 +57,7 @@ pub(super) fn launch(
     }
 }
 
-/// A turn that writes `reply`, in a session of its own from its first message on.
+/// In a session of its own from its first message on.
 pub(super) fn new_turn(
     app: &Arc<App>,
     slot: TurnSlot,
@@ -97,13 +94,11 @@ pub(super) fn new_turn(
     }
 }
 
-/// Runs `turn` in a task of its own.
 pub(super) fn run(app: &Arc<App>, turn: Turn, origin: Origin, prompt: Prompt) {
     let (project, reply) = (turn.project_id, turn.node.id);
     in_task(app, project, reply, turn.run(origin, prompt));
 }
 
-/// `turn`: a turn that writes `reply`.
 pub(super) fn in_task(
     app: &Arc<App>,
     project: ProjectId,
@@ -114,9 +109,7 @@ pub(super) fn in_task(
     app.spawn(supervise(app.clone(), project, reply, run));
 }
 
-/// Waits for the turn task. If it panicked, the node must not stay `streaming` forever
-/// (`Turn`'s drop already freed its slot, killed the process group, and ended what earlier turns had
-/// left in it, while unwinding).
+/// If the turn's task panicked, its reply must not stay `streaming`.
 async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");

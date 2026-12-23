@@ -1,28 +1,6 @@
-//! Driving an agent that speaks the Agent Client Protocol (ACP, version 1). The first and only one
-//! is Antigravity: `agy acp`. One process per account holds many sessions (ACP's word for a
-//! conversation) and speaks JSON messages, one per line, over stdin and stdout.
-//!
-//! `command` builds the process · `wire` is the message types · `connection` routes messages by
-//! session · `translate` turns one session's messages into neutral events, with `diff` for its
-//! edits · `session` joins the two for one chat · `shared` has the one process per login · `asks`
-//! makes the cards · `chat` is the driver's `Session`, which the turns use (ADR 0035). `drivers/rpc`
-//! holds what Codex needs too.
-//!
-//! Rules that must hold:
-//! - Every ask has a number of our own, unique in the daemon, tied to its session and process.
-//! - An ask is answered once or refused, never lost: also when its chat closes, its turn ends or is
-//!   stopped, the queue to the agent is full, or it cannot be read.
-//! - What the user is shown is what is approved, and only once: "always" options are never
-//!   chosen. Where we cannot show it, or there is not exactly one "allow once", "Allow" is not
-//!   offered (`Ask::can_allow`) and not sent (`Session::answer`), nor after the tool call changed.
-//! - The mode is set on every session and read back; a session in a wider mode than asked is not
-//!   opened. There is no Bypass: no flag and no mode for it exists here.
-//! - A turn that nobody follows is stopped: its chat closed, or does not read.
-//! - Stop is the connection's, and does not depend on anybody reading events.
-//! - We announce neither a file system nor a terminal, so the agent uses its own.
-//!
-//! What ACP leaves to us: it has no "turn started" and no turn id. A turn lasts from
-//! `session/prompt` to its reply. A second prompt while one runs steers it, and the turn then ends
+//! Driving an agent that speaks the Agent Client Protocol (ACP, version 1): `agy acp` (ADR 0035;
+//! recordings: `dev/fixtures/agy/`). ACP has no "turn started" and no turn id: a turn lasts from
+//! `session/prompt` to its reply; a second prompt while one runs steers it, and the turn then ends
 //! with the last reply.
 //!
 //! How each message is known (agy 1.6.0; `dev/fixtures/agy/` has the recordings):
@@ -78,20 +56,19 @@ mod wire;
 
 pub(crate) use chat::AcpSession;
 
-/// What Clerse gets out of Antigravity.
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
-        modes: vec![PermissionMode::Auto], // its Bypass is a flag that our hard rules ban
+        modes: vec![PermissionMode::Auto],
         thinking: true,
         questions: true,
         live_output: true,
-        // Not built, or not known to work: no plan list, images, agents, shells and side questions.
+        // Not built, or not known to work.
         ..Capabilities::default()
     }
 }
 
-/// The limits of `cli`'s login. Asked only once a session of it was opened: what `agy usage` does in a
-/// login that is signed out is not known (it could open a browser).
+/// Only once a session of it was opened: what `agy usage` does in a login that is signed out is not
+/// known.
 pub(crate) async fn usage(app: &App, cli: &Cli) -> Option<Vec<UsageWindow>> {
     limits::ask(&chat::launch(app, cli)).await
 }
@@ -101,8 +78,7 @@ pub(crate) fn has_opened(app: &App, cli: &Cli) -> bool {
     !known.models.is_empty()
 }
 
-/// Asks agy for the models of `cli`'s login, unless they are known: in a session of its own, which
-/// gets no message, in our folder. A process that runs only for that ends with the answer.
+/// In a session of its own, which gets no message, in our folder.
 pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
     let known = || app.agy.known(&cli.bin, cli.config_dir.as_deref());
     let launch = chat::launch(app, cli);
@@ -115,7 +91,7 @@ pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
             cwd: app.data_dir.clone(),
             model: None,
             effort: None,
-            access: Access::Auto, // to hear whether the login has it
+            access: Access::Auto,
             mcp_servers: Vec::new(),
         };
         let (opened, _session) = Session::open(&connection, &Open::New, &options).await?;

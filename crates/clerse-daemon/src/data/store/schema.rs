@@ -1,17 +1,12 @@
-//! The database file: which files are opened, and the migrations that bring one up to date.
-
 use super::{DbResult, backup};
 use rusqlite::Connection;
 use std::path::Path;
 
-/// Applied in order; `PRAGMA user_version` records how many have run. Append only once released.
 pub(super) const MIGRATIONS: &[&str] = &[include_str!("../../../migrations/0001_v0.2.0.sql")];
 
-/// `PRAGMA application_id` of a Clerse database since v0.2.0 (set by migration 0001).
 const APPLICATION_ID: i64 = 0x436C_7273;
 
-/// Refuse, untouched, a file that holds a database Clerse v0.2.0 did not make: a v0.1.0 one (its
-/// data is not read, ADR 0027) or another program's. A new, empty file is fine.
+/// v0.1.0 data is not read: ADR 0027.
 pub(super) fn refuse_foreign(conn: &Connection, path: &Path) -> DbResult<()> {
     let id: i64 = conn.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let empty: bool =
@@ -34,8 +29,6 @@ pub(super) fn schema_version(conn: &Connection) -> DbResult<i64> {
     conn.pragma_query_value(None, "user_version", |r| r.get(0))
 }
 
-/// Refuse, untouched, a database that has run migrations this build does not have: its queries
-/// could fail on the newer schema or write rows the newer version misreads. Else its version.
 pub(super) fn refuse_newer(conn: &Connection, path: &Path, known: usize) -> DbResult<usize> {
     let version = schema_version(conn)?;
     if let Ok(v) = usize::try_from(version)
@@ -63,20 +56,10 @@ pub(super) fn refuse_newer(conn: &Connection, path: &Path, known: usize) -> DbRe
     ))
 }
 
-/// Run the migrations `user_version` says are pending, each in its own transaction. The caller
-/// has refused a version newer than `migrations` ([`refuse_newer`]).
-///
-/// Foreign keys are OFF while they run (the pragma is a no-op inside a transaction, so the caller
-/// turns them on again after the loop): SQLite refuses some schema changes while they are on, such
-/// as adding a `NOT NULL REFERENCES` column with a default. So each migration checks the
-/// keys itself before it commits, and is refused if it left a dangling key that was not there
-/// before it ran (one already there, from before foreign keys were checked, is not its doing).
-/// "Not there" compares the dangling rows themselves (table, rowid, parent, key), not their
-/// number: a migration that mends one and breaks another is refused too. A migration that gave
-/// an old dangling row a new rowid would be refused as well, which errs on the safe side.
+/// Foreign keys are off meanwhile: with them on SQLite refuses to add a `NOT NULL REFERENCES`
+/// column with a default (https://sqlite.org/lang_altertable.html), and inside a transaction the
+/// pragma does nothing (https://sqlite.org/pragma.html#pragma_foreign_keys).
 pub(super) fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
-    /// One `PRAGMA foreign_key_check` row: table, rowid (none for a WITHOUT ROWID table), parent
-    /// table, foreign key index.
     type Dangling = std::collections::BTreeSet<(String, Option<i64>, String, i64)>;
     fn dangling(db: &Connection) -> DbResult<Dangling> {
         let mut stmt = db.prepare("PRAGMA foreign_key_check")?;
@@ -141,7 +124,7 @@ mod tests {
         s.save_node(&a).unwrap();
         drop(s);
 
-        let s = Store::open(&path).unwrap(); // re-open: migrations must not re-run
+        let s = Store::open(&path).unwrap();
         assert_eq!(s.fail_streaming_nodes().unwrap(), 1);
         let a2 = s.get_node(a.id).unwrap().unwrap();
         assert_eq!(a2.status, NodeStatus::Error);
@@ -181,8 +164,6 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
-    /// A database whose schema a newer Clerse upgraded, with that upgrade still in the `-wal` (its
-    /// daemon was killed): refused, and neither file changes.
     #[test]
     fn a_newer_database_is_refused_and_left_as_it_is() {
         for version in [MIGRATIONS.len() as i64 + 1, -1] {
@@ -193,7 +174,6 @@ mod tests {
                 .db()
                 .pragma_update(None, "user_version", version)
                 .unwrap();
-            // Copied while open: closing it would empty the `-wal`.
             let files = ["", "-wal"].map(|end| dir.path().join(format!("canvas.db{end}")));
             std::fs::copy(&live, &files[0]).unwrap();
             std::fs::copy(dir.path().join("live.db-wal"), &files[1]).unwrap();
@@ -212,7 +192,6 @@ mod tests {
 
     #[test]
     fn a_migration_that_leaves_a_dangling_key_is_refused_and_not_recorded() {
-        // Migrations run with foreign keys off; each checks them before it commits.
         let dir = tempfile::tempdir().unwrap();
         let conn = Connection::open(dir.path().join("m.db")).unwrap();
         let bad =
@@ -228,11 +207,8 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM nodes", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 0);
-        // A dangling key that was there before a migration is not that migration's fault.
         conn.execute_batch(bad).unwrap();
         migrate(&conn, &[MIGRATIONS[0], "SELECT 1;"]).unwrap();
-        // Review fix 6+7: the same number of dangling keys, but not the same ones (one mended,
-        // one made) is still refused, and the error names the new one.
         let swap = "DELETE FROM nodes WHERE project_id = 42;
              INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
                     VALUES (7, 43, 'user', 'done', '{}', 1, 1);";
@@ -242,7 +218,6 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(version, 2, "the swap rolled back");
-        // `Store::open` turns foreign keys back on once the migrations ran.
         let s = Store::open(&dir.path().join("fresh.db")).unwrap();
         let fk: i64 = s
             .db()

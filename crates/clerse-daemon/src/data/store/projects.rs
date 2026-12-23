@@ -1,14 +1,10 @@
-//! The `projects` table: the workspaces.
-
 use super::{DbResult, Outcome, Refusal, Store, collections, enum_str, now_ms};
 use clerse_protocol::{CollectionId, ItemState, Project, ProjectId, ProjectPatch};
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
 
 impl Store {
-    // ---------- projects ----------
-
-    /// Every project, archived ones included.
+    /// Archived ones included.
     pub fn list_projects(&self) -> DbResult<Vec<Project>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!("SELECT {PROJECT_COLS} FROM projects ORDER BY id"))?;
@@ -25,7 +21,7 @@ impl Store {
             .optional()
     }
 
-    /// Idempotent: an existing path returns the existing row.
+    /// An existing path returns the row it has.
     pub fn add_project(&self, path: &str, name: &str) -> DbResult<Project> {
         let db = self.db();
         db.execute(
@@ -39,7 +35,6 @@ impl Store {
         )
     }
 
-    /// The workspace of folder `path` (canonical), if it has one.
     pub fn project_at(&self, path: &str) -> DbResult<Option<Project>> {
         self.db()
             .query_row(
@@ -50,8 +45,7 @@ impl Store {
             .optional()
     }
 
-    /// Set what is given of a workspace's owner fields: the collection it is in, its state. The
-    /// `bool` says something changed. One patch of [`Self::update_projects`].
+    /// False: nothing changed.
     pub fn update_project(
         &self,
         id: ProjectId,
@@ -68,10 +62,7 @@ impl Store {
             .map(|mut done| done.pop().expect("one patch, one answer")))
     }
 
-    /// Apply each patch in order (`project.update_many`): every one is read, checked and written
-    /// under ONE hold of the store lock and in one transaction, so a collection deleted meanwhile
-    /// cannot be set, and a refusal anywhere leaves every workspace as it was. Returns each
-    /// workspace as it is now, with whether it changed (its row is written only then).
+    /// All or nothing, in order; each workspace as it is now, and whether it changed.
     pub fn update_projects(&self, patches: &[ProjectPatch]) -> Outcome<Vec<(Project, bool)>> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -85,7 +76,6 @@ impl Store {
                 )
                 .optional()?
             else {
-                // Dropping `tx` rolls back the patches before this one.
                 return Ok(Err(Refusal::NoProject(patch.project_id)));
             };
             let before = p.clone();
@@ -111,10 +101,8 @@ impl Store {
         Ok(Ok(done))
     }
 
-    /// Bring archived workspace `id` back (adding its folder again, or a send in it): active,
-    /// with `restored_at` = now so the Hub's Recent shows it on top. An active one is returned
-    /// as it is (`false`: nothing changed). Not the undo of an archive: that is
-    /// [`Store::update_project`], which leaves `restored_at` alone. `None` for an unknown id.
+    /// Also stamps `restored_at`, which the Hub's Recent sorts by; undoing an archive does not
+    /// ([`Store::update_project`]). False: it was active.
     pub fn restore_project(&self, id: ProjectId) -> DbResult<Option<(Project, bool)>> {
         let db = self.db();
         let changed = db.execute(
@@ -159,9 +147,6 @@ pub(super) fn project_from_row(r: &Row) -> DbResult<Project> {
 mod tests {
     use super::*;
 
-    /// H8a fix: a restore (adding the folder again, a send) stamps `restored_at`; an active
-    /// workspace is left alone, and an archive's undo (`update_project`) keeps the stamp it had,
-    /// so `u` puts a canvas back where it was in Recent.
     #[test]
     fn restore_project_stamps_only_an_archived_workspace() {
         let dir = tempfile::tempdir().unwrap();
@@ -182,7 +167,6 @@ mod tests {
         assert!(stamp >= t0, "{stamp} < {t0}");
         assert_eq!(s.get_project(p.id).unwrap().unwrap(), back);
 
-        // Archive and undo it: still the first restore's stamp.
         s.update_project(p.id, None, Some(ItemState::Archived))
             .unwrap()
             .unwrap();
