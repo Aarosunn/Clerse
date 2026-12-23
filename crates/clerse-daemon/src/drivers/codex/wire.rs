@@ -380,7 +380,8 @@ pub enum Item {
         #[serde(default)]
         failure: Value,
     },
-    ContextCompaction {},
+    /// Codex shortens the thread's history by itself, inside a turn; it can take a minute.
+    ContextCompaction { id: String },
     #[default]
     #[serde(other)]
     Unknown,

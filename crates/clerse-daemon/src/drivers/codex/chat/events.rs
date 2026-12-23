@@ -119,12 +119,8 @@ impl CodexSession {
                 return self.turn_end(end, tokens.map(usage).unwrap_or_default());
             }
             Event::Plan(steps) => DriverEvent::Plan(steps.into_iter().map(step).collect()),
-            // Codex has no modes and commands to tell, and a compaction shows in the next
-            // `Context`.
-            Event::Context { max: None, .. }
-            | Event::Compacted
-            | Event::Mode(_)
-            | Event::Commands(_) => return,
+            // Codex has no modes and commands to tell.
+            Event::Context { max: None, .. } | Event::Mode(_) | Event::Commands(_) => return,
         };
         self.ready.push_back(event);
     }

@@ -887,6 +887,10 @@ async fn the_models_come_when_asked_for() {
     assert!(chat.prompts().is_empty());
     let nobody = json!({ "account_id": 77 });
     assert!(chat.c.try_call("account.models", nobody).await.is_err());
+    let known = chat.agy().await.models;
+    chat.env.restart().await;
+    chat.c = chat.env.client().await;
+    assert_eq!(chat.agy().await.models, known, "the next daemon has them");
 }
 
 #[tokio::test]

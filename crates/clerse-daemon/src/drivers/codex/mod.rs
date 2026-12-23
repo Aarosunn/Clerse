@@ -78,7 +78,8 @@
 //! `dev/fixtures/codex/` (its README says what each shows). Not in a recording, only in the
 //! schema: file, permission, MCP and `requestUserInput` asks, thinking, the plan list, and the diff text of an added or deleted file. Seen from the real one
 //! on 2026-12-22 but not kept as a recording: file asks, a message after a `decline`, and a
-//! compaction, which is a turn with an id of its own and no items, and can be forked after.
+//! compaction we asked for, which is a turn with an id of its own and no items, and can be forked
+//! after; one that Codex makes by itself is an item of the running turn (`contextCompaction`).
 
 use crate::App;
 use crate::features::accounts::Cli;

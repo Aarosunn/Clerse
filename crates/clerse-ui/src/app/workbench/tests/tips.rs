@@ -99,3 +99,32 @@ fn the_model_button_shows_the_chosen_effort(cx: &mut TestAppContext) {
     });
     assert!(cx.debug_bounds("composer-effort").is_some());
 }
+
+struct LongTip;
+
+impl gpui::Render for LongTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let row = gpui::div().id("row").size_full();
+        row.tooltip(clerse_theme::components::text_tip(
+            "You hit your usage limit. ".repeat(12),
+        ))
+    }
+}
+
+/// At 390 px its right border was cut.
+#[gpui::test]
+fn a_long_tip_is_not_wider_than_a_narrow_window(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| LongTip);
+    for (w, at) in [(390., 200.), (240., 20.), (1600., 800.)] {
+        cx.simulate_resize(gpui::size(px(w), px(800.)));
+        cx.simulate_mouse_move(point(px(at), px(300.)), None, Modifiers::none());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        draw(cx);
+        let tip = cx.debug_bounds("text-tip").expect("it shows");
+        assert!(tip.left() >= px(0.) && tip.right() <= px(w), "{w}: {tip:?}");
+        cx.simulate_mouse_move(point(px(-5.), px(-5.)), None, Modifiers::none());
+        draw(cx);
+        draw(cx);
+    }
+}
