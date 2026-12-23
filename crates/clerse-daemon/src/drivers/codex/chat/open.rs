@@ -6,8 +6,7 @@ use super::super::session::Session as Thread;
 use super::super::wire::{Open, ThreadOptions};
 use super::{CodexSession, Done, Phase, access};
 use crate::App;
-use crate::drivers::event::End;
-use crate::drivers::{Gone, Origin, Purpose, Setup};
+use crate::drivers::{Gone, NotOpen, Origin, Purpose, Setup};
 use crate::features::accounts::Cli;
 use crate::features::agent_tools;
 use crate::features::agent_tools::Given;
@@ -19,7 +18,11 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 impl CodexSession {
-    pub(crate) async fn open(app: &Arc<App>, setup: &Setup, origin: &Origin) -> Result<Self, Gone> {
+    pub(crate) async fn open(
+        app: &Arc<App>,
+        setup: &Setup,
+        origin: &Origin,
+    ) -> Result<Self, NotOpen> {
         let cli = &setup.cli;
         let mut launch = Launch::new(&cli.bin, &app.data_dir);
         launch.home = cli.config_dir.clone();
@@ -48,9 +51,6 @@ impl CodexSession {
             app.spawn(keep_limits(app.clone(), cli.clone(), limits));
         }
         let mut session = Self::open_in(app, setup, origin, connection, &open, &options).await?;
-        if session.thread.is_none() {
-            return Ok(session);
-        }
         session.agent_tools = agent_tools;
         let (app, connection) = (app.clone(), session.connection.clone());
         session.work.spawn(async move {
@@ -67,55 +67,37 @@ impl CodexSession {
         connection: Arc<Connection>,
         open: &Open,
         options: &ThreadOptions,
-    ) -> Result<Self, Gone> {
+    ) -> Result<Self, NotOpen> {
         let cli = &setup.cli;
-        let failed = |e: Error| not_open(app, cli, &e);
+        let failed = |e: Error| NotOpen::Failed(not_open(app, cli, &e));
         let _user = connection.users.clone();
         if let Origin::Fork { at: None, .. } = origin {
             let why = "it is not known where in the Codex conversation this chat goes on";
-            return Ok(Self::lost(app, setup, connection, why.into()));
+            return Err(NotOpen::SessionGone(why.into()));
         }
         let (opened, thread) = match Thread::open(&connection, open, options).await {
             Ok(open) => open,
             Err(e) if refused_fork(&e) => {
-                let why = app.codex.explain(&cli.bin, &e);
-                return Ok(Self::lost(app, setup, connection, why));
+                return Err(NotOpen::SessionGone(app.codex.explain(&cli.bin, &e)));
             }
             Err(e) => return Err(failed(e)),
         };
-        Ok(Self::new(
-            app,
-            setup,
-            connection,
-            Some(thread),
-            opened.model,
-        ))
-    }
-
-    fn lost(app: &Arc<App>, setup: &Setup, connection: Arc<Connection>, why: String) -> Self {
-        let mut session = Self::new(app, setup, connection, None, None);
-        session.finish(End::SessionGone, why.clone());
-        session.end(Gone {
-            reason: EndReason::CliError,
-            message: why,
-        });
-        session
+        Ok(Self::new(app, setup, connection, thread, opened.model))
     }
 
     pub(super) fn new(
         app: &Arc<App>,
         setup: &Setup,
         connection: Arc<Connection>,
-        thread: Option<Thread>,
+        thread: Thread,
         model: Option<String>,
     ) -> Self {
-        let thread_id = thread.as_ref().map(Thread::thread_id).unwrap_or_default();
         Self {
             app: app.clone(),
             cli: setup.cli.clone(),
-            thread_id: thread_id.to_owned(),
+            thread_id: thread.thread_id().to_owned(),
             folder: path_text(&setup.cwd),
-            thread,
+            thread: Some(thread),
             model,
             phase: Phase::Idle,
             wait_for_turn_id: Vec::new(),

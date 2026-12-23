@@ -6,10 +6,10 @@ and are not repeated here. Remove a line when it is done.
 ## Before the v0.2.0 tag
 Fill the `____` under "Speed and memory" in `README.md` with the measured numbers, then tag and push.
 
-In the commit that is tagged, freeze the schema: in `crates/clerse-daemon/src/data/store/shape.rs` set `RELEASED` from
-`[None]` to `[Some(0)]`, run `cargo test -p clerse-daemon a_released_migration`, and put in the number it names. From then
-on `0001_v0.2.0.sql` is never edited, a change of the schema is a new migration; each later release does the same for its
-new ones.
+In the commit that is tagged, freeze the schema: in `crates/clerse-daemon/src/data/store/shape.rs` set each `None` of
+`RELEASED` (one per file in `migrations/`) to `Some(0)`, run `cargo test -p clerse-daemon a_released_migration`, and put in
+the numbers it names. From then on those files are never edited, a change of the schema is a new migration; each later
+release does the same for its new ones.
 
 Cuts: C1 (left hover radial) and C6 (btw history with turn-into-branch and pin) stay, owner 2026-12-05 and 2026-12-07.
 C7 (a btw's tick on the chat's task list) stays too, owner 2026-12-05; what the Plan card does with a btw's other task
