@@ -382,6 +382,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 23 Dec 06:15: the comment review of all code and scripts is on main (5c707b5c, the same code as 38b7bce8, the version that is measured; 26,000 comment lines in .rs to 7,301). Release build and trials of both measurements done. Rough-handling pass on 15670053: 308 pass, 1 fail ("no frame within 10 s", app or check: being looked at). At work until 06:55: lost answers (L14), three small Codex and folder faults (L12), that check (L2), the evidence page's data. 07:05 silence, 07:15 `night.sh 38b7bce8 --again`, 08:45 `BENCH-S/run.sh --minutes 10 --only zoom,tiles-20,tiles-200-far`, 08:50 the real Claude retests (RC).
 
+- 23 Dec 06:32: all of the night is on main (85fe3dd0). The second measurement begins now, not at 07:15: `night.sh 38b7bce8 --again --end 08:00`, then `BENCH-S/run.sh --minutes 10 --only zoom,tiles-20,tiles-200-far`. Nothing else may run until both have ended. After that: `.runs/tmp/DAY.md` (order of the day, work orders in `.runs/briefs/DAY-*.md`).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
