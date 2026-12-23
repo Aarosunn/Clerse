@@ -137,6 +137,7 @@ impl ToolEnd {
             }
             ToolOutcome::Failed => (None, true),
             ToolOutcome::Declined => (Some("declined"), true),
+            ToolOutcome::Unknown => (Some("ended; not known whether it worked"), false),
             ToolOutcome::Stopped => (None, true), // [`Self::stopped`] says so
             ToolOutcome::Background => (Some("still running in the background"), false),
         };
@@ -160,6 +161,8 @@ pub enum ToolOutcome {
     Failed,
     /// The user said no.
     Declined,
+    /// It is over, and the agent said how in a word that we do not know.
+    Unknown,
     /// The turn ended first.
     Stopped,
     /// The turn is over and the command still runs.

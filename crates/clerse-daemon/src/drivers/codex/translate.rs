@@ -821,10 +821,12 @@ fn tool_end(open: OpenTool, item: Item, kind: ToolKind) -> ToolEnd {
         Status::Failed => ToolOutcome::Failed,
         Status::Declined => ToolOutcome::Declined,
         Status::Interrupted => ToolOutcome::Stopped,
-        // A finished item with a status we do not know: finished.
-        Status::Completed | Status::Pending | Status::InProgress | Status::Unknown => {
-            ToolOutcome::Done
-        }
+        Status::Completed | Status::Pending | Status::InProgress => ToolOutcome::Done,
+        Status::Unknown => match exit_code {
+            Some(0) => ToolOutcome::Done,
+            Some(_) => ToolOutcome::Failed,
+            None => ToolOutcome::Unknown,
+        },
     };
     let made = outcome == ToolOutcome::Done;
     ToolEnd {

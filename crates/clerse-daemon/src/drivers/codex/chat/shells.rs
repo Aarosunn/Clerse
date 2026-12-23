@@ -89,6 +89,7 @@ impl CodexSession {
         let (status, code) = match (outcome, code) {
             _ if stopped => (ShellStatus::Stopped, None),
             (ToolOutcome::Done, None) | (_, Some(0)) => (ShellStatus::Done, code),
+            (ToolOutcome::Unknown, None) => (ShellStatus::Unknown, None),
             _ => (ShellStatus::Failed, code),
         };
         self.over_with(id, status, code.and_then(|c| i32::try_from(c).ok()));
