@@ -188,8 +188,9 @@ fn chats() -> Live {
     l
 }
 
-/// Kind `kind` of event about message `i` of chat `c`; `k` picks among the changes it can bring.
-fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
+/// Kind `kind` of event about message `i` of chat `c`; `k` picks among the changes it can bring. `new`:
+/// the id of a message that it creates, which the daemon gives only once.
+fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) -> Event {
     let (id, node_id) = (c * 100 + i, c * 100 + i);
     // A reply on its way, else that of the agent.
     let reply = [4, 104, INNER, id][k as usize % 4];
@@ -210,7 +211,6 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
     let from_json = |v: serde_json::Value| serde_json::from_value::<Event>(v).unwrap();
     match kind {
         0 => {
-            let new = 1000 + l.model.nodes.len() as i64;
             let mut n = match k {
                 0 => node(new, None, Role::User),
                 1 => heads_branch(node(new, Some(id), Role::User)),
@@ -432,7 +432,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64) -> Event {
 #[test]
 fn the_random_events_are_of_every_kind() {
     let l = chats();
-    let all = (0..KINDS).map(|kind| std::mem::discriminant(&event(&l, kind, (0, 1, 0), 0)));
+    let all = (0..KINDS).map(|kind| std::mem::discriminant(&event(&l, kind, (0, 1, 0), 0, 1000)));
     assert_eq!(all.collect::<std::collections::HashSet<_>>().len(), KINDS);
 }
 
@@ -564,17 +564,17 @@ fn play(steps: Vec<Step>) {
     l.take_change();
     let d = derive_changed(&l.model, &l.ui, now, &Scope::All);
     (l.win_of_node, l.daemon_window) = (d.win_of_node, d.daemon_window);
-    for (kind, what, later) in steps {
+    for (new, (kind, what, later)) in (1000..).zip(steps) {
         now += later;
         let (c, i, k) = what;
         match kind {
             kind if kind < KINDS => {
-                let ev = event(&l, kind, what, now);
+                let ev = event(&l, kind, what, now, new);
                 comes(&mut l, ev, now);
             }
             // More text: most of what comes.
             KINDS => {
-                let ev = event(&l, 3, what, now);
+                let ev = event(&l, 3, what, now, new);
                 comes(&mut l, ev, now);
             }
             // The user does something.
