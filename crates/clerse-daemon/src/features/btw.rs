@@ -4,7 +4,7 @@
 use crate::App;
 use crate::data::store::{NewBranch, Step, now_ms};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
-use crate::drivers::{self, AnySession, Gone, Origin, Prompt, Purpose, Setup};
+use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::held::Held;
 use crate::execution::history::{Replay, Retry};
@@ -532,12 +532,13 @@ impl Attempt<'_> {
         tokio::pin!(given_up);
         let opened = tokio::select! {
             biased;
-            why = &mut given_up => Err(why),
+            why = &mut given_up => Err(NotOpen::Failed(why)),
             s = AnySession::open(self.app, self.setup, &self.origin) => s,
         };
         let mut session = match opened {
             Ok(s) => s,
-            Err(why) => return AttemptOutcome::Done(AttemptData::failed(why)),
+            Err(NotOpen::SessionGone(_)) if self.can_retry => return AttemptOutcome::ResumeMiss,
+            Err(not) => return AttemptOutcome::Done(AttemptData::failed(not.into_gone())),
         };
         let prompt = Prompt {
             text: self.text,
