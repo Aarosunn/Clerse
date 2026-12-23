@@ -654,6 +654,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
+    app.spawn(execution::reply::keep_on_disk(app.clone()));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);

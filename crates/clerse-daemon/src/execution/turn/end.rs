@@ -190,6 +190,7 @@ impl Turn {
     }
 
     fn end_with(&mut self, ended: Event) {
+        self.app.store.to_disk().notify_one();
         // What waits for the slot goes on after these events: an update after `node_deleted` would
         // bring the node back in the clients.
         let app = self.app.clone();
