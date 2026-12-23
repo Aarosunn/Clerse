@@ -152,7 +152,7 @@ update the state file, touch the heartbeat, end the turn. The watchdog calls you
 **What limits the speed changes; look each hour which one it is**
 - Usage: do not let two accounts run empty together. Have briefs ready before a reset. A finished job must wake the orchestrator.
 - Processor: check its power limit first. At 15 W a compile took 71 s, at 45 W 34 s. The limit was found after four
-  hours and stood for eleven and a half, because only the owner can lift it (root): look before he goes to sleep.
+  hours and stood for eleven and a half, because only the owner can lift it (root): look before they go to sleep.
 - Compiles: 4 at once; short ones first. Seven builders filled them; nine waited 71 minutes in one hour, 123 in another.
 - Checks: gather parts that are ready into one check. Alone, each cost 3 to 5 minutes. After five in one lump a failure is hard to place.
 - Disk: keep 35 GB free. Delete the build folder of a finished lane at once. Caches deleted every few minutes make every build slow.
