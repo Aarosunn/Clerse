@@ -1,9 +1,11 @@
 //! The inline permission card: its options, timeout label, and the reply box.
 
 use super::*;
+use crate::{Icon, icon};
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
+    AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder,
 };
 
 /// Whether a permission card's countdown is urgent (red at 10 s or less, M34).
@@ -34,7 +36,10 @@ fn perm_kbd(key: SharedString, primary: bool) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(mono(12., fg).font_weight(WEIGHT_SEMIBOLD).child(key))
+        .child(match key.as_ref() {
+            "enter" => icon(Icon::CornerDownLeft, u(11.), color(fg)).into_any_element(),
+            _ => (mono(12., fg).font_weight(WEIGHT_SEMIBOLD).child(key)).into_any_element(),
+        })
 }
 
 /// Compact inline keycap + label button for a permission card (UX page `.tperm-keys button`):
@@ -73,12 +78,14 @@ pub fn perm_key_button(
 }
 
 /// One answer of a question card (UX page `.tq .tq-opts button`): a row with its number key,
-/// padded 5 9 5 5, 13.5 px; under the pointer a dark fill and cream text.
+/// padded 5 9 5 5, 13.5 px; under the pointer a dark fill and cream text. `picked`: whether it is
+/// ticked, where several can be (a tick box, as in a task list).
 pub fn question_option(
     id: impl Into<ElementId>,
     key: impl Into<SharedString>,
     label: impl Into<SharedString>,
     primary: bool,
+    picked: Option<bool>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     div()
@@ -96,6 +103,7 @@ pub fn question_option(
         .hover(|s| s.bg(color_a(PERM_HOVER)))
         .on_click(on_click)
         .child(perm_kbd(key.into(), primary))
+        .children(picked.map(|on| super::markdown::task_box(on, TYPE_PERM)))
         .child(
             text(TYPE_PERM, QUESTION_OPTION)
                 .min_w_0()
@@ -315,7 +323,13 @@ pub fn perm_file(
 /// Claude asks a question (UX page `.tperm.tq`): the question, then its answers stacked, each
 /// a [`question_option`] row 3 px apart. The app's requests time out, so the countdown stays; one
 /// nobody waits for has none (`time_left` empty). A long question or answer wraps.
-pub fn question_card(question: &str, time_left: &str, soon: bool, rows: Vec<AnyElement>) -> Div {
+pub fn question_card(
+    question: &str,
+    several: bool,
+    time_left: &str,
+    soon: bool,
+    rows: Vec<AnyElement>,
+) -> Div {
     perm_place(
         perm_box()
             .child(
@@ -336,6 +350,10 @@ pub fn question_card(question: &str, time_left: &str, soon: bool, rows: Vec<AnyE
                         d.child(perm_time(time_left, soon).pt(u(PERM_TIME_DROP)))
                     }),
             )
+            .children(several.then(|| {
+                let hint = "Pick one or more: 1-9 or Space, then Enter";
+                text(TYPE_PERM_KEY, PERM_MUTED).child(hint)
+            }))
             .child(div().flex().flex_col().gap(u(3.)).children(rows)),
     )
 }

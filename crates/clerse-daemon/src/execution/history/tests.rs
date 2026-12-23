@@ -242,6 +242,11 @@ fn a_question_is_told_with_its_answer() {
         line(&t),
         "[tool] asked the user: Red or blue? -> red; Big? -> yes"
     );
+    t.input["answers"] = json!({"Red or blue?": ["red", "a, b"]});
+    assert_eq!(
+        line(&t),
+        "[tool] asked the user: Red or blue? -> \"red\", \"a, b\"; Big?"
+    );
     // Asked at the end of a turn: not stopped, the next message answers it.
     t.input = json!({"questions": [{"question": "Go on?"}]});
     t.result = None;

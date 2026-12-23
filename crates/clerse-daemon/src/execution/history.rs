@@ -470,7 +470,7 @@ fn asked(t: &ToolCall) -> Option<String> {
     let told: Vec<String> = questions
         .filter_map(|q| q.get("question")?.as_str())
         .map(|q| match answer(t, q) {
-            Some(a) => format!("{} -> {}", one_line(q), one_line(a)),
+            Some(a) => format!("{} -> {}", one_line(q), one_line(&a)),
             None => one_line(q),
         })
         .collect();
@@ -479,17 +479,22 @@ fn asked(t: &ToolCall) -> Option<String> {
 
 /// The answer to `question`: in the input when it was kept there, else as Claude is told it, in a
 /// result that reads `"<question>"="<answer>"` (recorded: `ask.ndjson`).
-fn answer<'a>(t: &'a ToolCall, question: &str) -> Option<&'a str> {
-    let kept = t
-        .input
-        .get("answers")
-        .and_then(|a| a.get(question)?.as_str());
+fn answer<'a>(t: &'a ToolCall, question: &str) -> Option<Cow<'a, str>> {
+    let kept = match t.input.get("answers").and_then(|a| a.get(question)) {
+        Some(Value::String(said)) => Some(Cow::Borrowed(&said[..])),
+        // Of several each stands in quotes: a label can hold a comma.
+        Some(Value::Array(all)) if !all.is_empty() => {
+            let all: Vec<_> = all.iter().map(Value::to_string).collect();
+            Some(Cow::Owned(all.join(", ")))
+        }
+        _ => None,
+    };
     kept.or_else(|| {
         let (_, after) = t
             .result
             .as_deref()?
             .split_once(&format!("\"{question}\"=\""))?;
-        after.split('"').next()
+        after.split('"').next().map(Cow::Borrowed)
     })
 }
 
