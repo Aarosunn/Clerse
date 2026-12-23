@@ -1,12 +1,15 @@
+//! Waiting's shell colouring (docs/artifact/menu.js `wtHl`, 371-394): comments, strings, `$vars`,
 //! operators, flags, keywords and the command word (the first word of each step).
 //!
 //! One pass over the whole command, which knows what it is in: a quote, a heredoc, a `$( )`, a `${ }`,
 //! arithmetic. So what runs never looks like a comment or a string, however the lines are broken.
 
-use crate::hub::model::{Tok, Tone};
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use crate::hub::model::{Tok, Tone};
+
+/// menu.js `WT_KW`.
 const KEYWORDS: [&str; 16] = [
     "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until", "case",
     "esac", "function", "return", "exit",
@@ -571,6 +574,7 @@ mod tests {
                 ("$LOG".into(), Var),
                 (";".into(), Op),
                 ("echo".into(), Command),
+                // A `$` inside a word stays in it (menu.js: only `$(` and `${` end a word).
                 ("exit=$?".into(), Plain),
                 ("# done".into(), Comment),
             ]
