@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point, px,
 };
 use layers::{Run, Runs, SceneLayer};
 use std::{
@@ -866,6 +866,12 @@ impl Path<Pixels> {
             color: Default::default(),
             contour_count: 0,
         }
+    }
+
+    /// Clerse: the corners of its triangles, where they stand.
+    pub fn corners(&self) -> impl Iterator<Item = Point<Pixels>> {
+        let (scale, shift) = (self.scale, self.shift);
+        (self.vertices.iter()).map(move |vertex| (vertex.xy_position * scale + shift).map(px))
     }
 
     /// Clerse: the same path `by` further on, for one that is cut into triangles once and painted

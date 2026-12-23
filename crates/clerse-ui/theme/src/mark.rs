@@ -891,18 +891,9 @@ mod tests {
 
     #[test]
     fn the_resting_mark_is_cut_once_for_all_sizes() {
-        // Its corners, as text: gpui shows them no other way.
         let corners = |p: Path<Pixels>| -> Vec<f32> {
-            let text = format!("{p:?}");
-            let points = text.split("xy_position: Point { x: ").skip(1);
-            points
-                .flat_map(|p| {
-                    let (x, rest) = p.split_once("px, y: ").unwrap();
-                    [
-                        x.parse().unwrap(),
-                        rest.split_once("px").unwrap().0.parse().unwrap(),
-                    ]
-                })
+            (p.corners())
+                .flat_map(|p| [p.x.into(), p.y.into()])
                 .collect()
         };
         let c = point(px(310.5), px(42.));

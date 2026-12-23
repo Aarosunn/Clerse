@@ -148,6 +148,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   the canvas's grid is one quad (macOS and Windows not compiled here).
 - `src/scene.rs`, `Path::moved`, `Path::resized`: a path cut into triangles once is painted at another place or size without lyon
   (the theme's `shapes::kept`), and all of them share its triangles (`Arc`, with a scale and a shift applied when they go to the GPU).
+  `Path::corners`: where they stand, for the theme's tests.
 - `src/taffy.rs`: `layout_bounds` rounds each edge by where it stands in the whole tree. taffy 0.9 rounds a size so,
   but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
   their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as
