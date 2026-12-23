@@ -565,9 +565,9 @@ impl Model {
             self.lists_again.remove(i);
             self.status.clear();
         }
+        self.lists_failed.retain(|c| c != call);
         if !self.listed.contains(call) {
             self.listed.push(call.clone());
-        self.lists_failed.retain(|c| c != call);
         }
         let listed = |c: Call| self.listed.contains(&c);
         let node_there = |s: Surface, id: NodeId| {
