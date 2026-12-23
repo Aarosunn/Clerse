@@ -62,7 +62,7 @@ fn sec(rect: R, name: &str, count: u32, fill: Div) -> Div {
 /// A permission card as the app builds it: its answers are keys with words beside them.
 fn perm_card(title: &str, command: &str, preview: Option<AnyElement>) -> Div {
     let key = |key: &'static str, label: &'static str, primary| {
-        perm_key_button(key, key, label, primary, |_, _, _| {}).into_any_element()
+        perm_key_button(key, key, label, primary, false, |_, _, _| {}).into_any_element()
     };
     let buttons = vec![
         key("y", "allow once", true),

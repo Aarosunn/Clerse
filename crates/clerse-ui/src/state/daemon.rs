@@ -120,11 +120,11 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // The daemon re-sends pending permissions on the next events.subscribe.
-        let front = self.front_request().map(str::to_string);
         for req in std::mem::take(&mut self.permissions) {
-            self.give_words_back(&req, front.as_ref() == Some(&req.request_id));
+            self.give_words_back(&req);
         }
         self.reset_question();
+        self.picked_card = None;
         self.answers_kept.clear();
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
@@ -446,7 +446,7 @@ impl Model {
         self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
         // A request already pending for this project takes the keys now that its card shows.
-        if self.front().is_some() {
+        if self.oldest_request().is_some() {
             self.enter_modal();
         } else {
             self.leave_modal();

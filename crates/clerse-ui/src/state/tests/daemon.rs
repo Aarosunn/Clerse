@@ -581,23 +581,22 @@ fn malformed_question_falls_back_to_yes_no_and_decline_works() {
             }]
         ));
     }
-    // With real questions, n and Esc decline (even with zero options).
+    // With real questions, n declines (even with zero options), and Esc does not.
     let input = json!({"questions": [{"question": "q?", "options": []}]});
-    for key in ["n", "escape"] {
-        let mut m = model();
-        m.apply(Event::ControlRequest(permission(
-            "q",
-            "AskUserQuestion",
-            input.clone(),
-        )));
-        assert!(matches!(
-            &m.key(key)[..],
-            [Call::PermissionRespond {
-                decision: Decision::Deny,
-                ..
-            }]
-        ));
-    }
+    let mut m = model();
+    m.apply(Event::ControlRequest(permission(
+        "q",
+        "AskUserQuestion",
+        input,
+    )));
+    assert_eq!(m.key("escape"), []);
+    assert!(matches!(
+        &m.key("n")[..],
+        [Call::PermissionRespond {
+            decision: Decision::Deny,
+            ..
+        }]
+    ));
 }
 
 /// Call ids are the CLI's own: two chats, or a chat and an agent, can have the same one.

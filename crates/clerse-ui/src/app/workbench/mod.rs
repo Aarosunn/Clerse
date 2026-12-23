@@ -257,6 +257,8 @@ pub struct Workbench {
     pub(crate) map_drag: Option<chrome::MapProjection>,
     /// The camera move the app is making by itself (`camera::Glide`), if any.
     pub(crate) glide: Option<Glide>,
+    /// Sections or windows moved by themselves in the last frame.
+    pub(crate) sections_move: bool,
     /// Set while the wheel or a pinch zooms, and a moment after: its end draws the text again
     /// at its exact size (`paint::picture_zoom`).
     pub(crate) zooming: Option<gpui::Task<()>>,
@@ -608,6 +610,7 @@ impl Workbench {
             slash_rows_cache: None,
             map_drag: None,
             glide: None,
+            sections_move: false,
             zooming: None,
             section_fit: None,
             keep_camera: false,

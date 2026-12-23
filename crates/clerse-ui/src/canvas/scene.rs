@@ -958,6 +958,8 @@ pub struct FolderPart {
 pub struct PermissionCard {
     pub title: String,
     pub command: String,
+    /// The keys answer this one ([`crate::state::Model::front`]); the others wait for a click.
+    pub active: bool,
     /// `command` is shown on rows of its own. Claude's stands beside the title, and under it once it
     /// is too long for that.
     pub whole: bool,
