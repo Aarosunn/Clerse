@@ -1,4 +1,4 @@
-/* The owner's review list: data only, drawn by tour.html. The record is docs/status/UNSETTLED.md; its "tour: <id>" marks match the ids here.
+/* The owner's review list: data only, drawn by tour.html. The record is docs/status/v030-list.md; its "tour: <id>" marks match the ids here.
    ITEM: id (never reuse or rename: saved answers hang on it), sec, scope "App" | "Artifact", title (sidebar), q (the question), say (what is so today),
      why (Before v0.1.0 only: why it blocks), facts [..], img [file, alt], show [button text, screen, what to open there],
      steps [text or { t, quota: 1 }] + expect = a hand test (answers Works / Broken / Not sure unless opts is given),
@@ -74,7 +74,7 @@ const ITEMS = [
     q: "A side question can also add, rename or delete the chat's tasks. What should the plan card do?",
     say: "On 5 December you kept that a side question may tick tasks, and those ticks show on the card. Other changes do not show, so the card can be wrong.",
     opts: [["follow", "Show every change", "The card always matches Claude's real list."], ["asis", "Leave it", "The card is sometimes wrong."], ["no", "Side questions may not touch the list", "This also ends the ticks you kept."]], rec: "follow",
-    details: "crates/clerse-daemon/src/features/plan.rs:94 (btw_tick); the kept part is C7 in docs/plans/next.md" },
+    details: "crates/clerse-daemon/src/features/plan.rs:94 (btw_tick); the kept part is in docs/status/v030-list.md" },
   { id: "claude-switch", sec: "app", scope: "App", title: "Who may switch the Claude program",
     q: "Another program on your computer can change which Claude program Clerse starts. Lock that?",
     say: "Only programs running as you can do it, but that includes commands Claude itself runs.",
@@ -162,7 +162,7 @@ const CHECKED = [
   { id: "c-demo-canvas", scope: "Artifact", title: "The demo canvas", say: "You decided (2026-12-21): it is what you wanted. The first row under Recent is “demo”; the Demo and Before buttons are gone." },
   { id: "c-agents-design", scope: "Artifact", title: "The new subagents design", say: "You decided (2026-12-21): it looks good, as drawn. It goes in the next port batch (artifact first, then the app). The message box to an agent still needs its own research: how a message reaches a running agent is not decided." },
   { id: "c-agents-open", scope: "Artifact", title: "Where an agent opens", say: "You decided (2026-12-21): its own window beside the chat, as drawn." },
-  { id: "c-menu-launch", scope: "App", title: "Claude not found from the app menu", say: "You decided (2026-12-21): look in the usual folders too, then explain how to install. It is a file-exists check only; nothing runs. Not built yet, planned in docs/plans/next.md." },
+  { id: "c-menu-launch", scope: "App", title: "Claude not found from the app menu", say: "You decided (2026-12-21): look in the usual folders too, then explain how to install. It is a file-exists check only; nothing runs. Not built yet, planned in docs/status/v030-list.md." },
   { id: "c-readme", scope: "App", title: "README and its pictures", say: "You decided (2026-12-21): redo all of it before the v0.1.0 tag, but not now. The desktop entry's “Keyboard-driven” gets fixed in the same pass." },
   { id: "c-walk", scope: "App", title: "The whole app, end to end", say: "The automatic walk-through passes on an invisible screen with a practice Claude: send, approve, branch, Views, side question, plan, /clear, retry, restart." },
   { id: "c-agents", scope: "App", title: "The subagent strip opens and closes", say: "Tested with one finished agent: it shows the step, the model and the last tool calls. Real running agents are in “test by hand”." },
