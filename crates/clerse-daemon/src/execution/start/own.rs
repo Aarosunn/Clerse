@@ -238,6 +238,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         parent_agent_id: None,
         tool_call_id: asked.call,
         child_node_id: None,
+        reply_node_id: None,
         description: asked.name,
         agent_type: None,
         model: asked.model.clone(),

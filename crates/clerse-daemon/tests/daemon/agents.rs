@@ -113,6 +113,7 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     let [task, run] = chat_of(&mut c, a).await;
     assert_eq!([task.id, run.id], made[..2]);
     assert_eq!((a.child_node_id, a.parent_node_id), (Some(task.id), reply));
+    assert_eq!(a.reply_node_id, Some(run.id), "whose words the deltas were");
     assert_eq!((task.role, task.parent_id), (Role::User, None));
     assert_eq!(task.content.text, "Think about and answer: what is 12*13?");
     assert_eq!((run.role, run.status), (Role::Assistant, NodeStatus::Done));

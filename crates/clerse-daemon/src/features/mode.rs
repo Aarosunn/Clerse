@@ -417,6 +417,7 @@ mod tests {
                 parent_agent_id: None,
                 tool_call_id: "t".into(),
                 child_node_id: None,
+                reply_node_id: None,
                 description: String::new(),
                 agent_type: None,
                 model: None,

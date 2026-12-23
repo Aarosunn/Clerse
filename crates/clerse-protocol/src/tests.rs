@@ -1859,6 +1859,7 @@ fn agent_call_event_and_record_round_trip() {
         parent_agent_id: None,
         tool_call_id: "toolu_1".into(),
         child_node_id: None,
+        reply_node_id: None,
         description: "Read files".into(),
         agent_type: None,
         model: None,
@@ -1898,6 +1899,7 @@ fn agent_call_event_and_record_round_trip() {
         agent: Agent {
             parent_agent_id: Some(2),
             child_node_id: Some(40),
+            reply_node_id: None,
             answer: Some("Two files, no notes".into()),
             agent_type: Some("general-purpose".into()),
             model: Some("claude-haiku-5-5".into()),

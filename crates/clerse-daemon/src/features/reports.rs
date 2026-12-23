@@ -94,6 +94,7 @@ mod tests {
             parent_agent_id: None,
             tool_call_id: "t1".into(),
             child_node_id: Some(task),
+            reply_node_id: None,
             description: "Job".into(),
             agent_type: None,
             model: None,

@@ -1407,6 +1407,7 @@ async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
         parent_agent_id: None,
         tool_call_id: "a".into(),
         child_node_id: None,
+        reply_node_id: None,
         description: "count".into(),
         agent_type: None,
         model: None,

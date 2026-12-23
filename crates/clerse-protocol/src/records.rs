@@ -719,6 +719,10 @@ pub struct Agent {
     /// keeps its conversation; absent, this record is all there is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_node_id: Option<NodeId>,
+    /// The reply under `child_node_id`: the node its own events (`assistant_delta`, `tool_use`,
+    /// `result`, ...) name, so a client knows whose they are without the node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_node_id: Option<NodeId>,
     /// Its task in a few words; empty until known.
     pub description: String,
     /// The CLI's kind of agent (`"general-purpose"`, `"Explore"`).
