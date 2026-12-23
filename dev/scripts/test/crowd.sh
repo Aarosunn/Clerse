@@ -12,7 +12,6 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 out=${1:?usage: crowd.sh <out-dir>}
 source "$root/dev/scripts/lib/live.sh"
-export CLERSE_AGY_BIN=none
 live_init "$out" || exit 1
 trap live_end EXIT
 python3 "$root/dev/scripts/lib/perf.py" gen-stream "$live_work/stream.ndjson"
