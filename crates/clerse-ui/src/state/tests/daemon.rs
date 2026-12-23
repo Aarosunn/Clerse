@@ -1559,6 +1559,50 @@ fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
     assert_eq!(m.on_response(&list, Ok(nodes)), [read]);
 }
 
+/// The answers of a card with two questions, taken over from an app that ended: the card stands at
+/// the question whose words are in its field, and Enter gives the same answer again.
+#[test]
+fn a_question_goes_on_where_an_earlier_app_lost_its_answer() {
+    let question = |q: &str| json!({"question": q, "options": [{"label": "A"}]});
+    let input = json!({"questions": [question("one?"), question("two?")]});
+    let ask = permission("r1", "AskUserQuestion", input);
+    let mut m = model();
+    m.apply(Event::ControlRequest(ask.clone()));
+    m.answer_in_words("r1", 0, "mine");
+    let calls = m.answer_in_words("r1", 1, "too");
+    m.on_lost(9, &calls[0]);
+    let early = json!(m.answers_unsaved().collect::<Vec<_>>());
+    m.on_disconnected("gone");
+    let all = json!(m.answers_unsaved().collect::<Vec<_>>());
+    assert_eq!(early, all, "also in the second before the card goes");
+    let all: Vec<(NodeId, unsent::What)> = serde_json::from_value(all).unwrap();
+    let [(2, what)] = &all[..] else {
+        panic!("{all:?}");
+    };
+    for card_first in [true, false] {
+        let unsent::What::Answer {
+            request,
+            lost,
+            field,
+            so_far,
+        } = what.clone()
+        else {
+            panic!("{what:?}");
+        };
+        let mut m = model();
+        if card_first {
+            m.apply(Event::ControlRequest(ask.clone()));
+        }
+        m.answer_before(request, lost, field, so_far);
+        if !card_first {
+            m.apply(Event::ControlRequest(ask.clone()));
+        }
+        assert_eq!((m.returned.len(), m.question_index()), (0, 1));
+        assert_eq!(m.take_lost_reason("r1").as_deref(), Some("too"));
+        assert_eq!(m.answer_in_words("r1", 1, "too"), calls);
+    }
+}
+
 #[test]
 fn the_context_of_a_reply_that_ended_in_a_gap_is_read_with_the_reload() {
     let list = Call::NodeList { project_id: 1 };

@@ -3,13 +3,19 @@
 //! daemon had them.
 
 use clerse_protocol::{
-    AgentId, Call, Decision, Node, NodeStatus, PermissionOutcome, PermissionRequest,
+    AgentId, Call, Decision, Node, NodeId, NodeStatus, PermissionOutcome, ProjectId,
 };
+use serde::{Deserialize, Serialize};
 
-use super::Model;
+use super::unsent::What;
+use super::{HalfGiven, Model, Ticks};
 
-pub(super) struct LostAnswer {
-    request: PermissionRequest,
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LostAnswer {
+    project_id: ProjectId,
+    node_id: NodeId,
+    agent_id: Option<AgentId>,
+    tool_use_id: Option<String>,
     decision: Decision,
     reason: Option<String>,
     /// All the user wrote in it, also in answers to questions.
@@ -17,6 +23,7 @@ pub(super) struct LostAnswer {
     /// It went out whole, so the daemon can have it.
     written: bool,
     /// On this connection.
+    #[serde(skip)]
     pub(super) agent_asked: bool,
 }
 
@@ -42,7 +49,10 @@ impl Model {
         let request = self.permissions.iter().find(|p| p.request_id == *id);
         if let (Some(words), Some(request)) = (words.filter(|w| !w.is_empty()), request) {
             let lost = LostAnswer {
-                request: request.clone(),
+                project_id: request.project_id,
+                node_id: request.node_id,
+                agent_id: request.agent_id,
+                tool_use_id: request.tool_use_id.clone(),
                 decision: *decision,
                 reason: message.clone(),
                 words: words.clone(),
@@ -71,13 +81,13 @@ impl Model {
             return;
         }
         for (id, mut lost) in std::mem::take(&mut self.lost_answers) {
-            let project_id = lost.request.project_id;
+            let project_id = lost.project_id;
             let open = self.waits(&id) || !self.listed.contains(&Call::NodeList { project_id });
             let others = self.menu_nodes.values().flatten();
             let fate = match lost.fate(self.messages().chain(others)) {
                 _ if open => Fate::Open,
                 Some(fate) => fate,
-                None => match lost.request.agent_id {
+                None => match lost.agent_id {
                     Some(agent_id) => {
                         if !std::mem::replace(&mut lost.agent_asked, true) {
                             self.view_calls.push(Call::AgentNodes { agent_id });
@@ -94,7 +104,7 @@ impl Model {
     /// `nodes` are of the own chat of agent `id`: `all` of it, or what changed.
     pub(super) fn settle_agent_answers(&mut self, id: AgentId, nodes: &[Node], all: bool) {
         for (request, lost) in std::mem::take(&mut self.lost_answers) {
-            let about = lost.request.agent_id == Some(id) && !self.waits(&request);
+            let about = lost.agent_id == Some(id) && !self.waits(&request);
             let fate = match lost.fate(nodes.iter()) {
                 _ if !about => Fate::Open,
                 None if all => Fate::NotThere,
@@ -102,6 +112,43 @@ impl Model {
             };
             self.settle_answer(request, lost, fate);
         }
+    }
+
+    pub(crate) fn answers_unsaved(&self) -> impl Iterator<Item = (NodeId, What)> {
+        self.lost_answers.iter().map(|(id, lost)| {
+            let (cursor, answers, ticked) = self.half_given(id);
+            let what = What::Answer {
+                request: id.clone(),
+                lost: lost.clone(),
+                field: self.lost_reasons.get(id).map(|w| w.1.clone()),
+                so_far: (cursor, answers.clone(), ticked.clone()),
+            };
+            (lost.node_id, what)
+        })
+    }
+
+    /// The app that gave the answer to request `id` ended before anybody knew whether it arrived.
+    pub(crate) fn answer_before(
+        &mut self,
+        id: String,
+        lost: LostAnswer,
+        field: Option<String>,
+        so_far: HalfGiven,
+    ) {
+        if self.sent_words.contains_key(&id) || self.lost_answers.contains_key(&id) {
+            (self.returned).push((lost.node_id, lost.words.into()));
+            return;
+        }
+        if let Some(words) = field {
+            self.lost_reasons.insert(id.clone(), (lost.node_id, words));
+        }
+        if self.answers_of.as_ref() != Some(&id) {
+            self.answers_kept.insert(id.clone(), so_far);
+        } else if self.answers.is_empty() && self.ticked == Ticks::default() {
+            (self.option_cursor, self.answers, self.ticked) = so_far;
+        }
+        self.lost_answers.insert(id, lost);
+        self.settle_lost_answers();
     }
 
     fn waits(&self, request_id: &str) -> bool {
@@ -116,7 +163,7 @@ impl Model {
         self.lost_reasons.remove(&id);
         self.answers_kept.remove(&id);
         if let Fate::NotThere = fate {
-            (self.returned).push((lost.request.node_id, lost.words.into()));
+            (self.returned).push((lost.node_id, lost.words.into()));
         }
     }
 }
@@ -127,14 +174,13 @@ impl LostAnswer {
         if !self.written {
             return Some(Fate::NotThere);
         }
-        let asked = &self.request;
         let (status, permission) = nodes.find_map(|n| {
-            let its = match asked.agent_id {
-                Some(_) => n.content.agent_id == asked.agent_id,
-                None => n.id == asked.node_id,
+            let its = match self.agent_id {
+                Some(_) => n.content.agent_id == self.agent_id,
+                None => n.id == self.node_id,
             };
             let mut tools = n.content.tools.iter().filter(|_| its);
-            let tool = tools.find(|t| Some(&t.id) == asked.tool_use_id.as_ref())?;
+            let tool = tools.find(|t| Some(&t.id) == self.tool_use_id.as_ref())?;
             Some((n.status, tool.permission.as_ref()?))
         })?;
         let there = match permission.outcome {

@@ -130,6 +130,9 @@ impl Input {
 
 type Words = (NodeId, String);
 
+/// The row of a card's cursor, its answers and its ticks.
+pub type HalfGiven = (usize, Map<String, Value>, Ticks);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
     pub question: String,
@@ -142,7 +145,7 @@ pub struct Question {
     pub several: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Ticks {
     pub options: std::collections::BTreeSet<usize>,
     pub words: Option<String>,
@@ -317,7 +320,7 @@ pub struct Model {
     answers: Map<String, Value>,
     /// The request those two are for, and those of cards that gave way to another one meanwhile.
     answers_of: Option<String>,
-    answers_kept: HashMap<String, (usize, Map<String, Value>, Ticks)>,
+    answers_kept: HashMap<String, HalfGiven>,
     picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
     pub model_name: Option<String>,
