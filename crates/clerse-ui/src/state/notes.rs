@@ -81,9 +81,13 @@ impl Model {
         &mut self,
         call: &Call,
         result: &Result<Value, RpcError>,
+        step: Option<&str>,
     ) -> Option<Vec<Call>> {
         card_changed(call, result)?;
-        self.notice(CARD_CHANGED.into());
+        self.notice(match step {
+            Some(what) => format!("cannot {what}: this card was changed in another window"),
+            None => CARD_CHANGED.into(),
+        });
         Some(self.read_cards_again(call))
     }
 

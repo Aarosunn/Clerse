@@ -51,11 +51,16 @@ pub(crate) fn answer_line(request_id: &str, input: Value, verdict: Verdict) -> L
     }
 }
 
+/// Claude Code's own sentence: Claude takes words after another one for the tool's, not the user's.
+const SAID_WITH_A_NO: &str = "The user doesn't want to proceed with this tool use. The tool use was \
+    rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how \
+    to proceed, the user said:\n";
+
 fn no_message(no: No) -> String {
     let why = match no {
         No::Plain => "User denied in Clerse",
         No::Unanswered => "The user declined to answer",
-        No::Because(words) => return format!("The user refused this call and said: {words}"),
+        No::Because(words) => return format!("{SAID_WITH_A_NO}{words}"),
         No::PutOff => "The user put this off: go on without it for now",
         No::TimedOut => "Timed out waiting for approval in Clerse",
         No::Away => AWAY,

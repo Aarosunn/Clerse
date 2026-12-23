@@ -716,7 +716,7 @@ impl Model {
             return self.read_cards_again(call);
         }
         let refused = self.undo.take_refused();
-        if let Some(calls) = self.card_refused(call, &result) {
+        if let Some(calls) = self.card_refused(call, &result, refused.as_deref()) {
             return calls;
         }
         if step && matches!(&result, Err(e) if e.code == ErrorCode::NotFound) {
