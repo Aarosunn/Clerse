@@ -219,7 +219,7 @@ fn bulge(
         .bottom_0()
         .w(u(w + 2. * SUGGEST_JOIN))
         .h(u(h))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .child(shape)
         .child(body);
     let clip = div()

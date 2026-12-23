@@ -90,7 +90,7 @@ pub fn mode_pill(
         .bg(color(look.bg))
         .cursor_pointer()
         .hover(move |st| st.bg(color(look.hover_bg)))
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .on_click(move |_: &ClickEvent, w, cx| {
             cx.stop_propagation();
             on_click(w, cx)

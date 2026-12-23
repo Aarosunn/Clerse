@@ -143,6 +143,41 @@ fn a_long_command_keeps_its_start(cx: &mut gpui::TestAppContext) {
     assert!(short.size.width < px(30.), "{short:?}");
 }
 
+struct Pressed(Rc<Cell<u32>>);
+
+impl gpui::Render for Pressed {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        use clerse_theme::components::KeepsPress;
+        let presses = self.0.clone();
+        let inner = div()
+            .debug_selector(|| "kept-press".into())
+            .size(px(40.))
+            .keeps_press();
+        div()
+            .size(px(200.))
+            .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
+                presses.set(presses.get() + 1)
+            })
+            .child(inner)
+    }
+}
+
+#[gpui::test]
+fn a_press_on_what_keeps_it_does_not_reach_the_window_under_it(cx: &mut gpui::TestAppContext) {
+    let presses = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view(|_, _| Pressed(presses.clone()));
+    cx.run_until_parked();
+    let at = cx.debug_bounds("kept-press").unwrap().center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_eq!(presses.get(), 0);
+    cx.simulate_mouse_down(
+        at + gpui::point(px(100.), px(100.)),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    assert_eq!(presses.get(), 1);
+}
+
 struct Section(Rc<RefCell<Vec<u32>>>, u32);
 
 impl gpui::Render for Section {

@@ -163,7 +163,7 @@ fn button(
             )
             .group_hover(name, |s| s.text_color(color(TEXT))),
         )
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .on_click(move |_, w, cx| on(hit, w, cx))
         .tooltip(text_tip(tip))
 }
@@ -366,7 +366,7 @@ impl RenderOnce for ViewsSymbol {
             .relative()
             .size(u(SYMBOL))
             .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .keeps_press()
             .on_click(move |_, w, cx| on(w, cx))
             .on_hover(move |on, _, cx| {
                 over.update(cx, |o, cx| {

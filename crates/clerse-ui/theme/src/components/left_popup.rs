@@ -139,7 +139,7 @@ pub fn left_popup(
         .rounded_tl(u(LEFT_POPUP_RADIUS))
         .rounded_bl(u(LEFT_POPUP_RADIUS))
         .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .child(shape)
         .child(content);
     if let Some(h) = max_h {
@@ -215,7 +215,7 @@ pub fn left_popup_inside(
         .border(u(POPOUT_LINE_W))
         .border_color(color(if lit { POPOUT_LINE_FOCUS } else { POPOUT_LINE }))
         .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .child(
             div()
                 .flex()
