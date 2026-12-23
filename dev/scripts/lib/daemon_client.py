@@ -172,7 +172,6 @@ class DaemonClient:
         on_control_request: Callable[[dict[str, Any]], None] | None = None,
         on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        """Wait until `assistant_node_id` leaves `streaming`. Returns (final_node, events_seen)."""
         seen: list[dict[str, Any]] = []
         deadline = time.monotonic() + timeout
         while True:
@@ -229,8 +228,6 @@ class DaemonClient:
 
 
 class DaemonHarness:
-    """A daemon on a private socket and data dir under base_dir, running `claude_bin` (the run's capped
-    wrapper). `shared` is a scratch dict for scenarios that build on each other."""
 
     def __init__(self, daemon_bin: Path, base_dir: Path, claude_bin: Path, model: str = "haiku",
                  extra_dirs: tuple[Path, ...] = ()):

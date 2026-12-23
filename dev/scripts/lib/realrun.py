@@ -39,11 +39,10 @@ LEDGER_REL = "docs/status/cost-ledger.csv"
 
 
 class RefusedError(Exception):
-    """A real run that must not start (or a ledger that cannot be trusted)."""
+    pass
 
 
 def micros(usd: float) -> int:
-    """Dollars to whole micro-dollars, rounded half away from zero (Rust `f64::round`)."""
     return int(usd * 1e6 + 0.5)
 
 
@@ -56,8 +55,6 @@ def ledger_path() -> Path:
 
 
 def runs_dir() -> Path:
-    """`.runs/` (gitignored: wrappers and outputs) exists only in the main checkout, so a linked worktree
-    finds it through the git common dir. CLERSE_RUNS_DIR overrides."""
     env = os.environ.get("CLERSE_RUNS_DIR")
     if env:
         return Path(env)
@@ -74,8 +71,6 @@ def runs_dir() -> Path:
 
 
 def find_claude(explicit: str | None) -> Path:
-    """The official binary the wrapper runs: --claude, CLERSE_REAL_CLAUDE, the second account's wrapper
-    (.runs/bin/c2-claude) when it exists, else `claude` on PATH. Always absolute."""
     cands: list[str | None] = [explicit, os.environ.get("CLERSE_REAL_CLAUDE")]
     c2 = runs_dir() / "bin/c2-claude"
     if c2.is_file() and os.access(c2, os.X_OK):
@@ -111,8 +106,6 @@ def _cost_field(field: str) -> int:
 
 
 def spent(text: str) -> int:
-    """Micro-dollars the ledger says were spent. An error, never a silent $0, for an empty ledger, a last
-    line without its newline, a wrong first line or a malformed row (named by its line number)."""
     if not text:
         raise RefusedError(f"the ledger is empty; its first line must be `{HEADER}`")
     if not text.endswith("\n"):
@@ -159,14 +152,6 @@ def _reject_constant(name: str):
 
 
 def process_cost(stdout: str, cap_m: int) -> tuple[int, bool]:
-    """One process's spend in micro-dollars from its kept stdout (claude-<n>.ndjson), and whether it settled.
-    The last `result`'s total_cost_usd (cumulative for the process's session) when no turn started after it.
-    Otherwise (a turn in flight, a kill, no result at all) the cap, or the last reported total if higher.
-    A turn starts with `system:init` and streams `stream_event`/`assistant`/`user` lines; control answers
-    and other notices after a `result` are not a turn. A `conversation_reset` (/clear) starts a new session
-    in the same process whose totals start again from 0: the last total before it is banked and added.
-    Lines that are not JSON (cut off by a kill) are skipped. Each total is rounded to the micro-dollar
-    before it is added."""
     banked = 0
     last_total: int | None = None
     settled = False
@@ -353,9 +338,6 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def ensure_guarded(test: str, cap_usd: float, max_processes: int, run_dir: Path) -> dict[str, str]:
-    """For a script that spends quota itself (real/checks.py, real/cost.py). Inside a guarded run, returns
-    the guard's settings (run_dir, claude_bin, model, cap_usd, max_processes). Otherwise re-runs the script
-    under the guard (this call does not return) with a new run dir."""
     if os.environ.get("CLERSE_REAL_RUN_DIR") and os.environ.get("CLERSE_REAL_CLAUDE_BIN"):
         e = os.environ
         return {"run_dir": e["CLERSE_REAL_RUN_DIR"], "claude_bin": e["CLERSE_REAL_CLAUDE_BIN"],

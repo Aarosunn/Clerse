@@ -22,9 +22,6 @@ live_grace=$(sed -n 's/^pub const MODAL_GRACE_MS: u64 = \([0-9]*\);/\1/p' "$live
 [ -n "$live_grace" ] || { echo "live: no MODAL_GRACE_MS in crates/clerse-ui/src/state/mod.rs" >&2; return 1; }
 live_grace=$(printf '%d.%03d' $(((live_grace + 100) / 1000)) $(((live_grace + 100) % 1000)))
 
-# live_real_guard <test> <max-processes> <out-dir> <command...>: with --real, once, before live_init: runs
-# <command> (the calling script, `bash "$0" ...`) under dev/scripts/lib/realrun.py with the run dir <out-dir>/claude;
-# this call does not return then. Inside the guard it does nothing. <test> is the ledger row's name.
 live_real_guard() {
   [ -z "${CLERSE_REAL_RUN_DIR:-}" ] || return 0
   local test=$1 max=$2 out
@@ -53,7 +50,6 @@ live_init() {
   export CLERSE_AGY_BIN=none
   export CLERSE_UI_MAP=$live_work/ui-map.json
   if [ -n "$live_real" ]; then
-    # The guard's run dir is this session's, or stands beside it when one run holds several sessions (test/e2e.sh).
     local run_dir=${CLERSE_REAL_RUN_DIR:-}
     if [ -z "${CLERSE_REAL_CLAUDE_BIN:-}" ] || { [ "$run_dir" != "$live_out/claude" ] && [ "$run_dir" != "${live_out%/*}/claude" ]; }; then
       echo "live: --real runs under the guard (live_real_guard), with its run dir <out>/claude or beside <out>" >&2
@@ -71,7 +67,6 @@ live_init() {
   : >"$live_out/stuck.log"
 }
 
-# live_start_daemon: the daemon on the private socket (also after a kill, for a restart).
 live_start_daemon() {
   [ -S "$CLERSE_SOCKET" ] && mv "$CLERSE_SOCKET" "$CLERSE_SOCKET.old" 2>/dev/null
   LIVE_SESSION=$live_work "$live_bin/clerse-daemon" >>"$live_work/daemon.log" 2>&1 &
@@ -91,7 +86,6 @@ live_start_daemon() {
   q settings.set "{\"scope\":\"global\",\"key\":\"model\",\"value\":\"${CLERSE_REAL_MODEL:-haiku}\"}" >/dev/null
 }
 
-# live_stop_daemon: SIGKILL (a crash) or, with "term", an orderly stop.
 live_stop_daemon() {
   local sig=${1:-kill}
   live_sampler note "$live_work" || echo "live: what stands under the daemon was not noted" >&2
@@ -103,8 +97,6 @@ live_stop_daemon() {
   live_daemon_pid=
 }
 
-# live_start [seed...]: sway, daemon, app, sampler. The app's window is up and the splash is skipped on return.
-# The command <seed...> runs once the daemon answers, before the app starts (chats made over the socket).
 live_start() {
   sway_start "$live_work" "${LIVE_W:-1600}" "${LIVE_H:-1000}" 1 live || return
   live_sway_pid=$sway_pid
@@ -119,18 +111,13 @@ live_start() {
 
 live_sampler() { python3 "$live_root/dev/scripts/lib/live-sampler.py" "$@"; }
 
-# live_frames: reads one pixel of the screen every LIVE_FRAME_GAP seconds (0.05), which makes sway finish a frame: a headless
-# output with nothing new to show may hold the app's next frame back until some input comes.
 live_frames() {
   local display
   display=$(<"$live_work/wayland-display") || return
   while sleep "${LIVE_FRAME_GAP:-0.05}"; do WAYLAND_DISPLAY=$display grim -g '0,0 1x1' -t ppm - >/dev/null 2>&1 || true; done
 }
 
-# live_launch_ui: the app, started in the project folder; waits for its window and skips the splash. It opens on the
-# menu's Home; with LIVE_ARGS (may be empty) the app gets these arguments instead of --home.
 live_launch_ui() {
-  # Before the app: one started on a seat without a keyboard gets no keymap, on which gpui panics.
   pointer_start || return
   : >"$live_work/ui.pid"
   rm -f "$CLERSE_UI_MAP"
@@ -154,7 +141,6 @@ EOF
   done
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' || { echo "live: no clerse window" >&2; cat "$live_work/ui.log" >&2; return 1; }
   live_ui_pid=$(<"$live_work/ui.pid")
-  # With motion off the splash goes by itself, and the key would reach the Hub, where space marks a canvas.
   local splash='any(.marks[]; .name == "splash")' gone='(.marks | length > 0) and all(.marks[]; .name | startswith("splash") | not)'
   wait_ui "$splash or ($gone)" 15 || return
   [ -n "${LIVE_NO_MOTION:-}" ] || ! ui_is "$splash" || keys -k space
@@ -169,12 +155,10 @@ live_stop_ui() {
   sleep 0.5
 }
 
-# live_stop: stop the app, the daemon, sway and the sampler by their pids; what outlived the session goes to
-# <out>/leftover.txt and is stopped. 1 when the app or the daemon died on its own, the sampler ended early, or something was left.
 live_stop() {
   [ -n "$live_work" ] || return 0
   local rc=0 pid i
-  if [ -n "$live_sampler_pid" ]; then # first: its last look is at an app and a daemon nobody stopped
+  if [ -n "$live_sampler_pid" ]; then
     : >"$live_work/sampler.stop"
     wait "$live_sampler_pid" 2>/dev/null ||
       echo "$(date +%H:%M:%S) the sampler ended early: a death after that was not seen; logs/sampler.log" >>"$live_out/FAILED"
@@ -200,7 +184,6 @@ live_stop() {
   live_work=
   return $rc
 }
-# live_end: for `trap live_end EXIT`: the script's own status, or 1 when live_stop found something.
 live_end() {
   local rc=$?
   live_stop || rc=1
@@ -208,8 +191,6 @@ live_end() {
   exit "$rc"
 }
 
-# q <method> <params-json>: one request on a fresh connection; prints its result (null or nothing on an error). A request
-# without any answer is noted in <out>/unanswered.log.
 q() {
   local t0=${EPOCHREALTIME/./} ans
   ans=$(printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
@@ -217,19 +198,14 @@ q() {
   if [ -n "$ans" ]; then printf '%s\n' "$ans"; return; fi
   echo "$(date +%H:%M:%S) $1 ${2:0:80}: no answer after $(((${EPOCHREALTIME/./} - t0) / 1000)) ms, load $(cut -d' ' -f1 /proc/loadavg)" >>"$live_out/unanswered.log"
 }
-# q_err <method> <params-json>: the error object of the answer (empty when it succeeded).
 q_err() {
   printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
     socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" 2>/dev/null | jq -c 'select(.id == 1) | .error // empty' 2>/dev/null | head -1
 }
-# nodes [project]: node.list as compact JSON.
 nodes() { q node.list "{\"project_id\":${1:-1}}" | jq -c '[.[] | {id, parent_id, role, status, text: .content.text[0:30]}]'; }
-# nodes_ok <jq filter over node.list of project 1 that must yield true> [project]
 nodes_ok() { q node.list "{\"project_id\":${2:-1}}" | jq -e "$1" >/dev/null 2>&1; }
 pending_is() { [ "$(q events.subscribe '{"project_id":1}' | jq 'length')" = "$1" ]; }
 projects_are() { [ "$(q project.list '{}' | jq length)" = "$1" ]; }
-# root_id [n]: id of the nth (default 1st) chat root of project 1; nothing while there is no such project
-# (node.list answers with an error then, and q prints null).
 root_id() { q node.list '{"project_id":1}' | jq ".[]? | select(.parent_id == null) | .id" | sed -n "${1:-1}p"; }
 user_count() { q node.list '{"project_id":1}' | jq '[.[] | select(.role == "user" and .status != "draft")] | length'; }
 streaming_is0() { [ "$(streaming_count)" = 0 ]; }
@@ -238,7 +214,6 @@ views_n_gt() { [ "$(q view.list '{"project_id":1}' | jq length)" -gt "$1" ]; }
 users_gt() { [ "$(user_count)" -gt "$1" ]; }
 streaming_count() { q node.list '{"project_id":1}' | jq '[.[] | select(.status == "streaming")] | length'; }
 
-# until_ok <seconds> <command...>: retry a check until it passes or time runs out (the last try is not silenced).
 until_ok() {
   local end=$((SECONDS + $1))
   shift
@@ -250,21 +225,15 @@ live_pids_alive() {
   [ -n "$live_ui_pid" ] && kill -0 "$live_ui_pid" 2>/dev/null &&
     { [ -z "$live_daemon_pid" ] || kill -0 "$live_daemon_pid" 2>/dev/null; }
 }
-# live_forget: a crash that was reported and recovered from no longer counts against what comes after it (soak.md has it).
 live_forget() { [ ! -e "$live_out/FAILED" ] || { cat "$live_out/FAILED" >>"$live_out/FAILED.before"; rm "$live_out/FAILED"; }; }
-# live_failed: 0 once the sampler wrote FAILED (the UI or the daemon died on its own).
 live_failed() { [ -s "$live_out/FAILED" ]; }
 
-# live_shot <path>: a screenshot (path relative to the out dir unless absolute).
 live_shot() {
   local p=$1
   case $p in /*) ;; *) p=$live_out/$p ;; esac
   capture "$p"
 }
 
-# ui_responsive [seconds]: the app draws the pointer's arrival on the rail's `?` or its leaving within the time (default 10):
-# the button is lit for as long as the pointer rests on it, so a late picture shows it too. ui_waited: ms from the first
-# move to the first picture that differs; ui_slowest: the longest of all calls since it was set to 0.
 ui_slowest=0
 ui_responsive() {
   local t=${1:-10} x0 y0 x y w h start turn=0 rest seen now shot=$live_work/resp
@@ -278,7 +247,6 @@ ui_responsive() {
   pointer_hover "$x0" "$y0" && rest=$(button) || return 1
   start=$(date +%s%3N)
   while now=$(($(date +%s%3N) - start)) && [ "$now" -lt $((t * 1000)) ]; do
-    # On it, away, on it, two seconds each: a picture at rest that was still lit differs from the second.
     if [ $((now / 2000)) -ge "$turn" ]; then
       if [ $((turn % 2)) = 0 ]; then pointer_hover $((${x%.*} + ${w%.*} / 2)) $((${y%.*} + ${h%.*} / 2)); else pointer_hover "$x0" "$y0"; fi || return 1
       turn=$((now / 2000 + 1))
@@ -294,14 +262,12 @@ ui_responsive() {
   return 1
 }
 
-# live_bare_canvas: X Y of a strip of 120 px to the right that nothing named covers (what spans the window aside).
 live_bare_canvas() {
   ui_jq -r '.size as [$w, $h] | [.marks[] | select(.w > 0 and .h > 0 and .w < $w * 0.9)] as $m
     | first((150, range(90; $w - 140; 40)) as $x | (500, range(100; $h - 80; 100)) as $y
       | select(all($m[]; .x > $x + 130 or .x + .w < $x - 10 or .y > $y + 10 or .y + .h < $y - 10)) | "\($x) \($y)")' | grep .
 }
 
-# live_still [seconds]: waits (default 8) until two shots in a row are equal.
 live_still() {
   local end=$(($(date +%s) + ${1:-8})) now last=
   while [ "$(date +%s)" -le "$end" ]; do
@@ -315,40 +281,31 @@ live_still() {
   return 1
 }
 
-# live_canvas_ready: the canvas is open and a chat's window stands on it.
 live_canvas_ready() {
   ui_is '.view == "Canvas" and ([.windows[]? | select(.kind == "Chat" or .kind == "Branch") | .mark] as $w | any(.marks[]; .w > 0 and (.name | IN($w[]))))'
 }
 
-# live_add_project: ctrl+n adds the project in the app's cwd (the field is prefilled); waits for the daemon
-# to hold it and the window to draw.
 live_add_project() {
   keys -M ctrl n -m ctrl -s 600 -k Return
   until_ok 8 projects_are 1 || { echo "live: project was not added" >&2; return 1; }
   until_ok 12 live_canvas_ready || { echo "live: the New chat window did not show" >&2; return 1; }
 }
 
-# live_send <text>: focuses the composer (Enter), types the text (single quotes keep its spaces: `keys` hands
-# its words to a shell) and sends it with Enter. The text must hold no single quote.
-live_send() { live_focus_composer && keys "'$1'" -k Return; }
-# live_send_leave <text>: the same, then Escape: what follows are keys for the canvas or a card.
-live_send_leave() { live_focus_composer && keys "'$1'" -k Return -k Escape; }
-# live_focus_composer: the selected chat's composer has the keys: Enter gives them to it, unless it has them already.
+live_send() { live_quotable "$1" && live_focus_composer && keys "'$1'" -k Return; }
+live_send_leave() { live_quotable "$1" && live_focus_composer && keys "'$1'" -k Return -k Escape; }
+live_quotable() { [[ $1 != *"'"* ]] || { echo "live: a single quote cannot be typed: $1" >&2; return 1; }; }
 live_focus_composer() {
   wait_ui 'any(.windows[]; .selected)' || return
   ui_is "$live_typing" || { keys -k Return && wait_ui "$live_typing"; }
 }
 live_typing='.typing != null and .typing == ([.windows[] | select(.selected) | .id][0])'
 
-
-# live_answer_card <key> [window]: answer the permission card that waits, by its key.
 live_answer_card() { live_card_takes_keys "${2:-}" && keys "$1"; }
 live_card_takes_keys() {
   wait_for "${1:+$1/}perm-card" && sleep "$live_grace" || return
   ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; }
 }
 
-# live_clipboard: the text on the clipboard of the session's own sway, never the desktop's.
 live_clipboard() {
   local display
   display=$(cat "$live_work/wayland-display" 2>/dev/null)
@@ -356,14 +313,10 @@ live_clipboard() {
   WAYLAND_DISPLAY=$display timeout 5 wl-paste --no-newline 2>/dev/null
 }
 
-# live_park: the pointer to the page margin where nothing hovers.
 live_park() { pointer_move 4 500; }
 
-# live_stuck <what>: record a turn that never ended (kept in <out>/stuck.log and soak.md).
 live_stuck() { echo "$(date +%H:%M:%S) $*" >>"$live_out/stuck.log"; }
 
-# live_soak: <out>/soak.md from samples.csv: RSS at start / end / peak for the app and the daemon, growth per
-# hour, crashes, stuck turns, leftover processes, peak of the CLIs' processes.
 live_soak() {
   local csv=$live_out/samples.csv f=$live_out/soak.md
   {

@@ -1,11 +1,10 @@
 """CPU time of a process, for the samplers (live-sampler.py, tools/observe.sh)."""
 import os
 
-CLK = os.sysconf("SC_CLK_TCK")  # ticks per second
+CLK = os.sysconf("SC_CLK_TCK")
 
 
 def cpu_ticks(pid):
-    """utime + stime of `pid`, or None when the process is gone."""
     try:
         with open(f"/proc/{pid}/stat") as f:
             rest = f.read().rsplit(")", 1)[1].split()

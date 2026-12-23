@@ -39,7 +39,7 @@ KEYMAP_TEXT = b"""xkb_keymap {
   xkb_symbols { include "pc+us+inet(evdev)" };
 };\0"""
 MODS = {"shift": (1, 42), "ctrl": (4, 29), "alt": (8, 56), "logo": (64, 125)}
-ROWS = [  # US keys from their first key code: plain, with Shift
+ROWS = [
     (2, "1234567890-=", "!@#$%^&*()_+"),
     (16, "qwertyuiop[]", "QWERTYUIOP{}"),
     (30, "asdfghjkl;'`", 'ASDFGHJKL:"~'),
@@ -72,7 +72,6 @@ def read_string(body, at):
 
 
 def is_int(s):
-    """A non-negative decimal integer in ASCII digits (str.isdigit alone also takes "²")."""
     return s.isascii() and s.isdigit()
 
 
@@ -98,7 +97,6 @@ class Connection:
         self.sock.sendall(struct.pack("=II", obj, (8 + len(args)) << 16 | opcode) + args)
 
     def send_keymap(self, keyboard):
-        """zwp_virtual_keyboard_v1.keymap(format = xkb v1, fd, size): the fd travels beside the message."""
         fd = os.memfd_create("keymap")
         os.write(fd, KEYMAP_TEXT)
         message = struct.pack("=IIII", keyboard, 16 << 16 | KEYMAP, 1, len(KEYMAP_TEXT))
@@ -124,8 +122,6 @@ class Connection:
         return obj, word & 0xFFFF, body
 
     def roundtrip(self, on_event=lambda *_: None):
-        """wl_display.sync: returns once the compositor has handled everything sent before it,
-        handing each event that arrives first to `on_event`."""
         callback = self.new_id()
         self.send(DISPLAY, 0, callback)
         while (e := self.event())[0] != callback:
@@ -159,7 +155,6 @@ def create_devices(c):
     c.send(key_manager, 0, seat, keyboard)  # create_virtual_keyboard(seat, id)
     c.send_keymap(keyboard)
     c.roundtrip()
-    # The seat takes a keyboard as its own at its first key, and an app started before that gets no keymap.
     press(c, keyboard, NAMES["Shift_L"], 0, 0)
     c.roundtrip()
     return pointer, keyboard
@@ -229,12 +224,9 @@ def run(c, pointer, keyboard, width, height, line):
             c.send(pointer, BUTTON, now_ms(), BUTTONS[button], 1 if verb == "down" else 0)
         case ["wheel", dy] if is_int(dy.removeprefix("-")) and int(dy) and int(dy) % NOTCH == 0:
             c.send(pointer, AXIS_SOURCE, 0)
-            # axis_discrete(time, vertical = 0, wl_fixed value, notches). A wheel says its notches beside the
-            # value; clients scroll by those (gpui drops a wheel's value without them).
             c.send(pointer, AXIS_DISCRETE, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF, (int(dy) // NOTCH) & 0xFFFFFFFF)
         case ["scroll", dy] if dy.lstrip("-").isdigit():
             c.send(pointer, AXIS_SOURCE, 1)
-            # axis(time, vertical = 0, wl_fixed value): 24.8 fixed point, signed, sent as its u32 bits
             c.send(pointer, AXIS, now_ms(), 0, (int(dy) * 256) & 0xFFFFFFFF)
         case _:
             return f"bad command {line.strip()!r} (move X Y, down B, up B, wheel DY, scroll DY, keys ARGS; B = left, middle, right; wheel: 15 per notch)"
@@ -250,7 +242,7 @@ def main():
     c = Connection()
     pointer, keyboard = create_devices(c)
     print("ready", flush=True)
-    pending = b""  # stdin read raw, so select() never misses a line already sitting in a buffer
+    pending = b""
     while True:
         ready, _, _ = select.select([0, c.sock], [], [])
         if c.sock in ready:
