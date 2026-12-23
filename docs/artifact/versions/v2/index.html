@@ -42,9 +42,9 @@
   .nxchips button[aria-pressed="true"] { background: var(--raised); color: var(--text); text-decoration: none; }
   .nxchips.off button { opacity: .45; }
   /* nx: stop. While a turn runs the send button is a stop button. */
-  .play[data-nx-stop] .cwin.busy button.csend { opacity: 1; }
-  .play[data-nx-stop] .cwin.busy button.csend svg { display: none; }
-  .play[data-nx-stop] .cwin.busy button.csend::before { content: ""; width: 11px; height: 11px; border-radius: 2.5px; background: currentColor; }
+  .play[data-nx-stop] .cwin:is(.busy, .agstop) button.csend { opacity: 1; }
+  .play[data-nx-stop] .cwin:is(.busy, .agstop) button.csend svg { display: none; }
+  .play[data-nx-stop] .cwin:is(.busy, .agstop) button.csend::before { content: ""; width: 11px; height: 11px; border-radius: 2.5px; background: currentColor; }
   .play .tdur.stopped { opacity: 1; color: #B8ABA5; }
   .play .cqueued { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: baseline; column-gap: 10px; margin: -17px -18px -3px; padding: 11px 12px 11px 18px; border-bottom: 1px solid #383634; border-radius: 0 14px 0 0; animation: cqIn .22s ease-out both; }
   .play .cqueued.more .cq-text > div:nth-last-child(1) { animation: cqMore .3s ease-out; }
@@ -280,7 +280,7 @@
   .play .terr { display: flex; align-items: center; gap: 9px; margin: 2px 0 4px; padding: 5px 8px; color: #ACA69F; font: 13px var(--mono); animation: tfTab .26s cubic-bezier(.2, .8, .3, 1) both; }
   .play .terr svg { flex: none; width: 15px; height: 15px; color: #D9736A; }
   .play .terr b { font-weight: 600; color: #E08A7E; }
-  .play .terr span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .play .terr { align-items: flex-start; } .play .terr :is(svg, b) { margin-top: 3px; } .play .terr span { flex: 1 1 auto; min-width: 0; padding: 3px 0; line-height: 1.4; overflow-wrap: anywhere; }
   .play .cwin .terr button { flex: none; padding: 2px 9px; border-radius: 6px; border: 1px solid #3A3735; background: none; color: #DED8CF; font: 12px var(--mono); }
   .play .cwin .terr button:hover { background: #2B2A29; }
   .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
@@ -587,11 +587,21 @@
   .play .tperm-d { color: #B8ABA5; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; } .play .tperm-d + .tperm-d { margin-top: -5px; }
   /* A typed answer, answers to tick, and the row that ends them. */
   .play .tq .tq-opts i { flex: none; box-sizing: border-box; display: grid; place-items: center; width: 13px; height: 13px; border: 1px solid #4D4744; border-radius: 4px; } .play .tq .tq-opts i.on { border: 0; background: #E1DBD2; color: #1D1918; } .play .tq .tq-opts i svg { width: 10px; height: 10px; }
-  .play .cwin .tq .tq-opts button kbd { background: #45403D; color: #E9DDD8; } .play .cwin .tq .tq-opts button.at kbd, .play .tq-own kbd { background: #D7754F; color: #1E1D1C; } .play .tq kbd.wide { padding: 0 5px; }
+  .play .cwin .tq .tq-opts button kbd { background: #45403D; color: #E9DDD8; } .play .cwin .tq .tq-opts button.at kbd, .play .tq-own kbd { background: #D7754F; color: #1E1D1C; } .play .tq kbd svg { display: block; width: 11px; height: 11px; margin: 0 auto; }
+  .play .cwin:has(.ccomposer textarea:focus) .tperm-q::after { content: "Esc for keys"; order: 1; color: #B8ABA5; font: 12px var(--mono); white-space: nowrap; } .play .cwin:has(.ccomposer textarea:focus) .tperm-t:not([hidden], :empty) { order: 2; } .play .cwin:has(.ccomposer textarea:focus) .tperm-t:not([hidden], :empty)::before { content: "\b7  "; }
   .play .tq-own { display: flex; align-items: center; gap: 9px; padding-left: 5px; } .play .tq-own input { all: unset; box-sizing: border-box; flex: 1; min-width: 0; padding: 5px 10px; border-radius: 7px; background: rgba(0, 0, 0, .28); color: var(--text); font: 13.5px/1.45 var(--win-ui, var(--ui)); caret-color: #E0A08C; } .play .tq-own input::placeholder { color: #8A7F7A; }
   /* A folder's own settings: what would run, then three plain answers. */
   .play .tfold-c { margin: 6px 0 4px 19px; } .play .tfold-c .tperm-d { display: flex; flex-direction: column; gap: 4px; margin: 0; } .play .tfold-c pre { margin: 0; padding: 5px 8px; border-radius: 4px; background: rgba(0, 0, 0, .25); color: #F1E3C8; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
   .play .tfold-b { display: flex; flex-wrap: wrap; gap: 4px 6px; } .play .cwin .tfold-b button { padding: 4px 10px; border-radius: 6px; color: #B8ABA5; font: 12.5px var(--win-ui, var(--ui)); } .play .cwin .tfold-b button:hover, .play .cwin .tfold-b button:focus-visible { background: rgba(0, 0, 0, .25); color: #F1E3C8; } .play .cwin .tfold-b button:first-child { background: #D7754F; color: #1E1D1C; font-weight: 500; }
+  /* A line between two messages: another agent from here on, or the chat was summarised. */
+  .play .tline { align-self: stretch; display: flex; align-items: center; gap: 10px; min-height: 24px; color: #7B7570; font: 13px var(--win-ui, var(--ui)); text-align: center; } .play .tline::before, .play .tline::after { content: ""; flex: 1; min-width: 12px; height: 1px; background: #3B3634; }
+  /* Files its commands changed: a tool line that opens nothing. */
+  .play .cwin .tchanged .trow { cursor: default; } .play .cwin .tchanged .trow:hover { background: none; color: #A9A7A2; }
+  /* A link says where it goes before it opens. */
+  .play .prose a { color: #E0A08C; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; } .play .prose a:focus-visible { outline: 1px solid #E0A08C; outline-offset: 2px; border-radius: 3px; }
+  .lnk { position: fixed; z-index: 80; box-sizing: border-box; width: 400px; max-width: calc(100vw - 24px); padding: 12px; display: flex; flex-direction: column; gap: 10px; background: #1D1918; border: 1px solid #3B3634; border-radius: 12px; box-shadow: 0 14px 34px rgba(0, 0, 0, .5); color: var(--text); font: 13px var(--ui); animation: tfTab .16s ease-out both; }
+  .lnk p { margin: 0; max-height: 160px; overflow: auto; font: 12.5px/1.45 var(--mono); overflow-wrap: anywhere; user-select: text; } .lnk small { color: #A9A7A2; font: 12px var(--ui); } .lnk div { display: flex; gap: 6px; }
+  .lnk button { all: unset; cursor: pointer; padding: 5px 11px; border-radius: 6px; background: #3A3532; font: 13px var(--ui); } .lnk button:hover { background: #48423E; } .lnk button:first-child { background: var(--brick); color: var(--cream); } .lnk button:first-child:hover { background: #C6523F; } .lnk button:focus-visible { outline: 2px solid var(--cream); }
   /* The line above the text box, right of the branch's tab: what just happened to this window's messages. */
   .cstat { position: absolute; right: 0; top: -22px; max-width: 66%; padding: 0 4px 0 12px; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #7B7570; font: 12px/18px var(--ui); } .cstat b { color: #D9736A; font-weight: 400; margin-right: 6px; } .cwin.empty .cstat { display: none; }
   /* Minimised tool: a wrench after the sentence before it; its time and check sit at that line's right end. */
@@ -1547,20 +1557,24 @@
             <li>Model picker: click it or <kbd>Ctrl</kbd> <kbd>M</kbd>; <kbd>j</kbd> <kbd>k</kbd> move, <kbd>l</kbd> effort, <kbd>Enter</kbd> pick.</li>
           </ul></section>
           <section><h3>While Claude works</h3><ul>
-            <li>Send becomes stop; <kbd>ctrl</kbd> <kbd>c</kbd> stops too. <kbd>Esc</kbd> never stops.</li>
-            <li><kbd>Enter</kbd> queues the message; it sends when the answer ends. <kbd>&uarr;</kbd> edits it.</li>
+            <li>Send becomes stop; <kbd>ctrl</kbd> <kbd>c</kbd> stops too. <kbd>Esc</kbd> never stops. Stop also ends Claude's agents, also when the answer is there; background commands go on.</li>
+            <li><kbd>Enter</kbd> queues the message; it sends when the answer ends. <kbd>&uarr;</kbd> edits it, the x removes all that wait (<kbd>u</kbd> or <kbd>ctrl</kbd> <kbd>z</kbd> brings them back).</li>
+            <li>What you typed or queued is still there after a reload.</li>
+            <li><kbd>demo quiet</kbd>: nothing comes for minutes &middot; <kbd>/compact</kbd>: the chat is summarised.</li>
             <li>Header pill shows the state; afterwards the time ages.</li>
           </ul></section>
           <section><h3>Tools</h3><ul>
             <li>Send <kbd>demo read</kbd> <kbd>demo run</kbd> <kbd>demo fail</kbd> <kbd>demo ask</kbd> or <kbd>demo turn</kbd> (all); <kbd>demo subagents</kbd> or <kbd>demo subagents ask</kbd> (one needs permission); <kbd>demo shells</kbd> (one finishes: you tell Claude).</li>
-            <li>Ask card: <kbd>y</kbd> once &middot; <kbd>a</kbd> always &middot; <kbd>n</kbd> deny &middot; <kbd>d</kbd> defer &middot; <kbd>r</kbd> deny with reason.</li>
+            <li>Ask card: <kbd>y</kbd> once &middot; <kbd>a</kbd> always &middot; <kbd>n</kbd> deny &middot; <kbd>d</kbd> defer &middot; <kbd>r</kbd> deny with reason. <kbd>demo ask rule</kbd>: a rule that asks every time &middot; <kbd>demo folder</kbd>: a folder's own settings.</li>
+            <li><kbd>demo changed</kbd>: files a command changed &middot; <kbd>demo link</kbd>: a link shows its address first.</li>
             <li>Click a line (<kbd>Enter</kbd>) for its files; dash minimises it to a wrench.</li>
-            <li>Mode pill: auto or bypass.</li>
+            <li>Mode pill: auto or bypass, for the agent it was picked for. Back in auto, the chat names what still runs with the rights of bypass.</li>
           </ul></section>
           <section><h3>Edits and plans</h3><ul>
             <li><kbd>demo edit</kbd> &middot; <kbd>demo edit ask</kbd> &middot; <kbd>demo edit fail</kbd>: diffs; <kbd>[</kbd> <kbd>]</kbd> jump hunks.</li>
             <li><kbd>demo plan</kbd>: task list at top right; pin copies it to a View.</li>
-            <li><kbd>demo question</kbd> (<kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd>) &middot; <kbd>demo error</kbd> &middot; <kbd>demo status</kbd>.</li>
+            <li><kbd>demo question</kbd> (a number, or Other for your own words) &middot; <kbd>demo question several</kbd> (tick, then <kbd>Enter</kbd>). They wait for you; Settings, Permissions can change that.</li>
+            <li><kbd>demo error</kbd> &middot; <kbd>demo error limit</kbd> &middot; <kbd>demo error login</kbd> &middot; <kbd>demo status</kbd>.</li>
           </ul></section>
           <section><h3>Branches and Views</h3><ul>
             <li>Hover just outside the left or right edge of a chat (or a branch) for 90 ms: a bump grows out of the edge and two round buttons fan out on an arc (no labels; moving away closes it). Left = <b>btw history</b> (toggles the list in the btw panel) and <b>Views</b> (toggles this chat's collection panel, left of the chat; key <kbd>a</kbd> too). Right = <b>New branch</b> (from the picked message, else the last reply) and <b>hide / show all children</b> (branches and Views, each keeps its open or minimised state). Mouse only.</li>
@@ -2022,6 +2036,14 @@
   const play = $("play"), dStatus = $("demo-status");
   const sayG = text => { dStatus.textContent = text; };
   const say = sayG;
+  /* A link in an answer: a press shows the whole address first, then you open or copy it. */
+  let lnk = null;
+  const lnkOff = () => { if (!lnk) return; lnk.remove(); lnk = null; };
+  const lnkOpen = (a, x, y) => { lnkOff(); const url = a.dataset.url, d = lnk = document.createElement("div"); d.className = "lnk"; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "Where this link goes"); d.innerHTML = '<p></p><div><button type="button">Open</button><button type="button">Copy</button></div>'; d.firstChild.textContent = url; document.body.append(d);
+    const r = d.getBoundingClientRect(), up = y > innerHeight / 2; d.style.left = Math.max(12, Math.min(x, innerWidth - r.width - 12)) + "px"; d.style.top = (up ? y - 12 - r.height : y + 12) + "px";
+    const [o, c] = d.querySelectorAll("button"); o.addEventListener("click", () => { lnkOff(); window.open(url, "_blank", "noopener"); }); c.addEventListener("click", () => { lnkOff(); const ok = () => sayG("copied the address"); try { navigator.clipboard.writeText(url).then(ok, () => sayG("this browser blocked copying")); } catch { sayG("this browser blocked copying"); } }); };
+  document.addEventListener("pointerdown", ev => { if (lnk && !lnk.contains(ev.target)) lnkOff(); }, true);
+  document.addEventListener("wheel", ev => { if (lnk && !lnk.contains(ev.target)) lnkOff(); }, { capture: true, passive: true });
   let mover = null;   /* { c, b?, g }: the chat (and branch) the user just dragged or opened; it stays put and the others yield. g = the way the drag was last heading (r l d u). relax clears it once settled */
   const dirOf = (dx, dy) => Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "r" : "l") : dy > 0 ? "d" : "u";
   /* the way a drag was LAST heading, not its net move: a zig-zag (up, down, up) that ends below its start is still heading up. Fed the offset from the drag start; a new heading counts after 12 px, so the jitter at the drop does not flip it */
@@ -2055,8 +2077,8 @@
     stop: ["Stop a turn", "while Claude works the send button is a stop button; ctrl+c stops too; the pill says stopped"],
     branch: ["Branching", "hover a reply and a branch handle shows in the left margin; click it: a branch window opens beside the chat, joined to that reply"],
     edits: ["File edits", "send \u201cdemo edit\u201d: edits are a tool line (Edited 2 files +6 \u22129); each file opens as a diff"],
-    question: ["Claude asks", "send \u201cdemo question\u201d: Claude asks which way to go; pick with 1 2 3 or a click; the window waits for you"],
-    fail: ["Failed turn", "send \u201cdemo error\u201d: the turn fails, a quiet error line offers Retry, the pill says failed"],
+    question: ["Claude asks", "send \u201cdemo question\u201d: Claude asks which way to go; pick with 1 2 3, a click or your own words under Other; \u201cdemo question several\u201d takes more than one; the window waits for you"],
+    fail: ["Failed turn", "send \u201cdemo error\u201d: the turn fails, a quiet error line says why and offers Retry, the pill says failed; \u201cdemo error limit\u201d and \u201cdemo error login\u201d are the other reasons"],
     queue: ["Queued message", "Enter while Claude works holds the message in a Queue tray fused to the top of the text box (more sends stack in it); it goes the moment the answer ends, the mark keeps working, comes back to the text box if you stop; \u2191 in an empty box edits it, \u00d7 removes it"],
     viewer: ["View", "the pin on a file window keeps it as a View on the canvas: tabs stay until you close them, drag it by its tabs, resize it from the corner"],
     progress: ["Progress list", "send \u201cdemo plan\u201d: Claude\u2019s task list sits pinned at the top right of the chat and updates as it works, so you never scroll up to find it; click it to unfold; its pin puts a live copy in a View"],
@@ -2296,7 +2318,7 @@
   // Permission mode (ADR 0023: two modes, a window starts in auto). A click switches.
   const PMODES = { auto: "auto: safe actions are approved, risky ones ask", bypass: "bypass: no permission prompts at all" };
   // The header status: the word picks the pill's look; "just now" then ages on its own (5 min ago, 3 h ago, yesterday, a date).
-  const PILL = { thinking: "live", reading: "live", editing: "live", writing: "live", running: "live", "waiting for you": "ask", failed: "fail", stopped: "stop" };
+  const PILL = { thinking: "live", reading: "live", editing: "live", writing: "live", running: "live", compacting: "live", "waiting for you": "ask", failed: "fail", stopped: "stop" };
   const ageText = at => {
     const m = (Date.now() - at) / 60000, d = new Date(at), y = new Date(); y.setDate(y.getDate() - 1);
     if (m < 1) return "just now"; if (m < 60) return `${Math.floor(m)} min ago`; if (m < 24 * 60 && d.getDate() === new Date().getDate()) return `${Math.floor(m / 60)} h ago`;
@@ -3684,21 +3706,32 @@
   const newSay = (text = "") => { const p = document.createElement("p"); p.className = W.br ? "prose bp" : "prose"; p.textContent = text; dMsgs.insertBefore(p, dBox); return p; };
   /* t: the words above the text box; they go with the next send or by themselves. keep: they stay until something else is said */
   const cStat = $("demo-stat"); let statOff = 0;
-  const stat = (t, keep) => { clearTimeout(statOff); cStat.hidden = !t; cStat.textContent = cStat.title = t || ""; if (!t) return; cStat.style.background = getComputedStyle(cStat.closest(".cwin-body")).backgroundColor; say(t); if (!keep) statOff = setTimeout(() => stat(""), 12000); };
-  let permMode = "auto";
-  const pBtn = $("perm-mode");
-  const setPerm = m => { permMode = m; pBtn.dataset.m = m; pBtn.textContent = m; pBtn.title = PMODES[m] + " \u00b7 click to change"; pBtn.setAttribute("aria-label", "Permission mode: " + PMODES[m]); pBtn.classList.remove("swap"); void pBtn.offsetWidth; pBtn.classList.add("swap"); };
-  pBtn.addEventListener("click", ev => { ev.stopPropagation(); const ks = Object.keys(PMODES); setPerm(ks[(ks.indexOf(permMode) + 1) % ks.length]); say(PMODES[permMode]); });
+  const stat = (t, keep, bad) => { clearTimeout(statOff); cStat.hidden = !t; cStat.textContent = cStat.title = t || ""; if (bad) cStat.insertAdjacentHTML("afterbegin", "<b>error</b>"); if (!t) return; cStat.style.background = getComputedStyle(cStat.closest(".cwin-body")).backgroundColor; say(t); if (!keep) statOff = setTimeout(() => stat(""), 12000); };
+  /* Bypass counts only for the CLI it was picked for. While an answer runs the pill shows the mode it was sent with, and its tip the next one */
+  const AUTO_TIP = { claude: PMODES.auto, codex: "auto: commands write in this project, /tmp and $TMPDIR, without network; more asks. Web search is on and does not ask", antigravity: "auto: edits, and commands Antigravity takes for safe, run without asking" };
+  let permMode = "auto", permFor = null, permRun = "auto", cliNow = () => "claude", turnOn = () => false;
+  const pBtn = $("perm-mode"), permNext = () => permFor && permFor === cliNow() ? "bypass" : "auto";
+  const permDraw = () => { const next = permNext(), m = turnOn() ? permRun : next, tip = (m === "bypass" ? PMODES.bypass : AUTO_TIP[cliNow()]) + " \u00b7 " + (next !== m ? `Next message: ${next}, ` : "") + (cliNow() === "antigravity" ? "no bypass: its CLI has that only for all chats at once" : "click to change");
+    permMode = m; if (pBtn.title !== tip) { pBtn.title = tip; pBtn.setAttribute("aria-label", "Permission mode: " + tip); }
+    if (pBtn.dataset.m === m && pBtn.textContent === m) return; pBtn.dataset.m = m; pBtn.textContent = m; pBtn.classList.remove("swap"); void pBtn.offsetWidth; pBtn.classList.add("swap"); };
+  const setPerm = m => { permFor = m === "bypass" && cliNow() !== "antigravity" ? cliNow() : null; permDraw(); };
+  pBtn.addEventListener("click", ev => { ev.stopPropagation(); setPerm(permNext() === "auto" ? "bypass" : "auto"); rights(); say(pBtn.title); });
   setPerm("auto");
   /* this window's subagents: its own list and its own chip beside the mode pill (drawn by agDraw) */
   const ags = { list: [], chip: document.createElement("button") };
   ags.chip.type = "button"; ags.chip.className = "agchip"; ags.chip.title = "Agents"; ags.chip.hidden = true; ags.chip.innerHTML = "<i></i><span></span>"; ags.chip.setAttribute("aria-pressed", "false"); pBtn.before(ags.chip);
   ags.chip.addEventListener("click", ev => { ev.stopPropagation(); toggleLib(W.br || C, "agents"); });
   const shs = { list: [] };   /* and its background shells (shAdd) */
+  /* Stop ends them too, also when the answer is there and they work on: then the send button is a stop button while the box is empty */
+  const agsLive = () => ags.list.filter(a => a.s !== "done" && a.s !== "stop");
+  const stopSync = () => { const n = agsLive().length, turn = turnOn(), on = n > 0 && !turn && !dInput.value.trim(), b = $("demo-send"), t = !n || !turn && !on ? "" : `Stop${turn ? ", also ends" : ""} ${n} agent${n === 1 ? "" : "s"}`; win.classList.toggle("agstop", on); if (b.title !== t) { b.title = t; b.setAttribute("aria-label", t || "Send"); } };
+  const agsStop = () => { const L = agsLive(); L.forEach(a => { a.w.pane.stopTurn(); a.s = "stop"; }); if (L.length) { L[0].draw(); stopSync(); rights(); } return L.length; };
+  dInput.addEventListener("input", stopSync);
   let doneAt = 0;
   const setStatus = (t, at) => {
     doneAt = t === "just now" ? (at || Date.now()) : 0;
     if (doneAt) t = ageText(doneAt);
+    permDraw(); stopSync();
     if (dMeta.textContent === t) return;
     dMeta.textContent = t; dMeta.dataset.s = t ? PILL[t] || "idle" : "";
     win.classList.toggle("waiting", PILL[t] === "ask"); window.dispatchEvent(new Event("clerse:asks"));   // the whole window asks for attention while it waits
@@ -3758,8 +3791,12 @@
     const par = popModel.offsetParent.getBoundingClientRect(), b = bModel.getBoundingClientRect();
     popModel.style.right = "auto"; popModel.style.left = (b.left - par.left) / zoom + "px";
   };
-  const cacheCue = (old, now) => { if (old !== now && !win.classList.contains("empty")) $("demo-cue").hidden = false; };   /* a different model/effort on a chat with history: the next turn re-reads it all */
-  const chooseModel = i => { const m = mLabel(pick.acct, i), top = ACCTS[pick.acct].top; cacheCue(modelName.textContent, m); modelName.textContent = m;
+  cliNow = () => ACCTS[acctOf(modelName.textContent)].icon;
+  const who = () => ({ codex: "Codex", antigravity: "Antigravity" })[cliNow()] || "Claude";
+  const cacheCue = (old, now) => { if (old === now) return; permDraw();
+    const c = [permFor && permFor !== cliNow() && (cliNow() === "antigravity" ? "Bypass off: this account has none" : "Bypass off here: pick it again if you want it"), !win.classList.contains("empty") && "Next message re-reads the chat (cache reset)"].filter(Boolean);
+    $("demo-cue").textContent = c.join(" \u00b7 "); $("demo-cue").hidden = !c.length; };   /* a different model/effort on a chat with history: the next turn re-reads it all */
+  const chooseModel = i => { const m = mLabel(pick.acct, i), top = ACCTS[pick.acct].top; const was = modelName.textContent; modelName.textContent = m; cacheCue(was, m);
     if (EFFORTS.indexOf(effortName.textContent) >= top) effortName.textContent = EFFORTS[top - 1];   /* this CLI has no Max: its highest instead */
     closePops(); say(`model for this chat: ${m}, ${effortName.textContent} effort`); };
   const chooseEffort = i => { cacheCue(effortName.textContent, EFFORTS[i]); effortName.textContent = EFFORTS[i]; closePops(); say(`effort for this chat: ${EFFORTS[i]}`); };
@@ -3871,8 +3908,8 @@
   $("plus-image").addEventListener("click", () => { closePops(); pickImage.click(); });
   [pickFile, pickImage].forEach(inp => inp.addEventListener("change", () => { addFiles(inp.files, "attached"); inp.value = ""; dInput.focus(); }));
   dInput.addEventListener("paste", ev => {
-    const imgs = [...(ev.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
-    if (!imgs.length) return; ev.preventDefault(); addFiles(imgs, "pasted");
+    const fs = [...(ev.clipboardData?.files || [])];   /* pictures, and files copied in a file manager */
+    if (!fs.length) return; ev.preventDefault(); addFiles(fs, "pasted");
   });
   let dragDepth = 0;
   const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes("Files");
@@ -3979,12 +4016,13 @@
       say(hist.at < 0 ? "back to your draft" : `history ${hist.at + 1} of ${hist.length}`);
     }
   });
+  let sentOn = acctOf(modelName.textContent);   /* the account the last message went to */
   const hist = Object.assign([], { at: -1, draft: "" });   // sent messages, oldest first
-  $("demo-send").addEventListener("click", () => { if (nx("stop") && working()) stopTurn(); else send(dInput.value); });
+  $("demo-send").addEventListener("click", () => { if (nx("stop") && working()) stopTurn(); else if (win.classList.contains("agstop")) say(`stopped ${agsStop()} agents`); else send(dInput.value); });
   docOn("keydown", ev => {   // ctrl+c stops the running turn (the app's key), unless text is selected (then it copies)
     const t = ev.target, inSel = t.matches?.("textarea, input") && t.selectionStart !== t.selectionEnd;
     if (!(ev.ctrlKey && ev.key.toLowerCase() === "c") || !nx("stop") || String(getSelection()) || inSel) return;
-    if (front() && !W.ag && working()) { ev.preventDefault(); stopTurn(); }
+    if (front() && !W.ag && (working() || agsLive().length)) { ev.preventDefault(); working() ? stopTurn() : agsStop(); }
   });
 
   let minPref = false;   // finished tools start the way the user last left one
@@ -4052,7 +4090,7 @@
     for (const word of text.split(" ")) { const w = document.createElement("span"); w.className = "w"; w.textContent = word + " "; p.appendChild(w); toEnd(); await scriptWait(38 + Math.random() * 40); }
   };
   const tickers = new Set();
-  const ticker = (el, from) => { const id = setInterval(() => { el.textContent = ((performance.now() - from) / 1000).toFixed(1) + "s"; }, 100); const stop = () => { clearInterval(id); tickers.delete(stop); }; tickers.add(stop); return stop; };
+  const ticker = (el, from) => { const id = setInterval(() => { const s = (performance.now() - (from.t ?? from)) / 1000; el.textContent = s < 60 ? s.toFixed(1) + "s" : fmtDur(s); }, 100);   /* from: when it began, or { t } when that can move */ const stop = () => { clearInterval(id); tickers.delete(stop); }; tickers.add(stop); return stop; };
   const runReads = (steps = READ_STEPS, hits = SEARCH_HITS, each) => runGroup(steps, { status: "reading", verb: k => k === "Read" ? "Reading" : "Searching", each,
     item: (kind, arg, meta) => ({ kind, arg, meta, lines: kind === "Read" ? FILE_TEXT[arg] : hits, mark: kind === "Read" ? null : () => "hit" }),
     sum: st => { const n = st.filter(x => x[0] === "Read").length, q = st.length - n, f = `${n} file${n === 1 ? "" : "s"}`, h = `${q} search${q === 1 ? "" : "es"}`; return n ? [`Read ${f}`, q ? `\u00b7 ${h}` : ""] : [`Ran ${h}`, ""]; } });
@@ -4094,11 +4132,13 @@
     done("done", `+${c[0]} \u2212${c[1]}`); return "ok";   /* no auto View: the row opens the diff when clicked */
   };
   const COVERS = { Bash: "any command, also outside its folder", Edit: "any file, also outside its folder" };
-  const coversLine = t => `<div class="tperm-d">always allow ${t} in this project: ${COVERS[t]}, in all its chats and by their agents, until removed in the Hub</div>`;
+  /* what "always" is called and how far it reaches: Claude's rule names the tool, Codex's is about its sandbox, Antigravity's yes is only ever for once */
+  const alwaysKey = (t, rule) => rule || cliNow() === "antigravity" ? "" : `<button type="button" data-k="a"><kbd>a</kbd>${cliNow() === "codex" ? `always, in this project: any ${t === "Bash" ? "command" : "edit"} outside the sandbox` : `always allow ${t} in this project`}</button>`;
+  const coversLine = t => cliNow() !== "claude" ? "" : `<div class="tperm-d">always allow ${t} in this project: ${COVERS[t]}, in all its chats and by their agents, until removed in the Hub</div>`;
   const askEdit = (el, e) => {   // the command permission card, with the diff instead of a command line
     const card = document.createElement("div"); card.className = "tperm";
-    card.innerHTML = `<div class="tperm-q"><span>Claude wants to ${e.kind === "new" ? "create" : "edit"} <code></code></span><span class="tperm-t"></span></div><div class="tperm-diff"></div>${coversLine("Edit")}`
-      + `<div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>allow once</button><button type="button" data-k="a"><kbd>a</kbd>always allow Edit in this project</button><button type="button" data-k="n"><kbd>n</kbd>reject</button><button type="button" data-k="d"><kbd>d</kbd>defer</button></div>`;
+    card.innerHTML = `<div class="tperm-q"><span>${who()} wants to ${e.kind === "new" ? "create" : "edit"} <code></code></span><span class="tperm-t"></span></div><div class="tperm-diff"></div>${coversLine("Edit")}`
+      + `<div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>allow once</button>${alwaysKey("Edit")}<button type="button" data-k="n"><kbd>n</kbd>reject</button><button type="button" data-k="d"><kbd>d</kbd>defer</button></div>`;
     card.querySelector("code").textContent = e.path.split("/").pop();
     const pv = card.querySelector(".tperm-diff"), lang = /\.rs$/.test(e.path) ? "rust" : "", ls = editLines(e);
     ls.slice(0, 9).forEach(l => { const d = document.createElement("div"); d.className = "dl " + (l[0] === "+" ? "add" : l[0] === "-" ? "del" : ""); d.innerHTML = `<b>${l[0] === " " ? "" : l[0] === "-" ? "\u2212" : "+"}</b><span>${highlight(l.slice(1), lang)}</span>`; pv.appendChild(d); });
@@ -4109,7 +4149,7 @@
     return new Promise((res, rej) => {
       const tick = () => { const left = Math.max(0, LIMIT - (performance.now() - t0) / 1000); tleft.textContent = `times out in ${Math.ceil(left)}s`; tleft.classList.toggle("soon", left <= 10); if (left <= 0) res({ k: "timeout" }); };
       tick(); countdown = setInterval(tick, 250);
-      pendingAsk = { res, rej, replying: false };
+      pendingAsk = { res, rej, replying: false, once: !alwaysKey("Edit") };
       card.querySelector(".tperm-keys").addEventListener("click", ev => { const b = ev.target.closest("[data-k]"); if (b && pendingAsk) res({ k: b.dataset.k }); });
     }).then(a => a.k).finally(() => { clearInterval(countdown); pendingAsk = null; card.remove(); setMode("normal"); });
   };
@@ -4149,10 +4189,10 @@
     if ((key === "ask" || c.ask) && permMode !== "bypass") {    // waits for a permission answer before it runs (bypass: runs straight away)
       st.className = "tst off"; st.textContent = "\u2026"; tm.textContent = "waiting";
       const card = document.createElement("div"); card.className = "tperm";
-      card.innerHTML = `<div class="tperm-q"><span>Claude wants to run <code></code></span><span class="tperm-t"></span></div>`
-        + (c.by ? `<div class="tperm-d">asked by its agent \u201c${c.by}\u201d</div>` : "") + (c.rule ? `<div class="tperm-d">asks because: ${c.rule} wants this asked every time, even if Bash is always allowed</div>` : coversLine("Bash")) + (c.says ? `<div class="tperm-d">Claude says: ${c.says}</div>` : "")
-        + `<div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>allow once</button>${c.rule ? "" : `<button type="button" data-k="a"><kbd>a</kbd>always allow Bash in this project</button>`}<button type="button" data-k="n"><kbd>n</kbd>deny</button><button type="button" data-k="d"><kbd>d</kbd>defer</button><button type="button" data-k="r"><kbd>r</kbd>deny and tell Claude why</button></div>`
-        + `<div class="tperm-reply" hidden><textarea rows="1" placeholder="Tell Claude why" aria-label="Reply to Claude"></textarea><div class="tperm-ra"><small>Enter sends the reply and denies \u00b7 Esc backs out</small><button type="button" data-r="back">Back</button><button type="button" data-r="send" class="go">Send and deny</button></div></div>`;
+      card.innerHTML = `<div class="tperm-q"><span>${who()} wants to run <code></code></span><span class="tperm-t"></span></div>`
+        + (c.by ? `<div class="tperm-d">asked by its agent \u201c${c.by}\u201d</div>` : "") + (c.rule ? `<div class="tperm-d">asks because: ${c.rule} wants this asked every time, even if Bash is always allowed</div>` : coversLine("Bash")) + (c.says ? `<div class="tperm-d">${who()} says: ${c.says}</div>` : "")
+        + `<div class="tperm-keys"><button type="button" data-k="y"><kbd>y</kbd>allow once</button>${alwaysKey("Bash", c.rule)}<button type="button" data-k="n"><kbd>n</kbd>deny</button><button type="button" data-k="d"><kbd>d</kbd>defer</button><button type="button" data-k="r"><kbd>r</kbd>deny and tell ${who()} why</button></div>`
+        + `<div class="tperm-reply" hidden><textarea rows="1" placeholder="Tell ${who()} why" aria-label="Reply to ${who()}"></textarea><div class="tperm-ra"><small>Enter sends the reply and denies \u00b7 Esc backs out</small><button type="button" data-r="back">Back</button><button type="button" data-r="send" class="go">Send and deny</button></div></div>`;
       card.querySelector("code").textContent = c.cmd; el.appendChild(card); toEnd();
       const keys = card.querySelector(".tperm-keys"), rbox = card.querySelector(".tperm-reply"), rta = rbox.querySelector("textarea"), tleft = card.querySelector(".tperm-t");
       dInput.blur(); setMode("request"); setStatus("waiting for you"); say(`permission: y allow once, ${c.rule ? "" : "a always allow Bash in this project, "}n deny, d defer, r deny and tell Claude why`);
@@ -4162,7 +4202,7 @@
         const tick = () => { const left = Math.max(0, LIMIT - (performance.now() - t0) / 1000); tleft.textContent = `times out in ${Math.ceil(left)}s`; tleft.classList.toggle("soon", left <= 10); if (left <= 0) res({ k: "timeout" }); };
         tick(); countdown = setInterval(tick, 250);
         pendingAsk = {
-          res, rej, id: c.id, replying: false, once: !!c.rule,
+          res, rej, id: c.id, replying: false, once: !alwaysKey("Bash", c.rule),
           reply() { this.replying = true; keys.hidden = true; rbox.hidden = false; rta.focus(); setMode("insert"); },
           back() { this.replying = false; rbox.hidden = true; keys.hidden = false; rta.blur(); setMode("request"); },
         };
@@ -4190,13 +4230,13 @@
       always = answer.k === "a"; st.className = "tst"; st.innerHTML = SPIN;
     }
     setStatus("running");
-    const stop = ticker(tm, performance.now());
+    const stop = ticker(tm, c.clock || performance.now());
     try { await scriptWait(c.secs * 1000); } finally { stop(); }
     if (c.flash) {                                    // says what happened for a moment, then only the time stays
       tm.innerHTML = `<span class="tflash"></span>${c.secs.toFixed(1)}s`; const f = tm.firstChild; f.textContent = c.flash + " \u00b7 ";
       setTimeout(() => f.classList.add("gone"), 1600); setTimeout(() => f.remove(), 2200);
-    } else tm.textContent = `${c.meta} \u00b7 ${c.secs.toFixed(1)}s`;
-    el._items = [{ kind: "$", arg: c.cmd, meta: `${c.meta} \u00b7 ${c.secs.toFixed(1)}s`, lines: always ? c.out.concat(["", "(Bash is now always allowed)"]) : c.out, mark: t => !c.ok && /FAILED|panicked|expected/.test(t) ? "bad" : "" }];
+    } else tm.textContent = `${c.meta} \u00b7 ${c.clock ? fmtDur((performance.now() - c.clock.t) / 1000) : c.secs.toFixed(1) + "s"}`;
+    el._items = [{ kind: "$", arg: c.cmd, meta: c.clock ? tm.textContent : `${c.meta} \u00b7 ${c.secs.toFixed(1)}s`, lines: always ? c.out.concat(["", "(Bash is now always allowed)"]) : c.out, mark: t => !c.ok && /FAILED|panicked|expected/.test(t) ? "bad" : "" }];
     if (c.ok) { st.className = "tst ok"; st.textContent = "\u2713"; finishTool(el, row, "$ " + c.cmd); return "ok"; }
     st.className = "tst bad"; st.textContent = "\u2717"; el.classList.add("failed");   // its red cross says it; a click opens the output (Views open only when you click, owner 2026-12-21)
     finishTool(el, row, "$ " + c.cmd);
@@ -4226,6 +4266,18 @@
     planFill(pCard.querySelector(".cp-list"));
     vwEach(() => { const k = vw.tabs.findIndex(myPlan); if (k >= 0) { vw.tabs[k].name = `progress ${done}/${n}`; if (k === vw.cur) vwDraw(); else { const sp = vw.el.querySelector(`.tf-t[data-n="${k}"] span`); if (sp) sp.textContent = vw.tabs[k].name; } } });
   };
+  /* what the chat says by itself: a quiet line, with what you can do about it */
+  const news = (text, label, f) => { const d = document.createElement("div"); d.className = "tnews"; d.innerHTML = "<span></span>"; d.firstChild.textContent = text; if (label) { const b = document.createElement("button"); b.type = "button"; b.className = "sh-q"; b.textContent = label; b.addEventListener("click", f); d.append(b); } dMsgs.insertBefore(d, dBox); toEnd(); return d; };
+  const lineRow = (text, at = dBox) => { const d = document.createElement("div"); d.className = "tline"; d.innerHTML = "<span></span>"; d.firstChild.textContent = text; dMsgs.insertBefore(d, at); toEnd(); return d; };
+  /* back in Auto: what was started in Bypass and still runs keeps its rights. Commands of Codex, agents of Claude: with the others the mode ends with the answer */
+  let rightsNow = "";
+  const rights = () => { const quiet = turnOn() || permNext() === "bypass", live = agsLive(), A = quiet ? [] : live.filter(a => a.free && a.icon === "claude"), S = quiet ? [] : shs.list.filter(s => s.free && s.s === "run"), sig = [...A.map(a => a.name), live.length, ...S.map(s => s.name)].join("|"), key = A.length + S.length ? sig : "";
+    if (key === rightsNow) return; rightsNow = key; dMsgs.querySelectorAll(":scope > .tright").forEach(e => e.remove()); if (!key) return;
+    S.forEach(s => news(`${s.name} still runs with the rights of Bypass`, "Stop", () => { s.halt(); rights(); }).classList.add("tright"));
+    A.forEach((a, i) => news(`Agent \u201c${a.name}\u201d still works with the rights of Bypass`, i === A.length - 1 && (live.length > 1 ? `Stop ${live.length} agents` : "Stop"), () => agsStop()).classList.add("tright")); };
+  every(rights, 500);
+  { const a = ev => ev.target.closest?.(".prose a[data-url]"); dMsgs.addEventListener("click", ev => { const l = a(ev); if (l) { ev.preventDefault(); lnkOpen(l, ev.clientX, ev.clientY); } });
+    dMsgs.addEventListener("keydown", ev => { const l = ev.key === "Enter" && a(ev); if (l) { ev.preventDefault(); ev.stopPropagation(); const r = l.getBoundingClientRect(); lnkOpen(l, r.left, r.bottom); } }); }
   // A quiet Progress line in the chat for each change to the list; the card itself always holds the current state.
   const planNote = text => {
     const prev = dBox.previousElementSibling, inl = prev && prev.matches(".prose");   // after the sentence before it, like a wrench
@@ -4264,7 +4316,7 @@
     agents: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
     viewer: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
   };
-  const msgTok = () => demo.ctxFull ? 765e3 : W.br ? W.br.base + ownTok(msgsOf(W.br).length) : W.ag ? ownTok(msgsOf(W.ag).length) : 73.5e3;
+  const msgTok = () => demo.short ? demo.short : demo.ctxFull ? 765e3 : W.br ? W.br.base + ownTok(msgsOf(W.br).length) : W.ag ? ownTok(msgsOf(W.ag).length) : 73.5e3;
   const ctxRows = () => {
     const o = W.br, rows = [
       { k: "msg", name: "Messages", tok: msgTok(), c: "#D08A6E", items: o ? [[`${o.parent ? o.parent.name() : "main"} up to turn ${o.turn}`, o.base], ["this branch", msgTok() - o.base]] : null },
@@ -4406,7 +4458,7 @@
       await sayLine("Before I change the timeout, one thing to settle.");
       const said = await askChoice("Which tools should get their own timeout?", ["Bash", "Edit", "Web pages and searches"], true);
       await sayLine(said ? `${said.length > 1 ? "Each of them gets" : "It gets"} a setting of its own; everything else keeps the default.` : "No answer, so I'm giving only Bash its own timeout. That is the one that waits longest."); },
-    error: async () => { await sayLine("That went through on the second try. The first one hit an overloaded API before anything ran, so nothing needs undoing."); },
+    error: async () => { await sayLine("That went through on the second try. The first one failed before anything ran, so nothing needs undoing."); },
     subagents: async () => { agCast(P, { stuck: 10 }); await sayLine("Started three agents: a reviewer, a test runner and an explorer."); },   /* preview only; the test runner gets stuck after 10 s */
     subagent: async () => SCRIPTS.subagents(),
     shells: () => shTurn(P),
@@ -4417,6 +4469,19 @@
       const ans = a.answer ? "ya".includes(a.answer.k) ? "ok" : "no" : await runCmd({ ...CMDS.clean, id: "clean", by: a.name, asked: x => a.w.pane.answer("clean", x) });
       await sayLine(ans === "ok" ? "Allowed. The test runner carries on." : "Not allowed. The test runner carries on without it."); },
     "subagent ask": async () => SCRIPTS["subagents ask"](),
+    compact: async () => { const was = ctxMeter().used, l = lineRow("compacting\u2026"); setStatus("compacting"); await scriptWait(3200);
+      if (W.br) W.br.base = Math.round(W.br.base * .2); else { demo.short = 9.6e3; demo.ctxFull = false; } l.firstChild.textContent = `${who()} summarised the chat so far, ${fmtT(was)} to ${fmtT(ctxMeter().used)} tokens`; },
+    quiet: async () => {   /* the five minutes are skipped: the turn's clock jumps with them */
+      const q = document.createElement("div"); q.className = "tnews"; q.innerHTML = "<span></span>"; const said = t => { q.firstChild.textContent = t; if (!q.isConnected) dMsgs.insertBefore(q, dBox); toEnd(); }, clock = { t: performance.now() }, skip = m => { turnClock.t0 -= m * 6e4; clock.t -= m * 6e4; };
+      try { await sayLine("Building the release first. That one is slow.");
+        clock.t = performance.now(); const run = runCmd({ cmd: "cargo build --release", clock, secs: 9, ok: true, meta: "built", out: ["    Finished `release` profile [optimized] target(s) in 7m 02s"] });
+        await scriptWait(2500); for (const m of [5, 6, 7]) { skip(m === 5 ? 5 : 1); said(`cargo build --release has run for ${m} min without output`); await scriptWait(1900); } await run; q.remove();
+        await sayLine("Built. Now let me think about the timer."); await scriptWait(1500); for (const m of [5, 6]) { skip(m === 5 ? 5 : 1); said(`Nothing from ${who()} for ${m} min`); await scriptWait(2600); } } finally { q.remove(); }
+      await sayLine("The timer has to start after the clamp, not before it."); },
+    link: async () => { await sayLine("Cargo reads that from .cargo/config.toml. Every key is in its reference: the build section.");
+      const p = [...dMsgs.querySelectorAll(":scope > .prose")].pop(); p.innerHTML = 'Cargo reads that from <code>.cargo/config.toml</code>. Every key is in its reference: <a role="link" tabindex="0" data-url="https://doc.rust-lang.org/cargo/reference/config.html#build">the build section</a>.'; },
+    changed: async () => { await sayLine("Formatting the workspace."); await runCmd({ cmd: "cargo fmt --all", secs: 1.1, ok: true, meta: "done", out: ["(no output)"] }); await sayLine("Done. Only the layout of the code changed.");
+      const el = document.createElement("div"); el.className = "tcmd tchanged"; el.innerHTML = `<div class="trow"><span class="ticon">${WRENCH}</span><span class="tk">Changed by commands</span><span class="ta">input.rs, composer.rs, store.rs and 2 more</span><span class="tm"></span><span class="tst ok">\u2713</span></div>`; el.firstChild.title = "crates/clerse-ui/src/views/input.rs\ncrates/clerse-ui/tests/composer.rs\ncrates/clerse-daemon/src/store.rs\ncrates/clerse-daemon/src/permissions.rs\ncrates/clerse-protocol/src/lib.rs"; dMsgs.insertBefore(el, dBox); toEnd(); },
     ask: async () => { await sayLine("The old screenshots are stale, so I'll clear them first."); await sayLine(afterAsk(await runCmd("ask"))); },
     "ask rule": async () => { await sayLine("The tests pass, so I'll push the branch."); const r = await runCmd("push"); await sayLine(r === "ok" ? "Pushed. This project asks before every push, so the next one asks again." : "Okay, the branch stays on this machine."); },
     turn: async () => { await sayLine("First, how the store keeps the tree."); await runReads(); await sayLine("Each message keeps its parent's id. Now the tests."); await runCmd("run"); await sayLine("The daemon is fine. Clearing stale screenshots needs your okay."); await sayLine(afterAsk(await runCmd("ask")) + " Last, the UI tests."); await runCmd("fail"); await sayLine("One failure, in a test that still expects the old switch."); },
@@ -4450,6 +4515,7 @@
      It waits for you; with Settings > Permissions > Questions on "Don't wait" it runs out, and Claude decides itself (null). */
   let offKey = () => {};
   const TICK = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6l3.2 3.1L13 4.6"/></svg>`;
+  const ENTER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-label="Enter"><path d="M9 10l-5 5 5 5M20 4v7a4 4 0 0 1-4 4H4"/></svg>`;
   const askChoice = (q, opts, several) => new Promise(res => {
     const card = document.createElement("div"), other = opts.length, last = several ? other + 1 : other, on = new Set(); let at = 0, own = "", typing = false, none = false, clock = 0;
     card.className = "tperm tq"; card.innerHTML = `<div class="tperm-q"><span></span><span class="tperm-t" hidden></span></div>${several ? `<div class="tperm-d">Pick one or more: 1-9 or Space, then Enter</div>` : ""}<div class="tq-opts"></div>`;
@@ -4458,7 +4524,7 @@
       rows.replaceChildren(...[...opts, own || "Other\u2026", ...(several ? [none ? "done: nothing is picked yet" : "done"] : [])].map((t, i) => {
         if (i === other && typing) { const w = document.createElement("div"); w.className = "tq-own"; w.innerHTML = `<kbd>${i + 1}</kbd><input type="text" aria-label="Your answer" placeholder="Your answer (Enter ${several ? "adds" : "sends"} it, Esc goes back)">`; return w; }
         const b = document.createElement("button"), tick = several && i < last; b.type = "button"; b.dataset.i = i; b.classList.toggle("at", i === at && !typing);
-        b.innerHTML = `<kbd${i > other ? ' class="wide"' : ""}>${i > other ? "enter" : i + 1}</kbd>${tick ? `<i${(i === other ? own : on.has(i)) ? ' class="on"' : ""}>${(i === other ? own : on.has(i)) ? TICK : ""}</i>` : ""}<span></span>`;
+        b.innerHTML = `<kbd>${i > other ? ENTER : i + 1}</kbd>${tick ? `<i${(i === other ? own : on.has(i)) ? ' class="on"' : ""}>${(i === other ? own : on.has(i)) ? TICK : ""}</i>` : ""}<span></span>`;
         b.querySelector("span").textContent = t; return b; }));
       if (typing) rows.querySelector("input").focus({ preventScroll: true });
       toEnd(); };
@@ -4466,7 +4532,7 @@
       offKey(); clearInterval(clock); card.className = "tperm-said"; card.textContent = words ? `You chose: ${words}` : q; setMode("normal"); setStatus("writing"); res(i); };
     const pick = i => { at = i; none = false;
       if (i === other) { if (several && own) own = ""; else typing = true; }
-      else if (i > other) { const said = [...[...on].sort().map(k => opts[k]), ...(own ? [own] : [])]; if (said.length) { done(said, said.join(", ")); return; } none = true; }
+      else if (i > other) { const said = [...[...on].sort().map(k => opts[k]), ...(own ? [`\u201c${own}\u201d`] : [])]; if (said.length) { done(said, said.join(", ")); return; } none = true; }
       else if (several) { if (!on.delete(i)) on.add(i); }
       else { done(i, opts[i]); return; }
       draw(); };
@@ -4475,7 +4541,7 @@
       if (ev.target.closest?.(".tq-own") && card.contains(ev.target)) {
         ev.stopPropagation(); const t = ev.target.value.trim();
         if (ev.key === "Escape") { ev.preventDefault(); typing = false; draw(); }
-        else if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); if (!t) return; if (several) { own = t; typing = false; at = last; draw(); } else done(t, t); }
+        else if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); if (!t) return; if (several) { own = t; typing = false; at = last; draw(); } else done(t, `\u201c${t}\u201d`); }
         return; }
       if (asker() !== P || ev.ctrlKey || ev.metaKey || ev.altKey || ev.target.matches?.("textarea, input")) return;
       const k = ev.key, n = "123456789".indexOf(k), to = k === "j" || k === "ArrowDown" ? 1 : k === "k" || k === "ArrowUp" ? -1 : 0;
@@ -4494,35 +4560,39 @@
     antigravity: { t: "This folder has files that Antigravity reads by itself", parts: [["Hook PreToolUse \u00b7 .agents/hooks.json", "node ./scripts/check-command.js"], ["MCP server db \u00b7 .agents/mcp_config.json", "npx -y @example/db-server\nenv: DB_URL"]],
       q: "Start anyway? Antigravity reads these itself; Clerse cannot switch them off. What they start may run without a card.", b: ["Start anyway", "Not now"],
       n: "What you sent waits for the answer. Not now sends nothing and puts it back in its text box. Asked again only when one of these files is new or changed; an AGENTS.md or GEMINI.md, only when it is new." } };
-  const askFolder = async (b, text) => {   /* b: the message that waits; null: one waits already (opened from the Hub) */
+  const askFolder = async (b, text) => {   /* b: the message that waits; none: agents wait (opened from the Hub, which counts it) */
     const F = FOLDER[ACCTS[acctOf(modelName.textContent)].icon] || FOLDER.claude, card = document.createElement("div"); card.className = "tperm tfold-c";
     card.innerHTML = `<span></span>${F.parts.map(p => `<div class="tperm-d"><span></span>${p[1] ? "<pre></pre>" : ""}</div>`).join("")}<span class="tfold-q"></span><div class="tfold-b">${F.b.map((t, i) => `<button type="button" data-i="${i}">${t}</button>`).join("")}</div><div class="tperm-d"><span></span></div>`;
     card.firstChild.textContent = F.t; card.querySelector(".tfold-q").textContent = F.q; card.lastChild.firstChild.textContent = F.n;
     F.parts.forEach((p, i) => { const d = card.querySelectorAll(".tperm-d")[i]; d.firstChild.textContent = p[0]; if (p[1]) d.lastChild.textContent = p[1]; });
-    Object.assign(demo, { phase: "script", t: 0 }); demo.tok++; win.classList.add("busy"); dMsgs.insertBefore(card, dBox); toEnd(true); setStatus("waiting for you");
+    Object.assign(demo, { phase: "script", t: 0, hub: !b }); demo.tok++; win.classList.add("busy"); dMsgs.insertBefore(card, dBox); toEnd(true); setStatus("waiting for you");
     const i = await new Promise(res => { folderNo = i => res(i ?? F.b.length - 1); card.addEventListener("click", ev => { const k = ev.target.closest("[data-i]"); if (k) res(+k.dataset.i); }); }); folderNo = null; card.remove();
     if (i < 0) return;
-    const not = i === F.b.length - 1; if (F === FOLDER.claude && !not) { const row = window.ClerseMenu?.foldersShown?.()[0]; if (row) row[1] = i === 0; }
-    if (not) { Object.assign(demo, { phase: "idle", t: 0 }); win.classList.remove("busy"); setStatus("just now", Date.now() - 6e4); if (b) b.remove(); dInput.value = dInput.value.trim() ? text + "\n\n" + dInput.value : text; grow(); say("not sent: the text is back in the box"); if (front()) dInput.focus(); return; }
+    const not = i === F.b.length - 1; demo.hub = false; if (F === FOLDER.claude && !not) window.ClerseMenu?.folderAnswered?.(i === 0);
+    if (!b) { Object.assign(demo, { phase: "idle", t: 0 }); win.classList.remove("busy"); setStatus("just now", Date.now() - 6e4); say(not ? "the agents go on waiting" : "answered: the agents that waited go on"); return; }
+    if (not) { Object.assign(demo, { phase: "idle", t: 0 }); win.classList.remove("busy"); setStatus("just now", Date.now() - 6e4); b.remove(); dInput.value = dInput.value.trim() ? text + "\n\n" + dInput.value : text; grow(); say("not sent: the text is back in the box"); if (front()) dInput.focus(); return; }
     startTurnClock(); setStatus("thinking"); runScript("folder", undefined, async () => { await sayLine(i === 0 && F === FOLDER.claude ? "The folder's hooks and its db server are on for this turn. Each command I run is checked by its script first." : F === FOLDER.claude ? "Working without the folder's hooks, servers and rules. I still read its CLAUDE.md." : "Started. Antigravity reads this folder's hooks and servers by itself."); }); };
   let folderNo = null;
-  const runError = async b => {   // "demo error": the first try fails, Retry (or r on the line) asks again and works
-    if (b._tried) { runScript("error"); return; }
-    Object.assign(demo, { phase: "script", t: 0 }); say("demo error: this turn will fail");
-    try { await scriptWait(2200); } catch (e) { if (e !== "reset") throw e; return; }
-    b._tried = true;
+  const inTwoHours = () => { const d = new Date(Date.now() + 72e5); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+  const FAILS = { "": () => ["Overloaded \u00b7 try again in a moment", "API Error: 529 Overloaded"], limit: () => [`Rate limited until ${inTwoHours()}`, `You've hit your 5-hour limit \u00b7 resets ${inTwoHours()}`], login: () => ["Not signed in \u00b7 Please run claude auth login in a terminal", "Not logged in"], start: () => [`Could not start ${who()} \u00b7 ${{ Claude: "claude", Codex: "codex", Antigravity: "agy" }[who()]} was not found`, "No such file or directory (os error 2)"], daemon: () => ["Daemon restarted mid-turn"] };
+  const failed = (b, [why, tip]) => {   /* the answer to b ends here: what went wrong, the CLI's own words as its tip, and Retry */
     const er = document.createElement("div"); er.className = "terr";
-    er.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg><b>Failed</b><span>API overloaded (529)</span><button type="button" title="Ask the same message again">Retry</button>`;
+    er.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg><b>Failed</b><span></span><button type="button" title="Ask the same message again">Retry</button>`;
+    const sp = er.querySelector("span"); sp.textContent = why; if (tip) sp.title = tip;
     er.querySelector("button").addEventListener("click", () => { if (demo.phase !== "idle") return; er.remove(); dMsgs.querySelectorAll(".tdur").forEach((d, i, a) => { if (i === a.length - 1) d.remove(); }); send(b.dataset.text, b); });
     dMsgs.insertBefore(er, dBox);
     Object.assign(demo, { phase: "idle", t: 0 }); win.classList.remove("busy"); setStatus("failed"); stopTurnClock(); paintLogo(dm); toEnd();
-    say("failed: Retry asks the same message again");
-  };
+    say("failed: Retry asks the same message again"); };
+  const runError = async (b, kind = "") => {   // "demo error": the first try fails, Retry (or r on the line) asks again and works
+    if (b._tried) { runScript("error"); return; }
+    Object.assign(demo, { phase: "script", t: 0 }); say("demo error: this turn will fail");
+    try { await scriptWait(2200); } catch (e) { if (e !== "reset") throw e; return; }
+    b._tried = true; const f = FAILS[kind](); failed(b, f); stat(`turn failed: ${f[1] || f[0]}`, true, true); };
   const settle = () => {   /* a script ended: the mark turns back into the logo */
     const k = workPose(demo.t); demo.end = { deg: k.eye[0], size: k.eye[1], splits: k.turn ? splitSteps(k.turn) : [0, 0, 0] };
     demo.phase = "back"; demo.t = 0; setStatus("just now"); stopTurnClock();
     if (reduced) { demo.phase = "idle"; win.classList.remove("busy"); paintLogo(dm); } };   /* no motion: nothing steps the mark back (demoStep), so the turn ends here */
-  const wake = f => { closePops(); win.classList.add("busy"); setStatus("thinking"); startTurnClock(); runScript("shells", undefined, f); };   /* a turn without a message of yours: f says what Claude does */
+  const wake = f => { permRun = permNext(); closePops(); win.classList.add("busy"); setStatus("thinking"); startTurnClock(); runScript("shells", undefined, f); };   /* a turn without a message of yours: f says what Claude does */
   const runScript = async (name, carry, f = SCRIPTS[name]) => {
     Object.assign(demo, { phase: "script", t: carry ?? 0 });
     say(`demo ${name}: a scripted turn with tool rows`);
@@ -4535,6 +4605,7 @@
   // -- a turn: the message, a random wait, the answer streamed, the logo back --
   const working = () => ["thinking", "streaming", "script"].includes(demo.phase), busy = () => demo.phase !== "idle" || demo.typing !== null;   /* busy: also while the mark comes back after the answer */
   const demo = { tok: 0, phase: "idle", t: 0, q: 0, typing: null, think: 0, words: 0, next: 0, prose: null, end: null };
+  turnOn = working;
   // Follow the bottom only while the reader is there: scrolling up stops it, scrolling back down (or sending)
   // resumes it. Growth without a scroll event leaves the flag as it was.
   let follow = true;
@@ -4547,7 +4618,8 @@
   // new paragraphs; past 3 lines it shows "+N more". The answer ends -> it is sent at once and the working mark
   // keeps spinning (no close, no intro): only its text slides up into the chat. Stopped or failed -> it is not
   // sent; its text drops back into the box ahead of anything typed there.
-  let queued = null;   // { el, parts }
+  let queued = null, queueGone = null;   // { el, parts }; queueGone: what was typed when the x took them, so Ctrl+Z there is the undo of that
+  dInput.addEventListener("keydown", ev => { if (queueGone === null || !ev.ctrlKey || ev.key.toLowerCase() !== "z" || dInput.value !== queueGone) return; ev.preventDefault(); UNDO.run(UNDO.st, UNDO.rd, "undo"); });
   const queueDraw = () => {
     const box = queued.el.querySelector(".cq-text"), ps = queued.parts;
     box.replaceChildren(...ps.slice(0, 3).map(t => { const d = document.createElement("div"); d.textContent = t; return d; }));
@@ -4560,7 +4632,12 @@
     const el = document.createElement("div"); el.className = "cqueued";
     el.innerHTML = `<span class="cq-label">Queue</span><div class="cq-text"></div><button type="button" class="cq-edit" title="Edit (\u2191 in an empty box)">edit</button><button type="button" class="cq-x" aria-label="Remove the queued message" title="Remove">&times;</button>`;
     queued = { el, parts }; queueDraw();
-    el.querySelector(".cq-x").addEventListener("click", () => { el.remove(); queued = null; say("queued message removed"); dInput.focus(); });
+    el.querySelector(".cq-x").addEventListener("mousedown", ev => ev.preventDefault());   /* the text box keeps the keys if it had them */
+    el.querySelector(".cq-x").addEventListener("click", () => {   /* all that wait go; undo queues them again, or gives them back when the answer is over */
+      const ps = queued.parts, one = ps.length === 1, many = one ? "1 queued message" : `${ps.length} queued messages`, inBox = document.activeElement === dInput, off = () => { if (!queued) return false; queued.el.remove(); queued = null; };
+      off(); queueGone = inBox ? dInput.value : null;
+      chatStep(`remove ${many}`, () => { queueGone = null; const typed = dInput.value, all = ps.join("\n\n"); if (working()) { queueAdd(all); dInput.value = typed; grow(); stat(""); } else { dInput.value = typed.trim() ? all + "\n\n" + typed : all; grow(); stat(`the reply is over: ${many} back in the text box`); } }, off);
+      stat(`${many} removed, ${inBox ? "ctrl-z" : "u"} brings ${one ? "it" : "them"} back`); });
     el.querySelector(".cq-edit").addEventListener("click", () => queueBack("editing the queued message"));
     comp.prepend(el);
     const tick = setInterval(() => {   // turns that end without a hand-off (failed, the status demo): settle here
@@ -4596,6 +4673,7 @@
   const send = (text, again, carry) => {
     follow = true;   // your own message always brings you to the bottom   // `again`: an existing message to ask again (retry); no new bubble. `carry`: a hand-off's mark time
     if (!text.trim()) { say("nothing to send"); return; }
+    if (window.__noDaemon) { stat("not connected \u2014 prompt kept", true); return; }
     window.ClerseMenu?.noteSend?.();   /* sending restores an archived canvas to Recent */
     if (demo.phase !== "idle") { if (!again && nx("queue")) { queueAdd(text); return; } say("one turn at a time: your text is kept until this answer finishes"); return; }
     const line = lineAt(dMsgs), hole = !again && line && dMsgs.querySelector(":scope > .bdraft");   /* line: the branch this message goes to, which can be one shown in place: you continue what you see. hole: it has no message yet, this is its first */
@@ -4613,7 +4691,10 @@
       fl.innerHTML = attached.map(f => fileChip(f)).join(""); b.prepend(fl);
       attached.length = 0; drawChips();   // the bubble keeps the previews
     }
-    if (!again) { if (line) line.asked(text.trim()); else vwStamp(b); }   /* linked Views go with the chat's messages only: a branch is not a link target */
+    const acct = acctOf(modelName.textContent), moved = !first && acct !== sentOn; sentOn = acct; let left = "";   /* another account is told the chat from its start: what does not fit is named above your message, and a View left out goes with the next one */
+    if (moved) { const says = [`now on ${ACCTS[acct].name}`]; if (demo.ctxFull) { const n = Math.max(1, dMsgs.querySelectorAll(":scope > .bubble, :scope > .prose").length - 3), vs = line || W.br ? [] : vwSent(); says.push(`${n} older message${n === 1 ? "" : "s"} left out`); if (vs.length) { left = `linked View${vs.length === 1 ? "" : "s"} not sent along: ${vs.map(t => t.name).join(", ")}`; says.push(left); } demo.ctxFull = false; } lineRow(says.join(" \u00b7 "), b); }
+    permRun = permNext();
+    if (!again) { if (line) line.asked(text.trim()); else if (!left) vwStamp(b); }   /* linked Views go with the chat's messages only: a branch is not a link target */
     if (!again) { if (text.trim() && hist[hist.length - 1] !== text.trim()) hist.push(text.trim()); hist.at = -1; dInput.value = ""; grow(); }
     closePops(); win.classList.add("busy"); setStatus("thinking");
     if (again) { /* the composer did not send anything */ }
@@ -4623,11 +4704,12 @@
     });
     else if (carry == null) { comp.classList.remove("sent"); void comp.offsetWidth; comp.classList.add("sent"); }
     const how = `${modelName.textContent} ${effortName.textContent}`;
-    if (/\bdemo full\b/i.test(text) && nx("ctx")) { demo.ctxFull = !demo.ctxFull; ctxMeter(); setTimeout(() => ctxOpen(true), 300); say(demo.ctxFull ? "context nearly full: amber, auto-compact soon (send demo full again to go back)" : "context back to the sample"); }
+    if (/\bdemo full\b/i.test(text) && nx("ctx")) { demo.ctxFull = !demo.ctxFull; demo.short = 0; ctxMeter(); setTimeout(() => ctxOpen(true), 300); say(demo.ctxFull ? "context nearly full: amber, auto-compact soon (send demo full again to go back)" : "context back to the sample"); }
     if (/\bdemo status\b/i.test(text)) { runStatusDemo(); return; }
     if (/\bdemo folder\b/i.test(text)) { askFolder(b, text.trim()); return; }
-    if (/\bdemo error\b/i.test(text) && nx("fail")) { runError(b); return; }
-    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|run|fail|ask rule|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question several|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
+    const err = text.match(/\bdemo error( limit| login| start)?\b/i); if (err && nx("fail")) { runError(b, (err[1] || "").trim().toLowerCase()); return; }
+    if (/^\/compact\b/.test(text.trim()) && cliNow() !== "antigravity") { startTurnClock(); runScript("compact", carry); return; }
+    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|run|fail|quiet|link|changed|ask rule|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question several|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
     startTurnClock();
     if (trig) { runScript(trig[1].toLowerCase(), carry); return; }
     if (reduced) {                                   // no motion: the answer is simply there
@@ -4674,14 +4756,18 @@
     }
   };
   // Stop: what was written stays, unfinished tools are marked, the time under the reply says it was stopped.
-  const stopTurn = () => {
-    if (folderNo) { folderNo(); return; }   /* the same as Not now */
-    planPause();
+  const cutTurn = () => {   /* what runs ends where it is; its queue goes back into the box */
+    planPause(); agsStop();
     if (queued) queueBack("stopped: the queued message is back in the text box, not sent");
     demo.tok++; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; }
     [...tickers].forEach(f => f());
     dMsgs.querySelectorAll(".tperm").forEach(c => c.remove());
     dMsgs.querySelectorAll(".tcmd:not(.tdone, .tbg), .tgroup:not(.tdone)").forEach(el => { const st = el.querySelector(".tst"); st.className = "tst off"; st.textContent = "\u25a0"; el.classList.remove("live"); const tm = el.querySelector(".tm"); if (/waiting/.test(tm.textContent)) tm.textContent = "not run"; });
+    setMode("normal"); };
+  const lost = () => { if (folderNo) { folderNo(); return; } if (!working()) return; cutTurn(); const b = [...dMsgs.querySelectorAll(":scope > .bubble")].pop(); if (b) failed(b, FAILS.daemon()); };
+  const stopTurn = () => {
+    if (folderNo) { folderNo(); return; }   /* the same as Not now */
+    cutTurn();
     Object.assign(demo, { phase: "idle", t: 0, typing: null, prose: null, end: null });
     win.classList.remove("busy"); setMode("normal"); setStatus("stopped"); stopTurnClock(); paintLogo(dm);
     const d = [...dMsgs.querySelectorAll(".tdur")].pop(); if (d) { d.textContent = "stopped \u00b7 " + d.textContent; d.classList.add("stopped"); }
@@ -4690,7 +4776,7 @@
   /* back to a fresh window: the running turn, its queue, plan and attachments go (the messages are the caller's) */
   const halt = () => {
     plan.items = []; plan.dismissed = false; planRender(); planOpen(false);
-    if (queued) { queued.el.remove(); queued = null; }
+    if (queued) { queued.el.remove(); queued = null; } queueGone = null; demo.short = 0; sentOn = acctOf(modelName.textContent);
     demo.tok++; clearInterval(turnClock.id); turnClock.id = 0; dTime.textContent = ""; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } folderNo?.(-1); stat("");
     Object.assign(demo, { phase: "idle", t: 0, typing: null, words: 0, prose: null, end: null });
     mact.classList.remove("show"); maFor = null; clearAttached();
@@ -4699,7 +4785,7 @@
   const destroy = () => { demo.tok++; [...tickers].forEach(f => f()); clearInterval(turnClock.id); if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } queued = null; own.splice(0).forEach(f => f()); };   /* the queue watcher ends itself once queued is null */
   const P = { SCRIPTS, ags, shs, wake, stat, askFolder, attached, busy, closePops, ctxMeter, ctxOpen, dBox, dChips, dHello, dInput, demo, demoStep, destroy, dm, docOn, drawChips, el: win, finishTool, front, grow, halt,
     mact, msgTok, msgs: dMsgs, newAsk, newSay, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, ticker, toEnd, working, settle,
-    br: W.br, ag: W.ag, answer: (id, a) => { if (pendingAsk && pendingAsk.id === id) pendingAsk.res(a); }, perm: () => permMode, setPerm, pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq, :scope > .tfold-c"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
+    br: W.br, ag: W.ag, answer: (id, a) => { if (pendingAsk && pendingAsk.id === id) pendingAsk.res(a); }, perm: permNext, who, setPerm, agsStop, rights, news, stopSync, lost, unsent: () => ({ text: dInput.value, queue: queued ? queued.parts.join("\n\n") : "" }), pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq, :scope > .tfold-c"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
   return P;
   };
   const main = mkPane({ el: win, msgs: dMsgs, status: dMeta, br: null });   /* the chat's own window; its parts keep their plain names here */
@@ -5554,26 +5640,27 @@
       run: [[["say", "I'll start with the bridge itself, then look at what else touches a pending request."], ["read", [["Read", AG_P + "control/permissions.rs"], ["Search", "\"timeout\" in crates/clerse-daemon", 3]], [AG_P + "control/permissions.rs:11    let answer = timeout(set.timeout(), rx);", AG_P + "control/permissions.rs:12    let limit = set.timeout().clamp(MIN, MAX);", AG_P + "drivers/claude/turn.rs:4    self.show_deadline(req.id, self.settings.timeout());"]], ["say", "The setting is clamped, but one line too late: the timer has already started with the raw value."]],
         [["read", [["Read", AG_P + "store.rs"], ["Search", "\"expired\" in crates/clerse-daemon", 2]], [AG_P + "control/permissions.rs:20    self.log.expired(id, after);", AG_P + "control/permissions.rs:21    self.deny(id)   // deny() logs the request too"]], ["say", "The store is fine. The log is not: an expired request is written once by on_timeout and once more by deny."]],
         [["say", "Two issues. I'll add a test for each, so they stay visible until they are fixed."], ["edit", "crates/clerse-daemon/tests/timeouts.rs"], ["cmd", { cmd: TEST_CMD + " --test timeouts", secs: 2.2, ok: false, meta: "2 failed", out: ["    Starting 5 tests across 1 binary", "        PASS timeouts denies_when_time_is_up", "        PASS timeouts an_answer_stops_the_timer", "        PASS timeouts a_late_answer_is_ignored", "        FAIL timeouts the_timer_uses_the_clamped_limit", "        FAIL timeouts an_expired_request_is_logged_once", "", "     Summary 5 tests run: 3 passed, 2 failed"] }]]],
-      res: "2 issues in permissions.rs", ans: "Two issues, both in permissions.rs. The clamp runs after the timer starts (lines 11 and 12), so a timeout of 0 denies at once. An expired request is logged twice (lines 20 and 21). Both have a test in tests/timeouts.rs that fails until they are fixed." },
+      say: "The reviewer found two problems in permissions.rs: a timeout of 0 denies at once, and an expired request is logged twice. Each has a test that fails until it is fixed. Shall I fix them?", res: "2 issues in permissions.rs", ans: "Two issues, both in permissions.rs. The clamp runs after the timer starts (lines 11 and 12), so a timeout of 0 denies at once. An expired request is logged twice (lines 20 and 21). Both have a test in tests/timeouts.rs that fails until they are fixed." },
     test: { name: "Test runner", model: "GPT-5.6 Terra", icon: "codex", eff: "Medium", task: "Run the daemon tests and report failures.", steps: [["Build", "building the daemon"], ["Run tests", "running the tests"], ["Report", "writing the report"]],
       run: [[["say", "Building the daemon first."], ["cmd", { cmd: "cargo build -p clerse-daemon", secs: 3.4, ok: true, meta: "built", out: ["   Compiling clerse-protocol v0.1.0", "   Compiling clerse-daemon v0.1.0", "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.38s"] }]],
         [["cmd", { cmd: TEST_CMD, secs: 4.1, ok: true, meta: "212 passed", out: ["    Starting 212 tests across 9 binaries", "        PASS clerse-daemon store::branch_is_second_child", "        PASS clerse-daemon permissions::denies_on_timeout", "        ...", "     Summary 212 tests run: 212 passed, 0 skipped"] }]],
         [["read", [["Search", "\"#[ignore]\" in crates/clerse-daemon", 2]], ["crates/clerse-daemon/tests/real/turns.rs:14   #[ignore]   // spends real quota", "crates/clerse-daemon/tests/real/turns.rs:39   #[ignore]   // spends real quota"]]]],
       stuck: [["cmd", LOCKED], ["say", "The build folder is busy. Trying again."], ["cmd", LOCKED], ["say", "Once more, in case another build was finishing."], ["cmd", LOCKED]],   /* instead of its second step */
-      res: "212 passed, 0 failed", ans: "212 passed, 0 failed. Two tests are skipped on purpose: they spend real quota." },
+      say: "The daemon tests are through: 212 passed, none failed.", res: "212 passed, 0 failed", ans: "212 passed, 0 failed. Two tests are skipped on purpose: they spend real quota." },
     exp: { name: "Explorer", model: "Gemini 4 Neon", icon: "antigravity", eff: "Medium", task: "Find every caller of PermissionSettings::timeout.", steps: [["Search crates/", "searching crates/"], ["List callers", "listing the callers"]],
       run: [[["read", [["Search", "\".timeout()\" in crates/", 4]], [AG_P + "drivers/claude/turn.rs:4    self.show_deadline(req.id, self.settings.timeout());", AG_P + "execution/pool.rs:4    self.idle.max(set.timeout() + GRACE)", AG_P + "communication/socket.rs:61    timeout_ms: set.timeout().as_millis() as u64,", AG_P + "data/settings.rs:27    out.insert(\"timeout\", self.timeout().as_secs());"]], ["say", "Four files outside the bridge. I'll open the two where the line alone does not say what it is for."]],
         [["read", [["Read", AG_P + "drivers/claude/turn.rs"], ["Read", AG_P + "execution/pool.rs"]]]]],
-      res: "found 4 callers", ans: "4 callers: turn.rs shows the deadline, pool.rs keeps a waiting process alive, socket.rs sends the value to the UI, settings.rs saves it." } };
-  const AG_RANK = { perm: 0, stuck: 1, run: 2, done: 3 }, AG_MARK = { run: "", stuck: "!", perm: "?", done: "\u2713", fail: "!", stop: "\u2013" }, AG_NOW = { stuck: "same command failed 3\u00d7", perm: "wants to run cargo clean" }, AG_ST = { run: "Running", stuck: "Stuck", perm: "Needs you", done: "Done" };
+      say: "The timeout has 4 callers outside the bridge. None of them needs a change.", res: "found 4 callers", ans: "4 callers: turn.rs shows the deadline, pool.rs keeps a waiting process alive, socket.rs sends the value to the UI, settings.rs saves it." } };
+  const AG_RANK = { perm: 0, stuck: 1, run: 2, done: 3, stop: 3 }, AG_MARK = { run: "", stuck: "!", perm: "?", done: "\u2713", fail: "!", stop: "\u2013" }, AG_NOW = { stuck: "same command failed 3\u00d7", perm: "wants to run cargo clean" }, AG_ST = { run: "Running", stuck: "Stuck", perm: "Needs you", done: "Done", stop: "Stopped" };
   const AG_WHY = { stuck: "The same command failed 3 times with the same error.", perm: "Waiting for permission to run cargo clean: answer below." };
   const agPane = o => o === C ? main : o.pane, agList = o => agPane(o).ags.list;
   const agMark = a => `<i class="ag-mk ${a.s}">${AG_MARK[a.s]}</i>`, agMins = a => Math.max(1, a.mins + Math.floor(a.tk / 60)), agTools = a => `${a.calls} tool${a.calls === 1 ? "" : "s"}`;
-  const agNow = a => a.s === "done" ? a.res : AG_NOW[a.s] || a.steps[Math.min(a.at, a.steps.length - 1)][1];
+  const agOver = a => a.s === "done" || a.s === "stop";
+  const agNow = a => a.s === "done" ? a.res : a.s === "stop" ? "stopped" : AG_NOW[a.s] || a.steps[Math.min(a.at, a.steps.length - 1)][1];
   const agHtml = (el, h) => { if (el._h !== h) { el._h = h; el.innerHTML = h; } };   /* only what changed is redrawn, so a mark keeps turning and a click is not lost */
   /* o: { at: the step it is on already (the ones before are history), s: the state it is in, rate: seconds per step, stuck: gets stuck in its second step (a number: after about that many seconds), ask: asks before it } */
   const agAdd = (P, k, o = {}) => { const a = { ...AGENTS[k], fails: AGENTS[k].stuck, stuck: 0, ask: false, s: "run", at: 0, mins: 0, tk: 0, rate: 6, ...o, calls: 0 }; if (a.s === "done") a.at = a.steps.length; if (a.s === "stuck") a.stuck = 1; if (a.s === "perm") a.ask = true;
-    P.ags.list.push(a); agMake(P, a); agRun(a); return a; };
+    a.free = P.perm() === "bypass"; a.draw = () => agDraw(P); P.ags.list.push(a); agMake(P, a); agRun(a); return a; };
   const agCast = (P, o = {}) => { agClear(P); agAdd(P, "rev", { rate: 8 }); agAdd(P, "test", { stuck: o.stuck, ask: o.ask, rate: o.ask ? 2 : o.stuck ? o.stuck * .6 : 6 }); agAdd(P, "exp", { rate: 4 }); agDraw(P); };
   const agSet = (a, s) => { a.s = s; agDraw(a.P); };
   const agRun = async a => { const K = a.w.pane, D = K.demo, n = a.steps.length, was = a.s, tool = () => { a.calls++; agDraw(a.P); };
@@ -5599,16 +5686,16 @@
     if (r === "ok") { a.calls++; agDraw(a.P); } else await K.sayLine("Then I'll test with the build folder as it is."); };
   /* what one window shows of its agents */
   const agChip = P => {
-    const L = P.ags.list, n = k => L.filter(a => a.s === k).length, b = P.ags.chip, run = L.length - n("done");
-    b.hidden = !L.length; if (!L.length) return;
-    const t = n("perm") ? `${n("perm")} need${n("perm") === 1 ? "s" : ""} permission` : n("stuck") ? `${n("stuck")} stuck` : run ? `${L.length} agent${L.length === 1 ? "" : "s"}` : `${L.length} done`;
+    const L = P.ags.list, n = k => L.filter(a => a.s === k).length, b = P.ags.chip, run = L.filter(a => !agOver(a)).length;
+    b.hidden = !L.length; P.stopSync(); if (!L.length) return;
+    const t = n("perm") ? `${n("perm")} need${n("perm") === 1 ? "s" : ""} permission` : n("stuck") ? `${n("stuck")} stuck` : run ? `${L.length} agent${L.length === 1 ? "" : "s"}` : `${L.length} ${n("stop") === L.length ? "stopped" : "done"}`;
     if (b.lastChild.textContent !== t) b.lastChild.textContent = t; b.classList.toggle("hot", n("perm") + n("stuck") > 0); b.classList.toggle("run", run > 0);
     b.setAttribute("aria-pressed", String(libOn(P.br || C, "agents"))); };
   const agChips = () => panes().forEach(agChip);
   const agsOn = o => libOn(o, "agents") || libOn(o, "shells");
   /* the two kinds of list and tabbed window (SHK: the shells'). m: the list's mode; of: where a pane keeps them; note, row, put: the list's top line, an empty row, and what a row shows; the rest are words */
   const AGK = { m: "agents", a: "an agent", rank: AG_RANK, of: P => P.ags, draw: P => agDraw(P), fold: "Minimise this agent into the agents chip", folded: "minimised into the agents chip", x: "Close all agents in this window", said: P => `what it does, as it does it. To tell it something, ask ${P.br ? "its branch" : "the main chat"}`,
-    note: L => { const run = L.filter(a => a.s !== "done").length; return `${run ? run + " running" : "All finished"} \u00b7 ${Math.max(...L.map(agMins))}m`; },
+    note: L => { const run = L.filter(a => !agOver(a)).length; return `${run ? run + " running" : "All finished"} \u00b7 ${Math.max(...L.map(agMins))}m`; },
     row: () => { const b = document.createElement("button"); b.type = "button"; b.innerHTML = "<b></b><span></span><small></small>"; b.addEventListener("click", () => agOpen(b._P, b._a)); return b; },
     put: (b, a, on) => { b.setAttribute("aria-pressed", String(on));
       agHtml(b.children[0], `${agMark(a)}${spEsc(a.name)}<img class="ag-ic" src="icons/icon-${a.icon}.svg" width="14" height="14" alt="" title="${a.model}">`); agHtml(b.children[1], spEsc(agNow(a))); agHtml(b.children[2], `${a.s === "done" ? "" : `${agTools(a)} \u00b7 `}${agMins(a)}m`); } };
@@ -5620,7 +5707,7 @@
     if (!L.length) { if (!box.querySelector(".hl-none")) box.innerHTML = `<p class="hl-none">No ${K.m} ${P.br ? "in this branch" : "in this chat"} yet.</p>`; return; }
     if (box.querySelectorAll(".ag-r").length !== L.length) box.replaceChildren(...L.map(K.row));
     L.forEach((a, i) => { const b = box.children[i], on = isOn(a), c = `ag-r ${a.s}${K === SHK ? " sh-r" : ""}${on ? " on" : ""}`; b._a = a; b._P = P; if (b.className !== c) b.className = c; K.put(b, a, on); }); };
-  const agWinDraw = w => { const a = w.a, q = s => w.el.querySelector(s), ta = w.pane.dInput, note = a.s === "done" ? "This agent is finished" : "Can't message a running agent yet";
+  const agWinDraw = w => { const a = w.a, q = s => w.el.querySelector(s), ta = w.pane.dInput, note = agOver(a) ? "This agent is finished" : "Can't message a running agent yet";
     agHtml(w.tab.children[1], agMark(a)); w.tab.classList.toggle("hot", !!AG_WHY[a.s]); w.tab.title = `${a.name}: ${AG_ST[a.s].toLowerCase()}`; agHtml(q(".ag-st"), agMark(a) + AG_ST[a.s]); q(".ag-st").className = "ag-st " + a.s; agHtml(q(".ag-why"), AG_WHY[a.s] || "");
     agHtml(q(".ag-nums"), `${agTools(a)} \u00b7 ${agMins(a)}m \u00b7 ${a.model} ${a.eff}`); agHtml(q(".ag-steps"), a.steps.map(([t], i) => `<li class="${i < a.at ? "done" : i === a.at ? "doing" : ""}">${spEsc(t)}</li>`).join(""));
     if (ta.placeholder !== note) { ta.placeholder = note; ta.setAttribute("aria-label", note); }
@@ -5692,10 +5779,12 @@
     const L = agSorted(P, K); if (!L.length) return; const g = L[0].w.g; if (!g.on || box.before) agOpen(P, g.on ? g.cur.a : L[0]);
     agTabs(g, { tabs: [...g.tabs, ...L.map(a => a.w).filter(w => !g.tabs.includes(w))] }); selWin(g.cur); K.draw(P); say(`${L.length} ${K.m} in one window, a tab each`); };
   lib.querySelector(".ag-all").addEventListener("click", () => agOpenAll(agPane(pBr() || C), lMode === "shells" ? SHK : AGK));
-  every(() => panes().forEach(P => { const L = P.ags.list.filter(a => a.s !== "done"); if (!L.length) return; L.forEach(a => a.tk++); agDraw(P); }), 1000);
+  /* an agent that works on after the answer: when it is done Claude goes on by itself, once it is not writing, and says what came out. told: heard already */
+  every(() => panes().forEach(P => { const L = P.ags.list.filter(a => a.s === "done" && !a.told); if (!L.length || P.busy()) return; L.forEach(a => { a.told = true; P.news(`Agent \u201c${a.name}\u201d finished`); }); P.wake(async () => { for (const a of L) await P.sayLine(a.say); }); }), 400);
+  every(() => panes().forEach(P => { const L = P.ags.list.filter(a => !agOver(a)); if (!L.length) return; L.forEach(a => a.tk++); agDraw(P); }), 1000);
   C.agQuiet = back => {   /* full screen on or off: the list closes; before it goes on, the view it moved is put back first, so leaving full screen returns to that one */
     if (lib.hidden || lMode === "views") return; lMode = "views"; closeLib(true); const c = agCam; if (agG.some(g => g.on)) return; agCam = null; if (back && c) { zoom = c.z; panX = c.x; panY = c.y; applyCam(); } };
-  C.agSeed = () => { agClear(main); agAdd(main, "rev", { at: 1, mins: 2, rate: 20 }); agAdd(main, "test", { at: 1, mins: 4, rate: 22 }); agAdd(main, "exp", { s: "done", mins: 1 }); agDraw(main); };   /* Prefilled chat A: one finished, two running slowly, so the chip stays alive for a while */
+  C.agSeed = () => { agClear(main); agAdd(main, "rev", { at: 1, mins: 2, rate: 20, told: true }); agAdd(main, "test", { at: 1, mins: 4, rate: 22, told: true }); agAdd(main, "exp", { s: "done", mins: 1, told: true }); agDraw(main); };   /* Prefilled chat A: one finished, two running slowly, so the chip stays alive for a while */
   /* ---- Background shells (fake data, owner 2026-12-21): commands Claude leaves running while the chat goes on. Every window (the chat, each branch) has its own, P.shs.list; the list and the tabbed window are the agents' (SHK beside AGK).
      A shell: { name: the command, s: run | done | fail | stop, t0 / end: when it started / ended (s, performance clock), dur, code: how it ends by itself (none: it runs on), line(n): its n-th output line as [second, text],
      n: lines so far, seen: its output was shown, told: Claude is waiting for it anyway, row: its line in the chat, w: its window }. One timer (shTick) drives them all from the clock ---- */
@@ -5743,18 +5832,23 @@
     if (libOn(P.br || C, "shells")) agFill();
     const o = P.br || C, sig = shBadge(P) + "," + shHot(P); if (P.shs.sig !== sig) { P.shs.sig = sig; rings.forEach(r => { if (r.o === o && r.sd === "l") r.sync(); }); } };
   const shAdd = (P, k, o = {}) => { const s = { ...SHELLS[k], s: "run", t0: shNow(), n: 0, ...o }, el = s.row = document.createElement("div"); el.className = "tcmd tbg"; el.innerHTML = `<button class="trow" type="button" title="Open its output"><span class="ticon">${WRENCH}</span><span class="tk">$</span><span class="ta"></span><span class="tm"></span><span class="tst"></span></button>`;
-    el.querySelector(".ta").textContent = s.name; P.msgs.insertBefore(el, P.dBox); P.finishTool(el, el.firstChild, "$ " + s.name, () => { if (!s.gone) agOpen(P, s); }); P.shs.list.push(s); shMake(P, s); shDraw(P); P.toEnd(); return s; };
+    el.querySelector(".ta").textContent = s.name; P.msgs.insertBefore(el, P.dBox); P.finishTool(el, el.firstChild, "$ " + s.name, () => { if (!s.gone) agOpen(P, s); }); s.free = P.perm() === "bypass" && /^GPT/.test(P.el.querySelector("#demo-model-name").textContent); s.halt = () => shStop(s); P.shs.list.push(s); shMake(P, s); shDraw(P); P.toEnd(); return s; };
   const shStop = s => { if (s.s !== "run") return; s.s = "stop"; s.end = shNow(); shDraw(s.P); say(`${s.name} stopped`); };
   const shClear = P => { P.shs.list.forEach(s => { if (s.s === "run") { s.s = "stop"; s.end = shNow(); } s.gone = true; shRowDraw(s); }); agClear(P, SHK); };   /* its lines stay only where the messages do, as in a second "demo shells" */
   /* a shell ended by itself: a quiet line in the chat once Claude is not writing, and Claude hears of it when you say so (owner 2026-12-21) */
   const shNews = (P, s) => { const d = document.createElement("div"); d.className = "tnews"; d.innerHTML = "<span></span>"; d.firstChild.textContent = `${s.name} ${shWord(s)}`; P.msgs.insertBefore(d, P.dBox); s.news = false;
-    { const b = document.createElement("button"); b.type = "button"; b.className = "sh-q"; b.textContent = "Tell Claude"; b.addEventListener("click", () => { const e = document.createElement("em"); e.textContent = "told Claude"; b.replaceWith(e); if (!s.gone) { s.tell = true; shTick(); } }); d.append(b); }
+    { const b = document.createElement("button"); b.type = "button"; b.className = "sh-q"; b.textContent = "Tell " + P.who(); b.addEventListener("click", () => { const e = document.createElement("em"); e.textContent = "told " + P.who(); b.replaceWith(e); if (!s.gone) { s.tell = true; shTick(); } }); d.append(b); }
     P.toEnd(); };
   const shTick = () => panes().forEach(P => { const L = P.shs.list; if (!L.length) return; const now = shNow();
     L.forEach(s => { if (s.s !== "run") return; const t = Math.min(now - s.t0, s.dur ?? Infinity), add = []; for (let x; (x = s.line(s.n)) && x[0] <= t; s.n++) add.push(x[1]); if (add.length) shPour(s, add);
       if (t === s.dur) { s.end = s.t0 + s.dur; s.s = s.code ? "fail" : "done"; s.news = !s.told; } });
     L.forEach(s => { if (s.news && !P.working()) shNews(P, s); if (s.tell && !P.busy()) { s.tell = false; P.wake(() => P.sayLine(s.say)); } }); shDraw(P); });   /* busy: it waits for the end of the running turn */
   every(shTick, 200);
+  C.shells = () => panes().flatMap(P => P.shs.list.filter(s => s.s === "run").map(s => ({ cmd: s.name, place: P.br ? `${C.titleEl.textContent.trim()} / ${P.br.name()}` : C.titleEl.textContent.trim(), time: () => shTook(s), stop: () => shStop(s) })));
+  C.lost = () => panes().forEach(P => P.lost());
+  C.stat = (t, keep) => { if (!t) panes().forEach(P => P.stat("")); else (panes().find(P => P.front()) || main).stat(t, keep); };
+  C.askFolder = () => { if (!main.busy()) main.askFolder(); };
+  C.unsent = () => panes().map((P, i) => ({ at: i ? P.br.name() : "", P, ...P.unsent() }));
   /* "demo shells": a small web project. The build fails while Claude waits for it, the browser tests finish about 12 s in, the other two run on */
   const shTurn = async P => { shClear(P); await P.sayLine("Starting the site and the test watcher, and checking the build.");
     shAdd(P, "dev"); await P.scriptWait(350); shAdd(P, "watch"); await P.scriptWait(350); const b = shAdd(P, "build", { told: true }); P.setStatus("running"); while (b.s === "run") await P.scriptWait(120);
@@ -5788,7 +5882,7 @@
     quiet: () => { panes().forEach(p => { p.closePops(); p.ctxOpen(false); }); selMsg(null); C.closeTools(); },   /* what a chat leaves behind when you move to another */
     stop: main.stopTurn, send, btwList: () => side.saved, agList: () => agList(C), newNote: vwNewNote, flyToBranch: b => jumpToBranch(b), closeTools: () => { closeFloat(); if (tp) closePanel(true); } });
   /* busy: the chat's own turn. waiting, asks and state count its branches too: the section, the chat list and the rail badge show the whole chat */
-  Object.defineProperties(C, { busy: { get: main.busy }, asks: { get: () => panes().filter(p => p.waiting()).length }, waiting: { get: () => C.asks > 0 }, state: { get: () => C.waiting ? "waiting" : panes().some(p => p.busy()) ? "working" : win.classList.contains("empty") ? "idle" : "done" } });
+  Object.defineProperties(C, { busy: { get: main.busy }, asks: { get: () => panes().filter(p => p.waiting() && !p.demo.hub).length }, waiting: { get: () => C.asks > 0 }, state: { get: () => C.waiting ? "waiting" : panes().some(p => p.busy()) ? "working" : win.classList.contains("empty") ? "idle" : "done" } });
   /* leaving the home state by any path (send, prefill, menu, reset) drops the home composer's tall inline height */
   { let was = win.classList.contains("empty"); new MutationObserver(() => { const now = win.classList.contains("empty"); if (was && !now) { dInput.style.height = "auto"; grow(); } was = now; }).observe(win, { attributes: true, attributeFilter: ["class"] });
     new ResizeObserver(() => { if (!win.classList.contains("empty") && dInput.clientWidth && dInput.offsetHeight > 30 && !dInput.value) { dInput.style.height = "auto"; grow(); } }).observe(dInput); }   /* a pane that was hidden when the chat filled in */
@@ -6580,7 +6674,7 @@
   /* the sample tag shows only while the pointer is in the frame's top-right corner */
   clf.addEventListener("pointermove", e => { const r = clf.getBoundingClientRect(); clf.classList.toggle("near-tag", e.clientX > r.right - 200 && e.clientY < r.top + 60 && e.clientY >= r.top); });
   clf.addEventListener("pointerleave", () => clf.classList.remove("near-tag"));
-  const build = async () => { paint(); if (inDemo) await D.prefillSimple(); else if (mode === "blank") D.reset(); else await D.prefill(); F.drawClay(); };
+  let builds = 0; const build = async clean => { save(); on = null; const my = ++builds; paint(); if (inDemo) await D.prefillSimple(); else if (mode === "blank") D.reset(); else await D.prefill(); F.drawClay(); if (my !== builds) return; on = shown(); if (!clean) giveBack(); };
   const splash = onDone => new Promise(res => {
     const L = window.__launch; sp.classList.remove("out"); sp.hidden = false; if (L && !reduced) L.replay();
     let done = false, timer; const fin = e => { if (done) return; done = true; if (e) { e.stopPropagation(); e.preventDefault(); } clearTimeout(timer); if (!e && L && L.rest) L.rest(); removeEventListener("pointerdown", fin, true); removeEventListener("keydown", fin, true); try { onDone && onDone(); } catch (er) {}   /* the menu opens under the still opaque splash, then the splash fades to reveal it: the canvas is never seen */
@@ -6589,15 +6683,15 @@
     setTimeout(() => { if (!done) { addEventListener("pointerdown", fin, true); addEventListener("keydown", fin, true); } }, 50);
   });
   let flow = 0, last = 0;
-  const resetFlow = async () => {
+  const resetFlow = async clean => {
     if (Date.now() - last < 400) return; last = Date.now(); const my = ++flow;
     try { M() && M().close(); } catch (e) {}
     sp.hidden = false; sp.classList.remove("out");   /* cover the canvas before it rebuilds */
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    await build(); if (my !== flow) return; await splash(() => { if (my === flow && M()) M().open("home"); });
+    await build(clean); if (my !== flow) return; await splash(() => { if (my === flow && M()) M().open("home"); });
   };
-  document.getElementById("demo-restart").addEventListener("click", e => { e.stopImmediatePropagation(); resetFlow(); }, true);
-  nav.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.dataset.ws === shown()) return; inDemo = false;   /* the toggle also leaves the demo canvas */ mode = b.dataset.ws; try { localStorage.setItem("v2-clerse-ws", mode); } catch (er) {} ++flow; sp.hidden = true; build(); });
+  document.getElementById("demo-restart").addEventListener("click", e => { e.stopImmediatePropagation(); resetFlow(true); }, true);
+  nav.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.dataset.ws === shown()) return; inDemo = false;   /* the toggle also leaves the demo canvas */ mode = b.dataset.ws; try { localStorage.setItem("v2-clerse-ws", mode); } catch (er) {} ++flow; sp.hidden = true; build(true); });
   /* first time the Playground is shown (the tab script's own Reset click is folded into this) */
   let seen = false; const first = () => { if (seen || document.body.dataset.tab !== "play") return; seen = true; resetFlow(); };
   new MutationObserver(first).observe(document.body, { attributes: true, attributeFilter: ["data-tab"] }); first();
@@ -6610,7 +6704,18 @@
     const br = (window.__wsBranches || []).find(b => b.el.isConnected && nm && nm.includes(b.el.querySelector("b").textContent.toLowerCase()));
     if (br) { br.el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); D.fitCur(); }
     else if (nm && !D.open(name)) D.fitCur();   /* CALL: a thread that is not on the canvas yet opens the chat that is selected (never a new empty chat of that name: Home > Enter made a duplicate) */  };
-  const hook = () => { if (M()) M().onOpenThread = open; }; hook(); addEventListener("load", hook);
+  const hook = () => { if (M()) { M().onOpenThread = open; M().shells = () => window.__chats.all.flatMap(c => c.shells()); } }; hook(); addEventListener("load", hook);
+  addEventListener("clersemenu:folder", () => setTimeout(() => window.__chats.cur?.askFolder(), 450));   /* after open() has brought its chat up */
+  /* the daemon goes away and comes back: what runs has failed, what you typed stays, a message waits in its box */
+  addEventListener("clersemenu:lost", async () => { if (window.__noDaemon) return; const wait = ms => new Promise(r => setTimeout(r, ms)), tell = t => window.__chats.cur?.stat(t, true); window.__noDaemon = true;
+    window.__chats.all.forEach(c => c.lost()); tell("daemon disconnected (clerse-daemon closed the connection); reconnecting\u2026"); await wait(5000); tell("reading the chats again\u2026"); await wait(1400); window.__noDaemon = false; window.__chats.all.forEach(c => c.stat("")); window.__chats.cur?.stat("ready \u2014 ? for keys"); });
+  /* what a canvas had when it was left (another canvas opened, or a reload): the chat used last, and what was typed or queued and not sent, back in its text box. Reset and the Blank | Prefilled toggle start clean */
+  const KEPT = "v2-clerse-kept", title = c => c.titleEl.textContent.trim(), read = () => { try { return JSON.parse(localStorage.getItem(KEPT)) || {}; } catch (e) { return {}; } };
+  let on = null;   /* the canvas whose content is built; null while one is being built */
+  const save = () => { const X = window.__chats; if (!on || !X.cur) return; const all = read(); all[on] = { last: title(X.cur), box: X.all.flatMap(c => c.unsent().filter(u => u.text.trim() || u.queue).map(u => ({ chat: title(c), at: u.at, text: u.text, queue: u.queue }))) }; try { localStorage.setItem(KEPT, JSON.stringify(all)); } catch (e) {} };
+  const giveBack = () => { const k = read()[on]; if (!k) return; const X = window.__chats, c = X.list.find(c => title(c) === k.last); if (c && c !== X.cur) { X.select(c); D.fitCur(); }
+    k.box.forEach(b => { const u = X.all.filter(c => title(c) === b.chat).flatMap(c => c.unsent()).find(u => u.at === b.at); if (!u || u.text.trim()) return; u.P.dInput.value = [b.queue, b.text].filter(t => t && t.trim()).join("\n\n"); u.P.grow(); u.P.stopSync(); if (b.queue) u.P.stat("a queued message is back in its text box: the reply it waited for ended while Clerse was closed", true); }); };
+  setInterval(save, 1500); addEventListener("pagehide", save);
   paint();
 })();
 </script>

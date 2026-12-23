@@ -1362,7 +1362,7 @@ echo "pushed"`;
   // window capture runs before any document capture listener, so the menu is modal for keys.
   window.addEventListener('keydown', onKey, true);
   window.ClerseMenu = { open: open, close: close, canvasKeys: canvasKeys,
-    set shells(f) { shellsOf = f; }, get daemon() { return S.daemon; }, foldersShown: foldersShown, get waits() { return S.set.wait === 0; },
+    set shells(f) { shellsOf = f; }, get daemon() { return S.daemon; }, folderAnswered: function (used) { var f = foldersShown()[0]; if (f) f[1] = used; S.pending = S.pending.filter(function (p) { return p.kind !== 'folder'; }); WT = null; S.icur = 0; emitPending(); }, get waits() { return S.set.wait === 0; },
     setData: function (d) { DATA = d === 'blank' ? 'blank' : 'filled'; WORKSPACES = DATA === 'blank' ? BLANK_WS : FILLED_WS; ARCHIVE = DATA === 'blank' ? BLANK_AR : FILLED_AR; S.cur = 0; S.icur = 0; emitPending(); if (root && root.parentNode) render(); },
     get pending() { return pendingCount(); },
     resetInbox: function () { S.pending = pendingFresh(); WT = null; S.icur = 0; emitPending(); if (root && root.parentNode) render(); },   /* the looks demos put the inbox back after deciding in it */
