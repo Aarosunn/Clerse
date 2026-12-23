@@ -794,6 +794,66 @@ fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     Ok(item)
 }
 
+/// The next of `paths` as a View of its own, made at `node`, or the closed one it had, read again;
+/// when all have one, those closed. With the View that is there already and opens. `here`: a View of
+/// the same window.
+pub fn pin_files(
+    model: &mut Model,
+    node: NodeId,
+    paths: &[String],
+    here: impl Fn(&View) -> bool,
+) -> (Vec<Call>, Option<ViewId>) {
+    let Some(project_id) = model.project else {
+        return (vec![], None);
+    };
+    let mut pinned = vec![];
+    let mut failed = None;
+    for path in paths {
+        let is_file = |v: &&View| {
+            matches!(v.item.kind, ViewKind::File | ViewKind::Image)
+                && v.item.tool_use_id.is_none()
+                && v.item.path.as_ref() == Some(path)
+        };
+        let held = (model.views.iter())
+            .filter(|v| is_file(v) && here(v))
+            .max_by_key(|v| v.state != ViewState::Closed);
+        if let Some(v) = held.filter(|v| v.state != ViewState::Closed) {
+            if !pinned.contains(&v.id) {
+                pinned.push(v.id);
+            }
+            continue;
+        }
+        let mut item = match file_item(std::path::Path::new(path)) {
+            Ok(item) => item,
+            Err(e) => {
+                failed = Some(e);
+                continue;
+            }
+        };
+        let Some(v) = held else {
+            return (vec![create_call(project_id, node, None, item)], None);
+        };
+        item.title = v.item.title.clone();
+        let mut call = item_call(v.id, item);
+        if let Call::ViewUpdate { state, .. } = &mut call {
+            *state = Some(ViewState::Open);
+        }
+        return (vec![call], Some(v.id));
+    }
+    if let Some(e) = failed {
+        model.set_error(e);
+        return (vec![], None);
+    }
+    let steps = pinned
+        .iter()
+        .filter_map(|&id| state_step(model, id, ViewState::Closed));
+    let (undo, redo): (Vec<Call>, Vec<Call>) = steps.unzip();
+    if redo.is_empty() {
+        return (vec![], None);
+    }
+    (model.act("close pinned files", undo, redo), None)
+}
+
 fn takes_file(v: &View) -> bool {
     v.item.kind == ViewKind::Image
         || (v.item.kind == ViewKind::File && v.item.text.is_none() && v.item.tool_use_id.is_none())

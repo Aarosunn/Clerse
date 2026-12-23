@@ -244,24 +244,92 @@ fn a_cards_x_closes_it_and_u_puts_it_back(cx: &mut TestAppContext) {
     );
 }
 
+/// `shift-p` on a reply: each file it used becomes a View, which the daemon keeps, one a press; when
+/// all have one, it closes them. A closed one comes back with its name and what the file says by then.
 #[gpui::test]
-fn unpinning_a_file_drops_its_title(cx: &mut TestAppContext) {
+fn the_files_of_a_reply_are_pinned_as_views(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
-    wb.update(cx, |t, cx| {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).display().to_string();
+    std::fs::write(path("a.rs"), "fn a() {}").unwrap();
+    std::fs::write(path("b.rs"), "fn b() {}").unwrap();
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        let mut again = n.content.tools[0].clone();
+        again.id = "c".into();
+        n.content.tools.push(again);
+        for (tool, name) in [(0, "a.rs"), (1, "b.rs"), (2, "a.rs")] {
+            n.content.tools[tool].input = json!({ "file_path": path(name) });
+        }
+        let (&at, _) = l.node_of_item.iter().find(|(_, n)| **n == 2).unwrap();
+        l.dirty = true;
+        t.cursor = Some(at);
+    });
+    draw(cx);
+    sent(&wb, cx);
+    let mut press = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("shift-p");
+        sent(wb, cx)
+    };
+    for (id, name, text) in [(5, "a.rs", "fn a() {}"), (6, "b.rs", "fn b() {}")] {
+        let calls = press(&wb, cx);
+        let [Call::ViewCreate { node_id, item, .. }] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        assert_eq!(*node_id, Some(2));
+        assert_eq!(item.path, Some(path(name)));
+        assert_eq!(item.text.as_deref(), Some(text));
+        let mut item = item.clone();
+        if id == 5 {
+            item.title = "Spec".into();
+        }
+        view_made(&wb, cx, &calls[0], a_view(id, item));
+    }
+    let calls = press(&wb, cx);
+    let closed = |c: &Call| match c {
+        Call::ViewUpdate { view_id, state, .. } => (*view_id, *state),
+        _ => panic!("{c:?}"),
+    };
+    let shut = Some(clerse_protocol::ViewState::Closed);
+    assert_eq!(
+        calls.iter().map(closed).collect::<Vec<_>>(),
+        [(5, shut), (6, shut)]
+    );
+    super::windows::answer_updates(&wb, cx, &calls);
+    std::fs::write(path("a.rs"), "fn a2() {}").unwrap();
+    let calls = press(&wb, cx);
+    let [
+        Call::ViewUpdate {
+            view_id: 5,
+            state: Some(clerse_protocol::ViewState::Open),
+            item: Some(item),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(
+        (&*item.title, item.text.as_deref()),
+        ("Spec", Some("fn a2() {}"))
+    );
+}
+
+/// A file that cannot be read is said, and what is pinned stays.
+#[gpui::test]
+fn a_file_that_is_gone_is_not_pinned(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with_view(cx);
+    wb.update(cx, |t, _| {
         let l = t.live_ref().unwrap();
         let (&at, _) = l.node_of_item.iter().find(|(_, n)| **n == 2).unwrap();
         t.cursor = Some(at);
-        t.pin_file(cx);
-        let l = t.live_mut().unwrap();
-        assert_eq!(l.ui.pinned_files.len(), 1, "pinned");
-        let path = l.ui.pinned_files[0].path.clone();
-        l.ui.titles
-            .insert(crate::derive::TitleKey::File(path), "Spec".into());
-        t.pin_file(cx);
-        let l = t.live_ref().unwrap();
-        assert!(l.ui.pinned_files.is_empty(), "unpinned");
-        assert!(l.ui.titles.is_empty(), "its name went with it");
     });
+    sent(&wb, cx);
+    cx.simulate_keystrokes("shift-p");
+    assert_eq!(sent(&wb, cx), []);
+    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(says.contains("a.rs"), "{says}");
 }
 
 #[gpui::test]
