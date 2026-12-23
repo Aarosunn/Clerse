@@ -91,7 +91,6 @@ fn the_tick_runs_while_a_shown_pill_or_countdown_moves() {
     assert!(!m.ticks(t, t), "it waits, and nothing counts");
 }
 
-/// 5 s into a minute (unix ms).
 const TICK_AT: i64 = 1_764_000_000_000 + 5_000;
 
 #[test]
@@ -520,7 +519,6 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     assert_eq!(m.menu_live(0).on_timeout.as_deref(), Some("continue"));
 }
 
-/// Read with the rest of the page, and shown once the daemon has stored it.
 #[test]
 fn the_hub_loads_whether_questions_wait() {
     let (scope, key) = (String::from("global"), String::from("questions_wait"));

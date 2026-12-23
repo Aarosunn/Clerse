@@ -1,15 +1,10 @@
-//! The background shells in the model (`chat::shells::Book`), and the question asked before a
-//! branch with running shells is deleted.
-
 use super::*;
 use crate::chat::shells::Output;
 use clerse_protocol::{Shell, ShellId, ShellStatus};
 
-/// Shells still run in the branch it deletes, and nothing stops them by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellAsk {
     pub shells: Vec<ShellId>,
-    /// An undo, not a redo.
     pub back: bool,
 }
 
@@ -45,18 +40,15 @@ impl Model {
         self.shells.output(id)
     }
 
-    /// It failed, and its tab was not shown since.
     pub fn shell_unseen(&self, s: &Shell) -> bool {
         s.status == ShellStatus::Failed && !self.shells.seen(s.id)
     }
 
-    /// A node says so, or will once its turn begins.
     pub fn shell_told_by_user(&self, s: &Shell) -> bool {
         let node = |n: &Node| n.content.shell_id == Some(s.id);
         s.told && (self.shells.told_here(s.id) || self.nodes.iter().any(node))
     }
 
-    /// True until the accounts are known.
     pub fn has_shells(&self, node: NodeId) -> bool {
         self.account_of(node).is_none_or(|a| a.capabilities.shells)
     }
@@ -66,7 +58,6 @@ impl Model {
         self.shells.request(root, self.listens())
     }
 
-    /// `open`: shells with a tab; the output of those of `shown` is read on.
     pub fn shells_shown(&mut self, open: &[ShellId], shown: &[ShellId]) -> Vec<Call> {
         self.shells.keep_output(open);
         for &id in shown {
@@ -106,7 +97,6 @@ impl Model {
         vec![Call::ShellTell { shell_id: id }]
     }
 
-    /// No event tells of other projects' shells, so the Hub's page asks.
     pub fn wants_running_shells(&self) -> bool {
         use crate::hub::live::Layer;
         use crate::hub::model::Section;
@@ -141,7 +131,6 @@ impl Model {
             .collect()
     }
 
-    /// Then the step waits for [`Self::answer_shells`].
     pub(super) fn asks_about_shells(&mut self, calls: &[Call], back: bool) -> bool {
         let shells = self.shells_deleted_by(calls);
         let asks = !shells.is_empty();

@@ -1325,7 +1325,6 @@ fn reply_hide_and_display_edit_call_daemon_and_undo() {
     );
 }
 
-/// Project 1 with two chats, rooted at nodes 1 and 10, and an empty saved layout.
 fn two_chats() -> Model {
     let mut m = model();
     let nodes = vec![

@@ -9,13 +9,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 #[derive(Debug, Clone)]
 pub(crate) struct Unsaved {
     project: ProjectId,
-    /// The card's `created_at`.
     at: i64,
     text: String,
-    /// What the text was made from, and what was sent of it since ([`mark`]s): a copy of the card
-    /// with one of these is only older. Any other is by another window.
     known: Vec<u64>,
-    /// Goes out when the daemon tells of the card next.
     waits: bool,
 }
 
@@ -29,7 +25,6 @@ const TWO_WINDOWS: &str =
     "this note was changed in another window too: that text is in a note of its own";
 
 impl Model {
-    /// Card `id` reads `text` in this app from now on.
     pub(crate) fn wrote(&mut self, id: ViewId, text: &str) {
         if let Some(u) = self.unsaved.get_mut(&id) {
             u.text = text.into();
@@ -51,7 +46,6 @@ impl Model {
         }
     }
 
-    /// [`Self::wrote`], and it goes to the daemon now, if the card is here.
     pub(crate) fn saving(&mut self, id: ViewId, text: &str) {
         self.wrote(id, text);
         let here = self.views.iter().any(|v| v.id == id);
@@ -71,8 +65,6 @@ impl Model {
         }
     }
 
-    /// `v` with the text the user wrote on it since. What has to be sent for that is in
-    /// `view_calls`.
     pub(super) fn with_ours(&mut self, mut v: View) -> View {
         let theirs = v.item.text.clone().unwrap_or_default();
         let Some(u) = (self.unsaved.get_mut(&v.id)).filter(|u| u.at == v.created_at) else {
@@ -84,7 +76,6 @@ impl Model {
         }
         if !u.known.contains(&mark(&theirs)) {
             u.known.push(mark(&theirs));
-            // Else two windows would go on correcting each other's order.
             let has_ours = v.item.kind != ViewKind::Note
                 && crate::viewer::steps_of_both(&theirs, &u.text) == theirs;
             if has_ours {
@@ -112,7 +103,6 @@ impl Model {
         }
     }
 
-    /// Card `v` has unsaved text here, and `other` was written on it elsewhere.
     fn keep_both(&mut self, v: &View, other: String) {
         if v.item.kind != ViewKind::Note {
             if let Some(u) = self.unsaved.get_mut(&v.id) {
@@ -165,7 +155,6 @@ impl Model {
         });
     }
 
-    /// `made`, or it has to be sent again.
     pub(super) fn other_text_answered(&mut self, call: &Call, made: bool) {
         let Some(i) = self.other_texts.iter().position(|(c, _)| c == call) else {
             return;
@@ -181,7 +170,6 @@ impl Model {
             .is_some_and(|project_id| self.listed.contains(&Call::ViewList { project_id }))
     }
 
-    /// Not another card that got its id.
     pub(crate) fn card(&self, m: Made) -> Option<&View> {
         (self.views.iter()).find(|v| v.id == m.id && v.created_at == m.at)
     }
@@ -197,7 +185,6 @@ impl Model {
         })
     }
 
-    /// An app that ended left `text` for card `view`. The cards are read ([`Self::views_read`]).
     pub(crate) fn note_again(&mut self, view: Made, text: String, known: Vec<u64>) -> Vec<Call> {
         let Some(mut v) = self.card(view).cloned() else {
             return vec![];

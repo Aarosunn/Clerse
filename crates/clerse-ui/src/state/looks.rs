@@ -12,8 +12,6 @@ pub struct Looks {
 }
 
 impl Looks {
-    /// What was not on screen the last time is asked for at once; what was, every five minutes, and
-    /// only while the window is in `front`.
     pub fn due(
         &mut self,
         usage: bool,
