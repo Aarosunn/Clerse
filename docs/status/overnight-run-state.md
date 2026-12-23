@@ -339,6 +339,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 18:58: shadow merged (`6d12b109`, 2,999 tests, click-through 10 of 10). Third Codex review: eight candidates in the Codex driver and approvals (`review/3.md`, one the same as before); builder CX3 (L7, `.runs/briefs/V-CX3.md`) starts after 20:20, when this account's 5-hour window is new (81 % used; tonight's parts need the rest).
 
+- 19:05: CX1 part 1 on main (`0f4e68aa`: five confirmed faults and one more). V8 (`ec277d2f`) in the check. The real Codex sessions found two faults: typed text (queue, drafts) is lost when the app closes (brief `V-CX4.md`, L13, after 20:20 and after CX2's part 1), and a Stop between `turn/start` and `turn/started` is refused by Codex and not repeated (part 0 of `V-CX3.md`).
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
