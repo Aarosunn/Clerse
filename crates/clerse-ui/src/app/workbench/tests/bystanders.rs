@@ -3,7 +3,7 @@
 use super::*;
 
 /// What is always there to click while a card waits, and what the card's own window has.
-const BUTTONS: [&str; 13] = [
+const BUTTONS: [&str; 14] = [
     "rail-New",
     "rail-Keys",
     "rail-Inbox",
@@ -17,6 +17,7 @@ const BUTTONS: [&str; 13] = [
     "crumb-thread",
     "minimap-open",
     "composer-model",
+    "composer-attach",
 ];
 
 /// btw is opened by a menu's row: there is no button to find.
@@ -174,6 +175,35 @@ fn a_button_drops_no_new_name(cx: &mut TestAppContext) {
         });
         let kept = calls.iter().any(named) || open.as_deref() == Some("Fresh");
         assert!(kept, "{button}: {calls:?}, {open:?}");
+    }
+}
+
+/// The `+` of the text box opens its menu while a card waits; its keys are the menu's.
+#[gpui::test]
+fn the_plus_menu_opens_beside_a_card(cx: &mut TestAppContext) {
+    for typing in [false, true] {
+        let (wb, cx) = open_live(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        let ask = Event::ControlRequest(half_answered());
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(ask)));
+        if typing {
+            into_the_box(&wb, cx);
+        }
+        let wait = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+        cx.executor().advance_clock(wait);
+        press(&wb, cx, "composer-attach");
+        let open = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, _| {
+                let m = &t.live_ref().unwrap().model;
+                (t.controls.open.is_some(), m.question_index())
+            })
+        };
+        assert_eq!(open(cx), (true, 0));
+        cx.simulate_keystrokes("1 n y");
+        assert_eq!(open(cx).1, 0);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(open(cx), (false, 0));
+        assert_eq!(responses(&sent(&wb, cx)), []);
     }
 }
 

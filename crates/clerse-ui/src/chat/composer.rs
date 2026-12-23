@@ -594,13 +594,13 @@ impl Workbench {
         }
     }
 
-    /// Popovers open on the canvas in normal or insert mode only: never over the menu,
-    /// a modal field, the key sheet, or while a request card has the keys.
+    /// Popovers open on the canvas: never over the menu, a modal field or the key sheet. While a
+    /// request waits they do: the open one takes the keys, and none of them reaches the card.
     pub(crate) fn can_open_popover(&self) -> bool {
         match self.live_ref() {
             Some(l) => {
                 l.model.view != View::Menu
-                    && matches!(l.model.mode, Mode::Normal | Mode::Insert)
+                    && l.model.mode != Mode::AddProject
                     && !l.model.help
                     && l.model.shell_ask.is_none()
             }
