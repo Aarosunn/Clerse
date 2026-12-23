@@ -47,7 +47,7 @@ fn enter_during_a_turn_holds_and_more_sends_append(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_description_and_a_side_question_are_not_held_while_the_turn_runs(cx: &mut TestAppContext) {
+fn a_description_is_not_held_while_the_turn_runs(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
     wb.update(cx, |t, _| t.live_mut().unwrap().model.arm_description());
     cx.simulate_input("what this chat is");
@@ -55,16 +55,6 @@ fn a_description_and_a_side_question_are_not_held_while_the_turn_runs(cx: &mut T
     let calls = sent(&wb, cx);
     assert!(
         matches!(&calls[..], [Call::ChatUpdate { description: Some(d), .. }] if d == "what this chat is"),
-        "{calls:?}"
-    );
-    assert!(held(&wb, cx).is_empty());
-    cx.simulate_keystrokes("enter");
-    wb.update(cx, |t, _| t.live_mut().unwrap().model.arm_btw());
-    cx.simulate_input("why?");
-    cx.simulate_keystrokes("enter");
-    let calls = sent(&wb, cx);
-    assert!(
-        matches!(&calls[..], [Call::AsideAsk { prompt, .. }] if prompt == "why?"),
         "{calls:?}"
     );
     assert!(held(&wb, cx).is_empty());
@@ -602,13 +592,6 @@ fn second_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-fn go_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node: i64) {
-    wb.update_in(cx, |t, w, cx| {
-        t.with_live(w, cx, |l| l.model.select(Some(node)))
-    });
-    draw(cx);
-}
-
 fn answer(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -665,14 +648,14 @@ fn a_refused_held_message_goes_back_to_its_own_chat(cx: &mut TestAppContext) {
     cx.simulate_input("delete the old files");
     cx.simulate_keystrokes("enter");
     cx.simulate_input("typed in A");
-    go_to(&wb, cx, 11);
+    super::unsent::select(&wb, cx, 11);
     cx.simulate_input("typed in B");
     turn_ends(&wb, cx, done());
     let turn = turns(&wb, cx).remove(0);
     answer(&wb, cx, &turn, Err(clerse_protocol::ErrorCode::Busy));
     assert_eq!(box_text(&wb, cx), "typed in B");
     assert!(files(&wb, cx).is_empty());
-    go_to(&wb, cx, 2);
+    super::unsent::select(&wb, cx, 2);
     assert_eq!(box_text(&wb, cx), "delete the old files\n\ntyped in A");
     assert_eq!(files(&wb, cx), ["a.rs"]);
 }
@@ -728,13 +711,13 @@ fn files_go_with_their_message_and_stay_with_their_chat(cx: &mut TestAppContext)
     let turn = turns(&wb, cx).remove(0);
     assert_eq!(files_of(&turn), ["a.rs"]);
     attach(&wb, cx, "b.rs");
-    go_to(&wb, cx, 11);
+    super::unsent::select(&wb, cx, 11);
     assert!(files(&wb, cx).is_empty());
     assert!(wb.read_with(cx, |t, _| t.controls.chips.is_empty()));
     cx.simulate_input("hello");
     cx.simulate_keystrokes("enter");
     assert!(files_of(&turns(&wb, cx).remove(0)).is_empty());
-    go_to(&wb, cx, 2);
+    super::unsent::select(&wb, cx, 2);
     assert_eq!(files(&wb, cx), ["b.rs"]);
     assert_eq!(wb.read_with(cx, |t, _| t.controls.chips.len()), 1);
 }

@@ -1,8 +1,6 @@
+use super::cards::{PAUSE, pause};
 use super::requests::{click_decision_of, decision_of, let_go_on, press_on};
 use super::*;
-use std::time::Duration;
-
-const PAUSE: Duration = Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
 
 fn asked(cx: &mut TestAppContext, n: usize) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
@@ -20,13 +18,6 @@ fn asked(cx: &mut TestAppContext, n: usize) -> (Entity<Workbench>, &mut VisualTe
     pause(&wb, cx);
     sent(&wb, cx);
     (wb, cx)
-}
-
-fn pause(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
-    land_rows(wb, cx);
-    opened(cx);
-    cx.executor().advance_clock(PAUSE);
-    draw(cx);
 }
 
 fn given(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {

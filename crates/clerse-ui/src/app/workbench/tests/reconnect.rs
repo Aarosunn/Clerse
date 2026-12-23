@@ -1,5 +1,5 @@
+use super::unsent::left;
 use super::*;
-use crate::state::unsent::Unsent;
 use clerse_protocol::{Node, NodeStatus, PermissionOutcome};
 
 fn delta(offset: usize, text: &str) -> Incoming {
@@ -314,11 +314,6 @@ fn an_answer_to_a_request_of_another_database_waits_for_that_one(cx: &mut TestAp
     super::unsent::select(&wb, cx, 2);
     assert_eq!(box_text(&wb, cx), "");
     assert_eq!(left(&wb, cx), before);
-}
-
-fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Unsent> {
-    let all = wb.update(cx, |t, cx| t.unsent(cx));
-    serde_json::from_value(json!(all)).unwrap()
 }
 
 #[gpui::test]

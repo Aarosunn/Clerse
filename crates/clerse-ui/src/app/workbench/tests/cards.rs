@@ -2,9 +2,9 @@ use super::requests::decision_of;
 use super::*;
 use std::time::Duration;
 
-const PAUSE: Duration = Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+pub(super) const PAUSE: Duration = Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
 
-fn pause(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(super) fn pause(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     land_rows(wb, cx);
     opened(cx);
     cx.executor().advance_clock(PAUSE);

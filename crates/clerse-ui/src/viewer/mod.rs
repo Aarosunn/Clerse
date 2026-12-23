@@ -12,10 +12,7 @@ mod note;
 pub mod panel;
 pub mod place;
 pub use bodies::Bodies;
-pub use note::{
-    NOTE_NAME_MAX, NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after,
-    note_text_call,
-};
+pub use note::{NoteSaves, SAVE_AFTER_MS, apply_note_edits, note_name, note_name_after};
 
 use crate::btw::root_of;
 use crate::canvas::scene::{Body, CodeLang, Rect, Want, WinId, WinKind};

@@ -1,8 +1,7 @@
+use super::cards::{PAUSE, pause};
 use super::requests::{active, click_decision_of, decision_of};
 use super::*;
 use std::time::Duration;
-
-const PAUSE: Duration = Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
 
 fn three_windows(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
@@ -55,13 +54,6 @@ fn comes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, r: PermissionReques
     incoming(wb, cx, msg);
 }
 
-fn rest(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
-    land_rows(wb, cx);
-    opened(cx);
-    cx.executor().advance_clock(PAUSE);
-    draw(cx);
-}
-
 fn select(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) {
     wb.update_in(cx, |t, w, cx| {
         t.click_window(win, None, cx);
@@ -89,7 +81,7 @@ fn the_selected_chats_card_answers_whoever_waits_longer(cx: &mut TestAppContext)
         comes(&wb, cx, at("old", older));
         comes(&wb, cx, at("new", newer));
         select(&wb, cx, win);
-        rest(&wb, cx);
+        pause(&wb, cx);
         assert_eq!(active(&wb, cx), ["new"], "one card alone has the keys");
         cx.simulate_keystrokes("y");
         assert_eq!(responses(&sent(&wb, cx)), to("new", Decision::Allow));
@@ -107,7 +99,7 @@ fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestA
     comes(&wb, cx, at("old", 2));
     comes(&wb, cx, question("new", 6));
     select(&wb, cx, 7);
-    rest(&wb, cx);
+    pause(&wb, cx);
     assert_eq!(active(&wb, cx), Vec::<String>::new());
     cx.simulate_keystrokes("y");
     draw(cx);
@@ -131,16 +123,16 @@ fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestA
     };
     cx.simulate_event(held);
     assert_eq!(responses(&sent(&wb, cx)), []);
-    rest(&wb, cx);
+    pause(&wb, cx);
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), to("old", Decision::Allow));
     resolved(&wb, cx, "old", true);
-    rest(&wb, cx);
+    pause(&wb, cx);
     cx.simulate_keystrokes("1");
     assert_eq!(selected(&wb, cx), Some(5));
-    rest(&wb, cx);
+    pause(&wb, cx);
     cx.simulate_keystrokes("1");
-    rest(&wb, cx);
+    pause(&wb, cx);
     cx.simulate_keystrokes("2");
     let calls = sent(&wb, cx);
     let answers = calls.iter().find_map(|c| match c {
@@ -156,14 +148,14 @@ fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestA
 fn no_key_answers_while_the_view_moves(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
     comes(&wb, cx, at("r", 2));
-    rest(&wb, cx);
+    pause(&wb, cx);
     wb.update(cx, |t, _| t.zooming = Some(gpui::Task::ready(())));
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), []);
     wb.update(cx, |t, _| t.zooming = None);
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), [], "the pause begins again");
-    rest(&wb, cx);
+    pause(&wb, cx);
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), to("r", Decision::Allow));
 }
@@ -172,24 +164,24 @@ fn no_key_answers_while_the_view_moves(cx: &mut TestAppContext) {
 fn a_card_out_of_sight_is_shown_before_a_key_answers_it(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
     comes(&wb, cx, question("r", 2));
-    rest(&wb, cx);
+    pause(&wb, cx);
     wb.update(cx, |t, cx| {
         t.camera_auto = false;
         t.camera.pan.x -= 5000.;
         cx.notify();
     });
-    rest(&wb, cx);
+    pause(&wb, cx);
     for key in ["n", "1", "enter"] {
         wb.update(cx, |t, cx| {
             t.camera.pan.x -= 5000.;
             cx.notify();
         });
-        rest(&wb, cx);
+        pause(&wb, cx);
         cx.simulate_keystrokes(key);
         let said = status(&wb, cx);
         assert!(said.contains("out of sight"), "{key}: {said}");
         assert_eq!(responses(&sent(&wb, cx)), [], "{key}");
-        rest(&wb, cx);
+        pause(&wb, cx);
     }
     cx.simulate_keystrokes("n");
     assert_eq!(responses(&sent(&wb, cx)), to("r", Decision::Deny));
@@ -201,7 +193,7 @@ fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
     comes(&wb, cx, question("p", 2));
     comes(&wb, cx, question("q", 8));
     comes(&wb, cx, question("same", 8));
-    rest(&wb, cx);
+    pause(&wb, cx);
     let shown = |cx: &mut VisualTestContext| {
         use crate::canvas::scene::{Body, Item};
         draw(cx);
@@ -224,7 +216,7 @@ fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
     click_decision_of(&wb, cx, "p", "1");
     assert_eq!(shown(cx), ["p 2?", "q 1?", "same 1?"]);
     click_decision_of(&wb, cx, "same", "2");
-    rest(&wb, cx);
+    pause(&wb, cx);
     click_decision_of(&wb, cx, "q", "1");
     assert_eq!(shown(cx), ["p 2?", "q 2?", "same 2?"], "each at its own");
     assert_eq!(responses(&sent(&wb, cx)), []);
@@ -233,7 +225,7 @@ fn clicks_in_turns_on_two_questions_stay_apart(cx: &mut TestAppContext) {
         ("same", "1", json!({"same 1?": "B", "same 2?": "A"})),
         ("q", "1", json!({"q 1?": "A", "q 2?": "A"})),
     ] {
-        rest(&wb, cx);
+        pause(&wb, cx);
         click_decision_of(&wb, cx, id, key);
         let calls = sent(&wb, cx);
         assert_eq!(responses(&calls), to(id, Decision::Allow));
@@ -257,7 +249,7 @@ fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAp
     comes(&wb, cx, at("a", 8));
     comes(&wb, cx, at("b", 8));
     select(&wb, cx, 7);
-    rest(&wb, cx);
+    pause(&wb, cx);
     let button = decision_of(&wb, cx, "a", "y");
     let place = cx.debug_bounds(button).unwrap().center();
     let goes = |cx: &mut VisualTestContext, id: &str| {
@@ -289,11 +281,11 @@ fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAp
     click(cx, place);
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), []);
-    rest(&wb, cx);
+    pause(&wb, cx);
     goes(cx, "b");
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), [], "not the old one's");
-    rest(&wb, cx);
+    pause(&wb, cx);
     cx.simulate_keystrokes("y");
     assert_eq!(responses(&sent(&wb, cx)), to("old", Decision::Allow));
 }
@@ -302,14 +294,14 @@ fn a_card_that_goes_in_the_moment_of_the_press_passes_nothing_on(cx: &mut TestAp
 fn a_new_request_leaves_the_keys_where_they_are(cx: &mut TestAppContext) {
     let (wb, cx) = three_windows(cx);
     comes(&wb, cx, question("mine", 8));
-    rest(&wb, cx);
+    pause(&wb, cx);
     assert_eq!(selected(&wb, cx), Some(7));
     cx.simulate_keystrokes("1");
     comes(&wb, cx, question("other", 2));
     draw(cx);
     assert_eq!(selected(&wb, cx), Some(7));
     assert_eq!(active(&wb, cx), ["mine"]);
-    rest(&wb, cx);
+    pause(&wb, cx);
     cx.simulate_keystrokes("1");
     assert_eq!(responses(&sent(&wb, cx)), to("mine", Decision::Allow));
 }
@@ -320,7 +312,7 @@ fn words_go_to_the_card_they_are_written_on(cx: &mut TestAppContext) {
     comes(&wb, cx, at("old", 2));
     comes(&wb, cx, at("a", 8));
     comes(&wb, cx, at("b", 8));
-    rest(&wb, cx);
+    pause(&wb, cx);
     click_decision_of(&wb, cx, "b", "r");
     draw(cx);
     cx.simulate_input("not that");
@@ -342,7 +334,7 @@ fn a_slow_click_in_another_chat_answers_there(cx: &mut TestAppContext) {
     comes(&wb, cx, tall);
     comes(&wb, cx, at("new", 8));
     select(&wb, cx, 7);
-    rest(&wb, cx);
+    pause(&wb, cx);
     wb.update(cx, |t, cx| {
         t.windows[&1].update(cx, |w, cx| {
             w.follow_tail = true;
@@ -350,7 +342,7 @@ fn a_slow_click_in_another_chat_answers_there(cx: &mut TestAppContext) {
             cx.notify();
         })
     });
-    rest(&wb, cx);
+    pause(&wb, cx);
     let button = decision_of(&wb, cx, "old", "n");
     let place = cx.debug_bounds(button).unwrap().center();
     cx.simulate_mouse_down(place, gpui::MouseButton::Left, Default::default());

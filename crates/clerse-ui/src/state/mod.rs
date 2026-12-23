@@ -395,7 +395,6 @@ pub struct Model {
     pub undo: Undo,
     /// Until the workbench applies them.
     pub local_steps: Vec<crate::undo::Local>,
-    pub btw_armed: bool,
     /// Refused or unsent `aside.ask`s (node, question), until the UI puts them back.
     pub refused_asks: Vec<(NodeId, String)>,
     /// Why a request was denied, by its id, where the denial did not arrive.
@@ -578,7 +577,6 @@ impl Model {
             left_popup: None,
             undo: Undo::default(),
             local_steps: Vec::new(),
-            btw_armed: false,
             refused_asks: vec![],
             lost_reasons: HashMap::new(),
             sent_words: HashMap::new(),
@@ -1034,7 +1032,7 @@ fn method_name(call: &Call) -> String {
 mod about;
 mod agents;
 mod answer;
-pub use about::{DESCRIPTION_MAX, edited};
+pub use about::DESCRIPTION_MAX;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
