@@ -349,13 +349,16 @@ fn output_that_cannot_be_read_is_said_and_not_shown_as_none(cx: &mut TestAppCont
             shell_id: 3,
             from: 0,
         };
-        let why = "the output could not be read: Permission denied";
+        let why = format!("the output could not be read: {}", "why\n".repeat(10));
         let e = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, why);
         l.model.on_response(&call, Err(e));
         l.dirty = true;
     });
     settle(&wb, cx);
-    assert!(cx.debug_bounds("reply-quiet").is_some());
+    let said = cx.debug_bounds("reply-quiet").expect("it is said");
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    let as_large_as_the_output = px(10. * clerse_theme::tokens::TYPE_LABEL * 1.45 * zoom);
+    assert!(said.size.height >= as_large_as_the_output, "{said:?}");
     answer(&wb, cx, 0, "one\n");
     assert!(cx.debug_bounds("reply-quiet").is_none());
 }
