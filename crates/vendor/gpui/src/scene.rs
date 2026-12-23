@@ -966,17 +966,14 @@ impl Path<Pixels> {
         self.vertices.push(PathVertex {
             xy_position: xy.0,
             st_position: st.0,
-            content_mask: Default::default(),
         });
         self.vertices.push(PathVertex {
             xy_position: xy.1,
             st_position: st.1,
-            content_mask: Default::default(),
         });
         self.vertices.push(PathVertex {
             xy_position: xy.2,
             st_position: st.2,
-            content_mask: Default::default(),
         });
     }
 }
@@ -1017,6 +1014,48 @@ pub(crate) fn copied_areas(paths: &[Path<ScaledPixels>]) -> Vec<Bounds<ScaledPix
     areas
 }
 
+/// Clerse: batches of paths that are painted into one picture before any of them is copied from it.
+/// Painting the picture means leaving the pass that draws the window, clearing a texture as large as
+/// the window and resolving it, so batches that have no pixel in common share one.
+pub(crate) struct PathPicture<'a> {
+    pub(crate) paths: Vec<&'a [Path<ScaledPixels>]>,
+    /// Per batch, what is copied where its turn comes ([`copied_areas`]).
+    pub(crate) areas: Vec<Vec<Bounds<ScaledPixels>>>,
+}
+
+/// Clerse: the pictures that `batches` need, in drawing order; each has as many as it can take.
+pub(crate) fn path_pictures<'a>(
+    batches: impl Iterator<Item = &'a [Path<ScaledPixels>]>,
+) -> Vec<PathPicture<'a>> {
+    let mut pictures: Vec<PathPicture> = Vec::new();
+    // The whole pixels of what the last picture has.
+    let mut taken: Vec<Bounds<ScaledPixels>> = Vec::new();
+    for paths in batches {
+        let areas = copied_areas(paths);
+        let pixels = areas.iter().map(|area| {
+            let to = area.bottom_right().map(|v| v.ceil());
+            Bounds::from_corners(area.origin.map(|v| v.floor()), to)
+        });
+        let pixels: Vec<_> = pixels.collect();
+        let apart = |area: &Bounds<ScaledPixels>| !taken.iter().any(|other| other.intersects(area));
+        match pictures.last_mut() {
+            Some(picture) if pixels.iter().all(apart) => {
+                picture.paths.push(paths);
+                picture.areas.push(areas);
+            }
+            _ => {
+                taken.clear();
+                pictures.push(PathPicture {
+                    paths: vec![paths],
+                    areas: vec![areas],
+                });
+            }
+        }
+        taken.extend(pixels);
+    }
+    pictures
+}
+
 impl From<Path<ScaledPixels>> for Primitive {
     fn from(path: Path<ScaledPixels>) -> Self {
         Primitive::Path(path)
@@ -1028,7 +1067,6 @@ impl From<Path<ScaledPixels>> for Primitive {
 pub(crate) struct PathVertex<P: Clone + Debug + Default + PartialEq> {
     pub(crate) xy_position: Point<P>,
     pub(crate) st_position: Point<f32>,
-    pub(crate) content_mask: ContentMask<P>,
 }
 
 impl PathVertex<Pixels> {
@@ -1036,7 +1074,6 @@ impl PathVertex<Pixels> {
         PathVertex {
             xy_position: self.xy_position.scale(factor),
             st_position: self.st_position,
-            content_mask: self.content_mask.scale(factor),
         }
     }
 }
@@ -1079,5 +1116,27 @@ mod path_tests {
             assert!(areas.iter().any(|a| area.is_contained_within(a)));
         }
         assert!(!areas[0].intersects(&areas[1]));
+    }
+
+    #[test]
+    fn batches_of_paths_share_a_picture_unless_they_share_a_pixel() {
+        let batches = [
+            vec![path(0., 0., 10., 10., 100.), path(50., 0., 10., 10., 100.)],
+            vec![path(20., 0., 10., 10., 100.)],
+            // Its mask ends inside the pixel where the next one begins.
+            vec![path(0., 20., 20., 10., 12.5)],
+            vec![path(0., 40., 10.5, 10., 100.)],
+            vec![path(10.6, 40., 5., 5., 100.)],
+            vec![path(50., 5., 5., 5., 100.)],
+        ];
+        let pictures = path_pictures(batches.iter().map(Vec::as_slice));
+        let shared: Vec<_> = pictures.iter().map(|p| p.paths.len()).collect();
+        assert_eq!(shared, [4, 2]);
+        for picture in &pictures {
+            assert_eq!(picture.paths.len(), picture.areas.len());
+            for (paths, areas) in picture.paths.iter().zip(&picture.areas) {
+                assert_eq!(*areas, copied_areas(paths));
+            }
+        }
     }
 }

@@ -417,7 +417,6 @@ impl Placed for Path<ScaledPixels> {
         vertices.extend(self.vertices.iter().map(|vertex| PathVertex {
             xy_position: vertex.xy_position + layer.offset,
             st_position: vertex.st_position,
-            content_mask: content_mask.clone(),
         }));
         Some(Path {
             id: self.id,

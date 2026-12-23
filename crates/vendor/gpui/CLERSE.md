@@ -88,8 +88,12 @@ by `dev/scripts/tools/perf-gate.sh`):
   `copied_areas`): a path is drawn and copied within its bounds rounded out to whole pixels. At the
   bounds themselves every soft pixel whose middle lies outside was lost: a line was soft on one side
   and cut on the other. Areas that then share a pixel are copied as one. Not done for macOS and Windows.
-- `src/platform/blade/blade_renderer.rs`: a path's bounds and clip are worked out once per path, not for each of its
-  vertices, and the list of vertices is made as long as it gets: a fifth of a pan over 20 tiles.
+- `src/platform/blade/{blade_renderer.rs,shaders.wgsl}`: what the vertices of a path have in common (colour, bounds,
+  clip) goes to the GPU once per path. 0.2.2 works it out and sends it with every vertex: a fifth of a pan over 20 tiles.
+- `src/scene.rs` (`path_pictures`), `src/platform/blade/blade_renderer.rs`: batches of paths that share no pixel are painted
+  into the intermediate picture together, before the window's own pass begins. 0.2.2 leaves that pass for each batch, and
+  clears and resolves a picture as large as the window. Not done for macOS and Windows.
+- `src/scene.rs`: a `PathVertex` has no mask of its own; no renderer read it.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
