@@ -53,10 +53,24 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
     }
 }
 
+/// The most a high tab's curve is stretched sideways: its slope then takes no more than the room
+/// right of the label (`WINDOW_TAB_TAIL`), down to where the label's letters end.
+const TAB_STRETCH: f32 = 1.7;
+
 /// The tab of a chat or branch that is no tile, `w` x `h` (UX page `.ctab-bg`: a 300 x 42 path
-/// stretched to the tab), reaching `cover` px further down.
+/// stretched to the tab), reaching `cover` px further down. A long name stretches the curve no
+/// further than [`TAB_STRETCH`]: the label's room beside it stays the same, and the running time
+/// would hang over it.
 pub fn window_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
-    let p = |x: f32, y: f32| point(x * w / 300., y * h / 42.);
+    let sx = (w / 300.).min(TAB_STRETCH);
+    let p = |x: f32, y: f32| {
+        let x = if x < 150. {
+            x * sx
+        } else {
+            w - (300. - x) * sx
+        };
+        point(x, y * h / 42.)
+    };
     let low = |x: f32| point(x, h + cover);
     CurvePath {
         start: low(0.),
@@ -66,7 +80,7 @@ pub fn window_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
             Curve::Line(p(236., 0.)),
             Curve::Cubic(p(251., 0.), p(256., 9.), p(261., 21.)),
             Curve::Cubic(p(266., 33.), p(273., 42.), p(290., 42.)),
-            Curve::Line(low(290. * w / 300.)),
+            Curve::Line(low(w - 10. * sx)),
         ],
     }
 }
@@ -229,6 +243,39 @@ mod tests {
             Curve::Cubic(point(133., 66.), point(136.5, 84.), point(145., 84.))
         );
         assert_eq!(o.curves[5], Curve::Line(point(145., 86.)));
+    }
+
+    /// F39: with a long name the time hung over the curve. The label ends [`WINDOW_TAB_TAIL`] before
+    /// the tab does; there the tab still has the height of its letters, however wide it is.
+    #[test]
+    fn a_long_names_tab_keeps_its_label_inside_the_curve() {
+        // The middle 16 px of the 42: a letter's top is 13 px down.
+        let letters = 13.;
+        for w in [200., 300., 500., 700., 1200.] {
+            let o = window_tab_outline(w, 42., 2.);
+            let Curve::Line(from) = o.curves[2] else {
+                panic!("a line along the top")
+            };
+            let Curve::Cubic(a, b, to) = o.curves[3] else {
+                panic!("the slope")
+            };
+            let at = |t: f32| {
+                let s = 1. - t;
+                let mix = |p: f32, q: f32, r: f32, z: f32| {
+                    s * s * s * p + 3. * s * s * t * q + 3. * s * t * t * r + t * t * t * z
+                };
+                (mix(from.x, a.x, b.x, to.x), mix(from.y, a.y, b.y, to.y))
+            };
+            let x = (0..=100)
+                .map(|i| at(i as f32 / 100.))
+                .find(|p| p.1 >= letters);
+            let x = x.expect("it goes down").0;
+            assert!(x >= w - crate::tokens::WINDOW_TAB_TAIL, "{w}: {x}");
+            assert!(from.x < to.x && from.x > w / 2., "{w}");
+        }
+        // Up to there it is the page's.
+        let o = window_tab_outline(510., 42., 2.);
+        assert_eq!(o.curves[2], Curve::Line(point(510. - 64. * 1.7, 0.)));
     }
 
     /// The tail takes the same room in a narrow and a wide tile.
