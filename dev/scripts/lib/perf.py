@@ -289,8 +289,9 @@ def aggregate(out_path: Path, specs: list[str]) -> None:
         s = scenarios[name]
         gap = s["gap_ms"]
         gaps = f"{gap['p50']:.1f} / {gap['p95']:.1f}" if gap else "-"
+        cpu = s["cpu_ms_per_frame"]
         counts = "  ".join(f"{v if v is not None else '-':>16}" for v in s["counts_per_frame"].values())
-        print(f"{name:<10}  {s['cpu_ms_per_frame'] or 0:>12.2f}  {gaps:>14}  {counts}")
+        print(f"{name:<10}  {'-' if cpu is None else format(cpu, '.2f'):>12}  {gaps:>14}  {counts}")
 
 
 def pack_run(
