@@ -16,8 +16,8 @@ pub(super) struct Th<'a> {
 /// waiting: it is the one that needs the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Busy {
-    /// A request waits for an answer; the nearest deadline among its requests (unix ms).
-    Waiting { deadline_ms: i64 },
+    /// A request waits for an answer; the nearest deadline among its requests (unix ms), if one has any.
+    Waiting { deadline_ms: Option<i64> },
     /// A turn is streaming; when the earliest running one started (its reply node's creation).
     Running { since_ms: i64 },
 }
@@ -68,12 +68,11 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
             nodes: chain,
         });
     }
-    let waiting = live
-        .pending
-        .iter()
+    let mut asked = (live.pending.iter())
         .filter(|r| r.project_id == p.id)
         .map(|r| r.deadline_ms)
-        .min();
+        .peekable();
+    let waiting = (asked.peek().is_some()).then(|| asked.flatten().min());
     // The daemon's word since connecting, else the snapshot's oldest streaming reply.
     let running = live.activity.get(&p.id).copied().unwrap_or_else(|| {
         nodes
@@ -179,13 +178,13 @@ impl<'a> Ctx<'a> {
         (!named(w, &words)).then(|| chat_hit(w, &words))?
     }
 
-    /// Pending requests, soonest deadline first (menu.js keeps the list in time-left order).
+    /// Pending requests, soonest deadline first (menu.js keeps the list in time-left order), then those
+    /// that wait for the user, the oldest first.
     pub(super) fn pending(&self) -> Vec<&'a PermissionRequest> {
         let mut v: Vec<&PermissionRequest> = waiting(self.live, self.s).collect();
-        v.sort_by(|a, b| {
-            a.deadline_ms
-                .cmp(&b.deadline_ms)
-                .then(a.request_id.cmp(&b.request_id))
+        v.sort_by_key(|&r| {
+            let since = r.deadline_ms.is_none().then_some(r.requested_at);
+            (since, r.deadline_ms, &r.request_id)
         });
         v
     }

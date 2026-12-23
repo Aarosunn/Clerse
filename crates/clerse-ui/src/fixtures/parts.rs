@@ -206,7 +206,7 @@ pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> P
         title: title.into(),
         command: command.into(),
         whole: false,
-        seconds_left: 41,
+        seconds_left: Some(41),
         options: answers.iter().enumerate().map(option).collect(),
         files: Default::default(),
         open: false,

@@ -468,7 +468,7 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
         script.says.send(bash_call()).unwrap();
         script.says.send(bash_ask()).unwrap();
         let user = async {
-            permissions::on_timeout_expired(&app, &open_request(&app).await);
+            permissions::on_timeout_expired(&app, &open_request(&app).await, i64::MAX);
             assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
             let (heard, end) = match agent {
                 "none" => ("interrupt", ended(End::Interrupted)),

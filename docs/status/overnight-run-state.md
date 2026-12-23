@@ -374,6 +374,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 01:18: rehearsal of the comparison ran to the end, no script error. Endurance: flat but for the idle CLI processes of deleted chats (bounded by 4 GB / 1 hour). **break.sh: 135 of 193 cases failed**: the app waits 0, 1, 2, 4 ... 30 s before it connects again when connections hold under a minute, also when the daemon was only restarted (26a0ce6a); words stay in the box, nothing lost. First thing to fix at 04:00 (`.runs/tmp/MORNING.md`), then break.sh 30 minutes again. The 02:00 comparison is not touched by it.
 
+- 03:28: **the first comparison is done** (02:00 to 03:26, `.runs/tmp/BENCH/results/1223-0200-night/summary.md`, valid): 9 of 31 goals met, 2 unclear, 20 not; v0.2.0 costs a half to an eighth of v0.1.0's CPU per frame, frames are 8.2 to 8.4 ms apart except zoom (9.29), first frame after a start 37 against 61 ms, message seen after Enter 52 against 93 ms, daemon idle 10.0 against 6.9 MB. In work until 05:50 (briefs `.runs/briefs/M-*.md`): ZOOM2 (L7), CONN (L12: reconnect, idle processes of deleted chats), ALWAYS (L4, xhigh), by claude2 QWAIT (L2) and FRAME (L13). Last merge 06:30, then the release build, second measurement 07:15.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;

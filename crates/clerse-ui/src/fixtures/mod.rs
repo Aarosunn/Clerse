@@ -272,6 +272,7 @@ pub const MENU: &[&str] = &[
     // Waiting (H6): `menu::hub`.
     "hub-waiting",
     "hub-waiting-open",
+    "hub-waiting-question",
     "hub-waiting-files",
     "hub-waiting-change",
     "hub-waiting-keys",

@@ -72,7 +72,7 @@ fn the_waiting_fixtures_show_the_previews_requests() {
     let rows: Vec<(&str, &str)> = list
         .rows
         .iter()
-        .map(|r| (r.text.as_str(), r.clock.as_str()))
+        .map(|r| (r.text.as_str(), r.clock.as_deref().unwrap()))
         .collect();
     assert_eq!(
         rows,
@@ -92,6 +92,9 @@ fn the_waiting_fixtures_show_the_previews_requests() {
     let bar = list.rows[0].open.as_ref().unwrap().bar.clone().unwrap();
     assert!((bar.fraction - 41. / 60.).abs() < 1e-4);
     assert_eq!(list.rows[0].place, "clerse / Permission timeouts");
+    let waits = w("hub-waiting-question").rows.pop().unwrap();
+    assert_eq!(waits.text, "Where should always-allow rules live?");
+    assert_eq!((waits.clock, waits.open.unwrap().bar), (None, None));
     let open = w("hub-waiting-open");
     let o = open.rows[3].open.as_ref().unwrap();
     assert!(o.code.numbered && !o.code.expanded);

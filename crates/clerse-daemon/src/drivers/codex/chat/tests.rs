@@ -5,7 +5,7 @@ use super::super::connection::tests::{Played, SOON, done, play, settings_of, tur
 use super::super::wire::Granted;
 use super::super::wire::{Open, ThreadOptions};
 use super::*;
-use crate::control::permissions::No;
+use crate::control::permissions::AWAY;
 use crate::data::store::Store;
 use crate::drivers::Origin;
 use clerse_protocol::{Allow, AttachmentInput, Driver};
@@ -815,7 +815,13 @@ async fn a_question_gets_what_the_user_picked_or_a_no() {
         // No text to send: an "allow" is no answer.
         (Say::Allow { input: None }, none.clone(), true),
         (Say::Deny(No::Unanswered), none.clone(), false),
-        (Say::Deny(No::TimedOut), none.clone(), false),
+        // As the user's own words would come, but they say themselves that they are not.
+        (
+            Say::Deny(No::Away),
+            json!({ "answers": {
+                "a": { "answers": [AWAY] }, "b": { "answers": [AWAY] } } }),
+            false,
+        ),
     ] {
         let ask = chat.asks_two(5).await;
         assert_eq!(ask.allow, Allow::Once);

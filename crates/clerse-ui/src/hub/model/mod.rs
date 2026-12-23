@@ -359,8 +359,10 @@ pub struct Code {
 /// The selected request, open in place under its row (menu.js `.wr-x`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WaitOpen {
-    /// The countdown bar; None when the request does not say when it was asked (a row from an
-    /// older daemon): its span is unknown, so no bar is drawn rather than a guessed one.
+    /// Its request.
+    pub request: String,
+    /// The countdown bar; None when it waits for the user, or does not say when it was asked (a row
+    /// from an older daemon): its span is unknown, so no bar is drawn rather than a guessed one.
     pub bar: Option<Countdown>,
     /// Who asks: "Claude".
     pub agent: &'static str,
@@ -390,8 +392,10 @@ pub struct WaitRow {
     pub tag: Option<String>,
     /// "{canvas} / {chat}".
     pub place: String,
-    /// The time left, "0:41".
-    pub clock: String,
+    /// Since when it waits, "since 14:05"; None: a row from an older daemon.
+    pub since: Option<String>,
+    /// The time left, "0:41"; None: it waits until the user answers.
+    pub clock: Option<String>,
     /// Under a minute left: the clock turns the countdown's colour (`.wr-t.soon`).
     pub soon: bool,
     /// The selected row is open: the cursor (the accent header) and its body.
@@ -399,7 +403,7 @@ pub struct WaitRow {
 }
 
 /// The Waiting sheet over the Hub (menu.js `makeWaiting`): every pending request in one list,
-/// soonest deadline first, the selected one open in place.
+/// soonest deadline first, then those without one; the selected one open in place.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiting {
     /// "Waiting".
@@ -518,6 +522,8 @@ impl Section {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Permissions {
     pub timeout: SliderSetting,
+    /// "Questions": wait until the user answers, or not.
+    pub questions_wait: bool,
     pub when_passes: DropdownSetting,
     /// Newest first; empty: "Nothing yet".
     pub rules: Vec<AllowedRow>,
