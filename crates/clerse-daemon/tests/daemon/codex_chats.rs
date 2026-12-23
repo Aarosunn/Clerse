@@ -1058,6 +1058,35 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
     assert_eq!(env.trim(), "env");
 }
 
+/// The picker had only "Default" until a chat had opened.
+#[tokio::test]
+async fn a_look_brings_the_models_of_codex_without_a_chat() {
+    let script = recorded("models-limits", 0..=4);
+    let mut chat = chat(&script).await;
+    let look = json!({ "account_id": chat.account });
+    assert_eq!(
+        chat.c.call("account.models", look.clone()).await,
+        Value::Null
+    );
+    let since = std::time::Instant::now();
+    loop {
+        let accounts = chat.c.call("account.list", json!({})).await;
+        let accounts: Vec<Account> = serde_json::from_value(accounts).unwrap();
+        let models = &accounts.last().unwrap().models;
+        if !models.is_empty() {
+            assert_eq!((models.len(), &models[0].name[..]), (9, "GPT-6.3-Astra"));
+            break;
+        }
+        assert!(since.elapsed().as_secs() < 10, "{}", chat.log());
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    // Known now: no process starts for it again.
+    chat.c.call("account.models", look).await;
+    chat.c.call("account.list", json!({})).await;
+    assert_eq!(chat.log().matches("argv app-server").count(), 1);
+    assert!(chat.sent("thread/start").is_empty());
+}
+
 #[tokio::test]
 async fn a_codex_on_this_computer_gets_one_account_by_itself() {
     let mut env = Env::new("allow").await;

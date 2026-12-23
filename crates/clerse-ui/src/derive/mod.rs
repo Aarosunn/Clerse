@@ -1187,6 +1187,7 @@ mod format;
 mod items;
 mod kept;
 mod lacks;
+mod limit;
 #[cfg(test)]
 mod moved_tests;
 mod parse_cache;
