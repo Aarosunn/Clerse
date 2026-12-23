@@ -805,7 +805,7 @@ fn save_edit(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
 /// one it ran on: asked about the other, its answer lets nothing go.
 #[gpui::test]
 fn the_folder_is_asked_about_the_cli_that_a_retry_goes_to(cx: &mut TestAppContext) {
-    use clerse_protocol::{Driver, ErrorCode, FolderChoice, RpcError};
+    use clerse_protocol::{Driver, FolderChoice, RpcError};
     // From Claude to Antigravity, and from Codex, which is never asked about, to Claude.
     let ways = [
         (1, "picker-account-2", Driver::Antigravity),
@@ -845,7 +845,7 @@ fn the_folder_is_asked_about_the_cli_that_a_retry_goes_to(cx: &mut TestAppContex
             project_id: 1,
             driver,
         };
-        let why = RpcError::new(ErrorCode::FolderQuestion, "ask");
+        let why = RpcError::folder_question(driver, "ask");
         assert_eq!(
             answered(again, Err(why)),
             std::slice::from_ref(&get),

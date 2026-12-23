@@ -261,8 +261,7 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
     let asked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         wb.update_in(cx, |t, w, cx| {
             t.with_live(w, cx, |l| {
-                let why = clerse_protocol::ErrorCode::FolderQuestion;
-                let why = clerse_protocol::RpcError::new(why, "ask");
+                let why = clerse_protocol::RpcError::folder_question(Driver::Antigravity, "ask");
                 let next = l.model.on_response(&send, Err(why));
                 assert_eq!(next, std::slice::from_ref(&get), "about its own files");
                 l.model.on_response(&get, Ok(record.clone()));

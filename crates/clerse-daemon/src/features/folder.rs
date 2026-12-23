@@ -13,8 +13,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clerse_protocol::{
-    Driver, ErrorCode, Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind,
-    FolderSettings, Project, ProjectId, RpcError,
+    Driver, Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind, FolderSettings,
+    Project, ProjectId, RpcError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -282,8 +282,8 @@ pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<b
         Stands::Ask(changed) if changed.is_empty() => String::new(),
         Stands::Ask(changed) => format!(" ({})", lines(&changed).join(", ")),
     };
-    Err(RpcError::new(
-        ErrorCode::FolderQuestion,
+    Err(RpcError::folder_question(
+        driver,
         match driver {
             Driver::Antigravity => format!(
                 "this folder has files that Antigravity reads by itself{why}: say first whether to start"
@@ -773,6 +773,7 @@ fn word(v: &Value) -> String {
 mod tests {
     use super::*;
     use FolderItemKind::*;
+    use clerse_protocol::ErrorCode;
 
     const FILES: [&str; 3] = [files::SETTINGS, files::LOCAL, files::SERVERS];
 
@@ -1377,7 +1378,10 @@ mod tests {
         };
         assert_eq!(turn(Claude), Ok(true), "it reads none of these");
         let asks = turn(Antigravity).unwrap_err();
-        assert_eq!(asks.code, ErrorCode::FolderQuestion);
+        assert_eq!(
+            (asks.code, asks.driver),
+            (ErrorCode::FolderQuestion, Some(Antigravity))
+        );
         assert!(asks.message.contains("Antigravity reads by itself"));
         assert_eq!(turn(Codex), Ok(true));
 

@@ -426,10 +426,7 @@ fn a_refused_name_leaves_the_chat_tab_alone(cx: &mut TestAppContext) {
     let [call @ Call::ChatUpdate { .. }] = &calls[..] else {
         panic!("{calls:?}")
     };
-    let no = clerse_protocol::RpcError {
-        code: clerse_protocol::ErrorCode::Internal,
-        message: "no".into(),
-    };
+    let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "no");
     answer(&wb, cx, call, Err(no));
     draw(cx);
     assert!(!tab_named(&wb, cx));

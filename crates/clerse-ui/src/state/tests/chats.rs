@@ -1095,10 +1095,7 @@ fn a_windows_mode_is_what_the_daemon_stored_not_what_was_asked() {
     // A refused set leaves it (and tells the owner).
     m.on_response(
         &set,
-        Err(clerse_protocol::RpcError {
-            code: ErrorCode::BadRequest,
-            message: "no".into(),
-        }),
+        Err(clerse_protocol::RpcError::new(ErrorCode::BadRequest, "no")),
     );
     assert_eq!(m.permission_mode(2), P::Auto);
     // Another window is its own.
@@ -1305,10 +1302,7 @@ fn a_chat_is_named_and_unnamed_with_the_daemon() {
     // Named elsewhere, the tab stays as it is.
     let named = m.name_thread("rename", 1, "C".into(), None);
     assert_eq!(named, [name("C", None)]);
-    let no = RpcError {
-        code: ErrorCode::Internal,
-        message: "no".into(),
-    };
+    let no = RpcError::new(ErrorCode::Internal, "no");
     m.on_response(&named[0], Err(no));
     assert_eq!(
         m.undo(),

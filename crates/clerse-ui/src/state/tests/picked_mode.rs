@@ -256,7 +256,10 @@ fn a_send_kept_for_the_folder_question_waits_for_the_pick_too() {
     let mut m = model();
     m.select(Some(2));
     let mut go = m.submit_to(2, "go");
-    let asks = Err(rpc(ErrorCode::FolderQuestion));
+    let asks = Err(RpcError::folder_question(
+        clerse_protocol::Driver::Claude,
+        "ask",
+    ));
     let get = m.on_response(&go.remove(0), asks);
     assert_eq!(
         get,

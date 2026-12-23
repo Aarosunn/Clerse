@@ -808,7 +808,7 @@ impl Model {
             // Not refused for good: it waits for the user's answer about the folder.
             Err(e)
                 if e.code == ErrorCode::FolderQuestion
-                    && let Some(calls) = self.keep_for_folder(call) =>
+                    && let Some(calls) = self.keep_for_folder(call, e.driver) =>
             {
                 self.new_refused(call);
                 return calls;

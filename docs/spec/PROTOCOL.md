@@ -15,7 +15,7 @@ Source of truth: `crates/clerse-protocol/src/` (`records.rs` with `records/`, `a
 ## Envelopes
 
     {"id": 1, "method": "project.list", "params": {}}                       request (id: client-chosen u64, see `send_id`; params always an object)
-    {"id": 1, "result": [...]}   {"id": 2, "error": {"code": "not_found", "message": "..."}}   response (exactly one of result/error)
+    {"id": 1, "result": [...]}   {"id": 2, "error": {"code": "not_found", "message": "...", "driver"?: ...}}   response (exactly one of result/error)
     {"event": "assistant_delta", "node_id": 4, "text": "hi"}                event (flat fields, never an `id`)
 
 Has `event` = event; else has `id` = response. A `result` of `null` is a valid success. Unknown params fields are ignored.
@@ -31,7 +31,7 @@ Error `code`s (clients branch on `code`, never on `message`, which is display te
 | `inbox_locked` | the Inbox collection cannot be deleted or moved, and nothing moves before it |
 | `already_exists` | another collection has that name, or another account that folder |
 | `conflict` | `canvas.set`: another connection has stored that canvas since this one last read or stored it. Nothing was stored: `canvas.get`, then the change again on top of it |
-| `folder_question` | `turn.send`, `turn.resend`, `shell.tell`, `aside.branch` (when it asks again): the workspace's folder has files that the turn's CLI takes settings from (Claude, Antigravity), and the user has not said whether to start with them, or not of the files as they are now (`message` names those that changed). Nothing was started or stored: `folder.get` and `folder.answer` with the `driver` of the turn's account, then the same call again |
+| `folder_question` | `turn.send`, `turn.resend`, `shell.tell`, `aside.branch` (when it asks again): the workspace's folder has files that the turn's CLI takes settings from (Claude, Antigravity), and the user has not said whether to start with them, or not of the files as they are now (`message` names those that changed). Nothing was started or stored: the error's `driver` names that CLI: `folder.get` and `folder.answer` with it, then the same call again |
 | `unknown` | a code the client does not know: still a failure; show `message` |
 
 An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_request` with `id: 0`.
