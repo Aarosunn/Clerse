@@ -247,6 +247,24 @@ fn a_name_or_file_refused_after_another_windows_change_is_told_and_works_when_do
 }
 
 #[test]
+fn an_undo_refused_after_another_windows_change_does_not_ask_to_do_it_again() {
+    let mut m = model();
+    lists(&mut m, vec![card(5, ViewKind::Image, "mine", "")]);
+    let calls = viewer::place::rename(&mut m, 5, "Ideas");
+    done(&mut m, &calls);
+    let undo = m.undo();
+    let conflict = Err(RpcError::new(ErrorCode::Conflict, ""));
+    assert_eq!(m.on_response(&undo[0], conflict), [LIST]);
+    assert!(m.status.starts_with("cannot undo \""), "{}", m.status);
+    assert!(
+        m.status.ends_with("changed in another window"),
+        "{}",
+        m.status
+    );
+    assert!(m.redo().is_empty(), "the refused step is gone");
+}
+
+#[test]
 fn two_windows_that_change_one_list_make_one_list() {
     let mut m = model();
     lists(&mut m, vec![card(5, ViewKind::List, "l", "- [ ] one\n")]);
