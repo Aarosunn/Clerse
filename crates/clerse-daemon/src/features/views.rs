@@ -77,8 +77,6 @@ fn same_thing_key(t: &ViewItem) -> Option<(ViewKind, &str)> {
     }
 }
 
-/// The live View (not deleted, not closed) of `node_id`'s chat or branch that holds the same
-/// thing as `item`.
 fn holder(
     app: &App,
     project_id: ProjectId,
@@ -255,7 +253,6 @@ pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<N
         if !made_there || view.item.tool_use_id.is_none() {
             continue;
         }
-        // It may have been changed or deleted since the list was read.
         let _order = app.view_changes();
         if let Ok(Some(view)) = app.store.get_view(view.id).map_err(failed) {
             app.emit(project_id, Event::ViewUpdated { view });
@@ -263,8 +260,6 @@ pub(crate) fn announce_calls(app: &App, project_id: ProjectId, nodes: &HashSet<N
     }
 }
 
-/// The end of an agent's reply, for the Views that show its calls: a client has the agent's messages
-/// only while its window is open.
 pub(crate) fn agent_over(app: &App, node: &Node) {
     if node.content.agent_id.is_some() && node.status != NodeStatus::Streaming {
         announce_calls(app, node.project_id, &HashSet::from([node.id]));
@@ -273,9 +268,6 @@ pub(crate) fn agent_over(app: &App, node: &Node) {
 
 pub type Linked = Vec<(ViewId, AttachmentInput)>;
 
-/// Every View linked to one of `windows` whose rendering differs from what `chain` last sent for it.
-/// So a fork from before a View was sent gets it again, and an unchanged one is sent once, unless a
-/// session that was lost since has left it out.
 pub fn linked_context(
     app: &App,
     project_id: ProjectId,
@@ -299,7 +291,6 @@ pub fn linked_context(
         if views.iter().all(|v| sent.contains_key(&v.id)) {
             break;
         }
-        // The message above the reply has what it brought itself: it is not among these.
         for view in left_out.remove(&s.id).unwrap_or_default() {
             sent.entry(view).or_insert(None);
         }
@@ -317,8 +308,6 @@ pub fn linked_context(
             sent.entry(v).or_insert(Some(a));
         }
     }
-    // The window the message lands in: `windows` ends at the node sent on (on a draft branch's
-    // first turn, the draft, which `chain` does not hold yet; after `/clear`, `chain` is empty).
     let recv = windows
         .last()
         .copied()
@@ -340,14 +329,11 @@ pub fn linked_context(
 
 #[derive(Default)]
 pub(crate) struct Again {
-    /// The Views the message brings itself.
     pub brought: Vec<ViewId>,
     pub linked: Linked,
-    /// Linked ones that could not be read.
     pub unread: Vec<LeftOutView>,
 }
 
-/// For a session that turned out not to have what came before message `id`.
 pub(crate) fn linked_again(app: &App, id: NodeId) -> Result<Again, RpcError> {
     let Some(n) = app.store.get_node(id).map_err(internal)? else {
         return Ok(Again::default());
@@ -396,8 +382,6 @@ fn name_of(v: &View) -> String {
     }
 }
 
-/// `None`: nothing to send, or the receiving chat has it: the View was made by a reply in `chain`, or
-/// is the progress card of the receiving window itself.
 fn render(
     app: &App,
     v: &View,

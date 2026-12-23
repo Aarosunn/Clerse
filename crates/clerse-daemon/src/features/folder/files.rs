@@ -690,7 +690,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Of the permissions only what the allow rules let run (ADR 0032).
 fn said(settings: &serde_json::Map<String, Value>) -> Vec<String> {
     let of = |(key, value): (&String, &Value)| match key.as_str() {
         "permissions" => strings(&value["allow"])
@@ -712,7 +711,6 @@ fn strings(v: &Value) -> Vec<String> {
 }
 
 fn pieces(raw: &str) -> Vec<String> {
-    // In UTF-16, as JSON writes a character that is not in its first plane.
     let mut all: Vec<Vec<u16>> = vec![vec![]];
     let mut chars = raw.chars();
     while let Some(c) = chars.next() {
@@ -743,8 +741,6 @@ fn pieces(raw: &str) -> Vec<String> {
     all.iter().map(|p| String::from_utf16_lossy(p)).collect()
 }
 
-/// Too many rather than too few. Left out: [`DATA`] unless `data`, and what the command writes
-/// (`>> hooks/last`). Not found: ADR 0032.
 fn named(steps: &Steps, texts: &[String], from: &[PathBuf], data: bool) -> BTreeSet<Named> {
     let home = home();
     let mut bases: Vec<&PathBuf> = vec![];

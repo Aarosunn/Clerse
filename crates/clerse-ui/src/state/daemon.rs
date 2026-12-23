@@ -1,5 +1,3 @@
-//! Daemon traffic into the model: connection, responses (`on_response`) and events (`apply`).
-
 use super::*;
 use lost::Of;
 
@@ -16,8 +14,6 @@ impl Model {
         }
     }
 
-    /// Back within a second after [`Self::on_closed`], what was on screen stays there until the
-    /// lists replace it.
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
         self.subscribed = None;
@@ -67,7 +63,6 @@ impl Model {
         calls
     }
 
-    /// None before the first try has ended.
     pub fn unreachable(&self) -> Option<&NoDaemon> {
         self.unreachable.as_ref()
     }
@@ -86,8 +81,6 @@ impl Model {
         self.unreachable = Some(no);
     }
 
-    /// The connection is gone, maybe only to come back at once: the daemon closes one that missed
-    /// events. What is on screen stays for a second ([`Self::on_late`]).
     pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
@@ -123,7 +116,6 @@ impl Model {
         self.modes_lost();
     }
 
-    /// A second after [`Self::on_closed`].
     pub fn on_late(&mut self) {
         match self.closed.take() {
             Some(why) if !self.connected => self.on_disconnected(&why),
@@ -159,7 +151,6 @@ impl Model {
         self.allow_rules = rules;
     }
 
-    /// No daemon, for so long that the user is told.
     pub fn is_away(&self) -> bool {
         !self.connected && self.closed.is_none()
     }
@@ -171,8 +162,6 @@ impl Model {
         }
     }
 
-    /// The connection is about to write batch `calls`, in this order. The undo token of each goes
-    /// back with [`Model::on_sent`] or [`Model::on_unwritten`].
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
         self.sending(calls);
         for c in calls {
@@ -210,7 +199,6 @@ impl Model {
         Some(out.remove(i))
     }
 
-    /// The connection wrote a call as request `req`.
     pub fn on_sent(&mut self, req: u64, token: Option<Token>) {
         if let Some(t) = token {
             self.undo.wrote(req, t);
@@ -242,7 +230,6 @@ impl Model {
         self.lost_answer_written(call);
     }
 
-    /// Request `req` still waited to be written when the connection ended: the daemon never got it.
     pub fn on_never_written(&mut self, req: u64, call: &Call) {
         let entry = self.undo.entry_of(req);
         if self.goes_again(call, entry) {
@@ -256,8 +243,6 @@ impl Model {
         self.lost_click(call, false);
     }
 
-    /// A lost turn call from a node of `project` has its message there, or it never arrived and
-    /// goes back to its text box.
     pub(super) fn settle_lost_sends(&mut self, project: ProjectId) {
         for (out, call) in std::mem::take(&mut self.lost_sends) {
             let open = Some(project) == self.project;
@@ -288,7 +273,6 @@ impl Model {
         }
     }
 
-    /// A lost question is among the asides, or it never arrived and goes back to its box.
     pub(super) fn settle_lost_asks(&mut self) {
         for (out, call) in std::mem::take(&mut self.lost_sends) {
             let Call::AsideAsk { node_id, prompt } = &call else {
@@ -310,8 +294,6 @@ impl Model {
         }
     }
 
-    /// Writing `call` failed. True: it goes out once there is a daemon (`state::lost`), and its
-    /// undo entry stays.
     pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) -> bool {
         let entry = token.and_then(|t| self.undo.entry_waiting(t));
         if self.goes_again(call, entry) {
@@ -330,7 +312,6 @@ impl Model {
         false
     }
 
-    /// `call` was refused or never got there: gives a prompt back.
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
             Call::TurnSend {
@@ -351,7 +332,6 @@ impl Model {
             Call::AsideAsk { node_id, prompt } => {
                 self.refused_asks.push((*node_id, prompt.clone()));
             }
-            // An edit stays an edit: the next Enter must resend it, not send it as a follow-up.
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
@@ -437,7 +417,6 @@ impl Model {
         }
     }
 
-    /// Its chat was not made, or nobody knows.
     fn first_message_back(&mut self) {
         self.first_returned.extend(self.first_message.take());
         let here = |m: &mut picked_mode::FirstMessage| Some(m.project) == self.project;
@@ -509,7 +488,6 @@ impl Model {
         ]
     }
 
-    /// For the menu. Snapshots of projects that are gone are forgotten.
     pub(super) fn load_others(&mut self, cur: Option<ProjectId>) -> Vec<Call> {
         let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
         self.menu_nodes.retain(|id, _| ids.contains(id));
@@ -520,8 +498,6 @@ impl Model {
             .collect()
     }
 
-    /// The answer to `call` is the Hub's when the Hub sent it ([`Model::add_folder`]) and still
-    /// shows.
     fn hub_add(&mut self, call: &Call) -> Option<menu_live::Adding> {
         let before = menu_live::add_answered(&mut self.menu, call);
         before.filter(|_| self.view == View::Menu)
@@ -543,7 +519,6 @@ impl Model {
         self.answered_all(call, ok, next)
     }
 
-    /// `next` with what has to go out for texts and values.
     fn answered_all(&mut self, call: &Call, ok: bool, mut next: Vec<Call>) -> Vec<Call> {
         if ok {
             self.settle_lost_steps(call);
@@ -554,7 +529,6 @@ impl Model {
         next
     }
 
-    /// A list may settle undo and redo steps whose answer died with a connection.
     fn settle_lost_steps(&mut self, call: &Call) {
         if !matches!(
             call,
@@ -598,7 +572,6 @@ impl Model {
         undo.settle_lost(|s, thing| match thing {
             Listed::Node(id) => node_there(s, id),
             Listed::Collection(_) => listed(Call::CollectionList {}).then(|| self.holds(thing)),
-            // These are only held for the open workspace.
             Listed::View(_) | Listed::Aside(_) => {
                 let open = (self.project).filter(|&p| s == Surface::Canvas(p))?;
                 listed(thing.list(open)).then(|| self.holds(thing))
@@ -607,8 +580,6 @@ impl Model {
         self.undo = undo;
     }
 
-    /// [`Model::on_answer`] for a call no connection wrote: fixtures and tests drive the model
-    /// without a socket.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
         let result = readable(call, result);
         let refused = result.is_err()
@@ -620,7 +591,6 @@ impl Model {
         self.answered_all(call, ok, next)
     }
 
-    /// [`Model::on_answer`] for a `node.list` whose nodes the connection has read already.
     pub fn on_nodes(&mut self, req: u64, call: &Call, nodes: Vec<Node>) -> Vec<Call> {
         let Call::NodeList { project_id } = call else {
             return vec![];
@@ -687,7 +657,6 @@ impl Model {
         calls
     }
 
-    /// Of chats whose replies ended while nobody listened: no event will say it.
     fn context_of_ended(&self, nodes: &[Node]) -> Vec<Call> {
         let over = |n: &Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
         let known: HashSet<NodeId> = (self.nodes.iter().filter(|n| over(n)))
@@ -699,8 +668,6 @@ impl Model {
             .collect()
     }
 
-    /// Of each window's last reply, the last whole one if that failed (it may have no number), and
-    /// of a branch the reply it goes on from.
     fn context_of_windows(&self) -> Vec<Call> {
         let over = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
         let mut asked = HashSet::new();
@@ -721,7 +688,6 @@ impl Model {
             .collect()
     }
 
-    /// `carried`: the undo entry of `call`, already settled.
     fn respond(
         &mut self,
         call: &Call,
@@ -1131,8 +1097,6 @@ impl Model {
                 }
                 vec![]
             }
-            // The daemon writes this answer before it broadcasts `permission_resolved`: that event
-            // still has to name the request.
             Call::PermissionRespond { request_id, .. } => {
                 if let Some(req) = self.drop_permission(request_id) {
                     self.answered.push(req);
@@ -1528,7 +1492,6 @@ impl Model {
                 started_at,
                 text_offset,
             } => {
-                // A node read while the reply runs may have the call already.
                 let Some(n) = self.node_mut(node_id) else {
                     return;
                 };
@@ -1670,7 +1633,6 @@ impl Model {
                     self.status.clear();
                 }
             }
-            // The breakdown is fetched by the view layer (`chat/live.rs`) with `context.usage`.
             Event::ContextUsage { .. } => {}
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
@@ -1800,7 +1762,6 @@ impl Model {
     }
 }
 
-/// A list whose answer does not read is a refused one: as an empty list it would clear the canvas.
 fn readable(call: &Call, result: Result<Value, RpcError>) -> Result<Value, RpcError> {
     use serde::Deserialize;
     let reads = |v: &Value| match call {

@@ -212,7 +212,6 @@ impl Chat {
     }
 }
 
-/// `turn.jsonl`: a file is written, a command runs, and one is held back by agy's own sandbox.
 #[tokio::test]
 async fn a_real_turn_is_stored_as_it_was() {
     let mut chat = chat(&recorded("turn")).await;
@@ -269,7 +268,6 @@ async fn a_real_turn_is_stored_as_it_was() {
     );
 }
 
-/// `quota.jsonl`: agy says in a message that the quota is used up, and the turn ends as if well.
 #[tokio::test]
 async fn a_turn_that_no_model_answered_failed_in_agys_words_and_can_be_retried() {
     const TWO: &str = "00000000-0000-0000-0000-000000000002";
@@ -963,7 +961,6 @@ async fn compact_is_refused_before_anything_is_stored_or_sent() {
     assert_eq!(chat.prompts(), ["hi"]);
 }
 
-/// `usage.json`: what the real `agy usage --json` said.
 #[tokio::test]
 async fn limits_come_from_agy_once_its_login_has_opened_a_session() {
     let answer = concat!(

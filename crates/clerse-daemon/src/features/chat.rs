@@ -1,5 +1,3 @@
-//! A chat is the tree under a root node: its metadata lives in the root node's `content_json`.
-
 use crate::errors::{bad_request, internal};
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
@@ -115,7 +113,6 @@ pub fn update_chat(
     Ok(node)
 }
 
-/// Display only (ADR 0019).
 pub fn update_reply(
     app: &Arc<App>,
     node_id: NodeId,
@@ -162,7 +159,6 @@ pub fn update_reply(
     Ok(node)
 }
 
-/// ADR 0020.
 pub fn dock_branch(app: &Arc<App>, node_id: NodeId, docked: bool) -> Result<Node, RpcError> {
     let _order = app.clear_changes();
     crate::execution::start::not_hidden(app, node_id)?;
@@ -307,7 +303,6 @@ pub fn create_branch(
         (None, None) => (None, None, None, 0),
     };
     let account = (options.account_id.or(account)).or(parent.as_ref().map(|p| p.account_id));
-    // ADR 0023: a branch keeps the mode of the window it is made from.
     let mode = (parent_id.or(message_id))
         .map(|id| mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)))
         .transpose()?;

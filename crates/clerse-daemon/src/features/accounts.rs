@@ -488,7 +488,7 @@ mod tests {
         tell_news(&app);
         let account = codex(&app, Some(bin.to_string_lossy().into_owned()));
         assert_eq!(account.cli_version, None, "not started yet");
-        assert!(account.capabilities.live_output && !account.capabilities.cost);
+        assert!(account.capabilities.plan && account.capabilities.shells);
 
         let mut events = app.events.subscribe();
         let launch = Launch::new(&bin, dir.path());

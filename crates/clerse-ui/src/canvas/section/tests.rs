@@ -77,7 +77,6 @@ fn side_named(v: &Value) -> TileSide {
     }
 }
 
-/// `page.mjs` writes `page.json`: 30 runs of 20 random steps through the UX page's own functions.
 #[test]
 fn the_section_is_laid_out_as_on_the_page() {
     let runs: Vec<Value> = serde_json::from_str(include_str!("page.json")).unwrap();

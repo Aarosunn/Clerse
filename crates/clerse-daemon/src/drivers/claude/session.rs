@@ -35,8 +35,6 @@ pub(crate) struct ClaudeSession {
     killed: bool,
     yeses: VecDeque<(AskId, u64)>,
     gone: Option<Gone>,
-    /// Until it says that it is open: whether the settings files are still the ones it was started
-    /// for (ADR 0032).
     held: Option<Held>,
     killed_for: Option<&'static str>,
     agent_tools: Option<Given>,

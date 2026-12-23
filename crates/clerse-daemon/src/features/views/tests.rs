@@ -699,7 +699,7 @@ mod blank_note {
             state: ViewState::Open,
             item,
             place: None,
-            call: None,
+            calls: vec![],
             created_at: 0,
             updated_at: 0,
         }
@@ -927,11 +927,14 @@ fn a_view_of_an_agents_call_brings_the_call() {
         super::create(&f.app, f.pid, at, None, open, item).unwrap()
     };
     let chats = f.node(Some(starts.id), Role::Assistant, call(None));
-    assert_eq!(view(&chats).call, None, "it is in `node.list`");
+    assert_eq!(view(&chats).calls, [], "it is in `node.list`");
     let mut said = f.node(None, Role::Assistant, call(Some(agent.id)));
     let made = view(&said);
     let stored = || f.app.store.get_view(made.id).unwrap().unwrap();
-    assert_eq!(made.call.as_ref().map(|c| c.id.as_str()), Some("t"));
+    assert_eq!(
+        made.calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+        ["t"]
+    );
     assert_eq!(stored(), made);
 
     said.status = NodeStatus::Streaming;
@@ -942,7 +945,7 @@ fn a_view_of_an_agents_call_brings_the_call() {
     let mut told = vec![];
     while let Ok((_, e)) = events.try_recv() {
         if let Event::ViewUpdated { view } = &*e {
-            told.push(view.call.as_ref().unwrap().result.clone());
+            told.push(view.calls[0].result.clone());
         }
     }
     assert_eq!(told, [Some("two files".to_owned())]);
@@ -990,4 +993,34 @@ fn the_last_word_on_a_deleted_view_is_its_delete() {
         .filter(|id| last.get(id) == Some(&true))
         .collect();
     assert!(back.is_empty(), "{back:?}");
+}
+
+#[test]
+fn a_diff_of_an_agents_edits_brings_all_of_them() {
+    let f = Fixture::new();
+    let starts = f.node(None, Role::Assistant, NodeContent::default());
+    let agent = serde_json::from_value(json!({
+        "id": 0, "project_id": f.pid, "chat_id": starts.id, "parent_node_id": starts.id,
+        "tool_call_id": "a", "description": "Writer", "status": "running", "started_at": 1,
+    }));
+    let agent = f.app.store.save_agent(&agent.unwrap(), None).unwrap();
+    let edit = |id: &str| {
+        json!({"id": id, "name": "Edit", "kind": "edit", "result": "ok",
+            "input": {"file_path": "/p/a.rs", "old_string": id, "new_string": "x"}})
+    };
+    let said = NodeContent {
+        agent_id: Some(agent.id),
+        tools: serde_json::from_value(json!([edit("one"), edit("two")])).unwrap(),
+        ..Default::default()
+    };
+    let said = f.node(None, Role::Assistant, said);
+    let item = ViewItem {
+        kind: ViewKind::Diff,
+        node_id: Some(said.id),
+        tool_use_id: Some("two".into()),
+        ..serde_json::from_value(json!({"kind": "note", "title": "a.rs"})).unwrap()
+    };
+    let (at, open) = (Some(starts.id), ViewState::Open);
+    let made = super::create(&f.app, f.pid, at, None, open, item).unwrap();
+    assert_eq!(made.calls, said.content.tools);
 }

@@ -171,15 +171,20 @@ impl Pool {
                 false
             }
         };
-        for (tip, stopped) in app.live.rest().settling.iter_mut() {
-            *stopped |= here(*tip);
-        }
         app.live.stop_in(here);
         unread.into_inner().map_or(Ok(()), Err)
     }
 
+    pub(crate) fn stop_agents_after(&self, reply: NodeId) {
+        self.stop_in(|tip| tip == reply);
+    }
+
     fn stop_in(&self, here: impl Fn(NodeId) -> bool) {
-        for p in self.rest().idle.iter() {
+        let mut rest = self.rest();
+        for (tip, stopped) in &mut rest.settling {
+            *stopped |= here(*tip);
+        }
+        for p in &rest.idle {
             if p.agents.load(Ordering::Relaxed) && here(p.tip) {
                 p.stopping.store(true, Ordering::Relaxed);
                 p.stop.notify_one();

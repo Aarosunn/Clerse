@@ -105,7 +105,6 @@ pub(crate) fn tasks(steps: Vec<PlanStep>) -> Vec<PlanTask> {
     (1..).zip(steps).map(task).collect()
 }
 
-/// A `TaskUpdate`'s status and nothing else: docs/status/UNSETTLED.md (btw-tasks).
 fn btw_tick(tool: &ToolCall) -> Option<ToolCall> {
     let ignored = match tool.name.as_str() {
         "TaskCreate" => true,

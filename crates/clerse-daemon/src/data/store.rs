@@ -138,8 +138,6 @@ impl Store {
             .take()
     }
 
-    /// Rings when a send was stored or a reply or side question has ended: the log is to be synced, so that a power cut
-    /// does not take them (ADR 0021).
     pub fn to_disk(&self) -> &Notify {
         &self.to_disk
     }

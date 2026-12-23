@@ -1,4 +1,3 @@
-//! ADR 0015.
 use super::*;
 use crate::canvas::scene::Rect;
 use crate::canvas::section;

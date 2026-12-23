@@ -36,7 +36,6 @@ pub const PROTOCOL: u32 = 3;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
-    /// The daemon's release, `"0.2.0"`: to show.
     pub version: String,
     /// Its [`PROTOCOL`]: another number than the client's own = do not go on with this daemon.
     pub protocol: u32,
@@ -78,7 +77,6 @@ impl Work {
 pub enum Author {
     Owner,
     Agent,
-    /// A value this build does not know (a newer daemon): read as "not the owner".
     #[serde(other)]
     Unknown,
 }
@@ -90,7 +88,6 @@ pub enum ItemState {
     #[default]
     Active,
     Archived,
-    /// A value this build does not know (a newer daemon): listed like `Active`.
     #[serde(other)]
     Unknown,
 }
@@ -120,7 +117,6 @@ pub struct Project {
 }
 
 impl Default for Project {
-    /// In the Inbox: a derived default would say collection 0, which never exists.
     fn default() -> Project {
         Project {
             id: 0,
@@ -150,7 +146,6 @@ fn is_inbox(id: &CollectionId) -> bool {
     *id == INBOX
 }
 
-/// Every workspace is in exactly one.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Collection {
     pub id: CollectionId,
@@ -164,7 +159,6 @@ pub struct Collection {
 pub enum Role {
     User,
     Assistant,
-    /// A value this build does not know (a newer daemon): show nothing for the node.
     #[serde(other)]
     Unknown,
 }
@@ -176,9 +170,7 @@ pub enum NodeStatus {
     Draft,
     Streaming,
     Done,
-    /// The turn failed, or the daemon died in it: `content.error`.
     Error,
-    /// A value this build does not know (a newer daemon): neither running nor failed.
     #[serde(other)]
     Unknown,
 }
@@ -197,9 +189,6 @@ pub struct Node {
     pub account_id: AccountId,
     /// The CLI's, for this turn, in that account; children resume from it.
     pub claude_session_id: Option<String>,
-    /// Reserved, as `y`: clients ignore them.
-    pub x: f64,
-    pub y: f64,
     pub created_at: i64,
 }
 
@@ -218,7 +207,6 @@ impl Node {
         self.parent_id.is_none() && !self.is_branch()
     }
 
-    /// The next node on the way to the head of the chat this one is in; `None`: it is that head.
     pub fn toward_chat(&self) -> Option<NodeId> {
         (self.parent_id)
             .or(self.content.resend_of)
@@ -273,7 +261,6 @@ pub struct NodeContent {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolCall>,
-    /// Assistant node, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub thinking: Vec<Thinking>,
     /// Assistant node, in order: from each on the model knows only a summary of what was before.
@@ -292,7 +279,6 @@ pub struct NodeContent {
     /// Assistant node: the CLI's total for the session at the end of this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_cost_usd: Option<f64>,
-    /// Assistant node. `None`: the CLI reported none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TurnUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -305,7 +291,6 @@ pub struct NodeContent {
     /// Assistant node. Clients branch on this, never on the text of `error`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<EndReason>,
-    /// Of a failed API call, for example 529.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_status: Option<u16>,
     /// User node: a retry or an edit of a message, and here is the first attempt at it, never another
@@ -340,7 +325,6 @@ pub struct NodeContent {
     /// that answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// User node; absent on a draft.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -395,6 +379,15 @@ pub struct NodeContent {
     /// window stays where it was ([`section_chat`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_from: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_files: Option<ChangedFiles>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChangedFiles {
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
 }
 
 fn is_zero_u32(v: &u32) -> bool {
@@ -408,7 +401,6 @@ pub enum AttachmentKind {
     File,
     Diff,
     Note,
-    /// A value this build does not know (a newer daemon): read as a file, refused when sent.
     #[serde(other)]
     Unknown,
 }
@@ -419,7 +411,6 @@ pub enum AttachmentKind {
 pub struct AttachmentInput {
     #[serde(deserialize_with = "known_kind")]
     pub kind: AttachmentKind,
-    /// To show.
     pub name: String,
     /// Required for `image`: `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -427,7 +418,6 @@ pub struct AttachmentInput {
     pub data: String,
 }
 
-/// Reading a node takes a kind it does not know; sending one is refused.
 fn known_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AttachmentKind, D::Error> {
     match AttachmentKind::deserialize(d)? {
         AttachmentKind::Unknown => Err(serde::de::Error::custom(
@@ -463,16 +453,13 @@ pub struct Attachment {
 pub struct Aside {
     pub id: AsideId,
     pub project_id: ProjectId,
-    /// The context is this node's chain.
     #[serde(default)]
     pub node_id: Option<NodeId>,
     pub question: String,
     /// The account it was asked on: the one of the chat's last turn.
     #[serde(default = "first_account")]
     pub account_id: AccountId,
-    /// Never `draft`.
     pub status: NodeStatus,
-    /// `text` is the answer.
     pub content: NodeContent,
     pub created_at: i64,
     /// `aside.branch` made this btw a branch: the user node of that branch's first turn.
@@ -496,7 +483,6 @@ pub struct TurnOptions {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EndReason {
-    /// The only one with status `done`.
     Completed,
     Cancelled,
     /// API status 529.
@@ -509,7 +495,6 @@ pub enum EndReason {
     ApiError,
     /// No API status (for example max turns).
     CliError,
-    /// The CLI did not start.
     SpawnFailed,
     /// The process exited without a result.
     Crashed,
@@ -517,7 +502,6 @@ pub enum EndReason {
     DaemonRestarted,
     /// The turn task panicked.
     Internal,
-    /// The reply could not be written to the database: `error` says why.
     NotSaved,
     /// Never written: without it a new reason makes an older client lose the whole node.
     #[serde(other)]
@@ -535,7 +519,6 @@ pub struct Thinking {
     #[serde(default)]
     pub tools_before: u32,
     pub started_at: i64,
-    /// Absent while it thinks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
 }
@@ -610,7 +593,6 @@ pub struct FolderSettings {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderItem {
     pub kind: FolderItemKind,
-    /// As in [`FolderSettings::files`].
     pub file: String,
     /// Hook: its event and matcher. Server, variable, other setting: its name. Allow rule, whole
     /// file: empty.
@@ -631,7 +613,6 @@ pub enum FolderItemKind {
     Skill,
     /// A file as it stands, which the daemon cannot read as JSON.
     Whole,
-    /// Any other setting, also one this build does not know.
     #[serde(other)]
     Other,
 }
@@ -656,16 +637,13 @@ pub enum TaskStatus {
     Pending,
     InProgress,
     Completed,
-    /// A value this build does not know (a newer daemon).
     #[serde(other)]
     Unknown,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SlashCommand {
-    /// Without the leading `/`.
     pub name: String,
-    /// One line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -685,7 +663,6 @@ pub enum AgentStatus {
     Failed,
     /// Ended from outside: by the user, with a stopped turn, or with the daemon.
     Stopped,
-    /// A value this build does not know (a newer daemon).
     #[serde(other)]
     Unknown,
 }
@@ -700,7 +677,6 @@ pub struct Agent {
     /// The reply that started it, by its tool call `tool_call_id` (kind `agent`). Of an agent that
     /// another agent started: the reply in that one's own chat; `chat_id` is the outer chat.
     pub parent_node_id: NodeId,
-    /// The agent whose reply that is, when another agent started it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_agent_id: Option<AgentId>,
     pub tool_call_id: String,
@@ -708,7 +684,6 @@ pub struct Agent {
     /// keeps its conversation; absent, this record is all there is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub child_node_id: Option<NodeId>,
-    /// Its task in a few words; empty until known.
     pub description: String,
     /// The CLI's kind of agent (`"general-purpose"`, `"Explore"`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -747,6 +722,39 @@ pub struct Agent {
     pub ended_at: Option<i64>,
 }
 
+impl Agent {
+    pub fn started(
+        project_id: ProjectId,
+        parent_node_id: NodeId,
+        tool_call_id: impl Into<String>,
+        started_at: i64,
+    ) -> Self {
+        Self {
+            id: 0,
+            project_id,
+            chat_id: 0,
+            parent_node_id,
+            parent_agent_id: None,
+            tool_call_id: tool_call_id.into(),
+            child_node_id: None,
+            description: String::new(),
+            agent_type: None,
+            model: None,
+            account_id: None,
+            effort: None,
+            status: AgentStatus::Running,
+            stuck: None,
+            asks_folder: false,
+            tool_call_count: 0,
+            recent_tools: vec![],
+            steps: vec![],
+            answer: None,
+            started_at,
+            ended_at: None,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ShellStatus {
@@ -767,14 +775,12 @@ pub enum ShellStatus {
 pub struct Shell {
     pub id: ShellId,
     pub project_id: ProjectId,
-    /// First message of the chat it is in.
     pub chat_id: NodeId,
     /// The reply that started it, by its tool call `tool_call_id` (kind `command`): it belongs to
     /// that reply's window.
     pub parent_node_id: NodeId,
     pub tool_call_id: String,
     pub command: String,
-    /// The CLI's few words for it; may be empty.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     pub status: ShellStatus,
@@ -793,13 +799,11 @@ pub struct Shell {
     pub told: bool,
 }
 
-/// Whole characters only.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ShellOutput {
     /// Where `text` starts, in bytes. Later than asked: what is between was left out. Earlier: there
     /// is less output now than before, begin again with this.
     pub from: u64,
-    /// Ask from here the next time.
     pub end: u64,
     pub text: String,
 }
@@ -810,7 +814,6 @@ pub fn preorder(nodes: &[Node]) -> Vec<(usize, usize)> {
     preorder_of(&ids)
 }
 
-/// [`preorder`] of nodes given as `(id, parent)`.
 pub fn preorder_of(nodes: &[(NodeId, Option<NodeId>)]) -> Vec<(usize, usize)> {
     use std::collections::{HashMap, HashSet};
     let ids: HashSet<NodeId> = nodes.iter().map(|n| n.0).collect();
@@ -853,16 +856,12 @@ mod tests {
             content: NodeContent::default(),
             account_id: 1,
             claude_session_id: None,
-            x: 0.0,
-            y: 0.0,
             created_at: 0,
         }
     }
 
     #[test]
     fn preorder_walks_branches_depth_first() {
-        // 1 ─ 2 ─ 4
-        //       └ 3      5 (root)   9 (orphan → root)
         let nodes = vec![
             node(4, Some(2)),
             node(1, None),

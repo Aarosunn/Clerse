@@ -8,8 +8,6 @@ use crate::canvas::scene::{FolderCard, FolderPart};
 
 pub(crate) const FOLDER_TITLE: &str = "This folder has its own Claude settings";
 
-/// Nothing is cut: the user decides by it. The text is the repo's, so what would not be seen in it
-/// is made visible.
 pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
@@ -40,8 +38,6 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
                 texts: rules,
             });
         }
-        // A line break in a value is visible and starts no line: a value that goes on below does
-        // not look like one more variable.
         let vars: Vec<_> = here(Env)
             .map(|i| plain_line(&format!("{}={}", i.name, i.text)).into())
             .collect();
@@ -92,8 +88,6 @@ pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     }
 }
 
-/// With what counts most: a long card's top may be scrolled away. `unread`: not all of it could be
-/// read, so the counts may leave something out.
 fn question(hooks: usize, servers: usize, rules: usize, skills: usize, unread: bool) -> String {
     let some = |n: usize, one: &str| match n {
         0 => None,

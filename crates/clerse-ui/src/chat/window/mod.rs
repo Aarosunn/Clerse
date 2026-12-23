@@ -156,8 +156,6 @@ pub enum RowHit {
     Attachment(usize),
     Answer(usize),
     Copy,
-    /// The edit button under the user's message: the bubble becomes an editor whose Save sends a
-    /// `turn.resend` with the new text (it takes the message's place, ADR 0024).
     Edit,
     Retry,
     Branch,
@@ -206,7 +204,6 @@ pub(super) enum SendMove {
 pub struct ThreadWindow {
     pub win: Rc<Win>,
     pub selected: bool,
-    /// Message cursor (j / k). Never orange (ADR 0004 D5).
     pub cursor: Option<usize>,
     pub input: Option<Entity<NoteEditor>>,
     pub rename: Option<Entity<TextInput>>,
@@ -859,6 +856,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         Item::Assistant { blocks, .. } => text_len(blocks) / chars_per_line + 1,
         Item::Tool(_)
         | Item::ToolGroup(_)
+        | Item::Changed(_)
         | Item::ToolsFolded(_)
         | Item::Plan(_)
         | Item::PlanNote { .. }

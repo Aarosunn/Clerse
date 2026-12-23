@@ -39,7 +39,6 @@ pub(crate) fn known_modes<'de, D: serde::Deserializer<'de>>(
 #[serde(rename_all = "snake_case")]
 pub enum PermissionOutcome {
     Pending,
-    /// By the user or by an [`AllowRule`].
     Allowed,
     Denied,
     /// `defer`: for the CLI a deny, for the user "not now".
@@ -48,7 +47,6 @@ pub enum PermissionOutcome {
     TimedOut,
     /// The turn ended or was stopped first.
     Cancelled,
-    /// What a client reads for a value added after it was built.
     #[serde(other)]
     Unknown,
 }
@@ -59,17 +57,14 @@ pub struct ToolPermission {
     pub requested_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
-    /// What the user wrote with a deny (`permission.respond`'s `message`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
 
-/// What a client may offer for a request beside Deny.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Allow {
     Once,
-    /// This one time, or this tool from now on.
     Always,
     /// The CLI did not say clearly what it wants. A value this build does not know and a missing one read
     /// like this too: never as more.
@@ -102,7 +97,6 @@ impl Allow {
     }
 }
 
-/// Whose settings hold the `ask` rule that a request comes from.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RuleSource {
@@ -132,7 +126,6 @@ pub struct PermissionRequest {
     pub agent_id: Option<AgentId>,
     pub project_id: ProjectId,
     pub node_id: NodeId,
-    /// The CLI that asks: `tool_name` is its name for the tool.
     #[serde(default)]
     pub driver: Driver,
     /// The CLI's own name for the tool: to show, not to branch on.
@@ -187,7 +180,6 @@ pub struct Inbox {
 pub enum Decision {
     Allow,
     Deny,
-    /// An [`AllowRule`] from now on, kept until it is removed (ADR 0012).
     AllowAlways,
     /// Not now: the CLI is told to go on without it.
     Defer,
@@ -204,10 +196,8 @@ pub struct AllowRule {
     /// The CLI the tool belongs to: the same name in another CLI is another tool.
     #[serde(default)]
     pub driver: Driver,
-    /// As the CLI names it.
     pub tool: String,
     #[serde(default, skip_serializing_if = "ToolKind::is_other")]
     pub kind: ToolKind,
-    /// When the answer was given.
     pub created_at: i64,
 }

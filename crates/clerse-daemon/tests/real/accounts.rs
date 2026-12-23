@@ -57,8 +57,6 @@ fn all_answered(t: &TwoLogins) {
     }
 }
 
-/// Run it with the second login's folder: `CLAUDE_CONFIG_DIR=<folder> CLERSE_REAL=1 cargo test …`.
-/// The daemon then has that variable too, and account 1 must still be on the default login.
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_two_logins_answer_each_on_its_own() {

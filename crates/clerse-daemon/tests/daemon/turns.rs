@@ -1,6 +1,6 @@
 use crate::harness::{
-    Client, Env, ask_line, assistant_text_line, delta_line, init_line, last_stdin, result_line,
-    setting, text_start_line, tool_result_line, tool_use_line, wire_code,
+    Client, Env, ask_line, assistant_text_line, clerse_now, delta_line, init_line, last_stdin,
+    result_line, setting, text_start_line, tool_result_line, tool_use_line, wire_code,
 };
 use crate::{agy_chats, codex_chats};
 use clerse_protocol::{
@@ -67,11 +67,7 @@ async fn turn_streams_deltas_and_persists_done_node() {
     let (ts, tf) = (t.started_at.unwrap(), t.finished_at.unwrap());
     let end = a.content.finished_at.unwrap();
     assert!(a.created_at <= ts && ts <= tf && tf <= end, "{a:?}");
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64;
-    assert!(end <= now);
+    assert!(end <= clerse_now());
     assert_eq!(
         (ev_started, ev_finished),
         (Some(ts), Some(tf)),

@@ -1,5 +1,3 @@
-//! A session that says what a test tells it to, for the turn runner and the pool.
-
 use super::event::{AskId, BackgroundLine};
 use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop, Users};
 use crate::control::permissions::Verdict;
@@ -19,6 +17,7 @@ pub(crate) struct ScriptSession {
     pub users: Option<Users>,
     pub deaf_while_it_asks: bool,
     pub agents_open: bool,
+    pub untold: Vec<String>,
     pub report_due: Arc<AtomicBool>,
     pub dies: Option<oneshot::Receiver<()>>,
     last: VecDeque<DriverEvent>,
@@ -53,6 +52,7 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         users: None,
         deaf_while_it_asks: true,
         agents_open: false,
+        untold: vec![],
         report_due: Default::default(),
         dies: None,
         last: VecDeque::new(),
@@ -121,6 +121,10 @@ impl Session for ScriptSession {
 
     fn report_due(&self) -> bool {
         self.report_due.load(Ordering::SeqCst)
+    }
+
+    fn untold(&self) -> Vec<String> {
+        self.untold.clone()
     }
 
     fn has_exited(&mut self) -> bool {

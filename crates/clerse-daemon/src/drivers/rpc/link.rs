@@ -1,6 +1,3 @@
-//! One agent process and our side of its pipes. Lines to the agent wait in a bounded queue, except
-//! refusals: the reader must never wait to refuse, and no refusal may be lost.
-
 use super::inbox::Patience;
 use super::message::{Line, NOT_SERVED, REFUSED, RequestId, RpcError, unread};
 use crate::drivers::json::is_whole;

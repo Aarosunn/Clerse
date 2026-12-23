@@ -11,24 +11,19 @@ use super::daemon::turn_from;
 use super::*;
 use crate::canvas::scene::FolderCard;
 
-/// In the order their cards come up in one window.
 const ASKED: [Driver; 2] = [Driver::Claude, Driver::Antigravity];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FolderAsk {
-    /// Oldest first ([`Model::waits_at`]). None: only agents wait.
     kept: Vec<Call>,
     reading: bool,
-    /// None until the daemon has read the folder.
     card: Option<Arc<FolderCard>>,
-    /// Unix ms; `None`: not drawn yet.
     shown_ms: Option<u64>,
     seen: Option<String>,
     answering: bool,
 }
 
 impl Model {
-    /// `None`: no window could show the card.
     pub(super) fn keep_for_folder(
         &mut self,
         call: &Call,
@@ -53,8 +48,6 @@ impl Model {
         }
     }
 
-    /// The read of the folder that agents of the open workspace wait for. To be called whenever the
-    /// windows are drawn: from then on the card can be read.
     pub fn folder_request(&mut self, now_ms: u64) -> Option<Call> {
         let open = self.project;
         for (_, ask) in self
@@ -83,7 +76,6 @@ impl Model {
         None
     }
 
-    /// Of any workspace: `agent_updated` tells of one that waits, and when it no longer does.
     pub(super) fn folder_wait(&mut self, agent: &clerse_protocol::Agent) {
         self.folder_waits.retain(|a| a.id != agent.id);
         if agent.asks_folder && agent.status == clerse_protocol::AgentStatus::Running {
@@ -92,7 +84,6 @@ impl Model {
         }
     }
 
-    /// As many as the Hub's Waiting has rows.
     pub fn waiting_count(&self) -> usize {
         self.permissions.len() + crate::hub::live::folders_asked(&self.folder_waits).count()
     }
@@ -102,7 +93,6 @@ impl Model {
         self.nodes.iter().chain(others).find(|n| n.id == node)
     }
 
-    /// The node something waits at. True: a call waits there, which "Not now" can take back.
     pub fn folder_card(
         &self,
         shows: impl Fn(NodeId) -> bool,
@@ -141,7 +131,6 @@ impl Model {
         vec![]
     }
 
-    /// None counts before the card could be read.
     pub fn answer_folder(
         &mut self,
         driver: Driver,
@@ -151,8 +140,6 @@ impl Model {
         let Some(project_id) = self.project else {
             return vec![];
         };
-        // The second click of a double click must not answer a card that has just replaced the
-        // first.
         let is_read = |ask: &&mut FolderAsk| {
             let since = ask.shown_ms.map(|at| now_ms.saturating_sub(at));
             !ask.answering && since.is_some_and(|ms| ms >= MODAL_GRACE_MS)
@@ -199,7 +186,6 @@ impl Model {
         self.folder_asks.values().flat_map(|ask| &ask.kept)
     }
 
-    /// The words that wait for the answer in this workspace, sent from a node in `shows`.
     pub fn folder_waits(&self, shows: impl Fn(NodeId) -> bool) -> Vec<String> {
         let Some(project_id) = self.project else {
             return vec![];
@@ -222,7 +208,6 @@ impl Model {
             .collect()
     }
 
-    /// For the sends of this workspace from a node in `shows`. False when none waits there.
     pub fn folder_not_now(&mut self, shows: impl Fn(NodeId) -> bool) -> bool {
         let Some(project_id) = self.project else {
             return false;
@@ -238,7 +223,6 @@ impl Model {
         let Some(ask) = self.folder_asks.get_mut(&key) else {
             return false;
         };
-        // An answer on its way sends them: given back as well, they would be there twice.
         if ask.answering {
             return false;
         }
@@ -264,7 +248,6 @@ impl Model {
         }
     }
 
-    /// Another client may have given the answer while there was no connection.
     pub(super) fn folder_asks_again(&self) -> Vec<Call> {
         (self.folder_asks.iter())
             .filter(|(_, ask)| ask.card.is_some())
@@ -293,8 +276,6 @@ impl FolderAsk {
         vec![Call::FolderGet { project_id, driver }]
     }
 
-    /// A message for the same place joins the one that waits there: sent after it, it would find
-    /// the window busy.
     fn keep(&mut self, call: Call) {
         let waits = self
             .kept

@@ -379,7 +379,6 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
             node_id: reply,
             text: words,
             cost_usd: Some(0.1),
-            session_id: None,
             usage: json!({"input_tokens": 1000 * k}),
             is_error: k > 6,
             reason: None,

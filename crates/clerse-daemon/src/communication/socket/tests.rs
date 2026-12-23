@@ -615,3 +615,22 @@ async fn an_answer_waits_for_what_was_refused_or_changed_before_it() {
         assert!(app.perms.pending().is_empty(), "{method}");
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_the_agents_of_a_reply_that_is_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let (_, _, elsewhere) = chat_in(&app);
+    let started = [Started::Reply(reply)];
+    for settles in [true, false] {
+        let settling = settles.then(|| pool::Pool::settling(&app, reply));
+        let parked = (!settles).then(|| with_agent(&app, project, reply));
+        let others = with_agent(&app, project, elsewhere);
+        stop_started(&app, Some(message), &started).unwrap();
+        let mut script = parked.unwrap_or_else(|| with_agent(&app, project, reply));
+        drop(settling);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+        assert!(!script.open() && others.open(), "{settles}");
+    }
+}

@@ -325,7 +325,6 @@ pub fn minimap(
         .into_any_element()
 }
 
-/// ADR 0004, D3.
 pub fn zoom_label(scene: &Scene, camera: Camera) -> u32 {
     (scene.zoom_percent as f32 * camera.zoom).round() as u32
 }

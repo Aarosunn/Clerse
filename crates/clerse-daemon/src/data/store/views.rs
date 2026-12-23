@@ -1,5 +1,5 @@
 use super::{DbResult, NODE_SELECT, Store, enum_str, is_hidden_db, node_from_row, now_ms, to_json};
-use clerse_protocol::{NodeId, ProjectId, ToolCall, View, ViewId, ViewItem, ViewState};
+use clerse_protocol::{Node, NodeId, ProjectId, ToolCall, View, ViewId, ViewItem, ViewState};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
@@ -26,7 +26,7 @@ impl Store {
             node_id,
             linked_id,
             state,
-            call: unlisted_call(&db, &item)?,
+            calls: unlisted_calls(&db, &item)?,
             item,
             place: None,
             created_at: now,
@@ -44,7 +44,7 @@ impl Store {
             )
             .optional()?;
         if let Some(v) = &mut view {
-            v.call = unlisted_call(&db, &v.item)?;
+            v.calls = unlisted_calls(&db, &v.item)?;
         }
         Ok(view)
     }
@@ -57,7 +57,7 @@ impl Store {
         stmt.query_map([project_id], view_from_row)?
             .map(|v| {
                 let mut v = v?;
-                v.call = unlisted_call(&db, &v.item)?;
+                v.calls = unlisted_calls(&db, &v.item)?;
                 Ok(v)
             })
             .collect()
@@ -66,7 +66,7 @@ impl Store {
     pub fn save_view(&self, v: &mut View) -> DbResult<()> {
         v.updated_at = now_ms();
         let db = self.db();
-        v.call = unlisted_call(&db, &v.item)?;
+        v.calls = unlisted_calls(&db, &v.item)?;
         db.execute(
             "UPDATE views SET linked_id = ?2, state = ?3, item_json = ?4, place_json = ?5,
                     updated_at = ?6 WHERE id = ?1",
@@ -100,16 +100,16 @@ impl Store {
 const VIEW_SELECT: &str = "SELECT id, project_id, node_id, linked_id, state, item_json,
     created_at, updated_at, place_json FROM views";
 
-fn unlisted_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>> {
+fn unlisted_calls(db: &Connection, item: &ViewItem) -> DbResult<Vec<ToolCall>> {
     let (Some(node), Some(call)) = (item.node_id, &item.tool_use_id) else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     let agents = db
         .prepare_cached("SELECT agent_id IS NOT NULL FROM nodes WHERE id = ?1")?
         .query_row([node], |r| r.get(0))
         .optional()?;
     if agents != Some(true) && !is_hidden_db(db, node)? {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let node = db
         .query_row(
@@ -118,7 +118,15 @@ fn unlisted_call(db: &Connection, item: &ViewItem) -> DbResult<Option<ToolCall>>
             node_from_row,
         )
         .optional()?;
-    Ok(node.and_then(|n| n.content.tools.into_iter().find(|t| t.id == *call)))
+    let Some(Node { content, .. }) = node else {
+        return Ok(vec![]);
+    };
+    let at = content.tools.iter().position(|t| t.id == *call);
+    let shown = at.map_or(vec![], |at| content.diff_of(at));
+    Ok(shown
+        .into_iter()
+        .map(|i| content.tools[i].clone())
+        .collect())
 }
 
 fn view_from_row(r: &Row) -> DbResult<View> {
@@ -138,7 +146,7 @@ fn view_from_row(r: &Row) -> DbResult<View> {
         place: place
             .map(|p| serde_json::from_str(&p).map_err(|e| bad(8, e)))
             .transpose()?,
-        call: None,
+        calls: vec![],
         created_at: r.get(6)?,
         updated_at: r.get(7)?,
     })

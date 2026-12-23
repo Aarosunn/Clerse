@@ -1,7 +1,6 @@
 use super::super::daemon::{READING, push_new};
 use super::*;
 
-/// Of two notes asked for alike, the second was refused: the first answer is the first one's.
 #[test]
 fn a_note_goes_by_the_answer_to_its_own_call() {
     let mut m = Model::new("/w");
@@ -742,7 +741,6 @@ fn status_error_flag_and_turn_outcomes() {
         text: "it broke\nmore".into(),
         cost_usd: None,
         is_error: true,
-        session_id: None,
         usage: Value::Null,
         reason: None,
     });
@@ -1465,8 +1463,6 @@ fn a_reason_for_a_no_that_was_lost_is_there_again_only_if_the_request_still_wait
     }
 }
 
-/// The answers of a card in the user's words, when the last one got lost: the card has them again, or
-/// they are in the chat's box, or the daemon had them.
 #[test]
 fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     use clerse_protocol::PermissionOutcome::{self, Allowed, Cancelled, Pending};
@@ -1475,13 +1471,13 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     let mut ask = permission("r1", "AskUserQuestion", input);
     ask.tool_use_id = Some("t1".into());
     let list = Call::NodeList { project_id: 1 };
-    let ours = r#"The user answered: "one?"="mine", "two?"="too". Read the answers carefully"#;
+    let ours = json!({"answers": {"one?": "mine", "two?": "too"}});
     let nodes = |outcome: PermissionOutcome, status| {
         let mut reply = node(2, Some(1), Role::Assistant);
         reply.status = status;
         reply.content.tools = vec![clerse_protocol::ToolCall {
             id: "t1".into(),
-            result: (outcome == Allowed).then(|| ours.into()),
+            input: (outcome == Allowed).then(|| ours.clone()).into(),
             permission: Some(clerse_protocol::ToolPermission {
                 outcome,
                 requested_at: 1,
@@ -1507,21 +1503,18 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     };
     let both = || vec![(2, crate::chat::queue::Message::from("mine\n\ntoo"))];
     for written in [true, false] {
-        // It still waits.
         let (mut m, calls) = lost(written);
         read_again(&mut m, json!([ask]));
         m.on_response(&list, Ok(json!(nodes(Pending, NodeStatus::Streaming))));
         assert_eq!((m.returned.len(), m.question_index()), (0, 1));
         assert_eq!(m.take_lost_reason("r1").as_deref(), Some("too"));
         assert_eq!(m.answer_in_words("r1", 1, "too"), calls);
-        // It ended with the daemon.
         let (mut m, _) = lost(written);
         read_again(&mut m, json!([]));
         m.on_response(&list, Ok(json!(nodes(Cancelled, NodeStatus::Error))));
         assert_eq!(m.returned, both());
         assert_eq!(m.take_lost_reason("r1"), None);
     }
-    // The daemon had it, and says so at once or with the end of the reply.
     let (mut m, _) = lost(true);
     read_again(&mut m, json!([]));
     m.on_response(&list, Ok(json!(nodes(Allowed, NodeStatus::Streaming))));
@@ -1535,14 +1528,11 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
         m.apply(Event::NodeUpdated { node });
         assert_eq!((m.returned, m.lost_answers.len()), (back, 0));
     }
-    // Another window's answer won, or nothing says whose did.
     let two = json!([question("one?"), question("two?")]);
     let kept = |answers: Value| (json!({"questions": two, "answers": answers}), None);
     let result = |r: &str| (json!({"questions": two}), Some(r.to_string()));
     for ((input, result), back) in [
-        (result(r#""one?"="mine", "two?"="too""#), vec![]),
-        (result(r#""one?"="mine", "two?"="theirs""#), both()),
-        (result(r#""one?"="mine", "two?"="too" late""#), both()),
+        (result(r#""one?"="mine", "two?"="too""#), both()),
         (result("something else"), both()),
         ((json!({"questions": two}), None), both()),
         (kept(json!({"one?": "mine", "two?": ["too"]})), vec![]),
@@ -1568,7 +1558,7 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
                 finished_at: None,
                 files: vec![],
             });
-            assert_eq!(m.lost_answers.len(), 0, "with the result");
+            assert_eq!(m.lost_answers.len(), 1, "the result does not say it");
         }
         now[1].status = NodeStatus::Done;
         now[1].content.tools[0].result = result;
@@ -1577,7 +1567,6 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
         });
         assert_eq!((m.returned, m.lost_answers.len()), (back, 0));
     }
-    // It was listed as waiting, and the daemon came to the lost answer after that.
     let (mut m, _) = lost(true);
     read_again(&mut m, json!([ask]));
     m.on_response(&list, Ok(json!(nodes(Pending, NodeStatus::Streaming))));
@@ -1595,8 +1584,6 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     assert_eq!((m.returned.len(), m.permissions.len()), (0, 0));
 }
 
-/// A new database counts from 1 again: the request there has the id of the one that was answered, and
-/// neither its card nor its chat gets a word that was for that one.
 #[test]
 fn a_lost_answer_does_not_go_to_a_request_of_a_new_database() {
     let question = |q: &str| json!({"question": q, "options": [{"label": "A"}]});
@@ -1645,7 +1632,6 @@ fn a_lost_answer_does_not_go_to_a_request_of_a_new_database() {
         };
         assert_eq!(input["answers"], json!({"one?": "other", "two?": "words"}));
     }
-    // Nothing waits there, and the message with the same id is another one.
     let mut m = model();
     m.apply(Event::ControlRequest(ask.clone()));
     let calls = m.deny_with_reply("r1", "because");
@@ -1658,8 +1644,6 @@ fn a_lost_answer_does_not_go_to_a_request_of_a_new_database() {
     assert_eq!((m.returned.len(), m.set_aside.len()), (0, 1));
 }
 
-/// The request of an agent whose window is not open is gone: its own chat tells whether the answer
-/// arrived, and until it is read the words are neither in the box nor lost.
 #[test]
 fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
     use clerse_protocol::PermissionOutcome::{self, Cancelled, Denied, Pending};
@@ -1710,7 +1694,6 @@ fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
         m.on_response(&read, Ok(json!(nodes)));
         assert_eq!((m.returned, m.lost_answers.len()), (returned, 0));
     }
-    // The agent goes on, and its chat says it later.
     for (node, returned) in [(ended, vec![]), (stopped, back())] {
         let mut m = gone();
         let now = chat(Pending, None, NodeStatus::Streaming);
@@ -1722,7 +1705,6 @@ fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
     let mut m = gone();
     m.on_response(&read, Err(rpc(ErrorCode::NotFound)));
     assert_eq!((m.returned, m.lost_answers.len()), (back(), 0));
-    // The connection breaks before the chat is read: asked again on the next one.
     let mut m = gone();
     m.on_closed("socket closed");
     read_again(&mut m, json!([]));
@@ -1730,8 +1712,6 @@ fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
     assert_eq!(m.on_response(&list, Ok(nodes)), [read]);
 }
 
-/// The answers of a card with two questions, taken over from an app that ended: the card stands at
-/// the question whose words are in its field, and Enter gives the same answer again.
 #[test]
 fn a_question_goes_on_where_an_earlier_app_lost_its_answer() {
     let question = |q: &str| json!({"question": q, "options": [{"label": "A"}]});
@@ -1966,7 +1946,6 @@ fn an_ask_that_ended_by_itself_is_said_in_the_window_that_asked() {
     }
 }
 
-/// The agent decides what the user was to choose, and nothing that needed their permission.
 #[test]
 fn a_question_nobody_answered_says_who_decides() {
     use clerse_protocol::Allow;

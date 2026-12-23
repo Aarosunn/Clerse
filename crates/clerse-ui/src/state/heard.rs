@@ -1,6 +1,3 @@
-//! When each running reply was last heard of. A line that the CLI lost leaves a reply running for
-//! ever; the chat then says since when nothing came (`derive::quiet`).
-
 use super::*;
 
 const AGENT_CHAIN_MAX: usize = 17;

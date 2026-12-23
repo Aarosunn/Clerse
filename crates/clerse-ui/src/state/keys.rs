@@ -3,7 +3,6 @@ use clerse_protocol::{Agent, AgentStatus};
 use lost::Of;
 use std::path::Path;
 
-/// The user's own words among the answers so far.
 fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
     let own = |q: Question| own_words_to(&q, answers.get(&q.question)?);
     questions(req).into_iter().filter_map(own).collect()
@@ -13,7 +12,6 @@ pub(super) const NOT_THAT_CHAT: &str =
     "nothing answered: that chat waits for nothing, this one waits longest";
 
 impl Model {
-    /// Returns the calls to send to the daemon.
     pub fn key(&mut self, key: &str) -> Vec<Call> {
         if self.help {
             if matches!(key, "?" | "escape") {
@@ -157,8 +155,6 @@ impl Model {
             && self.menu.sheet.section == crate::hub::model::Section::Usage
     }
 
-    /// Whether the 1 s tick redraws at `now_ms`: every second while something counts, on the Hub
-    /// also when the minute turns.
     pub fn ticks(&self, now_ms: i64, drawn_ms: i64) -> bool {
         let streaming = |ns: &[Node]| ns.iter().any(|n| n.status == NodeStatus::Streaming);
         let hub_pill = self.activity.values().any(Option::is_some)
@@ -185,22 +181,18 @@ impl Model {
         calls
     }
 
-    /// False: no field has the keys.
     pub fn menu_paste(&mut self, text: &str) -> bool {
         let taken = menu_live::paste_text(&mut self.menu, text);
         menu_live::look_for_folder(&mut self.menu, Path::is_dir);
         taken
     }
 
-    /// A sheet opened alone over the canvas ([`menu_live::MenuState::alone`]) is shut, so the Hub
-    /// goes too.
     fn close_alone_sheet(&mut self) {
         if self.view == View::Menu && self.menu.alone && self.menu.layer == menu_live::Layer::None {
             self.leave_menu(self.view_before_menu);
         }
     }
 
-    /// A missing or broken file means the defaults.
     pub fn load_prefs(&mut self, path: std::path::PathBuf) {
         let p = crate::app::prefs::UiPrefs::load(&path);
         self.menu.sidebar_collapsed = p.sidebar_collapsed;
@@ -230,8 +222,6 @@ impl Model {
         calls
     }
 
-    /// From the Hub a new canvas is filed in the viewed collection and the answer is the Hub's
-    /// ([`menu_live::added`]); elsewhere the answer opens the workspace.
     pub fn add_folder(&mut self, path: String) -> Vec<Call> {
         if self.view == View::Menu {
             let live = self.menu_live(0);
@@ -247,7 +237,6 @@ impl Model {
         self.mode == Mode::Normal && (self.view != View::Menu || menu_live::can_add(&self.menu))
     }
 
-    /// Opens the existing canvas a New found, if the Hub still shows and nothing replaced it.
     pub fn menu_open_due(&mut self, serial: u64) -> Vec<Call> {
         if self.view != View::Menu {
             return vec![];
@@ -564,7 +553,6 @@ impl Model {
         self.answer_with(req, key)
     }
 
-    /// Answers request `id`, whatever else waits and whoever has the keys.
     pub fn click_card(&mut self, id: &str, key: &str) -> Vec<Call> {
         if !self.pick_card(id) {
             return vec![];
@@ -652,7 +640,6 @@ impl Model {
         self.answer(req, q, said, chosen)
     }
 
-    /// A question that takes several answers: rows are ticked, Enter or "Done" sends them.
     fn key_several(&mut self, req: &PermissionRequest, q: &Question, key: &str) -> Vec<Call> {
         let count = q.options.len();
         let done = count + usize::from(q.typed);
@@ -707,8 +694,6 @@ impl Model {
             .is_some_and(|q| q.several)
     }
 
-    /// Question `at` of the front request `id`, answered in the user's own words. Nothing if
-    /// another card or question stands there by now.
     pub fn answer_in_words(&mut self, id: &str, at: usize, text: &str) -> Vec<Call> {
         let words = text.trim();
         self.front_moved();
@@ -731,7 +716,6 @@ impl Model {
         }
     }
 
-    /// The last question's answer goes out with all of them.
     fn answer(
         &mut self,
         req: &PermissionRequest,
@@ -775,7 +759,6 @@ impl Model {
         vec![call]
     }
 
-    /// What the user wrote in the answer is kept until the daemon has it.
     pub fn answer_sent(&mut self, call: &Call) {
         let Call::PermissionRespond {
             request_id: id,
@@ -801,8 +784,6 @@ impl Model {
         self.sent_words.insert(id.clone(), (req.node_id, words));
     }
 
-    /// There is no daemon, but the card comes back if the request still waits then: a lost answer
-    /// keeps its words for that. Other words go to the chat's text box.
     pub(super) fn card_away(&mut self, req: &PermissionRequest) {
         if !self.lost_answers.contains_key(&req.request_id) {
             return self.give_words_back(req);
@@ -811,8 +792,6 @@ impl Model {
         self.returned.extend(typed);
     }
 
-    /// To the chat's text box. Of an answer that may have reached the daemon
-    /// [`Self::settle_lost_answers`] finds out.
     pub(super) fn give_words_back(&mut self, req: &PermissionRequest) {
         let id = &req.request_id;
         if self.may_have_arrived(id) {
@@ -839,13 +818,10 @@ impl Model {
         }
     }
 
-    /// What the Hub held for `req`, which left.
     fn hub_words(&mut self, req: &PermissionRequest) -> Option<String> {
         crate::hub::live::request_left(&mut self.menu, req, self.home.as_deref())
     }
 
-    /// What was typed in the Hub for a request that left meanwhile goes to the chat's text box
-    /// ([`crate::hub::live::request_left`]).
     pub fn take_spill(&mut self) {
         let shown = self.view == View::Menu;
         if let Some((node, words)) = self.menu.take_spill(shown) {
@@ -853,8 +829,6 @@ impl Model {
         }
     }
 
-    /// It did not arrive, or came too late. If the request still waits, a question's last choice is
-    /// made again; if not, the words go to the chat's text box.
     pub(super) fn not_answered(&mut self, id: &str, reason: Option<&str>) {
         let sent = self.sent_words.remove(id);
         let Some(req) = self.permissions.iter().find(|p| p.request_id == id) else {
@@ -889,7 +863,6 @@ impl Model {
         }
     }
 
-    /// `words` are there when the field opens again.
     pub fn keep_words(&mut self, id: &str, words: String) {
         let req = self.permissions.iter().find(|p| p.request_id == id);
         if let Some(req) = req.filter(|_| !words.trim().is_empty()) {
@@ -897,7 +870,6 @@ impl Model {
         }
     }
 
-    /// Taken once.
     pub fn take_lost_reason(&mut self, id: &str) -> Option<String> {
         self.lost_answers.remove(id);
         self.lost_reasons.remove(id).map(|w| w.1)

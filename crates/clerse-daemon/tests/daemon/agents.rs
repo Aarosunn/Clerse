@@ -3,6 +3,7 @@
 //! `--forward-subagent-text` (CLI 2.1.354); an agent of an agent is in no recording.
 
 use crate::harness::*;
+use crate::spawned::{agents, chat_of};
 use clerse_protocol::{
     Agent, AgentStatus, EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome, Role,
     ToolKind,
@@ -72,16 +73,6 @@ fn finished() -> Vec<String> {
     .into()
 }
 
-async fn agents(c: &mut Client, node: i64) -> Vec<Agent> {
-    serde_json::from_value(c.call("agent.list", json!({"node_id": node})).await).unwrap()
-}
-
-async fn chat_of(c: &mut Client, agent: &Agent) -> [Node; 2] {
-    let nodes = c.call("agent.nodes", json!({"agent_id": agent.id})).await;
-    let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
-    nodes.try_into().expect("a task and a reply")
-}
-
 #[tokio::test]
 async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     let env = Env::synthetic(&[started(), finished()].concat()).await;
@@ -110,7 +101,7 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     let [a, b] = &list[..] else {
         panic!("{list:?}")
     };
-    let [task, run] = chat_of(&mut c, a).await;
+    let [task, run] = chat_of(&mut c, a.id).await;
     assert_eq!([task.id, run.id], made[..2]);
     assert_eq!((a.child_node_id, a.parent_node_id), (Some(task.id), reply));
     assert_eq!((task.role, task.parent_id), (Role::User, None));
@@ -131,7 +122,7 @@ async fn an_agents_run_is_a_chat_of_its_own_beside_the_reply() {
     assert_eq!((b.parent_node_id, b.chat_id), (run.id, root));
     assert_eq!(b.status, AgentStatus::Done);
     assert_eq!(agents(&mut c, run.id).await, list);
-    let [task, run] = chat_of(&mut c, b).await;
+    let [task, run] = chat_of(&mut c, b.id).await;
     assert_eq!(task.content.text, "Is 12*13 156?");
     assert_eq!(run.content.text, "Yes.");
 
@@ -159,7 +150,7 @@ async fn a_retry_starts_agents_of_its_own_and_the_replaced_ones_keep_their_chats
     let (_, root) = c.setup(&env.proj()).await;
     let reply = c.turn(root, "go").await;
     let first = agents(&mut c, reply).await.remove(0);
-    let before = chat_of(&mut c, &first).await;
+    let before = chat_of(&mut c, first.id).await;
 
     let again = c.call("turn.resend", json!({"node_id": root})).await;
     let again = again["assistant_node"]["id"].as_i64().unwrap();
@@ -168,8 +159,8 @@ async fn a_retry_starts_agents_of_its_own_and_the_replaced_ones_keep_their_chats
     let list = agents(&mut c, again).await;
     assert_eq!(list.len(), 4, "both attempts' and those they started");
     assert_eq!(list[0].id, first.id);
-    assert_eq!(chat_of(&mut c, &first).await, before);
-    let second = chat_of(&mut c, &list[2]).await;
+    assert_eq!(chat_of(&mut c, first.id).await, before);
+    let second = chat_of(&mut c, list[2].id).await;
     assert_ne!(second[0].id, before[0].id);
     assert_eq!(second[1].content.text, before[1].content.text);
 }
@@ -182,13 +173,13 @@ async fn a_cleared_chats_agents_keep_their_chats() {
     let reply = c.turn(root, "go").await;
     let list = agents(&mut c, reply).await;
     let (a, b) = (
-        chat_of(&mut c, &list[0]).await,
-        chat_of(&mut c, &list[1]).await,
+        chat_of(&mut c, list[0].id).await,
+        chat_of(&mut c, list[1].id).await,
     );
     c.call("chat.clear", json!({"node_id": reply})).await;
     assert_eq!(agents(&mut c, reply).await, list);
-    assert_eq!(chat_of(&mut c, &list[0]).await, a);
-    assert_eq!(chat_of(&mut c, &list[1]).await, b);
+    assert_eq!(chat_of(&mut c, list[0].id).await, a);
+    assert_eq!(chat_of(&mut c, list[1].id).await, b);
 }
 
 #[tokio::test]
@@ -198,7 +189,7 @@ async fn an_agents_chat_takes_no_orders() {
     let (pid, root) = c.setup(&env.proj()).await;
     let reply = c.turn(root, "go").await;
     let agent = agents(&mut c, reply).await.remove(0);
-    let before = chat_of(&mut c, &agent).await;
+    let before = chat_of(&mut c, agent.id).await;
     let [task, run] = [before[0].id, before[1].id];
 
     for (method, params) in [
@@ -235,7 +226,7 @@ async fn an_agents_chat_takes_no_orders() {
     }
     let mode = c.call("chat.get_mode", json!({"node_id": run})).await;
     assert_eq!(mode["mode"], "auto");
-    assert_eq!(chat_of(&mut c, &agent).await, before);
+    assert_eq!(chat_of(&mut c, agent.id).await, before);
     c.call("turn.cancel", json!({"node_id": run})).await;
 }
 
@@ -257,7 +248,7 @@ async fn running() -> (Env, Client, i64) {
 async fn a_stopped_turn_stops_its_agents_and_keeps_what_they_said() {
     let (_env, mut c, reply) = running().await;
     let agent = agents(&mut c, reply).await.remove(0);
-    let [_, run] = chat_of(&mut c, &agent).await;
+    let [_, run] = chat_of(&mut c, agent.id).await;
     assert_eq!(run.status, NodeStatus::Streaming);
 
     c.call("turn.cancel", json!({"node_id": reply})).await;
@@ -267,7 +258,7 @@ async fn a_stopped_turn_stops_its_agents_and_keeps_what_they_said() {
             _ => false,
         })
         .await;
-    let [_, run] = chat_of(&mut c, &agent).await;
+    let [_, run] = chat_of(&mut c, agent.id).await;
     assert_eq!(ended, Event::NodeUpdated { node: run.clone() });
     assert_eq!(run.content.end, Some(EndReason::Cancelled));
     assert_eq!(run.content.text, "Let me see.");
@@ -283,7 +274,7 @@ async fn a_daemon_restart_ends_a_running_agents_chat_and_keeps_it() {
     let mut c = env.client().await;
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Stopped);
-    let [_, run] = chat_of(&mut c, &agent).await;
+    let [_, run] = chat_of(&mut c, agent.id).await;
     assert_eq!(run.status, NodeStatus::Error);
     assert_eq!(run.content.end, Some(EndReason::DaemonRestarted));
     assert_eq!(run.content.text, "Let me see.");
@@ -307,7 +298,7 @@ async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
         panic!("{list:?}")
     };
     assert_eq!([outer.status, inner.status], [AgentStatus::Done; 2]);
-    let [_, run] = chat_of(&mut c, outer).await;
+    let [_, run] = chat_of(&mut c, outer.id).await;
     assert_eq!((inner.parent_node_id, inner.chat_id), (run.id, root));
     let starters = [outer.parent_agent_id, inner.parent_agent_id];
     assert_eq!(starters, [None, Some(outer.id)]);
@@ -318,7 +309,7 @@ async fn a_recorded_agent_of_an_agent_has_its_own_chat() {
     let tools: Vec<_> = run.content.tools.iter().map(|t| t.kind).collect();
     assert_eq!(tools, [ToolKind::Agent]);
     assert_eq!(run.content.thinking.len(), 2);
-    let [task, run] = chat_of(&mut c, inner).await;
+    let [task, run] = chat_of(&mut c, inner.id).await;
     assert_eq!(task.content.text, "What is 12*13? Answer with the number.");
     assert_eq!(
         (run.content.text.as_str(), run.status),
@@ -368,7 +359,7 @@ async fn an_agent_in_the_background_goes_on_after_its_turn_and_ends_with_its_ans
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!((agent.status, agent.ended_at), (AgentStatus::Running, None));
     assert_eq!(agent.answer, None);
-    let [_, run] = chat_of(&mut c, &agent).await;
+    let [_, run] = chat_of(&mut c, agent.id).await;
     assert_eq!(run.status, NodeStatus::Streaming);
 
     c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
@@ -376,7 +367,7 @@ async fn an_agent_in_the_background_goes_on_after_its_turn_and_ends_with_its_ans
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Done);
     assert_eq!(agent.answer.as_deref(), Some("DONE"));
-    let [_, run] = chat_of(&mut c, &agent).await;
+    let [_, run] = chat_of(&mut c, agent.id).await;
     assert_eq!(
         (run.content.text.as_str(), run.status),
         ("DONE", NodeStatus::Done)
@@ -415,7 +406,7 @@ async fn an_agent_in_the_background_keeps_its_process_and_is_stopped_with_it() {
         .await;
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Stopped);
-    let [_, run] = chat_of(&mut c, &agent).await;
+    let [_, run] = chat_of(&mut c, agent.id).await;
     assert_eq!(run.content.end, Some(EndReason::Cancelled));
     c.call("daemon.stop", json!({})).await;
 }
@@ -450,7 +441,6 @@ async fn an_agent_that_asks_after_its_turn_reaches_the_user_and_gets_the_answer(
     assert!(said[0].contains(r#""behavior":"allow""#));
 }
 
-/// Recorded: the request names the inner agent, and comes after the reply is over.
 #[tokio::test]
 async fn an_agent_of_a_background_agent_asks_in_its_own_name_after_the_turn() {
     let lines = recorded("agent_nested_ask");
@@ -463,7 +453,7 @@ async fn an_agent_of_a_background_agent_asks_in_its_own_name_after_the_turn() {
     assert_eq!(inner.description, "Touch c.txt and report");
     assert_eq!(inner.parent_agent_id, Some(outer.id));
     assert_eq!((card.agent_id, card.node_id), (Some(inner.id), reply));
-    let [_, run] = chat_of(&mut c, &inner).await;
+    let [_, run] = chat_of(&mut c, inner.id).await;
     let outcome = |run: &Node| run.content.tools[0].permission.as_ref().unwrap().outcome;
     assert_eq!(outcome(&run), PermissionOutcome::Pending);
 
@@ -479,7 +469,7 @@ async fn an_agent_of_a_background_agent_asks_in_its_own_name_after_the_turn() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(said.contains(r#""behavior":"allow""#), "{said}");
-    let [_, run] = chat_of(&mut c, &inner).await;
+    let [_, run] = chat_of(&mut c, inner.id).await;
     assert_eq!(outcome(&run), PermissionOutcome::Allowed);
 }
 
@@ -488,7 +478,6 @@ fn request_id(line: &str) -> String {
     line["request_id"].as_str().unwrap().to_owned()
 }
 
-/// Recorded (`interrupt_agent_ask`): the CLI takes the request back.
 #[tokio::test]
 async fn a_stop_ends_an_agent_that_asks_and_a_yes_after_it_is_no_yes() {
     let started = recorded("agent_background")
@@ -519,7 +508,7 @@ async fn a_stop_ends_an_agent_that_asks_and_a_yes_after_it_is_no_yes() {
 
     let agent = agents(&mut c, reply).await.remove(0);
     assert_eq!(agent.status, AgentStatus::Stopped);
-    let [_, run] = chat_of(&mut c, &agent).await;
+    let [_, run] = chat_of(&mut c, agent.id).await;
     let tool = (run.content.tools.iter()).find(|t| t.id == "toolu_late");
     let outcome = tool.unwrap().permission.as_ref().unwrap().outcome;
     assert_eq!(outcome, PermissionOutcome::Cancelled);
@@ -603,7 +592,7 @@ async fn a_yes_that_an_agent_after_its_turn_never_got_is_not_stored_as_one() {
     c.wait_event(|e| matches!(e, Event::AgentUpdated { agent } if agent.ended_at.is_some()))
         .await;
     let agent = agents(&mut c, reply).await.remove(0);
-    let [_, run] = chat_of(&mut c, &agent).await;
+    let [_, run] = chat_of(&mut c, agent.id).await;
     let tool = (run.content.tools.iter()).find(|t| t.id == "toolu_late");
     let outcome = tool.unwrap().permission.as_ref().unwrap().outcome;
     assert_eq!(outcome, PermissionOutcome::Cancelled);

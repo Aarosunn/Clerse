@@ -255,7 +255,6 @@ fn list_for(accounts: &[Account]) -> Value {
     ])
 }
 
-/// An agent runs in Auto and in nothing else (ADR 0031).
 fn can_run_agents(a: &Account) -> bool {
     let can = drivers::capabilities(a.driver);
     can.agents && can.modes.contains(&AGENT_MODE)

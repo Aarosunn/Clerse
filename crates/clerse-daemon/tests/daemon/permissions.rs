@@ -254,9 +254,6 @@ fn recorded_asks(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Real requests, only their ids are ours. The project's settings had `"ask": ["Bash(python3 *)"]`:
-/// python3 alone and as a part of a command is a card each time, although Bash is always allowed by
-/// then, and the tool stays allowed for what comes after.
 #[tokio::test]
 async fn an_ask_rule_of_the_settings_makes_a_card_for_a_tool_always_allowed() {
     let ask = |id: &str, mut request: Value| {
@@ -1279,8 +1276,6 @@ async fn control_requests_bridge_with_their_turns_mode_in_both_modes() {
     }
 }
 
-/// Recorded (`mode_plan`): asked for `haiku`, `init` says `claude-haiku-5-5`, the answer came from
-/// `claude-sonnet-5-5`.
 #[tokio::test]
 async fn a_reply_names_the_model_that_answered_not_the_one_asked_for() {
     let env = Env::new("mode_plan").await;

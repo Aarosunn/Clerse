@@ -55,7 +55,7 @@ enum Turn {
     },
     Woken,
     Own,
-    Begun(CliEvent),
+    Begun(Box<CliEvent>),
 }
 
 #[derive(Default)]
@@ -66,8 +66,6 @@ pub(crate) struct Translator {
     thought: Option<(String, bool)>,
     coming: Option<Coming>,
     model: Option<String>,
-    /// A message named the model that answered, which counts more than the one in `init` (ADR
-    /// 0013).
     model_answered: bool,
     tools_checked: bool,
     ask_context: bool,
@@ -307,7 +305,7 @@ impl Translator {
             CliEvent::Result { .. } => self.own_turn_over(&ev, out),
             _ if matches!(self.turn, Turn::Own) => {}
             CliEvent::Init { .. } if self.tells() || self.owed.iter().any(|o| o.agent) => {
-                self.turn = Turn::Begun(ev);
+                self.turn = Turn::Begun(Box::new(ev));
             }
             _ if self.tells() => {
                 self.wake(out);
@@ -320,7 +318,7 @@ impl Translator {
 
     fn take_begun(&mut self) -> Option<CliEvent> {
         match std::mem::take(&mut self.turn) {
-            Turn::Begun(init) => Some(init),
+            Turn::Begun(init) => Some(*init),
             other => {
                 self.turn = other;
                 None

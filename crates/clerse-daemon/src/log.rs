@@ -1,6 +1,3 @@
-//! Where the daemon's messages go: stderr, which the app that starts it points at
-//! `<data dir>/daemon.log`, and for its start also that app's own file ([`tell_starter`]).
-
 use std::fmt::Arguments;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
