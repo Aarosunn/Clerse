@@ -1,6 +1,6 @@
 use crate::harness::{
-    Client, Env, ask_line, assistant_text_line, clerse_now, delta_line, init_line, last_stdin, result_line,
-    setting, text_start_line, tool_result_line, tool_use_line, wire_code,
+    Client, Env, ask_line, assistant_text_line, clerse_now, delta_line, init_line, last_stdin,
+    result_line, setting, text_start_line, tool_result_line, tool_use_line, wire_code,
 };
 use crate::{agy_chats, codex_chats};
 use clerse_protocol::{
