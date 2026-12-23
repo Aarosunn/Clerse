@@ -376,8 +376,8 @@ impl App {
 
     /// Hold while claiming a turn, ending one, or changing what a window holds while none runs in
     /// it (`chat.clear`, `turn.restore`, `node.delete`), so none of them acts on what another is
-    /// just changing. Taken before `turns` and store
-    /// locks, never inside them.
+    /// just changing; and while changing a message and telling it, so that nobody hears of it after
+    /// its delete. Taken before `turns` and store locks, never inside them.
     pub(crate) fn clear_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         self.clear_changes.lock().unwrap_or_else(|e| e.into_inner())
     }
