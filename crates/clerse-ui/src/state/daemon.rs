@@ -697,6 +697,9 @@ impl Model {
                 .copied()
                 .filter(|id| shown.contains(id));
             self.select(left.or(shown.iter().copied().max()));
+            if left.is_none() {
+                self.opened_on = start::OpenedOn::Newest;
+            }
         }
         calls.extend(self.plan_calls());
         calls.extend(self.abouts_again());
@@ -1130,6 +1133,7 @@ impl Model {
             }
             Call::CanvasGet { project_id } if Some(*project_id) == self.project => {
                 let calls = self.layout_answered(value);
+                self.select_last();
                 self.start_loaded(*project_id);
                 calls
             }

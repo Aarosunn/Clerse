@@ -11,7 +11,41 @@ pub(super) enum Opening {
     Canvas(ProjectId),
 }
 
+/// How a workspace came to the chat that is selected when it opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum OpenedOn {
+    /// Somebody chose it since.
+    #[default]
+    Picked,
+    /// Nothing is known yet: the newest one.
+    Newest,
+    /// It was selected when the workspace was last left.
+    Last,
+}
+
 impl Model {
+    /// The saved canvas is here: the chat that was selected on it is selected again, at its end,
+    /// unless one was picked meanwhile or it is gone.
+    pub(super) fn select_last(&mut self) {
+        let last = self.layout.as_ref().and_then(|l| l.selected);
+        let (OpenedOn::Newest, Some(last)) = (self.opened_on, last) else {
+            return;
+        };
+        if self.select_window(last) {
+            self.opened_on = OpenedOn::Last;
+        }
+    }
+
+    /// Select the window whose first message is `head`, at its newest message that shows. `false`:
+    /// it is not on the canvas.
+    pub(crate) fn select_window(&mut self, head: NodeId) -> bool {
+        let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
+        let tip = self.own_line(head).map(|l| l.tip);
+        let to = (tip.into_iter().chain([head])).find(|id| shown.contains(id));
+        self.select(to);
+        to.is_some()
+    }
+
     /// The first screen is the menu's Home: the first connection then loads every project for it,
     /// not only the current one.
     pub fn start_in_menu(&mut self) {

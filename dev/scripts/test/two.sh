@@ -148,14 +148,18 @@ c_rename() {
 }
 place() { q canvas.get '{"project_id":1}' | jq -c --argjson c "$C" '[.sections[]? | select(.root == $c) | [.x, .y] | map(round)][0]'; }
 place_not() { [ "$(place)" != "$1" ]; }
+camera() { q canvas.get '{"project_id":1}' | jq -c .camera; }
+camera_not() { [ "$(camera)" != "$1" ]; }
 c_move() {
-  local at a b
+  local at a b cam
   at=$(place)
   on A; keys -k Escape; drag_to "chat-section-$C/section-title" 90,40; until_ok 6 place_not "$at" || bad "A's move was not stored"
   a=$(place)
-  on B; keys -k Escape; pointer_move 2300 960; pointer_wheel 15 3; sleep 2 # a pan stores the camera
+  on B; keys -k Escape; pointer_move 2300 960; sleep 2; cam=$(camera); pointer_wheel 15 3 # a pan stores the camera
+  until_ok 6 camera_not "$cam" || bad "the wheel in B did not pan: $cam"
   [ "$(place)" = "$a" ] || bad "a pan in B took A's move back: $a, now $(place)"
   live_shot move-panned.png
+  pointer_wheel -15 3; sleep 1 # the title is on the screen again
   on B; drag_to "chat-section-$C/section-title" 60,70; until_ok 6 place_not "$a" || bad "B's move was not stored"
   sleep 1; b=$(place); live_shot move-after.png
   echo "place: $at, A $a, B $b"
