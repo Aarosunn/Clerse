@@ -1,0 +1,28 @@
+/* Drawings in the chat (v3). The drawing itself is SVG made by the engine; this is only its frame, the prompts to try and the btw buttons. */
+.gx { position: relative; width: 100%; font-size: 0; overflow: visible; }
+.gx svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.gx svg text { white-space: pre; letter-spacing: 0; user-select: none; }
+.gx-slot { width: 100%; min-width: 0; }
+.gx-slot[hidden] { display: none; }
+.gx-slot .gx { cursor: grab; touch-action: none; }
+.gx-slot .gx.wait { cursor: default; }
+.gx-slot .gx::after { content: ""; position: absolute; inset: -6px; border-radius: 16px; border: 1px solid #5C5652; opacity: 0; transition: opacity .15s; pointer-events: none; }
+.gx-slot .gx:not(.wait):hover::after { opacity: 1; }
+.gx-slot.cdrag .gx { opacity: .35; }
+.gx .gx-btw { position: absolute; top: 9px; right: 9px; z-index: 1; padding: 3px 10px; border: 0; border-radius: 7px; background: #3A3836; color: #DAD9D5; font: 500 12.5px/1.4 Geist, system-ui, sans-serif; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.gx:not(.wait):hover .gx-btw, .gx .gx-btw:focus-visible { opacity: 1; }
+.gx .gx-btw:hover { background: #45433F; }
+@media (hover: none) { .gx:not(.wait) .gx-btw { opacity: 1; } }
+.play .tfloat.tview .tp-body[data-kind="figure"] { padding: 12px; font-family: Geist, system-ui, sans-serif; }
+.play .tfloat.tview .tp-body[data-kind="figure"] > .gx { display: block; margin: 0; padding: 0; white-space: normal; }
+
+.gx-try { display: none; flex-wrap: wrap; align-items: center; gap: 6px; box-sizing: border-box; flex: none; width: min(calc(100% - 32px), 712px); margin: 0 auto; padding: 0 0 5px 66px; font: 13px/1.4 Geist, system-ui, sans-serif; color: #8D8A85; }
+.cwin.empty .gx-try, .cwin.gx-on .gx-try { display: flex; }
+.cwin.empty .gx-try { width: min(540px, calc(100% - 56px)); padding: 0 0 12px; justify-content: center; }   /* else beside the branch tab on the text box */
+.cwin.busy .gx-try { opacity: .45; pointer-events: none; }
+.gx-try button, .gx-asks button { all: unset; box-sizing: border-box; padding: 5px 11px; border-radius: 8px; background: #2D2A28; color: #DAD9D5; font: 13px/1.4 Geist, system-ui, sans-serif; cursor: pointer; transition: background-color .15s; }
+.gx-try button:hover, .gx-asks button:hover { background: #3A3836; color: #ECEBE7; }
+.gx-try button:focus-visible, .gx-asks button:focus-visible { outline: 2px solid #D06A48; outline-offset: 1px; }
+.gx-asks { display: flex; flex-wrap: wrap; gap: 6px; }
+.gx-asks:empty, .cside[data-hv] .gx-asks { display: none; }
+@media (prefers-reduced-motion: reduce) { .gx, .gx::after, .gx .gx-btw { transition: none !important; } }

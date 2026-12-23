@@ -1,6 +1,6 @@
 # genui: Claude draws its answer (proof of concept)
 
-Claude writes a small language in a fenced `ui` block inside its normal reply; it is parsed while it streams and drawn natively, forming as it arrives. The app does not use it yet.
+Claude writes a small language in a fenced `ui` block inside its normal reply; it is parsed while it streams and drawn natively, forming as it arrives. The app does not use it yet; v3 of the Clerse Artifact does (`docs/artifact/versions/v3/`).
 
 - Watch: `just genui` replays real recorded replies at their real speed. Next / Previous (← →), Again (space), Slow (s, 5x slower), Text (r, what Claude wrote), t jumps to the end. "New drawing" / "Old drawing" (o) plays the same reply the other way.
 - Two ways of forming (`build::Look`), to compare: the old one puts every part up the moment its text arrives. The new one (default) evens out the bursts (`src/pace.rs`, about 0.3 s behind), shows outlines for what is coming, and draws trees, logic, circuits and plots stroke by stroke once their text is complete (`src/score.rs` finds the order and evens out the ink; `TEMPO` there is the speed, 2 = twice as slow; `is_drawn` in `src/build/mod.rs` is the switch for which kinds).
@@ -21,6 +21,7 @@ Data flow: reply text → `pace` → `lang` → `build` → `motion` → `paint`
 | `src/layered.rs` | Places boxes in layers and routes the edges between them (`Flow`, `Logic`). |
 | `src/score.rs` | The stroke order of a drawing. Ink spreads by touch at one speed; then the clock is bent so the ink of the whole figure flows evenly. `TEMPO` is the speed. |
 | `src/motion.rs` | The one animation layer. Nodes are matched by key path; all movement is the same critically damped spring, so things laid out together stay attached on every frame. A figure with a `play` is laid out once and its parts come in at their cues. |
+| `web/` | The same engine without gpui as WebAssembly, for v3 of the artifact: `web/build.sh docs/artifact/versions/v3/genui-engine.js` after a change in `src/`. Needs `wasm-ld` and Rust's `wasm32-unknown-unknown` library (Arch: `rust-wasm`; or unpacked anywhere, with `WASM_SYSROOT`). `page.rs` mirrors `src/paint.rs`: change both. |
 | `src/node.rs` | The plain data in between: `Node`, `Kind`, `Enter`, `Cue`, `Play`. |
 
 `look.sh <out-dir> <times> <sample.json>...`: times are `end` or fractions from the first word to the last (`0.2,0.5,end`); env `LOOK_SIZE`, `LOOK_BIN`, `LOOK_ARGS`. `speed.sh <sample.json>...`: needs a release build. The code has no comments (`crates/clerse-protocol/tests/comments.rs`); the ones it had are in commit `c36672d7`.
