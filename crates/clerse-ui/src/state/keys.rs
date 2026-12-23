@@ -756,6 +756,8 @@ impl Model {
     ) -> Vec<Call> {
         self.answers.insert(q.question.clone(), said);
         self.ticked = Ticks::default();
+        // Own words for this question that were taken off again are not for the next one.
+        self.lost_reasons.remove(&req.request_id);
         self.option_cursor = 0;
         if self.answers.len() < questions(req).len() {
             return vec![]; // next question
