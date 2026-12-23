@@ -365,6 +365,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 00:03 on the 23rd: main 6e51b640 holds everything finished so far (five parts at 23:53, display fixes at 23:57, notes, undo of a cleared queue and kept picks at 00:01). With builders: the eight findings of Codex review 4 (lanes L12 and L7, until 01:10), the feel list (L13, until 01:15). Codex tester at work until 01:37. Behaviour pass on 6e51b640 runs. Then 01:45 to 01:50 everything stops, 02:00 `.runs/tmp/BENCH/night.sh ede16ac5d8d4c2589984641e2752f98018d360c8`. Work for 04:00: `.runs/tmp/MORNING.md`.
 
+- 00:16 on the 23rd: main c78a37f8 (Codex review 4 findings 5 to 8, 3110 tests; last feel part, 2092 tests). Still building until 01:10: findings 1 to 4 (L12, `v020-REV4A`) and F57, the old model after a chat moved in another window (L4, `v020-F57`). Decided by the owner at 00:13: both changes to "Always allow" (item 12 of `.runs/tmp/MORNING.md`), built from 04:00. No question to the owner is open.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
