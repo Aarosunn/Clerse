@@ -155,7 +155,7 @@ fn a_chat_does_not_unpin_the_file_of_a_branch_docked_into_it(cx: &mut TestAppCon
     let mut pinned = a_view(9, item);
     (pinned.node_id, pinned.linked_id) = (Some(6), Some(5));
     view_answer(&wb, cx, pinned);
-    let mut press = |on: NodeId, cx: &mut VisualTestContext| {
+    let press = |on: NodeId, cx: &mut VisualTestContext| {
         draw(cx);
         let at = (1, item_of(&wb, cx, on));
         wb.update(cx, |t, _| t.cursor = Some(at));
