@@ -21,7 +21,7 @@ fn pending_request_is_a_card_in_its_thread() {
     };
     assert_eq!(card.title, "Claude wants to run");
     assert_eq!(card.command, "cargo clippy");
-    assert_eq!(card.seconds_left, 41);
+    assert_eq!(card.seconds_left, Some(41));
     let opts: Vec<_> = card
         .options
         .iter()

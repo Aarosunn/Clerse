@@ -647,10 +647,14 @@ impl Model {
             }
             Call::FolderAnswer { .. } => Some(Call::FolderList {}),
             Call::ProjectAdd { .. } => Some(Call::ProjectList {}),
-            Call::SettingsSet { scope, key, .. } if key == ON_TIMEOUT => Some(Call::SettingsGet {
-                scope: scope.clone(),
-                key: key.clone(),
-            }),
+            Call::SettingsSet { scope, key, .. }
+                if [ON_TIMEOUT, QUESTIONS_WAIT].contains(&&**key) =>
+            {
+                Some(Call::SettingsGet {
+                    scope: scope.clone(),
+                    key: key.clone(),
+                })
+            }
             _ => None,
         }
     }
@@ -729,6 +733,9 @@ impl Model {
                 .any(|f| (f.project_id, f.driver, f.claude) == (*project_id, *driver, *claude)),
             Call::ProjectAdd { path, .. } => {
                 (self.projects.iter()).any(|p| p.path == path.trim_end_matches('/'))
+            }
+            Call::SettingsSet { key, value, .. } if key == QUESTIONS_WAIT => {
+                json!(self.questions_wait) == *value
             }
             Call::SettingsSet { value, .. } => json!(self.on_timeout) == *value,
             _ => false,

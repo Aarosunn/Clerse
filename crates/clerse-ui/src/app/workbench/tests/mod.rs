@@ -208,7 +208,8 @@ fn permission(id: &str, project: i64) -> PermissionRequest {
         files: vec![],
         details: vec![],
         requested_at: None,
-        deadline_ms: 0,
+        deadline_ms: Some(0),
+        counts_from: None,
         tool_use_id: None,
         mode: Default::default(),
     }

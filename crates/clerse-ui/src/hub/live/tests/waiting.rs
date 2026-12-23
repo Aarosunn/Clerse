@@ -14,10 +14,10 @@ fn asks() -> Live {
         ),
     ]);
     let mut a = req("a", 2, 4, "Edit", json!({"file_path": "/x/y.rs"}));
-    a.deadline_ms = NOW + 10_000;
+    a.deadline_ms = Some(NOW + 10_000);
     let b = req("b", 1, 2, "Bash", json!({"command": "make"}));
     let mut z = req("z", 9, 99, "WebFetch", json!({"url": "https://e.x/a"}));
-    z.deadline_ms = NOW + 125_000;
+    z.deadline_ms = Some(NOW + 125_000);
     l.pending = vec![b, z, a];
     l
 }
@@ -65,7 +65,14 @@ fn waiting_lists_every_request_soonest_first() {
     let rows: Vec<_> = w
         .rows
         .iter()
-        .map(|r| (r.text.as_str(), r.place.as_str(), r.clock.as_str(), r.soon))
+        .map(|r| {
+            (
+                r.text.as_str(),
+                r.place.as_str(),
+                r.clock.as_deref().unwrap(),
+                r.soon,
+            )
+        })
         .collect();
     assert_eq!(
         rows,
@@ -254,7 +261,7 @@ fn c_copies_the_request_as_asked() {
     let mut l = asks();
     l.pending
         .push(req("s", 1, 2, "Bash", json!({"command": script})));
-    l.pending.last_mut().unwrap().deadline_ms = NOW + 200_000;
+    l.pending.last_mut().unwrap().deadline_ms = Some(NOW + 200_000);
     let mut st = opened(&l);
     // An edit copies its file's path.
     assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy("/x/y.rs".into())));
@@ -339,7 +346,7 @@ fn the_bar_is_the_share_of_the_requests_span_left() {
     l.now_ms = NOW + 20_000;
     let b = bar(&l).unwrap();
     assert!((b.fraction - 21. / 60.).abs() < 1e-6, "{b:?}");
-    assert_eq!(waiting_of(&l, &st).rows[0].clock, "0:21");
+    assert_eq!(waiting_of(&l, &st).rows[0].clock.as_deref(), Some("0:21"));
     // Past the deadline (the daemon has not said yet): empty, never below.
     l.now_ms = NOW + 50_000;
     assert_eq!(
@@ -546,7 +553,7 @@ fn a_command_opens_one_step_per_line_and_paths_read_from_home() {
             json!({"file_path": "/home/me/.config/a/b/c.toml"}),
         ),
     ];
-    l.pending[1].deadline_ms += 1;
+    l.pending[1].deadline_ms = l.pending[1].deadline_ms.map(|at| at + 1);
     let mut st = opened(&l);
     let text = |toks: &[Tok]| toks.iter().map(|t| t.text.as_str()).collect::<String>();
     let code = open_row(&waiting_of(&l, &st)).1.code;
@@ -686,7 +693,7 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
     let shown = |tool: &str, kind, input| {
         let mut l = asks();
         let mut r = req("f", 1, 2, tool, input);
-        r.deadline_ms = NOW + 1_000;
+        r.deadline_ms = Some(NOW + 1_000);
         r.driver = clerse_protocol::Driver::Codex;
         r.kind = kind;
         l.pending = vec![r];
@@ -722,7 +729,7 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
 fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
     let mut l = asks();
     let mut r = req("f", 1, 2, "Bash", json!({ "command": "python3 x.py" }));
-    r.deadline_ms = NOW + 1_000;
+    r.deadline_ms = Some(NOW + 1_000);
     r.allow = clerse_protocol::Allow::Once;
     r.ask_rule = Some(clerse_protocol::RuleSource::Project);
     l.pending = vec![r];
@@ -741,7 +748,7 @@ fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
 fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
     let mut l = asks();
     let mut r = req("f", 1, 2, "Edit", json!({}));
-    r.deadline_ms = NOW + 1_000;
+    r.deadline_ms = Some(NOW + 1_000);
     r.driver = clerse_protocol::Driver::Codex;
     r.files = ["/w/a.rs", "/w/b.rs"]
         .map(|path| FilePatch {
@@ -813,5 +820,47 @@ fn a_paste_after_the_request_left_goes_with_the_words() {
     assert_eq!(
         st.take_spill(true).map(|s| s.1).as_deref(),
         Some("onice now")
+    );
+}
+
+/// A question that waits for the user stands after those that count down. It says since when, and has
+/// no clock and no bar; when its time begins, the bar is full.
+#[test]
+fn a_question_that_waits_shows_since_when_and_no_countdown() {
+    let mut l = asks();
+    let mut q = req("q", 1, 2, "AskUserQuestion", json!({}));
+    (q.deadline_ms, q.requested_at) = (None, Some(NOW - 20 * MIN));
+    l.pending.insert(0, q);
+    let mut st = opened(&l);
+    click(&mut st, &l, Click::Row(3));
+    let w = waiting_of(&l, &st);
+    let since = |at| when::since(at, NOW, &l.tz);
+    let times: Vec<_> = (w.rows.iter())
+        .map(|r| (r.since.clone().unwrap(), r.clock.as_deref()))
+        .collect();
+    let asked = since(NOW - 19_000);
+    assert_eq!(
+        times,
+        [
+            (asked.clone(), Some("0:10")),
+            (asked.clone(), Some("0:41")),
+            (asked, Some("2:05")),
+            (since(NOW - 20 * MIN), None),
+        ]
+    );
+    let (i, open) = open_row(&w);
+    assert_eq!((i, open.bar, w.rows[3].soon), (3, None, false));
+    // Its answer is held for its undo time, whatever the clock says.
+    key(&mut st, &l, "n");
+    assert_eq!(due(&mut st, &l.pending, NOW), []);
+    let q = &mut l.pending[0];
+    (q.deadline_ms, q.counts_from) = (Some(NOW + 60_000), Some(NOW));
+    assert_eq!(countdown(&l.pending[0], NOW).unwrap().fraction, 1.);
+    let mut st = opened(&l);
+    timed_out(&mut st, &l.pending[0], None);
+    let says = st.toast_text().unwrap();
+    assert!(
+        says.starts_with("No answer in time, the agent decides: "),
+        "{says}"
     );
 }

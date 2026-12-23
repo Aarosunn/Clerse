@@ -164,7 +164,8 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
         files: vec![],
         details: vec![],
         requested_at: None,
-        deadline_ms: NOW + 41_000,
+        deadline_ms: Some(NOW + 41_000),
+        counts_from: None,
         tool_use_id: None,
         mode: Default::default(),
     }

@@ -264,7 +264,7 @@ fn a_new_permission_card_refollows() {
         title: String::new(),
         command: String::new(),
         whole: false,
-        seconds_left: 0,
+        seconds_left: Some(0),
         options: vec![],
         files: Default::default(),
         open: false,
@@ -299,7 +299,7 @@ fn a_new_permission_card_refollows() {
     let Item::Permission(mut next) = card else {
         unreachable!()
     };
-    next.seconds_left = 9;
+    next.seconds_left = Some(9);
     apply(&mut t, vec![Item::Permission(next.clone())]);
     assert!(!t.follow_tail, "the clock ran on");
     next.command = "ls".into();
@@ -748,7 +748,7 @@ fn an_always_is_short_on_a_narrow_card_and_whole_in_its_tooltip(cx: &mut gpui::T
             command: "{}".into(),
             active: true,
             whole: false,
-            seconds_left: 41,
+            seconds_left: Some(41),
             options: vec![always],
             files: Default::default(),
             open: false,
@@ -780,7 +780,7 @@ fn a_whole_command_takes_the_rows_it_needs(cx: &mut gpui::TestAppContext) {
             title: "Codex wants to run".into(),
             command,
             whole: true,
-            seconds_left: 0,
+            seconds_left: Some(0),
             options: vec![],
             files: Default::default(),
             open: false,
@@ -816,7 +816,7 @@ fn the_card_draws_every_detail_and_every_file(cx: &mut gpui::TestAppContext) {
         title: "Codex wants to edit".into(),
         command: "2 files".into(),
         whole: false,
-        seconds_left: 0,
+        seconds_left: Some(0),
         options: vec![],
         open: false,
         files: vec![file("a.rs"), file(&"a long folder/".repeat(12))].into(),
@@ -862,7 +862,7 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
             title: "Codex wants to edit".into(),
             command: "1 file".into(),
             whole: false,
-            seconds_left: 0,
+            seconds_left: Some(0),
             options: vec![],
             files: [file].into(),
             open,

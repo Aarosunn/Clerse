@@ -1,4 +1,4 @@
-//! Pending tool approvals: a CLI asks, a client answers or the deadline denies.
+//! Pending tool approvals and questions: a CLI asks, a client answers or the deadline does.
 //!
 //! What was decided goes to the turn that asked, as a [`Decided`]: the turn writes the outcome on its
 //! node and hands the [`Verdict`] to its session. Only this module can make a verdict, so nothing
@@ -10,6 +10,9 @@
 //! raises.
 //! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
 //! the turn that asked also stops, through the same path as `turn.cancel`.
+//!
+//! A question of the CLI has no deadline while `global/questions_wait` is on (ADR 0037). With one, the
+//! CLI hears that the user is away, and the turn goes on.
 
 use crate::App;
 use crate::data::store::now_ms;
@@ -74,9 +77,14 @@ pub(crate) enum No {
     PutOff,
     /// Nobody answered before the deadline.
     TimedOut,
+    /// Nobody answered this question before the deadline: the CLI is to decide ([`AWAY`]).
+    Away,
     /// Not asked: [`MAX_OPEN`] others wait.
     TooMany,
 }
+
+/// What a CLI reads when the user did not answer its question in time (ADR 0037).
+pub(crate) const AWAY: &str = "The user is away. Decide yourself and say what you assumed.";
 
 impl Verdict {
     pub(crate) fn ask(&self) -> AskId {
@@ -255,6 +263,9 @@ pub struct Permissions {
     /// Held while a rule is changed and `allow_rules_updated` sent, so those events go out in
     /// the order the changes were stored. Taken before the store lock, never inside it.
     rule_changes: Mutex<()>,
+    /// Held from reading `global/questions_wait` until the deadlines that follow from it are set and
+    /// told, so none is set by a value that has changed since. Taken before the store lock.
+    deadline_changes: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -270,6 +281,8 @@ struct Pending {
     /// The session that asked.
     turn: UnboundedSender<Decided>,
     outlives: bool,
+    /// Has no deadline while `global/questions_wait` is on.
+    can_wait: bool,
 }
 
 impl Permissions {
@@ -281,6 +294,17 @@ impl Permissions {
         self.rule_changes.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn deadline_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        (self.deadline_changes.lock()).unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Takes the request `id` out if it is open and `which`.
+    fn take(&self, id: &str, which: impl Fn(&Pending) -> bool) -> Option<Pending> {
+        let mut inner = self.lock();
+        inner.pending.get(id).filter(|p| which(p))?;
+        inner.pending.remove(id)
+    }
+
     /// All pending requests, any project (permission events are not project-filtered).
     pub fn pending(&self) -> Vec<PermissionRequest> {
         let mut out: Vec<_> = self
@@ -289,7 +313,7 @@ impl Permissions {
             .values()
             .map(|p| p.req.clone())
             .collect();
-        out.sort_by_key(|r| r.deadline_ms);
+        out.sort_by_key(|r| (r.deadline_ms.is_none(), r.deadline_ms, r.requested_at));
         out
     }
 }
@@ -413,6 +437,21 @@ enum OnTimeout {
     Stop,
 }
 
+/// `global/questions_wait`: whether a question of the CLI waits until the user answers. A boolean,
+/// checked by `settings.set`; missing: yes.
+pub const QUESTIONS_WAIT_KEY: &str = "questions_wait";
+
+fn questions_wait(app: &App) -> bool {
+    let setting = app.store.get_setting("global", QUESTIONS_WAIT_KEY);
+    (setting.ok().flatten().and_then(|v| v.as_bool())).unwrap_or(true)
+}
+
+/// The time a request has, in ms.
+fn timeout_ms(app: &App) -> i64 {
+    let setting = app.store.get_setting("global", "permission_timeout_secs");
+    (timeout_secs(setting.ok().flatten()) * 1000.0) as i64
+}
+
 /// The setting key and its two values, checked by `settings.set`.
 pub const ON_TIMEOUT_KEY: &str = "permission_on_timeout";
 pub const ON_TIMEOUT_VALUES: [&str; 2] = ["continue", "stop"];
@@ -488,14 +527,12 @@ pub(crate) fn on_request(
         return refuse(app, project_id, node_id, &turn, ask);
     }
 
-    let secs = timeout_secs(
-        app.store
-            .get_setting("global", "permission_timeout_secs")
-            .ok()
-            .flatten(),
-    );
+    // The chat of an agent that the daemon runs is in no window, and the reply that started it waits
+    // for it: such a question always has a deadline.
+    let can_wait = ask.kind == ToolKind::Question && ask.started_by.is_none();
+    let _order = app.perms.deadline_changes();
     let asked = now_ms();
-    let deadline_ms = asked + (secs * 1000.0) as i64;
+    let deadline_ms = (!can_wait || !questions_wait(app)).then(|| asked + timeout_ms(app));
     let req = PermissionRequest {
         request_id: public_id.clone(),
         project_id,
@@ -514,6 +551,7 @@ pub(crate) fn on_request(
         details: ask.details,
         requested_at: Some(asked),
         deadline_ms,
+        counts_from: None,
         mode: ask.mode,
     };
     app.perms.lock().pending.insert(
@@ -524,17 +562,58 @@ pub(crate) fn on_request(
             node_id,
             turn,
             outlives: ask.outlives,
+            can_wait,
         },
     );
     app.emit(project_id, Event::ControlRequest(req));
+    if let Some(deadline_ms) = deadline_ms {
+        arm(app, public_id, deadline_ms);
+    }
+}
 
+/// Answers the request `public_id` at `deadline_ms`, if that is its deadline until then.
+fn arm(app: &Arc<App>, public_id: String, deadline_ms: i64) {
     let timer_app = app.clone();
     app.spawn(async move {
-        let open = || timer_app.perms.lock().pending.contains_key(&public_id);
+        let open = || {
+            let inner = timer_app.perms.lock();
+            let asked = inner.pending.get(&public_id);
+            asked.is_some_and(|p| p.req.deadline_ms == Some(deadline_ms))
+        };
         if wait_for_deadline(deadline_ms, now_ms, open).await {
-            on_timeout_expired(&timer_app, &public_id);
+            on_timeout_expired(&timer_app, &public_id, deadline_ms);
         }
     });
+}
+
+/// `global/questions_wait` was set: the questions that are open follow it. One that waited gets its
+/// whole time from now on, one that counted loses its deadline.
+pub fn questions_wait_changed(app: &Arc<App>) {
+    let _order = app.perms.deadline_changes();
+    let waits = questions_wait(app);
+    let now = now_ms();
+    let deadline_ms = (!waits).then(|| now + timeout_ms(app));
+    let counts_from = deadline_ms.map(|_| now);
+    let mut changed = vec![];
+    for p in app.perms.lock().pending.values_mut() {
+        if p.can_wait && p.req.deadline_ms.is_some() == waits {
+            (p.req.deadline_ms, p.req.counts_from) = (deadline_ms, counts_from);
+            changed.push((p.req.project_id, p.req.request_id.clone()));
+        }
+    }
+    for (project_id, request_id) in changed {
+        app.emit(
+            project_id,
+            Event::PermissionDeadline {
+                request_id: request_id.clone(),
+                deadline_ms,
+                counts_from,
+            },
+        );
+        if let Some(deadline_ms) = deadline_ms {
+            arm(app, request_id, deadline_ms);
+        }
+    }
 }
 
 /// No to a request that gets no card: too many of its session wait.
@@ -597,12 +676,17 @@ async fn wait_for_deadline(
     false
 }
 
-/// Denies the request `public_id`; a no-op if a client has answered it.
-pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str) {
+/// Denies the request `public_id` if its deadline is at or before `now`, and it is still open.
+pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
+    let is_late = |p: &Pending| p.req.deadline_ms.is_some_and(|at| at <= now);
+    let Some(p) = app.perms.take(public_id, is_late) else {
+        return;
+    };
     let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
-    let stop = on_timeout(setting.ok().flatten()) == OnTimeout::Stop;
+    let stop =
+        p.req.kind != ToolKind::Question && on_timeout(setting.ok().flatten()) == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
-    resolve(app, public_id, Decision::Deny, None, None, timed_out, stop);
+    resolve(app, p, Decision::Deny, None, None, timed_out, stop);
 }
 
 /// A client's `permission.respond`.
@@ -615,17 +699,7 @@ pub fn respond(
 ) -> Result<(), RpcError> {
     // The timer reads the clock now and then, and not while the computer sleeps: this answer can be
     // first, and comes too late all the same.
-    let now = now_ms();
-    let is_late = |p: &Pending| p.req.deadline_ms <= now;
-    let late = app
-        .perms
-        .lock()
-        .pending
-        .get(request_id)
-        .is_some_and(is_late);
-    if late {
-        on_timeout_expired(app, request_id);
-    }
+    on_timeout_expired(app, request_id, now_ms());
     let outcome = match decision {
         Decision::Allow | Decision::AllowAlways => PermissionOutcome::Allowed,
         Decision::Deny => PermissionOutcome::Denied,
@@ -640,38 +714,26 @@ pub fn respond(
             ));
         }
     }
-    let was_open = resolve(
-        app,
-        request_id,
-        decision,
-        updated_input,
-        message,
-        outcome,
-        false,
-    );
-    if !was_open {
+    let Some(p) = app.perms.take(request_id, |_| true) else {
         return Err(RpcError::new(
             ErrorCode::NotFound,
             format!("no pending permission request {request_id}"),
         ));
-    }
+    };
+    resolve(app, p, decision, updated_input, message, outcome, false);
     Ok(())
 }
 
-/// Answers one pending request. False: it was not pending (already answered or expired). `stop`: see
-/// [`Decided::stop`].
+/// Answers `p`, which waits no more. `stop`: see [`Decided::stop`].
 fn resolve(
     app: &Arc<App>,
-    request_id: &str,
+    p: Pending,
     decision: Decision,
     updated_input: Option<Value>,
     message: Option<String>,
     outcome: PermissionOutcome,
     stop: bool,
-) -> bool {
-    let Some(p) = app.perms.lock().pending.remove(request_id) else {
-        return false;
-    };
+) {
     let allowed = matches!(decision, Decision::Allow | Decision::AllowAlways);
     let custom_deny = (decision == Decision::Deny)
         .then(|| {
@@ -694,6 +756,7 @@ fn resolve(
             }
         }
         Decision::Deny => Say::Deny(match (&custom_deny, p.req.kind) {
+            (_, ToolKind::Question) if outcome == PermissionOutcome::TimedOut => No::Away,
             _ if outcome == PermissionOutcome::TimedOut => No::TimedOut,
             (Some(words), _) => No::Because(words.clone()),
             (None, ToolKind::Question) => No::Unanswered,
@@ -722,7 +785,7 @@ fn resolve(
     app.emit(
         p.req.project_id,
         Event::PermissionResolved {
-            request_id: request_id.into(),
+            request_id: p.req.request_id.clone(),
             allowed,
             reason,
             tool_use_id: p.req.tool_use_id.clone(),
@@ -752,7 +815,6 @@ fn resolve(
         };
         let _ = not_said(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
     }
-    true
 }
 
 /// Store "allow always" for what `req` asked and tell every client, unless a rule already

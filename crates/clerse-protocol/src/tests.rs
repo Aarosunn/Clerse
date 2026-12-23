@@ -171,7 +171,8 @@ fn control_request_event_is_flat() {
         files: vec![],
         details: vec![],
         requested_at: None,
-        deadline_ms: 5,
+        deadline_ms: Some(5),
+        counts_from: None,
         tool_use_id: None,
         mode: PermissionMode::Auto,
     });
@@ -203,7 +204,8 @@ fn a_permission_request_carries_when_it_was_asked() {
         files: vec![],
         details: vec![],
         requested_at: Some(1_000),
-        deadline_ms: 61_000,
+        deadline_ms: Some(61_000),
+        counts_from: None,
         mode: PermissionMode::Auto,
     };
     let v = serde_json::to_value(&asked).unwrap();
@@ -1035,7 +1037,8 @@ fn inbox_list_and_its_result_round_trip() {
         files: vec![],
         details: vec![],
         requested_at: None,
-        deadline_ms: 9,
+        deadline_ms: Some(9),
+        counts_from: None,
         mode: PermissionMode::Auto,
     };
     let inbox = Inbox {
@@ -1733,6 +1736,44 @@ fn shell_calls_event_and_record_round_trip() {
     assert_eq!(status, ShellStatus::Unknown);
 }
 
+/// A request that waits has no deadline on the wire, and one that began to count later says since when.
+#[test]
+fn a_deadline_can_be_absent_come_and_go() {
+    let mut asked: PermissionRequest = serde_json::from_value(json!({
+        "request_id": "4:1", "project_id": 1, "node_id": 4, "tool_name": "AskUserQuestion",
+        "input": {}, "requested_at": 1_000
+    }))
+    .unwrap();
+    assert_eq!((asked.deadline_ms, asked.span()), (None, None));
+    let v = serde_json::to_value(&asked).unwrap();
+    assert!(v.get("deadline_ms").is_none() && v.get("counts_from").is_none());
+    asked.deadline_ms = Some(61_000);
+    assert_eq!(asked.span(), Some((1_000, 61_000)));
+    asked.counts_from = Some(31_000);
+    assert_eq!(asked.span(), Some((31_000, 61_000)));
+    for (deadline_ms, counts_from, wire) in [
+        (
+            Some(9),
+            Some(3),
+            json!({"event": "permission_deadline", "request_id": "4:1",
+            "deadline_ms": 9, "counts_from": 3}),
+        ),
+        (
+            None,
+            None,
+            json!({"event": "permission_deadline", "request_id": "4:1"}),
+        ),
+    ] {
+        let ev = Event::PermissionDeadline {
+            request_id: "4:1".into(),
+            deadline_ms,
+            counts_from,
+        };
+        assert_eq!(serde_json::to_value(&ev).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Event>(wire).unwrap(), ev);
+    }
+}
+
 /// What a client may offer never reads as more than was said.
 #[test]
 fn an_unknown_or_missing_allow_reads_as_no() {
@@ -1816,14 +1857,16 @@ fn daemon_version_and_stop_round_trip() {
     assert_eq!((v.version.as_str(), v.protocol), ("0.3.0", 3));
     assert!(!v.work.any());
     // What runs stands beside the version.
-    let v = json!({"version": "0.2.0", "protocol": 2,
+    let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1_700_000_000_000_i64,
         "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(read.started_at, 1_700_000_000_000);
     assert_eq!((read.work.turns, read.work.agents), (1, 2));
     assert!(read.work.any());
     assert_eq!(serde_json::to_value(&read).unwrap(), v);
     assert!(!read.replaced, "an older one does not say");
-    let v = json!({"version": "0.2.0", "protocol": 2, "put_aside": "/data/canvas.db.old", "replaced": true,
+    let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1,
+        "put_aside": "/data/canvas.db.old", "replaced": true,
         "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(read.put_aside.as_deref(), Some("/data/canvas.db.old"));

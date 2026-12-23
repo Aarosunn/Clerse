@@ -10,7 +10,7 @@
 use super::diff::file_patch;
 use super::translate::{Ask, AskKind, InputQuestion};
 use super::wire::{Answer, ChangeKind};
-use crate::control::permissions::No;
+use crate::control::permissions::{AWAY, No};
 use crate::drivers::event::{self, ALWAYS_COVERS, AskId};
 use crate::features::agent_tools;
 use clerse_protocol::{Allow, Driver, ToolKind};
@@ -390,6 +390,13 @@ pub(in crate::drivers) fn choices(questions: &[InputQuestion], input: &Value) ->
     Some(Answer::Choices(picked.into_iter().collect()))
 }
 
+/// [`AWAY`] in the place of each answer: Codex hands the texts to the model as they are. `None` if these
+/// questions take none.
+pub(super) fn away(questions: &[InputQuestion]) -> Option<Answer> {
+    let says = |q: &InputQuestion| (q.id.clone(), vec![AWAY.to_owned()]);
+    (no_answer(questions).is_none()).then(|| Answer::Choices(questions.iter().map(says).collect()))
+}
+
 /// What the CLI reads after a no: its answer to an ask has no place for words. `None`: the no alone
 /// says it. `by_agent`: a subagent asked, and the one that started it reads this.
 pub(in crate::drivers) fn words(no: No, by_agent: bool) -> Option<String> {
@@ -400,6 +407,8 @@ pub(in crate::drivers) fn words(no: No, by_agent: bool) -> Option<String> {
     match no {
         No::Because(words) => Some(format!("The user said no to {that}: {words}")),
         No::PutOff => Some(format!("The user put off {that}: go on without it for now")),
+        No::Away if by_agent => Some(format!("One of your agents asked something. {AWAY}")),
+        No::Away => Some(AWAY.into()),
         // Of a deadline Codex would hear that the user said something.
         No::Plain | No::Unanswered | No::TimedOut | No::TooMany => None,
     }

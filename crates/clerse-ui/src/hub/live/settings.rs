@@ -41,6 +41,32 @@ pub const WHEN: [(&str, &str, &str); 2] = [
 ];
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
+/// "Questions": `(name, what it does, the setting's value)`; the daemon reads
+/// `global/questions_wait`, missing as true.
+pub const QUESTIONS: [(&str, &str, bool); 2] = [
+    (
+        "Wait until I answer",
+        "A question stays open however long it takes.",
+        true,
+    ),
+    (
+        "Don't wait",
+        "When the timeout passes, the agent decides and says what it assumed.",
+        false,
+    ),
+];
+
+/// A click on one of [`QUESTIONS`].
+pub(super) fn set_questions_wait(live: &Live, waits: bool) -> Option<Action> {
+    (live.questions_wait.unwrap_or(true) != waits).then(|| {
+        Action::Send(Call::SettingsSet {
+            scope: s("global"),
+            key: s("questions_wait"),
+            value: json!(waits),
+        })
+    })
+}
+
 /// The stored choice's index in [`WHEN`].
 pub(super) fn when_index(live: &Live) -> usize {
     usize::from(live.on_timeout.as_deref() == Some(WHEN[1].2))
@@ -381,6 +407,7 @@ fn permissions(live: &Live, st: &MenuState) -> Permissions {
             unit: s("s"),
             focused: row == Some(ROW_TIMEOUT),
         },
+        questions_wait: live.questions_wait.unwrap_or(true),
         when_passes: DropdownSetting {
             label: s("When the timeout passes"),
             options: WHEN.iter().map(|(n, d, _)| (s(n), s(d))).collect(),

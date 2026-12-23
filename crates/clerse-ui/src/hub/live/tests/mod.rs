@@ -71,7 +71,8 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
         details: vec![],
         // Asked 19 s ago with the default 60 s timeout: 41 s left.
         requested_at: Some(NOW - 19_000),
-        deadline_ms: NOW + 41_000,
+        deadline_ms: Some(NOW + 41_000),
+        counts_from: None,
         tool_use_id: None,
         mode: Default::default(),
     }

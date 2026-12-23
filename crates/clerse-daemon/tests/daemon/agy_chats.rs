@@ -560,6 +560,42 @@ async fn a_no_with_words_is_heard_before_the_turn_goes_on() {
     );
 }
 
+/// Its form takes only what it offers, so the words go into the turn, before the no.
+#[tokio::test]
+async fn an_unanswered_form_is_declined_with_the_word_that_the_user_is_away() {
+    let schema = json!({ "type": "object", "required": ["db"], "properties": {
+        "db": { "type": "string", "description": "Which?", "enum": ["a", "b"] } } });
+    let ask = json!({ "sessionId": ONE, "mode": "form", "message": "", "requestedSchema": schema });
+    let mut script = start();
+    script.extend([
+        prompt(ONE, 3),
+        recv(json!({ "id": 90, "method": "elicitation/create", "params": ask })),
+        prompt(ONE, 4),
+        send(json!({ "id": 90, "result": { "action": "decline" } })),
+        text(ONE, "I took a."),
+        ends(3, "end_turn"),
+        ends(4, "end_turn"),
+    ]);
+    let mut chat = chat(&script).await;
+    for (key, value) in [
+        ("permission_timeout_secs", json!(1)),
+        ("questions_wait", json!(false)),
+    ] {
+        let set = json!({ "scope": "global", "key": key, "value": value });
+        chat.c.call("settings.set", set).await;
+    }
+    let id = chat.start().await;
+    let node = chat.reply(id).await;
+    assert_eq!(node.content.text, "I took a.", "{:?}", node.content.error);
+    assert_eq!(
+        chat.prompts(),
+        [
+            "hi",
+            "The user is away. Decide yourself and say what you assumed."
+        ]
+    );
+}
+
 #[tokio::test]
 async fn stop_ends_the_turn_and_the_chat_goes_on() {
     let mut script = start();

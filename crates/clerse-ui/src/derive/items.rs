@@ -194,7 +194,7 @@ pub(super) fn card(
         primary,
         picked: None,
     };
-    let seconds_left = clock.seconds_to(req.deadline_ms);
+    let seconds_left = req.deadline_ms.map(|at| clock.seconds_to(at));
     let who = match req.driver {
         Driver::Unknown => model.agent_of(req.node_id),
         known => agent_name(known),
@@ -876,7 +876,8 @@ mod tests {
             decision_reason: None,
             ask_rule: None,
             requested_at: None,
-            deadline_ms: 0,
+            deadline_ms: Some(0),
+            counts_from: None,
             mode: Default::default(),
         };
         let shown = |driver, kind, input| {

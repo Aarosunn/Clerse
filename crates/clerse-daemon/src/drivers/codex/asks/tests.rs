@@ -427,6 +427,15 @@ fn a_no_is_passed_on_in_the_users_words() {
         (No::Unanswered, false, None),
         (No::TimedOut, true, None),
         (No::TooMany, false, None),
+        (No::Away, false, Some(AWAY)),
+        (
+            No::Away,
+            true,
+            Some(
+                "One of your agents asked something. The user is away. Decide yourself and say what you \
+                 assumed.",
+            ),
+        ),
     ] {
         assert_eq!(words(no, by_agent).as_deref(), says);
     }

@@ -44,6 +44,9 @@ pub struct DaemonVersion {
     pub version: String,
     /// Its [`PROTOCOL`]: another number than the client's own = do not go on with this daemon.
     pub protocol: u32,
+    /// When it started. Another one than before = another daemon.
+    #[serde(default)]
+    pub started_at: i64,
     #[serde(flatten)]
     pub work: Work,
     /// The daemon found a database it can't use (of a development build) and began an empty one:
