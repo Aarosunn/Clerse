@@ -1,8 +1,3 @@
-//! What a background shell has beside an agent's pieces (`side_list`, `side_mark`): the rows over
-//! its output, the button that goes back to the end of it, the line a chat gets when one ended,
-//! and the question before a branch with running ones goes (artifact `.sh-q`, `.shwin`, `.sh-end`,
-//! `.tnews`).
-
 use super::*;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, InteractiveElement, IntoElement, ParentElement, Pixels,
@@ -11,8 +6,8 @@ use gpui::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// A small button of words alone ("Stop", "Tell Claude"). The caller names it, says where it stands
-/// and what a click does. A press on it is not one on what it lies on.
+/// The caller names it, says where it stands and what a click does. A press on it is not one on
+/// what it lies on.
 pub fn quiet_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -35,17 +30,14 @@ pub fn quiet_button(
         .child(label.into())
 }
 
-/// How long something has run, or ran.
 #[derive(Clone)]
 pub enum RunTime {
-    /// The whole seconds until now, and how they are written. It is asked every frame, and written
-    /// when they change.
+    /// The whole seconds until now, and how they are written. Asked every frame, written when they
+    /// change.
     Going(Rc<dyn Fn() -> i64>, fn(i64) -> String),
     Over(SharedString),
 }
 
-/// The time of a running shell, right-aligned in the line it is in: it goes on while the window
-/// around it keeps its drawing. It asks for no frame of its own.
 fn run_clock(secs: Rc<dyn Fn() -> i64>, say: fn(i64) -> String) -> AnyElement {
     let kept: RefCell<Option<(i64, Pixels, gpui::ShapedLine)>> = RefCell::new(None);
     live(
@@ -68,7 +60,6 @@ fn run_clock(secs: Rc<dyn Fn() -> i64>, say: fn(i64) -> String) -> AnyElement {
             }
             if let Some((_, _, line)) = &*kept {
                 let at = point(b.right() - line.width, b.top());
-                // A frame without it is drawn again with the next second.
                 let _ = line.paint(at, b.size.height, window, cx);
             }
         },
@@ -79,8 +70,6 @@ fn run_clock(secs: Rc<dyn Fn() -> i64>, say: fn(i64) -> String) -> AnyElement {
     .into_any_element()
 }
 
-/// The rows over a shell's output: its command on one line, then how it stands, for how long, and
-/// `stop` while it runs.
 pub fn shell_facts(
     command: SharedString,
     mark: SideMark,
@@ -140,7 +129,6 @@ pub fn shell_facts(
         )
 }
 
-/// "↓ 3 new lines", "↓ Latest": over the output's end while it is scrolled up.
 pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
     text_w(TYPE_SIDE_FACTS, TEXT, WEIGHT_MEDIUM)
         .id("shell-end")
@@ -166,9 +154,7 @@ pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
         .child(label.into())
 }
 
-/// A chat's quiet line about a shell. One that ended by itself: `end` is the button that has the model
-/// told, or [`shell_told`]. One that runs with rights the chat no longer has: `end` is its Stop. A
-/// running reply from which nothing comes says so in the same way, with an empty `end`.
+/// `end`: the button that has the model told, [`shell_told`], a Stop, or nothing.
 pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement) -> Div {
     text(TYPE_LABEL * k, SHELL_NEWS)
         .w_full()
@@ -187,12 +173,10 @@ pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement)
         .child(div().flex_none().child(end))
 }
 
-/// What stands there once it was told.
 pub fn shell_told(k: f32, words: impl Into<SharedString>) -> Div {
     text(TYPE_LABEL * k, SHELL_NEWS).child(words.into())
 }
 
-/// An answer of a [`question_sheet`]: no key, and none is put before the others.
 pub fn question_answer(id: &'static str, label: impl Into<SharedString>) -> Stateful<Div> {
     text_w(TYPE_PERM, TEXT, WEIGHT_MEDIUM)
         .id(id)
@@ -207,7 +191,6 @@ pub fn question_answer(id: &'static str, label: impl Into<SharedString>) -> Stat
         .child(label.into())
 }
 
-/// A question over everything, its answers one below the other ([`question_answer`]).
 pub fn question_sheet(question: impl Into<SharedString>, answers: Vec<AnyElement>) -> Div {
     div()
         .debug_selector(|| "question-sheet".to_string())

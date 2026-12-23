@@ -1,7 +1,3 @@
-//! What a chat or branch says of its agents (or background shells): the chip in its head, the
-//! list in its left popup, and the facts under the head of the window that shows one of them
-//! (artifact `.ag-chip`, `.vlib[data-m=agents]`, `.ag-facts`).
-
 use super::views_list::list_head;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -12,22 +8,19 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// The chip before a head's mode pill: how its agents stand in a few words.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideChip {
-    /// Its element id and what tests find it by.
+    /// Its element id, and what tests find it by.
     pub id: SharedString,
     pub text: SharedString,
     pub tip: SharedString,
     /// One of them wants to be looked at.
     pub hot: bool,
-    /// One of them runs: the square turns.
     pub running: bool,
-    /// Its list is open: it looks pressed.
     pub open: bool,
 }
 
-/// Width of a chip showing `text`, design px (as [`mode_pill_width`]).
+/// Design px, as [`mode_pill_width`].
 pub fn side_chip_width(text: &str) -> f32 {
     2. * MODE_PILL_PAD
         + SIDE_CHIP_EYE
@@ -35,7 +28,6 @@ pub fn side_chip_width(text: &str) -> f32 {
         + text.chars().count() as f32 * TYPE_MONO_SMALL * 0.6
 }
 
-/// The chip; a click opens or closes the list.
 pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
     let (bg, ink) = match (c.hot, c.open) {
         (true, _) => (BRICK, CREAM),
@@ -68,7 +60,6 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
         .cursor_pointer()
         .when(!hot, |d| d.hover(|s| s.bg(color(SIDE_CHIP_ON))))
         .tooltip(text_tip(c.tip))
-        // Keeps its press, as the mode pill does.
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, w, cx| {
             cx.stop_propagation();
@@ -86,28 +77,22 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
         .into_any_element()
 }
 
-/// One row of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideRow {
     /// How many steps it is set in: it was started by the last row above it with one less.
     pub depth: usize,
     pub mark: SideMark,
     pub name: SharedString,
-    /// The name is a command.
     pub mono: bool,
     /// Whose it is, and what its tooltip says.
     pub icon: Option<(Icon, SharedString)>,
-    /// What it does, why it stands still, or how it ended.
     pub now: SharedString,
-    /// "8 tools \u{b7} 12m".
     pub nums: SharedString,
-    /// It has a button that stops it.
     pub stop: bool,
     /// It has a tab in the open window.
     pub on: bool,
 }
 
-/// What a press on the list landed on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideListHit {
     Row(usize),
@@ -116,19 +101,15 @@ pub enum SideListHit {
     Close,
 }
 
-/// The words of a list.
 pub struct SideWords {
-    /// "Agents": its tag.
     pub title: &'static str,
-    /// "2 running \u{b7} 12m".
     pub note: SharedString,
-    /// Instead of rows when there are none.
+    /// Shown when there are no rows.
     pub empty: &'static str,
     /// The tooltip of "Open all"; `None`: no such button.
     pub all: Option<&'static str>,
 }
 
-/// The body of the left popup that lists a window's agents (or shells).
 pub fn side_list(
     words: SideWords,
     rows: Vec<SideRow>,
@@ -185,7 +166,6 @@ pub fn side_list(
         .flex_col()
         .gap(u(LEFT_POPUP_GAP))
         .child(
-            // The page's `margin-top: -6px`, which the list's own height would lose to here.
             (div().flex().flex_col().gap(u(LEFT_POPUP_GAP - 6.)))
                 .child(list_head(
                     words.title,
@@ -202,8 +182,6 @@ pub fn side_list(
         ))
 }
 
-/// How far a row's lines under its name are set in: under the name, past the mark. Also one step
-/// of [`SideRow::depth`]: its mark stands under the name of the one that started it.
 const ROW_INSET: f32 = SIDE_MARK + ROW_GAP;
 const ROW_GAP: f32 = 7.;
 
@@ -293,18 +271,13 @@ fn list_row(
         .into_any_element()
 }
 
-/// What stands under the head of a window that shows an agent or a shell.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideFacts {
-    /// What it was asked, on one line.
     pub task: SharedString,
     pub mark: SideMark,
-    /// "Running", "Needs you".
     pub state: SharedString,
     pub steps: Vec<(SharedString, PlanMark)>,
-    /// "8 tools \u{b7} 12m \u{b7} Haiku 5.5".
     pub nums: SharedString,
-    /// Why it cannot go on.
     pub why: Option<SharedString>,
 }
 
@@ -389,7 +362,6 @@ mod tests {
 
     #[test]
     fn a_chip_is_as_wide_as_its_padding_square_gap_and_words() {
-        // 9 + 9 padding, 7 square, 6 gap, 8 mono chars of 7.2.
         assert!((side_chip_width("3 agents") - 88.6).abs() < 1e-3);
     }
 }

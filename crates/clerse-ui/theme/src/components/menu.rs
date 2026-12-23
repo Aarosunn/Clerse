@@ -1,6 +1,3 @@
-//! Menu-family compositions: sidebar and table rows, headers, selection bar, detail rows, tabs,
-//! pick-up card, key/value rows, settings rows and the sheet container.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div};
@@ -9,18 +6,16 @@ fn sh(s: &str) -> SharedString {
     SharedString::from(s.to_string())
 }
 
-/// Page title ("Home"), semibold at the menu title size.
 pub fn page_title(t: &str) -> Div {
     text_w(TYPE_MENU_TITLE, TEXT, WEIGHT_SEMIBOLD).child(sh(t))
 }
 
-/// One column of a table, shared by its head and its rows so they always line up.
-/// Fixed `width` columns are `flex_none`; a column without a width is the flexible one.
+/// One column of a table, shared by its head and its rows. Without a `width` it is the flexible
+/// one.
 #[derive(Clone, Debug)]
 pub struct Column {
     pub name: SharedString,
     pub width: Option<f32>,
-    /// Name-like column: medium weight, primary text.
     pub strong: bool,
     pub align_end: bool,
 }
@@ -49,14 +44,11 @@ impl Column {
     }
 }
 
-/// Content of one table cell.
 #[derive(Clone, Debug)]
 pub enum Cell {
     Text(SharedString),
     Mono(SharedString),
-    /// State dot and a word ("waiting on you").
     Status(DotState, SharedString),
-    /// Mono line over a hint line (the permission inbox row).
     TwoLine(SharedString, SharedString),
     Empty,
 }
@@ -74,7 +66,6 @@ pub fn cell_two_line(a: impl Into<SharedString>, b: impl Into<SharedString>) -> 
     Cell::TwoLine(a.into(), b.into())
 }
 
-/// Card holding setting rows: one rounded card with hairline dividers between rows.
 pub fn settings_card() -> Div {
     div()
         .w_full()
@@ -85,9 +76,7 @@ pub fn settings_card() -> Div {
         .flex_col()
 }
 
-/// Setting row (68 px): title and description at the left, the control at the right. Rows go in a
-/// [`settings_card`]; `last` drops the divider. `focused` (the keys are on it) is a faint fill,
-/// rounded, with the divider hidden (menu.css `.pm .srow.focus`).
+/// `last` drops the divider. `focused`: the keys are on it.
 pub fn setting_row(
     title: &str,
     description: &str,
@@ -115,9 +104,6 @@ pub fn setting_row(
     page_row(r, focused, last)
 }
 
-/// A row of a settings page in its card (menu.css `.pm .srow`): rounded, a divider under it
-/// unless it is `last`; `focused`, the faint fill with the divider kept but transparent, so the
-/// rows do not move.
 pub fn page_row<E: Styled>(r: E, focused: bool, last: bool) -> E {
     let r = r.rounded(u(PAGE_ROW_RADIUS));
     let r = if focused {
@@ -134,7 +120,6 @@ pub fn page_row<E: Styled>(r: E, focused: bool, last: bool) -> E {
     }
 }
 
-/// Sheet container (settings over the menu): rounded, card fill, hairline outline.
 pub fn sheet() -> Div {
     div()
         .flex_none()
@@ -146,7 +131,6 @@ pub fn sheet() -> Div {
         .border_color(color(CONTROL_BORDER))
 }
 
-/// Soft shadow of the settings sheet: ~30 px blur, 50% black, slight drop.
 pub fn sheet_shadow() -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(SHEET_SHADOW_A),
@@ -156,11 +140,6 @@ pub fn sheet_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
-// Settings sheet additions (misc-7; colours in `tokens`: SHEET_SIDE, SHEET_BORDER, ...).
-
-/// A section row of the settings sheet's list (`.cm-sl .sn`): 36 high, the current one in the
-/// accent at 22% with its icon in the accent text colour. `narrow`: the 172 px list, whose rows
-/// are padded 10 instead of 14.
 pub fn sheet_nav_row(i: Icon, label: &str, current: bool, narrow: bool) -> Div {
     let (text_c, icon_c) = if current {
         (TEXT, ACCENT_TEXT)
@@ -187,8 +166,7 @@ pub fn sheet_nav_row(i: Icon, label: &str, current: bool, narrow: bool) -> Div {
     )
 }
 
-/// The dim and the bottom-centre placement of a keys sheet (`.cm-keys-wrap`, menu.css 248-258),
-/// around the [`keys_panel`]. The caller adds the click that closes it.
+/// The caller adds the click that closes it.
 pub fn keys_sheet(panel: impl IntoElement) -> Div {
     div()
         .absolute()
@@ -204,7 +182,7 @@ pub fn keys_sheet(panel: impl IntoElement) -> Div {
         .child(panel)
 }
 
-/// How a keys sheet lays its groups out: rows per column, and the width of the keycap column.
+/// Rows per column, and the width of the keycap column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeysGrid {
     pub rows: usize,
@@ -212,22 +190,17 @@ pub struct KeysGrid {
 }
 
 impl KeysGrid {
-    /// The Hub's sheets (menu.css `.cm-keys .kg`): columns of four, keycaps in 62.
     pub const HUB: KeysGrid = KeysGrid {
         rows: 4,
         key_w: 62.,
     };
-    /// The canvas's sheet (index.html `.cm-keyshost`): "Claude asks" has five rows and `y a n d`
-    /// is four keycaps wide.
     pub const CANVAS: KeysGrid = KeysGrid {
         rows: 5,
         key_w: 104.,
     };
 }
 
-/// The panel of a keys sheet: at most 700 wide, 24 from the window's sides; `title` with `hint`
-/// at the right, then the groups side by side, each `(heading, [(keycaps, what it does)])` in
-/// columns of `grid.rows` rows.
+/// The groups stand side by side, each `(heading, [(keycaps, what it does)])`.
 pub fn keys_panel_in(
     grid: KeysGrid,
     title: &str,
@@ -240,8 +213,6 @@ pub fn keys_panel_in(
                 .flex()
                 .flex_col()
                 .gap(u(10.))
-                // The artifact's grid always has its row tracks, so a group of fewer
-                // rows keeps the gaps of the empty ones (`repeat(4, auto)`).
                 .pb(u(10. * grid.rows.saturating_sub(chunk.len()) as f32))
                 .children(chunk.iter().map(|(keys, what)| {
                     div()
@@ -270,8 +241,6 @@ pub fn keys_panel_in(
                     .children(rows.chunks(grid.rows).map(col)),
             )
     };
-    // As wide as its host less the host's side padding (`width: min(700px, 100% - 48px)`):
-    // margins beside a full width would push it out of a narrow window.
     div()
         .w_full()
         .max_w(u(700.))

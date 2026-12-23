@@ -1,7 +1,3 @@
-//! A chat's section on the canvas (UX page `.psection`): its outline with the folder tab, the
-//! title and state dot in it, the edges that resize it and the gutters between its tiles. The
-//! tiles themselves are windows drawn over it.
-
 use std::rc::Rc;
 
 use gpui::{
@@ -14,16 +10,11 @@ use super::*;
 use crate::motion;
 use crate::shapes;
 
-/// What a section's chat is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionState {
-    /// Nothing sent yet.
     Idle,
-    /// A turn runs in the chat or one of its branches.
     Working,
-    /// Something in it waits for the user: the outline turns brick.
     Waiting,
-    /// It has content and nothing runs.
     Done,
 }
 
@@ -38,14 +29,11 @@ impl SectionState {
     }
 }
 
-/// The part of a section a press landed on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionHit {
-    /// The title in the folder tab: moves the section.
     Title,
-    /// The right or bottom edge or their corner: resizes it.
     Edge(HitZone),
-    /// Gutter `i` of [`SectionFrame::gutters`]: shares the room between two tiles.
+    /// Gutter `i` of the section's gutters: shares the room between two tiles.
     Gutter(usize),
 }
 
@@ -54,7 +42,7 @@ type SectionHandler = Rc<dyn Fn(SectionHit, &MouseDownEvent, &mut Window, &mut A
 /// A gutter: design px from the section's corner, and true between two columns.
 pub type GutterSpec = ((f32, f32, f32, f32), bool);
 
-/// A section filling its parent, which is `w` x `h` design px. The folder tab stands above it.
+/// Fills its parent, which is `w` x `h` design px. The folder tab stands above it.
 #[derive(IntoElement)]
 pub struct SectionFrame {
     shows: Shows,
@@ -62,7 +50,6 @@ pub struct SectionFrame {
     field: Option<(NameField, f32)>,
 }
 
-/// All that a section is drawn from, but a field in its title.
 struct Shows {
     title: SharedString,
     state: SectionState,
@@ -74,8 +61,6 @@ struct Shows {
 }
 
 impl PartialEq for Shows {
-    /// The handler does the same for as long as the section has its id, so only that there is one
-    /// counts.
     fn eq(&self, other: &Self) -> bool {
         let all = |s: &Self| (s.state, s.size, s.dim, s.plain, s.on_down.is_some());
         all(self) == all(other) && self.title == other.title && self.gutters == other.gutters
@@ -103,8 +88,8 @@ pub fn section_frame(
 }
 
 impl SectionFrame {
-    /// Keep what is painted for as long as it shows the same: a section that only moves is not laid
-    /// out again. What [`Self::on_down`] does may hang on nothing but `id`.
+    /// Keeps what is painted for as long as it shows the same. What [`Self::on_down`] does may hang
+    /// on nothing but `id`.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
@@ -115,29 +100,26 @@ impl SectionFrame {
         self
     }
 
-    /// Another chat is the selected one (UX page `.psection.dim`): the title recedes to the
-    /// clay's ink at medium weight and the box takes a little more fill.
+    /// Another chat is the selected one.
     pub fn dim(mut self, on: bool) -> Self {
         self.shows.dim = on;
         self
     }
 
-    /// A chat alone in it: a plain rounded box in fainter colours, the title standing free above it
-    /// (UX page `.psection` without `.spd`). It does not turn brick while something waits.
+    /// A chat alone in its section: a plain box in fainter colours, the title free above it. It
+    /// does not turn brick while something waits.
     pub fn plain(mut self, on: bool) -> Self {
         self.shows.plain = on;
         self
     }
 
-    /// Edit the name in the tab: `field` in place of the title, its text where the title starts.
-    /// The tab grows with it, up to `room` for the field ([`SECTION_NAME_KEEP`]).
+    /// `field` in place of the title; the tab grows with it, up to `room` for the field
+    /// ([`SECTION_NAME_KEEP`]).
     pub fn title_field(mut self, field: NameField, room: f32) -> Self {
         self.field = Some((field, room));
         self
     }
 
-    /// A left press on the title, an edge or a gutter (a second click of a double click too:
-    /// `click_count`). The press stops there.
     pub fn on_down(
         mut self,
         f: impl Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -147,16 +129,12 @@ impl SectionFrame {
     }
 }
 
-/// From the section's left edge to its title's dot.
 const TITLE_X: f32 = 20.;
 const DOT: f32 = 8.;
 const DOT_GAP: f32 = 7.;
-/// The folder tab's tail, after the title.
 const TAIL: f32 = 56.;
-/// What the section's width keeps from a name being edited (UX `inlineEdit`).
 pub const SECTION_NAME_KEEP: f32 = 160.;
 
-/// `title` as it fits a section `w` wide, and its width (design px).
 fn fit_title(
     title: &SharedString,
     w: f32,
@@ -230,7 +208,6 @@ impl RenderOnce for SectionFrame {
             return shows.draw(field, window, cx);
         };
         let within = px(shows.size.0);
-        // A field takes keys, which nothing kept can.
         let edited = (field.is_some()).then(|| shows.draw(field, window, cx));
         let section = gpui::kept(id, within, shows, |shows, w, cx| shows.draw(None, w, cx));
         match edited {
@@ -291,7 +268,6 @@ impl Shows {
                 true => (SECTION_ALONE_DIM_A, FRAME),
                 false => (SECTION_ALONE_A, SECTION_ALONE_LINE),
             };
-            // One quad: a div paints its fill and each side of its border apart.
             let paint = move |b, (), window: &mut Window, _: &mut App| {
                 let k = f32::from(window.rem_size()) / 16.;
                 window.paint_quad(gpui::quad(
@@ -364,8 +340,7 @@ impl Shows {
     }
 }
 
-/// Where a dragged tile or chat would land (UX page `.bmark`): a see-through brick box filling
-/// its parent, which is the exact place and size it would take.
+/// Where a dragged tile or chat would land: fills its parent, which is the exact place and size.
 pub fn landing_box() -> gpui::Div {
     div()
         .absolute()

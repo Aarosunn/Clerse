@@ -1,23 +1,17 @@
-//! The one field a name is edited in, wherever the name stands (UX page `.sx-in`): a chat's,
-//! branch's, View's or Views window's tab, a section's tab, the crumb.
-
 use super::*;
 use gpui::{
     AnyElement, App, Div, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-/// Its height, side padding (the text starts this far in) and corner radius.
 const H: f32 = 20.;
 pub(super) const NAME_FIELD_PAD: f32 = 6.;
 const RADIUS: f32 = 5.;
 const RING: f32 = 1.5;
-/// Room for the caret and the padding beside the text, and the least and most width.
 const AIR: f32 = 18.;
 const MIN_W: f32 = 96.;
 const MAX_W: f32 = 320.;
 
-/// The width of `text` in the UI font, design px.
 pub(super) fn text_width(
     text: &SharedString,
     size: f32,
@@ -40,12 +34,10 @@ pub(super) fn text_width(
     f32::from(line.width) / k
 }
 
-/// How wide the field is for a text `text_w` wide in a header with room for `room`.
 fn field_width(text_w: f32, room: f32) -> f32 {
     (text_w + AIR).clamp(MIN_W, MAX_W).min(room.max(0.))
 }
 
-/// A name's field: `input` (a text input) holding `text`, in a tab's own type.
 pub fn name_field(text: impl Into<SharedString>, input: impl IntoElement) -> NameField {
     NameField {
         input: input.into_any_element(),
@@ -57,8 +49,8 @@ pub fn name_field(text: impl Into<SharedString>, input: impl IntoElement) -> Nam
     }
 }
 
-/// The text of a field the app holds itself (the Hub's): what was typed or the placeholder, with
-/// the caret at its end while the field has the keys.
+/// The text of a field the app holds itself, with the caret at its end while the field has the
+/// keys.
 pub(super) fn typed_line(size: f32, typed: &str, placeholder: &str, caret: bool) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
     div()
@@ -69,8 +61,8 @@ pub(super) fn typed_line(size: f32, typed: &str, placeholder: &str, caret: bool)
         .children((typed.is_empty()).then(|| text(size, TEXT_HINT).child(sh(placeholder))))
 }
 
-/// A name's field without a text input: the app holds what was typed. A text longer than the
-/// field shows its end, where the caret is. Not `on`: it waits for a click, its outline faint.
+/// A name's field without a text input: the app holds what was typed. Not `on`: it waits for a
+/// click.
 pub fn typed_name_field(typed: &str, placeholder: &str, on: bool) -> NameField {
     let shown = if typed.is_empty() { placeholder } else { typed };
     let line = typed_line(TYPE_NAME_FIELD, typed, placeholder, on)
@@ -92,7 +84,6 @@ pub struct NameField {
 }
 
 impl NameField {
-    /// The type of the name it stands for, where that is not a tab's (a section, the crumb).
     pub(super) fn font(mut self, size: f32, weight: gpui::FontWeight) -> Self {
         self.size = size;
         self.weight = weight;
@@ -105,7 +96,6 @@ impl NameField {
         self
     }
 
-    /// Its width now: it grows with the text.
     pub(super) fn width(&self, window: &Window) -> f32 {
         let text = text_width(&self.text, self.size, self.weight, window);
         field_width(text, self.room)
@@ -123,7 +113,6 @@ impl RenderOnce for NameField {
         text_w(self.size, TEXT, self.weight)
             .id("name-field")
             .w(u(self.width(window)))
-            // A tab with less room than that shrinks it: it ends before the slope.
             .max_w_full()
             .min_w_0()
             .h(u(H))
@@ -135,8 +124,6 @@ impl RenderOnce for NameField {
             .relative()
             .child(ring)
             .cursor_text()
-            // A press in it places the caret: it never holds the header or clicks it. An idle
-            // one leaves the click to its row, which gives it the keys.
             .when(!self.idle, |d| {
                 d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(|_, _, cx| cx.stop_propagation())

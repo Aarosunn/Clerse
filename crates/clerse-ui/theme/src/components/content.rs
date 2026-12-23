@@ -1,5 +1,3 @@
-//! Window content: prose, user bubble, tool line, attachment buttons.
-
 use super::md_table::TextWidth;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -9,10 +7,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder,
 };
 
-/// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words
-/// wrap naturally and punctuation stays attached to code. Limit: a `TextRun` cannot change the font
-/// size, so inline code is Geist Mono at the surrounding size (not 0.9x), and its background is a
-/// square box over the line, not a rounded chip.
+/// A gpui `TextRun` has no font size: inline code is drawn at the size of the text around it.
 #[derive(IntoElement)]
 pub struct Prose {
     size: f32,
@@ -27,7 +22,6 @@ pub struct Prose {
     trail: Option<Trail>,
 }
 
-/// One styled run of a [`Prose`].
 struct Part {
     text: SharedString,
     code: bool,
@@ -66,42 +60,34 @@ pub fn prose(size: f32) -> Prose {
 }
 
 impl Prose {
-    /// Text colour (default `TEXT_PROSE`; card summaries use `TEXT_SECONDARY`).
     pub fn color(mut self, c: u32) -> Self {
         self.color = c;
         self
     }
-    /// Line height relative to the size (default `PROSE_LINE`).
     pub fn line(mut self, l: f32) -> Self {
         self.line = l;
         self
     }
-    /// Inline code without the raised background (meta-size text: mono run only).
     pub fn plain_code(mut self) -> Self {
         self.chip = false;
         self
     }
-    /// Writing caret after the last character: a 2 px ACCENT_TEXT bar (still streaming).
     pub fn caret(mut self, on: bool) -> Self {
         self.caret = on;
         self
     }
-    /// Fade in the newest text (a streamed reply being revealed, see [`Fade`]).
     pub fn fade(mut self, f: Option<Fade>) -> Self {
         self.fade = f;
         self
     }
-    /// Plain text (include your own spaces).
     pub fn text(mut self, t: impl Into<SharedString>) -> Self {
         self.parts.push(Part::new(t.into(), false));
         self
     }
-    /// Inline code.
     pub fn code(mut self, t: impl Into<SharedString>) -> Self {
         self.parts.push(Part::new(t.into(), true));
         self
     }
-    /// Markdown inline runs (bold, italic, strike, code, link); empty runs are skipped.
     pub fn inlines(mut self, inlines: &[Inline]) -> Self {
         for i in inlines.iter().filter(|i| !i.text.is_empty()) {
             self.parts.push(Part {
@@ -115,27 +101,24 @@ impl Prose {
         }
         self
     }
-    /// Weight of the plain text (headings; default regular).
     pub fn weight(mut self, w: FontWeight) -> Self {
         self.weight = w;
         self
     }
-    /// Drop the 3 px right inset (a parent that already has it, such as [`markdown`]).
     pub fn flush(mut self) -> Self {
         self.pad_right = false;
         self
     }
-    /// An element after the last word (see [`Trail`]): on the last line when it fits there,
-    /// else at the start of a line of its own.
+    /// An element after the last word: on the last line when it fits there, else on a line of its
+    /// own.
     pub fn trail(mut self, t: Option<Trail>) -> Self {
         self.trail = t;
         self
     }
 
-    /// How wide its text is, in text sizes.
+    /// In text sizes.
     pub(super) fn width(&self, window: &Window) -> TextWidth {
         let (text, runs) = self.styled();
-        // The size it is drawn at, so that what is shaped here is not shaped again.
         let size = u(self.size).to_pixels(window.rem_size());
         let system = window.text_system();
         let lines = system.shape_text(text.into(), size, &runs, None, None);
@@ -147,7 +130,6 @@ impl Prose {
             for glyph in glyphs {
                 let x = glyph.position.x;
                 let c = line.text[glyph.index..].chars().next().unwrap_or_default();
-                // The space after a word hangs over the edge.
                 if before != ' ' {
                     to = x;
                 }
@@ -163,12 +145,10 @@ impl Prose {
         widest
     }
 
-    /// Its text and the runs that say how it looks.
     fn styled(&self) -> (String, Vec<TextRun>) {
         let mut whole = String::new();
         let mut runs = vec![];
         for part in &self.parts {
-            // Chip code is padded with thin no-break spaces so the background is not flush to the glyphs.
             let t: SharedString = if part.code && self.chip {
                 format!("\u{202f}{}\u{202f}", part.text).into()
             } else {
@@ -182,7 +162,7 @@ impl Prose {
                 (false, true) => FontWeight(self.weight.0.max(WEIGHT_SEMIBOLD.0)),
                 (false, false) => self.weight,
             };
-            // Geist has no italic face and gpui draws none: italic is upright and one step dimmer.
+            // Geist has no italic face and gpui makes none up: italic is one step dimmer.
             let c = if part.link {
                 ACCENT_TEXT
             } else if part.italic && !part.code {
@@ -193,7 +173,6 @@ impl Prose {
             runs.push(TextRun {
                 len: t.len(),
                 font,
-                // Plain code takes the paragraph's colour (canvas-3 summaries: #A9A7A2).
                 color: color(c),
                 background_color: (part.code && self.chip).then(|| color(WINDOW_RAISED)),
                 underline: part.link.then(|| gpui::UnderlineStyle {
@@ -219,7 +198,6 @@ impl RenderOnce for Prose {
             None => runs,
         };
         let end = whole.len();
-        // A trail's room: invisible mono characters after the text (see `trail::placeholder`).
         let trail = self.trail.map(|t| {
             let keep = placeholder(t.w, self.size);
             runs.push(TextRun {
@@ -247,7 +225,6 @@ impl RenderOnce for Prose {
                 .child(el)
                 .into_any_element(),
         });
-        // The caret is painted after the text has been laid out, at the end of its last line.
         let caret = self.caret.then(|| {
             gpui::canvas(
                 |_, _, _| {},
@@ -271,7 +248,6 @@ impl RenderOnce for Prose {
         let d = div()
             .relative()
             .w_full()
-            // Message text stops short of the column's right edge (canvas-1 wraps "answered").
             .pr(u(if self.pad_right { 3. } else { 0. }))
             .font_family(ui_font())
             .text_size(u(self.size))
@@ -280,12 +256,9 @@ impl RenderOnce for Prose {
     }
 }
 
-/// The most words, or groups of words that landed together, that fade at a time in one [`Fade`]:
-/// enough that it reads smooth, few enough that a paragraph stays a handful of runs.
 pub const FADE_PIECES: usize = 13;
 
-/// The newest text of a reply being revealed, fading in (ux.html `.cwin .prose .w`: each word
-/// fades in over 0.34 s as it lands): its last bytes in pieces of one opacity each.
+/// The newest text of a reply fading in: its last bytes, in pieces of one opacity each.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Fade {
     /// (bytes, opacity), the newest last; the ones not used come first and are empty.
@@ -315,14 +288,11 @@ impl Fade {
         self.pieces().next().is_some().then_some(self)
     }
 
-    /// (bytes, opacity) of what fades, the newest last.
     pub fn pieces(&self) -> impl Iterator<Item = (usize, f32)> {
         self.pieces.into_iter().filter(|p| p.0 > 0)
     }
 }
 
-/// `runs` over `whole` with its end split into the pieces of `f`, each drawn at its opacity (text
-/// and its chip background alike).
 pub fn fade_runs(whole: &str, runs: Vec<TextRun>, f: Fade) -> Vec<TextRun> {
     let boundary = |mut c: usize| {
         while !whole.is_char_boundary(c) {
@@ -330,7 +300,6 @@ pub fn fade_runs(whole: &str, runs: Vec<TextRun>, f: Fade) -> Vec<TextRun> {
         }
         c
     };
-    // Where each piece ends, and its opacity. The oldest may have begun before this text.
     let mut to_come: usize = f.pieces().map(|p| p.0).sum();
     let start = boundary(whole.len().saturating_sub(to_come));
     let mut ends = f.pieces().map(|(bytes, alpha)| {
@@ -362,18 +331,12 @@ pub fn fade_runs(whole: &str, runs: Vec<TextRun>, f: Fade) -> Vec<TextRun> {
     out
 }
 
-/// A hidden reply's top and bottom margins (UX page `.cwin-msgs > .rfold { margin: -21px 0
-/// -8px }`, `-33px` on top after a message of yours, which keeps 12 px of its own under it):
-/// the line sits ~6 px under the message above and hidden lines stack 7 px apart.
 pub fn hidden_reply_margins(after_bubble: bool) -> [f32; 2] {
     [if after_bubble { -33. } else { -21. }, -8.]
 }
 
-/// The hidden reply line's tooltip (UX `.rfold`).
 pub const HIDDEN_REPLY_TIP: &str = "Hidden reply: click to open";
 
-/// A hidden assistant reply collapsed to a 2 px hairline inside a 16 px click target (M25,
-/// artifact `.play .rfold`). Click opens it. `after_bubble`: it follows a message of yours.
 pub fn hidden_reply_line(
     id: usize,
     after_bubble: bool,
@@ -384,7 +347,6 @@ pub fn hidden_reply_line(
         .id(("hidden-reply", id))
         .debug_selector(move || format!("hidden-reply-{id}"))
         .w_full()
-        // In a list that scrolls it would give up its height.
         .flex_none()
         .h(u(16.))
         .mt(u(top))
@@ -405,15 +367,11 @@ pub fn hidden_reply_line(
         )
 }
 
-/// Toggle mark shown under an edited assistant reply (M26, artifact `.play .rmark`):
-/// toggles between the owner's display edit and the original reply, with the note
-/// "Claude still has the original".
 pub fn reply_edit_mark(
     id: usize,
     showing_edit: bool,
     on_toggle: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    // UX page `drawEdited`: the toggle's title.
     let label = if showing_edit {
         "Edited for display (Claude still has the original). Click: show the original"
     } else {
@@ -448,27 +406,18 @@ pub fn reply_edit_mark(
         )
 }
 
-/// User message: a raised rounded box. `size` is the text size.
 pub fn bubble(text_: &str, size: f32) -> Div {
     bubble_with(SharedString::from(text_.to_string()), size)
 }
 
-/// Widest a user bubble gets, of the message column (owner's preview, after Claude's).
 pub const BUBBLE_MAX: f32 = 0.82;
 
-/// How the message j / k picked is marked (ux.html `.msel`; a click or a followed turn marks
-/// nothing). A chat's reply has no mark of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageMark {
-    /// A chat's message of yours: a 3 px bar 11 px left of the bubble, 3 px short of its top
-    /// and bottom (`.cwin .bubble.msel::after`).
     Bar,
-    /// A branch's message or reply: a 1.5 px outline 4 px outside it, rounded 4 px
-    /// (`.bwin .msel`; the outline's curve follows the radius plus the offset).
     Outline,
 }
 
-/// The mark of [`MessageMark`] `m`, to lay over (absolute) the message it marks.
 pub fn message_mark(m: MessageMark) -> Div {
     let d = div()
         .absolute()
@@ -492,14 +441,11 @@ pub fn message_mark(m: MessageMark) -> Div {
     }
 }
 
-/// A user bubble around any content (a [`Prose`] in TEXT keeps inline code spans): on the
-/// right of the column, as wide as its text up to [`BUBBLE_MAX`], well rounded.
 pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
     bubble_marked(content, size, None)
 }
 
-/// A bubble beside its attempts switcher: as wide as its text up to `max_w` design px, with
-/// no full-width row of its own (the switcher's row places it).
+/// As wide as its text up to `max_w` design px.
 pub fn bubble_capped(
     content: impl IntoElement,
     size: f32,
@@ -509,8 +455,6 @@ pub fn bubble_capped(
     bubble_box(content, size, mark).max_w(u(max_w))
 }
 
-/// [`bubble_with`], marked as the message j / k picked.
-/// `size` is the text size: [`TYPE_BUBBLE`] gives the page's bubble, smaller sizes scale it.
 pub fn bubble_marked(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
     div()
         .w_full()
@@ -519,12 +463,10 @@ pub fn bubble_marked(content: impl IntoElement, size: f32, mark: Option<MessageM
         .child(bubble_fit(content, size, mark))
 }
 
-/// The bubble of [`bubble_marked`] without the row that puts it at the right edge.
 pub fn bubble_fit(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
     bubble_box(content, size, mark).max_w(gpui::relative(BUBBLE_MAX))
 }
 
-/// The bubble itself, with no width cap.
 fn bubble_box(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -> Div {
     let k = size / TYPE_BUBBLE;
     div()
@@ -542,7 +484,6 @@ fn bubble_box(content: impl IntoElement, size: f32, mark: Option<MessageMark>) -
         .children(mark.map(message_mark))
 }
 
-/// The files of a sent message, over its text (UX page `.bfiles`).
 pub fn sent_files(files: impl IntoIterator<Item = AnyElement>) -> Div {
     div()
         .flex()
@@ -552,7 +493,6 @@ pub fn sent_files(files: impl IntoIterator<Item = AnyElement>) -> Div {
         .children(files)
 }
 
-/// One of them (`.bfile`): `glyph` and its name.
 pub fn sent_file(name: SharedString, glyph: Icon) -> Div {
     div()
         .flex_none()
@@ -567,7 +507,6 @@ pub fn sent_file(name: SharedString, glyph: Icon) -> Div {
         .child(sent_name(TYPE_META, TEXT, name))
 }
 
-/// A picture of it (`.bfile.img`), drawn `w` x `h`, its name under it. `None`: its place is kept.
 pub fn sent_picture(
     name: SharedString,
     picture: Option<std::sync::Arc<gpui::RenderImage>>,
@@ -598,12 +537,8 @@ fn sent_name(size: f32, c: u32, name: SharedString) -> Div {
         .child(name)
 }
 
-/// Its tooltip (`.bdraft`'s `title`).
 pub const UNSENT_TIP: &str = "Not sent yet: type the message below";
 
-/// The first message of a branch before it is sent, where a counter shows it in place
-/// (`.bdraft`): dimmed, in a thin line, no fill. The page's is italic too; Geist has no italic face
-/// here (see the text element above). `bubble` is the message's own.
 pub fn bubble_unsent(bubble: Div) -> Stateful<Div> {
     bubble
         .bg(gpui::transparent_black())
@@ -615,24 +550,16 @@ pub fn bubble_unsent(bubble: Div) -> Stateful<Div> {
         .tooltip(text_tip(UNSENT_TIP))
 }
 
-/// How a tool use stands: the mark at the right end of its line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolMark {
-    /// Still going: a small ring that turns (still with motion off).
     Running,
     Done,
     Failed,
-    /// Never finished: its turn was stopped.
     Stopped,
-    /// Waits for your answer to its permission request: an ellipsis (UX page `.tst` "…").
     Waiting,
 }
 
-/// A tool's mark as the UX page writes it (`.tst`, text in the line's mono): `✓` green when done,
-/// `✗` red when it failed, `■` grey when it never finished, `…` grey while it waits for you; a
-/// 14 px wide box at type scale `k`, the glyph centred. A running tool has its ring instead
-/// ([`tool_row`]). Geist Mono has none of these glyphs: like the page, the text falls back to
-/// the system's monospace face.
+/// Geist Mono has none of these glyphs: the system's monospace face draws them.
 pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
     let (glyph, c) = match mark {
         ToolMark::Done => ("\u{2713}", TOOL_OK),
@@ -648,10 +575,6 @@ pub fn status_glyph(size: f32, k: f32, mark: ToolMark) -> Div {
         .child(glyph)
 }
 
-/// The ring of a running tool (UX page `.tspin`): a 9 px circle, its 1.5 px track in
-/// `TOOL_SPIN_TRACK` with a quarter in `ACCENT_TEXT` that turns. `k` scales it with the row. The
-/// quarter paints alone in each frame: a command can run for hours in the background, and the
-/// window it is in keeps its drawing.
 pub(super) fn tool_spinner(k: f32) -> Div {
     let d = TOOL_SPIN * k;
     div()
@@ -673,14 +596,10 @@ pub(super) fn tool_spinner(k: f32) -> Div {
         )
 }
 
-/// The longest note of a tool line that keeps its room, in characters:
-/// "12 failed, 1234 passed ·  123.4s".
 const SHORT_NOTE: usize = 32;
 
-/// One tool line of a thread (owner's preview): wrench, a bright `text[0]` ("Read 3 files", "$",
-/// "Edit"), the quieter `text[1]` (command, path; cut with an ellipsis), then `text[2]` ("+22 −4",
-/// "1.2s") and the status mark at the right end. `wrench: false` is a row under a summary
-/// line: no icon, the caller indents it. `dash`: the minimise control of a finished line (left of the mark).
+/// `text`: the verb, its target and the note at the end ("Edit", "src/main.rs", "1.2s"). `wrench:
+/// false`: a row under a summary line. `dash`: the control that folds a finished line.
 pub fn tool_row(
     size: f32,
     wrench: bool,
@@ -693,7 +612,6 @@ pub fn tool_row(
     tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
-/// "also edited in fix-tests": the amber line on an edit row (M55). Warns only; blocks nothing.
 pub fn also_edited_line(size: f32, text: &str) -> Div {
     mono(size * 0.92, WARN_AMBER)
         .flex_none()
@@ -706,7 +624,6 @@ pub fn also_edited_line(size: f32, text: &str) -> Div {
         .child(SharedString::from(text.to_string()))
 }
 
-/// The amber disc with a triangle that marks a group (or a branch) holding a shared edit (M55).
 pub fn warn_mark(size: f32) -> Div {
     let d = size * 1.15;
     div()
@@ -724,11 +641,8 @@ pub fn warn_mark(size: f32) -> Div {
         ))
 }
 
-/// The fewest characters of a longer note that show.
 const NOTE_LEAST: f32 = 16.;
 
-/// Whether the target `rest` of a row that begins with `lead` is a path: the end of one says most,
-/// the start of anything else does (a command, a pattern, an address).
 fn is_path(lead: &str, rest: &str) -> bool {
     let first = rest.split_whitespace().next().unwrap_or("");
     match lead {
@@ -738,13 +652,10 @@ fn is_path(lead: &str, rest: &str) -> bool {
     }
 }
 
-/// What the row of a question that got no answer begins with. Its text goes on below.
 pub const ASKED: &str = "Asked:";
 
-/// [`tool_row`] with `text[2]` the counts of a summary line, right after its words (UX page
-/// `.tsum .ta`; `text[3]` is the note at the end), and after them `warn` (an [`also_edited_line`],
-/// or a [`warn_mark`] on a summary line). `wrench`: its colour (brick while the line's panel is
-/// open).
+/// `text`: the verb, its target, the counts of a summary line and the note at the end. `wrench`:
+/// its colour.
 pub fn tool_row_warned(
     size: f32,
     wrench: Option<u32>,
@@ -759,20 +670,17 @@ pub fn tool_row_warned(
         Some((a, b)) => (a, Some(b)),
         None => (note_full, None),
     };
-    // UX page `.trow` at 13 px: padded 5 / 8, 9 px gaps, 12 px times; other sizes scale it.
     let k = size / TOOL_ROW_TYPE;
     let failed = mark == ToolMark::Failed;
     let mark: AnyElement = match mark {
         ToolMark::Running => tool_spinner(k).into_any_element(),
         m => status_glyph(size, k, m).into_any_element(),
     };
-    // A failed command's verb and target turn pink (UX page `.tcmd.failed .tk, .ta`).
     let (lead_c, rest_c) = if failed {
         (TOOL_FAILED_TEXT, TOOL_FAILED_TEXT)
     } else {
         (TEXT_PROSE, TEXT_SECONDARY)
     };
-    // "+22 \u{2212}4" counts are green and red; a time stays hint grey.
     let words = |text: &str, size: f32| -> Vec<Div> {
         let word = |w: &str| {
             let c = match w.chars().next() {
@@ -792,8 +700,6 @@ pub fn tool_row_warned(
             .gap(u(size * 0.6))
             .children(words(counts, size))
     });
-    // No width of its own: the negative margin widens it past the column, the fill (and the
-    // mark) then sit level with the text on both sides.
     let row = div()
         .group("tool-line")
         .px(u(8. * k))
@@ -811,11 +717,6 @@ pub fn tool_row_warned(
                 .child(s(lead)),
         )
         .child(
-            // A long path is cut at its start, so the file name stays (Verify B v1: "Write /tm").
-            // Anything else says at its start what it is: cut at its end (UX page `.ta`). Both
-            // with an ellipsis, never in the middle of a letter.
-            // Sized by its text (not `flex_1`'s zero basis), so in a narrow row the note below
-            // gives way first and the path keeps its room (W verify4 12: "Write txt").
             div()
                 .flex_grow()
                 .flex_shrink()
@@ -832,7 +733,6 @@ pub fn tool_row_warned(
                         .overflow_hidden()
                         .flex();
                     room.child(if lead == ASKED {
-                        // All of it: nothing else shows what was asked.
                         target.whitespace_normal().child(s(rest))
                     } else if is_path(lead, rest) {
                         target.flex().child(super::path_text::PathText {
@@ -847,11 +747,8 @@ pub fn tool_row_warned(
                 .children(counts)
                 .children(warn),
         )
-        // The fold dash sits before the time (UX page `.tfold + .tm`).
         .children(dash)
         .child(
-            // Counts and times keep their room (UX page `.tm`: `flex: none`). A long status
-            // ("did not apply · User denied in Clerse") is cut at its end before the path is.
             div()
                 .debug_selector(|| "tool-note".to_string())
                 .flex()
@@ -877,7 +774,6 @@ pub fn tool_row_warned(
                 .justify_center()
                 .child(mark),
         );
-    // What you said with a denial (UX page `.tperm-said`: 13 px, `margin: 2px 0 4px 19px`).
     match subline {
         Some(said) => div().flex().flex_col().child(row).child(
             div()
@@ -890,10 +786,7 @@ pub fn tool_row_warned(
     }
 }
 
-/// A failed turn's line (UX page `.terr`): read like a tool row, a 15 px alert, "Failed" in
-/// semibold pink, the reason, and the caller adds [`failed_retry`] after it. The page cuts the
-/// reason; its own is short. Here it is what a CLI said, so it goes on below, and `more` of it is the
-/// reason's tip (with an id for that).
+/// `more`: the whole reason, shown as its tip.
 pub fn failed_row(size: f32, why: &str, more: Option<(ElementId, String)>) -> Div {
     let k = size / TOOL_ROW_TYPE;
     let why = mono(size, TEXT_SECONDARY)
@@ -930,7 +823,6 @@ pub fn failed_row(size: f32, why: &str, more: Option<(ElementId, String)>) -> Di
         })
 }
 
-/// The Retry button at the end of a [`failed_row`] (UX page `.terr button`).
 pub fn failed_retry(size: f32) -> Div {
     let k = size / TOOL_ROW_TYPE;
     div()
@@ -947,8 +839,6 @@ pub fn failed_retry(size: f32) -> Div {
         .child(mono(12. * k, TEXT_PROSE).child("Retry"))
 }
 
-/// The line above the first message that another account answers ("now on Codex"): thin and quiet,
-/// nothing to click. Words too long for the window go on below: how much was left out stands last.
 pub fn account_line(k: f32, words: impl Into<SharedString>) -> Div {
     let rule = || {
         div()
@@ -975,10 +865,6 @@ pub fn account_line(k: f32, words: impl Into<SharedString>) -> Div {
         .child(rule())
 }
 
-/// "stopped · 12s" under a reply cut off by Stop: small, right-aligned, like the turn's time
-/// (UX page `.tdur.stopped`: 11.5 px mono, warmed `#B8ABA5`). It tucks up under the reply
-/// (`.tdur { margin: -18px 0 -8px; padding: 8px 0 }`): the margins sit inside the item's row,
-/// so the row's measured height already has them.
 pub fn stopped_row(size: f32, time: Option<&str>) -> Div {
     let k = size / TOOL_ROW_TYPE;
     let word = match time {
@@ -995,15 +881,10 @@ pub fn stopped_row(size: f32, time: Option<&str>) -> Div {
         .child(mono(TYPE_TURN_TIME * k, STOPPED_TEXT).child(SharedString::from(word)))
 }
 
-/// Click handler of the plan card's x.
 pub type PlanDismiss = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A click on own item `i` of a progress tab.
 pub type ItemHandler = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// The small minimise dash at the right of a finished tool line.
-/// UX page `.tfold`: an 18 px box, radius 4, faint until the pointer is over its line; it fills
-/// and brightens under the pointer.
 pub fn tool_dash(size: f32) -> Div {
     let k = size / TOOL_ROW_TYPE;
     div()
@@ -1023,7 +904,6 @@ pub fn tool_dash(size: f32) -> Div {
         )
 }
 
-/// What an attachment button stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachKind {
     File,
@@ -1031,7 +911,7 @@ pub enum AttachKind {
     Terminal,
 }
 
-/// 26 px chip in the message margin. `open` (its window is showing) is lighter with a bright icon.
+/// `open`: its window is showing.
 pub fn attach_button(kind: AttachKind, open: bool) -> Div {
     let i = match kind {
         AttachKind::File => Icon::File,
@@ -1041,7 +921,6 @@ pub fn attach_button(kind: AttachKind, open: bool) -> Div {
     attach_icon(i, open)
 }
 
-/// [`attach_button`] with any icon (side chats, notes and diagrams).
 pub fn attach_icon(i: Icon, open: bool) -> Div {
     div()
         .size(u(ATTACH_SIZE))
@@ -1069,27 +948,22 @@ mod tests {
         }
     }
 
-    /// The newest words fade, each as one: the runs keep their lengths in sum, and the text before
-    /// them is untouched.
     #[test]
     fn each_piece_of_the_fade_has_one_opacity() {
         let whole = "Done. I made a text file.";
         let runs = || vec![run(17), run(whole.len() - 17)];
         let f = Fade::new([(5, 0.8), (5, 0.25)].into_iter());
-        // "text " goes on over the end of a run.
         let out: Vec<_> = fade_runs(whole, runs(), f)
             .iter()
             .map(|r| (r.len, r.color.a))
             .collect();
         assert_eq!(out, [(15, 1.), (2, 0.8), (3, 0.8), (5, 0.25)]);
-        // Older words than this text has are in the block before it.
         let f = Fade::new([(100, 0.8), (5, 0.25)].into_iter());
         let out: Vec<_> = fade_runs(whole, vec![run(whole.len())], f)
             .iter()
             .map(|r| (r.len, r.color.a))
             .collect();
         assert_eq!(out, [(20, 0.8), (5, 0.25)]);
-        // The text before one of 7 bytes.
         let before = Fade::new([(5, 0.8), (5, 0.25)].into_iter()).before(7);
         let left: Vec<_> = before.unwrap().pieces().collect();
         assert_eq!(left, [(3, 0.8)]);

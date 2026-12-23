@@ -1,5 +1,3 @@
-//! The inline permission card: its options, timeout label, and the reply box.
-
 use super::*;
 use crate::tokens::DIM_OPACITY;
 use crate::{Icon, icon};
@@ -9,13 +7,10 @@ use gpui::{
     prelude::FluentBuilder,
 };
 
-/// Whether a permission card's countdown is urgent (red at 10 s or less, M34).
 pub fn perm_timeout_soon(seconds_left: u32) -> bool {
     seconds_left <= 10
 }
 
-/// The permission card's countdown label (M34, artifact `times out in Ns`), after what answers it now
-/// when that is no key.
 pub fn perm_timeout_label(seconds_left: u32, keys: CardKeys) -> String {
     let how = match keys {
         CardKeys::Work => "",
@@ -25,7 +20,6 @@ pub fn perm_timeout_label(seconds_left: u32, keys: CardKeys) -> String {
     format!("{how}times out in {seconds_left}s")
 }
 
-/// What the keys on a request card do now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardKeys {
     /// They answer it.
@@ -36,8 +30,6 @@ pub enum CardKeys {
     Elsewhere,
 }
 
-/// A permission card's keycap (UX page `.tperm-keys kbd`, `.tq kbd`): 20 px, the primary
-/// option's orange, the others dark.
 fn perm_kbd(key: SharedString, primary: bool, off: bool) -> Div {
     let (bg, fg) = if primary {
         (MODE_REQUEST, MODE_REQUEST_TEXT)
@@ -61,9 +53,7 @@ fn perm_kbd(key: SharedString, primary: bool, off: bool) -> Div {
         })
 }
 
-/// Compact inline keycap + label button for a permission card (UX page `.tperm-keys button`):
-/// padded 3 8 3 3, the label 12.5 px; under the pointer a dark fill and cream text. `off`: its key
-/// does nothing now, only the click.
+/// `off`: its key does nothing now, only the click.
 pub fn perm_key_button(
     id: impl Into<ElementId>,
     key: impl Into<SharedString>,
@@ -89,7 +79,6 @@ pub fn perm_key_button(
         .on_click(on_click)
         .child(perm_kbd(key.into(), primary, off))
         .child(
-            // It says what the answer covers: a long one wraps.
             text(TYPE_PERM_KEY, PERM_MUTED)
                 .min_w_0()
                 .whitespace_normal()
@@ -98,9 +87,7 @@ pub fn perm_key_button(
         )
 }
 
-/// One answer of a question card (UX page `.tq .tq-opts button`): a row with its number key,
-/// padded 5 9 5 5, 13.5 px; under the pointer a dark fill and cream text. `picked`: whether it is
-/// ticked, where several can be (a tick box, as in a task list). `off`: as in [`perm_key_button`].
+/// `picked`: whether it is ticked, where several can be. `off`: as in [`perm_key_button`].
 pub fn question_option(
     id: impl Into<ElementId>,
     key: impl Into<SharedString>,
@@ -135,8 +122,6 @@ pub fn question_option(
         )
 }
 
-/// The row "Other…" of a question card while its answer is typed: its key, then the field, which looks
-/// as the one for a reason does.
 pub fn question_field(key: impl Into<SharedString>, input: AnyElement) -> Div {
     div()
         .debug_selector(|| "question-field".into())
@@ -161,7 +146,6 @@ pub fn question_field(key: impl Into<SharedString>, input: AnyElement) -> Div {
         )
 }
 
-/// The countdown at a card's head (UX page `.tperm-t`): red from 10 s on.
 fn perm_time(time_left: &str, soon: bool) -> Div {
     mono(TYPE_META, if soon { WAIT_COUNTDOWN } else { PERM_MUTED })
         .flex_none()
@@ -169,11 +153,7 @@ fn perm_time(time_left: &str, soon: bool) -> Div {
         .child(SharedString::from(time_left.to_string()))
 }
 
-/// Inline header row of a permission card (UX page `.tperm-q`): "Claude wants to run <cmd>" and
-/// the countdown.
 fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
-    // Top-aligned: when the command wraps under the title, the countdown stays level with the
-    // title's first line, as the page's baseline row does.
     div()
         .flex()
         .items_start()
@@ -213,8 +193,6 @@ fn perm_header(title: &str, command: &str, time_left: &str, soon: bool) -> Div {
         })
 }
 
-/// The card itself (UX page `.tperm`): warm dark red, set 19 px in under the tool line it
-/// stops, padded 11 13 with 9 px between its parts.
 fn perm_box() -> Div {
     div()
         .debug_selector(|| "perm-card".into())
@@ -230,7 +208,6 @@ fn perm_box() -> Div {
         .border_color(color(PERM_CARD_LINE))
 }
 
-/// The room around a card: 6 px above, 4 below, 19 px in.
 fn perm_place(card: Div) -> Div {
     div()
         .w_full()
@@ -240,8 +217,6 @@ fn perm_place(card: Div) -> Div {
         .child(card)
 }
 
-/// The card of a permission request, with the caller's own answer buttons. `soon` colours the
-/// countdown red (M34).
 pub fn permission_card_with_soon(
     title: &str,
     command: &str,
@@ -266,13 +241,10 @@ pub fn permission_card_with_soon(
     )
 }
 
-/// All that a request is about, over as many rows as it takes: nothing of it is cut, because the
-/// user decides by it.
 fn perm_whole(what: SharedString) -> Div {
     perm_texts(vec![what])
 }
 
-/// [`perm_whole`] of several texts, with room between them: one that wraps is not taken for two.
 fn perm_texts(texts: Vec<SharedString>) -> Div {
     mono(TYPE_PERM_CODE, CREAM)
         .debug_selector(|| "perm-whole".into())
@@ -289,8 +261,7 @@ fn perm_texts(texts: Vec<SharedString>) -> Div {
         .children(texts.into_iter().map(|t| div().child(t)))
 }
 
-/// Under a request's head: what it is about, if the head does not say it; what else the answer
-/// covers, a quiet line each (a long one wraps, none is cut); then the files of an edit.
+/// `whole`: what it is about, if the head does not say it. `details`: what else the answer covers.
 pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files: Vec<Div>) -> Div {
     let line = |(i, d): (usize, SharedString)| {
         text(TYPE_PERM_KEY, PERM_MUTED)
@@ -312,8 +283,6 @@ pub fn perm_facts(whole: Option<SharedString>, details: Vec<SharedString>, files
         )
 }
 
-/// One file of an edit request: its whole path, "new" or "deleted", how many lines it gains and
-/// loses, and its change under it.
 pub fn perm_file(
     path: impl Into<SharedString>,
     change: Option<&'static str>,
@@ -342,9 +311,7 @@ pub fn perm_file(
     div().w_full().flex().flex_col().child(head).children(diff)
 }
 
-/// Claude asks a question (UX page `.tperm.tq`): the question, then its answers stacked, each
-/// a [`question_option`] row 3 px apart. The app's requests time out, so the countdown stays; one
-/// nobody waits for has none (`time_left` empty). A long question or answer wraps.
+/// `time_left` is empty for a question nobody waits for.
 pub fn question_card(
     question: &str,
     several: Option<CardKeys>,
@@ -383,8 +350,6 @@ pub fn question_card(
     )
 }
 
-/// [`permission_card_with_soon`] with the inline deny-reason box open instead of the option
-/// buttons (M36; UX page `.tperm-reply`).
 #[allow(clippy::too_many_arguments)]
 pub fn permission_card_reply(
     title: &str,
@@ -445,9 +410,8 @@ pub fn permission_card_reply(
     )
 }
 
-/// The card that asks about what a folder brings along for a CLI: each thing (what it is,
-/// then its text, whole), the question, the answers, and what they mean (`note`). Its answers have no
-/// keycaps: only a click gives one.
+/// Asks about what a folder brings along for a CLI. Its answers have no keycaps: only a click gives
+/// one.
 pub fn folder_card(
     title: &'static str,
     parts: impl Iterator<Item = (SharedString, Vec<SharedString>)>,
@@ -487,8 +451,6 @@ pub fn folder_card(
     )
 }
 
-/// Back and Send of the deny-reason box (UX page `.tperm-ra button`, `.go`), and the answers of
-/// [`folder_card`].
 pub fn perm_button(label: &'static str, go: bool) -> Div {
     let b = div()
         .flex_none()

@@ -1,5 +1,3 @@
-//! File cards: numbered code lines and the empty "Drop a file" card.
-
 use super::*;
 use gpui::{
     AnyElement, App, Div, ElementId, ExternalPaths, FontStyle, FontWeight, HighlightStyle,
@@ -7,7 +5,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// A stretch of a line in one colour.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CodeRun {
     pub text: SharedString,
@@ -27,8 +24,7 @@ impl CodeRun {
     }
 }
 
-/// A line as one piece of text, so that it wraps as a whole where its parent lets it (spaces
-/// are kept). `fade`: how much of the text's opacity is taken away.
+/// `fade`: how much of the text's opacity is taken away, 0..1.
 pub fn code_text(runs: &[CodeRun], fade: f32) -> StyledText {
     let mut line = String::new();
     let mut marks = Vec::with_capacity(runs.len());
@@ -49,7 +45,6 @@ pub fn code_text(runs: &[CodeRun], fade: f32) -> StyledText {
     StyledText::new(line).with_highlights(marks)
 }
 
-/// The lines of a text, coloured one at a time when they are drawn ([`LongRows`]).
 pub trait Lines: 'static {
     fn count(&self) -> usize;
     fn text(&self, i: usize) -> &str;
@@ -59,7 +54,6 @@ pub trait Lines: 'static {
     fn same(&self, was: &Self) -> bool;
 }
 
-/// The lines of a file card under their numbers ([`code_row`]), the first of which is `first`.
 pub fn code_rows<L: Lines>(
     id: impl Into<ElementId>,
     first: u32,
@@ -68,7 +62,6 @@ pub fn code_rows<L: Lines>(
     long_rows(id, CodeRows { first, lines })
 }
 
-/// See [`code_rows`].
 pub struct CodeRows<L> {
     first: u32,
     lines: L,
@@ -94,12 +87,10 @@ impl<L: Lines> RowSource for CodeRows<L> {
     }
 }
 
-/// The lines of an output card ([`output_row`]).
 pub fn output_rows<L: Lines>(id: impl Into<ElementId>, lines: L) -> LongRows<OutputRows<L>> {
     long_rows(id, OutputRows(lines))
 }
 
-/// See [`output_rows`].
 pub struct OutputRows<L>(L);
 
 impl<L: Lines> RowSource for OutputRows<L> {
@@ -118,8 +109,6 @@ impl<L: Lines> RowSource for OutputRows<L> {
     }
 }
 
-/// One numbered line of a file card (`.tp-body div`): the number right-aligned in a 26 px gutter,
-/// then the line, which does not wrap.
 pub fn code_row(n: u32, runs: &[CodeRun]) -> Div {
     mono(CODE_SIZE, CODE_TEXT)
         .line_height(gpui::relative(CODE_LINE))
@@ -144,7 +133,6 @@ pub fn code_row(n: u32, runs: &[CodeRun]) -> Div {
         )
 }
 
-/// One line of an output card (`.sp-pre`): it wraps at the card's edge.
 pub fn output_row(runs: &[CodeRun]) -> Div {
     mono(CODE_SIZE, CODE_TEXT)
         .line_height(gpui::relative(CODE_LINE))
@@ -155,11 +143,8 @@ pub fn output_row(runs: &[CodeRun]) -> Div {
         .child(code_text(runs, 0.))
 }
 
-/// What the Choose button does.
 pub type ChooseHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// An empty image or file card (`.tv-blank`): a panel with `words` ("Drop an image") over a
-/// Choose button.
 pub fn blank_card(id: usize, words: &str, on_choose: ChooseHandler) -> AnyElement {
     let choose = div()
         .id(("blank-choose", id))
@@ -185,7 +170,6 @@ pub fn blank_card(id: usize, words: &str, on_choose: ChooseHandler) -> AnyElemen
                 .my(u(12.))
                 .rounded(u(10.))
                 .bg(color(BLANK_BG))
-                // A file held over the card lights the drop panel (`.tview.drop .tv-blank`).
                 .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(color(BLANK_DROP_BG)))
                 .flex()
                 .flex_col()

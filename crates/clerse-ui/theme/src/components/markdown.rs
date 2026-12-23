@@ -1,9 +1,5 @@
-//! Markdown blocks drawn in the message style. The data types are plain (no gpui): the parser in
-//! `clerse-ui` produces them, the gallery builds samples by hand, and [`markdown`] draws them.
-//!
-//! Limits (gpui 0.2.2): a `TextRun` cannot change the font size, so headings are their own blocks;
-//! Geist has no italic face bundled and gpui does not synthesize a slant, so italic text is drawn
-//! upright in `TEXT_SECONDARY`; links are underlined but not clickable.
+//! Markdown blocks in the message style. The data types hold no gpui types: the parser in
+//! `clerse-ui` makes them. Links are underlined but not clickable.
 
 use super::md_table::md_table;
 use super::*;
@@ -16,7 +12,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// A run of text with one style. `link` is the destination, if the run is inside a link.
+/// `link`: its destination.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Inline {
     pub text: String,
@@ -54,14 +50,13 @@ impl Inline {
         self.link = Some(url.into());
         self
     }
-    /// Same style, so two neighbours can be one run.
     pub fn same_style(&self, o: &Inline) -> bool {
         (self.bold, self.italic, self.strike, self.code, &self.link)
             == (o.bold, o.italic, o.strike, o.code, &o.link)
     }
 }
 
-/// One list item: `task` is `Some(checked)` for `- [ ]` / `- [x]`.
+/// `task`: `Some(checked)` for `- [ ]` / `- [x]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ListItem {
     pub task: Option<bool>,
@@ -136,17 +131,12 @@ pub fn block_bytes(b: &Block) -> usize {
     }
 }
 
-/// Heading sizes relative to the body size (h4 and deeper are bold body text).
 pub const MD_H1: f32 = 1.45;
 pub const MD_H2: f32 = 1.22;
 pub const MD_H3: f32 = 1.08;
-/// Gap between blocks, in body sizes (a bit under half a line).
 pub const MD_BLOCK_GAP: f32 = 0.6;
-/// Extra space above a heading that is not the first block.
 pub const MD_HEADING_TOP: f32 = 0.5;
-/// Gap between list items.
 pub const MD_ITEM_GAP: f32 = 0.2;
-/// Code text size relative to the body size.
 pub const MD_CODE: f32 = 0.9;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -159,7 +149,6 @@ struct Ctx {
 }
 
 impl Ctx {
-    /// That of a part of these blocks, which is the `last` or not.
     fn at_end(self, last: bool) -> Self {
         Ctx {
             growing: self.growing && last,
@@ -168,9 +157,9 @@ impl Ctx {
     }
 }
 
-/// Which of a long text's top-level blocks are built: `shown`; the blocks before it are one blank
-/// box `above` px tall and those after it one `below` px tall (screen px, gaps included), so the
-/// text keeps its height while only what is near the view is laid out and painted.
+/// Which of a long text's top-level blocks are built. Those before `shown` are one blank box
+/// `above` px tall, those after it one `below` px tall (screen px, gaps included), so that the text
+/// keeps its height.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockSpan {
     pub shown: Range<usize>,
@@ -183,11 +172,8 @@ pub struct BlockSpan {
 /// Told the height (screen px, not rounded) of top-level block `i` in each frame it is in.
 pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 
-/// Markdown blocks at a base text size. `.color()` / `.line()` as on [`Prose`]; `.fade()` fades
-/// in the newest text of a reply still being revealed (its last block); `.id()` must differ
-/// between two messages that are siblings (code blocks keep their scroll position under it).
-/// `.span()` / `.on_block_height()`: build only some top-level blocks, and learn the heights of
-/// those built (a long reply in a scroll list).
+/// `.id()` must differ between two messages that are siblings: code blocks keep their scroll
+/// position under it.
 #[derive(IntoElement)]
 pub struct Markdown {
     blocks: Arc<[Block]>,
@@ -200,19 +186,16 @@ pub struct Markdown {
     kept: Option<Kept>,
 }
 
-/// Which top-level blocks keep their paint from frame to frame ([`Markdown::kept`]).
 #[derive(Clone, Copy)]
 struct Kept {
     within: f32,
     growing: bool,
 }
 
-/// All that a kept block is drawn from.
 struct BlockShows {
     blocks: Arc<[Block]>,
     i: usize,
     cx: Ctx,
-    /// Of the whole text.
     path: SharedString,
 }
 
@@ -228,7 +211,6 @@ pub fn markdown(blocks: &[Block], size: f32) -> Markdown {
     markdown_arc(Arc::from(blocks), size)
 }
 
-/// Like [`markdown`], taking shared blocks without cloning them on every frame.
 pub fn markdown_arc(blocks: Arc<[Block]>, size: f32) -> Markdown {
     Markdown {
         blocks,
@@ -256,7 +238,6 @@ impl Markdown {
         self.cx.line = l;
         self
     }
-    /// Fade in the newest text (see [`Fade`]); `None`: all of it at full opacity.
     pub fn fade(mut self, f: Option<Fade>) -> Self {
         self.fade = f;
         self
@@ -265,27 +246,23 @@ impl Markdown {
         self.id = id.into();
         self
     }
-    /// Build only `span`'s blocks (`None`: all of them).
+    /// `None`: all of them.
     pub fn span(mut self, span: Option<BlockSpan>) -> Self {
         self.span = span;
         self
     }
-    /// Report each built top-level block's laid-out height.
     pub fn on_block_height(mut self, f: BlockSeen) -> Self {
         self.seen = Some(f);
         self
     }
-    /// Keep what each top-level block painted, and draw it anew only when the block, its style or
-    /// its width differs ([`gpui::kept`]). `within`: a width (design px) the text's follows from.
-    /// `growing`: not the last block, whose text changes all the time; nor is one kept that
-    /// fades or has a trail.
+    /// Keeps what each top-level block painted ([`gpui::kept`]). `within`: a width (design px) the
+    /// text's follows from. `growing`: the last block is not kept, its text changes all the time.
     pub fn kept(mut self, within: f32, growing: bool) -> Self {
         self.kept = Some(Kept { within, growing });
         self
     }
-    /// An element after the last word (see [`Trail`]): at the end of the last block when that is
-    /// a paragraph, else on a line of its own under it. Not drawn while the last block is not
-    /// built (`.span()`).
+    /// An element after the last word: at the end of the last block when that is a paragraph, else
+    /// on a line of its own under it.
     pub fn trail(mut self, t: Option<Trail>) -> Self {
         self.trail = t;
         self
@@ -313,7 +290,6 @@ impl RenderOnce for Markdown {
             let mut el = gpui::kept(("block", i), within, shows, kept_block);
             let last = i + 1 == blocks.len();
             let keeps = (self.kept).is_some_and(|kept| !last || !(kept.growing || changing));
-            // One that does not show paints nothing to keep.
             if !keeps || !shown {
                 el = el.instead(draw());
             }
@@ -347,13 +323,10 @@ impl RenderOnce for Markdown {
                 &place,
             )
         };
-        // Like `Prose`, the text stops short of the column's right edge.
         div().id(self.id.clone()).w_full().pr(u(3.)).child(column)
     }
 }
 
-/// Block `i` as it is to stand in its column, where it is `shown` or only measured: kept, or
-/// drawn by the function; its height is told ([`Markdown::on_block_height`]).
 type Place<'a> = &'a dyn Fn(usize, bool, &mut dyn FnMut() -> AnyElement) -> AnyElement;
 
 fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
@@ -362,7 +335,6 @@ fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
     block(b, shows.cx, None, shows.i == 0, &path, None)
 }
 
-/// The top-level column with only `span`'s blocks built (`place` says how), the rest as two blank boxes. Same gaps as [`blocks`], so the same height.
 fn spanned(
     bs: &[Block],
     cx: Ctx,
@@ -407,10 +379,7 @@ fn spanned(
         .children((shown.start > 0).then(|| blank(span.above)))
         .children(built)
         .children((shown.end < bs.len()).then(|| blank(span.below)))
-        // As wide as the column, and in no one's way: no room taken, nothing drawn or clicked.
         .children((!beside.is_empty()).then(|| {
-            // A column as this one: in a plain box the blocks' margins would collapse, and
-            // without the gaps their heights would round otherwise.
             let column = (div().absolute().top_0().left_0().w_full())
                 .flex()
                 .flex_col()
@@ -423,13 +392,10 @@ fn spanned(
         }))
 }
 
-/// A column of blocks. `fade` goes to the last block; the ones before it are kept as drawn, so what
-/// still faded there is full when the next one begins.
 fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
     blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None, &|_, _, draw| draw())
 }
 
-/// [`blocks`] with `gap` between them; `trail` goes after the last one.
 fn blocks_gap(
     bs: &[Block],
     cx: Ctx,
@@ -468,7 +434,6 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .inlines(inlines)
 }
 
-/// Block `b`, with `trail` after its last word (a paragraph) or on a line under it (any other).
 fn block(
     b: &Block,
     cx: Ctx,
@@ -514,7 +479,6 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             };
             let top = if first { 0. } else { cx.size * MD_HEADING_TOP };
             div()
-                // Padding: a kept block has the room above it in it.
                 .pt(u(top))
                 .child(
                     prose_of(inlines, Ctx { color: TEXT, ..cx }, cx.size * k)
@@ -566,7 +530,6 @@ fn list(
 ) -> Div {
     let lh = cx.size * cx.line;
     let end = start.saturating_add(items.len() as u64);
-    // Numbers are right-aligned in a box as wide as the widest one.
     let digits = end.to_string().len() as f32;
     let marker_w = if ordered {
         cx.size * (0.62 * digits + 0.5)
@@ -579,7 +542,6 @@ fn list(
         .flex_col()
         .gap(u(cx.size * MD_ITEM_GAP))
         .children(items.iter().enumerate().map(|(i, it)| {
-            // Each item's words fade on while the next ones come.
             let after = || items[i + 1..].iter().map(|i| text_bytes(&i.blocks)).sum();
             let fade = fade.and_then(|f| f.before(after()));
             let mark = || {
@@ -600,7 +562,6 @@ fn list(
                         "{}.",
                         start.saturating_add(i as u64)
                     ))),
-                // The dot alone, in the middle of that box: a long list is laid out often.
                 (None, false) => {
                     let dot = cx.size * 0.3;
                     div()
@@ -623,7 +584,6 @@ fn list(
         }))
 }
 
-/// Task-list box, a little smaller than a line: filled with a check when done, else an outline.
 pub(super) fn task_box(done: bool, size: f32) -> Div {
     let b = div()
         .size(u(size * 0.95))
@@ -640,7 +600,6 @@ pub(super) fn task_box(done: bool, size: f32) -> Div {
     }
 }
 
-/// Fenced code: raised, rounded, language label on top, long lines scroll inside the block.
 fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement {
     let pad = cx.size * 0.85;
     let label = lang.filter(|l| !l.is_empty()).map(|l| {

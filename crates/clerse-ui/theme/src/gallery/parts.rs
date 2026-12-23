@@ -1,10 +1,6 @@
-//! Gallery page 3: the shared canvas pieces (C0). Open with `clerse --fixture gallery-parts`.
-
 use super::*;
 use gpui::{Bounds, point, size};
 
-/// A stand-in window body: the chat's fill and hairline, so pieces that attach to a window edge
-/// have something to attach to.
 fn mock_window(r: R) -> Div {
     at(r)
         .bg(color(WINDOW))
@@ -13,8 +9,6 @@ fn mock_window(r: R) -> Div {
         .rounded(u(12.))
 }
 
-/// A waiting section at `r` (design px) with its chat, the zones its handles take outlined, its
-/// fold dash, its name being edited, and a landing box over the chat's right half.
 fn section_demo(r: R) -> Div {
     let rect = Bounds::new(point(r.0, r.1), size(r.2, r.3));
     let zones = (HandleSpec::SECTION.rects(rect).into_iter()).map(|(_, b)| {
@@ -44,11 +38,9 @@ fn section_demo(r: R) -> Div {
             ),
         )
         .children(zones)
-        // A tile held over the chat's right half: where it would land.
         .child(at((r.0 + r.2 / 2., r.1 + 12., r.2 / 2. - 14., r.3 - 26.)).child(landing_box()))
 }
 
-/// A chat that stands alone in its section: the high tab with title, state and time.
 fn alone_demo(r: R) -> Div {
     at(r)
         .child(section_frame("Parser", SectionState::Working, (r.2, r.3)).plain(true))
@@ -62,8 +54,6 @@ fn alone_demo(r: R) -> Div {
         )
 }
 
-/// Three Views windows that share a place: the second shows, the third holds cards of the
-/// selected window.
 fn views_stack_demo() -> impl IntoElement {
     let tab = |id, label: &'static str, shown, own| RowTab {
         id,
@@ -80,8 +70,6 @@ fn views_stack_demo() -> impl IntoElement {
     ])
 }
 
-/// An agents window: a row of tabs as the head of a window, one for each state an agent can be in.
-/// `few`: one agent, whose tab stands alone in the row.
 fn tab_row_demo(few: bool) -> impl IntoElement {
     let tab = |id, label: &'static str, mark, shown| RowTab {
         id,
@@ -124,7 +112,6 @@ fn tab_row_demo(few: bool) -> impl IntoElement {
         .child(div())
 }
 
-/// The list of a chat's agents, with one of each state, and two started by another one.
 fn side_list_demo() -> Div {
     let row = |depth, mark, name: &str, now: &str, on| SideRow {
         depth,
@@ -154,7 +141,6 @@ fn side_list_demo() -> Div {
     side_list(words, rows, |_, _, _| {})
 }
 
-/// The chips of a head: at rest, one runs, one wants the user, its list is open.
 fn side_chips_demo() -> Div {
     let chip = |i: usize, text: &str, hot, running, open| {
         let c = SideChip {
@@ -176,7 +162,6 @@ fn side_chips_demo() -> Div {
         .child(chip(3, "3 agents", false, true, true))
 }
 
-/// What stands under an agent's tab.
 fn side_facts_demo() -> Div {
     side_facts(SideFacts {
         task: s("Draft timeout tests"),
@@ -192,7 +177,6 @@ fn side_facts_demo() -> Div {
     })
 }
 
-/// A Views list in the left popup shell on a chat at `chat` (design px).
 fn left_popup_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
     let (top, max_h) = left_popup_place(c);
@@ -229,7 +213,6 @@ fn left_popup_demo(chat: R) -> Div {
     )
 }
 
-/// The btw history list (three rows, the middle one open and with a branch) in the left popup.
 fn btw_list_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
     let (top, max_h) = left_popup_place(c);
@@ -284,8 +267,6 @@ fn btw_list_demo(chat: R) -> Div {
     )
 }
 
-/// The tool panel (three reads and an edited file) on the chat's left edge, and the same panel inside a chat in
-/// full screen.
 fn tools_panel_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
     let (top, max_h) = left_popup_place(c);
@@ -333,7 +314,6 @@ fn tools_panel_demo(chat: R) -> Div {
     )
 }
 
-/// The tool panel over a chat in full screen: inside it, 14 px from its left edge.
 fn tools_panel_inside_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
     let (top, max_h) = left_popup_place(c);
@@ -365,7 +345,6 @@ fn tools_panel_inside_demo(chat: R) -> Div {
     )
 }
 
-/// The arc fan open on a chat at `chat` (design px): Views (lit) and btw history (with a count).
 fn fan_demo(chat: R) -> Div {
     let b = |id: &str, i: Icon, lit: bool, badge: Option<usize>| RoundButton {
         id: s(id),
@@ -391,8 +370,6 @@ fn fan_demo(chat: R) -> Div {
     )
 }
 
-/// A `/` menu bulging out of a composer at `comp` (design px): 8 commands (the last one
-/// terminal-only, dimmed), the cursor on the 7th, so the list has scrolled one row.
 fn suggest_demo(comp: R) -> Div {
     let c = Bounds::new(point(comp.0, comp.1), size(comp.2, comp.3));
     let names = [
@@ -433,7 +410,6 @@ fn suggest_demo(comp: R) -> Div {
         )))
 }
 
-/// The list box with a message instead of rows (`.csug-msg`), over a composer at `comp`.
 fn suggest_message_demo(comp: R) -> Div {
     let c = Bounds::new(point(comp.0, comp.1), size(comp.2, comp.3));
     let text = "/vim is not supported in Clerse (it only works in the terminal)";
@@ -446,8 +422,6 @@ fn suggest_message_demo(comp: R) -> Div {
         .child(at((o.x, o.y, 0., 0.)).child(suggest_message(g, text, false, "gallery-suggest-msg")))
 }
 
-/// Counters: the chat's own line of two (prev disabled), the middle of three, the last, whose
-/// number drags. And the message of a branch that is not sent yet.
 fn attempts_demo() -> Div {
     let pill = |id: &str, index, count, grab: Option<CountGrab>| {
         let a = Attempts {
@@ -469,7 +443,6 @@ fn attempts_demo() -> Div {
         .child((div().flex().justify_end()).child(bubble_unsent(unsent)))
 }
 
-/// The files of a sent message over its text: a picture's kept place, a file.
 fn sent_files_demo() -> Div {
     let files = [
         sent_picture(s("shot.png"), None, (120., 72.)).into_any_element(),
@@ -479,8 +452,6 @@ fn sent_files_demo() -> Div {
     bubble_fit(said, 14., None)
 }
 
-/// Retry / edit / copy / branch under a stand-in bubble (copy just used: its tick), reply actions
-/// (copy / hide / edit), and the bubble's edit form around a stand-in editor.
 fn message_actions_demo() -> Div {
     let bubble = bubble_with(text(14., TEXT).child("Add retries to the client"), 14.);
     let editor = text(14., TEXT)
@@ -510,8 +481,6 @@ fn message_actions_demo() -> Div {
         ))
 }
 
-/// The model picker on its second account, the cursor in the levels: the shown account has fewer
-/// models than the first, so its column ends in blanks.
 fn model_picker_demo() -> impl IntoElement {
     let account = |look, name: &'static str, models: &[&'static str]| PickerAccount {
         look,
@@ -544,7 +513,6 @@ fn model_picker_demo() -> impl IntoElement {
     model_picker(text(TYPE_LABEL, TEXT).child("Opus 5.5"), Some(view), None)
 }
 
-/// The mode pill: auto quiet, bypass = approvals off.
 fn mode_pills_demo() -> Div {
     let pill = |m: &'static str, tone| {
         mode_pill(
@@ -563,7 +531,6 @@ fn mode_pills_demo() -> Div {
         .child(pill("bypass", PillTone::ApprovalsOff))
 }
 
-/// The description row, and the field with its bar (a stand-in for the editor).
 fn about_demo() -> impl IntoElement {
     let field = div()
         .h(u(about_field_min_h()))
@@ -583,9 +550,6 @@ fn about_demo() -> impl IntoElement {
         ))
 }
 
-/// A background command: the head of its window while it runs and once it failed, the button back to
-/// the end of its output, the quiet lines about one that ended, the line where another account goes
-/// on, and a question over everything.
 fn shells_demo() -> impl IntoElement {
     let facts = |mark, state, time, stop: bool| {
         let stop = stop.then(|| quiet_button("gallery-stop", "Stop", SIDE_NOTE).into_any_element());

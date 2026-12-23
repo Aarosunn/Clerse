@@ -1,11 +1,10 @@
 //! A value on its way somewhere that can change its mind: a CSS `transition` for state that
-//! outlives its element. Pure (time comes from the caller), `Copy`, and nothing is allocated.
+//! outlives its element. Time comes from the caller.
 
 use super::{Ease, Motion, disabled, ease_css};
 use gpui::{Hsla, Rgba};
 use std::time::Duration;
 
-/// What a [`Tween`] can carry.
 pub trait Mix: Copy + PartialEq {
     /// `self` at `e` 0, `to` at `e` 1; a spring's `e` runs past 1.
     fn mix(self, to: Self, e: f32) -> Self;
@@ -17,14 +16,13 @@ impl Mix for f32 {
     }
 }
 
-/// A position, a size, a rect (`[x, y, w, h]`).
 impl<const N: usize> Mix for [f32; N] {
     fn mix(self, to: Self, e: f32) -> Self {
         std::array::from_fn(|i| self[i].mix(to[i], e))
     }
 }
 
-/// As CSS mixes colours: in sRGB with the alpha multiplied in, so a colour that comes out of
+/// As CSS mixes colours: in sRGB with the alpha multiplied in, so that a colour out of
 /// `transparent` does not pass through grey.
 impl Mix for Rgba {
     fn mix(self, to: Self, e: f32) -> Self {
@@ -48,14 +46,13 @@ impl Mix for Hsla {
     }
 }
 
-/// The owner asks for a frame while [`Tween::running`], and for none after: nothing redraws at
-/// rest.
+/// The owner asks for a frame while [`Tween::running`], and for none after.
 #[derive(Clone, Copy, Debug)]
 pub struct Tween<T = f32> {
     from: T,
     to: T,
-    /// Where turning back would go, and how much of a full run this one is: a transition
-    /// turned round half way takes half the time back (CSS Transitions, "reversing").
+    /// Where turning back would go, and how much of a full run this one is: a transition turned
+    /// round half way takes half the time back (CSS Transitions, "reversing").
     back: T,
     share: f32,
     start_ms: f64,
@@ -64,7 +61,6 @@ pub struct Tween<T = f32> {
 }
 
 impl<T: Mix> Tween<T> {
-    /// At rest at `value`.
     pub fn at_rest(value: T) -> Self {
         Tween {
             from: value,
@@ -77,8 +73,8 @@ impl<T: Mix> Tween<T> {
         }
     }
 
-    /// Head for `to` as `m` says, from wherever it is at `now_ms`; with motion off it is there.
-    /// The same target again changes nothing, so it can be called every frame.
+    /// Heads for `to` from wherever it is at `now_ms`; with motion off it is there. The same target
+    /// again changes nothing.
     pub fn go(&mut self, to: T, now_ms: f64, m: Motion) {
         if disabled() {
             *self = Self::at_rest(to);
@@ -87,7 +83,7 @@ impl<T: Mix> Tween<T> {
         }
     }
 
-    /// [`Tween::go`] over a bare duration and curve, whatever the motion setting says.
+    /// [`Tween::go`] whatever the motion setting says.
     pub fn head_for(&mut self, to: T, now_ms: f64, d: Duration, ease: Ease) {
         let ms = d.as_millis() as u64;
         self.retarget(

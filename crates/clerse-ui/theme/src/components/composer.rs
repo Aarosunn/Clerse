@@ -1,5 +1,3 @@
-//! The reply composer: full (selected window) and compact (every other window).
-
 use super::model_picker::LONG_NAME;
 use super::*;
 use crate::icons::{Icon, icon};
@@ -11,7 +9,6 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-/// The status line's text: what happened, after a red "error" when it is one.
 pub fn status_words(status: &str, error: bool) -> StyledText {
     let lead = if error { "error  " } else { "" };
     StyledText::new(format!("{lead}{status}")).with_highlights([(
@@ -23,12 +20,6 @@ pub fn status_words(status: &str, error: bool) -> StyledText {
     )])
 }
 
-/// The room right of the branch tab with `words` at its right edge, on one line that ends in "…"
-/// when it does not fit (UX page `#demo-status`).
-///
-/// The text is out of flow, so it is first measured at the room's final width: gpui keeps the
-/// first measurement of a nowrap text, and in flow that one comes before the row is shared out
-/// (no limit, or the whole row), which clips the text instead of ending it in "…".
 pub fn composer_status(words: StyledText) -> Div {
     div()
         .debug_selector(|| "composer-status".into())
@@ -49,42 +40,26 @@ pub fn composer_status(words: StyledText) -> Div {
         )
 }
 
-/// Line height of the status line, in text sizes.
 const STATUS_LINE: f32 = 1.25;
 
-/// A model and its effort of so many letters fit in the narrowest chat.
 const ROOMY_NAME: usize = 12;
 
-/// Words with more letters may be cut in a narrow chat: the pointer on them shows them whole.
 const LONG_STATUS: usize = 30;
 
-/// What a click on the full composer asks for. Only drawn controls report; the caller decides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComposerHit {
     Send,
-    /// The stop square that replaces send while a turn runs.
     Stop,
-    /// "edit" on the queue tray: take the held text back into the box.
     QueueEdit,
-    /// The tray's x: drop the held text.
     QueueClear,
-    /// The x on attachment chip `i`: remove it.
     Chip(usize),
-    /// The `+` (attach menu).
     Attach,
-    /// The model label (model picker).
     Model,
-    /// The context meter (context breakdown panel).
     Context,
-    /// A row of the open popover.
     Pick(usize),
-    /// A row of the open model picker.
     Picker(PickAt),
-    /// The pointer came onto a row of the open model picker.
     PickerHover(PickAt),
-    /// A click outside the open popover or picker.
     Dismiss,
-    /// Row `i` of the suggestion list (the `/` menu).
     Suggest(usize),
     /// A press on a control of the box, before its click: nothing else may take the press.
     Press,
@@ -92,24 +67,19 @@ pub enum ComposerHit {
     Type,
 }
 
-/// Which control the open popover hangs from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComposerMenu {
     Attach,
     Context,
 }
 
-/// What an attachment chip shows before its name.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChipMark {
-    /// The file icon.
     File,
-    /// The picture's thumbnail (square); the image icon while it is not there (still being made,
-    /// or a picture that cannot be drawn).
+    /// `None`: no thumbnail yet, or a picture that cannot be drawn.
     Picture(Option<Arc<RenderImage>>),
 }
 
-/// One attachment chip.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileChip {
     pub name: SharedString,
@@ -118,35 +88,23 @@ pub struct FileChip {
 
 pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
 
-/// Everything the full composer shows besides its text area. All fields are required: no sample
-/// data lives in the component.
 pub struct FullComposer {
-    /// The window's fill, behind the status words: the messages scroll under them.
     pub fill: u32,
-    /// Branch named on the tab.
     pub branch: SharedString,
-    /// Input mode ("normal", "insert", "request", "add-project"): drawn as one letter, see
-    /// [`mode_tag`].
+    /// "normal", "insert", "request" or "add-project".
     pub mode: SharedString,
     pub context: ContextMeter,
-    /// Model picker label.
     pub model: SharedString,
-    /// The effort level shown dim beside the model name ("High", UX `.ceff`); empty: none.
     pub effort: SharedString,
-    /// There is something to stop: the send button is a stop square.
     pub busy: bool,
-    /// A turn of this chat is running.
     pub turn: bool,
-    /// How many agents of this chat work: a Stop ends them too, and the stop square says so.
     pub agents: usize,
-    /// The colour is at a Views window: the send button is grey (UX `data-sel="view"`).
+    /// The selection is at a Views window.
     pub quiet: bool,
-    /// Status line on the mode-tag row (live data: "streaming…", errors). `true` = error.
+    /// `true`: an error.
     pub status: Option<(SharedString, bool)>,
 }
 
-/// Composer. `text_area` is a slot: pass the placeholder text in the gallery, a live text input
-/// later. Build with [`Composer::full`] or [`Composer::compact`].
 #[derive(IntoElement)]
 pub struct Composer {
     text_area: AnyElement,
@@ -164,7 +122,6 @@ pub struct Composer {
     off: bool,
 }
 
-/// What the box says about the next message, above its text (page `.ccue`: 12 px, 1.4, wraps).
 pub fn composer_cue(words: impl Into<SharedString>) -> Div {
     text(TYPE_META, TEXT_SECONDARY)
         .line_height(gpui::relative(1.4))
@@ -174,7 +131,6 @@ pub fn composer_cue(words: impl Into<SharedString>) -> Div {
 }
 
 impl Composer {
-    /// Branch tab, text area, then mode tag, `+`, context meter, model picker, send.
     pub fn full(text_area: impl IntoElement, state: FullComposer) -> Self {
         Composer {
             text_area: text_area.into_any_element(),
@@ -192,20 +148,16 @@ impl Composer {
             off: false,
         }
     }
-    /// The box of a chat with nothing in it yet (UX page `.cwin.empty .ccomposer`): a card with
-    /// all four corners round, more padding and a shadow, and no branch tab (full only). `grown`:
-    /// how far its corners and padding are on their way from a thread's box, 0..1 (1: at rest).
+    /// The box of a chat with nothing in it yet. `grown`: how far it is from a thread's box, 0..1
+    /// (1: at rest).
     pub fn empty(mut self, grown: f32) -> Self {
         self.empty = Some(grown);
         self
     }
-    /// The box of a window nobody types in (UX page `.ccomposer.off`): words and controls at half
-    /// strength, a "no" pointer, and no clicks (full only).
     pub fn off(mut self) -> Self {
         self.off = true;
         self
     }
-    /// One reply box with a send button.
     pub fn compact(text_area: impl IntoElement) -> Self {
         Composer {
             text_area: text_area.into_any_element(),
@@ -223,59 +175,47 @@ impl Composer {
             off: false,
         }
     }
-    /// Compact reply box at main-thread size: 50 px tall, body type, 32 px send (front window of
-    /// a stack, canvas-2).
     pub fn large(mut self) -> Self {
         self.large = true;
         self
     }
-    /// Clicks on send, `+`, the model label and the open popover (full only).
     pub fn on_hit(mut self, f: impl Fn(ComposerHit, &mut Window, &mut App) + 'static) -> Self {
         self.on_hit = Some(Rc::new(f));
         self
     }
-    /// Messages held while a turn runs: a tray fused to the top of the box (full only), one
-    /// line per paragraph, three at most then "+N more".
     pub fn queue(mut self, paragraphs: Vec<SharedString>) -> Self {
         self.queue = paragraphs;
         self
     }
-    /// Chips above the text box (full only): what the next message carries, each with an x.
     pub fn chips(mut self, chips: Vec<FileChip>) -> Self {
         self.chips = chips;
         self
     }
-    /// An open popover under `at` (full only): its rows and cursor row.
     pub fn menu(mut self, at: ComposerMenu, rows: Vec<PopoverRow>, cursor: Option<usize>) -> Self {
         self.menu = Some((at, rows, cursor));
         self
     }
-    /// The open model picker (full only).
     pub fn picker(mut self, view: Option<PickerView>) -> Self {
         self.picker = view;
         self
     }
-    /// Proportional segments for the Context popover bar (M61).
-    /// The context panel's numbers; it opens when the open menu is [`ComposerMenu::Context`].
+    /// Shown while the open menu is [`ComposerMenu::Context`].
     pub fn context(mut self, data: ContextData) -> Self {
         self.context = Some(data);
         self
     }
-    /// Cache-reset cue shown above the text area after a model/effort change until next send (M63).
     pub fn cue(mut self, cue: Option<SharedString>) -> Self {
         self.cue = cue;
         self
     }
-    /// The suggestion list ([`super::suggest_list`] or [`super::suggest_message`]) bulging out
-    /// of the box's top edge (full only): `at` is its origin in design px from the box's top
-    /// left, i.e. [`super::SuggestGeom::origin`] of a geometry made for a box at (0, 0).
+    /// `at`: its origin in design px from the box's top left, [`super::SuggestGeom::origin`] of a
+    /// box at (0, 0).
     pub fn suggest(mut self, list: AnyElement, at: Point<f32>) -> Self {
         self.suggest = Some((list, at));
         self
     }
 }
 
-/// A press on `d` is told as `hit`, and to nothing under it.
 fn on_press<E: InteractiveElement>(d: E, hit: ComposerHit, on: &HitHandler) -> E {
     let on = on.clone();
     d.on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
@@ -284,7 +224,6 @@ fn on_press<E: InteractiveElement>(d: E, hit: ComposerHit, on: &HitHandler) -> E
     })
 }
 
-/// `d` reports `hit` when clicked (pointer cursor too); without a handler it stays a plain div.
 fn clickable(
     d: Div,
     id: &'static str,
@@ -295,7 +234,6 @@ fn clickable(
     clickable_tip(d, id, hit, on, hover, None)
 }
 
-/// [`clickable`] with a hover tooltip (the page's `title`).
 fn clickable_tip(
     d: Div,
     id: &'static str,
@@ -319,8 +257,6 @@ fn clickable_tip(
     }
 }
 
-/// [`clickable`] that shrinks to .9 while the button is held (UX `.csend:active`): the box keeps
-/// its 34 px footprint and the face shrinks inside it.
 fn pressable(
     d: Div,
     id: &'static str,
@@ -351,12 +287,8 @@ fn pressable(
     }
 }
 
-/// How far the send button shrinks while pressed.
 const SEND_PRESS_SCALE: f32 = 0.9;
 
-/// The full composer's send: brick, with a chunky cream arrow (owner's preview). The compact
-/// ones in unselected windows stay grey so only the window you are in has a coloured button.
-/// What a Stop ends beside the reply (`turn`), if anything.
 fn stop_tip(turn: bool, agents: usize) -> Option<String> {
     let s = if agents == 1 { "" } else { "s" };
     let what = if turn { "Stop, also ends" } else { "Stop" };
@@ -370,7 +302,6 @@ fn send_button_full(busy: bool, quiet: bool) -> Div {
         (BRICK, CREAM)
     };
     let mark = if busy {
-        // The stop square: the same brick button, a filled cream square for the arrow.
         div()
             .size(u(11.))
             .rounded(u(2.5))
@@ -390,8 +321,6 @@ fn send_button_full(busy: bool, quiet: bool) -> Div {
         .child(mark)
 }
 
-/// The attachment chips (UX page `.cchip`): a file icon or the picture's thumbnail, the name in
-/// mono, an x; wrapping.
 fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
     div()
         .flex()
@@ -427,7 +356,6 @@ fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
                         None => x.into_any_element(),
                     };
                     let glyph = |i| icon(i, u(11.), color(TEXT_PLACEHOLDER));
-                    // The picture's square is there from the start: its thumbnail moves nothing.
                     let (pad_left, mark) = match mark {
                         ChipMark::File => (8., glyph(Icon::File).into_any_element()),
                         ChipMark::Picture(thumb) => {
@@ -473,11 +401,9 @@ fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
         )
 }
 
-/// The queue tray's buttons' tooltips (UX `.cq-edit`, `.cq-x`).
 pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
 pub const QUEUE_REMOVE_TIP: &str = "Remove";
 
-/// The queue tray: "Queue", the held paragraphs (ellipsis, 3 lines then "+N more"), edit, x.
 fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
     let more = lines.len().saturating_sub(QUEUE_LINES);
     let rows = div()
@@ -535,8 +461,6 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
         |s| s.bg(color(RAISED_BUTTON_FILL)),
         Some(QUEUE_REMOVE_TIP.into()),
     );
-    // Cancels the box's padding: the tray spans the top edge, a hairline under it
-    // (`.cqueued { margin: -17px -18px -3px }`).
     let tray = div()
         .flex()
         .items_baseline()
@@ -567,25 +491,19 @@ fn queue_tray(lines: Vec<SharedString>, on: &Option<HitHandler>) -> AnyElement {
     )
 }
 
-/// The full box's padding (UX page `.play .ccomposer { padding: 17px 18px 14px }`) and the gap
-/// between its rows.
 const COMPOSER_PAD_X: f32 = 18.;
 const COMPOSER_PAD_TOP: f32 = 17.;
 const COMPOSER_PAD_BOTTOM: f32 = 14.;
 const COMPOSER_GAP: f32 = 15.;
 const COMPOSER_RADIUS: f32 = 14.;
-/// The same of the box of a chat with nothing in it (`.cwin.empty .ccomposer`).
 const EMPTY_PAD_X: f32 = 20.;
 const EMPTY_PAD_TOP: f32 = 18.;
 const EMPTY_PAD_BOTTOM: f32 = 15.;
 const EMPTY_RADIUS: f32 = 18.;
-/// From that box down to what went wrong.
 const EMPTY_STATUS_GAP: f32 = 12.;
-/// How much its padding adds to the box's height ([`Composer::empty`]).
 pub const EMPTY_COMPOSER_GROWTH: f32 =
     EMPTY_PAD_TOP + EMPTY_PAD_BOTTOM - COMPOSER_PAD_TOP - COMPOSER_PAD_BOTTOM;
 
-/// Tray lines shown before "+N more".
 const QUEUE_LINES: usize = 3;
 
 fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
@@ -600,16 +518,12 @@ fn send_button(size: f32, icon_size: f32, radius: f32) -> Div {
         .child(icon(Icon::ArrowUp, u(icon_size), color(TEXT_HINT)))
 }
 
-/// The mode as one letter in a fixed square (owner's preview): N quiet grey, I (typing: insert,
-/// and the add-workspace sheet) on the tab's brick, R (a request waits for an answer) orange.
-/// The full words are on the `?` sheet. Unknown modes read as N.
 fn mode_tag(mode: &str) -> Div {
     let (letter, fill, fg) = match mode {
         "insert" | "add-project" => ("I", ACCENT, MODE_INSERT_TEXT),
         "request" => ("R", MODE_REQUEST, MODE_REQUEST_TEXT),
         _ => ("N", CONTROL_FILL, TEXT_SECONDARY),
     };
-    // Geist Mono is bundled up to Medium: semibold resolves to the nearest face.
     mono(TYPE_MODE_TAG, fg)
         .font_weight(WEIGHT_SEMIBOLD)
         .flex_none()
@@ -622,23 +536,16 @@ fn mode_tag(mode: &str) -> Div {
         .child(letter)
 }
 
-/// How far past the meter's right edge the context panel reaches, and how far above the box it
-/// stands (design px; page `ctxPlace`: `right = meter - 40`, `bottom: 100% + 10px`).
 const CTX_FROM_METER: f32 = 40.;
 const CTX_ABOVE_BOX: f32 = 10.;
-/// The room between the box and the chat's foot, design px.
 pub const COMPOSER_BELOW: f32 = 16.;
 
-/// Where the composer's box and its context meter were when the view they are in was last
-/// rendered, shared with the probes.
 #[derive(Clone, Default)]
 struct Geo {
     boxed: Rc<Cell<Bounds<Pixels>>>,
-    /// How far the meter's right edge is from that of the row of controls.
     meter: Rc<Cell<Pixels>>,
 }
 
-/// Records how far its parent ends before `row` does.
 fn meter_probe(row: Rc<Cell<Bounds<Pixels>>>, cell: Rc<Cell<Pixels>>) -> impl IntoElement {
     let at = move |b: Bounds<Pixels>, _: &mut Window, _: &mut App| {
         cell.set(row.get().right() - b.right());
@@ -650,7 +557,6 @@ fn meter_probe(row: Rc<Cell<Bounds<Pixels>>>, cell: Rc<Cell<Pixels>>) -> impl In
     .size_full()
 }
 
-/// An invisible element filling its parent that records the parent's bounds into `cell`.
 fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
     gpui::canvas(move |b, _, _| cell.set(b), |_, _, _, _| {})
         .absolute()
@@ -659,7 +565,6 @@ fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
         .size_full()
 }
 
-/// All that the row over the box is drawn from: the branch tab and the status words.
 #[derive(PartialEq)]
 struct Head {
     fill: u32,
@@ -679,7 +584,6 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
         .items_center()
         .when(status.is_some(), |d| d.bg(color(shows.fill)))
         .child(tab)
-        // Right of the branch tab: the controls row has no room in a 510 px window.
         .children(status.map(|(s, err)| {
             composer_status(status_words(s, *err))
                 .id("composer-status-tip")
@@ -690,8 +594,6 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// All that the row of controls is drawn from. The handler and the cell are the same ones for as
-/// long as the box is there, so they are not compared.
 struct Controls {
     mode: SharedString,
     context: ContextMeter,
@@ -720,19 +622,13 @@ impl PartialEq for Controls {
     }
 }
 
-/// The mode, `+`, the context meter, the model and send; with the list of `+` (`attach`) or of the
-/// models (`picker`) if one is open.
 fn controls(
     st: &Controls,
     attach: Option<(Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
 ) -> Div {
-    // One flat row: the gaps are shrinkable spacers, so a narrow window (canvas-3) tightens
-    // them instead of pushing the send button out of the composer.
     let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
     let (off, on) = (st.off, st.on.clone());
-    // Hover fills sit in a padding that a negative margin cancels: the row's layout (and the
-    // resting pixels) stay as they were.
     let plus = clickable(
         div()
             .group("composer-attach")
@@ -752,7 +648,6 @@ fn controls(
         &on,
         |s| s.bg(color(hover_fill(PILL))),
     );
-    // The name gives way where the row is too short, never the send button after it.
     let name = text(TYPE_LABEL, TEXT)
         .min_w_0()
         .debug_selector(|| "composer-model-name".into());
@@ -771,7 +666,6 @@ fn controls(
             ),
     };
     let whole = (st.model.chars().count() > LONG_NAME).then(|| st.model.clone());
-    // One that may shrink is laid out once more when its chat is dragged, so only where it matters.
     let gives_way = st.model.chars().count() + st.effort.chars().count() > ROOMY_NAME;
     let model = clickable_tip(
         div()
@@ -847,7 +741,6 @@ fn controls(
     let model = model_picker(model, picker, on.clone());
     let plus = match attach {
         Some((rows, cursor)) => {
-            // The rows carry a hint on the right: a little wider.
             let mut p = popover("composer-attach-menu", plus, rows, cursor)
                 .width(ATTACH_MENU_W)
                 .nudge(ATTACH_MENU_NUDGE.0, ATTACH_MENU_NUDGE.1);
@@ -871,7 +764,6 @@ fn controls(
         .id("composer-mode")
         .tooltip(text_tip(mode_tip))
         .child(mode_tag(&mode));
-    // `.play .crow { gap: 12px }`; the model label and the send button sit 4 and 6 px further.
     let row = Rc::new(Cell::new(Bounds::default()));
     div()
         .relative()
@@ -927,8 +819,6 @@ impl RenderOnce for Composer {
         let on = self.on_hit.filter(|_| !off);
         let typing = st.mode.as_ref() == "insert";
         let ctx_open = matches!(&self.menu, Some((ComposerMenu::Context, _, _)));
-        // Where the box and the meter were last drawn: the context panel stands above the box,
-        // 40 px past the meter's right edge (page `ctxPlace`).
         let geo = window
             .use_keyed_state("composer-geo", cx, |_, _| Geo::default())
             .read(cx)
@@ -939,20 +829,17 @@ impl RenderOnce for Composer {
         let grown = self.empty.unwrap_or(0.);
         let way = |from: f32, to: f32| from + (to - from) * grown;
         let pad_x = way(COMPOSER_PAD_X, EMPTY_PAD_X);
-        // The row of controls ends where the box's padding starts.
         let meter_right = box_at.right() - u(pad_x).to_pixels(rem).round() - geo.meter.get();
         let ctx_at = gpui::point(
             meter_right + u(CTX_FROM_METER).to_pixels(rem),
             box_at.top() - u(CTX_ABOVE_BOX).to_pixels(rem),
         );
-        // An empty chat's box stands in its middle: the panel may go down to the window's edge.
         let ctx_foot = match self.empty {
             Some(_) => window.viewport_size().height,
             None => box_at.bottom() + u(COMPOSER_BELOW).to_pixels(rem),
         };
         let attach = match self.menu {
             Some((ComposerMenu::Attach, rows, cursor)) => Some((rows, cursor)),
-            // The context panel is not a list: it is drawn after the box (below).
             Some((ComposerMenu::Context, ..)) | None => None,
         };
         let shows = Controls {
@@ -971,7 +858,6 @@ impl RenderOnce for Composer {
             on: on.clone(),
             meter: geo.meter.clone(),
         };
-        // An open list hangs from its button and is drawn with it, from what it shows.
         let opened = (attach.is_some() || self.picker.is_some())
             .then(|| controls(&shows, attach, self.picker).into_any_element());
         let mut controls = gpui::kept("composer-controls", gpui::px(0.), shows, |shows, _, _| {
@@ -983,14 +869,11 @@ impl RenderOnce for Composer {
         let empty = self.empty.is_some();
         let pad_top = way(COMPOSER_PAD_TOP, EMPTY_PAD_TOP);
         let pad_bottom = way(COMPOSER_PAD_BOTTOM, EMPTY_PAD_BOTTOM);
-        // The open suggestion list bulges over this edge: its status would poke out past the
-        // bulge's right join, so it hides until the list shuts.
         let head_shows = Head {
             fill: st.fill,
             branch: st.branch,
             status: st.status.filter(|_| !suggesting),
         };
-        // An empty chat's box has no row over it. What went wrong stands under it, out of the flow.
         let wrong = (head_shows.status.clone()).filter(|(_, error)| empty && *error);
         let wrong = wrong.map(|(s, _)| {
             let line = div().absolute().top(gpui::relative(1.)).left_0().right_0();
@@ -1014,7 +897,6 @@ impl RenderOnce for Composer {
                     .pb(u(pad_bottom))
                     .map(|d| {
                         if empty {
-                            // The branch tab stood on the top left corner: it was square.
                             let corners = d.rounded(u(way(COMPOSER_RADIUS, EMPTY_RADIUS)));
                             corners.rounded_tl(u(way(0., EMPTY_RADIUS))).shadow(vec![
                                 gpui::BoxShadow {
@@ -1042,9 +924,6 @@ impl RenderOnce for Composer {
                     .children(self.cue.map(composer_cue))
                     .child(
                         div()
-                            // Not shrinkable: where the layout sums this box from estimates (a
-                            // new chat's centred column), a text taller than this least height
-                            // made the box 8 px too tall.
                             .flex_none()
                             .min_h(u(21.))
                             .when(off, |d| d.opacity(COMPOSER_OFF_OPACITY))
@@ -1062,14 +941,9 @@ impl RenderOnce for Composer {
                             let h = h.clone();
                             popup = popup.on_close(move |w, cx| h(ComposerHit::Dismiss, w, cx));
                         }
-                        // Out of the column: as a part of it the panel, which stands elsewhere,
-                        // still took a gap, and the box grew by it.
                         div().absolute().child(popup)
                     }))
-                    // Last, so it draws over what is under the box's top edge.
                     .children(self.suggest.map(|(list, at)| {
-                        // Deferred: the window body clips its content, and the list stands
-                        // taller than the empty chat's box leaves room for.
                         div()
                             .absolute()
                             .left(u(at.x))

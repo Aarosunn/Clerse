@@ -1,12 +1,11 @@
-//! Curved outlines of the section view (UX page `drawSect`, `fitTab`): a section's box and its
-//! folder tab as one line, and the stretched tab of a tile. Both end their tab in the same long
-//! tail. Pure geometry in design px from the shape's top-left corner; painting scales it.
+//! Curved outlines of the section view, in design px from the shape's top-left corner; painting
+//! scales them.
 
 use super::*;
 use crate::tokens::{SECTION_RADIUS, SECTION_TAB};
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
 
-/// One piece of a [`CurvePath`]; the last point is where it ends.
+/// The last point is where it ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
     Line(P),
@@ -14,15 +13,14 @@ pub enum Curve {
     Cubic(P, P, P),
 }
 
-/// A closed path of lines and Bézier curves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CurvePath {
     pub start: P,
     pub curves: Vec<Curve>,
 }
 
-/// The one line round a section `w` x `h` and its folder tab, [`SECTION_TAB`] tall above the
-/// box: out of the top-left corner, the tab `tab_w` wide with its tail sloping into the top edge.
+/// The one line round a section `w` x `h` and its folder tab, which stands [`SECTION_TAB`] tall
+/// above the box.
 pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
     let (r, t) = (SECTION_RADIUS, -SECTION_TAB);
     let p = |x: f32, y: f32| point(x, y);
@@ -37,7 +35,6 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
                 p(tab_w - 41., t + 7.),
                 p(tab_w - 36., t + 16.),
             ),
-            // The tail's second half mirrors the first through its middle.
             Curve::Cubic(
                 p(tab_w - 31., t + 25.),
                 p(tab_w - 24., 0.),
@@ -57,10 +54,7 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
 /// right of the label (`WINDOW_TAB_TAIL`), down to where the label's letters end.
 const TAB_STRETCH: f32 = 1.7;
 
-/// The tab of a chat or branch that is no tile, `w` x `h` (UX page `.ctab-bg`: a 300 x 42 path
-/// stretched to the tab), reaching `cover` px further down. A long name stretches the curve no
-/// further than [`TAB_STRETCH`]: the label's room beside it stays the same, and the running time
-/// would hang over it.
+/// The tab of a chat or branch that is no tile, `w` x `h`, reaching `cover` px further down.
 pub fn window_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     let sx = (w / 300.).min(TAB_STRETCH);
     let p = |x: f32, y: f32| {
@@ -85,8 +79,8 @@ pub fn window_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     }
 }
 
-/// A tile's tab `w` x `h`, stretched up to the window's controls: its tail keeps its length
-/// whatever the width. It reaches `cover` px further down, over the body's top border.
+/// A tile's tab `w` x `h`: its tail keeps its length whatever the width. It reaches `cover` px
+/// further down.
 pub fn tile_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     let p = |x: f32, y: f32| point(x, y);
     CurvePath {
@@ -102,9 +96,7 @@ pub fn tile_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     }
 }
 
-/// A tab in a stack's row (UX `.ag-tabs .tf-t` + `.tf-curve`): a body `w` wide with a 6 px
-/// top-left corner, then the same curve [`card_tab_outline`] ends in, `tail` px long, out of the
-/// body from 1 px inside its right edge. It reaches `cover` px down over the frame's border.
+/// A body `w` wide, then a tail `tail` px long out of it. It reaches `cover` px further down.
 pub fn stack_tab_outline(w: f32, h: f32, tail: f32, cover: f32) -> CurvePath {
     let (sx, sy) = (tail / 36., h / 34.);
     let c = |x: f32, y: f32| point(w - 1. + x * sx, y * sy);
@@ -121,8 +113,6 @@ pub fn stack_tab_outline(w: f32, h: f32, tail: f32, cover: f32) -> CurvePath {
     }
 }
 
-/// A View card's tab in a `w` x `h` box (UX `.tf-t.on` + `.tf-curve`): a 6 px top-left corner,
-/// flat top, then the S-curve down to the card, drawn from the page's 36 x 34 path at 31 px wide.
 pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {
     let (sx, sy) = (31. / 36., h / 34.);
     let x0 = w - 30.4 * sx;
@@ -140,8 +130,7 @@ pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {
 }
 
 impl CurvePath {
-    /// The shape filled, or with a pen its line, from the top-left of `bounds`, `k` px per design
-    /// px. Its triangles are cut once.
+    /// `k`: px per design px. Without a pen: filled.
     fn kept(
         &self,
         pen: Option<Pixels>,
@@ -174,14 +163,14 @@ impl CurvePath {
     }
 }
 
-/// What a kept curve's triangles depend on: its outline, the scale, the pen (`None`: filled).
+/// The outline, the scale, the pen (`None`: filled).
 type CurveKey = (CurvePath, f32, Option<Pixels>);
 
 thread_local! {
     static CURVES: RefCell<Kept<CurveKey>> = const { RefCell::new(Kept::new()) };
 }
 
-/// Paint `shape` from the top-left of `bounds`, `k` px per design px: filled, then its line.
+/// `k`: px per design px. Filled, then its line.
 pub fn paint_curves(
     window: &mut Window,
     bounds: Bounds<Pixels>,
@@ -205,7 +194,6 @@ pub fn paint_curves(
 mod tests {
     use super::*;
 
-    /// UX page `drawSect` for a section 600 x 400 with a 200 px tab.
     #[test]
     fn a_sections_outline_is_the_pages_path() {
         let o = section_outline(600., 400., 200.);
@@ -233,7 +221,6 @@ mod tests {
         );
     }
 
-    /// UX page `.ctab-bg`: its 300 x 42 path, stretched both ways.
     #[test]
     fn a_windows_tab_is_the_pages_path_stretched() {
         let o = window_tab_outline(150., 84., 2.);
@@ -245,11 +232,8 @@ mod tests {
         assert_eq!(o.curves[5], Curve::Line(point(145., 86.)));
     }
 
-    /// The label ends [`WINDOW_TAB_TAIL`] before
-    /// the tab does; there the tab still has the height of its letters, however wide it is.
     #[test]
     fn a_long_names_tab_keeps_its_label_inside_the_curve() {
-        // The middle 16 px of the 42: a letter's top is 13 px down.
         let letters = 13.;
         for w in [200., 300., 500., 700., 1200.] {
             let o = window_tab_outline(w, 42., 2.);
@@ -273,12 +257,10 @@ mod tests {
             assert!(x >= w - crate::tokens::WINDOW_TAB_TAIL, "{w}: {x}");
             assert!(from.x < to.x && from.x > w / 2., "{w}");
         }
-        // Up to there it is the page's.
         let o = window_tab_outline(510., 42., 2.);
         assert_eq!(o.curves[2], Curve::Line(point(510. - 64. * 1.7, 0.)));
     }
 
-    /// The tail takes the same room in a narrow and a wide tile.
     #[test]
     fn a_tiles_tab_keeps_its_tail() {
         for w in [200., 900.] {

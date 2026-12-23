@@ -1,6 +1,5 @@
-//! Component library. Plain builders and `RenderOnce` structs; no entities, no state: everything a
-//! component shows comes in as an argument. All sizes go through [`tokens::u`] (rems) so components
-//! zoom with the canvas; `px()` appears only for 1 px hairlines. Colours and fonts come from `tokens`.
+//! Component library: plain builders and `RenderOnce` structs. Everything a component shows comes
+//! in as an argument. Sizes go through [`tokens::u`] (rems) so that they zoom with the canvas.
 
 mod about;
 mod agent_look;
@@ -107,10 +106,10 @@ pub use window::*;
 use crate::tokens::*;
 use gpui::{Div, FontWeight, Styled, div, relative};
 
-/// The height of a line of text, a multiple of its size.
+/// A multiple of the text's size.
 const LINE: f32 = 1.25;
 
-/// A div that lays out text in the UI font: `size` in design px, `c` a token colour.
+/// `size` in design px, `c` a token colour.
 pub fn text(size: f32, c: u32) -> Div {
     div()
         .font_family(ui_font())
@@ -120,12 +119,11 @@ pub fn text(size: f32, c: u32) -> Div {
         .whitespace_nowrap()
 }
 
-/// Like [`text`] in Geist Mono (paths, times, commands, keycaps, numbers-as-data).
+/// [`text`] in Geist Mono.
 pub fn mono(size: f32, c: u32) -> Div {
     text(size, c).font_family(mono_font())
 }
 
-/// [`text`] at a given weight.
 pub fn text_w(size: f32, c: u32, weight: FontWeight) -> Div {
     text(size, c).font_weight(weight)
 }

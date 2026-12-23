@@ -1,11 +1,6 @@
-//! C0: the suggestion list that bulges up out of the composer's top edge (artifact `.cpop.csug`,
-//! index.html 1047-1060): on the right, 34 px in from the composer's right edge, the box's own
-//! fill, 12 px top corners, concave 14 px joins left and right where it meets the composer; it
-//! rises out of the edge on open (`sugUp` .26 s) and sinks back on close (`sugDown` .16 s).
-//! Used by the `/` menu (C20b) and `@file` completion (C22u); rows come from the caller.
-//!
-//! Geometry is pure, in design px. The list scrolls by the caller's `scroll` offset (keyboard
-//! driven: [`suggest_scroll`] keeps the cursor row in view), so the element holds no state.
+//! The suggestion list that bulges out of the composer's top edge. The element holds no state: it
+//! scrolls by the caller's `scroll` ([`suggest_scroll`] keeps the cursor row in view). Geometry is
+//! in design px.
 
 use super::*;
 use crate::motion;
@@ -19,12 +14,10 @@ use gpui::{
 use std::ops::Range;
 use std::rc::Rc;
 
-/// Called with the index of the row picked with the pointer.
 pub type PickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// One suggestion: its text (mono), the byte range of it that matches what was typed (drawn in
-/// the accent, the artifact's `<b>`), and an optional note on the right (`<small>`). `dimmed`:
-/// a row that can't run here (the `/` menu's terminal-only commands, `.na`).
+/// `matched`: the byte range of the label that matches what was typed. `dimmed`: it cannot run
+/// here.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SuggestRow {
     pub label: SharedString,
@@ -33,8 +26,6 @@ pub struct SuggestRow {
     pub dimmed: bool,
 }
 
-/// The colour of a row's text outside its match: dimmed (`.na`) wins, then the cursor row's
-/// cream (`.on`), else the list's text colour. The match itself is always the accent.
 pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
     if dimmed {
         TEXT_HINT
@@ -45,32 +36,25 @@ pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
     }
 }
 
-/// The match range inside a `len`-byte label: clamped to it, and never reversed (a reversed
-/// range would draw text twice).
 fn match_in(matched: &Range<usize>, len: usize) -> Range<usize> {
     let start = matched.start.min(len);
     start..matched.end.clamp(start, len)
 }
 
-/// Where the list goes for a composer at `composer`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SuggestGeom {
-    /// The body (without the joins): its bottom on the composer's top edge.
+    /// Without the joins: its bottom is on the composer's top edge.
     pub body: Bounds<f32>,
-    /// Height of the rows' viewport (the body less its padding).
+    /// The body less its padding.
     pub list_h: f32,
     /// How many rows the viewport shows whole.
     pub visible: usize,
-    /// How many rows there are in all (scrolled through when more than `visible`).
+    /// How many rows there are in all.
     pub rows: usize,
-    /// A row's height.
     pub row_h: f32,
 }
 
-/// The list's geometry: `content_w` is the width its rows want (the caller measures or
-/// estimates it); the list is at least `SUGGEST_MIN_W` (that wins, as CSS `min-width` does),
-/// otherwise no wider than the composer less `SUGGEST_KEEP_LEFT`. `rows` rows of `row_h`, at
-/// most `max_rows` shown before it scrolls.
+/// `content_w`: what its rows want ([`suggest_content_w`]).
 pub fn suggest_geom(
     composer: Bounds<f32>,
     content_w: f32,
@@ -99,27 +83,24 @@ pub fn suggest_geom(
 }
 
 impl SuggestGeom {
-    /// Where the element [`suggest_list`] returns goes: the body's origin less the left join.
+    /// Where the element [`suggest_list`] returns goes.
     pub fn origin(&self) -> Point<f32> {
         point(self.body.origin.x - SUGGEST_JOIN, self.body.origin.y)
     }
 
-    /// The furthest the rows scroll: all rows' height less the viewport's (0 when they fit).
     pub fn max_scroll(&self) -> f32 {
         let all = self.rows as f32 * (self.row_h + SUGGEST_ROW_GAP) - SUGGEST_ROW_GAP;
         (all - self.list_h).max(0.)
     }
 }
 
-/// The list's outline (screen px, `k` px per design px) for a body at `body`.
+/// Screen px, `k` px per design px.
 pub fn suggest_outline(body: Bounds<f32>, k: f32) -> Outline {
     shapes::top_bulge(body, SUGGEST_RADIUS * k, SUGGEST_JOIN * k)
 }
 
-/// The scroll offset that shows row `cursor` whole, moving as little as possible from `scroll`
-/// (like `scrollIntoView({ block: "nearest" })`). A `scroll` left over from a longer list (the
-/// filter dropped rows) is first clamped to this list's range, so no blank space shows below
-/// its last row.
+/// The offset that shows row `cursor` whole, moving as little as possible from `scroll`. A `scroll`
+/// left over from a longer list is first brought into this list's range.
 pub fn suggest_scroll(cursor: usize, scroll: f32, g: &SuggestGeom) -> f32 {
     let scroll = scroll.clamp(0., g.max_scroll());
     let top = cursor as f32 * (g.row_h + SUGGEST_ROW_GAP);
@@ -133,9 +114,7 @@ pub fn suggest_scroll(cursor: usize, scroll: f32, g: &SuggestGeom) -> f32 {
     }
 }
 
-/// The half-open index range of rows in `0..g.rows` whose vertical bounds intersect the viewport
-/// `[scroll, scroll + g.list_h]`. At most `g.visible + 1` rows are returned, so [`suggest_list`]
-/// only builds and shapes the rows on screen.
+/// The rows that reach into the viewport: only those are built.
 pub fn suggest_visible_range(g: &SuggestGeom, scroll: f32) -> Range<usize> {
     if g.rows == 0 || g.list_h <= 0. {
         return 0..0;
@@ -150,9 +129,8 @@ pub fn suggest_visible_range(g: &SuggestGeom, scroll: f32) -> Range<usize> {
     first..end
 }
 
-/// The suggestion list for `g`: `rows`, the `cursor` row lit, scrolled by `scroll` design px.
-/// `key` keys the rise (or, with `closing`, the sink); a closing list stays drawn until the
-/// caller drops it after `motion::SUGGEST_OUT`. Place it at [`SuggestGeom::origin`].
+/// `key` keys the rise or, with `closing`, the sink; the caller drops a closing list after
+/// `motion::SUGGEST_OUT`. Place it at [`SuggestGeom::origin`].
 pub fn suggest_list(
     g: SuggestGeom,
     rows: &[SuggestRow],
@@ -181,9 +159,6 @@ pub fn suggest_list(
     bulge(g, list.into_any_element(), closing, key)
 }
 
-/// The width the rows of a list want (design px), for [`suggest_geom`]'s `content_w`: the
-/// widest row's label, the gap and its note (Geist Mono advances 0.6 em), its padding, and the
-/// list's own padding.
 pub fn suggest_content_w(rows: &[SuggestRow]) -> f32 {
     let mono_w = |t: &str, size: f32| t.chars().count() as f32 * size * 0.6;
     let (_, pr, _, pl) = SUGGEST_PAD;
@@ -194,13 +169,9 @@ pub fn suggest_content_w(rows: &[SuggestRow]) -> f32 {
     rows.iter().map(row).fold(0., f32::max) + pl + pr
 }
 
-/// Geometry of the list box showing `text` instead of rows (the artifact's `.csug-msg`, e.g.
-/// why a terminal-only command does not run): as wide as the text wants within the list's
-/// bounds, as many lines tall as it then wraps to.
 pub fn suggest_message_geom(composer: Bounds<f32>, text: &str) -> SuggestGeom {
     let (_, pr, _, pl) = SUGGEST_PAD;
     let (py, px_) = SUGGEST_MSG_PAD;
-    // The UI font's average advance is about 0.55 em.
     let text_w = text.chars().count() as f32 * SUGGEST_MSG_SIZE * 0.55;
     let one = suggest_geom(composer, text_w + 2. * px_ + pl + pr, 1, 0., 1);
     let room = (one.body.size.width - pl - pr - 2. * px_).max(1.);
@@ -209,8 +180,6 @@ pub fn suggest_message_geom(composer: Bounds<f32>, text: &str) -> SuggestGeom {
     suggest_geom(composer, one.body.size.width, 1, h, 1)
 }
 
-/// The list box with `text` in it, for [`suggest_message_geom`]'s `g`; rises and sinks like
-/// [`suggest_list`].
 pub fn suggest_message(
     g: SuggestGeom,
     text: impl Into<SharedString>,
@@ -230,8 +199,6 @@ pub fn suggest_message(
     bulge(g, msg.into_any_element(), closing, key)
 }
 
-/// The bulge for `g` around `inner` (laid out in the body's padded viewport), rising out of
-/// the composer's edge on open and sinking back with `closing`.
 fn bulge(
     g: SuggestGeom,
     inner: AnyElement,
@@ -270,12 +237,9 @@ fn bulge(
         .bottom_0()
         .w(u(w + 2. * SUGGEST_JOIN))
         .h(u(h))
-        // A press on the list keeps the composer's focus (the artifact's `mousedown`
-        // preventDefault) and never reaches the chat or canvas behind it; the row's click picks.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(shape)
         .child(body);
-    // The clip rises from the composer's edge: anchored at the bottom, its height grows.
     let clip = div()
         .absolute()
         .left_0()
@@ -348,7 +312,6 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
 mod tests {
     use super::*;
 
-    /// A 760 x 120 composer at (100, 600): right edge 860.
     fn composer() -> Bounds<f32> {
         Bounds::new(point(100., 600.), size(760., 120.))
     }
@@ -363,7 +326,6 @@ mod tests {
         assert_eq!(b.origin.x + b.size.width, 826.);
         assert_eq!(b.origin.y + b.size.height, 600.);
         assert_eq!(b.size.width, 420.);
-        // 6 + 3 rows of 27 with 1 px gaps + 4.
         assert_eq!(b.size.height, 6. + 83. + 4.);
     }
 
@@ -375,7 +337,6 @@ mod tests {
         };
         assert_eq!(w(120., 760.), 300.);
         assert_eq!(w(900., 760.), 650.);
-        // min-width wins over max-width on a narrow composer.
         assert_eq!(w(900., 380.), 300.);
     }
 
@@ -407,7 +368,6 @@ mod tests {
     #[test]
     fn scrolling_keeps_the_cursor_row_whole_moving_the_least() {
         let geom = g(40);
-        // Row pitch 28; the viewport is 167 tall.
         assert_eq!(suggest_scroll(0, 0., &geom), 0.);
         assert_eq!(
             suggest_scroll(5, 0., &geom),
@@ -445,16 +405,13 @@ mod tests {
         assert_eq!(match_in(&(1..3), 6), 1..3);
         assert_eq!(match_in(&(4..9), 6), 4..6);
         assert_eq!(match_in(&(8..9), 6), 6..6);
-        // Reversed: empty at its start, so the label is drawn once.
         let reversed = Range { start: 4, end: 2 };
         assert_eq!(match_in(&reversed, 6), 4..4);
     }
 
     #[test]
     fn a_scroll_left_from_a_longer_list_clamps_to_the_shorter_one() {
-        // Scrolled one row down in a long list, then the filter leaves 3 rows: they all fit.
         assert_eq!(suggest_scroll(2, 28., &g(3)), 0.);
-        // 8 rows: 8 * 28 - 1 = 223 tall in a 167 viewport, so at most 56 down.
         assert_eq!(g(8).max_scroll(), 56.);
         assert_eq!(suggest_scroll(7, 300., &g(8)), 56.);
         assert_eq!(suggest_scroll(0, -5., &g(8)), 0.);
@@ -469,7 +426,6 @@ mod tests {
             note: note.map(|n| n.to_string().into()),
             dimmed: false,
         };
-        // "/plan": 5 x 7.5; "switches Plan mode": 14 + 18 x 6.6; row padding 18; list 12.
         let rows = [row("/plan", Some("switches Plan mode")), row("/x", None)];
         let w = suggest_content_w(&rows);
         assert!((w - (37.5 + 14. + 118.8 + 18. + 12.)).abs() < 0.01, "{w}");
@@ -494,18 +450,12 @@ mod tests {
     #[test]
     fn visible_range_only_includes_rows_intersecting_the_viewport() {
         let big = g(150);
-        // At rest: rows 0..6 (exactly SUGGEST_MAX_ROWS).
         assert_eq!(suggest_visible_range(&big, 0.), 0..6);
-        // Scrolled one row down (27 + 1 = 28): rows 1..7.
         assert_eq!(suggest_visible_range(&big, 28.), 1..7);
-        // Halfway between rows: 7 rows overlap the viewport.
         assert_eq!(suggest_visible_range(&big, 14.), 0..7);
-        // Scrolled all the way to the bottom: last 6 rows.
         assert_eq!(suggest_visible_range(&big, big.max_scroll()), 144..150);
-        // Clamped scroll beyond bounds stays valid.
         assert_eq!(suggest_visible_range(&big, -10.), 0..6);
         assert_eq!(suggest_visible_range(&big, 99_999.), 144..150);
-        // Short and empty lists.
         assert_eq!(suggest_visible_range(&g(3), 0.), 0..3);
         assert_eq!(suggest_visible_range(&g(0), 0.), 0..0);
     }
