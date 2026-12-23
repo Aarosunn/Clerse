@@ -133,7 +133,10 @@ pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool)
             }
             size
         }
-        None if by_hand => ((drawn * 10. + 0.001).floor() + 1.) / 10.,
+        None if by_hand && drawn < 1. => ((drawn * 10. + 0.001).floor() + 1.) / 10.,
+        // As far apart as a layer may be scaled (`SCALES` in gpui's `layer.rs`): more often would
+        // render the windows for the pictures alone.
+        None if by_hand => (((drawn.log2() * 5. + 0.001).floor() + 1.) / 5.).exp2(),
         None => drawn,
     };
     if (pictures - drawn).abs() < 0.001 {
@@ -949,6 +952,8 @@ mod tests {
         }
         near(0.83 * picture_zoom(0.83, None, true), 0.9);
         near(0.9 * picture_zoom(0.9, None, true), 1.);
+        near(1.6 * picture_zoom(1.6, None, true), 0.8f32.exp2());
+        near(2. * picture_zoom(2., None, true), 1.2f32.exp2());
         assert_eq!(picture_zoom(0.83, None, false), 1., "at rest");
     }
 

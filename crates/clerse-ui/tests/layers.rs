@@ -1667,13 +1667,14 @@ fn a_zoom_scales_a_view_without_rendering_it(cx: &mut TestAppContext) {
             painted[0]
         })
     };
-    for (from, percent) in (91..100)
-        .map(|to| (100, to))
-        .chain((61..67).map(|to| (60, to)))
+    for (from, begun, percent) in (91..100)
+        .map(|to| (1., 0.99, to))
+        .chain((61..67).map(|to| (0.6, 0.61, to)))
     {
-        zoom(&desk, cx, from as f32 / 100., 1.);
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        zoom(&desk, cx, from, from);
+        let before = renders(cx);
+        zoom(&desk, cx, begun, 1.);
+        assert_eq!(renders(cx), before + 1, "the zoom begins");
         let before = renders(cx);
         zoom(&desk, cx, percent as f32 / 100., 1.);
         assert_eq!(renders(cx), before, "at {percent}%");
@@ -1730,12 +1731,13 @@ fn a_view_that_changes_during_a_zoom_is_rendered(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_pointer_reaches_a_scaled_view_where_it_is_drawn(cx: &mut TestAppContext) {
     let (desk, sheet, cx) = open_sheet(cx);
+    zoom(&desk, cx, 0.99, 1.);
     let button = cx.debug_bounds("sheet-button").unwrap();
     zoom(&desk, cx, 0.92, 1.);
     let renders = |cx: &mut VisualTestContext| sheet.read_with(cx, |s, _| s.renders);
     let before = renders(cx);
     let now = cx.debug_bounds("sheet-button").unwrap();
-    assert!((now.size.width - button.size.width * 0.92).abs() < px(0.01));
+    assert!((now.size.width - button.size.width * (0.92 / 0.99)).abs() < px(0.01));
     let at = now.center();
     cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
     let told = sheet.read_with(cx, |s, _| s.moves[0]);
@@ -1782,6 +1784,7 @@ fn a_press_hits_what_showed_though_the_view_glides(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_begins_with_a_press_after_a_long_rest_plays_whole(cx: &mut TestAppContext) {
     let (desk, sheet, cx) = open_sheet(cx);
+    zoom(&desk, cx, 0.99, 1.);
     zoom(&desk, cx, 0.96, 1.);
     let ms = std::time::Duration::from_millis;
     cx.executor().advance_clock(ms(60_000));

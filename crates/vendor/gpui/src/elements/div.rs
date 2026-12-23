@@ -1414,8 +1414,9 @@ impl Element for Div {
 
                 // By whole device pixels: between two, edges are soft, and what snaps to pixels by
                 // itself (text, kept layers) moves against what does not.
-                let scale = window.scale_factor();
-                let mut scrolled = scroll_offset.map(|v| (v * scale).round());
+                let (scale, between) = (window.scale_factor(), window.between_pixels());
+                let mut scrolled =
+                    scroll_offset.map(|v| if between { v * scale } else { (v * scale).round() });
                 scrolled.y += px(room_above as f32);
                 let scrolled = scrolled.map(|v| v / scale);
                 window.with_element_offset(scrolled, |window| {
@@ -1761,7 +1762,11 @@ impl Interactivity {
                 // What it is scrolled by at its end is whole device pixels: a part of one would be
                 // rounded up or down by how much room there is.
                 let scale = window.scale_factor();
-                let pixels = state.room_above as f32 + (over.height * scale).round().0;
+                let mut over = over.height * scale;
+                if !window.between_pixels() {
+                    over = over.round();
+                }
+                let pixels = state.room_above as f32 + over.0;
                 scroll_max.height = px(pixels / scale);
             }
             let scroll_max = scroll_max.max(&Default::default());

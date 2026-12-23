@@ -60,6 +60,7 @@ mod views_windows;
 mod window_head;
 mod windows;
 mod work;
+mod zoom_places;
 
 fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);

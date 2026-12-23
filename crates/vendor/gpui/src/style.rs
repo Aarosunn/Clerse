@@ -16,6 +16,9 @@ use refineable::Refineable;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// The rem size of a window until it is given another.
+pub(crate) const DEFAULT_REM_SIZE: Pixels = Pixels(16.);
+
 /// Use this struct for interfacing with the 'debug_below' styling from your own elements.
 /// If a parent element has this style set on it, then this struct will be set as a global in
 /// GPUI.
@@ -466,9 +469,15 @@ impl TextStyle {
         }
     }
 
-    /// Returns the rounded line height in pixels.
+    /// Returns the line height in pixels: whole ones at the default rem size, and in proportion to
+    /// it at others, so that lines of text keep their places in what grows with it.
     pub fn line_height_in_pixels(&self, rem_size: Pixels) -> Pixels {
-        self.line_height.to_pixels(self.font_size, rem_size).round()
+        let at = |rem_size| self.line_height.to_pixels(self.font_size, rem_size);
+        let whole = at(DEFAULT_REM_SIZE);
+        if whole.0 <= 0. {
+            return Pixels::ZERO;
+        }
+        whole.round() * (at(rem_size) / whole)
     }
 
     /// Convert this text style into a [`TextRun`], for the given length of the text.
@@ -547,6 +556,15 @@ impl Style {
         } else {
             None
         }
+    }
+
+    /// The room the borders take in the layout. A width in pixels is drawn as wide at every rem size,
+    /// but takes room in proportion to it, so that a zoom moves nothing against what is around it.
+    pub(crate) fn border_room(&self) -> Edges<AbsoluteLength> {
+        self.border_widths.map(|width| match width {
+            AbsoluteLength::Pixels(width) => rems(*width / DEFAULT_REM_SIZE).into(),
+            in_rems => *in_rems,
+        })
     }
 
     /// Get the content mask for this element style, based on the given bounds.

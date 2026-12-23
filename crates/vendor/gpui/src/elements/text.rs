@@ -1,5 +1,5 @@
 use crate::{
-    ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, Font, GlobalElementId,
+    ActiveTooltip, AnyView, App, Bounds, DEFAULT_REM_SIZE, DispatchPhase, Element, ElementId, Font, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, WhiteSpace, Window, WrappedLine, WrappedLineLayout,
@@ -309,7 +309,7 @@ impl IntoElement for StyledText {
 
 /// The Layout for TextElement. This can be used to map indices to pixels and vice versa.
 #[derive(Default, Clone)]
-pub struct TextLayout(Rc<RefCell<Option<TextLayoutInner>>>);
+pub struct TextLayout(Rc<RefCell<Option<TextLayoutInner>>>, Option<LayoutId>);
 
 struct TextLayoutInner {
     len: usize,
@@ -331,8 +331,8 @@ struct Cut {
 }
 
 impl Cut {
-    /// The line as it fits `width`: whole, or cut and ended by the suffix. `measured` is the one the
-    /// text was measured with, which may be the whole one already.
+    /// The line as it fits `width`, that of the box before it was rounded: whole, or cut and ended
+    /// by the suffix. `measured` is the one the text was measured with, which may be the whole one.
     fn fit(
         &self,
         measured: Option<&WrappedLine>,
@@ -351,8 +351,7 @@ impl Cut {
             Some(line) => line.clone(),
             None => shape(self.text.clone(), &self.runs, window)?,
         };
-        // Half a pixel of slack: the box is the shaped width rounded to device pixels.
-        if whole.size(px(0.)).width <= width + px(0.5) {
+        if whole.size(px(0.)).width <= width + px(1. / 16.) {
             return Some(whole);
         }
         let mut runs = self.runs.clone();
@@ -364,9 +363,17 @@ impl Cut {
     }
 }
 
+/// The room for a line this `wide`: rounded up to whole pixels at the default rem size, and in
+/// proportion to it at others. Whole at each size, what stands beside it would shake in a zoom.
+fn whole_at_default_rem(wide: Pixels, rem_size: Pixels) -> Pixels {
+    let pixel = rem_size / DEFAULT_REM_SIZE;
+    let whole = px((wide.0 / pixel - 1. / 64.).ceil() * pixel);
+    if whole >= wide { whole } else { wide + px(pixel / 64.) }
+}
+
 impl TextLayout {
     fn layout(
-        &self,
+        &mut self,
         text: SharedString,
         runs: Option<Vec<TextRun>>,
         window: &mut Window,
@@ -378,13 +385,14 @@ impl TextLayout {
             .line_height
             .to_pixels(font_size.into(), window.rem_size());
 
+        let rem_size = window.rem_size();
         let mut runs = if let Some(runs) = runs {
             runs
         } else {
             vec![text_style.to_run(text.len())]
         };
 
-        window.request_measured_layout(Default::default(), {
+        let layout_id = window.request_measured_layout(Default::default(), {
             let element_state = self.clone();
 
             move |known_dimensions, available_space, window, cx| {
@@ -474,8 +482,9 @@ impl TextLayout {
                 for line in &lines {
                     let line_size = line.size(line_height);
                     size.height += line_size.height;
-                    size.width = size.width.max(line_size.width).ceil();
+                    size.width = size.width.max(line_size.width);
                 }
+                size.width = whole_at_default_rem(size.width, rem_size);
 
                 element_state.0.borrow_mut().replace(TextLayoutInner {
                     lines,
@@ -489,7 +498,9 @@ impl TextLayout {
 
                 size
             }
-        })
+        });
+        self.1 = Some(layout_id);
+        layout_id
     }
 
     fn prepaint(&self, bounds: Bounds<Pixels>, text: &str, window: &mut Window, cx: &App) {
@@ -500,7 +511,9 @@ impl TextLayout {
             .unwrap();
         element_state.bounds = Some(bounds);
         if let Some(cut) = &element_state.cut
-            && let Some(line) = cut.fit(element_state.lines.first(), bounds.size.width, window, cx)
+            && let Some(layout_id) = self.1
+            && let width = window.exact_layout_size(layout_id).width
+            && let Some(line) = cut.fit(element_state.lines.first(), width, window, cx)
         {
             element_state.len = line.len();
             element_state.lines = smallvec![line];

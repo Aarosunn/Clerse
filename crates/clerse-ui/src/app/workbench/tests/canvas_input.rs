@@ -1193,13 +1193,13 @@ fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
         wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
         cx.run_until_parked();
     };
-    to(cx, 1.51);
+    to(cx, 1.52);
     let first = glyphs(cx);
-    for pct in 152..=158 {
+    for pct in 153..=174 {
         to(cx, pct as f32 / 100.);
     }
     let by_hand = glyphs(cx) - first;
-    assert_eq!(by_hand, 0, "1.6 serves them all");
+    assert_eq!(by_hand, 0, "1.741 serves them all");
     let before = glyphs(cx);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
@@ -1229,11 +1229,11 @@ fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
             }
         }
     }
-    let (held, cx) = cx.add_window_view(|_, _| Held(1.51));
+    let (held, cx) = cx.add_window_view(|_, _| Held(1.52));
     cx.run_until_parked();
     let first = glyphs(cx);
     assert!(first > 0);
-    for pct in 152..160 {
+    for pct in 153..173 {
         held.update(cx, |h, cx| {
             h.0 = pct as f32 / 100.;
             cx.notify();
@@ -1314,13 +1314,18 @@ fn zoom_rests(cx: &mut VisualTestContext) {
 
 fn boxes_in(scroll: &ScrollHandle, cx: &mut VisualTestContext) -> Vec<(f32, f32)> {
     let b = scroll.bounds();
+    let mut boxes = boxes(cx);
+    boxes.retain(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))));
+    boxes
+}
+
+fn boxes(cx: &mut VisualTestContext) -> Vec<(f32, f32)> {
     (cx.scene().iter())
         .filter(|p| p.contains(" quad "))
         .map(|p| {
             let mut n = p.split(' ').map(|n| n.parse::<f32>().unwrap());
             (n.next().unwrap(), n.next().unwrap())
         })
-        .filter(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))))
         .collect()
 }
 
@@ -1418,7 +1423,7 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
     let (wb, win, cx) = in_a_long_reply(cx);
     let scroll = win.read_with(cx, |w, _| w.scroll.clone());
     let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
-    for (to, most) in [(91, 0), (83, 1), (71, 2), (112, 2), (131, 4)] {
+    for (to, most) in [(91, 1), (83, 2), (71, 3), (112, 1), (131, 2)] {
         zoom_to(&wb, cx, 1.);
         zoom_rests(cx);
         let before = views(cx);
@@ -1429,7 +1434,7 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
         }
         let drawn = views(cx) - before;
         assert!(drawn <= most, "{drawn} times on the way to {to}%");
-        let moving = boxes_in(&scroll, cx);
+        let moving = boxes(cx);
         zoom_rests(cx);
         let b = scroll.bounds();
         let inside = |y: f32| px(y / 2. - 8.) > b.top() && px(y / 2. + 8.) < b.bottom();
@@ -1438,7 +1443,7 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
         assert!(rest.len() > 40, "tables show");
         for (x, y) in rest {
             let stood =
-                (moving.iter()).any(|(x0, y0)| (x0 - x).abs() <= 2. && (y0 - y).abs() <= 8.);
+                (moving.iter()).any(|(x0, y0)| (x0 - x).abs() <= 2. && (y0 - y).abs() <= 2.);
             assert!(stood, "at {to}%: nothing was near {x} {y}");
         }
     }
