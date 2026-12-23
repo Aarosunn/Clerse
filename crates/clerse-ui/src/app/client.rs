@@ -357,6 +357,13 @@ fn start_daemon(socket: &Path) -> Result<Started, String> {
     })
 }
 
+/// Where a connection's request ids start: at random, so that no other window's are the same (the
+/// daemon keeps them with the messages, `NodeContent::send_id`). 52 bits: exact in any JSON.
+fn first_id() -> u64 {
+    use std::hash::{BuildHasher, Hasher, RandomState};
+    RandomState::new().build_hasher().finish() >> 12
+}
+
 /// A connection the app has not gone on with yet: questions are asked and answered in turn.
 struct Link {
     reader: BufReader<UnixStream>,
@@ -373,7 +380,7 @@ impl Link {
         Ok(Link {
             reader: BufReader::new(writer.try_clone()?),
             writer,
-            next_id: 0,
+            next_id: first_id(),
             put_aside: None,
         })
     }

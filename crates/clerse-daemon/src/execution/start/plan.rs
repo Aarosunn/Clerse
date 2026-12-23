@@ -94,6 +94,7 @@ pub(super) struct Plan {
     pub(super) options: TurnOptions,
     /// See [`Request`]; a resend has the original's.
     pub(super) shell: Option<ShellId>,
+    pub(super) send_id: Option<u64>,
     /// Who runs it: this turn's choice, else the account the chat last used.
     pub(super) account: AccountId,
     /// The message before this one since the last `/clear`.
@@ -286,6 +287,7 @@ pub(super) fn plan(
         prompt,
         options,
         account,
+        send_id: asked.send_id,
         shell: if place.resend {
             target.content.shell_id
         } else {

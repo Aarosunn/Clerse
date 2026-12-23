@@ -48,6 +48,12 @@ pub(crate) fn project(id: ProjectId, name: &str) -> Project {
     }
 }
 
+/// The daemon is back and has answered with its workspaces: the open one is subscribed to again.
+fn connect_again(m: &mut Model) {
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+}
+
 /// Model with project 1 open and the tree 1 → 2 → {3, 4}, given
 /// in scrambled order like a daemon replay might.
 pub(crate) fn model() -> Model {

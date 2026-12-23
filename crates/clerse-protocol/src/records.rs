@@ -317,6 +317,10 @@ pub struct NodeContent {
     /// it (never another retry). Set by `turn.resend`; absent on the first attempt itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resend_of: Option<NodeId>,
+    /// User node only: [`Request::id`](crate::Request) of the `turn.send` or `turn.resend` that sent
+    /// it. A client that picks ids no other one has finds its own message by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<u64>,
     /// User node only: another attempt at the same message stands in its place (ADR 0024). It and
     /// what follows it are out of the window's line until `turn.restore`. Exactly one attempt at
     /// a message is not replaced.

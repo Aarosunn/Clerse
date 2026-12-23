@@ -492,7 +492,9 @@ impl Workbench {
         {
             self.perm_reply = None;
         }
-        if edit_at.is_none() {
+        // While its workspace loads nothing is drawn yet.
+        let drawn = |l: &Live| !l.dirty && l.model.nodes_of == l.model.project;
+        if edit_at.is_none() && self.live_ref().is_none_or(drawn) {
             self.msg_edit = None;
         }
         self.windows.retain(|id, _| ids.contains(id));

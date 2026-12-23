@@ -517,7 +517,10 @@ fn turn_resend_parses_with_and_without_prompt() {
     });
     assert!(!line.contains("prompt"), "{line}");
     let c: NodeContent = serde_json::from_str(r#"{"text":"x","resend_of":7}"#).unwrap();
-    assert_eq!(c.resend_of, Some(7));
+    assert_eq!((c.resend_of, c.send_id), (Some(7), None));
+    let c: NodeContent = serde_json::from_str(r#"{"text":"x","send_id":9}"#).unwrap();
+    assert_eq!(c.send_id, Some(9));
+    assert!(!encode(&NodeContent::default()).contains("send_id"));
 }
 
 #[test]

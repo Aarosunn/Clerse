@@ -367,6 +367,13 @@ fn a_newer_daemon_means_an_old_window_or_an_old_installation() {
 }
 
 #[test]
+fn no_two_connections_have_the_same_request_ids() {
+    let ids: HashSet<u64> = (0..100).map(|_| first_id()).collect();
+    let far = |a: &u64| ids.iter().all(|b| a == b || a.abs_diff(*b) > 1 << 20);
+    assert!(ids.len() == 100 && ids.iter().all(far), "{ids:?}");
+}
+
+#[test]
 fn round_trip_over_a_real_socket() {
     let dir = std::env::temp_dir().join(format!("clerse-ui-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

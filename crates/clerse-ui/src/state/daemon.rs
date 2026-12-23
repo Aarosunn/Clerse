@@ -155,6 +155,7 @@ impl Model {
                     from: *node_id,
                     stood: None,
                     newest: self.asides.iter().map(|a| a.id).max().unwrap_or(0),
+                    request: 0,
                 });
             }
             let Some(from) = turn_from(c) else { continue };
@@ -164,6 +165,7 @@ impl Model {
                 from,
                 stood,
                 newest,
+                request: 0,
             });
         }
         let (tokens, left) = self.undo.tokens_for(calls);
@@ -202,7 +204,13 @@ impl Model {
     pub fn on_lost(&mut self, req: u64, call: &Call) {
         self.undo.lost(req);
         match self.turn_answered(call) {
-            Some(out) => self.lost_sends.push((out, call.clone())),
+            Some(out) => (self.lost_sends).push((
+                TurnOut {
+                    request: req,
+                    ..out
+                },
+                call.clone(),
+            )),
             None => self.on_send_failed(call),
         }
     }
@@ -315,6 +323,15 @@ impl Model {
                 self.prompt.set(prompt);
                 self.resend = Some(*node_id);
                 self.enter_mode(Mode::Insert);
+            }
+            Call::ReplyUpdate {
+                node_id,
+                display_text: Some(text),
+                ..
+            } => {
+                if self.shown_edit_over(*node_id, text) {
+                    self.shown_edits_back.push((*node_id, text.clone()));
+                }
             }
             Call::BranchCreate { .. } => {
                 self.first_message_back();
@@ -837,6 +854,14 @@ impl Model {
                 }
                 vec![]
             }
+            Call::ReplyUpdate {
+                node_id,
+                display_text: Some(text),
+                ..
+            } => {
+                self.shown_edit_over(*node_id, text);
+                vec![]
+            }
             // The description arrives as `node_updated`; the answer only ends the wait.
             Call::ChatDescribe { node_id } => {
                 self.describing.remove(node_id);
@@ -1067,7 +1092,11 @@ impl Model {
                     && Some(node.project_id) == self.project
                 {
                     let id = node.id;
+                    let stands = !node.content.replaced;
                     self.upsert(node);
+                    if !stands {
+                        return vec![]; // no more: the answer came late
+                    }
                     self.set_standing(id);
                     // The daemon takes no send from the attempt that left: go on at the end of
                     // the line that is back.

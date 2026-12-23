@@ -186,6 +186,7 @@ fn send_draft(
         n.content.effort = plan.options.effort.clone();
         n.account_id = plan.account;
         n.content.permission_mode = Some(plan.mode);
+        n.content.send_id = plan.send_id;
         n.status = NodeStatus::Done;
         crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
@@ -216,6 +217,7 @@ fn store_message(
         permission_mode: Some(plan.mode),
         session_epoch: plan.epoch,
         shell_id: plan.shell,
+        send_id: plan.send_id,
         ..Default::default()
     };
     if starts_window && let Some(p) = parent {

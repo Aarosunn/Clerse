@@ -111,6 +111,63 @@ fn the_answer_to_node_list_needs_little_more_than_its_own_size() {
     );
 }
 
+/// A restore that had to wait is answered after the events since, which the client has by then: with
+/// the message as it was, a deleted branch came back in the app.
+#[tokio::test]
+async fn a_late_answer_says_what_is_so_when_it_is_written() {
+    use clerse_protocol::{NodeContent, NodeStatus, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/p", "p").unwrap().id;
+    let add = |parent, role, resend_of| {
+        let content = NodeContent {
+            resend_of,
+            ..Default::default()
+        };
+        let node = store.insert_node(project, parent, role, NodeStatus::Done, content);
+        node.unwrap().id
+    };
+    let root = add(None, Role::User, None);
+    let reply = add(Some(root), Role::Assistant, None);
+    let asked = add(Some(reply), Role::User, None);
+    let again = add(Some(reply), Role::User, Some(asked));
+    let app = App::for_test(store);
+    let mut sub = Sub {
+        project: None,
+        canvases_seen: HashMap::new(),
+        stop: false,
+        rx: None,
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    // Request `method`, done but not written yet.
+    let mut late = async |method: &str| {
+        let line = format!(r#"{{"id":1,"method":"{method}","params":{{"node_id":{asked}}}}}"#);
+        let before = app.undo_order.lock().await;
+        assert_eq!(handle_line(&app, &line, &mut sub, &tx), None, "it waits");
+        drop(before);
+        rx.recv().await.unwrap()
+    };
+    let result =
+        |late: Late| -> Value { serde_json::from_str::<Value>(&late()).unwrap()["result"].take() };
+    let restored = late("turn.restore").await;
+    assert_eq!(result(restored)["id"], asked);
+
+    let restored = late("turn.restore").await;
+    start::restore_attempt(&app, again).await.unwrap();
+    assert_eq!(result(restored)["content"]["replaced"], true);
+
+    let restored = late("turn.restore").await;
+    chat::delete_branch(&app, asked).await.unwrap();
+    assert_eq!(result(restored), Value::Null);
+
+    let restored = late("node.restore").await;
+    assert_eq!(result(restored).as_array().unwrap().len(), 2);
+    chat::delete_branch(&app, asked).await.unwrap();
+    let restored = late("node.restore").await;
+    chat::delete_branch(&app, asked).await.unwrap();
+    assert_eq!(result(restored), serde_json::json!([]));
+}
+
 #[tokio::test]
 async fn panicking_async_request_still_answers_with_internal_error() {
     let dir = tempfile::tempdir().unwrap();
@@ -122,7 +179,7 @@ async fn panicking_async_request_still_answers_with_internal_error() {
         panic!("simulated handler panic");
     });
 
-    let line = rx.recv().await.expect("must answer panicking request");
+    let line = rx.recv().await.expect("must answer panicking request")();
     let resp: Response = serde_json::from_str(&line).unwrap();
     assert_eq!(resp.id, 99);
     match resp.outcome {

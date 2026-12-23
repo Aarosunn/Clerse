@@ -1,7 +1,7 @@
 //! Branches, retries and edits (ADR 0005, 0024).
 
 use crate::harness::{Client, Env, last_stdin, sid_of, spawns, two_turns};
-use clerse_protocol::{EndReason, Event, NodeStatus};
+use clerse_protocol::{EndReason, Event, NodeStatus, Role};
 use serde_json::{Value, json};
 
 #[tokio::test]
@@ -401,6 +401,36 @@ async fn restore_brings_the_old_turn_back_and_then_the_new_one() {
             want
         );
     }
+}
+
+/// A client whose answer was lost finds its message by the id of its request. No message has that of
+/// another.
+#[tokio::test]
+async fn a_message_names_the_request_that_sent_it() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut sent = vec![];
+    c.next_id = 1 << 51;
+    let mut tip = root;
+    for (method, node) in [
+        ("turn.send", None),
+        ("turn.send", None),
+        ("turn.resend", Some(root)),
+    ] {
+        let params = json!({"node_id": node.unwrap_or(tip), "prompt": "hi"});
+        let id = c.next_id;
+        let started = c.call(method, params).await;
+        tip = started["assistant_node"]["id"].as_i64().unwrap();
+        assert_eq!(started["user_node"]["content"]["send_id"], id);
+        sent.push((started["user_node"]["id"].as_i64().unwrap(), Some(id)));
+        c.finished(tip).await;
+    }
+    let nodes = c.nodes(pid).await;
+    let users = nodes.iter().filter(|n| n.role == Role::User);
+    let mut stored: Vec<_> = users.map(|n| (n.id, n.content.send_id)).collect();
+    stored.sort();
+    assert_eq!(stored, sent);
 }
 
 /// Undo while the retry still answers: the retry is stopped, then the old attempt stands.

@@ -1103,6 +1103,83 @@ fn a_send_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_have_it()
     assert_eq!(lost(None), [(2, "go".into())]);
 }
 
+/// Two windows send the same words from the same reply, and only the other one's message arrived.
+#[test]
+fn another_windows_message_is_not_taken_for_the_lost_one() {
+    let list = Call::NodeList { project_id: 1 };
+    let sends = [
+        Call::TurnSend {
+            node_id: 2,
+            prompt: "go".into(),
+            options: Default::default(),
+            attachments: vec![att("a")],
+        },
+        Call::TurnResend {
+            node_id: 3,
+            prompt: Some("go".into()),
+        },
+    ];
+    for (call, by) in sends.iter().flat_map(|c| [(c, 9), (c, 77)]) {
+        let mut m = model();
+        m.batch_tokens(std::slice::from_ref(call));
+        m.on_lost(9, call);
+        m.on_disconnected("gone");
+        m.on_connected();
+        let mut nodes = m.nodes.clone();
+        let mut stored = node(5, Some(2), Role::User);
+        stored.content.text = "go".into();
+        stored.content.resend_of = matches!(call, Call::TurnResend { .. }).then_some(3);
+        nodes.push(stored);
+        let mut nodes = json!(nodes);
+        nodes[4]["content"]["send_id"] = json!(by);
+        m.on_response(&list, Ok(nodes));
+        let back = m.returned.len() + usize::from(!m.prompt.text.is_empty());
+        assert_eq!(back, usize::from(by != 9), "{call:?}, sent by {by}");
+    }
+}
+
+/// What this window reads of a chat before it is told of changes would stay as it was: another
+/// window's Bypass, an agent or a shell that ended.
+#[test]
+fn a_chat_is_read_again_only_after_its_events_are_asked_for() {
+    let mut m = model();
+    m.on_closed("socket closed");
+    m.on_connected();
+    let reads = |m: &mut Model| {
+        [
+            m.mode_request(2),
+            m.agents_request(1),
+            m.shells_request(1),
+            m.commands_request(1, 1),
+            m.agent_chat_open(7),
+        ]
+        .into_iter()
+        .flatten()
+        .count()
+    };
+    assert_eq!(reads(&mut m), 0);
+    let next = m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    assert_eq!(next[0], Call::EventsSubscribe { project_id: 1 });
+    assert_eq!(reads(&mut m), 5);
+    assert_eq!(reads(&mut m), 0, "once");
+}
+
+/// The daemon answers a restore late when a turn had to stop first. By then another attempt may
+/// stand there again.
+#[test]
+fn a_late_restore_does_not_put_its_attempt_back_over_a_newer_one() {
+    let mut m = model();
+    let mut old = node(3, Some(2), Role::User);
+    old.content.replaced = true;
+    let mut new = node(5, Some(2), Role::User);
+    new.content.resend_of = Some(3);
+    for node in [old.clone(), new] {
+        m.apply(Event::NodeUpdated { node });
+    }
+    m.on_response(&Call::TurnRestore { node_id: 3 }, Ok(json!(old)));
+    assert_eq!(m.standing(3), 5);
+}
+
 /// As with a send: the daemon has taken the edit and lets go of the app before it answers. The edit
 /// is no draft any more, a second Enter would ask it a second time.
 #[test]
@@ -1196,7 +1273,7 @@ fn lost_and_back(mut m: Model, call: &Call) -> Model {
 fn lose(mut m: Model, call: &Call) -> Model {
     m.on_lost(9, call);
     m.on_closed("socket closed");
-    m.on_connected();
+    connect_again(&mut m);
     let nodes = json!(m.nodes);
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
     m
@@ -1367,8 +1444,7 @@ fn a_list_that_does_not_read_keeps_what_is_shown_and_is_asked_once_more() {
 
 /// The answers up to the open workspace's nodes, from a daemon in which `waiting` wait.
 fn read_again(m: &mut Model, waiting: Value) {
-    m.on_connected();
-    m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    connect_again(m);
     m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(waiting));
 }
 
