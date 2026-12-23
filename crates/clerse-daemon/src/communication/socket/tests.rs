@@ -1,4 +1,5 @@
 use super::*;
+use crate::execution::pool;
 use std::time::Duration;
 
 #[test]
@@ -421,6 +422,108 @@ async fn a_stop_finds_the_turn_whose_window_could_not_be_read_at_its_start_or_sa
     parent(&message.to_string());
     stop(&app, Some(message)).unwrap();
     assert!(is_stopped(&slot).await);
+}
+
+/// A session with an agent at work, that no turn has. It is over 50 ms after an interrupt.
+fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers::script::Script {
+    let (mut session, script) = crate::drivers::script::session(1);
+    session.agents_open = true;
+    let setup = crate::drivers::Setup {
+        cli: crate::features::accounts::Cli {
+            account: 1,
+            driver: Default::default(),
+            bin: "claude".into(),
+            config_dir: None,
+        },
+        cwd: "/p".into(),
+        model: None,
+        effort: None,
+        purpose: crate::drivers::Purpose::Chat {
+            mode: Default::default(),
+        },
+        chat_key: String::new(),
+        agent_tools: false,
+        own_settings: true,
+    };
+    let whose = pool::Parked {
+        tip,
+        project_id: project,
+        chat_root: tip,
+        setup,
+    };
+    let live = pool::Live {
+        session: crate::drivers::AnySession::Script(session),
+        running: crate::features::shells::Running::new(app, project),
+        agents: crate::features::agents::TurnAgents::new(project, tip),
+        asks: permissions::Asks::new(app),
+        woken: None,
+    };
+    pool::park(app, whose, live);
+    script
+}
+
+/// The agents work in the session of the reply before: this turn still waits for it, or runs in another.
+#[tokio::test(start_paused = true)]
+async fn a_stop_of_a_turn_ends_all_agents_of_its_window_or_says_that_it_could_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, before) = with_chat(&dir);
+    let (_, _, elsewhere) = chat_in(&app);
+    let after = |parent, role| {
+        let (done, content) = (clerse_protocol::NodeStatus::Done, Default::default());
+        let node = (app.store).insert_node(project, Some(parent), role, done, content);
+        node.unwrap().id
+    };
+    let next = after(before, clerse_protocol::Role::User);
+    let reply = after(next, clerse_protocol::Role::Assistant);
+    let slot = app.claim_turn(Some(message), 1).unwrap();
+    slot.writes(reply);
+    let mut others = with_agent(&app, project, elsewhere);
+    let started = [Started::Reply(reply)];
+    let stops: [&dyn Fn() -> Result<(), RpcError>; 4] = [
+        &|| stop(&app, Some(reply)),
+        &|| stop(&app, Some(before)),
+        &|| stop(&app, None),
+        &|| stop_started(&app, Some(message), &started),
+    ];
+    for (i, stop) in stops.iter().enumerate() {
+        for settles in [true, false] {
+            let settling = settles.then(|| pool::Pool::settling(&app, before));
+            let parked = (!settles).then(|| with_agent(&app, project, before));
+            stop().unwrap();
+            assert!(is_stopped(&slot).await, "{i}");
+            let mut script = parked.unwrap_or_else(|| with_agent(&app, project, before));
+            drop(settling);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let heard = script.stdin.try_recv();
+            assert_eq!(heard.as_deref(), Ok("interrupt"), "{i} {settles}");
+            assert!(!script.open());
+        }
+    }
+    assert!(others.stdin.try_recv().is_err(), "another chat's go on");
+
+    let db = rusqlite::Connection::open(dir.path().join("clerse.db")).unwrap();
+    let parent = |to: &str| {
+        let set = format!("UPDATE nodes SET parent_id = {to} WHERE id = {before}");
+        db.execute_batch(&set).unwrap();
+    };
+    db.execute_batch("PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON")
+        .unwrap();
+    parent("'x'");
+    let mut script = with_agent(&app, project, before);
+    assert!(stop(&app, Some(reply)).is_err());
+    assert!(is_stopped(&slot).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(script.stdin.try_recv().is_err() && script.open());
+    parent(&message.to_string());
+    stop(&app, Some(reply)).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!script.open());
+
+    parent("'x'");
+    drop(others);
+    app.live.end_resting(|_| true);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    stop(&app, Some(reply)).expect("nobody works, there or elsewhere");
 }
 
 /// Over the socket: the Stop acts at once, is answered once in its place, and spares a later turn.

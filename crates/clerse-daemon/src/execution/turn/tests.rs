@@ -1081,6 +1081,25 @@ async fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cance
 }
 
 #[tokio::test]
+async fn a_stop_that_lands_after_the_result_still_ends_the_agents() {
+    let (_dir, _app, mut turn) = new_turn();
+    let (mut session, mut script) = script::session(1);
+    session.agents_open = true;
+    let (idle, cancel, prompt) = (parked(&turn, session), turn.cancel.clone(), prompt());
+    let user = async {
+        assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
+        script.says.send(completed(true)).unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        cancel.notify_one();
+        script.says.send(DriverEvent::Context(None)).unwrap();
+    };
+    tokio::join!(turn.run_once(Some(idle), &Origin::New, &prompt), user);
+    assert_eq!(turn.node.status, NodeStatus::Done);
+    let heard = tokio::time::timeout(Duration::from_secs(5), script.stdin.recv()).await;
+    assert_eq!(heard.unwrap().as_deref(), Some("interrupt"));
+}
+
+#[tokio::test]
 async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_client() {
     let (_dir, app, mut turn) = new_turn();
     turn.handle(bash_call());

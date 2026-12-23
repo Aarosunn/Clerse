@@ -354,6 +354,27 @@ async fn a_stop_where_only_agents_work_ends_them() {
     }
 }
 
+/// The reply before waits up to 3 s for what fills its context, and the message waits for its session.
+#[tokio::test]
+async fn a_stop_of_a_message_that_waits_for_a_reply_to_settle_ends_the_agents_of_that() {
+    let silent = "FAKE_CLAUDE_CONTEXT=silent";
+    let env = env_with(&short("Mine."), &short("Yours."), silent).await;
+    let (mut c, _, first) = begin(&env).await;
+    let sent = c.start(first, "wait").await.unwrap();
+    let next = sent["assistant_node"]["id"].as_i64().unwrap();
+    assert_eq!(statuses(&mut c, first).await, [RUNS, RUNS]);
+    c.call("turn.cancel", json!({"node_id": next})).await;
+    for _ in 0..2 {
+        c.wait_event(
+            |e| matches!(e, Event::AgentUpdated { agent } if agent.status == AgentStatus::Stopped),
+        )
+        .await;
+    }
+    let shells = c.call("shell.list", json!({"node_id": first})).await;
+    assert_eq!(shells[0]["status"], json!(ShellStatus::Running));
+    assert!(!env.log().contains(r#""text":"wait""#), "{}", env.log());
+}
+
 #[tokio::test]
 async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     let mut report = asking();
