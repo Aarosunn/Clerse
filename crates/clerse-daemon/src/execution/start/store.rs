@@ -74,7 +74,7 @@ pub(super) fn store(
     let stored = if place.is_draft {
         send_draft(app, place, plan, with.refs, reply)
     } else {
-        store_message(app, place, plan, with.refs, reply, slot)
+        store_message(app, place, plan, with.refs, reply)
     };
     let (user, assistant) = stored.inspect_err(|_| {
         if let Some((_, n)) = &plan_note {
@@ -82,6 +82,7 @@ pub(super) fn store(
         }
     })?;
     // The reply is there from here on, and needs its turn: nothing may fail any more.
+    slot.writes(assistant.id);
     if let Some(reply) = deny_from
         && let Err(e) = app.store.take_deny_note(reply, user.id)
     {
@@ -203,7 +204,6 @@ fn store_message(
     plan: &Plan,
     attachments: Vec<AttachmentRef>,
     reply: NodeContent,
-    slot: &TurnSlot,
 ) -> Result<(Node, Node), RpcError> {
     let project = place.project.id;
     let (parent, starts_window) = (place.after(), place.head.is_none());
@@ -243,9 +243,8 @@ fn store_message(
     let (n, reply) = (app.store)
         .insert_turn(plan.account, project, parent, content, reply, starts)
         .map_err(internal)?;
-    if starts_window {
-        slot.in_window(n.id);
-    } else if !place.resend
+    if !starts_window
+        && !place.resend
         && let Some(head) = place.head
         && plan.last.is_none()
         && plan.shell.is_none()

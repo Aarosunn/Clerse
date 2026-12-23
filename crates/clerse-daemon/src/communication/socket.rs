@@ -910,6 +910,8 @@ fn dispatch(app: &Arc<App>, call: Call, sub: &mut Sub) -> Result<Value, RpcError
         Call::ContextUsage { node_id } => to_value(context::stored(app, node_id)?),
         Call::ContextRefresh { node_id } => to_value(context::refresh(app, node_id)?),
         Call::TurnCancel { node_id } => {
+            // No turn's window changes between the look and the Stop.
+            let _order = app.clear_changes();
             let head = node_id
                 .map(|id| mode::window_head(&app.store, id))
                 .transpose()?;

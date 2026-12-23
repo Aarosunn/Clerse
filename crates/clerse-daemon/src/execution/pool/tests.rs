@@ -114,14 +114,17 @@ async fn a_parked_session_comes_back_only_for_its_node_and_a_setup_that_fits() {
     let (_dir, app) = app(&[]);
     let script = parked(&app, 7, 1);
     let auto = setup(PermissionMode::Auto);
-    assert!(Pool::take(&app, 8, &auto).await.is_none());
+    assert!(Pool::take(&app, 8, true, &auto).await.is_none());
     let bypass = setup(PermissionMode::Bypass);
-    assert!(Pool::take(&app, 7, &bypass).await.is_none());
+    assert!(Pool::take(&app, 7, true, &bypass).await.is_none());
     assert_eq!(tips(&app), [7], "asking for something else leaves it there");
 
-    let live = Pool::take(&app, 7, &auto).await.expect("it is there");
+    let live = Pool::take(&app, 7, true, &auto).await.expect("it is there");
     assert!(tips(&app).is_empty() && script.open());
-    assert!(Pool::take(&app, 7, &auto).await.is_none(), "only once");
+    assert!(
+        Pool::take(&app, 7, true, &auto).await.is_none(),
+        "only once"
+    );
     drop(live);
     assert!(!script.open());
 }
@@ -156,7 +159,7 @@ async fn a_session_nobody_receives_is_over_with_its_agents() {
     };
     park(&app, whose, live);
     {
-        let mut asked = std::pin::pin!(Pool::take(&app, reply, &auto));
+        let mut asked = std::pin::pin!(Pool::take(&app, reply, true, &auto));
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(asked.as_mut().poll(&mut cx).is_pending());
         // One task: the pool's runs only while this one waits, and then hands it over.
@@ -355,7 +358,7 @@ async fn a_turn_waits_for_the_session_of_one_that_settles() {
     let settling = Pool::settling(&app, 5);
     let waits = {
         let (app, auto) = (app.clone(), auto.clone());
-        tokio::spawn(async move { Pool::take_wait(&app, 5, 1, &auto).await.is_some() })
+        tokio::spawn(async move { Pool::take_wait(&app, 5, Some(1), &auto).await.is_some() })
     };
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(!waits.is_finished());
@@ -367,7 +370,7 @@ async fn a_turn_waits_for_the_session_of_one_that_settles() {
     let settling = Pool::settling(&app, 6);
     let waits = {
         let app = app.clone();
-        tokio::spawn(async move { Pool::take_wait(&app, 6, 1, &auto).await.is_none() })
+        tokio::spawn(async move { Pool::take_wait(&app, 6, Some(1), &auto).await.is_none() })
     };
     drop(settling);
     assert!(waits.await.unwrap());
@@ -417,12 +420,24 @@ async fn a_process_that_runs_something_is_given_to_its_own_window_only() {
     let script = parked(&app, tip, 1);
     script.says.send(started("a")).unwrap();
     until(|| app.live.any_busy()).await;
-    assert!((Pool::take_wait(&app, tip, branch, &auto).await).is_none());
+    assert!((Pool::take_wait(&app, tip, Some(branch), &auto).await).is_none());
     assert!(script.open() && tips(&app) == [tip]);
-    assert!((Pool::take_wait(&app, tip, chat, &auto).await).is_some());
+    assert!((Pool::take_wait(&app, tip, Some(chat), &auto).await).is_some());
 
     let _idle = parked(&app, tip, 1);
-    assert!((Pool::take_wait(&app, tip, branch, &auto).await).is_some());
+    assert!((Pool::take_wait(&app, tip, Some(branch), &auto).await).is_some());
+
+    // Only its driver knows of the agent in it.
+    let (mut session, _script) = script::session(1);
+    session.agents_open = true;
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: chat,
+        setup: auto.clone(),
+    };
+    park(&app, whose, live(&app, session));
+    assert!((Pool::take_wait(&app, tip, Some(branch), &auto).await).is_none());
 }
 
 fn started(task: &str) -> DriverEvent {
@@ -556,7 +571,7 @@ async fn a_turn_of_the_clis_own_waits_for_the_windows_turn_to_take_its_session()
         };
         assert!(woken().is_none());
         if takes {
-            assert!(Pool::take(&app, tip, &auto).await.is_some());
+            assert!(Pool::take(&app, tip, true, &auto).await.is_some());
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
         match woken() {
@@ -607,7 +622,7 @@ async fn a_retired_session_takes_no_turn_and_ends_with_its_last_task() {
     let (id, ..) = app.live.list()[0];
     app.live.expire(id);
     let auto = setup(PermissionMode::Auto);
-    assert!(Pool::take(&app, 1, &auto).await.is_none());
+    assert!(Pool::take(&app, 1, true, &auto).await.is_none());
     assert!(script.open(), "its task goes on");
     script.says.send(over("a")).unwrap();
     until(|| !script.open() && tips(&app).is_empty()).await;

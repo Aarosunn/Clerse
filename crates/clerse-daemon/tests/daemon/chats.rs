@@ -1,8 +1,8 @@
 //! Chat and workspace metadata: names, descriptions, archive, collections, what a reply shows,
 //! canvas layout, closing and deleting.
 
-use crate::harness::{Env, two_turns};
-use clerse_protocol::{Event, Node};
+use crate::harness::{Client, Env, two_turns};
+use clerse_protocol::{EndReason, Event, Node};
 use serde_json::{Value, json};
 
 fn chat(node_id: i64, extra: Value) -> Value {
@@ -369,6 +369,48 @@ async fn a_deleted_branch_hides_until_restored() {
     assert_eq!(c.nodes(pid).await.len(), 6);
     let none = c.call("node.restore", json!({"node_id": u3})).await;
     assert_eq!(none, json!([]), "not deleted: nothing to restore");
+}
+
+/// The message sent in the place of a deleted one is a branch once that is back. Its turn still runs:
+/// a Stop finds it there, and the chat it was in is free.
+#[tokio::test]
+async fn an_undo_leaves_the_running_turn_in_reach_of_a_stop() {
+    // Every turn waits for an answer to its permission request.
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let send = async |c: &mut Client, from: i64| {
+        let sent = json!({"node_id": from, "prompt": "go on"});
+        let started = c.call("turn.send", sent).await;
+        let asked = c.control_request().await;
+        let id = |node: &str| started[node]["id"].as_i64().unwrap();
+        (id("user_node"), id("assistant_node"), asked.request_id)
+    };
+    let mut ids = vec![];
+    for from in [None, Some(0)] {
+        let from = from.map_or(root, |i: usize| ids[i]);
+        let (message, reply, request) = send(&mut c, from).await;
+        let no = json!({"request_id": request, "decision": "deny"});
+        c.call("permission.respond", no).await;
+        c.finished(reply).await;
+        ids.extend([reply, message]);
+    }
+    let [first, _, old_reply, old] = ids[..] else {
+        unreachable!()
+    };
+    c.call("node.delete", json!({"node_id": old})).await;
+    let (_, runs, _) = send(&mut c, first).await;
+    c.call("node.restore", json!({"node_id": old})).await;
+
+    // The chat goes on where it was.
+    let (_, other, _) = send(&mut c, old_reply).await;
+    c.call("turn.cancel", json!({"node_id": runs})).await;
+    let ended = c.finished(runs).await;
+    let stopped = Some(EndReason::Cancelled);
+    assert!(matches!(ended, Event::Error { reason, .. } if reason == stopped));
+    c.call("turn.cancel", json!({"node_id": other})).await;
+    let ended = c.finished(other).await;
+    assert!(matches!(ended, Event::Error { reason, .. } if reason == stopped));
 }
 
 /// Its turn is stopped first, whether the branch is a window of its own or a message in one.

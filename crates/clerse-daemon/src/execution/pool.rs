@@ -155,11 +155,12 @@ impl Pool {
     pub(crate) async fn take_wait(
         app: &App,
         tip: NodeId,
-        window: NodeId,
+        window: Option<NodeId>,
         wanted: &Setup,
     ) -> Option<Live> {
         let pool = &app.live;
-        let own = mode::window_head(&app.store, tip).is_ok_and(|head| head == window);
+        let of_tip = mode::window_head(&app.store, tip).ok();
+        let own = of_tip.is_some() && of_tip == window;
         loop {
             let changed = pool.changed.notified();
             tokio::pin!(changed);
@@ -170,10 +171,7 @@ impl Pool {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .contains(&tip);
-            if !own && pool.is_busy(tip) {
-                return None;
-            }
-            if let Some(w) = Self::take(app, tip, wanted).await {
+            if let Some(w) = Self::take(app, tip, own, wanted).await {
                 return Some(w);
             }
             if !settling {
@@ -183,8 +181,9 @@ impl Pool {
         }
     }
 
-    /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives.
-    async fn take(app: &App, tip: NodeId, wanted: &Setup) -> Option<Live> {
+    /// The idle session that last produced `tip`, if it can run a turn as `wanted` and still lives; if
+    /// something runs in it, only for the window that is its `own`.
+    async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {
         /// Given up on (a Stop) with the session already on its way, it is over like any other.
         struct Coming<'a>(&'a App, oneshot::Receiver<Live>);
         impl Drop for Coming<'_> {
@@ -198,8 +197,11 @@ impl Pool {
         }
         let entry = {
             let mut idle = app.live.idle();
-            let i = (idle.iter())
-                .position(|p| p.tip == tip && !p.retired && drivers::fits(&p.setup, wanted))?;
+            let i = idle.iter().position(|p| {
+                // Asked with the lock that hands it out held: it can have been parked just now.
+                let may = own || p.rests();
+                p.tip == tip && may && !p.retired && drivers::fits(&p.setup, wanted)
+            })?;
             idle.remove(i)
         };
         let (tx, rx) = oneshot::channel();
@@ -296,11 +298,6 @@ impl Pool {
 
     fn is_retired(&self, id: u64) -> bool {
         self.idle().iter().any(|p| p.id == id && p.retired)
-    }
-
-    /// Something runs in the idle session that last produced `tip`.
-    fn is_busy(&self, tip: NodeId) -> bool {
-        self.idle().iter().any(|p| p.tip == tip && p.busy.is())
     }
 
     /// Something runs in the background of a process without a turn.

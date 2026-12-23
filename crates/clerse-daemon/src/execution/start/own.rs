@@ -135,9 +135,7 @@ fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Resu
     let (message, reply) = (app.store)
         .insert_turn(account, project, Some(whose.tip), content, reply, starts)
         .map_err(internal)?;
-    if head.is_none() {
-        slot.in_window(message.id);
-    }
+    slot.writes(reply.id);
     for node in [&message, &reply] {
         app.emit(project, Event::NodeCreated { node: node.clone() });
     }
@@ -147,10 +145,9 @@ fn own_turn(app: &Arc<App>, whose: Parked, place: OwnPlace, woke: &Woke) -> Resu
     if whose.setup.agent_tools {
         slot.starts_agents(reply.id);
     }
-    let head = head.unwrap_or(message.id);
     Ok(Turn {
         cost_base,
-        ..new_turn(app, slot, reply, whose.chat_root, head, whose.setup, mode)
+        ..new_turn(app, slot, reply, whose.chat_root, whose.setup, mode)
     })
 }
 
@@ -237,7 +234,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     };
     let (agent, task, reply) =
         (app.store.insert_agent(&agent, task, NodeContent::default())).map_err(internal)?;
-    slot.in_window(task.id);
+    slot.writes(reply.id);
     for node in [&task, &reply] {
         app.emit(node.project_id, Event::NodeCreated { node: node.clone() });
     }
@@ -261,7 +258,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     };
     let turn = Turn {
         spawned: Some(Spawned::new(agent.clone(), other_cli)),
-        ..new_turn(app, slot, reply, task.id, task.id, setup, AGENT_MODE)
+        ..new_turn(app, slot, reply, task.id, setup, AGENT_MODE)
     };
     let prompt = Prompt {
         text: format!("{AGENT_NOTE}\n\n{}", asked.task),
