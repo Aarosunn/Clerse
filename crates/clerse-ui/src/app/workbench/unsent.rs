@@ -171,25 +171,32 @@ impl Workbench {
         {
             at(node, what(std::mem::take(&mut typed.text)), &mut all);
         }
-        match line {
-            Some(win) if !typed.is_empty() => at(win as NodeId, draft(win, typed), &mut all),
-            Some(_) => {}
-            None => new_chat(self.workspace, typed, self.picked(EMPTY_WIN), &mut all),
-        }
-        // The other lines and workspaces.
-        for (&win, message) in self
-            .drafts
-            .iter()
-            .filter(|(_, message)| !message.is_empty())
-        {
-            match win == EMPTY_WIN {
-                true => {
-                    let options = self.picked(win);
-                    new_chat(self.workspace, message.clone(), options, &mut all)
+        // And those of the other lines. What was typed for a window that is on its way is in the box
+        // the user came from: after a restart nobody waits for that window.
+        let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), typed)];
+        boxes.extend(
+            self.drafts
+                .iter()
+                .map(|(&win, message)| (win, message.clone())),
+        );
+        for (win, message) in &mut boxes {
+            if let Some(c) = m.coming.at(*win) {
+                *win = self.home_of(c);
+                if message.text == c.starts_with {
+                    message.text.clear();
                 }
-                false => at(win as NodeId, draft(win, message.clone()), &mut all),
             }
         }
+        for c in m.coming.all() {
+            boxes.push((self.home_of(c), Message::whole(c.sent.clone())));
+        }
+        for (win, message) in boxes.into_iter().filter(|(_, message)| !message.is_empty()) {
+            match win == EMPTY_WIN {
+                true => new_chat(self.workspace, message, self.picked(win), &mut all),
+                false => at(win as NodeId, draft(win, message), &mut all),
+            }
+        }
+        // The other workspaces.
         for (&project, left) in &self.left {
             let options = left.picks.options(EMPTY_WIN);
             new_chat(Some(project), left.new_chat.clone(), options, &mut all);
@@ -307,6 +314,7 @@ impl Workbench {
                 Call::TurnResend {
                     node_id,
                     prompt: Some(text),
+                    ..
                 } => at(node_id, EDITED(text), &mut all),
                 _ => {}
             }

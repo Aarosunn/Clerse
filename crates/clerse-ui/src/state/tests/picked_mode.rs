@@ -288,6 +288,7 @@ fn a_turn_that_waits_for_a_pick_goes_out_with_another_workspace_open() {
     let retry = Call::TurnResend {
         node_id: 1,
         prompt: None,
+        options: Default::default(),
     };
     assert_eq!(
         m.on_response(&set(2, P::Bypass), told(1, P::Bypass)),

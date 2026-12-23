@@ -174,7 +174,8 @@ fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
         sent(&wb, cx),
         [Call::TurnResend {
             node_id: 5,
-            prompt: None
+            prompt: None,
+            options: Default::default(),
         }]
     );
     // Back: the chat's own line, with what was in its box.
@@ -444,6 +445,8 @@ fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestA
     let create = calls
         .iter()
         .find(|c| matches!(c, Call::BranchCreate { .. }));
+    // The keys are the new branch's from the drop on.
+    cx.simulate_input("!");
     let mut head = heads_branch(said(9, Some(2), Role::User, ""));
     head.status = clerse_protocol::NodeStatus::Draft;
     head.content.branch_of = Some(3);
@@ -463,7 +466,7 @@ fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestA
     assert!(new.y > chat.y && new.x < chat.x + chat.w, "under the chat");
     assert_eq!(
         wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string()),
-        "Deny when the timer fires"
+        "Deny when the timer fires!"
     );
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     assert!(undo.contains(&Call::NodeDelete { node_id: 9 }), "{undo:?}");

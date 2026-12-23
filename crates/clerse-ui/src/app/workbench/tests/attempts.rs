@@ -5,7 +5,7 @@ use super::*;
 
 /// A live canvas whose message 1 says something (an empty message draws no bubble), in a
 /// 1600 x 1000 active window.
-fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+pub(super) fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
     m.nodes[0].content.text = "Make the timeout configurable".into();
@@ -33,7 +33,11 @@ fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
 }
 
 /// Move the pointer onto user message `n`.
-fn hover(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, usize) {
+pub(super) fn hover(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    n: NodeId,
+) -> (WinId, usize) {
     let (w, i) = at(wb, cx, n);
     let b = cx
         .debug_bounds(sel(format!("msg-{w}-{i}")))
@@ -98,6 +102,7 @@ fn retried(wb: &Entity<Workbench>, cx: &mut VisualTestContext, reply: clerse_pro
                 &Call::TurnResend {
                     node_id: 1,
                     prompt: None,
+                    options: Default::default(),
                 },
                 Ok(json!({"user_node": user, "assistant_node": answer})),
             );
@@ -129,7 +134,8 @@ fn hover_shows_retry_and_the_new_turn_takes_the_old_ones_place(cx: &mut TestAppC
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: None
+            prompt: None,
+            options: Default::default(),
         }]
     );
     // The new attempt is shown in the old one's place, in the same window. No pill: a retry is
@@ -260,7 +266,8 @@ fn edit_opens_the_bubble_and_enter_sends_the_new_text_in_its_place(cx: &mut Test
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: Some("Make the timeout configurable per tool".into())
+            prompt: Some("Make the timeout configurable per tool".into()),
+            options: Default::default(),
         }]
     );
 }
@@ -282,7 +289,8 @@ fn the_edit_forms_buttons_cancel_and_save(cx: &mut TestAppContext) {
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 1,
-            prompt: Some("Make the timeout configurable now".into())
+            prompt: Some("Make the timeout configurable now".into()),
+            options: Default::default(),
         }]
     );
 }
@@ -328,7 +336,8 @@ fn while_the_window_answers_retry_and_save_wait_and_the_editor_stays(cx: &mut Te
         sent(&wb, cx),
         [Call::TurnResend {
             node_id: 1,
-            prompt: Some("Make the timeout configurable now".into())
+            prompt: Some("Make the timeout configurable now".into()),
+            options: Default::default(),
         }]
     );
 }
@@ -389,7 +398,7 @@ fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext)
     assert!(!editing(&wb, cx));
     assert!(matches!(
         &sent(&wb, cx)[..],
-        [Call::TurnResend { node_id: 1, prompt: Some(p) }] if p == changed
+        [Call::TurnResend { node_id: 1, prompt: Some(p), .. }] if p == changed
     ));
 
     // A reply's shown text too.
@@ -822,7 +831,8 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
         sent(&wb, cx),
         vec![Call::TurnResend {
             node_id: 3,
-            prompt: Some("After the clear again".into())
+            prompt: Some("After the clear again".into()),
+            options: Default::default(),
         }]
     );
 }

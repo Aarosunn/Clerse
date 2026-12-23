@@ -40,6 +40,15 @@ impl Message {
         self.text.trim().is_empty() && self.files.is_empty()
     }
 
+    /// Several as one, split by a blank line, with all their files.
+    pub fn whole(paragraphs: Vec<Message>) -> Message {
+        let texts: Vec<&str> = paragraphs.iter().map(|m| m.text.as_str()).collect();
+        Message {
+            text: texts.join("\n\n"),
+            files: paragraphs.into_iter().flat_map(|m| m.files).collect(),
+        }
+    }
+
     /// Put `other` in front, its files too.
     pub fn push_front(&mut self, other: Message) {
         self.text = Message::in_front(&other.text, &self.text);
@@ -79,11 +88,7 @@ pub struct Held {
 impl Held {
     /// All of it as one message, paragraphs split by a blank line, with all their files.
     pub fn whole(self) -> Message {
-        let texts: Vec<&str> = self.paragraphs.iter().map(|m| m.text.as_str()).collect();
-        Message {
-            text: texts.join("\n\n"),
-            files: self.paragraphs.into_iter().flat_map(|m| m.files).collect(),
-        }
+        Message::whole(self.paragraphs)
     }
 }
 

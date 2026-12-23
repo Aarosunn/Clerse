@@ -238,6 +238,39 @@ async fn bypass_does_not_cross_to_another_cli() {
     assert_eq!(mode.await["mode"], "auto");
 }
 
+/// Nor with a message that is asked again there, whichever way: the window is in Auto for good.
+#[tokio::test]
+async fn bypass_does_not_cross_with_a_retry() {
+    use PermissionMode::{Auto, Bypass};
+    let mut chat = chat(&script(&[START, SAYS_PINEAPPLE])).await;
+    let codex = chat.account;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let asked = chat.node(first).await.parent_id.unwrap();
+    let set = json!({"node_id": first, "mode": "bypass"});
+    chat.c.call("chat.set_mode", set).await;
+    let (again, _) = chat
+        .c
+        .resent(json!({"node_id": asked, "account_id": 1}))
+        .await;
+    let node = chat.node(again).await;
+    assert_eq!(
+        (node.account_id, node.content.permission_mode),
+        (1, Some(Auto))
+    );
+    assert!(!chat.env.argv(0).contains("bypassPermissions"));
+    let mode = chat.c.call("chat.get_mode", json!({"node_id": again}));
+    assert_eq!(mode.await["mode"], "auto", "and its pill says so");
+    // Picked for the CLI that is asked, it holds.
+    let set = json!({"node_id": again, "mode": "bypass", "account_id": codex});
+    chat.c.call("chat.set_mode", set).await;
+    let (last, _) = chat
+        .c
+        .resent(json!({"node_id": asked, "account_id": codex}))
+        .await;
+    assert_eq!(chat.node(last).await.content.permission_mode, Some(Bypass));
+}
+
 /// Codex says during a turn what is used up: that is kept, although nobody has asked.
 #[tokio::test]
 async fn the_limits_that_codex_reports_during_a_turn_are_kept() {

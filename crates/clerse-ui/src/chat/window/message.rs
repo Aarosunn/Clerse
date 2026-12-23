@@ -309,6 +309,7 @@ impl ThreadWindow {
                                 key,
                                 label.clone(),
                                 k == 0,
+                                false,
                                 None,
                                 click,
                             ))
@@ -359,10 +360,9 @@ impl ThreadWindow {
             }
             Item::Permission(p) if p.is_question() => {
                 // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key. Only
-                // the front card, which has the cursor, has the open field of "Other…", the last
-                // row with a number.
-                let has_cursor = p.options.iter().any(|o| o.primary);
-                let field = (self.perm_reply.as_ref()).filter(|_| has_cursor);
+                // the card with the keys has the open field of "Other…", the last row with a number.
+                let field = (self.perm_reply.as_ref()).filter(|_| p.active);
+                let keys = self.card_keys(p);
                 let other = p.options.iter().rposition(|o| o.key.parse::<u32>().is_ok());
                 let rows = p
                     .options
@@ -383,6 +383,7 @@ impl ThreadWindow {
                             o.key.clone(),
                             o.label.clone(),
                             primary,
+                            !p.active,
                             o.picked,
                             move |e, w, cx| {
                                 if let Some((_, f)) = &on {
@@ -399,8 +400,8 @@ impl ThreadWindow {
                     .collect();
                 ui::question_card(
                     &p.title,
-                    p.takes_several().then_some(self.in_box),
-                    &ui::perm_timeout_label(p.seconds_left, self.in_box),
+                    p.takes_several().then_some(keys),
+                    &ui::perm_timeout_label(p.seconds_left, keys),
                     ui::perm_timeout_soon(p.seconds_left),
                     rows,
                 )
@@ -408,10 +409,11 @@ impl ThreadWindow {
             }
             Item::Permission(p) => {
                 let command = if p.whole { "" } else { &p.command };
+                let time_left = ui::perm_timeout_label(p.seconds_left, self.card_keys(p));
                 let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, i)));
                 let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
-                // A click on a decision is its key (`WinEvent::Decide`): the workbench sends it
-                // through the same grace period and "card on screen" rule as the keyboard.
+                // A click on a decision is its key (`WinEvent::Decide`), for this card whichever one
+                // the keyboard answers.
                 let buttons = p
                     .options
                     .iter()
@@ -424,6 +426,7 @@ impl ThreadWindow {
                                 o.key.clone(),
                                 o.label.clone(),
                                 primary,
+                                !p.active,
                                 |_, _, _| {},
                             )
                             .into_any_element();
@@ -436,12 +439,14 @@ impl ThreadWindow {
                                 o.key.clone(),
                                 o.label.clone(),
                                 primary,
+                                !p.active,
                                 self.emit_click(WinEvent::Decide(id, i, key)),
                             ))
                             .into_any_element()
                     })
                     .collect();
                 if let Some(input) = &self.perm_reply
+                    && p.active
                     && p.options.iter().any(|o| o.key == "r")
                 {
                     let on_back = self.on_event.clone();
@@ -449,7 +454,7 @@ impl ThreadWindow {
                     ui::permission_card_reply(
                         &p.title,
                         command,
-                        &ui::perm_timeout_label(p.seconds_left, self.in_box),
+                        &time_left,
                         ui::perm_timeout_soon(p.seconds_left),
                         facts,
                         input.clone().into_any_element(),
@@ -461,7 +466,7 @@ impl ThreadWindow {
                     ui::permission_card_with_soon(
                         &p.title,
                         command,
-                        &ui::perm_timeout_label(p.seconds_left, self.in_box),
+                        &time_left,
                         ui::perm_timeout_soon(p.seconds_left),
                         buttons,
                         facts,
@@ -471,6 +476,9 @@ impl ThreadWindow {
             }
         };
         let mut main = div().relative().child(content);
+        if matches!(it, Item::Permission(_)) {
+            main = main.child(self.card_probe(i));
+        }
         // A request card sits in the text column, 19 px in (UX page `.tperm`).
         main = match column {
             Some(c) => main.w(u(c)).flex_none(),

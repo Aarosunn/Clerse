@@ -150,19 +150,22 @@ pub fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
     prompt: Option<String>,
+    options: TurnOptions,
     send_id: u64,
 ) -> Result<TurnStarted, RpcError> {
     if let Some(p) = &prompt {
         check_prompt(p)?;
     }
-    // A retry or edit asks again with what the original asked with (`plan` reads it there).
+    if let Some(m) = &options.model {
+        check_model(m)?;
+    }
     let asked = Request {
         node_id,
         prompt,
         resend: true,
         new_window: None,
         shell: None,
-        options: TurnOptions::default(),
+        options,
         attachments: vec![],
         send_id: Some(send_id),
     };
@@ -236,6 +239,7 @@ struct Request {
     new_window: Option<PermissionMode>,
     /// Nobody wrote the message: it says how this shell ended.
     shell: Option<ShellId>,
+    /// In a resend without any: the original's.
     options: TurnOptions,
     /// New ones, with their decoded sizes. A resend has the original's.
     attachments: Vec<(AttachmentInput, u64)>,
