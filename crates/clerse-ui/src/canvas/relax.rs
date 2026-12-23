@@ -8,7 +8,7 @@ pub const GAP: f32 = 80.;
 pub const EPS: f32 = 0.5;
 pub const TIE_PX: f32 = 8.;
 pub const HEADING_STEP_PX: f32 = 12.;
-pub const MAX_PASSES: usize = 16;
+pub const PASSES_PER_SECTION: usize = 16;
 pub const MAX_CLR_STEPS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +136,20 @@ pub(crate) fn pick_dir(
     }
 }
 
+fn cheapest(costs: [f32; 4], pref: Option<Dir>) -> Dir {
+    let best = (Dir::ALL.into_iter()).fold(Dir::Right, |m, k| {
+        if costs[k.idx()] < costs[m.idx()] {
+            k
+        } else {
+            m
+        }
+    });
+    match pref {
+        Some(g) if costs[g.idx()] - costs[best.idx()] <= TIE_PX => g,
+        _ => best,
+    }
+}
+
 fn top_y(rects: &[Rect]) -> f32 {
     rects.iter().map(|r| r.y).fold(f32::INFINITY, f32::min)
 }
@@ -162,7 +176,7 @@ pub fn relax_counted(
     let mut deltas: HashMap<SectionId, (f32, f32)> = HashMap::new();
     let mut pushes = 0;
 
-    for _ in 0..MAX_PASSES {
+    for _ in 0..PASSES_PER_SECTION * cur.len() {
         let mut order: Vec<usize> = (0..cur.len()).collect();
         order.sort_by(|&ia, &ib| {
             let a_is_m = Some(cur[ia].id) == mover_id;
@@ -211,8 +225,7 @@ pub fn relax_counted(
                     safe(k) && hit_pq(&rest, q, ox, oy).is_none()
                 })
                 .or_else(|| pick_dir(costs, pref_dir, safe))
-                .or_else(|| pick_dir(costs, pref_dir, |_| true))
-                .unwrap_or(Dir::Down);
+                .unwrap_or_else(|| cheapest(costs, pref_dir));
                 let (dx, dy) = off(g);
                 for r in &mut cur[b].rects {
                     r.x += dx;
@@ -459,6 +472,37 @@ mod tests {
                 assert!(
                     hit_pq(&final_rects[i], &final_rects[j], 0., 0.).is_none(),
                     "pair ({i}, {j}) still overlaps"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn thirty_chats_on_one_place_all_come_apart() {
+        let s: Vec<ChatSection> = (0..30)
+            .map(|id| sec(id, vec![rect(0., 0., 400., 300.)]))
+            .collect();
+        let d = relax(
+            &s,
+            Some(Mover {
+                section: 0,
+                dir: Some(Dir::Down),
+            }),
+        );
+        let moved: Vec<Vec<Rect>> = (s.iter())
+            .map(|c| {
+                let (dx, dy) = d.get(&c.id).copied().unwrap_or((0., 0.));
+                c.rects
+                    .iter()
+                    .map(|r| rect(r.x + dx, r.y + dy, r.w, r.h))
+                    .collect()
+            })
+            .collect();
+        for i in 0..moved.len() {
+            for j in (i + 1)..moved.len() {
+                assert!(
+                    hit_pq(&moved[i], &moved[j], 0., 0.).is_none(),
+                    "{i} and {j} overlap"
                 );
             }
         }
