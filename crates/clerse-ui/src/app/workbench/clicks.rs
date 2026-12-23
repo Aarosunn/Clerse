@@ -339,7 +339,7 @@ impl Workbench {
     }
 
     /// Window `id` is the selected one, or will be once the scene has followed the selection.
-    fn is_selected(&self, id: WinId) -> bool {
+    pub(super) fn is_selected(&self, id: WinId) -> bool {
         let shown = self.scene.selected == Some(id);
         self.live_ref().map_or(shown, |l| {
             match l.model.live_selected().and_then(|n| l.win_of_node.get(&n)) {
@@ -581,16 +581,7 @@ impl Workbench {
                 self.pick_view(id, cx);
                 self.click_window(id, None, cx)
             }
-            WinEvent::Type(id) => {
-                self.win_event(WinEvent::Select(id), window, cx);
-                // There is one box, the selected window's: were that another one, the words would
-                // go to its chat.
-                if self.is_selected(id) {
-                    let input = self.input.read(cx).focus.clone();
-                    window.focus(&input);
-                    self.adopt_focus(window, cx);
-                }
-            }
+            WinEvent::Type(id) => self.type_in(id, window, cx),
             WinEvent::Message(id, i) => self.click_window(id, Some(i), cx),
             WinEvent::Park(id) => self.fold(Some(id), window, cx),
             WinEvent::Focus(_) => {
@@ -1161,13 +1152,8 @@ impl Workbench {
                 window.focus(&self.focus);
             }
         } else if typing && on_screen {
-            self.win_event(WinEvent::Type(win), window, cx);
-            self.sync(cx);
-            let typed = self.input.read(cx).text().to_string();
-            self.input.update(cx, |i, cx| {
-                i.fill_at(crate::chat::queue::Message::in_front(&words, &typed), caret);
-                cx.notify();
-            });
+            self.type_in(win, window, cx);
+            self.give_words(win, words.into(), Some(caret), cx);
         } else if !words.trim().is_empty()
             && let Some(l) = self.live_mut()
         {

@@ -782,3 +782,42 @@ fn the_words_of_a_card_that_goes_away_go_on_in_the_box(cx: &mut TestAppContext) 
         assert_eq!(box_text(&wb, cx), "");
     }
 }
+
+/// The same while a request of another chat waits, which has the box by then: the words go on in the
+/// chat of their own card, and the other chat gets none of them.
+#[gpui::test]
+fn the_words_of_a_card_never_go_to_the_box_of_another_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    for (id, parent, role) in [(4, None, Role::User), (5, Some(4), Role::Assistant)] {
+        let node = node(id, parent, role);
+        incoming(
+            &wb,
+            cx,
+            Incoming::msg(ServerMsg::event(Event::NodeCreated { node })),
+        );
+    }
+    incoming(&wb, cx, request("q1", 1));
+    draw(cx);
+    let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    cx.executor().advance_clock(grace);
+    cx.simulate_keystrokes("r");
+    assert!(wb.read_with(cx, |t, _| t.perm_reply.is_some()));
+    cx.simulate_input("my long ");
+    let mut other = permission("r2", 1);
+    other.node_id = 5;
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ControlRequest(other))),
+    );
+    let win = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.composer_win);
+    assert_eq!(win(cx), Some(4), "the other chat has the box");
+    resolved(&wb, cx, "q1", false);
+    cx.simulate_input("answer");
+    assert_eq!(box_text(&wb, cx), "my long answer");
+    assert_eq!(win(cx), Some(1));
+    let other = wb.read_with(cx, |t, _| t.drafts.get(&4).cloned());
+    assert_eq!(other, None);
+    assert!(responses(&sent(&wb, cx)).is_empty());
+}

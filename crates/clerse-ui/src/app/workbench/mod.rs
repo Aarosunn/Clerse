@@ -726,6 +726,7 @@ mod rename;
 mod routing;
 mod side;
 mod sync;
+mod text_box;
 mod unsent;
 mod versions;
 
