@@ -63,6 +63,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   When only such elements ask for the next frame, that frame is the last one with only them painted
   again (`Window::draw_live`; the frame keeps the rest of its scene apart, `Frame::still`). A chat
   that works or waits has moving marks all the time, and each step of one rendered the root view.
+  One that lies whole under an opaque quad drawn later (`Scene::covers`) asks for no frame: the Hub over the canvas
+  kept the mark of a new chat moving, 7-9 % of a core (`src/layer.rs`, `rest_covered_painters`).
 - `src/elements/kept.rs` (new): `kept(id, within, shows, draw)`, an element as large as its content
   that is laid out once and then only placed again, in a cached view that is rendered again too
   (`AnyView::cached` needs a size known beforehand). Its layer's key (`LayerKey`, `Fit`): what it
