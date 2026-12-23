@@ -13,7 +13,7 @@ use crate::features::spawned::Spawned;
 use crate::features::{agents, folder, mode, spawned};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    Agent, AgentStatus, Driver, ErrorCode, Event, NodeContent, NodeId, PermissionMode, RpcError,
+    Agent, Driver, ErrorCode, Event, NodeContent, NodeId, PermissionMode, RpcError,
 };
 use std::sync::Arc;
 
@@ -231,27 +231,13 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     let slot = app.claim_agent(parent.id, max_agents(app)?)?;
 
     let agent = Agent {
-        id: 0,
-        project_id: parent.project_id,
-        chat_id: 0,
-        parent_node_id: parent.id,
-        parent_agent_id: None,
-        tool_call_id: asked.call,
-        child_node_id: None,
         description: asked.name,
-        agent_type: None,
         model: asked.model.clone(),
         account_id: Some(cli.account),
         effort: asked.effort.clone(),
-        status: AgentStatus::Running,
         stuck: own_settings.is_none().then(|| spawned::ASKS_FOLDER.into()),
         asks_folder: own_settings.is_none(),
-        tool_call_count: 0,
-        recent_tools: vec![],
-        steps: vec![],
-        answer: None,
-        started_at: now_ms(),
-        ended_at: None,
+        ..Agent::started(parent.project_id, parent.id, asked.call, now_ms())
     };
     let task = NodeContent {
         text: asked.task.clone(),

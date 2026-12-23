@@ -346,27 +346,10 @@ mod tests {
 
     fn agent(chat_id: NodeId, parent_node_id: NodeId, call: &str) -> Agent {
         Agent {
-            id: 0,
-            project_id: 1,
             chat_id,
-            parent_node_id,
-            parent_agent_id: None,
-            tool_call_id: call.into(),
-            child_node_id: None,
-            description: String::new(),
-            agent_type: None,
-            model: None,
-            account_id: None,
-            effort: None,
-            status: AgentStatus::Running,
             stuck: Some("no answer".into()),
             asks_folder: true,
-            tool_call_count: 0,
-            recent_tools: vec![],
-            steps: vec![],
-            answer: None,
-            started_at: 1,
-            ended_at: None,
+            ..Agent::started(1, parent_node_id, call, 1)
         }
     }
 

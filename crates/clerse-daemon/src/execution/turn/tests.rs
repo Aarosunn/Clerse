@@ -1400,27 +1400,9 @@ async fn a_call_that_is_still_written_is_shown_and_never_kept() {
 async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
     let (_dir, app, mut turn) = new_turn();
     let agent = clerse_protocol::Agent {
-        id: 0,
-        project_id: turn.project_id,
-        chat_id: 0,
-        parent_node_id: turn.node.id,
-        parent_agent_id: None,
-        tool_call_id: "a".into(),
-        child_node_id: None,
         description: "count".into(),
-        agent_type: None,
-        model: None,
         account_id: Some(1),
-        effort: None,
-        status: AgentStatus::Running,
-        stuck: None,
-        asks_folder: false,
-        tool_call_count: 0,
-        recent_tools: vec![],
-        steps: vec![],
-        answer: None,
-        started_at: 1,
-        ended_at: None,
+        ..clerse_protocol::Agent::started(turn.project_id, turn.node.id, "a", 1)
     };
     let content = NodeContent::default;
     let (agent, _, reply) = (app.store)

@@ -628,27 +628,9 @@ mod tests {
         let done = NodeStatus::Done;
         let parent = store.insert_node(project, None, Role::Assistant, done, content());
         let agent = Agent {
-            id: 0,
-            project_id: project,
-            chat_id: 0,
-            parent_node_id: parent.unwrap().id,
-            parent_agent_id: None,
-            tool_call_id: "a".into(),
-            child_node_id: None,
             description: "count".into(),
-            agent_type: None,
-            model: None,
             account_id: Some(1),
-            effort: None,
-            status: AgentStatus::Running,
-            stuck: None,
-            asks_folder: false,
-            tool_call_count: 0,
-            recent_tools: vec![],
-            steps: vec![],
-            answer: None,
-            started_at: 1,
-            ended_at: None,
+            ..Agent::started(project, parent.unwrap().id, "a", 1)
         };
         let (agent, _, mut reply) = store.insert_agent(&agent, content(), content()).unwrap();
         let app = App::for_test(store);

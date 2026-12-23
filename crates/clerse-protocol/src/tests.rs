@@ -1853,26 +1853,9 @@ fn agent_call_event_and_record_round_trip() {
 
     let running = Agent {
         id: 3,
-        project_id: 1,
         chat_id: 10,
-        parent_node_id: 11,
-        parent_agent_id: None,
-        tool_call_id: "toolu_1".into(),
-        child_node_id: None,
         description: "Read files".into(),
-        agent_type: None,
-        model: None,
-        account_id: None,
-        effort: None,
-        status: AgentStatus::Running,
-        stuck: None,
-        asks_folder: false,
-        tool_call_count: 0,
-        recent_tools: vec![],
-        steps: vec![],
-        answer: None,
-        started_at: 1000,
-        ended_at: None,
+        ..Agent::started(1, 11, "toolu_1", 1000)
     };
     let rv = serde_json::to_value(&running).unwrap();
     assert_eq!(
