@@ -86,6 +86,10 @@ pub enum ViewKind {
 pub struct CanvasLayout {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<Camera>,
+    /// The chat or branch that was selected there: the first message of its window. One that is
+    /// gone is kept as sent: the client looks for another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<NodeId>,
     /// Legacy free-standing window placements (older clients wrote `chat`, `branch`, and `view`
     /// entries here). Loose Views now store their rect on [`View::place`], and tiled chats live
     /// in [`CanvasLayout::sections`].

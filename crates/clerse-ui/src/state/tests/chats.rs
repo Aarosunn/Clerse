@@ -125,6 +125,7 @@ fn views_and_the_canvas_layout_load_and_follow_events() {
     assert_eq!(m.layout, None, "not loaded yet");
     m.on_response(&Call::ViewList { project_id: 1 }, Ok(json!([view(5)])));
     let layout = CanvasLayout {
+        selected: None,
         sections: vec![],
         camera: Some(clerse_protocol::Camera {
             x: 1.,
@@ -317,6 +318,7 @@ fn deletes_and_close_are_undone_and_redone_with_their_calls() {
 fn a_labelled_layout_save_is_undoable_and_shows_at_once() {
     let mut m = model();
     let at = |x: f64| CanvasLayout {
+        selected: None,
         sections: vec![],
         camera: None,
         windows: vec![clerse_protocol::WindowPlacement {
@@ -1352,6 +1354,7 @@ fn a_move_waits_for_the_layout_before_it_is_undone() {
     let get = Call::CanvasGet { project_id: 1 };
     m.on_response(&get, Ok(json!(CanvasLayout::default())));
     let moved = CanvasLayout {
+        selected: None,
         sections: vec![],
         camera: None,
         windows: vec![clerse_protocol::WindowPlacement {
@@ -1443,6 +1446,7 @@ fn two_chats() -> Model {
     ];
     m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
     m.layout = Some(CanvasLayout {
+        selected: None,
         camera: None,
         windows: vec![],
         sections: vec![],

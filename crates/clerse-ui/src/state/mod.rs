@@ -579,6 +579,8 @@ pub struct Model {
     select_after_load: Option<NodeId>,
     /// The project was opened at a chat, which is on screen wherever its camera was left.
     pub opened_at_chat: bool,
+    /// Why the chat that is selected is, as long as the user picked none.
+    pub(crate) opened_on: start::OpenedOn,
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
@@ -759,6 +761,7 @@ impl Model {
             timeout_secs: None,
             select_after_load: None,
             opened_at_chat: false,
+            opened_on: Default::default(),
             menu_list_pending: false,
             subscribed: None,
             pick_folder: false,
@@ -1205,6 +1208,7 @@ pub(crate) use send::inherited_options;
 pub mod shells;
 pub mod side_windows;
 mod start;
+pub(crate) use start::OpenedOn;
 pub mod unsent;
 
 #[cfg(test)]

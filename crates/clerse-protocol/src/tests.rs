@@ -973,6 +973,7 @@ fn canvas_get_set_and_layout_round_trip() {
             y: 4.5,
             zoom: 1.25,
         }),
+        selected: Some(3),
         windows: vec![WindowPlacement {
             kind: WindowKind::View,
             id: 7,
@@ -985,7 +986,7 @@ fn canvas_get_set_and_layout_round_trip() {
     };
     let r = parse(
         json!({"id": 2, "method": "canvas.set", "params": {"project_id": 2,
-        "layout": {"camera": {"x": -10.0, "y": 4.5, "zoom": 1.25},
+        "layout": {"camera": {"x": -10.0, "y": 4.5, "zoom": 1.25}, "selected": 3,
             "windows": [{"kind": "view", "id": 7, "x": 1.0, "y": 2.0, "w": 300.0, "h": 200.0}]}}}),
     );
     assert_eq!(
