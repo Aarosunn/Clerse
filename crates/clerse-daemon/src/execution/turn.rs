@@ -580,7 +580,9 @@ impl Turn {
             woken,
             ..self.live(session)
         };
-        pool::park(&self.app, whose, live)
+        // A Stop that came as the reply ended: nobody has taken it.
+        let stopped = stop_pending(&self.cancel);
+        pool::park_until(&self.app, whose, live, None, stopped)
     }
 
     fn live(&mut self, session: AnySession) -> Live {
