@@ -62,6 +62,12 @@ pub enum What {
         #[serde(default)]
         newest: Option<NodeId>,
     },
+    /// Picked for the next message of a line, or of a workspace's "New chat".
+    Pick {
+        options: TurnOptions,
+        /// The newest message there was then ([`Model::spoken_since`]).
+        newest: Option<NodeId>,
+    },
     /// In the queue of a line, until `reply` ends.
     Held {
         reply: Made,
@@ -215,6 +221,16 @@ impl Model {
         }
         let all = self.nodes.iter().chain(self.menu_nodes.values().flatten());
         all.map(|n| n.id).max()
+    }
+
+    /// The user said something in `line` after message `newest`.
+    pub(crate) fn spoken_since(&self, line: NodeId, newest: Option<NodeId>) -> bool {
+        self.nodes.iter().any(|n| {
+            n.role == Role::User
+                && n.status != NodeStatus::Draft
+                && newest.is_some_and(|newest| n.id > newest)
+                && self.own_line(n.id).is_some_and(|l| l.head == line)
+        })
     }
 
     /// The box of `line` held `text` when an app ended. It was sent after all: by `request`, if that

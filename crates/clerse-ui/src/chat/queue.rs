@@ -151,7 +151,40 @@ impl Queue {
 
     /// Take everything held for `win` as one message.
     pub fn take(&mut self, win: WinId) -> Option<Message> {
-        self.held.remove(&win).map(Held::whole)
+        self.clear(win).map(Held::whole)
+    }
+
+    /// Take everything held for `win` as it is.
+    pub fn clear(&mut self, win: WinId) -> Option<Held> {
+        self.held.remove(&win)
+    }
+
+    /// Put `was` back in front of what `win` holds by now. False: its reply was stopped since, and
+    /// what waited for its end does not go out.
+    pub fn put_back(&mut self, win: WinId, was: Held) -> bool {
+        if self.stopped.contains(&was.node) && !was.after_stop {
+            return false;
+        }
+        let since = self.clear(win);
+        for held in std::iter::once(was).chain(since) {
+            self.hold_again(win, held);
+        }
+        true
+    }
+
+    /// Take `was` away again, if it still stands in front of the queue of `win`.
+    pub fn clear_again(&mut self, win: WinId, was: &Held) -> bool {
+        let Some(h) = self.held.get_mut(&win) else {
+            return false;
+        };
+        if !h.paragraphs.starts_with(&was.paragraphs) {
+            return false;
+        }
+        h.paragraphs.drain(..was.paragraphs.len());
+        if h.paragraphs.is_empty() {
+            self.held.remove(&win);
+        }
+        true
     }
 
     /// Pop the most recently queued paragraph for `win` (M70: Up in an empty box edits the last queued).

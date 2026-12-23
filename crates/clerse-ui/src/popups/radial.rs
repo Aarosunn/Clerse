@@ -312,6 +312,7 @@ impl Workbench {
                 }
             }
             Local::Side { step, back } => self.apply_side(&step, back),
+            Local::Queue { cleared, back } => self.apply_queue(&cleared, back, cx),
         }
         self.sync(cx);
         cx.notify();

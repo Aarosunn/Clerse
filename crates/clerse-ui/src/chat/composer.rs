@@ -149,7 +149,10 @@ impl Workbench {
         }
         if matches!(h, ComposerHit::QueueEdit | ComposerHit::QueueClear) {
             if let Some(win) = self.composer_win {
-                self.queue_back(win, h == ComposerHit::QueueEdit, cx);
+                match h == ComposerHit::QueueEdit {
+                    true => self.queue_edit(win, cx),
+                    false => self.queue_clear(win, window, cx),
+                }
             }
             return;
         }
@@ -644,6 +647,15 @@ impl Workbench {
         }
     }
 
+    /// The next message of `win` runs on something else than the last one, picked after message
+    /// `newest`: its box says so, and it is kept until that message goes out.
+    pub(crate) fn pick_for_next(&mut self, win: WinId, newest: Option<NodeId>) {
+        self.controls.picked(win, newest);
+        if !self.window_is_empty(win) {
+            self.controls.set_cache_reset(win, true);
+        }
+    }
+
     /// Change the UI-only state; the open popover takes the keys, and on close they go back to
     /// the input if it had them. Sends nothing.
     pub fn ui_action(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -665,8 +677,10 @@ impl Workbench {
         self.controls.apply(a);
         if let Some((w, own, before)) = before {
             let now = self.controls.now(w, &own);
-            if now != before && !self.window_is_empty(w) {
-                self.controls.set_cache_reset(w, true);
+            if now != before {
+                let newest = (self.live_ref()).and_then(|l| l.model.newest_before(w as NodeId));
+                self.pick_for_next(w, newest);
+                self.keep_now(cx);
             }
             if now.account != before.account {
                 self.leave_bypass(w, before.account, window, cx);

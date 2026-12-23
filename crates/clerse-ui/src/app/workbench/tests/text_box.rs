@@ -561,3 +561,35 @@ fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppCo
     assert_eq!(send(false, false), at_once);
     assert_eq!(send(false, true), at_once);
 }
+
+/// R43: the same from the + of a Views window, where the canvas has the keys until the click, also when
+/// the daemon says something before the next frame.
+#[gpui::test]
+fn a_note_made_in_a_views_window_has_the_keys_from_the_click_on(cx: &mut TestAppContext) {
+    for heard in [false, true] {
+        let (wb, cx) = open_with_views(cx);
+        cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+        click_on(cx, "views-win-add");
+        sent(&wb, cx);
+        let menu = wb
+            .read_with(cx, |t, _| t.views_menu)
+            .expect("the menu is open");
+        wb.update_in(cx, |t, w, cx| {
+            t.views_menu_pick(menu, 0, w, cx);
+            if heard {
+                t.hear(w, cx, []);
+            }
+        });
+        cx.simulate_input("first li");
+        let calls = sent(&wb, cx);
+        let [made @ Call::ViewCreate { item, .. }] = &calls[..] else {
+            panic!("{calls:?}")
+        };
+        answer(&wb, cx, made, Ok(json!(a_view(9, item.clone()))));
+        cx.simulate_input("ne");
+        let win = crate::viewer::view_win(9);
+        let note = wb.read_with(cx, |t, cx| t.windows[&win].read(cx).note_text(cx));
+        assert_eq!(note.as_deref(), Some("first line"), "heard: {heard}");
+        assert_eq!(boxed(&wb, cx).1, "");
+    }
+}

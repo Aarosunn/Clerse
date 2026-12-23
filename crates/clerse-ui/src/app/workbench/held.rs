@@ -1,7 +1,18 @@
 //! The held queue: text sent while a turn runs waits here and goes out when it ends.
 
+use std::sync::Arc;
+
 use super::*;
-use crate::chat::queue::Message;
+use crate::chat::queue::{Held, Message};
+use crate::undo::{Cleared, Local};
+
+/// The messages in `held` in words, and the word for them after that.
+fn many(held: &Held) -> (String, &'static str) {
+    match held.paragraphs.len() {
+        1 => ("1 queued message".into(), "it"),
+        n => (format!("{n} queued messages"), "them"),
+    }
+}
 
 impl Workbench {
     /// The streaming reply in window `win` (or the one that shows line `win`): its turn is running
@@ -96,13 +107,82 @@ impl Workbench {
         }
     }
 
-    /// The tray's edit (held text back into the box) or x (dropped).
-    pub(crate) fn queue_back(&mut self, win: WinId, edit: bool, cx: &mut Context<Self>) {
-        if let Some(message) = self.queue.take(win)
-            && edit
-        {
+    /// The tray's edit: held text back into the box.
+    pub(crate) fn queue_edit(&mut self, win: WinId, cx: &mut Context<Self>) {
+        if let Some(message) = self.queue.take(win) {
             self.return_to_box(win, message, cx);
         }
+        self.redraw_queue(cx);
+    }
+
+    /// The tray's x: all that waits is taken away, one undo step.
+    pub(crate) fn queue_clear(&mut self, win: WinId, window: &Window, cx: &mut Context<Self>) {
+        let Some(held) = self.queue.clear(win).map(Arc::new) else {
+            return;
+        };
+        let (many, them) = many(&held);
+        let input = self.input.read(cx);
+        let in_box = input.focus.is_focused(window);
+        self.cleared_over = in_box.then(|| input.text().to_string());
+        let key = if in_box { "ctrl-z" } else { "u" };
+        if let Some(l) = self.live_mut() {
+            let cleared = Cleared { win, held };
+            let step = Local::Queue {
+                cleared,
+                back: false,
+            };
+            l.model.act_local(&format!("remove {many}"), step);
+            l.model.status = format!("{many} removed, {key} brings {them} back");
+        }
+        self.keep_now(cx);
+        self.redraw_queue(cx);
+    }
+
+    /// ctrl-z in the box right after the x of the queue: it takes that back, not what was typed
+    /// before.
+    pub(crate) fn undo_queue_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let input = self.input.read(cx);
+        let same = input.focus.is_focused(window)
+            && (self.cleared_over.as_deref()).is_some_and(|text| text == input.text());
+        let next = self.live_ref().and_then(|l| {
+            let step = l.model.undo.next(l.model.surface()?, true)?;
+            step.local.as_ref()
+        });
+        if !same || !matches!(next, Some(Local::Queue { .. })) {
+            return false;
+        }
+        self.with_live(window, cx, |l| {
+            let calls = l.model.undo();
+            l.send_all(calls);
+        });
+        true
+    }
+
+    /// An undo (`back`) or redo of [`Self::queue_clear`]. What waited for a reply that is over by now
+    /// is not sent without a look at it: it goes to the text box.
+    pub(crate) fn apply_queue(&mut self, was: &Cleared, back: bool, cx: &mut Context<Self>) {
+        self.cleared_over = None;
+        let (win, held) = (was.win, Held::clone(&was.held));
+        let (many, _) = many(&held);
+        let status = if back {
+            let node = self.live_ref().and_then(|l| l.model.message(held.node));
+            let runs = node.is_some_and(|n| n.status == clerse_protocol::NodeStatus::Streaming);
+            if runs && self.queue.put_back(win, held.clone()) {
+                None
+            } else {
+                self.return_to_box(win, held.whole(), cx);
+                Some(format!("the reply is over: {many} back in the text box"))
+            }
+        } else {
+            let gone = !self.queue.clear_again(win, &held);
+            gone.then(|| "those messages are not in the queue any more".into())
+        };
+        if let Some(l) = self.live_mut()
+            && let Some(status) = status
+        {
+            l.model.status = status;
+        }
+        self.keep_now(cx);
         self.redraw_queue(cx);
     }
 
