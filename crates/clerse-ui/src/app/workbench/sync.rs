@@ -135,8 +135,6 @@ impl Workbench {
         if scope != Scope::All {
             crate::derive::assert_whole(&d, &l.model, &l.ui, now);
         }
-        // The user went to a message that is behind a counter (undo, a jump, a request): it is
-        // flipped to. One that got there while it was selected is left instead (below).
         if let Some(sel) = l.model.selected
             && d.hidden.contains(&sel)
             && match l.was_selected.filter(|&w| l.model.index_of(w).is_some()) {
@@ -183,8 +181,6 @@ impl Workbench {
         if self.keep_camera {
             self.section_fit = None;
         }
-        // The chat a branch was cut from by `/clear` closed: the branch has a section now, which
-        // goes under the others as a new chat's does, selected or not.
         if l.canvas_shown {
             let cut = |s: &&section::Drawn| {
                 let root = s.layout.root;
@@ -300,8 +296,6 @@ impl Workbench {
         l.ask(asks);
         let now = at(&l.node_of_item, d.cursor);
         let moved = now != was;
-        // The selection followed a turn that just started onto its reply: the window follows the
-        // stream.
         let followed =
             moved && l.model.followed.is_some() && now.and_then(|(_, n)| n) == l.model.followed;
         if followed {

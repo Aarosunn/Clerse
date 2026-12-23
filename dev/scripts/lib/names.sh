@@ -132,9 +132,7 @@ hold_to() {
 
 drag_to() { hold "${1-}" && hold_to "${2-}" && pointer_up; }
 
-# ocr_text PNG [WxH+X+Y]: what tesseract reads in a crop of PNG, light on dark turned dark on light. Each caller tunes
-# OCR_TURN (before the scale, e.g. -rotate 270), OCR_SCALE (300%), OCR_TONE (between grey and negate, e.g. -level 20%,80%),
-# OCR_FINISH (after negate, e.g. -sharpen 0x1) and OCR_PSM (6).
+# ocr_text PNG [WxH+X+Y]: what tesseract reads in a crop, tuned by OCR_TURN, OCR_SCALE, OCR_TONE, OCR_FINISH, OCR_PSM
 ocr_text() {
   local png=${1:?ocr_text PNG [CROP]} out=${1%.png}-ocr.png crop=()
   [ -z "${2:-}" ] || crop=(-crop "$2" +repage)

@@ -225,7 +225,6 @@ impl Workbench {
         let Some(was) = was else { return };
         let left = self.left.entry(was).or_default();
         (left.picks, left.edit) = (picks, edit);
-        // Every workspace's "New chat" is the same window: `drafts` can't tell whose it was.
         if self.composer_win.take_if(|w| *w == EMPTY_WIN).is_some() {
             let text = self.input.update(cx, |i, cx| {
                 let text = i.text().to_string();
@@ -570,7 +569,6 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let rows = self.rows_of(id);
-        // A folded tool line is a wrench in its reply.
         let of_tool = matches!(hit, RowHit::Tool(_)) && row.0 > 0;
         let i = (rows.iter().position(|r| *r == row))
             .or_else(|| rows.iter().position(|r| of_tool && r.0 == row.0));

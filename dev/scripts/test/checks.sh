@@ -13,13 +13,10 @@
 #   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not
 #   wrappers   lib/realrun.py runs-dir, which tools/perf.sh and perf-gate.sh ask for cap-run, finds .runs from a linked worktree
 #   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
-#   budget     lib/realrun.py budget, the one owner of the $50 rule: what is left, a reserve that could pass it, a full or
-#              broken ledger
-#   fixture    lib/fixture.py, the one maker of the fake's turns: a reply streams the text its result says, word by word
-#              when asked, and a shells turn starts each command it names with the output it says
-#   ocr        lib/names.sh ocr_text, the one OCR recipe: it reads the crop it is given, and only that
-#   still      lib/live.sh screen_still, what the rows wait on: a screen that changes and then rests is still, one
-#              that keeps changing is not
+#   budget     lib/realrun.py budget: what is left of $50, a reserve that would pass it, a full or broken ledger
+#   fixture    lib/fixture.py: a reply streams the text its result says, a shells turn starts the commands it names
+#   ocr        lib/names.sh ocr_text reads the crop it is given, and only that
+#   still      lib/live.sh screen_still: a screen that changes and then rests is still, one that keeps changing is not
 # Exits 1 when a check did not see its fault.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
