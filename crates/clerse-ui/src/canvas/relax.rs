@@ -1,5 +1,3 @@
-//! Sections that are too close move apart. The `mover` never yields.
-
 use std::collections::HashMap;
 
 use crate::canvas::scene::{Rect, SectionId};

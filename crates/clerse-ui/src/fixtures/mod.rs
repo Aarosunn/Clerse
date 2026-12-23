@@ -132,7 +132,6 @@ pub const DEV: &[&str] = &[
     "canvas-codex-ask-open",
     "canvas-claude-edit",
     "canvas-claude-run",
-    // It asks to run a command that an `ask` rule of the project's settings wants asked every time.
     "canvas-claude-rule",
     "canvas-codex-run",
     "canvas-folder-question",

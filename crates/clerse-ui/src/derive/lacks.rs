@@ -1,6 +1,3 @@
-//! What a chat cannot do because of its CLI (`Account::capabilities`), and the words for it: said
-//! where the user would start it, not by an error after the click.
-
 use super::agent_name;
 use clerse_protocol::{Account, AccountId, Driver};
 

@@ -1,6 +1,3 @@
-//! What a request would do beside what its card shows at once: every file an edit changes with all
-//! of its rows, and a line for each part of the request that nothing else shows.
-
 use super::*;
 use std::cell::RefCell;
 use std::sync::Arc;

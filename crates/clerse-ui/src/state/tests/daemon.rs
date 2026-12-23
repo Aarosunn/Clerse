@@ -1504,21 +1504,18 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
     };
     let both = || vec![(2, crate::chat::queue::Message::from("mine\n\ntoo"))];
     for written in [true, false] {
-        // It still waits.
         let (mut m, calls) = lost(written);
         read_again(&mut m, json!([ask]));
         m.on_response(&list, Ok(json!(nodes(Pending, NodeStatus::Streaming))));
         assert_eq!((m.returned.len(), m.question_index()), (0, 1));
         assert_eq!(m.take_lost_reason("r1").as_deref(), Some("too"));
         assert_eq!(m.answer_in_words("r1", 1, "too"), calls);
-        // It ended with the daemon.
         let (mut m, _) = lost(written);
         read_again(&mut m, json!([]));
         m.on_response(&list, Ok(json!(nodes(Cancelled, NodeStatus::Error))));
         assert_eq!(m.returned, both());
         assert_eq!(m.take_lost_reason("r1"), None);
     }
-    // The daemon had it, and says so at once or with the end of the reply.
     let (mut m, _) = lost(true);
     read_again(&mut m, json!([]));
     m.on_response(&list, Ok(json!(nodes(Allowed, NodeStatus::Streaming))));
@@ -1532,7 +1529,6 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
         m.apply(Event::NodeUpdated { node });
         assert_eq!((m.returned, m.lost_answers.len()), (back, 0));
     }
-    // Another window's answer won, or nothing says whose did.
     let two = json!([question("one?"), question("two?")]);
     let kept = |answers: Value| (json!({"questions": two, "answers": answers}), None);
     let result = |r: &str| (json!({"questions": two}), Some(r.to_string()));
@@ -1574,7 +1570,6 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
         });
         assert_eq!((m.returned, m.lost_answers.len()), (back, 0));
     }
-    // It was listed as waiting, and the daemon came to the lost answer after that.
     let (mut m, _) = lost(true);
     read_again(&mut m, json!([ask]));
     m.on_response(&list, Ok(json!(nodes(Pending, NodeStatus::Streaming))));
@@ -1640,7 +1635,6 @@ fn a_lost_answer_does_not_go_to_a_request_of_a_new_database() {
         };
         assert_eq!(input["answers"], json!({"one?": "other", "two?": "words"}));
     }
-    // Nothing waits there, and the message with the same id is another one.
     let mut m = model();
     m.apply(Event::ControlRequest(ask.clone()));
     let calls = m.deny_with_reply("r1", "because");
@@ -1703,7 +1697,6 @@ fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
         m.on_response(&read, Ok(json!(nodes)));
         assert_eq!((m.returned, m.lost_answers.len()), (returned, 0));
     }
-    // The agent goes on, and its chat says it later.
     for (node, returned) in [(ended, vec![]), (stopped, back())] {
         let mut m = gone();
         let now = chat(Pending, None, NodeStatus::Streaming);
@@ -1715,7 +1708,6 @@ fn a_lost_answer_to_a_closed_agent_waits_for_what_the_agents_chat_says() {
     let mut m = gone();
     m.on_response(&read, Err(rpc(ErrorCode::NotFound)));
     assert_eq!((m.returned, m.lost_answers.len()), (back(), 0));
-    // The connection breaks before the chat is read: asked again on the next one.
     let mut m = gone();
     m.on_closed("socket closed");
     read_again(&mut m, json!([]));

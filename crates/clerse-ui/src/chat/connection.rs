@@ -1,5 +1,3 @@
-//! The workbench's two loops: the daemon connection and the once-a-second ticker.
-
 use std::collections::VecDeque;
 use std::task::Poll;
 use std::time::{Duration, Instant};

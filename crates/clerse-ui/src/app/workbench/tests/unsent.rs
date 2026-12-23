@@ -1,5 +1,3 @@
-//! ADR 0036.
-
 use super::*;
 use crate::state::unsent::{Made, Unsent, What};
 use clerse_protocol::{Aside, AttachmentInput, AttachmentKind, NodeStatus, TurnOptions};

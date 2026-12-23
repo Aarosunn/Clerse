@@ -81,7 +81,6 @@ pub(super) fn focus_item(live: &Live, st: &MenuState) -> Option<SideItem> {
     })
 }
 
-/// `Some`: the sidebar took the key, and its answer. `None`: the key works as on the list.
 pub(super) fn side_key(
     st: &mut MenuState,
     live: &Live,

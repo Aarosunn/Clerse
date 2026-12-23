@@ -587,7 +587,6 @@ fn the_reply_box_leaves_with_its_request() {
     let w = waiting_of(&l, &st);
     assert_eq!(w.rows[open_row(&w).0].text, "make");
     assert_eq!(open_row(&w).1.reply, None);
-    // What is typed on goes with a's words: it never answers b.
     assert_eq!(key(&mut st, &l, "y"), None);
     assert!(st.held.is_empty());
     key(&mut st, &l, "enter");
@@ -597,7 +596,6 @@ fn the_reply_box_leaves_with_its_request() {
     key(&mut st, &l, "y");
     assert_eq!(st.toast_text(), Some("Allowed once: Bash make · u undoes"));
 
-    // The only request leaves while its box is open: Waiting is empty, and the words are kept.
     let mut l = asks();
     l.pending.retain(|r| r.request_id == "b");
     let mut st = opened(&l);
@@ -806,7 +804,6 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
     );
     let (i, open) = open_row(&w);
     assert_eq!((i, open.bar, w.rows[3].soon), (3, None, false));
-    // Its answer is held for its undo time, whatever the clock says.
     key(&mut st, &l, "n");
     assert_eq!(due(&mut st, &l.pending, NOW), []);
     let q = &mut l.pending[0];
@@ -819,7 +816,6 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
         says.starts_with("No answer in time, the agent decides: "),
         "{says}"
     );
-    // One that hides an approval was a request for a permission.
     l.pending[0].allow = clerse_protocol::Allow::No;
     let mut st = opened(&l);
     timed_out(&mut st, &l.pending[0], None);
