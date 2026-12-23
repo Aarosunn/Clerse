@@ -67,3 +67,5 @@ date,test,model,total_cost_usd
 2026-12-23T08:43:00,v0.2.0 RC R46 stopped agents before the change of mode,haiku,0.500683
 2026-12-23T08:43:00,v0.2.0 RC R46 named notice two runs,haiku,1.002799
 2026-12-23T08:45:00,v0.2.0 RC R46 named notice two more runs,haiku,1.002270
+2026-12-23T13:56:49,v0.2.0 real checks of the changed files; line breaks; deny words (59 processes),haiku,0.90
+2026-12-23T13:56:49,v0.2.0 third round: four testers in the real app (155 processes),haiku,0.99

@@ -73,8 +73,14 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - Cards for Edit and Write have no "deny and tell why" (`crates/clerse-ui/src/derive/items.rs`). A command of 40 lines pushes the buttons out of sight. A question of a hook adds two lines "Clerse does not know this part".
     - "No, leave them out" also drops the folder's `ask` rules, and the card does not say so. The tip of Bypass says "no permission prompts at all", but `ask` rules still show cards.
     - `/clear` while Claude's own agents work: they go on, but no window shows them. A permission request of before the `/clear` is only in Waiting.
+    - The line from a card to another chat runs over that chat's text and strikes a line through.
     - The row "Changed by commands" cannot be opened to see all files. A picture without text cannot be sent. Tables ignore how columns are aligned.
     - The status line can show another chat's news. The agents' chip counts stopped agents as done.
+    - With a folded branch shown through the `2/2` counter, the text box still names `main`, but the message goes to the branch (`crates/clerse-ui/src/derive/windows.rs`, where the box gets its name). Do this one first.
+    - Ctrl+A does not select the text in the "Add a workspace" path field, so a typed path is added to the old one.
+    - `/compact` needs Enter twice, `/clear` once. `/btw …` typed into the box goes to Claude, which does not know it.
+    - A queued message with a blank line in it shows only its first paragraph. "A turn is running: stop it first" stays after the turn has ended.
+    - After a finished `/compact` the next message starts a new `claude` process; the old one stays for up to an hour (about 185 MB). Cause not known.
 
 ## 3. Jobs an agent can do alone
 Size S: up to two hours. Size M: one long sitting. Best value first. Before you start:
@@ -169,6 +175,7 @@ Wished for or put off earlier. Each needs a short plan first.
 **Tests and scripts**
 - Replace the fixed waits in `dev/scripts/test/rows.sh` and `rows.d/`. A first try was merged and taken back on 23 December: read commits 2767ed99 and 1103dcb2 first.
 - `dev/scripts/lib/perf-run.sh:61` has its own way to start daemon and app; use the shared one (taken back once too, 6ba9cced).
+- Line M8 of the behaviour list fails since 23 December though the app is right: the cursor now stands in the empty text box and touches the "H", which the text reader takes for "-I" (`dev/scripts/test/rows.d/A.sh`, `a_M8`). Take the cursor out of the box before reading; keep the words it checks.
 - The $50 rule for real tests is written twice: `dev/scripts/lib/realrun.py` and `crates/clerse-daemon/tests/real/run.rs:11`.
 - Run the soak test for more than 140 rounds; below that it does not judge memory and database size.
 
