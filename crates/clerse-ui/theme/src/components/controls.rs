@@ -7,7 +7,6 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// An icon that turns to `angle` radians when that changes. The first draw is still.
 #[derive(IntoElement)]
 pub struct TurningIcon {
     id: ElementId,
@@ -89,7 +88,6 @@ impl Button {
         self.icon_size = px;
         self
     }
-    /// `id` must be unique among its siblings.
     pub fn on_click(
         mut self,
         id: impl Into<ElementId>,

@@ -1,6 +1,6 @@
 # Part tiles: a section of four tiles (the chat, two branches, the Views window): closed and opened again, then arranged
 # by its gutters, a tile's head and its title, and a branch docked; each saved, each undone.
-seed_tiles() { # branch0, a btw of chat0 turned into a branch (aside_branch), and one View
+seed_tiles() {
   seed_branch || return
   local aside
   aside=$(q aside.ask "{\"node_id\":$reply0,\"prompt\":\"why\"}" | jq .id)
@@ -52,7 +52,7 @@ share_is() { jq -en --argjson s "$(inner_share)" "$1" >/dev/null; }
 
 tile_row="[{\"branch\":$branch0},{\"branch\":$aside_branch},{\"views\":1}]"
 gutter=$section/gutter-1
-gutter_by() { # gutter_by <DX> [shot]: drag it DX px; it must be drawn that much further
+gutter_by() {
   local x0
   wait_rest "$gutter" && x0=$(left_of "$gutter") && hold "$gutter" 0.5 0.2 && hold_to "$1,0" || return
   if [ -n "${2:-}" ]; then sleep 0.3; shot "$2"; fi
@@ -61,7 +61,7 @@ gutter_by() { # gutter_by <DX> [shot]: drag it DX px; it must be drawn that much
   wait_still
 }
 left_of() { at "$1" 0 0 | cut -d' ' -f1; }
-drawn_at() { # drawn_at <name> <x>: its left edge is there, to 2 px
+drawn_at() {
   local x
   x=$(left_of "$1") && [ $((x - $2)) -ge -2 ] && [ $((x - $2)) -le 2 ]
 }

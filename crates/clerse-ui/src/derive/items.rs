@@ -1,6 +1,3 @@
-//! A thread's rows: a reply cut into its pieces among its tool uses, the plan and permission cards,
-//! minimised tool lines, shared-edit marks and titles.
-
 use super::*;
 use crate::state::sentence;
 use clerse_protocol::{Agent, Shell};
@@ -23,13 +20,10 @@ pub(crate) fn was_cancelled(n: &Node) -> bool {
     n.status == NodeStatus::Error && n.content.end == Some(EndReason::Cancelled)
 }
 
-/// Daemon clock.
 pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
     n.content.finished_at.map(|f| (f - n.created_at).max(0))
 }
 
-/// Out of its limit it says until when, whatever words its CLI has for that, and the words are its
-/// tip.
 pub(super) fn failed_item(n: &Node, driver: Driver, tz: &jiff::tz::TimeZone) -> Item {
     let said = n.content.error.as_deref().unwrap_or_default().trim();
     let limited = match n.content.end {
@@ -80,7 +74,6 @@ fn failure_text(n: &Node, driver: Driver) -> String {
 const TIP_LINES: usize = 12;
 const TIP_LINE_CHARS: usize = 300;
 
-/// When it is more than the one line that shows: the real cause often stands last.
 pub(super) fn last_words(said: &str) -> Option<String> {
     let lines: Vec<&str> = (said.lines().map(str::trim_end))
         .filter(|l| !l.is_empty())
@@ -103,9 +96,6 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
     }
 }
 
-/// Text of a request that a model or a server wrote, for a line the user decides by: characters
-/// that draw nothing, turn the line around or look like a plain space and are none are made
-/// visible.
 pub(crate) fn plain_line(s: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
@@ -114,13 +104,11 @@ pub(crate) fn plain_line(s: &str) -> String {
                 | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
                 | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
     };
-    // One for one: `derive/ask.rs`, `hidden_change`, tells two of them apart by it.
     s.chars()
         .map(|c| if hidden(c) { '\u{fffd}' } else { c })
         .collect()
 }
 
-/// [`plain_line`] of a text with lines, which stay lines. A tab is drawn as four spaces.
 pub(crate) fn plain_text(s: &str) -> String {
     let lines: Vec<_> = s
         .split('\n')
@@ -136,14 +124,11 @@ pub(crate) fn by_agent(name: Option<&str>) -> String {
     }
 }
 
-/// All of a request that has no layout of its own: what asks, and the input as it came.
 pub(crate) fn other_ask(req: &PermissionRequest) -> String {
     let input = serde_json::to_string_pretty(&req.input).unwrap_or_default();
     plain_text(&format!("{}\n{input}", req.tool_name))
 }
 
-/// What an "always" on `req` covers, the tool by the name that its rule has and how far that reaches;
-/// and the same without the reach, where the tool's name alone is no less clear.
 pub(crate) fn always_label(req: &PermissionRequest) -> (String, Option<String>) {
     let tool = plain_line(&req.tool_name);
     match req.driver {
@@ -187,7 +172,6 @@ pub(crate) fn file_count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
-/// `front`: the keys answer this one; `open`: it shows all of its change.
 pub(super) fn card(
     model: &Model,
     req: &PermissionRequest,
@@ -292,8 +276,6 @@ pub(super) fn card(
         };
     }
     let named = !req.files.is_empty();
-    // What Claude asks is its input, beside the title. Another CLI's sandbox is what the answer
-    // opens, so that request has rows of its own.
     let whole = req.driver != Driver::Claude && !named;
     let (title, command) = match req.kind {
         ToolKind::Command => (format!("{who} wants to run"), str_of(&req.input, "command")),
@@ -315,8 +297,6 @@ pub(super) fn card(
         command
     };
     let command = plain_text(&command);
-    // The page's lower-case wording (UX page `.tperm-keys`): an edit is "reject", a command "deny" and
-    // "deny and tell Claude why".
     let (always, short) = always_label(req);
     let always = PermOption {
         short,
@@ -365,9 +345,6 @@ pub(super) fn card(
     }
 }
 
-/// What a reply says, cut where its tool calls fell: each piece, and the index of the call it stands
-/// before (`tools.len()`: after the last). A reply without words has one empty piece, where its next
-/// ones will land. `instead`: one text for the whole reply.
 pub(super) fn reply_pieces<'a>(
     c: &'a clerse_protocol::NodeContent,
     instead: Option<&'a str>,
@@ -399,8 +376,6 @@ pub(super) fn reply_pieces<'a>(
     }
 }
 
-/// A reply as thread items, in the order it happened. `said` is from [`reply_pieces`]; files are
-/// seen from `folder`, the workspace's.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reply_items<'a>(
     n: &Node,
@@ -527,7 +502,6 @@ pub(super) fn reply_items<'a>(
     if ui.tools_min { minimise(items) } else { items }
 }
 
-/// `card`: the steps, when their card floats over the chat.
 fn plan_note(items: &mut Vec<Item>, steps: &[PlanStep], card: Option<Vec<PlanStep>>) {
     let done = steps.iter().filter(|s| s.state == PlanState::Done).count();
     let total = steps.len();
@@ -540,8 +514,6 @@ fn plan_note(items: &mut Vec<Item>, steps: &[PlanStep], card: Option<Vec<PlanSte
     }
 }
 
-/// A finished tool line becomes a wrench after the sentence before it, or, with no sentence there,
-/// on a line of wrenches of its own that the next ones join. What still runs stays a line.
 pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     let finished = |it: &Item| match it {
         Item::Tool(r) => r.over() && r.verb != "You chose:",
@@ -611,8 +583,6 @@ pub const BRANCH_POINT_TIP: &str = "Show the message this branch forks";
 pub const CUT_TIP: &str =
     "The message this branch forked from was cleared. The branch keeps its own session.";
 
-/// The message a branch window forks: (window, item) and the chip's tooltip. `None` for a window
-/// nothing branches from.
 pub fn branch_point(windows: &[Win], links: &[Link], win: WinId) -> Option<(WinId, usize, String)> {
     let link = links
         .iter()
@@ -628,8 +598,6 @@ fn edits_file(r: &ToolRow) -> bool {
     matches!(r.verb.as_str(), "Edit" | "Write")
 }
 
-/// Mark every edit row whose file another thread window also edited. Reads the rows already built,
-/// so a branch holds its own edits only; the chat holds the ones before the fork too.
 pub(super) fn mark_shared_edits(windows: &mut [Win]) {
     let edits: Vec<(WinId, String, BTreeSet<String>)> = windows
         .iter()
@@ -685,7 +653,6 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
     }
 }
 
-/// At most three lowercase words, joined by dashes.
 pub(super) fn slug(title: &str) -> String {
     let words: Vec<String> = title
         .split(|c: char| !c.is_alphanumeric())

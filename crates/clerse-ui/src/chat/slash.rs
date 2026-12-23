@@ -1,7 +1,3 @@
-//! The composer's suggestion list: the `/` menu and, in the same box, the `@file` list. Pure: the
-//! workbench feeds it the text, the caret, the commands and the daemon's files (`project.files`),
-//! and does what it answers.
-
 mod commands;
 pub use commands::*;
 
@@ -33,9 +29,7 @@ const QUERY_CACHE_CAP: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SlashMenu {
-    /// `None` when shut or when it shows a message.
     kind: Option<Kind>,
-    /// The daemon's answers are kept only while they are for these letters.
     files: Option<Query>,
     asked: bool,
     pub shown: Arc<[Shown]>,
@@ -45,10 +39,8 @@ pub struct SlashMenu {
     pub cursor: usize,
     pub message: Option<String>,
     seen: Option<(String, usize)>,
-    /// Keys the list's rise, so it plays once per opening.
     pub opened: u64,
     pub scroll: f32,
-    /// Bumped whenever visible state changes.
     version: u64,
 }
 
@@ -85,13 +77,10 @@ impl SlashMenu {
         self.version = self.version.wrapping_add(1);
     }
 
-    /// Closes when the caret is not in a `/word` or nothing matches; a changed text drops a
-    /// message.
     pub fn update(&mut self, text: &str, caret: usize, rows: &[Row]) {
         self.update_inner(text, caret, rows, None);
     }
 
-    /// Like [`Self::update`], reusing the filter results of `rows_rev`.
     pub fn update_cached(&mut self, text: &str, caret: usize, rows: &[Row], rows_rev: u64) {
         self.update_inner(text, caret, rows, Some(rows_rev));
     }
@@ -192,15 +181,12 @@ impl SlashMenu {
             .map(|q| q.q.as_str())
     }
 
-    /// True once, and only if the caret is still in that `@word`.
     pub fn take_ask(&mut self, q: &str) -> bool {
         let due = self.wants_files() == Some(q);
         self.asked |= due;
         due
     }
 
-    /// An answer for letters that are no longer the `@word` is dropped. An empty one shuts the
-    /// list.
     pub fn offer_files(&mut self, q: &str, files: Vec<String>) {
         if self.files.as_ref().is_none_or(|f| f.q != q) {
             return;
@@ -301,7 +287,6 @@ impl SlashMenu {
         false
     }
 
-    /// It stays shut until the text changes.
     pub fn close(&mut self) {
         self.shut();
         if self.message.take().is_some() {
@@ -321,7 +306,6 @@ impl SlashMenu {
         self.seen = None;
     }
 
-    /// `None`: not the list's key, the input handles it.
     pub fn key(&mut self, key: &str, text: &str, rows: &[Row]) -> Option<Outcome> {
         if !self.is_open() {
             return (key == "enter").then(|| self.run(text, rows)).flatten();
@@ -369,13 +353,11 @@ impl SlashMenu {
         if !self.shows() {
             self.opened += 1;
         }
-        // The `@word` query too: a late files answer must not replace the message.
         self.shut();
         self.message = Some(message);
         self.bump();
     }
 
-    /// `None` sends it as typed.
     fn run(&mut self, text: &str, rows: &[Row]) -> Option<Outcome> {
         match run(text, rows) {
             Run::Native(n) => {

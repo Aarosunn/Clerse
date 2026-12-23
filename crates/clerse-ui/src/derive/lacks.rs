@@ -6,12 +6,10 @@ use clerse_protocol::{Account, AccountId, Driver};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lack {
-    /// btw, and the description a CLI writes: both are `Capabilities::asides`.
     Asides,
     Images,
 }
 
-/// `None`: it has, or the account is not known (yet).
 pub fn lacks(accounts: &[Account], account: AccountId, what: Lack) -> Option<String> {
     let a = accounts.iter().find(|a| a.id == account)?;
     let (has, says) = match what {

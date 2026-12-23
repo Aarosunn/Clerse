@@ -66,20 +66,17 @@ impl Workbench {
         }
     }
 
-    /// A file picker opens for the box in use. Until [`Self::files_come`] the answer follows that box
-    /// to the line it becomes.
     pub(crate) fn files_asked(&mut self) -> Rc<Cell<BoxAt>> {
         let to = Rc::new(Cell::new(self.box_now()));
-        self.pickers.push(to.clone());
+        self.open_file_pickers.push(to.clone());
         to
     }
 
     pub(crate) fn files_come(&mut self, to: Rc<Cell<BoxAt>>) -> BoxAt {
-        self.pickers.retain(|p| !Rc::ptr_eq(p, &to));
+        self.open_file_pickers.retain(|p| !Rc::ptr_eq(p, &to));
         to.get()
     }
 
-    /// The box of `line` in workspace `project` is that of `now` from here on.
     pub(super) fn box_becomes(
         &self,
         line: WinId,
@@ -88,7 +85,7 @@ impl Workbench {
     ) {
         let line = Some(line);
         for p in self
-            .pickers
+            .open_file_pickers
             .iter()
             .filter(|p| p.get() == BoxAt { line, project })
         {
@@ -176,7 +173,7 @@ impl Workbench {
             None => self.give_words(home, words, caret, cx),
         }
         let now = self.now_ms();
-        self.words_back_ms = typing.then_some(now);
+        self.refused_words_back_at = typing.then_some(now);
         if let Some(l) = self.live_mut() {
             if typing && let Some(from) = c.from.filter(|&n| l.model.index_of(n).is_some()) {
                 l.model.select(Some(from));
@@ -206,10 +203,9 @@ impl Workbench {
         line.or(c.home).map_or(EMPTY_WIN, |n| n as WinId)
     }
 
-    /// `true`: `text` is not to be sent.
     pub(crate) fn not_for_this_chat(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let note = (self.live_ref()).is_some_and(|l| l.model.coming.typing_note());
-        let back = self.words_back_ms.take();
+        let back = self.refused_words_back_at.take();
         let just_back = back.is_some_and(|at| self.now_ms() - at < MODAL_GRACE_MS as f64);
         if !note && !just_back {
             return false;

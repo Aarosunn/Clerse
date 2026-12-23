@@ -6,7 +6,6 @@ use crate::canvas::drag::Hold;
 use crate::canvas::scene::{Rect, Win, WinId};
 use crate::chat::live::Live;
 
-/// Canvas px.
 pub const VIEW_MIN: (f32, f32) = (300., 220.);
 
 const SAY_RESET: &str = "View back to a new View's size";
@@ -19,7 +18,6 @@ pub struct Resize {
     pub start: (f32, f32),
 }
 
-/// `start`: canvas px; `delta`: screen px.
 pub fn resized(
     start: (f32, f32),
     delta: (f32, f32),

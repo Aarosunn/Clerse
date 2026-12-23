@@ -36,8 +36,6 @@ fn picture() -> AttachmentInput {
     }
 }
 
-/// Project 1 is empty, Bypass is picked in its window and "hi" with a picture is sent: the
-/// `branch.create` that went out.
 fn first_message() -> (Model, Call) {
     let mut m = Model::new("/");
     m.on_connected();

@@ -56,29 +56,21 @@ pub(super) fn length(change: Change, n: usize) -> Duration {
 
 pub(super) struct Hold {
     pub change: Change,
-    /// Kept current while it plays.
     pub pending: Win,
-    /// Of the held items: the workbench hands the new ones over already.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
     pub serial: u64,
-    /// Screen px, by finished tool line, when the fold began.
     pub heights: HashMap<RowId, f32>,
-    /// When it began (the window's clock), and how long it plays.
     pub since: f64,
     pub wait: Duration,
     pub armed: bool,
 }
 
 impl ThreadWindow {
-    /// Take the thread `new`, or hold the current one while the change plays. True when what shows
-    /// changed.
     pub(super) fn show_win(&mut self, new: &Win) -> bool {
         let lines = self.lines_left;
         let now = self.clock();
         self.note_cut(new);
         if let Some(h) = &mut self.hold {
-            // The answer to `chat.clear` comes before the daemon's events that cut the branches
-            // loose.
             if h.change == Change::Clear && !lines.is_zero() {
                 h.wait = h
                     .wait
@@ -166,7 +158,6 @@ impl ThreadWindow {
         }
     }
 
-    /// (it is the new one, opacity)
     pub(super) fn cut_label(&self) -> Option<(bool, f32)> {
         let ms = ((self.now - self.cut?) * 1e3) as f32;
         if ms >= (motion::CLEAR_LINE.ms + motion::CLEAR_LABEL_IN.ms) as f32 {
@@ -180,7 +171,6 @@ impl ThreadWindow {
         (!motion::disabled() && ms < motion::CLEAR_COMPOSER.total_ms() as f32).then_some(ms)
     }
 
-    /// The title (`None`: the scene's), and how strongly the crumb shows it.
     pub fn clear_title(&self) -> Option<(Option<gpui::SharedString>, f32)> {
         let now = self.clock();
         if let Some(h) = self.hold.as_ref().filter(|h| h.change == Change::Clear) {
@@ -238,8 +228,6 @@ impl ThreadWindow {
         self.hold.is_some()
     }
 
-    /// Once. The workbench calls it right after `apply`, so the hold ends on time whether or not
-    /// the window draws.
     pub fn arm_hold(&mut self, cx: &mut Context<Self>) {
         let Some(h) = &mut self.hold else { return };
         if h.armed {
@@ -252,7 +240,6 @@ impl ThreadWindow {
             mine.map(|h| h.wait)
         };
         cx.spawn(async move |this, cx| {
-            // It may have become longer meanwhile (`show_win`).
             let mut waited = Duration::ZERO;
             while let Ok(Some(wait)) = this.read_with(cx, |t, _| wait_of(t))
                 && wait > waited

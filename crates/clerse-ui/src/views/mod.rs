@@ -183,7 +183,6 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    /// The editor of note window `win` is there: if it is the new empty note, the keyboard goes there.
     pub(crate) fn note_made(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(note) = self
             .windows
@@ -289,7 +288,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// If the user went elsewhere since, a new note takes the words typed for it, not the keys.
     pub(crate) fn place_new_view(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;

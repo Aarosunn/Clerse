@@ -1,6 +1,3 @@
-//! A table of a reply. A cell shows all its text; a column is as wide as what it says, and the long
-//! ones share the rest. When not even that fits, the table scrolls sideways.
-
 use super::*;
 use gpui::{
     App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
@@ -10,7 +7,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 const TEXT_SIZE: f32 = 0.93;
 
-// Widths in text sizes.
 const PAD_X: f32 = 0.75;
 const PAD_Y: f32 = 0.45;
 const SHORT: f32 = 9.;
@@ -19,15 +15,12 @@ const LEAST: f32 = 4.5;
 const LONG: f32 = 45.;
 const SLACK: f32 = 0.15;
 
-/// How wide a text is on one line, and the widest piece of it that no line breaks.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct TextWidth {
     pub line: f32,
     pub word: f32,
 }
 
-/// `basis`, less down to `least` where there is no room, more by its part `grow` of what is left
-/// over.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Column {
     least: f32,
@@ -49,7 +42,6 @@ fn column(texts: impl Iterator<Item = TextWidth>) -> Column {
     }
 }
 
-/// Each with the hash of what it was measured from.
 #[derive(Default)]
 struct Measured(Vec<(u64, TextWidth)>);
 
@@ -75,11 +67,9 @@ pub(super) struct MdTable {
     id: SharedString,
     size: f32,
     rows: Vec<Vec<Cell>>,
-    /// Its last row still comes in.
     growing: bool,
 }
 
-/// `id`: unlike any other table's of the text.
 pub(super) fn md_table(
     id: SharedString,
     header: &[Vec<Inline>],

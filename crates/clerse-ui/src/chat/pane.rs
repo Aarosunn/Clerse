@@ -7,13 +7,10 @@ use clerse_theme::components::{MessageMark, MsgAction, ReplyAction};
 use clerse_theme::motion::Entry;
 use clerse_theme::tokens::{BRANCH_WINDOW, WINDOW};
 
-/// `clerse_protocol::WindowKind` is another thing: whose place the daemon stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WindowKind {
-    /// Its main chain, or the empty project's "New chat".
     Chat,
     Branch,
-    /// A branch whose message `/clear` took: a chat of its own that stands where the branch did.
     Detached,
     Agent,
     Shell,
@@ -22,7 +19,6 @@ pub enum WindowKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextBox {
     On,
-    /// Drawn, but nobody types in it.
     Off,
     Absent,
 }
@@ -43,10 +39,8 @@ pub enum Rows {
 pub struct Look {
     pub entry: Entry,
     pub tile_name: &'static str,
-    /// A branch has none: it is minimised.
     pub close: Option<Icon>,
     pub minimises: bool,
-    /// It may close only while another chat is open.
     pub close_needs_another: bool,
     pub arrows: Arrows,
     pub mode_pill: bool,
@@ -55,7 +49,6 @@ pub struct Look {
     pub fill: u32,
     pub rows: Rows,
     pub text_box: TextBox,
-    /// Empty, it asks what to work on, with its text box in the middle.
     pub asks_first: bool,
     pub message_actions: &'static [MsgAction],
     pub reply_actions: &'static [ReplyAction],

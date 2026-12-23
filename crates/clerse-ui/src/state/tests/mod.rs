@@ -53,7 +53,6 @@ fn connect_again(m: &mut Model) {
     m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
 }
 
-/// Project 1 open with the tree 1 → 2 → {3, 4}, given in scrambled order.
 pub(crate) fn model() -> Model {
     let mut m = Model::new("/home/me");
     m.on_connected();
@@ -146,7 +145,6 @@ fn respond_call(id: &str) -> Call {
     }
 }
 
-/// An edit of sent message `id` that the daemon refused (`busy`): its text is back in the box.
 fn armed_edit(m: &mut Model, id: NodeId, text: &str) {
     m.select(Some(id));
     let calls = m.resend_edited(id, text);

@@ -42,19 +42,11 @@ bin_dir=${CARGO_TARGET_DIR:-$root/.target}/release
 perf_run="$root/dev/scripts/lib/perf-run.sh"
 perf_py="$root/dev/scripts/lib/perf.py"
 
+runs_bin=$(python3 "$root/dev/scripts/lib/realrun.py" runs-dir)/bin
 cap_build=${PERF_CAP_BUILD:-}
-if [ -z "$cap_build" ]; then
-  for cand in "$root/../../bin/cap-build" "$root/.runs/bin/cap-build"; do
-    if [ -x "$cand" ]; then cap_build=$cand; break; fi
-  done
-fi
-
+[ -n "$cap_build" ] || [ ! -x "$runs_bin/cap-build" ] || cap_build=$runs_bin/cap-build
 cap_run=${PERF_CAP_RUN:-}
-if [ -z "$cap_run" ]; then
-  for cand in "$root/../../bin/cap-run" "$root/.runs/bin/cap-run"; do
-    if [ -x "$cand" ]; then cap_run=$cand; break; fi
-  done
-fi
+[ -n "$cap_run" ] || [ ! -x "$runs_bin/cap-run" ] || cap_run=$runs_bin/cap-run
 
 need_build=0
 if [ "${PERF_BUILD:-0}" = 1 ]; then

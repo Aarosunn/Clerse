@@ -7,11 +7,8 @@ use gpui::{
     LayoutId, Pixels, SharedString, Style, TextAlign, TextRun, Window, WrappedLine, px, size,
 };
 
-/// One line of mono text that gives way before what stands beside it, and is not drawn once it has
-/// less room than it needs.
 pub(super) struct WholeText {
     pub text: SharedString,
-    /// Design px.
     pub size: f32,
     pub ink: Hsla,
 }
@@ -105,7 +102,6 @@ impl Element for WholeText {
     }
 }
 
-/// The layout rounds to whole device pixels: a line that has all its room may miss a part of one.
 fn fits(needs: Pixels, room: Pixels) -> bool {
     room + px(1.) > needs
 }

@@ -1,6 +1,3 @@
-//! What can be typed after `/`: the commands an agent has, ours, which match, and what running one
-//! means.
-
 use super::*;
 
 /// Commands that need Claude's terminal UI, beside the CLI's own `terminal_slash_commands`: that
@@ -78,7 +75,6 @@ pub enum RowKind {
     Native(Native),
     Pass,
     TerminalOnly,
-    /// Not with the chat's CLI: never listed, but typed it shows why.
     Missing(Driver),
     File,
 }
@@ -90,8 +86,6 @@ pub struct Row {
     pub kind: RowKind,
 }
 
-/// `commands`: empty before any process ran. `who` is what the user calls the agent the chat runs
-/// on.
 pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<Row> {
     let terminal = |c: &SlashCommand| c.terminal_only || TERMINAL_ONLY.contains(&c.name.as_str());
     let native = |n: Native| Row {
@@ -154,7 +148,6 @@ pub enum Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
     pub kind: Kind,
-    /// Byte offset of the `/` or `@`.
     pub from: usize,
     pub q: String,
 }
@@ -186,11 +179,9 @@ pub fn query(text: &str, caret: usize) -> Option<Query> {
 pub struct Shown {
     pub row: Row,
     pub label: String,
-    /// Byte range of `label`.
     pub matched: Range<usize>,
 }
 
-/// Names starting with `q` first, then names containing it, each group in list order.
 pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
     let lq = q.to_ascii_lowercase();
     let mut hits: Vec<(usize, Shown)> = rows
@@ -238,8 +229,6 @@ pub enum Run {
     Send,
 }
 
-/// Only a lone `/name` (surrounding spaces ignored) is ever kept from the CLI, and one it does not
-/// have, whatever follows.
 pub fn run(text: &str, rows: &[Row]) -> Run {
     let Some(name) = text.trim().strip_prefix('/') else {
         return Run::Send;

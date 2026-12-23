@@ -17,8 +17,6 @@ pub(super) struct HeadLook {
     right: f32,
     keep: f32,
     pub ink: u32,
-    /// Padding and corner radius of each control's hover box, and the room under the controls (0:
-    /// centred in the head).
     btn_pad: f32,
     btn_radius: f32,
     bottom: f32,
@@ -139,7 +137,6 @@ pub(super) struct HeadButtons {
     pub tips: (&'static str, &'static str),
 }
 
-/// `lead`: a chat's mode pill. `shown`: the `-` and the arrows.
 pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     lead: Option<AnyElement>,
     height: f32,
@@ -222,13 +219,10 @@ pub(super) fn ctl_box(look: HeadLook) -> Div {
         .hover(|s| s.bg(color(WIN_CTL_HOVER)))
 }
 
-/// A window selects on a press, and a selected one draws its controls elsewhere: the release would
-/// miss them.
 pub(super) fn keep_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
 
-/// Fill the parent; children are the body content.
 #[derive(IntoElement)]
 pub struct WindowFrame {
     id: Option<ElementId>,
@@ -241,22 +235,17 @@ pub struct WindowFrame {
     show_controls: bool,
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
-    /// Close a chat (x) or delete a branch (bin).
     on_close: Option<(Icon, ClickHandler)>,
     side_chips: Vec<(SideChip, RingHandler)>,
-    /// An arrow to the window this one belongs to (tooltip, click).
     on_owner: Option<(SharedString, ClickHandler)>,
     head_tips: Option<(&'static str, &'static str)>,
     mode_pill: Option<(ModePill, RingHandler)>,
-    /// A View's chain, and whether it is linked.
     chain: Option<bool>,
     on_tab: Option<ClickHandler>,
     on_head_down: Option<DownHandler>,
     on_tab_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
-    /// The message this branch forks (tooltip, click).
     on_from: Option<(SharedString, ClickHandler)>,
-    /// What stands there once that message is gone (label, tooltip).
     cut_from: Option<(SharedString, SharedString)>,
     label_opacity: f32,
     title_field: Option<NameField>,
@@ -270,21 +259,13 @@ pub struct WindowFrame {
     fill: Option<u32>,
     folded: bool,
     expanded: bool,
-    /// A View card opened from the selected window.
     own: bool,
-    /// It cannot be minimised.
     fixed: bool,
-    /// A View card loose on the canvas: its chain and x only.
     loose: bool,
-    /// A View card tiled inside a Views window: its chain and `-` only.
     tiled_view: bool,
-    /// A window of a chat that is not the selected one.
     clay: bool,
-    /// It waits for the user, also without a waiting pill on its tab.
     waiting: bool,
-    /// 0..1, after a jump to it.
     lit: f32,
-    /// 0..1, while the body comes in.
     body_in: f32,
     children: Vec<AnyElement>,
 }
@@ -346,13 +327,11 @@ impl WindowFrame {
         self.clay = on;
         self
     }
-    /// A View card loose on the canvas: its chain and x only.
     pub fn loose(mut self, on: bool) -> Self {
         self.loose = on;
         self
     }
 
-    /// A View card tiled inside a Views window: its chain and `-` only.
     pub fn tiled_view(mut self, on: bool) -> Self {
         self.tiled_view = on;
         self
@@ -361,7 +340,6 @@ impl WindowFrame {
         self.viewer = true;
         self
     }
-    /// The View clicked last.
     pub fn picked(mut self, on: bool) -> Self {
         self.picked = on;
         self
@@ -382,22 +360,18 @@ impl WindowFrame {
         self.expanded = on;
         self
     }
-    /// A View card opened from the selected window.
     pub fn own(mut self, on: bool) -> Self {
         self.own = on;
         self
     }
-    /// It cannot be minimised.
     pub fn fixed(mut self, on: bool) -> Self {
         self.fixed = on;
         self
     }
-    /// A View's chain before the close x, lit while `linked`.
     pub fn chain(mut self, linked: bool) -> Self {
         self.chain = Some(linked);
         self
     }
-    /// The scope of the control handlers: without it none is attached.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
@@ -414,7 +388,6 @@ impl WindowFrame {
         self.pill = Some(p);
         self
     }
-    /// A running turn's time so far.
     pub fn time(mut self, t: impl Into<SharedString>) -> Self {
         self.time = Some(t.into());
         self
@@ -431,7 +404,6 @@ impl WindowFrame {
         self.on_max = Some(Rc::new(f));
         self
     }
-    /// Needs `id`.
     pub fn mode_pill(
         mut self,
         pill: ModePill,
@@ -440,12 +412,10 @@ impl WindowFrame {
         self.mode_pill = Some((pill, Rc::new(on_click)));
         self
     }
-    /// Needs `id`.
     pub fn side_chips(mut self, chips: Vec<(SideChip, RingHandler)>) -> Self {
         self.side_chips = chips;
         self
     }
-    /// A click shows the window this one belongs to. Needs `id`.
     pub fn on_owner(
         mut self,
         tip: impl Into<SharedString>,
@@ -458,7 +428,6 @@ impl WindowFrame {
         self.head_tips = Some((dash, close));
         self
     }
-    /// A third control, `i`: x closes a chat, a bin deletes a branch. Needs `id`.
     pub fn on_close(
         mut self,
         i: Icon,
@@ -467,7 +436,6 @@ impl WindowFrame {
         self.on_close = Some((i, Rc::new(f)));
         self
     }
-    /// Double clicks too: see `ClickEvent::click_count`. Needs `id`.
     pub fn on_tab_click(
         mut self,
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -475,7 +443,6 @@ impl WindowFrame {
         self.on_tab = Some(Rc::new(f));
         self
     }
-    /// On the title's text alone; not passed on to `on_tab_click`. Needs `id`.
     pub fn on_title_double_click(
         mut self,
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -483,7 +450,6 @@ impl WindowFrame {
         self.on_title_dbl = Some(Rc::new(f));
         self
     }
-    /// A click goes to the message this branch forks. Needs `id`.
     pub fn branch_point(
         mut self,
         tip: impl Into<SharedString>,
@@ -492,7 +458,6 @@ impl WindowFrame {
         self.on_from = Some((tip.into(), Rc::new(f)));
         self
     }
-    /// In the place of [`WindowFrame::branch_point`] when the message is gone. Needs `id`.
     pub fn cut_from(
         mut self,
         label: impl Into<SharedString>,
@@ -501,25 +466,18 @@ impl WindowFrame {
         self.cut_from = Some((label.into(), tip.into()));
         self
     }
-    /// Of [`WindowFrame::branch_point`] or [`WindowFrame::cut_from`], while one takes the other's
-    /// place.
     pub fn label_opacity(mut self, o: f32) -> Self {
         self.label_opacity = o;
         self
     }
-    /// `field` in place of all the tab shows.
     pub fn title_field(mut self, field: NameField) -> Self {
         self.title_field = Some(field);
         self
     }
-    /// `row` instead of the folder tab. It takes every press on the head's free part itself
-    /// ([`TabRowHit::Hold`]): [`WindowFrame::on_head_down`] is not used.
     pub fn tab_row(mut self, row: TabRow) -> Self {
         self.tab_row = Some(row);
         self
     }
-    /// A left press on the head: the tab and the free space after it, not the controls or the title
-    /// field. Needs `id`.
     pub fn on_head_down(
         mut self,
         f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -527,7 +485,6 @@ impl WindowFrame {
         self.on_head_down = Some(Rc::new(f));
         self
     }
-    /// Takes a left press on the tab instead of [`WindowFrame::on_head_down`], which it needs.
     pub fn on_tab_down(
         mut self,
         f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -535,13 +492,10 @@ impl WindowFrame {
         self.on_tab_down = Some(Rc::new(f));
         self
     }
-    /// `top` and `height`: fractions (0..1) of the track.
     pub fn scrolled(mut self, top: f32, height: f32) -> Self {
         self.scroll = Some((top, height));
         self
     }
-    /// A [`FloatingScrollbar`], or an element over the whole window that puts the pills of both
-    /// edges there.
     pub fn floating_scroll_v(mut self, bar: impl IntoElement) -> Self {
         self.floating_scroll_v = Some(bar.into_any_element());
         self
@@ -550,7 +504,6 @@ impl WindowFrame {
         self.body_in = strength;
         self
     }
-    /// `strength`: 0..1, after a jump to it.
     pub fn lit(mut self, strength: f32) -> Self {
         self.lit = strength;
         self
@@ -577,7 +530,6 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
-/// `k`: the canvas zoom. [`window_shadow`] is for chrome that does not zoom.
 pub fn body_shadow(k: f32) -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(WINDOW_SHADOW_A),
@@ -605,7 +557,6 @@ pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
-/// Lay it over the list, at the list's top. `fill`: the body's colour.
 pub fn list_fade(fill: u32) -> Div {
     let c = color(fill);
     let height = LIST_BAND + LIST_FADE;
@@ -622,7 +573,6 @@ pub fn list_fade(fill: u32) -> Div {
         ))
 }
 
-/// `k`: design px per px. The border is in design px too, so it thins with the zoom.
 pub(super) fn window_body(fill: u32, k: f32) -> Div {
     let mut d = div();
     d.style().border_widths = gpui::EdgesRefinement {

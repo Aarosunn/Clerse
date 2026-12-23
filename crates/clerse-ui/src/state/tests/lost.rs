@@ -19,7 +19,6 @@ fn breaks(m: &mut Model, first: u64, calls: &[Call]) {
     m.on_closed("gone");
 }
 
-/// There is no daemon to send `calls` to: whether each goes out later.
 fn not_sent(m: &mut Model, calls: &[Call]) -> Vec<bool> {
     let tokens = m.batch_tokens(calls);
     (calls.iter().zip(tokens))
@@ -407,7 +406,6 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
     connect_again(&mut m);
     m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(json!([])));
     assert_eq!(m.status, "connection lost — may not be done: your answer");
-    // Whether questions wait is asked for again.
     for stored in [json!(null), json!(false)] {
         let mut m = model();
         let (scope, key) = (String::from("global"), String::from("questions_wait"));

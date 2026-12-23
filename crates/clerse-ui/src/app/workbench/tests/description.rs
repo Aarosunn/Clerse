@@ -112,6 +112,16 @@ fn the_field_holds_200_characters_and_unchanged_text_sends_nothing(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_description_that_ends_in_a_space_is_not_sent_again_unchanged(cx: &mut TestAppContext) {
+    let (wb, cx) = open_about(cx);
+    describe(&wb, cx, "the plan ");
+    click_on(cx, "about-text");
+    cx.simulate_keystrokes("enter");
+    assert!(!editing(&wb, cx));
+    assert!(sent(&wb, cx).is_empty());
+}
+
+#[gpui::test]
 fn enter_on_the_focused_row_opens_the_field(cx: &mut TestAppContext) {
     let (wb, cx) = open_about(cx);
     describe(&wb, cx, "Daemon notes");

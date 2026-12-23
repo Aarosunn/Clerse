@@ -22,8 +22,6 @@ fn tab_style(selected: bool, k: f32) -> TabStyle {
     }
 }
 
-/// A folder tab: a box as wide as its content with the tab shape painted behind it. `selected`: the
-/// solid accent tab, the only one on screen.
 #[derive(IntoElement)]
 pub struct FolderTab {
     height: f32,
@@ -78,7 +76,6 @@ impl FolderTab {
         self.waiting = on;
         self
     }
-    /// A viewer's tab.
     pub fn viewer(mut self, on: bool) -> Self {
         self.viewer = on;
         self
@@ -87,17 +84,14 @@ impl FolderTab {
         self.picked = on;
         self
     }
-    /// The tab of a window tiled in a section: as wide as its parent.
     pub fn tile(mut self, on: bool) -> Self {
         self.tile = on;
         self
     }
-    /// The high tab of a chat or branch that is no tile.
     pub fn window(mut self, on: bool) -> Self {
         self.window = on;
         self
     }
-    /// The tab of a window of a chat that is not the selected one.
     pub fn clay(mut self, on: bool) -> Self {
         self.clay = on;
         self
@@ -106,7 +100,6 @@ impl FolderTab {
         self.card = on;
         self
     }
-    /// A card of the selected window.
     pub fn own(mut self, on: bool) -> Self {
         self.own = on;
         self
@@ -115,7 +108,6 @@ impl FolderTab {
         self.pad_left = p;
         self
     }
-    /// Includes the slant.
     pub fn pad_right(mut self, p: f32) -> Self {
         self.pad_right = Some(p);
         self
@@ -245,8 +237,6 @@ fn wait_border(t: f32) -> gpui::Hsla {
     color(ch(16) | ch(8) | ch(0))
 }
 
-/// Only the border is painted for each step of the pulse. Give the frame its border and corners
-/// first.
 pub(super) fn waiting_frame(mut frame: Div) -> AnyElement {
     let style = frame.style();
     let (widths, radii) = (&style.border_widths, &style.corner_radii);
@@ -510,8 +500,6 @@ pub(super) fn tab_label_with(
     v
 }
 
-/// What a tab's word plays its swap for: each word of a pill, and a pill that comes or goes. Not
-/// the age of a finished answer: each minute would draw every branch again.
 fn swaps_on(pill: Option<Pill>, meta: &str) -> String {
     pill.map_or_else(String::new, |p| format!("{p:?} {meta}"))
 }
@@ -535,8 +523,6 @@ fn plain_meta(meta: &str, selected: bool, clay: bool, hover: u32) -> Div {
 
 pub(super) const META_SHRINK: f32 = 1000.;
 
-/// Never reaches into the last `keep` px (the window controls). `fill`: the tab takes the whole
-/// room up to them.
 pub(super) fn tab_slot(tab: AnyElement, keep: f32, fill: bool) -> Div {
     div()
         .absolute()
@@ -552,7 +538,6 @@ pub(super) type DownHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>
 
 pub const TAB_GROUP: &str = "clerse-tab";
 
-/// `drags`: the head it sits in moves the window, and its grab cursor shows over the tab too.
 pub(super) fn clickable_tab(
     tab: Div,
     id: &Option<ElementId>,

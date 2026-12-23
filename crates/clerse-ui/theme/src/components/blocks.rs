@@ -1,21 +1,15 @@
-//! The parsed blocks of one text, shared by all who hold it.
-
 use super::Block;
 use std::iter::Chain;
 use std::ops::{Index, Range};
 use std::slice::Iter;
 use std::sync::Arc;
 
-/// The top-level blocks of a text; a clone copies none of them.
 #[derive(Clone, Debug, Default)]
 pub struct Blocks {
-    /// What no later word of a reply changes: all its versions share this list.
     done: Option<Done>,
-    /// Made anew with each word.
     rest: Option<Arc<[Block]>>,
 }
 
-/// The first `len` blocks of a list.
 #[derive(Clone, Debug)]
 struct Done {
     list: Arc<[Block]>,
@@ -47,7 +41,6 @@ impl Blocks {
         done.get(i).or_else(|| rest.get(i.checked_sub(done.len())?))
     }
 
-    /// Both are the same lists in memory.
     pub fn same(&self, other: &Self) -> bool {
         let at = |blocks: &Self| {
             let (done, rest) = blocks.parts();
@@ -59,7 +52,6 @@ impl Blocks {
         same(done, other_done) && same(rest, other_rest)
     }
 
-    /// The first `keep` of these, then `more`, which no later version changes either, then `rest`.
     pub fn grown(&self, keep: usize, more: Vec<Block>, rest: Vec<Block>) -> Self {
         let known = self.done.as_ref().filter(|d| d.len == keep);
         let done = match known {
@@ -77,7 +69,6 @@ impl Blocks {
         }
     }
 
-    /// The first `whole` of these as they are, then the blocks `cut` makes of what follows.
     pub fn cut_after(&self, whole: usize, cut: impl FnOnce(&[Block]) -> Vec<Block>) -> Self {
         let (done, rest) = self.parts();
         let shared = |list: &Arc<[Block]>, len| Done {
@@ -128,7 +119,6 @@ impl Index<usize> for Blocks {
     }
 }
 
-/// `a` and `b` are equal; the same block in memory is not read.
 pub(super) fn same_block(a: &Block, b: &Block) -> bool {
     std::ptr::eq(a, b) || a == b
 }
@@ -181,7 +171,6 @@ mod tests {
         let next = first.grown(2, vec![], paras(&["c d", "e"]));
         assert_eq!(next, paras(&["a", "b", "c d", "e"]));
         assert_eq!(at(&first, 1), at(&next, 1));
-        // One more is done: from then on that one stays where it is too.
         let more = next.grown(2, paras(&["c d"]), paras(&["e"]));
         assert_eq!(more, next);
         assert!(!more.same(&next));

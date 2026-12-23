@@ -11,9 +11,6 @@ pub fn agent_look(driver: Driver) -> AgentLook {
     }
 }
 
-/// From whatever the daemon or the settings hold: the id of a model that account lists, or its
-/// listed name ("sonnet": what it means differs between two versions of a CLI), or a claude id
-/// ("claude-opus-4-1-20250805", "claude-sonnet-4-6[1m]").
 pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> String {
     let raw = raw.trim();
     let id = raw.split('[').next().unwrap_or(raw);
@@ -34,7 +31,6 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
     let Some(family) = rest.split('-').find(is_word) else {
         return raw.to_string();
     };
-    // A date like 20250805 is no version.
     let digits: Vec<&str> = rest
         .split('-')
         .filter(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
@@ -52,8 +48,6 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
     name
 }
 
-/// With the account's own name behind it when another account of the same CLI comes first ("Opus
-/// 5.5 \u{b7} Claude 2").
 pub fn with_account(accounts: &[Account], account: AccountId, name: String) -> String {
     let own = accounts.iter().find(|a| a.id == account);
     match own {
@@ -75,7 +69,6 @@ pub fn effort_label(level: &str) -> String {
     }
 }
 
-/// On one line, cut to `n` characters at a word end and ended with "…".
 fn short(s: &str, n: usize) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() <= n {
@@ -110,8 +103,6 @@ fn asks_for_description(text: &str) -> bool {
         .is_some_and(|i| words[i + 1..].contains(&"description"))
 }
 
-/// A branch's description before anyone writes one. `messages` are yours; the ones that ask for a
-/// description do not count. `None`: none left.
 pub fn working_on(messages: &[&str]) -> Option<String> {
     let said: Vec<&str> = messages
         .iter()
@@ -127,7 +118,6 @@ pub fn working_on(messages: &[&str]) -> Option<String> {
     Some(out.chars().take(200).collect())
 }
 
-/// What the daemon gave a branch by itself: its first message, on one line and cut at the end.
 pub(super) fn is_first_message(stored: &str, first: &str) -> bool {
     let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
     match stored.strip_suffix('\u{2026}') {
@@ -145,7 +135,6 @@ pub(super) fn format_window(t: u64) -> String {
     }
 }
 
-/// "512", "11.8k", "109k", "1.2M"
 pub fn format_tokens(t: u64) -> String {
     let trim = |x: String| x.strip_suffix(".0").map_or(x.clone(), str::to_string);
     if t >= 1_000_000 {
@@ -159,7 +148,6 @@ pub fn format_tokens(t: u64) -> String {
     }
 }
 
-/// "4s", "1m 12s"
 pub fn format_duration(ms: i64) -> String {
     let secs = ms.max(0) / 1000;
     if secs < 60 {
@@ -169,7 +157,6 @@ pub fn format_duration(ms: i64) -> String {
     }
 }
 
-/// "just now", "4 min ago", "1 h ago", "yesterday", "Nov 25" (UTC dates)
 pub fn relative_time(at_ms: i64, now_ms: i64) -> String {
     let mins = (now_ms - at_ms).max(0) / 60_000;
     match mins {
@@ -193,7 +180,6 @@ pub fn is_old(at_ms: i64, now_ms: i64) -> bool {
     now_ms - at_ms > OLD_MS
 }
 
-/// Month (1-12) and day of a day count since 1970-01-01 (Hinnant's civil_from_days).
 pub(super) fn month_day(days: i64) -> (i64, i64) {
     let z = days + 719_468;
     let doe = z.rem_euclid(146_097);

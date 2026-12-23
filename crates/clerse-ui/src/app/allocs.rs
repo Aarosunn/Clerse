@@ -1,4 +1,3 @@
-/// `None` outside of tests and builds with `--features perf-counters`.
 pub fn count() -> Option<u64> {
     #[cfg(any(test, feature = "perf-counters"))]
     return Some(counting::COUNT.load(std::sync::atomic::Ordering::Relaxed));

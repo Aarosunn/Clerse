@@ -4,8 +4,6 @@ use std::borrow::Cow;
 
 pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
 
-/// `streaming`: what is still open at the end is closed, so that raw markers do not flash at the
-/// tail.
 pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     if streaming {
         return read(text).0;
@@ -33,17 +31,12 @@ fn options() -> Options {
     Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS
 }
 
-/// A place in a text on its way where a block begins that nothing before it reaches into: however
-/// the text goes on, the blocks before it stay as they are, and the rest reads the same alone.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Cut {
     pub at: usize,
-    /// How many blocks stand before it.
     pub blocks: usize,
 }
 
-/// [`parse`] of a text on its way, and the last [`Cut`] in it. `before`: the blocks of this text when
-/// it was shorter, with their cut; what is before that must be the same. Only the rest is parsed.
 pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
     let (known, from) = before.map_or_else(Default::default, |(b, cut)| (b.clone(), cut));
     let (mut done, cut, defines) = read(&text[from.at..]);
@@ -60,8 +53,6 @@ pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
     (known.grown(from.blocks, done, rest), cut)
 }
 
-/// The blocks of a text on its way, the last [`Cut`] in it, and whether it defines a link: that holds
-/// for the whole text, also for what is above it, so there is no cut then.
 fn read(text: &str) -> (Vec<Block>, Cut, bool) {
     let (closed, fresh) = close(text);
     let parser = Parser::new_ext(&closed, options());
@@ -163,7 +154,6 @@ fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline
     }
 }
 
-/// No runs, no blocks.
 pub fn paragraph(runs: Vec<Inline>) -> Vec<Block> {
     if runs.is_empty() {
         vec![]
@@ -459,7 +449,6 @@ fn close(text: &str) -> (String, Vec<usize>) {
     (format!("{head}{}", close_inline(&para)), fresh)
 }
 
-/// `[text](htt`, a link still being written, is `text`; so is that of a picture.
 fn without_open_link(p: &str) -> Cow<'_, str> {
     let b = p.as_bytes();
     let mut open = vec![];
@@ -494,7 +483,6 @@ fn without_open_link(p: &str) -> Cow<'_, str> {
     p.into()
 }
 
-/// Where the code ends that a run of `run` backticks began.
 fn code_end(p: &str, run: usize) -> Option<usize> {
     let mut i = 0;
     while let Some(at) = p[i..].find('`') {
@@ -509,9 +497,7 @@ fn code_end(p: &str, run: usize) -> Option<usize> {
 
 enum Address {
     Open,
-    /// How long it is, with its `)`.
     Whole(usize),
-    /// What stands there makes no link.
     No,
 }
 

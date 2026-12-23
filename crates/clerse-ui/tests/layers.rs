@@ -21,18 +21,14 @@ use crate::route_props_tests::Rng;
 
 actions!(layer_test, [Poke]);
 
-/// Something in a tile that moves without the tile being rendered.
 #[derive(Default)]
 struct Dial {
     turn: Cell<f32>,
     spins: Cell<bool>,
     paints: Cell<usize>,
-    /// Painted as a line of text is, in a layer of its own.
     as_text: Cell<bool>,
 }
 
-/// A window on the canvas: a head, a button that is lighter under the pointer, a text field, a
-/// dial half under a lid.
 struct Tile {
     name: &'static str,
     renders: usize,
@@ -46,12 +42,9 @@ struct Tile {
     moves: Vec<Point<Pixels>>,
     wheels: usize,
     dial: Rc<Dial>,
-    /// What each render left to its layer: they go together.
     layers: Vec<Weak<()>>,
-    /// A picture it shows, and that picture once it has come.
     picture: Option<Slow>,
     shown: Option<Slow>,
-    /// The state of the badge element, to see when gpui lets go of it.
     badge_state: Rc<RefCell<Option<WeakEntity<usize>>>>,
 }
 
@@ -184,7 +177,6 @@ impl Render for Tile {
     }
 }
 
-/// An asset that takes this many milliseconds to load.
 #[derive(Clone, Copy, Debug, Hash, PartialEq)]
 struct Slow(u64);
 
@@ -201,7 +193,6 @@ impl Asset for Slow {
     }
 }
 
-/// An element with a state of its own.
 #[derive(IntoElement)]
 struct Badge {
     state: Rc<RefCell<Option<WeakEntity<usize>>>>,
@@ -275,7 +266,6 @@ impl EntityInputHandler for Tile {
     }
 }
 
-/// The canvas: tiles at their places, seen through a clip.
 struct Board {
     renders: usize,
     tiles: Vec<(Entity<Tile>, Point<Pixels>, f32)>,
@@ -353,7 +343,6 @@ fn renders(tiles: &Tiles, cx: &mut VisualTestContext) -> [usize; 2] {
     [0, 1].map(|ix| tiles[ix].read_with(cx, |t, _| t.renders))
 }
 
-/// What is on screen, after checking that rendering everything anew shows the same.
 fn checked_scene(cx: &mut VisualTestContext) -> Vec<String> {
     let kept = cx.scene();
     cx.update(|window, _| window.refresh());
@@ -363,7 +352,6 @@ fn checked_scene(cx: &mut VisualTestContext) -> Vec<String> {
     kept
 }
 
-/// Past the time after which layers count as at rest.
 fn rest(cx: &mut VisualTestContext) {
     cx.executor().advance_clock(Duration::from_millis(500));
     cx.run_until_parked();
@@ -390,7 +378,6 @@ fn a_view_that_moves_is_not_rendered_again(cx: &mut TestAppContext) {
     checked_scene(cx);
 }
 
-/// The frame it asks for keeps the view; what covers it still does, and it stops when told to.
 #[gpui::test]
 fn a_live_painter_runs_in_every_frame_of_a_view_that_is_kept(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
@@ -417,8 +404,6 @@ fn a_live_painter_runs_in_every_frame_of_a_view_that_is_kept(cx: &mut TestAppCon
     checked_scene(cx);
 }
 
-/// A frame that only a live painter asked for draws what it paints and nothing else, not even the
-/// view at the root, and looks like one drawn anew. The window still works after it.
 #[gpui::test]
 fn a_frame_for_a_live_painter_renders_nothing(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
@@ -440,7 +425,6 @@ fn a_frame_for_a_live_painter_renders_nothing(cx: &mut TestAppContext) {
         assert_eq!(after.views, before.views);
         assert_eq!(board.read_with(cx, |b, _| b.renders), rendered);
 
-        // What changes in between is drawn, once, with the dial.
         let paints = dial.paints.get();
         tiles[1].update(cx, |t, cx| {
             t.label += 1;
@@ -459,14 +443,11 @@ fn a_frame_for_a_live_painter_renders_nothing(cx: &mut TestAppContext) {
     assert_eq!(tiles[0].read_with(cx, |t, _| t.presses.len()), 1);
 }
 
-/// Out of sight it does not run, so it asks for no frames either; also when the rest of its view
-/// still shows.
 #[gpui::test]
 fn a_live_painter_rests_while_its_view_is_out_of_sight(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
     let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
     dial.spins.set(true);
-    // The board is 600 px wide, and the dial stands 80 px from its tile's left edge.
     for away in [2000., 540.] {
         pan(&board, point(px(away), px(0.)), cx);
         cx.next_frame();
@@ -514,11 +495,9 @@ fn opacity_and_the_clip_around_a_view_apply_without_rendering_it(cx: &mut TestAp
         board.opacity = 0.5;
         cx.notify();
     });
-    // Half of tile a leaves the clip on the left.
     pan(&board, point(px(-75.), px(0.)), cx);
     assert_eq!(renders(&tiles, cx), before);
     checked_scene(cx);
-    // Its button (10..50 from its left edge) is outside now: a press there reaches nothing.
     cx.simulate_click(point(px(15.), px(70.)), Modifiers::default());
     assert!(tiles[0].read_with(cx, |t, _| t.presses.is_empty()));
 }
@@ -531,7 +510,6 @@ fn a_press_on_a_moved_view_has_the_position_on_screen(cx: &mut TestAppContext) {
     let at = cx.debug_bounds("a-button").unwrap().center();
     cx.simulate_click(at, Modifiers::default());
     assert_eq!(tiles[0].read_with(cx, |t, _| t.presses.clone()), [at]);
-    // The press also gave tile a the focus. Neither that nor the press is a reason to render b.
     assert!(cx.update(|window, cx| tiles[0].read(cx).focus.is_focused(window)));
     assert_eq!(renders(&tiles, cx)[1], b);
     checked_scene(cx);
@@ -544,7 +522,6 @@ fn moves_and_wheels_reach_a_moved_view_without_rendering_it(cx: &mut TestAppCont
     pan(&board, by, cx);
     let before = renders(&tiles, cx);
     let at = cx.debug_bounds("a-button").unwrap().center() + point(px(60.), px(0.));
-    // Still moving, or a button is held: the view knows the pointer by its own positions.
     cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
     assert_eq!(tiles[0].read_with(cx, |t, _| t.moves.clone()), [at - by]);
     cx.simulate_event(ScrollWheelEvent {
@@ -563,8 +540,6 @@ fn hover_is_right_after_a_move(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.run_until_parked();
     let hovered = checked_scene(cx);
-    // The button leaves the pointer. At rest the next move of the pointer renders the view under
-    // it in place, and the button is no longer lit.
     pan(&board, point(px(60.), px(0.)), cx);
     rest(cx);
     let [a, b] = renders(&tiles, cx);
@@ -573,7 +548,6 @@ fn hover_is_right_after_a_move(cx: &mut TestAppContext) {
     assert_eq!(renders(&tiles, cx)[1], b);
     assert!(renders(&tiles, cx)[0] > a);
     let left = checked_scene(cx);
-    // And back under it.
     pan(&board, point(px(-60.), px(0.)), cx);
     rest(cx);
     cx.simulate_mouse_move(at, None, Modifiers::default());
@@ -613,7 +587,6 @@ fn a_layer_goes_when_its_view_is_rendered_again(cx: &mut TestAppContext) {
             layers.iter().filter(|l| l.strong_count() > 0).count()
         })
     };
-    // The focused tile has the text field the platform types into.
     cx.update(|window, cx| {
         let focus = tiles[1].read(cx).focus.clone();
         window.focus(&focus);
@@ -626,7 +599,6 @@ fn a_layer_goes_when_its_view_is_rendered_again(cx: &mut TestAppContext) {
     }
     assert!(renders(&tiles, cx)[1] >= typed + 20);
     assert_eq!(alive(cx), [1, 1]);
-    // And for good when the view does.
     board.update(cx, |b, cx| {
         b.tiles.pop();
         cx.notify();
@@ -670,14 +642,12 @@ fn an_element_state_lives_as_long_as_its_element(cx: &mut TestAppContext) {
         pan(&board, point(px(2.), px(0.)), cx);
     }
     assert!(badge(&tiles[0], cx) && badge(&tiles[1], cx));
-    // Rendered again without the badge.
     tiles[0].update(cx, |t, cx| {
         t.badge = false;
         cx.notify();
     });
     cx.run_until_parked();
     assert!(!badge(&tiles[0], cx) && badge(&tiles[1], cx));
-    // The whole view is gone, after it was only moved.
     pan(&board, point(px(2.), px(0.)), cx);
     board.update(cx, |b, cx| {
         b.tiles.pop();
@@ -714,12 +684,8 @@ fn an_open_popup_moves_with_its_view_above_the_others(cx: &mut TestAppContext) {
     assert_eq!(renders(&tiles, cx), before);
 }
 
-/// The marks of the last frame that had a tile called "marked" (other tests of this process may
-/// draw meanwhile).
 static MARKS: Mutex<Vec<Mark>> = Mutex::new(Vec::new());
 
-/// `CLERSE_UI_MAP` tells scripts where to click: a view that only moved gives its names from where
-/// it stands now, inside the same elements and cut off at the same edge as if it were drawn anew.
 #[gpui::test]
 fn a_moved_layer_tells_where_its_named_elements_are(cx: &mut TestAppContext) {
     gpui::on_marks(|marks, _| {
@@ -752,12 +718,10 @@ fn a_moved_layer_tells_where_its_named_elements_are(cx: &mut TestAppContext) {
     let kept = told();
     let after = button(&kept);
     assert_eq!(after.bounds, before.bounds + by);
-    // The board shows 600 px from 20 on.
     assert_eq!(after.visible.right(), px(620.));
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert_eq!(kept, told());
-    // Its parent fades: the view is not drawn anew, its names tell the fade all the same.
     assert_eq!(after.opacity, 1.);
     let rendered = tile.read_with(cx, |t, _| t.renders);
     board.update(cx, |b, cx| {
@@ -768,7 +732,6 @@ fn a_moved_layer_tells_where_its_named_elements_are(cx: &mut TestAppContext) {
     assert_eq!(tile.read_with(cx, |t, _| t.renders), rendered);
     let faded = button(&told());
     assert_eq!((faded.opacity, faded.bounds), (0.5, after.bounds));
-    // A view nobody can see has nothing to click.
     board.update(cx, |b, cx| {
         b.opacity = 0.;
         cx.notify();
@@ -777,7 +740,6 @@ fn a_moved_layer_tells_where_its_named_elements_are(cx: &mut TestAppContext) {
     assert_eq!(told(), []);
 }
 
-/// A button with a tooltip, and how often that tooltip was painted.
 struct Tipped {
     button: bool,
     left: f32,
@@ -807,7 +769,6 @@ impl Render for Tipped {
     }
 }
 
-/// `Tipped` in a layer that can stand elsewhere.
 struct Desk(Entity<Tipped>, f32);
 
 impl Render for Desk {
@@ -818,9 +779,6 @@ impl Render for Desk {
     }
 }
 
-/// A tooltip goes when its element moves (by itself or with its layer) or is gone, without a move
-/// of the pointer. A press before it comes calls it off. The next move of the pointer over the button
-/// brings it again. (Of each change: is the button still under the pointer?)
 #[gpui::test]
 fn a_tooltip_goes_with_its_element(cx: &mut TestAppContext) {
     type Change = fn(&Entity<Desk>, &mut VisualTestContext);
@@ -886,7 +844,6 @@ fn a_tooltip_goes_with_its_element(cx: &mut TestAppContext) {
                 "{what}, at once, {shown_first}"
             );
             wait(cx);
-            // One that waited over a button that moved a little may come: the pointer is on it.
             if shown_first || what != "its layer moves a little" {
                 assert_eq!(shows(cx), still, "{what}, later, {shown_first}");
             }
@@ -901,7 +858,6 @@ fn a_tooltip_goes_with_its_element(cx: &mut TestAppContext) {
     }
 }
 
-/// Any mix of moves, changes and input shows what rendering everything anew would show.
 #[gpui::test]
 fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
@@ -949,7 +905,6 @@ fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
             }
             cx.run_until_parked();
         }
-        // Hover is only worked out again once the pointer moves over layers at rest.
         rest(cx);
         let (x, y) = (rng.f(0., 640.).round(), rng.f(0., 440.).round());
         for nudge in [0., 1.] {
@@ -961,8 +916,6 @@ fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
     }
 }
 
-/// A dropped image may be in the last scene, which a window at rest presents again: the window
-/// draws a new one, and its cached views are kept for it.
 #[gpui::test]
 fn dropping_an_image_draws_the_window_again_from_its_layers(cx: &mut TestAppContext) {
     let (_, _, cx) = open(cx);
@@ -1009,13 +962,11 @@ fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
     let indented = broken("    SendMode::Continue =>", 18., cx);
     assert_eq!(indented, ["    ", "SendMode::Continue ", "=>"]);
     assert_eq!(broken("abcdefgh", 5., cx), ["abcde", "fgh"], "no space");
-    // Nor inside a character made of several, also where it alone is wider than the line.
     let accent = broken("abcde\u{301}fgh", 5., cx);
     assert_eq!(accent, ["abcd", "e\u{301}fgh"]);
     let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
     let line = "ab\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}cd";
     assert_eq!(broken(line, 5., cx), ["ab", family, "cd"]);
-    // The room at the end of a piece of inline code stays with it.
     assert_eq!(
         broken("ab \u{202f}cdefg\u{202f}", 9., cx),
         ["ab ", "\u{202f}cdefg\u{202f}"]
@@ -1026,7 +977,6 @@ fn a_long_line_breaks_at_spaces(cx: &mut TestAppContext) {
     );
 }
 
-/// A text that counts how often it is drawn.
 #[derive(Clone)]
 struct Words {
     text: SharedString,
@@ -1051,7 +1001,6 @@ impl PartialEq for Words {
 fn draw_words(words: &Words, _: &mut Window, _: &mut App) -> gpui::AnyElement {
     words.draws.set(words.draws.get() + 1);
     let name = words.text.to_string();
-    // Two boxes whose edges fall between pixels: where they go depends on where the text stands.
     div()
         .id("words")
         .debug_selector(move || name)
@@ -1064,7 +1013,6 @@ fn draw_words(words: &Words, _: &mut Window, _: &mut App) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// Kept texts under each other, in a cached view.
 struct Page {
     lines: Vec<Words>,
     lead: f32,
@@ -1122,7 +1070,6 @@ fn edit(page: &Entity<Page>, cx: &mut VisualTestContext, change: impl FnOnce(&mu
     cx.run_until_parked();
 }
 
-/// Changes the page, draws it, and says how often each line was drawn for that.
 fn turn(
     page: &Entity<Page>,
     cx: &mut VisualTestContext,
@@ -1136,8 +1083,6 @@ fn turn(
     (after.iter().zip(before)).map(|(a, b)| a - b).collect()
 }
 
-/// Of a view that changes only the kept elements that differ are drawn, and no line is shaped
-/// twice; also when they are laid out anew for another width.
 #[gpui::test]
 fn a_view_that_changes_draws_only_what_differs_in_it(cx: &mut TestAppContext) {
     let (page, cx) = open_page(cx);
@@ -1158,8 +1103,6 @@ fn a_view_that_changes_draws_only_what_differs_in_it(cx: &mut TestAppContext) {
     checked_scene(cx);
 }
 
-/// A column this many px tall, which counts how often it is drawn, and is `off` px taller every other
-/// time.
 #[derive(Clone)]
 struct Tall {
     height: f32,
@@ -1191,7 +1134,6 @@ impl Render for Tower {
     }
 }
 
-/// One that is never as tall as it was in the frame before asks for another frame once, not for ever.
 #[gpui::test]
 fn a_kept_element_that_never_fits_comes_to_rest(cx: &mut TestAppContext) {
     let draws = Rc::new(Cell::new(0));
@@ -1214,8 +1156,6 @@ fn a_kept_element_that_never_fits_comes_to_rest(cx: &mut TestAppContext) {
     }
 }
 
-/// Whatever changes around them: where they stand, how they are rounded and how high they are is
-/// as in a page laid out anew as a whole.
 #[gpui::test]
 fn kept_elements_always_look_like_fresh_ones(cx: &mut TestAppContext) {
     let (page, cx) = open_page(cx);
@@ -1235,7 +1175,6 @@ fn kept_elements_always_look_like_fresh_ones(cx: &mut TestAppContext) {
     }
 }
 
-/// The pointer over one draws that one again, where it stands now.
 #[gpui::test]
 fn a_kept_element_reacts_to_the_pointer(cx: &mut TestAppContext) {
     let (page, cx) = open_page(cx);
@@ -1259,8 +1198,6 @@ fn a_kept_element_reacts_to_the_pointer(cx: &mut TestAppContext) {
     checked_scene(cx);
 }
 
-/// What a kept element can have between two frames: a list that scrolls, the keyboard, a press, a
-/// drag, a tooltip, a state of its own, a view that is no cached one.
 #[derive(Clone)]
 struct Busy {
     look: usize,
@@ -1271,7 +1208,6 @@ struct Busy {
 #[derive(Default)]
 struct Told {
     draws: Cell<usize>,
-    /// How often the state made in it began anew.
     begun: Cell<usize>,
     clicks: Cell<usize>,
     keys: Cell<usize>,
@@ -1330,7 +1266,6 @@ fn draw_busy(busy: &Busy, window: &mut Window, cx: &mut App) -> gpui::AnyElement
         .into_any_element()
 }
 
-/// `Busy` kept in a view; that view is cached or is the window's own.
 struct Room {
     busy: Busy,
     at: Point<f32>,
@@ -1379,7 +1314,6 @@ fn open_room(cached: bool, cx: &mut TestAppContext) -> (Entity<Room>, &mut Visua
 
 type Between = fn(&mut Room);
 
-/// What can come between two frames that use the states of the kept element.
 const BETWEEN: [(&str, usize, Between); 6] = [
     ("the view around it is drawn", 3, |_| ()),
     ("it is drawn again", 2, |r| r.busy.look += 1),
@@ -1389,7 +1323,6 @@ const BETWEEN: [(&str, usize, Between); 6] = [
     ("it is kept for many frames", 40, |_| ()),
 ];
 
-/// Draws the room as `between` says, and then the element anew.
 fn between(
     room: &Entity<Room>,
     cx: &mut VisualTestContext,
@@ -1419,8 +1352,6 @@ fn middle(cx: &mut VisualTestContext, name: &'static str) -> Point<Pixels> {
         .center()
 }
 
-/// Runs `test` for a kept element in the window's own view and in a cached one, and for all that
-/// can come between.
 fn for_all_between(
     cx: &mut TestAppContext,
     test: impl Fn(&Entity<Room>, &mut VisualTestContext, (&'static str, usize, Between)),
@@ -1433,8 +1364,6 @@ fn for_all_between(
     }
 }
 
-/// A kept element is laid out in the frame around it when that changes, and by itself when only it
-/// does. Its states are the same ones: a press is still a click when the pointer goes up.
 #[gpui::test]
 fn a_press_on_a_kept_element_becomes_a_click(cx: &mut TestAppContext) {
     for_all_between(cx, |room, cx, change| {
@@ -1519,7 +1448,6 @@ fn a_drag_out_of_a_kept_element_goes_on(cx: &mut TestAppContext) {
     });
 }
 
-/// The tooltip comes though the element is drawn again while the pointer waits on it, and stays.
 #[gpui::test]
 fn a_kept_element_shows_its_tooltip(cx: &mut TestAppContext) {
     for_all_between(cx, |room, cx, change| {
@@ -1544,7 +1472,6 @@ fn a_kept_element_shows_its_tooltip(cx: &mut TestAppContext) {
     });
 }
 
-/// A view in a kept element is drawn when it changes, though the frames before only placed it.
 #[gpui::test]
 fn a_view_in_a_kept_element_is_drawn_when_it_changes(cx: &mut TestAppContext) {
     for_all_between(cx, |room, cx, change| {
@@ -1564,7 +1491,6 @@ fn a_view_in_a_kept_element_is_drawn_when_it_changes(cx: &mut TestAppContext) {
     });
 }
 
-/// The states of a kept element go with it, and no earlier.
 #[gpui::test]
 fn the_states_of_a_kept_element_go_with_it(cx: &mut TestAppContext) {
     let (page, cx) = open_page(cx);
@@ -1581,7 +1507,6 @@ fn the_states_of_a_kept_element_go_with_it(cx: &mut TestAppContext) {
     assert_eq!(before - states(cx), 2 * (before - of_two));
 }
 
-/// What is painted in `color`: left, top, width and height in device pixels.
 fn painted(cx: &mut VisualTestContext, color: gpui::Hsla) -> Vec<[f32; 4]> {
     let color = format!("{:?}", gpui::Background::from(color));
     let place = |line: &String| -> Option<[f32; 4]> {
@@ -1596,8 +1521,6 @@ fn painted(cx: &mut VisualTestContext, color: gpui::Hsla) -> Vec<[f32; 4]> {
     places
 }
 
-/// Boxes that touch share their edge on screen, wherever between two pixels they stand: none lies
-/// on its neighbour and nothing shows between them. Each ends on whole pixels.
 #[gpui::test]
 fn boxes_that_touch_neither_overlap_nor_leave_a_gap(cx: &mut TestAppContext) {
     let (page, cx) = open_page(cx);
@@ -1620,7 +1543,6 @@ fn boxes_that_touch_neither_overlap_nor_leave_a_gap(cx: &mut TestAppContext) {
     }
 }
 
-/// A view all of whose lengths follow the zoom, but for a line of 1 px.
 struct Sheet {
     renders: usize,
     presses: Vec<Point<Pixels>>,
@@ -1650,7 +1572,6 @@ impl Render for Sheet {
                         cx.listener(|t, e: &gpui::MouseDownEvent, _, _| t.presses.push(e.position)),
                     ),
             )
-            // It touches the box above.
             .child(part(1., 5., 5., 1.).bg(gpui::green()))
             .child(part(1., 6., 5., 1.).h(px(1.)).bg(self.line))
             .child(part(7., 2., 2., 2.).child(
@@ -1659,16 +1580,13 @@ impl Render for Sheet {
     }
 }
 
-/// The sheet on a canvas at `zoom`, its glyphs drawn from pictures for the zoom `pictures`.
 struct ZoomedSheet {
     sheet: Entity<Sheet>,
     at: Point<f32>,
     size: f32,
     zoom: f32,
     pictures: f32,
-    /// Since when it glides to the right, by a rem in 10 ms.
     glides: Option<std::time::Instant>,
-    /// Something comes in, over 300 ms: how far it was in the last frame.
     comes: Option<std::rc::Rc<std::cell::Cell<f32>>>,
 }
 
@@ -1731,8 +1649,6 @@ fn zoom(desk: &Entity<ZoomedSheet>, cx: &mut VisualTestContext, zoom: f32, pictu
     cx.run_until_parked();
 }
 
-/// While a zoom moves a view is drawn larger or smaller as it is, everything within a pixel of
-/// where a render puts it; it is rendered for glyph pictures of another size, every 15%, and at rest.
 #[gpui::test]
 fn a_zoom_scales_a_view_without_rendering_it(cx: &mut TestAppContext) {
     let (desk, sheet, cx) = open_sheet(cx);
@@ -1752,7 +1668,6 @@ fn a_zoom_scales_a_view_without_rendering_it(cx: &mut TestAppContext) {
             painted[0]
         })
     };
-    // Rendered at `from`%, then at `percent`% with the same pictures.
     for (from, percent) in (91..100)
         .map(|to| (100, to))
         .chain((61..67).map(|to| (60, to)))
@@ -1797,7 +1712,6 @@ fn a_zoom_scales_a_view_without_rendering_it(cx: &mut TestAppContext) {
     checked_scene(cx);
 }
 
-/// Only the zoom scales a view: one that gets another size meanwhile, or has changed, is rendered.
 #[gpui::test]
 fn a_view_that_changes_during_a_zoom_is_rendered(cx: &mut TestAppContext) {
     let (desk, sheet, cx) = open_sheet(cx);
@@ -1823,7 +1737,6 @@ fn the_pointer_reaches_a_scaled_view_where_it_is_drawn(cx: &mut TestAppContext) 
     let before = renders(cx);
     let now = cx.debug_bounds("sheet-button").unwrap();
     assert!((now.size.width - button.size.width * 0.92).abs() < px(0.01));
-    // Its listeners know it by the places it was rendered at.
     let at = now.center();
     cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
     let told = sheet.read_with(cx, |s, _| s.moves[0]);
@@ -1845,8 +1758,6 @@ fn the_pointer_reaches_a_scaled_view_where_it_is_drawn(cx: &mut TestAppContext) 
     assert_eq!(sheet.read_with(cx, |s, _| s.presses.clone()), [at]);
 }
 
-/// Time goes by between the frame that shows and a press. The view is drawn once more where it
-/// stood, or the press would hit what the glide has brought under the pointer since.
 #[gpui::test]
 fn a_press_hits_what_showed_though_the_view_glides(cx: &mut TestAppContext) {
     let (desk, sheet, cx) = open_sheet(cx);
@@ -1863,15 +1774,12 @@ fn a_press_hits_what_showed_though_the_view_glides(cx: &mut TestAppContext) {
     cx.executor().advance_clock(ms(30));
     cx.simulate_click(at, Modifiers::default());
     assert_eq!(sheet.read_with(cx, |s, _| s.presses.len()), 1);
-    // The next frame is on time again.
     desk.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     let now = cx.debug_bounds("sheet-button").unwrap();
     assert!(now.left() - shown.left() > px(40.), "{now:?} {shown:?}");
 }
 
-/// A window that stood still for long has an old last frame. What begins in the draw before a press
-/// begins now, not then: it would be over in the next frame.
 #[gpui::test]
 fn what_begins_with_a_press_after_a_long_rest_plays_whole(cx: &mut TestAppContext) {
     let (desk, sheet, cx) = open_sheet(cx);
@@ -1880,7 +1788,6 @@ fn what_begins_with_a_press_after_a_long_rest_plays_whole(cx: &mut TestAppContex
     cx.executor().advance_clock(ms(60_000));
     cx.run_until_parked();
     let far = std::rc::Rc::new(std::cell::Cell::new(-1.));
-    // It arrived, and no frame was drawn for it yet.
     desk.update(cx, |d, _| d.comes = Some(far.clone()));
     let renders = |cx: &mut VisualTestContext| sheet.read_with(cx, |s, _| s.renders);
     let before = renders(cx);

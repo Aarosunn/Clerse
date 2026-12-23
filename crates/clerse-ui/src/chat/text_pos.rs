@@ -10,7 +10,6 @@ pub(crate) fn utf16_at(s: &str, utf8: usize) -> usize {
     s[..utf8].encode_utf16().count()
 }
 
-/// The end when past it.
 pub(crate) fn utf8_at(s: &str, utf16: usize) -> usize {
     let mut n = 0;
     for (i, c) in s.char_indices() {
@@ -22,27 +21,23 @@ pub(crate) fn utf8_at(s: &str, utf16: usize) -> usize {
     s.len()
 }
 
-/// Ordered: an IME may send start > end.
 pub(crate) fn range8(s: &str, r: &Range<usize>) -> Range<usize> {
     let (a, b) = (utf8_at(s, r.start), utf8_at(s, r.end));
     a.min(b)..a.max(b)
 }
 
-/// Where the character that ends at `i` starts (0 at the start).
 pub(crate) fn prev_boundary(s: &str, i: usize) -> usize {
     let mut cursor = GraphemeCursor::new(i, s.len(), true);
     let before = cursor.prev_boundary(s, 0).expect("the whole text is here");
     before.unwrap_or(0)
 }
 
-/// Where the character that starts at `i` ends (`i` at the end).
 pub(crate) fn next_boundary(s: &str, i: usize) -> usize {
     let mut cursor = GraphemeCursor::new(i, s.len(), true);
     let after = cursor.next_boundary(s, 0).expect("the whole text is here");
     after.unwrap_or(i)
 }
 
-/// `i`, or the start of the character it is in (the end of `s` when past it).
 pub(crate) fn floor_boundary(s: &str, i: usize) -> usize {
     let mut i = i.min(s.len());
     while !s.is_char_boundary(i) {
@@ -55,8 +50,6 @@ pub(crate) fn floor_boundary(s: &str, i: usize) -> usize {
     }
 }
 
-/// `i`, or the end of the character it is in: where the caret goes when what was put in or taken out
-/// before `i` made one character with what follows.
 pub(crate) fn ceil_boundary(s: &str, i: usize) -> usize {
     match floor_boundary(s, i) {
         start if start == i => i,
@@ -64,7 +57,6 @@ pub(crate) fn ceil_boundary(s: &str, i: usize) -> usize {
     }
 }
 
-/// As much of `s` as fits in `room` `char`s, without a part of a character.
 pub(crate) fn fit(s: &str, room: usize) -> &str {
     match s.char_indices().nth(room) {
         Some((end, _)) => &s[..floor_boundary(s, end)],
@@ -130,7 +122,6 @@ mod tests {
     }
 
     proptest::proptest! {
-        /// A place is found from the text beside it, and is one that a walk over all of the text finds.
         #[test]
         fn a_place_is_the_same_as_from_the_start(parts in proptest::collection::vec(0..11usize, 0..24)) {
             use unicode_segmentation::UnicodeSegmentation;

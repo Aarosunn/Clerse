@@ -13,8 +13,6 @@ struct Kept {
     shown: Shown,
 }
 
-/// The cards last derived, by View. A card found here keeps its lines' `Arc`, so that comparing it
-/// with the frame before reads no line.
 #[derive(Debug, Clone, Default)]
 pub struct Bodies {
     kept: RefCell<HashMap<ViewId, Kept>>,

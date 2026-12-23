@@ -54,7 +54,6 @@ fn click(cx: &mut VisualTestContext, sel: &'static str) {
     cx.run_until_parked();
 }
 
-/// The folder is read again while the button is held: the card says something else now.
 #[gpui::test]
 fn a_press_on_a_folders_card_never_ends_on_what_was_read_since(cx: &mut TestAppContext) {
     use super::requests::{let_go_on, press_on};

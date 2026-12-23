@@ -17,7 +17,6 @@ use crate::chat::items::dot_state;
 use crate::chat::stream::Lit;
 use crate::chat::window::{Anchor, Anchors, ThreadWindow};
 
-/// `pan`: screen px of the world's origin. `zoom`: 1 is 100%.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     pub pan: Point<f32>,
@@ -38,16 +37,13 @@ pub fn quantize_zoom(zoom: f32) -> f32 {
     quantize_rem(zoom * 16.0) / 16.0
 }
 
-/// Percent.
 const NESTED_MIN: f32 = 5.;
 
-/// Of a scale inside the canvas's zoom, so it may go under the least zoom.
 pub fn nested_zoom(scale: f32) -> f32 {
     (scale * 100.).round().clamp(NESTED_MIN, ZOOM_MAX * 100.) / 100.
 }
 
 impl Camera {
-    /// Returns the ratio, by which px-valued state (scroll offsets) must be multiplied.
     pub fn zoom_about(&mut self, zoom: f32, at: Point<f32>) -> f32 {
         let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         let ratio = zoom / self.zoom;
@@ -56,21 +52,17 @@ impl Camera {
         self.zoom = zoom;
         ratio
     }
-    /// `at`: a point of the canvas as drawn. The camera keeps the exact `zoom`.
     pub fn zoom_drawn_about(&mut self, zoom: f32, at: Point<f32>, screen: Rect) {
         let mut cam = self.snapped(screen);
         cam.zoom_about(quantize_zoom(zoom), at);
         cam.zoom_about(zoom, centre(screen));
         *self = cam;
     }
-    /// Screen px of the canvas as drawn.
     pub fn pan_drawn(&mut self, dx: f32, dy: f32) {
         let ratio = self.zoom / quantize_zoom(self.zoom);
         self.pan.x += dx * ratio;
         self.pan.y += dy * ratio;
     }
-    /// What everything is drawn with, and pointer positions are turned into canvas px with. The
-    /// exact camera is fitted, glided and saved.
     pub fn snapped(self, screen: Rect) -> Camera {
         let zoom = quantize_zoom(self.zoom);
         let mut cam = self;
@@ -112,7 +104,6 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// All that it draws, its tab and shadow too; world px.
 pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
     let pad = |r: Rect| Rect {
         x: r.x - 20.,
@@ -153,16 +144,12 @@ pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool)
     }
 }
 
-/// 1 is design px.
 pub fn scale_of(window: &Window) -> f32 {
     f32::from(window.rem_size()) / 16.
 }
 
-/// `with_rem_size` debug-asserts that it runs inside an element phase, so `render` cannot call it.
 pub struct ZoomScope {
-    /// Relative to the scope around it.
     pub scale: f32,
-    /// [`picture_zoom`]; `None`: as the scope around it.
     pub glyphs: Option<f32>,
     pub child: Option<AnyElement>,
 }
@@ -247,7 +234,6 @@ impl gpui::Element for ZoomScope {
     }
 }
 
-/// World units.
 #[derive(Clone, Copy)]
 struct LineJob {
     kind: LinkKind,
@@ -390,17 +376,13 @@ pub struct World<'a> {
     pub frames: &'a HashMap<SectionId, Rect>,
     pub tiles: &'a HashMap<crate::canvas::motion::Key, (Rect, f32)>,
     pub flying: &'a [crate::canvas::motion::Flying],
-    /// Window px.
     pub screen: Rect,
-    /// Opacity of all but the windows, which fade themselves (focus stage).
     pub stage: f32,
     pub stream: Vec<Lit>,
     pub on_section: SectionPress,
     pub views: crate::views::window::Parts,
     pub hand: Option<crate::canvas::carrying::InHand>,
-    /// Where it would land, and its opacity.
     pub mark: Option<(Rect, f32)>,
-    /// Drawn off screen too, so its name field keeps the focus.
     pub renamed_in: Option<WinId>,
     pub glyphs: f32,
     pub held_titles: HashMap<clerse_protocol::NodeId, gpui::SharedString>,
@@ -415,7 +397,6 @@ pub const GRID_PHASE: (f32, f32) = (
     clerse_theme::tokens::FRAME_TOP + 12.,
 );
 
-/// `origin`: where grid cell (0, 0) is on screen.
 fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Lit]) {
     let Some(step) = shapes::dot_step(zoom) else {
         return;
@@ -548,7 +529,6 @@ fn in_hand(
     })
 }
 
-/// `camera`: the drawn one ([`Camera::snapped`]).
 pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let World {
         scene,
@@ -683,8 +663,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let wins = rects
         .iter()
         .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
-        // The probes of a cached view do not run while it is not rendered: its lines use the
-        // offsets measured last (`LastOffsets`).
         .filter_map(|(id, r)| {
             windows.get(id).map(|e| {
                 let look = look.get(id).copied().unwrap_or_default();

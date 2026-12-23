@@ -12,7 +12,6 @@ use crate::canvas::paint::{Camera, size_f};
 use crate::canvas::scene::{Expanded, Rect, Scene, WinId};
 
 pub const ZOOM: f32 = 0.8;
-/// Screen px between the full-screen window and the canvas's edges.
 pub const SIDE: f32 = 8.;
 pub const TOP: f32 = 37.;
 pub const BAR: f32 = 62.;
@@ -26,13 +25,10 @@ pub const SAY_NO_FOLD: &str = "an expanded window does not fold: put it back fir
 pub struct Expand {
     pub win: WinId,
     pub rect: Rect,
-    /// The camera (pan, zoom) to go back to: where it was, or was going, on expand.
     pub camera: ((f32, f32), f32),
-    /// The camera still glides there: the window waits at its end place.
     pub(crate) arriving: bool,
 }
 
-/// `camera`: the drawn one.
 pub fn pinned(c: Rect, camera: Camera) -> Rect {
     let z = camera.zoom;
     Rect {
@@ -208,7 +204,6 @@ impl Workbench {
         }
     }
 
-    /// `true`: refused.
     pub(crate) fn fold_refused(&mut self, win: Option<WinId>) -> bool {
         let refused = win.is_some() && win == self.expanded_win();
         if refused {

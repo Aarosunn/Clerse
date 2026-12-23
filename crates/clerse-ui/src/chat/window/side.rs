@@ -1,5 +1,3 @@
-//! What a window draws of agents and background shells (`chat::side`).
-
 use super::*;
 use crate::chat::live::unix_ms;
 use crate::chat::side::{Chip, Facts, Head, ShellTime, state_word, words};
@@ -42,7 +40,6 @@ impl ThreadWindow {
             on(WinEvent::Side(id, SideHit::Tab(hit)), w, cx)
         })
         .place(self.tab_row.clone())
-        // A tab here is no window of its own: it holds the whole one, as the free part of the row.
         .on_hold_tab(move |_, at, _, w, cx| {
             hold(WinEvent::Side(id, SideHit::Tab(TabRowHit::Hold(at))), w, cx)
         });
@@ -110,7 +107,6 @@ impl ThreadWindow {
         }
     }
 
-    /// `None`: it is not there.
     pub(crate) fn to_end_label(&self) -> Option<String> {
         let newest = self.newest_line().filter(|_| !self.follow_tail)?;
         let fresh = newest.saturating_sub(self.read_to.unwrap_or(newest));
@@ -142,7 +138,6 @@ impl ThreadWindow {
         })
     }
 
-    /// It stands at once instead of fading in: another tab of its window was there before it.
     pub(crate) fn stand(&mut self) {
         self.entered = Some((false, clerse_theme::motion::Entry::Fade, f64::MIN));
     }

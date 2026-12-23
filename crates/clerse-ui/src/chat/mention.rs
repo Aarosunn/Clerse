@@ -1,12 +1,7 @@
-//! The composer's `@file` completion, the pure part. The daemon lists and ranks the files
-//! (`project.files`).
-
 use std::ops::Range;
 
 pub const LIMIT: u32 = 50;
 
-/// The `@word` just before the caret: the byte offset of its `@` and the letters after it. The `@`
-/// starts the text or follows whitespace, so an e-mail's `@` is none.
 pub fn query(text: &str, caret: usize) -> Option<(usize, &str)> {
     let before = text.get(..caret)?;
     let at = before.rfind('@')?;
@@ -18,7 +13,6 @@ pub fn query(text: &str, caret: usize) -> Option<(usize, &str)> {
     (starts_word && !word.contains(char::is_whitespace)).then_some((at, word))
 }
 
-/// Empty when `path` does not contain them: the daemon may rank a path by a looser match.
 pub fn matched(path: &str, q: &str) -> Range<usize> {
     match path.to_ascii_lowercase().find(&q.to_ascii_lowercase()) {
         Some(at) if !q.is_empty() => at..at + q.len(),

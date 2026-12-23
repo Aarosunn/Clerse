@@ -1,9 +1,3 @@
-//! ```ignore
-//! choice("settings-when", choice_button("Deny and keep going", open), options, selected, cursor)
-//!     .on_pick(|i, window, cx| ...)
-//!     .on_dismiss(|window, cx| ...)   // a press outside; it reaches nothing else
-//! ```
-
 use super::*;
 use crate::icons::Icon;
 use gpui::{
@@ -51,7 +45,6 @@ pub struct Choice {
     on_dismiss: Option<DismissFn>,
 }
 
-/// `options`: `(name, what it does)`; `cursor`: None while closed.
 pub fn choice(
     id: impl Into<ElementId>,
     button: impl IntoElement,

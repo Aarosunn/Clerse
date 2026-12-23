@@ -6,7 +6,6 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// The first offset seen is where the list starts, not a scroll.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ScrollShown {
     offset: Option<f32>,
@@ -28,8 +27,6 @@ impl ScrollShown {
     }
 }
 
-/// `(top, height)` in a box `view` high that scrolls `over` more, `scrolled` of it gone by. `None`
-/// when nothing overflows.
 pub fn thumb_span(view: f32, over: f32, scrolled: f32) -> Option<(f32, f32)> {
     if over < 1. || view <= 0. {
         return None;
@@ -40,7 +37,6 @@ pub fn thumb_span(view: f32, over: f32, scrolled: f32) -> Option<(f32, f32)> {
     Some(((view - h) * (scrolled / over).clamp(0., 1.), h))
 }
 
-/// `body`: a scrolling element already tracked by `handle`.
 #[derive(IntoElement)]
 pub struct ThinScroll {
     id: ElementId,

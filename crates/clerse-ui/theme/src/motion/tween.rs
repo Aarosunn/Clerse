@@ -1,12 +1,8 @@
-//! A value on its way somewhere that can change its mind: a CSS `transition` for state that
-//! outlives its element. Time comes from the caller.
-
 use super::{Ease, Motion, disabled, ease_css};
 use gpui::{Hsla, Rgba};
 use std::time::Duration;
 
 pub trait Mix: Copy + PartialEq {
-    /// `self` at `e` 0, `to` at `e` 1; a spring's `e` runs past 1.
     fn mix(self, to: Self, e: f32) -> Self;
 }
 
@@ -22,8 +18,6 @@ impl<const N: usize> Mix for [f32; N] {
     }
 }
 
-/// As CSS mixes colours: in sRGB with the alpha multiplied in, so that a colour out of
-/// `transparent` does not pass through grey.
 impl Mix for Rgba {
     fn mix(self, to: Self, e: f32) -> Self {
         let a = self.a.mix(to.a, e).clamp(0., 1.);
@@ -46,13 +40,10 @@ impl Mix for Hsla {
     }
 }
 
-/// The owner asks for a frame while [`Tween::running`], and for none after.
 #[derive(Clone, Copy, Debug)]
 pub struct Tween<T = f32> {
     from: T,
     to: T,
-    /// Where turning back would go, and how much of a full run this one is: a transition turned
-    /// round half way takes half the time back (CSS Transitions, "reversing").
     back: T,
     share: f32,
     start_ms: f64,
@@ -73,8 +64,6 @@ impl<T: Mix> Tween<T> {
         }
     }
 
-    /// Heads for `to` from wherever it is at `now_ms`; with motion off it is there. The same target
-    /// again changes nothing.
     pub fn go(&mut self, to: T, now_ms: f64, m: Motion) {
         if disabled() {
             *self = Self::at_rest(to);
@@ -83,7 +72,6 @@ impl<T: Mix> Tween<T> {
         }
     }
 
-    /// [`Tween::go`] whatever the motion setting says.
     pub fn head_for(&mut self, to: T, now_ms: f64, d: Duration, ease: Ease) {
         let ms = d.as_millis() as u64;
         self.retarget(
@@ -135,7 +123,6 @@ impl<T: Mix> Tween<T> {
         }
     }
 
-    /// Still waiting or moving. False from the moment it stands on its target.
     pub fn running(&self, now_ms: f64) -> bool {
         self.ms > 0. && now_ms < self.start_ms + self.ms
     }

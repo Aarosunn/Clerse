@@ -45,7 +45,6 @@ fn work(turns: u32) -> Work {
     }
 }
 
-/// `protocol`: `None` is v0.1.0's daemon, which knows neither call.
 fn fake_daemon(socket: &Path, protocol: Option<u32>, turns: u32, calls: mpsc::Sender<Call>) {
     fake_daemon_then(socket, protocol, turns, calls, || {});
 }

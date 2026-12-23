@@ -50,7 +50,6 @@ fn answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: u64, text: &
     settle(wb, cx);
 }
 
-/// Stop is pressed on a command that then ends, and the next one's row comes into its place.
 #[gpui::test]
 fn a_press_on_stop_never_ends_on_the_next_command(cx: &mut TestAppContext) {
     use super::requests::{let_go_on, press_on};

@@ -1,6 +1,3 @@
-//! A chat's description row above its messages. The field is an editor the workbench owns
-//! (`app::workbench::about`), as the rename field is.
-
 use super::*;
 use crate::chat::note_editor::{Enter, Field, NoteEditor};
 use crate::state::DESCRIPTION_MAX;
@@ -21,7 +18,6 @@ pub fn about_field() -> Field {
 }
 
 impl ThreadWindow {
-    /// `None` for a window with no such row or no description yet.
     pub(super) fn about(&self) -> Option<AnyElement> {
         let about = self.win.about.as_ref()?;
         let id = self.win.id;

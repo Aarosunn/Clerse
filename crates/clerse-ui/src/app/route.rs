@@ -50,7 +50,6 @@ pub fn entry(to_win: &Rect) -> Point {
     }
 }
 
-/// One axis-aligned polyline per link, in the order of `links`.
 pub fn route(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
     let mut out: Vec<Vec<Point>> = vec![vec![]; links.len()];
     let span = |l: &LinkSpec| {
@@ -156,8 +155,13 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
         })
         .collect();
 
-    // ((band, gap), target y, anchor y, link, crossing index)
-    type Crossing = ((usize, usize), f32, f32, usize, usize);
+    struct Crossing {
+        gap: (usize, usize),
+        target_y: f32,
+        anchor_y: f32,
+        link: usize,
+        index: usize,
+    }
     let mut by_gap: Vec<Crossing> = vec![];
     for (i, p) in plans.iter().enumerate() {
         let ty = entry(&links[i].to_win).y;
@@ -166,19 +170,25 @@ fn route_cluster(links: &[LinkSpec], windows: &[Rect]) -> Vec<Vec<Point>> {
             let gi = (0..gaps[band].len())
                 .min_by(|&x, &y| dist(&gaps[band][x]).total_cmp(&dist(&gaps[band][y])))
                 .unwrap_or(0);
-            by_gap.push(((band, gi), ty, links[i].from.y, i, c));
+            by_gap.push(Crossing {
+                gap: (band, gi),
+                target_y: ty,
+                anchor_y: links[i].from.y,
+                link: i,
+                index: c,
+            });
         }
     }
     by_gap.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then(a.1.total_cmp(&b.1))
-            .then(a.2.total_cmp(&b.2))
+        (a.gap.cmp(&b.gap))
+            .then(a.target_y.total_cmp(&b.target_y))
+            .then(a.anchor_y.total_cmp(&b.anchor_y))
     });
-    for group in by_gap.chunk_by(|a, b| a.0 == b.0) {
-        let (band, gi) = group[0].0;
+    for group in by_gap.chunk_by(|a, b| a.gap == b.gap) {
+        let (band, gi) = group[0].gap;
         let (lo, hi) = gaps[band][gi];
-        for (k, &(_, _, _, i, c)) in group.iter().enumerate() {
-            plans[i].tracks[c] = place(lo, hi, k, group.len());
+        for (k, c) in group.iter().enumerate() {
+            plans[c.link].tracks[c.index] = place(lo, hi, k, group.len());
         }
     }
 
@@ -263,8 +273,7 @@ fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
     let hit = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| {
         a.0 <= b.2 && b.0 <= a.2 && a.1 <= b.3 && b.1 <= a.3
     };
-    // `fits(i, j)`: i in the left lane, j in the right one, and they do not touch.
-    let fits = |i: usize, j: usize| {
+    let clear_left_of = |i: usize, j: usize| {
         let (si, sj) = (hs[i].segs(xa), hs[j].segs(xb));
         !si.iter().any(|&s| sj.iter().any(|&t| hit(s, t)))
     };
@@ -272,7 +281,7 @@ fn order(hs: &[&Hop], lo: f32, hi: f32) -> Vec<usize> {
     let mut indeg = vec![0; n];
     for i in 0..n {
         for j in i + 1..n {
-            match (fits(i, j), fits(j, i)) {
+            match (clear_left_of(i, j), clear_left_of(j, i)) {
                 (true, false) => {
                     after[i].push(j);
                     indeg[j] += 1;

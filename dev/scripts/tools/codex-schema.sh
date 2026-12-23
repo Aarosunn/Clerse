@@ -30,7 +30,6 @@ for file in "$pinned"/*.json; do
     if [[ $update == --update ]]; then cp "$new" "$file"; fi
   fi
 done
-# What is pinned is a choice of the whole: the names of all the rest are in others.txt, so that a new message is named.
 others() { find "$tmp/out" -name '*.json' -printf '%f\n' | sort -u | grep -vxFf <(cd "$pinned" && ls ./*.json | sed 's|^\./||'); }
 if [[ $update == --update ]]; then
   others >"$pinned/others.txt"

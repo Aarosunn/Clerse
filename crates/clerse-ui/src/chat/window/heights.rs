@@ -1,37 +1,23 @@
-//! Which of a thread's messages a frame builds. A message keeps the height it was last laid out at,
-//! so everything out of view is one blank box; one not laid out yet has an estimate, and a few of
-//! those are measured per frame.
-//!
-//! Px are screen px at the current scale. Heights are added up as `f64`: a long chat is a million
-//! px tall, where the next `f32` is 0.06 px away.
-
 use std::collections::HashMap;
 use std::ops::Range;
 
 use super::rows::RowId;
 
-/// How far past each edge of the view messages are still built, as a share of its height.
 pub(super) const OVERDRAW: f32 = 0.25;
 
-/// Messages measured ahead per frame.
 pub(super) const MEASURE_BATCH: usize = 16;
 
-/// Block weight measured in one frame: gpui keeps the memory of its largest frame.
 pub(super) const MEASURE_BUDGET: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Basis {
-    /// Screen px per design px.
     pub scale: f32,
-    /// In design px.
     pub width: f32,
-    /// Main-thread type, and the text column beside the margin icons.
     pub big: bool,
     pub column: bool,
 }
 
 impl Basis {
-    /// They differ in the zoom at most.
     pub fn wraps_as(self, other: Basis) -> bool {
         Basis { scale: 1., ..self } == Basis { scale: 1., ..other }
     }
@@ -40,12 +26,8 @@ impl Basis {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Height {
     Laid(f32),
-    /// As laid out at another zoom, scaled to this one: laid out again when it is near the view,
-    /// not measured before the zoom rests ([`Heights::rest`]).
     Scaled(f32),
-    /// As laid out before the message changed out of view.
     Stale(f32),
-    /// Never laid out like this: to be measured.
     Guess(f32),
 }
 
@@ -60,34 +42,25 @@ impl Height {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Part {
     Item(usize),
-    /// The messages `range`, out of view: a blank box this tall.
     Blank(Range<usize>, f64),
 }
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Plan {
     pub parts: Vec<Part>,
-    /// Messages to measure beside the list, for the next frame.
     pub measure: Vec<usize>,
-    /// The long reply to lay blocks out beside ([`Heights::in_parts`]).
     pub in_parts: Option<usize>,
-    /// A message in view has only a guess and pushes what is below it: the next frame corrects
-    /// that.
     pub pushes: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Goal {
-    /// 0 at the top, negative below.
     Stay(f32),
     Tail,
-    /// Message `i` stands where the first one does at the top; at the tail if that comes first.
     Start(usize),
-    /// Message `i` comes into view by the shortest way from this offset.
     Show(usize, f32),
 }
 
-/// Space above the first message, between two, and the view's height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Frame {
     pub pad_top: f32,
@@ -100,23 +73,15 @@ pub(super) struct Frame {
 pub(super) struct Heights {
     basis: Option<Basis>,
     keys: Vec<RowId>,
-    /// Parallel to `keys`.
     rows: Vec<Height>,
-    /// The heights of the last frame's list, while its messages and basis are still these.
     drawn: Vec<f32>,
-    /// Heights of another zoom are being measured: beside the list, however few, since only there a
-    /// correction above the view does not move what shows.
     resettling: bool,
     in_parts: Option<usize>,
-    /// The messages of the last frame with a guessed height above one already laid out in view.
     pushing: Vec<usize>,
-    /// How much further down than planned the last frame showed what is below those.
     pushed: f64,
 }
 
 impl Heights {
-    /// `changed(i)`: message `i` is not what it was when its height was taken; `guess(i)`: its
-    /// height by the length of its text.
     pub fn update(
         &mut self,
         basis: Basis,
@@ -171,7 +136,6 @@ impl Heights {
         self.pushed = 0.;
     }
 
-    /// Heights of another zoom are to be measured, of the messages `now(i)`.
     pub fn rest(&mut self, now: impl Fn(usize) -> bool) {
         for (i, row) in self.rows.iter_mut().enumerate() {
             if let Height::Scaled(h) = *row
@@ -183,13 +147,10 @@ impl Heights {
         }
     }
 
-    /// Message `i`, a long reply, is in the next [`Self::plan`]'s list wherever it is, to lay
-    /// blocks of it out beside it; nothing else is measured in that frame.
     pub fn in_parts(&mut self, i: usize) {
         self.in_parts = Some(i);
     }
 
-    /// A part of message `key` that the last list left blank turned out `by` px taller.
     pub fn grow(&mut self, basis: Basis, key: RowId, by: f32) {
         if self.basis != Some(basis) {
             return;
@@ -233,14 +194,10 @@ impl Heights {
         }
     }
 
-    /// The list scrolls by this too, once: a message that came in from above was not as tall as
-    /// guessed, and what was in view keeps its place.
     pub fn take_pushed(&mut self) -> f64 {
         std::mem::take(&mut self.pushed)
     }
 
-    /// How much further down the message at the top of the view sits than in the last frame,
-    /// because heights above it were corrected: the list scrolls by this.
     pub fn shift(&self, f: Frame, offset: f32) -> f64 {
         if self.drawn.len() != self.rows.len() {
             return 0.;
@@ -289,7 +246,6 @@ impl Heights {
         }
     }
 
-    /// Each message's top, in px below the top of the view, by the heights the last `plan` went by.
     pub fn tops(&self, f: Frame, offset: f32) -> Vec<f32> {
         let mut top = f64::from(f.pad_top + offset);
         (self.rows.iter())
@@ -301,8 +257,6 @@ impl Heights {
             .collect()
     }
 
-    /// `keep`: a message built wherever it is, as a scroll lands on it. `weight(i)`: layout cost of
-    /// message `i`.
     pub fn plan(
         &mut self,
         f: Frame,
@@ -332,10 +286,8 @@ impl Heights {
             in_parts,
             ..Default::default()
         };
-        // At its tail gpui holds the list by its end, and at a message by that one.
         let by_offset = keep.is_none() && offset > self.offset(f, Goal::Tail);
         self.pushing.clear();
-        // Guesses in view with nothing laid out below them so far.
         let mut last: Vec<usize> = vec![];
         let mut waiting: Vec<(f64, usize)> = vec![];
         let mut top = f64::from(f.pad_top + offset);
@@ -529,8 +481,6 @@ mod tests {
         assert_eq!(h.shift(FRAME, -2040.), 0.);
     }
 
-    /// A wheel right after the start is faster than the measuring: each step moves the messages that
-    /// were in view by itself and no more, in the end.
     #[test]
     fn a_message_that_comes_in_with_a_guess_does_not_move_the_ones_in_view() {
         for real in [340_f32, 20.] {
@@ -556,7 +506,6 @@ mod tests {
                 let seen = (0..200).rev().find(shown);
                 at += 190.;
                 at -= frame(&mut h, at) as f32;
-                // A step can leave nothing in view that was there before.
                 let Some(seen) = seen else { continue };
                 let off = h.tops(FRAME, at)[seen] - tops[seen] - 190.;
                 assert!(off.abs() < 0.1, "{real}, step {step}: {off} px too far");

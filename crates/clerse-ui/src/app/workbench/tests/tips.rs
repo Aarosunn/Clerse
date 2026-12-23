@@ -19,7 +19,6 @@ pub(super) fn hover_shows(
         .unwrap_or_else(|| panic!("{sel} is drawn"));
     assert!(cx.debug_bounds(tip).is_none(), "{tip}: not drawn yet");
     cx.simulate_mouse_move(point(px(1590.), px(995.)), None, Modifiers::none());
-    // A shown tooltip finds itself unhovered in a frame's prepaint and hides in the next.
     draw(cx);
     draw(cx);
     cx.simulate_mouse_move(b.center(), None, Modifiers::none());

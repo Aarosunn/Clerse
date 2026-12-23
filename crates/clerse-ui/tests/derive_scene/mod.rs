@@ -1,5 +1,3 @@
-//! `derive` on small hand-built models: threads, links, cards, selection.
-
 use clerse_protocol::{
     Call, Event, Node, NodeContent, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     Project, Role, ToolCall, ToolPermission,
@@ -19,7 +17,7 @@ mod status;
 mod tools;
 mod windows;
 
-const NOW: i64 = 1_764_200_000_000; // 2025-11-26 23:33 UTC
+const NOW: i64 = 1_764_200_000_000;
 
 fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str) -> Node {
     Node {
@@ -44,7 +42,6 @@ fn u(id: NodeId, parent: Option<NodeId>) -> Node {
     node(id, parent, Role::User, &format!("prompt {id}"))
 }
 
-/// Message `id` made as the head of a branch.
 fn b(id: NodeId, parent: Option<NodeId>) -> Node {
     let mut n = u(id, parent);
     n.content.branch_head = true;
@@ -73,7 +70,6 @@ fn model(nodes: Vec<Node>) -> Model {
     m
 }
 
-/// Give `m` one open View per tool (ids 1, 2, ... in order, made at node 4).
 fn with_view(m: &mut Model, tools: &[(NodeId, usize)]) {
     for (i, &(n, t)) in tools.iter().enumerate() {
         let item = clerse_ui::viewer::item_for_tool(&m.nodes[m.index_of(n).unwrap()], t).unwrap();
@@ -94,7 +90,6 @@ fn with_view(m: &mut Model, tools: &[(NodeId, usize)]) {
     }
 }
 
-/// The window of View 1.
 fn view1() -> WinId {
     clerse_ui::viewer::view_win(1)
 }
@@ -169,7 +164,6 @@ fn request(id: &str, project: i64, node: NodeId, tool: &str, input: Value) -> Pe
     }
 }
 
-/// [`chain`] in a chat of a Codex account that keeps plans.
 fn codex_model(mut nodes: Vec<Node>) -> Model {
     for n in &mut nodes {
         n.account_id = 2;
@@ -180,7 +174,6 @@ fn codex_model(mut nodes: Vec<Node>) -> Model {
     codex.capabilities.plan = true;
     let claude = clerse_ui::fixtures::account(1, "Claude Code");
     let asks = m.on_response(&Call::AccountList {}, Ok(json!([claude, codex])));
-    // The nodes came first: only now is it known that this chat may have a plan.
     assert_eq!(asks, [Call::PlanGet { node_id: 4 }]);
     m
 }

@@ -69,7 +69,7 @@ impl Workbench {
     }
 
     fn toggle_switcher(&mut self) {
-        self.switcher_at = self.now_ms();
+        self.switcher_opened_at = self.now_ms();
         self.switcher_keyed = false;
         let rows = switcher::rows(&self.scene);
         self.switcher = match self.switcher {
@@ -94,7 +94,7 @@ impl Workbench {
             }),
             Rc::new(move |w, cx| {
                 b.update(cx, |t, cx| {
-                    if t.now_ms() - t.switcher_at < DOUBLE_CLICK_MS {
+                    if t.now_ms() - t.switcher_opened_at < DOUBLE_CLICK_MS {
                         t.rename_chat(w, cx);
                     }
                     t.switcher = None;

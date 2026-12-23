@@ -3,7 +3,6 @@
 
 use gpui::{Image, ImageFormat};
 
-/// One red pixel, written by the `image` crate (the formats this crate builds itself).
 fn written(format: image::ImageFormat) -> Vec<u8> {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(1, 1, image::Rgb([255, 0, 0]))
@@ -20,7 +19,6 @@ fn longs(values: &[u32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-/// One red pixel as a 24-bit bitmap.
 fn bmp() -> Vec<u8> {
     [
         b"BM".to_vec(),
@@ -33,7 +31,6 @@ fn bmp() -> Vec<u8> {
     .concat()
 }
 
-/// One red pixel as an uncompressed TIFF: a header, nine tags, the three depths, the pixel.
 fn tiff() -> Vec<u8> {
     let short = |tag, value| [shorts(&[tag, 3]), longs(&[1, value])].concat();
     let long = |tag, value| [shorts(&[tag, 4]), longs(&[1, value])].concat();

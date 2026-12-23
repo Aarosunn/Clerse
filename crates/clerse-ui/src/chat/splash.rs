@@ -2,21 +2,17 @@ use std::time::{Duration, Instant};
 
 use clerse_theme::motion;
 
-/// The launch splash plays once per app launch, waits for the first project list, then fades out. A
-/// press or a key skips it. Time comes from the caller.
 pub struct Splash {
     started: Instant,
     launch: Duration,
     out: Duration,
     leaving: Option<Instant>,
-    /// Held at this many seconds into the launch (`CLERSE_SPLASH_AT`): it never leaves.
     frozen: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplashPhase {
     Launch,
-    /// Played, but the daemon has not sent the project list yet.
     Waiting,
     Leaving,
     Gone,
@@ -42,7 +38,6 @@ impl Splash {
         self.frozen = Some(seconds);
     }
 
-    /// Motion went off: no frame is asked for that would see the launch and the fade end.
     pub fn still(&mut self) {
         (self.launch, self.out) = (Duration::ZERO, Duration::ZERO);
     }
@@ -55,8 +50,6 @@ impl Splash {
         now.saturating_duration_since(self.started).as_secs_f32()
     }
 
-    /// Leaving starts the first time it is asked after the launch has played with the project list
-    /// in (or at a skip), and then runs to `Gone` whatever the connection does.
     pub fn phase(&mut self, now: Instant, loaded: bool) -> SplashPhase {
         let leaving = match self.leaving {
             _ if self.frozen.is_some() => return SplashPhase::Launch,
@@ -72,8 +65,6 @@ impl Splash {
         }
     }
 
-    /// Returns whether it took the input: not in its first moment (a press that launched the app
-    /// must not skip it), nor once it is leaving.
     pub fn skip(&mut self, now: Instant) -> bool {
         if !self.skippable(now) {
             return false;

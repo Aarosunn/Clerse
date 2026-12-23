@@ -1,5 +1,3 @@
-//! The body of a View card.
-
 use super::*;
 use crate::canvas::scene::CodeLang;
 use crate::viewer::highlight;
@@ -16,8 +14,6 @@ pub(super) fn image_format(media_type: &str) -> Option<gpui::ImageFormat> {
     }
 }
 
-/// Where Shift + wheel takes a body scrolled to `offset`, within `max`. `None` when the wheel is
-/// not a plain vertical one.
 fn shift_wheel_offset(
     offset: gpui::Point<Pixels>,
     delta: gpui::Point<Pixels>,
