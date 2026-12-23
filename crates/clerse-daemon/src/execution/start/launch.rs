@@ -31,7 +31,6 @@ pub(super) fn launch(
     if plan.setup.agent_tools {
         slot.starts_agents(assistant.id);
     }
-    let head = place.head.unwrap_or(user.id);
     let turn = Turn {
         cost_base: plan.cost_base,
         plan_note: stored.plan_note,
@@ -42,7 +41,6 @@ pub(super) fn launch(
             slot,
             assistant.clone(),
             place.root,
-            head,
             plan.setup,
             plan.mode,
         )
@@ -64,7 +62,6 @@ pub(super) fn new_turn(
     slot: TurnSlot,
     reply: Node,
     chat_root: NodeId,
-    window_head: NodeId,
     setup: Setup,
     mode: PermissionMode,
 ) -> Turn {
@@ -90,7 +87,6 @@ pub(super) fn new_turn(
         app: app.clone(),
         project_id: project,
         chat_root,
-        window_head,
         node: reply,
         cancel: slot.cancel.clone(),
         slot: Some(slot),

@@ -77,6 +77,7 @@ pub fn start_turn(
     prompt: String,
     options: TurnOptions,
     attachments: Vec<AttachmentInput>,
+    send_id: u64,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
@@ -91,6 +92,7 @@ pub fn start_turn(
         shell: None,
         options,
         attachments: attachments.into_iter().zip(sizes).collect(),
+        send_id: Some(send_id),
     };
     begin_turn(app, asked)
 }
@@ -116,6 +118,7 @@ pub(crate) fn start_branch_turn(
         shell: None,
         options,
         attachments: vec![],
+        send_id: None,
     };
     begin_turn(app, asked)
 }
@@ -136,6 +139,7 @@ pub(crate) fn start_shell_turn(
         shell: Some(shell),
         options,
         attachments: vec![],
+        send_id: None,
     };
     begin_turn(app, asked)
 }
@@ -146,6 +150,7 @@ pub fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
     prompt: Option<String>,
+    send_id: u64,
 ) -> Result<TurnStarted, RpcError> {
     if let Some(p) = &prompt {
         check_prompt(p)?;
@@ -159,6 +164,7 @@ pub fn resend_turn(
         shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
+        send_id: Some(send_id),
     };
     begin_turn(app, asked)
 }
@@ -233,6 +239,8 @@ struct Request {
     options: TurnOptions,
     /// New ones, with their decoded sizes. A resend has the original's.
     attachments: Vec<(AttachmentInput, u64)>,
+    /// The client's request, for `NodeContent::send_id`.
+    send_id: Option<u64>,
 }
 
 /// Every turn starts here. No node exists before all that can be refused has been: an error after
@@ -303,7 +311,7 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
     // can be sent from does not.
     let wrong = wrong_target(&target, resend);
     if wrong.is_none() {
-        crate::features::chat::restore_on_send(app, &project)?;
+        crate::features::projects::restore_on_send(app, &project)?;
     }
     let is_draft = !resend && target.role == Role::User && target.status == NodeStatus::Draft;
     let mut chain = app.store.context(target.id).map_err(internal)?;
@@ -344,6 +352,14 @@ fn claim(
         // With `chat.clear`: a clear either finishes before the epoch is read, or finds this window
         // busy and refuses.
         let _clear_order = app.clear_changes();
+        if wrong.is_none()
+            && !place.resend
+            && !place.is_draft
+            && mode::has_continuation(&app.store, place.target.id)?
+        {
+            // Another message may have gone on from there, and been answered, since `find` looked.
+            place.head = None;
+        }
         let slot = app.claim_turn(place.head, max_turns(app))?;
         not_hidden(app, place.target.id)?; // `node.delete` finds the slot, or was first
         if place.target.status == NodeStatus::Streaming {

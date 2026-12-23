@@ -4,33 +4,6 @@
 use super::*;
 use clerse_protocol::ProjectPatch;
 
-const WORK: CollectionId = 2;
-
-/// Five canvases, newest first: a, b, c, d, e (ids 1 to 5). c and e are in Work, the rest in
-/// the Inbox. The sidebar lists Inbox (0) and Work (1).
-fn five() -> Live {
-    let mut l = live(
-        ["a", "b", "c", "d", "e"]
-            .into_iter()
-            .zip(1..)
-            .map(|(name, i)| {
-                (
-                    project(i, name, 0),
-                    turn(2 * i - 1, None, name, NOW - i * MIN),
-                )
-            })
-            .collect(),
-    );
-    l.collections.push(Collection {
-        id: WORK,
-        name: "Work".into(),
-        position: 1,
-    });
-    l.projects[2].collection_id = WORK;
-    l.projects[4].collection_id = WORK;
-    l
-}
-
 /// What a drop sent: its label and the patches of its redo and its undo (one call each).
 fn sent(a: Option<Action>) -> (String, Vec<ProjectPatch>, Vec<ProjectPatch>) {
     let one = |calls: Vec<Call>| match <[Call; 1]>::try_from(calls) {
@@ -41,18 +14,6 @@ fn sent(a: Option<Action>) -> (String, Vec<ProjectPatch>, Vec<ProjectPatch>) {
         Some(Action::Do { label, undo, redo }) => (label, one(redo), one(undo)),
         a => panic!("{a:?}"),
     }
-}
-
-fn to(project_id: ProjectId, collection_id: CollectionId) -> ProjectPatch {
-    ProjectPatch {
-        project_id,
-        collection_id: Some(collection_id),
-        state: None,
-    }
-}
-
-fn extra(l: &Live, st: &MenuState) -> String {
-    screen_of(l, st).shell.status.extra
 }
 
 /// A drag that starts on a row the marks do not hold takes that canvas alone, whatever is

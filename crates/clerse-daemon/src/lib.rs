@@ -64,7 +64,7 @@ pub fn find_codex() -> Option<PathBuf> {
 pub fn find_agy() -> Option<PathBuf> {
     drivers::acp::command::found()
 }
-pub use features::clear::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
+pub use features::transcripts::{TRANSCRIPTS_DIR_ENV, transcripts_dir};
 
 pub struct Config {
     pub socket: PathBuf,
@@ -185,6 +185,8 @@ struct ActiveTurn {
     /// Head of the window it runs in (`None` briefly in `begin_turn` while a brand-new window is
     /// inserting its user node, before `NodeCreated` is emitted: it counts against the cap).
     window_head: Option<NodeId>,
+    /// The reply it writes, once that is stored.
+    reply: Option<NodeId>,
     /// Wakes the turn's reader on `turn.cancel`. The slot's identity too.
     cancel: Arc<Notify>,
     /// An agent's turn: the reply that started it.
@@ -208,12 +210,21 @@ pub(crate) struct TurnSlot {
 }
 
 impl TurnSlot {
-    /// The new window this turn starts has its first node, `head`: from here on it can be named.
-    pub(crate) fn in_window(&self, head: NodeId) {
+    /// The turn's nodes are stored: it runs in the window its `reply` is in. That is also asked for one
+    /// that goes on in a window: a `node.restore` since the claim can have parted it from that. Under
+    /// [`App::clear_changes`], like the storing.
+    pub(crate) fn writes(&self, reply: NodeId) {
+        let head = self.app.window_of(reply);
         let mut turns = self.app.turns();
         if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
-            t.window_head = Some(head);
+            t.reply = Some(reply);
+            t.window_head = head.or(t.window_head);
         }
+    }
+
+    /// The head of the window the turn runs in.
+    pub(crate) fn window(&self) -> Option<NodeId> {
+        self.app.turns().iter().find(|t| self.is(t))?.window_head
     }
 
     /// The turn writes `reply`, and that one can start agents.
@@ -424,6 +435,7 @@ impl App {
         let cancel = Arc::new(Notify::new());
         turns.push(ActiveTurn {
             window_head,
+            reply: None,
             cancel: cancel.clone(),
             parent,
             starts: None,
@@ -562,6 +574,28 @@ impl App {
         })
     }
 
+    /// A deleted branch is back, and the message sent in its place meanwhile can be a window of its own
+    /// now: each running turn goes with its reply, so that a Stop finds it, and the window it was in is
+    /// free. Under [`App::clear_changes`], with the change.
+    pub(crate) fn windows_changed(&self) {
+        let replies: Vec<_> = self.turns().iter().filter_map(|t| t.reply).collect();
+        for reply in replies {
+            let head = self.window_of(reply);
+            let mut turns = self.turns();
+            if let Some(t) = turns.iter_mut().find(|t| t.reply == Some(reply)) {
+                t.window_head = head.or(t.window_head);
+            }
+        }
+    }
+
+    /// The head of the window `reply` is in; `None`, and said so, if it cannot be read.
+    fn window_of(&self, reply: NodeId) -> Option<NodeId> {
+        self.store.window_head(reply).unwrap_or_else(|e| {
+            eprintln!("clerse-daemon: could not read the window of node {reply}: {e}");
+            None
+        })
+    }
+
     /// The windows among `nodes` (their heads) that run a turn.
     pub(crate) fn busy_windows(&self, nodes: &std::collections::HashSet<NodeId>) -> Vec<NodeId> {
         let turns = self.turns();
@@ -577,9 +611,9 @@ impl App {
         tasks.spawn(fut);
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
-        Arc::new(Self {
+    /// An app over `store` with nothing running, no CLI and no folder of its own.
+    fn idle(store: data::store::Store) -> Self {
+        Self {
             store,
             _data_lock: None,
             program: None,
@@ -616,8 +650,16 @@ impl App {
             codex: Default::default(),
             agy: Default::default(),
             transcripts_dir: PathBuf::new(),
-            data_dir: std::env::temp_dir(),
+            data_dir: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(store: data::store::Store) -> Arc<Self> {
+        Arc::new(Self {
+            data_dir: std::env::temp_dir(),
+            ..Self::idle(store)
         })
     }
 }
@@ -687,47 +729,18 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let (agent_server, agent_listener) = agents.unzip();
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
-        store,
         _data_lock: Some(data_lock),
         program: program::Program::this(),
-        perms: control::permissions::Permissions::default(),
-        events: broadcast::channel(EVENTS_KEPT).0,
-        workspace_changes: Mutex::new(()),
-        account_changes: Mutex::new(()),
-        commands_changes: Mutex::new(()),
-        mode_changes: Mutex::new(()),
-        clear_changes: Mutex::new(()),
-        canvases_stored: Default::default(),
-        undo_order: Default::default(),
-        activity: Mutex::new(Default::default()),
-        turns: Mutex::new(Default::default()),
-        turn_ended: Notify::new(),
-        asides: Mutex::new(Default::default()),
-        describing: Mutex::new(Default::default()),
-        stop: Notify::new(),
-        worked: Notify::new(),
-        stopping: AtomicBool::new(false),
-        live: Default::default(),
-        shells: Default::default(),
-        agents_running: Default::default(),
-        folder_files: Default::default(),
-        folder_answered: Notify::new(),
-        limits_asked: Default::default(),
-        models_asked: Default::default(),
-        contexts_asked: Default::default(),
         agent_server,
-        agent_keys: Default::default(),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         agy_bin: config.agy_bin,
-        codex: Default::default(),
-        agy: Default::default(),
         transcripts_dir: config.transcripts_dir,
         data_dir,
-        tasks: Mutex::new(JoinSet::new()),
+        ..App::idle(store)
     });
-    features::clear::sweep_now(&app);
-    features::clear::spawn_hourly_sweep(&app);
+    features::transcripts::sweep_now(&app);
+    features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.worked.notify_one(); // what the start needed
     drivers::codex::remove_old_files(&app);

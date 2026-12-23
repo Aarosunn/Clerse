@@ -92,7 +92,6 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
         app: app.clone(),
         project_id: proj.id,
         chat_root: root.id,
-        window_head: root.id,
         node: asst,
         slot: None,
         cancel: Arc::new(Notify::new()),
@@ -447,7 +446,7 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
     for agent in ["none", "in the turn", "known to the driver", "of ours"] {
         let (_dir, app, mut turn) = new_turn();
         deny_and_stop(&app);
-        let slot = app.claim_turn(Some(turn.window_head), 1).unwrap();
+        let slot = app.claim_turn(Some(turn.chat_root), 1).unwrap();
         slot.starts_agents(turn.node.id);
         let _ours = (agent == "of ours").then(|| app.claim_agent(turn.node.id, 1).unwrap());
         turn.cancel = slot.cancel.clone();
@@ -699,6 +698,36 @@ async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
         assert_eq!(node.status, NodeStatus::Error);
         assert_eq!(node.content.text, long);
     }
+}
+
+/// There is room again while its process is still being ended, and another save takes the reply along,
+/// as one that runs.
+#[tokio::test]
+async fn a_reply_that_was_saved_late_still_ends() {
+    let (_dir, app, mut turn) = new_turn();
+    let (mut session, script) = script::session(1);
+    let (dead, dies) = tokio::sync::oneshot::channel();
+    session.dies = Some(dies);
+    let long = "x".repeat(20_000);
+    script.says.send(DriverEvent::Text(long.clone())).unwrap();
+    script.says.send(DriverEvent::BlockEnd).unwrap();
+    app.store.fill_disk(true);
+    let (idle, prompt) = (Some(parked(&turn, session)), prompt());
+    let (id, root) = (turn.node.id, turn.chat_root);
+    let room_again = async {
+        script.says.closed().await; // it was killed
+        app.store.fill_disk(false);
+        let other = app.store.get_node(root).unwrap().unwrap();
+        app.store.save_node(&other).unwrap();
+        assert_eq!(app.store.unsaved(id), None);
+        drop(dead);
+    };
+    tokio::join!(turn.run_once(idle, &Origin::New, &prompt), room_again);
+    let node = app.store.get_node(id).unwrap().unwrap();
+    assert_eq!(node.status, NodeStatus::Error);
+    assert_eq!(node.content.end, Some(EndReason::NotSaved));
+    assert!(node.content.error.unwrap().contains("is full"));
+    assert_eq!(node.content.text, long);
 }
 
 /// Runs a turn in `session` that is stopped once the CLI has said "half", and then goes on as

@@ -448,7 +448,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             }
             Role::Unknown => {}
         }
-        if let Some(it) = ended_row(n) {
+        if let Some(it) = ended_row(model, n) {
             push(&mut items, it);
         }
         while let Some((_, it)) = news.next_if(|(at, _)| *at == i) {
@@ -702,12 +702,12 @@ fn silent_plan(model: &Model, nodes: &[&Node]) -> Option<NodeId> {
 }
 
 /// The row that says how a turn ended when it did not end well.
-fn ended_row(n: &Node) -> Option<Item> {
+fn ended_row(model: &Model, n: &Node) -> Option<Item> {
     (n.status == NodeStatus::Error).then(|| {
         if was_cancelled(n) {
             Item::Stopped(turn_ms(n).map(format_duration))
         } else {
-            Item::Failed(failure_text(n))
+            Item::Failed(failure_text(n, model.driver_of(n.id)))
         }
     })
 }

@@ -19,8 +19,7 @@ fn open_said(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
 
 /// Where node `n` is drawn: (window, item).
 fn at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, usize) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         *l.node_of_item.iter().find(|(_, v)| **v == n).unwrap().0
@@ -31,10 +30,6 @@ fn at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinId, 
 /// drawn once keeps its entry after it is gone.)
 fn editing(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     wb.read_with(cx, |t, _| t.msg_edit.is_some())
-}
-
-fn sel(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
 }
 
 /// Move the pointer onto user message `n`.
@@ -50,8 +45,7 @@ fn hover(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> (WinI
 
 /// The pill on window 1's first message: `n/N`, or None without one.
 fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<String> {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1)?;
         match &w.body {
@@ -88,8 +82,7 @@ fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext, from: NodeId, to: 
             Incoming::msg(ServerMsg::event(Event::NodeUpdated { node: n })),
         );
     }
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// The daemon's answer to the retry of node 1: attempt 3 (a root, `resend_of` 1) and its reply 4.
@@ -362,6 +355,285 @@ fn edit_text(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option<Strin
     })
 }
 
+/// Saved while there is no daemon, a changed text stays in its editor and goes out once there is one.
+#[gpui::test]
+fn an_edit_saved_without_a_daemon_keeps_its_editor_open(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let save = |cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| {
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Save, w, cx)
+        });
+        cx.run_until_parked();
+    };
+    let connected = |on: bool, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| match on {
+                true => drop(l.model.on_connected()),
+                false => l.model.on_disconnected("gone"),
+            })
+        });
+        cx.run_until_parked();
+    };
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" again");
+    connected(false, cx);
+    save(cx);
+    let changed = "Make the timeout configurable again";
+    assert_eq!(edit_text(&wb, cx).as_deref(), Some(changed));
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "not connected");
+    assert!(sent(&wb, cx).is_empty());
+    connected(true, cx);
+    save(cx);
+    assert!(!editing(&wb, cx));
+    assert!(matches!(
+        &sent(&wb, cx)[..],
+        [Call::TurnResend { node_id: 1, prompt: Some(p) }] if p == changed
+    ));
+
+    // A reply's shown text too.
+    let (w, i) = at(&wb, cx, 2);
+    wb.update_in(cx, |t, window, cx| t.edit_reply(w, i, window, cx));
+    cx.run_until_parked();
+    cx.simulate_input("shorter");
+    connected(false, cx);
+    save(cx);
+    assert_eq!(edit_text(&wb, cx).as_deref(), Some("shorter"));
+    connected(true, cx);
+    save(cx);
+    assert!(matches!(
+        &sent(&wb, cx)[..],
+        [Call::ReplyUpdate { node_id: 2, display_text: Some(t), .. }] if t == "shorter"
+    ));
+}
+
+/// A piece of reply 4 arrives, to the message after reply 2.
+fn piece(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    for (id, parent, role) in [(3, 2, Role::User), (4, 3, Role::Assistant)] {
+        let there = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.message(id).is_some());
+        if !there {
+            let node = said(id, Some(parent), role, "go on");
+            incoming(
+                wb,
+                cx,
+                Incoming::msg(ServerMsg::event(Event::NodeCreated { node })),
+            );
+        }
+    }
+    let piece = Event::AssistantDelta {
+        node_id: 4,
+        text: "more".into(),
+        offset: None,
+    };
+    incoming(wb, cx, Incoming::msg(ServerMsg::event(piece)));
+}
+
+fn boxed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string())
+}
+
+/// The composer had the keys before (insert mode): each piece of a reply gave them back to it, and
+/// Enter sent there what was typed for the message.
+#[gpui::test]
+fn a_reply_that_goes_on_leaves_the_keys_in_the_open_editor(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    piece(&wb, cx);
+    for reply in [false, true] {
+        wb.update_in(cx, |t, w, cx| {
+            let f = t.input.read(cx).focus.clone();
+            w.focus(&f);
+            t.with_live(w, cx, |_| {});
+        });
+        let (w, i) = at(&wb, cx, if reply { 2 } else { 1 });
+        wb.update_in(cx, |t, window, cx| match reply {
+            true => t.edit_reply(w, i, window, cx),
+            false => t.start_msg_edit(w, i, window, cx),
+        });
+        piece(&wb, cx);
+        cx.simulate_input("one ");
+        piece(&wb, cx);
+        cx.simulate_input("two");
+        assert!(edit_text(&wb, cx).unwrap().ends_with("one two"));
+        assert_eq!(boxed(&wb, cx), "");
+        // Closed, the composer has them again.
+        cx.simulate_keystrokes("escape");
+        piece(&wb, cx);
+        cx.simulate_input("three");
+        assert_eq!(boxed(&wb, cx), "three");
+        wb.update_in(cx, |t, _, cx| {
+            t.input.update(cx, |i, _| i.fill(String::new()))
+        });
+    }
+}
+
+/// Whatever field it is.
+#[gpui::test]
+fn an_event_takes_the_keys_from_no_other_field(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    for mode in [Mode::Insert, Mode::Normal, Mode::Modal] {
+        let field = cx.update(|w, cx| {
+            let field = cx.focus_handle();
+            w.focus(&field);
+            field
+        });
+        wb.update(cx, |t, _| t.live_mut().unwrap().model.mode = mode);
+        piece(&wb, cx);
+        assert!(cx.update(|w, _| field.is_focused(w)), "{mode:?}");
+    }
+}
+
+/// An editor that stays behind in another workspace does not keep the keys.
+#[gpui::test]
+fn another_workspace_does_not_leave_the_keys_in_an_editor_of_the_last(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    for mode in [Mode::Insert, Mode::Normal] {
+        let nodes = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
+        let (w, i) = at(&wb, cx, 1);
+        wb.update_in(cx, |t, window, cx| {
+            t.start_msg_edit(w, i, window, cx);
+            t.live_mut().unwrap().model.mode = mode;
+        });
+        open_workspace(&wb, cx, 2, &[]);
+        let (composer, canvas) = wb.update_in(cx, |t, w, cx| {
+            let composer = t.input.read(cx).focus.is_focused(w);
+            (composer, t.focus.is_focused(w))
+        });
+        assert!(composer || canvas, "{mode:?}");
+        open_workspace(&wb, cx, 1, &nodes);
+        wb.update_in(cx, |t, w, cx| {
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+        });
+    }
+}
+
+/// A new chat asked for while a message is edited: the keys are in the new chat's box.
+#[gpui::test]
+fn a_new_chat_has_the_keys_though_an_editor_is_open(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let (w, i) = at(&wb, cx, 1);
+    wb.update_in(cx, |t, window, cx| t.start_msg_edit(w, i, window, cx));
+    wb.update_in(cx, |t, w, cx| t.add_pick(0, w, cx));
+    let made = Call::BranchCreate {
+        project_id: 1,
+        parent_id: None,
+        message_id: None,
+        options: Default::default(),
+    };
+    assert!(matches!(sent(&wb, cx)[..], [Call::BranchCreate { .. }]));
+    let mut new = node(9, None, Role::User);
+    new.status = clerse_protocol::NodeStatus::Draft;
+    let new = json!(new);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&made, Ok(new));
+        })
+    });
+    draw(cx);
+    let typing = wb.update_in(cx, |t, w, cx| t.input.read(cx).focus.is_focused(w));
+    assert!(typing);
+}
+
+/// One click into the box of a window that is not selected: the words go there. They were taken for
+/// keys of the canvas ("e": rename).
+#[gpui::test]
+fn a_click_into_another_windows_box_types_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            branch_3_made(&mut l.model);
+            let mut reply = node(4, Some(3), Role::Assistant);
+            reply.content.text = "ok".into();
+            l.model.nodes[2].content.text = "in the branch".into();
+            l.model.apply(Event::NodeCreated { node: reply });
+            l.model.select(Some(2));
+            l.model.mode = Mode::Normal;
+        });
+        w.focus(&t.focus);
+    });
+    draw(cx);
+    let (main, _) = at(&wb, cx, 2);
+    let (branch, _) = at(&wb, cx, 4);
+    assert_ne!(main, branch);
+    wb.update(cx, |t, _| {
+        (t.glide, t.camera_auto) = (None, false);
+        (t.camera.zoom, t.camera.pan) = (0.5, point(100., 100.));
+    });
+    draw(cx);
+    for (win, typed) in [(branch, "question one"), (main, "e two")] {
+        click_on(cx, sel(format!("box-{win}")));
+        cx.simulate_input(typed);
+        draw(cx);
+        assert_eq!(boxed(&wb, cx), typed);
+        let at = wb.read_with(cx, |t, _| (t.composer_win, t.renaming.is_some()));
+        assert_eq!(at, (Some(win), false));
+    }
+}
+
+/// What was changed in a message waits in its editor while another workspace is open.
+#[gpui::test]
+fn an_open_editor_is_there_again_with_its_workspace(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let (w, i) = hover(&wb, cx, 1);
+    click_on(cx, sel(format!("edit-{w}-{i}")));
+    cx.simulate_input(" again");
+    let mut nodes = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
+    open_workspace(&wb, cx, 2, &[]);
+    assert!(!editing(&wb, cx));
+    open_workspace(&wb, cx, 1, &nodes);
+    let changed = "Make the timeout configurable again";
+    assert_eq!(edit_text(&wb, cx).as_deref(), Some(changed));
+    // Its message is gone by then: nothing to edit.
+    open_workspace(&wb, cx, 2, &[]);
+    nodes.clear();
+    open_workspace(&wb, cx, 1, &nodes);
+    assert!(!editing(&wb, cx));
+}
+
+/// The text a reply shows, changed while the connection broke: back in its editor, unless the
+/// daemon has it.
+#[gpui::test]
+fn a_replys_text_that_was_lost_on_its_way_is_in_its_editor_again(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    for (arrived, text) in [(false, "shorter"), (true, "shortest")] {
+        let (w, i) = at(&wb, cx, 2);
+        wb.update_in(cx, |t, window, cx| {
+            t.edit_reply(w, i, window, cx);
+            let e = t.msg_edit.as_ref().unwrap().editor.clone();
+            e.update(cx, |e, _| e.fill(text.into()));
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Save, window, cx);
+        });
+        let calls = sent(&wb, cx);
+        assert!(matches!(calls[..], [Call::ReplyUpdate { .. }]), "{calls:?}");
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_lost(9, &calls[0]);
+                l.model.on_closed("socket closed");
+                l.model.on_connected();
+            })
+        });
+        draw(cx);
+        assert!(!editing(&wb, cx), "not known yet");
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let mut nodes = l.model.nodes.clone();
+                nodes[1].content.display_text = arrived.then(|| text.into());
+                let list = Call::NodeList { project_id: 1 };
+                l.model.on_response(&list, Ok(json!(nodes)));
+            })
+        });
+        draw(cx);
+        let there = edit_text(&wb, cx);
+        assert_eq!(there.as_deref(), (!arrived).then_some(text));
+        wb.update_in(cx, |t, w, cx| {
+            t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+        });
+        draw(cx);
+        assert!(!editing(&wb, cx), "once");
+        assert!(sent(&wb, cx).is_empty());
+    }
+}
+
 /// R-A7 minor: the bubble editor owns the keys (pressed, not only typed: canvas keys like `b`
 /// branch and `e` edit stay out), keeps open when it loses focus, and a Save of unchanged or
 /// emptied text sends nothing.
@@ -384,8 +656,7 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
         w.focus(&input.read(cx).focus);
     });
     // (gpui tells of the lost focus when the next frame draws.)
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let focused = cx.update(|w, cx| wb.read(cx).msg_edit_focused(w, cx));
     assert!(!focused, "the editor lost the focus");
     assert!(editing(&wb, cx));
@@ -461,8 +732,7 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
         cx,
         Incoming::msg(ServerMsg::event(Event::NodeCreated { node: reply })),
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // M72: after `/clear`, only the new epoch's messages show; node 3 is item 0.
     incoming(
         &wb,
@@ -472,8 +742,7 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
             session_epoch: 1,
         })),
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let i = wb.read_with(cx, |t, _| {
         let of_item = &t.live_ref().unwrap().node_of_item;
         assert_eq!(of_item.get(&(1, 0)), Some(&3));
@@ -485,8 +754,7 @@ fn edit_opens_on_the_first_message_after_a_clear(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(b.center(), None, Modifiers::default());
     cx.run_until_parked();
     click_on(cx, sel(format!("edit-1-{i}")));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         cx.debug_bounds("edit-form").is_some(),
         "the bubble is an editor"
@@ -521,8 +789,7 @@ fn a_selection_left_in_a_hidden_attempt_moves_to_the_shown_chain(cx: &mut TestAp
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.update(|w, _| w.activate_window());
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     assert_eq!(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected),
@@ -560,8 +827,7 @@ fn mode_and_clear_name_the_shown_chains_tip(cx: &mut TestAppContext) {
         calls
     };
     retried(&wb, cx, clerse_protocol::NodeStatus::Done);
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     // The window is asked for by its new tip.
     assert_eq!(
         window_calls(&wb, cx),
@@ -620,8 +886,7 @@ fn an_edited_first_message_keeps_the_chats_title_in_the_switcher_and_crumb(
             l.dirty = true;
         })
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (title, rows, crumb) = wb.read_with(cx, |t, _| {
         let title = t
             .scene

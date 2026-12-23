@@ -168,7 +168,6 @@ c_clear() {
   until_ok 8 sees A "pancake" 0 || bad "A still shows the old text"
   live_shot clear-after.png
 }
-windows_n() { ui_jq '[.windows[] | select(.kind == "Chat")] | length'; }
 c_newchat() {
   play text; on A; keys -k Escape; local n; n=$(q node.list '{"project_id":1}' | jq '[.[] | select(.parent_id == null)] | length')
   click_on rail-New && click_on add-drawer/add-row-0 || return

@@ -437,13 +437,14 @@ async fn a_failed_resume_leaves_the_old_number_and_is_tried_again_only_later() {
     look_until(&env, &mut c, next, &Value::Null, 5).await;
 }
 
-/// While the CLI thinks about the question, the chat goes on beside it, and so does what idles.
+/// While the CLI thinks about the question, the chat goes on beside it, and so does what idles: the
+/// question's process does not count for the idle ones' memory.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_slow_resume_holds_no_message_and_takes_no_place() {
     let mut env = env().await;
     let (mut c, id, old) = left_chat_with_a_number(&mut env).await;
     setting(&mut c, "max_concurrent_turns", json!(1)).await;
-    setting(&mut c, "max_live_processes", json!(1)).await;
     let other = c.new_chat(1).await;
     says_context(&env);
     let other = c.turn(other, "beside it").await;
@@ -455,8 +456,16 @@ async fn a_slow_resume_holds_no_message_and_takes_no_place() {
     let pipe = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
     // SAFETY: a C string that lives through the call.
     assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    let holds = env.cli_holds_memory();
     look_until(&env, &mut c, id, &old, 3).await;
     let question = process(&env, 2);
+    let since = Instant::now();
+    while !holds.exists() {
+        pause(&env, since, "memory held by the question's process").await;
+    }
+    // Enough for the idle process, not for both.
+    setting(&mut c, "live_memory_mb", json!(4)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // looked at
 
     c.turn(other, "goes on").await;
     assert_eq!(spawns(&env), 3, "the idle process was not sent away for it");

@@ -70,7 +70,7 @@ impl Model {
     /// The read of the shells of the chat window `win` belongs to, as [`Self::agents_request`].
     pub fn shells_request(&mut self, win: NodeId) -> Option<Call> {
         let root = self.root_of(win)?;
-        self.shells.request(root, self.connected)
+        self.shells.request(root, self.listens())
     }
 
     /// The tabs of shells `open` are open, and those of `shown` show: their output is read on.

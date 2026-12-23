@@ -21,6 +21,10 @@ pub(crate) struct MsgEdit {
 }
 
 impl MsgEdit {
+    pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.editor.read(cx).focus.is_focused(window)
+    }
+
     pub(crate) fn win(&self) -> WinId {
         self.win
     }
@@ -31,6 +35,18 @@ impl MsgEdit {
 
     pub(crate) fn mode(&self) -> EditMode {
         self.mode
+    }
+}
+
+impl Live {
+    /// What reply `node` shows, once it is over.
+    fn reply_text(&self, node: NodeId) -> Option<String> {
+        let n = (self.model.message(node))
+            .filter(|n| n.role == clerse_protocol::Role::Assistant)
+            .filter(|n| n.status != clerse_protocol::NodeStatus::Streaming)?;
+        let edited = (n.content.display_text.as_ref())
+            .filter(|e| !e.is_empty() && !self.ui.reply_show_orig.contains(&n.id));
+        Some(edited.unwrap_or(&n.content.text).clone())
     }
 }
 
@@ -94,23 +110,67 @@ impl Workbench {
         else {
             return;
         };
-        let editor = cx.new(|cx| NoteEditor::field(&old, message_field(), window, cx));
+        self.open_editor((win, node), EditMode::Ask, old, None, window, cx);
+    }
+
+    /// An editor in the place of message `node` of `win`, which says `old`: with the caret at its end,
+    /// or with `back`, a changed text that did not get to the daemon.
+    fn open_editor(
+        &mut self,
+        (win, node): (WinId, NodeId),
+        mode: EditMode,
+        old: String,
+        back: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = back.as_ref().unwrap_or(&old);
+        let editor = cx.new(|cx| NoteEditor::field(text, message_field(), window, cx));
         let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
             NoteEvent::Submitted => t.finish_msg_edit(EditEnd::Save, w, cx),
             NoteEvent::Cancelled => t.finish_msg_edit(EditEnd::Cancel, w, cx),
             // The artifact keeps the bubble open when it loses focus: Cancel or Esc closes it.
             NoteEvent::Blurred | NoteEvent::Edited => {}
         });
-        window.focus(&editor.read(cx).focus);
+        // One that comes back by itself leaves the keys where the user types.
+        if back.is_none() {
+            window.focus(&editor.read(cx).focus);
+        }
         self.msg_edit = Some(MsgEdit {
             win,
             node,
             old,
-            mode: EditMode::Ask,
+            mode,
             editor,
             _sub,
         });
+        // A reply is drawn whole while it is edited (`UiState::reply_editing`).
+        if mode == EditMode::ReplyEdit
+            && let Some(l) = self.live_mut()
+        {
+            l.dirty = true;
+        }
         self.sync(cx);
+    }
+
+    /// A reply's shown text whose save was lost is in its editor again, once that reply is drawn and
+    /// no other editor is open.
+    pub(crate) fn shown_edit_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.msg_edit.is_some() {
+            return;
+        }
+        let Some(l) = self.live_mut() else { return };
+        let Some((node, text)) = l.model.shown_edit_back() else {
+            return;
+        };
+        let mut drawn = l.node_of_item.iter();
+        let Some((&(win, _), _)) = drawn.find(|(_, n)| **n == node) else {
+            return;
+        };
+        l.model.shown_edits_back.retain(|(n, _)| *n != node);
+        let old = l.reply_text(node).unwrap_or_default();
+        let mode = EditMode::ReplyEdit;
+        self.open_editor((win, node), mode, old, Some(text), window, cx);
     }
 
     /// The branch button under message `item` of `win`: a new branch window beside the message, with
@@ -137,7 +197,8 @@ impl Workbench {
     }
 
     /// Close the message editor. Save of changed text sends it in the message's place; Cancel, or
-    /// Save of unchanged or empty text, sends nothing. While the window's turn runs a changed text cannot be saved: the editor stays open.
+    /// Save of unchanged or empty text, sends nothing. A changed text cannot be saved while the window's
+    /// turn runs, or without a daemon: the editor stays open.
     pub(crate) fn finish_msg_edit(
         &mut self,
         end: EditEnd,
@@ -148,11 +209,18 @@ impl Workbench {
             return;
         };
         let typed = edit.editor.read(cx).text().trim().to_string();
-        let replaces = edit.mode == EditMode::Ask
-            && end == EditEnd::Save
-            && !typed.is_empty()
-            && typed != edit.old.trim();
-        if replaces && self.one_turn_at_a_time(edit.win, "save", cx) {
+        let (win, mode) = (edit.win, edit.mode);
+        let changed = end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim();
+        if changed
+            && let Some(l) = self.live_mut()
+            && !l.model.connected
+        {
+            l.model.status = "not connected".into();
+            l.dirty = true;
+            cx.notify();
+            return;
+        }
+        if changed && mode == EditMode::Ask && self.one_turn_at_a_time(win, "save", cx) {
             return;
         }
         let Some(edit) = self.msg_edit.take() else {
@@ -161,7 +229,7 @@ impl Workbench {
         if let Some(l) = self.live_mut() {
             match edit.mode {
                 EditMode::Ask => {
-                    if replaces {
+                    if changed {
                         let calls = l.model.resend_edited(edit.node, &typed);
                         l.send_all(calls);
                     } else {
@@ -169,7 +237,7 @@ impl Workbench {
                     }
                 }
                 EditMode::ReplyEdit => {
-                    if end == EditEnd::Save && !typed.is_empty() && typed != edit.old.trim() {
+                    if changed {
                         let prev = l
                             .model
                             .message(edit.node)
@@ -232,44 +300,11 @@ impl Workbench {
         let Source::Live(l) = &self.source else {
             return;
         };
-        let Some((node, cur)) = l
-            .node_of_item
-            .get(&(win, item))
-            .and_then(|&id| l.model.message(id))
-            .filter(|n| n.role == clerse_protocol::Role::Assistant)
-            .filter(|n| n.status != clerse_protocol::NodeStatus::Streaming)
-            .map(|n| {
-                let shown = match n.content.display_text.as_deref() {
-                    Some(e) if !e.is_empty() && !l.ui.reply_show_orig.contains(&n.id) => {
-                        e.to_string()
-                    }
-                    _ => n.content.text.clone(),
-                };
-                (n.id, shown)
-            })
-        else {
+        let node = l.node_of_item.get(&(win, item)).copied();
+        let Some((node, shown)) = node.and_then(|n| Some((n, l.reply_text(n)?))) else {
             return;
         };
-        let editor = cx.new(|cx| NoteEditor::field(&cur, message_field(), window, cx));
-        let _sub = cx.subscribe_in(&editor, window, |t, _, ev: &NoteEvent, w, cx| match ev {
-            NoteEvent::Submitted => t.finish_msg_edit(EditEnd::Save, w, cx),
-            NoteEvent::Cancelled => t.finish_msg_edit(EditEnd::Cancel, w, cx),
-            NoteEvent::Blurred | NoteEvent::Edited => {}
-        });
-        window.focus(&editor.read(cx).focus);
-        self.msg_edit = Some(MsgEdit {
-            win,
-            node,
-            old: cur,
-            mode: EditMode::ReplyEdit,
-            editor,
-            _sub,
-        });
-        // The reply is drawn whole while it is edited (`UiState::reply_editing`).
-        if let Some(l) = self.live_mut() {
-            l.dirty = true;
-        }
-        self.sync(cx);
+        self.open_editor((win, node), EditMode::ReplyEdit, shown, None, window, cx);
     }
 
     /// Toggle between display-edited text and the original reply (M26).
@@ -296,7 +331,7 @@ impl Workbench {
     pub(crate) fn msg_edit_focused(&self, window: &Window, cx: &App) -> bool {
         self.msg_edit
             .as_ref()
-            .is_some_and(|e| e.editor.read(cx).focus.is_focused(window))
+            .is_some_and(|e| e.focused(window, cx))
     }
 
     /// An arrow of counter `k` beside message `item` of `win`: show the version beside the shown one,

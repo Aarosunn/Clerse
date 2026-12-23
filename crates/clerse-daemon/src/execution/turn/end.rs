@@ -81,8 +81,10 @@ impl Turn {
             {
                 eprintln!("clerse-daemon: could not save resume point for node {id}: {e}");
             }
-            if self.spawned.is_none() {
-                crate::features::chat::on_turn_completed(&self.app, self.window_head);
+            if self.spawned.is_none()
+                && let Some(head) = self.window_head()
+            {
+                crate::features::describe::on_turn_completed(&self.app, head);
             }
         }
         // Nobody asks how full an agent's window is once it has answered.
@@ -146,7 +148,7 @@ impl Turn {
 
     /// Ends the turn as failed if its last save did not work. The client has what was said; the
     /// store writes it once it can.
-    pub(super) fn fail_unsaved(&mut self) -> bool {
+    fn fail_unsaved(&mut self) -> bool {
         let why = self.app.store.unsaved(self.node.id);
         let failed = why.is_some();
         if let Some(why) = why {

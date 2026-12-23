@@ -36,6 +36,7 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
         shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
+        send_id: None,
     };
     let send = |ends: Option<&Node>| {
         let (mut place, wrong) = find(&app, &asked).unwrap();
@@ -48,6 +49,108 @@ async fn a_reply_that_ended_just_before_the_claim_is_not_being_written() {
     assert_eq!(send(None).unwrap_err().code, ErrorCode::Busy);
     reply.status = NodeStatus::Done;
     send(Some(&reply)).unwrap();
+}
+
+fn send_from(node_id: NodeId) -> Request {
+    Request {
+        node_id,
+        prompt: Some("mine".into()),
+        resend: false,
+        new_window: None,
+        shell: None,
+        options: TurnOptions::default(),
+        attachments: vec![],
+        send_id: None,
+    }
+}
+
+/// Two clients send one draft: the second looked before the first one's turn, and gets the window
+/// after it.
+#[tokio::test]
+async fn a_draft_is_sent_once() {
+    let (_dir, app, [_, reply, _, _]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let (done, content) = (NodeStatus::Done, NodeContent::default);
+    let draft = (app.store).insert_draft(
+        None,
+        project,
+        Some(reply),
+        content(),
+        Some(PermissionMode::Auto),
+    );
+    let draft = draft.unwrap().id;
+    let second = send_from(draft);
+    let (mut place, wrong) = find(&app, &second).unwrap();
+    let first = |n: &mut Node| {
+        n.content.text = "theirs".into();
+        n.status = done;
+    };
+    let (_, theirs) = (app.store.send_draft(draft, first, content()))
+        .unwrap()
+        .unwrap();
+    app.store
+        .save_node(&Node {
+            status: done,
+            ..theirs
+        })
+        .unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &second).unwrap();
+    let Err(e) = store(&app, &place, &mut told, vec![], &slot) else {
+        panic!("sent twice");
+    };
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    let message = app.store.get_node(draft).unwrap().unwrap();
+    assert_eq!(message.content.text, "theirs");
+    assert_eq!(count(&app, draft), 2);
+}
+
+/// The same from a reply: the second message is a branch, as it would be a moment later, and not a turn
+/// in the chat's window that no Stop finds there.
+#[tokio::test]
+async fn a_send_from_a_reply_that_was_answered_meanwhile_is_a_branch() {
+    let (_dir, app, [.., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let second = send_from(answer);
+    let (mut place, wrong) = find(&app, &second).unwrap();
+    assert!(place.head.is_some());
+    let theirs = app.store.insert_node(
+        project,
+        Some(answer),
+        Role::User,
+        NodeStatus::Done,
+        NodeContent::default(),
+    );
+    theirs.unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    let mut told = plan(&app, &place, epoch, &second).unwrap();
+    let stored = store(&app, &place, &mut told, vec![], &slot).unwrap();
+    assert!(stored.user.content.branch_head);
+    let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
+    assert_eq!(head, stored.user.id);
+    assert!(app.is_window_busy(head));
+}
+
+/// The window is taken, and before the message is there an undo brings back the one that was sent from
+/// the same reply before.
+#[tokio::test]
+async fn a_turn_whose_window_was_parted_before_it_was_stored_is_found_in_its_own() {
+    let (_dir, app, [chat, _, _, answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let (user, done) = (Role::User, NodeStatus::Done);
+    let old = (app.store).insert_node(project, Some(answer), user, done, NodeContent::default());
+    let old = old.unwrap().id;
+    app.store.soft_delete_node(old).unwrap();
+    let mine = send_from(answer);
+    let (mut place, wrong) = find(&app, &mine).unwrap();
+    let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+    assert_eq!(slot.window(), Some(chat));
+    let mut told = plan(&app, &place, epoch, &mine).unwrap();
+    (crate::features::chat::restore_branch(&app, old).await).unwrap();
+    let stored = store(&app, &place, &mut told, vec![], &slot).unwrap();
+    let head = mode::window_head(&app.store, stored.assistant.id).unwrap();
+    assert_eq!(head, stored.user.id);
+    assert_eq!(slot.window(), Some(head));
 }
 
 /// A turn that goes on in a session needs the last reply, not the chat: v0.1.0 read all of it
@@ -79,6 +182,7 @@ async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
             shell: None,
             options: TurnOptions::default(),
             attachments: vec![],
+            send_id: None,
         };
         let (plan, peak) = crate::memory::counted::peak(|| {
             let (mut place, wrong) = find(&app, &asked).unwrap();
@@ -104,7 +208,7 @@ async fn a_retry_that_gets_no_reply_leaves_the_old_attempt_in_its_place() {
     let (_dir, app, [_, first_reply, message, _]) = chat();
     app.store.refuse_replies();
     let mut events = app.events.subscribe();
-    assert!(resend_turn(&app, message, Some("again".into())).is_err());
+    assert!(resend_turn(&app, message, Some("again".into()), 1).is_err());
     assert_eq!(app.store.standing(message).unwrap(), message);
     assert_eq!(
         count(&app, first_reply),
@@ -139,6 +243,7 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
             shell: None,
             options: TurnOptions::default(),
             attachments: vec![],
+            send_id: None,
         };
         assert!(begin_turn(&app, asked).is_err());
     }
@@ -165,6 +270,7 @@ async fn a_turn_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
         shell: None,
         options: TurnOptions::default(),
         attachments: vec![],
+        send_id: None,
     };
     let (mut place, wrong) = find(&app, &asked).unwrap();
     assert!(place.head.is_none());

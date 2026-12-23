@@ -11,8 +11,9 @@ impl Model {
     /// after [`Self::on_closed`], what was on screen stays there until the lists replace it.
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
+        self.subscribed = None; // also of a workspace that was opened without a daemon
         self.unreachable = None;
-        self.restart_daemon = false;
+        self.pressed = None;
         if self.closed.is_none() {
             self.status = "connected".into();
         }
@@ -57,8 +58,8 @@ impl Model {
         if self.closed.is_some() {
             return;
         }
-        if self.restart_daemon {
-            no.press(); // while this try was under way
+        if let Some(press) = self.pressed {
+            no.pressed(press); // while this try was under way
         }
         let why = no.why();
         if self.status != why {
@@ -154,6 +155,7 @@ impl Model {
                     from: *node_id,
                     stood: None,
                     newest: self.asides.iter().map(|a| a.id).max().unwrap_or(0),
+                    request: 0,
                 });
             }
             let Some(from) = turn_from(c) else { continue };
@@ -163,6 +165,7 @@ impl Model {
                 from,
                 stood,
                 newest,
+                request: 0,
             });
         }
         let (tokens, left) = self.undo.tokens_for(calls);
@@ -201,7 +204,13 @@ impl Model {
     pub fn on_lost(&mut self, req: u64, call: &Call) {
         self.undo.lost(req);
         match self.turn_answered(call) {
-            Some(out) => self.lost_sends.push((out, call.clone())),
+            Some(out) => (self.lost_sends).push((
+                TurnOut {
+                    request: req,
+                    ..out
+                },
+                call.clone(),
+            )),
             None => self.on_send_failed(call),
         }
     }
@@ -315,6 +324,15 @@ impl Model {
                 self.resend = Some(*node_id);
                 self.enter_mode(Mode::Insert);
             }
+            Call::ReplyUpdate {
+                node_id,
+                display_text: Some(text),
+                ..
+            } => {
+                if self.shown_edit_over(*node_id, text) {
+                    self.shown_edits_back.push((*node_id, text.clone()));
+                }
+            }
             Call::BranchCreate { .. } => {
                 self.first_message_back();
                 self.first_mode_moves();
@@ -408,6 +426,7 @@ impl Model {
         // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
         self.project = Some(id);
+        self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
         // A request already pending for this project takes the keys now that its card shows.
         if self.front().is_some() {
@@ -763,7 +782,7 @@ impl Model {
                     let menu = for_menu || self.view == View::Menu;
                     return if menu { self.load_others(None) } else { vec![] };
                 }
-                if for_menu && let Some(cur) = keep {
+                if for_menu && let Some(cur) = keep.filter(|_| keep == self.subscribed) {
                     // The menu opened: the current project is live already; load the others.
                     return self.load_others(Some(cur));
                 }
@@ -833,6 +852,14 @@ impl Model {
                     // Keep the list it had: an empty one would show every workspace as "—".
                     None => self.unread(call),
                 }
+                vec![]
+            }
+            Call::ReplyUpdate {
+                node_id,
+                display_text: Some(text),
+                ..
+            } => {
+                self.shown_edit_over(*node_id, text);
                 vec![]
             }
             // The description arrives as `node_updated`; the answer only ends the wait.
@@ -1065,7 +1092,11 @@ impl Model {
                     && Some(node.project_id) == self.project
                 {
                     let id = node.id;
+                    let stands = !node.content.replaced;
                     self.upsert(node);
+                    if !stands {
+                        return vec![]; // no more: the answer came late
+                    }
                     self.set_standing(id);
                     // The daemon takes no send from the attempt that left: go on at the end of
                     // the line that is back.

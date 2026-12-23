@@ -3,6 +3,23 @@
 
 use crate::canvas::scene::*;
 use crate::markdown::paragraph;
+use clerse_protocol::{Driver, PermissionMode};
+
+/// The main chat of canvas-1 (its selected window).
+pub(crate) fn main_chat(scene: &mut Scene) -> &mut Win {
+    let main = scene.selected;
+    let of = |w: &&mut Win| Some(w.id) == main;
+    scene.windows.iter_mut().find(of).expect("a chat")
+}
+
+/// `scene` at the live app's zoom, its main chat with a mode and nothing running.
+pub(crate) fn as_live(mut scene: Scene) -> Scene {
+    scene.zoom_percent = 100;
+    let w = main_chat(&mut scene);
+    w.mode = Some((PermissionMode::Auto, Driver::Claude));
+    w.status = TabStatus::Idle(String::new());
+    scene
+}
 
 /// The approval card of an edit: its change as a few rows.
 pub(crate) fn edit_card() -> Item {
@@ -25,24 +42,17 @@ pub(crate) fn edit_card() -> Item {
 
 /// A fold of file edits: closed "Edited 2 files +34 −6", or one still running.
 pub(crate) fn edit_group(running: bool, open: bool) -> Item {
-    use crate::canvas::scene::{ToolRow, ToolState};
     let row = |verb: &str, target: &str, stat: &str, index, state| ToolRow {
-        verb: verb.into(),
-        target: target.into(),
-        stat: Some(stat.into()),
-        time: None,
-        state,
         index,
-        opens: false,
-        also: None,
-        shell: None,
+        state,
+        ..tool_row(verb, target, Some(stat))
     };
     let last = if running {
         ToolState::Running
     } else {
         ToolState::Done
     };
-    Item::ToolGroup(crate::canvas::scene::ToolGroup {
+    Item::ToolGroup(ToolGroup {
         lead: if running { "Editing" } else { "Edited 2 files" }.into(),
         rest: if running {
             "settings.rs".into()
@@ -100,6 +110,11 @@ pub(crate) fn asst(spans: Vec<Span>, attachments: Vec<Attachment>) -> Item {
         streaming: false,
         after: Default::default(),
     }
+}
+
+/// A reply of one plain paragraph.
+pub(crate) fn say(text: &str) -> Item {
+    asst(vec![s(text)], vec![])
 }
 
 pub(crate) fn att(kind: WinKind, opens: Option<WinId>, active: bool) -> Attachment {
@@ -164,27 +179,36 @@ pub(crate) fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
 }
 
 pub(crate) fn perm_card() -> Item {
-    let opt = |key: &str, label: &str, primary| PermOption {
-        key: key.into(),
-        label: label.into(),
-        primary,
+    // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).
+    Item::Permission(request(
+        "Claude wants to run",
+        "cargo clippy -p clerse-daemon -- -D warnings",
+        &[
+            ("y", "allow once"),
+            ("a", "always allow Bash"),
+            ("n", "deny"),
+            ("d", "defer"),
+        ],
+    ))
+}
+
+/// A card that waits for an answer: its `(key, answer)`s, the main one first.
+pub(crate) fn request(title: &str, command: &str, answers: &[(&str, &str)]) -> PermissionCard {
+    let option = |(i, (key, label)): (usize, &(&str, &str))| PermOption {
+        key: (*key).into(),
+        label: (*label).into(),
+        primary: i == 0,
     };
-    Item::Permission(PermissionCard {
-        title: "Claude wants to run".into(),
-        command: "cargo clippy -p clerse-daemon -- -D warnings".into(),
+    PermissionCard {
+        title: title.into(),
+        command: command.into(),
         whole: false,
         seconds_left: 41,
-        // The mockups show keys 1/2/3; the product keys are y / a / n (spec wins).
-        options: vec![
-            opt("y", "allow once", true),
-            opt("a", "always allow Bash", false),
-            opt("n", "deny", false),
-            opt("d", "defer", false),
-        ],
+        options: answers.iter().enumerate().map(option).collect(),
         files: Default::default(),
         open: false,
         details: vec![],
-    })
+    }
 }
 
 /// The daemon's breakdown for the sample chat: the UX page's own numbers (`ctxRows`).
@@ -351,37 +375,36 @@ pub(crate) fn thread(items: Vec<Item>, composer: Composer) -> Body {
 }
 
 pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
-    Item::Tool(crate::canvas::scene::ToolRow {
+    Item::Tool(tool_row(verb, target, stat))
+}
+
+/// The first tool of a reply, done.
+pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow {
+    ToolRow {
         verb: verb.into(),
         target: target.into(),
         stat: stat.map(Into::into),
         time: None,
-        state: crate::canvas::scene::ToolState::Done,
+        state: ToolState::Done,
         index: 0,
         opens: false,
         also: None,
         shell: None,
-    })
+    }
 }
 
 /// "Read 2 files · 1 search": a folded run of reads, as under a reply that looked around first.
 pub(crate) fn tool_group() -> Item {
-    let row = |verb: &str, target: &str, index| crate::canvas::scene::ToolRow {
-        verb: verb.into(),
-        target: target.into(),
-        stat: None,
+    let row = |verb: &str, target: &str, index| ToolRow {
         time: Some("0.2s".into()),
-        state: crate::canvas::scene::ToolState::Done,
         index,
-        opens: false,
-        also: None,
-        shell: None,
+        ..tool_row(verb, target, None)
     };
-    Item::ToolGroup(crate::canvas::scene::ToolGroup {
+    Item::ToolGroup(ToolGroup {
         lead: "Read 2 files".into(),
         rest: "\u{b7} 1 search".into(),
         stat: None,
-        state: crate::canvas::scene::ToolState::Done,
+        state: ToolState::Done,
         rows: vec![
             row("Read", "src/permissions.rs", 0),
             row("Search", "per_tool", 1),

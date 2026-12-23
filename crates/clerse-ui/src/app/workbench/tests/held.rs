@@ -14,8 +14,7 @@ fn busy_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
             offset: None,
         })),
     );
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     sent(&wb, cx);
     (wb, cx)
 }
@@ -94,12 +93,11 @@ fn the_held_text_is_sent_to_the_tail_when_the_turn_is_done(cx: &mut TestAppConte
     assert!(held(&wb, cx).is_empty());
 }
 
-/// review-p4: a held message of a chat closed meanwhile is never sent into it (a paid turn
+/// A held message of a chat closed meanwhile is never sent into it (a paid turn
 /// nobody sees); it goes back to that chat's text box.
 /// Both windows fully in view at the camera's target (where a glide ends).
 fn both_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, a: WinId, b: WinId) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
     let c = chrome::canvas_rect(w, h);
     wb.read_with(cx, |t, _| {
@@ -121,15 +119,14 @@ fn both_in_view(wb: &Entity<Workbench>, cx: &mut VisualTestContext, a: WinId, b:
 
 /// The camera far away from everything (a manual pan).
 fn pan_away(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.update(cx, |t, _| {
         t.glide = None;
         t.camera.pan = point(0., -4000.);
     });
 }
 
-/// review-p4 rec. 3: `b` shows the new branch with the window it forks from when both fit.
+/// `b` shows the new branch with the window it forks from when both fit.
 #[gpui::test]
 fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -138,24 +135,16 @@ fn a_new_branch_is_shown_with_the_window_it_forks_from(cx: &mut TestAppContext) 
     pan_away(&wb, cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        let made = Call::BranchCreate {
-            project_id: 1,
-            parent_id: Some(2),
-            message_id: None,
-            options: Default::default(),
-        };
-        l.model
-            .on_response(&made, Ok(json!(heads_branch(node(3, Some(2), Role::User)))));
+        branch_3_made(&mut l.model);
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let branch = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
     assert_ne!(branch, 1, "the branch has its own window");
     both_in_view(&wb, cx, 1, branch);
 }
 
-/// review-p4 rec. 2, C25: a View the user asked for tiles in its chat's section and the camera
+/// C25: a View the user asked for tiles in its chat's section and the camera
 /// fits the section (UX page `refit`), so it shows with the chat.
 #[gpui::test]
 fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
@@ -196,8 +185,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         l.model.apply(Event::ViewUpdated { view });
         l.dirty = true;
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let v = crate::viewer::view_win(5);
     let section = |id| {
         wb.read_with(cx, |t, _| {
@@ -337,21 +325,18 @@ fn the_tray_shows_held_lines_and_its_buttons_edit_and_clear(cx: &mut TestAppCont
     cx.simulate_keystrokes("enter");
     cx.simulate_input("two");
     cx.simulate_keystrokes("enter");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     click_on(cx, "queue-edit");
     assert_eq!(box_text(&wb, cx), "one\n\ntwo");
     assert!(held(&wb, cx).is_empty());
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     assert!(
         wb.read_with(cx, |t, cx| t.windows[&1].read(cx).queue.is_empty()),
         "tray is gone"
     );
     cx.simulate_input("x");
     cx.simulate_keystrokes("enter");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     click_on(cx, "queue-clear");
     assert!(held(&wb, cx).is_empty());
     turn_ends(&wb, cx, done());
@@ -396,8 +381,7 @@ fn a_turn_waiting_on_a_card_stops_by_key_and_by_square(cx: &mut TestAppContext) 
     assert_eq!(sent(&wb, cx), stop, "ctrl-c in the text box");
     cx.simulate_keystrokes("escape ctrl-c");
     assert_eq!(sent(&wb, cx), stop, "ctrl-c on the canvas");
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     wb.update_in(cx, |t, w, cx| {
         t.composer_hit(clerse_theme::components::ComposerHit::Stop, w, cx)
     });
@@ -446,8 +430,7 @@ fn a_click_keeps_the_keys_where_it_put_them_when_an_event_arrives(cx: &mut TestA
             offset: None,
         }))
     };
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let at = wb.read_with(cx, |t, cx| t.input.read(cx).bounds.center());
     cx.simulate_click(at, Modifiers::default());
     incoming(&wb, cx, delta());
@@ -467,27 +450,14 @@ fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext)
     let (wb, cx) = busy_live(cx);
     cx.simulate_input("then run the tests");
     cx.simulate_keystrokes("enter");
-    let open = |cx: &mut VisualTestContext, project_id, nodes: Vec<clerse_protocol::Node>| {
-        wb.update_in(cx, |t, w, cx| {
-            t.with_live(w, cx, |l| drop(l.model.open_project(project_id)));
-            // The list is still on its way.
-            t.with_live(w, cx, |_| {});
-            t.with_live(w, cx, |l| {
-                let list = Call::NodeList { project_id };
-                let next = l.model.on_response(&list, Ok(json!(nodes)));
-                l.send_all(next);
-            });
-        });
-        draw(cx);
-    };
     let mut other = node(20, None, Role::User);
     other.project_id = 2;
-    open(cx, 2, vec![other]);
+    open_workspace(&wb, cx, 2, &[other]);
     assert_eq!(held(&wb, cx), ["then run the tests"]);
     sent(&wb, cx);
     // Its reply ended meanwhile.
     let there = vec![node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
-    open(cx, 1, there);
+    open_workspace(&wb, cx, 1, &there);
     let calls = sent(&wb, cx);
     let turns: Vec<_> = (calls.iter())
         .filter(|c| matches!(c, Call::TurnSend { .. }))
@@ -497,6 +467,34 @@ fn a_held_message_waits_while_another_workspace_is_open(cx: &mut TestAppContext)
         "{calls:?}"
     );
     assert!(held(&wb, cx).is_empty());
+}
+
+/// It goes out with what was picked for it, not with what the chat ran on before.
+#[gpui::test]
+fn a_held_message_keeps_its_picks_while_another_workspace_is_open(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    let picked = clerse_protocol::TurnOptions {
+        account_id: Some(2),
+        model: Some("opus".into()),
+        ..Default::default()
+    };
+    wb.update(cx, |t, _| t.controls.seed(1, picked.clone()));
+    cx.simulate_input("then run the tests");
+    cx.simulate_keystrokes("enter");
+    let mut other = node(20, None, Role::User);
+    other.project_id = 2;
+    open_workspace(&wb, cx, 2, &[other]);
+    sent(&wb, cx);
+    let there = [node(1, None, Role::User), node(2, Some(1), Role::Assistant)];
+    open_workspace(&wb, cx, 1, &there);
+    let calls = sent(&wb, cx);
+    let options = calls.iter().find_map(|c| match c {
+        Call::TurnSend { options, .. } => Some(options),
+        _ => None,
+    });
+    assert_eq!(options, Some(&picked), "{calls:?}");
+    let next = wb.read_with(cx, |t, _| t.controls.options(1));
+    assert_eq!(next, picked, "and so does the next one");
 }
 
 /// A chat beside [`busy_live`]'s: 10 asks, 11 answers.

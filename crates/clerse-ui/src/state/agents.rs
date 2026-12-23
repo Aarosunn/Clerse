@@ -60,8 +60,9 @@ impl Model {
     /// The window of agent `id` shows: keeps its chat from now on. `Some`: the read of it, once
     /// per connection, so this can be called whenever the window is drawn from the model.
     pub fn agent_chat_open(&mut self, id: AgentId) -> Option<Call> {
+        let listens = self.listens();
         let chat = self.agent_chats.0.entry(id).or_default();
-        let ask = self.connected && !std::mem::replace(&mut chat.asked, self.connected);
+        let ask = listens && !std::mem::replace(&mut chat.asked, listens);
         ask.then_some(Call::AgentNodes { agent_id: id })
     }
 
@@ -103,6 +104,6 @@ impl Model {
     /// connection (when the window is first shown); `agent_updated` keeps the list fresh.
     pub fn agents_request(&mut self, win: NodeId) -> Option<Call> {
         let root = self.root_of(win)?;
-        self.agents.request(root, self.connected)
+        self.agents.request(root, self.listens())
     }
 }

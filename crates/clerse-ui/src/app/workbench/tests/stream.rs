@@ -31,8 +31,7 @@ pub(super) fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
             l.model.on_response(&calls[0], Ok(json!(started)));
         })
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// Reply 4 streams 80 more lines, and the window draws them (the paced reveal has caught up: it
@@ -44,8 +43,7 @@ fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
         offset: None,
     };
     incoming(wb, cx, Incoming::msg(ServerMsg::event(delta)));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     advance_chats(cx, 3.);
 }
 
@@ -94,8 +92,7 @@ fn moving_onto_a_streaming_reply_does_not_follow_it(cx: &mut TestAppContext) {
     });
     for key in ["k", "j"] {
         cx.simulate_keystrokes(key);
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     }
     assert_eq!(
         wb.read_with(cx, |t, _| t.live_ref().unwrap().model.selected),
@@ -132,8 +129,7 @@ fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
             l.dirty = true;
         })
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
     let c = chrome::canvas_rect(w, h);
     wb.read_with(cx, |t, _| {
@@ -334,8 +330,7 @@ fn set_off_canvas(wb: &Entity<Workbench>, cx: &mut VisualTestContext, off: bool)
             l.model.on_response(&call, Ok(json!(root)));
         })
     });
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
 }
 
 /// C28 (night 1 B1: a reopened chat showed its top): a chat put back on the canvas opens at its
@@ -344,8 +339,7 @@ fn set_off_canvas(wb: &Entity<Workbench>, cx: &mut VisualTestContext, off: bool)
 fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(long_chat_model(), w, cx));
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (_, off, max) = follow_state(&wb, cx);
     assert!(max > px(0.), "the chat overflows its window");
     assert_eq!(off, -max, "first shown at its tail");
@@ -528,8 +522,7 @@ fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
         }
         cx.run_until_parked();
         let kept = cx.scene();
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         assert_eq!(kept, cx.scene(), "after piece {i}");
     }
 }

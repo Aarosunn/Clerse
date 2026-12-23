@@ -101,6 +101,19 @@ impl ThreadWindow {
             .child(SharedString::from(placeholder.clone()))
             .into_any_element(),
         };
+        // Where the text box comes when this window is selected: a click there types at once.
+        let slot = if typable && self.input.is_none() {
+            let id = self.win.id;
+            div()
+                .debug_selector(move || format!("box-{id}"))
+                .w_full()
+                .cursor_text()
+                .on_mouse_down(gpui::MouseButton::Left, self.emit_down(WinEvent::Type(id)))
+                .child(slot)
+                .into_any_element()
+        } else {
+            slot
+        };
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
             busy: typable && turn_runs(&self.win),

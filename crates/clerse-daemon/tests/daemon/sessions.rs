@@ -131,20 +131,12 @@ async fn a_budget_of_nothing_kills_the_idle_processes_at_once() {
     assert_eq!(spawns(&env), 2, "the parked one was killed: {}", env.log());
 }
 
-/// With what the system says is used: the CLI itself uses little, what it started 4 MB.
+/// With what the system says is used.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_idle_process_that_uses_more_than_the_budget_ends() {
     let env = Env::new("allow").await;
-    let cli = env.dir.path().join("claude.sh");
-    let ready = env.dir.path().join("ready");
-    let holds = format!(
-        "#!/bin/sh\nsh -c 'x=$(head -c 4000000 /dev/zero | tr \"\\0\" a); touch \"{}\"; sleep 600; echo $x' \
-         >/dev/null 2>&1 </dev/null &\n",
-        ready.display()
-    );
-    let script = std::fs::read_to_string(&cli).unwrap();
-    std::fs::write(&cli, script.replacen("#!/bin/sh\n", &holds, 1)).unwrap();
+    let ready = env.cli_holds_memory();
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
     c.turn(root, "one").await;

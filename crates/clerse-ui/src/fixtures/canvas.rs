@@ -3,57 +3,11 @@
 use super::*;
 
 pub(super) fn canvas_1() -> Scene {
-    let sec = |id, label: &str, count, rect| Section {
-        id,
-        label: label.into(),
-        count,
-        detail: None,
-        dot: Dot::None,
-        label_inset: 0.0,
-        rect,
-        tiled: None,
-    };
-    let crumb = |text: &str, mono, current| Crumb {
-        text: text.into(),
-        mono,
-        current,
-    };
-
-    let main_items = vec![
-        user("Show permission requests on the canvas instead of denying them in headless mode."),
-        asst(
-            vec![
-                s(
-                    "Requests now appear as an inline card with the command, a countdown and three choices. Answers go back to Claude through ",
-                ),
-                c("permission.respond"),
-                s("."),
-            ],
-            vec![],
-        ),
-        user("Requests from Claude should time out after 60 seconds and be denied automatically."),
-        // The three collapsed margin icons: file, diff, terminal.
-        asst(
-            vec![s(
-                "Each pending request now gets a deadline. If you haven't answered when it passes, the daemon writes a deny back to Claude and the turn carries on.",
-            )],
-            vec![
-                att(WinKind::File, None, false),
-                att(WinKind::Diff, None, false),
-                att(WinKind::Terminal, None, false),
-            ],
-        ),
-        user("Make the timeout configurable, up to 120 seconds."),
-        asst(
-            vec![
-                s("Added "),
-                c("permission.timeout"),
-                s(" to settings, clamped to 10–120 s. I'd like to run clippy before finishing."),
-            ],
-            vec![att(WinKind::Diff, Some(7), true)],
-        ),
-        perm_card(),
-    ];
+    // The three collapsed margin icons: file, diff, terminal.
+    let mut main_items = main_items(closed_icons(), true);
+    if let Some(Item::Assistant { attachments, .. }) = main_items.get_mut(5) {
+        *attachments = vec![att(WinKind::Diff, Some(7), true)];
+    }
 
     let main = Win {
         section: Some(3),
@@ -83,53 +37,45 @@ pub(super) fn canvas_1() -> Scene {
             "Survive a daemon restart",
             r(960.0, 121.0, 588.0, 186.0),
             Body::Thread {
-                items: vec![
-                    user("Is that worth doing for v0?"),
-                    asst(
-                        vec![s(
-                            "Probably not. Restarts mid-request are rare and a denied request is easy to retry. I'd note it as a known limitation.",
-                        )],
-                        vec![],
-                    ),
-                ].into(),
+                items: survive_items(false).into(),
                 composer: compact("Reply on restart"),
             },
         )
     };
 
     let per_tool = Win {
-section: Some(4),
-status: TabStatus::Writing,
-// Not in the mockup: a live turn shows its seconds after the pill.
-turn_time: Some("12s".into()),
-pane: Some(crate::chat::pane::WindowKind::Chat),
-..Win::new(3, WinKind::Thread, "Per-tool timeouts", r(960.0, 338.0, 588.0, 187.0), Body::Thread {
-            items: vec![
-                // Scrolled: the top of this message is cut off in the mockup.
-                asst(
-                    vec![s(
-                        "control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.",
-                    )],
-                    vec![],
-                ),
-                tool("Edit", "src/settings.rs", Some("+22 −4")),
-                Item::Assistant {
-                    blocks: paragraph(vec![
+        section: Some(4),
+        status: TabStatus::Writing,
+        // Not in the mockup: a live turn shows its seconds after the pill.
+        turn_time: Some("12s".into()),
+        pane: Some(crate::chat::pane::WindowKind::Chat),
+        ..Win::new(
+            3,
+            WinKind::Thread,
+            "Per-tool timeouts",
+            r(960.0, 338.0, 588.0, 187.0),
+            Body::Thread {
+                items: vec![
+                    // Scrolled: the top of this message is cut off in the mockup.
+                    asst(
+                        vec![s(
+                            "control_request already carries the tool name, so each pending entry can look up its own deadline. I'd keep one default and let a few tools override it.",
+                        )],
+                        vec![],
+                    ),
+                    tool("Edit", "src/settings.rs", Some("+22 −4")),
+                    streaming(vec![
                         s("Adding a "),
                         c("per_tool"),
                         s(
                             " map to PermissionSettings. A tool that isn't listed falls back to the default",
                         ),
-                    ])
-                    .into(),
-                    attachments: vec![],
-                    streaming: true,
-                    after: Default::default(),
-                },
-            ].into(),
-            composer: compact("Reply on per-tool"),
-        })
-};
+                    ]),
+                ].into(),
+                composer: compact("Reply on per-tool"),
+            },
+        )
+    };
 
     let diff = Win {
         section: Some(5),
@@ -156,82 +102,32 @@ pane: Some(crate::chat::pane::WindowKind::Chat),
         )
     };
 
-    let windows = vec![
-        folded(
-            4,
-            1,
-            WinKind::Pdf,
-            "design-v0.pdf",
-            "p. 4",
-            Dot::None,
-            r(110.0, 119.0, 221.0, 64.0),
-        ),
-        folded(
-            5,
-            1,
-            WinKind::File,
-            "Files",
-            "3 changed",
-            Dot::None,
-            r(110.0, 191.0, 221.0, 64.0),
-        ),
-        folded(
-            8,
-            2,
-            WinKind::Thread,
-            ":set modal",
-            "merged",
-            Dot::Done,
-            r(110.0, 324.0, 221.0, 64.0),
-        ),
-        folded(
-            9,
-            2,
-            WinKind::Thread,
-            "Hot-reload",
-            "merged",
-            Dot::Done,
-            r(110.0, 396.0, 221.0, 64.0),
-        ),
-        folded(
-            10,
-            2,
-            WinKind::Thread,
-            "Fork storage",
-            "done",
-            Dot::Done,
-            r(110.0, 468.0, 221.0, 64.0),
-        ),
-        folded(
-            11,
-            2,
-            WinKind::Thread,
-            "Tidy tree",
-            "idle",
-            Dot::Idle,
-            r(110.0, 540.0, 221.0, 64.0),
-        ),
-        main,
-        survive,
-        per_tool,
-        diff,
+    let context = [
+        (4, "design-v0.pdf", "p. 4", Dot::None),
+        (5, "Files", "3 changed", Dot::None),
     ];
+    let mut windows = folded_col(1, WinKind::Pdf, 110.0, 119.0, 221.0, 72.0, &context);
+    windows[1].kind = WinKind::File;
+    let parked = [
+        (8, ":set modal", "merged", Dot::Done),
+        (9, "Hot-reload", "merged", Dot::Done),
+        (10, "Fork storage", "done", Dot::Done),
+        (11, "Tidy tree", "idle", Dot::Idle),
+    ];
+    windows.extend(folded_col(
+        2,
+        WinKind::Thread,
+        110.0,
+        324.0,
+        221.0,
+        72.0,
+        &parked,
+    ));
+    windows.extend([main, survive, per_tool, diff]);
 
-    let branch = |from_item, to_win| Link {
-        kind: LinkKind::Branch,
-        from_win: 1,
-        from_item,
-        from_attachment: None,
-        to_win,
-    };
-
-    Scene {
-        crumb: vec![
-            crumb("clerse", false, false),
-            crumb("Permission timeouts", false, true),
-            crumb("main", true, false),
-        ],
-        sections: vec![
+    scene(
+        crumbs("Permission timeouts", "main"),
+        vec![
             sec(1, "Context", Some(2), r(96.0, 104.0, 249.0, 176.0)),
             sec(2, "Parked", Some(4), r(96.0, 311.0, 249.0, 304.0)),
             sec(3, "Main thread", None, r(364.0, 104.0, 547.0, 828.0)),
@@ -239,29 +135,11 @@ pane: Some(crate::chat::pane::WindowKind::Chat),
             sec(5, "Changes", Some(1), r(945.0, 600.0, 613.0, 204.0)),
         ],
         windows,
-        links: vec![
-            // Lines leave the main window level with the top of these messages.
-            // Order matters to the router: links that could take any lane keep this order, nearest the
-            // source first. The mockup runs the attachment line between the two branch lines.
-            branch(1, 2),
-            Link {
-                kind: LinkKind::Attachment,
-                from_win: 1,
-                from_item: 5,
-                from_attachment: Some(0),
-                to_win: 7,
-            },
-            branch(3, 3),
-        ],
-        selected: Some(1),
-        views_lit: false,
-        zoom_percent: 72,
-        inbox: 1,
-        minimap: true,
-        sample_data: true,
-        focus: false,
-        expanded: None,
-    }
+        // Lines leave the main window level with the top of these messages.
+        // Order matters to the router: links that could take any lane keep this order, nearest the
+        // source first. The mockup runs the attachment line between the two branch lines.
+        vec![branch(1, 1, 2), attach(1, 5, Some(0), 7), branch(1, 3, 3)],
+    )
 }
 
 /// Folder canvas: main thread, a stack of experiment folders, branches, Ideas, Context.

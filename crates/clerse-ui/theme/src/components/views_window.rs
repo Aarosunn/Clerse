@@ -4,10 +4,11 @@
 use super::name_field::NAME_FIELD_PAD;
 use super::*;
 use crate::icons::{Icon, icon};
+use crate::motion;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
 };
 use std::rc::Rc;
 
@@ -338,9 +339,23 @@ impl ViewsSymbol {
 }
 
 impl RenderOnce for ViewsSymbol {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let group = SharedString::from(format!("views-symbol-{}", self.id));
         let (name, said) = (group.clone(), self.tip.clone());
+        // The tip fades in and out (`.vsym .tip`).
+        let over = window.use_keyed_state(
+            ElementId::Name(format!("{group}-over").into()),
+            cx,
+            |_, _| false,
+        );
+        let to = if *over.read(cx) { 1. } else { 0. };
+        let shown: f32 = motion::glide(
+            ElementId::Name(format!("{group}-tip").into()),
+            to,
+            motion::HINT,
+            window,
+            cx,
+        );
         let tip = div()
             .debug_selector(move || format!("symbol-tip: {said}"))
             .absolute()
@@ -351,9 +366,13 @@ impl RenderOnce for ViewsSymbol {
             .rounded(u(8.))
             .bg(color(VIEWS_WIN_BTN_HOVER_BG))
             .whitespace_nowrap()
-            .invisible()
-            .group_hover(group.clone(), |s| s.visible())
-            .child(text_w(TYPE_SYMBOL_TIP, TEXT, WEIGHT_MEDIUM).child(self.tip));
+            .opacity(shown)
+            .when(shown <= 0., |d| d.invisible())
+            .child(
+                text_w(TYPE_SYMBOL_TIP, TEXT, WEIGHT_MEDIUM)
+                    .debug_selector(move || format!("symbol-tip-at-{:.1}", shown))
+                    .child(self.tip),
+            );
         // Discs behind it (the shader draws no shadow without a blur): `c`, then a dark gap.
         let ring = |c: u32| {
             let disc = |c: u32, reach: f32| {
@@ -388,6 +407,12 @@ impl RenderOnce for ViewsSymbol {
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, w, cx| on(w, cx))
+            .on_hover(move |on, _, cx| {
+                over.update(cx, |o, cx| {
+                    *o = *on;
+                    cx.notify();
+                })
+            })
             .children(self.own.then(|| ring(BRICK)))
             .child(
                 ring(VIEWS_WIN_LABEL)

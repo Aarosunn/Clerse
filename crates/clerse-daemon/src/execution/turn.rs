@@ -97,9 +97,6 @@ pub(in crate::execution) struct Turn {
     pub(in crate::execution) project_id: ProjectId,
     /// Root node of the chat this turn belongs to (for per-chat slash commands).
     pub(in crate::execution) chat_root: NodeId,
-    /// Head node of the window this turn belongs to (checked before parking in case `chat.clear`
-    /// ran while the process was settling for its context answer).
-    pub(in crate::execution) window_head: NodeId,
     /// The assistant node being filled.
     pub(in crate::execution) node: Node,
     /// Dropped at `result` (not process exit) so a client reacting to `Result` isn't told `busy`.
@@ -151,8 +148,8 @@ enum Left {
     Free,
     /// The turn is over, and its session must not go on.
     Spent,
-    /// The reply cannot be saved: going on would only lose more of it.
-    Unsaved,
+    /// The reply cannot be saved, and why: going on would only lose more of it.
+    Unsaved(String),
     /// The CLI could not be asked to stop, or did not in time: the turn ends with its process.
     Stopped,
     /// The session ended in the turn.
@@ -214,13 +211,13 @@ impl Turn {
         let reuse = self.reuse.take();
         let idle = match reuse.as_ref().map(|r| r.tip) {
             // A Stop during the wait (up to 3 s for the previous turn's context answer) ends the
-            // turn at once, without touching the process (review-7 #3).
+            // turn at once, without touching the process.
             Some(tip) => {
-                let cancel = self.cancel.clone();
+                let (cancel, window) = (self.cancel.clone(), self.window_head());
                 tokio::select! {
-                    s = pool::Pool::take_wait(&self.app, tip, self.window_head, &self.setup) => s,
+                    s = pool::Pool::take_wait(&self.app, tip, window, &self.setup) => s,
                     _ = cancel.notified() => {
-                                        self.fail(EndReason::Cancelled, "cancelled".into());
+                        self.fail(EndReason::Cancelled, "cancelled".into());
                         return;
                     }
                 }
@@ -389,8 +386,8 @@ impl Turn {
         // Set once the CLI was told of a Stop: when it must have ended the turn.
         let mut stop_by: Option<Instant> = None;
         let left = loop {
-            if !finished && self.app.store.unsaved(self.node.id).is_some() {
-                break Left::Unsaved;
+            if !finished && let Some(why) = self.app.store.unsaved(self.node.id) {
+                break Left::Unsaved(why);
             }
             tokio::select! {
                 biased;
@@ -484,10 +481,12 @@ impl Turn {
             session.kill();
             self.ended(&mut session).await; // the slot is free only once its process is dead
             self.fail(EndReason::Cancelled, "cancelled".into());
-        } else if left == Left::Unsaved {
+        } else if let Left::Unsaved(why) = left {
             session.kill();
             self.ended(&mut session).await;
-            self.fail_unsaved();
+            // Also if there was room again meanwhile, and another save took the reply along: that wrote
+            // it as one that still runs.
+            self.fail(EndReason::NotSaved, why);
         } else if left == Left::Gone {
             let gone = self.ended(&mut session).await;
             self.fail(gone.reason, gone.message);
@@ -500,8 +499,8 @@ impl Turn {
         {
             // No turn goes on in a session from before a `/clear` (one may have landed during the
             // brief context-answer settling window after `result` freed the slot).
-            let still_current_epoch = self.app.store.window_epoch(self.window_head).ok()
-                == Some(self.node.content.session_epoch);
+            let epoch = (self.window_head()).and_then(|w| self.app.store.window_epoch(w).ok());
+            let still_current_epoch = epoch == Some(self.node.content.session_epoch);
             // It stays up for the next message from this node (idle timer, LRU cap), and for what it
             // runs in the background; after an error only for that: nobody stopped its agents.
             let failed = self.node.status == NodeStatus::Error && !stopped;
@@ -546,7 +545,17 @@ impl Turn {
             || self.agents.any_runs()
             || session.agents_open()
             || self.app.runs_agents(self.node.id);
-        !agents && self.slot.is_some() && self.app.cancel_turns(Some(self.window_head))
+        let window = self.slot.as_ref().and_then(TurnSlot::window);
+        !agents && window.is_some() && self.app.cancel_turns(window)
+    }
+
+    /// The head of its window. Never kept: a `node.restore` can part the reply from the window the turn
+    /// began in ([`App::windows_changed`]).
+    fn window_head(&self) -> Option<NodeId> {
+        match &self.slot {
+            Some(slot) => slot.window(),
+            None => self.app.store.window_head(self.node.id).ok().flatten(),
+        }
     }
 
     /// Reads until there is no session any more. A yes that it did not hear is still told as such.

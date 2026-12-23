@@ -23,19 +23,7 @@ fn request_keys_are_ignored_while_typing(cx: &mut TestAppContext) {
         vec![("r1".to_string(), Decision::Allow)]
     );
     // The card leaves with permission_resolved.
-    incoming(
-        &wb,
-        cx,
-        Incoming::msg(ServerMsg::event(Event::PermissionResolved {
-            request_id: "r1".into(),
-            allowed: true,
-            reason: String::new(),
-            outcome: None,
-            resolved_at: None,
-            message: None,
-            tool_use_id: None,
-        })),
-    );
+    resolved(&wb, cx, "r1", true);
     wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         assert!(l.model.permissions.is_empty());
@@ -182,8 +170,7 @@ fn decision_of(
     id: &str,
     key: &str,
 ) -> &'static str {
-    cx.update(|w, _| w.refresh());
-    cx.run_until_parked();
+    draw(cx);
     let (win, item) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
         let at = l.request_of_item.iter().find(|(_, r)| r.as_str() == id);
@@ -249,8 +236,7 @@ fn a_tall_card_opens_at_what_it_asks(cx: &mut TestAppContext) {
         Incoming::msg(ServerMsg::event(Event::ControlRequest(ask.clone())))
     };
     let view = |cx: &mut VisualTestContext| {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
         wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.bounds())
     };
     let opened = |cx: &mut VisualTestContext| {
@@ -300,20 +286,11 @@ fn the_button_of_an_always_names_all_it_covers(cx: &mut TestAppContext) {
         );
         let sel = decision_of(&wb, cx, tool, "a");
         rows.push(cx.debug_bounds(sel).expect("the button"));
-        let resolved = Event::PermissionResolved {
-            request_id: tool.into(),
-            allowed: false,
-            reason: String::new(),
-            outcome: None,
-            resolved_at: None,
-            message: None,
-            tool_use_id: None,
-        };
         if tool == long {
             let card = cx.debug_bounds("perm-card").expect("the card");
             assert!(rows[1].right() <= card.right(), "{rows:?} in {card:?}");
         }
-        incoming(&wb, cx, Incoming::msg(ServerMsg::event(resolved)));
+        resolved(&wb, cx, tool, false);
     }
     assert!(rows[1].size.height > rows[0].size.height, "{rows:?}");
 }
@@ -518,8 +495,7 @@ fn a_waiting_entry_stays_selected_when_you_were_typing_in_another_chat(cx: &mut 
     });
     incoming(&wb, cx, request("r1", 1));
     let draw = |cx: &mut VisualTestContext| {
-        cx.update(|w, _| w.refresh());
-        cx.run_until_parked();
+        draw(cx);
     };
     for by_key in [true, false] {
         // A click into chat 3's composer, and typing there.

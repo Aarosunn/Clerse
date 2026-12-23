@@ -945,11 +945,11 @@ pub struct FolderCard {
     pub question: gpui::SharedString,
 }
 
-/// One thing they hold: what and where it is, and its text, whole.
+/// What they hold of one kind: what and where it is, and each text, whole.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FolderPart {
     pub label: gpui::SharedString,
-    pub text: Option<gpui::SharedString>,
+    pub texts: Vec<gpui::SharedString>,
 }
 
 /// The "Allow Claude to run this command?" card.

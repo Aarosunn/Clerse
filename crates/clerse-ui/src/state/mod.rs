@@ -451,6 +451,13 @@ pub struct Model {
     /// Turns and side questions whose answer died with the connection: the next `node.list` or
     /// `aside.list` tells whether the daemon has them.
     lost_sends: Vec<(TurnOut, Call)>,
+    /// The user did something whose next words go in the text box: it takes the keys from any other
+    /// field.
+    pub(crate) keys_to_box: bool,
+    /// Edits of a reply's shown text on their way, and those that did not arrive: for their editor
+    /// ([`Model::shown_edit_back`]).
+    shown_edits_out: Vec<(NodeId, String)>,
+    pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
     /// For expanding `~` in the add-project path.
     pub home: Option<String>,
@@ -465,8 +472,8 @@ pub struct Model {
     pub(super) closed: Option<String>,
     /// Why no daemon answers ([`Self::on_unreachable`]); None once connected.
     unreachable: Option<NoDaemon>,
-    /// "Restart now" or "Try again" was pressed: the connection loop takes this before its next try.
-    pub restart_daemon: bool,
+    /// The button beside that reason was pressed: the connection loop takes this before its next try.
+    pub pressed: Option<Press>,
     /// The status text that belongs to one node's window (a turn's "streaming…"), with it.
     status_node: Option<(NodeId, String)>,
     /// The menu's cursor, screen and text fields (`hub::live`).
@@ -490,6 +497,8 @@ pub struct Model {
     /// `menu_refresh` sent a `project.list` whose answer should load the other projects instead
     /// of (re)opening the current one. Cleared on disconnect: a reconnect's list must subscribe.
     menu_list_pending: bool,
+    /// The workspace this connection asked the events of. Each connection starts without any.
+    pub(super) subscribed: Option<ProjectId>,
     /// The New button asked for the folder picker: the view takes this after each key or click
     /// and opens the system dialog (a view action, so the pure model only flags it).
     pub pick_folder: bool,
@@ -631,12 +640,15 @@ impl Model {
             error_status: None,
             closed: None,
             unreachable: None,
-            restart_daemon: false,
+            pressed: None,
             status_node: None,
             in_place: HashMap::new(),
             turns_out: Vec::new(),
             asks_out: Vec::new(),
             lost_sends: Vec::new(),
+            keys_to_box: false,
+            shown_edits_out: vec![],
+            shown_edits_back: vec![],
             menu: MenuState::default(),
             prefs: None,
             menu_nodes: HashMap::new(),
@@ -645,6 +657,7 @@ impl Model {
             timeout_secs: None,
             select_after_load: None,
             menu_list_pending: false,
+            subscribed: None,
             pick_folder: false,
             views_refused: 0,
             views_made: vec![],
@@ -798,11 +811,17 @@ impl Model {
         self.daemon_windows.get(&node).copied()
     }
 
+    /// The events of the open workspace come. What is read of its chats before that was asked for
+    /// could change unheard, so it is read after.
+    pub(super) fn listens(&self) -> bool {
+        self.connected && self.subscribed == self.project
+    }
+
     /// The read of the window a shown chain's `tip` belongs to: its head ([`Model::daemon_window`])
     /// and stored mode. Once per tip and connection: a mode set while this client was away (or
     /// before it started) only reaches it this way.
     pub fn mode_request(&mut self, tip: NodeId) -> Option<Call> {
-        if !self.connected || !self.modes_asked.insert(tip) {
+        if !self.listens() || !self.modes_asked.insert(tip) {
             return None;
         }
         Some(Call::ChatGetMode { node_id: tip })
@@ -825,7 +844,7 @@ impl Model {
     /// stored show meanwhile, and after a lost socket until the new read answers.
     pub fn commands_request(&mut self, win: NodeId, account: AccountId) -> Option<Call> {
         let root = self.root_of(win)?;
-        if !self.connected || !self.commands_asked.insert((root, account)) {
+        if !self.listens() || !self.commands_asked.insert((root, account)) {
             return None;
         }
         Some(Call::ChatCommands {
@@ -961,11 +980,18 @@ struct TurnOut {
     stood: Option<NodeId>,
     /// The newest node (or aside) there was then: a later one can be the message it made.
     newest: NodeId,
+    /// Once it is lost: the request it was.
+    request: u64,
 }
 
 impl TurnOut {
     /// Whether `n` is the message that `call`, which went from node `from`, made.
     fn made(&self, from: &Node, call: &Call, n: &Node) -> bool {
+        // An older daemon does not say which request sent it: then the same words from the same place
+        // are it.
+        if let Some(id) = n.content.send_id {
+            return id == self.request;
+        }
         let says = |prompt: &str| n.content.text.trim() == prompt.trim();
         let new = n.id > self.newest;
         n.role == Role::User
@@ -985,7 +1011,7 @@ impl TurnOut {
 }
 
 pub use answer::{Left, leaves_question};
-pub use no_daemon::NoDaemon;
+pub use no_daemon::{NoDaemon, Press};
 
 /// Claude's plan tools: the daemon builds the plan from them; the plan card stands
 /// in for their tool lines.
