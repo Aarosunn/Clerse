@@ -113,5 +113,5 @@ Not allowed:
 - Chats and branches of a workspace edit one directory and can collide (§4.3); "always allow" holds for the workspace, so it also covers its other chats.
 - Background commands keep their CLI process, and end with it when it fails or the daemon stops; the task list is per chat, not per branch.
 - A crash loses at most the last 5 s of streaming text; soft-deleted branches and btws are never purged.
-- A multi-select question takes one answer; Cost in dollars is Claude only (Codex and Antigravity tell tokens at most).
+- Cost in dollars is Claude only (Codex and Antigravity tell tokens at most).
 - Unix socket: Linux and macOS only. After an update the app stops an older daemon once it is idle, or when the user says so (ADR 0027).

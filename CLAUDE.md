@@ -1,23 +1,24 @@
 # Clerse — agent rules
 
-Clerse is a canvas for Claude Code (full keyboard control is planned but deferred, SPEC §2): a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude -p` CLI; a GPUI client draws it. Spec: `docs/spec/SPEC.md` (key decisions §4, how the app works today §7; read only the section a task needs). Contract: `docs/spec/PROTOCOL.md`. Decisions/deviations (ADRs): `docs/spec/DECISIONS.md`. Blocked-on-human list: `docs/status/UNSETTLED.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
+Clerse is a canvas for coding agents (full keyboard control is planned but deferred, SPEC §2): a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official CLIs, `claude -p`, `codex app-server` and `agy acp` (Antigravity, basics only); a GPUI client draws it. Spec: `docs/spec/SPEC.md` (key decisions §4, how the app works today §7; read only the section a task needs). Contract: `docs/spec/PROTOCOL.md`. Drivers (what each CLI can do): `docs/spec/DRIVERS.md`; how to add one: `crates/clerse-daemon/src/drivers/mod.rs`. Decisions/deviations (ADRs): `docs/spec/DECISIONS.md`. Blocked-on-human list: `docs/status/UNSETTLED.md`. Replaced specs and finished plans were deleted on 2026-12-20; they are in git history (tag `pre-cleanup-2026-12-20`, under `docs/archive/`).
 
 ## Layout
 - `docs/artifact/` — the published HTML prototype "Clerse Artifact" (every screen); the design source the Rust app is ported from. `index.html` + `switcher.js` are only the shell: the screen bar, one frame per screen.
   - `versions/{before,v0,ux}/` — one self-contained page per design iteration (`index.html`, `menu.js`, `menu.css`; v0 and ux also `demo.*`, `icons/`). `versions/before/` is a frozen snapshot: never edit. New iteration: copy a version's folder, rename its localStorage keys, add one line to `VERSIONS` in `switcher.js`.
-  - `deck/` (slides; `deck/demo/` = the deck's page, its own copy of v0), `preview/` (one-off previews), `tour/` (items for the owner to decide; empty now). No folder loads files from another.
+  - `deck/` (slides; `deck/demo/` = the deck's page, its own copy of v0), `preview/` (one-off previews), `tour/` (items for the owner to decide, data in `items.js`), `map/` (the feature map, data in `map-data.js`). No folder loads files from another.
   - Code comments that say `menu.js` / `menu.css` mean `versions/v0/` (named `ux-menu.*`: `versions/ux/`); `index.html` = `versions/v0/index.html`, `ux.html` = `versions/ux/index.html`.
 - `docs/status/live-progress.md` — side-chat queue, open items only: remove an item when it is done.
-- `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
-- `crates/clerse-daemon` — by core area: `data/store` (SQLite), `control/permissions`, `execution/pool`, `communication/socket`, `drivers/claude` (driver + stream-json parser), `drivers/codex` (`codex app-server`; ADR 0029), `features/{btw,chat,clear,collections,commands,context,files,mode,plan,subagents,usage,views}`. Bins: `clerse-daemon`, `clerse-fake-claude` and `clerse-fake-codex` (replay CLIs for tests/dev).
+- `crates/clerse-protocol` — records, messages, events, socket/data paths + `preorder` (`records.rs`, `messages.rs`, `events.rs`, `accounts.rs`, `edits.rs`, `paths.rs`; `lib.rs` re-exports). No I/O.
+- `crates/clerse-daemon` — by core area: `data/store` (SQLite, schema in `migrations/`), `control/{paths,permissions}`, `execution/{start,turn,reply,history,pool}`, `communication/{socket,agent_socket}`, `drivers` (`claude`: stream-json; `codex`: `codex app-server`, ADR 0029; `acp`: Antigravity, `agy acp`, ADR 0035; `rpc`: shared by the last two), `features/{accounts,agent_tools,agents,attachments,btw,chat,clear,collections,commands,context,describe,files,folder,mode,models,plan,projects,reports,shells,spawned,transcripts,usage,views}`. Bins: `clerse-daemon`, and the stand-in CLIs for tests/dev `clerse-fake-claude`, `clerse-fake-codex`, `clerse-fake-acp`.
 - `crates/clerse-ui` — GPUI client, bin `clerse`. Feature folders: `app` (+ `workbench` core), `canvas`, `chat`, `views`, `btw`, `popups`, `hub` (`model`, `live`, `view`, `picker`), `fixtures`, `state`, `derive`, `markdown`, `viewer`. Pure state/keymap logic separate from rendering so it is unit-testable.
 - `dev/clerse-tape` — record/replay of the daemon socket (dev tool + lib, a workspace member; replay is a fake daemon, so the UI still only talks the protocol). The app only links it with `--features replay` (`just replay <tape>`).
 - `crates/clerse-ui/theme` — UI tokens, bundled Geist fonts, components, shape painters (gpui). Design rules (accent, type, avoid): `crates/clerse-ui/theme/src/lib.rs` doc.
 - `crates/vendor/gpui` — gpui 0.2.2 with our patches (list and reasons: its `CLERSE.md`), used through `[patch.crates-io]`.
-- `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.339; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
+- `dev/fixtures/claude/` — sanitized real `claude` stream-json captures (2.1.332–2.1.356; what each is and how it was recorded: its `README.md`). Never hand-edit; re-record (recorder + sanitizer in `crates/clerse-daemon/tests/real/`).
 - `dev/fixtures/codex/` — recordings of the real `codex app-server` and its pinned schema (its `README.md`). Never hand-edit; re-record.
+- `dev/fixtures/agy/` — the start of a real `agy acp` session, no prompt (its `README.md`). Never hand-edit; re-record.
 - `dev/fixtures/tapes/` — recorded daemon socket sessions for `clerse-tape` (its `README.md`). Never hand-edit; re-record.
-- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh`, `ux-check.js` (checks `docs/artifact/versions/ux/index.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota), `soak.sh` (what grows over hundreds of turns). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `observe.sh`. `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
+- `dev/scripts/` — each header says how to run it. `test/` (free): `e2e.sh` (+ `e2e.d/`), `ux-check.js` (checks `docs/artifact/versions/ux/index.html`), `rows.sh` (+ `rows.d/`) and `break.sh` (fake by default; `--real` spends quota), `soak.sh` (what grows over hundreds of turns), `gpui.sh` (gpui's own tests), `checks.sh`, and `crowd.sh`, `cut.sh`, `full.sh`, `two.sh`, `update.sh` (`just long <name> <out>` runs one). `tools/` (free): `shot.sh`, `measure.sh`, `perf.sh`, `perf-gate.sh` (counts of drawing work), `observe.sh`, `codex-fixtures.py` (sanitizes recordings), `codex-schema.sh` (pinned schema against an installed Codex). `real/` (real quota): `e2e.sh`, `checks.py`, `cost.py`; all go through `claude-capped.sh`. `runs/watchdog.sh`: overnight-run watchdog. `lib/`: shared helpers.
 - `dev/packaging/` — Arch package: `PKGBUILD`, desktop entry, install notes, icon.
 
 ## How to work with me
@@ -28,16 +29,16 @@ I'm building this to get productive with AI while understanding everything we bu
 - Explain at the system level (data flow, ownership, failure modes). Explain language details only when they're a trap.
 - When fixing a bug, state the root cause in one line, not just the fix.
 - Make routine calls yourself and note them. Only stop for decisions that are hard to reverse.
-- Prefer simple, readable code. Don't build Phase 2 (SPEC §9) — only keep its seams.
+- Prefer simple, readable code. Don't build what SPEC §9 lists as not built — only keep its seams.
 - When I ask for review practice, don't reveal your findings until I've given mine.
 
 ## Commands (repo root)
 - Checks: `cargo nextest run --workspace` + `cargo test --workspace --doc` (same tests as `cargo test --workspace`, faster) · `cargo clippy --workspace --all-targets -- -D warnings` (+ `cargo clippy -p clerse-ui --all-targets --features replay -- -D warnings`) · `cargo fmt --check`
 - Daemon: `cargo run -p clerse-daemon` · UI: `cargo build && .target/debug/clerse` (starts the daemon beside it if no socket answers; `cargo run -p clerse-ui` alone doesn't build the daemon)
-- Dev without quota: `CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`
+- Dev without quota (`just fake`): `CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`
 - Poke the socket: `socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/clerse/clerse.sock` then `{"id":1,"method":"project.list","params":{}}`
-- Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_CODEX_BIN` (`none` = no Codex), `CLERSE_TRANSCRIPTS_DIR`.
-- Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the four checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `shot`, `measure`, `perf`, `observe`, `rows`, `replay`; `e2e-real` spends real quota (Hard rules apply).
+- Env overrides: `CLERSE_SOCKET`, `CLERSE_DATA_DIR`, `CLERSE_CLAUDE_BIN`, `CLERSE_CODEX_BIN` and `CLERSE_AGY_BIN` (`none` = no Codex, no Antigravity), `CLERSE_TRANSCRIPTS_DIR`.
+- Shortcuts: the root `justfile` names these (`just` lists them): `just check` (the five checks), `test`, `build`, `run`, `daemon`, `fake`, `e2e`, `long`, `shot`, `measure`, `perf`, `gate`, `observe`, `rows`, `replay`, `release`; `e2e-real` spends real quota (Hard rules apply).
 
 ## Architecture guardrails (reasoning: SPEC §2, §5)
 - The daemon never depends on a UI crate. The UI reaches the daemon only through the socket protocol — no in-process shortcuts.
