@@ -8,6 +8,7 @@
 - **A folder's own settings** (hooks, servers, allow rules) are shown and asked about before they are used.
 - Unsent and queued text is kept when you close Clerse. Copied files can be pasted as attachments.
 - `clerse` started in a folder opens that folder. The Hub's Waiting list also shows folder questions.
+- **Links in answers** can be clicked: Clerse shows the whole address first, then Open or Copy.
 - Usage limits of all accounts, several Views windows per chat, and a test command's line says how many passed.
 
 ## Changed
