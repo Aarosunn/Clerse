@@ -498,6 +498,27 @@ async fn a_report_that_was_not_told_goes_with_the_next_message() {
     }
 }
 
+/// The CLI dies in the turn that tells what an agent found: the next message has it.
+#[tokio::test]
+async fn a_report_whose_turn_crashed_goes_with_the_next_message() {
+    let env = env(&[init_line(), says("It has")], &short("Yours.")).await;
+    let (mut c, pid, _) = begin(&env).await;
+    end(&env, "a1");
+    let message = woken(&mut c).await;
+    let reply = reply_to(&mut c, &message).await;
+    c.finished(reply.id).await;
+    let next = c.turn(reply.id, "go on").await;
+    let nodes = c.nodes(pid).await;
+    let of = |id: i64| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(of(reply.id).content.end, Some(EndReason::Crashed));
+    let attached = &of(of(next).parent_id.unwrap()).content.attachments;
+    let names: Vec<&str> = attached.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["Agent \u{201c}Job a1\u{201d} finished"]);
+    let log = env.log();
+    let sent = (log.lines()).filter(|l| l.contains(r#""type":"user""#) && l.contains("go on"));
+    assert!(sent.last().unwrap().contains("Found by a1."));
+}
+
 /// The report of the last agent gets no reply with rights the chat gave up.
 #[tokio::test]
 async fn the_last_agents_report_is_interrupted_when_bypass_was_taken_back() {

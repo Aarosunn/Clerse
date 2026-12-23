@@ -5,9 +5,9 @@
 
 use crate::App;
 use crate::data::store::Step;
+use crate::drivers::AnySession;
 use crate::errors::internal;
-use crate::execution::pool::Live;
-use crate::features::agents::last_said;
+use crate::features::agents::{TurnAgents, last_said};
 use crate::features::shells::fenced;
 use crate::features::spawned::cut;
 use clerse_protocol::{Agent, AgentId, AgentStatus, NodeId, Role, RpcError};
@@ -33,10 +33,10 @@ pub(crate) struct Report {
     pub note: Option<(String, String)>,
 }
 
-/// The process of `live` tells nothing any more: notes the reports that are still due in it.
-pub(crate) fn owe(app: &App, live: &Live) {
-    for task in live.session.untold() {
-        let Some(id) = live.agents.named(&task) else {
+/// `session` tells nothing any more: notes the reports of `agents`, its own, that are still due in it.
+pub(crate) fn owe(app: &App, session: &AnySession, agents: &TurnAgents) {
+    for task in session.untold() {
+        let Some(id) = agents.named(&task) else {
             continue;
         };
         if let Err(e) = owe_one(app, id) {
