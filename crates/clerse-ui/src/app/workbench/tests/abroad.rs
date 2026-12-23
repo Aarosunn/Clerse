@@ -181,7 +181,8 @@ fn a_card_dropped_in_another_section_moves_there(cx: &mut TestAppContext) {
             let said = "View ls moved to the section of chat ten 10 (u undoes)";
             assert_eq!(l.model.status, said);
             assert_eq!(l.model.selected, Some(11));
-            assert_eq!(l.ui.views_sel.map(|s| (s.chat, s.id)), Some((10, 1)));
+            let lit = l.ui.lit.map(|l| l.on);
+            assert_eq!(lit, Some(crate::derive::LitOn::Views(10, 1)));
             assert_eq!(t.target_camera(), camera, "the camera stays");
             let w = t.scene.windows.iter().find(|w| w.id == view_win(2));
             assert!(w.unwrap().meta.is_some(), "it names its chat");
