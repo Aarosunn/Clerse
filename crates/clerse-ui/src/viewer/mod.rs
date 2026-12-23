@@ -1,7 +1,10 @@
 use crate::state::IdMap;
 use std::collections::HashMap;
 
-use clerse_protocol::{Call, Node, NodeId, ToolCall, View, ViewId, ViewItem, ViewKind, ViewState};
+use clerse_protocol::{
+    AttachmentRef, Call, Node, NodeId, NodeStatus, ToolCall, View, ViewId, ViewItem, ViewKind,
+    ViewState,
+};
 
 mod bodies;
 pub mod highlight;
@@ -60,12 +63,70 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
     (text.len() as u64).div_ceil(4) + 12
 }
 
-pub fn linked_tokens(model: &Model, chat: NodeId) -> Vec<(String, u64)> {
-    (model.views.iter())
-        .filter(|v| v.linked_id == Some(chat) && v.state != ViewState::Closed)
-        .map(|v| (v.item.title.clone(), view_tokens(model, v)))
-        .filter(|(_, t)| *t > 0)
-        .collect()
+/// What the daemon will add to the next message of the window that starts at `head` and ends at `tip`:
+/// the linked Views its session does not have as they are now (`features/views.rs`, `linked_context`).
+pub fn linked_tokens<'a>(
+    model: &'a Model,
+    node: impl Fn(NodeId) -> Option<&'a Node>,
+    head: NodeId,
+    tip: NodeId,
+) -> u64 {
+    let linked = |v: &&View| v.linked_id.is_some() && v.state != ViewState::Closed;
+    let views: Vec<&View> = model.views.iter().filter(linked).collect();
+    if views.is_empty() {
+        return 0;
+    }
+    let up = |n: &&'a Node| node(n.parent_id?);
+    let path: Vec<&Node> = std::iter::successors(node(tip), up).collect();
+    let window = path.iter().position(|n| n.id == head).unwrap_or(0);
+    let cleared = node(head).and_then(|n| n.content.window_session_epoch);
+    let said = path.iter().position(|n| n.status != NodeStatus::Draft);
+    let session = &path[said.unwrap_or(path.len())..];
+    let epoch = session.first().map(|n| n.content.session_epoch);
+    let epoch = epoch.max(cleared);
+    let of_it = |n: &&&Node| Some(n.content.session_epoch) == epoch;
+    let session = &session[..session.iter().take_while(of_it).count()];
+
+    let on_path = |id| (path.iter()).any(|n| n.id == id || n.content.resend_of == Some(id));
+    let made_in = |of: &[&Node], id| of.iter().any(|n| n.id == id);
+    let copy = |v: &View| {
+        let asked = session
+            .windows(2)
+            .filter(|w| w[0].status != NodeStatus::Error);
+        let mut sent = asked.flat_map(|w| &w[1].content.attachments);
+        sent.find(|a| a.view_id == Some(v.id))
+    };
+    let has = |v: &View| {
+        let by = v.item.node_id;
+        let progress = v.item.kind == ViewKind::Progress;
+        by.is_some_and(|n| made_in(session, n))
+            || progress
+                && (by.or(v.node_id))
+                    .is_some_and(|n| made_in(session, n) || made_in(&path[..=window], n))
+            || copy(v).is_some_and(|a| is_copy(a, v))
+    };
+    (views.into_iter())
+        .filter(|v| v.linked_id.is_some_and(on_path) && !has(v))
+        .map(|v| view_tokens(model, v))
+        .sum()
+}
+
+/// As far as is known here: of an attachment the daemon says the name and the size.
+fn is_copy(a: &AttachmentRef, v: &View) -> bool {
+    let title = &v.item.title;
+    let named = if title.trim().is_empty() {
+        a.name == format!("View {}", v.id)
+    } else {
+        a.name == *title
+    };
+    let size = match (&v.item.data, &v.item.text) {
+        (Some(data), _) if v.item.kind == ViewKind::Image => {
+            Some(data.trim_end_matches('=').len() * 3 / 4)
+        }
+        (_, Some(text)) if !text.is_empty() => Some(text.len()),
+        _ => None,
+    };
+    named && size.is_none_or(|s| s as u64 == a.size)
 }
 
 pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize)> {

@@ -1131,7 +1131,82 @@ fn linked_views_count_about_a_token_per_four_characters() {
     add(6, "  ", Some(1));
     add(7, "abcd", Some(9));
     add(8, "abcd", None);
-    assert_eq!(linked_tokens(&m, 1), [("t".to_string(), 2 + 12)]);
+    assert_eq!(meter(&m, 1, 2), 2 + 12);
+}
+
+fn meter(m: &Model, head: NodeId, tip: NodeId) -> u64 {
+    linked_tokens(m, |id| m.nodes.iter().find(|n| n.id == id), head, tip)
+}
+
+/// The rows of the daemon's `linked_context`: what its session has is not sent again.
+#[test]
+fn a_linked_view_counts_until_the_chat_has_it_as_it_is() {
+    let mut m = model();
+    let mut v = view(
+        5,
+        ViewState::Open,
+        item_of_kind(ViewKind::Note, Some("abcdefgh"), None),
+    );
+    v.linked_id = Some(1);
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 14, "not sent yet");
+
+    m.nodes[0].content.attachments = vec![AttachmentRef {
+        id: 1,
+        kind: clerse_protocol::AttachmentKind::Note,
+        name: "t".into(),
+        media_type: None,
+        size: 8,
+        view_id: Some(5),
+    }];
+    assert_eq!(meter(&m, 1, 2), 0, "sent");
+    m.nodes[1].status = NodeStatus::Error;
+    assert_eq!(meter(&m, 1, 2), 14, "its turn failed");
+    m.nodes[1].status = NodeStatus::Done;
+
+    let mut branch = m.nodes[0].clone();
+    (branch.id, branch.parent_id) = (3, Some(2));
+    branch.content.attachments.clear();
+    branch.status = NodeStatus::Draft;
+    m.apply(Event::NodeCreated { node: branch });
+    assert_eq!(meter(&m, 3, 3), 0, "a branch from after it has it too");
+    m.nodes[1].content.session_epoch = 1;
+    m.nodes[0].content.session_epoch = 1;
+    assert_eq!(meter(&m, 3, 3), 0, "also of a cleared chat");
+    m.nodes[0].content.window_session_epoch = Some(2);
+    assert_eq!(
+        meter(&m, 1, 2),
+        14,
+        "cleared since: the new session has none"
+    );
+    m.nodes[0].content.window_session_epoch = Some(1);
+
+    v.item.text = Some("abcdefghi".into());
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 15, "edited");
+    v.item.node_id = Some(2);
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 0, "a reply of this session made it");
+    v.item.node_id = None;
+    v.linked_id = Some(3);
+    m.apply(Event::ViewUpdated { view: v });
+    assert_eq!(meter(&m, 1, 2), 0, "linked to the branch");
+    assert_eq!(meter(&m, 3, 3), 15);
+
+    let picture = [0u8; 100];
+    use base64::Engine;
+    let data = base64::engine::general_purpose::STANDARD.encode(picture);
+    let mut v = view(
+        6,
+        ViewState::Open,
+        item_of_kind(ViewKind::Image, None, Some(&data)),
+    );
+    v.linked_id = Some(1);
+    m.apply(Event::ViewUpdated { view: v });
+    assert_eq!(meter(&m, 1, 2), 400);
+    m.nodes[0].content.attachments[0].view_id = Some(6);
+    m.nodes[0].content.attachments[0].size = 100;
+    assert_eq!(meter(&m, 1, 2), 0, "a picture that was sent");
 }
 
 #[test]
