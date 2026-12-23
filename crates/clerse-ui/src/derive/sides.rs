@@ -463,12 +463,12 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
             true => "Can't message a running agent yet".into(),
             false => "This agent is finished".into(),
         },
-        mode: "normal".into(),
+        mode: "normal",
         context_tokens: String::new(),
         agents: 0,
         context_fill: 0.,
         context_base: None,
-        context: Box::new(context_data(None, None, 0, CONTEXT_MAX as u64, &model)),
+        context: context_data(None, None, 0, CONTEXT_MAX as u64, &model).into(),
         model,
     }
 }

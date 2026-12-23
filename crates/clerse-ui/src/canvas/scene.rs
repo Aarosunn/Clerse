@@ -305,7 +305,7 @@ pub struct About {
     /// The stored description; empty: no row.
     pub text: String,
     /// Who writes one when asked: "Claude".
-    pub agent: String,
+    pub agent: gpui::SharedString,
     /// It can be asked to.
     pub describes: bool,
     /// Claude wrote it (the owner pressed "Let Claude write it").
@@ -1003,8 +1003,8 @@ pub enum Composer {
     /// Selected window: mode tag, context meter, model.
     Full {
         branch: String,
-        placeholder: String,
-        mode: String,
+        placeholder: gpui::SharedString,
+        mode: &'static str,
         context_tokens: String,
         /// 0.0..=1.0
         context_fill: f32,
@@ -1012,7 +1012,7 @@ pub enum Composer {
         context_base: Option<f32>,
         /// The context panel's numbers: the total, the bar and a row per category (biggest first);
         /// totals only when the daemon has no breakdown.
-        context: Box<clerse_theme::components::ContextData>,
+        context: std::sync::Arc<clerse_theme::components::ContextData>,
         model: String,
         /// Agents that a Stop in this window ends too.
         agents: usize,

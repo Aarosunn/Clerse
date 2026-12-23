@@ -539,7 +539,7 @@ impl Workbench {
             }
         }
         if let Some(p) = placeholder {
-            self.input.update(cx, |i, _| i.placeholder = p.into());
+            self.input.update(cx, |i, _| i.placeholder = p);
         }
         // Before the chips are drawn: they move with the text.
         if let Source::Live(l) = &mut self.source {

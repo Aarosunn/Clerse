@@ -414,7 +414,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let mut map = ui.windows.threads(&model.nodes);
+    // A closed chat (`chat.canvas`) is not drawn at all: no window, no line, no Viewer.
+    let found = ui.windows.threads(&model.nodes);
+    let (map, closed_threads) = (&found.open, &found.closed);
     d.hidden = map.stand_in.keys().copied().collect();
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
     let index: HashMap<NodeId, usize> = model
@@ -425,7 +427,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .collect();
     // The chat (root node) of every node. Tree order: what a head hangs off is in an earlier thread.
     let mut chat_of: HashMap<NodeId, NodeId> = HashMap::new();
-    for t in &map.list {
+    for t in map.list.iter().chain(closed_threads) {
         let chat = (t.from.and_then(|p| chat_of.get(&p).copied())).unwrap_or(t.head);
         for &i in &t.nodes {
             chat_of.insert(model.nodes[i].id, chat);
@@ -437,10 +439,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             chat_of.insert(hidden, chat);
         }
     }
-    // A closed chat (`chat.canvas`) is not drawn at all: no window, no line, no Viewer.
-    let off = |t: &Thread| (chat_of.get(&t.head)).is_some_and(|&c| closed(model, &index, c));
-    let closed_threads: Vec<Thread>;
-    (closed_threads, map.list) = (map.list).into_iter().partition(off);
     let threads = &map.list;
     for t in threads {
         for &i in &t.nodes {
@@ -448,7 +446,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         }
     }
     // A docked branch has no window: its nodes belong to the window of the message it sits on.
-    let docks = docked::docks(&model.nodes, &index, &map);
+    let docks = docked::docks(&model.nodes, &index, map);
     let owner_of: HashMap<NodeId, NodeId> = docks.iter().map(|k| (k.head, k.owner)).collect();
     for k in &docks {
         let mut host = k.owner;
@@ -570,7 +568,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         selected_win,
         shells: model.shells_by_reply(),
         agent_calls: model.agent_calls(),
-        said_model: said_models(model),
+        said_model: Default::default(),
     };
 
     // Windows first (rects come from the layout, which needs the branch windows' heights).
@@ -627,13 +625,11 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .collect();
     // The chat or branch a message is in, folded or not.
     let made_in = |d: &Derived, n: &NodeId| d.folded.get(n).or(d.win_of_node.get(n)).copied();
-    let titles: HashMap<WinId, String> = (chat_w.iter())
-        .flat_map(|(main, branches)| std::iter::once(main).chain(branches))
-        .map(|w| (w.id, w.title.clone()))
-        .collect();
     let chat_name = |chat: NodeId| {
-        let title = titles.get(&(chat as WinId)).cloned();
-        title.or_else(|| node_at(chat).map(branch_name))
+        let mut windows = (chat_w.iter()).flat_map(|(m, b)| std::iter::once(m).chain(b));
+        let win = windows.find(|w| w.id == chat as WinId);
+        win.map(|w| w.title.clone())
+            .or_else(|| node_at(chat).map(branch_name))
     };
     let standing: HashSet<clerse_protocol::ViewId> = views.iter().map(|(v, _)| v.id).collect();
     for v in &model.views {

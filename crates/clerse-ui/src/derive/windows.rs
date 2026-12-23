@@ -3,6 +3,7 @@
 use super::*;
 use clerse_protocol::{AccountId, Shell};
 use clerse_theme::components::Attempts;
+use std::cell::OnceCell;
 
 /// View `v` as a card: its name on the tab, its item as the body.
 pub(super) fn view_window(
@@ -51,11 +52,16 @@ pub(super) struct Ctx<'a> {
     /// The background shells each reply started, and the calls that started an agent.
     pub(super) shells: HashMap<NodeId, Vec<&'a Shell>>,
     pub(super) agent_calls: HashSet<(NodeId, &'a str)>,
-    /// The model of each account's newest reply.
-    pub(super) said_model: HashMap<AccountId, &'a str>,
+    /// The model of each account's newest reply, once a thread without a reply asks.
+    pub(super) said_model: OnceCell<HashMap<AccountId, &'a str>>,
 }
 
 impl Ctx<'_> {
+    fn said_model(&self, account: AccountId) -> Option<String> {
+        let said = self.said_model.get_or_init(|| said_models(self.model));
+        said.get(&account).map(|m| m.to_string())
+    }
+
     /// `/clear` cut chat `n` loose from a branch (true) or a chat (or what is gone by now).
     pub(super) fn cut_from_branch(&self, n: &Node) -> Option<bool> {
         let from = self.index.get(&n.content.detached_from?);
@@ -98,7 +104,7 @@ pub(crate) struct Threads {
     pub(crate) groups: AttemptGroups,
 }
 
-/// All that [`thread_map`] reads of a message.
+/// All that [`thread_map`] and [`kept::Found`] read of a message.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Shape {
     id: NodeId,
@@ -108,6 +114,7 @@ pub(super) struct Shape {
     branch: bool,
     replaced: bool,
     draft: bool,
+    closed: bool,
 }
 
 impl Shape {
@@ -120,6 +127,7 @@ impl Shape {
             branch: n.is_branch(),
             replaced: n.content.replaced,
             draft: n.status == NodeStatus::Draft,
+            closed: n.content.off_canvas,
         }
     }
 }
@@ -233,7 +241,7 @@ fn thread_model_label(ctx: &Ctx, visible: &[&Node]) -> String {
     };
     let raw = (model.model_name.clone().filter(|_| claude))
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
-        .or_else(|| ctx.said_model.get(&account).map(|m| m.to_string()));
+        .or_else(|| ctx.said_model(account));
     let name = match (raw, own) {
         (Some(raw), _) => model_display(&model.accounts, account, &raw),
         (None, Some(a)) if !claude => return a.name.clone(),
@@ -781,12 +789,11 @@ fn composer(
             }
         } else {
             "normal"
-        }
-        .into(),
+        },
         context_tokens: tokens.map(format_tokens).unwrap_or_default(),
         context_fill: tokens.map_or(0., |t| (t as f64 / window).min(1.) as f32),
         context_base: base.map(|u| (u.total_tokens as f64 / window).min(1.) as f32),
-        context: Box::new(context),
+        context: context.into(),
         model: label,
         agents: agents_a_stop_ends(model, nodes),
     }
@@ -842,7 +849,7 @@ fn about(
         let writer = own.iter().map(|&i| &model.nodes[i]).rfind(has_session);
         Some(About {
             text: (unwritten.then(|| working_on(&said)).flatten()).unwrap_or(stored),
-            agent: model.agent_of(writer.unwrap_or(root).id).into(),
+            agent: gpui::SharedString::new(model.agent_of(writer.unwrap_or(root).id)),
             describes: model
                 .lacks(writer.unwrap_or(root).id, Lack::Asides)
                 .is_none(),
@@ -852,7 +859,7 @@ fn about(
     } else if kind == pane::WindowKind::Branch {
         working_on(&said).map(|text| About {
             text,
-            agent: nodes.first().map_or("", |n| model.agent_of(n.id)).into(),
+            agent: gpui::SharedString::new(nodes.first().map_or("", |n| model.agent_of(n.id))),
             describes: true,
             by_agent: false,
             rewriting: false,

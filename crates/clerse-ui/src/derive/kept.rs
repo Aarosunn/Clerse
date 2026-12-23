@@ -5,11 +5,14 @@
 //! A window is kept when nothing it is made of changed: its messages (nothing touched its chat), the
 //! time (each text that says one says until when it holds, [`Clock`]) and the little it reads from
 //! outside its chat ([`Outside`]). Whatever is not known to be a change of one chat makes all of
-//! them anew ([`Scope::All`]). In tests each derive that keeps windows is compared with a whole one.
+//! them anew ([`Scope::All`]). A drag derives on every frame: looking for what changed builds nothing,
+//! what is remembered is written only when it is another. In tests each derive that keeps windows is compared with a whole one.
 
 use super::*;
 use clerse_protocol::AccountId;
 use std::cell::{Cell, RefCell};
+use std::collections::hash_map::Entry;
+use std::rc::Rc;
 
 /// The chats a derive makes the windows of anew.
 #[derive(Debug, Clone, PartialEq)]
@@ -96,26 +99,35 @@ impl Clock {
 }
 
 /// What a chat's windows read that is not in that chat.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Outside {
     project: Option<ProjectId>,
     front: Option<String>,
     question: usize,
     /// The model of each account's newest reply.
-    said_model: HashMap<AccountId, String>,
+    said_model: Vec<(AccountId, String)>,
 }
 
 impl Outside {
-    fn of(ctx: &Ctx) -> Self {
-        let model = ctx.model;
+    fn of(model: &Model) -> Self {
+        let said = said_models(model).into_iter();
         Outside {
             project: model.project,
             front: model.front_request().map(str::to_string),
             question: model.question_index(),
-            said_model: (ctx.said_model.iter())
-                .map(|(a, m)| (*a, m.to_string()))
-                .collect(),
+            said_model: said.map(|(a, m)| (a, m.to_string())).collect(),
         }
+    }
+
+    /// It is what [`Self::of`] would make now.
+    fn holds(&self, model: &Model) -> bool {
+        let said = || (model.nodes.iter().rev()).filter(|n| n.content.model.is_some());
+        let newest = |a: AccountId| said().find(|n| n.account_id == a)?.content.model.as_deref();
+        self.project == model.project
+            && self.front.as_deref() == model.front_request()
+            && self.question == model.question_index()
+            && (self.said_model.iter()).all(|(a, m)| newest(*a) == Some(m))
+            && said().all(|n| self.said_model.iter().any(|(a, _)| *a == n.account_id))
     }
 }
 
@@ -148,16 +160,48 @@ impl Made {
 }
 
 /// What a window was made of, besides the messages.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Basis {
-    /// The chat of the section it stands in.
-    section: NodeId,
     /// The messages it shows, as in [`Stretch`], by id.
     line: Vec<(NodeId, Vec<NodeId>, Option<NodeId>)>,
+    around: Around,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Around {
+    /// The chat of the section it stands in.
+    section: NodeId,
     /// [`Ctx::cut_from_branch`]: that is another chat.
     cut_from_branch: Option<bool>,
     /// The selected window says the mode of the keys.
     keys: Option<Mode>,
+}
+
+fn ids<'a>(s: &'a Stretch, nodes: &'a [Node]) -> impl Iterator<Item = NodeId> + 'a {
+    s.nodes.iter().map(|&i| nodes[i].id)
+}
+
+impl Basis {
+    fn of(line: &[Stretch], around: Around, nodes: &[Node]) -> Self {
+        let line = line.iter();
+        Basis {
+            line: line
+                .map(|s| (s.head, ids(s, nodes).collect(), s.instead_of))
+                .collect(),
+            around,
+        }
+    }
+
+    /// It is what [`Self::of`] would make of these.
+    fn holds(&self, line: &[Stretch], around: &Around, nodes: &[Node]) -> bool {
+        self.around == *around
+            && self.line.len() == line.len()
+            && (self.line.iter().zip(line)).all(|((head, shows, instead_of), s)| {
+                *head == s.head
+                    && *instead_of == s.instead_of
+                    && shows.iter().copied().eq(ids(s, nodes))
+            })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -166,6 +210,34 @@ struct Kept {
     basis: Basis,
     /// The times at which what it says of the time is right.
     holds: std::ops::Range<i64>,
+    /// The last derive had it.
+    shown: bool,
+}
+
+/// The threads of the open chats and those of the closed ones (`chat.canvas`).
+#[derive(Debug)]
+pub(super) struct Found {
+    pub(super) open: Threads,
+    pub(super) closed: Vec<Thread>,
+}
+
+impl Found {
+    fn new(nodes: &[Node]) -> Self {
+        let mut open = thread_map(nodes);
+        let heads = nodes.iter().filter(|n| n.content.off_canvas);
+        let heads: HashSet<NodeId> = heads.map(|n| n.id).collect();
+        // In tree order: what a head hangs off is in an earlier thread, of the same chat.
+        let mut off: HashSet<NodeId> = HashSet::new();
+        let (closed, list) = open.list.into_iter().partition(|t: &Thread| {
+            let closed = (t.from).map_or(heads.contains(&t.head), |from| off.contains(&from));
+            if closed {
+                off.extend(t.nodes.iter().map(|&i| nodes[i].id));
+            }
+            closed
+        });
+        open.list = list;
+        Found { open, closed }
+    }
 }
 
 /// The windows of the last derive.
@@ -173,7 +245,7 @@ struct Kept {
 pub struct Windows {
     kept: RefCell<(Option<Outside>, HashMap<WinId, Kept>)>,
     /// The threads, and the messages they were found in.
-    threads: RefCell<Option<(Vec<Shape>, Threads)>>,
+    threads: RefCell<Option<(Vec<Shape>, Rc<Found>)>>,
 }
 
 /// A cache says nothing about the state it is in.
@@ -189,34 +261,33 @@ pub(super) struct Making<'a> {
     outside: Outside,
     /// The chats (of sections) whose windows are made anew; `None`: all.
     touched: Option<HashSet<NodeId>>,
-    was: HashMap<WinId, Kept>,
-    now: HashMap<WinId, Kept>,
+    kept: HashMap<WinId, Kept>,
 }
 
 impl Windows {
-    /// [`thread_map`]: the last one, while no message came, went or moved.
-    pub(super) fn threads(&self, nodes: &[Node]) -> Threads {
+    /// The threads: the last ones, while no message came, went or moved.
+    pub(super) fn threads(&self, nodes: &[Node]) -> Rc<Found> {
         let shapes = || nodes.iter().map(Shape::of);
         let mut last = self.threads.borrow_mut();
         match &*last {
-            Some((of, threads)) if shapes().eq(of.iter().copied()) => threads.clone(),
+            Some((of, found)) if shapes().eq(of.iter().copied()) => found.clone(),
             _ => {
-                let threads = thread_map(nodes);
-                *last = Some((shapes().collect(), threads.clone()));
-                threads
+                let found = Rc::new(Found::new(nodes));
+                *last = Some((shapes().collect(), found.clone()));
+                found
             }
         }
     }
 
     pub(super) fn making(&self, ctx: &Ctx, touched: Option<HashSet<NodeId>>) -> Making<'_> {
-        let (outside, was) = self.kept.take();
-        let now = Outside::of(ctx);
+        let (outside, mut kept) = self.kept.take();
+        let same = outside.filter(|o| o.holds(ctx.model));
+        kept.values_mut().for_each(|k| k.shown = false);
         Making {
             cache: self,
-            touched: touched.filter(|_| outside.as_ref() == Some(&now)),
-            outside: now,
-            was,
-            now: HashMap::new(),
+            touched: touched.filter(|_| same.is_some()),
+            outside: same.unwrap_or_else(|| Outside::of(ctx.model)),
+            kept,
         }
     }
 }
@@ -234,38 +305,50 @@ impl Making<'_> {
             return thread_win(ctx, None).show(d);
         };
         let id = head as WinId;
+        let nodes = &ctx.model.nodes[..];
         let line = ctx.lines.get(&head).map_or(&[][..], Vec::as_slice);
-        let ids = |s: &Stretch| s.nodes.iter().map(|&i| ctx.model.nodes[i].id).collect();
-        let basis = Basis {
+        let around = Around {
             section,
-            line: (line.iter())
-                .map(|s| (s.head, ids(s), s.instead_of))
-                .collect(),
-            cut_from_branch: (ctx.index.get(&head))
-                .and_then(|&i| ctx.cut_from_branch(&ctx.model.nodes[i])),
+            cut_from_branch: (ctx.index.get(&head)).and_then(|&i| ctx.cut_from_branch(&nodes[i])),
             keys: (ctx.selected_win == Some(id)).then_some(ctx.model.mode),
         };
         let now = ctx.clock.now_ms();
-        let same = (self.touched.as_ref()).is_some_and(|t| !t.contains(&section));
-        let was =
-            (self.was.remove(&id)).filter(|k| same && k.holds.contains(&now) && k.basis == basis);
-        let kept = was.unwrap_or_else(|| {
+        let make = || {
             ctx.clock.take_until();
             let made = thread_win(ctx, Some(head));
-            Kept {
-                made,
-                basis,
-                holds: now..ctx.clock.take_until(),
+            (made, now..ctx.clock.take_until())
+        };
+        let kept = match self.kept.entry(id) {
+            Entry::Occupied(was) => {
+                let was = was.into_mut();
+                let untouched = (self.touched.as_ref()).is_some_and(|t| !t.contains(&section));
+                let same = was.basis.holds(line, &around, nodes);
+                if !(untouched && same && was.holds.contains(&now)) {
+                    (was.made, was.holds) = make();
+                }
+                if !same {
+                    was.basis = Basis::of(line, around, nodes);
+                }
+                was.shown = true;
+                was
             }
-        });
-        let win = kept.made.show(d);
-        self.now.insert(id, kept);
-        win
+            Entry::Vacant(new) => {
+                let (made, holds) = make();
+                new.insert(Kept {
+                    made,
+                    basis: Basis::of(line, around, nodes),
+                    holds,
+                    shown: true,
+                })
+            }
+        };
+        kept.made.show(d)
     }
 
     /// All are made: they are what the next derive has.
-    pub(super) fn done(self) {
-        self.cache.kept.replace((Some(self.outside), self.now));
+    pub(super) fn done(mut self) {
+        self.kept.retain(|_, k| k.shown);
+        self.cache.kept.replace((Some(self.outside), self.kept));
     }
 }
 
@@ -273,16 +356,19 @@ impl Making<'_> {
 #[cfg(test)]
 pub(crate) fn assert_whole(d: &Derived, model: &Model, ui: &UiState, now_ms: i64) {
     let work = WORK.get();
-    let ui = UiState {
-        windows: Default::default(),
-        ..ui.clone()
-    };
-    let whole = derive_scene(model, &ui, now_ms, &Scope::All);
+    // The app does none of this: it is not in what the performance gate counts.
+    crate::app::allocs::uncounted(|| {
+        let ui = UiState {
+            windows: Default::default(),
+            ..ui.clone()
+        };
+        let whole = derive_scene(model, &ui, now_ms, &Scope::All);
+        for (a, b) in d.scene.windows.iter().zip(&whole.scene.windows) {
+            assert_eq!(a, b, "a kept window is not what it would be now");
+        }
+        assert_eq!(*d, whole);
+    });
     WORK.set(work);
-    for (a, b) in d.scene.windows.iter().zip(&whole.scene.windows) {
-        assert_eq!(a, b, "a kept window is not what it would be now");
-    }
-    assert_eq!(*d, whole);
 }
 
 #[cfg(test)]
