@@ -34,25 +34,28 @@ impl Model {
     /// Put one more chip above the text box; the next turn carries it. A copy of one already
     /// there (same name and size) is not added.
     pub fn attach(&mut self, a: AttachmentInput) {
-        let name = a.name.clone();
-        match crate::chat::attach::push(&mut self.attachments, a) {
-            Ok(true) => self.status.clear(),
-            Ok(false) => self.status = format!("{name} is already attached"),
-            Err(e) => self.set_error(e),
+        if let Err(why) = self.add_chip(a) {
+            self.set_error(why);
         }
     }
 
-    /// A picked or dropped file as a chip; with `images_only`, a file that is not an image is
-    /// refused.
-    pub fn attach_path(&mut self, path: &std::path::Path, images_only: bool) {
+    fn add_chip(&mut self, a: AttachmentInput) -> Result<(), String> {
+        let name = a.name.clone();
+        match crate::chat::attach::push(&mut self.attachments, a)? {
+            true => self.status.clear(),
+            false => self.status = format!("{name} is already attached"),
+        }
+        Ok(())
+    }
+
+    /// A picked, dropped or pasted file as a chip, or why it is none; with `images_only`, a file
+    /// that is not an image is refused.
+    pub fn attach_path(&mut self, path: &std::path::Path, images_only: bool) -> Result<(), String> {
         if images_only && !crate::chat::attach::is_image(path) {
             let name = path.file_name().unwrap_or(path.as_os_str());
-            return self.set_error(format!("{}: not an image", name.to_string_lossy()));
+            return Err(format!("{}: not an image", name.to_string_lossy()));
         }
-        match crate::chat::attach::read_file(path) {
-            Ok(a) => self.attach(a),
-            Err(e) => self.set_error(e),
-        }
+        self.add_chip(crate::chat::attach::read_file(path)?)
     }
 
     pub fn remove_attachment(&mut self, i: usize) {

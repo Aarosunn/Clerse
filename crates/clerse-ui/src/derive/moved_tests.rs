@@ -136,6 +136,30 @@ fn a_moved_chats_texts_name_the_agent_that_answers_next() {
     assert_eq!(texts(&m), (Driver::Codex, "Claude".to_string()));
 }
 
+/// The line of a failed reply shows what its CLI said first; the tip has its last lines, where the
+/// cause often is.
+#[test]
+fn the_last_words_of_a_cli_are_in_the_tip_of_the_failed_line() {
+    let mut m = chat([1; 3]);
+    let warnings: String = (0..40).map(|i| format!("warning {i}\n")).collect();
+    m.nodes[5].status = NodeStatus::Error;
+    m.nodes[5].content.end = Some(clerse_protocol::EndReason::Crashed);
+    m.nodes[5].content.error = Some(format!(
+        "ended. stderr: {warnings}\nError:\tno space left\n"
+    ));
+    let Body::Thread { items, .. } = &window(&m, 1).body else {
+        panic!("a chat");
+    };
+    let (why, more) = (items.iter())
+        .find_map(|it| match it {
+            Item::Failed { why, more } => Some((why, more.as_deref().unwrap())),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(why, "Claude exited early \u{b7} ended. stderr: warning 0");
+    assert!(more.starts_with("warning 29\n") && more.ends_with("Error:    no space left"));
+}
+
 /// A reply that failed names the agent of its chat, and why, also when that starts with an empty line.
 #[test]
 fn a_failed_reply_says_whose_cli_failed() {
@@ -162,7 +186,12 @@ fn a_failed_reply_says_whose_cli_failed() {
         let Body::Thread { items, .. } = &window(&m, 1).body else {
             panic!("a chat");
         };
-        let failed = |it: &Item| matches!(it, Item::Failed(why) if *why == says);
+        let failed = |it: &Item| {
+            *it == Item::Failed {
+                why: says.clone(),
+                more: None,
+            }
+        };
         assert!(items.iter().any(failed), "{says}: {items:?}");
     }
 }

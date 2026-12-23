@@ -3,9 +3,9 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TextRun, Window, div,
-    prelude::FluentBuilder,
+    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, TextRun,
+    Window, div, prelude::FluentBuilder,
 };
 
 /// Assistant message: one flowing paragraph with inline code, built on `StyledText` runs so words
@@ -843,9 +843,18 @@ pub fn tool_row_warned(
 
 /// A failed turn's line (UX page `.terr`): read like a tool row, a 15 px alert, "Failed" in
 /// semibold pink, the reason, and the caller adds [`failed_retry`] after it. The page cuts the
-/// reason; its own is short. Here it is what a CLI said, so it goes on below.
-pub fn failed_row(size: f32, why: &str) -> Div {
+/// reason; its own is short. Here it is what a CLI said, so it goes on below, and `more` of it is the
+/// reason's tip (with an id for that).
+pub fn failed_row(size: f32, why: &str, more: Option<(ElementId, String)>) -> Div {
     let k = size / TOOL_ROW_TYPE;
+    let why = mono(size, TEXT_SECONDARY)
+        .debug_selector(|| "failed-why".into())
+        .flex_1()
+        .min_w_0()
+        .whitespace_normal()
+        .line_height(u(FAILED_WHY_LINE * k))
+        .py(u((FAILED_LINE_H - FAILED_WHY_LINE) / 2. * k))
+        .child(SharedString::from(why.to_string()));
     div()
         .w_full()
         .mt(u(2. * k))
@@ -866,16 +875,10 @@ pub fn failed_row(size: f32, why: &str) -> Div {
                 .child(icon(Icon::CircleAlert, u(15. * k), color(FAILED_ICON)))
                 .child("Failed"),
         )
-        .child(
-            mono(size, TEXT_SECONDARY)
-                .debug_selector(|| "failed-why".into())
-                .flex_1()
-                .min_w_0()
-                .whitespace_normal()
-                .line_height(u(FAILED_WHY_LINE * k))
-                .py(u((FAILED_LINE_H - FAILED_WHY_LINE) / 2. * k))
-                .child(SharedString::from(why.to_string())),
-        )
+        .child(match more {
+            Some((id, more)) => why.id(id).tooltip(text_tip(more)).into_any_element(),
+            None => why.into_any_element(),
+        })
 }
 
 /// The Retry button at the end of a [`failed_row`] (UX page `.terr button`).

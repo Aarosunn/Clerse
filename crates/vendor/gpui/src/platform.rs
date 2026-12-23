@@ -1541,6 +1541,8 @@ pub enum ClipboardEntry {
     String(ClipboardString),
     /// An image entry
     Image(Image),
+    /// Files, copied in a file manager
+    ExternalPaths(crate::ExternalPaths),
 }
 
 impl ClipboardItem {
@@ -1630,6 +1632,12 @@ impl From<String> for ClipboardEntry {
 impl From<Image> for ClipboardEntry {
     fn from(value: Image) -> Self {
         Self::Image(value)
+    }
+}
+
+impl From<Vec<ClipboardEntry>> for ClipboardItem {
+    fn from(entries: Vec<ClipboardEntry>) -> Self {
+        Self { entries }
     }
 }
 

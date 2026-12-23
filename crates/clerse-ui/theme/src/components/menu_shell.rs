@@ -448,11 +448,14 @@ pub fn menu_side_row_lead(
         .child(lead)
         .child(
             text(TYPE_BODY, label_color)
+                .debug_selector(|| "side-row-label".into())
                 .ml(u(13.))
+                .flex_1()
+                .min_w_0()
+                .truncate()
                 .opacity(fx.ink)
                 .child(sh(label)),
-        )
-        .child(div().flex_1());
+        );
     if let Some(fill) = lit.fill() {
         r = r.bg(color(fill));
     }
@@ -463,6 +466,9 @@ pub fn menu_side_row_lead(
             let grow = 1. + (crate::motion::COUNT_BUMP_SCALE - 1.) * fx.bump;
             mono(TYPE_META * grow, TEXT_HINT)
                 .text_color(color(TEXT_HINT).blend(color(ACCENT).opacity(fx.bump)))
+                .debug_selector(|| "side-row-count".into())
+                .flex_none()
+                .ml(u(8.))
                 .relative()
                 .top(u(1.5))
                 .opacity(fx.ink)
