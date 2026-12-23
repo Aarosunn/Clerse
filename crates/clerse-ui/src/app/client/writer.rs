@@ -211,6 +211,9 @@ impl<F: Fn(bool)> Watched<F> {
     }
 
     fn look(&mut self, wrote: usize) {
+        if hung_up(&self.stream) {
+            return;
+        }
         let unread = unread(&self.stream);
         if unread == 0 || unread < self.unread + wrote {
             self.since = Instant::now();
@@ -235,4 +238,17 @@ fn unread(stream: &UnixStream) -> usize {
     } else {
         0
     }
+}
+
+/// A closed peer's queue is freed by the kernel (`unix_release_sock`), so its unread count falls to 0
+/// as if it had read everything; `poll` reports `POLLHUP` for it (`unix_poll`).
+fn hung_up(stream: &UnixStream) -> bool {
+    let mut at = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: the call writes one `pollfd`, into `at`, and the descriptor is open while `stream` is.
+    let ready = unsafe { libc::poll(&mut at, 1, 0) };
+    ready == 1 && at.revents & (libc::POLLHUP | libc::POLLERR) != 0
 }
