@@ -54,7 +54,7 @@ use state::{RunningCommand, State};
 /// For the log and for errors.
 const NAME: &str = "codex";
 
-/// A model list longer than this many pages is cut.
+/// A list longer than this many pages is an error: what is on the next one would count as not there.
 const MAX_PAGES: usize = 20;
 
 /// What the status of an MCP server says when it is off. No recording has one that is, so these are
@@ -364,10 +364,10 @@ impl Shared {
             }
             params["cursor"] = take(&mut page, "nextCursor");
             if params["cursor"].is_null() {
-                break;
+                return Ok(all);
             }
         }
-        Ok(all)
+        Err(Error::TooLong { method })
     }
 
     /// Changes the settings of a thread; returns all of them as Codex then reports them.

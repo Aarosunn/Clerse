@@ -426,6 +426,21 @@ async fn a_codex_that_cannot_end_one_command_ends_all() {
     }
 }
 
+/// What is on a page that nobody read would count as gone.
+#[tokio::test]
+async fn a_list_without_an_end_is_an_error() {
+    let mut codex = play(Limits::default(), 8);
+    let connection = codex.connection.clone();
+    let page = json!({ "result": { "data": [], "nextCursor": "c" } });
+    let (listed, ()) = tokio::join!(connection.left_running("t"), async {
+        for _ in 0..MAX_PAGES {
+            let list = "thread/backgroundTerminals/list";
+            codex.serves(list, page.clone()).await;
+        }
+    });
+    assert!(matches!(listed, Err(Error::TooLong { .. })), "{listed:?}");
+}
+
 #[tokio::test]
 async fn the_chat_hears_of_commands_that_a_stop_did_not_end() {
     let list = "thread/backgroundTerminals/list";
