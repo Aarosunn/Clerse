@@ -237,6 +237,7 @@ fn the_folder_card_offers_to_start_anyway_or_not_now(cx: &mut TestAppContext) {
         prompt: "go".into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     };
     let get = Call::FolderGet {
         project_id: 1,

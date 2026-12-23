@@ -300,6 +300,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
             prompt: prompt.into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         },
         serde_json::to_value(&started).unwrap(),
     );

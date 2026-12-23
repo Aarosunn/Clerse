@@ -160,6 +160,7 @@ fn a_queue_whose_reply_still_runs_goes_on_waiting(cx: &mut TestAppContext) {
         prompt: "one\n\ntwo".into(),
         options: picked(),
         attachments: vec![],
+        goes_on: true,
     };
     assert_eq!(sent(&wb, cx), [send]);
 }
@@ -286,6 +287,7 @@ fn a_send_without_an_answer_is_there_or_back_in_the_box(cx: &mut TestAppContext)
         prompt: "go on".into(),
         options: TurnOptions::default(),
         attachments: vec![],
+        goes_on: true,
     };
     let mut nodes = chat(NodeStatus::Done);
     let mut arrived = said(4, Some(2), Role::User, "go on");
@@ -697,6 +699,7 @@ fn a_text_whose_message_comes_after_all_leaves_the_box(cx: &mut TestAppContext) 
         prompt: "go on".into(),
         options: TurnOptions::default(),
         attachments: vec![],
+        goes_on: true,
     };
     for (what, more, stays) in [
         (went_out(send.clone()), "", ""),

@@ -76,6 +76,7 @@ fn a_typed_answer_is_no_pick() {
         prompt: "my own words".into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     });
     assert_eq!(m.returned, [(2, "my own words".into())]);
 }

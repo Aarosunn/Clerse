@@ -7,8 +7,8 @@ use crate::features::attachments::check_attachments;
 use crate::features::mode;
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
-    AttachmentInput, Event, Node, NodeId, NodeStatus, PermissionMode, Project, Role, RpcError,
-    ShellId, TurnOptions, TurnStarted,
+    AttachmentInput, ErrorCode, Event, Node, NodeId, NodeStatus, PermissionMode, Project, Role,
+    RpcError, ShellId, TurnOptions, TurnStarted,
 };
 use std::sync::Arc;
 
@@ -61,6 +61,7 @@ pub fn start_turn(
     options: TurnOptions,
     attachments: Vec<AttachmentInput>,
     send_id: u64,
+    goes_on: bool,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
     if let Some(m) = &options.model {
@@ -75,6 +76,7 @@ pub fn start_turn(
         options,
         attachments: attachments.into_iter().zip(sizes).collect(),
         send_id: Some(send_id),
+        goes_on,
     };
     begin_turn(app, asked)
 }
@@ -98,6 +100,7 @@ pub(crate) fn start_branch_turn(
         options,
         attachments: vec![],
         send_id: None,
+        goes_on: false,
     };
     begin_turn(app, asked)
 }
@@ -117,6 +120,7 @@ pub(crate) fn start_shell_turn(
         options,
         attachments: vec![],
         send_id: None,
+        goes_on: false,
     };
     begin_turn(app, asked)
 }
@@ -142,6 +146,7 @@ pub fn resend_turn(
         options,
         attachments: vec![],
         send_id: Some(send_id),
+        goes_on: false,
     };
     begin_turn(app, asked)
 }
@@ -208,6 +213,7 @@ struct Request {
     options: TurnOptions,
     attachments: Vec<(AttachmentInput, u64)>,
     send_id: Option<u64>,
+    goes_on: bool,
 }
 
 fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
@@ -235,6 +241,7 @@ struct Place {
     head: Option<NodeId>,
     resend: bool,
     is_draft: bool,
+    goes_on: bool,
 }
 
 impl Place {
@@ -289,8 +296,16 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         head,
         resend,
         is_draft,
+        goes_on: asked.goes_on,
     };
     Ok((place, wrong))
+}
+
+fn is_followed(app: &App, id: NodeId) -> Result<bool, RpcError> {
+    let now = app.store.get_node(id).map_err(internal)?;
+    let sent = now.is_some_and(|n| n.role == Role::User && n.status != NodeStatus::Draft);
+    let path = app.store.window_path(id).map_err(internal)?;
+    Ok(sent || path.is_some_and(|p| !p.stands) || mode::has_continuation(&app.store, id)?)
 }
 
 /// One turn per window, a few windows at once (ADR 0008). What is read here nothing else can change
@@ -302,6 +317,12 @@ fn claim(
 ) -> Result<(TurnSlot, u32), RpcError> {
     let (slot, epoch) = {
         let _clear_order = app.clear_changes();
+        if place.goes_on && is_followed(app, place.target.id)? {
+            return Err(RpcError::new(
+                ErrorCode::WentOn,
+                "the chat went on after that message: send from its last reply",
+            ));
+        }
         if wrong.is_none()
             && !place.resend
             && !place.is_draft

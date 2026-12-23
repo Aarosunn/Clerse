@@ -87,6 +87,7 @@ fn insert_enter_sends_prompt_to_the_selected_windows_end() {
             prompt: "hi".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
     assert_eq!(m.mode, Mode::Insert);
@@ -107,6 +108,7 @@ fn an_answered_message_sends_from_its_reply_or_refuses() {
             prompt: "x".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
     press(&mut m, &["escape"]);
@@ -220,6 +222,7 @@ fn prompt_in_empty_project_creates_a_root_then_sends() {
             prompt: "hi".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
 }
@@ -251,6 +254,7 @@ fn a_turn_started_in_another_window_keeps_the_selection() {
         prompt: "held".into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     };
     let mut a = node(8, Some(7), Role::Assistant);
     a.status = NodeStatus::Streaming;

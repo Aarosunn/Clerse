@@ -67,8 +67,22 @@ pub struct Queue {
 pub struct Held {
     pub project: ProjectId,
     pub node: NodeId,
+    pub until: Until,
     pub paragraphs: Vec<Message>,
     pub after_stop: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Until {
+    ReplyEnds,
+    SendIsAnswered,
+    MoreIsHeard,
+}
+
+pub enum Next {
+    Wait,
+    Follow(NodeId),
+    GiveBack,
 }
 
 impl Held {
@@ -85,15 +99,53 @@ impl Queue {
         node: NodeId,
         message: impl Into<Message>,
     ) {
+        self.hold_until(win, project, (node, Until::ReplyEnds), message);
+    }
+
+    pub fn hold_until(
+        &mut self,
+        win: WinId,
+        project: ProjectId,
+        (node, until): (NodeId, Until),
+        message: impl Into<Message>,
+    ) {
         let held = self.held.entry(win).or_insert(Held {
             project,
             node,
+            until,
             paragraphs: vec![],
             after_stop: self.stopped.contains(&node),
         });
         let Message { text, files } = message.into();
         let text = text.trim().to_string();
         held.paragraphs.push(Message { text, files });
+    }
+
+    pub fn went_on(&mut self, win: WinId, project: ProjectId, node: NodeId, message: Message) {
+        let after = self.clear(win).map_or(vec![], |h| h.paragraphs);
+        for message in std::iter::once(message).chain(after) {
+            self.hold_until(win, project, (node, Until::MoreIsHeard), message);
+        }
+    }
+
+    pub fn waits(&self, win: WinId) -> Option<(NodeId, Until)> {
+        self.held.get(&win).map(|h| (h.node, h.until))
+    }
+
+    pub fn follow(&mut self, next: impl Fn(&Held) -> Next) -> Vec<(WinId, Message)> {
+        let mut back = vec![];
+        for (&win, held) in &mut self.held {
+            match next(held) {
+                Next::Wait => {}
+                Next::Follow(node) => {
+                    (held.node, held.until, held.after_stop) = (node, Until::ReplyEnds, false);
+                }
+                Next::GiveBack => back.push(win),
+            }
+        }
+        (back.into_iter())
+            .filter_map(|win| Some((win, self.take(win)?)))
+            .collect()
     }
 
     pub fn stop(&mut self, node: NodeId) -> Vec<(WinId, Message)> {
@@ -116,7 +168,7 @@ impl Queue {
             self.stopped.insert(held.node);
         }
         for message in held.paragraphs {
-            self.hold(win, held.project, held.node, message);
+            self.hold_until(win, held.project, (held.node, held.until), message);
         }
     }
 
@@ -186,6 +238,7 @@ impl Queue {
         known: impl Fn(ProjectId) -> bool,
     ) -> Vec<(WinId, NodeId, Message, bool)> {
         let wins: Vec<WinId> = (self.held.iter())
+            .filter(|(_, h)| h.until == Until::ReplyEnds)
             .filter(|(_, h)| match status(h.node) {
                 Some(s) => s != NodeStatus::Streaming,
                 None => known(h.project),

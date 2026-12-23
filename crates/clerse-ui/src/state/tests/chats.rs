@@ -855,6 +855,7 @@ fn answers_for_another_workspace_are_not_upserted() {
         prompt: "x".into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     };
     m.on_response(&send, Ok(json!({"user_node": u, "assistant_node": a})));
     assert!(m.index_of(10).is_none() && m.index_of(11).is_none());

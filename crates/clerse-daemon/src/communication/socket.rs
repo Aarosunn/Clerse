@@ -1112,8 +1112,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             prompt,
             options,
             attachments,
+            goes_on,
         } => {
-            let turn = start::start_turn(app, node_id, prompt, options, attachments, id)?;
+            let turn = start::start_turn(app, node_id, prompt, options, attachments, id, goes_on)?;
             sub.started.push(Started::Reply(turn.assistant_node.id));
             to_value(turn)
         }

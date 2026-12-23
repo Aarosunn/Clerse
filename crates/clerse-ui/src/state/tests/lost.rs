@@ -503,6 +503,7 @@ fn what_was_never_written_is_as_if_it_was_not_sent() {
             prompt: "hello".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         },
     ];
     go_out(&mut m, 1, &calls);
