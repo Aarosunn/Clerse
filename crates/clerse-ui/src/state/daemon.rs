@@ -152,14 +152,15 @@ impl Model {
         // The daemon re-sends pending permissions on the next events.subscribe.
         let unsent = self.menu.held_answers();
         for req in std::mem::take(&mut self.permissions) {
-            self.give_words_back(&req);
+            self.card_away(&req);
         }
         if let Some(unsent) = unsent {
             self.notice(format!("connection lost — not sent: {unsent}"));
         }
+        self.keep_answers_so_far();
         self.reset_question();
         self.picked_card = None;
-        self.answers_kept.clear();
+        (self.answers_kept).retain(|id, _| self.lost_answers.contains_key(id));
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
         self.leave_modal();
@@ -266,6 +267,7 @@ impl Model {
             )),
             None => self.on_send_failed(call),
         }
+        self.lost_answer_written(call);
     }
 
     /// Request `req` (`call`) still waited to be written when the connection ended: the daemon never
@@ -432,7 +434,10 @@ impl Model {
                 request_id,
                 message,
                 ..
-            } => self.not_answered(request_id, message.as_deref()),
+            } => {
+                self.keep_lost_answer(call);
+                self.not_answered(request_id, message.as_deref())
+            }
             // Asked again once the daemon is back.
             Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
             // The Hub's New that never got an answer: nothing to wait for.
@@ -586,6 +591,7 @@ impl Model {
         if ok {
             self.settle_lost_steps(call);
             self.tell_lost_clicks(call);
+            self.settle_lost_answers();
         }
         next.append(&mut self.view_calls);
         next
@@ -602,6 +608,7 @@ impl Model {
                 | Call::ViewList { .. }
                 | Call::AsideList { .. }
                 | Call::CollectionList {}
+                | Call::EventsSubscribe { .. }
         ) {
             return;
         }
@@ -1176,7 +1183,10 @@ impl Model {
                     let there = ids(&waiting);
                     // Their cards are gone: what was written for them goes to the chat's box.
                     let shown = ids(&self.permissions);
-                    let gone = |id: &String| !there.contains(id) && !shown.contains(id);
+                    let unsettled = &self.lost_answers;
+                    let gone = |id: &String| {
+                        !there.contains(id) && !shown.contains(id) && !unsettled.contains_key(id)
+                    };
                     let lost = self.lost_reasons.extract_if(|id, _| gone(id));
                     self.returned
                         .extend(lost.map(|(_, (node, words))| (node, words.into())));
@@ -1489,6 +1499,7 @@ impl Model {
                 if node.content.agent_id.is_some() =>
             {
                 self.agent_chats.upsert(node);
+                self.settle_lost_answers();
             }
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {
@@ -1511,6 +1522,7 @@ impl Model {
                     }
                     self.keep_plan(&node);
                     self.upsert(node);
+                    self.settle_lost_answers();
                     self.first_mode_moves();
                     // `/clear` closed the branch the selection was in (it stood in place at a
                     // counter): the cleared window has it, as nothing in a closed chat can.
