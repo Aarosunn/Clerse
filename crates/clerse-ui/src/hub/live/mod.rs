@@ -81,7 +81,7 @@ pub use settings::{
     SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
 };
 use sidebar::*;
-pub use sidebar::{collection_deleted, collection_refused};
+pub use sidebar::{collection_deleted, collection_refused, name_refused};
 pub use ui::*;
 use waiting::*;
 pub use waiting::{open_waiting, request_left, timed_out};
@@ -271,6 +271,9 @@ pub struct MenuState {
     pub filter: Option<String>,
     /// Deny-reason, model, collection-name or account-name text.
     pub text: String,
+    /// The name of a new collection that the daemon refused while nothing could show it: for the
+    /// field when it opens next.
+    pub name_back: Option<String>,
     /// What was typed for a request that left, and the message that asked ([`Editing::Spill`]).
     pub spill: Option<(clerse_protocol::NodeId, String)>,
     /// The sidebar shows icons only (`[`, the chevron). A UI pref: persisted by the caller.

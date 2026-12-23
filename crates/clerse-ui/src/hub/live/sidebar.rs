@@ -201,15 +201,29 @@ pub(super) fn open_field(st: &mut MenuState) {
     }
     if st.editing != Editing::Collection {
         st.editing = Editing::Collection;
-        st.text.clear();
+        st.text = st.name_back.take().unwrap_or_default();
     }
 }
 
-/// Enter in the name field: add the collection, last. Nothing is sent for an empty name or one
-/// the list already has (menu.js `addCollection`); the daemon's own refusals are quiet too.
+/// The daemon refused `name` for a new collection (the toast says why): its field opens again with
+/// it, now if the Hub's list `shows` and no other field has the keys.
+pub fn name_refused(st: &mut MenuState, name: &str, shows: bool) {
+    st.name_back = Some(name.into());
+    if shows && st.layer == Layer::None && st.editing == Editing::None {
+        open_field(st);
+    }
+}
+
+/// Enter in the name field: add the collection, last. Nothing is sent for an empty name, nor for
+/// one the list already has: that one stays in its field, and the toast says why.
 pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
     let name = std::mem::take(&mut st.text).trim().to_string();
-    if name.is_empty() || live.collections.iter().any(|c| c.name == name) {
+    if name.is_empty() {
+        return None;
+    }
+    if live.collections.iter().any(|c| c.name == name) {
+        st.say("A collection already has that name");
+        name_refused(st, &name, true);
         return None;
     }
     Some(Action::Send(Call::CollectionAdd { name }))

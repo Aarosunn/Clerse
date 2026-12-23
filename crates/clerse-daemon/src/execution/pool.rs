@@ -69,7 +69,7 @@ struct Idle {
     /// The sessions of that process, those with a turn too.
     users: Option<Users>,
     busy: Busy,
-    /// An agent works in it that only its driver knows of.
+    /// See [`agents_need`].
     agents: Arc<AtomicBool>,
     /// No turn goes on in it: it ends once nothing runs in it any more.
     retired: bool,
@@ -435,7 +435,7 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
     let id = app.live.next_id.fetch_add(1, Ordering::Relaxed);
     let (give_back, asked) = oneshot::channel();
     let (questions, to_ask) = mpsc::unbounded_channel();
-    let agents = Arc::new(AtomicBool::new(live.session.agents_open()));
+    let agents = Arc::new(AtomicBool::new(agents_need(&live)));
     {
         let mut idle = app.live.idle();
         idle.push(Idle {
@@ -466,6 +466,11 @@ pub(crate) fn park(app: &Arc<App>, whose: Parked, live: Live) -> u64 {
     }
     app.live.trim(app);
     id
+}
+
+/// An agent works in it that its driver knows of, or the CLI is about to tell what one has found.
+fn agents_need(live: &Live) -> bool {
+    live.woken.is_some() || live.session.agents_open()
 }
 
 /// Gives a parked session to the turn that asked for it.
@@ -501,7 +506,7 @@ async fn watch(
     let mut ends_by = None;
     let mut worked = false;
     loop {
-        has_agents.store(live.session.agents_open(), Ordering::Relaxed);
+        has_agents.store(agents_need(&live), Ordering::Relaxed);
         let works = busy.is() || has_agents.load(Ordering::Relaxed);
         if worked && !works {
             if app.live.is_retired(id) {
