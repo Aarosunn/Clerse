@@ -744,20 +744,15 @@ def scenario_20_errors(h: DaemonHarness) -> str:
 
     def on_ev(ev: dict[str, Any]) -> None:
         nonlocal cancelled_sent
-        if not cancelled_sent and ev.get("event") in ("assistant_delta", "node_created"):
-            if ev.get("event") == "assistant_delta" and ev.get("node_id") == aa:
-                cancelled_sent = True
-                c.call("turn.cancel", {"node_id": root_a})
+        if not cancelled_sent and ev.get("event") == "assistant_delta" and ev.get("node_id") == aa:
+            cancelled_sent = True
+            c.call("turn.cancel", {"node_id": root_a})
 
-    # Fallback: if no delta in 8s, cancel anyway
     deadline = time.monotonic() + 30.0
     na = None
     while time.monotonic() < deadline:
         ev = c.next_event(1.0)
         if ev is None:
-            if not cancelled_sent:
-                cancelled_sent = True
-                c.call("turn.cancel", {"node_id": root_a})
             continue
         on_ev(ev)
         if ev.get("event") == "node_updated":
@@ -765,6 +760,7 @@ def scenario_20_errors(h: DaemonHarness) -> str:
             if node["id"] == aa and node["status"] != "streaming":
                 na = node
                 break
+    assert cancelled_sent, f"no text came within 30 s, so nothing was stopped in mid-stream: {na}"
     assert na is not None and na["status"] == "error", f"expected cancelled error node, got {na}"
     assert na["content"].get("end") == "cancelled", f"expected end=cancelled, got {na['content']}"
 
@@ -1277,9 +1273,13 @@ def main() -> int:
     selected = SCENARIOS
     if args.scenarios:
         want = set(args.scenarios)
+        if unknown := want - {s[0] for s in SCENARIOS}:
+            ap.error(f"no scenario {', '.join(map(str, sorted(unknown)))}")
         selected = [s for s in SCENARIOS if s[0] in want]
     elif args.from_num is not None:
         selected = [s for s in SCENARIOS if s[0] >= args.from_num]
+        if not selected:
+            ap.error(f"no scenario from {args.from_num} on")
 
     daemon_bin, _ = find_binaries()
     print(f"Using daemon: {daemon_bin}")
@@ -1388,7 +1388,11 @@ def main() -> int:
         f"\nSummary: PASS={passed} FAIL={failed} NOT_RUN={not_run} "
         f"processes={count_real_processes()}/{MAX_PROCESS_BUDGET} total_stdout_usd=${total_all:.6f}"
     )
-    return 0 if failed == 0 else 1
+    # Of this run alone: what the file still holds of earlier ones says nothing of it.
+    bad = [s[0] for s in selected if saved.get(str(s[0]), {}).get("status") != "PASS"]
+    if bad:
+        print(f"Of the {len(selected)} scenarios of this run, not passed: {', '.join(map(str, bad))}")
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":
