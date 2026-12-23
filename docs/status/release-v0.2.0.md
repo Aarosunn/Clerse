@@ -22,6 +22,7 @@
 
 ## Known limits
 - **Your data from v0.1.0 is not taken over.** v0.2.0 starts empty; the old file is left as it is.
+- Undo (`u`) takes back the branch you made last with all its answers. `ctrl-r` brings it back, but only until your next action.
 - Undo brings chats and messages back, not files. Chats of one folder edit the same files: use git.
 - Stop also ends the chat's agents. Background commands end when the daemon stops or you press "Restart now".
 - An answer given in the Hub's Waiting list is sent after 5 seconds; quitting sooner drops it.
