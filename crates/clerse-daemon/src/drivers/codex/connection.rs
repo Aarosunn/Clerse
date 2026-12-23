@@ -39,6 +39,7 @@ use crate::drivers::rpc::link::{Link, Running, start};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, oneshot, watch};
@@ -86,6 +87,8 @@ struct Shared {
     /// Commands that had to end were ended, or could not be.
     commands_ended: Notify,
     windows: watch::Sender<Vec<LimitWindow>>,
+    /// Somebody has [`Connection::limits`].
+    limits_given: AtomicBool,
     /// Done when the log says that Codex does not tell which folders it trusts.
     unchecked: Once,
     /// A chat can be dropped where there is none.
@@ -308,9 +311,11 @@ impl Connection {
     }
 
     /// The account's usage windows, kept up to date by Codex during turns. Empty: not known yet.
-    #[cfg(test)]
-    pub fn limits(&self) -> watch::Receiver<Vec<LimitWindow>> {
-        self.shared.windows.subscribe()
+    /// Only for the first who asks, because all chats of the process have the same. Does not keep the
+    /// process: there are no changes any more once that has ended.
+    pub fn limits(&self) -> Option<watch::Receiver<Vec<LimitWindow>>> {
+        let given = self.shared.limits_given.swap(true, Ordering::Relaxed);
+        (!given).then(|| self.shared.windows.subscribe())
     }
 
     async fn request(&self, method: &'static str, params: Value) -> Result<Value, Error> {
@@ -339,6 +344,7 @@ impl ThreadEvents {
 }
 
 impl Drop for ThreadEvents {
+            limits_given: AtomicBool::new(false),
     fn drop(&mut self) {
         let mine = |slot: &Slot<Routed>| slot.belongs_to(&self.messages);
         self.shared.forget_thread(mine);

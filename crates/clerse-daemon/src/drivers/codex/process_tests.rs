@@ -141,6 +141,11 @@ fn text(events: &[Event]) -> String {
 async fn turns_asks_and_answers_go_through_a_process() {
     let fake = Fake::new("approvals-edit", &[]);
     let connection = fake.open(Limits::default()).await;
+    let limits = connection.limits().unwrap();
+    assert!(
+        connection.limits().is_none(),
+        "one follows them, for all chats"
+    );
     let (opened, mut session) = Session::open(&connection, &NEW, &options()).await.unwrap();
     assert_eq!(opened.access, Some(Access::Auto));
     let mut said = Vec::new();
@@ -152,8 +157,7 @@ async fn turns_asks_and_answers_go_through_a_process() {
         said.push(text(&turn(&connection, &mut session, answers).await));
     }
     assert_eq!(said, ["PINEAPPLE", "notes.txt", "done", "Refused."]);
-    let windows = connection.limits().borrow().clone();
-    assert_eq!(windows.len(), 2, "pushed during the turns");
+    assert_eq!(limits.borrow().len(), 2, "pushed during the turns");
 
     drop(session);
     Arc::into_inner(connection).unwrap().close().await;

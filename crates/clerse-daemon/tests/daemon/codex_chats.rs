@@ -238,6 +238,21 @@ async fn bypass_does_not_cross_to_another_cli() {
     assert_eq!(mode.await["mode"], "auto");
 }
 
+/// Codex says during a turn what is used up: that is kept, although nobody has asked.
+#[tokio::test]
+async fn the_limits_that_codex_reports_during_a_turn_are_kept() {
+    let mut chat = chat(&script(&[START, SAYS_PINEAPPLE])).await;
+    chat.start().await;
+    let told = |e: &Event| matches!(e, Event::UsageUpdated { .. });
+    let Event::UsageUpdated { usage } = chat.c.wait_event(told).await else {
+        unreachable!()
+    };
+    assert_eq!((usage.account_id, usage.windows.len()), (chat.account, 2));
+    assert!(!chat.log().contains("account/rateLimits/read"));
+    let kept = chat.c.call("usage.limits", json!({})).await;
+    assert_eq!(kept[0]["account_id"], chat.account);
+}
+
 #[tokio::test]
 async fn a_codex_turn_is_stored() {
     let mut script = script(&[START, LISTS_FILES, EDITS_A_FILE]);
