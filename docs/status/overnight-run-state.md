@@ -391,6 +391,8 @@ Status: todo, build (lane), review, merged (commit), blocked. A row is merged on
 
 - 09:51 (23 Dec): **the owner is happy with the speed (the 10x goals were only there to keep the work going): no more speed work. The whole run is paused** until they give their updates; helpers stop at the next good spot, nothing new starts, no merge. The hourly speed review is off (cron e42780fa deleted). Main is e225d5ef, version 0.2.0. claude2: 5-hour limit used up until 13:20.
 
+- 09:59 (23 Dec): **the owner marks feel as done for this run**, speed is done too. Left: reliability (five fixes of v020-KNOWN to merge, four findings of Codex review 8, last tests on the release build), a last cleanup pass over what was merged after 08:47, the feature map, the package, the report. Still paused, waiting for the owner's updates.
+
 ## Facts that later rows need
 - After F1: P5 filters `node_created` / `node_updated` on `content.agent_id` (only `node.list` hides agents' chats), rereads `agent.list` after a /clear
   detach; nothing writes `child_node_id` or `stuck` yet. P6: a parked process is still killed when one of its shells ends, with its other shells;
