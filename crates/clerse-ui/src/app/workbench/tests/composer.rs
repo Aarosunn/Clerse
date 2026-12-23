@@ -72,6 +72,8 @@ fn the_model_picker_opens_by_click_and_key_and_owns_the_keys(cx: &mut TestAppCon
     draw(cx);
     let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
     let panel = cx.debug_bounds("picker-panel").unwrap();
+    let rule = cx.debug_bounds("picker-rule").unwrap();
+    assert!(rule.size.width > panel.size.width / 4., "{rule:?}");
     let foot = cx.debug_bounds("composer-box").unwrap().bottom() - panel.bottom();
     assert!(
         (f32::from(foot) / zoom - 48.).abs() < 1.5,

@@ -83,6 +83,66 @@ impl Default for PathBuilder {
     }
 }
 
+/// Clerse: the triangles that fill an outline of straight lines, by the numbers of its points. They still fill it
+/// when its points have moved a little, and finding them is most of what a filled path costs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Triangles(Vec<[u32; 3]>);
+
+impl Triangles {
+    /// `None` where lines of the outline cross, or some of its points are one to the tessellator: triangles would be
+    /// missing once those move apart.
+    pub fn of(outline: &[Point<Pixels>]) -> Option<Self> {
+        let points: Vec<_> = outline.iter().map(|p| (*p).into()).collect();
+        let mut path = lyon::path::Path::builder();
+        path.add_polygon(Polygon {
+            points: &points,
+            closed: true,
+        });
+        let path = path.build();
+        let mut buf: VertexBuffers<Option<u32>, u16> = VertexBuffers::new();
+        let number = |vertex: FillVertex| vertex.as_endpoint_id().map(|id| id.0);
+        FillTessellator::new()
+            .tessellate_with_ids(
+                path.id_iter(),
+                &path,
+                None,
+                &FillOptions::default(),
+                &mut BuffersBuilder::new(&mut buf, number),
+            )
+            .ok()?;
+        if buf.indices.len() / 3 + 2 != outline.len() {
+            return None;
+        }
+        (buf.indices.chunks_exact(3))
+            .map(|corners| {
+                let mut numbers = [0; 3];
+                for (number, corner) in numbers.iter_mut().zip(corners) {
+                    *number = buf.vertices[*corner as usize]?;
+                }
+                if turn(numbers.map(|n| outline[n as usize])) < 0. {
+                    numbers.swap(1, 2);
+                }
+                Some(numbers)
+            })
+            .collect::<Option<_>>()
+            .map(Self)
+    }
+
+    /// `None` if one of them has turned over: together they are another shape than `outline` then.
+    pub fn fill(&self, outline: &[Point<Pixels>]) -> Option<Path<Pixels>> {
+        Path::of_triangles(self.0.iter().map(|numbers| {
+            let corners = numbers.map(|n| outline[n as usize]);
+            (turn(corners) >= 0.).then_some(corners)
+        }))
+    }
+}
+
+/// Twice the area of a triangle, negative if its corners go round the other way.
+fn turn([a, b, c]: [Point<Pixels>; 3]) -> f32 {
+    let (ab, ac) = (b - a, c - a);
+    ab.x.0 * ac.y.0 - ab.y.0 * ac.x.0
+}
+
 impl PathBuilder {
     /// Creates a new [`PathBuilder`] to build a Stroke path.
     pub fn stroke(width: Pixels) -> Self {
@@ -343,5 +403,36 @@ impl PathBuilder {
         }
 
         path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outline(points: &[[f32; 2]]) -> Vec<Point<Pixels>> {
+        points.iter().map(|p| point(px(p[0]), px(p[1]))).collect()
+    }
+
+    fn area(path: &Path<Pixels>) -> f32 {
+        let corners: Vec<_> = path.corners().collect();
+        corners.chunks_exact(3).map(|t| turn([t[0], t[1], t[2]]).abs() / 2.).sum()
+    }
+
+    #[test]
+    fn the_triangles_of_an_outline_fill_it_until_one_turns_over() {
+        // An L, and the same with its inner corner pulled out and past its end.
+        let l = [[0., 0.], [8., 0.], [8., 3.], [3., 3.], [3., 8.], [0., 8.]];
+        let (mut moved, mut over) = (l, l);
+        moved[3] = [4., 4.];
+        over[3] = [-1., -1.];
+        let triangles = Triangles::of(&outline(&l)).unwrap();
+        assert_eq!(area(&triangles.fill(&outline(&l)).unwrap()), 39.);
+        assert_eq!(area(&triangles.fill(&outline(&moved)).unwrap()), 44.);
+        assert!(triangles.fill(&outline(&over)).is_none());
+        for (crossed, or_one_point) in [([4., 0.], [0., 4.]), ([8., 8.], [8., 8.])] {
+            let points = [[0., 0.], [4., 4.], crossed, or_one_point];
+            assert!(Triangles::of(&outline(&points)).is_none());
+        }
     }
 }
