@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::derive::TitleKey;
+use crate::state::unsent::{Made, Named};
 use crate::undo::Local;
 
 /// The longest name (the page's `maxLength`; the daemon refuses longer chat titles). The field
@@ -100,6 +101,7 @@ impl Workbench {
                 t.finish_rename(Some(e.0.clone()), w, cx)
             }),
             cx.on_blur(&focus, window, |t, w, cx| t.save_rename(w, cx)),
+            cx.observe(&input, |t, _, _| t.kept.changed = true),
         ];
         window.focus(&focus);
         self.renaming = Some(RenameField {
@@ -189,7 +191,7 @@ impl Workbench {
             match key {
                 // A progress tab's field adds an item; it names nothing.
                 TitleKey::Step(v) => {
-                    let calls = crate::viewer::add_item(&l.model, v, &t);
+                    let calls = crate::viewer::add_item(&mut l.model, v, &t);
                     l.send_all(calls);
                 }
                 TitleKey::ViewsWindow(root, window) => {
@@ -221,6 +223,56 @@ impl Workbench {
             self.focus.clone()
         });
     }
+}
+
+impl RenameField {
+    /// What an app that ends now leaves of it: leaving the field would save that.
+    pub(crate) fn typed(&self, m: &Model, cx: &App) -> Option<(Option<NodeId>, Named, String)> {
+        let text = self.input.read(cx).content.to_string();
+        self.r.clone().finish(Some(&text))?;
+        let card = |id| (m.views.iter()).find(|v| v.id == id).map(Made::from);
+        let (node, of) = match &self.key {
+            TitleKey::Chat(root) => {
+                let tab = self.at == FieldAt::Window;
+                (Some(*root), Named::Chat { tab })
+            }
+            TitleKey::Branch(head) => (Some(*head), Named::Branch),
+            TitleKey::ViewsWindow(root, window) => (Some(*root), Named::Views { window: *window }),
+            TitleKey::Card(v) => (None, Named::Card { view: card(*v)? }),
+            TitleKey::Step(v) => (None, Named::Step { view: card(*v)? }),
+            // Its name is not kept over the end of the app.
+            TitleKey::File(_) => return None,
+        };
+        Some((node, of, text))
+    }
+}
+
+/// The app ended while a field held `text`; `node`: the chat or branch of the field.
+pub(super) fn save_typed(l: &mut Live, node: Option<NodeId>, of: Named, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    let calls = match (of, node) {
+        (Named::Card { view }, _) if l.model.card(view).is_some() => {
+            crate::viewer::place::rename(&mut l.model, view.id, text)
+        }
+        (Named::Step { view }, _) if l.model.card(view).is_some() => {
+            crate::viewer::add_item(&mut l.model, view.id, text)
+        }
+        (Named::Chat { tab: true }, Some(root)) => {
+            return name_chat(l, root, FieldAt::Window, clean(text));
+        }
+        (Named::Chat { tab: false }, Some(root)) => {
+            return name_chat(l, root, FieldAt::Crumb, clean(text));
+        }
+        (Named::Branch, Some(head)) => return name_branch(l, head, clean(text)),
+        (Named::Views { window }, Some(root)) => {
+            return crate::views::window::rename(l, root, window, text.into());
+        }
+        _ => return,
+    };
+    l.send_all(calls);
 }
 
 fn clean(name: &str) -> String {

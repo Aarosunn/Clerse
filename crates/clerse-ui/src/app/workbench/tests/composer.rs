@@ -367,7 +367,11 @@ fn in_mode(
     cx: &mut VisualTestContext,
     mode: clerse_protocol::PermissionMode,
 ) {
-    let is = Event::ChatModeUpdated { node_id: 1, mode };
+    let is = Event::ChatModeUpdated {
+        node_id: 1,
+        mode,
+        bypass_cli: None,
+    };
     incoming(wb, cx, Incoming::msg(ServerMsg::event(is)));
     sent(wb, cx);
 }
@@ -995,6 +999,7 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
         Incoming::msg(ServerMsg::event(Event::ChatModeUpdated {
             node_id: head,
             mode: P::Bypass,
+            bypass_cli: None,
         })),
     );
     assert_eq!(mode_of(&wb, cx), Some(P::Bypass));
@@ -1012,7 +1017,8 @@ fn the_head_pill_shows_the_stored_mode_and_a_click_asks_for_the_next(cx: &mut Te
                 &set,
                 Ok(serde_json::json!(ChatMode {
                     node_id: head,
-                    mode: P::Auto
+                    mode: P::Auto,
+                    bypass_cli: None
                 })),
             );
             l.dirty = true;
@@ -1372,6 +1378,7 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         Incoming::msg(ServerMsg::event(Event::ChatModeUpdated {
             node_id: 1,
             mode: P::Bypass,
+            bypass_cli: None,
         })),
     );
     assert_eq!(mode_of(cx), Some(P::Bypass));
@@ -1379,7 +1386,8 @@ fn mode_and_clear_follow_the_head_the_daemons_answer_names(cx: &mut TestAppConte
         Call::ChatGetMode { node_id: 4 },
         json!(ChatMode {
             node_id: 3,
-            mode: P::Auto
+            mode: P::Auto,
+            bypass_cli: None
         }),
         cx,
     );
@@ -1701,7 +1709,8 @@ fn the_mode_picked_in_an_empty_project_is_its_first_chats(cx: &mut TestAppContex
     assert_eq!(sent(&wb, cx), vec![set.clone()], "set again first");
     let done = json!(clerse_protocol::ChatMode {
         node_id: 5,
-        mode: P::Bypass
+        mode: P::Bypass,
+        bypass_cli: None
     });
     let next = answer(cx, set, Ok(done));
     assert!(
@@ -2176,4 +2185,47 @@ fn the_model_name_stays_where_it_is_while_its_picker_is_open(cx: &mut TestAppCon
         wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
         assert_eq!(place(cx), closed, "account {account}");
     }
+}
+
+/// Another app has this chat in Bypass for Codex. A turn from here runs on Claude, in Auto, and the
+/// pill says so; a click picks Bypass for Claude.
+#[gpui::test]
+fn a_bypass_for_another_cli_is_none_here(cx: &mut TestAppContext) {
+    use clerse_protocol::{Driver, PermissionMode as P};
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    draw(cx);
+    let shown = |cx: &mut VisualTestContext, cli| {
+        let is = Event::ChatModeUpdated {
+            node_id: 1,
+            mode: P::Bypass,
+            bypass_cli: Some(cli),
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(is)));
+        draw(cx);
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows[&1].read(cx);
+            assert_eq!(w.win.mode.unwrap().0, P::Bypass);
+            match w.modes.unwrap().not_its_bypass {
+                true => P::Auto,
+                false => P::Bypass,
+            }
+        })
+    };
+    assert_eq!(shown(cx, Driver::Claude), P::Bypass);
+    assert_eq!(shown(cx, Driver::Codex), P::Auto);
+    sent(&wb, cx);
+    click_on(cx, "win-mode-frame-1");
+    let picks = sent(&wb, cx);
+    assert!(
+        matches!(
+            picks[..],
+            [Call::ChatSetMode {
+                mode: P::Bypass,
+                account_id: Some(1),
+                ..
+            }]
+        ),
+        "{picks:?}"
+    );
 }

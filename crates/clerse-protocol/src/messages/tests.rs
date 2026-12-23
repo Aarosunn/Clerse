@@ -97,7 +97,11 @@ fn chat_mode_rpc_and_event_round_trip() {
         let call = json!({"method": "chat.set_mode", "params": params});
         assert_eq!(serde_json::from_value::<Call>(call).unwrap(), set(Some(4)));
 
-        let ev = Event::ChatModeUpdated { node_id: 42, mode };
+        let ev = Event::ChatModeUpdated {
+            node_id: 42,
+            mode,
+            bypass_cli: None,
+        };
         let ev_val: Value = serde_json::from_str(&encode(&ev)).unwrap();
         assert_eq!(
             ev_val,
@@ -117,6 +121,7 @@ fn chat_mode_rpc_and_event_round_trip() {
     let resp = ChatMode {
         node_id: 42,
         mode: PermissionMode::Bypass,
+        bypass_cli: None,
     };
     let v = serde_json::to_value(&resp).unwrap();
     assert_eq!(v, json!({"node_id": 42, "mode": "bypass"}));
@@ -131,7 +136,11 @@ fn chat_mode_rpc_and_event_round_trip() {
         let mode = PermissionMode::Auto;
         assert_eq!(
             serde_json::from_value::<Event>(said).unwrap(),
-            Event::ChatModeUpdated { node_id: 42, mode }
+            Event::ChatModeUpdated {
+                node_id: 42,
+                mode,
+                bypass_cli: None
+            }
         );
     }
     for bad in ["ask", "plan", "bypassPermissions", "acceptEdits", "dontAsk"] {

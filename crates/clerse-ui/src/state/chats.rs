@@ -146,7 +146,11 @@ impl Model {
             .into();
             return vec![];
         };
-        let e = e.clone();
+        let mut e = e.clone();
+        match back {
+            true => self.onto_cards_now(&mut e.undo, &e.redo),
+            false => self.onto_cards_now(&mut e.redo, &e.undo),
+        }
         let (word, calls) = if let Some(p) = &e.placements {
             let mut calls = self.placements_step(p, back);
             let (word, mut views) = if back {
@@ -743,6 +747,33 @@ impl Model {
             .unzip()
     }
 
+    /// `step` changes on a card only what it was about: `from`, the other direction, tells what that
+    /// was. Everything else, the text above all, is as it is now.
+    fn onto_cards_now(&self, step: &mut [Call], from: &[Call]) {
+        let item_for = |id| {
+            from.iter().find_map(|c| match c {
+                Call::ViewUpdate {
+                    view_id,
+                    item: Some(item),
+                    ..
+                } if *view_id == id => Some(item),
+                _ => None,
+            })
+        };
+        for c in step {
+            if let Call::ViewUpdate {
+                view_id,
+                item: Some(to),
+                ..
+            } = c
+                && let Some(from) = item_for(*view_id)
+                && let Some(v) = self.views.iter().find(|v| v.id == *view_id)
+            {
+                *to = crate::undo::merge_item(&v.item, from, to);
+            }
+        }
+    }
+
     /// What `calls` (`view.update`s) make of the Views' states, places and links, before the
     /// answers.
     fn show_views(&mut self, calls: &[Call]) {
@@ -1084,6 +1115,7 @@ impl Model {
     }
 
     pub(super) fn upsert_view(&mut self, v: clerse_protocol::View) {
+        let v = self.with_ours(v);
         if Some(v.project_id) != self.project {
             return;
         }

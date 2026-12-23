@@ -3,6 +3,12 @@
 use super::*;
 use std::path::Path;
 
+/// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
+fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
+    let own = |q: Question| own_words_to(&q, answers.get(&q.question)?);
+    questions(req).into_iter().filter_map(own).collect()
+}
+
 impl Model {
     /// Handle one key press; returns the calls to send to the daemon.
     pub fn key(&mut self, key: &str) -> Vec<Call> {
@@ -530,6 +536,7 @@ impl Model {
     }
 
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
+        self.front_moved();
         // Declining must work whatever the question data looks like.
         if matches!(key, "n" | "escape") {
             self.status.clear();
@@ -646,6 +653,7 @@ impl Model {
     /// there by now: the words were not meant for that.
     pub fn answer_in_words(&mut self, id: &str, at: usize, text: &str) -> Vec<Call> {
         let words = text.trim();
+        self.front_moved();
         let req = self.front().filter(|r| r.request_id == id).cloned();
         let Some(req) = req.filter(|_| !words.is_empty() && at == self.answers.len()) else {
             return vec![];
@@ -732,18 +740,12 @@ impl Model {
         let front = self.front_request() == Some(id);
         let words = match message {
             Some(m) => m.clone(),
-            None if front && *decision == Decision::Allow => self.own_answers(req).join("\n\n"),
+            None if front && *decision == Decision::Allow => {
+                own_words_in(&self.answers, req).join("\n\n")
+            }
             None => String::new(),
         };
         self.sent_words.insert(id.clone(), (req.node_id, words));
-    }
-
-    /// The answers so far to the questions of `req`, the front request, that are the user's own
-    /// words.
-    fn own_answers(&self, req: &PermissionRequest) -> Vec<String> {
-        let own = |q: Question| own_words_in(&q, self.answers.get(&q.question)?);
-        let said = questions(req).into_iter().filter_map(own);
-        said.chain(self.ticked.words.clone()).collect()
     }
 
     /// The card of `req` is gone, whoever took it away: what the user wrote for it, and what did not
@@ -753,8 +755,14 @@ impl Model {
         let mut words: Vec<String> = vec![];
         words.extend(self.lost_reasons.remove(id).map(|w| w.1));
         // Of an answer that is on its way the daemon says what became of it.
-        if was_front && !self.sent_words.contains_key(id) {
-            words.extend(self.own_answers(req));
+        let kept = self.answers_kept.remove(id);
+        if !self.sent_words.contains_key(id) {
+            let kept = kept.as_ref().map(|(_, answers, ticked)| (answers, ticked));
+            let so_far = kept.or(was_front.then_some((&self.answers, &self.ticked)));
+            if let Some((answers, ticked)) = so_far {
+                words.extend(own_words_in(answers, req));
+                words.extend(ticked.words.clone());
+            }
         }
         words.extend(crate::hub::live::request_left(
             &mut self.menu,
@@ -790,16 +798,20 @@ impl Model {
             self.lost_reasons.insert(id.into(), (node, reason.into()));
         }
         let last = questions(req).pop();
-        if self.front_request() == Some(id)
-            && let Some(last) = last
-        {
-            let said = self.answers.remove(&last.question);
-            let words = said.as_ref().and_then(|said| own_words_in(&last, said));
+        // Another card may stand in front by now.
+        let (answers, ticked) = match self.answers_kept.get_mut(id) {
+            Some((_, answers, ticked)) => (answers, ticked),
+            None if self.answers_of.as_deref() == Some(id) => (&mut self.answers, &mut self.ticked),
+            None => return,
+        };
+        if let Some(last) = last {
+            let said = answers.remove(&last.question);
+            let words = said.as_ref().and_then(|said| own_words_to(&last, said));
             if let Some(Value::Array(all)) = said {
                 // Ticked as they were: only "Done" is asked again.
                 let place = |v: &Value| last.options.iter().position(|o| Some(&*o.0) == v.as_str());
                 let options = all.iter().filter_map(place).collect();
-                self.ticked = Ticks { options, words };
+                *ticked = Ticks { options, words };
             } else if let Some(words) = words {
                 // What the user wrote is there again when "Other…" is picked again.
                 self.lost_reasons.insert(id.into(), (node, words));
@@ -846,7 +858,7 @@ impl Model {
 }
 
 /// The user's own words in `said`, the answer to `q`: what is none of its options.
-fn own_words_in(q: &Question, said: &Value) -> Option<String> {
+fn own_words_to(q: &Question, said: &Value) -> Option<String> {
     let all = match said {
         Value::Array(all) => &all[..],
         one => std::slice::from_ref(one),

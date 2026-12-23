@@ -12,6 +12,7 @@ mod folder;
 mod keys;
 mod menu;
 mod moved_shell;
+mod notes;
 mod picked_mode;
 mod start;
 

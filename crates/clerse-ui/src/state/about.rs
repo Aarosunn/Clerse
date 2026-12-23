@@ -14,6 +14,18 @@ pub fn edited(stored: &str, typed: &str) -> Option<String> {
     (text != stored).then(|| text.to_owned())
 }
 
+fn about_call(root: NodeId, text: String) -> Call {
+    Call::ChatUpdate {
+        node_id: root,
+        title: None,
+        tab_named: None,
+        description: Some(text),
+        by: clerse_protocol::Author::Owner,
+        collection: None,
+        state: None,
+    }
+}
+
 impl Model {
     /// The description stored on chat root `root` ("" when it has none).
     pub fn description_of(&self, root: NodeId) -> &str {
@@ -30,7 +42,7 @@ impl Model {
     }
 
     /// The description field was closed with `typed`: the owner's `chat.update`, unless nothing
-    /// changed. Offline it is not sent (nothing is kept for later).
+    /// changed. Offline it is not sent: the field stays open.
     pub fn save_description(&mut self, root: NodeId, typed: &str) -> Vec<Call> {
         let Some(text) = edited(self.description_of(root), typed) else {
             return vec![];
@@ -39,15 +51,45 @@ impl Model {
             self.status = "not connected — description not saved".into();
             return vec![];
         }
-        vec![Call::ChatUpdate {
-            node_id: root,
-            title: None,
-            tab_named: None,
-            description: Some(text),
-            by: clerse_protocol::Author::Owner,
-            collection: None,
-            state: None,
-        }]
+        self.abouts.insert(root, (text.clone(), false));
+        vec![about_call(root, text)]
+    }
+
+    pub(super) fn about_saved(&mut self, root: NodeId, text: &str) {
+        if self.abouts.get(&root).is_some_and(|(t, _)| t == text) {
+            self.abouts.remove(&root);
+        }
+    }
+
+    /// The daemon did not get `text`, or could not keep it: it goes again with the next list of
+    /// messages.
+    pub(super) fn about_not_saved(&mut self, root: NodeId, text: &str) {
+        if let Some((_, again)) = self.abouts.get_mut(&root).filter(|(t, _)| t == text) {
+            *again = true;
+        }
+    }
+
+    /// The messages of the open workspace are read: its descriptions that did not get there.
+    pub(super) fn abouts_again(&mut self) -> Vec<Call> {
+        let mut all = std::mem::take(&mut self.abouts);
+        let mut calls = vec![];
+        all.retain(|&root, (text, again)| {
+            if !*again || self.index_of(root).is_none() {
+                return true;
+            }
+            if self.description_of(root) == text {
+                return false; // only the answer was lost
+            }
+            *again = false;
+            calls.push(about_call(root, text.clone()));
+            true
+        });
+        self.abouts = all;
+        calls
+    }
+
+    pub(crate) fn abouts_unsaved(&self) -> impl Iterator<Item = (NodeId, &str)> {
+        self.abouts.iter().map(|(&root, (t, _))| (root, t.as_str()))
     }
 
     /// "Let Claude write it": ask the daemon for a description of chat `root`. Nothing changes

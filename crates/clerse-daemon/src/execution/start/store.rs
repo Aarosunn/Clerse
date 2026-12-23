@@ -38,8 +38,8 @@ pub(super) fn store(
     for (a, size) in new {
         with.add(app, project, a, size, None)?;
     }
-    // `deny_from`: the reply whose owed deny note this turn carries; taken once the user node
-    // exists, so a turn that fails before then leaves it owed.
+    // `deny_from`: the reply whose owed deny note this turn carries. Both notes are taken once the
+    // user node exists, so a turn that fails before then leaves them owed.
     let (plan_note, deny_from) = match plan.last {
         Some(p) => {
             let goes_on = !place.resend && !place.is_draft && place.head.is_some();
@@ -76,13 +76,12 @@ pub(super) fn store(
     } else {
         store_message(app, place, plan, with.refs, reply)
     };
-    let (user, assistant) = stored.inspect_err(|_| {
-        if let Some((_, n)) = &plan_note {
-            crate::features::plan::return_note(app, n);
-        }
-    })?;
+    let (user, assistant) = stored?;
     // The reply is there from here on, and needs its turn: nothing may fail any more.
     slot.writes(assistant.id);
+    if let Some((_, n)) = &plan_note {
+        crate::features::plan::take_note(app, n);
+    }
     if let Some(reply) = deny_from
         && let Err(e) = app.store.take_deny_note(reply, user.id)
     {

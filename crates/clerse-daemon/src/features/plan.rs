@@ -202,7 +202,7 @@ fn another_went_on(path: &[Step], from: NodeId) -> bool {
     other_agents_last(&path[at..], path[at].account_id).is_some()
 }
 
-/// A note taken off a plan for one turn.
+/// The note on a plan that one turn carries.
 pub(crate) struct PlanNote {
     /// The node whose plan it was on.
     owner: NodeId,
@@ -226,10 +226,21 @@ pub(crate) fn return_note(app: &App, note: &PlanNote) {
     }
 }
 
-/// Takes the note (if any) the next turn from `node`, on `account`, must carry; it is sent once. It
-/// is about that account's task list: another agent hears the plan with the history.
-pub(crate) fn take_note(app: &App, node: NodeId, account: AccountId) -> Option<PlanNote> {
-    match app.store.take_plan_note(node, account) {
+/// `note` is in a stored message: the next turn does not carry it again.
+pub(crate) fn take_note(app: &App, note: &PlanNote) {
+    if let Err(e) = app.store.take_plan_note(note.owner, &note.lines) {
+        eprintln!(
+            "clerse-daemon: the plan note of node {} will be told once more: {e}",
+            note.owner
+        );
+    }
+}
+
+/// The note (if any) the next turn from `node`, on `account`, must carry; it is sent once
+/// ([`take_note`]). It is about that account's task list: another agent hears the plan with the
+/// history.
+pub(crate) fn note_owed(app: &App, node: NodeId, account: AccountId) -> Option<PlanNote> {
+    match app.store.plan_note(node, account) {
         Ok(n) => n.map(|(owner, lines)| PlanNote { owner, lines }),
         Err(e) => {
             eprintln!("clerse-daemon: could not read the plan note at node {node}: {e}");
@@ -381,10 +392,10 @@ mod tests {
         assert_eq!(status(new), TaskStatus::Pending);
         assert_eq!(status(same), TaskStatus::Completed);
         // The note is for Claude, and the hint for a side question too.
-        assert!(take_note(&app, new, codex).is_none());
-        assert!(take_note(&app, same, codex).is_none());
+        assert!(note_owed(&app, new, codex).is_none());
+        assert!(note_owed(&app, same, codex).is_none());
         assert!(has_plan(&app, same, 1) && !has_plan(&app, same, codex));
-        assert!(take_note(&app, same, 1).is_some());
+        assert!(note_owed(&app, same, 1).is_some());
     }
 
     /// The task list of the chat after the clear is another one, with a task 1 of its own.
@@ -431,11 +442,11 @@ mod tests {
         for forked in [Some(first), None] {
             on_btw_result(&app, project, first, forked, &tick);
             assert_eq!(status(new), TaskStatus::Pending);
-            assert!(take_note(&app, new, 1).is_none());
+            assert!(note_owed(&app, new, 1).is_none());
         }
         assert_eq!(status(last), TaskStatus::Completed);
         assert!(
-            take_note(&app, last, 1).is_some(),
+            note_owed(&app, last, 1).is_some(),
             "for a branch from there"
         );
     }

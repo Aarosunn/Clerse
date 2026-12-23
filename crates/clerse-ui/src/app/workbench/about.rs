@@ -96,6 +96,17 @@ impl Workbench {
             return;
         };
         let typed = edit.editor.read(cx).text().to_string();
+        // It cannot be saved now: the field stays, with what was typed.
+        if end == AboutEnd::Save
+            && typed.trim() != edit.was.trim()
+            && let Some(l) = self.live_mut()
+            && !l.model.connected
+        {
+            l.model.status = "not connected — description not saved".into();
+            l.dirty = true;
+            self.about_edit = Some(edit);
+            return self.sync(cx);
+        }
         let root = self
             .live_ref()
             .and_then(|l| match l.title_key.get(&edit.win) {

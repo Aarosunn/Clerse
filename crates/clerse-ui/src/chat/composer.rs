@@ -24,11 +24,14 @@ pub const BYPASS_OFF_CUE: &str = "Bypass off here: pick it again if you want it"
 /// The same with an account that has no Bypass to pick.
 pub const NO_BYPASS_CUE: &str = "Bypass off: this account has none";
 
-/// The permission mode the pill of window `win` shows: its chat's, or in an empty project the one
-/// its first chat will get.
-fn mode_in(l: &crate::chat::live::Live, win: WinId) -> Option<PermissionMode> {
+/// The permission mode the pill of window `win` shows with `account` picked there: its chat's, or in
+/// an empty project the one its first chat will get.
+fn mode_in(l: &crate::chat::live::Live, win: WinId, account: AccountId) -> Option<PermissionMode> {
     match l.daemon_window.get(&win) {
-        Some(dw) => Some(l.model.permission_mode(dw.head)),
+        Some(dw) => {
+            let cli = Modes::of(&l.model.accounts, account).driver;
+            Some(l.model.mode_on(dw.head, cli))
+        }
         None => (win == crate::derive::EMPTY_WIN).then(|| l.model.first_mode()),
     }
 }
@@ -514,7 +517,8 @@ impl Workbench {
         let account = self.runs_on(line);
         self.controls.set_bypass_off(line, false);
         self.with_live(window, cx, |l| {
-            let Some(mode) = mode_in(l, win).and_then(|m| super::mode::next(m, bypass)) else {
+            let Some(mode) = mode_in(l, win, account).and_then(|m| super::mode::next(m, bypass))
+            else {
                 return;
             };
             // Bypass is for the CLI that is asked next.
@@ -544,7 +548,9 @@ impl Workbench {
         let Some(l) = self.live_ref() else { return };
         let win = l.win_of_line(line);
         let same_cli = l.model.cli_of(self.runs_on(line)).0 == l.model.cli_of(before).0;
-        if mode_in(l, win) == Some(PermissionMode::Bypass) && !(same_cli && self.has_bypass(win)) {
+        if mode_in(l, win, before) == Some(PermissionMode::Bypass)
+            && !(same_cli && self.has_bypass(win))
+        {
             self.step_mode(win, window, cx);
             self.controls.set_bypass_off(line, true);
         }
