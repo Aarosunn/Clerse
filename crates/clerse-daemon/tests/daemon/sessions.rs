@@ -458,6 +458,22 @@ async fn shutdown_kills_a_parked_process() {
 }
 
 #[tokio::test]
+async fn a_list_stored_without_the_terminals_commands_is_answered_with_them() {
+    let env = Env::new("subagent").await;
+    let mut c = env.client().await;
+    let (_pid, root) = c.setup(&env.proj()).await;
+    let old = json!({"scope": format!("chat:{root}"), "key": "slash_commands:1",
+        "value": [{"name": "compact"}, {"name": "config"}]});
+    c.call("settings.set", old).await;
+    let list = c.call("chat.commands", json!({"node_id": root})).await;
+    let list: Vec<clerse_protocol::SlashCommand> = serde_json::from_value(list).unwrap();
+    assert_eq!(list[0].name, "compact");
+    let terminal =
+        clerse_protocol::CLAUDE_TERMINAL_ONLY.map(clerse_protocol::SlashCommand::terminal_only);
+    assert_eq!(list[1..], terminal);
+}
+
+#[tokio::test]
 async fn chat_commands_are_captured_from_init_and_survive_reconnect_and_restart() {
     let mut env = Env::new("subagent").await;
     let mut c = env.client().await;
