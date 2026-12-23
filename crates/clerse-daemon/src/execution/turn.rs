@@ -508,10 +508,8 @@ impl Turn {
 
     /// A `node.restore` can part the reply from the window the turn began in.
     fn window_head(&self) -> Option<NodeId> {
-        match &self.slot {
-            Some(slot) => slot.window(),
-            None => self.app.store.window_head(self.node.id).ok().flatten(),
-        }
+        let known = self.slot.as_ref().and_then(TurnSlot::window);
+        known.or_else(|| self.app.store.window_head(self.node.id).ok().flatten())
     }
 
     /// A yes that the CLI did not hear is still told as such.
