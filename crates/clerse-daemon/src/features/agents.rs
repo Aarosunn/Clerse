@@ -173,6 +173,9 @@ impl Chat {
         }
         if changed {
             store(app, reply);
+            if reply.status != NodeStatus::Streaming {
+                app.store.to_disk().notify_one();
+            }
         }
     }
 }

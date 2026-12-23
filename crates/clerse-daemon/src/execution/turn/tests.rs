@@ -528,6 +528,23 @@ async fn a_late_deny_and_stop_stops_no_later_reply() {
 }
 
 #[tokio::test]
+async fn an_agents_task_and_the_end_of_its_reply_ask_for_the_disk() {
+    let (_dir, app, turn) = new_turn();
+    let asked = || stop_pending(app.store.to_disk());
+    let mut agents = TurnAgents::new(turn.project_id, turn.node.id);
+    let input = serde_json::json!({"description": "look"});
+    let agent = agents.on_spawn("a", &input, 1).unwrap();
+    agents.publish(&app, Some(agent.clone()));
+    assert!(asked(), "its task");
+    agents.settle(&app, AgentStatus::Done);
+    assert!(asked(), "its end");
+    assert!(!asked());
+    let text = NodeContent::default;
+    (app.store).insert_agent(&agent, text(), text()).unwrap();
+    assert!(asked(), "the task of one that the daemon runs");
+}
+
+#[tokio::test]
 async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
     for answered in [false, true] {
         let (_dir, app, mut turn) = new_turn();
