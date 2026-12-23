@@ -22,6 +22,7 @@ install=clerse.install
 
 build() {
   cd "$_root"
+  export CARGO_TARGET_DIR="$_root/.target"
   cargo build --release --locked --bin clerse --bin clerse-daemon
 }
 

@@ -309,7 +309,7 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 | `AllowRule` gets `driver` | §4.3 |
 | Child chats: `parent_node_id`, `tool_call_id` | `spawn_agent` windows |
 
-**Database** (all of it is in the one schema of v0.2.0, `crates/clerse-daemon/migrations/0001_v0.2.0.sql`, ADR 0027; names there win):
+**Database** (all of it is in the schema of v0.2.0, `crates/clerse-daemon/migrations/`, ADR 0027; names there win):
 
 | Table | Change |
 |---|---|
