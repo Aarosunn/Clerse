@@ -196,12 +196,46 @@ impl Workbench {
         }
     }
 
+    /// Another workspace may be open than at the last call: what was typed and picked in the one that
+    /// is left waits there. Before anything of the new one is sent or shown.
+    pub(crate) fn change_workspace(&mut self, cx: &mut Context<Self>) {
+        let Some(now) = self.live_ref().map(|l| l.model.project) else {
+            return;
+        };
+        let was = self.workspace;
+        if now == was {
+            return;
+        }
+        self.workspace = now;
+        let there = now.and_then(|p| self.left.get_mut(&p));
+        let there = there.map(|l| std::mem::take(&mut l.picks));
+        let picks = self.controls.change_picks(there.unwrap_or_default());
+        // With no workspace before, what is typed is for the first.
+        let Some(was) = was else { return };
+        self.left.entry(was).or_default().picks = picks;
+        // Every workspace's "New chat" is the same window: `drafts` can't tell whose it was.
+        if self.composer_win.take_if(|w| *w == EMPTY_WIN).is_some() {
+            let text = self.input.update(cx, |i, cx| {
+                let text = i.text().to_string();
+                i.fill(String::new());
+                cx.notify();
+                text
+            });
+            let files = (self.live_mut())
+                .map(|l| std::mem::take(&mut l.model.attachments))
+                .unwrap_or_default();
+            self.left.entry(was).or_default().new_chat = Message { text, files };
+        } else {
+            self.move_draft(None, cx);
+        }
+    }
+
     /// The composer moved to `to` (or left): stash the input's text under the window it was
     /// typed in and bring back `to`'s own draft (or nothing). A window that is gone (a branch taken
     /// back with undo) keeps its text for when it returns. The scene is re-derived lazily (at
     /// render), so keys can land in the input before the move is seen: text typed while there was
     /// no composer window, or in the "New chat" stand-in that became the real thread, stays in the
-    /// input instead of being dropped.
+    /// input, after `to`'s draft.
     pub(crate) fn move_draft(&mut self, to: Option<WinId>, cx: &mut Context<Self>) {
         if to == self.composer_win {
             return;
@@ -225,13 +259,13 @@ impl Workbench {
             }
             to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default()
         } else {
-            let draft = (to.filter(|_| text.is_empty())).and_then(|w| self.drafts.remove(&w));
-            let Some(mut draft) = draft else {
+            let Some(mut draft) = to.and_then(|w| self.drafts.remove(&w)) else {
                 if let Some(l) = self.live_mut() {
                     l.model.attachments = files;
                 }
                 return;
             };
+            draft.text = Message::in_front(&draft.text, &text);
             draft.files.append(&mut files);
             draft
         };
@@ -242,6 +276,18 @@ impl Workbench {
             i.fill(restored.text);
             cx.notify();
         });
+    }
+
+    /// What was typed in the open workspace's "New chat" before another one was opened is back in the
+    /// box, also when it has a chat by now.
+    pub(crate) fn new_chat_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(win) = self.composer_win
+            && let Some(left) = self.workspace.and_then(|p| self.left.get_mut(&p))
+            && left.new_chat != Message::default()
+        {
+            let message = std::mem::take(&mut left.new_chat);
+            self.return_to_box(win, message, cx);
+        }
     }
 
     /// A click on window `id` (`item`: on that message, else anywhere): select it and put the

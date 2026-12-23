@@ -166,12 +166,12 @@ fn restart_now_is_taken_by_the_next_try() {
     let offered = |m: &Model| m.menu_live(0).unreachable.unwrap().button();
     assert_eq!(offered(&m), Some("Restart now"));
     assert_eq!(m.perform(Action::RestartDaemon), vec![]);
-    assert!(m.restart_daemon);
+    assert_eq!(m.pressed, Some(Press::RestartNow));
     assert_eq!(offered(&m), None);
     m.on_unreachable(old);
     assert_eq!(offered(&m), None);
     m.on_connected();
-    assert!(!m.restart_daemon);
+    assert_eq!(m.pressed, None);
 }
 
 /// "Try again": the reason gives way to the start it asks for, then to the next reason.
@@ -182,12 +182,53 @@ fn try_again_shows_the_start_it_asks_for() {
     let shown = |m: &Model| m.menu_live(0).unreachable.unwrap();
     assert_eq!(shown(&m).button(), Some("Try again"));
     m.perform(Action::RestartDaemon);
-    assert!(m.restart_daemon);
+    assert_eq!(m.pressed, Some(Press::TryAgain));
     assert_eq!(shown(&m), NoDaemon::Starting(None));
     assert_eq!(shown(&m).button(), None);
-    m.restart_daemon = false; // the loop took it
+    m.pressed = None; // the loop took it
     m.on_unreachable(NoDaemon::Down("still no room".into()));
     assert_eq!(shown(&m), NoDaemon::Down("still no room".into()));
+}
+
+/// "Try again" was pressed while a try was under way that finds an old daemon at work: that press
+/// is no "Restart now", which would end the work.
+#[test]
+fn a_press_does_not_answer_for_a_reason_that_came_after_it() {
+    let old = NoDaemon::Old {
+        work: Default::default(),
+        restarting: false,
+    };
+    let mut m = Model::new("/w");
+    m.on_unreachable(NoDaemon::Down("no room".into()));
+    m.perform(Action::RestartDaemon);
+    for (found, button) in [
+        (old, "Restart now"),
+        (NoDaemon::PutAside("/kept".into()), "Go on"),
+    ] {
+        m.on_unreachable(found);
+        let shown = m.menu_live(0).unreachable.unwrap();
+        assert_eq!(shown.button(), Some(button));
+    }
+}
+
+/// The Hub was opened while there was no daemon: the workspace behind it is subscribed to again.
+#[test]
+fn the_hub_opened_without_a_daemon_does_not_keep_the_workspace_from_loading() {
+    let mut m = model();
+    let list = |m: &mut Model| m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+    let subscribe = Call::EventsSubscribe { project_id: 1 };
+    for opened in [false, true] {
+        m.on_disconnected("gone");
+        m.menu_refresh();
+        if opened {
+            m.open_project(1);
+        }
+        m.on_connected();
+        assert!(list(&mut m).contains(&subscribe), "opened: {opened}");
+    }
+    // Opened with one, the Hub only reads the others.
+    m.menu_refresh();
+    assert!(!list(&mut m).contains(&subscribe));
 }
 
 #[test]

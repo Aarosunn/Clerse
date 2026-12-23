@@ -94,7 +94,8 @@ fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
     let button = cx.debug_bounds("canvas-restart").unwrap();
     click(cx, button.center());
     draw(cx);
-    assert!(wb.read_with(cx, |t, _| t.live_ref().unwrap().model.restart_daemon));
+    let pressed = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.pressed);
+    assert_eq!(pressed, Some(crate::state::Press::TryAgain));
     let says = |cx: &mut VisualTestContext| wb.update(cx, |t, cx| t.no_daemon_notice(cx).is_some());
     assert!(says(cx), "until one answers");
     wb.update_in(cx, |t, w, cx| {

@@ -4,6 +4,15 @@
 
 use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError, Work};
 
+/// The button beside a reason. A press means the one that was shown, whatever the try under way
+/// finds: only [`Press::RestartNow`] may end what an old daemon still does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    TryAgain,
+    RestartNow,
+    GoOn,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoDaemon {
     /// None answers, or it did not start: the reason.
@@ -63,22 +72,34 @@ impl NoDaemon {
     }
 
     /// The button beside the reason.
-    pub fn button(&self) -> Option<&'static str> {
+    pub fn offers(&self) -> Option<Press> {
         match self {
-            NoDaemon::Down(_) => Some("Try again"),
+            NoDaemon::Down(_) => Some(Press::TryAgain),
             NoDaemon::Old {
                 restarting: false, ..
-            } => Some("Restart now"),
-            NoDaemon::PutAside(_) => Some("Go on"),
+            } => Some(Press::RestartNow),
+            NoDaemon::PutAside(_) => Some(Press::GoOn),
             _ => None,
         }
     }
 
-    /// That button was pressed: what shows until the next try has ended.
-    pub fn press(&mut self) {
-        match self {
-            NoDaemon::Down(_) | NoDaemon::PutAside(_) => *self = NoDaemon::Starting(None),
-            NoDaemon::Old { restarting, .. } => *restarting = true,
+    /// Its words.
+    pub fn button(&self) -> Option<&'static str> {
+        self.offers().map(|press| match press {
+            Press::TryAgain => "Try again",
+            Press::RestartNow => "Restart now",
+            Press::GoOn => "Go on",
+        })
+    }
+
+    /// `press` waits for the next try: what shows until that has ended. A reason it does not answer
+    /// keeps its own button.
+    pub fn pressed(&mut self, press: Press) {
+        match (&mut *self, press) {
+            (NoDaemon::Down(_), _) | (NoDaemon::PutAside(_), Press::GoOn) => {
+                *self = NoDaemon::Starting(None);
+            }
+            (NoDaemon::Old { restarting, .. }, Press::RestartNow) => *restarting = true,
             _ => {}
         }
     }

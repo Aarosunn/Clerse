@@ -11,8 +11,9 @@ impl Model {
     /// after [`Self::on_closed`], what was on screen stays there until the lists replace it.
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
+        self.subscribed = None; // also of a workspace that was opened without a daemon
         self.unreachable = None;
-        self.restart_daemon = false;
+        self.pressed = None;
         if self.closed.is_none() {
             self.status = "connected".into();
         }
@@ -57,8 +58,8 @@ impl Model {
         if self.closed.is_some() {
             return;
         }
-        if self.restart_daemon {
-            no.press(); // while this try was under way
+        if let Some(press) = self.pressed {
+            no.pressed(press); // while this try was under way
         }
         let why = no.why();
         if self.status != why {
@@ -408,6 +409,7 @@ impl Model {
         // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
         self.project = Some(id);
+        self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
         // A request already pending for this project takes the keys now that its card shows.
         if self.front().is_some() {
@@ -763,7 +765,7 @@ impl Model {
                     let menu = for_menu || self.view == View::Menu;
                     return if menu { self.load_others(None) } else { vec![] };
                 }
-                if for_menu && let Some(cur) = keep {
+                if for_menu && let Some(cur) = keep.filter(|_| keep == self.subscribed) {
                     // The menu opened: the current project is live already; load the others.
                     return self.load_others(Some(cur));
                 }
