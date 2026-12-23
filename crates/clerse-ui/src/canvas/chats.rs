@@ -1,6 +1,3 @@
-//! Chats on the canvas: a chat window's x closes the chat (off the canvas,
-//! kept in the Hub). No confirm: `u` takes it back (`Model::close_chat`). Impls on the workbench.
-
 use clerse_protocol::NodeId;
 use gpui::{Context, Window};
 
@@ -8,9 +5,6 @@ use crate::app::workbench::{FieldAt, Workbench};
 use crate::canvas::scene::WinId;
 
 impl Workbench {
-    /// Whose composer history the input steps through: the chat (root node) of the window the
-    /// composer is in, so a chat and its branches share one list. Fixtures: the
-    /// window itself.
     pub(crate) fn history_key(&self) -> WinId {
         let win = self.composer_win.unwrap_or(crate::derive::EMPTY_WIN);
         let Some(l) = self.live_ref() else {
@@ -19,8 +13,6 @@ impl Workbench {
         crate::btw::root_of(&l.model, win as NodeId) as WinId
     }
 
-    /// The x of chat window `id` (its root node), one `/clear` cut loose too. A branch has none: it
-    /// is minimised.
     pub(crate) fn close_window(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             let node = id as NodeId;
@@ -32,16 +24,12 @@ impl Workbench {
             l.send_all(calls);
             l.dirty = true;
         });
-        // The camera goes there once, when the chat is gone (`section::chats_changed`), not first
-        // for the new selection.
         self.keep_camera = self
             .live_ref()
             .is_some_and(|l| l.model.left == Some(id as NodeId));
         cx.notify();
     }
 }
-
-// ---- the crumb's chat switcher (rows and keys in `app::switcher`)
 
 use std::rc::Rc;
 
@@ -51,19 +39,15 @@ use crate::app::switcher;
 use crate::canvas::scene::Rect;
 use clerse_theme::tokens::SWITCHER_TOP;
 
-/// A dismiss this soon after opening was the second click of a double click on the title.
 const DOUBLE_CLICK_MS: f64 = 400.;
 
 impl Workbench {
-    /// A click on the crumb's chat title toggles the list; a double click closes it and renames the
-    /// chat it shows, there.
     pub(crate) fn switcher_clicked(
         &mut self,
         clicks: usize,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The crumb occludes the canvas press that would focus the workbench.
         w.focus(&self.focus);
         if clicks >= 2 {
             self.rename_chat(w, cx);
@@ -73,8 +57,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Close the list and edit the chat's name in the crumb: the selected branch's chat's, whose
-    /// name stands there.
     fn rename_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
         let root = self.live_ref().and_then(|l| {
@@ -97,7 +79,6 @@ impl Workbench {
         };
     }
 
-    /// The open list under the crumb (an empty element while it is closed).
     pub(crate) fn switcher_overlay(&self, c: Rect, cx: &mut Context<Self>) -> AnyElement {
         let Some(cursor) = self.switcher.filter(|_| self.on_canvas()) else {
             return div().into_any_element();
@@ -111,8 +92,6 @@ impl Workbench {
             Rc::new(move |i, w, cx| {
                 a.update(cx, |t, cx| t.switcher_pick(i, w, cx)).ok();
             }),
-            // The list opens under the pointer, so its backdrop takes a double click's second
-            // click: that one renames, as a double click on the title does.
             Rc::new(move |w, cx| {
                 b.update(cx, |t, cx| {
                     if t.now_ms() - t.switcher_at < DOUBLE_CLICK_MS {
@@ -126,8 +105,6 @@ impl Workbench {
         )
     }
 
-    /// Keys while the list is open: arrows / j k move, Enter picks, Esc closes; the rest close
-    /// it too, so nothing reaches the canvas behind it.
     pub(crate) fn switcher_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(cursor) = self.switcher else {
             return;
@@ -144,14 +121,11 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Select chat row `i` (its newest reply) and close the list. The camera shows the chat whole
-    /// (UX page: `CHS.select(C); window.__demo.fitCur()`), at the zoom held if that can be read.
     fn switcher_pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher = None;
         let Some(row) = switcher::rows(&self.scene).get(i).cloned() else {
             return cx.notify();
         };
-        // As a click on its window: the chat's newest reply, where a prompt continues it.
         self.with_live(window, cx, |l| {
             let pick =
                 crate::btw::pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, row.win);

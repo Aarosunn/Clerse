@@ -1,13 +1,9 @@
-//! Pinned files, which stand free of every section and just follow the pointer, and a card's `-`. Impls on the workbench.
-
 use gpui::{Context, Pixels, Point};
 
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::WinId;
 
 impl Workbench {
-    /// A card's `-`: a View leaves the canvas until the Views list brings it back (the daemon's
-    /// state, undoable); a pinned file folds to tab + base and back (UI state).
     pub(crate) fn minimise(&mut self, id: WinId, cx: &mut Context<Self>) {
         self.pick_view(id, cx);
         if let Some(l) = self.live_mut() {
@@ -31,8 +27,6 @@ impl Workbench {
         }
     }
 
-    /// Drag the grabbed pinned file to the pointer: the override is its rect's top-left plus the
-    /// pointer's move in canvas px (screen px / zoom).
     pub(crate) fn drag_window(&mut self, to: Point<Pixels>, cx: &mut Context<Self>) {
         let Some((id, from)) = self.win_drag else {
             return;
@@ -57,8 +51,6 @@ impl Workbench {
         }
     }
 
-    /// A zoom reset drops what the pointer holds and puts pinned files back in their column. Saved
-    /// places stay.
     pub(crate) fn clear_positions(&mut self) {
         self.win_drag = None;
         self.cancel_hold();

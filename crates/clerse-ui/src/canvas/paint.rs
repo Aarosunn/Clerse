@@ -1,7 +1,4 @@
-//! The canvas layer (ADR 0002, thin viewport): a world container offset by the pan, laid out
-//! inside [`ZoomScope`] so every rem-sized thing scales; sections, windows, then the line layer
-//! as the world's last child (it reads this frame's anchor probes in its paint).
-//! Swapping the canvas implementation later means replacing this file only.
+//! The canvas layer (ADR 0002).
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -20,21 +17,15 @@ use crate::chat::items::dot_state;
 use crate::chat::stream::Lit;
 use crate::chat::window::{Anchor, Anchors, ThreadWindow};
 
-/// Pan (screen px of world origin) and zoom (1.0 = the mockups' natural size).
+/// `pan`: screen px of the world's origin. `zoom`: 1 is 100%.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     pub pan: Point<f32>,
     pub zoom: f32,
 }
 
-/// Snap a rem size (px, default 16 px at 100% zoom) to the whole zoom percent, so GPUI's glyph
-/// caches (`SwashCache`, `TextSystem::raster_bounds`, `wrapper_pool`, `BladeAtlas`), which keep
-/// every font size they ever rasterized, hold at most 181 sizes (20% to 200%) however long the
-/// camera glides, wheels or pinches.
-///
-/// One percent is fine enough that a glide or a pinch moves the drawn canvas every frame (a
-/// 220 ms zoom from 90% to 100% passes 11 levels in 13 frames); the coarse 5% / 10% grid this
-/// replaced made glides visibly step. Every percent the bottom bar can show is exact.
+/// To whole percents: gpui (`TextSystem::raster_bounds`) keeps every font size it ever drew, so
+/// there must be few (ADR 0002).
 pub fn quantize_rem(rem_px: f32) -> f32 {
     const PCT_PX: f32 = 16. / 100.;
     let pct = (rem_px / PCT_PX)
@@ -43,24 +34,20 @@ pub fn quantize_rem(rem_px: f32) -> f32 {
     pct * PCT_PX
 }
 
-/// Finite zoom level matching [`quantize_rem`] (`rem_px / 16`).
 pub fn quantize_zoom(zoom: f32) -> f32 {
     quantize_rem(zoom * 16.0) / 16.0
 }
 
-/// The least part of its size anything is drawn at inside the canvas's own zoom, in percent:
-/// something held on a canvas zoomed all the way out.
+/// Percent.
 const NESTED_MIN: f32 = 5.;
 
-/// [`quantize_zoom`] of a scale inside the canvas's zoom ([`ZoomScope`]): whole percents too, but
-/// it goes on under the least zoom.
+/// Of a scale inside the canvas's zoom, so it may go under the least zoom.
 pub fn nested_zoom(scale: f32) -> f32 {
     (scale * 100.).round().clamp(NESTED_MIN, ZOOM_MAX * 100.) / 100.
 }
 
 impl Camera {
-    /// Zoom to `zoom` (clamped to [`ZOOM_MIN`]..=[`ZOOM_MAX`]) keeping the screen point `at` fixed. Returns the scale ratio,
-    /// which px-valued state (scroll offsets) must be multiplied by.
+    /// Returns the ratio, by which px-valued state (scroll offsets) must be multiplied.
     pub fn zoom_about(&mut self, zoom: f32, at: Point<f32>) -> f32 {
         let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         let ratio = zoom / self.zoom;
@@ -69,26 +56,21 @@ impl Camera {
         self.zoom = zoom;
         ratio
     }
-    /// [`Self::zoom_about`] for a point of the canvas as drawn: what [`Self::snapped`] shows
-    /// under `at` stays under it, and the camera keeps the exact `zoom`.
+    /// `at`: a point of the canvas as drawn. The camera keeps the exact `zoom`.
     pub fn zoom_drawn_about(&mut self, zoom: f32, at: Point<f32>, screen: Rect) {
         let mut cam = self.snapped(screen);
         cam.zoom_about(quantize_zoom(zoom), at);
-        // Undo the snap, which is a zoom about the screen's centre.
         cam.zoom_about(zoom, centre(screen));
         *self = cam;
     }
-    /// Pan so that the canvas as drawn ([`Self::snapped`]) moves by (`dx`, `dy`) screen px.
+    /// Screen px of the canvas as drawn.
     pub fn pan_drawn(&mut self, dx: f32, dy: f32) {
         let ratio = self.zoom / quantize_zoom(self.zoom);
         self.pan.x += dx * ratio;
         self.pan.y += dy * ratio;
     }
-    /// Camera snapped to the nearest [`quantize_zoom`] level, keeping the centre of `screen`
-    /// fixed so grid, lines, sections, windows and radials stay aligned while text renders at a
-    /// bounded set of font sizes. Everything drawn, and everything that turns a pointer position
-    /// into canvas px, goes through it (`Workbench::drawn_camera`); the exact camera is what is
-    /// fitted, glided and saved.
+    /// What everything is drawn with, and pointer positions are turned into canvas px with. The
+    /// exact camera is fitted, glided and saved.
     pub fn snapped(self, screen: Rect) -> Camera {
         let zoom = quantize_zoom(self.zoom);
         let mut cam = self;
@@ -97,14 +79,12 @@ impl Camera {
         }
         cam
     }
-    /// The canvas point drawn at window px `p`.
     pub fn world(&self, p: Point<Pixels>) -> (f32, f32) {
         (
             (f32::from(p.x) - self.pan.x) / self.zoom,
             (f32::from(p.y) - self.pan.y) / self.zoom,
         )
     }
-    /// The canvas rect drawn at window rect `b`.
     pub fn world_rect(&self, b: Bounds<Pixels>) -> Rect {
         let (x, y) = self.world(b.origin);
         Rect {
@@ -114,7 +94,6 @@ impl Camera {
             h: f32::from(b.size.height) / self.zoom,
         }
     }
-    /// The world rect visible in `screen` (window px).
     pub fn visible(&self, screen: Rect) -> Rect {
         Rect {
             x: (screen.x - self.pan.x) / self.zoom,
@@ -133,17 +112,14 @@ pub fn intersects(a: Rect, b: Rect) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// Everything a section at `rect` draws (world px): its box with its label or folder tab above
-/// and its shadow at the sides, and the Views window beside it. Off screen, none of it is built.
+/// All that it draws, its tab and shadow too; world px.
 pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
-    // As a window's clip (`drawn_window`): 60 px above for the tab, 20 px each side.
     let pad = |r: Rect| Rect {
         x: r.x - 20.,
         y: r.y - 60.,
         w: r.w + 40.,
         h: r.h + 80.,
     };
-    // Placed from the section's own rect: they move with a glide.
     let views = s.tiled.iter().flat_map(|t| &t.views).map(|v| {
         let r = super::select::union(v.frame, v.tab());
         pad(Rect {
@@ -155,11 +131,9 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
     views.fold(pad(rect), super::select::union)
 }
 
-/// While the zoom moves the text is drawn from glyph pictures of one size, scaled, instead of new
-/// ones each percent: this is that size over the `drawn` zoom's. A glide takes the larger of its
-/// ends, `(from, to)`: those of its start are there already, those of its end stay. Halved while
-/// that is no less than what is drawn: a picture scaled to under half loses parts of its strokes.
-/// Under the fingers (`by_hand`) no end is known: the next 10%. At rest it is 1, the exact size.
+/// The size of the glyph pictures over the `drawn` zoom's (`with_glyph_zoom`,
+/// `crates/vendor/gpui/CLERSE.md`). One scaled to under half loses parts of its strokes. `glide`:
+/// its ends. At rest: 1.
 pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool) -> f32 {
     let pictures = match glide {
         Some((from, to)) => {
@@ -179,21 +153,16 @@ pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool)
     }
 }
 
-// ---------------------------------------------------------------- ZoomScope
-
-/// The scale everything inside the current zoom scope is drawn at (1.0 = design px).
+/// 1 is design px.
 pub fn scale_of(window: &Window) -> f32 {
     f32::from(window.rem_size()) / 16.
 }
 
-/// Lays out, prepaints and paints its child with an overridden rem size (`16px * zoom`).
-/// `with_rem_size` debug-asserts it runs inside element phases, so it can't go in `render`.
-/// Nested scopes multiply: a window's content scale sits inside the canvas zoom.
+/// `with_rem_size` debug-asserts that it runs inside an element phase, so `render` cannot call it.
 pub struct ZoomScope {
-    /// Scale relative to the enclosing rem size.
+    /// Relative to the scope around it.
     pub scale: f32,
-    /// What size of glyph pictures the text inside is drawn from ([`picture_zoom`]); `None`: as
-    /// the scope around it.
+    /// [`picture_zoom`]; `None`: as the scope around it.
     pub glyphs: Option<f32>,
     pub child: Option<AnyElement>,
 }
@@ -209,7 +178,6 @@ impl ZoomScope {
             if outer == 1. {
                 return 1.;
             }
-            // By the whole percents of both sizes, or each step had a size of picture of its own.
             nested_zoom(around * outer * self.scale) / nested_zoom(around * self.scale)
         });
         window.with_glyph_zoom(zoom, f)
@@ -279,9 +247,7 @@ impl gpui::Element for ZoomScope {
     }
 }
 
-// ---------------------------------------------------------------- lines
-
-/// One link to draw this frame, in world units.
+/// World units.
 #[derive(Clone, Copy)]
 struct LineJob {
     kind: LinkKind,
@@ -289,13 +255,10 @@ struct LineJob {
     from_item: usize,
     from_rect: Rect,
     to_rect: Rect,
-    /// Touches a window that recedes in the focus stage.
     dim: bool,
-    /// A branch line's colour (UX page `.blk`, `.blk.on`, `.blk.dim`).
     tone: BranchTone,
 }
 
-/// How a branch line reads: at rest, into the selected branch, or in an unselected chat.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum BranchTone {
     Rest,
@@ -313,10 +276,9 @@ impl BranchTone {
     }
 }
 
-/// Last measured anchor offset from its window's top (world units), for the culled-window fallback.
+/// World units from the window's top, for a culled one (ADR 0002).
 pub type LastOffsets = Rc<RefCell<HashMap<Anchor, f32>>>;
 
-/// Last routing input and result: `route` only re-runs when an anchor or rect moved.
 pub type RouteCache = Rc<RefCell<Option<(Vec<LinkSpec>, Vec<Rect>, Vec<Vec<RPoint>>)>>>;
 
 #[allow(clippy::too_many_arguments)]
@@ -339,9 +301,6 @@ fn paint_lines(
         .map(|j| {
             let key = Anchor::Msg(j.from_win, j.from_item);
             let left = exits_left(&j.from_rect, &j.to_rect);
-            // The line leaves from the window edge facing its gutter, level with its anchor (a
-            // tool row or a message line); the stroke never crosses the body
-            // (canvas-1, canvas-4).
             let x = if left {
                 j.from_rect.x
             } else {
@@ -349,8 +308,7 @@ fn paint_lines(
             };
             let y = match a.get(&key) {
                 Some(b) => {
-                    // An anchor scrolled out of view sticks to the visible body's edge.
-                    // min/max, not clamp: a body shorter than the margin must not panic.
+                    // Not `clamp`: a body shorter than the margin would panic.
                     let raw = match a.get(&Anchor::Body(j.from_win)) {
                         Some(body) => b
                             .center()
@@ -376,7 +334,6 @@ fn paint_lines(
             }
         })
         .collect();
-    // A branch's line is its own elbow (`branches::elbow`); the others are routed together.
     let routed: Vec<LinkSpec> = (specs.iter().zip(jobs))
         .filter(|(_, j)| j.kind != LinkKind::Branch)
         .map(|(s, _)| *s)
@@ -404,10 +361,8 @@ fn paint_lines(
         let (w, r, c) = if branch {
             (LINE_BRANCH_WIDTH, LINE_BRANCH_RADIUS, j.tone.colour())
         } else {
-            // One solid smooth curve (wide bends) with a dot at each end.
             (VIEWER_LINK_WIDTH, VIEWER_LINK_RADIUS, VIEW_LINK_ON)
         };
-        // In the focus stage the whole line layer recedes (UX `.focus-stage .blinks`).
         let c = if stage < 1. {
             color(c).opacity(stage)
         } else if j.dim {
@@ -424,63 +379,43 @@ fn paint_lines(
     }
 }
 
-// ---------------------------------------------------------------- world
-
-/// Everything the canvas draws, borrowed from the workbench for one render.
 pub struct World<'a> {
     pub scene: &'a Scene,
     pub windows: &'a HashMap<WinId, Entity<ThreadWindow>>,
     pub anchors: &'a Anchors,
     pub last: &'a LastOffsets,
     pub routes: &'a RouteCache,
-    /// Drawn window rects this frame (`select::drawn_rects`), computed once by the workbench.
     pub rects: &'a [(WinId, Rect)],
-    /// Windows drawn other than plainly this frame: clipped, fading, lifted (`canvas::motion`).
     pub look: &'a HashMap<WinId, crate::canvas::motion::Look>,
-    /// Sections drawn somewhere other than their rect this frame (gliding).
     pub frames: &'a HashMap<SectionId, Rect>,
-    /// Views windows drawn somewhere other than their tile, or not whole yet (`Shown::views`).
     pub tiles: &'a HashMap<crate::canvas::motion::Key, (Rect, f32)>,
-    /// Views windows on their way into or out of their symbols (`canvas::motion`).
     pub flying: &'a [crate::canvas::motion::Flying],
-    /// The canvas area on screen (window px), for culling.
+    /// Window px.
     pub screen: Rect,
-    /// Opacity of what is not a window on its way into or out of the focus stage: sections,
-    /// their Views windows and the lines (the windows fade themselves).
+    /// Opacity of all but the windows, which fade themselves (focus stage).
     pub stage: f32,
-    /// The dot stream's lit dots this frame (empty at rest).
     pub stream: Vec<Lit>,
-    /// A left press on a chat section's title, edge or gutter.
     pub on_section: SectionPress,
-    /// The Views windows' handlers and open field or menu.
     pub views: crate::views::window::Parts,
-    /// What the pointer carries, over everything (`canvas::carrying`).
     pub hand: Option<crate::canvas::carrying::InHand>,
-    /// The box where it would land, and how strongly it shows.
+    /// Where it would land, and its opacity.
     pub mark: Option<(Rect, f32)>,
-    /// Drawn off screen too: the window, or the section of the chat, with the open name field.
+    /// Drawn off screen too, so its name field keeps the focus.
     pub renamed_in: Option<WinId>,
-    /// [`picture_zoom`] of this frame.
     pub glyphs: f32,
-    /// Sections (by their chat) that keep another title for now: `/clear` plays.
     pub held_titles: HashMap<clerse_protocol::NodeId, gpui::SharedString>,
 }
 
-/// What a press on a chat section's title, edge or gutter does (`ui::SectionHit`).
 pub type SectionPress =
     Rc<dyn Fn(SectionId, ui::SectionHit, &gpui::MouseDownEvent, &mut Window, &mut App)>;
 
-/// Height of a section head above its fill: 17 px label row + 9 px gap.
 const SECTION_HEAD: f32 = 26.;
-/// Dot grid phase: the page's dots sit 12 px in from the canvas corner (`applyCam`:
-/// `12 * zoom + pan`), and the canvas corner is at world (`RAIL_WIDTH`, `FRAME_TOP`).
 pub const GRID_PHASE: (f32, f32) = (
     clerse_theme::tokens::RAIL_WIDTH + 12.,
     clerse_theme::tokens::FRAME_TOP + 12.,
 );
 
-/// Paint the dot stream's lit dots on top of their grid dots. `origin` is where grid cell (0, 0)
-/// is on screen. Only these few quads: the grid itself is not touched.
+/// `origin`: where grid cell (0, 0) is on screen.
 fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Lit]) {
     let Some(step) = shapes::dot_step(zoom) else {
         return;
@@ -488,7 +423,6 @@ fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Li
     let brick = gpui::rgb(BRICK);
     for c in lit {
         let d = ((STREAM_DOT_MIN + (STREAM_DOT_MAX - STREAM_DOT_MIN) * c.glow) * zoom).max(1.);
-        // One colour: age fades it through the opacity alone.
         let colour = gpui::Rgba {
             a: STREAM_ALPHA * c.glow.powf(0.7),
             ..brick
@@ -508,7 +442,6 @@ fn paint_stream(window: &mut Window, origin: Point<Pixels>, zoom: f32, lit: &[Li
     }
 }
 
-/// Absolute box at a world rect, in rems (so it zooms).
 fn at(r: Rect) -> gpui::Div {
     placed(div(), r)
 }
@@ -517,24 +450,18 @@ fn placed<S: Styled>(s: S, r: Rect) -> S {
     s.absolute().left(u(r.x)).top(u(r.y)).w(u(r.w)).h(u(r.h))
 }
 
-/// A window's view. While nobody notifies it and its size stays, what it painted is only placed
-/// again: at another spot, and faded by whatever is around it (gpui `layer.rs`).
+/// Not rendered again while nobody notifies it and its size stays (gpui `layer.rs`).
 fn window_view<V: gpui::Render>(e: &Entity<V>) -> AnyElement {
     let whole = StyleRefinement::default().size_full();
     AnyView::from(e.clone()).cached(whole).into_any_element()
 }
 
-/// A window's view at `r` (world px) drawn as `look` has it: faded, and cut off below `look.clip`
-/// (its tab above it and its shadow at the sides still show). A lifted chat scales its outer box
-/// `r` (`Motion::show`) without overriding `rem_size`, so lifting never invalidates `ThreadWindow`
-/// caches or rasterizes intermediate font sizes into GPUI's unbounded glyph caches.
 fn drawn_window<V: gpui::Render>(
     r: Rect,
     look: crate::canvas::motion::Look,
     e: &Entity<V>,
 ) -> AnyElement {
     if look.opacity >= 1. && look.full.is_none() && look.clip.is_none() {
-        // The view is its own box: no other is laid out around it.
         let there = placed(StyleRefinement::default(), r);
         return AnyView::from(e.clone()).cached(there).into_any_element();
     }
@@ -549,7 +476,6 @@ fn drawn_window<V: gpui::Render>(
     let Some(bottom) = look.clip else {
         return win.child(view).into_any_element();
     };
-    // The clip box: 60 px above the window for its tab, 20 px each side for its shadow.
     let (above, side) = (60., 20.);
     let clip = Rect {
         x: r.x - side,
@@ -563,9 +489,8 @@ fn drawn_window<V: gpui::Render>(
         .into_any_element()
 }
 
-/// What the pointer carries, at its pose. It is laid out anew at its scale (gpui draws nothing
-/// scaled); text comes in whole percents ([`nested_zoom`]), and its boxes make up for what that
-/// rounds off, so it stands exactly where its pose says.
+/// gpui draws nothing scaled: it is laid out anew at its scale, in whole percents, and its boxes
+/// make up for the rounding.
 fn in_hand(
     h: crate::canvas::carrying::InHand,
     zoom: f32,
@@ -613,7 +538,6 @@ fn in_hand(
     })
     .debug_selector(|| "in-hand".into())
     .opacity(h.pose.opacity)
-    // A window in the hand covers what it is over; a miniature lets the wheel through to it.
     .when(!h.small, |d| {
         d.on_scroll_wheel(|_, _, cx| cx.stop_propagation())
     })
@@ -624,8 +548,7 @@ fn in_hand(
     })
 }
 
-/// The zoomed, panned world: sections, windows (culled), lines. `camera` is the drawn one
-/// ([`Camera::snapped`]).
+/// `camera`: the drawn one ([`Camera::snapped`]).
 pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let World {
         scene,
@@ -668,8 +591,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
             renamed || intersects(section_reach(s, rect), visible)
         })
         .map(|s| match &s.tiled {
-            // A chat's section: its outline and folder tab, its edges and gutters (canvas::drag).
-            // While it glides it is drawn where the glide is, without its gutters.
             Some(t) => {
                 let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
                 let gutters = (t.gutters.iter())
@@ -681,7 +602,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     })
                     .collect();
                 let (id, on) = (s.id, on_section.clone());
-                // The section holds the selected chat when one of its windows is not clay.
                 let accent = scene
                     .windows
                     .iter()
@@ -731,7 +651,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .into_any_element()
             }
             None => {
-                // The rect is the fill; the label sits above it (17 px head + 9 px gap).
                 let r = Rect {
                     y: s.rect.y - SECTION_HEAD,
                     h: s.rect.h + SECTION_HEAD,
@@ -764,10 +683,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     let wins = rects
         .iter()
         .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
-        // Cached views: a window nobody notified, of the same size, is not rendered again, only
-        // moved to its rect (gpui `layer.rs`): a pan or a drag costs none of them, and a streamed
-        // word only its own. Its probes do not run then; its lines use the offsets measured when
-        // it last rendered (`LastOffsets`).
+        // The probes of a cached view do not run while it is not rendered: its lines use the
+        // offsets measured last (`LastOffsets`).
         .filter_map(|(id, r)| {
             windows.get(id).map(|e| {
                 let look = look.get(id).copied().unwrap_or_default();
@@ -777,9 +694,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
     let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
-    // A folded window is its head on a strip: lines meet it at the strip (the routing's "tab
-    // height" and "middle of the rect" then land mid-strip). Only the routed rect shrinks, not the
-    // obstacle.
     let routed = |id: WinId| -> Option<Rect> {
         let r = *rect_of.get(&id)?;
         let folded = scene.windows.iter().any(|w| w.id == id && w.folded);
@@ -816,14 +730,10 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         })
         .collect();
     let obstacles: Vec<Rect> = rects.iter().map(|(_, r)| *r).collect();
-    // A branch's line runs behind the windows it passes (artifact: the line layer is the
-    // camera's first child); every other line runs in free space and ends on a margin icon, so
-    // it stays on top.
     let (under, jobs): (Vec<LineJob>, Vec<LineJob>) =
         jobs.into_iter().partition(|j| j.kind == LinkKind::Branch);
     let lines_under = {
         let (anchors, last) = (anchors.clone(), last.clone());
-        // Branch lines never reach the router, so a cache of their own per frame costs nothing.
         let cache: RouteCache = Rc::default();
         paint_canvas(
             |_, _, _| {},
@@ -846,8 +756,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 
     let pan = camera.pan;
     let zoom = camera.zoom;
-    // The dot stream: its own layer over the grid and under the world, so windows cover it. No
-    // element at all while nothing is lit.
     let stream = (!stream.is_empty()).then(|| {
         div()
             .absolute()
@@ -873,7 +781,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
             )
     });
     let (sections, wins): (Vec<_>, Vec<_>) = (sections.collect(), wins.collect());
-    // Over every window: where what is held would land, and over that, what is held.
     let mark = mark.map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
     let hand = hand.map(|h| in_hand(h, camera.zoom, windows, &mut views));
     let world = div()
@@ -888,7 +795,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .child(lines)
         .children(mark)
         .children(hand);
-    // The world is laid out at the canvas zoom; the enclosing rem is the chrome's 16 px.
     let inner = div()
         .absolute()
         .left(px(-screen.x))
@@ -901,8 +807,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
             glyphs: Some(glyphs),
             child: Some(world.into_any_element()),
         });
-    // Clipped to the canvas rect: nothing in the world paints over the frame or the rail. The
-    // inner box keeps window coordinates (origin at the window's corner).
     div()
         .absolute()
         .left(px(screen.x))
@@ -913,7 +817,6 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .child(inner)
 }
 
-/// Window px size as a plain pair.
 pub fn size_f(s: Size<Pixels>) -> (f32, f32) {
     (f32::from(s.width), f32::from(s.height))
 }
@@ -927,8 +830,6 @@ mod tests {
         Rect { x, y, w, h }
     }
 
-    /// C1: every way of zooming (buttons, keys, wheel) ends in `zoom_about`: the page's 20% to 200%,
-    /// and at a limit the camera stays put.
     #[test]
     fn zoom_about_keeps_the_pointer_fixed_and_stops_at_the_pages_limits() {
         let at = point(300., 200.);
@@ -944,8 +845,6 @@ mod tests {
         assert_eq!(cam.zoom, 0.2);
     }
 
-    /// Between two zoom steps the canvas is drawn at the nearest one: panning and zooming hold the
-    /// drawn canvas under the pointer, and the camera itself keeps the exact zoom asked for.
     #[test]
     fn pan_and_zoom_hold_what_is_drawn_under_the_pointer() {
         let screen = rect(64., 50., 1536., 950.);
@@ -965,7 +864,6 @@ mod tests {
         );
         assert_eq!(cam.zoom, start.zoom);
         let mut cam = start;
-        // Within one step, then across steps to a zoom between two others.
         for zoom in [0.47, 0.5321, 0.8731, 1.234] {
             cam.zoom_drawn_about(zoom, point(300., 200.), screen);
             assert!((cam.zoom - zoom).abs() < 1e-6);
@@ -989,11 +887,8 @@ mod tests {
             tiled: None,
         };
         let reach = |view: Rect| intersects(section_reach(&s, s.rect), view);
-        // The view ends 50 px above the box: its label still shows.
         assert!(reach(rect(1000., 0., 400., 950.)));
-        // Far off to the left: not built.
         assert!(!reach(rect(0., 1000., 900., 300.)));
-        // Gliding into view: its rect is where the glide has got to.
         assert!(intersects(
             section_reach(&s, rect(100., 1000., 400., 300.)),
             rect(0., 1000., 900., 300.)
@@ -1009,12 +904,9 @@ mod tests {
             distinct.insert(r.to_bits());
             assert!((ZOOM_MIN * 16.0 - 1e-4..=ZOOM_MAX * 16.0 + 1e-4).contains(&r));
         }
-        // 20%..=200% by whole percents: 181 font-size levels at most, so a glide or a pinch
-        // moves the drawn canvas by 1% at a time (owner 2026-12-20: 5% steps visibly jumped).
         assert_eq!(distinct.len(), 181, "finite glyph-cache zoom buckets");
         let step = quantize_zoom(0.876) - quantize_zoom(0.866);
         assert!((step - 0.01).abs() < 1e-5, "one percent apart: {step}");
-        // Every percent the bottom bar shows is exact.
         for pct in 20..=200 {
             let z = pct as f32 / 100.0;
             assert!(
@@ -1023,7 +915,6 @@ mod tests {
                 quantize_zoom(z)
             );
         }
-        // Snapped camera keeps the screen centre fixed on intermediate glide zooms.
         let screen = rect(64., 50., 1536., 950.);
         let cam = Camera {
             pan: point(120., -40.),
@@ -1038,7 +929,6 @@ mod tests {
         );
     }
 
-    /// A view that fades at one place, painted by [`window_view`], and how often it was built.
     struct Faded {
         inner: Entity<Counted>,
         opacity: f32,
@@ -1068,13 +958,11 @@ mod tests {
     #[test]
     fn a_moving_zoom_draws_from_pictures_of_one_size() {
         let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-4, "{a} {b}");
-        // From the larger end of a glide, both ways; at that end from the exact size.
         for ends in [(2., 1.), (1., 2.)] {
             near(1.3 * picture_zoom(1.3, Some(ends), false), 2.);
             assert_eq!(picture_zoom(2., Some(ends), false), 1.);
         }
         assert_eq!(picture_zoom(0.83, Some((0.83, 0.83)), false), 1., "a pan");
-        // From no more than twice the size, over a long way too.
         for pct in 20..=100 {
             let drawn = pct as f32 / 100.;
             for ends in [(0.2, 1.), (1., 0.2)] {
@@ -1084,14 +972,11 @@ mod tests {
                 near(halvings, halvings.round());
             }
         }
-        // Under the fingers from the next 10%, never the exact size: that is for rest.
         near(0.83 * picture_zoom(0.83, None, true), 0.9);
         near(0.9 * picture_zoom(0.9, None, true), 1.);
         assert_eq!(picture_zoom(0.83, None, false), 1., "at rest");
     }
 
-    /// A card fading in where it stands shows at the opacity of each step, the full one too (it
-    /// stayed nearly invisible), and is not built again for that.
     #[gpui::test]
     fn a_fading_window_shows_at_its_opacity_and_is_not_built_again(cx: &mut gpui::TestAppContext) {
         let built = std::rc::Rc::new(std::cell::Cell::new(0));

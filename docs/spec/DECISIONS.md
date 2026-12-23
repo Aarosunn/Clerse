@@ -328,6 +328,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Views windows** are a list (`windows`), each with its cards, name and minimised flag; `stacks` groups several in one place, and only the shown one is a tile.
 - **No fold.** A section does not fold, and a Views window minimises instead. `folded`, `views_folded` and the other `views_*` fields are gone; data from v0.1.0 is not migrated.
 - **The client settles.** The daemon checks only that a layout is well formed (the chat on top of `col`, no tile twice, limits); ids it does not know are accepted, and the client drops what is not open. A change of what is open is stored without an undo step.
+- **What is pulled out is placed when it exists** (a message as a branch, a reply as a note). The daemon makes it first; its event and the answer to the request come in either order. The client waits for both, because the answer makes the undo step that the place joins, and stores the place before the derive that first shows the new window (`place_arrived`); else it would show for a moment where a new one goes by itself.
 
 ## ADR 0029: Codex chats
 2026-12-22 · accepted (v0.2.0 run, rows D1). How a chat runs on `codex app-server` (`drivers/codex`). One process per account holds the threads of all its chats.

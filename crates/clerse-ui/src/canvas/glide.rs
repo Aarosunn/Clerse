@@ -1,5 +1,3 @@
-//! Camera: glide, zoom, pan, fit and the minimap jump.
-
 use gpui::{Context, Pixels, Point, Window, point};
 
 use crate::app::chrome;
@@ -10,7 +8,6 @@ use crate::canvas::paint::{Camera, GRID_PHASE, picture_zoom, quantize_zoom, size
 use crate::canvas::scene::Rect;
 use crate::canvas::select::drawn_rects;
 
-/// How long after the last step of a wheel or a pinch the zoom counts as at rest.
 const ZOOM_REST_MS: u64 = 120;
 
 impl Workbench {
@@ -22,15 +19,12 @@ impl Workbench {
         clerse_theme::motion::since(self.clock).as_secs_f64() * 1e3
     }
 
-    /// The camera the canvas is drawn with ([`Camera::snapped`]): the one to turn a pointer
-    /// position or a pointer's move into canvas px with, and a canvas rect into window px.
+    /// To turn pointer positions into canvas px with ([`Camera::snapped`]).
     pub(crate) fn drawn_camera(&self) -> Camera {
         (self.last_canvas).map_or(self.camera, |c| self.camera.snapped(c))
     }
 
-    /// The section the selected window is in, or that window where the chat stands alone in it
-    /// (`section::footprint`, world px): what the camera fits on opening and keeps fitted across a resize (`camera::opened_camera`,
-    /// `camera::resized`). None for a window standing free.
+    /// World px. `None`: a window standing free.
     pub(crate) fn selected_section(&self) -> Option<Rect> {
         let sel = self.scene.selected?;
         let id = (self.scene.windows.iter()).find(|w| w.id == sel)?.section?;
@@ -38,7 +32,6 @@ impl Workbench {
         Some(s.tiled.as_ref().and_then(|t| t.alone).unwrap_or(s.rect))
     }
 
-    /// Where the camera is going (a running glide's end), else where it is.
     pub(crate) fn target_camera(&self) -> Camera {
         self.glide.map_or(self.camera, |g| Camera {
             pan: point(g.to.0.0, g.to.0.1),
@@ -46,12 +39,10 @@ impl Workbench {
         })
     }
 
-    /// Move the camera by itself to (pan, zoom), eased over `ms` (at once with motion off).
     pub(crate) fn glide_to(&mut self, pan: (f32, f32), zoom: f32, ms: u64) {
         self.glide_eased(pan, zoom, ms, Ease::Standard);
     }
 
-    /// [`Self::glide_to`] along the curve `ease`.
     pub(crate) fn glide_eased(&mut self, pan: (f32, f32), zoom: f32, ms: u64, ease: Ease) {
         let shown = ((self.camera.pan.x, self.camera.pan.y), self.camera.zoom);
         let now = self.now_ms();
@@ -68,10 +59,6 @@ impl Workbench {
         }
     }
 
-    /// The selected chat's section is to be shown whole (`section_fit`): a tile came or went in
-    /// it, or a chat was made, reopened or closed, which keeps a zoom of 0.7 or more. The camera
-    /// glides there in canvas `c` (UX page `camFit`). Not in full screen, where the camera stays
-    /// where the expand put it.
     pub(crate) fn fit_section(&mut self, c: Rect, cx: &mut Context<Self>) {
         let Some((frame, keep)) = self.section_fit.take() else {
             return;
@@ -96,7 +83,6 @@ impl Workbench {
         self.camera_auto = false;
     }
 
-    /// This frame's step of a running glide; scroll offsets (px) follow the zoom.
     pub(crate) fn step_glide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(g) = self.glide else { return };
         let now = self.now_ms();
@@ -113,7 +99,6 @@ impl Workbench {
         }
     }
 
-    /// Zoom keeping what is drawn at the screen point `at` there. Scroll offsets are px, so rescale them too.
     pub fn set_zoom(&mut self, zoom: f32, at: Point<f32>, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
@@ -140,30 +125,24 @@ impl Workbench {
         cx.notify();
     }
 
-    /// [`picture_zoom`] for the frame about to be drawn.
     pub(crate) fn picture_zoom(&self) -> f32 {
         let glide = self.glide.map(|g| (g.from.1, g.to.1));
         picture_zoom(self.drawn_camera().zoom, glide, self.zooming.is_some())
     }
 
-    /// Zoom keys `+` / `-` / `0` (and the bottom bar): zoom about the canvas centre, eased;
-    /// repeated presses compound on where the camera is going. `dir` > 0 is in, < 0 out, 0 back to 100%.
-    /// In and out go to the next multiple of 10% of the bottom bar's label (87% → 90% or 80%).
+    /// `dir`: above 0 in, below 0 out, 0 back to 100%.
     pub(crate) fn zoom_step(&mut self, dir: f32, window: &Window, cx: &mut Context<Self>) {
         if !self.on_canvas() {
             return;
         }
-        // In full screen the zoom is the size of the text and nothing else.
         if dir == 0. && self.expanded.is_none() {
             self.clear_positions();
         }
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
         let mut t = self.target_camera();
-        // The label is `zoom_percent * zoom` (`chrome::zoom_label`); 100 in the live app.
         let base = self.scene.zoom_percent as f32 / 100.;
         let zoom = if dir == 0. {
-            // "Back to 100%" (UX page `zoomTo(1)`), not the 90% a new workspace opens at.
             1.
         } else {
             zoom_snap(t.zoom * base, dir > 0.) / base
@@ -181,13 +160,11 @@ impl Workbench {
             Ease::Glide,
         );
         if self.glide.is_none() {
-            // Landed at once (motion off): scroll offsets follow the zoom now.
             self.rescale_scrolls(from, t.zoom, cx);
         }
         cx.notify();
     }
 
-    /// A click or drag on the minimap: centre the canvas on that point (at once: the user's own).
     pub(crate) fn minimap_to(
         &mut self,
         at: Point<Pixels>,
@@ -204,12 +181,11 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The user can move the canvas: it is shown, and no chat is pinned over it (full screen).
     pub(crate) fn pans(&self) -> bool {
         self.on_canvas() && self.expanded.is_none()
     }
 
-    /// Pan the canvas as drawn by (`dx`, `dy`) screen px, so it stays under a dragging pointer.
+    /// Screen px of the canvas as drawn.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         if !self.pans() {
             return;
@@ -220,7 +196,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A pan key: the canvas eases (`KeyPan`) toward `(dx, dy)` px further on.
     pub(crate) fn pan_key(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         if !self.pans() {
             return;
@@ -232,10 +207,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The pointer at `at` (window px) as the dot stream sees it, in grid space: None when the
-    /// effect is off, another view is shown, or the pointer is not on bare canvas (outside the
-    /// canvas, on a popout, or over a window: the stream never plays there).
-    /// A point where a shift-press may start a pan: inside the canvas, off the popouts.
     pub(crate) fn pan_zone(&self, at: Point<Pixels>, window: &Window) -> bool {
         let (w, h) = size_f(window.viewport_size());
         let c = chrome::canvas_rect(w, h);
@@ -263,8 +234,6 @@ impl Workbench {
         bare.then_some((wx - GRID_PHASE.0, wy - GRID_PHASE.1))
     }
 
-    /// The pointer moved: the stream follows it on bare canvas and lets go elsewhere. The notify
-    /// starts the frames; `canvas_frame` keeps them coming only while a dot is lit.
     pub(crate) fn stream_move(
         &mut self,
         at: Point<Pixels>,
@@ -280,10 +249,6 @@ impl Workbench {
         }
     }
 
-    /// A fixture's first frame, or a resize while nobody has moved a fixture's camera: fit the
-    /// composition to the canvas. Any other resize goes by `camera::resized`: a camera fitted to
-    /// the selected chat's section fits it again (a smaller window zooms out), any other keeps
-    /// the world point at the canvas centre. A running glide lands first, at its end.
     pub(crate) fn fit_camera(&mut self, c: Rect, cx: &mut Context<Self>) {
         let fixture = self.live_ref().is_none();
         if self.last_canvas.is_none() && fixture {
@@ -294,7 +259,6 @@ impl Workbench {
                 self.last_canvas = Some(c);
                 return;
             }
-            // Full screen keeps its zoom and is pinned anew; the view to go back to is refitted.
             Some(old) if self.expanded.is_some() => {
                 let section = self.selected_section();
                 if let Some(e) = &mut self.expanded {
@@ -327,8 +291,7 @@ impl Workbench {
         self.last_canvas = Some(c);
     }
 
-    /// Window scroll offsets are px of the drawn content: a zoom `from` one level `to` another
-    /// scales them by as much as it scales what is drawn (`quantize_zoom`).
+    /// The offsets are px of the drawn content.
     pub(crate) fn rescale_scrolls(&self, from: f32, to: f32, cx: &mut Context<Self>) {
         let ratio = quantize_zoom(to) / quantize_zoom(from);
         if ratio == 1. {

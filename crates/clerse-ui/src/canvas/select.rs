@@ -1,12 +1,7 @@
-//! Pure scene logic the workbench needs: message order, selection, which windows are drawn and
-//! what each window entity is told. No gpui; unit-tested.
-
 use std::collections::{HashMap, HashSet};
 
 use crate::canvas::scene::{Body, Composer, Item, LinkKind, PermOption, Rect, Scene, Win, WinId};
 
-/// Thread messages in tree order: in fixtures, window order then item order. Folded, hidden and
-/// non-thread windows have none.
 pub fn message_order(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, usize)> {
     scene
         .windows
@@ -23,10 +18,7 @@ fn branch_of(w: &Win) -> String {
     w.branch.clone().unwrap_or_else(|| w.title.clone())
 }
 
-/// Make `id` the selected window (fixture mode; live scenes come from `derive`): it takes the
-/// full composer and the old one gets a compact reply box. Each window keeps its own composer
-/// values in `saved` (mode, model, context), so nothing leaks from one thread to the next. Only
-/// thread windows can be selected. Keeps `Scene::validate` true.
+/// Fixtures only. `saved` keeps each window's composer, so nothing leaks from one chat to the next.
 pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Composer>) {
     let is_thread = |w: &Win| !w.folded && matches!(w.body, Body::Thread { .. });
     if scene.selected == Some(id) || !scene.windows.iter().any(|w| w.id == id && is_thread(w)) {
@@ -69,7 +61,6 @@ pub fn select_window(scene: &mut Scene, id: WinId, saved: &mut HashMap<WinId, Co
     }
 }
 
-/// The smallest rect holding both.
 pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
     Rect {
@@ -80,10 +71,7 @@ pub(crate) fn union(a: Rect, b: Rect) -> Rect {
     }
 }
 
-/// Where each drawn window sits: its rect, or the union of its stack (keyed by the front window,
-/// the stack's last member). Back members of a stack and hidden windows are absent. One pass.
-/// While a chat is in full screen (`Scene::expanded`) it alone is drawn, at its full-screen rect
-/// (artifact `.play.exp-on`: the rest is hidden, it keeps its spots), so nothing else is hit.
+/// A stack is one rect under its front window's id. In full screen: that window alone.
 pub fn drawn_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
     let rects = plain_rects(scene, hidden);
     let Some(e) = scene.expanded else {
@@ -116,27 +104,20 @@ fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
         .collect()
 }
 
-/// What one window entity is told about the scene (borrowed: the entity clones only when the
-/// window changed).
 #[derive(Debug, Clone, PartialEq)]
 pub struct WinView<'a> {
     pub win: &'a Win,
-    /// Items a line leaves from without a margin icon: branch sources and tool lines that
-    /// produced an attachment (they get a probe).
+    /// Items that a line leaves from without a margin icon.
     pub anchored: Vec<usize>,
-    /// Other members of this window's stack, back to front (only their tabs show).
+    /// Back to front.
     pub stack_back: Vec<&'a Win>,
-    /// Attachment targets currently hidden (their margin icons draw closed).
+    /// Hidden windows that its margin icons stand for.
     pub closed: Vec<WinId>,
-    /// The window is in full screen, drawn at this rect (`Scene::expanded`).
     pub expanded: Option<Rect>,
-    /// A chat or branch tiled in its section: drawn with the tile's stretched tab.
     pub tile: bool,
-    /// The canvas is in the focus stage (`Scene::focus`): a dimmed window all but vanishes.
     pub staged: bool,
 }
 
-/// Every window's view, in scene order.
 pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinView<'a>> {
     let mut anchored: HashMap<WinId, Vec<usize>> = HashMap::new();
     for l in &scene.links {
@@ -182,8 +163,6 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
         .collect()
 }
 
-/// How a permission option is drawn. Keys are the product's: y allow, a always,
-/// n / d deny or defer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OptionRole {
     Primary,
@@ -240,7 +219,6 @@ mod tests {
         assert_eq!(full, vec![3]);
         let w3 = s.windows.iter().find(|w| w.id == 3).unwrap();
         assert_eq!(s.crumb[2].text, branch_of(w3));
-        // The old window's reply box is named after its own branch.
         let w1 = s.windows.iter().find(|w| w.id == 1).unwrap();
         let Body::Thread {
             composer: Composer::Compact { placeholder },
@@ -250,7 +228,6 @@ mod tests {
             panic!("window 1 should be compact");
         };
         assert_eq!(placeholder, &format!("Reply on {}", branch_of(w1)));
-        // The new thread does not inherit window 1's model / context; going back restores them.
         let full = |s: &Scene, id| match &s.windows.iter().find(|w| w.id == id).unwrap().body {
             Body::Thread {
                 composer: c @ Composer::Full { .. },
@@ -265,7 +242,6 @@ mod tests {
         let before = full(&fixtures::load("canvas-1").unwrap(), 1);
         select_window(&mut s, 1, &mut saved);
         assert_eq!(full(&s, 1), before);
-        // Diff and folded windows cannot take the composer.
         let diff = s
             .windows
             .iter()

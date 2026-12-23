@@ -7,12 +7,10 @@ use crate::canvas::section::{TAB, solve};
 fn rect(d: &Drawn, t: SectionTile) -> Rect {
     solve(&d.layout).tile(t).unwrap()
 }
-/// The point this far (0..1) across tile `t`.
 fn on(d: &Drawn, t: SectionTile, (x, y): (f32, f32)) -> (f32, f32) {
     let r = rect(d, t);
     (r.x + x * r.w, r.y + y * r.h)
 }
-/// Tile `held` put down there: the tree right of the chat, and the left column.
 fn dropped(d: &Drawn, held: SectionTile, at: (f32, f32)) -> Option<SectionLayout> {
     drop_at(d, Held::Tile(held), at).map(|(s, _)| s)
 }
@@ -23,8 +21,6 @@ fn shape<T: Copy>(n: &TileTree<T>) -> TileTree<T> {
     }
 }
 
-/// `dropSide`: the box under the pointer, then its nearest edge; a point on none counts for the
-/// nearest only for something new.
 #[test]
 fn the_nearest_edge_of_the_tile_under_the_pointer_takes_the_drop() {
     let r = |x: f32| Rect {
@@ -42,8 +38,6 @@ fn the_nearest_edge_of_the_tile_under_the_pointer_takes_the_drop() {
     assert_eq!(side((330., 100.), true), Some((2, TileSide::Right)));
 }
 
-/// Nothing goes above the chat or left of it: its lower edge is the place under it, every other
-/// one the first place right of its column.
 #[test]
 fn the_chat_has_two_places() {
     let d = with(&open(&[2, 3], &[]));
@@ -66,7 +60,6 @@ fn the_chat_has_two_places() {
     );
 }
 
-/// On its own place, and where it stands already, a tile does not move; outside the tiles neither.
 #[test]
 fn a_drop_that_changes_nothing_is_none() {
     let d = with(&open(&[2, 3], &[]));
@@ -76,7 +69,6 @@ fn a_drop_that_changes_nothing_is_none() {
     assert_eq!(dropped(&d, B3, (f.x + f.w + 50., f.y + 50.)), None);
 }
 
-/// The box shown is the place and size the tile has after the drop, and the section fits again.
 #[test]
 fn a_moved_tile_keeps_its_width_and_the_section_its_own() {
     let d = with(&open(&[2, 3], &[]));
@@ -88,7 +80,6 @@ fn a_moved_tile_keeps_its_width_and_the_section_its_own() {
     assert_eq!(after.layout.widths, d.layout.widths);
 }
 
-/// A branch pulled out of the chat is new: near the section's edge counts too.
 #[test]
 fn a_new_branch_has_a_place_beside_a_lone_chat() {
     let d = with(&open(&[], &[]));
@@ -99,7 +90,6 @@ fn a_new_branch_has_a_place_beside_a_lone_chat() {
     assert_eq!(drop_at(&d, Held::Tile(B2), (f.x + f.w + 600., f.y)), None);
 }
 
-/// Two Views windows, the second with card 8.
 fn two_windows() -> Drawn {
     let one = with(&open(&[], &[7]));
     let mut s = one.layout.clone();
@@ -110,8 +100,6 @@ fn two_windows() -> Drawn {
     d
 }
 
-/// The head row or the middle of another Views window makes the held one a tab there; pulled out
-/// again by its tab, it stands beside its own stack.
 #[test]
 fn a_window_stacks_on_another_and_leaves_by_its_tab() {
     let d = two_windows();
@@ -139,8 +127,6 @@ fn a_window_stacks_on_another_and_leaves_by_its_tab() {
     assert_eq!(mark, solve(&s).tile(w2));
 }
 
-/// A card lands beside another in its own window or in another one; the window it left stays only
-/// while it has cards. On its own place, and off the windows, it goes nowhere.
 #[test]
 fn a_card_moves_within_and_between_windows() {
     let d = with(&open(&[], &[7, 8]));
@@ -160,7 +146,6 @@ fn a_card_moves_within_and_between_windows() {
     assert_eq!(mark, solve(&s).card(8));
 }
 
-/// A loose card over a section without a Views window gets one.
 #[test]
 fn a_loose_card_makes_a_window_where_there_is_none() {
     let d = with(&open(&[2], &[]));
@@ -170,8 +155,6 @@ fn a_loose_card_makes_a_window_where_there_is_none() {
     assert_eq!(mark, solve(&after.layout).card(7));
 }
 
-/// The only tab of its stack that shows, pulled onto another window: its tile goes with it (once
-/// only, or the daemon refuses the layout), and the minimised tab stays behind alone.
 #[test]
 fn the_last_open_tab_of_a_stack_takes_its_tile_along() {
     let mut s = two_windows().layout;
@@ -197,7 +180,6 @@ fn the_last_open_tab_of_a_stack_takes_its_tile_along() {
     assert!(mark.is_some());
 }
 
-/// Three windows in one stack, card `10 * i` in window `i`, window 3 shown.
 fn stacked() -> Drawn {
     let o = open(&[], &[10, 20, 30]);
     let mut s = with(&open(&[], &[])).layout;
@@ -208,14 +190,11 @@ fn stacked() -> Drawn {
     drawn(&s, &o)
 }
 
-/// `tabRow`: the tabs whose middle is left of the pointer stand before the held one, whatever
-/// their widths and however far the row is scrolled; the box is its own size after them.
 #[test]
 fn a_tab_takes_its_place_in_the_row_by_the_middles_of_the_others() {
     let d = stacked();
     let now = solve(&d.layout);
     let tile = now.tile(SectionTile::Views(3)).unwrap();
-    // Scrolled by 30: the first tab starts left of the row.
     let mut x = tile.x - 30.;
     let row: Vec<_> = [(1, 88., 13.), (2, 160., 13.), (3, 120., 32.)]
         .map(|(id, w, room)| {
@@ -244,15 +223,12 @@ fn a_tab_takes_its_place_in_the_row_by_the_middles_of_the_others() {
     let start = row[0].1.rect.x;
     assert_eq!((mark.x, mark.w), (start + 160. + 13. + 120. + 32., 88.));
     assert_eq!(preview(&d, Held::Tab(1), Target::Row(0), &row), None);
-    // A row that is not measured is no place.
     assert_eq!(
         target(&d, &now, Held::Tab(1), &[], (middle(2), tile.y)),
         None
     );
 }
 
-/// A symbol takes a card before anything else under the pointer, and its window stays minimised.
-/// Its own window's takes it only when it is loose.
 #[test]
 fn a_symbol_takes_a_card() {
     let mut s = two_windows().layout;
@@ -270,7 +246,6 @@ fn a_symbol_takes_a_card() {
     assert_eq!(over(&loose, 8), Some(Target::Symbol(2)));
     let back = preview(&loose, Held::Card(8), Target::Symbol(2), &[]);
     assert_eq!(back.unwrap().1, Some(symbol), "the window still listed it");
-    // In front of a window that reaches under it.
     let mut under = now.clone();
     under.tiles[0].1.y -= 100.;
     under.tiles[0].1.h += 100.;
@@ -289,8 +264,6 @@ fn a_symbol_takes_a_card() {
     );
 }
 
-/// `end` of `cardDrag`: the stack a card left shows its window again, but not when the card went
-/// into the tab it opened there.
 #[test]
 fn a_stack_keeps_an_opened_tab_only_with_the_card_in_it() {
     let mut d = stacked();
@@ -308,7 +281,6 @@ fn a_stack_keeps_an_opened_tab_only_with_the_card_in_it() {
     assert_eq!(left(Target::NewWindow), 3);
 }
 
-/// Only a tab that does not show opens, and only where its row can be seen.
 #[test]
 fn a_hidden_tab_is_found_under_the_pointer() {
     let d = stacked();
@@ -331,9 +303,6 @@ fn a_hidden_tab_is_found_under_the_pointer() {
     assert_eq!((at(end - 10.), at(end + 10.)), (Some(2), None));
 }
 
-/// `cardOut` / `cardIn`: a card that crosses is in one section after it. The window it leaves empty
-/// goes, one in a stack leaves its place to the other tab, and the new section opens a window for
-/// it.
 #[test]
 fn a_card_that_crosses_is_in_the_other_section_only() {
     let cards = |s: &SectionLayout| -> Vec<ViewId> {

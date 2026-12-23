@@ -1,16 +1,9 @@
-//! A branch's line (artifact `elbow`: index.html 2847-2922). Pure: no gpui.
-
 use crate::app::route::Point;
 use crate::canvas::scene::Rect;
 
-/// A branch line enters its branch this far below the branch's top at most (artifact: 76).
 const ENTRY_MAX: f32 = 76.;
-/// A branch line starts and ends this far outside the windows' edges (artifact: 2).
 const EDGE_OUT: f32 = 2.;
 
-/// A branch line (artifact `elbow` in `posBranches`): from the side of `parent` facing `branch`,
-/// at height `y` (the forked message's line), across to the middle, then down or up into
-/// `branch`'s near side, [`ENTRY_MAX`] below its top at most (its middle when shorter).
 pub fn elbow(parent: &Rect, y: f32, branch: &Rect) -> Vec<Point> {
     let xa = parent.x + parent.w + EDGE_OUT;
     let right = branch.x > xa;
@@ -55,7 +48,6 @@ mod tests {
             p,
             vec![pt(x1, 300.), pt(712., 300.), pt(712., yb), pt(x2, yb)]
         );
-        // A branch left of its parent: from the parent's left side into the branch's right.
         let left = r(-500., 0., 400., 100.);
         let p = elbow(&CHAT, 300., &left);
         assert_eq!(p[0].x, 98.);
