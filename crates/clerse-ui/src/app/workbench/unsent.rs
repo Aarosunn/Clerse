@@ -217,17 +217,16 @@ impl Workbench {
             files: m.attachments.clone(),
         };
         let line = self.composer_win.filter(|&w| w != EMPTY_WIN);
-        let elsewhere: Option<(NodeId, fn(String) -> What)> =
-            match (m.resend, m.desc_armed, line.filter(|_| m.btw_armed)) {
-                (Some(node), ..) => Some((node, edited)),
-                (_, Some(chat), _) => Some((chat, about_in_box)),
-                (.., Some(line)) => Some((line as NodeId, asked)),
-                _ => None,
-            };
-        if let Some((node, what)) = elsewhere
-            && !typed.text.trim().is_empty()
-        {
-            at(node, what(std::mem::take(&mut typed.text)), &mut all);
+        let text = &mut typed.text;
+        let elsewhere = match (m.resend, m.desc_armed, line.filter(|_| m.btw_armed)) {
+            _ if text.trim().is_empty() => None,
+            (Some(node), ..) => Some((node, edited(std::mem::take(text)))),
+            (_, Some(chat), _) => Some((chat, about_in_box(std::mem::take(text)))),
+            (.., Some(line)) => Some((line as NodeId, asked(std::mem::take(text)))),
+            _ => None,
+        };
+        if let Some((node, what)) = elsewhere {
+            at(node, what, &mut all);
         }
         let open = self.workspace;
         let mut boxes = vec![(self.composer_win.unwrap_or(EMPTY_WIN), open, typed)];
