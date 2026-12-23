@@ -673,6 +673,10 @@ fn damaged_messages_are_never_fatal() {
             "plan",
             json!({ "entries": [{ "content": "x", "status": "pending" }] }),
         ),
+        update(
+            "usage_update",
+            json!({ "used": 1, "_meta": { "antigravity": { "turnUsage": { "totalTokens": 1 } } } }),
+        ),
         json!({ "method": "session/request_permission", "params": ask, "id": 7 }),
         json!({ "result": { "stopReason": "end_turn", "usage": { "totalTokens": 1 } }, "id": 8 }),
     ]);

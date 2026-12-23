@@ -808,7 +808,7 @@ impl Model {
     pub(super) fn path_back(&mut self, call: &Call) {
         if let Call::ProjectAdd { path, .. } = call
             && self.view != View::Menu
-            && self.mode == Mode::Normal
+            && matches!(self.mode, Mode::Normal | Mode::Modal)
             && self.start_call().as_ref() != Some(call)
         {
             self.path_input.set(path);

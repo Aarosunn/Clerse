@@ -207,10 +207,16 @@ impl Tx {
         }
     }
 
-    /// A click handler that sends `c`.
+    /// A click handler that sends `c`. The second press of a double click answers no request: it is
+    /// on the one after that by then.
     pub fn on(&self, c: Click) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
         let tx = self.clone();
-        move |_, w, cx| tx.send(c.clone(), w, cx)
+        let once = matches!(&c, Click::Key(k) if k.answers());
+        move |e, w, cx| {
+            if !(once && e.click_count() > 1) {
+                tx.send(c.clone(), w, cx)
+            }
+        }
     }
 
     /// The pointer entered or left sidebar row `i` (`on_bulge`: its bulge rather than its icon).

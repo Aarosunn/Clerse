@@ -87,11 +87,16 @@ pub(crate) fn for_account(
     node_id: NodeId,
     account: AccountId,
 ) -> Result<PermissionMode, RpcError> {
-    for_cli(
-        store,
-        window_head(store, node_id)?,
-        driver_of(store, account)?,
-    )
+    for_window(store, window_head(store, node_id)?, account)
+}
+
+/// [`for_account`] for window `head`.
+pub(crate) fn for_window(
+    store: &Store,
+    head: NodeId,
+    account: AccountId,
+) -> Result<PermissionMode, RpcError> {
+    for_cli(store, head, driver_of(store, account)?)
 }
 
 /// The mode of window `head` for the CLI `driver`: `Bypass` only when it was picked for that one.

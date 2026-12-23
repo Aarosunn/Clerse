@@ -133,8 +133,12 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // The daemon re-sends pending permissions on the next events.subscribe.
+        let unsent = self.menu.held_answers();
         for req in std::mem::take(&mut self.permissions) {
             self.give_words_back(&req);
+        }
+        if let Some(unsent) = unsent {
+            self.notice(format!("connection lost — not sent: {unsent}"));
         }
         self.reset_question();
         self.picked_card = None;
@@ -144,6 +148,11 @@ impl Model {
         self.leave_modal();
         self.shell_ask = None;
         self.drop_folder_asks();
+    }
+
+    fn set_allow_rules(&mut self, rules: Vec<clerse_protocol::AllowRule>) {
+        menu_live::rules_changed(&mut self.menu, &self.allow_rules, &rules);
+        self.allow_rules = rules;
     }
 
     /// There is no daemon, for so long that the user is told.
@@ -1430,7 +1439,7 @@ impl Model {
             }
             Call::AllowRuleList {} => {
                 match parse(value) {
-                    Some(rules) => self.allow_rules = rules,
+                    Some(rules) => self.set_allow_rules(rules),
                     // Keep the list it had rather than show every rule gone.
                     None => self.unread(call),
                 }
@@ -1726,7 +1735,7 @@ impl Model {
                 self.collections = collections;
                 self.heard_of(|of| matches!(of, Of::Collection(_)));
             }
-            Event::AllowRulesUpdated { rules } => self.allow_rules = rules,
+            Event::AllowRulesUpdated { rules } => self.set_allow_rules(rules),
             // It also lets go what waited for it, which has calls to send: `Live::on_incoming`.
             Event::FolderAnswered(_) => {}
             Event::UsageUpdated { usage } => {

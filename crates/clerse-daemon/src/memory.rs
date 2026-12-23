@@ -78,6 +78,11 @@ pub(crate) mod counted {
         }
     }
 
+    /// What this thread allocated and has not freed.
+    pub(crate) fn now() -> isize {
+        NOW.get()
+    }
+
     /// What `f` gives, and the most bytes it held at any one time.
     pub(crate) fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
         let before = NOW.get();

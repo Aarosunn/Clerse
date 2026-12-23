@@ -9,6 +9,7 @@
 //! not drawn. One window per thread, keyed by its head id (a message's first attempt), so window
 //! ids survive re-derivation.
 
+use crate::state::{IdMap, IdSet};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clerse_protocol::{
@@ -226,7 +227,7 @@ impl UiState {
     /// Drop per-node UI state for nodes that are no longer in the open project (deleted branches,
     /// switched workspaces).
     pub fn retain_nodes(&mut self, nodes: &[Node]) {
-        let live: std::collections::HashSet<NodeId> = nodes.iter().map(|n| n.id).collect();
+        let live: IdSet<NodeId> = nodes.iter().map(|n| n.id).collect();
         self.homes.retain(|id, _| live.contains(id));
         self.laid.retain(|id, _| live.contains(id));
         self.context_tokens.retain(|id, _| live.contains(id));
@@ -316,8 +317,8 @@ pub struct DaemonWindow {
 pub struct Derived {
     pub scene: Scene,
     /// Which node each thread item shows.
-    pub node_of_item: HashMap<(WinId, usize), NodeId>,
-    pub win_of_node: HashMap<NodeId, WinId>,
+    pub node_of_item: IdMap<(WinId, usize), NodeId>,
+    pub win_of_node: IdMap<NodeId, WinId>,
     /// Where `Model.selected` is.
     pub cursor: Option<(WinId, usize)>,
     /// Permission card item → request_id.
@@ -344,7 +345,7 @@ pub struct Derived {
     /// place.
     pub in_place: HashMap<NodeId, NodeId>,
     /// The docked branch each of its nodes is in.
-    pub folded: HashMap<NodeId, WinId>,
+    pub folded: IdMap<NodeId, WinId>,
     /// The agents (and shells) of each chat and branch, as their lists show them.
     pub sides: Sides,
 }
@@ -357,6 +358,8 @@ pub(crate) struct Work {
     /// Chats and branches whose rows were made, and those rows.
     pub windows: usize,
     pub rows: usize,
+    /// Bytes of messages compared with what was parsed of them.
+    pub read: usize,
     /// Bytes of messages parsed.
     pub parsed: usize,
 }
@@ -422,8 +425,8 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             // on the scene after each derive.
             expanded: None,
         },
-        node_of_item: HashMap::new(),
-        win_of_node: HashMap::new(),
+        node_of_item: IdMap::default(),
+        win_of_node: IdMap::default(),
         cursor: None,
         request_of_item: HashMap::new(),
         title_key: HashMap::new(),
@@ -434,7 +437,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         docks: vec![],
         counters_of: HashMap::new(),
         in_place: HashMap::new(),
-        folded: HashMap::new(),
+        folded: IdMap::default(),
         sides: Sides::new(),
     };
     let Some(project) = model.current_project() else {
@@ -447,14 +450,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     let (map, closed_threads) = (&found.open, &found.closed);
     d.hidden = map.stand_in.keys().copied().collect();
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
-    let index: HashMap<NodeId, usize> = model
+    let index: IdMap<NodeId, usize> = model
         .nodes
         .iter()
         .enumerate()
         .map(|(i, n)| (n.id, i))
         .collect();
     // The chat (root node) of every node. Tree order: what a head hangs off is in an earlier thread.
-    let mut chat_of: HashMap<NodeId, NodeId> = HashMap::new();
+    let mut chat_of: IdMap<NodeId, NodeId> = IdMap::default();
     for t in map.list.iter().chain(closed_threads) {
         let chat = (t.from.and_then(|p| chat_of.get(&p).copied())).unwrap_or(t.head);
         for &i in &t.nodes {
@@ -587,6 +590,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     let ctx = Ctx {
         model,
         index: &index,
+        scope,
         groups: &map.groups,
         docks: &docks,
         lines: &lines,
@@ -1098,14 +1102,14 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
 }
 
 /// Chat `chat` was closed (`chat.canvas`).
-fn closed(model: &Model, index: &HashMap<NodeId, usize>, chat: NodeId) -> bool {
+fn closed(model: &Model, index: &IdMap<NodeId, usize>, chat: NodeId) -> bool {
     (index.get(&chat)).is_some_and(|&i| model.nodes[i].content.off_canvas)
 }
 
 /// The chat in whose section the windows of chat `chat` stand: its own, but a branch `/clear` cut
 /// loose stays where it was while that chat is on the canvas. Only the place: what is sent, the
 /// mode, the title and the lists go by the chat itself (`chat_of`, `Model::root_of`).
-fn section_of(model: &Model, index: &HashMap<NodeId, usize>, chat: NodeId) -> NodeId {
+fn section_of(model: &Model, index: &IdMap<NodeId, usize>, chat: NodeId) -> NodeId {
     let node = |id: NodeId| index.get(&id).map(|&i| &model.nodes[i]);
     match clerse_protocol::section_chat(node, chat) {
         at if closed(model, index, at) => chat,
@@ -1203,7 +1207,7 @@ fn last_item(d: &Derived, win: WinId) -> Option<usize> {
 /// Every attempt of the message whose first attempt is `first` (ADR 0024), oldest first. Just
 /// `[first]` when it was never retried.
 pub(crate) fn attempts_of(nodes: &[Node], first: NodeId) -> Vec<NodeId> {
-    let index: HashMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let index: IdMap<NodeId, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
     let groups = AttemptGroups::new(nodes, &index);
     match groups.members(first) {
         [] => vec![first],

@@ -827,7 +827,7 @@ impl ThreadWindow {
             .filter_map(|(it, k)| match it {
                 Item::Assistant {
                     blocks, streaming, ..
-                } => Some((*k, &blocks[..], *streaming)),
+                } if *streaming || self.reveals.paces(*k) => Some((*k, &blocks[..], *streaming)),
                 _ => None,
             })
             .collect();

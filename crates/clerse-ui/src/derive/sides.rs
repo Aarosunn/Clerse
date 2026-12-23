@@ -21,7 +21,7 @@ pub type Sides = HashMap<SideKey, Vec<Entry>>;
 /// under each agent those it started. `d` has the windows' items already.
 pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>) -> Sides {
     let mut out: HashMap<SideKey, Vec<Started>> = HashMap::new();
-    let mut shown: Option<HashMap<NodeId, WinId>> = None;
+    let mut shown: Option<IdMap<NodeId, WinId>> = None;
     for root in roots {
         let all = ctx.model.agents_of(root);
         let mut window_of = |reply: NodeId| {
@@ -356,7 +356,7 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
         .filter(|n| !n.content.replaced)
     {
         let rows = match n.role {
-            Role::User => vec![Item::user(written_by_you(n.id, &n.content.text))],
+            Role::User => vec![Item::user(written_by_you(n.id, &n.content.text, false))],
             Role::Assistant => {
                 let mut rows = reply_rows(ctx, n, None, &Left::Words);
                 rows.extend(quiet::line(ctx.model, n, &ctx.clock).map(Item::Quiet));
@@ -375,7 +375,7 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
 /// What the record of agent `a` alone tells: what it was asked, its last calls, what it answered.
 fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
     // Parsed text is kept by node id: an agent's under its own, negated (no node has such).
-    let mut items = vec![Item::user(written_by_you(-a.id, asked_of(model, a)))];
+    let mut items = vec![Item::user(written_by_you(-a.id, asked_of(model, a), false))];
     // The last calls, the newest last; the one being made is the newest while it runs.
     for (i, label) in a.recent_tools.iter().enumerate().rev() {
         let (verb, target) = label.split_once(' ').unwrap_or((label, ""));
@@ -401,7 +401,7 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
                 why: first_line(&shown(answer)),
                 more: last_words(answer),
             },
-            _ => Item::reply(parsed(-a.id, 0, answer, false), vec![], false),
+            _ => Item::reply(parsed(-a.id, 0, answer, false, false), vec![], false),
         });
     }
     if mark == SideMark::Stopped {

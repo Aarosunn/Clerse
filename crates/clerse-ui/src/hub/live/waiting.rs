@@ -579,9 +579,42 @@ pub(super) fn spill_key(st: &mut MenuState, live: &Live, key: &str) {
         return;
     };
     type_into(words, key);
+    say_spill(st);
+}
+
+/// Pasted there.
+pub(super) fn spill_paste(st: &mut MenuState, text: impl Iterator<Item = char>) {
+    if let Some((_, words)) = &mut st.spill {
+        words.extend(text);
+        say_spill(st);
+    }
+}
+
+fn say_spill(st: &mut MenuState) {
+    let Some((_, words)) = &st.spill else { return };
     let end: Vec<char> = words.chars().rev().take(40).collect();
     let end: String = end.into_iter().rev().collect();
     st.say(format!("In the chat\u{2019}s box: {end}"));
+}
+
+/// A button beside the open reply box: "deny" takes what is typed as its reason, "deny and say why"
+/// leaves the box as it is. Any other acts on its own: the box closes, and its words go to the chat's
+/// text box. True: `b` is dealt with.
+pub(super) fn beside_reply(st: &mut MenuState, live: &Live, b: KeyBtn) -> bool {
+    if b == KeyBtn::Why {
+        return true;
+    }
+    st.editing = Editing::None;
+    if b == KeyBtn::Deny {
+        deny_why(st, live);
+        return true;
+    }
+    let words = std::mem::take(&mut st.text);
+    let asked = Ctx::new(live, st).exact().map(|r| r.node_id);
+    if let Some(node) = asked.filter(|_| !words.trim().is_empty()) {
+        st.spill = Some((node, words));
+    }
+    false
 }
 
 /// Select row `i` (a click on it); a reply box on another request closes.
