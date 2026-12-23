@@ -174,13 +174,22 @@ impl Live {
 
     /// Its grace period starts when the request appears.
     pub fn sync_guard(&mut self) {
+        self.see_replaced();
         let now = self.now_ms();
         let front = self.model.front_request();
         let front = front.map(|id| (id, self.model.given(id)));
         self.guard.sync(front, now);
     }
 
+    fn see_replaced(&mut self) {
+        if std::mem::take(&mut self.model.card_replaced) {
+            self.restart_guard();
+            self.cards_since.clear();
+        }
+    }
+
     pub fn note_cards(&mut self) {
+        self.see_replaced();
         let now = self.now_ms();
         let mut cards: HashMap<WinId, Vec<(usize, String)>> = HashMap::new();
         for ((win, item), id) in &self.request_of_item {

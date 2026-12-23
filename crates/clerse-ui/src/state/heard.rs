@@ -147,7 +147,12 @@ impl Model {
             | Event::PlanUpdated { node_id, .. } => Some(of(*node_id)),
             Event::ChatModeUpdated { node_id, .. } => Some(vec![*node_id]),
             Event::Error { node_id, .. } => Some(node_id.map_or(vec![], of)),
-            Event::ControlRequest(req) => asked(req),
+            Event::ControlRequest(req) => {
+                let mut shown = self.permissions.iter();
+                let namesake = shown.find(|r| r.request_id == req.request_id);
+                (namesake.is_none_or(|r| r.node_id == req.node_id && r.agent_id == req.agent_id))
+                    .then(|| asked(req))?
+            }
             Event::PermissionDeadline { request_id, .. }
             | Event::PermissionResolved { request_id, .. } => {
                 let mut known = self.permissions.iter().chain(&self.answered);

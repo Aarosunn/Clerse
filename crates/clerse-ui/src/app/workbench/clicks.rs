@@ -933,25 +933,28 @@ impl Workbench {
         let lit = (self.scene.windows.iter())
             .find(|w| w.side.head.as_ref().is_some_and(|h| h.lit))
             .map(|w| w.id);
-        let Some((win, request_id, node, question, who)) = self.live_ref().and_then(|l| {
-            let req = l.model.front()?;
-            let question = crate::state::is_question(req).then(|| l.model.question_index());
-            if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
-                return None;
-            }
-            let has = |win: &WinId| {
-                (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
-            };
-            let win =
-                (on.or(lit.filter(has))).or_else(|| l.win_of_node.get(&req.node_id).copied())?;
-            Some((
-                win,
-                req.request_id.clone(),
-                req.node_id,
-                question,
-                crate::derive::agent_name(req.driver),
-            ))
-        }) else {
+        let Some((win, request_id, requested_at, node, question, who)) =
+            self.live_ref().and_then(|l| {
+                let req = l.model.front()?;
+                let question = crate::state::is_question(req).then(|| l.model.question_index());
+                if question.is_none() && req.kind != clerse_protocol::ToolKind::Command {
+                    return None;
+                }
+                let has = |win: &WinId| {
+                    (l.request_of_item.iter()).any(|(at, r)| at.0 == *win && *r == req.request_id)
+                };
+                let win = (on.or(lit.filter(has)))
+                    .or_else(|| l.win_of_node.get(&req.node_id).copied())?;
+                Some((
+                    win,
+                    req.request_id.clone(),
+                    req.requested_at,
+                    req.node_id,
+                    question,
+                    crate::derive::agent_name(req.driver),
+                ))
+            })
+        else {
             return;
         };
         self.leave_coming(cx);
@@ -975,6 +978,7 @@ impl Workbench {
         self.perm_reply = Some(PermReply {
             win,
             request_id,
+            requested_at,
             node,
             question,
             input,
@@ -1003,6 +1007,7 @@ impl Workbench {
         self.perm_reply = Some(PermReply {
             win,
             request_id: String::new(),
+            requested_at: None,
             node: 0,
             question: None,
             input,
@@ -1093,7 +1098,10 @@ impl Workbench {
             return;
         }
         let m = &l.model;
-        let waits = m.permissions.iter().any(|p| p.request_id == r.request_id);
+        let its = |p: &clerse_protocol::PermissionRequest| {
+            p.request_id == r.request_id && p.requested_at == r.requested_at
+        };
+        let waits = m.permissions.iter().any(its);
         let front = m.front_request() == Some(&r.request_id);
         let there = front && (r.question).is_none_or(|at| m.question_index() == at);
         if waits && there {

@@ -374,6 +374,7 @@ impl Workbench {
         for (node, what) in m.answers_unsaved() {
             at(node, what, &mut all);
         }
+        all.extend(m.set_aside.iter().cloned());
         for call in m.never_sent() {
             match call {
                 Call::TurnSend {
@@ -432,6 +433,10 @@ impl Workbench {
 
     pub(crate) fn place_unsent(&mut self, cx: &mut Context<Self>) {
         self.kept.look = true;
+        if let Some(l) = self.live_mut() {
+            let aside = std::mem::take(&mut l.model.set_aside);
+            self.kept.waiting.extend(aside);
+        }
         self.say_unread();
         self.late_messages(cx);
         if self.kept.waiting.is_empty() {
