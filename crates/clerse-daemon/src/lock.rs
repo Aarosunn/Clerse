@@ -11,9 +11,6 @@ use tokio::net::UnixStream;
 
 pub(crate) const HOLDER_WAIT: Duration = Duration::from_secs(10);
 
-/// Take the exclusive lock on `<path>.lock`; whoever gets the file keeps it for as long as it uses
-/// `path`. `None`: a daemon has it that answers on `socket()`, or that neither answers nor lets go
-/// within [`HOLDER_WAIT`].
 pub(crate) async fn take(
     path: &Path,
     socket: impl Fn() -> Option<PathBuf>,
@@ -44,7 +41,6 @@ pub(crate) async fn take(
     }
 }
 
-/// The claim holds for as long as the caller keeps the file.
 pub(crate) async fn claim_data(db: &Path, socket: &Path) -> io::Result<File> {
     let db = db.canonicalize().unwrap_or_else(|_| db.to_owned());
     let holder = || {
