@@ -92,7 +92,10 @@ fn without_a_daemon_the_empty_canvas_says_why(cx: &mut TestAppContext) {
     draw(cx);
     let pressed = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.pressed);
     assert_eq!(pressed, Some(crate::state::Press::TryAgain));
-    let says = |cx: &mut VisualTestContext| wb.update(cx, |t, cx| t.no_daemon_notice(cx).is_some());
+    let says = |cx: &mut VisualTestContext| {
+        let c = crate::app::chrome::canvas_rect(1600., 1000.);
+        wb.update(cx, |t, cx| t.no_daemon_notice(c, cx).is_some())
+    };
     assert!(says(cx), "until one answers");
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
@@ -134,6 +137,47 @@ fn start_with_chats(
     }
     play(cx);
     (wb, cx)
+}
+
+#[gpui::test]
+fn a_canvas_with_chats_offers_to_try_again_when_the_daemon_stopped(cx: &mut TestAppContext) {
+    let (wb, cx) = start_with_chats(json!(null), cx);
+    let change = |cx: &mut VisualTestContext, f: &dyn Fn(&mut Model)| {
+        wb.update_in(cx, |t, w, cx| t.with_live(w, cx, |l| f(&mut l.model)));
+        draw(cx);
+    };
+    let chat = cx.debug_bounds("win-5").expect("the chat");
+    change(cx, &|m| m.on_disconnected("gone"));
+    assert!(cx.debug_bounds("canvas-restart").is_none(), "not tried yet");
+    change(cx, &|m| {
+        m.on_unreachable(NoDaemon::Down("it stopped".into()))
+    });
+    let notice = cx.debug_bounds("canvas-no-daemon").expect("why");
+    let c = crate::app::chrome::canvas_rect(1600., 1000.);
+    let middle = f32::from(notice.center().x) - (c.x + c.w / 2.);
+    assert!(middle.abs() < 1., "in the middle of the canvas: {notice:?}");
+    let crumbs = px(c.y + crate::canvas::fit::CRUMB_DEPTH);
+    assert!(
+        notice.top() > crumbs && notice.bottom() < px(200.),
+        "{notice:?}"
+    );
+    assert_eq!(cx.debug_bounds("win-5"), Some(chat), "the chats stay");
+    let model = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let m = &t.live_ref().unwrap().model;
+            (m.pressed, m.unreachable().cloned())
+        })
+    };
+    assert_eq!(model(cx).0, None, "it starts none by itself");
+    let button = cx.debug_bounds("canvas-restart").unwrap();
+    click(cx, button.center());
+    draw(cx);
+    let starting = Some(NoDaemon::Starting(None));
+    assert_eq!(model(cx), (Some(crate::state::Press::TryAgain), starting));
+    change(cx, &|m| {
+        m.on_connected();
+    });
+    wb.update(cx, |t, cx| assert!(t.no_daemon_notice(c, cx).is_none()));
 }
 
 fn stands(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Point<Pixels>, f32, i64) {
