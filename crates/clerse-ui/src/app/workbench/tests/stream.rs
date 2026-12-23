@@ -531,8 +531,9 @@ fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
 /// tables, code) that tell where the text stands: tests draw no glyphs.
 fn mixed_reply(i: usize) -> String {
     let words = "some words that wrap in a narrow column ".repeat(1 + i % 4);
+    let cell = if i.is_multiple_of(2) { &words } else { "4" };
     format!(
-        "Reply {i}, {words}\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n{words}\n\n\
+        "Reply {i}, {words}\n\n---\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | {cell} |\n\n{words}\n\n\
          - one\n- two\n\n```rust\nlet a = {i};\nlet b = 2;\n```\n\n### A head\n\n---\n\n{words}\n\n"
     )
 }

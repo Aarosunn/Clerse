@@ -43,6 +43,7 @@ mod side;
 mod start;
 mod stream;
 mod tab_row;
+mod tables;
 mod tips;
 mod unsent;
 mod unsent_branch;
