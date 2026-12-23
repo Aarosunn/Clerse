@@ -140,19 +140,20 @@ update the state file, touch the heartbeat, end the turn. The watchdog calls you
   without rebasing.
 - The orchestrator reads stats and tails only, never full diffs, to save its own 5-hour window.
 
-### From the v0.2.0 run (43 hours, 3,675 tests at the end)
+### From the v0.2.0 run (41 hours, 3,675 tests at the end)
 **What to do from the first hour**
 - Real use and outside reviews. Testers who work in the app like a person found what no test did. One 15-minute Codex review found
   as much as an hour of ours: of its first 16 candidates 12 were confirmed in the first round, none refuted. Both began only on the second evening.
-- Write the comment and lint rules into the first brief. 26,000 comment lines had to be cut afterwards.
+- Write the comment and lint rules into the first brief. 26,000 comment lines had to be cut to 7,300 afterwards.
 - Set goals after the first measurement and with the known floor. The 10x goals were set before; 11 of 31 were met.
 - Ask what is good enough before the end. "95 % of ordinary use; only lost work, unapproved actions or a stuck app count" ended the
   search for ever rarer faults.
 
 **What limits the speed changes; look each hour which one it is**
 - Usage: do not let two accounts run empty together. Have briefs ready before a reset. A finished job must wake the orchestrator.
-- Processor: check its power limit first. At 15 W a compile took 71 s, at 45 W 34 s, and nobody looked for nine hours.
-- Compiles: 4 at once; short ones first. Seven builders filled them; nine only waited (71 minutes in one hour).
+- Processor: check its power limit first. At 15 W a compile took 71 s, at 45 W 34 s. The limit was found after four
+  hours and stood for eleven and a half, because only the owner can lift it (root): look before he goes to sleep.
+- Compiles: 4 at once; short ones first. Seven builders filled them; nine waited 71 minutes in one hour, 123 in another.
 - Checks: gather parts that are ready into one check. Alone, each cost 3 to 5 minutes. After five in one lump a failure is hard to place.
 - Disk: keep 35 GB free. Delete the build folder of a finished lane at once. Caches deleted every few minutes make every build slow.
 
@@ -165,6 +166,8 @@ update the state file, touch the heartbeat, end the turn. The watchdog calls you
 **Tests and scripts**
 - A test that reads the wall clock fails under load. Fix its cause at the first failure; it holds up every other lane.
 - A hanging test ends after two minutes in the gate (nextest profile `gate`).
+- Test and lint a crate with the features of the whole workspace. Alone it is built with fewer, and that hid faults several times.
+- One build folder for each lane, never a link to another one's. Two lanes in one folder mixed old and new code and cost several checks.
 - Click through the app after every merge and run the full behaviour pass every few hours, in parallel jobs.
 - Replace a shared script with `install -m 755` and try it once. A missing executable flag stopped every build.
 
