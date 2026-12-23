@@ -398,7 +398,7 @@ mod tests {
 
     fn thread(items: Vec<Item>) -> Body {
         Body::Thread {
-            items,
+            items: items.into(),
             composer: Composer::Compact {
                 placeholder: String::new(),
             },

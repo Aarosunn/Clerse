@@ -35,7 +35,7 @@ use crate::canvas::select::{drawn_rects, message_order, select_window, window_vi
 use crate::chat::connection;
 use crate::chat::input::{HistoryStep, Submitted, TextInput};
 use crate::chat::live::{self, Live, unix_ms};
-use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteImage, chat_box};
+use crate::chat::note_editor::{CopyNothing, NoteEditor, PasteFiles, chat_box};
 use crate::chat::splash::{Splash, SplashPhase};
 use crate::chat::stream::Stream;
 use crate::chat::window::{Anchor, Anchors, EventHandler, ThreadWindow, WinEvent};
@@ -463,7 +463,7 @@ impl Workbench {
             t.recall(e.0, cx)
         })
         .detach();
-        cx.subscribe_in(&input, window, |t, _, _: &PasteImage, w, cx| {
+        cx.subscribe_in(&input, window, |t, _, _: &PasteFiles, w, cx| {
             t.paste_attach(w, cx)
         })
         .detach();
@@ -654,6 +654,21 @@ impl Workbench {
             self.change_workspace(cx);
             self.pump_queue(cx);
             self.after_model(window, cx);
+        }
+    }
+
+    /// What the daemon says, as [`Self::with_live`]; each message marks what it can have changed.
+    pub(crate) fn hear(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        said: impl IntoIterator<Item = crate::app::client::Incoming>,
+    ) {
+        self.adopt_focus(window, cx);
+        if let Some(l) = self.live_mut() {
+            said.into_iter().for_each(|msg| l.on_incoming(msg));
+            self.pump_queue(cx);
+            self.follow_model(window, cx);
         }
     }
 

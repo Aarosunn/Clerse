@@ -663,7 +663,8 @@ pub struct CostRow {
     pub share: String,
     /// Formatted tokens (`"8.4M"`) or `"—"` when unknown.
     pub tokens: String,
-    /// Model rows (except Other) show the Claude icon before `name`.
+    /// Model rows with a price (except Other) show the Claude icon before `name`: only Claude
+    /// tells one.
     pub show_icon: bool,
     /// The folded tail row ("Other").
     pub other: bool,
@@ -672,9 +673,14 @@ pub struct CostRow {
 /// The Cost page of the settings sheet (menu.js `costHtml`, Claude only).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cost {
-    /// True when total spend is 0 or no report exists yet (empty-state card only).
+    /// Nothing is known yet, neither money nor tokens (empty-state card only).
     pub empty: bool,
+    /// Some reply told what it cost. Else the page has no share per provider and no chart.
+    pub priced: bool,
+    /// The money, or the tokens when no reply told a price.
     pub total: String,
+    /// What `total` leaves out.
+    pub note: Option<String>,
     /// Claude tile sub-line (`"100% · 14.3M tokens"`, or `"100%"` when tokens unknown).
     pub provider_sub: String,
     /// `Input · uncached`, `Input · cached`, `Output`.

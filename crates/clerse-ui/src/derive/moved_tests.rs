@@ -127,13 +127,37 @@ fn a_branch_on_another_account_starts_with_it() {
 fn a_moved_chats_texts_name_the_agent_that_answers_next() {
     let texts = |m: &Model| {
         let w = window(m, 1);
-        (w.mode.unwrap().1, w.about.unwrap().agent)
+        (w.mode.unwrap().1, w.about.unwrap().agent.to_string())
     };
     let mut m = chat([1, 1, 4]);
     assert_eq!(texts(&m), (Driver::Codex, "Codex".to_string()));
     // A description is asked of the last finished reply's session.
     m.nodes[5].status = NodeStatus::Error;
     assert_eq!(texts(&m), (Driver::Codex, "Claude".to_string()));
+}
+
+/// The line of a failed reply shows what its CLI said first; the tip has its last lines, where the
+/// cause often is.
+#[test]
+fn the_last_words_of_a_cli_are_in_the_tip_of_the_failed_line() {
+    let mut m = chat([1; 3]);
+    let warnings: String = (0..40).map(|i| format!("warning {i}\n")).collect();
+    m.nodes[5].status = NodeStatus::Error;
+    m.nodes[5].content.end = Some(clerse_protocol::EndReason::Crashed);
+    m.nodes[5].content.error = Some(format!(
+        "ended. stderr: {warnings}\nError:\tno space left\n"
+    ));
+    let Body::Thread { items, .. } = &window(&m, 1).body else {
+        panic!("a chat");
+    };
+    let (why, more) = (items.iter())
+        .find_map(|it| match it {
+            Item::Failed { why, more } => Some((why, more.as_deref().unwrap())),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(why, "Claude exited early \u{b7} ended. stderr: warning 0");
+    assert!(more.starts_with("warning 29\n") && more.ends_with("Error:    no space left"));
 }
 
 /// A reply that failed names the agent of its chat, and why, also when that starts with an empty line.
@@ -153,7 +177,8 @@ fn a_failed_reply_says_whose_cli_failed() {
             format!("Could not start Antigravity \u{b7} {quota}"),
         ),
         (4, Crashed, format!("Codex exited early \u{b7} {quota}")),
-        (3, CliError, quota.to_string()),
+        // An hour of the reader's clock says more than agy's words, which are in the tip.
+        (3, CliError, "Rate limited until Jan 4, 8:00".to_string()),
     ] {
         let mut m = chat([account; 3]);
         m.nodes[5].status = NodeStatus::Error;
@@ -162,7 +187,13 @@ fn a_failed_reply_says_whose_cli_failed() {
         let Body::Thread { items, .. } = &window(&m, 1).body else {
             panic!("a chat");
         };
-        let failed = |it: &Item| matches!(it, Item::Failed(why) if *why == says);
+        let more = (end == CliError).then(|| quota.to_string());
+        let failed = |it: &Item| {
+            *it == Item::Failed {
+                why: says.clone(),
+                more: more.clone(),
+            }
+        };
         assert!(items.iter().any(failed), "{says}: {items:?}");
     }
 }

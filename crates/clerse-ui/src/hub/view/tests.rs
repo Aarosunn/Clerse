@@ -64,6 +64,25 @@ fn new_has_a_ring_while_the_keyboard_is_on_it(cx: &mut TestAppContext) {
     assert_eq!(cx.debug_bounds("focus-ring"), Some(button.dilate(px(4.))));
 }
 
+/// A long collection name ends before its count, which keeps its place at the row's end.
+#[gpui::test]
+fn a_long_collection_name_leaves_its_count_in_the_row(cx: &mut TestAppContext) {
+    let mut scene = menu_fixtures::load("hub-sidebar").unwrap();
+    let side = &mut scene.screen.as_mut().unwrap().shell.sidebar;
+    side.collections.truncate(1);
+    side.collections[0].label = "Everything about the move to the new office".into();
+    side.collections[0].count = Some(12);
+    // Only the collection has a count, so the selectors name its parts.
+    side.nav.clear();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let row = cx.debug_bounds("menu-collection-0").unwrap();
+    let count = cx.debug_bounds("side-row-count").unwrap();
+    assert!(count.right() <= row.right() - px(11.), "{count:?} {row:?}");
+    assert!(count.size.width > px(10.), "both digits: {count:?}");
+}
+
 /// Rewritten (H2b): the header's "+" went (menu.js has none); "New" asks for a new workspace,
 /// "New collection" for the name field, each sidebar row for its own `Click`.
 #[gpui::test]
@@ -1383,6 +1402,21 @@ fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAp
     cx.run_until_parked();
     assert!(cx.debug_bounds("settings-cost-empty").is_some());
     assert!(cx.debug_bounds("settings-cost-plot").is_none());
+
+    // Tokens and no price: a chart of money would be flat.
+    let tokens = menu_fixtures::load("hub-settings-cost-tokens").unwrap();
+    let (_, cx) = cx.add_window_view(|_, _| MenuView::new(tokens));
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let shown = [
+        "settings-cost-note",
+        "settings-cost-tokens",
+        "settings-cost-table",
+        "settings-cost-plot",
+        "settings-cost-provider",
+    ]
+    .map(|s| cx.debug_bounds(s).is_some());
+    assert_eq!(shown, [true, true, true, false, false]);
 }
 
 // ---- Waiting (H6): wiring and geometry; its behaviour is in hub::live::tests::waiting ----------

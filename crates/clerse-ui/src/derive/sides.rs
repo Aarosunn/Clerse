@@ -318,7 +318,7 @@ fn agent_entry(ctx: &Ctx, a: &Agent, look: AgentLook, depth: usize) -> Entry {
         SideMark::Stopped => "Stopped".into(),
         SideMark::Done => answer().unwrap_or_else(|| "Done".into()),
     };
-    let ran = a.ended_at.unwrap_or(ctx.now_ms) - a.started_at;
+    let ran = a.ended_at.unwrap_or(ctx.clock.now_ms()) - a.started_at;
     let mins = (ran / 60_000).max(1);
     let nums = match side::unfinished(mark) {
         true => format!("{} \u{b7} {mins}m", tools(a.tool_call_count)),
@@ -353,10 +353,10 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
         .filter(|n| !n.content.replaced)
     {
         let rows = match n.role {
-            Role::User => vec![Item::user(parsed(n.id, 0, &n.content.text, false))],
+            Role::User => vec![Item::user(written_by_you(n.id, &n.content.text))],
             Role::Assistant => {
                 let mut rows = reply_rows(ctx, n, None, &Left::Words);
-                rows.extend(quiet::line(ctx.model, n, ctx.now_ms).map(Item::Quiet));
+                rows.extend(quiet::line(ctx.model, n, &ctx.clock).map(Item::Quiet));
                 rows
             }
             Role::Unknown => vec![],
@@ -372,8 +372,7 @@ fn conversation(ctx: &Ctx, d: &mut Derived, id: WinId, a: &Agent) -> Vec<Item> {
 /// What the record of agent `a` alone tells: what it was asked, its last calls, what it answered.
 fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
     // Parsed text is kept by node id: an agent's under its own, negated (no node has such).
-    let text = |piece, s| parsed(-a.id, piece, s, false);
-    let mut items = vec![Item::user(text(0, asked_of(model, a)))];
+    let mut items = vec![Item::user(written_by_you(-a.id, asked_of(model, a)))];
     // The last calls, the newest last; the one being made is the newest while it runs.
     for (i, label) in a.recent_tools.iter().enumerate().rev() {
         let (verb, target) = label.split_once(' ').unwrap_or((label, ""));
@@ -395,8 +394,11 @@ fn record(model: &Model, a: &Agent, mark: SideMark) -> Vec<Item> {
     }
     if let Some(answer) = answer_of(model, a) {
         items.push(match mark {
-            SideMark::Failed => Item::Failed(first_line(&shown(answer))),
-            _ => Item::reply(text(1, answer), vec![], false),
+            SideMark::Failed => Item::Failed {
+                why: first_line(&shown(answer)),
+                more: last_words(answer),
+            },
+            _ => Item::reply(parsed(-a.id, 0, answer, false), vec![], false),
         });
     }
     if mark == SideMark::Stopped {
@@ -429,7 +431,7 @@ fn agent_body(
             r,
             front,
             ctx.ui.asks_open.contains(&r.request_id),
-            ctx.now_ms,
+            &ctx.clock,
         )));
     }
     let mut nums = format!("{} \u{b7} {}m", tools(a.tool_call_count), e.mins);
@@ -446,7 +448,13 @@ fn agent_body(
         nums,
         why: (e.mark.hot() && !e.now.is_empty()).then(|| e.now.clone()),
     };
-    (Body::Thread { items, composer }, Facts::Agent(facts))
+    (
+        Body::Thread {
+            items: items.into(),
+            composer,
+        },
+        Facts::Agent(facts),
+    )
 }
 
 /// The text box nobody types in.
@@ -457,12 +465,12 @@ fn off_box(via: String, going: bool, model: String) -> Composer {
             true => "Can't message a running agent yet".into(),
             false => "This agent is finished".into(),
         },
-        mode: "normal".into(),
+        mode: "normal",
         context_tokens: String::new(),
         agents: 0,
         context_fill: 0.,
         context_base: None,
-        context: Box::new(context_data(None, None, 0, CONTEXT_MAX as u64, &model)),
+        context: context_data(None, None, 0, CONTEXT_MAX as u64, &model).into(),
         model,
     }
 }
@@ -495,7 +503,9 @@ fn shell_entry(ctx: &Ctx, s: &Shell) -> Entry {
 /// What shell `s` wrote, and its facts.
 fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
     let lines = (model.shell_output(s.id).into_iter()).flat_map(|o| o.lines());
-    let items = lines.map(|(n, line)| Item::Output { n, line }).collect();
+    let items = lines
+        .map(|(n, line)| Item::Output { n, line })
+        .collect::<Vec<_>>();
     let mut state = shell_word(s);
     if let Some(first) = state.get_mut(..1) {
         first.make_ascii_uppercase();
@@ -507,7 +517,13 @@ fn shell_body(model: &Model, s: &Shell, e: &Entry) -> (Body, Facts) {
         time: shell_ran(s).map_or(ShellTime::Since(s.started_at), ShellTime::Ran),
     };
     let composer = Composer::Absent;
-    (Body::Thread { items, composer }, Facts::Shell(facts))
+    (
+        Body::Thread {
+            items: items.into(),
+            composer,
+        },
+        Facts::Shell(facts),
+    )
 }
 
 #[cfg(test)]

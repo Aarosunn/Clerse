@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 
 use super::*;
 use crate::derive::{is_old, relative_time};
+use crate::state::sentence;
 use clerse_protocol::{Driver, FolderChoice, UsageWindow};
 use std::path::Path;
 
@@ -543,8 +544,8 @@ pub fn account_answered(st: &mut MenuState, call: &Call, refused: Option<String>
         return false;
     };
     new.sent = None;
-    if refused.is_some() {
-        new.refused = refused;
+    if let Some(why) = refused {
+        new.refused = Some(sentence(&why));
         return true;
     }
     st.sheet.adding = None;
@@ -691,7 +692,9 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
     let by = st.sheet.cost_by;
     let empty_cost = || Cost {
         empty: true,
+        priced: false,
         total: s("$0"),
+        note: None,
         provider_sub: s("100%"),
         token_cells: no_tokens(),
         y_max: s("$0"),
@@ -717,11 +720,29 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
         (Some(first), Some(last)) => format_range(first, last),
         _ => default_date_range(live.now_ms, &live.tz.0),
     };
-    if !rep.total_usd.is_finite() || rep.total_usd <= 0.0 || rep.days.is_empty() {
+    let priced = rep.total_usd.is_finite() && rep.total_usd > 0.0;
+    let told = rep.tokens.as_ref().map_or(0, |t| t.total());
+    if !(priced || told > 0) || rep.days.is_empty() {
         return (range, empty_cost());
     }
 
-    let tot = rep.total_usd;
+    let tot = if priced { rep.total_usd } else { 0.0 };
+    let (total, note) = if priced {
+        let without = rep.turns_without_cost as usize;
+        let note = format!(
+            "without {}, whose price is unknown",
+            plural(without, "reply", "replies")
+        );
+        (format_money(tot), (without > 0).then_some(note))
+    } else {
+        let total = format!("{} tokens", whole_tokens(told));
+        (total, Some(s("no price reported")))
+    };
+    // The tile is Claude's alone, and only Claude tells a price.
+    let others: u64 = (rep.by_model.iter())
+        .filter(|m| m.usd <= 0.0)
+        .filter_map(|m| m.tokens)
+        .sum();
     let n = rep.days.len();
     let avg = tot / n as f64;
     let max_day_usd = rep
@@ -753,7 +774,10 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
                 String::new()
             };
             (
-                format!("100% \u{00b7} {} tokens", whole_tokens(t.total())),
+                format!(
+                    "100% \u{00b7} {} tokens",
+                    whole_tokens(told.saturating_sub(others))
+                ),
                 [
                     CostTokenCell {
                         label: s("Input \u{00b7} uncached"),
@@ -815,7 +839,9 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
         range,
         Cost {
             empty: false,
-            total: format_money(tot),
+            priced,
+            total,
+            note,
             provider_sub,
             token_cells,
             y_max: format_money(max_day_usd),
@@ -838,8 +864,15 @@ fn cost_rows(rep: &clerse_protocol::CostReport, tot: f64, by: CostBy) -> Vec<Cos
                 other: bool| CostRow {
         name,
         detail,
-        cost: format_cents(usd),
-        share: format!("{:.1}%", if tot > 0.0 { usd / tot * 100.0 } else { 0.0 }),
+        // No money told is unknown, not free.
+        cost: match usd > 0.0 {
+            true => format_cents(usd),
+            false => s(EM_DASH),
+        },
+        share: match usd > 0.0 && tot > 0.0 {
+            true => format!("{:.1}%", usd / tot * 100.0),
+            false => s(EM_DASH),
+        },
         tokens: tokens.map_or_else(|| s(EM_DASH), whole_tokens),
         show_icon,
         other,
@@ -939,7 +972,11 @@ fn cost_rows(rep: &clerse_protocol::CostReport, tot: f64, by: CostBy) -> Vec<Cos
                 .by_model
                 .iter()
                 .take(COST_TOP_ROWS)
-                .map(|m| make(m.model.clone(), s(AGENT), m.usd, m.tokens, true, false))
+                .map(|m| {
+                    let claude = m.usd > 0.0;
+                    let detail = s(if claude { AGENT } else { "No price reported" });
+                    make(m.model.clone(), detail, m.usd, m.tokens, claude, false)
+                })
                 .collect();
             if rep.by_model.len() > COST_TOP_ROWS {
                 let rest = &rep.by_model[COST_TOP_ROWS..];

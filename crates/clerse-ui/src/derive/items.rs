@@ -30,8 +30,36 @@ pub(crate) fn turn_ms(n: &Node) -> Option<i64> {
     n.content.finished_at.map(|f| (f - n.created_at).max(0))
 }
 
+/// The failed row of `n`. Out of its limit it says until when, whatever words its CLI has for that,
+/// and the words are its tip; else see [`failure_text`].
+pub(super) fn failed_item(n: &Node, driver: Driver, tz: &jiff::tz::TimeZone) -> Item {
+    let said = n.content.error.as_deref().unwrap_or_default().trim();
+    let limited = match n.content.end {
+        Some(EndReason::RateLimited) => true,
+        // agy says it in words only.
+        Some(EndReason::CliError) => {
+            let lower = said.to_lowercase();
+            lower.contains("limit") || lower.contains("quota")
+        }
+        _ => false,
+    };
+    let at = n.content.finished_at.unwrap_or(n.created_at);
+    let until = limited.then(|| limit::until(said, at, tz)).flatten();
+    let more = last_words(said);
+    match until {
+        Some(until) => Item::Failed {
+            why: format!("Rate limited until {until}"),
+            more: more.or_else(|| Some(tip_line(said))),
+        },
+        None => Item::Failed {
+            why: failure_text(n, driver),
+            more,
+        },
+    }
+}
+
 /// The failed row's text: the typed end reason picks the wording; the CLI's own text is the detail.
-pub(super) fn failure_text(n: &Node, driver: Driver) -> String {
+fn failure_text(n: &Node, driver: Driver) -> String {
     let detail = n.content.error.as_deref().unwrap_or("turn failed");
     let detail = shown(detail.trim().lines().next().unwrap_or(detail));
     let detail = plain_line(&detail);
@@ -53,6 +81,25 @@ pub(super) fn failure_text(n: &Node, driver: Driver) -> String {
         return sentence(&detail);
     }
     format!("{label} \u{b7} {detail}")
+}
+
+/// How much of a CLI's last words a tip shows: lines, and characters of each.
+const TIP_LINES: usize = 12;
+const TIP_LINE_CHARS: usize = 300;
+
+/// The last lines of what a CLI said, when it is more than the one line that shows: the real cause
+/// often stands last.
+pub(super) fn last_words(said: &str) -> Option<String> {
+    let lines: Vec<&str> = (said.lines().map(str::trim_end))
+        .filter(|l| !l.is_empty())
+        .collect();
+    let from = lines.len().saturating_sub(TIP_LINES);
+    let last: Vec<String> = lines[from..].iter().map(|l| tip_line(l)).collect();
+    (lines.len() > 1).then(|| last.join("\n"))
+}
+
+fn tip_line(line: &str) -> String {
+    plain_text(&shown(line).chars().take(TIP_LINE_CHARS).collect::<String>())
 }
 
 /// What the user calls the agent of a chat.
@@ -124,14 +171,14 @@ pub(super) fn card(
     req: &PermissionRequest,
     front: bool,
     open: bool,
-    now_ms: i64,
+    clock: &Clock,
 ) -> PermissionCard {
     let opt = |key: &str, label: &str, primary| PermOption {
         key: key.into(),
         label: label.into(),
         primary,
     };
-    let seconds_left = ((req.deadline_ms - now_ms).max(0) as u64).div_ceil(1000) as u32;
+    let seconds_left = clock.seconds_to(req.deadline_ms);
     let who = match req.driver {
         Driver::Unknown => model.agent_of(req.node_id),
         known => agent_name(known),
@@ -315,7 +362,7 @@ pub(super) fn reply_items(
     started: impl Fn(&ToolCall) -> bool,
     left: &Left,
     shells: &[&Shell],
-    now_ms: i64,
+    clock: &Clock,
 ) -> Vec<Item> {
     // 1: reads and searches, 2: file edits.
     let class = |kind: ToolKind| match kind {
@@ -400,7 +447,7 @@ pub(super) fn reply_items(
                 continue;
             }
         }
-        let mut row = tool_row(n, i, t, pending, now_ms);
+        let mut row = tool_row(n, i, t, pending, clock);
         row.opens |= started(t);
         if let Some(s) = shells.iter().find(|s| s.tool_call_id == t.id) {
             shells::show_on(&mut row, s);
@@ -578,7 +625,7 @@ pub(super) fn mark_shared_edits(windows: &mut [Win]) {
                 r.also = also_edited_by(&edits, id, &r.target);
             }
         };
-        for it in items {
+        for it in items.iter_mut() {
             match it {
                 Item::Tool(r) => mark(r),
                 Item::ToolGroup(g) => {
@@ -634,6 +681,49 @@ mod tests {
         assert_eq!(restarted, "Daemon restarted mid-turn");
         let overloaded = text("overloaded", "try again later");
         assert_eq!(overloaded, "Overloaded \u{b7} try again later");
+    }
+
+    #[test]
+    fn a_reply_out_of_its_limit_says_until_when_and_its_tip_the_rest() {
+        use jiff::tz::{Offset, TimeZone};
+        let berlin = TimeZone::fixed(Offset::constant(1));
+        // 2026-12-22 19:00 there.
+        let at = "2026-12-22T18:00:00Z".parse::<jiff::Timestamp>().unwrap();
+        let row = |end: &str, error: &str| {
+            let n = serde_json::json!({
+                "id": 2, "project_id": 1, "parent_id": 1, "role": "assistant", "status": "error",
+                "content": {"text": "", "end": end, "error": error,
+                    "finished_at": at.as_millisecond()}, "account_id": 1,
+                "claude_session_id": null, "x": 0.0, "y": 0.0, "created_at": 0
+            });
+            match failed_item(&serde_json::from_value(n).unwrap(), Driver::Codex, &berlin) {
+                Item::Failed { why, more } => (why, more),
+                it => panic!("{it:?}"),
+            }
+        };
+        let until = |s: &str| format!("Rate limited until {s}");
+        let codex = "You\u{2019}ve hit your usage limit. Upgrade to Pro \
+                     (https://chatgpt.com/explore/pro) or try again at 11:41 PM.";
+        let claude = "You've hit your session limit \u{b7} resets 3am (Europe/Berlin)";
+        let agy = "Individual quota reached. Please upgrade. Resets in 80h23m11s.";
+        for (end, said, says) in [
+            ("rate_limited", codex, "23:41"),
+            ("rate_limited", claude, "Dec 23, 3:00"),
+            ("cli_error", agy, "Dec 26, 3:23"),
+        ] {
+            assert_eq!(row(end, said), (until(says), Some(said.into())));
+        }
+        // No time in it, or no limit: the words themselves.
+        for (end, said, says) in [
+            ("rate_limited", "slow down", "Rate limited \u{b7} slow down"),
+            (
+                "cli_error",
+                "try again at 11:41 PM",
+                "try again at 11:41 PM",
+            ),
+        ] {
+            assert_eq!(row(end, said), (says.into(), None));
+        }
     }
 
     #[test]
@@ -737,7 +827,13 @@ mod tests {
             mode: Default::default(),
         };
         let shown = |driver, kind, input| {
-            let card = card(&Model::new("/p"), &ask(driver, kind, input), true, false, 0);
+            let card = card(
+                &Model::new("/p"),
+                &ask(driver, kind, input),
+                true,
+                false,
+                &Clock::at(0),
+            );
             (card.title, card.command, card.whole)
         };
         for hides in [
@@ -776,7 +872,7 @@ mod tests {
         let said = serde_json::json!({ "command": "ls", "description": "List \u{202e}all" });
         let request = ask(Driver::Claude, ToolKind::Command, said);
         assert_eq!(
-            card(&Model::new("/p"), &request, true, false, 0).details,
+            card(&Model::new("/p"), &request, true, false, &Clock::at(0)).details,
             ["a\u{fffd}b", "Claude says: List \u{fffd}all"]
         );
         let options = serde_json::json!([
@@ -784,7 +880,7 @@ mod tests {
         let question = serde_json::json!({ "questions": [
             { "question": "Which?", "header": "H", "options": options }] });
         let request = ask(Driver::Claude, ToolKind::Question, question);
-        let options = card(&Model::new("/p"), &request, true, false, 0).options;
+        let options = card(&Model::new("/p"), &request, true, false, &Clock::at(0)).options;
         let labels: Vec<_> = options.iter().map(|o| o.label.as_str()).collect();
         assert_eq!(labels, ["A: keeps\u{fffd} it", "B", "decline"]);
         let host = serde_json::json!({ "url": "https://a.example" });
@@ -828,7 +924,7 @@ mod tests {
             agent_id: Some(7),
             ..edit
         };
-        let card = card(&Model::new("/p"), &by_agent, true, false, 0);
+        let card = card(&Model::new("/p"), &by_agent, true, false, &Clock::at(0));
         assert_eq!(card.details[0], "asked by an agent it started");
         let always = card.options.iter().find(|o| o.key == "a").unwrap();
         assert_eq!(always.label, "always, in this project: mail\u{fffd}");
@@ -843,7 +939,7 @@ mod tests {
                 title,
                 ZERO,
                 Body::Thread {
-                    items,
+                    items: items.into(),
                     composer: Composer::Compact {
                         placeholder: String::new(),
                     },
@@ -1030,7 +1126,7 @@ mod tests {
             |_| false,
             &Left::Nothing,
             &[],
-            0,
+            &Clock::at(0),
         );
         assert_eq!(items.len(), 1);
         match &items[0] {

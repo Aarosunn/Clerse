@@ -1035,7 +1035,11 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
     };
     match it {
         Item::User { blocks, files, .. } => {
-            text_len(blocks) / chars_per_line + 1 + usize::from(!files.is_empty())
+            let lines = blocks.iter().map(|b| match b {
+                crate::markdown::Block::Paragraph(runs) => runs.iter().map(|r| rows(&r.text)).sum(),
+                _ => 1,
+            });
+            lines.sum::<usize>().max(1) + usize::from(!files.is_empty())
         }
         Item::Assistant { blocks, .. } => text_len(blocks) / chars_per_line + 1,
         Item::Tool(_)
@@ -1049,7 +1053,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         | Item::NowOn(_)
         | Item::ShellEnded { .. }
         | Item::ShellRights { .. } => 1,
-        Item::Failed(why) => rows(why),
+        Item::Failed { why, .. } => rows(why),
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
         Item::Folder(f, _) => {

@@ -14,6 +14,9 @@ Input and text:
   `PinchEvent`s for the window under the pointer.
 - `src/platform/linux/wayland/client.rs`: modifier and key events that come before a keymap are ignored
   (0.2.2 unwraps the missing keymap and panics; a headless seat without a keyboard sends modifiers only).
+- `src/platform/linux/wayland/clipboard.rs`, `src/platform.rs`: files copied in a file manager are read as files
+  (`ClipboardEntry::ExternalPaths`, upstream's name, from `text/uri-list`), with their text after them.
+  0.2.2 reads the text alone. Not on X11.
 - `src/taffy.rs`: two float literals typed `f32` (rustc's `float_literal_f32_fallback` warning, which
   a path dependency no longer has capped).
 - `src/elements/text.rs`: no-wrap `text_ellipsis` text is cut at prepaint, against its box's final

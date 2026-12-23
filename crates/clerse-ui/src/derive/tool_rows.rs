@@ -7,7 +7,7 @@ pub(super) fn tool_row(
     index: usize,
     t: &ToolCall,
     pending: &[&PermissionRequest],
-    now_ms: i64,
+    clock: &Clock,
 ) -> ToolRow {
     // It waits while an approval card names this tool use, or the node says it is still asking.
     let waits = pending
@@ -26,7 +26,7 @@ pub(super) fn tool_row(
     } else if rejected(t) {
         None
     } else {
-        tool_time(t, running, now_ms)
+        tool_time(t, running, clock)
     };
     ToolRow {
         verb,
@@ -137,7 +137,7 @@ pub(super) fn reason(t: &ToolCall) -> String {
 
 /// A tool's time as its row shows it: "1.2s" once it ended, "running 12s" while it runs. Run time
 /// starts when the owner answered the approval (waiting is not running), else at `tool_use`.
-pub(super) fn tool_time(t: &ToolCall, running: bool, now_ms: i64) -> Option<String> {
+pub(super) fn tool_time(t: &ToolCall, running: bool, clock: &Clock) -> Option<String> {
     let start = t
         .permission
         .as_ref()
@@ -147,7 +147,7 @@ pub(super) fn tool_time(t: &ToolCall, running: bool, now_ms: i64) -> Option<Stri
         Some(end) => Some(format!("{:.1}s", (end - start).max(0) as f64 / 1000.)),
         // UNVERIFIED against the real CLI: the system:task_started / task_notification lines that
         // might report subagent progress are in no recorded fixture; this is the daemon's own clock.
-        None if running => Some(format!("running {}", format_duration(now_ms - start))),
+        None if running => Some(format!("running {}", clock.ran(start))),
         None => None,
     }
 }
@@ -399,7 +399,7 @@ mod tests {
                     }),
                     ..Default::default()
                 };
-                let row = tool_row(&n, 0, &t, &[], 500);
+                let row = tool_row(&n, 0, &t, &[], &Clock::at(500));
                 let case = format!("{name} {result:?} {stopped:?} {asked:?}");
                 assert_eq!(row.state, ToolState::Stopped, "{case}");
                 assert_eq!(row.time.as_deref(), Some(says), "{case}");
@@ -422,7 +422,7 @@ mod tests {
                 finished_at: result.map(|r| 3200 + r.len() as i64 / 1000),
                 ..Default::default()
             };
-            let row = tool_row(&n, 0, &t, &[], 2000);
+            let row = tool_row(&n, 0, &t, &[], &Clock::at(2000));
             (row.stat, row.time.unwrap())
         };
         let said = |stat: &str, time: &str| (Some(stat.to_string()), time.to_string());
@@ -462,7 +462,7 @@ mod tests {
             ..Default::default()
         };
         let n = reply(NodeStatus::Done, EndReason::Completed);
-        let row = tool_row(&n, 0, &t, &[], 0);
+        let row = tool_row(&n, 0, &t, &[], &Clock::at(0));
         assert_eq!(
             (row.verb.as_str(), row.target.as_str(), row.stat.as_deref()),
             ("Edit", "src/a.rs +1", Some("+3 \u{2212}1"))
@@ -504,7 +504,7 @@ mod tests {
             ..Default::default()
         };
         let n = reply(NodeStatus::Done, EndReason::Completed);
-        let row = tool_row(&n, 0, &t, &[], 0);
+        let row = tool_row(&n, 0, &t, &[], &Clock::at(0));
         assert_eq!((&row.verb[..], &row.target[..]), ("Write", path));
     }
 

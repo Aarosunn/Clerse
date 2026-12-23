@@ -285,8 +285,12 @@ pub fn message_edit_form_mode(
         .mt(u(8.))
         .when(!reply, |d| {
             d.child(
+                // In a narrow window it goes on below, as the page's does.
                 text(MSG_EDIT_NOTE_SIZE, MSG_ACTION_TEXT)
+                    .debug_selector(|| "edit-note".to_string())
                     .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
                     .child(note),
             )
         })

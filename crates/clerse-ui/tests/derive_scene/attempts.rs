@@ -68,7 +68,7 @@ fn a_retried_message_shows_the_attempt_that_stands_and_counts_no_versions() {
     let d = run(&model(nodes), &UiState::default());
     assert_eq!(threads(&d), [1]);
     assert_eq!(drawn(&d, 1), [1, 2, 3, 4]);
-    assert!(matches!(items(&d, 1).last(), Some(Item::Failed(_))));
+    assert!(matches!(items(&d, 1).last(), Some(Item::Failed { .. })));
 }
 
 #[test]

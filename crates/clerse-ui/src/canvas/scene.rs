@@ -305,7 +305,7 @@ pub struct About {
     /// The stored description; empty: no row.
     pub text: String,
     /// Who writes one when asked: "Claude".
-    pub agent: String,
+    pub agent: gpui::SharedString,
     /// It can be asked to.
     pub describes: bool,
     /// Claude wrote it (the owner pressed "Let Claude write it").
@@ -408,14 +408,55 @@ pub struct DiffBanner {
     pub failed: bool,
 }
 
+/// The rows of a thread, shared: a window that did not change has the same ones in the next scene, and
+/// comparing them is one look. Who writes to shared ones gets their own.
+#[derive(Debug, Clone, Default)]
+pub struct Rows(std::sync::Arc<Vec<Item>>);
+
+impl PartialEq for Rows {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl From<Vec<Item>> for Rows {
+    fn from(items: Vec<Item>) -> Self {
+        Rows(items.into())
+    }
+}
+
+impl FromIterator<Item> for Rows {
+    fn from_iter<I: IntoIterator<Item = Item>>(items: I) -> Self {
+        Vec::from_iter(items).into()
+    }
+}
+
+impl std::ops::Deref for Rows {
+    type Target = Vec<Item>;
+    fn deref(&self) -> &Vec<Item> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Rows {
+    fn deref_mut(&mut self) -> &mut Vec<Item> {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl<'a> IntoIterator for &'a Rows {
+    type Item = &'a Item;
+    type IntoIter = std::slice::Iter<'a, Item>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
 /// Window contents.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
     /// Chat: items plus the reply box.
-    Thread {
-        items: Vec<Item>,
-        composer: Composer,
-    },
+    Thread { items: Rows, composer: Composer },
     /// Side-by-side before/after.
     Diff {
         before: Vec<DiffLine>,
@@ -658,8 +699,9 @@ pub enum Item {
     Stopped(Option<String>),
     /// Nothing has come of the running reply above for some minutes: a quiet line that says so.
     Quiet(String),
-    /// A turn that ended in an error: a quiet line with the reason.
-    Failed(String),
+    /// A turn that ended in an error: a quiet line with the reason, and in its tip the last lines
+    /// of what the CLI said (`more`), when that was more than one.
+    Failed { why: String, more: Option<String> },
     /// An inline approval card.
     Permission(PermissionCard),
     /// The folder has its own Claude settings: may Claude use them? Kept by the model, never
@@ -962,8 +1004,8 @@ pub enum Composer {
     /// Selected window: mode tag, context meter, model.
     Full {
         branch: String,
-        placeholder: String,
-        mode: String,
+        placeholder: gpui::SharedString,
+        mode: &'static str,
         context_tokens: String,
         /// 0.0..=1.0
         context_fill: f32,
@@ -971,7 +1013,7 @@ pub enum Composer {
         context_base: Option<f32>,
         /// The context panel's numbers: the total, the bar and a row per category (biggest first);
         /// totals only when the daemon has no breakdown.
-        context: Box<clerse_theme::components::ContextData>,
+        context: std::sync::Arc<clerse_theme::components::ContextData>,
         model: String,
         /// Agents that a Stop in this window ends too.
         agents: usize,

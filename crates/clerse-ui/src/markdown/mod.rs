@@ -1,4 +1,4 @@
-//! Markdown text to blocks, for Claude's replies. Pure: no gpui, no I/O, never panics.
+//! Markdown text to blocks, for Claude's replies, and your own messages as written. Pure: no gpui, no I/O, never panics.
 //!
 //! The data types live in `clerse-theme` (the components that draw them); this module only builds
 //! them from text with `pulldown-cmark`. Raw HTML is kept as plain text, never interpreted.
@@ -22,6 +22,18 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     let mut blocks = b.finish();
     fit(&mut blocks); // a finished reply is kept as long as its chat is on the canvas
     blocks
+}
+
+/// A message of yours, as you wrote it (UX page `.bubble`: its text, `white-space: pre-wrap`): each
+/// line break and indent stands, and no character is read as Markdown.
+pub fn written(text: &str) -> Vec<Block> {
+    let text = text.trim_end().trim_start_matches(['\r', '\n']);
+    // Neither has a glyph.
+    let text = text.replace("\r\n", "\n").replace('\t', "    ");
+    paragraph(match text.is_empty() {
+        true => vec![],
+        false => vec![Inline::plain(text)],
+    })
 }
 
 fn options() -> Options {

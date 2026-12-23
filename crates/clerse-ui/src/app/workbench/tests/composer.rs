@@ -247,7 +247,10 @@ fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext)
             ..
         } = &mut w.body
         {
-            let skills = context.rows.iter_mut().find(|r| r.name == "Skills");
+            let skills = std::sync::Arc::make_mut(context)
+                .rows
+                .iter_mut()
+                .find(|r| r.name == "Skills");
             let one = ("a-skill".to_string(), "1k".to_string());
             skills.expect("the sample has skills").items = vec![one; 60];
         }
@@ -675,6 +678,28 @@ fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &m
     click_on(cx, "composer-attach");
     click_on(cx, "popover-row-3");
     assert!(wb.read_with(cx, |t, _| t.btw.panel.as_ref().is_some_and(|p| p.win == 1)));
+}
+
+/// Files copied in a file manager are attached as dropped ones are: each that can be, and the line
+/// says what could not (a folder, a file that is gone), whatever its place among them.
+#[gpui::test]
+fn copied_files_are_pasted_as_chips(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    std::fs::create_dir(path("src")).unwrap();
+    std::fs::write(path("a.txt"), "one").unwrap();
+    std::fs::write(path("b c.txt"), "two").unwrap();
+    let copied = ["src", "a.txt", "gone.txt", "b c.txt"].map(path);
+    let files = gpui::ExternalPaths(copied.to_vec().into());
+    cx.write_to_clipboard(gpui::ClipboardEntry::ExternalPaths(files).into());
+    cx.simulate_keystrokes("enter ctrl-v");
+    cx.run_until_parked();
+    assert_eq!(chip_names(&wb, cx), ["a.txt", "b c.txt"]);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "src: not a file (and 1 more not attached)");
 }
 
 /// C3: the same file twice is one chip (same name and size); Add an image refuses a text file.
@@ -2126,4 +2151,26 @@ fn a_long_name_leaves_the_send_button_in_its_box(cx: &mut TestAppContext) {
     wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
     let whole = "text-tip: Work account of the Berlin team";
     assert!(super::tips::hover_shows(cx, "picker-account-1", whole));
+}
+
+/// The picker opens over the model's name, and nothing in the row makes room for it.
+#[gpui::test]
+fn the_model_name_stays_where_it_is_while_its_picker_is_open(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let place = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        ["composer-model", "composer-context", "composer-send"]
+            .map(|s| cx.debug_bounds(s).expect(s))
+    };
+    // A short name keeps its width; a longer one may shrink.
+    for (account, model) in [(0, 1), (1, 0)] {
+        pick_model(&wb, cx, account, PickAt::Model(model));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.update(|w, _| w.refresh());
+        let closed = place(cx);
+        wb.update_in(cx, |t, w, cx| t.open_menu(Menu::Model, w, cx));
+        assert_eq!(place(cx), closed, "account {account}");
+    }
 }

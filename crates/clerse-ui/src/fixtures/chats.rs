@@ -11,12 +11,12 @@ fn chat_of(items: Vec<Item>, scroll_end: bool) -> Scene {
     let w = main_chat(&mut scene);
     w.scroll_end = scroll_end;
     if let Body::Thread { items: old, .. } = &mut w.body {
-        *old = items;
+        *old = items.into();
     }
     scene
 }
 
-const MD_ASK: &str = "Make the timeout **configurable** and keep `permission.respond` working.";
+const MD_ASK: &str = "Make the timeout configurable and keep `permission.respond` working:\n- read it from the settings\n- clamp bad values\n\nfn decide(r: &Request) -> Decision {\n    if r.late() {\n\t\treturn Decision::Deny;\n    }\n}\n\n12:04:11 daemon: request r1 waits\n12:05:11 daemon: request r1 timed out, and this line of the log is longer than the bubble is wide, so it goes on below";
 
 const MD_REPLY: &str = "## Plan\n\nEach request gets a **deadline**; if it passes, the *daemon* writes `deny` back. See [the notes](https://example.com), and ~~drop~~ the old poller.\n\n- the `respond` call\n  - takes an optional `reason`\n- expiry after **60 s**\n\n1. read the config\n2. start the countdown\n\n- [x] daemon\n- [ ] reader\n\n```rust\nfn decide(r: &Request, now: u64) -> Decision {\n    if now > r.deadline { return Decision::Deny; } // long lines scroll inside the block\n    Decision::Wait\n}\n```\n\n> A request nobody answers is a denied request.\n\n---\n\n| Setting | Default |\n|---|---|\n| `timeout` | 60 s |\n| on expiry | deny |";
 
@@ -27,9 +27,9 @@ pub(super) fn canvas_md() -> Scene {
     chat_of(items, false) // your bubble shows at the top
 }
 
-/// A message of yours and a reply with `text` as Markdown.
+/// A message of yours, as written.
 fn said_by_you(text: &str) -> Item {
-    Item::user(markdown::parse(text, false))
+    Item::user(markdown::written(text))
 }
 
 fn reply(text: &str) -> Item {
@@ -189,7 +189,10 @@ pub(super) fn canvas_look() -> Scene {
         tool("$", "cargo test -p clerse-daemon", None, 1, T::Running),
         tool("$", "cargo clippy", Some("exit 101"), 2, T::Failed),
         Item::Stopped(Some("1s".into())),
-        Item::Failed("API overloaded (529)".into()),
+        Item::Failed {
+            why: "API overloaded (529)".into(),
+            more: None,
+        },
         Item::Permission(request(
             "Which store should the branch test use?",
             "",
@@ -310,7 +313,10 @@ pub(super) fn canvas_turns() -> Scene {
         say("Starting with the loop, then the tests"),
         Item::Stopped(Some("12s".into())),
         user("Try again"),
-        Item::Failed("claude exited with status 1".into()),
+        Item::Failed {
+            why: "claude exited with status 1".into(),
+            more: None,
+        },
         user("Now the settings"),
         say("Editing the settings and the loop"),
         edit_group(false, false),

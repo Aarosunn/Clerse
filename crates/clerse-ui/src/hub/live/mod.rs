@@ -22,7 +22,8 @@
 //! `global/claude_bin` is never shown. Gone with the H1 port batch (menu.js has none of them):
 //! the command palette, Starred, Trash, the Suggested cards, the filter chips, the details card
 //! and its chat list, and the `m` collection field. Gone with H3: sorting by a column (menu.js
-//! keeps the list newest first) and the filter's match on chat titles (it matches names).
+//! keeps the list newest first). The filter matches chat titles too, which menu.js does not: a
+//! canvas is named after its folder, and what one looks for is a chat.
 //!
 //! The list (H3): Recent groups its rows by local day ([`when`]); a running canvas
 //! shows `running m:ss` from its streaming turn's start, a waiting one `waiting N s` to its

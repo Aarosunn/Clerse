@@ -176,8 +176,8 @@ fn a_long_tool_status_shrinks_before_the_path(cx: &mut gpui::TestAppContext) {
 
 #[test]
 fn sending_a_message_refollows() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -196,8 +196,8 @@ fn sending_a_message_refollows() {
 /// the small push, also in a chat that began empty.
 #[test]
 fn each_send_after_the_first_pushes_the_composer() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -219,8 +219,8 @@ fn each_send_after_the_first_pushes_the_composer() {
 
 #[test]
 fn a_new_permission_card_refollows() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -278,8 +278,8 @@ fn a_new_permission_card_refollows() {
 /// throughout; the text after the tool does not re-follow a user who scrolled up.
 #[test]
 fn text_after_a_tool_does_not_refollow() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -388,8 +388,8 @@ fn the_composer_is_712_wide_at_most_and_a_new_chats_card_540() {
 /// motion off it shows the empty chat at once.
 #[test]
 fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -455,8 +455,8 @@ fn input_during_a_clear_hold_is_dropped_and_the_hold_ends_without_a_draw(
     cx: &mut gpui::TestAppContext,
 ) {
     clerse_theme::motion::force_on(); // without motion nothing is held
-    let thread = |items| Body::Thread {
-        items,
+    let thread = |items: Vec<Item>| Body::Thread {
+        items: items.into(),
         composer: Composer::Compact {
             placeholder: String::new(),
         },
@@ -975,7 +975,7 @@ fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
                 .flex_col()
                 .child(ui::account_line(1., line))
                 .child(ui::composer_cue(cue.join(" \u{b7} ")))
-                .child(ui::failed_row(13., line))
+                .child(ui::failed_row(13., line, None))
                 .into_any_element()
         });
         ["account-line-words", "composer-cache-cue", "failed-why"]
@@ -988,5 +988,76 @@ fn quiet_lines_wrap_in_a_narrow_window(cx: &mut gpui::TestAppContext) {
             narrow.left() >= px(0.) && narrow.right() <= px(330.),
             "{narrow:?}"
         );
+    }
+}
+
+/// Drawn at `w` px: `el`, and where the parts `names` came to stand.
+fn drawn_at<const N: usize>(
+    cx: &mut gpui::VisualTestContext,
+    w: f32,
+    names: [&'static str; N],
+    el: impl FnOnce() -> gpui::AnyElement,
+) -> [gpui::Bounds<Pixels>; N] {
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _, point, size};
+    cx.draw(point(px(0.), px(0.)), size(px(w), px(600.)), |_, _| {
+        gpui::div().w(px(w)).flex().child(el()).into_any_element()
+    });
+    names.map(|s| cx.debug_bounds(s).expect(s))
+}
+
+/// Each line you wrote is a line of the bubble, which is as wide as the longest; the guess of its
+/// height before it is laid out counts them too.
+#[gpui::test]
+fn a_message_of_yours_keeps_its_line_breaks(cx: &mut gpui::TestAppContext) {
+    use clerse_theme::components as ui;
+    use gpui::{InteractiveElement as _, IntoElement as _};
+    let cx = cx.add_empty_window();
+    let mut bubble = |text: &str| {
+        let said = crate::markdown::written(text);
+        let [b] = drawn_at(cx, 800., ["said"], || {
+            let md = ui::markdown(&said, 15.).line(clerse_theme::tokens::BUBBLE_LINE);
+            (ui::bubble_fit(md, 15., None).debug_selector(|| "said".into())).into_any_element()
+        });
+        (b, text_rows(&Item::user(said), 40))
+    };
+    let (one, guess_one) = bubble("a longer line");
+    let (four, guess_four) = bubble("a longer line\n    b\n\nd");
+    let line = 15. * clerse_theme::tokens::BUBBLE_LINE;
+    let more = f32::from(four.size.height - one.size.height);
+    assert!(
+        (more - 3. * line).abs() < 2.,
+        "{more} for 3 lines of {line}"
+    );
+    assert_eq!(four.size.width, one.size.width);
+    assert_eq!((guess_one, guess_four), (1, 4));
+}
+
+/// What a saved edit does is said inside the form, however narrow the window is.
+#[gpui::test]
+fn the_note_of_an_edit_stays_in_its_form(cx: &mut gpui::TestAppContext) {
+    use clerse_theme::components as ui;
+    use gpui::{IntoElement, ParentElement as _, Styled as _};
+    struct Form(f32);
+    impl gpui::Render for Form {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let field = gpui::div().into_any_element();
+            let end = std::rc::Rc::new(|_, _: &mut _, _: &mut _| {});
+            let form = ui::message_edit_form_mode(field, 15., ui::EditMode::Ask, end);
+            gpui::div().w(px(self.0)).flex().child(form)
+        }
+    }
+    let (form, cx) = cx.add_window_view(|_, _| Form(0.));
+    for w in [240., 330., 700.] {
+        form.update(cx, |f, cx| {
+            f.0 = w;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let [form, note, cancel] =
+            ["edit-form", "edit-note", "edit-cancel"].map(|s| cx.debug_bounds(s).expect(s));
+        let place = format!("{w}: {note:?} in {form:?}, {cancel:?}");
+        assert!(note.left() >= form.left() + px(12.), "{place}");
+        assert!(note.right() <= cancel.left(), "{place}");
+        assert!(note.bottom() <= form.bottom(), "{place}");
     }
 }

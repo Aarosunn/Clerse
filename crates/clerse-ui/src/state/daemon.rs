@@ -584,13 +584,17 @@ impl Model {
             return vec![];
         }
         self.reloaded();
-        let mut calls = match first && self.nodes_of == Some(project_id) {
+        let opened = self.nodes_of != Some(project_id);
+        let mut calls = match first && !opened {
             true => self.context_of_ended(&nodes),
             false => vec![],
         };
         self.nodes = nodes;
         self.nodes_of = Some(project_id);
         self.reorder();
+        if opened {
+            calls.extend(self.context_of_windows());
+        }
         self.settle_lost_sends(project_id);
         self.first_mode_moves();
         if self.first_message.is_none() {
@@ -625,6 +629,28 @@ impl Model {
         (nodes.iter())
             .filter(|n| over(n) && !known.contains(&n.id))
             .map(|n| Call::ContextUsage { node_id: n.id })
+            .collect()
+    }
+
+    /// How full every window is, for its meter: its last reply, the last whole one if that failed (it
+    /// may have no number), and of a branch the reply it goes on from.
+    fn context_of_windows(&self) -> Vec<Call> {
+        let over = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
+        let mut asked = HashSet::new();
+        for t in crate::derive::threads(&self.nodes) {
+            let from = t.from.and_then(|id| self.index_of(id));
+            let mut above = std::iter::successors(from.map(|i| &self.nodes[i]), |n| {
+                Some(&self.nodes[self.index_of(n.parent_id?)?])
+            });
+            let own = || t.nodes.iter().rev().map(|&i| &self.nodes[i]).filter(over);
+            asked.extend(own().next().map(|n| n.id));
+            asked.extend(own().find(|n| n.status == NodeStatus::Done).map(|n| n.id));
+            asked.extend(above.find(over).map(|n| n.id));
+        }
+        let mut asked: Vec<_> = asked.into_iter().collect();
+        asked.sort_unstable();
+        (asked.into_iter())
+            .map(|node_id| Call::ContextUsage { node_id })
             .collect()
     }
 
@@ -1438,12 +1464,23 @@ impl Model {
                 resolved_at,
                 message,
             } => {
+                let wrote = message.is_some();
                 // The node learns the typed outcome now; `node_updated` at turn end says the same.
+                // In the message that asked, or its agent's: another chat's call may have the same id.
+                let mut known = self.permissions.iter().chain(&self.answered);
+                let from = known
+                    .find(|r| r.request_id == request_id)
+                    .map(|r| (r.node_id, r.agent_id));
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
                     && let Some(t) = self
                         .nodes
                         .iter_mut()
                         .chain(self.agent_chats.nodes_mut())
+                        .filter(|n| {
+                            from.is_none_or(|(id, agent)| {
+                                n.id == id || agent.is_some() && n.content.agent_id == agent
+                            })
+                        })
                         .flat_map(|n| n.content.tools.iter_mut())
                         .find(|t| &t.id == tid)
                 {
@@ -1467,12 +1504,16 @@ impl Model {
                 if outcome == Some(PermissionOutcome::TimedOut) {
                     crate::hub::live::timed_out(&mut self.menu, &req, self.home.as_deref());
                 }
-                // The tool's line shows the answer; only a reason has nowhere else to stand.
-                let verdict = if allowed { "allowed" } else { "denied" };
-                self.status = match reason.is_empty() {
-                    true => String::new(),
-                    false => format!("{} {verdict}: {reason}", req.tool_name),
-                };
+                // The tool's line shows the user's answer. What else ended the request is said in
+                // the window that asked, and nowhere else.
+                let answered = allowed
+                    || wrote
+                    || outcome == Some(PermissionOutcome::Deferred)
+                    || matches!(&reason[..], "" | "denied");
+                if !answered {
+                    self.status = format!("denied: {reason}");
+                    self.scope_status(req.node_id);
+                }
             }
             Event::Result {
                 node_id,

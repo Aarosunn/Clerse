@@ -291,9 +291,10 @@ pub const MENU: &[&str] = &[
     "hub-settings-usage-accounts",
     "hub-settings-add-account",
     "hub-settings-rename-account",
-    // Cost (H7d): 30-day Claude spend and empty state.
+    // Cost (H7d): 30-day Claude spend, empty state, and an agent that tells no price.
     "hub-settings-cost",
     "hub-settings-cost-empty",
+    "hub-settings-cost-tokens",
 ];
 
 const GALLERY: [&str; 5] = [
