@@ -170,6 +170,30 @@ fn a_refused_branch_gives_the_words_back(cx: &mut TestAppContext) {
     }
 }
 
+/// The same while another workspace is open: the words wait in the box of the old chat.
+#[gpui::test]
+fn a_branch_refused_from_another_workspace_gives_the_words_to_its_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_said(cx);
+    let made = branch_asked(&wb, cx);
+    cx.simulate_input(" now");
+    let there = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.nodes.clone());
+    let open = |cx: &mut VisualTestContext, project_id, nodes| {
+        wb.update(cx, |t, _| {
+            drop(t.live_mut().unwrap().model.open_project(project_id))
+        });
+        answer(&wb, cx, &Call::NodeList { project_id }, Ok(nodes));
+    };
+    let mut other = node(20, None, Role::User);
+    other.project_id = 2;
+    open(cx, 2, json!([other]));
+    answer(&wb, cx, &made, no());
+    assert_eq!(boxed(&wb, cx).1, "");
+    open(cx, 1, json!(there));
+    super::unsent::select(&wb, cx, 2);
+    let (win, words, _) = boxed(&wb, cx);
+    assert_eq!((win, words), (Some(1), format!("{ASKED} now\n\nold")));
+}
+
 /// Nothing was typed: the message the branch would start with is not put in the old chat's box.
 #[gpui::test]
 fn a_refused_branch_without_words_leaves_the_old_box_alone(cx: &mut TestAppContext) {

@@ -147,7 +147,7 @@ impl Workbench {
             if typing && let Some(from) = c.from.filter(|&n| l.model.index_of(n).is_some()) {
                 l.model.select(Some(from));
             }
-            l.model.say_words_back();
+            l.model.say_words_back(c.project);
             l.dirty = true;
         }
         self.keep_now(cx);
@@ -170,8 +170,8 @@ impl Workbench {
     /// The line the user came from when `c` was asked for.
     pub(crate) fn home_of(&self, c: &Coming) -> WinId {
         let m = self.live_ref().map(|l| &l.model);
-        let line = |n: NodeId| m.and_then(|m| m.own_line(n)).map_or(n, |l| l.head);
-        c.from.map_or(EMPTY_WIN, |n| line(n) as WinId)
+        let line = c.from.and_then(|n| m?.own_line(n)).map(|l| l.head);
+        line.or(c.home).map_or(EMPTY_WIN, |n| n as WinId)
     }
 
     /// Enter with `text`, before anything else has it. True: it is not to be sent. In a note that is on
