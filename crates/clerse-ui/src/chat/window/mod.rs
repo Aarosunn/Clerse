@@ -348,9 +348,10 @@ impl ThreadWindow {
             on(ev.clone(), w, cx);
         }
     }
-    pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {
+    pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels, up: bool) {
         let max = self.scroll.max_offset().height;
-        self.follow_tail = near_end(y, max, self.follow_slack());
+        let slack = if up { px(0.) } else { self.follow_slack() };
+        self.follow_tail = near_end(y, max, slack);
         self.card_first = false;
     }
     pub(crate) fn first_card(&self) -> Option<usize> {

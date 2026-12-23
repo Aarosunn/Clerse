@@ -172,6 +172,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   we do: with it this can go. taffy's own rounding is off.
 - `src/elements/div.rs`: what scrolls is drawn scrolled by whole device pixels (the offset itself keeps its fraction).
   Else text and kept layers, which snap to pixels, move against boxes, which do not.
+  A wheel stops at the ends as it comes (`scroll_max`), not at the next draw: in 0.2.2 the notches past an end that came
+  between two frames were taken from the next ones back.
   `ScrollHandle::exact_height_of_item`: an item's height with its margins, not rounded, for a blank in its place.
   `ScrollHandle::set_room_above`: room above the items that the layout does not know of. Positions are added up in `f32`; under
   a blank a million px tall they were off by up to 1/16 px, otherwise for each height, so a chat jumped by a pixel while it
@@ -186,7 +188,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   the batches they are drawn in.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text),
   `pressables` (all that shows a pointing hand, for tests that press every control) and
-  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale).
+  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale),
+  `simulate_events` (several before the next frame).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.

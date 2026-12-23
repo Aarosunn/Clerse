@@ -384,7 +384,7 @@ fn a_new_permission_card_refollows() {
     next.command = "ls".into();
     apply(&mut t, vec![Item::Permission(next)]);
     assert!(t.follow_tail && t.first_card() == Some(0));
-    t.user_scrolled(px(0.));
+    t.user_scrolled(px(0.), true);
     assert_eq!(t.first_card(), None, "the user scrolls it");
 }
 

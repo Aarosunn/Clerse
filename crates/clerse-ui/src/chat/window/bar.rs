@@ -86,9 +86,18 @@ impl ThreadWindow {
         };
         self.scroll.set_offset(at);
         if axis == ScrollAxis::Vertical {
-            self.user_scrolled(at.y);
+            self.user_scrolled(at.y, at.y > cur.y);
         }
         cx.notify();
+    }
+
+    pub(super) fn wheeled(&mut self, e: &gpui::ScrollWheelEvent, window: &Window) {
+        self.pill.glide = None;
+        self.pill_h.glide = None;
+        let by = e.delta.pixel_delta(window.line_height()).y;
+        if by != px(0.) {
+            self.user_scrolled(self.scroll.offset().y, by > px(0.));
+        }
     }
 
     pub(crate) fn holds_thumb(&self) -> bool {

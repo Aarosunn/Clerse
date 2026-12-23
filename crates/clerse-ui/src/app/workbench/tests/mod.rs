@@ -42,6 +42,7 @@ mod reconnect;
 mod rename;
 mod requests;
 mod rest;
+mod scroll;
 mod sections;
 mod shells;
 mod side;
