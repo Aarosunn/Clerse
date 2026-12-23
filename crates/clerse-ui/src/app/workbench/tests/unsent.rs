@@ -876,6 +876,39 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
 }
 
+/// The first message of a workspace went out from its "New chat", and the chat is refused while
+/// another workspace is open.
+#[gpui::test]
+fn a_refused_first_message_says_which_workspace_has_it(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("the first");
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let [made @ Call::BranchCreate { project_id: 1, .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    opens(&wb, cx, 2);
+    select(&wb, cx, 9);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let no = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Internal, "no");
+            let next = l.model.on_response(made, Err(no));
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+    assert_eq!(box_text(&wb, cx), "");
+    let (says, first) = wb.read_with(cx, |t, _| {
+        let m = &t.live_ref().unwrap().model;
+        (m.status.clone(), m.projects[0].name.clone())
+    });
+    let place = format!("back in workspace {first}, not sent");
+    assert!(says.contains(&place), "{says}");
+    opens(&wb, cx, 1);
+    assert_eq!(box_text(&wb, cx), "the first");
+}
+
 #[gpui::test]
 fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
     let sent_as = |branch: bool, file: Option<&str>| {
