@@ -151,6 +151,7 @@ impl CodexSession {
             is_chat: matches!(setup.purpose, Purpose::Chat { .. }),
             ready: VecDeque::new(),
             gone: None,
+            may_run: false,
             work: JoinSet::new(),
             user: connection.users.clone(),
             connection,

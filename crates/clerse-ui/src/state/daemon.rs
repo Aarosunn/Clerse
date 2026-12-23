@@ -1470,6 +1470,8 @@ impl Model {
                 allowed,
                 reason,
                 tool_use_id,
+                node_id,
+                agent_id,
                 outcome,
                 resolved_at,
                 message,
@@ -1477,19 +1479,15 @@ impl Model {
                 let wrote = message.is_some();
                 // The node learns the typed outcome now; `node_updated` at turn end says the same.
                 // In the message that asked, or its agent's: another chat's call may have the same id.
-                let mut known = self.permissions.iter().chain(&self.answered);
-                let from = known
-                    .find(|r| r.request_id == request_id)
-                    .map(|r| (r.node_id, r.agent_id));
+                // The request itself can be forgotten: this comes again if the yes was never heard.
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
+                    && let Some(asked) = node_id
                     && let Some(t) = self
                         .nodes
                         .iter_mut()
                         .chain(self.agent_chats.nodes_mut())
                         .filter(|n| {
-                            from.is_none_or(|(id, agent)| {
-                                n.id == id || agent.is_some() && n.content.agent_id == agent
-                            })
+                            n.id == asked || agent_id.is_some() && n.content.agent_id == agent_id
                         })
                         .flat_map(|n| n.content.tools.iter_mut())
                         .find(|t| &t.id == tid)

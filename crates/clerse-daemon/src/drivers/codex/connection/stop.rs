@@ -1,13 +1,54 @@
 //! Stopping turns that nobody follows, and ending the commands they leave.
 
+use super::super::wire::same_turn;
 use super::{Message, Routed, RunningCommand, Shared, warn};
 use crate::drivers::rpc::link::Error;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::sleep;
+
+/// How long after a Stop its turn may still run before Codex is asked again; twice as long each time.
+const ASK_AGAIN: Duration = Duration::from_millis(500);
+const ASK_AGAIN_MAX: Duration = Duration::from_secs(30);
 
 impl Shared {
-    pub(super) async fn interrupt(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
+    /// Asks Codex to stop a turn. A Stop holds until the turn is over: if that does not follow, also
+    /// because Codex refused, it is asked again, whether or not the chat still has the thread.
+    pub(super) async fn interrupt(
+        self: &Arc<Self>,
+        thread: &str,
+        turn_id: &str,
+    ) -> Result<(), Error> {
+        let reply = self.ask_to_stop(thread, turn_id).await;
+        if self.runs(thread, turn_id) {
+            let (shared, thread, turn) = (self.clone(), thread.to_owned(), turn_id.to_owned());
+            (self.runtime).spawn(async move { shared.insist(&thread, &turn).await });
+        }
+        reply
+    }
+
+    /// Does not keep the process: once that has ended, no turn runs.
+    async fn insist(&self, thread: &str, turn_id: &str) {
+        let mut pause = ASK_AGAIN;
+        loop {
+            sleep(pause).await;
+            if !self.runs(thread, turn_id) {
+                return;
+            }
+            eprintln!("clerse-daemon: warn: codex: a stopped turn still runs; asked again");
+            let _ = self.ask_to_stop(thread, turn_id).await;
+            pause = (pause * 2).min(ASK_AGAIN_MAX);
+        }
+    }
+
+    fn runs(&self, thread: &str, turn_id: &str) -> bool {
+        let state = self.state();
+        (state.turns.get(thread)).is_some_and(|turn| same_turn(&turn.id, turn_id))
+    }
+
+    async fn ask_to_stop(&self, thread: &str, turn_id: &str) -> Result<(), Error> {
         let params = json!({ "threadId": thread, "turnId": turn_id });
         let limit = self.link.limits.stop;
         (self.link.call("turn/interrupt", params, None, limit))
