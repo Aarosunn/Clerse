@@ -886,7 +886,7 @@ fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppCont
     let comes = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, to| {
         wb.update_in(cx, |t, w, cx| {
             let to = t.files_come(to);
-            t.attach_for(to, &[path.clone()], false, w, cx)
+            t.attach_for(to, std::slice::from_ref(&path), false, w, cx)
         });
         draw(cx);
         draw(cx);
