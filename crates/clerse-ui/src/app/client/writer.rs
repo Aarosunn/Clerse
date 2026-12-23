@@ -188,7 +188,7 @@ impl Writer {
 impl Drop for Writer {
     fn drop(&mut self) {
         self.shared.end();
-        self.stream.shutdown(Shutdown::Both).ok(); // the daemon closed it before
+        self.stream.shutdown(Shutdown::Both).ok();
     }
 }
 
@@ -196,8 +196,8 @@ impl Thread {
     /// The connection is gone: ends the thread, which may be in the middle of a line.
     pub fn join(self) {
         self.shared.end();
-        self.stream.shutdown(Shutdown::Both).ok(); // the daemon closed it before
-        self.thread.join().ok(); // it panicked: what it wrote last stands
+        self.stream.shutdown(Shutdown::Both).ok();
+        self.thread.join().ok();
     }
 }
 

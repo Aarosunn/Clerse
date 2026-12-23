@@ -492,13 +492,14 @@ impl Link {
         let asked = lists.clone();
         let told = tx.clone();
         let stuck = move |on| {
-            told.unbounded_send(Incoming::Stuck(on)).ok(); // the window is gone
+            told.unbounded_send(Incoming::Stuck(on)).ok();
         };
         let (writer, writing) = Writer::start(self.writer, limits, stuck)?;
         std::thread::spawn(move || {
             let deliver = |msg| tx.unbounded_send(msg).is_ok();
             let reason = read_loop(self.reader, &asked, deliver);
-            writing.join(); // so that it is known what was written
+            // Before the window hears of the end: by then it is known what was written.
+            writing.join();
             let _ = tx.unbounded_send(Incoming::Closed(reason));
         });
         let conn = Conn {

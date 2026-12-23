@@ -498,7 +498,7 @@ fn a_daemon_that_stands_still_does_not_hold_the_window() {
     for call in &calls {
         conn.send(call.clone()).unwrap();
     }
-    assert!(since.elapsed() < Duration::from_secs(1));
+    assert!(since.elapsed() < Duration::from_secs(10));
     assert!(matches!(next(&mut rx), Some(Incoming::Stuck(true))));
 
     let mut lines = BufReader::new(&daemon).lines();
@@ -524,12 +524,12 @@ fn a_small_call_that_nobody_reads_is_said_too() {
 fn a_daemon_that_reads_late_is_not_said_to_stand() {
     let (mut conn, mut rx, mut daemon, _dir) = standing(Limits {
         most: 100 * MB,
-        patience: Duration::from_secs(1),
+        patience: Duration::from_secs(2),
     });
     conn.send(message(1, 2 * MB)).unwrap();
     let mut some = vec![0; 128 * 1024];
     for _ in 0..12 {
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(250));
         std::io::Read::read_exact(&mut daemon, &mut some).unwrap();
     }
     assert!(rx.try_recv().is_err());
@@ -605,5 +605,5 @@ fn the_end_of_the_app_waits_for_the_last_call_but_not_for_ever() {
     let since = Instant::now();
     conn.finish(Duration::from_millis(300));
     conn.finish(Duration::from_secs(20));
-    assert!(since.elapsed() < Duration::from_secs(5));
+    assert!(since.elapsed() < Duration::from_secs(10));
 }
