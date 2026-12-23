@@ -932,7 +932,11 @@ fn the_words_of_a_card_never_go_to_the_box_of_another_chat(cx: &mut TestAppConte
         Incoming::msg(ServerMsg::event(Event::ControlRequest(other))),
     );
     let win = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.composer_win);
-    assert_eq!(win(cx), Some(1), "a card that is being written on keeps the view");
+    assert_eq!(
+        win(cx),
+        Some(1),
+        "a card that is being written on keeps the view"
+    );
     resolved(&wb, cx, "q1", false);
     cx.simulate_input("answer");
     assert_eq!(box_text(&wb, cx), "my long answer");
