@@ -85,7 +85,7 @@ mod tests {
 
     const FIRST: &str = include_str!("old/v0.2.0-dev.sql");
 
-    const RELEASED: [Option<u64>; MIGRATIONS.len()] = [None];
+    const RELEASED: [Option<u64>; MIGRATIONS.len()] = [None, None];
 
     /// FNV-1a: std's hasher may change between releases (std's `DefaultHasher` docs).
     fn checksum(text: &str) -> u64 {
@@ -175,7 +175,12 @@ mod tests {
             .replace(" -- ", " -- so: ");
         assert_ne!(words, MIGRATIONS[0]);
         let next = "ALTER TABLE nodes ADD COLUMN later INTEGER NOT NULL DEFAULT 0;";
-        for migrations in [&[words.as_str()][..], &[&words, next], &[&words, next]] {
+        let now: Vec<&str> = [words.as_str()]
+            .into_iter()
+            .chain(MIGRATIONS[1..].iter().copied())
+            .collect();
+        let later: Vec<&str> = now.iter().copied().chain([next]).collect();
+        for migrations in [&now, &later, &later] {
             let store = Store::open_with(&path, migrations).unwrap();
             assert_eq!(store.put_aside(), None);
             assert_eq!(store.list_projects().unwrap().len(), 1);

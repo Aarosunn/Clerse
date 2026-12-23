@@ -344,97 +344,136 @@ fn parse_part(line: &str) -> Vec<CliEvent> {
 }
 
 fn parse_tree(v: Value) -> Vec<CliEvent> {
-    let s = |v: &Value| v.as_str().map(str::to_owned);
-    let mut out = Vec::new();
     let ty = v["type"].as_str().unwrap_or("");
     if matches!(ty, "assistant" | "user" | "stream_event") && !v["parent_tool_use_id"].is_null() {
-        let Some(parent) = s(&v["parent_tool_use_id"]).filter(|p| !p.is_empty()) else {
-            return out;
-        };
-        let say = |said| CliEvent::SubagentSaid {
-            call: parent.clone(),
-            said,
-        };
-        match ty {
-            "assistant" => {
-                let words = v["is_api_error_message"] != true;
-                let model = s(&v["message"]["model"]);
-                let agent_id = s(&v["agent_id"]);
-                let subagent_type = s(&v["subagent_type"]);
-                let task_description = s(&v["task_description"]);
-                for block in v["message"]["content"].as_array().into_iter().flatten() {
-                    match block["type"].as_str() {
-                        Some("text") if words => {
-                            if let Some(t) = said(s(&block["text"])) {
-                                out.extend(
-                                    [Said::TextStart, Said::Text(t), Said::BlockEnd].map(say),
-                                );
-                            }
-                        }
-                        Some("thinking") => {
-                            if let Some(t) = said(s(&block["thinking"])) {
-                                out.extend([Said::Thinking(t), Said::BlockEnd].map(say));
-                            }
-                        }
-                        Some("tool_use") if block["name"] == HAND_BACK => {
-                            if let Some(t) = said(s(&block["input"]["message"])) {
-                                out.extend(
-                                    [Said::TextStart, Said::Text(t), Said::BlockEnd].map(say),
-                                );
-                            }
-                        }
-                        Some("tool_use") => {
-                            let name = s(&block["name"]).unwrap_or_default();
-                            out.push(CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
-                                parent_tool_use_id: parent.clone(),
-                                tool_use_id: s(&block["id"]).unwrap_or_default(),
-                                kind: tool_kind(&name),
-                                name,
-                                input: block["input"].clone(),
-                                model: model.clone(),
-                                agent_id: agent_id.clone(),
-                                subagent_type: subagent_type.clone(),
-                                task_description: task_description.clone(),
-                            })));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            "user" => {
-                for block in v["message"]["content"].as_array().into_iter().flatten() {
-                    if block["type"] == "text" {
-                        out.extend(said(s(&block["text"])).map(|t| say(Said::Prompt(t))));
-                    } else if block["type"] == "tool_result" {
-                        let stopped = stopped(&v, &block["tool_use_id"]);
-                        out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
-                            parent_tool_use_id: parent.clone(),
-                            tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
-                            content: own_words(tool_result_text(&block["content"]), stopped),
-                            is_error: block["is_error"].as_bool().unwrap_or(false),
-                            stopped,
-                            files: file_patch(&v["tool_use_result"]).into_iter().collect(),
-                        }));
-                    }
-                }
-            }
-            _ => {}
-        }
-        return out;
+        return subagent_line(&v, ty);
     }
     // On an API error the CLI writes the error's text as a message first, then the `result` with
     // the same text (recorded: `api_error.ndjson`).
     if ty == "assistant" && v["is_api_error_message"] == true {
-        return out;
+        return vec![];
     }
     match ty {
-        "system" if v["subtype"] == "init" => {
+        "system" => system_line(&v),
+        "stream_event" => stream_event(&v["event"]),
+        "assistant" => assistant_line(&v),
+        "user" => user_line(&v),
+        "control_request" => vec![control_request(&v)],
+        "control_cancel_request" => vec![CliEvent::AskGone {
+            request_id: s(&v["request_id"]).unwrap_or_default(),
+        }],
+        "control_response" => {
+            let r = &v["response"];
+            vec![CliEvent::ControlResponse {
+                request_id: s(&r["request_id"]).unwrap_or_default(),
+                response: (r["subtype"] == "success").then(|| r["response"].clone()),
+            }]
+        }
+        "rate_limit_event" => {
+            let windows = parse_rate_limit(&v["rate_limit_info"]);
+            (!windows.is_empty())
+                .then_some(CliEvent::RateLimit(windows))
+                .into_iter()
+                .collect()
+        }
+        "result" => vec![result_line(&v)],
+        _ => vec![],
+    }
+}
+
+fn s(v: &Value) -> Option<String> {
+    v.as_str().map(str::to_owned)
+}
+
+fn id(v: &Value) -> Option<String> {
+    s(v).filter(|x| !x.is_empty())
+}
+
+fn tool_uses(v: &Value) -> Option<u32> {
+    v["usage"]["tool_uses"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+}
+
+fn subagent_line(v: &Value, ty: &str) -> Vec<CliEvent> {
+    let mut out = Vec::new();
+    let Some(parent) = id(&v["parent_tool_use_id"]) else {
+        return out;
+    };
+    let say = |said| CliEvent::SubagentSaid {
+        call: parent.clone(),
+        said,
+    };
+    let content = v["message"]["content"].as_array().into_iter().flatten();
+    match ty {
+        "assistant" => {
+            let words = v["is_api_error_message"] != true;
+            for block in content {
+                match block["type"].as_str() {
+                    Some("text") if words => {
+                        if let Some(t) = said(s(&block["text"])) {
+                            out.extend([Said::TextStart, Said::Text(t), Said::BlockEnd].map(say));
+                        }
+                    }
+                    Some("thinking") => {
+                        if let Some(t) = said(s(&block["thinking"])) {
+                            out.extend([Said::Thinking(t), Said::BlockEnd].map(say));
+                        }
+                    }
+                    Some("tool_use") if block["name"] == HAND_BACK => {
+                        if let Some(t) = said(s(&block["input"]["message"])) {
+                            out.extend([Said::TextStart, Said::Text(t), Said::BlockEnd].map(say));
+                        }
+                    }
+                    Some("tool_use") => {
+                        let name = s(&block["name"]).unwrap_or_default();
+                        out.push(CliEvent::SubagentToolUse(Box::new(SubagentToolUseLine {
+                            parent_tool_use_id: parent.clone(),
+                            tool_use_id: s(&block["id"]).unwrap_or_default(),
+                            kind: tool_kind(&name),
+                            name,
+                            input: block["input"].clone(),
+                            model: s(&v["message"]["model"]),
+                            agent_id: s(&v["agent_id"]),
+                            subagent_type: s(&v["subagent_type"]),
+                            task_description: s(&v["task_description"]),
+                        })));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "user" => {
+            for block in content {
+                if block["type"] == "text" {
+                    out.extend(said(s(&block["text"])).map(|t| say(Said::Prompt(t))));
+                } else if block["type"] == "tool_result" {
+                    let stopped = stopped(v, &block["tool_use_id"]);
+                    out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
+                        parent_tool_use_id: parent.clone(),
+                        tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
+                        content: own_words(tool_result_text(&block["content"]), stopped),
+                        is_error: block["is_error"].as_bool().unwrap_or(false),
+                        stopped,
+                        files: file_patch(&v["tool_use_result"]).into_iter().collect(),
+                    }));
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn system_line(v: &Value) -> Vec<CliEvent> {
+    let mut out = Vec::new();
+    let (task_id, tool_use_id) = (id(&v["task_id"]), id(&v["tool_use_id"]));
+    let names_a_task = task_id.is_some() || tool_use_id.is_some();
+    match v["subtype"].as_str().unwrap_or_default() {
+        "init" => {
             if let Some(session_id) = s(&v["session_id"]) {
                 let strings = |field: &str| -> Vec<String> {
-                    v[field]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
+                    (v[field].as_array().into_iter().flatten())
                         .filter_map(s)
                         .collect()
                 };
@@ -448,60 +487,54 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                 });
             }
         }
-        "system" if v["subtype"] == "commands_changed" => {
+        "commands_changed" => {
             let cmds = parse_commands_changed(&v["commands"]);
             if !cmds.is_empty() {
                 out.push(CliEvent::CommandsChanged(cmds));
             }
         }
-        "system" if v["subtype"] == "task_started" => {
-            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
-            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
-            if task_id.is_some() || tool_use_id.is_some() {
-                out.push(CliEvent::TaskStarted(TaskStartedLine {
-                    task_id,
-                    tool_use_id,
-                    description: s(&v["description"]),
-                    subagent_type: s(&v["subagent_type"]),
-                    task_type: s(&v["task_type"]),
-                    background: v["is_backgrounded"] == true,
-                }));
-            }
-            if v["is_backgrounded"] == true
-                && let Some(task) = s(&v["task_id"]).filter(|x| !x.is_empty())
-            {
+        "task_started" => {
+            let background = v["is_backgrounded"] == true;
+            if let (true, Some(task)) = (background, &task_id) {
                 out.push(CliEvent::BackgroundStarted {
-                    task,
-                    call: s(&v["tool_use_id"]).filter(|x| !x.is_empty()),
+                    task: task.clone(),
+                    call: tool_use_id.clone(),
                     title: s(&v["description"]).unwrap_or_default(),
                     shell: v["task_type"] == "local_bash",
                 });
             }
-        }
-        "system" if v["subtype"] == "task_progress" => {
-            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
-            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
-            if task_id.is_some() || tool_use_id.is_some() {
-                out.push(CliEvent::TaskProgress(TaskProgressLine {
-                    task_id,
-                    tool_use_id,
-                    description: s(&v["description"]),
-                    subagent_type: s(&v["subagent_type"]),
-                    tool_uses: v["usage"]["tool_uses"]
-                        .as_u64()
-                        .and_then(|n| u32::try_from(n).ok()),
-                }));
+            if names_a_task {
+                out.insert(
+                    0,
+                    CliEvent::TaskStarted(TaskStartedLine {
+                        task_id,
+                        tool_use_id,
+                        description: s(&v["description"]),
+                        subagent_type: s(&v["subagent_type"]),
+                        task_type: s(&v["task_type"]),
+                        background,
+                    }),
+                );
             }
         }
-        "system" if v["subtype"] == "background_tasks_changed" => {
+        "task_progress" if names_a_task => {
+            out.push(CliEvent::TaskProgress(TaskProgressLine {
+                task_id,
+                tool_use_id,
+                description: s(&v["description"]),
+                subagent_type: s(&v["subagent_type"]),
+                tool_uses: tool_uses(v),
+            }));
+        }
+        "background_tasks_changed" => {
             let tasks = v["tasks"].as_array().into_iter().flatten();
             let agents = tasks.filter(|t| t["task_type"] != "local_bash");
             out.push(CliEvent::AgentsOpen(
                 agents.filter_map(|t| s(&t["task_id"])).collect(),
             ));
         }
-        "system" if v["subtype"] == "task_updated" => {
-            if let Some(task_id) = s(&v["task_id"]).filter(|x| !x.is_empty()) {
+        "task_updated" => {
+            if let Some(task_id) = task_id {
                 let patch = &v["patch"];
                 out.push(CliEvent::TaskUpdated {
                     task_id,
@@ -510,20 +543,8 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                 });
             }
         }
-        "system" if v["subtype"] == "task_notification" => {
-            let task_id = s(&v["task_id"]).filter(|x| !x.is_empty());
-            let tool_use_id = s(&v["tool_use_id"]).filter(|x| !x.is_empty());
-            if task_id.is_some() || tool_use_id.is_some() {
-                out.push(CliEvent::TaskNotification(TaskNotificationLine {
-                    task_id,
-                    tool_use_id,
-                    status: s(&v["status"]),
-                    tool_uses: v["usage"]["tool_uses"]
-                        .as_u64()
-                        .and_then(|n| u32::try_from(n).ok()),
-                }));
-            }
-            if let Some(task) = s(&v["task_id"]).filter(|x| !x.is_empty()) {
+        "task_notification" => {
+            if let Some(task) = task_id.clone() {
                 let (status, exit_code) = task_end(
                     v["status"].as_str().unwrap_or_default(),
                     v["summary"].as_str().unwrap_or_default(),
@@ -536,208 +557,192 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     exit_code,
                 });
             }
-        }
-        "system" if v["subtype"] == "status" && v["status"] == "requesting" => {
-            out.push(CliEvent::Requesting);
-        }
-        "system" if v["subtype"] == "status" && v["status"] == "compacting" => {
-            out.push(CliEvent::Compacting(Compacting::Began));
-        }
-        "system" if v["subtype"] == "status" && v["compact_result"].is_string() => {
-            match v["compact_result"].as_str() {
-                Some("success") => out.push(CliEvent::Compacting(Compacting::Done {
-                    before: None,
-                    after: None,
-                })),
-                Some("failed") => out.push(CliEvent::Compacting(Compacting::Failed)),
-                _ => {}
+            if names_a_task {
+                out.insert(
+                    0,
+                    CliEvent::TaskNotification(TaskNotificationLine {
+                        task_id,
+                        tool_use_id,
+                        status: s(&v["status"]),
+                        tool_uses: tool_uses(v),
+                    }),
+                );
             }
         }
-        "system" if v["subtype"] == "compact_boundary" => {
+        "status" if v["status"] == "requesting" => out.push(CliEvent::Requesting),
+        "status" if v["status"] == "compacting" => {
+            out.push(CliEvent::Compacting(Compacting::Began));
+        }
+        "status" => match v["compact_result"].as_str() {
+            Some("success") => out.push(CliEvent::Compacting(Compacting::Done {
+                before: None,
+                after: None,
+            })),
+            Some("failed") => out.push(CliEvent::Compacting(Compacting::Failed)),
+            _ => {}
+        },
+        "compact_boundary" => {
             let sizes = &v["compact_metadata"];
             out.push(CliEvent::Compacting(Compacting::Done {
                 before: sizes["pre_tokens"].as_u64(),
                 after: sizes["post_tokens"].as_u64(),
             }));
         }
-        "stream_event" => {
-            let ev = &v["event"];
-            match ev["type"].as_str() {
-                Some("message_start") => {
-                    out.push(CliEvent::MessageStart);
-                    if let Some(m) = real_model(&ev["message"]["model"]) {
-                        out.push(CliEvent::AssistantModel(m));
-                    }
-                }
-                Some("message_delta") => out.extend(filled(&ev["usage"])),
-                Some("content_block_start") if ev["content_block"]["type"] == "text" => {
-                    out.push(CliEvent::TextStart)
-                }
-                Some("content_block_start") if ev["content_block"]["type"] == "thinking" => {
-                    out.push(CliEvent::ThinkingStart)
-                }
-                Some("content_block_start") if ev["content_block"]["type"] == "tool_use" => {
-                    let block = &ev["content_block"];
-                    if let (Some(id), Some(name)) = (s(&block["id"]), s(&block["name"])) {
-                        out.push(CliEvent::ToolStart { id, name });
-                    }
-                }
-                Some("content_block_delta") if ev["delta"]["type"] == "input_json_delta" => {
-                    out.extend(said(s(&ev["delta"]["partial_json"])).map(CliEvent::ToolInput));
-                }
-                Some("content_block_delta") if ev["delta"]["type"] == "text_delta" => {
-                    if let Some(t) = s(&ev["delta"]["text"]) {
-                        out.push(CliEvent::TextDelta(t));
-                    }
-                }
-                Some("content_block_delta") if ev["delta"]["type"] == "thinking_delta" => {
-                    out.extend(said(s(&ev["delta"]["thinking"])).map(CliEvent::ThinkingDelta));
-                }
-                _ => {}
-            }
-        }
-        "assistant" => {
-            if let Some(m) = real_model(&v["message"]["model"]) {
-                out.push(CliEvent::AssistantModel(m));
-            }
-            for block in v["message"]["content"].as_array().into_iter().flatten() {
-                match block["type"].as_str() {
-                    Some("text") => {
-                        if let Some(t) = s(&block["text"]) {
-                            out.push(CliEvent::AssistantText(t));
-                        }
-                    }
-                    Some("thinking") => {
-                        out.extend(said(s(&block["thinking"])).map(CliEvent::AssistantThinking))
-                    }
-                    Some("tool_use") => {
-                        let name = s(&block["name"]).unwrap_or_default();
-                        let (name, kind, input) = call_row(name, block["input"].clone());
-                        out.push(CliEvent::ToolUse {
-                            id: s(&block["id"]).unwrap_or_default(),
-                            kind,
-                            name,
-                            input,
-                        })
-                    }
-                    _ => {}
-                }
-            }
-            out.extend(filled(&v["message"]["usage"]));
-            if let Some(u) = s(&v["uuid"]) {
-                out.push(CliEvent::MessageUuid(u));
-            }
-        }
-        "user" => {
-            let mut first_tool_use_id = None;
-            for block in v["message"]["content"].as_array().into_iter().flatten() {
-                if block["type"] == "tool_result" {
-                    let tool_use_id = s(&block["tool_use_id"]).unwrap_or_default();
-                    if first_tool_use_id.is_none() && !tool_use_id.is_empty() {
-                        first_tool_use_id = Some(tool_use_id.clone());
-                    }
-                    let stopped = stopped(&v, &block["tool_use_id"]);
-                    out.push(CliEvent::ToolResult {
-                        tool_use_id,
-                        content: own_words(result_text(&block["content"]), stopped),
-                        is_error: block["is_error"].as_bool().unwrap_or(false),
-                        stopped,
-                        files: file_patch(&v["tool_use_result"]).into_iter().collect(),
-                    });
-                }
-            }
-            let result = &v["tool_use_result"];
-            if let Some(task) = s(&result["backgroundTaskId"])
-                && let Some(path) = output_path(&result["backgroundOutputPath"], &task)
-            {
-                out.push(CliEvent::BackgroundOutput { task, path });
-            }
-            if let Some(meta) = parse_subagent_result(&v["tool_use_result"], first_tool_use_id) {
-                out.push(CliEvent::SubagentResult(meta));
-            }
-        }
-        "control_request" => {
-            let request_id = s(&v["request_id"]).unwrap_or_default();
-            let r = &v["request"];
-            if r["subtype"] == "can_use_tool" {
-                out.push(CliEvent::CanUseTool(AskLine {
-                    request_id,
-                    tool_use_id: s(&r["tool_use_id"]),
-                    kind: tool_kind(r["tool_name"].as_str().unwrap_or_default()),
-                    tool_name: s(&r["tool_name"]).unwrap_or_default(),
-                    input: r["input"].clone(),
-                    description: s(&r["description"]),
-                    decision_reason: s(&r["decision_reason"]),
-                    ask_rule: ask_rule(r),
-                    hook_asked: r["decision_reason_type"] == "hook" || r["hook_asked"] == true,
-                    safety_check: r["classifier_approvable"] == false,
-                    no_always: is_set(&r["suppress_always_allow_rule"]),
-                    requires_user_interaction: r["requires_user_interaction"]
-                        .as_bool()
-                        .unwrap_or(false),
-                    agent_id: s(&r["agent_id"]).filter(|a| !a.is_empty()),
-                    unknown: (r.as_object().into_iter().flatten())
-                        .filter(|(name, v)| !v.is_null() && !ASK_PARTS.contains(&name.as_str()))
-                        .map(|(name, v)| (name.clone(), v.clone()))
-                        .collect(),
-                }));
-            } else {
-                out.push(CliEvent::OtherControl { request_id });
-            }
-        }
-        "control_cancel_request" => out.push(CliEvent::AskGone {
-            request_id: s(&v["request_id"]).unwrap_or_default(),
-        }),
-        "control_response" => {
-            let r = &v["response"];
-            out.push(CliEvent::ControlResponse {
-                request_id: s(&r["request_id"]).unwrap_or_default(),
-                response: (r["subtype"] == "success").then(|| r["response"].clone()),
-            });
-        }
-        "rate_limit_event" => {
-            let windows = parse_rate_limit(&v["rate_limit_info"]);
-            if !windows.is_empty() {
-                out.push(CliEvent::RateLimit(windows));
-            }
-        }
-        "result" => out.push(CliEvent::Result {
-            // An `error_during_execution` has no `result` (recorded: `gone.ndjson`).
-            text: s(&v["result"]).unwrap_or_else(|| {
-                v["errors"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            }),
-            is_error: (v["is_error"].as_bool()).unwrap_or_else(|| {
-                v["subtype"]
-                    .as_str()
-                    .is_some_and(|s| s.starts_with("error"))
-            }),
-            aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
-            session_id: s(&v["session_id"]),
-            cost_usd: v["total_cost_usd"].as_f64(),
-            turn_cost_usd: turn_cost(&v),
-            usage: v["usage"].clone(),
-            api_status: v["api_error_status"]
-                .as_u64()
-                .and_then(|n| u16::try_from(n).ok()),
-            model: result_model(&v),
-            denials: v["permission_denials"].as_array().map_or(0, Vec::len),
-            origin: match v["origin"]["kind"].as_str() {
-                Some("task-notification" | "peer") => Some(Origin {
-                    run: s(&v["origin"]["runId"]),
-                    from: s(&v["origin"]["from"]),
-                }),
-                _ => None,
-            },
-        }),
         _ => {}
     }
     out
+}
+
+fn stream_event(ev: &Value) -> Vec<CliEvent> {
+    let block = &ev["content_block"];
+    let delta = &ev["delta"];
+    match (
+        ev["type"].as_str(),
+        block["type"].as_str(),
+        delta["type"].as_str(),
+    ) {
+        (Some("message_start"), ..) => {
+            let model = real_model(&ev["message"]["model"]).map(CliEvent::AssistantModel);
+            [CliEvent::MessageStart].into_iter().chain(model).collect()
+        }
+        (Some("message_delta"), ..) => filled(&ev["usage"]).into_iter().collect(),
+        (Some("content_block_start"), Some("text"), _) => vec![CliEvent::TextStart],
+        (Some("content_block_start"), Some("thinking"), _) => vec![CliEvent::ThinkingStart],
+        (Some("content_block_start"), Some("tool_use"), _) => {
+            let (id, name) = (s(&block["id"]), s(&block["name"]));
+            let start = id
+                .zip(name)
+                .map(|(id, name)| CliEvent::ToolStart { id, name });
+            start.into_iter().collect()
+        }
+        (Some("content_block_delta"), _, Some("input_json_delta")) => {
+            said(s(&delta["partial_json"]))
+                .map(CliEvent::ToolInput)
+                .into_iter()
+                .collect()
+        }
+        (Some("content_block_delta"), _, Some("text_delta")) => s(&delta["text"])
+            .map(CliEvent::TextDelta)
+            .into_iter()
+            .collect(),
+        (Some("content_block_delta"), _, Some("thinking_delta")) => said(s(&delta["thinking"]))
+            .map(CliEvent::ThinkingDelta)
+            .into_iter()
+            .collect(),
+        _ => vec![],
+    }
+}
+
+fn assistant_line(v: &Value) -> Vec<CliEvent> {
+    let mut out = Vec::new();
+    out.extend(real_model(&v["message"]["model"]).map(CliEvent::AssistantModel));
+    for block in v["message"]["content"].as_array().into_iter().flatten() {
+        match block["type"].as_str() {
+            Some("text") => out.extend(s(&block["text"]).map(CliEvent::AssistantText)),
+            Some("thinking") => {
+                out.extend(said(s(&block["thinking"])).map(CliEvent::AssistantThinking))
+            }
+            Some("tool_use") => {
+                let name = s(&block["name"]).unwrap_or_default();
+                let (name, kind, input) = call_row(name, block["input"].clone());
+                out.push(CliEvent::ToolUse {
+                    id: s(&block["id"]).unwrap_or_default(),
+                    kind,
+                    name,
+                    input,
+                })
+            }
+            _ => {}
+        }
+    }
+    out.extend(filled(&v["message"]["usage"]));
+    out.extend(s(&v["uuid"]).map(CliEvent::MessageUuid));
+    out
+}
+
+fn user_line(v: &Value) -> Vec<CliEvent> {
+    let mut out = Vec::new();
+    let mut first_tool_use_id = None;
+    for block in v["message"]["content"].as_array().into_iter().flatten() {
+        if block["type"] == "tool_result" {
+            let tool_use_id = s(&block["tool_use_id"]).unwrap_or_default();
+            if first_tool_use_id.is_none() && !tool_use_id.is_empty() {
+                first_tool_use_id = Some(tool_use_id.clone());
+            }
+            let stopped = stopped(v, &block["tool_use_id"]);
+            out.push(CliEvent::ToolResult {
+                tool_use_id,
+                content: own_words(result_text(&block["content"]), stopped),
+                is_error: block["is_error"].as_bool().unwrap_or(false),
+                stopped,
+                files: file_patch(&v["tool_use_result"]).into_iter().collect(),
+            });
+        }
+    }
+    let result = &v["tool_use_result"];
+    if let Some(task) = s(&result["backgroundTaskId"])
+        && let Some(path) = output_path(&result["backgroundOutputPath"], &task)
+    {
+        out.push(CliEvent::BackgroundOutput { task, path });
+    }
+    out.extend(parse_subagent_result(result, first_tool_use_id).map(CliEvent::SubagentResult));
+    out
+}
+
+fn control_request(v: &Value) -> CliEvent {
+    let request_id = s(&v["request_id"]).unwrap_or_default();
+    let r = &v["request"];
+    if r["subtype"] != "can_use_tool" {
+        return CliEvent::OtherControl { request_id };
+    }
+    CliEvent::CanUseTool(AskLine {
+        request_id,
+        tool_use_id: s(&r["tool_use_id"]),
+        kind: tool_kind(r["tool_name"].as_str().unwrap_or_default()),
+        tool_name: s(&r["tool_name"]).unwrap_or_default(),
+        input: r["input"].clone(),
+        description: s(&r["description"]),
+        decision_reason: s(&r["decision_reason"]),
+        ask_rule: ask_rule(r),
+        hook_asked: r["decision_reason_type"] == "hook" || r["hook_asked"] == true,
+        safety_check: r["classifier_approvable"] == false,
+        no_always: is_set(&r["suppress_always_allow_rule"]),
+        requires_user_interaction: r["requires_user_interaction"].as_bool().unwrap_or(false),
+        agent_id: id(&r["agent_id"]),
+        unknown: (r.as_object().into_iter().flatten())
+            .filter(|(name, v)| !v.is_null() && !ASK_PARTS.contains(&name.as_str()))
+            .map(|(name, v)| (name.clone(), v.clone()))
+            .collect(),
+    })
+}
+
+fn result_line(v: &Value) -> CliEvent {
+    CliEvent::Result {
+        // An `error_during_execution` has no `result` (recorded: `gone.ndjson`).
+        text: s(&v["result"]).unwrap_or_else(|| {
+            (v["errors"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("; ")
+        }),
+        is_error: (v["is_error"].as_bool())
+            .unwrap_or_else(|| (v["subtype"].as_str()).is_some_and(|s| s.starts_with("error"))),
+        aborted: (v["terminal_reason"].as_str()).is_some_and(|r| r.starts_with("aborted_")),
+        session_id: s(&v["session_id"]),
+        cost_usd: v["total_cost_usd"].as_f64(),
+        turn_cost_usd: turn_cost(v),
+        usage: v["usage"].clone(),
+        api_status: (v["api_error_status"].as_u64()).and_then(|n| u16::try_from(n).ok()),
+        model: result_model(v),
+        denials: v["permission_denials"].as_array().map_or(0, Vec::len),
+        origin: match v["origin"]["kind"].as_str() {
+            Some("task-notification" | "peer") => Some(Origin {
+                run: s(&v["origin"]["runId"]),
+                from: s(&v["origin"]["from"]),
+            }),
+            _ => None,
+        },
+    }
 }
 
 fn task_end(status: &str, summary: &str) -> (ShellStatus, Option<i32>) {

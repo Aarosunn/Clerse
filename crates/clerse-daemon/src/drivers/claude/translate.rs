@@ -45,9 +45,22 @@ impl Owed {
 }
 
 #[derive(Default)]
+enum Turn {
+    #[default]
+    Idle,
+    User {
+        opened: bool,
+        unsure: Option<Vec<CliEvent>>,
+        sure: bool,
+    },
+    Woken,
+    Own,
+    Begun(CliEvent),
+}
+
+#[derive(Default)]
 pub(crate) struct Translator {
-    in_turn: bool,
-    opened: bool,
+    turn: Turn,
     spoke: bool,
     streamed: String,
     thought: Option<(String, bool)>,
@@ -67,13 +80,8 @@ pub(crate) struct Translator {
     background: HashMap<String, Task>,
     agents: HashSet<String>,
     owed: Vec<Owed>,
-    begun: Option<CliEvent>,
     quiet: bool,
-    own: bool,
-    woken: bool,
     held: bool,
-    unsure: Option<Vec<CliEvent>>,
-    sure: bool,
 }
 
 pub(crate) struct OpenAsk {
@@ -93,7 +101,11 @@ impl Translator {
     pub(crate) fn begin(&mut self) {
         (self.questions).retain(|_, q| !matches!(q, Question::Context(_)));
         *self = Self {
-            in_turn: true,
+            turn: Turn::User {
+                opened: false,
+                unsure: None,
+                sure: false,
+            },
             tools_checked: self.tools_checked,
             ask_context: self.ask_context,
             asked: self.asked,
@@ -133,20 +145,24 @@ impl Translator {
         line
     }
 
+    fn running(&self) -> bool {
+        matches!(self.turn, Turn::User { .. } | Turn::Woken)
+    }
+
     pub(crate) fn idle(&self) -> bool {
-        !self.in_turn && !self.woken
+        !self.running()
     }
 
     pub(crate) fn own_turn(&self) -> bool {
-        self.own || self.woken || self.begun.is_some()
+        matches!(self.turn, Turn::Own | Turn::Woken | Turn::Begun(_))
     }
 
     pub(crate) fn own_turn_begun(&self) -> bool {
-        self.begun.is_some()
+        matches!(self.turn, Turn::Begun(_))
     }
 
     pub(crate) fn told_own_turn(&self) -> bool {
-        self.woken
+        matches!(self.turn, Turn::Woken)
     }
 
     pub(crate) fn hold(&mut self, waits: bool) {
@@ -173,11 +189,11 @@ impl Translator {
     }
 
     pub(crate) fn report_comes(&self) -> bool {
-        self.begun.is_some() || self.owed.iter().any(|o| o.report_due() && !o.seen)
+        self.own_turn_begun() || self.owed.iter().any(|o| o.report_due() && !o.seen)
     }
 
     pub(crate) fn waits_for_report(&self) -> bool {
-        !self.in_turn && !self.own_turn() && self.report_comes()
+        matches!(self.turn, Turn::Idle) && self.report_comes()
     }
 
     pub(crate) fn report_is_late(&mut self) {
@@ -187,8 +203,8 @@ impl Translator {
     pub(crate) fn stopped(&mut self, interrupted: bool) {
         self.owed.iter_mut().for_each(|o| o.reported |= o.agent);
         self.quiet |= interrupted;
-        if interrupted && self.begun.take().is_some() {
-            self.own = true;
+        if interrupted && self.own_turn_begun() {
+            self.turn = Turn::Own;
         }
     }
 
@@ -199,7 +215,11 @@ impl Translator {
     /// Not before the CLI has begun: what an interrupt does then is not recorded. While it waits
     /// for an answer it takes the request back (`interrupt_ask`, `interrupt_agent_ask`).
     pub(crate) fn can_interrupt(&self) -> bool {
-        self.woken || self.in_turn && (self.opened || self.unsure.is_some())
+        match &self.turn {
+            Turn::Woken => true,
+            Turn::User { opened, unsure, .. } => *opened || unsure.is_some(),
+            Turn::Idle | Turn::Own | Turn::Begun(_) => false,
+        }
     }
 
     pub(crate) fn close_ask(&mut self, ask: AskId, yes: bool) -> Option<OpenAsk> {
@@ -212,84 +232,110 @@ impl Translator {
 
     fn whose(&mut self, ev: CliEvent, out: &mut Out) -> Option<CliEvent> {
         let of_a_turn = starts_a_turn(&ev) || ev == CliEvent::Requesting;
-        if of_a_turn && let Some(mut kept) = self.unsure.take() {
+        if of_a_turn
+            && let Turn::User { unsure, .. } = &mut self.turn
+            && let Some(mut kept) = unsure.take()
+        {
             match &ev {
                 CliEvent::Result {
                     origin: Some(_), ..
                 } => {}
                 CliEvent::Requesting if self.owed.iter().all(|o| o.reported) => {
-                    self.sure = true;
+                    self.make_sure();
                     kept.into_iter().for_each(|e| self.push(e, out));
                 }
                 CliEvent::Result { .. }
                 | CliEvent::CanUseTool(_)
                 | CliEvent::OtherControl { .. }
                 | CliEvent::UnreadControl { .. } => {
-                    self.sure = true;
+                    self.make_sure();
                     kept.into_iter().for_each(|e| self.push(e, out));
                 }
                 _ => {
                     kept.push(ev);
-                    self.unsure = Some(kept);
+                    if let Turn::User { unsure, .. } = &mut self.turn {
+                        *unsure = Some(kept);
+                    }
                     return None;
                 }
             }
         }
         if of_a_turn
             && !says_nothing(&ev)
-            && let Some(init) = self.begun.take()
+            && let Some(init) = self.take_begun()
         {
             if self.tells() {
                 self.wake(out);
                 self.push(init, out);
             } else if !matches!(ev, CliEvent::Result { .. }) {
-                (self.own, out.interrupt) = (true, true);
+                (self.turn, out.interrupt) = (Turn::Own, true);
                 return None;
             }
         }
+        let woken = matches!(self.turn, Turn::Woken);
+        let fresh = matches!(
+            self.turn,
+            Turn::User {
+                opened: false,
+                sure: false,
+                ..
+            }
+        );
         match &ev {
-            CliEvent::Result { origin, .. } if self.woken && !self.held => {
+            CliEvent::Result { origin, .. } if woken && !self.held => {
                 self.had_its_turn(origin.as_ref(), false);
                 return Some(ev);
             }
-            CliEvent::Result { origin, .. } if self.woken || origin.is_some() => {
+            CliEvent::Result { origin, .. } if woken || origin.is_some() => {
                 self.own_turn_over(&ev, out);
                 return None;
             }
-            CliEvent::Init { .. }
-                if self.in_turn
-                    && !self.opened
-                    && !self.sure
-                    && self.own_turn_due()
-                    && !self.tells() =>
-            {
-                self.unsure = Some(vec![ev]);
+            CliEvent::Init { .. } if fresh && self.own_turn_due() && !self.tells() => {
+                if let Turn::User { unsure, .. } = &mut self.turn {
+                    *unsure = Some(vec![ev]);
+                }
                 return None;
             }
             _ => {}
         }
-        if self.in_turn || self.woken || !starts_a_turn(&ev) {
+        if self.running() || !starts_a_turn(&ev) {
             return Some(ev);
         }
         match ev {
             CliEvent::Result { .. } => self.own_turn_over(&ev, out),
-            _ if self.own => {}
+            _ if matches!(self.turn, Turn::Own) => {}
             CliEvent::Init { .. } if self.tells() || self.owed.iter().any(|o| o.agent) => {
-                self.begun = Some(ev);
+                self.turn = Turn::Begun(ev);
             }
             _ if self.tells() => {
                 self.wake(out);
                 return Some(ev);
             }
-            _ => (self.own, out.interrupt) = (true, true),
+            _ => (self.turn, out.interrupt) = (Turn::Own, true),
         }
         None
+    }
+
+    fn take_begun(&mut self) -> Option<CliEvent> {
+        match std::mem::take(&mut self.turn) {
+            Turn::Begun(init) => Some(init),
+            other => {
+                self.turn = other;
+                None
+            }
+        }
+    }
+
+    fn make_sure(&mut self) {
+        if let Turn::User { sure, .. } = &mut self.turn {
+            *sure = true;
+        }
     }
 
     fn wake(&mut self, out: &mut Out) {
         let held = self.held;
         self.begin();
-        (self.in_turn, self.woken, self.held) = (false, true, held);
+        (self.turn, self.held) = (Turn::Woken, held);
         let Some(by) = self.owed.iter_mut().find(|o| !o.reported) else {
             out.events.push_back(DriverEvent::Woken(Woke::Unknown));
             return;
@@ -330,8 +376,14 @@ impl Translator {
         else {
             return;
         };
-        (self.own, self.woken, self.opened) = (false, false, false);
-        self.begun = None;
+        self.turn = match std::mem::take(&mut self.turn) {
+            Turn::User { unsure, sure, .. } => Turn::User {
+                opened: false,
+                unsure,
+                sure,
+            },
+            Turn::Idle | Turn::Woken | Turn::Own | Turn::Begun(_) => Turn::Idle,
+        };
         self.had_its_turn(origin.as_ref(), says_nothing(result));
         let cost = *turn_cost_usd;
         out.events.push_back(DriverEvent::OwnTurn { cost });
@@ -354,7 +406,9 @@ impl Translator {
                     self.tools_checked = true;
                     warn_unlisted(&tools, &format!("session {session_id}"));
                 }
-                self.opened = true;
+                if let Turn::User { opened, .. } = &mut self.turn {
+                    *opened = true;
+                }
                 out.events.push_back(DriverEvent::Opened { session_id });
                 if !self.model_answered {
                     self.model(model, out);
@@ -376,12 +430,12 @@ impl Translator {
                 self.model(Some(m), out);
             }
             CliEvent::Compacting(now) => {
-                if self.in_turn || self.woken {
+                if self.running() {
                     out.events.push_back(DriverEvent::Compaction(now));
                 }
             }
             CliEvent::Filled(tokens) => {
-                if self.in_turn || self.woken {
+                if self.running() {
                     out.events.push_back(DriverEvent::Filled(tokens));
                 }
             }
@@ -620,7 +674,7 @@ impl Translator {
                     self.owed.push(Owed {
                         task: task.clone(),
                         run,
-                        in_turn: self.in_turn || self.woken,
+                        in_turn: self.running(),
                         agent: !was.shell,
                         reported: !was.shell && self.quiet,
                         seen: false,
@@ -645,8 +699,8 @@ impl Translator {
             }
             CliEvent::AgentsOpen(ids) => self.agents = ids.into_iter().collect(),
             CliEvent::Requesting => {
-                if self.in_turn || self.woken {
-                    let ours = self.in_turn;
+                if self.running() {
+                    let ours = matches!(self.turn, Turn::User { .. });
                     let told = |o: &Owed| o.in_turn || ours;
                     for o in self.owed.iter_mut().filter(|o| told(o) && !o.seen) {
                         o.seen = true;
@@ -671,7 +725,7 @@ impl Translator {
                 denials,
                 origin: _,
             } => {
-                (self.in_turn, self.woken) = (false, false);
+                self.turn = Turn::Idle;
                 (self.streamed, self.thought) = (String::new(), None);
                 self.asks.retain(|_, o| o.agent.is_some());
                 let end = if aborted {

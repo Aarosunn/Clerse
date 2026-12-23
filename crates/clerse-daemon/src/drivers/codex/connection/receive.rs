@@ -1,9 +1,8 @@
 use super::super::translate::{DEFAULT_LIMIT, limit_windows};
 use super::super::wire::{
-    Incoming, Item, RateLimits, RequestId, ServerRequest, Status, ThreadEvent, parse_line,
-    parse_unread,
+    Incoming, Item, RateLimits, RequestId, ServerRequest, ThreadEvent, parse_line, parse_unread,
 };
-use super::state::{OpenAsk, edit};
+use super::state::{OpenAsk, Taken};
 use super::{Message, Routed, Shared, State};
 use crate::drivers::rpc::AskNumber;
 use crate::drivers::rpc::inbox::{End as ThreadEnd, Slot};
@@ -121,7 +120,7 @@ impl Shared {
         }
     }
 
-    async fn happened(self: &Arc<Self>, thread_id: String, mut event: ThreadEvent) {
+    async fn happened(self: &Arc<Self>, thread_id: String, event: ThreadEvent) {
         if let ThreadEvent::Settings(settings) = &event {
             let mut state = self.state();
             if let Some(tell) = state.settings.remove(&thread_id) {
@@ -139,72 +138,19 @@ impl Shared {
             self.link.command_changes();
         }
         let turn_over = matches!(event, ThreadEvent::TurnCompleted(_));
-        let mut asks;
-        let mut stop = Vec::new();
-        let mut end = None;
-        let (root, slot, messages) = {
+        let (root, slot, taken) = {
             let mut state = self.state();
             let root = state.root(&thread_id);
-            state.note_child(&root, &event);
-            let changed = match &event {
-                ThreadEvent::ItemStarted(Item::FileChange { id, changes, .. })
-                | ThreadEvent::PatchUpdated {
-                    item_id: id,
-                    changes,
-                } => (edit(&state.turns, &thread_id, id) != Some(changes)).then(|| id.clone()),
-                _ => None,
-            };
-            asks = state.note(&thread_id, &event);
-            let again = changed.map(|item| state.ask_again(&thread_id, &item));
-            if matches!(event, ThreadEvent::TurnStarted { .. }) {
-                state.starting.remove(&thread_id);
-                if state.unfollowed(&thread_id, &root) {
-                    stop.extend(state.stop(&thread_id));
-                }
-            }
-            if let ThreadEvent::TurnCompleted(turn) = &mut event {
-                if turn.id.is_empty() {
-                    eprintln!("clerse-daemon: warn: codex: the end of a turn cannot be read");
-                }
-                if state.was_stopped(&thread_id, turn) {
-                    turn.status = Status::Interrupted;
-                }
-            }
-            if let ThreadEvent::TurnCompleted(turn) = &event
-                && let Some((commands, unanswered)) = state.end_turn(&thread_id, turn)
-            {
-                asks = unanswered;
-                if thread_id == root {
-                    stop = state.stop_all(&root);
-                }
-                if turn.status == Status::Interrupted || state.left.contains(&root) {
-                    state.ends(&thread_id, &commands);
-                    end = Some(commands).filter(|commands| !commands.is_empty());
-                } else {
-                    state.leave_running(&thread_id, commands);
-                }
-            }
-            let mut messages = Vec::new();
-            match event {
-                ThreadEvent::RequestResolved(id) => {
-                    let gone = state.asks.extract_if(|_, ask| ask.id == id).next();
-                    if let Some((number, ask)) = gone {
-                        let is_question = matches!(ask.request, ServerRequest::UserInput(_));
-                        let answer = ask.answer.filter(|_| is_question);
-                        let answer = answer.map(|answer| Message::Answered(number, answer));
-                        messages.extend(answer);
-                        messages.push(Message::AskGone(number));
-                    }
-                }
-                event => messages.push(Message::Event(event)),
-            }
-            for (old, new, request) in again.into_iter().flatten() {
-                messages.insert(0, Message::AskGone(old));
-                messages.push(Message::Ask(new, request));
-            }
+            let taken = state.happened(&thread_id, event);
             let slot = state.threads.get(&root).cloned();
-            (root, slot, messages)
+            (root, slot, taken)
         };
+        let Taken {
+            asks,
+            stop,
+            end,
+            messages,
+        } = taken;
         for id in asks {
             self.link.refuse(id, REFUSED, "the turn is over");
         }
