@@ -169,6 +169,7 @@ pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
     let stuck = n(&|m| m == SideMark::Stuck);
     let going = n(&unfinished);
     let failed = n(&|m| m == SideMark::Failed);
+    let stopped = n(&|m| m == SideMark::Stopped);
     let w = words(kind);
     let text = match of.len() {
         0 => return None,
@@ -178,6 +179,7 @@ pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
         1 if going > 0 => format!("1 {}", w.one),
         all if going > 0 => format!("{all} {}", w.many),
         _ if failed > 0 => format!("{failed} failed"),
+        all if stopped == all => format!("{all} stopped"),
         all => format!("{all} done"),
     };
     Some(Chip {
@@ -295,7 +297,10 @@ mod tests {
         assert_eq!(says(&[Running, Done, Failed]), is("3 agents", false, true));
         assert_eq!(says(&[Done, Failed]), is("1 failed", true, false));
         assert_eq!(says(&[Failed, Stuck]), is("1 stuck", true, false));
+        assert_eq!(says(&[Stopped, Failed]), is("1 failed", true, false));
         assert_eq!(says(&[Done, Stopped]), is("2 done", false, false));
+        assert_eq!(says(&[Stopped]), is("1 stopped", false, false));
+        assert_eq!(says(&[Stopped, Stopped]), is("2 stopped", false, false));
     }
 
     #[test]
