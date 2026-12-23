@@ -335,9 +335,7 @@ fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_working_mark_moves_without_rendering_its_chat(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     let (wb, cx) = open_live(cx);
     start_turn(&wb, cx);
     cx.executor().advance_clock(clerse_theme::motion::dur(1000));

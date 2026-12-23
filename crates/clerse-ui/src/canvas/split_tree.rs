@@ -14,7 +14,6 @@ pub struct Mins<T> {
     pub gap: f64,
 }
 
-/// f64, so a stored layout comes back exactly.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Area {
     pub x: f64,
@@ -40,7 +39,6 @@ pub struct SplitRoom {
     pub area: Area,
 }
 
-/// `splits`: in the order [`move_gutter`] counts, a split after the ones inside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Laid<T> {
     pub tiles: Vec<(T, Area)>,
@@ -147,13 +145,10 @@ pub fn own_w<T>(n: &TileTree<T>, own: &impl Fn(&T) -> f64, m: &Mins<T>) -> f64 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Giving {
-    /// By what each has above its minimum.
     Both,
-    /// The first gives only what the second cannot.
     SecondFirst,
 }
 
-/// The first one's width. `a`, `b`: own and least; spare room goes by the own widths.
 pub fn cut(a: (f64, f64), b: (f64, f64), free: f64, giving: Giving) -> f64 {
     let ((ma, mb), (a, b)) = ((a.1, b.1), (a.0.max(a.1), b.0.max(b.1)));
     let lack = a + b - free;
@@ -191,14 +186,10 @@ pub fn share_widths<T>(n: &mut TileTree<T>, w: f64, own: &impl Fn(&T) -> f64, m:
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
-    /// Left or top.
     First,
-    /// Right or bottom.
     Last,
 }
 
-/// `was`, `size`: px along `dir` at `start` and now. Counted from `start`, so dragging back brings
-/// every size back.
 pub fn push<T>(
     n: &mut TileTree<T>,
     start: &TileTree<T>,
@@ -232,16 +223,13 @@ pub fn push<T>(
 }
 
 struct Step {
-    /// The second child of its parent; the root: `false`.
     second: bool,
     dir: SplitDir,
-    /// Along its own direction: the split, its first child, the least of both.
     size: f64,
     a: f64,
     least: (f64, f64),
 }
 
-/// `i`: in the order of [`Laid::splits`].
 fn way<T>(n: &TileTree<T>, i: usize, size: (f64, f64), m: &Mins<T>) -> Option<Vec<Step>> {
     fn count<T>(n: &TileTree<T>) -> usize {
         match n {
@@ -290,8 +278,6 @@ fn way<T>(n: &TileTree<T>, i: usize, size: (f64, f64), m: &Mins<T>) -> Option<Ve
     walk(n, i, size, false, m, &mut out).then_some(out)
 }
 
-/// `start`, `size`: at the press. `beyond` moves what stands beside the whole tree, sideways only,
-/// and says how far it went.
 pub fn move_gutter<T>(
     n: &mut TileTree<T>,
     start: &TileTree<T>,
@@ -395,7 +381,6 @@ pub(super) fn beside<T>(old: TileTree<T>, new: T, side: TileSide, share: f64) ->
     }
 }
 
-/// What is left, and the place it had; `None`: it was the only tile.
 pub fn remove<T: Copy + PartialEq>(
     n: TileTree<T>,
     t: T,
@@ -433,7 +418,6 @@ pub fn remove<T: Copy + PartialEq>(
     (rest, left_a.or(left_b))
 }
 
-/// `false`: the tiles it left do not stand together any more; `n` is as it was.
 pub fn recall<T: Copy + Eq + Hash>(n: &mut TileTree<T>, m: &AwayTile<T>) -> bool {
     let want: HashSet<T> = m.beside.iter().copied().collect();
     let here = n.leaves();
@@ -448,7 +432,6 @@ pub fn recall<T: Copy + Eq + Hash>(n: &mut TileTree<T>, m: &AwayTile<T>) -> bool
     }
 }
 
-/// Half each.
 pub fn insert_at<T: Copy + PartialEq>(
     n: TileTree<T>,
     at: T,
@@ -481,7 +464,6 @@ pub fn rename<T: PartialEq + Copy>(n: &mut TileTree<T>, from: T, to: T) {
     }
 }
 
-/// The shares equal to 4 digits.
 pub fn same<T: PartialEq>(a: &TileTree<T>, b: &TileTree<T>) -> bool {
     match (a, b) {
         (TileTree::Leaf(a), TileTree::Leaf(b)) => a == b,
@@ -495,7 +477,6 @@ pub fn same<T: PartialEq>(a: &TileTree<T>, b: &TileTree<T>) -> bool {
     }
 }
 
-/// On a tie: left, right, top, bottom. `near`: a point on none counts for the nearest.
 pub fn drop_side<T: Copy>(
     cands: impl IntoIterator<Item = (T, Rect)>,
     at: (f32, f32),

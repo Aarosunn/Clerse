@@ -419,8 +419,6 @@ fn a_picked_level_stays_while_the_model_follows_the_chat() {
     assert_eq!(next, picked(1, "opus", Some(&level)));
 }
 
-/// The models of a CLI are known once its process has run: another client's first message is there
-/// before.
 #[test]
 fn the_effort_of_a_chat_stays_while_the_models_are_not_known() {
     let mut list = accounts();

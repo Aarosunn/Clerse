@@ -49,7 +49,6 @@ def proc_status(pid):
 
 
 def parent_and_start(pid):
-    """(parent, start time in ticks) or None when the process is gone or dead."""
     try:
         with open(f"/proc/{pid}/stat") as f:
             fields = f.read().rsplit(") ", 1)[1].split()
@@ -59,7 +58,6 @@ def parent_and_start(pid):
 
 
 def below(root):
-    """{pid: start} of what stands under a process, at any depth."""
     procs = {int(n): p for n in os.listdir("/proc") if n.isdigit() and (p := parent_and_start(n))}
     found, last = {}, {root}
     while last:
@@ -69,7 +67,6 @@ def below(root):
 
 
 def noted(work):
-    """{pid: start} of what `note` kept."""
     try:
         with open(f"{work}/tree") as f:
             return {int(pid): int(start) for pid, start in map(str.split, f)}
@@ -84,7 +81,6 @@ def note(work):
 
 
 def session_processes(work):
-    """[(pid, cmdline, is it the guard)] of what the session's daemon started and is alive."""
     mark = f"LIVE_SESSION={work}".encode()
     root = read_pid(f"{work}/daemon.pid")
     tree = noted(work) | (below(root) if root else {})
@@ -166,7 +162,6 @@ def run(out, work, interval):
                         prev[pid] = (t, now)
             else:
                 row[who] = ""
-                # The file still names it: nobody stopped it meanwhile.
                 if pid and (who, pid) not in reported and read_pid(f"{work}/{who}.pid") == pid:
                     reported.add((who, pid))
                     state = f"crashed:{who}"

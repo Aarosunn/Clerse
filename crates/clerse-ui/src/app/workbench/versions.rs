@@ -8,7 +8,6 @@ use crate::derive::{branch_name, can_dock, pull_out, title_of};
 const MESSAGE_LEAST: f32 = 24.;
 
 impl Workbench {
-    /// `false`: `win` is not a tiled branch.
     pub(crate) fn fold_branch(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
         let running = self.running_reply(win).is_some();
         let Some(l) = self.live_mut() else {
@@ -259,7 +258,7 @@ impl Workbench {
     }
 }
 
-fn reply_text(
+pub(super) fn reply_text(
     n: &clerse_protocol::Node,
     show_orig: &std::collections::BTreeSet<clerse_protocol::NodeId>,
 ) -> String {

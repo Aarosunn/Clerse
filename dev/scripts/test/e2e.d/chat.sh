@@ -48,7 +48,7 @@ keys -k Escape -s 300 -k Escape -s 300
 wait_gone picker-model-0 || fail "slash: Esc did not close the model picker"
 nodes_ok '[.[] | select(.role == "user")] | length == 1' || fail "slash: a / command went out as a turn"
 
-beside() { # beside <0 | 1> <DX>: the pointer rests DX px off the chat's left (0) or right (1) edge
+beside() {
   local xy
   xy=$(at "$w0" "$1" 0.5 "$2" 0) && pointer_hover $xy
 }

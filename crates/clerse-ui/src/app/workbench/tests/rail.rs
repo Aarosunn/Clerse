@@ -158,9 +158,7 @@ fn the_logo_turns_each_time_the_hub_closes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_hub_and_the_canvas_cross_fade(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     let (_wb, cx) = open_rail(cx);
     opened(cx);
     let cover = |cx: &mut VisualTestContext| {

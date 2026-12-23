@@ -1,5 +1,3 @@
-//! taffy, our copy (`crates/vendor/taffy/CLERSE.md`): what an item holds is laid out only for a size that is used.
-
 use gpui::prelude::*;
 use gpui::{
     App, AvailableSpace, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
@@ -9,7 +7,6 @@ use std::{cell::RefCell, rc::Rc};
 
 type Widths = Rc<RefCell<Vec<Option<Pixels>>>>;
 
-/// Notes the width it is given each time the layout measures it; `None`: it is asked for its own.
 struct Measured(Widths);
 
 impl IntoElement for Measured {
@@ -76,7 +73,6 @@ impl Element for Measured {
     }
 }
 
-/// A row with an item 120 wide, over an item that is as wide as the 300 of the window.
 struct Column(Widths);
 
 impl Render for Column {

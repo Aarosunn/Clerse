@@ -42,14 +42,13 @@ seed() {
 }
 LIVE_ARGS=$live_work/project live_start seed || exit 1
 until_ok 10 live_canvas_ready || exit 1
-# press <times>: ms from a click on `?` until the sheet is drawn, and from Esc until it is gone.
 press() {
   local t0 i name at
   at=$(at rail-Keys) || return
   for i in $(seq "$1"); do
     for name in open close; do
       t0=${EPOCHREALTIME/./}
-      # shellcheck disable=SC2086 # X Y
+      # shellcheck disable=SC2086
       if [ $name = open ]; then pointer_click $at && wait_for keys-sheet 20; else keys -k Escape && wait_gone keys-sheet 20; fi || return
       echo $(((${EPOCHREALTIME/./} - t0) / 1000))
       sleep 0.2
@@ -77,7 +76,7 @@ echo "running after the keys: $(streaming_count)"
 [ "$(sort -n "$live_work/keys" | tail -1)" -le 2000 ] || bad "a key took longer than 2 s"
 for i in $(seq 8); do
   pending_is 0 && break
-  live_card_takes_keys 2>/dev/null; sleep 0.7; keys y; sleep 1
+  live_card_takes_keys 2>/dev/null; sleep "$live_grace"; keys y; sleep 1
 done
 pending_is 0 || bad "cards still wait"
 until_ok 90 streaming_is0 || bad "$(streaming_count) turns did not end"

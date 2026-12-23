@@ -380,9 +380,7 @@ fn a_closed_path_field_leaves_no_dead_shift_pan_zone(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     use std::time::Duration;
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -435,9 +433,7 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     use std::time::Duration;
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -554,9 +550,7 @@ fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &m
 
 #[gpui::test]
 fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     use crate::chat::splash::SplashPhase;
     let (wb, cx) = open_live(cx);
     let phase = |cx: &mut VisualTestContext| {
@@ -690,9 +684,7 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     let mut scene = fixtures::load("canvas-1").unwrap();
     scene.windows.truncate(1);
     let (wb, cx) = open(scene, cx);
@@ -1387,9 +1379,6 @@ fn after_a_zoom_the_scrollbar_jumps_far_up_and_stays(cx: &mut TestAppContext) {
     }
 }
 
-/// A zoom under the fingers draws a chat larger or smaller and lays it out again only now and then.
-/// When it rests, all that shows is within 4 px of where it was, also far down a table, whose
-/// lines are 1 px at every zoom.
 #[gpui::test]
 fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
     let (wb, win, cx) = in_a_long_reply(cx);
@@ -1409,13 +1398,11 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
         let moving = boxes_in(&scroll, cx);
         zoom_rests(cx);
         let b = scroll.bounds();
-        // Not those at the edges of the list, which may have come in or gone out.
         let inside = |y: f32| px(y / 2. - 8.) > b.top() && px(y / 2. + 8.) < b.bottom();
         let rest = boxes_in(&scroll, cx);
         let rest: Vec<_> = rest.iter().filter(|(_, y)| inside(*y)).collect();
         assert!(rest.len() > 40, "tables show");
         for (x, y) in rest {
-            // In device px, two to a px.
             let stood =
                 (moving.iter()).any(|(x0, y0)| (x0 - x).abs() <= 2. && (y0 - y).abs() <= 8.);
             assert!(stood, "at {to}%: nothing was near {x} {y}");
@@ -1423,17 +1410,13 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
     }
 }
 
-/// A press during a key pan is drawn once more before it is handled: that is no step of the pan, so
-/// it hits what was under the pointer in the frame that showed.
 #[gpui::test]
 fn a_press_hits_what_showed_though_a_key_pans(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     zoom_to(&wb, cx, 1.);
     zoom_rests(cx);
-    if clerse_theme::motion::disabled() {
-        return; // This is about motion.
-    }
     let selected = wb.read_with(cx, |t, _| {
         let selected = t.scene.selected.unwrap();
         let r = (t.scene.windows.iter().find(|w| w.id == selected))
@@ -1456,6 +1439,5 @@ fn a_press_hits_what_showed_though_a_key_pans(cx: &mut TestAppContext) {
     );
     cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::default());
     assert!(views(cx) > before, "the window was drawn where it is");
-    // The press ended the pan.
     assert_eq!(camera(cx).pan, shown.pan);
 }

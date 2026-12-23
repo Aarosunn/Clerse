@@ -125,7 +125,6 @@ impl Default for Finder {
 }
 
 impl Finder {
-    /// Blocks, up to [`STOP_WAIT`] and more.
     pub fn find(&mut self, socket: &Path, pressed: Option<Press>) -> Result<Connection, NoDaemon> {
         self.find_with(socket, pressed, start_daemon)
     }
@@ -134,7 +133,6 @@ impl Finder {
         self.daemon
     }
 
-    /// Waits for `wait`, but no longer than the daemon connected to last runs. Blocks.
     pub fn wait(&mut self, socket: &Path, wait: Duration) {
         let until = Instant::now() + wait;
         let Ok(mut link) = Link::open(socket) else {

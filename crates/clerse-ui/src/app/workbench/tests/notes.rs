@@ -27,10 +27,8 @@ fn focused_note(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestC
         t.camera.pan.y = 200. - r.y * t.camera.zoom;
     });
     draw(cx);
-    // Focus listeners (the editor's blur) only run in an active window.
     cx.update(|w, _| w.activate_window());
     click_on(cx, "note-editor");
-    // The frame after the focus change is the one that has the editor's input handler.
     draw(cx);
     sent(&wb, cx);
     (wb, cx)

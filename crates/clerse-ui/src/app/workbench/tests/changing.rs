@@ -1,5 +1,3 @@
-//! What is clicked and typed while a window plays out a change of its thread (`chat::window::hold`):
-//! the thread under the pointer is not the one the app has by then.
 use super::clear::{cleared, later, open_family, tell};
 use super::requests::{decision_of, set_guard_clock};
 use super::*;
@@ -8,7 +6,6 @@ fn plays(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> bool
     wb.read_with(cx, |t, cx| t.windows[&win].read(cx).in_hold())
 }
 
-/// Reply 2 ran three tools, in a group and an edit, and `r1` waits under them.
 fn asked_after_tools(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     clerse_theme::motion::force_on();
     let (wb, cx) = open_live(cx);
@@ -30,7 +27,6 @@ fn asked_after_tools(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut Visual
     (wb, cx)
 }
 
-/// The tool lines of every chat begin to fold.
 fn fold(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
@@ -57,7 +53,6 @@ fn a_click_on_allow_counts_while_the_tools_above_it_fold(cx: &mut TestAppContext
     assert_eq!(responses(&sent(&wb, cx)), want);
 }
 
-/// Pressed while the lines fold and let go after.
 #[gpui::test]
 fn a_press_on_allow_is_a_click_when_the_fold_ends_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = asked_after_tools(cx);
@@ -94,8 +89,6 @@ fn a_click_on_a_folding_line_opens_what_it_stands_for(cx: &mut TestAppContext) {
     });
 }
 
-/// What `/clear` takes away has no buttons any more while it fades: a click there is one on the
-/// window.
 #[gpui::test]
 fn a_message_that_clear_takes_away_has_no_buttons(cx: &mut TestAppContext) {
     clerse_theme::motion::force_on();
@@ -124,7 +117,6 @@ fn a_message_that_clear_takes_away_has_no_buttons(cx: &mut TestAppContext) {
     wb.read_with(cx, |t, _| assert_eq!(t.scene.selected, Some(1)));
 }
 
-/// The first key opens a field and the rest is text: none is lost, wherever the change is by then.
 #[gpui::test]
 fn a_name_typed_while_tools_fold_is_whole(cx: &mut TestAppContext) {
     let (wb, cx) = asked_after_tools(cx);

@@ -2,8 +2,6 @@
 # --home; what ends with a line and no window.
 app=$live_bin/clerse
 none=$live_work/none
-# ask <arguments...>: the app without a display, with a socket and data of its own that must not come to be: "<exit code>",
-# what it said in $live_work/said and what was wrong in $live_work/wrong.
 ask() {
   local rc=0
   (cd "$live_work/project" && env -u DISPLAY -u WAYLAND_DISPLAY CLERSE_SOCKET="$none/clerse.sock" CLERSE_DATA_DIR="$none/data" \
@@ -19,7 +17,6 @@ for o in --halp "$live_work/gone" "$live_work/project/hello.txt"; do
 done
 [ ! -e "$none" ] || fail "asking for help left files: $(find "$none")"
 
-# on_canvas <windows>: the canvas shows, with so many windows, and its first one has the keys.
 on_canvas() { wait_ui ".view == \"Canvas\" and (.windows | length == $1)" 20 && wait_still; }
 projects() { q project.list '{}' | jq -c '[.[].path]'; }
 

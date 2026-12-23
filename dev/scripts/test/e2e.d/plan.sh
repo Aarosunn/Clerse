@@ -5,7 +5,7 @@ open_canvas || fail "the canvas did not open from the Hub"
 w0=win-$chat0
 
 plan_has() { [ "$(q plan.get "{\"node_id\":$(last_reply)}" | jq length)" = "$1" ]; }
-send "$p_plan"                                     # a turn that makes its plan with TaskCreate / TaskUpdate
+send "$p_plan"
 wait_ok 15 asked "$p_plan" >/dev/null || fail "plan: the prompt was not sent"
 wait_ok 15 plan_has 3 || fail "no 3-task plan from the task tools; plan: $(q plan.get "{\"node_id\":$(last_reply)}")"
 wait_ok 15 last_reply_done || fail "plan turn did not finish"
@@ -15,7 +15,7 @@ wait_still
 shot plan
 
 asides_done() { q aside.list '{"project_id":1}' | jq -e 'length == 1 and .[0].status == "done"' >/dev/null; }
-keys -k Escape -s 300 B -s 600 why -k Return       # B: the btw panel; ask on the side
+keys -k Escape -s 300 B -s 600 why -k Return
 wait_for btw-panel || fail "btw: B opened no panel"
 wait_ok 15 asides_done || fail "btw: no finished aside; asides: $(q aside.list '{"project_id":1}')"
 sleep 0.5
@@ -32,7 +32,7 @@ until_ok $patience is_left_of "$w0" "win-$aside_branch" ||
 shot btw-branch
 
 root_count_is 1 || fail "drawer: there is more than one root chat before the drawer's Chat row"
-from_drawer() { # from_drawer <row>: + , then that row (0 Chat, 1 View)
+from_drawer() {
   click_on rail-New && wait_for "add-drawer/add-row-$1" || return
   [ "$1" = 1 ] || shot drawer
   click_on "add-drawer/add-row-$1"

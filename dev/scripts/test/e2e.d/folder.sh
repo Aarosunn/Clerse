@@ -24,7 +24,7 @@ wait_gone "folder-yes-$chat0" || fail "Not now: the card stays"
 shot not-now
 keys -k Return
 wait_for "folder-yes-$chat0" || fail "the message sent again does not ask again"
-sleep 0.7
+sleep "$live_grace"
 click_on "folder-yes-$chat0"
 until_ok $patience answered first || fail "Yes: the message did not go out once"
 wait_gone "folder-yes-$chat0" || fail "Yes: the card stays"

@@ -355,10 +355,8 @@ fn responses(calls: &[Call]) -> Vec<(String, Decision)> {
         .collect()
 }
 
-/// The card of [`open_with_viewer`]: View 1.
 const FILE_CARD: WinId = (1 << 60) | 1;
 
-/// With a file as a card that stands free on the canvas.
 fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     let item = clerse_protocol::ViewItem {
@@ -399,7 +397,6 @@ fn view_answer(wb: &Entity<Workbench>, cx: &mut VisualTestContext, v: clerse_pro
     draw(cx);
 }
 
-/// The daemon made `v` for `call`, and says so.
 fn view_made(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,

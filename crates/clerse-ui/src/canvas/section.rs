@@ -19,11 +19,9 @@ use crate::canvas::views_window;
 use crate::derive::NO_CHAT;
 use crate::viewer::panel::{self, CardLayout, CardTree};
 
-/// Canvas px, as every size here.
 pub const GAP: f64 = 14.;
 pub const PAD: f64 = 14.;
 pub const HEAD: f64 = 12.;
-/// Round a chat [`alone`].
 const ALONE_PAD: f64 = 28.;
 const ALONE_HEAD: f64 = 50.;
 pub const TAB: f64 = clerse_theme::tokens::TILE_TAB as f64;
@@ -32,24 +30,20 @@ pub const CHAT_MIN_H: f64 = 300.;
 pub const BRANCH_MIN_H: f64 = 440.;
 pub const VIEWS_MIN_W: f64 = 340.;
 pub const VIEWS_MIN_H: f64 = 200.;
-/// Of a section alone with its chat.
 const INNER_MIN_H: f64 = 250.;
 const VIEWS_W: f64 = 620.;
 const CHAT_PART: f64 = 0.52;
 const VIEWS_HOME_H: f64 = 300.;
 const AWAY_KEPT: usize = 64;
 
-/// What a double-click on a gutter or an edge puts back.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Home {
     pub chat_w: f64,
     pub views_w: f64,
-    /// The section's.
     pub h: f64,
 }
 
 impl Home {
-    /// `views`: it has Views when it is first laid out.
     pub fn new(size: (f32, f32), views: bool) -> Self {
         let (w, h) = (f64::from(size.0), f64::from(size.1));
         let chat_w = if views {
@@ -64,7 +58,6 @@ impl Home {
         }
     }
 
-    /// `at`: the section's top-left.
     pub fn layout(&self, root: NodeId, at: (f64, f64)) -> SectionLayout {
         SectionLayout {
             root,
@@ -100,13 +93,9 @@ impl Home {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Open {
-    /// Oldest first.
     pub branches: Vec<NodeId>,
-    /// In the order they opened.
     pub agents: Vec<SectionTile>,
-    /// Cards, oldest first; not the loose ones.
     pub views: Vec<ViewId>,
-    /// Cards that are minimised or hidden.
     pub resting: Vec<ViewId>,
 }
 
@@ -165,7 +154,6 @@ pub(super) fn chat_own(s: &SectionLayout) -> f64 {
     own(&s.widths, SectionTile::Chat)
 }
 
-/// The left column's first, so the chat is the very first.
 fn leaves(s: &SectionLayout) -> Vec<SectionTile> {
     (s.col.leaves().into_iter())
         .chain(s.tree.iter().flat_map(|t| t.leaves()))
@@ -231,7 +219,6 @@ fn fit_height(s: &mut SectionLayout) {
     s.h = s.h.max(least_h(s, 0.) + HEAD + PAD);
 }
 
-/// `alone`: the least of a chat alone in its column.
 fn least_h(s: &SectionLayout, alone: f64) -> f64 {
     let col = match &s.col {
         TileTree::Leaf(_) => alone,
@@ -269,8 +256,6 @@ fn leave(s: &mut SectionLayout, t: SectionTile) {
     s.away.extend(away);
 }
 
-/// `true`: it is back. The last tile that left gives the section its old width again, unless the
-/// chat's own changed since.
 fn come_back(s: &mut SectionLayout, t: SectionTile, had: &mut bool) -> bool {
     let Some(i) = s.away.iter().position(|a| a.tile == t) else {
         return false;
@@ -329,7 +314,6 @@ fn join(tree: Option<TileTree<SectionTile>>, t: SectionTile) -> TileTree<Section
     split(SplitDir::Row, 0.5, tree, new)
 }
 
-/// A layout that cannot be drawn starts from the chat alone.
 fn sound(s: &mut SectionLayout) {
     let all = leaves(s);
     if !s.col.chat_on_top() || all.iter().collect::<HashSet<_>>().len() != all.len() {
@@ -344,7 +328,6 @@ pub fn settle(s: &SectionLayout, home: &Home, open: &Open) -> SectionLayout {
     settle_from(s.clone(), s.tree.is_some(), home, open)
 }
 
-/// `had`: a tile stood right of the chat before the change.
 pub(super) fn settle_from(
     mut s: SectionLayout,
     mut had: bool,
@@ -368,7 +351,6 @@ pub(super) fn settle_from(
             leave(&mut s, t);
         }
     }
-    // The last to leave is the first back, so several that return at once find their neighbours.
     let known: Vec<SectionTile> = (s.away.iter().rev())
         .map(|a| a.tile)
         .filter(|t| tiles.contains(t))
@@ -422,7 +404,6 @@ fn settle_cards(s: &mut SectionLayout, open: &Open) {
     }
 }
 
-/// `tile`: tab included.
 fn card_room(tile: Area) -> Rect {
     panel::room(under_tab(tile).into())
 }
@@ -450,7 +431,6 @@ pub struct Gutter {
     pub rect: Rect,
 }
 
-/// `usize`: the place in [`split_tree::Laid::splits`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GutterId {
     Chat,
@@ -459,13 +439,10 @@ pub enum GutterId {
     Card(ViewsWindowId, usize),
 }
 
-/// Canvas px. A tile's box starts with its folder tab.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Solved {
-    /// Its folder tab stands above it.
     pub frame: Rect,
     pub chat: Rect,
-    /// The left column's first.
     pub tiles: Vec<(SectionTile, Rect)>,
     pub cards: Vec<(ViewsWindowId, CardLayout)>,
     pub gutters: Vec<Gutter>,
@@ -553,7 +530,6 @@ pub fn solve(s: &SectionLayout) -> Solved {
     }
 }
 
-/// `cw`: the left column's width. `edge`: which side of the tiles right of it moved.
 fn set_col(s: &mut SectionLayout, start: &SectionLayout, cw: f64, edge: Edge) {
     let right = |s: &SectionLayout, cw: f64| s.w - 2. * PAD - GAP - cw;
     let was = (start.chat_w, right(start, start.chat_w));
@@ -579,7 +555,6 @@ fn col_range(s: &SectionLayout) -> (f64, f64) {
     (least, least.max(s.w - 2. * PAD - rest))
 }
 
-/// Only a drag that changed a width sets the tiles' own.
 fn by_hand(s: &mut SectionLayout, start: &SectionLayout) {
     let (was, now) = (boxes(start), boxes(s));
     if was.iter().zip(&now).any(|(a, b)| a.1.w != b.1.w) {
@@ -590,7 +565,6 @@ fn by_hand(s: &mut SectionLayout, start: &SectionLayout) {
     }
 }
 
-/// `start`: as pressed; `by`: canvas px from there.
 pub fn drag_gutter(start: &SectionLayout, g: GutterId, by: (f64, f64)) -> SectionLayout {
     let mut s = start.clone();
     let (col, right) = areas(start);
@@ -650,7 +624,6 @@ pub fn drag_gutter(start: &SectionLayout, g: GutterId, by: (f64, f64)) -> Sectio
     s
 }
 
-/// As [`drag_gutter`]; no edge goes under what the tiles need.
 pub fn drag_edges(start: &SectionLayout, (dx, dy): (f64, f64)) -> SectionLayout {
     let mut s = start.clone();
     let (_, right) = areas(start);
@@ -679,11 +652,9 @@ pub fn drag_edges(start: &SectionLayout, (dx, dy): (f64, f64)) -> SectionLayout 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawn {
     pub id: SectionId,
-    /// Settled; `root` 0: the empty project's "New chat".
     pub layout: SectionLayout,
     pub home: Home,
     pub open: Open,
-    /// Of all the chat's drawn Views, the free ones too.
     pub views: Vec<WinId>,
 }
 
@@ -696,7 +667,6 @@ impl Drawn {
         footprint(&self.layout)
     }
 
-    /// A stack is one tile, whichever tab shows.
     pub fn same_tiles(&self, other: &Drawn) -> bool {
         let set = |d: &Drawn| -> HashSet<SectionTile> {
             let place = |t| match t {
@@ -713,15 +683,12 @@ impl Drawn {
     }
 }
 
-/// `None`: as wide as it was, or not drawn before.
 pub fn refitted(was: &[Drawn], now: &Drawn) -> Option<Rect> {
     let before = was.iter().find(|w| w.layout.root == now.layout.root)?;
     let wider = before.layout.w != now.layout.w;
     (wider && !before.same_tiles(now)).then(|| now.footprint())
 }
 
-/// The box to show when a chat was made, reopened, or closed while it was selected (`left`).
-/// `None`: the camera stays. `was_closed`: the chats closed at the last derive.
 pub fn chats_changed(
     was: &[Drawn],
     all: &[Drawn],
@@ -741,7 +708,6 @@ pub fn chats_changed(
     ((!before.is_empty() && (closed || opened)) || reopened).then(|| now.footprint())
 }
 
-/// `others`: closed ones too. `None`: there is no other chat.
 pub fn below(new: &SectionLayout, others: &[SectionLayout]) -> Option<SectionLayout> {
     let others = || others.iter().filter(|s| s.root != new.root);
     let bottom = (others().map(footprint).map(|r| r.y + r.h)).reduce(f32::max)?;
@@ -756,12 +722,10 @@ pub fn top_under(bottom: f32) -> f64 {
     f64::from(layout::next_top(bottom)) - HEAD
 }
 
-/// No tile ever stood beside the chat. Once tiled it stays so.
 pub fn alone(s: &SectionLayout) -> bool {
     s.tree.is_none() && s.col.leaves().len() == 1 && s.away.is_empty() && s.windows.is_empty()
 }
 
-/// What others keep away from: its box, or only the chat's window while [`alone`].
 pub fn footprint(s: &SectionLayout) -> Rect {
     match alone(s) {
         true => areas(s).0.into(),
@@ -769,8 +733,6 @@ pub fn footprint(s: &SectionLayout) -> Rect {
     }
 }
 
-/// The stored layout has a tiled section's margins, so the chat stays put when its first tile
-/// comes.
 pub fn frame(s: &SectionLayout) -> Rect {
     match alone(s) {
         true => around(footprint(s)),
@@ -797,7 +759,6 @@ fn boxed(s: &SectionLayout) -> Rect {
     }
 }
 
-/// `mover` never yields.
 pub fn pushed(
     all: &[Drawn],
     changed: &[SectionLayout],
@@ -825,7 +786,6 @@ pub fn pushed(
         .collect()
 }
 
-/// A card of `new` leaves every other section.
 pub fn store(layout: &CanvasLayout, new: &[SectionLayout]) -> CanvasLayout {
     let mut out = layout.clone();
     for s in new {
