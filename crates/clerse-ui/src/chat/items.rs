@@ -143,7 +143,12 @@ pub fn tool_view(
             ui::tool_row_warned(
                 size,
                 Some(TEXT_HINT),
-                [&r.verb, &r.target, "", ""],
+                ui::ToolText {
+                    lead: &r.verb,
+                    rest: &r.target,
+                    counts: "",
+                    note: "",
+                },
                 None,
                 tool_mark(r.state),
                 also(r),
