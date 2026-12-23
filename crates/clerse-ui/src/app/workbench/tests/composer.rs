@@ -303,6 +303,7 @@ fn composer_clicks_send_like_enter_and_ui_only_ones_send_nothing(cx: &mut TestAp
                 effort: None,
             },
             attachments: vec![],
+            goes_on: true,
         }]
     );
 }
@@ -1071,6 +1072,7 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
             prompt: "hello".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
     assert_eq!(input.read_with(cx, |i, _| i.text().to_string()), "");
@@ -1079,6 +1081,7 @@ fn enter_focuses_the_composer_and_its_text_reaches_submit(cx: &mut TestAppContex
         prompt: "hello".into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     };
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
@@ -1136,6 +1139,7 @@ fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContex
             prompt: "one".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
     cx.simulate_keystrokes("enter enter");
@@ -1154,6 +1158,7 @@ fn shift_enter_adds_a_row_up_walks_it_before_history_and_enter_sends_both(cx: &m
         prompt: prompt.into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     };
     cx.simulate_keystrokes("enter");
     cx.simulate_input("one");
@@ -1543,6 +1548,7 @@ fn the_slash_list_owns_the_composer_keys_runs_model_and_sends_unknown_commands_a
             prompt: "/foo".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
     cx.simulate_keystrokes("enter");

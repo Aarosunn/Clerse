@@ -274,11 +274,13 @@ impl Model {
 
     pub(crate) fn never_sent(&self) -> Vec<Call> {
         let kept = self.turns_kept().chain(self.folder_kept()).cloned();
-        let returned = self.returned.iter().map(|(node_id, m)| Call::TurnSend {
+        let back = self.returned.iter().chain(&self.went_on);
+        let returned = back.map(|(node_id, m)| Call::TurnSend {
             node_id: *node_id,
             prompt: m.text.clone(),
             options: TurnOptions::default(),
             attachments: m.files.clone(),
+            goes_on: true,
         });
         kept.chain(returned).collect()
     }

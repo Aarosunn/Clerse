@@ -81,6 +81,7 @@ fn request_round_trips() {
             prompt: "hi".into(),
             options: TurnOptions::default(),
             attachments: vec![],
+            goes_on: false,
         },
     };
     let line = encode(&r);
@@ -633,6 +634,7 @@ fn turn_send_options_are_flat_optional_and_closed() {
             prompt: "hi".into(),
             options: TurnOptions::default(),
             attachments: vec![],
+            goes_on: false,
         }
     );
     let call = Call::TurnSend {
@@ -644,6 +646,7 @@ fn turn_send_options_are_flat_optional_and_closed() {
             effort: Some("xhigh".into()),
         },
         attachments: vec![],
+        goes_on: false,
     };
     let req = Request { id: 4, call };
     let line = encode(&req);
@@ -694,6 +697,17 @@ fn turn_send_options_are_flat_optional_and_closed() {
     let v = json!({"left_out": 3, "views_left_out": [{"view_id": 7, "name": "plan"}]});
     assert_eq!(json!(replayed), v);
     assert_eq!(serde_json::from_value::<Replayed>(v).unwrap(), replayed);
+}
+
+#[test]
+fn a_send_goes_on_only_when_it_says_so() {
+    let send = |params| parse(json!({"id": 1, "method": "turn.send", "params": params}));
+    let forks = send(json!({"node_id": 1, "prompt": "x"}));
+    assert!(matches!(forks.call, Call::TurnSend { goes_on: false, .. }));
+    assert!(!encode(&forks).contains("goes_on"));
+    let goes_on = send(json!({"node_id": 1, "prompt": "x", "goes_on": true}));
+    assert!(matches!(goes_on.call, Call::TurnSend { goes_on: true, .. }));
+    assert!(encode(&goes_on).contains(r#""goes_on":true"#));
 }
 
 #[test]
@@ -1456,9 +1470,14 @@ fn folder_calls_the_record_and_the_event_round_trip() {
             ..
         }
     ));
+    let codes = [
+        ErrorCode::FolderQuestion,
+        ErrorCode::Conflict,
+        ErrorCode::WentOn,
+    ];
     assert_eq!(
-        serde_json::to_value([ErrorCode::FolderQuestion, ErrorCode::Conflict]).unwrap(),
-        json!(["folder_question", "conflict"])
+        serde_json::to_value(codes).unwrap(),
+        json!(["folder_question", "conflict", "went_on"])
     );
     let asks = RpcError::folder_question(Driver::Antigravity, "ask");
     let wire = json!({"code": "folder_question", "message": "ask", "driver": "antigravity"});

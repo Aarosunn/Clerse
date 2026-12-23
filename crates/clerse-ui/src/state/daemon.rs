@@ -765,6 +765,19 @@ impl Model {
                 return vec![];
             }
             Err(e)
+                if e.code == ErrorCode::WentOn
+                    && let Call::TurnSend {
+                        node_id,
+                        prompt: text,
+                        attachments: files,
+                        ..
+                    } = call =>
+            {
+                let (text, files) = (text.clone(), files.clone());
+                self.went_on.push((*node_id, Message { text, files }));
+                return vec![];
+            }
+            Err(e)
                 if e.code == ErrorCode::FolderQuestion
                     && let Some(calls) = self.keep_for_folder(call, e.driver) =>
             {
@@ -1130,6 +1143,7 @@ impl Model {
                         prompt: m.prompt,
                         options: m.options,
                         attachments: m.attachments,
+                        goes_on: true,
                     }
                 });
                 if Some(node.project_id) != self.project {

@@ -140,6 +140,7 @@ fn ask_about_folder(m: &mut crate::state::Model, node_id: NodeId) {
         prompt: "Run the tests".into(),
         options: Default::default(),
         attachments: vec![],
+        goes_on: true,
     };
     let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "");
     m.on_response(&send, Err(why));

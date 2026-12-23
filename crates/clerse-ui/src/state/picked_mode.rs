@@ -171,7 +171,7 @@ impl Model {
         asked.find(|&n| self.one_window(n, node))
     }
 
-    fn one_window(&self, a: NodeId, b: NodeId) -> bool {
+    pub(super) fn one_window(&self, a: NodeId, b: NodeId) -> bool {
         let head = |n| self.own_line(n).map(|l| l.head);
         a == b || head(a).is_some_and(|h| Some(h) == head(b))
     }

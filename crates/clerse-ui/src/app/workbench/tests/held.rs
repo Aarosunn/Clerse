@@ -19,14 +19,7 @@ fn busy_live(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCont
 }
 
 fn done() -> Event {
-    Event::Result {
-        node_id: 2,
-        text: "ok".into(),
-        cost_usd: None,
-        usage: json!(null),
-        is_error: false,
-        reason: None,
-    }
+    done_at(2)
 }
 
 fn held(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -74,8 +67,165 @@ fn the_held_text_is_sent_to_the_tail_when_the_turn_is_done(cx: &mut TestAppConte
             prompt: "one\n\ntwo".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         }]
     );
+    assert!(held(&wb, cx).is_empty());
+}
+
+fn on_its_way(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) -> Call {
+    cx.simulate_input(text);
+    cx.simulate_keystrokes("enter");
+    let mut calls = sent(wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::TurnSend { prompt, goes_on: true, .. }] if prompt == text),
+        "{calls:?}"
+    );
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.batch_tokens(&calls);
+    });
+    calls.remove(0)
+}
+
+fn answered(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    call: &Call,
+    with: Result<serde_json::Value, clerse_protocol::ErrorCode>,
+) {
+    let with = with.map_err(|code| clerse_protocol::RpcError::new(code, "no"));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(call, with);
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+}
+
+fn turn_of(user: NodeId, reply: NodeId, from: NodeId) -> [clerse_protocol::Node; 2] {
+    let mut streams = node(reply, Some(user), Role::Assistant);
+    streams.status = clerse_protocol::NodeStatus::Streaming;
+    [node(user, Some(from), Role::User), streams]
+}
+
+fn started(user: NodeId, reply: NodeId, from: NodeId) -> serde_json::Value {
+    let [user_node, assistant_node] = turn_of(user, reply, from);
+    json!(clerse_protocol::TurnStarted {
+        user_node,
+        assistant_node,
+    })
+}
+
+fn done_at(node_id: NodeId) -> Event {
+    Event::Result {
+        node_id,
+        text: "ok".into(),
+        cost_usd: None,
+        usage: json!(null),
+        is_error: false,
+        reason: None,
+    }
+}
+
+fn goes_from(calls: &[Call], node: NodeId, text: &str) {
+    assert!(
+        matches!(calls, [Call::TurnSend { node_id, prompt, goes_on: true, .. }]
+            if *node_id == node && prompt == text),
+        "{calls:?}"
+    );
+}
+
+#[gpui::test]
+fn messages_typed_before_the_first_is_answered_wait_for_its_reply(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    let one = on_its_way(&wb, cx, "one");
+    for text in ["two", "three"] {
+        cx.simulate_input(text);
+        cx.simulate_keystrokes("enter");
+    }
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(held(&wb, cx), ["two", "three"]);
+    answered(&wb, cx, &one, Ok(started(3, 4, 2)));
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(held(&wb, cx), ["two", "three"]);
+    turn_ends(&wb, cx, done_at(4));
+    goes_from(&sent(&wb, cx), 4, "two\n\nthree");
+    assert!(held(&wb, cx).is_empty());
+}
+
+#[gpui::test]
+fn a_message_typed_as_the_queued_one_goes_out_waits_for_its_reply(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("enter");
+    turn_ends(&wb, cx, done());
+    let calls = sent(&wb, cx);
+    goes_from(&calls, 2, "one");
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.batch_tokens(&calls);
+    });
+    cx.simulate_input("two");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&wb, cx), vec![]);
+    answered(&wb, cx, &calls[0], Ok(started(3, 4, 2)));
+    turn_ends(&wb, cx, done_at(4));
+    goes_from(&sent(&wb, cx), 4, "two");
+}
+
+#[gpui::test]
+fn a_refused_message_and_the_one_behind_it_come_back_in_order(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    let one = on_its_way(&wb, cx, "one");
+    cx.simulate_input("two");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half");
+    answered(&wb, cx, &one, Err(clerse_protocol::ErrorCode::Busy));
+    assert_eq!(box_text(&wb, cx), "one\n\ntwo\n\nhalf");
+    assert!(held(&wb, cx).is_empty());
+    assert_eq!(sent(&wb, cx), vec![]);
+}
+
+#[gpui::test]
+fn a_message_that_a_reply_of_the_daemons_own_came_before_waits_for_that_reply(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    let one = on_its_way(&wb, cx, "one");
+    cx.simulate_input("two");
+    cx.simulate_keystrokes("enter");
+    answered(&wb, cx, &one, Err(clerse_protocol::ErrorCode::WentOn));
+    cx.simulate_input("three");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(held(&wb, cx), ["one", "two", "three"]);
+    assert_eq!(sent(&wb, cx), vec![], "nothing before the reply is known");
+    for node in turn_of(3, 4, 2) {
+        turn_ends(&wb, cx, Event::NodeCreated { node });
+    }
+    assert_eq!(held(&wb, cx), ["one", "two", "three"]);
+    turn_ends(&wb, cx, done_at(4));
+    goes_from(&sent(&wb, cx), 4, "one\n\ntwo\n\nthree");
+}
+
+#[gpui::test]
+fn a_message_behind_one_that_asks_about_the_folder_waits_with_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("enter");
+    let one = on_its_way(&wb, cx, "one");
+    cx.simulate_input("two");
+    cx.simulate_keystrokes("enter");
+    let why = clerse_protocol::RpcError::folder_question(clerse_protocol::Driver::Claude, "");
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.on_response(&one, Err(why));
+        })
+    });
+    assert_eq!(held(&wb, cx), ["two"]);
+    wb.update_in(cx, |t, w, cx| t.folder_not_now(1, w, cx));
+    assert_eq!(box_text(&wb, cx), "one\n\ntwo");
     assert!(held(&wb, cx).is_empty());
 }
 

@@ -47,21 +47,22 @@ pub(crate) fn answer_line(request_id: &str, input: Value, verdict: Verdict) -> L
             "request_id": request_id,
             "response": {"behavior": "allow", "updatedInput": changed.unwrap_or(input)},
         })),
-        Say::Deny(no) => deny_line(request_id, no_message(&no)),
+        Say::Deny(no) => deny_line(request_id, &no_message(no)),
     }
 }
 
-fn no_message(no: &No) -> &str {
-    match no {
+fn no_message(no: No) -> String {
+    let why = match no {
         No::Plain => "User denied in Clerse",
         No::Unanswered => "The user declined to answer",
-        No::Because(words) => words,
+        No::Because(words) => return format!("The user refused this call and said: {words}"),
         No::PutOff => "The user put this off: go on without it for now",
         No::TimedOut => "Timed out waiting for approval in Clerse",
         No::Away => AWAY,
         No::TooMany => "Too many requests of this chat already wait for the user in Clerse",
         No::Unasked => "Clerse could not ask the user: its settings cannot be read",
-    }
+    };
+    why.to_owned()
 }
 
 pub(crate) fn deny_line(request_id: &str, message: &str) -> Line {

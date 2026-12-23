@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::chat::queue::{Held, Message};
+use crate::chat::queue::{Held, Message, Until};
 use crate::undo::{Cleared, Local};
 
 fn many(held: &Held) -> (String, &'static str) {
@@ -22,6 +22,14 @@ impl Workbench {
             .max()
     }
 
+    fn next_waits_for(&self, win: WinId) -> Option<(NodeId, Until)> {
+        let queued = || self.queue.waits(win);
+        let unheard = || self.live_ref()?.model.waits_for(win as NodeId);
+        (self.running_reply(win).map(|node| (node, Until::ReplyEnds)))
+            .or_else(queued)
+            .or_else(unheard)
+    }
+
     pub(crate) fn turn_stopped(&mut self, node: clerse_protocol::NodeId, cx: &mut Context<Self>) {
         for (win, message) in self.queue.stop(node) {
             self.return_to_box(win, message, cx);
@@ -29,7 +37,30 @@ impl Workbench {
         self.redraw_queue(cx);
     }
 
+    fn queue_follows(&mut self, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let (went_on, away): (Vec<_>, _) = (std::mem::take(&mut l.model.went_on).into_iter())
+            .partition(|(node, _)| l.model.index_of(*node).is_some());
+        l.model.went_on = away;
+        l.dirty |= !went_on.is_empty();
+        let m = &l.model;
+        for (node, message) in went_on {
+            let win = m.own_line(node).map_or(node, |l| l.head) as WinId;
+            if let Some(project) = m.message(node).map(|n| n.project_id) {
+                self.queue.went_on(win, project, node, message);
+            }
+        }
+        let back = self.queue.follow(|held| m.next_of(held));
+        l.dirty |= !back.is_empty();
+        for (win, message) in back {
+            self.return_to_box(win, message, cx);
+        }
+    }
+
     pub(crate) fn pump_queue(&mut self, cx: &mut Context<Self>) {
+        self.queue_follows(cx);
         let Source::Live(l) = &mut self.source else {
             return;
         };
@@ -76,6 +107,7 @@ impl Workbench {
     }
 
     pub(crate) fn take_returned(&mut self, cx: &mut Context<Self>) {
+        self.queue_follows(cx);
         let Some(m) = self.live_mut().map(|l| &mut l.model) else {
             return;
         };
@@ -196,7 +228,7 @@ impl Workbench {
             .is_some_and(|l| l.model.resend.is_some() || l.model.desc_armed.is_some());
         if !resending
             && let Some(win) = self.composer_win
-            && let Some(node) = self.running_reply(win)
+            && let Some(waits) = self.next_waits_for(win)
         {
             if !text.trim().is_empty()
                 && let Source::Live(l) = &mut self.source
@@ -204,7 +236,7 @@ impl Workbench {
             {
                 let files = std::mem::take(&mut l.model.attachments);
                 let message = Message { text, files };
-                self.queue.hold(win, project, node, message);
+                self.queue.hold_until(win, project, waits, message);
             }
             if let Some(h) = self.history.get_mut(&self.history_key()) {
                 h.reset();

@@ -92,7 +92,7 @@ class ChecksHarness(DaemonHarness):
         proj = self.client.call("project.add", {"path": str(path)})
         folder = self.client.call("folder.get", {"project_id": proj["id"]})
         if folder.get("files"):
-            self.client.call("folder.answer", {"project_id": proj["id"], "claude": "no", "seen": folder.get("seen")})
+            self.client.call("folder.answer", {"project_id": proj["id"], "answer": "no", "seen": folder.get("seen")})
         return proj
 
     def ensure_proj1(self) -> tuple[int, Path]:

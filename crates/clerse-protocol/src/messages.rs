@@ -124,6 +124,8 @@ pub enum Call {
         options: TurnOptions,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         attachments: Vec<AttachmentInput>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        goes_on: bool,
     },
     /// → [`Aside`](crate::Aside), `streaming`.
     #[serde(rename = "aside.ask")]
@@ -514,6 +516,7 @@ pub enum ErrorCode {
     /// Another connection has stored that canvas since this one last read or stored it: nothing was
     /// stored. `canvas.get`, then the change again on top of it.
     Conflict,
+    WentOn,
     #[serde(other)]
     Unknown,
 }

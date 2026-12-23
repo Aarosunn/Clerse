@@ -61,6 +61,7 @@ fn a_click_on_a_folders_answer_counts_for_the_next_message() {
             prompt: "go".into(),
             options: Default::default(),
             attachments: vec![],
+            goes_on: true,
         });
     };
     let shown = c.call(Call::FolderGet {

@@ -12,7 +12,7 @@ use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::{Keeper, Said};
 use crate::chat::attach;
-use crate::chat::queue::{Held, Message};
+use crate::chat::queue::{Held, Message, Until};
 use crate::state::BtwMode;
 use crate::state::unsent::{Made, Of, Unsent, What};
 
@@ -390,6 +390,7 @@ impl Workbench {
                     prompt: text,
                     options,
                     attachments: files,
+                    ..
                 } => {
                     let what = What::Draft {
                         message: Message { text, files },
@@ -655,6 +656,7 @@ impl Workbench {
         let held = Held {
             project,
             node: reply.id,
+            until: Until::ReplyEnds,
             paragraphs,
             after_stop,
         };
