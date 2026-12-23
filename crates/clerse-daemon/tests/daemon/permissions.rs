@@ -783,7 +783,9 @@ async fn deny_with_written_reason_reaches_the_cli() {
     assert_eq!(deny_resp["response"]["response"]["behavior"], "deny");
     assert_eq!(
         deny_resp["response"]["response"]["message"],
-        "The user refused this call and said: use rg instead of grep"
+        "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was \
+         a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user \
+         said:\nuse rg instead of grep"
     );
 }
 
