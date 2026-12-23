@@ -846,6 +846,8 @@ impl Render for Workbench {
                     POPOVER
                 } else if menu_shown {
                     "Menu"
+                } else if (self.live_ref()).is_some_and(|l| l.model.mode == Mode::Modal) {
+                    crate::app::ASKED_CONTEXT
                 } else {
                     CONTEXT
                 },

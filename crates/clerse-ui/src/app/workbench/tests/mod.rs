@@ -35,6 +35,7 @@ mod panels;
 mod partial;
 mod parts;
 mod pictures;
+mod questions;
 mod rail;
 mod reconnect;
 mod rename;
