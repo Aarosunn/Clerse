@@ -425,6 +425,28 @@ fn thinking_streams_by_stretch_and_is_kept_with_its_place() {
 }
 
 #[test]
+fn files_changed_by_commands_are_kept_with_the_reply_and_say_when_another_turn_ran() {
+    let content = NodeContent {
+        changed_files: Some(ChangedFiles {
+            paths: vec!["/w/a.rs".into(), "/w/b.rs".into()],
+            shared: true,
+        }),
+        ..Default::default()
+    };
+    let v = serde_json::to_value(&content).unwrap();
+    assert_eq!(
+        v["changed_files"],
+        json!({"paths": ["/w/a.rs", "/w/b.rs"], "shared": true})
+    );
+    assert_eq!(serde_json::from_value::<NodeContent>(v).unwrap(), content);
+    let alone = json!({"changed_files": {"paths": ["/w/a.rs"]}});
+    let alone: NodeContent = serde_json::from_value(alone).unwrap();
+    assert!(!alone.changed_files.unwrap().shared);
+    let none = serde_json::to_value(NodeContent::default()).unwrap();
+    assert!(none.get("changed_files").is_none());
+}
+
+#[test]
 fn a_compaction_is_told_whole_and_kept_with_its_place() {
     let running = Compaction {
         text_offset: 3,
