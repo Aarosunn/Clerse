@@ -40,15 +40,28 @@ fn reveal(row: (f32, f32), view: (f32, f32)) -> f32 {
 impl Follow {
     /// Laid over the cursor row `(index, name)`: once it is where the list cannot show it, the
     /// list scrolls there.
-    fn mark(&self, index: usize, name: &str) -> impl IntoElement {
-        let (me, key) = (self.clone(), (index, name.to_string()));
+    pub(super) fn mark(&self, index: usize, name: &str) -> impl IntoElement + use<> {
+        self.reveals(index, name.to_string(), false)
+    }
+
+    /// [`Self::mark`] over a form that is typed in: also brought back when the window's size changes.
+    pub(super) fn hold(&self, shows: String) -> impl IntoElement + use<> {
+        self.reveals(0, shows, true)
+    }
+
+    fn reveals(&self, at: usize, name: String, sized: bool) -> impl IntoElement + use<> {
+        let me = self.clone();
         canvas(
             move |row: Bounds<Pixels>, window, _| {
+                let view = me.scroll.bounds();
+                let key = match sized {
+                    true => (at, format!("{name} {:?}", view.size)),
+                    false => (at, name),
+                };
                 if me.seen.borrow().as_ref() == Some(&key) {
                     return;
                 }
                 *me.seen.borrow_mut() = Some(key);
-                let view = me.scroll.bounds();
                 let edges = |b: Bounds<Pixels>| (f32::from(b.top()), f32::from(b.bottom()));
                 let by = reveal(edges(row), edges(view));
                 if by != 0. {

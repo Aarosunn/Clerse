@@ -1,6 +1,7 @@
 //! The plain text tooltip.
 
 use super::*;
+use crate::motion;
 use gpui::{
     App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
@@ -15,11 +16,14 @@ pub fn text_tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App)
     }
 }
 
+/// A longer tip goes on below: on one line it could be wider than the window.
+const TIP_MAX_W: f32 = 380.;
+
 struct TextTip(SharedString);
 
 impl gpui::Render for TextTip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
+        let tip = div()
             .debug_selector(|| "text-tip".to_string())
             .px(u(8.))
             .py(u(4.))
@@ -31,8 +35,11 @@ impl gpui::Render for TextTip {
                 let t = self.0.clone();
                 // Tests find a tip by its text (`text-tip: <text>`).
                 text(TYPE_LABEL, TEXT)
+                    .max_w(u(TIP_MAX_W))
+                    .whitespace_normal()
                     .debug_selector(move || format!("text-tip: {t}"))
                     .child(self.0.clone())
-            })
+            });
+        motion::play(tip, "text-tip-in", motion::HINT, |d, t| d.opacity(t))
     }
 }

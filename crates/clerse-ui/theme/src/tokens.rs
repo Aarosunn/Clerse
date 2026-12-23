@@ -513,6 +513,9 @@ pub const RMARK_GAP: f32 = 6.0;
 pub const FAILED_ICON: u32 = 0xD9736A;
 pub const FAILED_WORD: u32 = 0xE08A7E;
 pub const FAILED_RETRY_LINE: u32 = 0x3B3634;
+/// The row's first line, as tall as its Retry button, and the lines of a reason that goes on below.
+pub const FAILED_LINE_H: f32 = 21.;
+pub const FAILED_WHY_LINE: f32 = 16.25;
 pub const FAILED_RETRY_HOVER: u32 = 0x2E2927;
 /// "stopped · 12s" (UX page `.tdur.stopped`, warmed `#B8ABA5`).
 pub const STOPPED_TEXT: u32 = 0xB3ADA5;

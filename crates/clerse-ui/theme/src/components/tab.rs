@@ -544,49 +544,43 @@ pub(super) fn tab_label_with(
         ),
     }
     v.push(title);
-    if let (Some(p), Some(m)) = (pill, meta) {
-        let size = if selected {
-            PillSize::Tab
-        } else {
-            PillSize::TabSmall
+    // One place for both: the word also swaps when a pill comes or goes (`.bw-meta.swap`).
+    if let Some(m) = meta {
+        let word = match pill {
+            Some(p) if selected => status_pill(p, m, PillSize::Tab),
+            Some(p) => status_pill(p, m, PillSize::TabSmall),
+            None => plain_meta(m, selected, clay, hover),
         };
-        v.push(
-            swap(
-                ElementId::Name(format!("pill-swap-{key}").into()),
-                format!("{p:?} {m}"),
-                motion::PILL_SWAP,
-                status_pill(p, m, size),
-            )
-            .into_any_element(),
-        );
-    } else if let Some(m) = meta {
-        v.push(
-            text(
-                if selected { TYPE_META } else { TYPE_TAB_META },
-                if clay {
-                    CLAY_INK
-                } else if selected {
-                    TAB_META_ON_ACCENT
-                } else {
-                    TEXT_HINT
-                },
-            )
-            // Plain meta gives way before the title: a short title ("btw") stays whole while
-            // "not in context · branch" is clipped (Verify B r2). The weight makes it shrink
-            // first; once it is gone the title shrinks too.
-            .min_w_0()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .map(|mut d| {
-                d.style().flex_shrink = Some(META_SHRINK);
-                d
-            })
-            .group_hover(TAB_GROUP, move |s| s.text_color(color(hover)))
-            .child(SharedString::from(m.to_string()))
-            .into_any_element(),
-        );
+        let key = ElementId::Name(format!("pill-swap-{key}").into());
+        v.push(swap(key, swaps_on(pill, m), motion::PILL_SWAP, word).into_any_element());
     }
     v
+}
+
+/// What a tab's word plays its swap for: each word of a pill, and a pill that comes or goes. Not a
+/// plain text of its own: the age of a finished answer would draw every branch again each minute.
+fn swaps_on(pill: Option<Pill>, meta: &str) -> String {
+    pill.map_or_else(String::new, |p| format!("{p:?} {meta}"))
+}
+
+fn plain_meta(meta: &str, selected: bool, clay: bool, hover: u32) -> Div {
+    let (size, ink) = match (selected, clay) {
+        (true, true) => (TYPE_META, CLAY_INK),
+        (false, true) => (TYPE_TAB_META, CLAY_INK),
+        (true, false) => (TYPE_META, TAB_META_ON_ACCENT),
+        (false, false) => (TYPE_TAB_META, TEXT_HINT),
+    };
+    // It gives way before the title: a short title ("btw") stays whole while "not in context ·
+    // branch" is clipped (Verify B r2). The weight makes it shrink first; once it is gone the
+    // title shrinks too.
+    let mut d = text(size, ink)
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .group_hover(TAB_GROUP, move |s| s.text_color(color(hover)))
+        .child(SharedString::from(meta.to_string()));
+    d.style().flex_shrink = Some(META_SHRINK);
+    d
 }
 
 /// How much faster a tab's plain meta shrinks than its title (flex-shrink weight).
@@ -639,6 +633,20 @@ pub(super) fn clickable_tab(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `V-send`, in a branch: its tab goes from "2m ago" to "thinking", to "writing" and back.
+    #[test]
+    fn a_tabs_word_swaps_when_a_pill_comes_changes_or_goes_and_not_as_an_answer_ages() {
+        let live = Some(Pill::Live);
+        let words = [
+            swaps_on(None, "2m ago"),
+            swaps_on(live, "thinking"),
+            swaps_on(live, "writing"),
+            swaps_on(None, "just now"),
+        ];
+        assert!(words.windows(2).all(|w| w[0] != w[1]), "{words:?}");
+        assert_eq!(words[0], swaps_on(None, "3m ago"));
+    }
 
     #[test]
     fn the_waiting_border_pulses_between_its_two_colours_or_stands_solid() {
