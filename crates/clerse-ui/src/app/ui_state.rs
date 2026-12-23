@@ -2,7 +2,8 @@
 //! per-thread choices they make. Pure (no gpui): the views keep one `Controls` and change it only through
 //! `apply`, from keys and clicks alike.
 //!
-//! Nothing here is persisted. A thread's choices (account, model, effort) leave through
+//! A thread's choices (account, model, effort) are kept over the end of the app only beside a text
+//! that waits there (`workbench::unsent`). They leave through
 //! `Controls::options`, which the workbench hands to the model at send time: they ride the
 //! turn (`turn.send`), and the daemon keeps them on the user node (ADR 0006).
 
@@ -130,6 +131,13 @@ pub struct Picks {
     choice: HashMap<WinId, TurnOptions>,
     cache_reset: HashSet<WinId>,
     bypass_off: HashSet<WinId>,
+}
+
+impl Picks {
+    /// As [`Controls::options`].
+    pub fn options(&self, win: WinId) -> TurnOptions {
+        self.choice.get(&win).cloned().unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -316,6 +324,13 @@ impl Controls {
     /// untouched thread sends nothing and the daemon's defaults apply.
     pub fn options(&self, win: WinId) -> TurnOptions {
         self.choice.get(&win).cloned().unwrap_or_default()
+    }
+
+    /// What was picked for thread `win` before the app ended.
+    pub fn pick_again(&mut self, win: WinId, options: TurnOptions) {
+        if options != TurnOptions::default() {
+            self.choice.insert(win, options);
+        }
     }
 
     /// Something was picked or inherited for thread `win`.

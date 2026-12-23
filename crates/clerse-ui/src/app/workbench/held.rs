@@ -41,6 +41,7 @@ impl Workbench {
         );
         let mut back = vec![];
         let mut sent_wins = vec![];
+        let any = !ended.is_empty();
         for (win, node, message, send) in ended {
             // A chat closed meanwhile gets no turn nobody sees: the text waits in its box.
             if send && !l.model.is_off_canvas(node) {
@@ -67,6 +68,9 @@ impl Workbench {
             self.return_to_box(win, message, cx);
         }
         self.take_returned(cx);
+        if any {
+            self.keep_now(cx);
+        }
     }
 
     /// Messages the model gives back, each to the box of its own line. One whose workspace is not
@@ -112,8 +116,8 @@ impl Workbench {
 
     /// Put `message` in front of whatever is typed for window `win`, its files before the ones there.
     pub(crate) fn return_to_box(&mut self, win: WinId, message: Message, cx: &mut Context<Self>) {
-        let Message { text, files } = message;
         if self.composer_win == Some(win) {
+            let Message { text, files } = message;
             let input = self.input.read(cx);
             let (typed, caret) = (input.text().to_string(), input.caret());
             self.input.update(cx, |i, cx| {
@@ -127,9 +131,7 @@ impl Workbench {
                 l.model.attachments.splice(0..0, files);
             }
         } else {
-            let draft = self.drafts.entry(win).or_default();
-            draft.text = Message::in_front(&text, &draft.text);
-            draft.files.splice(0..0, files);
+            self.drafts.entry(win).or_default().push_front(message);
         }
     }
 
@@ -159,6 +161,7 @@ impl Workbench {
                 h.reset();
             }
             self.redraw_queue(cx);
+            self.keep_now(cx);
             return;
         }
         let mut sent = false;
@@ -183,6 +186,7 @@ impl Workbench {
         } else {
             history.reset();
         }
+        self.keep_now(cx);
     }
 
     /// Seed `SentHistory` for `key` from existing sent user nodes in the live model if empty.

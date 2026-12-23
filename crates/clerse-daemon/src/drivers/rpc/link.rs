@@ -228,9 +228,8 @@ impl Place<'_> {
         self.permit.send(Outgoing::Line(lines));
     }
 
-    /// Sends what `make` says at the moment the agent gets it: the queue can be long, and what was
-    /// right when it was queued need not be then. `make` runs in the writer.
-    pub fn send_late(self, make: impl FnOnce() -> Option<Value> + Send + 'static) {
+    /// Sends what `make` says at the moment the agent gets it. `make` runs in the writer.
+    fn send_late(self, make: impl FnOnce() -> Option<Value> + Send + 'static) {
         let versioned = self.link.versioned;
         let line = move || make().map(|message| line(versioned, message));
         self.permit.send(Outgoing::Late(Box::new(line)));
@@ -449,6 +448,35 @@ impl Link {
     pub fn refuse_with(&self, answer: Value) {
         // Fails only when the process is ending.
         let _ = self.refusals.send(self.line(answer));
+    }
+
+    /// Sends the user's yes to a request of the agent. It waits for its place in the queue, and there
+    /// for the agent to read what is before it; what it is a yes to can change meanwhile. So `take`
+    /// says only when it is written what to send, or why it does not count any more. `Ok`: it was sent.
+    pub async fn allow(
+        &self,
+        take: impl FnOnce() -> Result<Value, Error> + Send + 'static,
+    ) -> Result<(), Error> {
+        let (tell, told) = oneshot::channel();
+        let place = self.place(self.limits.request).await?;
+        place.send_late(move || {
+            let (yes, said) = match take() {
+                Ok(yes) => (Some(yes), Ok(())),
+                Err(e) => (None, Err(e)),
+            };
+            let _ = tell.send(said);
+            yes
+        });
+        // Dropped with the queue: the process has ended.
+        told.await.unwrap_or_else(|_| Err(self.closed()))
+    }
+
+    /// `e`, or if an ask is gone because the process is: that.
+    pub fn why(&self, e: Error) -> Error {
+        match e {
+            Error::AskGone => self.exit().map_or(e, Error::Closed),
+            e => e,
+        }
     }
 
     /// Sends the user's no to a request of the agent, which waits until it hears one: beside the

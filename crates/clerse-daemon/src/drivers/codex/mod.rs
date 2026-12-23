@@ -83,8 +83,11 @@
 
 use crate::App;
 use crate::features::accounts::Cli;
+use crate::features::usage;
 use clerse_protocol::{Capabilities, PermissionMode, UsageWindow};
 use std::sync::Arc;
+use tokio::sync::watch;
+use translate::LimitWindow;
 
 pub(super) mod asks;
 mod chat;
@@ -118,6 +121,15 @@ pub(crate) async fn usage(app: &Arc<App>, cli: &Cli) -> Option<Vec<UsageWindow>>
         .inspect_err(|e| eprintln!("clerse-daemon: {}", app.codex.explain(&cli.bin, e)))
         .ok()?;
     Some(windows.into_iter().map(translate::usage_window).collect())
+}
+
+/// Keeps what Codex says of the account's limits during turns, by itself, as long as its process runs.
+async fn keep_limits(app: Arc<App>, cli: Cli, mut said: watch::Receiver<Vec<LimitWindow>>) {
+    while said.changed().await.is_ok() {
+        let windows = said.borrow_and_update().clone();
+        let windows = windows.into_iter().map(translate::usage_window).collect();
+        usage::record(&app, &cli, windows);
+    }
 }
 
 /// Asks Codex for the models of `cli`'s login, unless they are known: its running process, else one

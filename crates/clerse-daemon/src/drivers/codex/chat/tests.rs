@@ -1160,6 +1160,33 @@ async fn a_stop_waits_until_the_turn_runs() {
     chat.codex.is_quiet().await;
 }
 
+/// The first turn ended although the reply to its Stop never came. That says nothing about the next
+/// one, whose Stop Codex takes: the process, with its other chats, stays.
+#[tokio::test]
+async fn an_old_stop_without_a_reply_does_not_end_the_process() {
+    let limits = Limits {
+        stop: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let mut chat = chat(limits).await;
+    chat.runs("x").await;
+    chat.session.interrupt();
+    assert_eq!(chat.codex.sent().await["method"], "turn/interrupt");
+    let end = turn("x", "interrupted");
+    chat.codex.tells("turn/completed", "t", end).await;
+    assert_eq!(chat.next().await, DriverEvent::ResumeAt("x".into()));
+    assert_eq!(chat.ends().await.end, End::Interrupted);
+    chat.runs("y").await;
+    let more = timeout(Duration::from_millis(100), chat.session.next()).await;
+    assert!(more.is_err(), "of no interest any more: {more:?}");
+    chat.session.interrupt();
+    chat.codex.serves("turn/interrupt", done()).await;
+    chat.session.kill();
+    // With the process killed, this would wait for its end.
+    let gone = timeout(SOON, chat.session.next()).await.expect("at once");
+    assert_eq!(gone.unwrap_err().reason, EndReason::Crashed);
+}
+
 /// The Stop went out late, so Codex had no time to answer: that is no reason to end the others.
 #[tokio::test]
 async fn a_stop_that_is_still_on_its_way_arrives_and_ends_one_thread_only() {

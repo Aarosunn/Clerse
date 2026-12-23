@@ -13,7 +13,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 /// The recorded session.
-const ONE: &str = "00000000-0000-0000-0000-000000000628";
+pub const ONE: &str = "00000000-0000-0000-0000-000000000628";
 
 fn send(msg: Value) -> Value {
     json!({ "dir": "send", "msg": msg })
@@ -24,7 +24,7 @@ fn recv(msg: Value) -> Value {
 }
 
 /// The start of the process and of session [`ONE`].
-fn start() -> Vec<Value> {
+pub fn start() -> Vec<Value> {
     recorded("startup")
 }
 
@@ -76,7 +76,7 @@ fn ends(id: i64, reason: &str) -> Value {
 }
 
 /// A whole turn that says `said`.
-fn turn(session: &str, id: i64, said: &str) -> Vec<Value> {
+pub fn turn(session: &str, id: i64, said: &str) -> Vec<Value> {
     vec![
         prompt(session, id),
         text(session, said),
@@ -106,7 +106,7 @@ fn chooses(option: &str) -> Value {
 }
 
 /// An `agy` in the folder of `env` that plays `script`; `extra`: more of the fake's variables.
-fn agy_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
+pub fn agy_bin(env: &Env, script: &[Value], extra: &str) -> PathBuf {
     let dir = env.dir.path();
     let lines: String = script.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(dir.join("agy.jsonl"), lines).unwrap();

@@ -1,16 +1,19 @@
-//! Messages held while a window's turn runs (the queue tray). Per window, in memory only: the
-//! daemon takes one turn at a time, so a send during a turn waits here until the turn ends.
+//! Messages held while a window's turn runs (the queue tray), per window: the daemon takes one turn
+//! at a time, so a send during a turn waits here until the turn ends. The daemon knows nothing of
+//! them; `app::unsent` keeps them over the end of the app.
 
 use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::{AttachmentInput, NodeId, NodeStatus, ProjectId};
+use serde::{Deserialize, Serialize};
 
 use crate::canvas::scene::WinId;
 
 /// A message that is not sent yet, or was not: its text and the files on it.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<AttachmentInput>,
 }
 
@@ -33,6 +36,16 @@ impl From<&str> for Message {
 }
 
 impl Message {
+    pub fn is_empty(&self) -> bool {
+        self.text.trim().is_empty() && self.files.is_empty()
+    }
+
+    /// Put `other` in front, its files too.
+    pub fn push_front(&mut self, other: Message) {
+        self.text = Message::in_front(&other.text, &self.text);
+        self.files.splice(0..0, other.files);
+    }
+
     /// `text` in front of what is `typed`, as a paragraph of its own (artifact `queueBack`).
     pub fn in_front(text: &str, typed: &str) -> String {
         match (text.is_empty(), typed.trim().is_empty()) {
@@ -52,14 +65,26 @@ pub struct Queue {
 }
 
 /// What one window holds.
-struct Held {
-    project: ProjectId,
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub project: ProjectId,
     /// The streaming reply being waited on.
-    node: NodeId,
+    pub node: NodeId,
     /// Oldest first.
-    paragraphs: Vec<Message>,
+    pub paragraphs: Vec<Message>,
     /// Held after the stop: sent however the reply ends.
-    after_stop: bool,
+    pub after_stop: bool,
+}
+
+impl Held {
+    /// All of it as one message, paragraphs split by a blank line, with all their files.
+    pub fn whole(self) -> Message {
+        let texts: Vec<&str> = self.paragraphs.iter().map(|m| m.text.as_str()).collect();
+        Message {
+            text: texts.join("\n\n"),
+            files: self.paragraphs.into_iter().flat_map(|m| m.files).collect(),
+        }
+    }
 }
 
 impl Queue {
@@ -96,6 +121,21 @@ impl Queue {
             .collect()
     }
 
+    /// Everything held, with the window it waits in.
+    pub fn all(&self) -> impl Iterator<Item = (WinId, &Held)> {
+        self.held.iter().map(|(win, held)| (*win, held))
+    }
+
+    /// What an app that ended had held for `win`.
+    pub fn hold_again(&mut self, win: WinId, held: Held) {
+        if held.after_stop {
+            self.stopped.insert(held.node);
+        }
+        for message in held.paragraphs {
+            self.hold(win, held.project, held.node, message);
+        }
+    }
+
     /// The texts held for `win`, oldest first.
     pub fn paragraphs(&self, win: WinId) -> Vec<String> {
         let held = self.held.get(&win);
@@ -104,15 +144,9 @@ impl Queue {
         })
     }
 
-    /// Take everything held for `win` as one message (paragraphs split by a blank line), with
-    /// all their files.
+    /// Take everything held for `win` as one message.
     pub fn take(&mut self, win: WinId) -> Option<Message> {
-        let held = self.held.remove(&win)?.paragraphs;
-        let texts: Vec<&str> = held.iter().map(|m| m.text.as_str()).collect();
-        Some(Message {
-            text: texts.join("\n\n"),
-            files: held.into_iter().flat_map(|m| m.files).collect(),
-        })
+        self.held.remove(&win).map(Held::whole)
     }
 
     /// Pop the most recently queued paragraph for `win` (M70: Up in an empty box edits the last queued).

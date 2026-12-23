@@ -1,0 +1,412 @@
+//! What is typed and queued when the app ends is where it was in the next one, and nothing is sent
+//! by that.
+
+use super::*;
+use crate::state::unsent::{Made, Unsent, What};
+use clerse_protocol::{Aside, AttachmentInput, AttachmentKind, NodeStatus, TurnOptions};
+use clerse_theme::components::EditMode;
+
+type App<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
+
+/// An app on workspace 1, which has `nodes`.
+fn app(cx: &mut TestAppContext, nodes: Vec<clerse_protocol::Node>) -> App<'_> {
+    cx.update(crate::app::bind_keys);
+    let mut m = live_model();
+    m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    draw(cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+/// Message 1, its reply 2 and the branch 3 at it.
+fn chat(reply: NodeStatus) -> Vec<clerse_protocol::Node> {
+    let mut nodes = vec![
+        said(1, None, Role::User, "a question"),
+        said(2, Some(1), Role::Assistant, "an answer"),
+        heads_branch(node(3, Some(2), Role::User)),
+    ];
+    nodes[1].status = reply;
+    nodes[2].status = NodeStatus::Draft;
+    nodes
+}
+
+/// What the app would leave, as it comes back from the disk.
+fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Unsent> {
+    let all = wb.update(cx, |t, cx| t.unsent(cx));
+    serde_json::from_value(json!(all)).unwrap()
+}
+
+/// The app finds `all`. It has the same to leave from then on, wherever it put it.
+fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
+    wb.update(cx, |t, cx| t.unsent_found(all, cx));
+    draw(cx);
+    draw(cx);
+}
+
+fn at(node: NodeId, what: What) -> Unsent {
+    Unsent {
+        project: Some(Made { id: 1, at: 0 }),
+        node: Some(Made { id: node, at: 0 }),
+        what,
+    }
+}
+
+fn draft(text: &str) -> What {
+    What::Draft {
+        message: text.into(),
+        options: TurnOptions::default(),
+    }
+}
+
+fn waits(text: &str, after_stop: bool) -> What {
+    What::Held {
+        reply: Made { id: 2, at: 0 },
+        messages: vec![text.into()],
+        after_stop,
+        options: TurnOptions::default(),
+    }
+}
+
+fn select(wb: &Entity<Workbench>, cx: &mut VisualTestContext, node: NodeId) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.select(Some(node)))
+    });
+    draw(cx);
+}
+
+fn draft_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Option<String> {
+    wb.read_with(cx, |t, _| t.drafts.get(&win).map(|d| d.text.clone()))
+}
+
+fn picked() -> TurnOptions {
+    TurnOptions {
+        account_id: Some(2),
+        model: Some("gpt".into()),
+        effort: Some("high".into()),
+    }
+}
+
+fn file() -> AttachmentInput {
+    AttachmentInput {
+        kind: AttachmentKind::File,
+        name: "notes.txt".into(),
+        media_type: None,
+        data: "a file".into(),
+    }
+}
+
+#[gpui::test]
+fn drafts_are_back_in_their_boxes_with_files_and_picks(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("for the chat");
+    wb.update(cx, |t, _| {
+        t.controls.pick_again(1, picked());
+        t.live_mut().unwrap().model.attach(file());
+    });
+    select(&wb, cx, 3);
+    cx.simulate_input("for the branch");
+    // The next workspace is empty: what is typed there is for its first chat.
+    open_workspace(&wb, cx, 2, &[]);
+    wb.update(cx, |t, cx| {
+        t.input.update(cx, |i, _| i.fill("for a new chat".into()));
+    });
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 3, "{all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all.clone());
+    select(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "for the chat");
+    let (options, files) = wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        (t.controls.options(1), l.model.attachments.clone())
+    });
+    assert_eq!((options, files), (picked(), vec![file()]));
+    select(&wb, cx, 3);
+    assert_eq!(box_text(&wb, cx), "for the branch");
+    assert_eq!(left(&wb, cx), all, "also what waits for its workspace");
+    open_workspace(&wb, cx, 2, &[]);
+    assert_eq!(box_text(&wb, cx), "for a new chat");
+    assert_eq!(left(&wb, cx), all);
+    assert_eq!(sent(&wb, cx), vec![]);
+}
+
+#[gpui::test]
+fn a_queue_whose_reply_still_runs_goes_on_waiting(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Streaming));
+    select(&wb, cx, 2);
+    cx.simulate_keystrokes("enter");
+    for text in ["one", "two"] {
+        cx.simulate_input(text);
+        cx.simulate_keystrokes("enter");
+    }
+    wb.update(cx, |t, _| t.controls.pick_again(1, picked()));
+    let all = left(&wb, cx);
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Streaming));
+    finds(&wb, cx, all);
+    let held = wb.read_with(cx, |t, _| t.queue.paragraphs(1));
+    assert_eq!(held, ["one", "two"]);
+    assert_eq!(sent(&wb, cx), vec![]);
+    let end = Event::Result {
+        node_id: 2,
+        text: "ok".into(),
+        cost_usd: None,
+        session_id: None,
+        usage: json!(null),
+        is_error: false,
+        reason: None,
+    };
+    turn_ends(&wb, cx, end);
+    let send = Call::TurnSend {
+        node_id: 2,
+        prompt: "one\n\ntwo".into(),
+        options: picked(),
+        attachments: vec![],
+    };
+    assert_eq!(sent(&wb, cx), [send]);
+}
+
+/// Nobody saw how the reply ended: the user looks at it first.
+#[gpui::test]
+fn a_queue_whose_reply_ended_meanwhile_is_in_its_box_and_not_sent(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    finds(
+        &wb,
+        cx,
+        vec![at(1, waits("queued", true)), at(1, draft("typed"))],
+    );
+    let text = box_text(&wb, cx);
+    assert!(text.contains("queued") && text.contains("typed"), "{text}");
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(status.contains("ended while Clerse was closed"), "{status}");
+    assert_eq!(sent(&wb, cx), vec![]);
+}
+
+/// The app sent it and was killed before it wrote that down.
+#[gpui::test]
+fn a_queue_that_was_sent_does_not_come_back(cx: &mut TestAppContext) {
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.push(said(4, Some(2), Role::User, "queued"));
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, vec![at(1, waits("queued", false))]);
+    assert_eq!(left(&wb, cx), []);
+}
+
+#[gpui::test]
+fn open_editors_and_side_questions_come_back(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    wb.update_in(cx, |t, w, cx| {
+        let of_items = &t.live_ref().unwrap().node_of_item;
+        let (&(win, item), _) = of_items.iter().find(|(_, n)| **n == 1).unwrap();
+        t.start_msg_edit(win, item, w, cx);
+        let editor = t.msg_edit.as_ref().unwrap().editor.clone();
+        editor.update(cx, |e, _| e.fill("other words".into()));
+        t.open_btw_on(1, w, cx);
+        let input = t.btw.panel.as_ref().unwrap().input.clone();
+        input.update(cx, |i, _| i.fill("why?".into()));
+    });
+    draw(cx);
+    let mut all = left(&wb, cx);
+    assert_eq!(all.len(), 2, "{all:?}");
+    let shown = String::from("a reply in the user's words");
+    all.push(at(
+        2,
+        What::Edit {
+            reply: true,
+            text: shown,
+        },
+    ));
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all.clone());
+    let open = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let edit = t.msg_edit.as_ref().expect("an editor is open");
+            (edit.mode(), edit.editor.read(cx).text().to_string())
+        })
+    };
+    assert_eq!(open(&wb, cx), (EditMode::Ask, "other words".into()));
+    let asked = wb.read_with(cx, |t, cx| t.btw.typed(cx));
+    assert_eq!(asked, Some((1, "why?".into())));
+    assert_eq!(left(&wb, cx).len(), 3, "the second editor waits");
+    wb.update_in(cx, |t, w, cx| {
+        t.finish_msg_edit(clerse_theme::components::EditEnd::Cancel, w, cx)
+    });
+    draw(cx);
+    draw(cx);
+    let shown = "a reply in the user's words".to_string();
+    assert_eq!(open(&wb, cx), (EditMode::ReplyEdit, shown));
+}
+
+/// The rule in the running app too: x hides the panel, it does not throw the question away.
+#[gpui::test]
+fn a_closed_btw_panel_opens_with_the_question_that_was_not_asked(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update_in(cx, |t, w, cx| {
+        t.open_btw_on(1, w, cx);
+        let input = t.btw.panel.as_ref().unwrap().input.clone();
+        input.update(cx, |i, _| i.fill("why?".into()));
+        t.close_btw(w, cx);
+    });
+    draw(cx);
+    assert_eq!(left(&wb, cx).len(), 1);
+    wb.update_in(cx, |t, w, cx| t.open_btw_on(1, w, cx));
+    let asked = wb.read_with(cx, |t, cx| t.btw.typed(cx));
+    assert_eq!(asked, Some((1, "why?".into())));
+}
+
+#[gpui::test]
+fn a_description_that_was_being_typed_is_saved(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let text = "what this is".to_string();
+    finds(&wb, cx, vec![at(1, What::About { text })]);
+    let calls = sent(&wb, cx);
+    let saved = |c: &Call| matches!(c, Call::ChatUpdate { node_id: 1, description: Some(d), .. } if d == "what this is");
+    assert!(calls.iter().any(saved), "{calls:?}");
+    assert_eq!(left(&wb, cx), []);
+}
+
+fn went_out(call: Call) -> What {
+    What::Sent {
+        call,
+        request: 77,
+        stood: None,
+        newest: 3,
+    }
+}
+
+/// The app ended with the send on its way: the daemon's messages tell, by the request's id.
+#[gpui::test]
+fn a_send_without_an_answer_is_there_or_back_in_the_box(cx: &mut TestAppContext) {
+    let send = Call::TurnSend {
+        node_id: 2,
+        prompt: "go on".into(),
+        options: TurnOptions::default(),
+        attachments: vec![],
+    };
+    let mut nodes = chat(NodeStatus::Done);
+    let mut arrived = said(4, Some(2), Role::User, "go on");
+    arrived.content.send_id = Some(77);
+    nodes.push(arrived);
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, vec![at(2, went_out(send.clone()))]);
+    assert_eq!(left(&wb, cx), []);
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    finds(&wb, cx, vec![at(2, went_out(send))]);
+    assert_eq!(box_text(&wb, cx), "go on");
+    assert_eq!(sent(&wb, cx), vec![]);
+}
+
+#[gpui::test]
+fn a_side_question_without_an_answer_is_there_or_back(cx: &mut TestAppContext) {
+    let ask = Call::AsideAsk {
+        node_id: 2,
+        prompt: "why?".into(),
+    };
+    for arrived in [true, false] {
+        let (wb, cx) = app(cx, chat(NodeStatus::Done));
+        select(&wb, cx, 2);
+        finds(&wb, cx, vec![at(2, went_out(ask.clone()))]);
+        let aside = Aside {
+            id: 9,
+            project_id: 1,
+            node_id: Some(2),
+            question: "why?".into(),
+            status: NodeStatus::Done,
+            ..serde_json::from_value(json!({
+                "id": 9, "project_id": 1, "node_id": 2, "question": "why?", "status": "done",
+                "content": {}, "created_at": 0
+            }))
+            .unwrap()
+        };
+        let asides: Vec<Aside> = arrived.then_some(aside).into_iter().collect();
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let list = Call::AsideList { project_id: 1 };
+                l.model.on_response(&list, Ok(json!(asides)));
+            })
+        });
+        draw(cx);
+        let back = if arrived { "" } else { "why?" };
+        assert_eq!(box_text(&wb, cx), back);
+    }
+}
+
+/// Ids are used again after a purge, and a text of another daemon's workspace is not for this one.
+#[gpui::test]
+fn a_text_goes_to_no_other_chat_or_workspace(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let mut chat_gone = at(1, draft("of a purged chat"));
+    chat_gone.node = Some(Made { id: 1, at: 5 });
+    let mut elsewhere = at(1, draft("of another daemon"));
+    elsewhere.project = Some(Made { id: 1, at: 5 });
+    finds(&wb, cx, vec![chat_gone, elsewhere.clone()]);
+    select(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "");
+    assert_eq!(draft_of(&wb, cx, 1), None);
+    assert_eq!(left(&wb, cx), [elsewhere], "it waits for its own");
+}
+
+/// Two apps that both had a text for one chat, and one that ended while it took over another's.
+#[gpui::test]
+fn the_texts_of_two_apps_are_both_there_and_the_same_one_only_once(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    finds(&wb, cx, vec![at(1, draft("one"))]);
+    finds(&wb, cx, vec![at(1, draft("one"))]);
+    assert_eq!(box_text(&wb, cx), "one");
+    finds(&wb, cx, vec![at(1, draft("two"))]);
+    assert_eq!(box_text(&wb, cx), "two\n\none");
+}
+
+/// The whole way, over the disk: typed, the window closed, the next app opened.
+#[gpui::test]
+fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    let keeps = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| t.keep_unsent_in(root.clone(), cx));
+    };
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    keeps(&wb, cx);
+    select(&wb, cx, 2);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("half a thou");
+    drop(wb);
+    cx.update(|w, _| w.remove_window());
+    cx.run_until_parked();
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    keeps(&wb, cx);
+    select(&wb, cx, 2);
+    // The thread that reads is a real one.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while box_text(&wb, cx).is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        draw(cx);
+    }
+    assert_eq!(box_text(&wb, cx), "half a thou");
+}
+
+/// No workspace was open: it is for the first one that is.
+#[gpui::test]
+fn a_text_typed_before_any_workspace_was_open_is_for_the_first(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    let nowhere = Unsent {
+        project: None::<Made>,
+        node: None,
+        what: draft("early"),
+    };
+    finds(&wb, cx, vec![nowhere]);
+    assert_eq!(box_text(&wb, cx), "early");
+}

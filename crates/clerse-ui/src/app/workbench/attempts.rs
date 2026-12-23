@@ -25,6 +25,12 @@ impl MsgEdit {
         self.editor.read(cx).focus.is_focused(window)
     }
 
+    /// What is typed, if it is not what the message says.
+    pub(super) fn typed(&self, cx: &App) -> Option<String> {
+        let typed = self.editor.read(cx).text();
+        (typed.trim() != self.old.trim()).then(|| typed.to_string())
+    }
+
     pub(crate) fn win(&self) -> WinId {
         self.win
     }
@@ -39,6 +45,14 @@ impl MsgEdit {
 }
 
 impl Live {
+    /// What the editor of message `node` starts from.
+    pub(super) fn editable(&self, node: NodeId, mode: EditMode) -> Option<String> {
+        match mode {
+            EditMode::Ask => self.model.message(node).map(|n| n.content.text.clone()),
+            EditMode::ReplyEdit => self.reply_text(node),
+        }
+    }
+
     /// What reply `node` shows, once it is over.
     fn reply_text(&self, node: NodeId) -> Option<String> {
         let n = (self.model.message(node))
@@ -130,7 +144,8 @@ impl Workbench {
             NoteEvent::Submitted => t.finish_msg_edit(EditEnd::Save, w, cx),
             NoteEvent::Cancelled => t.finish_msg_edit(EditEnd::Cancel, w, cx),
             // The artifact keeps the bubble open when it loses focus: Cancel or Esc closes it.
-            NoteEvent::Blurred | NoteEvent::Edited => {}
+            NoteEvent::Blurred => {}
+            NoteEvent::Edited => t.kept.changed = true,
         });
         // One that comes back by itself leaves the keys where the user types.
         if back.is_none() {
@@ -163,14 +178,33 @@ impl Workbench {
         let Some((node, text)) = l.model.shown_edit_back() else {
             return;
         };
+        if self.editor_back(node, EditMode::ReplyEdit, text, window, cx)
+            && let Some(l) = self.live_mut()
+        {
+            l.model.shown_edits_back.retain(|(n, _)| *n != node);
+        }
+    }
+
+    /// Open the editor of message `node` again with `text`. False: another one is open, or the
+    /// message is not drawn.
+    pub(super) fn editor_back(
+        &mut self,
+        node: NodeId,
+        mode: EditMode,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(l) = self.live_ref().filter(|_| self.msg_edit.is_none()) else {
+            return false;
+        };
         let mut drawn = l.node_of_item.iter();
         let Some((&(win, _), _)) = drawn.find(|(_, n)| **n == node) else {
-            return;
+            return false;
         };
-        l.model.shown_edits_back.retain(|(n, _)| *n != node);
-        let old = l.reply_text(node).unwrap_or_default();
-        let mode = EditMode::ReplyEdit;
+        let old = l.editable(node, mode).unwrap_or_default();
         self.open_editor((win, node), mode, old, Some(text), window, cx);
+        true
     }
 
     /// The branch button under message `item` of `win`: a new branch window beside the message, with

@@ -144,6 +144,11 @@ impl Model {
         self.pick_mode(node, mode, account)
     }
 
+    /// The turns that wait for their chat's mode.
+    pub(super) fn turns_kept(&self) -> impl Iterator<Item = &Call> {
+        self.picked_mode.held.iter().map(|(_, call)| call)
+    }
+
     /// A turn of `node`'s window waits for its mode.
     pub(crate) fn turn_waits(&self, node: NodeId) -> bool {
         let held = self.picked_mode.held.iter();

@@ -452,6 +452,7 @@ impl Workbench {
     /// only windows whose view changed are notified. The drafts move with the composer.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         self.change_workspace(cx);
+        self.place_unsent(cx);
         self.settle_expanded(cx);
         // A card flying into its window's symbol is drawn until it is there.
         let ids: HashSet<WinId> = (self.windows.keys().copied())

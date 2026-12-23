@@ -3,6 +3,7 @@
 use super::super::command::{Launch, path_text};
 use super::super::connection::{Connection, Error, Limits};
 use super::super::images::Images;
+use super::super::keep_limits;
 use super::super::session::Session as Thread;
 use super::super::wire::{Open, ThreadOptions};
 use super::{CodexSession, Done, Phase, access};
@@ -48,6 +49,9 @@ impl CodexSession {
         };
         let connection = (app.codex.get(&launch, Limits::default()).await)
             .map_err(|e| not_open(app, cli, &e))?;
+        if let Some(limits) = connection.limits() {
+            app.spawn(keep_limits(app.clone(), cli.clone(), limits));
+        }
         let mut session = Self::open_in(app, setup, origin, connection, &open, &options).await?;
         if session.thread.is_none() {
             return Ok(session); // the old conversation is lost
