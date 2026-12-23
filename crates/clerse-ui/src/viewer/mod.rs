@@ -766,7 +766,7 @@ pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> V
     }
 }
 
-fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
+pub fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     let a = crate::chat::attach::read_file(path)?;
     let mut item = ViewItem {
         kind: ViewKind::File,
@@ -788,20 +788,22 @@ fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     Ok(item)
 }
 
-/// The next of `paths` as a View of its own, made at `node`, or the closed one it had, read again;
-/// when all have one, those closed. With the View that is there already and opens. `here`: a View of
-/// the same window.
-pub fn pin_files(
-    model: &mut Model,
-    node: NodeId,
-    paths: &[String],
-    here: impl Fn(&View) -> bool,
-) -> (Vec<Call>, Option<ViewId>) {
-    let Some(project_id) = model.project else {
-        return (vec![], None);
-    };
+pub struct PinRead {
+    path: String,
+    closed: Option<View>,
+}
+
+pub enum Pin {
+    Read(Vec<PinRead>),
+    Done(Vec<Call>),
+}
+
+pub fn plan_pin(model: &mut Model, paths: &[String], here: impl Fn(&View) -> bool) -> Pin {
+    if model.project.is_none() {
+        return Pin::Done(vec![]);
+    }
     let mut pinned = vec![];
-    let mut failed = None;
+    let mut reads = vec![];
     for path in paths {
         let is_file = |v: &&View| {
             matches!(v.item.kind, ViewKind::File | ViewKind::Image)
@@ -811,41 +813,66 @@ pub fn pin_files(
         let held = (model.views.iter())
             .filter(|v| is_file(v) && here(v))
             .max_by_key(|v| v.state != ViewState::Closed);
-        if let Some(v) = held.filter(|v| v.state != ViewState::Closed) {
-            if !pinned.contains(&v.id) {
-                pinned.push(v.id);
+        match held {
+            Some(v) if v.state != ViewState::Closed => {
+                if !pinned.contains(&v.id) {
+                    pinned.push(v.id);
+                }
             }
-            continue;
+            closed => reads.push(PinRead {
+                path: path.clone(),
+                closed: closed.cloned(),
+            }),
         }
-        let mut item = match file_item(std::path::Path::new(path)) {
-            Ok(item) => item,
-            Err(e) => {
-                failed = Some(e);
-                continue;
-            }
-        };
-        let Some(v) = held else {
-            return (vec![create_call(project_id, node, None, item)], None);
-        };
-        item.title = v.item.title.clone();
-        let mut call = item_call(v.id, item);
-        if let Call::ViewUpdate { state, .. } = &mut call {
-            *state = Some(ViewState::Open);
-        }
-        return (vec![call], Some(v.id));
     }
-    if let Some(e) = failed {
-        model.set_error(e);
-        return (vec![], None);
+    if !reads.is_empty() {
+        return Pin::Read(reads);
     }
     let steps = pinned
         .iter()
         .filter_map(|&id| state_step(model, id, ViewState::Closed));
     let (undo, redo): (Vec<Call>, Vec<Call>) = steps.unzip();
-    if redo.is_empty() {
-        return (vec![], None);
+    match redo.is_empty() {
+        true => Pin::Done(vec![]),
+        false => Pin::Done(model.act("close pinned files", undo, redo)),
     }
-    (model.act("close pinned files", undo, redo), None)
+}
+
+pub fn read_pin(reads: Vec<PinRead>) -> Result<(PinRead, ViewItem), String> {
+    let mut failed = String::new();
+    for read in reads {
+        match file_item(std::path::Path::new(&read.path)) {
+            Ok(item) => return Ok((read, item)),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
+}
+
+pub fn pinned_read(
+    model: &mut Model,
+    node: NodeId,
+    read: Result<(PinRead, ViewItem), String>,
+) -> (Vec<Call>, Option<ViewId>) {
+    let Some(project_id) = model.project else {
+        return (vec![], None);
+    };
+    let (read, mut item) = match read {
+        Ok(read) => read,
+        Err(e) => {
+            model.set_error(e);
+            return (vec![], None);
+        }
+    };
+    let Some(v) = read.closed else {
+        return (vec![create_call(project_id, node, None, item)], None);
+    };
+    item.title = v.item.title.clone();
+    let mut call = item_call(v.id, item);
+    if let Call::ViewUpdate { state, .. } = &mut call {
+        *state = Some(ViewState::Open);
+    }
+    (vec![call], Some(v.id))
 }
 
 fn takes_file(v: &View) -> bool {
@@ -853,24 +880,23 @@ fn takes_file(v: &View) -> bool {
         || (v.item.kind == ViewKind::File && v.item.text.is_none() && v.item.tool_use_id.is_none())
 }
 
-pub fn fill_card(
-    model: &mut Model,
-    view: ViewId,
-    path: &std::path::Path,
-) -> Result<Vec<Call>, String> {
-    let v = model
-        .views
-        .iter()
+pub fn card_takes_file(model: &Model, view: ViewId) -> Result<(), String> {
+    let v = (model.views.iter())
         .find(|v| v.id == view)
         .ok_or("that View is gone")?;
-    if !takes_file(v) {
-        return Err("that card holds something else".into());
+    match takes_file(v) {
+        true => Ok(()),
+        false => Err("that card holds something else".into()),
     }
-    let new = file_item(path)?;
-    if v.item.kind == ViewKind::Image && new.kind != ViewKind::Image {
+}
+
+pub fn fill_card_with(model: &mut Model, view: ViewId, new: ViewItem) -> Result<Vec<Call>, String> {
+    card_takes_file(model, view)?;
+    let v = (model.views.iter()).find(|v| v.id == view);
+    let old = v.ok_or("that View is gone")?.item.clone();
+    if old.kind == ViewKind::Image && new.kind != ViewKind::Image {
         return Err("pick an image file".into());
     }
-    let old = v.item.clone();
     Ok(model.act(
         "fill card",
         vec![item_call(view, old)],
@@ -878,17 +904,16 @@ pub fn fill_card(
     ))
 }
 
-/// A card holds one file: the first. A line says that the others were not taken.
-pub fn drop_on_card(
+pub fn dropped_on_card(
     model: &mut Model,
     view: ViewId,
     paths: &[std::path::PathBuf],
+    first: Result<ViewItem, String>,
 ) -> Result<Vec<Call>, String> {
-    let Some(path) = paths.first() else {
-        return Ok(vec![]);
-    };
-    let calls = fill_card(model, view, path)?;
-    if paths.len() > 1 && !calls.is_empty() {
+    let calls = fill_card_with(model, view, first?)?;
+    if let [path, _, ..] = paths
+        && !calls.is_empty()
+    {
         let name = path.file_name().unwrap_or(path.as_os_str());
         let name = crate::derive::plain_line(&name.to_string_lossy());
         model.set_error(format!("a card holds one file: only {name} was taken"));

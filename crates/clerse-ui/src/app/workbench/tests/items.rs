@@ -82,6 +82,34 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn a_pinned_file_is_read_off_the_window_thread(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.rs");
+    std::fs::write(&file, "fn a() {}").unwrap();
+    let (wb, cx) = open_live(cx);
+    tool_ran(&wb, cx, "t0", "Read", json!({"file_path": file}));
+    draw(cx);
+    sent(&wb, cx);
+    let now = wb.update(cx, |t, cx| {
+        let l = t.live_ref().unwrap();
+        let at = l.node_of_item.iter().filter(|(_, n)| **n == 2);
+        t.cursor = at.map(|(k, _)| *k).min_by_key(|k| k.1);
+        t.pin_file(cx);
+        std::mem::take(&mut t.live_mut().unwrap().outbox)
+    });
+    assert!(
+        now.is_empty(),
+        "the press did not wait for the file: {now:?}"
+    );
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::ViewCreate { item, .. }] if item.text.as_deref() == Some("fn a() {}")),
+        "{calls:?}"
+    );
+}
+
 fn hovered_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (u64, usize) {
     let ev = |e| Incoming::msg(ServerMsg::event(e));
     incoming(
