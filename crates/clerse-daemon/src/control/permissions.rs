@@ -681,7 +681,8 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
     let stop =
         p.req.kind != ToolKind::Question && on_timeout(setting.ok().flatten()) == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
-    resolve(app, p, Decision::Deny, None, None, timed_out, stop);
+    // Only an "always" can fail.
+    let _ = resolve(app, p, Decision::Deny, None, None, timed_out, stop);
 }
 
 /// A client's `permission.respond`.
@@ -715,11 +716,11 @@ pub fn respond(
             format!("no pending permission request {request_id}"),
         ));
     };
-    resolve(app, p, decision, updated_input, message, outcome, false);
-    Ok(())
+    resolve(app, p, decision, updated_input, message, outcome, false)
 }
 
-/// Answers `p`, which waits no more. `stop`: see [`Decided::stop`].
+/// Answers `p`, which waits no more. `stop`: see [`Decided::stop`]. Err: the answer went out, but not
+/// all that was wanted with it is done.
 fn resolve(
     app: &Arc<App>,
     p: Pending,
@@ -736,20 +737,20 @@ fn resolve(
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
+    let always = decision == Decision::AllowAlways && p.req.allow == Allow::Always;
+    // Stored before the allow goes out, so the turn's next request already finds it. A request that
+    // takes no "always" is allowed this once.
+    let remembered = match always {
+        true => remember(app, &p.req),
+        false => Ok(()),
+    };
                 .map(str::to_owned)
         })
         .flatten();
     let say = match decision {
-        Decision::Allow | Decision::AllowAlways => {
-            // Stored before the allow goes out, so the turn's next request already finds it.
-            // A request that takes no "always" is allowed this once.
-            if decision == Decision::AllowAlways && p.req.allow == Allow::Always {
-                remember(app, &p.req);
-            }
-            Say::Allow {
-                input: updated_input,
-            }
-        }
+        Decision::Allow | Decision::AllowAlways => Say::Allow {
+            input: updated_input,
+        },
         Decision::Deny => Say::Deny(match (&custom_deny, p.req.kind) {
             (_, ToolKind::Question) if outcome == PermissionOutcome::TimedOut => No::Away,
             _ if outcome == PermissionOutcome::TimedOut => No::TimedOut,
@@ -762,7 +763,7 @@ fn resolve(
     let verdict = Verdict { ask: p.ask, say };
     let reason = match (outcome, decision) {
         (PermissionOutcome::TimedOut, _) => "timed out".to_owned(),
-        (_, Decision::AllowAlways) if p.req.allow == Allow::Always => "allowed always".to_owned(),
+        _ if always && remembered.is_ok() => "allowed always".to_owned(),
         (_, Decision::Allow | Decision::AllowAlways) => "allowed".to_owned(),
         (_, Decision::Deny) => custom_deny.clone().unwrap_or_else(|| "denied".to_owned()),
         (_, Decision::Defer) => "deferred".to_owned(),
@@ -813,9 +814,10 @@ fn resolve(
 }
 
 /// Store "allow always" for what `req` asked and tell every client, unless a rule already
-/// covers it. A store error is logged: the answer itself (allow) still goes out.
-fn remember(app: &App, req: &PermissionRequest) {
+/// covers it.
+fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
+    remembered
     let tool = &req.tool_name;
     match app
         .store
@@ -823,7 +825,11 @@ fn remember(app: &App, req: &PermissionRequest) {
     {
         Ok(true) => rules_changed(app),
         Ok(false) => {}
-        Err(e) => eprintln!("clerse-daemon: could not remember {tool} as always allowed: {e}"),
+        Err(e) => {
+            return Err(internal(format!(
+                "{tool} was allowed this once: that it always is could not be saved ({e})"
+            )));
+        }
     }
 }
 
@@ -831,6 +837,7 @@ fn remember(app: &App, req: &PermissionRequest) {
 /// [`Permissions::rule_changes`] held.
 fn rules_changed(app: &App) {
     match app.store.allow_rules() {
+    Ok(())
         Ok(rules) => app.emit_to_all(Event::AllowRulesUpdated { rules }),
         Err(e) => eprintln!("clerse-daemon: could not list the always-allowed tools: {e}"),
     }
