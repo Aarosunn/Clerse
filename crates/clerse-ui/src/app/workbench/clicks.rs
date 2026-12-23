@@ -6,6 +6,7 @@ use clerse_theme::tokens::ACCENT_TEXT;
 
 use super::*;
 use crate::chat::queue::Message;
+use crate::terminal_text::shown;
 
 impl Workbench {
     /// Rail buttons. Add opens the drawer, `?` the keys sheet, the logo and Clerse the Hub;
@@ -794,6 +795,7 @@ impl Workbench {
         let Some(text) = text else {
             return;
         };
+        let text = shown(&text).into_owned();
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         l.model.status = "message copied".into();
         l.dirty = true;

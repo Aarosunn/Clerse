@@ -5,7 +5,8 @@ fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppCont
     const TEXT: &str = "Make the timeout **configurable**.\n\n- up to 120 s";
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
-    m.nodes[0].content.text = TEXT.into();
+    // With a colour, pasted from a terminal: it is not shown, and not copied.
+    m.nodes[0].content.text = format!("\u{1b}[1m{TEXT}\u{1b}[0m");
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();
     let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().and_then(|c| c.text());
@@ -26,7 +27,7 @@ fn the_copy_button_under_a_message_of_yours_copies_its_text(cx: &mut TestAppCont
     cx.simulate_mouse_move(msg.center(), None, Modifiers::default());
     cx.run_until_parked();
     click_on(cx, Box::leak(format!("copy-{win}-{item}").into_boxed_str()));
-    assert_eq!(copied(cx).as_deref(), Some(TEXT), "the text as it was sent");
+    assert_eq!(copied(cx).as_deref(), Some(TEXT), "the text as it is shown");
 }
 
 #[gpui::test]

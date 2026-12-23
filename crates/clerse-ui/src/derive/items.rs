@@ -61,7 +61,8 @@ pub(super) fn failed_item(n: &Node, driver: Driver, tz: &jiff::tz::TimeZone) -> 
 /// The failed row's text: the typed end reason picks the wording; the CLI's own text is the detail.
 fn failure_text(n: &Node, driver: Driver) -> String {
     let detail = n.content.error.as_deref().unwrap_or("turn failed");
-    let detail = plain_line(detail.trim().lines().next().unwrap_or(detail));
+    let detail = shown(detail.trim().lines().next().unwrap_or(detail));
+    let detail = plain_line(&detail);
     let agent = agent_name(driver);
     let label = match n.content.end {
         Some(EndReason::Overloaded) => "Overloaded",
@@ -98,7 +99,7 @@ pub(super) fn last_words(said: &str) -> Option<String> {
 }
 
 fn tip_line(line: &str) -> String {
-    plain_text(&line.chars().take(TIP_LINE_CHARS).collect::<String>())
+    plain_text(&shown(line).chars().take(TIP_LINE_CHARS).collect::<String>())
 }
 
 /// What the user calls the agent of a chat.
@@ -538,7 +539,7 @@ fn answer_from_input(input: &Value) -> Option<String> {
 }
 
 pub(crate) fn title_of(prompt: &str) -> String {
-    let line = prompt.trim().lines().next().unwrap_or("").trim();
+    let line = shown(prompt.trim().lines().next().unwrap_or("").trim());
     if line.chars().count() > 40 {
         let cut: String = line.chars().take(39).collect();
         format!("{}…", cut.trim_end())

@@ -170,7 +170,8 @@ pub(crate) fn pick_node(
 
 /// The first line of `s`, at most `max` characters (an ellipsis when cut).
 fn first_line(s: &str, max: usize) -> String {
-    let line = s
+    let shown = crate::terminal_text::shown(s);
+    let line = shown
         .lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("")

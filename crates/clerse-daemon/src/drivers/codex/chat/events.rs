@@ -67,7 +67,10 @@ impl CodexSession {
                 output,
             } => return self.left_ended(&id, outcome, exit_code, &output),
             event if child.is_some() => return self.tell_of(child.unwrap_or_default(), event),
-            Event::TurnStart { turn_id } => return self.started(turn_id),
+            Event::TurnStart { turn_id } => {
+                self.begun = true;
+                return self.started(turn_id);
+            }
             Event::SelfTurn => DriverEvent::SelfTurn,
             Event::TextStart => {
                 self.said.clear();
