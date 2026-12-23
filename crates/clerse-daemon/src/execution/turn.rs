@@ -50,10 +50,11 @@ fn stop_pending(cancel: &Notify) -> bool {
     stop.poll(&mut cx).is_ready()
 }
 
-/// The reply `n` has said or done something: the CLI has the message before it.
+/// The reply `n` has said or done something, in a session: the CLI has the message before it.
 pub(in crate::execution) fn has_begun(n: &Node) -> bool {
     let c = &n.content;
-    !(c.text.is_empty() && c.thinking.is_empty() && c.tools.is_empty())
+    n.claude_session_id.is_some()
+        && !(c.text.is_empty() && c.thinking.is_empty() && c.tools.is_empty())
 }
 
 /// A turn the CLI started by itself after the reply `node` was ended: its cost, if any, is that
@@ -570,6 +571,7 @@ impl Turn {
                 Ok(DriverEvent::YesNotSaid { ask, told_no, why }) => {
                     self.yes_not_said(ask, told_no, &why);
                 }
+                Ok(DriverEvent::TurnEnd(end)) if end.unsent => self.not_heard(),
                 Ok(_) => {}
                 Err(gone) => return gone,
             }

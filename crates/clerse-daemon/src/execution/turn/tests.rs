@@ -289,6 +289,7 @@ fn completed(context_follows: bool) -> DriverEvent {
         cost_turn: None,
         cost_session: None,
         context_follows,
+        unsent: false,
     })
 }
 
@@ -738,6 +739,7 @@ async fn stopped(
     mut script: script::Script,
     cli: impl AsyncFnOnce(&mut script::Script),
 ) -> script::Script {
+    script.says.send(opened()).unwrap();
     script.says.send(DriverEvent::Text("half".into())).unwrap();
     let cancel = turn.cancel.clone();
     let user = async {
@@ -983,6 +985,7 @@ async fn a_stopped_session_is_kept_if_it_had_begun_or_something_runs_in_it() {
         let (_dir, app, mut turn) = new_turn();
         let (session, mut script) = script::session(1);
         if begun {
+            script.says.send(opened()).unwrap();
             script.says.send(DriverEvent::Text("half".into())).unwrap();
         }
         if shell {
@@ -1003,6 +1006,12 @@ async fn a_stopped_session_is_kept_if_it_had_begun_or_something_runs_in_it() {
         assert_eq!(script.open(), begun || shell);
         assert_eq!(app.shells.count(), u32::from(shell));
     }
+}
+
+/// As every driver says before the first word of a reply.
+fn opened() -> DriverEvent {
+    let session_id = "s".into();
+    DriverEvent::Opened { session_id }
 }
 
 fn started(task: &str) -> DriverEvent {
