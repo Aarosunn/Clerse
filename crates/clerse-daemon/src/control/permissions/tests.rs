@@ -513,3 +513,25 @@ async fn an_always_that_cannot_be_stored_allows_once_and_says_so() {
     };
     assert_eq!(reason, "allowed");
 }
+
+/// "Deny and stop" read as "deny and go on".
+#[tokio::test]
+async fn settings_that_cannot_be_read_are_taken_as_the_careful_ones() {
+    let (dir, app, pid, _root, asst) = test_app();
+    let db = rusqlite::Connection::open(dir.path().join("perms.db")).unwrap();
+    db.execute_batch("ALTER TABLE settings RENAME TO away")
+        .unwrap();
+    assert!(questions_wait(&app));
+    assert_eq!(timeout_ms(&app), 60_000);
+    let (turn_tx, mut turn_rx) = unbounded_channel();
+    on_request(
+        &app,
+        pid,
+        asst,
+        turn_tx,
+        bash_ask("r", PermissionMode::Auto),
+    );
+    let id = app.perms.pending()[0].request_id.clone();
+    on_timeout_expired(&app, &id, i64::MAX);
+    assert!(turn_rx.try_recv().unwrap().stop);
+}

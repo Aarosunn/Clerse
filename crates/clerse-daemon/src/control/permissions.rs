@@ -438,14 +438,21 @@ enum OnTimeout {
 pub const QUESTIONS_WAIT_KEY: &str = "questions_wait";
 
 fn questions_wait(app: &App) -> bool {
-    let setting = app.store.get_setting("global", QUESTIONS_WAIT_KEY);
-    (setting.ok().flatten().and_then(|v| v.as_bool())).unwrap_or(true)
+    let waits = |v: Option<Value>| v.and_then(|v| v.as_bool()).unwrap_or(true);
+    global(app, QUESTIONS_WAIT_KEY).map_or(true, waits)
 }
 
 /// The time a request has, in ms.
 fn timeout_ms(app: &App) -> i64 {
-    let setting = app.store.get_setting("global", "permission_timeout_secs");
-    (timeout_secs(setting.ok().flatten()) * 1000.0) as i64
+    let secs = global(app, "permission_timeout_secs").map_or(DEFAULT_TIMEOUT_SECS, timeout_secs);
+    (secs * 1000.0) as i64
+}
+
+/// The setting `global/<key>`. Err: it cannot be read, which the log says. The user may have set what
+/// asks more of them, so whoever gets that takes the careful value.
+fn global(app: &App, key: &str) -> rusqlite::Result<Option<Value>> {
+    (app.store.get_setting("global", key))
+        .inspect_err(|e| eprintln!("clerse-daemon: could not read the setting {key}: {e}"))
 }
 
 /// The setting key and its two values, checked by `settings.set`.
@@ -677,9 +684,8 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
     let Some(p) = app.perms.take(public_id, is_late) else {
         return;
     };
-    let setting = app.store.get_setting("global", ON_TIMEOUT_KEY);
-    let stop =
-        p.req.kind != ToolKind::Question && on_timeout(setting.ok().flatten()) == OnTimeout::Stop;
+    let stop = p.req.kind != ToolKind::Question
+        && global(app, ON_TIMEOUT_KEY).map_or(OnTimeout::Stop, on_timeout) == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
     // Only an "always" can fail.
     let _ = resolve(app, p, Decision::Deny, None, None, timed_out, stop);
@@ -729,14 +735,8 @@ fn resolve(
     message: Option<String>,
     outcome: PermissionOutcome,
     stop: bool,
-) {
+) -> Result<(), RpcError> {
     let allowed = matches!(decision, Decision::Allow | Decision::AllowAlways);
-    let custom_deny = (decision == Decision::Deny)
-        .then(|| {
-            message
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
     let always = decision == Decision::AllowAlways && p.req.allow == Allow::Always;
     // Stored before the allow goes out, so the turn's next request already finds it. A request that
     // takes no "always" is allowed this once.
@@ -744,6 +744,12 @@ fn resolve(
         true => remember(app, &p.req),
         false => Ok(()),
     };
+    let custom_deny = (decision == Decision::Deny)
+        .then(|| {
+            message
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         })
         .flatten();
@@ -811,13 +817,13 @@ fn resolve(
         };
         let _ = not_said(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
     }
+    remembered
 }
 
 /// Store "allow always" for what `req` asked and tell every client, unless a rule already
 /// covers it.
 fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();
-    remembered
     let tool = &req.tool_name;
     match app
         .store
@@ -831,13 +837,13 @@ fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
             )));
         }
     }
+    Ok(())
 }
 
 /// Send every client the whole rule list (`allow_rules_updated`). Called with
 /// [`Permissions::rule_changes`] held.
 fn rules_changed(app: &App) {
     match app.store.allow_rules() {
-    Ok(())
         Ok(rules) => app.emit_to_all(Event::AllowRulesUpdated { rules }),
         Err(e) => eprintln!("clerse-daemon: could not list the always-allowed tools: {e}"),
     }
