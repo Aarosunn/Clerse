@@ -698,6 +698,9 @@ pub fn warn_mark(size: f32) -> Div {
         ))
 }
 
+/// What the row of a question that got no answer begins with. Its text goes on below.
+pub const ASKED: &str = "Asked:";
+
 /// [`tool_row`] with `text[2]` the counts of a summary line, right after its words (UX page
 /// `.tsum .ta`; `text[3]` is the note at the end), and after them `warn` (an [`also_edited_line`],
 /// or a [`warn_mark`] on a summary line). `wrench`: its colour (brick while the line's panel is
@@ -793,6 +796,9 @@ pub fn tool_row_warned(
                         .flex();
                     if lead == "$" {
                         room.child(target.min_w_0().truncate())
+                    } else if lead == ASKED {
+                        // All of it: nothing else shows what was asked.
+                        room.child(target.min_w_0().whitespace_normal())
                     } else {
                         room.justify_end()
                             .child(target.flex_none().whitespace_nowrap())

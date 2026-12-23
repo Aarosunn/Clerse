@@ -54,7 +54,8 @@ impl ThreadWindow {
     }
 
     /// Make the note's editor on first sight, and keep it showing the stored text
-    /// (`Body::Note`) unless the user is in the middle of editing or has edits on their way.
+    /// (`Body::Note`) unless the user has edits on their way: also one with the keyboard shows what
+    /// another window wrote, or the next key would write over it.
     pub(super) fn ensure_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Body::Note { text } = &self.win.body else {
             return;
@@ -92,11 +93,10 @@ impl ThreadWindow {
                 _sub,
             }
         });
-        let focused = slot.editor.read(cx).focus.is_focused(window);
         if slot.unsaved && slot.editor.read(cx).text() == text {
             slot.unsaved = false;
         }
-        if !slot.unsaved && !focused {
+        if !slot.unsaved {
             slot.editor.update(cx, |e, cx| e.set_text(&text, cx));
         }
     }

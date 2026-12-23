@@ -56,7 +56,10 @@ impl Workbench {
         }
         // What a key would answer is hidden in a folded chat: the key opens the chat, and only the
         // next one answers what is then seen.
-        let answers = matches!(key, "y" | "a" | "n" | "N" | "d") && l.model.mode == Mode::Modal
+        let asked = l.model.front().is_some_and(crate::state::is_question);
+        let answers = l.model.mode == Mode::Modal
+            && (matches!(key, "y" | "a" | "n" | "N" | "d")
+                || asked && matches!(key, "enter" | " "))
             || key.parse::<u8>().is_ok() && l.model.mode != Mode::Insert;
         if answers
             && !menu
@@ -208,6 +211,8 @@ impl Workbench {
 
     /// [`Self::after_model`], when what is to be derived again is marked already.
     pub(crate) fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_gone_field(window, cx);
+        self.take_returned(cx);
         // A window held when the canvas went away (Tab to the Hub mid-drag) is let go unsaved.
         if !self.on_canvas() {
             self.cancel_hold();

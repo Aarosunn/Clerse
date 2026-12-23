@@ -29,7 +29,7 @@ use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
-use crate::chat::note_editor::NoteEditor;
+use crate::chat::note_editor::{CHAT_MAX_H, COMPOSER_LINE, NoteEditor};
 use crate::chat::pane::{Arrows, Look, Rows, WindowKind};
 use crate::markdown::text_len;
 
@@ -359,7 +359,8 @@ pub struct ThreadWindow {
     anchors: Anchors,
     /// Streaming windows stick to the bottom until the user scrolls them.
     pub follow_tail: bool,
-    /// What stands in the text box of a window without an editor (a new branch in the hand).
+    /// What stands in the text box of a window without the editor: what was typed in it before
+    /// another was selected, or the message of a new branch in the hand.
     pub(crate) draft: Option<SharedString>,
     /// While it follows its tail: a request that waits is shown from its start, even if its end is
     /// out of view then. What is asked has to be seen before it is answered. Until the user scrolls.
@@ -619,6 +620,28 @@ impl ThreadWindow {
             _sub,
         });
     }
+
+    /// What stands in this window's "Add a step" line.
+    pub fn step_typed(&self, cx: &gpui::App) -> Option<String> {
+        let text = self.step_input.as_ref()?.input.read(cx).content.to_string();
+        (!text.trim().is_empty()).then_some(text)
+    }
+
+    /// `text` stands there again. False: this window has no such line.
+    pub fn step_again(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.ensure_step_input(window, cx);
+        let typed = self.step_typed(cx);
+        let Some(s) = &self.step_input else {
+            return false;
+        };
+        let text = typed.map_or(text.to_string(), |typed| format!("{text} {typed}"));
+        s.input.update(cx, |i, cx| {
+            i.set_text(text);
+            cx.notify();
+        });
+        true
+    }
+
     /// Take the step just submitted in this window's progress tab input.
     pub fn take_progress_step(&mut self) -> Option<String> {
         self.step_input.as_mut()?.pending.take()

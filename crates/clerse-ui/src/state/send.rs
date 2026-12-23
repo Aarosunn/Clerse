@@ -94,7 +94,14 @@ impl Model {
         }
         // A description: the composer text, possibly empty (clears it), saved as the owner's.
         if let Some(node_id) = self.desc_armed.take() {
+            if self.prompt.text.trim().chars().count() > super::about::DESCRIPTION_MAX {
+                self.desc_armed = Some(node_id);
+                self.status = "a description has at most 200 characters".into();
+                return vec![];
+            }
             let text = self.prompt.take();
+            let sent = (text.trim().to_owned(), false);
+            self.abouts.insert(node_id, sent);
             self.enter_mode(Mode::Normal);
             return vec![Call::ChatUpdate {
                 node_id,

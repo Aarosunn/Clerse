@@ -138,6 +138,14 @@ impl Store {
         self.db().execute_batch(trigger).unwrap();
     }
 
+    /// No attachment can be stored any more.
+    #[cfg(test)]
+    pub(crate) fn refuse_attachments(&self) {
+        let trigger = "CREATE TRIGGER no_attachments BEFORE INSERT ON attachments
+                       BEGIN SELECT RAISE(ABORT, 'no room'); END";
+        self.db().execute_batch(trigger).unwrap();
+    }
+
     /// No branch can be cut loose any more.
     #[cfg(test)]
     pub(crate) fn refuse_detaching(&self) {

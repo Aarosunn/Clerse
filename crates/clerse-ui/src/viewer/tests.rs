@@ -221,7 +221,7 @@ fn progress_is_one_card_per_chat_with_own_items_in_its_text() {
         (vec![state_call(7, ViewState::Open)], Some(7)),
         "the chat's one progress card comes back"
     );
-    let add = add_item(&m, 7, "write docs");
+    let add = add_item(&mut m, 7, "write docs");
     let Call::ViewUpdate { item: Some(i), .. } = &add[0] else {
         panic!()
     };
@@ -229,7 +229,7 @@ fn progress_is_one_card_per_chat_with_own_items_in_its_text() {
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Open, i.clone()),
     });
-    let tick = toggle_item(&m, 7, 0);
+    let tick = toggle_item(&mut m, 7, 0);
     let Call::ViewUpdate { item: Some(i), .. } = &tick[0] else {
         panic!()
     };
@@ -853,9 +853,12 @@ fn add_item_trims_drops_control_chars_and_ignores_blank() {
     m.apply(Event::ViewUpdated {
         view: view(7, ViewState::Open, tab),
     });
-    assert!(add_item(&m, 7, "").is_empty(), "empty ignored");
-    assert!(add_item(&m, 7, "   \t\n\r  ").is_empty(), "blank ignored");
-    let calls = add_item(&m, 7, "  ship\x07\nit\t  ");
+    assert!(add_item(&mut m, 7, "").is_empty(), "empty ignored");
+    assert!(
+        add_item(&mut m, 7, "   \t\n\r  ").is_empty(),
+        "blank ignored"
+    );
+    let calls = add_item(&mut m, 7, "  ship\x07\nit\t  ");
     let [
         Call::ViewUpdate {
             item: Some(item), ..

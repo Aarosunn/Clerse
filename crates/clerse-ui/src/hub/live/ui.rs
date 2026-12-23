@@ -277,7 +277,7 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             if waiting_btn && st.layer != Layer::Waiting {
                 return None;
             }
-            if st.editing == Editing::Why {
+            if matches!(st.editing, Editing::Why | Editing::Spill) {
                 st.editing = Editing::None;
                 st.text.clear();
             }

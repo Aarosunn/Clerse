@@ -57,6 +57,7 @@ fn draft(text: &str) -> What {
     What::Draft {
         message: text.into(),
         options: TurnOptions::default(),
+        newest: Some(3),
     }
 }
 
@@ -269,7 +270,14 @@ fn a_description_that_was_being_typed_is_saved(cx: &mut TestAppContext) {
     finds(&wb, cx, vec![at(1, What::About { text })]);
     let calls = sent(&wb, cx);
     let saved = |c: &Call| matches!(c, Call::ChatUpdate { node_id: 1, description: Some(d), .. } if d == "what this is");
-    assert!(calls.iter().any(saved), "{calls:?}");
+    let call = calls.iter().find(|c| saved(c)).expect("it is saved");
+    assert_eq!(left(&wb, cx).len(), 1, "until the daemon has it");
+    let mut chat = said(1, None, Role::User, "a question");
+    chat.content.description = Some("what this is".into());
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        m.on_response(call, Ok(json!(chat)));
+    });
     assert_eq!(left(&wb, cx), []);
 }
 
@@ -409,4 +417,174 @@ fn a_text_typed_before_any_workspace_was_open_is_for_the_first(cx: &mut TestAppC
     };
     finds(&wb, cx, vec![nowhere]);
     assert_eq!(box_text(&wb, cx), "early");
+}
+
+fn renames(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId, name: &str) {
+    wb.update_in(cx, |t, w, cx| t.start_rename(win, w, cx));
+    draw(cx);
+    cx.simulate_input(name);
+}
+
+fn titles(calls: &[Call]) -> Vec<String> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::ChatUpdate { title, .. } => title.clone(),
+            Call::ViewUpdate { item, .. } => item.as_ref().map(|i| i.title.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Leaving the field would have saved it, and so does the end of the app.
+#[gpui::test]
+fn a_name_that_was_being_typed_is_saved(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    renames(&wb, cx, 3, "a branch");
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 1, "{all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all);
+    assert_eq!(titles(&sent(&wb, cx)), ["a branch"]);
+    assert_eq!(left(&wb, cx), []);
+}
+
+/// A card's texts wait for the cards. A name is saved, a step stands in its line again, unsent.
+#[gpui::test]
+fn what_was_typed_on_a_card_comes_back_to_it(cx: &mut TestAppContext) {
+    use clerse_protocol::ViewKind::{List, Note};
+    let item = |kind, text: &str| clerse_protocol::ViewItem {
+        kind,
+        title: "a card".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some(text.into()),
+        media_type: None,
+        data: None,
+    };
+    let cards = [a_view(3, item(Note, "x")), a_view(4, item(List, ""))];
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let list = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let call = Call::ViewList { project_id: 1 };
+                l.model.on_response(&call, Ok(json!(cards.clone())));
+            })
+        });
+        draw(cx);
+        draw(cx);
+    };
+    list(&wb, cx);
+    let step = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| {
+            let w = t.windows.get(&crate::viewer::view_win(4))?;
+            w.read(cx).step_typed(cx)
+        })
+    };
+    wb.update_in(cx, |t, w, cx| {
+        let list = t.windows[&crate::viewer::view_win(4)].clone();
+        assert!(list.update(cx, |l, cx| l.step_again("half a st", w, cx)));
+    });
+    renames(&wb, cx, crate::viewer::view_win(3), "Ideas");
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 2, "{all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all);
+    assert_eq!(left(&wb, cx).len(), 2, "the cards are not there yet");
+    list(&wb, cx);
+    assert_eq!(step(&wb, cx).as_deref(), Some("half a st"));
+    assert_eq!(titles(&sent(&wb, cx)), ["Ideas"]);
+}
+
+/// The daemon is away: the field stays open with the text, as a rename field does.
+#[gpui::test]
+fn a_description_stays_in_its_field_while_the_daemon_is_away(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update_in(cx, |t, w, cx| t.start_about_edit(1, w, cx));
+    draw(cx);
+    cx.simulate_input("about this");
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.on_disconnected("gone")
+    });
+    cx.simulate_keystrokes("enter");
+    let typed = wb.read_with(cx, |t, cx| {
+        let edit = t.about_edit.as_ref()?;
+        Some(edit.editor.read(cx).text().to_string())
+    });
+    assert_eq!(typed.as_deref(), Some("about this"));
+}
+
+/// `E` puts the description into the text box, where only Enter saves it: a start does not.
+#[gpui::test]
+fn a_description_in_the_text_box_is_back_there_and_not_saved(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    select(&wb, cx, 2);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.arm_description())
+    });
+    draw(cx);
+    cx.simulate_input("half a sent");
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 1, "{all:?}");
+
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    finds(&wb, cx, all);
+    draw(cx);
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(box_text(&wb, cx), "half a sent");
+    let armed = |t: &Workbench| t.live_ref().unwrap().model.desc_armed;
+    assert_eq!(wb.read_with(cx, |t, _| armed(t)), Some(1));
+    assert_eq!(left(&wb, cx).len(), 1);
+}
+
+/// The app was killed right after Enter: what it had written down is the text of the box, up to a
+/// second old.
+#[gpui::test]
+fn a_text_that_was_sent_just_before_the_end_is_not_back_in_the_box(cx: &mut TestAppContext) {
+    for (typed, back) in [("go on", ""), ("go o", ""), ("stop", "stop")] {
+        let (wb, cx) = app(cx, chat(NodeStatus::Done));
+        select(&wb, cx, 2);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input(typed);
+        let all = left(&wb, cx);
+        let mut nodes = chat(NodeStatus::Done);
+        nodes.push(said(4, Some(2), Role::User, "go on"));
+        let (wb, cx) = app(cx, nodes);
+        finds(&wb, cx, all);
+        select(&wb, cx, 4);
+        assert_eq!(box_text(&wb, cx), back, "{typed}");
+    }
+}
+
+/// The daemon stood still, and stores the message of the app before only now.
+#[gpui::test]
+fn a_text_whose_message_comes_after_all_leaves_the_box(cx: &mut TestAppContext) {
+    let send = Call::TurnSend {
+        node_id: 2,
+        prompt: "go on".into(),
+        options: TurnOptions::default(),
+        attachments: vec![],
+    };
+    for (what, more, stays) in [
+        (went_out(send.clone()), "", ""),
+        (draft("go on"), "", ""),
+        (went_out(send), " and more", "go on and more"),
+    ] {
+        let (wb, cx) = app(cx, chat(NodeStatus::Done));
+        select(&wb, cx, 2);
+        finds(&wb, cx, vec![at(2, what)]);
+        assert_eq!(box_text(&wb, cx), "go on");
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input(more);
+        let mut arrived = said(4, Some(2), Role::User, "go on");
+        arrived.content.send_id = Some(77);
+        wb.update_in(cx, |t, w, cx| {
+            let made = Event::NodeCreated { node: arrived };
+            t.with_live(w, cx, |l| l.model.apply(made))
+        });
+        draw(cx);
+        assert_eq!(box_text(&wb, cx), stays);
+    }
 }

@@ -283,3 +283,66 @@ fn a_notes_box_grows_with_its_text(cx: &mut TestAppContext) {
     let full = cx.debug_bounds("note-editor").unwrap().size.height;
     assert!(full > empty * 2., "{empty:?} -> {full:?}");
 }
+
+fn list_views(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    views: Vec<clerse_protocol::View>,
+) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next =
+                (l.model).on_response(&Call::ViewList { project_id: 1 }, Ok(json!(views.clone())));
+            l.send_all(next);
+        })
+    });
+    draw(cx);
+}
+
+/// The window is closed before the quiet moment is over, and the daemon has not got the text.
+#[gpui::test]
+fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    let (wb, cx) = focused_note(cx);
+    wb.update(cx, |t, cx| t.keep_unsent_in(root.clone(), cx));
+    cx.simulate_input("last words");
+    drop(wb);
+    cx.update(|w, _| w.remove_window());
+    cx.run_until_parked();
+
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, cx| t.keep_unsent_in(root.clone(), cx));
+    list_views(&wb, cx, vec![a_view(3, note_item(""))]);
+    let text = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let v = &t.live_ref().unwrap().model.views[0];
+            v.item.text.clone().unwrap()
+        })
+    };
+    // The thread that reads is a real one.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while text(cx).is_empty() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        draw(cx);
+    }
+    assert_eq!(text(cx), "last words");
+    assert_eq!(
+        saved_text(&sent(&wb, cx)),
+        vec![(Some("last words".into()), "last words".into())]
+    );
+}
+
+/// A note with the keyboard in it, at rest, shows what another window wrote: else the next key
+/// would write over it.
+#[gpui::test]
+fn a_note_at_rest_follows_another_window(cx: &mut TestAppContext) {
+    let (wb, cx) = focused_note(cx);
+    view_answer(&wb, cx, a_view(3, note_item("theirs")));
+    draw(cx);
+    let text = wb.read_with(cx, |t, cx| {
+        let w = &t.windows[&crate::viewer::view_win(3)];
+        w.read(cx).note_text(cx)
+    });
+    assert_eq!(text.as_deref(), Some("theirs"));
+}

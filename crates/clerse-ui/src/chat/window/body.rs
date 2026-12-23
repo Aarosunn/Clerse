@@ -87,7 +87,11 @@ impl ThreadWindow {
         let typable = self.look().is_some_and(Look::typable);
         let slot: AnyElement = match (self.input.as_ref().filter(|_| typable), &self.draft) {
             (Some(i), _) => i.clone().into_any_element(),
+            // As high as the editor makes it.
             (None, Some(text)) => ui::text(TYPE_BODY, TEXT)
+                .line_height(gpui::relative(COMPOSER_LINE))
+                .max_h(u(CHAT_MAX_H))
+                .overflow_hidden()
                 .child(text.clone())
                 .into_any_element(),
             (None, None) => ui::text(

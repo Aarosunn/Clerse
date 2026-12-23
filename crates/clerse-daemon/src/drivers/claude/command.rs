@@ -218,13 +218,15 @@ pub(crate) fn leave_out_own_settings(cmd: &mut Command, cwd: &Path) {
     cmd.env(ADDED_DIRS_CLAUDE_MD_ENV, "1");
 }
 
-/// Holds the folder's own settings and skills as they are when the CLI starts (ADR 0032): else it reads them again
-/// whenever they change, and runs a hook that a chat has just written, in a reply that runs. The CLI
-/// asks this hook of ours before it does so; exit code 2 is the no. Not with [`question_command`],
+/// Holds all settings and skills as they are when the CLI starts (ADR 0032): else it reads the
+/// folder's again whenever they change, and runs a hook that a chat has just written, in a reply that
+/// runs. The CLI asks this hook of ours before it does so; exit code 2 is the no. For every source,
+/// the user's own file too: one change let through brings in the ones held before. Managed settings
+/// alone take no no. Not with [`question_command`],
 /// where no hook runs and which has the one `--settings` that the CLI takes.
 pub(crate) fn keep_own_settings(cmd: &mut Command) {
     let no = json!({"type": "command", "command": "exit 2"});
-    let hook = json!({"matcher": "project_settings|local_settings|skills", "hooks": [no]});
+    let hook = json!({"matcher": "*", "hooks": [no]});
     let settings = json!({"hooks": {"ConfigChange": [hook]}});
     cmd.args(["--settings", &settings.to_string()]);
 }

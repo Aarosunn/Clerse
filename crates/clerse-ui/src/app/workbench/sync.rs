@@ -490,17 +490,6 @@ impl Workbench {
             }
             _ => None,
         };
-        if let (Some(r), Source::Live(l)) = (&self.perm_reply, &self.source)
-            && !r.request_id.is_empty()
-            && (!(l.model.permissions.iter()).any(|p| p.request_id == r.request_id)
-                // Another question stands there by now: an option of the last one was clicked.
-                || r.question.is_some_and(|at| {
-                    l.model.front_request() != Some(&r.request_id)
-                        || l.model.question_index() != at
-                }))
-        {
-            self.perm_reply = None;
-        }
         // While its workspace loads nothing is drawn yet.
         let drawn = |l: &Live| !l.dirty && l.model.nodes_of == l.model.project;
         if edit_at.is_none() && self.live_ref().is_none_or(drawn) {
@@ -673,6 +662,11 @@ impl Workbench {
                 })
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
+            // A box that is left keeps showing its words, as each window's own field does on the page.
+            let draft = (self.drafts.get(&line).filter(|_| !full))
+                .map(|d| d.text.as_str())
+                .filter(|t| !t.is_empty());
+            let draft = draft.map(|t| gpui::SharedString::from(t.to_string()));
             let queue = self.queue.paragraphs(line);
             let queue_slide = self.queue_slide.get(&line).copied().unwrap_or(0);
             let anchors = self.anchors.clone();
@@ -737,7 +731,13 @@ impl Workbench {
                     ),
                     _ => None,
                 };
-            let modes = v.win.mode.and_then(|_| self.modes(id));
+            let mut modes = v.win.mode.and_then(|_| self.modes(id));
+            if let (Some((mode, _)), Some(of)) = (v.win.mode, &mut modes)
+                && let Some(l) = self.live_ref()
+                && let Some(dw) = l.daemon_window.get(&id)
+            {
+                of.not_its_bypass = l.model.mode_on(dw.head, of.driver) != mode;
+            }
             let branch_from =
                 crate::derive::branch_point(&self.scene.windows, &self.scene.links, id)
                     .map(|b| b.2);
@@ -784,6 +784,10 @@ impl Workbench {
                 }
                 if t.turn_times != turn_times {
                     t.turn_times = turn_times;
+                    changed = true;
+                }
+                if t.draft != draft {
+                    t.draft = draft;
                     changed = true;
                 }
                 if t.queue != queue {

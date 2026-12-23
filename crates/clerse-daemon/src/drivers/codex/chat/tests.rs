@@ -37,6 +37,8 @@ struct Chat {
     codex: Played,
     session: CodexSession,
     setup: Setup,
+    /// Another chat has the same process.
+    other: Users,
 }
 
 async fn chat(limits: Limits) -> Chat {
@@ -55,6 +57,7 @@ async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
     let thread = Thread::new(codex.opens("t").await, granted);
     let setup = setup(PermissionMode::Auto);
     let connection = codex.connection.clone();
+    let other = connection.users.clone();
     let model = Some("m".into());
     let session = CodexSession::new(&app, &setup, connection, Some(thread), model);
     Chat {
@@ -62,6 +65,7 @@ async fn chat_with_queue(limits: Limits, queue: usize) -> Chat {
         codex,
         session,
         setup,
+        other,
     }
 }
 
@@ -1203,6 +1207,99 @@ async fn a_stop_that_is_still_on_its_way_arrives_and_ends_one_thread_only() {
     assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
 }
 
+fn refusal() -> Value {
+    json!({ "error": { "code": -32001, "message": "overloaded" } })
+}
+
+/// Nothing ended the turn after that, and the user could not stop it again.
+#[tokio::test]
+async fn a_refused_stop_is_asked_again() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.session.interrupt();
+    let first = chat.codex.serves("turn/interrupt", refusal()).await;
+    assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+    let again = chat.codex.serves("turn/interrupt", done()).await;
+    assert_eq!(first, again);
+    let end = turn("x", "interrupted");
+    chat.codex.tells("turn/completed", "t", end).await;
+    assert_eq!(chat.next().await, DriverEvent::ResumeAt("x".into()));
+    assert_eq!(chat.ends().await.end, End::Interrupted);
+    let more = timeout(Duration::from_millis(1500), chat.codex.sent()).await;
+    assert!(more.is_err(), "the turn is over: {more:?}");
+}
+
+/// The chat gave up, and the turn worked on unseen; the reply said "stopped".
+#[tokio::test]
+async fn a_turn_that_did_not_stop_is_said_to_run_and_is_stopped_later() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.session.interrupt();
+    chat.codex.serves("turn/interrupt", refusal()).await;
+    assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+    chat.session.kill();
+    assert!(timeout(SOON, chat.session.next()).await.unwrap().is_err());
+    assert!(chat.session.may_run().is_some());
+    drop(chat.session);
+    for reply in [refusal(), done()] {
+        let stopped = chat.codex.serves("turn/interrupt", reply).await;
+        assert_eq!(stopped, json!({ "threadId": "t", "turnId": "x" }));
+    }
+    let end = turn("x", "interrupted");
+    chat.codex.tells("turn/completed", "t", end).await;
+    chat.codex.serves("thread/unsubscribe", done()).await;
+}
+
+/// The end came when the time was over, and nobody had read it yet.
+#[tokio::test]
+async fn a_turn_that_ended_in_the_last_moment_did_stop() {
+    let mut chat = chat(Limits::default()).await;
+    chat.runs("x").await;
+    chat.session.interrupt();
+    chat.codex.serves("turn/interrupt", done()).await;
+    let end = turn("x", "interrupted");
+    chat.codex.tells("turn/completed", "t", end).await;
+    chat.session.kill();
+    assert!(timeout(SOON, chat.session.next()).await.unwrap().is_err());
+    assert_eq!(chat.session.may_run(), None);
+}
+
+/// Codex may run a message that it did not confirm, also one that the user stopped.
+#[tokio::test]
+async fn a_stopped_message_that_was_not_confirmed_is_not_said_to_be_stopped() {
+    let limits = Limits {
+        request: Duration::from_millis(50),
+        ..Limits::default()
+    };
+    let mut chat = chat(limits).await;
+    chat.send("hi").unwrap();
+    assert_eq!(chat.codex.sent().await["method"], "turn/start");
+    chat.session.interrupt();
+    let end = timeout(Duration::from_millis(200), chat.session.next()).await;
+    assert!(end.is_err(), "{end:?}");
+    chat.session.kill();
+    assert!(timeout(SOON, chat.session.next()).await.unwrap().is_err());
+    assert!(chat.session.may_run().is_some());
+    // It is stopped as soon as it starts.
+    chat.codex.tells("turn/started", "t", turn("x", "")).await;
+    chat.codex.serves("turn/interrupt", done()).await;
+}
+
+/// Only the end of the process ends the turn for sure, and nobody else needs that one.
+#[tokio::test]
+async fn the_only_chat_of_a_codex_that_does_not_stop_ends_the_process() {
+    let mut chat = chat(Limits::default()).await;
+    chat.other = Users::default();
+    chat.runs("x").await;
+    chat.session.interrupt();
+    chat.codex.serves("turn/interrupt", refusal()).await;
+    assert!(matches!(chat.next().await, DriverEvent::Warning(_)));
+    chat.session.kill();
+    // The played process does not end: the chat is over only when it has.
+    let gone = timeout(Duration::from_millis(50), chat.session.next()).await;
+    assert!(gone.is_err(), "{gone:?}");
+}
+
 #[tokio::test]
 async fn a_thread_that_works_by_itself_takes_no_message() {
     let mut chat = chat(Limits::default()).await;
@@ -1261,7 +1358,7 @@ async fn a_chat_that_is_being_opened_is_one_of_its_process() {
         access: Access::Auto,
         config: Default::default(),
     };
-    let users = connection.users.clone();
+    let users = std::mem::take(&mut chat.other);
     assert_eq!(users.sessions(1), 1);
     let (origin, setup) = (Origin::New, chat.setup.clone());
     let new = Open::New { ephemeral: false };

@@ -580,7 +580,7 @@ fn list(
 }
 
 /// Task-list box, a little smaller than a line: filled with a check when done, else an outline.
-fn task_box(done: bool, size: f32) -> Div {
+pub(super) fn task_box(done: bool, size: f32) -> Div {
     let b = div()
         .size(u(size * 0.95))
         .flex_none()

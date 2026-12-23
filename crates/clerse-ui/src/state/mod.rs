@@ -159,6 +159,9 @@ impl Input {
     }
 }
 
+/// What the user wrote for a request, and the message that asked.
+type Words = (NodeId, String);
+
 /// One question of an `AskUserQuestion` request, pulled out of its JSON input.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Question {
@@ -170,6 +173,29 @@ pub struct Question {
     pub optional: bool,
     /// It may be answered in the user's own words.
     pub typed: bool,
+    /// It takes several answers: its rows are ticked, and "Done" sends them.
+    pub several: bool,
+}
+
+/// What is ticked for a question that takes several answers, until it is sent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Ticks {
+    /// By place in [`Question::options`].
+    pub options: std::collections::BTreeSet<usize>,
+    /// The user's own words, "Other\u{2026}".
+    pub words: Option<String>,
+}
+
+/// An entry of `answers` as one reads it: the label or words, or all of them.
+pub fn said_text(answer: &Value) -> Option<String> {
+    match answer {
+        Value::String(said) => Some(said.clone()),
+        Value::Array(all) => {
+            let all: Vec<_> = all.iter().filter_map(Value::as_str).collect();
+            (!all.is_empty()).then(|| all.join(", "))
+        }
+        _ => None,
+    }
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
@@ -203,6 +229,7 @@ fn questions_in(input: &Value) -> Vec<Question> {
                 options,
                 optional,
                 typed: q.get("typed").and_then(Value::as_bool) == Some(true),
+                several: q.get("multiSelect").and_then(Value::as_bool) == Some(true),
             }
         })
         .collect()
@@ -323,7 +350,12 @@ pub struct Model {
     pub option_cursor: usize,
     /// "Other…" of the front question was picked: the workbench takes this and opens its text field.
     pub own_words: bool,
+    /// The ticks of the front request's question, when it takes several answers.
+    pub ticked: Ticks,
     answers: Map<String, Value>,
+    /// The request those two are for, and those of cards that gave way to another one meanwhile.
+    answers_of: Option<String>,
+    answers_kept: HashMap<String, (usize, Map<String, Value>, Ticks)>,
     /// The options picked so far on the card of a question a reply left (`answer`).
     picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
@@ -338,7 +370,7 @@ pub struct Model {
     /// The daemon's stored permission mode by window head node (`chat.get_mode` / `chat.set_mode`
     /// answers, then `chat_mode_updated`). Absent = not read yet, shown as the default `ask`.
     /// The pill shows this and nothing optimistic.
-    modes: std::collections::HashMap<NodeId, clerse_protocol::PermissionMode>,
+    modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     /// Shown chains' tips whose window this connection has read (asked once per tip; forgotten on
     /// a lost socket so every shown window is read again).
     modes_asked: BTreeSet<NodeId>,
@@ -376,6 +408,15 @@ pub struct Model {
     /// Daemon Views of the open project, oldest first (`view.list`, then `view_updated` /
     /// `view_deleted` and the answers to this client's own `view.*` calls).
     pub views: Vec<clerse_protocol::View>,
+    /// Texts of cards that the daemon has not confirmed (`state::notes`).
+    unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
+    /// The `view.create`s of texts by another window that ours went over, until each is made;
+    /// whether it is on its way.
+    other_texts: Vec<(Call, bool)>,
+    /// What has to go out for those two.
+    pub(crate) view_calls: Vec<Call>,
+    /// Descriptions the owner wrote that the daemon has not confirmed; whether it has to go again.
+    abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
     /// Bumped each time View content comes into `views` (a list, an update, an answer): every
     /// image string there arrived that way, so while it is unchanged each is still the string
     /// the image cache decoded (`viewer::ImageCache`).
@@ -418,7 +459,10 @@ pub struct Model {
     /// Refused or unsent `aside.ask`s (node, question), until the UI puts them back.
     pub refused_asks: Vec<(NodeId, String)>,
     /// Why a request was denied, by its id, where the denial did not arrive: for its card's box.
-    lost_reasons: HashMap<String, String>,
+    lost_reasons: HashMap<String, Words>,
+    /// What the user wrote in an answer that is on its way, by the request's id: until the daemon
+    /// says that it has it. Empty for an answer without words.
+    sent_words: HashMap<String, Words>,
     /// The daemon refused a `chat.clear` because a turn is running, until the UI says so.
     pub clear_busy: bool,
     /// Windows just cleared, by their heads, until the workbench closed what hung from them.
@@ -591,7 +635,10 @@ impl Model {
             question_answers: HashMap::new(),
             option_cursor: 0,
             own_words: false,
+            ticked: Ticks::default(),
             answers: Map::new(),
+            answers_of: None,
+            answers_kept: HashMap::new(),
             picks: None,
             status: "connecting to daemon…".into(),
             model_name: None,
@@ -612,6 +659,10 @@ impl Model {
             agent_chats: Default::default(),
             asides: vec![],
             views: vec![],
+            unsaved: Default::default(),
+            other_texts: vec![],
+            view_calls: vec![],
+            abouts: Default::default(),
             views_rev: 0,
             closed_with: HashMap::new(),
             plans: HashMap::new(),
@@ -628,6 +679,7 @@ impl Model {
             btw_armed: false,
             refused_asks: vec![],
             lost_reasons: HashMap::new(),
+            sent_words: HashMap::new(),
             clear_busy: false,
             cleared: vec![],
             files_answer: None,
@@ -748,7 +800,7 @@ impl Model {
 
     /// Window `head`'s stored permission mode, once the daemon has said it.
     pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
-        self.modes.get(&head).copied()
+        self.modes.get(&head).map(|&(mode, _)| mode)
     }
 
     /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node
@@ -809,8 +861,14 @@ impl Model {
         std::mem::take(&mut self.clear_busy)
     }
 
-    fn remember_mode(&mut self, head: NodeId, mode: clerse_protocol::PermissionMode) {
-        self.modes.insert(head, mode);
+    /// `cli`: the one a Bypass is for.
+    fn remember_mode(
+        &mut self,
+        head: NodeId,
+        mode: clerse_protocol::PermissionMode,
+        cli: Option<Driver>,
+    ) {
+        self.modes.insert(head, (mode, cli));
     }
 
     /// An answer about `node`'s window named its head.
@@ -1068,6 +1126,7 @@ mod keys;
 pub mod looks;
 mod nav;
 pub mod no_daemon;
+mod notes;
 mod picked_mode;
 mod send;
 pub mod shells;

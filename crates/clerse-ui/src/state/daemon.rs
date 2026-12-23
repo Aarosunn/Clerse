@@ -120,7 +120,12 @@ impl Model {
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
         // The daemon re-sends pending permissions on the next events.subscribe.
-        self.permissions.clear();
+        let front = self.front_request().map(str::to_string);
+        for req in std::mem::take(&mut self.permissions) {
+            self.give_words_back(&req, front.as_ref() == Some(&req.request_id));
+        }
+        self.reset_question();
+        self.answers_kept.clear();
         // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
         self.leave_modal();
@@ -363,6 +368,17 @@ impl Model {
                 name: Some(name),
                 ..
             } => menu_live::rename_refused(&mut self.menu, &self.accounts, *account_id, name),
+            Call::ViewUpdate {
+                view_id,
+                item: Some(item),
+                ..
+            } => self.not_saved(*view_id, item.text.as_deref().unwrap_or_default()),
+            Call::ViewCreate { .. } => self.other_text_answered(call, false),
+            Call::ChatUpdate {
+                node_id,
+                description: Some(text),
+                ..
+            } => self.about_not_saved(*node_id, text),
             _ => {}
         }
     }
@@ -616,6 +632,7 @@ impl Model {
             self.select(left.or(shown.iter().copied().max()));
         }
         calls.extend(self.plan_calls());
+        calls.extend(self.abouts_again());
         calls
     }
 
@@ -895,6 +912,14 @@ impl Model {
             }
             // The updated chat root: shown at once (current project) or in the menu's snapshot.
             Call::ChatUpdate { .. } => {
+                if let Call::ChatUpdate {
+                    node_id,
+                    description: Some(text),
+                    ..
+                } = call
+                {
+                    self.about_saved(*node_id, text);
+                }
                 if let Some(node) = parse::<Node>(value) {
                     if Some(node.project_id) == self.project {
                         self.upsert(node);
@@ -990,11 +1015,11 @@ impl Model {
                 vec![]
             }
             Call::ViewList { project_id } if Some(*project_id) == self.project => {
-                self.views = parse(value).unwrap_or_default();
-                self.views_rev += 1;
-                vec![]
+                self.list_views(parse(value).unwrap_or_default());
+                std::mem::take(&mut self.view_calls)
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
+                self.other_text_answered(call, true);
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
@@ -1003,7 +1028,7 @@ impl Model {
                     }
                     self.upsert_view(v);
                 }
-                vec![]
+                std::mem::take(&mut self.view_calls)
             }
             Call::ViewDelete { view_id } => {
                 self.views.retain(|v| v.id != *view_id);
@@ -1041,7 +1066,12 @@ impl Model {
                         of.iter().map(|r| r.request_id.clone()).collect()
                     };
                     let there = ids(&waiting);
-                    self.lost_reasons.retain(|id, _| there.contains(id));
+                    // Their cards are gone: what was written for them goes to the chat's box.
+                    let shown = ids(&self.permissions);
+                    let gone = |id: &String| !there.contains(id) && !shown.contains(id);
+                    let lost = self.lost_reasons.extract_if(|id, _| gone(id));
+                    self.returned
+                        .extend(lost.map(|(_, (node, words))| (node, words.into())));
                     for id in ids(&self.permissions) {
                         if !there.contains(&id) {
                             self.drop_permission(&id);
@@ -1060,6 +1090,7 @@ impl Model {
                 if let Some(req) = self.drop_permission(request_id) {
                     self.answered.push(req);
                 }
+                self.sent_words.remove(request_id);
                 vec![]
             }
             Call::BranchCreate { message_id, .. } => {
@@ -1154,7 +1185,7 @@ impl Model {
             Call::ChatGetMode { node_id } => {
                 if let Some(m) = parse::<clerse_protocol::ChatMode>(value) {
                     self.remember_window(*node_id, m.node_id);
-                    self.remember_mode(m.node_id, m.mode);
+                    self.remember_mode(m.node_id, m.mode, m.bypass_cli);
                 }
                 vec![]
             }
@@ -1165,7 +1196,7 @@ impl Model {
                     return vec![];
                 };
                 self.remember_window(*node_id, m.node_id);
-                self.remember_mode(m.node_id, m.mode);
+                self.remember_mode(m.node_id, m.mode, m.bypass_cli);
                 self.mode_not_due(m.node_id);
                 self.mode_set(*node_id)
             }
@@ -1342,6 +1373,11 @@ impl Model {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {
                     let id = node.id;
+                    // One that comes back can part a window: which one each chain continues is
+                    // asked again.
+                    if made && self.index_of(id).is_none() && self.nodes.iter().any(|n| n.id > id) {
+                        self.modes_asked.clear();
+                    }
                     // A turn starting (its streaming reply appears): follow it, but only in
                     // Normal mode: not under the user's cursor while typing, nor away from a
                     // request card they are answering.
@@ -1461,6 +1497,8 @@ impl Model {
                 allowed,
                 reason,
                 tool_use_id,
+                node_id,
+                agent_id,
                 outcome,
                 resolved_at,
                 message,
@@ -1468,19 +1506,15 @@ impl Model {
                 let wrote = message.is_some();
                 // The node learns the typed outcome now; `node_updated` at turn end says the same.
                 // In the message that asked, or its agent's: another chat's call may have the same id.
-                let mut known = self.permissions.iter().chain(&self.answered);
-                let from = known
-                    .find(|r| r.request_id == request_id)
-                    .map(|r| (r.node_id, r.agent_id));
+                // The request itself can be forgotten: this comes again if the yes was never heard.
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
+                    && let Some(asked) = node_id
                     && let Some(t) = self
                         .nodes
                         .iter_mut()
                         .chain(self.agent_chats.nodes_mut())
                         .filter(|n| {
-                            from.is_none_or(|(id, agent)| {
-                                n.id == id || agent.is_some() && n.content.agent_id == agent
-                            })
+                            n.id == asked || agent_id.is_some() && n.content.agent_id == agent_id
                         })
                         .flat_map(|n| n.content.tools.iter_mut())
                         .find(|t| &t.id == tid)
@@ -1631,9 +1665,13 @@ impl Model {
                 }
             }
             // Both name a window head, which is its own window's head.
-            Event::ChatModeUpdated { node_id, mode } => {
+            Event::ChatModeUpdated {
+                node_id,
+                mode,
+                bypass_cli,
+            } => {
                 self.remember_window(node_id, node_id);
-                self.remember_mode(node_id, mode);
+                self.remember_mode(node_id, mode, bypass_cli);
                 self.mode_not_due(node_id);
             }
             Event::ChatCleared {

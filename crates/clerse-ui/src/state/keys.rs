@@ -3,6 +3,12 @@
 use super::*;
 use std::path::Path;
 
+/// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
+fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
+    let own = |q: Question| own_words_to(&q, answers.get(&q.question)?);
+    questions(req).into_iter().filter_map(own).collect()
+}
+
 impl Model {
     /// Handle one key press; returns the calls to send to the daemon.
     pub fn key(&mut self, key: &str) -> Vec<Call> {
@@ -331,7 +337,10 @@ impl Model {
                 calls
             }
             Action::Send(call) => match &call {
-                Call::PermissionRespond { .. } => vec![call],
+                Call::PermissionRespond { .. } => {
+                    self.answer_sent(&call);
+                    vec![call]
+                }
                 // Archive and collection: the owner's own writes (never the agent's).
                 Call::ProjectUpdate { .. } => vec![call],
                 // The sidebar's name field (its move and delete go through `Do`).
@@ -518,24 +527,25 @@ impl Model {
         // The request leaves the queue on `permission_resolved`, which every
         // client receives — so two windows stay in sync.
         self.status.clear();
-        vec![Call::PermissionRespond {
+        self.answered_with(Call::PermissionRespond {
             request_id: req.request_id,
             decision,
             updated_input: None,
             message: None,
-        }]
+        })
     }
 
     pub(super) fn key_question(&mut self, req: &PermissionRequest, key: &str) -> Vec<Call> {
+        self.front_moved();
         // Declining must work whatever the question data looks like.
         if matches!(key, "n" | "escape") {
             self.status.clear();
-            return vec![Call::PermissionRespond {
+            return self.answered_with(Call::PermissionRespond {
                 request_id: req.request_id.clone(),
                 decision: Decision::Deny,
                 updated_input: None,
                 message: None,
-            }];
+            });
         }
         if !req.allow.takes(Decision::Allow) {
             return vec![];
@@ -544,6 +554,9 @@ impl Model {
         let Some(q) = qs.get(self.answers.len()) else {
             return vec![];
         };
+        if q.several {
+            return self.key_several(req, q, key);
+        }
         let count = q.options.len();
         // "Other…" is the row after the options.
         let rows = count + usize::from(q.typed);
@@ -570,8 +583,6 @@ impl Model {
             self.own_words = true;
             return vec![];
         }
-        // ponytail: multiSelect questions take one option; add toggling if claude
-        // starts asking multi-select ones in practice.
         let said = match q.optional && i + 1 == count {
             true => Value::Null,
             false => Value::String(q.options[i].0.clone()),
@@ -580,15 +591,82 @@ impl Model {
         self.answer(req, q, said, chosen)
     }
 
-    /// Question `at` of the front request `id` is answered with `text`, the user's own words. Nothing if
-    /// another card or question stands there by now: the words were not meant for that.
+    /// A key on `q`, which takes several answers: a number, or Space on the cursor's row, ticks a
+    /// row or takes the tick off; Enter, or Space on the last row ("Done"), sends what is ticked.
+    fn key_several(&mut self, req: &PermissionRequest, q: &Question, key: &str) -> Vec<Call> {
+        let count = q.options.len();
+        let done = count + usize::from(q.typed);
+        let row = match key {
+            "j" | "down" => {
+                self.option_cursor = (self.option_cursor + 1).min(done);
+                return vec![];
+            }
+            "k" | "up" => {
+                self.option_cursor = self.option_cursor.saturating_sub(1);
+                return vec![];
+            }
+            "enter" => done,
+            " " => self.option_cursor,
+            k => match k.parse::<usize>() {
+                Ok(n) if (1..=done).contains(&n) => n - 1,
+                _ => return vec![],
+            },
+        };
+        self.option_cursor = row;
+        if q.optional && row + 1 == count {
+            let label = q.options[row].0.clone();
+            return self.answer(req, q, Value::Null, label);
+        }
+        if row < count {
+            if !self.ticked.options.remove(&row) {
+                self.ticked.options.insert(row);
+            }
+            return vec![];
+        }
+        if row < done {
+            match self.ticked.words.take() {
+                // They are there when the row is picked again.
+                Some(words) => self.keep_words(&req.request_id, words),
+                None => self.own_words = true,
+            }
+            return vec![];
+        }
+        let picked = self.ticked.options.iter().map(|&i| q.options[i].0.clone());
+        let said: Vec<String> = picked.chain(self.ticked.words.clone()).collect();
+        if said.is_empty() {
+            self.set_error("nothing is picked yet: 1-9 or Space picks, n declines".into());
+            return vec![];
+        }
+        self.answer(req, q, said.into(), String::new())
+    }
+
+    /// Whether the question the front card shows takes several answers.
+    pub fn takes_several(&self) -> bool {
+        let q = |r| questions(r).into_iter().nth(self.answers.len());
+        (self.front().filter(|r| is_question(r)))
+            .and_then(q)
+            .is_some_and(|q| q.several)
+    }
+
+    /// Question `at` of the front request `id` is answered with `text`, the user's own words; where
+    /// several answers go they are one of them, ticked. Nothing if another card or question stands
+    /// there by now: the words were not meant for that.
     pub fn answer_in_words(&mut self, id: &str, at: usize, text: &str) -> Vec<Call> {
         let words = text.trim();
+        self.front_moved();
         let req = self.front().filter(|r| r.request_id == id).cloned();
         let Some(req) = req.filter(|_| !words.is_empty() && at == self.answers.len()) else {
             return vec![];
         };
         match questions(&req).get(at) {
+            Some(q) if q.typed && q.several => {
+                match q.options.iter().position(|o| o.0 == words) {
+                    Some(same) => drop(self.ticked.options.insert(same)),
+                    None => self.ticked.words = Some(words.into()),
+                }
+                self.option_cursor = q.options.len() + 1;
+                vec![]
+            }
             Some(q) if q.typed => self.answer(&req, q, Value::String(words.into()), words.into()),
             _ => vec![],
         }
@@ -604,6 +682,7 @@ impl Model {
         chosen: String,
     ) -> Vec<Call> {
         self.answers.insert(q.question.clone(), said);
+        self.ticked = Ticks::default();
         self.option_cursor = 0;
         if self.answers.len() < questions(req).len() {
             return vec![]; // next question
@@ -616,7 +695,7 @@ impl Model {
             let summary: String = self
                 .answers
                 .values()
-                .filter_map(Value::as_str)
+                .filter_map(said_text)
                 .collect::<Vec<_>>()
                 .join(", ");
             self.question_answers.insert(
@@ -629,40 +708,129 @@ impl Model {
             );
         }
         self.status.clear();
-        vec![Call::PermissionRespond {
+        self.answered_with(Call::PermissionRespond {
             request_id: req.request_id.clone(),
             decision: Decision::Allow,
             updated_input: Some(input),
             message: None,
-        }]
+        })
     }
 
-    /// The answer to request `id` did not reach the daemon. If it still waits, a question's last
-    /// choice is made again, and `reason` is there when its box opens again.
-    pub(super) fn not_answered(&mut self, id: &str, reason: Option<&str>) {
-        let Some(req) = self.permissions.iter().find(|p| p.request_id == id) else {
+    fn answered_with(&mut self, call: Call) -> Vec<Call> {
+        self.answer_sent(&call);
+        vec![call]
+    }
+
+    /// `call` answers a request and goes out now: what the user wrote in it is kept until the
+    /// daemon has it, and what was kept from before is not wanted any more.
+    pub fn answer_sent(&mut self, call: &Call) {
+        let Call::PermissionRespond {
+            request_id: id,
+            decision,
+            message,
+            ..
+        } = call
+        else {
             return;
         };
+        self.lost_reasons.remove(id);
+        let Some(req) = self.permissions.iter().find(|p| p.request_id == *id) else {
+            return;
+        };
+        let front = self.front_request() == Some(id);
+        let words = match message {
+            Some(m) => m.clone(),
+            None if front && *decision == Decision::Allow => {
+                own_words_in(&self.answers, req).join("\n\n")
+            }
+            None => String::new(),
+        };
+        self.sent_words.insert(id.clone(), (req.node_id, words));
+    }
+
+    /// The card of `req` is gone, whoever took it away: what the user wrote for it, and what did not
+    /// reach the daemon, goes to its chat's text box.
+    pub(super) fn give_words_back(&mut self, req: &PermissionRequest, was_front: bool) {
+        let id = &req.request_id;
+        let mut words: Vec<String> = vec![];
+        words.extend(self.lost_reasons.remove(id).map(|w| w.1));
+        // Of an answer that is on its way the daemon says what became of it.
+        let kept = self.answers_kept.remove(id);
+        if !self.sent_words.contains_key(id) {
+            let kept = kept.as_ref().map(|(_, answers, ticked)| (answers, ticked));
+            let so_far = kept.or(was_front.then_some((&self.answers, &self.ticked)));
+            if let Some((answers, ticked)) = so_far {
+                words.extend(own_words_in(answers, req));
+                words.extend(ticked.words.clone());
+            }
+        }
+        words.extend(crate::hub::live::request_left(
+            &mut self.menu,
+            req,
+            self.home.as_deref(),
+        ));
+        if !words.is_empty() {
+            (self.returned).push((req.node_id, words.join("\n\n").into()));
+        }
+    }
+
+    /// What was typed in the Hub for a request that left while it was typed: once that is over, it
+    /// goes to the chat's text box ([`crate::hub::live::request_left`]).
+    pub fn take_spill(&mut self) {
+        let shown = self.view == View::Menu;
+        if let Some((node, words)) = self.menu.take_spill(shown) {
+            self.returned.push((node, words.into()));
+        }
+    }
+
+    /// The answer to request `id` did not reach the daemon, or came too late. If it still waits, a
+    /// question's last choice is made again, and the words are there when its field opens again;
+    /// if not, they go to the chat's text box.
+    pub(super) fn not_answered(&mut self, id: &str, reason: Option<&str>) {
+        let sent = self.sent_words.remove(id);
+        let Some(req) = self.permissions.iter().find(|p| p.request_id == id) else {
+            let sent = sent.filter(|(_, words)| !words.is_empty());
+            (self.returned).extend(sent.map(|(node, words)| (node, words.into())));
+            return;
+        };
+        let node = req.node_id;
         if let Some(reason) = reason {
-            self.lost_reasons.insert(id.into(), reason.into());
+            self.lost_reasons.insert(id.into(), (node, reason.into()));
         }
         let last = questions(req).pop();
-        if self.front_request() == Some(id)
-            && let Some(last) = last
-        {
-            let said = self.answers.remove(&last.question);
-            // What the user wrote is there again when "Other…" is picked again.
-            if let Some(Value::String(words)) = said
-                && last.options.iter().all(|o| o.0 != words)
-            {
-                self.lost_reasons.insert(id.into(), words);
+        // Another card may stand in front by now.
+        let (answers, ticked) = match self.answers_kept.get_mut(id) {
+            Some((_, answers, ticked)) => (answers, ticked),
+            None if self.answers_of.as_deref() == Some(id) => (&mut self.answers, &mut self.ticked),
+            None => return,
+        };
+        if let Some(last) = last {
+            let said = answers.remove(&last.question);
+            let words = said.as_ref().and_then(|said| own_words_to(&last, said));
+            if let Some(Value::Array(all)) = said {
+                // Ticked as they were: only "Done" is asked again.
+                let place = |v: &Value| last.options.iter().position(|o| Some(&*o.0) == v.as_str());
+                let options = all.iter().filter_map(place).collect();
+                *ticked = Ticks { options, words };
+            } else if let Some(words) = words {
+                // What the user wrote is there again when "Other…" is picked again.
+                self.lost_reasons.insert(id.into(), (node, words));
             }
         }
     }
 
-    /// The reason written for denying request `id` that did not arrive, once.
+    /// The field of request `id` closed, not by the user, while the request waits: `words` are
+    /// there when it opens again.
+    pub fn keep_words(&mut self, id: &str, words: String) {
+        let req = self.permissions.iter().find(|p| p.request_id == id);
+        if let Some(req) = req.filter(|_| !words.trim().is_empty()) {
+            self.lost_reasons.insert(id.into(), (req.node_id, words));
+        }
+    }
+
+    /// The words written for request `id` that did not arrive, once.
     pub fn take_lost_reason(&mut self, id: &str) -> Option<String> {
-        self.lost_reasons.remove(id)
+        self.lost_reasons.remove(id).map(|w| w.1)
     }
 
     /// Deny a permission request with a written message to the agent (M36, P18).
@@ -675,16 +843,26 @@ impl Model {
             return vec![];
         }
         self.status.clear();
-        vec![Call::PermissionRespond {
+        self.answered_with(Call::PermissionRespond {
             request_id: request_id.to_string(),
             decision: Decision::Deny,
             updated_input: None,
             message: Some(trimmed.to_string()),
-        }]
+        })
     }
 
     /// Index of the question the modal is showing (AskUserQuestion only).
     pub fn question_index(&self) -> usize {
         self.answers.len()
     }
+}
+
+/// The user's own words in `said`, the answer to `q`: what is none of its options.
+fn own_words_to(q: &Question, said: &Value) -> Option<String> {
+    let all = match said {
+        Value::Array(all) => &all[..],
+        one => std::slice::from_ref(one),
+    };
+    let own = |said: &&str| q.options.iter().all(|o| o.0 != *said);
+    (all.iter().filter_map(Value::as_str).find(own)).map(str::to_string)
 }

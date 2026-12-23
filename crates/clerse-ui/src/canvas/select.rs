@@ -316,6 +316,7 @@ mod tests {
             key: key.into(),
             label: String::new(),
             primary,
+            picked: None,
         };
         assert_eq!(option_role(&o("y", true)), OptionRole::Primary);
         assert_eq!(option_role(&o("a", false)), OptionRole::Secondary);

@@ -177,6 +177,7 @@ pub(super) fn card(
         key: key.into(),
         label: label.into(),
         primary,
+        picked: None,
     };
     let seconds_left = clock.seconds_to(req.deadline_ms);
     let who = match req.driver {
@@ -225,10 +226,26 @@ pub(super) fn card(
             })
             .collect();
         let other = q.options.len();
+        let ticks = front.then_some(&model.ticked);
+        let words = ticks.and_then(|p| p.words.as_deref());
         options.extend(q.typed.then(|| {
             let at_cursor = front && other == model.option_cursor;
-            opt(&(other + 1).to_string(), "Other\u{2026}", at_cursor)
+            let label = words.map_or("Other\u{2026}".into(), plain_text);
+            opt(&(other + 1).to_string(), &label, at_cursor)
         }));
+        if q.several {
+            // "leave it empty" is no answer among others.
+            let ticked = |i: usize| ticks.is_some_and(|p| p.options.contains(&i));
+            for (i, o) in options.iter_mut().enumerate() {
+                o.picked = match i {
+                    i if i == other => Some(words.is_some()),
+                    i if q.optional && i + 1 == other => None,
+                    i => Some(ticked(i)),
+                };
+            }
+            let at_cursor = front && options.len() == model.option_cursor;
+            options.push(opt("enter", "done", at_cursor));
+        }
         options.push(decline);
         return PermissionCard {
             title: plain_text(&q.question),
@@ -444,7 +461,7 @@ pub(super) fn reply_items(
             if leaves_question(t) && (*left != Left::Nothing || t.result.is_some()) {
                 let row = match left {
                     Left::Chose(c) if Some(i) == first_left => ("You chose:", c.clone()),
-                    Left::Words | Left::Nothing => ("Asked:", first_question(&t.input)),
+                    Left::Words | Left::Nothing => (ASKED, asked(&t.input)),
                     _ => continue,
                 };
                 flush(&mut run, &mut items);
@@ -518,23 +535,23 @@ pub(crate) fn minimise(items: Vec<Item>) -> Vec<Item> {
     out
 }
 
-/// The first question of a `question` call, on one line.
-fn first_question(input: &Value) -> String {
-    let q = input
-        .pointer("/questions/0/question")
-        .and_then(Value::as_str);
-    plain_line(
-        &q.unwrap_or_default()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+/// What the row of a question without an answer begins with.
+pub(super) use clerse_theme::components::ASKED;
+
+/// The questions of a `question` call, one after the other.
+pub(super) fn asked(input: &Value) -> String {
+    let all = input.get("questions").and_then(Value::as_array);
+    let all = all.into_iter().flatten();
+    let words = all
+        .filter_map(|q| q.get("question")?.as_str())
+        .flat_map(str::split_whitespace);
+    plain_line(&words.collect::<Vec<_>>().join(" "))
 }
 
 /// Extract an answered AskUserQuestion choice from its `input.answers` object (M38 fallback).
 fn answer_from_input(input: &Value) -> Option<String> {
     let map = input.get("answers")?.as_object()?;
-    let vals: Vec<&str> = map.values().filter_map(Value::as_str).collect();
+    let vals: Vec<String> = map.values().filter_map(said_text).collect();
     (!vals.is_empty()).then(|| vals.join(", "))
 }
 

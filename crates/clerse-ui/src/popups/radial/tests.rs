@@ -764,6 +764,34 @@ fn a_refused_btw_goes_back_into_its_box_not_into_the_chat_composer(cx: &mut Test
     assert_eq!(text, "fourth question");
 }
 
+/// A click beside the text of the btw box types there too.
+#[gpui::test]
+fn a_click_anywhere_in_the_btw_box_types_there(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cx);
+    cx.simulate_keystrokes("B");
+    settle_popup(cx);
+    for i in 0..3 {
+        wb.update_in(cx, |t, w, _| w.focus(&t.focus));
+        redraw(cx);
+        assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
+        // Where it is now: the camera makes room for the panel.
+        let at = cx.debug_bounds("btw-box").expect("the box");
+        let edge = gpui::point(px(3.), px(3.));
+        let spot = [at.center(), at.origin + edge, at.bottom_right() - edge][i];
+        cx.simulate_click(spot, gpui::Modifiers::none());
+        assert!(
+            wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)),
+            "{spot:?}"
+        );
+        cx.simulate_input("b");
+        let text = wb.read_with(cx, |t, cx| {
+            let p = t.btw.panel.as_ref().unwrap();
+            p.input.read(cx).text().to_string()
+        });
+        assert_eq!(text, "b".repeat(i + 1));
+    }
+}
+
 #[gpui::test]
 fn the_btw_box_lets_go_of_the_keys_when_the_hub_shows(cx: &mut TestAppContext) {
     let (wb, cx) = open(cx);

@@ -129,6 +129,9 @@ struct Asked {
     project_id: ProjectId,
     /// The reply it was asked in. Its answer can come when another one runs.
     node_id: NodeId,
+    /// As in its [`PermissionRequest`].
+    shown_at: NodeId,
+    agent_id: Option<AgentId>,
     tool_use_id: Option<String>,
 }
 
@@ -151,6 +154,8 @@ impl Asks {
         let asked = Asked {
             project_id,
             node_id,
+            shown_at: ask.started_by.unwrap_or(node_id),
+            agent_id: ask.agent_id,
             tool_use_id: ask.tool_use_id.clone(),
         };
         self.asked.insert(ask.id, asked);
@@ -457,6 +462,8 @@ pub(crate) fn on_request(
                 allowed: true,
                 reason: format!("{} is always allowed for this project", ask.tool_name),
                 tool_use_id: ask.tool_use_id,
+                node_id: Some(ask.started_by.unwrap_or(node_id)),
+                agent_id: ask.agent_id,
                 outcome: Some(PermissionOutcome::Allowed),
                 resolved_at: Some(now),
                 message: None,
@@ -473,7 +480,7 @@ pub(crate) fn on_request(
 
     let of_this = |p: &&Pending| p.turn.same_channel(&turn);
     if app.perms.lock().pending.values().filter(of_this).count() >= MAX_OPEN {
-        return refuse(app, project_id, public_id, &turn, ask);
+        return refuse(app, project_id, node_id, &turn, ask);
     }
 
     let secs = timeout_secs(
@@ -528,7 +535,7 @@ pub(crate) fn on_request(
 fn refuse(
     app: &App,
     project_id: ProjectId,
-    request_id: String,
+    node_id: NodeId,
     turn: &UnboundedSender<Decided>,
     ask: Ask,
 ) {
@@ -543,10 +550,12 @@ fn refuse(
     app.emit(
         project_id,
         Event::PermissionResolved {
-            request_id,
+            request_id: public_id(node_id, ask.id),
             allowed: false,
             reason: format!("{MAX_OPEN} requests of this chat already wait"),
             tool_use_id: ask.tool_use_id,
+            node_id: Some(ask.started_by.unwrap_or(node_id)),
+            agent_id: ask.agent_id,
             outcome: Some(outcome),
             resolved_at: Some(now),
             message: None,
@@ -711,6 +720,8 @@ fn resolve(
             allowed,
             reason,
             tool_use_id: p.req.tool_use_id.clone(),
+            node_id: Some(p.req.node_id),
+            agent_id: p.req.agent_id,
             outcome: Some(outcome),
             resolved_at: Some(now),
             message,
@@ -729,6 +740,8 @@ fn resolve(
         let asked = Asked {
             project_id: p.req.project_id,
             node_id: p.node_id,
+            shown_at: p.req.node_id,
+            agent_id: p.req.agent_id,
             tool_use_id: p.req.tool_use_id,
         };
         let _ = not_said(app, p.ask, &asked, PermissionOutcome::Cancelled, ENDED);
@@ -840,6 +853,8 @@ fn not_said(
             allowed: false,
             reason: why.into(),
             tool_use_id: asked.tool_use_id.clone(),
+            node_id: Some(asked.shown_at),
+            agent_id: asked.agent_id,
             outcome: Some(outcome),
             resolved_at: Some(now),
             message: None,
@@ -861,6 +876,8 @@ fn tell_cancelled(app: &App, req: PermissionRequest, reason: &str) {
             allowed: false,
             reason: reason.into(),
             tool_use_id: req.tool_use_id,
+            node_id: Some(req.node_id),
+            agent_id: req.agent_id,
             outcome: Some(PermissionOutcome::Cancelled),
             resolved_at: Some(now_ms()),
             message: None,

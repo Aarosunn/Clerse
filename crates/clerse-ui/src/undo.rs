@@ -3,7 +3,8 @@
 //! the ones that do it again (soft deletes and their restores, `chat.canvas`), or, for a canvas
 //! move, the placements it changed ([`Placements`]): those are applied onto the layout as it is
 //! when `u` / `ctrl-r` comes, so what was saved since by steps that are not undoable (a push, a
-//! new View's first spot, the camera) survives. Ids survive a soft delete, so an entry
+//! new View's first spot, the camera) survives. So does what was written on a card since it was
+//! renamed or filled ([`merge_item`]). Ids survive a soft delete, so an entry
 //! stays valid after any number of undo / redo rounds. Pure: the model sends what `undo` / `redo`
 //! hand back.
 //!
@@ -17,7 +18,8 @@
 //! token, so it can never take an entry's place.
 
 use clerse_protocol::{
-    Call, CanvasLayout, NodeId, ProjectId, SectionLayout, ViewId, WindowKind, WindowPlacement,
+    Call, CanvasLayout, NodeId, ProjectId, SectionLayout, ViewId, ViewItem, WindowKind,
+    WindowPlacement,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -211,6 +213,20 @@ fn apply_changes<K: PartialEq, T: Clone>(
 /// `to` where the step changed it (`from` differs), else `now`.
 fn pick<V: PartialEq + Clone>(now: &V, from: &V, to: &V) -> V {
     if from == to { now } else { to }.clone()
+}
+
+/// `now`, a card's content, after the step that made `to` of `from`.
+pub(crate) fn merge_item(now: &ViewItem, from: &ViewItem, to: &ViewItem) -> ViewItem {
+    ViewItem {
+        kind: pick(&now.kind, &from.kind, &to.kind),
+        title: pick(&now.title, &from.title, &to.title),
+        node_id: pick(&now.node_id, &from.node_id, &to.node_id),
+        tool_use_id: pick(&now.tool_use_id, &from.tool_use_id, &to.tool_use_id),
+        path: pick(&now.path, &from.path, &to.path),
+        text: pick(&now.text, &from.text, &to.text),
+        media_type: pick(&now.media_type, &from.media_type, &to.media_type),
+        data: pick(&now.data, &from.data, &to.data),
+    }
 }
 
 fn merge_window(n: &WindowPlacement, f: &WindowPlacement, t: &WindowPlacement) -> WindowPlacement {

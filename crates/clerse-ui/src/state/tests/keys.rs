@@ -299,6 +299,8 @@ fn permission_keys_map_to_decisions() {
         );
         m.apply(Event::PermissionResolved {
             request_id: "r1".into(),
+            node_id: None,
+            agent_id: None,
             allowed: decision == Decision::Allow,
             reason: String::new(),
             outcome: None,
@@ -339,6 +341,8 @@ fn modal_returns_to_insert_and_keeps_the_draft() {
     assert_eq!(m.permissions.len(), 1);
     m.apply(Event::PermissionResolved {
         request_id: "r1".into(),
+        node_id: None,
+        agent_id: None,
         allowed: false,
         reason: "timed out".into(),
         outcome: None,
@@ -409,6 +413,83 @@ fn ask_user_question_answers_with_the_picked_label() {
         matches!(&calls[..], [Call::PermissionRespond { updated_input: Some(v), .. }]
         if v["answers"]["Do you prefer red or blue?"] == "Red")
     );
+}
+
+/// A question that takes several answers: a row is ticked and the tick taken off again, nothing goes
+/// out before Enter, and then all that is ticked, as a list in the order of the rows.
+#[test]
+fn a_question_that_takes_several_answers_waits_for_enter() {
+    let two = json!({"questions": [
+        {"question": "Which?", "multiSelect": true,
+            "options": [{"label": "A"}, {"label": "B, C"}, {"label": "D"}]},
+        {"question": "And?", "options": [{"label": "E"}]},
+    ]});
+    let asked = |input: &Value| {
+        let mut m = model();
+        m.apply(Event::ControlRequest(permission(
+            "q",
+            "AskUserQuestion",
+            input.clone(),
+        )));
+        m
+    };
+    let answers = |calls: &[Call]| match calls {
+        [
+            Call::PermissionRespond {
+                updated_input: Some(v),
+                ..
+            },
+        ] => v["answers"].clone(),
+        _ => panic!("{calls:?}"),
+    };
+    let mut m = asked(&two);
+    assert!(m.takes_several());
+    assert!(m.key("enter").is_empty(), "nothing is ticked");
+    assert!(m.status_is_error() && m.question_index() == 0);
+    // 3, then 1 by the cursor, 2 on and off and on.
+    assert!(press(&mut m, &["3", "k", "k", " ", "2", "2", "2"]).is_empty());
+    assert_eq!(m.ticked.options, [0, 1, 2].into());
+    assert!(press(&mut m, &["1", "enter"]).is_empty());
+    assert!(m.question_index() == 1 && !m.takes_several());
+    assert_eq!(m.ticked, Ticks::default());
+    assert_eq!(
+        answers(&m.key("1")),
+        json!({"Which?": ["B, C", "D"], "And?": "E"})
+    );
+
+    // Own words are one of them: written, taken off, written again, sent from the last row.
+    let one = json!({"questions": [two["questions"][0]]});
+    let mut m = asked(&one);
+    m.key("4");
+    assert!(std::mem::take(&mut m.own_words));
+    assert!(m.answer_in_words("q", 0, " mine ").is_empty());
+    assert_eq!(m.ticked.words.as_deref(), Some("mine"));
+    m.key("4");
+    assert_eq!((m.own_words, m.ticked.words.clone()), (false, None));
+    assert_eq!(m.take_lost_reason("q").as_deref(), Some("mine"));
+    m.answer_in_words("q", 0, "mine");
+    // What reads as an option is that option.
+    m.answer_in_words("q", 0, "D");
+    let sent = m.key(" ");
+    assert_eq!(answers(&sent), json!({"Which?": ["D", "mine"]}));
+    // The daemon did not get it: ticked as before.
+    m.not_answered("q", None);
+    assert_eq!(m.ticked.options, [2].into());
+    assert_eq!(answers(&m.key("enter")), json!({"Which?": ["D", "mine"]}));
+
+    // It times out: the ticked words are not lost.
+    let mut m = asked(&one);
+    m.answer_in_words("q", 0, "mine");
+    m.key("1");
+    m.drop_permission("q");
+    let back: Vec<_> = m.returned.iter().map(|(_, w)| w.text.as_str()).collect();
+    assert_eq!(back, ["mine"]);
+
+    // One that needs no answer has a row for that.
+    let mut left = one.clone();
+    left["questions"][0]["optional"] = json!(true);
+    let calls = press(&mut asked(&left), &["1", "4"]);
+    assert_eq!(answers(&calls), json!({"Which?": null}));
 }
 
 /// A form of Antigravity's: what need not be answered has a row of its own for that.
@@ -853,4 +934,245 @@ fn own_words_are_offered_where_the_cli_takes_them() {
     press(&mut m, &["1", "1"]);
     assert!(m.own_words);
     assert_eq!(m.answer_in_words("q", 1, "x").len(), 1);
+}
+
+/// Another card comes to the front between two questions (its chat opens again): it begins with its
+/// own first question, and the first card goes on where it was.
+#[test]
+fn a_half_answered_question_card_keeps_its_answers_to_itself() {
+    let two = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]},
+        {"question": "Where?", "options": [{"label": "C"}, {"label": "D"}]},
+    ]});
+    let mut m = model();
+    let mut away = permission("x", "AskUserQuestion", two.clone());
+    away.node_id = 9;
+    m.apply(Event::ControlRequest(away));
+    m.apply(Event::ControlRequest(permission(
+        "y",
+        "AskUserQuestion",
+        two,
+    )));
+    assert_eq!(m.front_request(), Some("y"));
+    assert!(press(&mut m, &["2", "down"]).is_empty());
+    assert_eq!(m.question_index(), 1);
+    m.apply(Event::NodeCreated {
+        node: node(9, None, Role::User),
+    });
+    assert_eq!(m.front_request(), Some("x"));
+    assert_eq!((m.question_index(), m.option_cursor), (0, 0));
+    m.show_front();
+    assert!(m.key("1").is_empty());
+    let calls = m.key("1");
+    let [
+        Call::PermissionRespond {
+            updated_input: Some(v),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(v["answers"], json!({"Which?": "A", "Where?": "C"}));
+    m.drop_permission("x");
+    assert_eq!((m.question_index(), m.option_cursor), (1, 1));
+    m.show_front();
+    let calls = m.key("enter");
+    let [
+        Call::PermissionRespond {
+            updated_input: Some(v),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(v["answers"], json!({"Which?": "B", "Where?": "D"}));
+}
+
+fn gone(id: &str, outcome: PermissionOutcome) -> Event {
+    Event::PermissionResolved {
+        request_id: id.into(),
+        node_id: None,
+        agent_id: None,
+        allowed: outcome == PermissionOutcome::Allowed,
+        reason: "gone".into(),
+        outcome: Some(outcome),
+        resolved_at: None,
+        message: None,
+        tool_use_id: None,
+    }
+}
+
+/// What the user wrote for a request goes to the box of its chat when nobody takes it any more,
+/// and only then.
+#[test]
+fn words_for_a_request_that_is_gone_go_to_the_chats_box() {
+    let input = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}]},
+        {"question": "And?", "options": [{"label": "B"}]},
+    ]});
+    let not_found = || Err(rpc(ErrorCode::NotFound));
+    let asked = || {
+        let mut m = model();
+        let ask = permission("q", "AskUserQuestion", input.clone());
+        m.apply(Event::ControlRequest(ask));
+        m
+    };
+    let words = |t: &str| vec![(2, crate::chat::queue::Message::from(t))];
+    // The first question was answered in words, then the time was up.
+    let mut m = asked();
+    m.answer_in_words("q", 0, "neither");
+    m.apply(gone("q", PermissionOutcome::TimedOut));
+    assert_eq!(m.returned, words("neither"));
+    // An option is no text.
+    let mut m = asked();
+    m.key("1");
+    m.apply(gone("q", PermissionOutcome::TimedOut));
+    assert_eq!(m.returned, []);
+    // The answer was on its way, and came too late: whatever is heard first.
+    for event_first in [true, false] {
+        let mut m = asked();
+        m.answer_in_words("q", 0, "neither");
+        let calls = m.answer_in_words("q", 1, "both");
+        if event_first {
+            m.apply(gone("q", PermissionOutcome::TimedOut));
+            assert_eq!(m.returned, [], "not known yet");
+        }
+        m.on_response(&calls[0], not_found());
+        m.apply(gone("q", PermissionOutcome::TimedOut));
+        let all: Vec<_> = m.returned.iter().map(|r| r.1.text.as_str()).collect();
+        let all = all.join("\n\n");
+        assert!(all.contains("neither") && all.contains("both"), "{all}");
+        assert_eq!(all.matches("neither").count(), 1);
+    }
+    // It arrived.
+    let mut m = asked();
+    m.answer_in_words("q", 0, "neither");
+    let calls = m.answer_in_words("q", 1, "both");
+    m.on_response(&calls[0], Ok(json!({})));
+    m.apply(gone("q", PermissionOutcome::Allowed));
+    assert_eq!(m.returned, []);
+    // The user declined after all.
+    let mut m = asked();
+    m.answer_in_words("q", 0, "neither");
+    let calls = m.key("n");
+    m.on_response(&calls[0], Ok(json!({})));
+    assert_eq!(m.returned, []);
+    // No daemon.
+    let mut m = asked();
+    m.answer_in_words("q", 0, "neither");
+    m.on_disconnected("gone");
+    assert_eq!(m.returned, words("neither"));
+}
+
+/// The Hub's reason: its request leaves, and so does one whose deny waits for `u`.
+#[test]
+fn a_reason_typed_in_the_hub_goes_to_the_chats_box_when_its_request_leaves() {
+    let ask = |id: &str| Event::ControlRequest(permission(id, "Bash", json!({"command": "ls"})));
+    let mut m = model();
+    press(&mut m, &["tab"]);
+    m.apply(ask("r1"));
+    m.apply(ask("r2"));
+    m.menu.layer = crate::hub::live::Layer::Waiting;
+    // The first key only picks the request that shows.
+    assert!(press(&mut m, &["y", "N", "n", "o"]).is_empty());
+    m.apply(gone("r1", PermissionOutcome::TimedOut));
+    let said = m.menu.toast_text().unwrap().to_string();
+    assert!(
+        said.starts_with("Timed out, denied") && said.contains("box"),
+        "{said}"
+    );
+    m.take_spill();
+    assert_eq!(m.returned, [], "still typed");
+    // What is typed on answers no other request.
+    assert!(press(&mut m, &["space", "y", "a", "y"]).is_empty());
+    assert!(m.menu.toast_text().unwrap().ends_with("no yay"));
+    assert!(m.menu.held.is_empty() && m.permissions.len() == 1);
+    press(&mut m, &["escape"]);
+    m.take_spill();
+    assert_eq!(m.returned, [(2, "no yay".into())]);
+    assert_eq!(m.menu.layer, crate::hub::live::Layer::Waiting);
+    // Denied with a reason, and taken back before it went out.
+    m.returned.clear();
+    press(&mut m, &["N", "x", "enter"]);
+    assert_eq!(m.menu.held.len(), 1, "{:?}", m.menu);
+    m.apply(gone("r2", PermissionOutcome::Cancelled));
+    assert_eq!(m.returned, [(2, "x".into())]);
+    assert!(m.menu.held.is_empty());
+}
+
+/// The same for a card that waits behind another one, half answered in words.
+#[test]
+fn words_on_a_card_behind_another_one_go_to_the_box_too() {
+    let two = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}]},
+        {"question": "And?", "options": [{"label": "B"}]},
+    ]});
+    let mut m = model();
+    let mut away = permission("x", "AskUserQuestion", two.clone());
+    away.node_id = 9;
+    m.apply(Event::ControlRequest(away));
+    let y = permission("y", "AskUserQuestion", two);
+    m.apply(Event::ControlRequest(y));
+    m.answer_in_words("y", 0, "neither");
+    m.apply(Event::NodeCreated {
+        node: node(9, None, Role::User),
+    });
+    m.apply(gone("y", PermissionOutcome::TimedOut));
+    assert_eq!(m.returned, [(2, "neither".into())]);
+    assert_eq!(m.front_request(), Some("x"));
+}
+
+/// What is ticked waits with its card too, and an answer that did not arrive while another card is
+/// in front is ticked again on its own.
+#[test]
+fn ticks_stay_with_their_card() {
+    let one = json!({"questions": [{"question": "Which?", "multiSelect": true,
+        "options": [{"label": "A"}, {"label": "B"}]}]});
+    let ask = |id: &str, node_id| {
+        let mut r = permission(id, "AskUserQuestion", one.clone());
+        r.node_id = node_id;
+        Event::ControlRequest(r)
+    };
+    let come = |m: &mut Model| {
+        m.apply(Event::NodeCreated {
+            node: node(9, None, Role::User),
+        });
+        assert_eq!(m.front_request(), Some("x"));
+    };
+    let mut m = model();
+    m.apply(ask("x", 9));
+    m.apply(ask("y", permission("y", "Bash", json!({})).node_id));
+    m.key("2");
+    m.answer_in_words("y", 0, "mine");
+    come(&mut m);
+    assert_eq!(m.ticked, Ticks::default());
+    m.key("1");
+    m.drop_permission("x");
+    assert_eq!(m.ticked.options, [1].into());
+    assert_eq!(m.ticked.words.as_deref(), Some("mine"));
+
+    // Its card goes away behind the other one: the words are not lost.
+    let mut m = model();
+    m.apply(ask("x", 9));
+    m.apply(ask("y", permission("y", "Bash", json!({})).node_id));
+    m.answer_in_words("y", 0, "mine");
+    come(&mut m);
+    m.drop_permission("y");
+    assert_eq!(m.returned.len(), 1);
+    assert_eq!(m.returned[0].1.text, "mine");
+
+    // Sent, not arrived, and not in front any more.
+    let mut m = model();
+    m.apply(ask("x", 9));
+    m.apply(ask("y", permission("y", "Bash", json!({})).node_id));
+    assert_eq!(press(&mut m, &["2", "enter"]).len(), 1);
+    come(&mut m);
+    m.not_answered("y", None);
+    m.drop_permission("x");
+    assert_eq!(
+        (m.question_index(), m.ticked.options.clone()),
+        (0, [1].into())
+    );
 }

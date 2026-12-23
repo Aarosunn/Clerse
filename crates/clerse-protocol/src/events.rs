@@ -1,10 +1,10 @@
 //! Server-pushed events (they never carry an `id`).
 
-use crate::accounts::{Account, AccountUsage, first_account};
+use crate::accounts::{Account, AccountUsage, Driver, first_account};
 use crate::records::{
-    AccountId, Agent, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch, FolderAnswered,
-    Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask, Project,
-    ProjectId, Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
+    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, Collection, EndReason, FilePatch,
+    FolderAnswered, Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest, PlanTask,
+    Project, ProjectId, Shell, SlashCommand, ToolKind, ToolStop, View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -90,6 +90,11 @@ pub enum Event {
         reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tool_use_id: Option<String>,
+        /// Whose call `tool_use_id` is, as in the [`PermissionRequest`]: call ids are not unique.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node_id: Option<NodeId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<AgentId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcome: Option<PermissionOutcome>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +207,9 @@ pub enum Event {
         node_id: NodeId,
         #[serde(deserialize_with = "crate::records::mode_or_auto")]
         mode: PermissionMode,
+        /// As [`ChatMode::bypass_cli`](crate::ChatMode::bypass_cli).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bypass_cli: Option<Driver>,
     },
     /// A chat or branch window was cleared (`chat.clear`, ADR 0015). `node_id` is the window's
     /// head node (chat root or branch head); `session_epoch` is the new epoch.
