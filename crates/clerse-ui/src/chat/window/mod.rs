@@ -124,7 +124,6 @@ pub enum WinEvent {
     Select(WinId),
     /// Mouse down in this window's box, on none of its controls: select it and type there.
     Type(WinId),
-    /// Mouse down on message `item`: the message cursor goes there.
     /// What was done on a row of this window's thread, as it was drawn. The thread can be another by the
     /// time the workbench hears of it, so the row goes by its id.
     Row(WinId, RowId, RowHit),
@@ -138,10 +137,7 @@ pub enum WinEvent {
     Side(WinId, SideHit),
     /// Full screen, or back from it.
     Expand(WinId),
-    /// Margin attachment icon `k` of message `item`.
     Composer(ComposerHit),
-    /// An option of a request's card: the request, whatever stands there by now, and the decision
-    /// key.
     /// An option of this request's card, and the decision key (y / a / n / d).
     Decide(WinId, String, &'static str),
     /// Show all of the change on this request's card.
@@ -152,12 +148,8 @@ pub enum WinEvent {
         clerse_protocol::Driver,
         Option<clerse_protocol::FolderChoice>,
     ),
-    /// Answer `k` of the question message `item` shows.
     EditEnd(WinId, clerse_theme::components::EditEnd),
-    /// An arrow of counter `k` (outer first) beside the user's message `item`.
-    /// Mouse down on counter `k`: a drag of a branch out of it may start.
-    /// Ctrl + mouse down: a drag of the message or reply out of the window may start.
-    /// Go to the message it forks.
+    /// The branch point chip in a branch's tab: go to the message it forks (M51).
     BranchPoint(WinId),
     /// Mouse down on a Viewer's tab at this screen point, with the press's click count.
     Grab(WinId, gpui::Point<gpui::Pixels>, usize),
@@ -393,7 +385,7 @@ pub struct ThreadWindow {
     /// A branch's chip tooltip: the chip shows when it is set.
     pub branch_from: Option<String>,
     pub pulled: Option<usize>,
-    /// Where each message and reply was drawn last (screen px), by item. Not `anchors`: those are
+    /// Where each message and reply was drawn last (screen px). Not `anchors`: those are
     /// emptied every frame, and a window drawn from its cache does not put them back.
     drawn_at: Rc<RefCell<HashMap<RowId, Bounds<Pixels>>>>,
     /// As `drawn_at`, for request cards: one scrolled away is not in it.
@@ -657,8 +649,8 @@ impl ThreadWindow {
         Self::probe_into(&self.cards_at, self.row(i))
     }
 
-    /// The part of the request card in row `row` that shows (px, where the window was drawn), when
-    /// that is enough of it ([`shows_enough`]).
+    /// The part of the request card in row `row` that shows (px, where the window was drawn), when that
+    /// is all of it; of one with no room for that ([`shows_enough`]) half of what can.
     pub(crate) fn card_shows(&self, row: RowId) -> Option<Bounds<Pixels>> {
         let card = *self.cards_at.borrow().get(&row)?;
         let body = self.scroll.bounds();

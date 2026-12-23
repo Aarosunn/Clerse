@@ -16,8 +16,9 @@ const LIMIT: Duration = Duration::from_secs(1);
 
 const UNSEEN: &str = "Clerse could not see where this path leads";
 
-/// Puts what the paths of an edit do not say before the other details of `ask`. The turn waits for
-/// this, so that what the CLI says stays in order.
+/// Puts what the paths of an edit do not say before the other details of `ask`. `folder`: where the
+/// chat works. Its turn waits for this, so that what the CLI says stays in order. `looking`: one look at
+/// a time in each folder.
 pub(crate) fn look(looking: &Late, ask: &mut Ask, folder: &Path) {
     let paths = edited(ask);
     let Some((first, _)) = paths.first() else {

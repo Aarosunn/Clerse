@@ -726,9 +726,9 @@ impl AsideSink for BtwSink<'_> {
         }
     }
 
-    /// Saved at block end, on tool calls and on a clean shutdown (ADR 0021).
     /// The text so far goes into the aside (saved every few seconds,
     /// ADR 0021; reads have it at once); the CLI's final answer replaces it when the run
+    /// ends.
     fn on_text(&mut self, text: String) {
         let whole = &mut self.aside.content.text;
         let offset = u32::try_from(whole.len()).ok();

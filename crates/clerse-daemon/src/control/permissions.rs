@@ -1,9 +1,14 @@
-//! Pending tool approvals: a CLI asks, a client answers or the deadline denies. "Allow always"
-//! answers are rules in the store (ADR 0012).
 //! Pending tool approvals and questions: a CLI asks, a client answers or the deadline does.
+//!
+//! What was decided goes to the turn that asked, as a [`Decided`]: the turn writes the outcome on its
+//! node and hands the [`Verdict`] to its session. Only this module can make a verdict, so nothing
+//! else in the daemon can say yes to a CLI.
+//!
+//! "Allow always" answers are rules in the store (`allow_rules`, ADR 0012), kept across restarts
 //! until removed (`allow_rule.delete`); a request a rule covers is allowed here without asking,
 //! unless it takes no "always" ([`Allow`]): a question, or one that an `ask` rule of the CLI's settings
 //! raises.
+//! When the deadline passes the request is denied; with `global/permission_on_timeout = stop`
 //! the turn that asked also stops, through the same path as `turn.cancel`.
 //!
 //! A question of the CLI has no deadline while `global/questions_wait` is on (ADR 0037). With one, the
@@ -709,7 +714,6 @@ pub fn respond(
     resolve(app, p, decision, updated_input, message, outcome, false)
 }
 
-/// False: it was not pending. `stop`: see [`Decided::stop`].
 /// Answers `p`, which waits no more. `stop`: see [`Decided::stop`]. Err: the answer went out, but not
 /// all that was wanted with it is done.
 fn resolve(
@@ -802,6 +806,7 @@ fn resolve(
     remembered
 }
 
+/// Store "allow always" for what `req` asked and tell every client, unless a rule already
 /// covers it.
 fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
     let _order = app.perms.rule_changes();

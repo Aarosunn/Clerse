@@ -167,7 +167,6 @@ pub struct PermissionRequest {
     /// Unix ms (daemon clock): when the CLI asked. `None` in rows stored before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_at: Option<i64>,
-    /// The daemon denies by itself after this.
     /// Unix ms: the daemon answers by itself after this. `None`: it waits for the user (a question,
     /// while `global/questions_wait` is on). [`Event::PermissionDeadline`](crate::Event) changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,7 +180,6 @@ pub struct PermissionRequest {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Inbox {
-    /// Soonest deadline first.
     /// Still waiting, soonest deadline first, then those without one (the same list `events.subscribe` returns).
     pub pending: Vec<PermissionRequest>,
     /// Newest first.

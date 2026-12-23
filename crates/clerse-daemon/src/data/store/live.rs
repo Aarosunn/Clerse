@@ -124,7 +124,7 @@ impl Store {
         &self.text_waits
     }
 
-    /// Kept in memory until the node's next `save_node`. A crash before that loses it (ADR 0021).
+    /// `delta` was added to streaming node `id`, whose text is now `whole`: kept in memory until
     /// the next [`Self::save_live_text`] or `save_node`. Reads of the node see it at once. Appends
     /// in place, so a long reply is not copied for every token.
     pub fn append_live_text(&self, id: NodeId, delta: &str, whole: &str) {
@@ -278,7 +278,6 @@ impl Store {
         self.db().execute_batch(trigger).unwrap();
     }
 
-    /// Call with `conn` held.
     /// [`overlaid`] with what is in memory now. Call with `conn` held.
     pub(super) fn overlay(&self, n: Node) -> Node {
         overlaid(&self.live(), n)
