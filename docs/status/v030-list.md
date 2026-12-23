@@ -35,6 +35,7 @@ Behaviour and safety first, looks after that. Agents leave these alone until the
 27. **Read and approve the foundations:** ADR 0001 and 0002, and `docs/spec/PROTOCOL.md`, which grew without your review.
 28. **Data folder:** keep the system's usual places, or put all under `~/.clerse/`? Recommended: keep.
 29. **45 W power limit at startup.** Only worth a service if the heat bothers you.
+30. **Undo takes a whole branch with its answers.** `u` removes the branch you made last, also hours later when it is full of work; the only sign is a small line. `ctrl-r` brings it back, but only until your next action that can be undone; after that the app has no way back (the messages stay in the database). Keep, or let undo skip a branch that has answers? Recommended: skip it and say so; a deleted branch with answers then needs its own button. (`crates/clerse-ui/src/state/chats.rs`, `undo_step`; the test `a_branch_with_running_shells_asks_before_it_goes` expects today's way)
 
 ## 2. Faults a user can meet
 Worst first. "Job n" means that part 3 has the fix as a job.
@@ -73,6 +74,8 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - Cards for Edit and Write have no "deny and tell why" (`crates/clerse-ui/src/derive/items.rs`). A command of 40 lines pushes the buttons out of sight. A question of a hook adds two lines "Clerse does not know this part".
     - "No, leave them out" also drops the folder's `ask` rules, and the card does not say so. The tip of Bypass says "no permission prompts at all", but `ask` rules still show cards.
     - `/clear` while Claude's own agents work: they go on, but no window shows them. A permission request of before the `/clear` is only in Waiting.
+    - "Changed by commands" also names Python's cache files when a folder has no `.gitignore`; is missing when the daemon was killed during the reply; and with "Maybe" in front can name files of other chats (Codex test, F69 to F71).
+    - `/compact` with words behind it on the same line goes to Codex as a message and compacts nothing. `/clear` during a reply is refused with a small line and is gone from the box.
     - The line from a card to another chat runs over that chat's text and strikes a line through.
     - The row "Changed by commands" cannot be opened to see all files. A picture without text cannot be sent. Tables ignore how columns are aligned.
     - The status line can show another chat's news. The agents' chip counts stopped agents as done.
@@ -131,6 +134,13 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
     pieces = ["word", "***", "word", "```", "```", "* other", "\n", "- ", "- [x] done", "    ", "  more of it", "- [x] done", "\n\n", "\n", "[", "    ", ":", "  ", "    ", "\r\n", "<b>", "- [x] done", "- [x] done", "  ", "``", "    ", "  ", " ", "  ", "*", " ", "`````", "- item", "**", "  ", "  ", "- [x] done", "* other", "``", "\r\n", "    ", "2. two", "](", "***"]
     steps = [3, 1, 3, 3, 2, 3, 3, 1, 8, 3, 1, 1]
     ```
+38. **A kept note text survives a restart** (M). Two windows changed one note; this window promised to keep the other text in a note of its own, but the connection broke before that and the app closed. After the restart it writes over the other text. `crates/clerse-ui/src/state/notes.rs` (`other_texts`), `app/workbench/unsent.rs`. Store the copy that is still to be made beside the unsaved note. Proof: a test that restarts between the two steps.
+39. **"Not now" gives back the whole queue** (S). A queued command meets the folder question, another window meanwhile sends in the same chat, then "Not now": the command comes back but the question behind it goes out. `crates/clerse-ui/src/chat/queue.rs` (`next_of`), `state/send.rs`. Give the rest back before following another reply.
+40. **Two equal queued commands after a restart** (M). The app closes between sending the first and hearing about it; after the restart the second is taken for the first and dropped. `crates/clerse-ui/src/app/workbench/unsent.rs` (`place_held`). Store what the held text waits for.
+41. **Escape counts while an empty canvas loads** (S). `i`, then Escape before the canvas is loaded: the text box takes the keys again. `crates/clerse-ui/src/state/start.rs` (`writes_when_loaded`). Forget the wish as soon as the user chooses for themselves.
+42. **The first look at git ends with a quick reply** (S). A reply without tools leaves the git scan of its start running until its time limit. `crates/clerse-daemon/src/features/changed.rs` (`Watch`). Stop it when the watch is dropped.
+
+38 to 42 are from Codex's review of the last fixes (23 December, by reading the code, none seen in use).
 
 ## 4. Bigger work and new features
 Wished for or put off earlier. Each needs a short plan first.
