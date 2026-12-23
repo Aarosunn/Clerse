@@ -4,11 +4,20 @@ use clerse_protocol::{Driver, FolderChoice, RpcError};
 
 pub(super) fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
+    ask(&wb, cx);
+    let early = cx.debug_bounds("folder-yes-1").expect("the card").center();
+    cx.simulate_click(early, Default::default());
+    assert_eq!(sent(&wb, cx), [], "nobody can have read it yet");
+    read_it(cx);
+    (wb, cx)
+}
+
+fn ask(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     cx.simulate_keystrokes("enter");
     cx.simulate_input("go");
     cx.simulate_keystrokes("enter");
-    let calls = sent(&wb, cx);
+    let calls = sent(wb, cx);
     let [call @ Call::TurnSend { .. }] = &calls[..] else {
         panic!("{calls:?}");
     };
@@ -36,11 +45,6 @@ pub(super) fn asked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
     });
     draw(cx);
     draw(cx);
-    let early = cx.debug_bounds("folder-yes-1").expect("the card").center();
-    cx.simulate_click(early, Default::default());
-    assert_eq!(sent(&wb, cx), [], "nobody can have read it yet");
-    read_it(cx);
-    (wb, cx)
 }
 
 fn read_it(cx: &mut VisualTestContext) {
@@ -52,6 +56,34 @@ fn click(cx: &mut VisualTestContext, sel: &'static str) {
     let at = cx.debug_bounds(sel).expect(sel).center();
     cx.simulate_click(at, Default::default());
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_card_is_there_after_a_clear(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let cleared = Event::ChatCleared {
+        node_id: 1,
+        session_epoch: 1,
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(cleared)));
+    let shown = wb.read_with(cx, |t, _| {
+        let win = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        let crate::canvas::scene::Body::Thread { items, .. } = &win.body else {
+            panic!()
+        };
+        items.len()
+    });
+    assert_eq!(shown, 0, "nothing of before is in the window");
+    ask(&wb, cx);
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        draw(cx);
+    }
+    read_it(cx);
+    click(cx, "folder-yes-1");
+    let yes = |c: &Call| matches!(c, Call::FolderAnswer { .. });
+    assert!(sent(&wb, cx).iter().any(yes));
 }
 
 #[gpui::test]
