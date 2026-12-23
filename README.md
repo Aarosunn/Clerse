@@ -94,7 +94,7 @@ Ideas for later (quota scheduling, multiplayer, a recursive harness) are in [`do
 
 ## Build and run
 
-Prerequisites: Rust stable, and the `claude` CLI installed and logged in. Codex and Antigravity are optional. Linux needs Wayland or X11, Vulkan, and the xkbcommon and fontconfig development libraries (for GPUI). macOS needs the Xcode command line tools.
+Prerequisites: Rust stable, and the `claude` CLI installed and logged in. Codex and Antigravity are optional. Linux needs Wayland or X11, Vulkan, and the xkbcommon and xcb development libraries (for GPUI). macOS needs the Xcode command line tools.
 
 ```sh
 cargo build && .target/debug/clerse
