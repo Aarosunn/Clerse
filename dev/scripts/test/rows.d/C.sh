@@ -9,18 +9,23 @@ c_register() {
 }
 
 c_settle() {
-  pointer_move 120 800 >/dev/null 2>&1
-  live_park >/dev/null 2>&1
-  screen_still 6 || not_ready "the screen did not come to rest"
+  local i a b
+  for i in 1 2 3 4 5 6; do
+    pointer_move 120 800 >/dev/null 2>&1; sleep 0.25
+    live_park >/dev/null 2>&1; sleep 0.25
+    a=$(snap c-st-a); sleep 0.35; b=$(snap c-st-b)
+    [ "$(ae "$a" "$b")" -lt 25 ] && return 0
+  done
+  not_ready "the screen did not come to rest"
 }
 
 c_undoes() {
   c_settle
-  keys -k Escape u
+  keys -k Escape -s 300 u
   until_ok 5 "$@" 2>/dev/null && c_settle && "$@"
 }
 
-c_grab() { pointer_hover "$1" "$2"; screen_still 1; pointer_down; }
+c_grab() { pointer_hover "$1" "$2"; sleep 0.35; pointer_down; }
 
 c_canvas_settled() { until_ok 10 live_canvas_ready || not_ready "the canvas is not on the screen" || return; c_settle; }
 
@@ -69,11 +74,11 @@ row_S10() {
   local ncoll steps i
   ncoll=$(q collection.list '{}' | jq length)
   steps=$((1 + ncoll + 1))
-  keys -M ctrl h -m ctrl
-  for i in $(seq "$steps"); do keys j; done
-  keys -k Return && screen_still 2 && keys "SprintBox" -k Return
-  s10_made() { q collection.list '{}' | jq -e 'any(.[]; .name == "SprintBox")' >/dev/null; }
-  until_ok 5 s10_made || {
+  keys -M ctrl h -m ctrl -s 300
+  for i in $(seq "$steps"); do keys j -s 180; done
+  keys -k Return -s 400 "SprintBox" -s 300 -k Return
+  sleep 1.2
+  q collection.list '{}' | jq -e 'any(.[]; .name == "SprintBox")' >/dev/null || {
     fail "New collection field did not create 'SprintBox': $(q collection.list '{}' | jq -c '[.[].name]')"
     return 1
   }
@@ -108,19 +113,17 @@ row_S15() {
   capture "$live_work/s15-a.png"
   magick "$live_work/s15-a.png" -crop 220x40+890+242 +repage "$live_work/s15-ca.png"
   b_card || { fail "no pending card for S15"; return 1; }
-  s15_at() {
-    b_wiggle
-    capture "$live_work/s15-$1.png" && magick "$live_work/s15-$1.png" -crop 220x40+890+242 +repage "$live_work/s15-c$1.png"
-  }
-  s15_pill() { s15_at b && [ "$(ae "$live_work/s15-ca.png" "$live_work/s15-cb.png")" -gt 150 ]; }
-  s15_idle() { s15_at c && [ "$(ae "$live_work/s15-ca.png" "$live_work/s15-cc.png")" -lt 40 ]; }
-  until_ok 2 s15_pill
+  sleep 1.5; b_wiggle; sleep 0.5
+  capture "$live_work/s15-b.png"
+  magick "$live_work/s15-b.png" -crop 220x40+890+242 +repage "$live_work/s15-cb.png"
   local d1
   d1=$(ae "$live_work/s15-ca.png" "$live_work/s15-cb.png")
   live_shot rows/S15-waiting.png
   q permission.respond "{\"request_id\":\"$B_RID\",\"decision\":\"allow\"}" >/dev/null
   b_settle_turns >/dev/null
-  until_ok 2 s15_idle
+  sleep 1.5; b_wiggle; sleep 0.5
+  capture "$live_work/s15-c.png"
+  magick "$live_work/s15-c.png" -crop 220x40+890+242 +repage "$live_work/s15-cc.png"
   local d2
   d2=$(ae "$live_work/s15-ca.png" "$live_work/s15-cc.png")
   [ "$d1" -gt 150 ] || { fail "Status column did not draw waiting pill while card pending (diff $d1 px)"; return 1; }
@@ -154,25 +157,18 @@ row_S25() {
     fail "status line does not show 'Recent · n of m': $f0"
     return 1
   }
-  keys -k Escape j -k space
-  until_ok 2 b_has marked "$H_FOOT"
+  keys -k Escape -s 200 j -s 200 -k space -s 400; sleep 0.6; b_wiggle; sleep 0.3
   f1=$(screen_text "$H_FOOT")
   grep -qi "marked" <<<"$f1" || { fail "status line did not show 'marked' after space: $f1"; return 1; }
   capture "$live_work/s25-before.png"
   magick "$live_work/s25-before.png" -crop 520x70+540+885 +repage "$live_work/s25-tb.png"
-  keys d d
-  s25_toast() {
-    b_wiggle
-    capture "$live_work/s25-toast.png" && magick "$live_work/s25-toast.png" -crop 520x70+540+885 +repage "$live_work/s25-ta.png" &&
-      [ "$(ae "$live_work/s25-tb.png" "$live_work/s25-ta.png")" -gt 150 ]
-  }
-  until_ok 1 s25_toast
+  keys d -s 200 d; sleep 0.35; b_wiggle; sleep 0.2
+  capture "$live_work/s25-toast.png"
+  magick "$live_work/s25-toast.png" -crop 520x70+540+885 +repage "$live_work/s25-ta.png"
   local td toast
   td=$(ae "$live_work/s25-tb.png" "$live_work/s25-ta.png")
   toast=$(ocr "$live_work/s25-toast.png" "520x70+540+885" | tr -s ' \n' ' ')
-  keys u
-  none_archived() { q project.list '{}' | jq -e 'all(.[]; .state != "archived")' >/dev/null; }
-  until_ok 5 none_archived
+  keys u; sleep 1.2
   [ "$td" -gt 150 ] || { fail "no archive toast drawn after d d (diff $td px, OCR: $toast)"; return 1; }
   row_msg="status line '$f0' -> '$f1'; archive toast drawn ($td px, OCR: '$toast') and undone"
 }
@@ -183,7 +179,7 @@ row_S28() {
   s28_check; local rc=$?
   q permission.respond "{\"request_id\":\"$B_RID\",\"decision\":\"allow\"}" >/dev/null
   b_settle_turns >/dev/null
-  keys -k Escape -k Escape
+  keys -k Escape -s 300; keys -k Escape -s 300
   return $rc
 }
 s28_check() {
@@ -232,8 +228,9 @@ c_world_sec() {
     C_BR2=$(q branch.create "{\"project_id\":1,\"parent_id\":$C_REPLY}" | jq .id)
     b_turn "$C_BR2" "branch beta" >/dev/null || { fail "csec: branch 2 did not settle"; return 1; }
     C_VIEW=$(q view.create "{\"project_id\":1,\"node_id\":$C_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"sec note\",\"text\":\"hello view\"}}" | jq .id)
-    live_stop_ui; live_launch_ui || return 1
+    live_stop_ui; live_launch_ui || return 1; sleep 1
     c_open_canvas || return 1
+    sleep 1.5; c_settle
   else
     C_CHAT=$(root_id 1)
     C_REPLY=$(nj ".[] | select(.parent_id != null and .role == \"assistant\") | .id" | head -1)
@@ -254,8 +251,9 @@ EOF
   )
   live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
-  live_launch_ui || return 1
+  live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
+  sleep 1.2; c_settle
 }
 
 c_register C8 C9 C15 C16 C17 C21 C22 C23 C24 C25 C27 C28 C29 C30 C31 C34 C35 C37 C38
@@ -319,13 +317,13 @@ PY
   until_ok 15 pending_is 1 || { fail "no pending card for C22"; return 1; }
   local rid
   rid=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
-  wait_for perm-card; c_settle
+  sleep 1.2; c_settle
   capture "$live_work/c22-wait.png"
   wait_b=$(c22_brick "$live_work/c22-wait.png")
   live_shot rows/C22-waiting.png
   q permission.respond "{\"request_id\":\"$rid\",\"decision\":\"allow\"}" >/dev/null
   b_settle_turns >/dev/null
-  wait_gone perm-card; c_settle
+  sleep 1.2; c_settle
   capture "$live_work/c22-done.png"
   done_b=$(c22_brick "$live_work/c22-done.png")
   [ "$wait_b" -gt $((idle_b + 150)) ] || { fail "section outline did not turn brick while waiting (idle=$idle_b, wait=$wait_b)"; return 1; }
@@ -398,7 +396,7 @@ row_C29() {
   local gwx gnx gny
   gwx=$(awk -v w="$w_custom" 'BEGIN { printf "%.0f", 80 + 14 + w + 7 }')
   read -r gnx gny < <(c_w2s "$gwx" 500)
-  c29_dbl() { local drawn; drawn=$(ui_sum); pointer_dblclick "$gnx" "$gny"; ui_moved_from "$drawn"; c_settle; }
+  c29_dbl() { pointer_dblclick "$gnx" "$gny"; sleep 1.2; c_settle; }
   c29_reset_ok() { [ "$(c_sec_now "$C_CHAT" | jq '.chat_w')" != "$w_custom" ]; }
   gesture c29_reset_ok -- c29_dbl || { fail "double-clicking gutter at ($gnx,$gny) did not reset layout (chat_w stayed $w_custom)"; return 1; }
   local w_def
@@ -431,7 +429,7 @@ row_C34() {
   local bx by dx dy
   read -r bx by < <(c_w2s 1512 145)
   read -r dx dy < <(c_w2s 898 450)
-  c34_drag() { c_grab "$bx" "$by"; pointer_glide $(( (bx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; screen_still 1; pointer_up; c_settle; }
+  c34_drag() { c_grab "$bx" "$by"; pointer_glide $(( (bx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
   c34_moved() { [ "$(c_sec_leaves "$C_CHAT")" = "[{\"branch\":$C_BR2},{\"branch\":$C_BR1},{\"views\":1}]" ]; }
   gesture c34_moved -- c34_drag || { fail "branch tile drag ($bx,$by)->($dx,$dy) did not reorder leaves (got $(c_sec_leaves "$C_CHAT"))"; return 1; }
   c34_restored() { [ "$(c_sec_leaves "$C_CHAT")" = "$l0" ]; }
@@ -446,7 +444,7 @@ row_C35() {
   p0=$(c_sec_place "$C_CHAT")
   read -r cx cy < <(c_w2s 154 145)
   read -r dx dy < <(c_w2s 400 250)
-  c35_drag() { c_grab "$cx" "$cy"; pointer_glide "$dx" "$dy"; screen_still 1; pointer_up; c_settle; }
+  c35_drag() { c_grab "$cx" "$cy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
   c35_moved() { c_sec_now "$C_CHAT" | jq -e --argjson s "$s0" '.x > $s.x + 100' >/dev/null && [ "$(c_sec_place "$C_CHAT")" = "$p0" ]; }
   gesture c35_moved -- c35_drag || { fail "chat tab drag ($cx,$cy)->($dx,$dy) did not move the section with its tiles as they were: $(c_sec_now "$C_CHAT")"; return 1; }
   c35_back() { c_sec_now "$C_CHAT" | jq -e --argjson s "$s0" '.x == $s.x and .y == $s.y' >/dev/null; }
@@ -458,11 +456,10 @@ row_C25() {
   c_sec_reset || return 1
   local sec0
   sec0=$(c_sec_place "$C_CHAT")
-  local drawn
-  drawn=$(ui_sum); q branch.dock "{\"node_id\":$C_BR1,\"docked\":true}" >/dev/null
-  ui_moved_from "$drawn"; c_settle
-  drawn=$(ui_sum); q branch.dock "{\"node_id\":$C_BR1,\"docked\":false}" >/dev/null
-  ui_moved_from "$drawn"; c_settle
+  q branch.dock "{\"node_id\":$C_BR1,\"docked\":true}" >/dev/null
+  sleep 1.2; c_settle
+  q branch.dock "{\"node_id\":$C_BR1,\"docked\":false}" >/dev/null
+  sleep 1.2; c_settle
   local sec1
   sec1=$(c_sec_place "$C_CHAT")
   b_eq "section after branch dock/undock" "$sec1" "$sec0" || return 1
@@ -472,14 +469,12 @@ row_C25() {
 row_C24() {
   c_world_sec || return 1
   local id
-  local drawn
-  drawn=$(ui_sum)
   for id in "$C_BR1" "$C_BR2"; do q branch.dock "{\"node_id\":$id,\"docked\":true}" >/dev/null; done
   q view.update "{\"view_id\":$C_VIEW,\"state\":\"closed\"}" >/dev/null
-  ui_moved_from "$drawn"; c_settle
+  sleep 1.2; c_settle
   live_stop_ui
   q canvas.set '{"project_id":1,"layout":{"camera":{"x":100,"y":0,"zoom":1.0},"windows":[],"sections":[]}}' >/dev/null
-  live_launch_ui || return 1
+  live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
   c24_check; local rc=$? b
   for b in "$C_BR1" "$C_BR2"; do q branch.dock "{\"node_id\":$b,\"docked\":false}" >/dev/null; done
@@ -540,8 +535,9 @@ c_world_two() {
     b_turn "$C_CH1" "chat one" >/dev/null || { fail "ctwo: chat 1 turn failed"; return 1; }
     C_CH2=$(q branch.create '{"project_id":1}' | jq .id)
     b_turn "$C_CH2" "chat two" >/dev/null || { fail "ctwo: chat 2 turn failed"; return 1; }
-    live_stop_ui; live_launch_ui || return 1
+    live_stop_ui; live_launch_ui || return 1; sleep 1
     c_open_canvas || return 1
+    sleep 1.2; c_settle
   else
     C_CH1=$(root_id 1)
     C_CH2=$(root_id 2)
@@ -565,8 +561,9 @@ EOF
   )
   live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
-  live_launch_ui || return 1
+  live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
+  sleep 1.2; c_settle
   c_select_chat_one
 }
 
@@ -613,8 +610,9 @@ row_C15() {
   lay="{\"camera\":{\"x\":-500,\"y\":0,\"zoom\":0.55},\"windows\":[],\"sections\":[{\"root\":$C_CH1,\"x\":100,\"y\":112,\"w\":888,\"h\":626,\"chat_w\":860,\"windows\":[]}]}"
   live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
-  live_launch_ui || return 1
+  live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
+  sleep 1.2; c_settle
   c_select_chat_one
   wait_still
   c15_drag() { drag_to "chat-section-$C_CH2/section-title" 60,0; c_settle; }
@@ -663,7 +661,7 @@ row_C17() {
   c_two_reset || return 1
   local s1_before
   s1_before=$(c_sec_now "$C_CH1")
-  c17_drag() { hold "chat-section-$C_CH2/section-title" && hold_to "win-$C_CH1" 0.2 0.4 && { screen_still 1; pointer_up; }; c_settle; }
+  c17_drag() { hold "chat-section-$C_CH2/section-title" && hold_to "win-$C_CH1" 0.2 0.4 && sleep 0.4 && pointer_up; c_settle; }
   c17_pushed() {
     cvs | jq -e --argjson c1 "$C_CH1" --argjson c2 "$C_CH2" --argjson b1 "$s1_before" "$C_APART"'
       ([.sections[] | select(.root == $c1)][0]) as $o
@@ -681,7 +679,7 @@ row_C31() {
   c_two_reset || return 1
   local s1_before
   s1_before=$(c_sec_now "$C_CH1")
-  c31_drag() { hold "chat-section-$C_CH2/section-title" && hold_to "win-$C_CH1" 0.2 0.4 && { screen_still 1; pointer_up; }; c_settle; }
+  c31_drag() { hold "chat-section-$C_CH2/section-title" && hold_to "win-$C_CH1" 0.2 0.4 && sleep 0.4 && pointer_up; c_settle; }
   c31_pushed() {
     cvs | jq -e --argjson c1 "$C_CH1" --argjson c2 "$C_CH2" --argjson b1 "$s1_before" "$C_APART"'
       ([.sections[] | select(.root == $c1)][0]) as $o
@@ -728,7 +726,7 @@ row_C38() {
       r=$(b_reply_of "$u")
       u=$(b_turn "$r" "scroll turn $i with enough text to overflow the chat body") || { fail "cscr: turn $i failed"; return 1; }
     done
-    live_stop_ui; live_launch_ui || return 1
+    live_stop_ui; live_launch_ui || return 1; sleep 1
     c_open_canvas || return 1
   else
     if hub_up; then c_open_canvas || return 1; fi
@@ -761,8 +759,9 @@ c_world_views() {
     local u
     u=$(b_turn "$CV_CHAT" "$(b_cardp views_hello)") || { fail "cviews: first turn did not settle"; return 1; }
     CV_REPLY=$(b_reply_of "$u")
-    live_stop_ui; live_launch_ui || return 1
+    live_stop_ui; live_launch_ui || return 1; sleep 1
     c_open_canvas || return 1
+    sleep 1.0; c_settle
   else
     CV_CHAT=$(root_id 1)
     CV_REPLY=$(nj ".[] | select(.parent_id != null and .role == \"assistant\") | .id" | head -1)
@@ -790,8 +789,9 @@ EOF
   )
   live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
-  live_launch_ui || return 1
+  live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
+  sleep 1.0; c_settle
 }
 
 V_CROP="580x620+755+130"
@@ -884,9 +884,9 @@ row_V6() {
   c_views_reset null || return 1
   local tx ty
   read -r tx ty < <(c_w2s 900 125)
-  pointer_dblclick "$tx" "$ty"; screen_still 2
-  keys -M ctrl a -m ctrl "DeckRenamed" -k Return
-  c_settle
+  pointer_dblclick "$tx" "$ty"; sleep 0.6
+  keys -M ctrl a -m ctrl -s 150 "DeckRenamed" -s 200 -k Return
+  sleep 1.2; c_settle
   b_eq "renamed Views window" "$(c_sec_now "$CV_CHAT" | jq -r '.windows[0].name')" "DeckRenamed" || return 1
   v6_restored() { [ "$(c_sec_now "$CV_CHAT" | jq -r '.windows[0].name')" != "DeckRenamed" ]; }
   c_undoes v6_restored || { fail "u did not undo Views window rename"; return 1; }
@@ -905,7 +905,7 @@ row_V8() {
   local fx fy tx ty
   read -r fx fy < <(c_w2s 1200 509)
   read -r tx ty < <(c_w2s 1200 180)
-  v8_drag() { c_grab "$fx" "$fy"; pointer_glide "$tx" "$ty"; screen_still 1; pointer_up; c_settle; }
+  v8_drag() { c_grab "$fx" "$fy"; pointer_glide "$tx" "$ty"; sleep 0.4; pointer_up; c_settle; }
   v8_changed() { [ "$(c_sec_now "$CV_CHAT" | jq -c '.windows[0].tree')" != "$t0" ]; }
   gesture v8_changed -- v8_drag || { fail "dragging card 2 header ($fx,$fy)->($tx,$ty) did not reorder the cards ($t0)"; return 1; }
   v8_restored() { [ "$(c_sec_now "$CV_CHAT" | jq -c '.windows[0].tree')" = "$t0" ]; }
@@ -921,7 +921,7 @@ row_V9() {
   c_views_reset "{\"leaf\":$v1}" || return 1
   local fx fy
   read -r fx fy < <(c_w2s 1150 159)
-  v9_drag() { c_grab "$fx" "$fy"; pointer_glide 1490 350; screen_still 1; pointer_up; c_settle; }
+  v9_drag() { c_grab "$fx" "$fy"; pointer_glide 1490 350; sleep 0.4; pointer_up; c_settle; }
   v9_loose() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place != null and .place.w >= 420 and .place.h >= 300" >/dev/null; }
   gesture v9_loose -- v9_drag || { fail "dragging card out ($fx,$fy)->(1490,350) did not make it loose >=420x300: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
   local pl
@@ -940,8 +940,9 @@ c_loose_card() {
   lay="{\"camera\":{\"x\":-20,\"y\":-40,\"zoom\":0.65},\"windows\":[],\"sections\":[{\"root\":$CV_CHAT,\"x\":80,\"y\":100,\"w\":1500,\"h\":760,\"chat_w\":760,\"tree\":{\"leaf\":{\"views\":1}},\"windows\":[{\"id\":1,\"empty\":true}]}]}"
   live_stop_ui
   q canvas.set "{\"project_id\":1,\"layout\":$lay}" >/dev/null
-  live_launch_ui || return 1
+  live_launch_ui || return 1; sleep 1
   c_open_canvas || return 1
+  sleep 1.0; c_settle
 }
 
 row_V10() {
@@ -949,14 +950,14 @@ row_V10() {
   local v1=$loose
   local fx fy tx ty
   read -r fx fy < <(c_w2s 1760 174)
-  v10_move() { c_grab "$fx" "$fy"; pointer_glide "$fx" $((fy + 60)); screen_still 1; pointer_up; c_settle; }
+  v10_move() { c_grab "$fx" "$fy"; pointer_glide "$fx" $((fy + 60)); sleep 0.3; pointer_up; c_settle; }
   v10_moved() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place != null and .place.y > 190" >/dev/null; }
   gesture v10_moved -- v10_move || { fail "moving loose card on canvas did not update place.y: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
   local ny
   ny=$(q view.list '{"project_id":1}' | jq ".[] | select(.id == $v1) | .place.y + 14")
   read -r fx fy < <(c_w2s 1760 "$ny")
   read -r tx ty < <(c_w2s 1200 400)
-  v10_tile() { c_grab "$fx" "$fy"; pointer_glide "$tx" "$ty"; screen_still 1; pointer_up; c_settle; }
+  v10_tile() { c_grab "$fx" "$fy"; pointer_glide "$tx" "$ty"; sleep 0.4; pointer_up; c_settle; }
   v10_tiled() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place == null" >/dev/null; }
   gesture v10_tiled -- v10_tile || { fail "dropping loose card on Views window ($fx,$fy)->($tx,$ty) did not tile it"; return 1; }
   v10_loose() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place != null" >/dev/null; }
@@ -982,7 +983,7 @@ row_V12() {
   local vx vy dx dy
   read -r vx vy < <(c_w2s 2000 145)
   read -r dx dy < <(c_w2s 898 450)
-  v12_drag() { c_grab "$vx" "$vy"; pointer_glide $(( (vx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; screen_still 1; pointer_up; c_settle; }
+  v12_drag() { c_grab "$vx" "$vy"; pointer_glide $(( (vx + dx) / 2 )) "$dy"; pointer_glide "$dx" "$dy"; sleep 0.4; pointer_up; c_settle; }
   v12_moved() { [ "$(c_sec_leaves "$C_CHAT" | jq -c '.[0]')" = '{"views":1}' ]; }
   gesture v12_moved -- v12_drag || { fail "dragging Views tab ($vx,$vy)->($dx,$dy) did not move Views first (got $(c_sec_leaves "$C_CHAT"))"; return 1; }
   v12_restored() { [ "$(c_sec_leaves "$C_CHAT")" = "$l0" ]; }
@@ -995,7 +996,7 @@ row_V14() {
   local v1=$loose
   local cx cy
   read -r cx cy < <(c_w2s 2040 460)
-  v14_drag() { c_grab "$cx" "$cy"; pointer_glide $((cx + 50)) $((cy + 40)); screen_still 1; pointer_up; c_settle; }
+  v14_drag() { c_grab "$cx" "$cy"; pointer_glide $((cx + 50)) $((cy + 40)); sleep 0.3; pointer_up; c_settle; }
   v14_resized() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .place.w > 440 and .place.h > 320" >/dev/null; }
   gesture v14_resized -- v14_drag || { fail "free View corner drag ($cx,$cy) did not resize: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .place")"; return 1; }
   row_msg="free View corner resized to $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | [.place.w, .place.h]")"
@@ -1005,14 +1006,11 @@ row_V15() {
   c_world_views || return 1
   c_views_clear
   c_views_reset null || return 1
-  keys -k Escape o
+  keys -k Escape -s 200 o; sleep 1.0; c_settle
   until_ok 6 views_n_gt 0 || { fail "o did not open tool View"; return 1; }
-  c_settle
   local v1
   v1=$(q view.list '{"project_id":1}' | jq '.[0].id')
-  keys -k Escape o
-  v1_closed() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"closed\"" >/dev/null; }
-  until_ok 6 v1_closed; c_settle
+  keys -k Escape -s 200 o; sleep 1.0; c_settle
   q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"closed\"" >/dev/null || {
     fail "second o did not mark View $v1 closed: $(q view.list '{"project_id":1}' | jq -c ".[] | select(.id == $v1) | .state")"
     return 1
@@ -1033,9 +1031,9 @@ row_V16() {
   v16_min() { pc "$mx" "$my" 0.8; c_settle; }
   v16_is_min() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"minimised\"" >/dev/null; }
   gesture v16_is_min -- v16_min || { fail "card minimise '-' at ($mx,$my) did not mark View minimised"; return 1; }
-  keys -k Escape a
-  wait_rest views-panel && until_ok 5 reads views-panel "MinCard" || { keys -k Escape; fail "the Views list does not name the minimised MinCard: ${ui_read:-}"; return 1; }
-  keys -k Escape
+  keys -k Escape -s 200 a
+  wait_rest views-panel && until_ok 5 reads views-panel "MinCard" || { keys -k Escape -s 200; fail "the Views list does not name the minimised MinCard: ${ui_read:-}"; return 1; }
+  keys -k Escape -s 200
   v16_is_open() { q view.list '{"project_id":1}' | jq -e ".[] | select(.id == $v1) | .state == \"open\"" >/dev/null; }
   c_undoes v16_is_open || { fail "u did not restore minimised View $v1"; return 1; }
   row_msg="card minimised (state=minimised), named in the Views list (a), u restored"
@@ -1091,9 +1089,8 @@ row_V21() {
   c_world_views || return 1
   c_views_clear
   c_views_reset null || return 1
-  keys -k Escape o
+  keys -k Escape -s 200 o; sleep 1.2; c_settle
   until_ok 6 views_n_gt 0 || { fail "o did not open Diff card from Write tool row"; return 1; }
-  c_settle
   local head reads_level=5%,45%
   head=$(ui_names '/diff-head$') || return 1
   reads "$head" 'note\. ?txt.*new ?file.*\+1 .0.*hunk 1 ?of ?1' || { fail "the Diff card's head reads: ${ui_read:-nothing}"; return 1; }
@@ -1116,9 +1113,9 @@ row_V24() {
   c_world_views || return 1
   c_views_clear
   c_views_reset null || return 1
-  keys -k Escape -M ctrl u -m ctrl && screen_still 2 && keys j j -k Return
+  keys -k Escape -s 200 -M ctrl u -m ctrl -s 600 j -s 200 j -s 200 -k Return
   until_ok 8 views_n_gt 0 || { fail "ctrl+u New note did not create a note View"; return 1; }
-  wait_for note-field || { fail "the new note has no field to type in"; return 1; }
+  sleep 0.6
   keys "'First line title'" -k Return "'second body line'"
   v24_saved() { q view.list '{"project_id":1}' | jq -e 'any(.[]; .item.kind == "note" and (.item.text | contains("First line title")) and (.item.title | contains("First line title")))' >/dev/null; }
   until_ok 5 v24_saved || {
@@ -1182,7 +1179,7 @@ row_V28() {
   n=$(c_card "$v1")
   before=$(q view.list '{"project_id":1}')
   hover_on "win-$n/win-link" || { fail "the card has no chain button"; return 1; }
-  screen_still 2; shown=$(ui_names '^(win|chat-section)-')
+  sleep 0.5; shown=$(ui_names '^(win|chat-section)-')
   pointer_down && pointer_up || return 1
   sleep 1
   after=$(q view.list '{"project_id":1}')
@@ -1213,12 +1210,12 @@ row_V31() {
   v2=$(q view.create "{\"project_id\":1,\"node_id\":$CV_REPLY,\"item\":{\"kind\":\"note\",\"title\":\"ClosedItem\",\"text\":\"b\"}}" | jq .id)
   q view.update "{\"view_id\":$v2,\"state\":\"closed\"}" >/dev/null
   c_views_reset "{\"leaf\":$v1}" || return 1
-  keys -k Escape a; c_settle
+  keys -k Escape -s 200 a; sleep 0.8; c_settle
   wait_rest views-panel || { fail "a opened no Views list"; return 1; }
   local px w
   read -r px _ w _ < <(ui_box views-panel)
-  awk -v r="$(at "win-$CV_CHAT" 0 0.5 | cut -d' ' -f1)" -v x="$px" 'BEGIN { exit !(x < r) }' || { keys -k Escape; fail "the list is not left of the chat"; return 1; }
-  reads views-panel "Open[Il1]tem.*open" && reads views-panel "Closed[Il1]tem.*closed" || { keys -k Escape; fail "Views list missing OpenItem/ClosedItem: $ui_read"; return 1; }
+  awk -v r="$(at "win-$CV_CHAT" 0 0.5 | cut -d' ' -f1)" -v x="$px" 'BEGIN { exit !(x < r) }' || { keys -k Escape -s 200; fail "the list is not left of the chat"; return 1; }
+  reads views-panel "Open[Il1]tem.*open" && reads views-panel "Closed[Il1]tem.*closed" || { keys -k Escape -s 200; fail "Views list missing OpenItem/ClosedItem: $ui_read"; return 1; }
   keys -k Escape
   wait_gone views-panel || { fail "Esc did not close the Views list"; return 1; }
   row_msg="Views list (a) showed OpenItem & ClosedItem left of chat; Esc closed it"
@@ -1228,9 +1225,9 @@ row_V32() {
   c_world_views || return 1
   c_views_clear
   c_views_reset null || return 1
-  keys -k Escape a; c_settle
+  keys -k Escape -s 200 a; sleep 0.8; c_settle
   wait_rest views-panel || { fail "a opened no Views list"; return 1; }
   reads views-panel "No Views yet in this chat" || { fail "empty Views list did not say 'No Views yet in this chat.': $ui_read"; return 1; }
-  keys -k Escape
+  keys -k Escape -s 200
   row_msg="empty Views list says 'No Views yet in this chat.' (OCR)"
 }

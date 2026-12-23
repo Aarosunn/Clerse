@@ -77,15 +77,6 @@ wait_still() {
   return 1
 }
 
-# ui_sum, then ui_moved_from SUM [seconds]: the app drew a frame whose names or boxes differ from that one
-ui_sum() { ui_jq -c . 2>/dev/null | sha256sum; }
-ui_moved_from() {
-  local i
-  for i in $(seq $((${2:-5} * 20))); do [ "$(ui_sum)" != "$1" ] && return 0; sleep 0.05; done
-  echo "drive: the app drew nothing new in ${2:-5} s" >&2
-  return 1
-}
-
 at() {
   local box
   box=$(ui_box "${1:?at NAME [FX FY [DX DY]]}") || { ui_unknown "$1"; return 1; }

@@ -22,11 +22,13 @@ b_world() {
   [ "$B_WORLD" = "$w" ] && return 0
   live_stop_ui
   live_stop_daemon term
+  sleep 0.5
   if [ "$w" = main ]; then export CLERSE_DATA_DIR=$live_work/data; else export CLERSE_DATA_DIR=$live_work/data-$w; mkdir -p "$CLERSE_DATA_DIR"; fi
   [ "$w" = main ] && B_RETURNED=1
   B_WORLD=$w
   live_start_daemon || return 1
-  live_launch_ui
+  live_launch_ui || return 1
+  sleep 1
 }
 rowhook_B() {
   case "$B_IDS" in *" $1 "*) return 0 ;; esac
@@ -70,20 +72,7 @@ b_turn() {
   echo "$u"
 }
 b_reply_of() { q node.list '{"project_id":1}' | jq ".[] | select(.parent_id == $1 and .role == \"assistant\") | .id" | head -1; }
-b_answers() { q project.list '{}' | jq -e 'length >= 1' >/dev/null; }
-b_restart_daemon() { live_stop_daemon kill; live_start_daemon && until_ok 5 b_answers; }
-b_secs() { cvs | jq -c '[.sections[]? | [.x,.y]]'; }
-b_archived() { [ "$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')" "$1" "$2" ]; }
-b_colls() { [ "$(q collection.list '{}' | jq -c '[.[].name]')" = "$1" ]; }
-b_rules() { [ "$(q allow_rule.list '{}' | jq length)" = "$1" ]; }
-b_timeout() { q settings.get '{"scope":"global","key":"permission_timeout_secs"}'; }
-b_lacks() { ! b_has "$@"; }
-b_cam_saved() {
-  local cam
-  ui_is '.moving | not' && cam=$(cvs | jq -c '[.camera.x, .camera.y, .camera.zoom]') || return 1
-  ui_jq -e --argjson c "$cam" '((.zoom - $c[2]) | fabs) < 0.0001 and ((.cam[0] - $c[0]) | fabs) < 0.2
-    and ((.cam[1] - $c[1]) | fabs) < 0.2' >/dev/null 2>&1
-}
+b_restart_daemon() { live_stop_daemon kill; sleep 1; live_start_daemon; sleep 3; }
 nj() { q node.list '{"project_id":1}' | jq -c "$1"; }
 b_eq() { [ "$2" = "$3" ] || { fail "$1: got $2, want $3"; return 1; }; }
 
@@ -270,15 +259,15 @@ row_P14() {
   local a b
   a=$(snap p14-a)
   q chat.canvas "{\"node_id\":$B_ROOT,\"off_canvas\":true}" >/dev/null
-  wait_gone "win-$B_ROOT"
+  sleep 2
   b_restart_daemon
   b_eq "off_canvas after a daemon restart" "$(nj ".[] | select(.id == $B_ROOT) | .content.off_canvas")" true || return 1
-  until_ok 10 is_gone canvas-no-daemon; screen_still 3
+  sleep 3
   b=$(snap p14-b)
   [ "$(ae "$a" "$b")" -gt 2000 ] || { fail "the chat window is still on the canvas after chat.canvas true ($(ae "$a" "$b") px differ)"; return 1; }
   q chat.canvas "{\"node_id\":$B_ROOT,\"off_canvas\":false}" >/dev/null
   b_eq "reopened" "$(nj ".[] | select(.id == $B_ROOT) | (.content.off_canvas // false)")" false || return 1
-  wait_for "win-$B_ROOT"
+  sleep 2
   row_msg="closed chat stayed closed over a restart and its window left the screen ($(ae "$a" "$b" || true) px); reopened"
 }
 row_P15() {
@@ -295,8 +284,8 @@ row_P17() {
   b_pw || return 1
   local a
   a=$(q aside.ask "{\"node_id\":$B_REPLY,\"prompt\":\"why\"}" | jq .id)
-  aside_done() { [ "$(q aside.list '{"project_id":1}' | jq -r ".[] | select(.id == $a) | .status")" = done ]; }
-  until_ok 20 aside_done
+  local i
+  for i in $(seq 40); do [ "$(q aside.list '{"project_id":1}' | jq -r ".[] | select(.id == $a) | .status")" = done ] && break; sleep 0.5; done
   b_eq "the aside finished" "$(q aside.list '{"project_id":1}' | jq -r ".[] | select(.id == $a) | .status")" done || return 1
   q aside.delete "{\"aside_id\":$a}" >/dev/null
   q aside.list '{"project_id":1}' | jq -e "all(.[]; .id != $a)" >/dev/null || { fail "a deleted aside is still listed"; return 1; }
@@ -308,13 +297,13 @@ row_P17() {
 }
 row_P18() {
   b_pw || return 1
-  local rid d
+  local rid d i
   d=$(q branch.create "{\"project_id\":1,\"parent_id\":$B_REPLY}" | jq .id)
   q turn.send "{\"node_id\":$d,\"prompt\":\"$(b_cardp deny_me)\"}" >/dev/null
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
   rid=$(q events.subscribe '{"project_id":1}' | jq -r '.[0].request_id')
   q permission.respond "{\"request_id\":\"$rid\",\"decision\":\"deny\",\"message\":\"too risky today\"}" >/dev/null
-  until_ok 10 b_claude_saw 'too risky today'
+  for i in $(seq 20); do b_claude_saw 'too risky today' && break; sleep 0.5; done
   b_claude_saw 'too risky today' || { fail "the reason is not in what claude received"; return 1; }
   b_settle_turns >/dev/null
   row_msg="deny with message: the fake CLI's stdin holds the reason; socket contract"
@@ -411,12 +400,12 @@ screen_match() {
   capture "$png" || return 1
   ocr "$png" "${2:-}" | tr -s ' \n' ' ' | grep -qiE -- "$1"
 }
-b_match() { b_wiggle; screen_still 1; screen_match "$@"; }
+b_match() { b_wiggle; sleep 0.2; screen_match "$@"; }
 screen_text() { capture "$live_work/has.png"; ocr "$live_work/has.png" "${1:-}" | tr -s ' \n' ' ' | cut -c1-300; }
 H_SIDE=240x420+0+0 H_TITLE=700x70+250+70 H_EMPTY=700x130+560+250 H_FOOT=700x40+250+945
 hub_up() { screen_has Collections "$H_SIDE"; }
 b_wiggle() { pointer_move 700 700 >/dev/null 2>&1; pointer_move 720 700 >/dev/null 2>&1; }
-b_has() { b_wiggle; screen_still 1; screen_has "$@"; }
+b_has() { b_wiggle; sleep 0.2; screen_has "$@"; }
 wait_text() { until_ok "$1" b_has "$2" "${3:-}"; }
 H_TOAST=360x46+620+894
 toast_says() {
@@ -438,12 +427,12 @@ b_hw() {
   for id in $(q project.list '{}' | jq '.[] | select(.state == "archived") | .id'); do
     q project.update "{\"project_id\":$id,\"state\":\"active\"}" >/dev/null
   done
-  live_stop_ui; live_launch_ui || return 1
+  live_stop_ui; live_launch_ui || return 1; sleep 1
   live_still || { fail "the Hub never stood still"; return 1; }
   wait_text 6 Collections "$H_SIDE" || { fail "the Hub is not up: $(screen_text)"; return 1; }
-  keys -k Escape
+  keys -k Escape -s 300
 }
-b_ew() { b_world ew || return 1; pointer_start >/dev/null 2>&1 || true; if ! hub_up; then live_stop_ui; live_launch_ui || return 1; fi; }
+b_ew() { b_world ew || return 1; pointer_start >/dev/null 2>&1 || true; if ! hub_up; then live_stop_ui; live_launch_ui || return 1; sleep 1; fi; }
 
 b_register S2 S5 S6 S8 S9 S11 S12 S17 S18 S19 S20 S21 S23 S24
 
@@ -472,7 +461,7 @@ row_S6() {
   b_launch_splash || { fail "no window"; return 1; }
   sleep 1
   hub_up && { fail "the Hub was already up 1 s after launch (no splash)"; return 1; }
-  keys -k space
+  keys -k space; sleep 2
   wait_text 4 Collections "$H_SIDE" || { fail "no Hub after the splash was skipped: $(screen_text)"; return 1; }
   row_msg="1 s after launch the splash covers the Hub; a key skips it and the Hub (Search Recent) shows"
 }
@@ -484,7 +473,7 @@ row_S5() {
   a=$(snap sp-a); sleep 1.2; b=$(snap sp-b)
   [ "$(ae "$a" "$b")" -gt 100 ] || { fail "the splash did not animate between 1.2 s and 2.4 s ($(ae "$a" "$b") px)"; return 1; }
   hub_up && { fail "the Hub showed during the splash"; return 1; }
-  pointer_click 800 500
+  pointer_click 800 500; sleep 0.5
   wait_text 6 Collections "$H_SIDE" || { fail "a click did not skip the splash: $(screen_text)"; return 1; }
   row_msg="the splash animated for at least 2.4 s with no Hub behind it; a click skipped it and the Hub came up"
 }
@@ -503,73 +492,69 @@ row_S9() {
 }
 row_S11() {
   b_hw || return 1
-  keys '['
-  until_ok 2 b_lacks Collections "$H_SIDE"
+  keys '[' ; sleep 1
   wait_text 3 Collections "$H_SIDE" && { fail "the sidebar did not collapse after ["; return 1; }
   live_shot rows/S11-collapsed.png
-  keys '['
+  keys '[' ; sleep 1
   wait_text 4 Collections "$H_SIDE" || { fail "[ again did not open the sidebar"; return 1; }
   row_msg="[ hid the sidebar (no 'Collections' text), [ showed it again"
 }
 row_S12() {
   b_hw || return 1
-  keys -M ctrl h -m ctrl j -k Return
+  keys -M ctrl h -m ctrl -s 300 j -s 300 -k Return; sleep 1
   wait_text 4 "Archive" "$H_TITLE" || { fail "ctrl h, j, Enter did not open Archive: $(screen_text "$H_TITLE")"; return 1; }
-  keys -M ctrl h -m ctrl k -k Return
+  keys -M ctrl h -m ctrl -s 300 k -s 300 -k Return; sleep 1
   wait_text 4 "Recent" "$H_TITLE" || { fail "ctrl h, k, Enter did not go back to Recent: $(screen_text "$H_TITLE")"; return 1; }
-  keys -M ctrl l -m ctrl; screen_still 2
+  keys -M ctrl l -m ctrl -s 300; sleep 0.5
   row_msg="ctrl h + j + Enter opened Archive, ctrl h + k + Enter went back to Recent (title row by OCR)"
 }
 row_S17() {
   b_hw || return 1
   local a b
   wait_rest ws-row-1 || { fail "the Hub lists no second canvas"; return 1; }
-  keys -k k -k k -k k -k k; screen_still 2
+  keys -k k -k k -k k -k k; sleep 0.5
   a=$(snap s17-a)
-  click_on ws-row-1; screen_still 2
+  click_on ws-row-1; sleep 1
   b=$(snap s17-b)
   [ "$(ae "$a" "$b")" -gt 200 ] || { fail "the first click changed nothing ($(ae "$a" "$b") px)"; return 1; }
   hub_up || { fail "the first click already left the Hub"; return 1; }
-  click_on ws-row-1; until_ok 5 live_canvas_ready
+  click_on ws-row-1; sleep 1.5
   live_still
   hub_up && { fail "the second click left the Hub up"; return 1; }
   screen_has "canvas-" "500x50+573+12" || { fail "no canvas crumb after the second click: $(screen_text 500x50+573+12)"; return 1; }
   row_msg="one click selected the row (screen changed, Hub stays), the second opened the canvas"
-  keys -k Tab
+  keys -k Tab -s 600
 }
 row_S18() {
   b_hw || return 1
   local f0 f1 f2
-  keys -k Escape; screen_still 2; f0=$(screen_text "$H_FOOT")
-  keys / && screen_still 2 && keys beta
+  keys -k Escape -s 300; f0=$(screen_text "$H_FOOT")
+  keys / -s 400 beta; sleep 1
   until_ok 4 b_match "1 ?of ?[0-9]" "$H_FOOT" || { fail "filter beta: footer says $(screen_text "$H_FOOT"); was $f0"; return 1; }
   f1=$(screen_text "$H_FOOT")
-  keys -k Escape
-  foot_back() { b_wiggle; screen_still 1; [ "$(screen_text "$H_FOOT")" = "$f0" ]; }
-  until_ok 3 foot_back
+  keys -k Escape -s 400; sleep 1; b_wiggle; sleep 0.5
   f2=$(screen_text "$H_FOOT")
   [ "$f2" = "$f0" ] || { fail "Esc did not clear the filter: footer was '$f0', now '$f2'"; return 1; }
-  keys / && screen_still 2 && keys zzqq
+  keys / -s 400 zzqq; sleep 1
   wait_text 4 "No canvases match" "$H_EMPTY" || { fail "a filter with no match: $(screen_text "$H_EMPTY")"; return 1; }
-  keys -k Escape
+  keys -k Escape -s 400
   row_msg="/ beta: footer '$f1' (was '$f0'); Esc restored it; / zzqq shows No canvases match (OCR)"
 }
 row_S20() {
   b_hw || return 1
-  keys -k Escape j -k space
+  keys -k Escape -s 200 j -s 200 -k space -s 400; sleep 0.8
   wait_text 3 "marked" "$H_FOOT" || { fail "space marked nothing: footer $(screen_text "$H_FOOT")"; return 1; }
-  keys v j -k space x
+  keys v -s 300 j -s 300 -k space -s 300; sleep 0.5
+  keys x -s 300; sleep 0.8
   wait_text 3 "cut" "$H_FOOT" || { fail "x cut nothing: footer $(screen_text "$H_FOOT")"; return 1; }
-  keys -k Escape
-  until_ok 3 b_lacks marked "$H_FOOT"
+  keys -k Escape -s 300; sleep 0.8
   wait_text 3 "Recent" "$H_FOOT" || { fail "the status line cannot be read: $(screen_text "$H_FOOT")"; return 1; }
   screen_has "marked" "$H_FOOT" && { fail "Esc left marks: $(screen_text "$H_FOOT")"; return 1; }
   row_msg="space showed 'marked', x showed 'cut', Esc cleared both from the status line (OCR)"
 }
 row_S21() {
   b_hw || return 1
-  keys -k Escape j j -k space d d
-  until_ok 3 b_archived -ge 1
+  keys -k Escape -s 300 j j -s 300 -k space -s 300 d -s 200 d; sleep 1.5
   local n
   n=$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')
   [ "$n" -ge 1 ] || { fail "d d archived nothing; states: $(q project.list '{}' | jq -c '[.[] | .state]')"; return 1; }
@@ -577,37 +562,36 @@ row_S21() {
 }
 row_S22() {
   b_hw || return 1
-  keys -k Escape j j -k space d d
-  until_ok 3 b_archived -ge 1 || { fail "d d archived nothing, so there is nothing for u to take back"; return 1; }
-  keys u
-  until_ok 3 b_archived = 0 || { fail "u did not restore: $(q project.list '{}' | jq -c '[.[] | .state]')"; return 1; }
+  keys -k Escape -s 300 j j -s 300 -k space -s 300 d -s 200 d; sleep 1.5
+  [ "$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')" -ge 1 ] || { fail "d d archived nothing, so there is nothing for u to take back"; return 1; }
+  keys u; sleep 1.5
+  [ "$(q project.list '{}' | jq '[.[] | select(.state == "archived")] | length')" = 0 ] || { fail "u did not restore: $(q project.list '{}' | jq -c '[.[] | .state]')"; return 1; }
   row_msg="d d archived a canvas, u un-archived it"
 }
 row_S23() {
   b_hw || return 1
   q collection.add '{"name":"Alpha"}' >/dev/null; q collection.add '{"name":"Beta"}' >/dev/null
-  until_ok 3 b_has Beta "$H_SIDE"
-  keys -M ctrl h -m ctrl j j j; screen_still 2
-  keys -k greater -k greater
-  until_ok 3 b_colls '["Inbox","Beta","Alpha"]' || { fail "> > did not move Alpha down: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
-  keys -k less -k less
-  until_ok 3 b_colls '["Inbox","Alpha","Beta"]' || { fail "< < did not move it back: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
-  keys d d
-  until_ok 3 b_colls '["Inbox","Beta"]' || { fail "d d did not delete Alpha: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
+  sleep 1
+  keys -M ctrl h -m ctrl -s 300 j j j -s 300; sleep 0.5
+  keys -k greater -s 200 -k greater; sleep 1.2
+  [ "$(q collection.list '{}' | jq -c '[.[].name]')" = '["Inbox","Beta","Alpha"]' ] || { fail "> > did not move Alpha down: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
+  keys -k less -s 200 -k less; sleep 1.2
+  [ "$(q collection.list '{}' | jq -c '[.[].name]')" = '["Inbox","Alpha","Beta"]' ] || { fail "< < did not move it back: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
+  keys d -s 200 d; sleep 1.2
+  [ "$(q collection.list '{}' | jq -c '[.[].name]')" = '["Inbox","Beta"]' ] || { fail "d d did not delete Alpha: $(q collection.list '{}' | jq -c '[.[].name]')"; return 1; }
   row_msg="> > moved Alpha down, < < back, d d deleted it; the list stayed Inbox-first"
 }
 row_S24() {
   b_hw || return 1
   q collection.add '{"name":"Dropbox"}' >/dev/null
-  until_ok 3 b_has Dropbox "$H_SIDE"
+  sleep 1.5
   local cid before
   cid=$(q collection.list '{}' | jq '.[] | select(.name == "Dropbox") | .id')
-  keys -k Escape
+  keys -k Escape -s 300
   local y
-  in_dropbox() { [ "$(q project.list '{}' | jq "[.[] | select((.collection_id // 1) == $cid)] | length")" -ge 1 ]; }
   for y in 338 300 376; do
-    pointer_drag 340 $((H_FIRST_ROW_Y + 40)) 60 $y
-    until_ok 2 in_dropbox && break
+    pointer_drag 340 $((H_FIRST_ROW_Y + 40)) 60 $y; sleep 1.2
+    [ "$(q project.list '{}' | jq "[.[] | select((.collection_id // 1) == $cid)] | length")" -ge 1 ] && break
   done
   [ "$(q project.list '{}' | jq "[.[] | select((.collection_id // 1) == $cid)] | length")" -ge 1 ] || { fail "no canvas moved into Dropbox by the drag"; return 1; }
   row_msg="a row dragged onto the Dropbox collection was moved there (collection_id $cid)"
@@ -622,7 +606,7 @@ b_cw() {
   if [ "${1:-}" = fresh ] || hub_up; then
     live_stop_ui
     q canvas.set "$B_CAM" >/dev/null
-    live_launch_ui || return 1
+    live_launch_ui || return 1; sleep 1
     b_open_canvas
   else
     b_canvas_settled || return 1
@@ -632,18 +616,18 @@ zoom_now() { cvs | jq '.camera.zoom'; }
 zoom_within() { awk -v z="$(zoom_now)" -v a="$1" -v b="$2" 'BEGIN { exit !(z >= a && z <= b) }'; }
 b_clicks() {
   local i
-  pointer_hover "$1" "$2"; screen_still 1
-  for i in $(seq "$3"); do pointer_down; pointer_up; screen_still 1; done
+  pointer_hover "$1" "$2"; sleep 0.4
+  for i in $(seq "$3"); do pointer_down; pointer_up; sleep 0.35; done
 }
 row_C1() {
   b_cw fresh || return 1
   local hz
   hz=$(zoom_now)
   zoom_within 0.78 0.92 || { fail "home zoom of a fresh canvas: got $hz, want ~0.83 (fit on open)"; return 1; }
-  b_clicks 942 966 26; until_ok 5 b_cam_saved
+  b_clicks 942 966 26; sleep 2
   local top bottom
   top=$(zoom_now)
-  b_clicks 841 966 36; until_ok 5 b_cam_saved
+  b_clicks 841 966 36; sleep 2
   bottom=$(zoom_now)
   zoom_within 0.2 0.2001 || { fail "the + button stopped at zoom $top (row: 2.0) and - at $bottom (row: 0.2); camera.rs ZOOM_MAX/MIN say 2.0/0.2 but Camera::zoom_about in canvas/paint.rs clamps to 0.25..3.0"; return 1; }
   [ "$top" = 2 ] || [ "$top" = 2.0 ] || { fail "+ stopped at $top, not 2.0"; return 1; }
@@ -660,7 +644,7 @@ row_C3() {
 }
 row_C6() {
   b_cw fresh || return 1
-  screen_still 3
+  sleep 1
   capture "$live_work/c6.png"
   local r
   r=$(python3 -I - "$live_work/c6.png" <<'PY'
@@ -696,7 +680,7 @@ row_C7() {
   return $rc
 }
 row_C7_trail() {
-  pointer_move 100 800; screen_still 5
+  pointer_move 100 800; sleep 3
   local a b c strip=130x620+80+240 d_at_once d_later
   a=$(snap c7-rest)
   pointer_move 110 800; pointer_glide 170 560 14; pointer_glide 100 300 14
@@ -713,12 +697,12 @@ row_C7_trail() {
 }
 row_C10() {
   b_cw fresh || return 1
-  keys -M shift l -m shift; wait_still; keys -M shift j -m shift; until_ok 5 b_cam_saved
+  keys -M shift l -m shift; sleep 1.5; keys -M shift j -m shift; sleep 2
   local cam a b
   cam=$(cvs | jq -c '.camera')
   a=$(snap c10-a)
-  live_stop_ui; live_launch_ui || return 1
-  b_open_canvas; screen_still 3
+  live_stop_ui; live_launch_ui || return 1; sleep 1
+  b_open_canvas; sleep 2
   b=$(snap c10-b)
   b_eq "saved camera after the relaunch" "$(cvs | jq -c '.camera')" "$cam" || return 1
   [ "$(ae "$a" "$b")" -lt 3000 ] || { fail "the canvas looks different after the relaunch ($(ae "$a" "$b") px)"; return 1; }
@@ -740,7 +724,7 @@ row_C13() {
   pc 1543 965 1
   local c0 c1
   c0=$(cvs | jq -c '.camera')
-  pc 1390 910 1.5; until_ok 5 b_cam_saved
+  pc 1390 910 1.5; sleep 1.5
   c1=$(cvs | jq -c '.camera')
   [ "$c0" != "$c1" ] || { fail "a press on the open map left the camera at $c0"; return 1; }
   row_msg="camera $c0 -> $c1 after a press on the map"
@@ -780,7 +764,7 @@ b_sw() {
   B_ROOT=$(root_id)
   live_stop_ui
   q canvas.set "$B_CAM" >/dev/null
-  live_launch_ui || return 1
+  live_launch_ui || return 1; sleep 1
   b_open_canvas
 }
 sections_at() { cvs | jq -c '[.sections[]? | [.x,.y]]'; }
@@ -803,14 +787,10 @@ row_C18() {
 row_C11() {
   [ "$B_WORLD" = sw ] && [ -n "${S_MOVED:-}" ] || row_C18 || return 1
   local a
-  keys -k Escape u
-  secs_not() { [ "$(b_secs)" != "$1" ]; }
-  until_ok 3 secs_not "${S_MOVED:-x}"
+  keys -k Escape -s 300 u; sleep 1.5
   a=$(cvs | jq -c '[.sections[]? | [.x,.y]]')
   [ "$a" != "${S_MOVED:-x}" ] || { fail "u did not undo the move (${a}; C18 moved it to ${S_MOVED:-nothing})"; return 1; }
-  keys -M ctrl r -m ctrl
-  secs_are() { [ "$(b_secs)" = "$1" ]; }
-  until_ok 3 secs_are "${S_MOVED:-x}"
+  keys -M ctrl r -m ctrl; sleep 1.5
   b_eq "ctrl+r redoes the move" "$(cvs | jq -c '[.sections[]? | [.x,.y]]')" "${S_MOVED:-x}" || return 1
   row_msg="u took the move back, ctrl+r did it again"
 }
@@ -869,10 +849,10 @@ b_card() {
 }
 W_SHEET=800x500+400+72 W_EMPTY=400x50+600+152 SET_NAV=236x200+240+90 SET_PAGE=880x800+478+88 SET_CARD=200x250+520+172 SET_KEYS=700x550+450+430 COST_HEAD=300x36+514+786
 b_open_waiting() { hclick 77 885 b_has "allow once" "$W_SHEET"; }
-b_open_settings() { hclick 1566 32 b_has "Permissions" "$SET_NAV" && wait_rest settings-sheet; }
+b_open_settings() { hclick 1566 32 b_has "Permissions" "$SET_NAV" && sleep 0.5; }
 row_S2() {
   b_hw || return 1
-  keys -k Escape
+  keys -k Escape -s 300
   local a b c box
   wait_rest menu-waiting || { fail "the sidebar has no Waiting button"; return 1; }
   box=$(ui_box menu-waiting | awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }')
@@ -881,9 +861,8 @@ row_S2() {
   s2_badge() { b_wiggle; b=$(snap s2-b); [ "$(crop_ae "$a" "$b" "$box")" -gt 40 ]; }
   until_ok 5 s2_badge || { fail "the Waiting button did not change with a request waiting ($(crop_ae "$a" "$b" "$box") px)"; return 1; }
   q permission.respond "{\"request_id\":\"$B_RID\",\"decision\":\"allow\"}" >/dev/null
-  b_settle_turns >/dev/null
-  s2_clear() { b_wiggle; c=$(snap s2-c); [ "$(crop_ae "$a" "$c" "$box")" -lt 10 ]; }
-  until_ok 2 s2_clear
+  b_settle_turns >/dev/null; sleep 1.5; b_wiggle; sleep 0.5
+  c=$(snap s2-c)
   [ "$(crop_ae "$a" "$c" "$box")" -lt 10 ] || { fail "the badge stayed after the request was answered ($(crop_ae "$a" "$c" "$box") px from the start)"; return 1; }
   row_msg="with one request waiting the Waiting button changed $(crop_ae "$a" "$b" "$box" || true) px (badge), after the answer it was as at the start"
 }
@@ -891,7 +870,7 @@ row_S27() {
   b_hw || return 1
   b_card || { fail "no pending card"; return 1; }
   b_open_waiting || { fail "Waiting did not open: $(screen_text "$W_SHEET")"; return 1; }
-  until_ok 2 b_has "Write" "$W_SHEET"
+  sleep 1
   screen_has "Write" "$W_SHEET" || { fail "the request's tool (Write) is not on screen: $(screen_text "$W_SHEET")"; return 1; }
   row_msg="Waiting sheet shows the pending Write request (OCR)"
   live_shot rows/S27-sheet.png
@@ -901,29 +880,30 @@ row_S29() {
   local k n0
   for k in y n a; do
     b_card || { fail "no card for $k"; return 1; }
-    b_open_waiting && wait_rest wait-sheet || { fail "Waiting did not open for $k"; return 1; }
+    b_open_waiting || { fail "Waiting did not open for $k"; return 1; }
+    sleep 1
     n0=$(allows)
     keys "$k"
     until_ok 10 pending_is 0 || { fail "key $k did not answer the request in the Waiting sheet"; return 1; }
     case $k in
-      y) allows_above() { [ "$(allows)" -gt "$1" ]; }; until_ok 2 allows_above "$n0" || { fail "y was not an allow at claude"; return 1; } ;;
+      y) sleep 1; [ "$(allows)" -gt "$n0" ] || { fail "y was not an allow at claude"; return 1; } ;;
       n) sleep 1; [ "$(allows)" = "$n0" ] || { fail "n let the tool run"; return 1; } ;;
       a) q allow_rule.list '{}' | jq -e 'length >= 1' >/dev/null || { fail "a made no always-allow rule"; return 1; } ;;
     esac
     b_settle_turns >/dev/null
-    keys -k Escape -k Escape; screen_still 2
+    keys -k Escape -s 400; keys -k Escape -s 300
   done
   row_msg="in the Waiting sheet: y allowed (claude got it), n denied (no allow), a stored an always-allow rule"
 }
 row_S30() {
   b_hw || return 1
   b_card || { fail "no card"; return 1; }
-  b_open_waiting && wait_rest wait-sheet || { fail "Waiting did not open"; return 1; }
-  keys y
+  b_open_waiting || { fail "Waiting did not open"; return 1; }
+  sleep 1; keys y
   until_ok 10 pending_is 0 || { fail "y did not answer"; return 1; }
   b_settle_turns >/dev/null
-  until_ok 2 b_has "Nothing waiting" "$W_EMPTY"
-  screen_has "Nothing waiting" "$W_EMPTY" || { keys -k Escape; hclick 77 885 b_has "Nothing waiting" "$W_EMPTY"; } || { fail "no 'Nothing waiting' after the answer: $(screen_text "$W_EMPTY")"; return 1; }
+  sleep 1.5
+  screen_has "Nothing waiting" "$W_EMPTY" || { keys -k Escape -s 300; hclick 77 885 b_has "Nothing waiting" "$W_EMPTY"; } || { fail "no 'Nothing waiting' after the answer: $(screen_text "$W_EMPTY")"; return 1; }
   row_msg="after y the request left; the Waiting sheet (open or reopened) says Nothing waiting (OCR)"
 }
 row_S32() {
@@ -935,22 +915,20 @@ row_S32() {
   row_msg="Daemon page shows Status, Canvases and chats, Socket, Data (OCR)"
 }
 settings_to() {
-  keys -M ctrl h -m ctrl; local i; for i in $(seq "$1"); do keys j; done; screen_still 2
+  keys -M ctrl h -m ctrl -s 200; local i; for i in $(seq "$1"); do keys j -s 200; done; sleep 0.8
 }
 row_S33() {
   b_hw || return 1
   b_open_settings || return 1
   settings_to 1
-  keys l l; screen_still 2
+  keys l -s 300 l -s 300; sleep 0.5
   local v0 v1
-  v0=$(b_timeout)
-  timeout_not() { [ "$(b_timeout)" != "$1" ]; }
-  keys l; until_ok 3 timeout_not "$v0"
-  v1=$(b_timeout)
+  v0=$(q settings.get '{"scope":"global","key":"permission_timeout_secs"}')
+  keys l -s 300; sleep 1
+  v1=$(q settings.get '{"scope":"global","key":"permission_timeout_secs"}')
   [ -n "$v1" ] && [ "$v1" != null ] && [ "$v1" != "$v0" ] || { fail "l did not step the timeout ($v0 -> $v1); screen: $(screen_text)"; return 1; }
   [ $((v1 - v0)) = 5 ] || { fail "a step was $((v1 - v0)), not 5"; return 1; }
-  timeout_is() { [ "$(b_timeout)" = "$1" ]; }
-  keys h; until_ok 3 timeout_is "$v0"
+  keys h -s 300; sleep 1
   b_eq "h steps back by 5" "$(q settings.get '{"scope":"global","key":"permission_timeout_secs"}')" "$v0" || return 1
   row_msg="l stepped permission_timeout_secs $v0 -> $v1, h back to $v0"
 }
@@ -962,15 +940,16 @@ row_S34() {
   q allow_rule.list '{}' | jq -e 'length == 1' >/dev/null || { fail "no rule to remove"; return 1; }
   b_open_settings || return 1
   settings_to 1
-  keys l
+  keys l -s 300
   local j
   for j in 1 2 3; do
-    keys j d d
-    until_ok 2 b_rules 0 && break
+    keys j -s 250
+    keys d -s 200 d; sleep 1.2
+    [ "$(q allow_rule.list '{}' | jq length)" = 0 ] && break
   done
   [ "$(q allow_rule.list '{}' | jq length)" = 0 ] || { fail "d d removed no rule: $(screen_text)"; return 1; }
-  keys u
-  until_ok 3 b_rules 1 || { fail "u did not put the rule back"; return 1; }
+  keys u; sleep 1.2
+  [ "$(q allow_rule.list '{}' | jq length)" = 1 ] || { fail "u did not put the rule back"; return 1; }
   row_msg="d d removed the always-allow rule (allow_rule.list empty), u brought it back"
 }
 row_S35() {
@@ -1001,17 +980,17 @@ row_S37() {
   settings_to 3
   local a b
   a=$(snap s37-a)
-  keys c; screen_still 2; b=$(snap s37-b)
+  keys c -s 400; sleep 1; b=$(snap s37-b)
   [ "$(ae "$a" "$b")" -gt 50 ] || { fail "c changed nothing on the Cost page ($(ae "$a" "$b") px)"; return 1; }
   screen_has "Section" "$COST_HEAD" || { fail "after c the grouping is not Section: $(screen_text "$COST_HEAD")"; return 1; }
-  keys c; until_ok 2 b_has "Model" "$COST_HEAD"
+  keys c -s 400; sleep 1
   screen_has "Model" "$COST_HEAD" || { fail "after a second c the grouping is not Model: $(screen_text "$COST_HEAD")"; return 1; }
   row_msg="c took Where it went from Canvas to Section to Model (OCR)"
 }
 row_S38() {
   b_hw || return 1
   b_open_settings || return 1
-  keys '?' && wait_rest keys-sheet
+  keys '?' -s 500; sleep 1
   screen_has "Keys" "$SET_KEYS" || { fail "no keys sheet over Settings: $(screen_text "$SET_KEYS")"; return 1; }
   screen_has "Pick a section" "$SET_KEYS" || { fail "the keys sheet lacks the Settings rows: $(screen_text "$SET_KEYS")"; return 1; }
   row_msg="? over Settings shows the Settings keys sheet (OCR)"

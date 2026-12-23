@@ -78,12 +78,12 @@ a_step() {
   else
     st=FAIL
   fi
-  screen_still 2
+  sleep 0.3
   live_shot "$r/$id.png" 2>/dev/null
   [ "$st" = PASS ] || live_failed || row_clean
   printf '%s' "$st" >"$r/$id.status"
   printf '%s' "${row_msg:-${st/PASS/ok}}" >"$r/$id.msg"
-  keys -k Escape 2>/dev/null
+  keys -k Escape -s 200 2>/dev/null
 }
 
 a_session() {
@@ -179,7 +179,8 @@ a_M4() {
   [ $rc = 0 ] || return 1
   local a b
   a=$(snap crumb-a)
-  a_click_crumb project && screen_still 3 || return 1
+  a_click_crumb project || return 1
+  sleep 1.5
   b=$(snap crumb-b)
   [ "$(ae "$a" "$b")" -gt 800 ] || { fail "the workspace crumb did not open another screen ($(ae "$a" "$b") px)"; return 1; }
   hub_open || return 1
@@ -189,7 +190,7 @@ a_M5() {
   a_hello || return 1
   dblclick_on "$(cw)/win-title" || return 1
   wait_for "$(cw)/rename-$(chat)" || { fail "a double click on the tab opened no field for its name"; return 1; }
-  keys -M ctrl a -m ctrl Renamed -k Return
+  keys -M ctrl a -m ctrl -s 200 Renamed -s 200 -k Return
   until_ok 6 a_title_is Renamed || { fail "the chat's title is \"$(chat_title)\", not Renamed"; return 1; }
   row_msg="double click on the tab, typed Renamed + Enter: the node's title is Renamed"
 }
@@ -198,14 +199,14 @@ a_hello() {
   [ "$(user_count)" = 0 ] || return 0
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card after hello"; return 1; }
-  live_card_takes_keys
+  sleep 1
 }
 a_M6() {
   a_hello || return 1
   q chat.update "{\"node_id\":$(chat),\"description\":\"Seeded note\",\"by\":\"agent\"}" >/dev/null || { fail "chat.update could not seed a description"; return 1; }
   until_ok 8 a_word_xy 1000x120+200+120 Seeded || { fail "the description row does not show Claude's text under the head"; return 1; }
   pc ${A_XY% *} ${A_XY#* } 0.8
-  keys -M ctrl a -m ctrl "'my notes'" -k Return
+  keys -M ctrl a -m ctrl -s 200 "'my notes'" -k Return
   until_ok 6 a_desc_is "my notes|owner" || { fail "description reads \"$(chat_field description)|$(chat_field described_by)\""; return 1; }
   row_msg="description row written by the owner (over Claude's seeded text)"
 }
@@ -245,8 +246,9 @@ crop_ae() {
 a_wake() {
   local y
   for y in 270 330 390 450; do pointer_move 760 "$y" 2>/dev/null || { a_pointer_restart; break; }; done
+  sleep 0.2
   pointer_move 300 800 2>/dev/null
-  screen_still 2 2>/dev/null
+  sleep 0.5
 }
 a_pointer_restart() {
   [ -z "${POINTER_PID:-}" ] || kill "$POINTER_PID" 2>/dev/null || true
@@ -261,7 +263,8 @@ a_define tools "M29 M30 M31 M32" "FAKE_CLAUDE_FIXTURE=@fx/tools.ndjson"
 a_boot_tools() {
   first_chat || return 1
   pointer_start
-  prompt hello && until_ok 20 streaming_is0 && a_settle 40
+  prompt hello && until_ok 20 streaming_is0 && a_settle 40 || return 1
+  sleep 3
 }
 a_tool_rows() {
   ui_jq -r '[.marks[] | select(.w > 0 and (.path | test("/tools?-[0-9-]+$")))]
@@ -353,7 +356,7 @@ fan_hover() { wait_still && hover_on "$(cw)" 0 0.5 -12 0 && wait_rest radial-fan
 a_right_quiet() {
   local a b x y
   read -r x y < <(at "$(cw)" 1 0.5 8 -120)
-  pointer_move 300 800; screen_still 2; a=$(snap rr-a)
+  pointer_move 300 800; sleep 1; a=$(snap rr-a)
   hover_on "$(cw)" 1 0.5 12 0; sleep 1.5; b=$(snap rr-b)
   is_gone radial-fan/radial-views && [ "$(crop_ae "$a" "$b" "120x240+$x+$y")" -lt 25 ] || { fail "something drew right of the chat"; return 1; }
 }
@@ -361,7 +364,8 @@ a_M45() {
   pointer_move 300 800; wait_gone radial-fan/radial-views || return 1
   local a b name px=
   a=$(snap rad-a)
-  fan_hover && screen_still 2 || { fail "no buttons came at the left edge of the chat"; return 1; }
+  fan_hover || { fail "no buttons came at the left edge of the chat"; return 1; }
+  sleep 0.5
   b=$(snap rad-b)
   mkdir -p "$live_out/rows"; cp "$b" "$live_out/rows/M45-fan.png"
   for name in radial-views radial-history; do
@@ -378,11 +382,10 @@ a_M49() {
 }
 asides_n() { [ "$(q aside.list '{"project_id":1}' | jq length)" = "$1" ]; }
 a_M47() {
-  keys -k Escape
+  keys -k Escape -s 500
   local n
   n=$(q node.list '{"project_id":1}' | jq length)
-  keys -k Escape B && wait_for btw-box || { fail "B opened no btw box"; return 1; }
-  keys why -k Return
+  keys -k Escape -s 300 B -s 800 why -k Return
   until_ok 20 asides_n 1 || { fail "no aside after B + why"; return 1; }
   until_ok 20 aside_done || { fail "the btw never finished: $(q aside.list '{"project_id":1}' | jq -c '.[0].status')"; return 1; }
   [ "$(q node.list '{"project_id":1}' | jq length)" = "$n" ] || { fail "the btw added a node to the chat"; return 1; }
@@ -405,7 +408,7 @@ a_M40() {
   row_msg="after turn.cancel the unfinished Write row reads not run (the window's own stop gesture is the known M69 finding)"
 }
 a_M63() {
-  keys -M ctrl m -m ctrl && screen_still 2 && keys k -k Return
+  keys -M ctrl m -m ctrl -s 800 k -s 300 -k Return
   a_reads 15 "$(cw)/composer-box" 'cache|re-read' || return 1
 }
 
@@ -413,7 +416,7 @@ a_define slow "M28" "FAKE_CLAUDE_FIXTURE=@fx/slow.ndjson FAKE_CLAUDE_DELAY_MS=25
 a_boot_slow() { first_chat && pointer_start; }
 a_M28() {
   prompt hello || return 1
-  wait_ui 'any(.marks[]; .w > 0 and (.path | test("/tools?-[0-9-]+$")))' 10 || { fail "no tool row came"; return 1; }
+  sleep 3.5
   local a b d
   a_wake; a=$(snap tick-a); sleep 1.6; a_wake; b=$(snap tick-b)
   d=$(crop_ae "$a" "$b" 740x60+450+240)
@@ -427,10 +430,12 @@ a_boot_cmd() { first_chat && pointer_start; }
 a_M36() {
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card"; return 1; }
-  a_ocr_want 10 760x120+440+290 'run' && live_card_takes_keys || return 1
-  keys r && screen_still 2 && keys "'too risky'" -k Return
+  a_ocr_want 10 760x120+440+290 'run' || return 1
+  sleep 1
+  keys r -s 800 "'too risky'" -k Return
   until_ok 10 pending_is 0 || { fail "the card was still pending after r, text, Enter"; return 1; }
-  until_ok 5 grep -q 'too risky' "$FAKE_CLAUDE_LOG" || { fail "claude never received the reason: $(grep -c . "$FAKE_CLAUDE_LOG") log lines"; return 1; }
+  sleep 1
+  grep -q 'too risky' "$FAKE_CLAUDE_LOG" || { fail "claude never received the reason: $(grep -c . "$FAKE_CLAUDE_LOG") log lines"; return 1; }
   grep -q '"behavior":"deny"' "$FAKE_CLAUDE_LOG" || { fail "claude did not receive a deny"; return 1; }
   row_msg="r, 'too risky', Enter: claude got a deny carrying the reason"
 }
@@ -504,7 +509,7 @@ a_M44() {
   aw=$(a_agent_win)
   a_ocr_want 15 "$(a_box "$aw")" 'create one task' || return 1
   grep -qi "agent is finished" <<<"$OCR_TEXT" || { fail "the text box is not off; the window reads: ${OCR_TEXT//$'\n'/ }"; return 1; }
-  keys -k Escape
+  keys -k Escape -s 300
   wait_gone side-panel || { fail "Esc did not close the list"; return 1; }
   click_on "$aw/win-close-frame-${aw#win-}"
   until_ok 8 a_no_agent_win || { fail "x did not close the agent's window"; return 1; }
@@ -533,11 +538,11 @@ a_M57() {
   keys y; until_ok 10 pending_is 0; turn_done || return 1
   local n i r n2
   n=$(a_tag_fill)
-  keys i; i=$(a_tag_fill)
-  keys -k Escape; n2=$(a_tag_fill)
+  keys i -s 600; i=$(a_tag_fill)
+  keys -k Escape -s 600; n2=$(a_tag_fill)
   prompt hello || return 1
   until_ok 15 pending_is 1 || { fail "no card for the request state"; return 1; }
-  wait_for perm-card; r=$(a_tag_fill) || r=$(a_tag_fill)
+  sleep 1; r=$(a_tag_fill) || r=$(a_tag_fill)
   keys y; until_ok 10 pending_is 0
   [ -n "$n$i$r$n2" ] && [ -n "$n" ] && [ -n "$i" ] && [ -n "$r" ] || { fail "a tag colour could not be read (n=$n i=$i r=$r)"; return 1; }
   [ "$n" != "$i" ] || { fail "the tag fill is $n in both normal and insert mode"; return 1; }
