@@ -421,6 +421,19 @@ fn a_lost_click_is_said_only_if_it_was_not_done() {
         let not = m.status == "connection lost — not done: delete a branch";
         assert_eq!(not, !done, "{}", m.status);
     }
+    // A request that waits no more may have ended with the daemon, unanswered.
+    let mut m = model();
+    let answer = [Call::PermissionRespond {
+        request_id: "r".into(),
+        decision: Decision::Allow,
+        updated_input: None,
+        message: None,
+    }];
+    go_out(&mut m, 1, &answer);
+    breaks(&mut m, 1, &answer);
+    connect_again(&mut m);
+    m.on_response(&Call::EventsSubscribe { project_id: 1 }, Ok(json!([])));
+    assert_eq!(m.status, "connection lost — may not be done: your answer");
     // No list tells about these; they are said in one line.
     let mut m = model();
     let calls = [

@@ -18,6 +18,9 @@ use serde_json::json;
 
 const WAITS: &str = "not connected — it goes out when the daemon is back";
 
+/// The settings that go out again. None that lets a CLI do more may stand here.
+const SETTINGS: [&str; 2] = ["permission_timeout_secs", "model"];
+
 /// What a value is of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -131,7 +134,7 @@ fn sets(call: &Call) -> Vec<(Of, Value)> {
             .flat_map(|u| canvas(u.project_id, &u.collection_id, &u.state))
             .collect(),
         Call::SettingsSet { scope, key, value }
-            if scope == "global" && key != ON_TIMEOUT && MENU_SETTINGS.contains(&key.as_str()) =>
+            if scope == "global" && SETTINGS.contains(&key.as_str()) =>
         {
             vec![(Of::Setting(key.clone()), value.clone())]
         }
@@ -729,8 +732,11 @@ impl Model {
         for c in std::mem::take(&mut self.lost_clicks) {
             match &c.told_by {
                 Some(by) if by == call => {
-                    if !self.was_done(&c.call) {
-                        self.not_done(c.what, true);
+                    // A request that waits no more was answered, or it ended with the daemon.
+                    let unsure = matches!(c.call, Call::PermissionRespond { .. });
+                    let done = self.was_done(&c.call);
+                    if !done || unsure {
+                        self.not_done(c.what, !done);
                     }
                 }
                 None if matches!(call, Call::ProjectList {}) => self.not_done(c.what, false),
