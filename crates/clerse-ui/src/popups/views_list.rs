@@ -234,8 +234,6 @@ impl Workbench {
         let tiled = crate::views::window::window_of(l, v).filter(|_| tiled);
         l.dirty = true;
         if from.is_none_or(|from| !self.show_abroad(v, from, cx)) {
-            // Not `pick_view`: that starts from the section as drawn, without what `reveal`
-            // changed.
             if let Some(key) = tiled {
                 self.light_views(key);
             }
