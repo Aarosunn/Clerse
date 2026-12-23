@@ -100,7 +100,7 @@ fn run_turn(c: &mut Client, scenario: &str, node: &Value, prompt: &str) -> io::R
     }
 }
 
-pub const SCENARIOS: [&str; 8] = [
+const SCENARIOS: [&str; 8] = [
     "allow",
     "ask",
     "deny",

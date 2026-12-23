@@ -87,27 +87,9 @@ mod tests {
 
     fn agent_of(project_id: i64, reply: NodeId, task: NodeId) -> Agent {
         Agent {
-            id: 0,
-            project_id,
-            chat_id: 0,
-            parent_node_id: reply,
-            parent_agent_id: None,
-            tool_call_id: "t1".into(),
             child_node_id: Some(task),
             description: "Job".into(),
-            agent_type: None,
-            model: None,
-            account_id: None,
-            effort: None,
-            status: AgentStatus::Running,
-            stuck: None,
-            asks_folder: false,
-            tool_call_count: 0,
-            recent_tools: vec![],
-            steps: vec![],
-            answer: None,
-            started_at: 1,
-            ended_at: None,
+            ..Agent::started(project_id, reply, "t1", 1)
         }
     }
 

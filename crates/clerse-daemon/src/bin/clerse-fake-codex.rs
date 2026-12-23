@@ -44,9 +44,6 @@ fn main() {
         .unwrap_or_else(|| fail(2, "FAKE_CODEX_FIXTURE is not set"));
     let text = std::fs::read_to_string(path).expect("read FAKE_CODEX_FIXTURE");
     let mut steps = steps(&text);
-    let delay = (std::env::var("FAKE_CODEX_DELAY_MS").ok())
-        .and_then(|ms| ms.parse().ok())
-        .map(Duration::from_millis);
     let silent = std::env::var("FAKE_CODEX_SILENT").unwrap_or_default();
     let refuse = std::env::var("FAKE_CODEX_REFUSE").unwrap_or_default();
     let exit_on = std::env::var("FAKE_CODEX_EXIT_ON").unwrap_or_default();
@@ -58,9 +55,6 @@ fn main() {
     let mut out = damage::Damaged::new(std::io::stdout().lock());
     let mut write = |message: &Value| {
         note_terminals(message, &mut terminals.borrow_mut());
-        if let Some(delay) = delay {
-            std::thread::sleep(delay);
-        }
         if writeln!(out, "{message}")
             .and_then(|()| out.flush())
             .is_err()
