@@ -33,6 +33,8 @@ pub struct PermUpdate {
     pub outcome: PermissionOutcome,
     pub resolved_at: i64,
     pub message: Option<String>,
+    /// What the user answered a question, as the call's input keeps it (PROTOCOL.md, "Questions").
+    pub answers: Option<Value>,
 }
 
 /// The answer to one ask. No `Clone`, private fields and no constructor: only this module makes one,
@@ -97,9 +99,9 @@ pub(crate) struct Decided {
     pub update: Option<PermUpdate>,
     /// `None`: the CLI has taken the ask back.
     pub verdict: Option<Verdict>,
-    /// "Deny and stop": whichever turn has the session now stops instead of saying this no, unless
-    /// that ends an agent.
-    pub stop: bool,
+    /// "Deny and stop": this reply, which asked, stops instead of saying the no, unless that ends an
+    /// agent. A later one that has the session by now says it and goes on.
+    pub stop: Option<NodeId>,
     pub outlives: bool,
 }
 
@@ -465,6 +467,7 @@ pub(crate) fn on_request(
             outcome: PermissionOutcome::Allowed,
             resolved_at: now,
             message: None,
+            answers: None,
         });
         app.emit(
             project_id,
@@ -483,7 +486,7 @@ pub(crate) fn on_request(
         let _ = turn.send(Decided {
             update,
             verdict: Some(verdict),
-            stop: false,
+            stop: None,
             outlives: ask.outlives,
         });
         return;
@@ -610,6 +613,7 @@ fn refuse(
         outcome,
         resolved_at: now,
         message: None,
+        answers: None,
     });
     app.emit(
         project_id,
@@ -632,7 +636,7 @@ fn refuse(
     let _ = turn.send(Decided {
         update,
         verdict: Some(verdict),
-        stop: false,
+        stop: None,
         outlives: ask.outlives,
     });
 }
@@ -731,6 +735,9 @@ fn resolve(
                 .map(str::to_owned)
         })
         .flatten();
+    let answers = (updated_input.as_ref())
+        .filter(|_| allowed && p.req.kind == ToolKind::Question)
+        .and_then(|input| input.get("answers").filter(|a| a.is_object()).cloned());
     let say = match decision {
         Decision::Allow | Decision::AllowAlways => Say::Allow {
             input: updated_input,
@@ -759,6 +766,7 @@ fn resolve(
         outcome,
         resolved_at: now,
         message: message.clone(),
+        answers,
     });
     app.emit(
         p.req.project_id,
@@ -777,7 +785,7 @@ fn resolve(
     let decided = Decided {
         update,
         verdict: Some(verdict),
-        stop,
+        stop: stop.then_some(p.node_id),
         outlives: p.outlives,
     };
     if let Err(SendError(lost)) = p.turn.send(decided)
@@ -869,11 +877,12 @@ pub(crate) fn withdraw(app: &App, ask: AskId) {
         outcome: PermissionOutcome::Cancelled,
         resolved_at: now_ms(),
         message: None,
+        answers: None,
     });
     let _ = p.turn.send(Decided {
         update,
         verdict: None,
-        stop: false,
+        stop: None,
         outlives: p.outlives,
     });
     tell_cancelled(app, p.req, "no longer asked");
@@ -906,6 +915,7 @@ fn not_said(
         outcome,
         resolved_at: now,
         message: None,
+        answers: None,
     })
 }
 

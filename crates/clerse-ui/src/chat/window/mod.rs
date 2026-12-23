@@ -310,6 +310,8 @@ pub struct ThreadWindow {
     /// Finished turns, by the item they are drawn under.
     pub turn_times: Vec<TurnTime>,
     pub queue: Vec<String>,
+    /// All of `queue` waits for the answer about the folder: "Remove" is not offered.
+    pub queue_stays: bool,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
     pill: bar::PillBar,
@@ -585,6 +587,7 @@ impl ThreadWindow {
             picked: None,
             turn_times: vec![],
             queue: vec![],
+            queue_stays: false,
             on_event,
             scroll: ScrollHandle::new(),
             pill: Default::default(),

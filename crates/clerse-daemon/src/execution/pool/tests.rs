@@ -563,6 +563,73 @@ async fn agents_that_do_not_stop_end_with_their_process() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_process_told_to_stop_takes_no_turn_until_that_is_over() {
+    let (_dir, app) = app(&[]);
+    let auto = setup(PermissionMode::Auto);
+    let (head, tip) = chat(&app);
+    let (mut session, mut script) = script::session(1);
+    session.agents_open = true;
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: head,
+        setup: auto.clone(),
+    };
+    park(&app, whose, live(&app, session));
+    Pool::stop_agents(&app, head).unwrap();
+    let next = Pool::take_wait(&app, tip, Some(head), &auto).await;
+    assert!(next.is_none(), "the next message starts a process");
+    until(|| !script.open()).await;
+    assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+
+    let (head, tip) = chat(&app);
+    let mut script = parked(&app, tip, 2);
+    app.store.refuse_replies();
+    script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+    tokio::time::sleep(STORE_AGAIN / 2).await;
+    Pool::stop_agents(&app, head).unwrap();
+    assert!(Pool::take(&app, tip, true, &auto).await.is_none());
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+    assert!(Pool::take(&app, tip, true, &auto).await.is_none());
+    script.says.send(turn_end()).unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(Pool::take(&app, tip, true, &auto).await.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_while_a_reply_settles_reaches_its_agents_before_the_next_message() {
+    let (_dir, app) = app(&[]);
+    let auto = setup(PermissionMode::Auto);
+    let _another = Pool::settling(&app, 99);
+    for agents_open in [true, false] {
+        let (head, tip) = chat(&app);
+        let settling = Pool::settling(&app, tip);
+        Pool::stop_agents(&app, head).unwrap();
+        let next = {
+            let (app, auto) = (app.clone(), auto.clone());
+            let taken = async move { Pool::take_wait(&app, tip, Some(head), &auto).await };
+            tokio::spawn(async move { taken.await.is_some() })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let (mut session, mut script) = script::session(1);
+        session.agents_open = agents_open;
+        let whose = Parked {
+            tip,
+            project_id: 1,
+            chat_root: head,
+            setup: auto.clone(),
+        };
+        park(&app, whose, live(&app, session));
+        drop(settling);
+        assert_eq!(next.await.unwrap(), !agents_open);
+        until(|| !script.open()).await;
+        let heard = script.stdin.try_recv().ok();
+        assert_eq!(heard.as_deref(), agents_open.then_some("interrupt"));
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stop_says_when_it_cannot_tell_whose_agents_run_and_stops_those_it_knows() {
     let (dir, app) = app(&[]);
     let mut scripts = vec![];

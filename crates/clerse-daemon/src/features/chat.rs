@@ -208,7 +208,7 @@ pub async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcError> {
             let mut running = app.busy_windows(&ids);
             for n in under.iter().filter(|n| n.status == NodeStatus::Streaming) {
                 let head = mode::window_head(&app.store, n.id)?;
-                if app.is_window_busy(head) {
+                if app.is_window_busy(head)? {
                     running.push(head);
                 }
             }

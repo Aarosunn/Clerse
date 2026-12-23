@@ -28,6 +28,9 @@ pub(crate) enum DriverEvent {
     Compaction(Compacting),
     /// Tokens in the context window after the last call to the model.
     Filled(u64),
+    /// The model writes the input of this call, of which `input` has what could be read. `None`:
+    /// that call does not come. [`Self::ToolStart`] and the turn's end are the end of it too.
+    ToolComing(Option<ToolStart>),
     ToolStart(ToolStart),
     /// [`Self::ToolEnd`] has what is kept of it.
     ToolOutput {

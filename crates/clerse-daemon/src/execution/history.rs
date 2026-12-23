@@ -458,25 +458,23 @@ fn asked(t: &ToolCall) -> Option<String> {
     (!told.is_empty()).then(|| format!("asked the user: {}", told.join("; ")))
 }
 
-/// In the input when it was kept there, else in a result that reads `"<question>"="<answer>"`
-/// (recorded: `ask.ndjson`).
+/// In the input. A call stored before 2026-12-23 can have it only in the result, which reads
+/// `"<question>"="<answer>"` (recorded: `ask.ndjson`).
 fn answer<'a>(t: &'a ToolCall, question: &str) -> Option<Cow<'a, str>> {
-    let kept = match t.input.get("answers").and_then(|a| a.get(question)) {
-        Some(Value::String(said)) => Some(Cow::Borrowed(&said[..])),
+    let Some(kept) = t.input.get("answers").filter(|a| a.is_object()) else {
+        let told = t.result.as_deref()?;
+        let (_, after) = told.split_once(&format!("\"{question}\"=\""))?;
+        return after.split('"').next().map(Cow::Borrowed);
+    };
+    match kept.get(question)? {
+        Value::String(said) => Some(Cow::Borrowed(said)),
         // Of several each stands in quotes: a label can hold a comma.
-        Some(Value::Array(all)) if !all.is_empty() => {
+        Value::Array(all) if !all.is_empty() => {
             let all: Vec<_> = all.iter().map(Value::to_string).collect();
             Some(Cow::Owned(all.join(", ")))
         }
         _ => None,
-    };
-    kept.or_else(|| {
-        let (_, after) = t
-            .result
-            .as_deref()?
-            .split_once(&format!("\"{question}\"=\""))?;
-        after.split('"').next().map(Cow::Borrowed)
-    })
+    }
 }
 
 fn kind_word(a: &AttachmentRef) -> &'static str {

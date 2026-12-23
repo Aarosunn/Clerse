@@ -35,6 +35,7 @@ impl Turn {
                     });
                 }
             }
+            DriverEvent::ToolComing(tool) => reply::coming(&self.app, &mut self.node, tool),
             DriverEvent::ToolStart(tool) => self.tool_start(tool),
             DriverEvent::ToolOutput { id, text } => self.emit(Event::ToolOutput {
                 node_id: self.node.id,

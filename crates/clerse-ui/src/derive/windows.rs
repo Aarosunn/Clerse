@@ -3,6 +3,7 @@
 use super::*;
 use clerse_protocol::{AccountId, Agent, Shell};
 use clerse_theme::components::Attempts;
+use std::borrow::Cow;
 use std::cell::OnceCell;
 
 pub(super) fn view_window(
@@ -642,6 +643,18 @@ fn now_on(ctx: &Ctx, n: &Node, next: Option<&Node>) -> Option<String> {
     (!says.is_empty()).then(|| says.join(" \u{b7} "))
 }
 
+/// `n` with the call it still writes as its last one, so that this stands where the whole one will.
+/// Task calls have no row.
+fn with_coming(n: &Node) -> Cow<'_, Node> {
+    let coming = n.content.coming.as_deref();
+    let Some(call) = coming.filter(|t| !is_task_tool(&t.name)) else {
+        return Cow::Borrowed(n);
+    };
+    let mut n = n.clone();
+    n.content.tools.push(call.clone());
+    Cow::Owned(n)
+}
+
 pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &Left) -> Vec<Item> {
     let model = ctx.model;
     let streaming = n.status == NodeStatus::Streaming;
@@ -649,7 +662,8 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
         .filter(|e| !e.is_empty() && !ctx.ui.reply_show_orig.contains(&n.id));
     let whole = n.content.hidden || ctx.ui.reply_editing == Some(n.id);
     let instead = edit.or(whole.then_some(n.content.text.as_str()));
-    let pieces = reply_pieces(&n.content, instead);
+    let drawn = with_coming(n);
+    let pieces = reply_pieces(&drawn.content, instead);
     let mut attachments: Vec<Attachment> = (n.content.tools.iter())
         .filter_map(|t| attach_kind(t.kind))
         .map(|kind| Attachment {
@@ -680,7 +694,7 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
     let shells = ctx.shells.get(&n.id).map_or(&[][..], Vec::as_slice);
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
-        n,
+        &drawn,
         model.current_project().map_or("", |p| &p.path),
         said,
         ctx.ui,
@@ -958,7 +972,8 @@ pub(super) fn tab_status(nodes: &[&Node], waiting: bool, clock: &Clock) -> TabSt
         if (n.content.compactions.last()).is_some_and(|c| compacting(c, n)) {
             return TabStatus::Compacting;
         }
-        return match n.content.tools.last() {
+        let coming = n.content.coming.as_deref();
+        return match coming.or(n.content.tools.last()) {
             None if n.content.text.is_empty() => TabStatus::Thinking,
             Some(t) if t.result.is_none() => match t.kind {
                 ToolKind::Read | ToolKind::Search => TabStatus::Reading,

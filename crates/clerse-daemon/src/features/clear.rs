@@ -38,7 +38,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
 
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, node_id)?;
-    if app.is_window_busy(head) {
+    if app.is_window_busy(head)? {
         return Err(RpcError::new(
             ErrorCode::Busy,
             "cannot clear while a turn is running in this window",

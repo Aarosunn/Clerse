@@ -120,7 +120,13 @@ fn not_now_gives_back_what_waits_in_that_window_only() {
         options: Default::default(),
     };
     refuse(&mut m, &edit);
+    let waits = |m: &Model, at| m.folder_waits(|n| n == at);
+    assert_eq!(
+        [2, 3, 4].map(|n| waits(&m, n)),
+        [["go"], ["edited"], ["other"]]
+    );
     assert!(m.folder_not_now(|n| n == 2));
+    assert!(waits(&m, 2).is_empty());
     assert_eq!(m.returned, [(2, "go".into())]);
     assert!(!m.folder_not_now(|n| n == 2));
     m.select(Some(3));

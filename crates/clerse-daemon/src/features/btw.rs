@@ -602,6 +602,7 @@ impl Attempt<'_> {
                 DriverEvent::Woken(_) => held.next_turn(),
                 DriverEvent::OwnTurn { cost } => held.add_cost(cost),
                 DriverEvent::Thinking(_)
+                | DriverEvent::ToolComing(_)
                 | DriverEvent::Compaction(_)
                 | DriverEvent::Filled(_)
                 | DriverEvent::Agent(_)

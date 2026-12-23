@@ -115,6 +115,8 @@ fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestA
     assert_eq!(active(&wb, cx), ["old"]);
     let said = status(&wb, cx);
     assert!(said.starts_with("nothing answered: that chat"), "{said}");
+    let whose = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status_scope());
+    assert_eq!(whose, Some(2), "not the line of the next chat selected");
     for _ in 0..3 {
         cx.simulate_keystrokes("y");
         cx.executor().advance_clock(Duration::from_millis(400));
