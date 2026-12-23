@@ -1,12 +1,14 @@
 //! What the process knows of its threads: their turns, commands and open asks.
 
 use super::super::wire::{
-    FileChange, Item, RateLimits, RequestId, ServerRequest, Status, ThreadEvent, Turn, same_turn,
+    Answer, FileChange, Item, RateLimits, RequestId, ServerRequest, Status, ThreadEvent, Turn,
+    same_turn,
 };
 use super::Routed;
 use crate::drivers::rpc::AskNumber;
 use crate::drivers::rpc::inbox::Slot;
-use serde_json::Value;
+use crate::drivers::rpc::link::Error;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tokio::sync::oneshot;
 
@@ -94,6 +96,42 @@ impl State {
             .filter(|(_, ask)| !ask.answered)
             .map(|(_, ask)| ask.id)
             .collect()
+    }
+
+    /// What to send for `answer` to `ask`, if that is open in the opened thread `root` and can be
+    /// answered so now. After a Stop only a no can.
+    pub(super) fn answer(
+        &self,
+        root: &str,
+        ask: AskNumber,
+        answer: &Answer,
+    ) -> Result<Value, Error> {
+        let open = self.asks.get(&ask);
+        let open = open.filter(|o| o.root == root && !o.answered);
+        let stopped = |of: &str| self.turns.get(of).is_some_and(|turn| turn.stopped);
+        let late = |o: &OpenAsk| stopped(&o.from) || stopped(&o.root);
+        let open = open.filter(|o| *answer == Answer::Deny || !late(o));
+        let open = open.ok_or(Error::AskGone)?;
+        let over = |item| edit(&self.turns, &open.from, item).is_none();
+        if *answer == Answer::Allow && open.edit().is_some_and(over) {
+            return Err(Error::WrongAnswer);
+        }
+        let result = open.request.result(answer).ok_or(Error::WrongAnswer)?;
+        Ok(json!({ "id": open.id, "result": result }))
+    }
+
+    /// The same, for what is sent now: no other answer to it counts any more.
+    pub(super) fn take_answer(
+        &mut self,
+        root: &str,
+        ask: AskNumber,
+        answer: &Answer,
+    ) -> Result<Value, Error> {
+        let line = self.answer(root, ask, answer)?;
+        if let Some(open) = self.asks.get_mut(&ask) {
+            open.answered = true;
+        }
+        Ok(line)
     }
 
     /// The thread whose owner gets the messages of `thread_id`.
