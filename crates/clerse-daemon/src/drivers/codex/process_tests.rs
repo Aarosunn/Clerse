@@ -15,7 +15,8 @@ use tokio::time::timeout;
 const LIMIT: Duration = Duration::from_secs(20);
 const NEW: Open = Open::New { ephemeral: false };
 
-/// Cargo names it only to the integration tests of this package.
+/// Cargo names it only to the integration tests of this package:
+/// https://doc.rust-lang.org/cargo/reference/environment-variables.html#environment-variables-cargo-sets-for-crates
 fn fake_codex() -> PathBuf {
     let test = std::env::current_exe().unwrap();
     let mut places = test.ancestors().map(|d| d.join("clerse-fake-codex"));
@@ -157,7 +158,6 @@ async fn turns_asks_and_answers_go_through_a_process() {
     assert!(log.ends_with("exit\n"), "it was not killed: {log}");
 }
 
-/// Runs itself again with keys in the environment, which a test cannot set for itself.
 #[tokio::test]
 async fn keys_in_our_environment_do_not_reach_codex() {
     let keys = [
@@ -210,7 +210,6 @@ async fn an_ask_waits_for_the_user_however_long() {
         .await
         .unwrap();
     while !matches!(next(&mut session).await, Event::Ask(_)) {}
-    // Longer than every limit: nothing answers in the user's place.
     let quiet = timeout(Duration::from_millis(700), session.next()).await;
     assert!(quiet.is_err(), "{quiet:?}");
     assert!(!fake.log().contains("\"decision\""));
@@ -524,7 +523,7 @@ async fn a_crash_ends_the_command_that_ran() {
     let turn = say(&opened.thread_id);
     connection.start_turn(&turn).await.unwrap();
     while !matches!(next(&mut session).await, Event::ToolStart(_)) {}
-    tokio::time::sleep(Duration::from_millis(500)).await; // the first look is after 0.1 s
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let codex = connection.pid().unwrap().to_string();
     let kill = std::process::Command::new("kill")
         .args(["-9", &codex])
@@ -648,7 +647,6 @@ async fn the_version_and_a_missing_binary() {
     assert!(matches!(opened.err(), Some(Error::Spawn(_))));
 }
 
-/// The process is gone (or a zombie waiting to be reaped).
 async fn gone(pid: u32) {
     let stat = format!("/proc/{pid}/stat");
     let until = Instant::now() + LIMIT;
