@@ -1,7 +1,22 @@
 use super::*;
+use clerse_protocol::CLAUDE_TERMINAL_ONLY;
 
 fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
-    super::slash_rows(commands, Driver::Claude, "Claude")
+    super::slash_rows(&as_the_daemon_sends(commands), Driver::Claude, "Claude")
+}
+
+fn as_the_daemon_sends(commands: &[SlashCommand]) -> Vec<SlashCommand> {
+    let needs_terminal = |c: &&SlashCommand| CLAUDE_TERMINAL_ONLY.contains(&c.name.as_str());
+    let mut out: Vec<_> = (commands.iter())
+        .filter(|c| c.terminal_only || !needs_terminal(c))
+        .cloned()
+        .collect();
+    for name in CLAUDE_TERMINAL_ONLY {
+        if !out.iter().any(|c| c.name == name) {
+            out.push(SlashCommand::terminal_only(name));
+        }
+    }
+    out
 }
 
 fn cmd(name: &str) -> SlashCommand {
@@ -64,7 +79,7 @@ fn before_any_process_the_list_is_clear_compact_the_shortcuts_then_terminal_only
     let rows = slash_rows(&[]);
     let mut want = vec!["clear", "compact"];
     want.extend(NATIVES);
-    want.extend(TERMINAL_ONLY);
+    want.extend(CLAUDE_TERMINAL_ONLY);
     assert_eq!(names(&rows), want);
     assert_eq!(rows[1].note, "sent to Claude");
     assert_eq!(rows[5].note, "opens Settings › Usage");
@@ -99,7 +114,7 @@ fn the_chats_commands_go_between_compact_and_the_shortcuts_each_name_once() {
     let mut want = vec!["clear", "compact", "simplify", "verify"];
     want.extend(NATIVES);
     want.push("focus");
-    want.extend(TERMINAL_ONLY);
+    want.extend(CLAUDE_TERMINAL_ONLY);
     assert_eq!(names(&rows), want, "/cost absent, natives and config once");
     assert_eq!(rows[1].note, "Clear history but keep a summary");
     assert_eq!(rows[2].note, "Review changed code");

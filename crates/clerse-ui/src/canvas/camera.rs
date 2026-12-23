@@ -292,7 +292,7 @@ pub enum Ease {
 impl Ease {
     pub fn at(self, t: f32) -> f32 {
         match self {
-            Ease::Standard => clerse_theme::motion::ease(t),
+            Ease::Standard => clerse_theme::motion::ease_out_quint(t),
             Ease::Cubic => clerse_theme::motion::ease_out_cubic(t),
             Ease::Glide => clerse_theme::motion::ease_glide(t),
         }

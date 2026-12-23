@@ -85,6 +85,10 @@ impl Book {
         }
     }
 
+    pub fn of_reply(&self, node: NodeId) -> Option<&Agent> {
+        (self.chats.values().flatten()).find(|a| a.reply_node_id == Some(node))
+    }
+
     pub fn any_running_of(&self, node: NodeId) -> bool {
         (self.chats.values().flatten())
             .any(|a| a.parent_node_id == node && a.status == AgentStatus::Running)
@@ -110,6 +114,7 @@ pub(crate) mod tests {
             parent_agent_id: None,
             tool_call_id: id.into(),
             child_node_id: None,
+            reply_node_id: None,
             description: format!("task {id}"),
             agent_type: None,
             model: Some("claude-haiku".into()),

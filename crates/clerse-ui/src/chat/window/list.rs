@@ -517,6 +517,7 @@ impl ThreadWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::window::RowKind;
     use clerse_theme::components::Block;
 
     const BASIS: Basis = Basis {
@@ -534,7 +535,7 @@ mod tests {
 
     #[test]
     fn the_blocks_left_out_of_a_long_reply_count_as_blanks() {
-        let key: RowId = (1, 0, 0);
+        let key: RowId = RowId::new(1, RowKind::User, 0);
         let blocks = vec![Block::Paragraph(vec![]); 100];
         let mut list = ThreadList::default();
         list.heights.update(BASIS, &[key], |_| false, |_| 50.);

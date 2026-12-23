@@ -53,6 +53,10 @@ pub fn linear(t: f32) -> f32 {
     t.clamp(0., 1.)
 }
 
+pub fn ease_out_quint(t: f32) -> f32 {
+    1. - (1. - t.clamp(0., 1.)).powi(5)
+}
+
 pub fn ease_out_cubic(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(3)
 }

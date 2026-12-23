@@ -1,34 +1,63 @@
 use super::*;
 use crate::state::IdMap;
 
-pub type RowId = (i64, u8, usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RowId {
+    pub node: i64,
+    pub kind: RowKind,
+    pub n: usize,
+}
 
-pub(super) fn element_id((node, kind, n): RowId) -> gpui::ElementId {
-    let name = (node as u64) << 24 | u64::from(kind) << 20 | n as u64;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum RowKind {
+    User = 0,
+    Reply = 1,
+    Tools = 2,
+    Output = 3,
+    Permission = 4,
+    Question = 5,
+    Other = 6,
+}
+
+impl RowId {
+    pub const fn new(node: i64, kind: RowKind, n: usize) -> Self {
+        RowId { node, kind, n }
+    }
+}
+
+impl std::fmt::Display for RowId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}-{}-{}", self.node, self.kind as u8, self.n)
+    }
+}
+
+pub(super) fn element_id(row: RowId) -> gpui::ElementId {
+    let name = (row.node as u64) << 24 | u64::from(row.kind as u8) << 20 | row.n as u64;
     gpui::ElementId::NamedInteger("msg".into(), name)
 }
 
 pub(crate) fn row_ids(items: &[Item], nodes: &[Option<clerse_protocol::NodeId>]) -> Vec<RowId> {
-    let mut seen: IdMap<(i64, u8), usize> = IdMap::default();
+    let mut seen: IdMap<(i64, RowKind), usize> = IdMap::default();
     items
         .iter()
         .enumerate()
         .map(|(i, it)| {
             if let Item::Output { n, .. } = it {
-                return (*n as i64, 3, 0);
+                return RowId::new(*n as i64, RowKind::Output, 0);
             }
             let node = nodes.get(i).copied().flatten().unwrap_or(-(i as i64) - 1);
-            let tag = match it {
-                Item::User { .. } => 0,
-                Item::Assistant { .. } => 1,
-                Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => 2,
-                Item::Permission(_) => 4,
-                Item::Question { .. } => 5,
-                _ => 6,
+            let kind = match it {
+                Item::User { .. } => RowKind::User,
+                Item::Assistant { .. } => RowKind::Reply,
+                Item::Tool(_) | Item::ToolGroup(_) | Item::ToolsFolded(_) => RowKind::Tools,
+                Item::Permission(_) => RowKind::Permission,
+                Item::Question { .. } => RowKind::Question,
+                _ => RowKind::Other,
             };
-            let n = seen.entry((node, tag)).or_default();
+            let n = seen.entry((node, kind)).or_default();
             *n += 1;
-            (node, tag, *n - 1)
+            RowId::new(node, kind, *n - 1)
         })
         .collect()
 }
@@ -203,6 +232,21 @@ mod tests {
         anchored: &[],
         closed: &[],
     };
+
+    #[test]
+    fn a_row_keeps_the_element_id_it_had_as_a_tuple() {
+        let id = element_id(RowId::new(3, RowKind::Reply, 2));
+        let want = gpui::ElementId::NamedInteger("msg".into(), 3 << 24 | 1 << 20 | 2);
+        assert_eq!(id, want);
+        let output = row_ids(
+            &[Item::Output {
+                n: 9,
+                line: "".into(),
+            }],
+            &[],
+        );
+        assert_eq!(output, [RowId::new(9, RowKind::Output, 0)]);
+    }
 
     #[test]
     fn ids_survive_folding_tool_lines() {

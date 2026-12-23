@@ -3,9 +3,8 @@ use crate::motion;
 use crate::shapes::{self, Outline};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window, canvas,
-    div, point, size,
+    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Point, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, size,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -219,7 +218,7 @@ fn bulge(
         .bottom_0()
         .w(u(w + 2. * SUGGEST_JOIN))
         .h(u(h))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .keeps_press()
         .child(shape)
         .child(body);
     let clip = div()

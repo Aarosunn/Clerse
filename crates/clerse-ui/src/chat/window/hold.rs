@@ -47,7 +47,7 @@ pub(super) fn unfolds(old: &Body, new: &Body) -> bool {
 pub(super) fn length(change: Change, n: usize) -> Duration {
     match change {
         Change::Clear => motion::dur(ClearSchedule::new(n, false).out_total_ms(false)),
-        Change::Fold => motion::dur(motion::FOLD_MS),
+        Change::Fold => motion::dur(motion::TOOL_FOLD.ms),
     }
 }
 
@@ -266,12 +266,14 @@ impl ThreadWindow {
                 gpui::ElementId::Name(format!("{what}-{}-{}-{i}", self.win.id, h.serial).into())
             };
             return match h.change {
-                Change::Clear => motion::animate_delayed(
+                Change::Clear => motion::play(
                     div().relative().child(el),
                     id("clear-out"),
-                    i.min(motion::CLEAR_STAGGER_MAX) as u64 * motion::CLEAR_STAGGER_MS,
-                    motion::CLEAR_FADE_MS,
-                    motion::ease_in_out,
+                    motion::Motion {
+                        delay_ms: i.min(motion::CLEAR_STAGGER_MAX) as u64
+                            * motion::CLEAR_STAGGER_MS,
+                        ..motion::CLEAR_OUT
+                    },
                     |d, e| d.top(u(-CLEAR_LIFT * e)).opacity(1. - e),
                 ),
                 Change::Fold if finished_tool(it) => {
@@ -281,11 +283,10 @@ impl ThreadWindow {
                         .get(i)
                         .and_then(|k| h.heights.get(k))
                         .copied();
-                    motion::animate_eased(
+                    motion::play(
                         div().overflow_hidden().child(el),
                         id("fold"),
-                        motion::dur(motion::FOLD_MS),
-                        motion::ease_in_out,
+                        motion::TOOL_FOLD,
                         move |d, e| {
                             let d = d.opacity(1. - e);
                             match was {
@@ -301,7 +302,7 @@ impl ThreadWindow {
         match self.unfolded {
             Some((serial, at))
                 if finished_tool(it)
-                    && motion::since(at) < Duration::from_millis(motion::UNFOLD_MS + 80) =>
+                    && motion::since(at) < Duration::from_millis(motion::TOOL_UNFOLD.ms + 80) =>
             {
                 let line = if big { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE };
                 let rows = match it {
@@ -309,11 +310,10 @@ impl ThreadWindow {
                     _ => 1,
                 };
                 let natural = rows as f32 * line * TOOL_LINE_EM;
-                motion::animate_eased(
+                motion::play(
                     div().overflow_hidden().child(el),
                     gpui::ElementId::Name(format!("unfold-{}-{serial}-{i}", self.win.id).into()),
-                    motion::dur(motion::UNFOLD_MS),
-                    motion::ease_lift,
+                    motion::TOOL_UNFOLD,
                     move |d, e| {
                         if e >= 1. {
                             d
@@ -330,7 +330,7 @@ impl ThreadWindow {
     pub(super) fn holding(&self) -> bool {
         self.hold.is_some()
             || self.unfolded.is_some_and(|(_, at)| {
-                motion::since(at) < Duration::from_millis(motion::UNFOLD_MS + 80)
+                motion::since(at) < Duration::from_millis(motion::TOOL_UNFOLD.ms + 80)
             })
             || self.cut_label().is_some()
             || self.since_clear(self.now).is_some()

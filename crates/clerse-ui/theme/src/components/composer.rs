@@ -96,14 +96,64 @@ pub struct FullComposer {
     pub turn: bool,
     pub agents: usize,
     pub quiet: bool,
-    pub status: Option<(SharedString, bool)>,
+    pub status: Option<ComposerStatus>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct ComposerStatus {
+    pub words: SharedString,
+    pub error: bool,
+}
+
+#[derive(IntoElement)]
+pub struct CompactComposer {
+    text_area: AnyElement,
+    large: bool,
+}
+
+pub fn compact_composer(text_area: impl IntoElement) -> CompactComposer {
+    CompactComposer {
+        text_area: text_area.into_any_element(),
+        large: false,
+    }
+}
+
+impl CompactComposer {
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+}
+
+impl RenderOnce for CompactComposer {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (h, pl, size, send) = if self.large {
+            (50., 16., TYPE_BODY, (32., 16., 8.))
+        } else {
+            (38., 13., TYPE_SMALL_WINDOW, (24., 12., 6.))
+        };
+        div()
+            .w_full()
+            .h(u(h))
+            .pl(u(pl))
+            .pr(u(9.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .rounded(u(10.))
+            .bg(color(PILL))
+            .text_color(color(TEXT_HINT))
+            .font_family(ui_font())
+            .text_size(u(size))
+            .child(self.text_area)
+            .child(send_button(send.0, send.1, send.2))
+    }
 }
 
 #[derive(IntoElement)]
 pub struct Composer {
     text_area: AnyElement,
-    full: Option<FullComposer>,
-    large: bool,
+    full: FullComposer,
     on_hit: Option<HitHandler>,
     menu: Option<(ComposerMenu, Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
@@ -129,8 +179,7 @@ impl Composer {
     pub fn full(text_area: impl IntoElement, state: FullComposer) -> Self {
         Composer {
             text_area: text_area.into_any_element(),
-            full: Some(state),
-            large: false,
+            full: state,
             on_hit: None,
             menu: None,
             picker: None,
@@ -150,28 +199,6 @@ impl Composer {
     }
     pub fn off(mut self) -> Self {
         self.off = true;
-        self
-    }
-    pub fn compact(text_area: impl IntoElement) -> Self {
-        Composer {
-            text_area: text_area.into_any_element(),
-            full: None,
-            large: false,
-            on_hit: None,
-            menu: None,
-            picker: None,
-            context: None,
-            queue: vec![],
-            queue_stays: false,
-            chips: vec![],
-            cue: None,
-            suggest: None,
-            empty: None,
-            off: false,
-        }
-    }
-    pub fn large(mut self) -> Self {
-        self.large = true;
         self
     }
     pub fn on_hit(mut self, f: impl Fn(ComposerHit, &mut Window, &mut App) + 'static) -> Self {
@@ -561,7 +588,7 @@ fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
 struct Head {
     fill: u32,
     branch: SharedString,
-    status: Option<(SharedString, bool)>,
+    status: Option<ComposerStatus>,
 }
 
 fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
@@ -576,11 +603,11 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
         .items_center()
         .when(status.is_some(), |d| d.bg(color(shows.fill)))
         .child(tab)
-        .children(status.map(|(s, err)| {
-            composer_status(status_words(s, *err))
+        .children(status.map(|s| {
+            composer_status(status_words(&s.words, s.error))
                 .id("composer-status-tip")
-                .when(s.chars().count() > LONG_STATUS, |d| {
-                    d.tooltip(text_tip(s.clone()))
+                .when(s.words.chars().count() > LONG_STATUS, |d| {
+                    d.tooltip(text_tip(s.words.clone()))
                 })
         }))
         .into_any_element()
@@ -784,29 +811,7 @@ fn controls(
 impl RenderOnce for Composer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let suggesting = self.suggest.is_some();
-        let Some(st) = self.full else {
-            let (h, pl, size, send) = if self.large {
-                (50., 16., TYPE_BODY, (32., 16., 8.))
-            } else {
-                (38., 13., TYPE_SMALL_WINDOW, (24., 12., 6.))
-            };
-            return div()
-                .w_full()
-                .h(u(h))
-                .pl(u(pl))
-                .pr(u(9.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .rounded(u(10.))
-                .bg(color(PILL))
-                .text_color(color(TEXT_HINT))
-                .font_family(ui_font())
-                .text_size(u(size))
-                .child(self.text_area)
-                .child(send_button(send.0, send.1, send.2))
-                .into_any_element();
-        };
+        let st = self.full;
         let off = self.off;
         let on = self.on_hit.filter(|_| !off);
         let typing = st.mode.as_ref() == "insert";
@@ -875,11 +880,11 @@ impl RenderOnce for Composer {
             branch: st.branch,
             status: st.status.filter(|_| !suggesting),
         };
-        let wrong = (head_shows.status.clone()).filter(|(_, error)| empty && *error);
-        let wrong = wrong.map(|(s, _)| {
+        let wrong = (head_shows.status.clone()).filter(|s| empty && s.error);
+        let wrong = wrong.map(|s| {
             let line = div().absolute().top(gpui::relative(1.)).left_0().right_0();
             let line = line.pt(u(EMPTY_STATUS_GAP)).flex();
-            line.child(composer_status(status_words(&s, true)))
+            line.child(composer_status(status_words(&s.words, true)))
         });
         div()
             .w_full()

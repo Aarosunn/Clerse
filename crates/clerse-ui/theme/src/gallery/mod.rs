@@ -247,7 +247,7 @@ fn branch_body(content: Vec<AnyElement>, placeholder: &str) -> Div {
                 .left(u(10.))
                 .right(u(10.))
                 .bottom(u(9.))
-                .child(Composer::compact(
+                .child(compact_composer(
                     text(TYPE_SMALL_WINDOW, TEXT_HINT).child(s(placeholder)),
                 )),
         )

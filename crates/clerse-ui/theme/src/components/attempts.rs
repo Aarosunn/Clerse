@@ -112,7 +112,7 @@ pub fn attempts_pill(
                 d.cursor_pointer()
                     .hover(|st| st.bg(color(ATTEMPTS_HOVER)))
                     .tooltip(text_tip(a.tip(hit)))
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .keeps_press()
                     .on_click(move |_: &ClickEvent, w, cx| {
                         cx.stop_propagation();
                         on_step(hit, w, cx)

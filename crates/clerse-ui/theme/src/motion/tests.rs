@@ -288,7 +288,7 @@ fn a_spring_runs_past_its_target_and_lands_on_it() {
 
 #[test]
 fn the_splash_waits_a_beat_then_eases_out() {
-    let at = |ms: f32| splash_out(ms / SPLASH_OUT_MS as f32);
+    let at = |ms: f32| 1. - SPLASH_OUT.at(ms);
     assert_eq!((at(0.), at(120.)), (1., 1.));
     assert!(at(120. + 350. / 3.) < 0.5);
     assert!(at(400.) > 0. && at(400.) < at(300.));

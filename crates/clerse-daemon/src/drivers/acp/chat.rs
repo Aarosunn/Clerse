@@ -522,7 +522,7 @@ impl AcpSession {
         let end = match end {
             translate::TurnEnd::Completed if self.nobody_answered() => {
                 translate::TurnEnd::Failed(Failure {
-                    kind: FailureKind::Other,
+                    kind: translate::unanswered_kind(&text),
                     message: text.trim().into(),
                 })
             }

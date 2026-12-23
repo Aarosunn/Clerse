@@ -26,7 +26,8 @@ struct Info {
 
 const COLUMNS: &str = "id, project_id, chat_id, parent_node_id, tool_call_id, child_node_id, \
                        status, info_json, started_at, ended_at, \
-                       (SELECT n.agent_id FROM nodes n WHERE n.id = agents.parent_node_id)";
+                       (SELECT n.agent_id FROM nodes n WHERE n.id = agents.parent_node_id), \
+                       (SELECT MIN(r.id) FROM nodes r WHERE r.parent_id = agents.child_node_id)";
 
 fn from_row(r: &Row) -> DbResult<Agent> {
     let status: String = r.get(6)?;
@@ -40,6 +41,7 @@ fn from_row(r: &Row) -> DbResult<Agent> {
         parent_agent_id: r.get(10)?,
         tool_call_id: r.get(4)?,
         child_node_id: r.get(5)?,
+        reply_node_id: r.get(11)?,
         description: info.description,
         agent_type: info.agent_type,
         model: info.model,
@@ -78,6 +80,7 @@ fn filed(now: &Agent, row: &Agent) -> Agent {
         chat_id: row.chat_id,
         parent_node_id: row.parent_node_id,
         parent_agent_id: row.parent_agent_id,
+        reply_node_id: row.reply_node_id,
         ..now.clone()
     }
 }
@@ -418,6 +421,7 @@ mod tests {
 
         let linked = Agent {
             child_node_id: Some(root(&s, child)),
+            reply_node_id: Some(child),
             ..a
         };
         assert_eq!(s.save_agent(&linked, None).unwrap().id, id);

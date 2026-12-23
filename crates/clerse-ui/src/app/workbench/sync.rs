@@ -392,9 +392,9 @@ impl Workbench {
         if moved {
             self.camera_auto = fitted;
             let ms = if fitted {
-                motion::SLOW_MS
+                motion::CAMERA_FIT_MS
             } else {
-                motion::BASE_MS
+                motion::CAMERA_FOLLOW_MS
             };
             let was = crate::popups::cam_of(self.target_camera());
             self.glide_to(pan, zoom, ms);

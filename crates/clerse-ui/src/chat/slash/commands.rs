@@ -1,23 +1,11 @@
 use super::*;
 
-/// Commands that need Claude's terminal UI, beside the CLI's own `terminal_slash_commands`: that
-/// leaves out `config` and `mcp` (`dev/fixtures/claude/mode_auto.ndjson`).
-pub const TERMINAL_ONLY: [&str; 14] = [
-    "login",
-    "logout",
-    "memory",
-    "config",
-    "doctor",
-    "mcp",
-    "permissions",
-    "plan",
-    "resume",
-    "hooks",
-    "ide",
-    "terminal-setup",
-    "vim",
-    "exit",
-];
+pub static BEFORE_ANY_PROCESS: std::sync::LazyLock<Vec<SlashCommand>> =
+    std::sync::LazyLock::new(|| {
+        (clerse_protocol::CLAUDE_TERMINAL_ONLY.into_iter())
+            .map(SlashCommand::terminal_only)
+            .collect()
+    });
 
 const UNLISTED: &str = "cost";
 
@@ -87,7 +75,6 @@ pub struct Row {
 }
 
 pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<Row> {
-    let terminal = |c: &SlashCommand| c.terminal_only || TERMINAL_ONLY.contains(&c.name.as_str());
     let native = |n: Native| Row {
         name: n.name().into(),
         note: n.note().into(),
@@ -114,7 +101,7 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
         Native::from_name(&c.name).is_none()
             && c.name != COMPACT
             && c.name != UNLISTED
-            && !terminal(c)
+            && !c.terminal_only
     });
     rows.extend(own.map(|c| pass(&c.name, c.description.as_ref())));
     rows.extend(Native::AFTER.map(native));
@@ -122,11 +109,7 @@ pub fn slash_rows(commands: &[SlashCommand], driver: Driver, who: &str) -> Vec<R
         .iter()
         .filter(|c| c.terminal_only && Native::from_name(&c.name).is_none())
         .map(|c| c.name.as_str());
-    let known = match driver {
-        Driver::Claude => &TERMINAL_ONLY[..],
-        Driver::Codex | Driver::Antigravity | Driver::Unknown => &[],
-    };
-    for name in reported.chain(known.iter().copied()) {
+    for name in reported {
         if name != UNLISTED && !rows.iter().any(|r| r.name == name) {
             rows.push(Row {
                 name: name.into(),
