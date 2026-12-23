@@ -62,6 +62,8 @@ pub(crate) fn in_order<G>(order: LockOrder, take: impl FnOnce() -> G) -> InOrder
         }
         held.push(order);
     });
+    #[cfg(not(debug_assertions))]
+    let _ = order;
     InOrder {
         guard: take(),
         #[cfg(debug_assertions)]
