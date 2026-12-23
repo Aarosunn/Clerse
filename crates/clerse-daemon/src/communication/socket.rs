@@ -12,7 +12,7 @@ use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
-    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, TileTree, encode,
+    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree, encode,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -20,8 +20,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
@@ -267,13 +266,28 @@ struct Sub {
     canvases_seen: HashMap<ProjectId, u64>,
     /// `daemon.stop` was accepted: the daemon goes once the answer is written.
     stop: bool,
+    /// What its requests have started that a `turn.cancel` further back in the line may be for.
+    started: Vec<Started>,
 }
+
+enum Started {
+    Reply(NodeId),
+    /// The turn that tells how this shell ended (`shell.tell`).
+    Telling(ShellId),
+}
+
+/// What a `turn.cancel` could do at once.
+type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
 
 /// One thing to do for a connection.
 enum Job {
     Call(Request),
-    /// `turn.cancel` once more in its place, for the turn that a call before it has started.
-    StopAgain(Request, Arc<AtomicBool>),
+    /// The `turn.cancel` `id` in its place: ends what the calls before it have started since.
+    StopStarted {
+        id: u64,
+        node_id: Option<NodeId>,
+        stopped: Stopped,
+    },
     /// An answer to an earlier request, which is made now.
     Late(Late),
     /// To a line that is no request.
@@ -283,8 +297,8 @@ enum Job {
 /// What does not wait for the others.
 enum Ahead {
     Call(Box<Request>),
-    /// A `turn.cancel` that is answered later, by its [`Job::StopAgain`]. True: it has found its turn.
-    Stop(Option<NodeId>, Arc<AtomicBool>),
+    /// A `turn.cancel` that is answered later, by its [`Job::StopStarted`].
+    Stop(Option<NodeId>, Stopped),
 }
 
 struct Waiting {
@@ -297,7 +311,7 @@ struct Waiting {
 fn is_harmless(job: &Job) -> bool {
     match job {
         Job::Call(request) => changes_no_answer(&request.call),
-        Job::StopAgain(..) => false,
+        Job::StopStarted { .. } => false,
         Job::Late(_) | Job::Refuse(_) => true,
     }
 }
@@ -454,10 +468,14 @@ impl Calls {
     fn go_ahead(&mut self, request: Request) -> Option<Job> {
         match &request.call {
             Call::TurnCancel { node_id } if !self.can_go_ahead() => {
-                let found = Arc::new(AtomicBool::new(false));
-                self.ahead.push_back(Ahead::Stop(*node_id, found.clone()));
+                let (node_id, stopped) = (*node_id, Stopped::default());
+                self.ahead.push_back(Ahead::Stop(node_id, stopped.clone()));
                 self.begin_ahead();
-                Some(Job::StopAgain(request, found))
+                Some(Job::StopStarted {
+                    id: request.id,
+                    node_id,
+                    stopped,
+                })
             }
             Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(request)),
             Call::TurnCancel { .. }
@@ -488,10 +506,8 @@ impl Calls {
         self.doing_ahead = Some(begin(&self.app, move || match next {
             // None of them asks or changes what the connection has.
             Ahead::Call(request) => answer(&app, *request, &mut Sub::default(), &late),
-            Ahead::Stop(node_id, found) => {
-                // An error is the answer to the second one too.
-                let stopped = stop_turn(&app, node_id).is_ok_and(|s| s == Stopped::Turn);
-                found.store(stopped, Ordering::SeqCst);
+            Ahead::Stop(node_id, stopped) => {
+                let _ = stopped.set(stop(&app, node_id)); // nobody else sets it
                 None
             }
         }));
@@ -508,20 +524,22 @@ impl Calls {
     fn begin(&mut self, job: Job) {
         self.is_harmless = is_harmless(&job);
         let mut sub = self.sub.take().expect("nothing is being done");
+        let is_stop = |job: &Job| matches!(job, Job::StopStarted { .. });
+        if !is_stop(&job) && !self.line.iter().any(|w| is_stop(&w.job)) {
+            sub.started.clear(); // one that comes from here on ends these at once
+        }
         let (app, late) = (self.app.clone(), self.late.clone());
         self.doing = Some(begin(&self.app, move || {
             let out = match job {
                 Job::Call(request) => answer(&app, request, &mut sub, &late),
-                Job::StopAgain(Request { id, call }, found) => {
-                    let Call::TurnCancel { node_id } = call else {
-                        unreachable!("only a Stop is done again")
-                    };
-                    let done = match found.load(Ordering::SeqCst) {
-                        // The agents that work on are for the next Stop, as after any that ends a turn.
-                        true => stop_turn(&app, node_id).map(drop),
-                        false => stop(&app, node_id),
-                    };
-                    let outcome = outcome(done.map(|()| Value::Null));
+                Job::StopStarted {
+                    id,
+                    node_id,
+                    stopped,
+                } => {
+                    let at_once = stopped.get().expect("it went ahead").clone();
+                    let since = stop_started(&app, node_id, &sub.started);
+                    let outcome = outcome(at_once.and(since).map(|()| Value::Null));
                     Some(encode(&Response { id, outcome }))
                 }
                 Job::Late(late) => Some(late()),
@@ -1058,34 +1076,43 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
 /// `turn.cancel`: ends the turn of the window that `node_id` is in, else the agents that work on
 /// there; without one, every turn.
 fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
-    if let Stopped::NoTurnIn(head) = stop_turn(app, node_id)? {
+    let Some(id) = node_id else {
+        app.cancel_turns(None);
+        return Ok(());
+    };
+    if app.cancel_turn_of(id) {
+        return Ok(());
+    }
+    // No turn's window changes between the look and the Stop.
+    let _order = app.clear_changes();
+    let head = mode::window_head(&app.store, id)?;
+    if !app.cancel_turns(Some(head)) {
         execution::pool::Pool::stop_agents(app, head);
     }
     Ok(())
 }
 
-#[derive(PartialEq)]
-enum Stopped {
-    Turn,
-    /// None runs in the window with this head.
-    NoTurnIn(NodeId),
-}
-
-fn stop_turn(app: &App, node_id: Option<NodeId>) -> Result<Stopped, RpcError> {
-    let Some(id) = node_id else {
-        app.cancel_turns(None);
-        return Ok(Stopped::Turn);
-    };
-    if app.cancel_turn_of(id) {
-        return Ok(Stopped::Turn);
+/// Ends those of `started` that are in the window of `node_id`, or all. No other turn: one that runs
+/// there by now can be a later one, of another client.
+fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Result<(), RpcError> {
+    if started.is_empty() {
+        return Ok(());
     }
-    // No turn's window changes between the look and the Stop.
     let _order = app.clear_changes();
-    let head = mode::window_head(&app.store, id)?;
-    Ok(match app.cancel_turns(Some(head)) {
-        true => Stopped::Turn,
-        false => Stopped::NoTurnIn(head),
-    })
+    let window = |id| mode::window_head(&app.store, id);
+    let head = node_id.map(window).transpose()?;
+    for one in started {
+        let reply = match one {
+            Started::Reply(reply) => Some(*reply),
+            Started::Telling(shell) => shells::reply_telling(app, *shell)?,
+        };
+        if let Some(reply) = reply
+            && (head.is_none() || head == Some(window(reply)?))
+        {
+            app.cancel_turn_of(reply);
+        }
+    }
+    Ok(())
 }
 
 fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
@@ -1195,14 +1222,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             prompt,
             options,
             attachments,
-        } => to_value(start::start_turn(
-            app,
-            node_id,
-            prompt,
-            options,
-            attachments,
-            id,
-        )?),
+        } => {
+            let turn = start::start_turn(app, node_id, prompt, options, attachments, id)?;
+            sub.started.push(Started::Reply(turn.assistant_node.id));
+            to_value(turn)
+        }
         Call::AsideAsk { node_id, prompt } => {
             to_value(crate::features::btw::ask(app, node_id, prompt)?)
         }
@@ -1219,7 +1243,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             Ok(Value::Null)
         }
         Call::AsideRestore { aside_id } => to_value(crate::features::btw::restore(app, aside_id)?),
-        Call::AsideBranch { aside_id } => to_value(crate::features::btw::branch(app, aside_id)?),
+        Call::AsideBranch { aside_id } => {
+            let aside = crate::features::btw::branch(app, aside_id)?;
+            let reply = aside.branch_node_id.and_then(|head| app.reply_in(head));
+            sub.started.extend(reply.map(Started::Reply));
+            to_value(aside)
+        }
         Call::ViewList { project_id } => {
             project_exists(project_id)?;
             to_value(store.list_views(project_id).map_err(internal)?)
@@ -1266,7 +1295,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             node_id,
             prompt,
             options,
-        } => to_value(start::resend_turn(app, node_id, prompt, options, id)?),
+        } => {
+            let turn = start::resend_turn(app, node_id, prompt, options, id)?;
+            sub.started.push(Started::Reply(turn.assistant_node.id));
+            to_value(turn)
+        }
         Call::ContextUsage { node_id } => to_value(context::stored(app, node_id)?),
         Call::ContextRefresh { node_id } => to_value(context::refresh(app, node_id)?),
         Call::TurnCancel { node_id } => {
@@ -1466,7 +1499,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
-        Call::ShellTell { shell_id } => to_value(shells::tell(app, shell_id)?),
+        Call::ShellTell { shell_id } => {
+            let shell = shells::tell(app, shell_id)?;
+            sub.started.push(Started::Telling(shell_id));
+            to_value(shell)
+        }
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }

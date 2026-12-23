@@ -489,6 +489,15 @@ fn start_turn(app: &Arc<App>, id: ShellId) -> Result<TurnStarted, RpcError> {
     start_shell_turn(app, tip.id, report_of(app, &shell)?, options, id)
 }
 
+/// The reply to the message that tells how shell `id` ended; `None`: there is none yet.
+pub(crate) fn reply_telling(app: &App, id: ShellId) -> Result<Option<NodeId>, RpcError> {
+    let shell = get(app, id)?;
+    let head = mode::window_head(&app.store, shell.parent_node_id)?;
+    let line = app.store.window_line(head).map_err(internal)?;
+    let told = line.iter().skip_while(|n| n.content.shell_id != Some(id));
+    Ok(told.skip(1).next().map(|n| n.id))
+}
+
 fn report_of(app: &App, shell: &Shell) -> Result<String, RpcError> {
     let (file, kept) = app.store.shell_output(shell.id).map_err(internal)?;
     Ok(report(shell, file.is_some().then_some(&*kept)))

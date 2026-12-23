@@ -500,6 +500,12 @@ impl App {
         self.turns().iter().any(|t| t.window_head == Some(head))
     }
 
+    /// The reply that is written in the window `head`.
+    pub(crate) fn reply_in(&self, head: NodeId) -> Option<NodeId> {
+        let turns = self.turns();
+        turns.iter().find(|t| t.window_head == Some(head))?.reply
+    }
+
     /// All that runs now. The one place that says what counts as busy: an update stops the daemon
     /// only when this is nothing.
     pub(crate) fn work(&self) -> Work {

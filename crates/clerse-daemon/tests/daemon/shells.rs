@@ -4,7 +4,7 @@ use crate::harness::{
     Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, spawns,
     tool_result_line,
 };
-use clerse_protocol::{Event, Node, NodeStatus, Shell, ShellStatus};
+use clerse_protocol::{EndReason, Event, Node, NodeStatus, Shell, ShellStatus};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -338,6 +338,25 @@ async fn a_shell_goes_on_after_a_stop_while_the_reply_waits_for_an_answer() {
     end(&env, "b1", 0);
     becomes(&mut c, shell.id, ShellStatus::Done).await;
     assert_eq!(spawns(&env), 1, "{}", env.log());
+}
+
+/// Sent behind a message that is not on its way yet, a Stop is for that message.
+#[tokio::test]
+async fn a_stop_right_behind_a_message_ends_its_reply() {
+    let env = env(&["b1"], "deny", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    let calls = [
+        ("usage.cost", json!({})),
+        ("turn.send", json!({"node_id": a1, "prompt": "write"})),
+        ("turn.cancel", json!({"node_id": a1})),
+    ];
+    let given = c.burst(&calls).await;
+    let a2 = given[1]["assistant_node"]["id"].as_i64().unwrap();
+    c.finished(a2).await;
+    let reply = node(&mut c, pid, a2).await;
+    assert_eq!(reply.content.end, Some(EndReason::Cancelled));
 }
 
 /// A turn that fails ends its process: that must not be the one the chat's shell runs in.
