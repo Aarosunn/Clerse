@@ -65,14 +65,9 @@ pub(crate) async fn learn_models(app: &Arc<App>, cli: &Cli) {
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
         modes: vec![PermissionMode::Auto, PermissionMode::Bypass],
-        thinking: true,
         plan: true,
-        questions: true,
         images: true,
-        cost: false,
-        context_categories: false,
         asides: true,
-        live_output: true,
         agents: true,
         shells: true,
     }

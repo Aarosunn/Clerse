@@ -409,27 +409,8 @@ mod tests {
         let chat = add_node(&app, pid, None, Role::User, NodeStatus::Done, None);
         let agent_chat = |parent: NodeId| {
             let agent = clerse_protocol::Agent {
-                id: 0,
-                project_id: pid,
                 chat_id: chat,
-                parent_node_id: parent,
-                parent_agent_id: None,
-                tool_call_id: "t".into(),
-                child_node_id: None,
-                description: String::new(),
-                agent_type: None,
-                model: None,
-                account_id: None,
-                effort: None,
-                status: clerse_protocol::AgentStatus::Running,
-                stuck: None,
-                asks_folder: false,
-                tool_call_count: 0,
-                recent_tools: vec![],
-                steps: vec![],
-                answer: None,
-                started_at: 1,
-                ended_at: None,
+                ..clerse_protocol::Agent::started(pid, parent, "t", 1)
             };
             let content = NodeContent {
                 agent_id: Some(s.save_agent(&agent, None).unwrap().id),

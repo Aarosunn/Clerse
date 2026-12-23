@@ -1,4 +1,6 @@
 use crate::harness::{Client, Env, clerse_now, last_stdin, setting, sid_of, spawns};
+use crate::resend::last_argv;
+use crate::startup::config;
 use clerse_daemon::{Config, start};
 use clerse_protocol::{Event, NodeStatus};
 use serde_json::json;
@@ -417,13 +419,8 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
     std::fs::write(&tfile, "{}\n").unwrap();
 
     let cfg = || Config {
-        socket: dir.path().join("run/clerse.sock"),
-        db_path: dir.path().join("data/clerse.db"),
-        claude_bin: "x".into(),
-        codex_bin: None,
-        find_agy: std::sync::Arc::new(|| None),
         transcripts_dir: root.clone(),
-        agent_tools: None,
+        ..config(dir.path(), "run/clerse.sock", "data/clerse.db")
     };
     let h1 = start(cfg()).await.unwrap();
     h1.shutdown().await;
@@ -830,10 +827,4 @@ async fn a_branch_at_the_first_message_cut_loose_by_clear_keeps_its_process() {
     assert!(nodes.iter().any(|n| n.id == branch && n.is_chat()));
     c.turn(reply, "go on").await;
     assert_eq!(spawns(&env), before, "the same process");
-}
-
-fn last_argv(env: &Env) -> String {
-    let log = env.log();
-    let argv = log.lines().rfind(|l| l.starts_with("argv "));
-    argv.unwrap().to_owned()
 }

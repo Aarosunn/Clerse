@@ -19,8 +19,6 @@ fn model() -> Model {
         },
         account_id: 1,
         claude_session_id: None,
-        x: 0.,
-        y: 0.,
         created_at: 0,
     };
     let call = |id: &str, name: &str, input| ToolCall {

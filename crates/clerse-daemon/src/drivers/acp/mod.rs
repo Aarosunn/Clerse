@@ -31,9 +31,6 @@ pub(crate) use chat::AcpSession;
 pub(crate) fn capabilities() -> Capabilities {
     Capabilities {
         modes: vec![PermissionMode::Auto],
-        thinking: true,
-        questions: true,
-        live_output: true,
         ..Capabilities::default()
     }
 }

@@ -92,8 +92,6 @@ mod tests {
             },
             account_id: 1,
             claude_session_id: None,
-            x: 0.,
-            y: 0.,
             created_at: 0,
         }
     }

@@ -141,14 +141,10 @@ fn node(id: NodeId, parent: Option<NodeId>, role: Role, text: &str, tools: Vec<T
             tools,
             cost_usd: assistant.then_some((40 + id) as f64 / 10_000.0),
             model: assistant.then(|| MODEL.to_owned()),
-            error: None,
-            finished_at: None,
             ..Default::default()
         },
         account_id: 1,
         claude_session_id: assistant.then(|| format!("synth-session-{id}")),
-        x: 0.0,
-        y: 0.0,
         created_at: T0_MS + id * 1000,
     }
 }
@@ -164,7 +160,6 @@ fn edit_tool(id: NodeId) -> ToolCall {
             "new_string": "const TIMEOUT_SECS: u64 = 60;",
         }),
         result: Some("The file /home/user/code/demo/src/permissions.rs has been updated.".into()),
-        is_error: false,
         ..Default::default()
     }
 }
@@ -176,7 +171,6 @@ fn bash_tool(id: NodeId) -> ToolCall {
         kind: ToolKind::Command,
         input: json!({"command": "cargo test -p clerse-daemon permissions"}),
         result: Some("running 6 tests\ntest result: ok. 6 passed; 0 failed".into()),
-        is_error: false,
         ..Default::default()
     }
 }
@@ -309,7 +303,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
 
     let parts = deltas(&mut rng, n_deltas);
     let tool = bash_tool(asst_id);
-    let tool_id = format!("toolu_synth_{:04}_live", asst_id);
+    let tool_id = format!("toolu_synth_{asst_id:04}_live");
     let mut tool = ToolCall {
         id: tool_id.clone(),
         ..tool
@@ -354,7 +348,6 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         node_id: asst_id,
         text: full.clone(),
         cost_usd: Some(cost),
-        session_id: Some(session.clone()),
         usage: json!({
             "input_tokens": 4,
             "output_tokens": full.split_whitespace().count() * 13 / 10,
@@ -372,8 +365,6 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
         tools: vec![tool],
         cost_usd: Some(cost),
         model: Some(MODEL.into()),
-        error: None,
-        finished_at: None,
         ..Default::default()
     };
     b.t += 3;
