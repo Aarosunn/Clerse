@@ -716,7 +716,7 @@
   };
   const enable = async () => {   /* demo mode: the app alone (no preview controls), Playground tab, blank workspace, launch splash skipped */
     if (on) return; on = true;
-    const ls = window.localStorage, keep = ["ux-clerse-view", "ux-clerse-ws"].map(n => [n, ls.getItem(n)]);
+    const ls = window.localStorage, keep = ["v2-clerse-view", "v2-clerse-ws"].map(n => [n, ls.getItem(n)]);
     document.documentElement.classList.add("dm-on");
     if (document.body.dataset.tab !== "play") { $('.tabs button[data-tab="play"]').click(); await sleep(60); }
     const nb = $('#wsnav button[data-ws="blank"]'); if (nb && $("#clf").dataset.ws !== "blank") nb.click();   /* what the canvas shows, not the toggle: the demo canvas may be open */

@@ -12,6 +12,7 @@
     ["before", "Before", "before", "The frozen snapshot from before v0", "hidden"],
     ["hub", "v0", "v0", "The v0 version"],
     ["ux", "UX", "ux", "The UX version: the default"],
+    ["v2", "v2", "v2", "The app as it is in v0.2.0"],
   ];
   const DEFAULT = "ux";
   const WORKHUB = [["anim", "Animation", "Launch animation sheet"], ["tour", "Tour", "Your review list: what to decide and what to test by hand"], ["preview", "Preview", "One-off design previews; they never change the Clerse screen"], ["map", "Feature map", "Every feature and plan on one canvas"]];

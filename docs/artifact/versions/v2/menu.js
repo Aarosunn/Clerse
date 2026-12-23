@@ -114,8 +114,8 @@
   function noCanvas() { return !WORKSPACES.length; }
   var TITLES = { recent: 'Recent', archive: 'Archive' };
   var EMPTY = { archive: ['Nothing archived', ''], recent: ['No recent canvases', ''] };
-  function lsGet(k) { try { return localStorage.getItem('ux.clerse.menu.' + k) !== '0'; } catch (e) { return true; } }
-  function lsSet(k, on) { try { localStorage.setItem('ux.clerse.menu.' + k, on ? '1' : '0'); } catch (e) {} }
+  function lsGet(k) { try { return localStorage.getItem('v2.clerse.menu.' + k) !== '0'; } catch (e) { return true; } }
+  function lsSet(k, on) { try { localStorage.setItem('v2.clerse.menu.' + k, on ? '1' : '0'); } catch (e) {} }
   var COLS = ['Name', 'Collection', 'Chats', 'Last active', 'Status'];   /* the agent shows as the row's lead mark, not a column */
   /* ---------- state ---------- */
   var S = { zone: 'list', sb: 0, L: { icons: false, mainW: 1000 }, overlay: null, cur: 0, showSb: lsGet('sidebar'), coll: null, list: 'recent', newColls: [], addColl: null, fdlg: null, search: null,

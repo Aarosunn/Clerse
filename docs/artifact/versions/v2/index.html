@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><style id="float-sb">/* every scroller: thumb invisible until the element scrolls (data-sc); also stops overlay bars popping up on hover in Firefox and newer Chrome */html,.play *{scrollbar-width:thin;scrollbar-color:transparent transparent}html[data-sc],.play [data-sc]{scrollbar-color:rgba(236,235,231,.3) transparent}/* floating scrollbar: transparent track, a rounded thumb inset from the right edge, wider on hover */html::-webkit-scrollbar{width:16px;height:16px}html::-webkit-scrollbar-track,html::-webkit-scrollbar-corner{background:transparent}html::-webkit-scrollbar-thumb{background:transparent;border:5px solid transparent;border-radius:999px;background-clip:padding-box;min-height:48px;transition:background .15s}html[data-sc]::-webkit-scrollbar-thumb{background:rgba(236,235,231,.24);background-clip:padding-box}html::-webkit-scrollbar-thumb:hover{border-width:4px}html::-webkit-scrollbar-thumb:active{background:rgba(241,227,200,.6);border-width:4px}</style><style>html:not(.tab-ready) body { visibility: hidden; }</style><script>setTimeout(() => document.documentElement.classList.add("tab-ready"), 5000);
 /* scroll-only bars: mark whatever scrolls for a moment (CSS shows its thumb only then) */
 { const t = new WeakMap(); document.addEventListener("scroll", e => { const el = e.target === document ? document.documentElement : e.target; if (!el || !el.setAttribute) return; el.setAttribute("data-sc", ""); clearTimeout(t.get(el)); t.set(el, setTimeout(() => el.removeAttribute("data-sc"), 900)); }, { capture: true, passive: true }); }</script></head><body>
-<title>Clerse UX</title>
+<title>Clerse v2</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Newsreader:opsz,wght@6..72,400;6..72,500&family=Inter:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&display=swap">
 <style>
@@ -1412,7 +1412,7 @@
     r.style.setProperty("--lg-b", g ? "url(#lgb)" : t.b); const ge = Array.isArray(t.e); if (ge) document.getElementById("lge").innerHTML = t.e.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join("");
     const eye = ge ? "url(#lge)" : t.e; r.style.setProperty("--lg-e", eye); r.style.setProperty("--lg-ec", t.ec === 1 ? eye : t.ec || "#2A1F1B");
     r.style.setProperty("--lg-wd", t.wd || eye); r.style.setProperty("--lg-wl", t.wl || "#2A1F1B"); r.style.setProperty("--lg-frame", t.frame || "var(--frame)");
-    window.LOGO_K = k; try { localStorage.setItem("ux-clerse-logo-theme", k); } catch (e) {}
+    window.LOGO_K = k; try { localStorage.setItem("v2-clerse-logo-theme", k); } catch (e) {}
     document.querySelectorAll("[data-lg]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.lg === k))); document.querySelectorAll("[data-lgt]").forEach(paintTurn); };
   /* turn: the theme's colors are a field (not one color), and an animated body turns its geometry (bodyPath's rot) while the field would stay
      put, so its buds would change color mid-turn. Each animated body gets its own copy of the pattern, turned by the same angle round the stem's
@@ -1426,7 +1426,7 @@
   window.LOGO_THEMES = T; window.setLogoTheme = set;
   window.logoPicker = () => Object.entries(T).map(([k, t]) => `<button type="button" data-lg="${k}" aria-pressed="${k === window.LOGO_K}" title="${t.name} colors"><i style="background:${t.sw || `linear-gradient(135deg,${Array.isArray(t.b) ? t.b[1][1] : t.b} 55%,${t.e} 55%)`}"></i>${t.name}</button>`).join("");
   addEventListener("click", e => { const b = e.target.closest("[data-lg]"); if (b) { e.stopPropagation(); set(b.dataset.lg); } }, true);   /* capture: the deck's own click (advance) never sees it */
-  let saved = null; try { saved = localStorage.getItem("ux-clerse-logo-theme"); } catch (e) {}   /* a sandboxed frame has no storage */
+  let saved = null; try { saved = localStorage.getItem("v2-clerse-logo-theme"); } catch (e) {}   /* a sandboxed frame has no storage */
   set(saved);
 })();
 </script>
@@ -5063,7 +5063,7 @@
   vpmenu.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return; vpMenuOpen(false); const k = b.dataset.a; useWin(vpFor); revealAll();
     if (k === "note") { vwMake(); vwNewNote(); } else vwAdd({ kind: "empty", want: k, name: k, title: `empty ${k} ${++blankSeq}` }); });   /* image and file start empty: drop one in, or Choose */
   /* The section's layout survives a reload: size, gutter ratios and the Views windows (names, cards, places), per workspace and chat slot, in localStorage (a double-click on a gutter or edge puts the default back). */
-  const SKEY = "ux-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "filled") + ":" + chats.indexOf(C);
+  const SKEY = "v2-clerse-sect", sectKey = () => ((document.querySelector(".clf") || {}).dataset?.ws || "filled") + ":" + chats.indexOf(C);
   const sectLoad = () => { try { return (JSON.parse(localStorage.getItem(SKEY)) || {})[sectKey()] || null; } catch (e) { return null; } };
   C.cardsBack = () => { const sv = sectLoad(); (sv && Array.isArray(sv.wins) ? sv.wins : []).flatMap(w => Array.isArray(w.cards) ? w.cards : []).forEach(id => {   /* before the first layout after a reload: the cards from other chats come over again */
     const m = /^c(\d+)v(\d+)$/.exec(id), T = m && chats[+m[1]], v = T && T !== C && T.vws.find(x => x.home === T && x.no === +m[2] && !x.loose); if (v) { cardIn(v); setLoose(v, false); } }); };
@@ -6016,11 +6016,11 @@
   { const nv = document.querySelector(".navrow"), sh = document.querySelector(".sheet"); if (t === "play") { const c = document.getElementById("demo-run").closest(".controls"); c.after(nv); } else sh.appendChild(nv); } /* the toggle sits under the run/reset row, or at the page end */
   document.querySelectorAll("[data-tabpane]").forEach(e => e.hidden = e.dataset.tabpane !== t);
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t));
-  try { localStorage.setItem("ux-clerse-view", t); } catch (e) {}
+  try { localStorage.setItem("v2-clerse-view", t); } catch (e) {}
   document.documentElement.classList.add("tab-ready");   /* the page stays hidden until the tab is set: no flash of the Animation sheet */
   window.dispatchEvent(new Event("resize")); };
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => set(b.dataset.tab));
-  let t = "play"; try { t = localStorage.getItem("ux-clerse-view") || t; } catch (e) {}
+  let t = "play"; try { t = localStorage.getItem("v2-clerse-view") || t; } catch (e) {}
   if (location.hash === "#playground") t = "play";
   addEventListener("load", () => set(t)); })();
 </script>
@@ -6508,7 +6508,7 @@
   const F = window.__frame, D = window.__demo, M = () => window.ClerseMenu; if (!F || !D) return;
   const { clf } = F, nav = document.getElementById("wsnav"), sp = document.getElementById("wsplash"), reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   /* mode: the Blank | Prefilled toggle. inDemo: the Hub's "demo" canvas is open, which shows its own content whatever the toggle says */
-  let mode = "filled", inDemo = false; try { if (localStorage.getItem("ux-clerse-ws") === "blank") mode = "blank"; } catch (e) {}   /* any other saved value (an old "demo") = Prefilled */
+  let mode = "filled", inDemo = false; try { if (localStorage.getItem("v2-clerse-ws") === "blank") mode = "blank"; } catch (e) {}   /* any other saved value (an old "demo") = Prefilled */
   const shown = () => inDemo ? "demo" : mode;
   clf.appendChild(sp);
   const paint = () => { clf.dataset.ws = shown(); nav.querySelectorAll("button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.ws === mode))); try { if (M() && M().data !== mode) M().setData(mode); } catch (e) {} };   /* same list: left alone, so the Hub's cursor stays on the row being opened */
@@ -6532,7 +6532,7 @@
     await build(); if (my !== flow) return; await splash(() => { if (my === flow && M()) M().open("home"); });
   };
   document.getElementById("demo-restart").addEventListener("click", e => { e.stopImmediatePropagation(); resetFlow(); }, true);
-  nav.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.dataset.ws === shown()) return; inDemo = false;   /* the toggle also leaves the demo canvas */ mode = b.dataset.ws; try { localStorage.setItem("ux-clerse-ws", mode); } catch (er) {} ++flow; sp.hidden = true; build(); });
+  nav.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.dataset.ws === shown()) return; inDemo = false;   /* the toggle also leaves the demo canvas */ mode = b.dataset.ws; try { localStorage.setItem("v2-clerse-ws", mode); } catch (er) {} ++flow; sp.hidden = true; build(); });
   /* first time the Playground is shown (the tab script's own Reset click is folded into this) */
   let seen = false; const first = () => { if (seen || document.body.dataset.tab !== "play") return; seen = true; resetFlow(); };
   new MutationObserver(first).observe(document.body, { attributes: true, attributeFilter: ["data-tab"] }); first();
