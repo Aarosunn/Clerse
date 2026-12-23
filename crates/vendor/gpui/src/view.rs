@@ -131,7 +131,7 @@ impl PartialEq for AnyView {
 impl Eq for AnyView {}
 
 impl Element for AnyView {
-    type RequestLayoutState = Option<AnyElement>;
+    type RequestLayoutState = (LayoutId, Option<AnyElement>);
     type PrepaintState = Option<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
@@ -157,12 +157,12 @@ impl Element for AnyView {
                     let mut root_style = Style::default();
                     root_style.refine(style);
                     let layout_id = window.request_layout(root_style, None, cx);
-                    (layout_id, None)
+                    (layout_id, (layout_id, None))
                 }
                 _ => {
                     let mut element = (self.render)(self, window, cx);
                     let layout_id = element.request_layout(window, cx);
-                    (layout_id, Some(element))
+                    (layout_id, (layout_id, Some(element)))
                 }
             }
         })
@@ -173,7 +173,7 @@ impl Element for AnyView {
         global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        element: &mut Self::RequestLayoutState,
+        (layout_id, element): &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
@@ -188,6 +188,7 @@ impl Element for AnyView {
                 global_id.unwrap(),
                 self.entity_id(),
                 bounds,
+                *layout_id,
                 cx,
                 |window, cx| (self.render)(self, window, cx),
             )
