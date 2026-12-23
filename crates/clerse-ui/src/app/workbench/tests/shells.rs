@@ -180,7 +180,11 @@ fn a_command_with_the_old_rights_can_be_stopped_in_the_chat(cx: &mut TestAppCont
             n.account_id = 4;
         }
         let mode = PermissionMode::Bypass;
-        l.model.apply(Event::ChatModeUpdated { node_id: 1, mode });
+        l.model.apply(Event::ChatModeUpdated {
+            node_id: 1,
+            mode,
+            bypass_cli: None,
+        });
         l.dirty = true;
     });
     settle(&wb, cx);
@@ -188,7 +192,11 @@ fn a_command_with_the_old_rights_can_be_stopped_in_the_chat(cx: &mut TestAppCont
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
         let mode = PermissionMode::Auto;
-        l.model.apply(Event::ChatModeUpdated { node_id: 1, mode });
+        l.model.apply(Event::ChatModeUpdated {
+            node_id: 1,
+            mode,
+            bypass_cli: None,
+        });
         l.dirty = true;
     });
     settle(&wb, cx);

@@ -193,16 +193,23 @@ impl Store {
         dirs.sort();
         let mut batches = vec![];
         for dir in dirs {
-            let lock = lock_file(&dir)?;
-            if lock.try_lock().is_err() {
-                continue; // its app runs (or it is this one)
-            }
-            match read(&dir) {
-                Ok(all) if all.is_empty() => std::fs::remove_dir_all(&dir)?,
-                Ok(all) => {
+            // What is wrong with one folder does not keep the others back: they are in `found`.
+            let left = lock_file(&dir).and_then(|lock| {
+                if lock.try_lock().is_err() {
+                    return Ok(None); // its app runs (or it is this one)
+                }
+                let all = read(&dir)?;
+                if all.is_empty() {
+                    std::fs::remove_dir_all(&dir)?;
+                }
+                Ok(Some((all, lock)))
+            });
+            match left {
+                Ok(Some((all, lock))) if !all.is_empty() => {
                     self.found.push(Some((dir, lock)));
                     batches.push(all);
                 }
+                Ok(_) => {}
                 Err(e) => {
                     eprintln!("clerse: could not read {}: {e}", dir.display());
                     self.unreadable.insert(dir);
@@ -224,8 +231,15 @@ impl Store {
         if let Some(own) = &mut self.own {
             own.write(texts)?;
         }
-        for (dir, _lock) in (self.found.iter_mut().take(taken)).filter_map(Option::take) {
-            std::fs::remove_dir_all(dir)?;
+        if self.found.iter().take(taken).all(Option::is_none) {
+            return Ok(());
+        }
+        let _alone = self.alone()?; // or another app could take one that is half gone
+        for found in self.found.iter_mut().take(taken) {
+            if let Some((dir, _lock)) = found {
+                remove(dir)?;
+                *found = None;
+            }
         }
         Ok(())
     }
@@ -259,6 +273,7 @@ impl Store {
     /// The app ends. An empty folder is not left behind.
     fn done(&mut self) {
         if let Some(own) = self.own.take_if(|own| own.written == NOTHING) {
+            let _alone = self.alone();
             std::fs::remove_dir_all(own.dir).ok(); // the next app does it
         }
     }
@@ -288,6 +303,16 @@ impl Own {
         }
         Ok(())
     }
+}
+
+/// Its texts go first: whatever is left of it then holds nothing.
+fn remove(dir: &Path) -> io::Result<()> {
+    let gone = |r: io::Result<()>| match r {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    };
+    gone(std::fs::remove_file(dir.join(TEXTS)))?;
+    gone(std::fs::remove_dir_all(dir))
 }
 
 /// What the app of folder `dir` left. An attachment whose file is gone is left out, its text stays.

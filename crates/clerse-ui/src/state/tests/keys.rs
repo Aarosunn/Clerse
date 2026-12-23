@@ -859,6 +859,60 @@ fn own_words_are_offered_where_the_cli_takes_them() {
     assert_eq!(m.answer_in_words("q", 1, "x").len(), 1);
 }
 
+/// Another card comes to the front between two questions (its chat opens again): it begins with its
+/// own first question, and the first card goes on where it was.
+#[test]
+fn a_half_answered_question_card_keeps_its_answers_to_itself() {
+    let two = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]},
+        {"question": "Where?", "options": [{"label": "C"}, {"label": "D"}]},
+    ]});
+    let mut m = model();
+    let mut away = permission("x", "AskUserQuestion", two.clone());
+    away.node_id = 9;
+    m.apply(Event::ControlRequest(away));
+    m.apply(Event::ControlRequest(permission(
+        "y",
+        "AskUserQuestion",
+        two,
+    )));
+    assert_eq!(m.front_request(), Some("y"));
+    assert!(press(&mut m, &["2", "down"]).is_empty());
+    assert_eq!(m.question_index(), 1);
+    m.apply(Event::NodeCreated {
+        node: node(9, None, Role::User),
+    });
+    assert_eq!(m.front_request(), Some("x"));
+    assert_eq!((m.question_index(), m.option_cursor), (0, 0));
+    m.show_front();
+    assert!(m.key("1").is_empty());
+    let calls = m.key("1");
+    let [
+        Call::PermissionRespond {
+            updated_input: Some(v),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(v["answers"], json!({"Which?": "A", "Where?": "C"}));
+    m.drop_permission("x");
+    assert_eq!((m.question_index(), m.option_cursor), (1, 1));
+    m.show_front();
+    let calls = m.key("enter");
+    let [
+        Call::PermissionRespond {
+            updated_input: Some(v),
+            ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(v["answers"], json!({"Which?": "B", "Where?": "D"}));
+}
+
 fn gone(id: &str, outcome: PermissionOutcome) -> Event {
     Event::PermissionResolved {
         request_id: id.into(),
@@ -969,4 +1023,26 @@ fn a_reason_typed_in_the_hub_goes_to_the_chats_box_when_its_request_leaves() {
     m.apply(gone("r2", PermissionOutcome::Cancelled));
     assert_eq!(m.returned, [(2, "x".into())]);
     assert!(m.menu.held.is_empty());
+}
+
+/// The same for a card that waits behind another one, half answered in words.
+#[test]
+fn words_on_a_card_behind_another_one_go_to_the_box_too() {
+    let two = json!({"questions": [
+        {"question": "Which?", "options": [{"label": "A"}]},
+        {"question": "And?", "options": [{"label": "B"}]},
+    ]});
+    let mut m = model();
+    let mut away = permission("x", "AskUserQuestion", two.clone());
+    away.node_id = 9;
+    m.apply(Event::ControlRequest(away));
+    let y = permission("y", "AskUserQuestion", two);
+    m.apply(Event::ControlRequest(y));
+    m.answer_in_words("y", 0, "neither");
+    m.apply(Event::NodeCreated {
+        node: node(9, None, Role::User),
+    });
+    m.apply(gone("y", PermissionOutcome::TimedOut));
+    assert_eq!(m.returned, [(2, "neither".into())]);
+    assert_eq!(m.front_request(), Some("x"));
 }

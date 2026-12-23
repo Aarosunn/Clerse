@@ -795,14 +795,16 @@ async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
     let set = c
         .call("chat.set_mode", json!({"node_id": a2, "mode": "bypass"}))
         .await;
-    assert_eq!(set, json!({"node_id": root, "mode": "bypass"}));
+    assert_eq!(
+        set,
+        json!({"node_id": root, "mode": "bypass", "bypass_cli": "claude"})
+    );
     c.wait_event(|e| {
         matches!(
             e,
             Event::ChatModeUpdated {
                 node_id,
-                mode: clerse_protocol::PermissionMode::Bypass
-            } if *node_id == root
+                mode: clerse_protocol::PermissionMode::Bypass, .. } if *node_id == root
         )
     })
     .await;
@@ -943,12 +945,12 @@ async fn branches_forks_and_btw_branches_keep_their_chats_mode() {
         let from = json!({"project_id": pid, "parent_id": parent});
         let b = c.call("branch.create", from).await["id"].as_i64().unwrap();
         c.wait_event(
-            |e| matches!(e, Event::ChatModeUpdated { node_id, mode: Bypass } if *node_id == b),
+            |e| matches!(e, Event::ChatModeUpdated { node_id, mode: Bypass, .. } if *node_id == b),
         )
         .await;
         assert_eq!(
             c.call("chat.get_mode", json!({"node_id": b})).await,
-            json!({"node_id": b, "mode": "bypass"})
+            json!({"node_id": b, "mode": "bypass", "bypass_cli": "claude"})
         );
         let reply = c.turn(b, "in the branch").await;
         assert_eq!(ran_in(&mut c, pid, b).await, Bypass);
@@ -972,7 +974,7 @@ async fn branches_forks_and_btw_branches_keep_their_chats_mode() {
     let btw = branched["branch_node_id"].as_i64().unwrap();
     assert_eq!(
         c.call("chat.get_mode", json!({"node_id": btw})).await,
-        json!({"node_id": btw, "mode": "bypass"})
+        json!({"node_id": btw, "mode": "bypass", "bypass_cli": "claude"})
     );
 
     // A branch's mode is its own: the chat it left stays in Bypass, a retry there too.

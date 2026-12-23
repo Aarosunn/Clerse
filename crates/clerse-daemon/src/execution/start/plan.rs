@@ -314,16 +314,16 @@ pub(crate) fn setting_str(app: &App, key: &str) -> Option<String> {
 /// branch's plan since Claude last spoke, and/or this is the first turn on a
 /// branch made from a btw whose tools the CLI denied (its resumed transcript shows the denials).
 /// The deny note belongs to the btw branch's own window: only a turn that `continues_window`
-/// carries it; a plain branch, fork, retry or edit off the btw's reply leaves it pending. It is
-/// only read here (true when owed): the caller takes it with the user node that carries it
-/// (`Store::take_deny_note`).
+/// carries it; a plain branch, fork, retry or edit off the btw's reply leaves it pending. Both are
+/// only read here (the deny note: true when owed): the caller takes them with the user node that
+/// carries them (`plan::take_note`, `Store::take_deny_note`).
 pub(super) fn one_time_notes(
     app: &App,
     parent: NodeId,
     account: AccountId,
     continues_window: bool,
 ) -> Result<(Option<PlanNote>, bool), RpcError> {
-    let plan = crate::features::plan::take_note(app, parent, account);
+    let plan = crate::features::plan::note_owed(app, parent, account);
     let deny = continues_window && app.store.deny_note_owed(parent).map_err(internal)?;
     Ok((plan, deny))
 }

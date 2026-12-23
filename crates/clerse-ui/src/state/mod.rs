@@ -327,6 +327,9 @@ pub struct Model {
     /// "Other…" of the front question was picked: the workbench takes this and opens its text field.
     pub own_words: bool,
     answers: Map<String, Value>,
+    /// The request those two are for, and those of cards that gave way to another one meanwhile.
+    answers_of: Option<String>,
+    answers_kept: HashMap<String, (usize, Map<String, Value>)>,
     /// The options picked so far on the card of a question a reply left (`answer`).
     picks: Option<(NodeId, Vec<usize>)>,
     pub status: String,
@@ -341,7 +344,7 @@ pub struct Model {
     /// The daemon's stored permission mode by window head node (`chat.get_mode` / `chat.set_mode`
     /// answers, then `chat_mode_updated`). Absent = not read yet, shown as the default `ask`.
     /// The pill shows this and nothing optimistic.
-    modes: std::collections::HashMap<NodeId, clerse_protocol::PermissionMode>,
+    modes: std::collections::HashMap<NodeId, (clerse_protocol::PermissionMode, Option<Driver>)>,
     /// Shown chains' tips whose window this connection has read (asked once per tip; forgotten on
     /// a lost socket so every shown window is read again).
     modes_asked: BTreeSet<NodeId>,
@@ -379,6 +382,15 @@ pub struct Model {
     /// Daemon Views of the open project, oldest first (`view.list`, then `view_updated` /
     /// `view_deleted` and the answers to this client's own `view.*` calls).
     pub views: Vec<clerse_protocol::View>,
+    /// Texts of cards that the daemon has not confirmed (`state::notes`).
+    unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
+    /// The `view.create`s of texts by another window that ours went over, until each is made;
+    /// whether it is on its way.
+    other_texts: Vec<(Call, bool)>,
+    /// What has to go out for those two.
+    pub(crate) view_calls: Vec<Call>,
+    /// Descriptions the owner wrote that the daemon has not confirmed; whether it has to go again.
+    abouts: std::collections::BTreeMap<NodeId, (String, bool)>,
     /// Bumped each time View content comes into `views` (a list, an update, an answer): every
     /// image string there arrived that way, so while it is unchanged each is still the string
     /// the image cache decoded (`viewer::ImageCache`).
@@ -598,6 +610,8 @@ impl Model {
             option_cursor: 0,
             own_words: false,
             answers: Map::new(),
+            answers_of: None,
+            answers_kept: HashMap::new(),
             picks: None,
             status: "connecting to daemon…".into(),
             model_name: None,
@@ -618,6 +632,10 @@ impl Model {
             agent_chats: Default::default(),
             asides: vec![],
             views: vec![],
+            unsaved: Default::default(),
+            other_texts: vec![],
+            view_calls: vec![],
+            abouts: Default::default(),
             views_rev: 0,
             closed_with: HashMap::new(),
             plans: HashMap::new(),
@@ -755,7 +773,7 @@ impl Model {
 
     /// Window `head`'s stored permission mode, once the daemon has said it.
     pub fn known_mode(&self, head: NodeId) -> Option<clerse_protocol::PermissionMode> {
-        self.modes.get(&head).copied()
+        self.modes.get(&head).map(|&(mode, _)| mode)
     }
 
     /// Window `head` is now in `epoch` (`chat.clear` answer or `chat_cleared`): its head node
@@ -816,8 +834,14 @@ impl Model {
         std::mem::take(&mut self.clear_busy)
     }
 
-    fn remember_mode(&mut self, head: NodeId, mode: clerse_protocol::PermissionMode) {
-        self.modes.insert(head, mode);
+    /// `cli`: the one a Bypass is for.
+    fn remember_mode(
+        &mut self,
+        head: NodeId,
+        mode: clerse_protocol::PermissionMode,
+        cli: Option<Driver>,
+    ) {
+        self.modes.insert(head, (mode, cli));
     }
 
     /// An answer about `node`'s window named its head.
@@ -1075,6 +1099,7 @@ mod keys;
 pub mod looks;
 mod nav;
 pub mod no_daemon;
+mod notes;
 mod picked_mode;
 mod send;
 pub mod shells;

@@ -24,18 +24,26 @@ impl Store {
     }
 
     /// The note of `account`'s own plan at `node` ([`Self::own_plan_at`]) and the node that row is
-    /// of; cleared as it is read.
-    pub fn take_plan_note(
+    /// of. The message that carries it takes it ([`Self::take_plan_note`]).
+    pub fn plan_note(
         &self,
         node: NodeId,
         account: AccountId,
     ) -> DbResult<Option<(NodeId, String)>> {
-        let db = self.db();
-        let Some((owner, _, Some(note))) = plan_at(&db, node, Some(account))? else {
-            return Ok(None);
-        };
-        db.execute("UPDATE plans SET note = NULL WHERE node_id = ?1", [owner])?;
-        Ok(Some((owner, note)))
+        Ok(match plan_at(&self.db(), node, Some(account))? {
+            Some((owner, _, Some(note))) => Some((owner, note)),
+            _ => None,
+        })
+    }
+
+    /// `lines`, read by [`Self::plan_note`], are told: only what was noted since stays.
+    pub fn take_plan_note(&self, owner: NodeId, lines: &str) -> DbResult<()> {
+        self.db().execute(
+            "UPDATE plans SET note = NULLIF(substr(note, length(?2) + 1), '')
+             WHERE node_id = ?1 AND substr(note, 1, length(?2)) = ?2",
+            params![owner, lines],
+        )?;
+        Ok(())
     }
 
     /// Undoes [`Store::take_plan_note`]: `lines` go before any noted since.
