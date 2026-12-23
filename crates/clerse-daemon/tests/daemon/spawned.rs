@@ -3,6 +3,7 @@
 //! command line, as Claude does.
 
 use crate::harness::*;
+use crate::own_turns::{agent_says, call, end, end_as, started};
 use clerse_protocol::{
     Account, Agent, AgentStatus, Allow, EndReason, Event, Node, NodeStatus, PermissionMode,
     ToolKind,
@@ -778,4 +779,164 @@ async fn with_no_agents_allowed_no_chat_has_the_tools() {
     c.turn(first, "two").await;
     assert_eq!(spawns(&env), 2, "the process that has them is not used");
     assert!(!env.argv(1).contains("--mcp-config"));
+}
+
+const LATER: &str = "I've started a subagent and report when it is done.";
+
+/// A chat whose agent has left its work to `jobs`, agents of its CLI in the background that run until
+/// [`end`], and has said [`LATER`] in a turn that is over. Returns the chat's reply and the agent.
+async fn left_to(jobs: &[&str], extra: &str) -> (Env, Client, Mcp, i64, i64) {
+    let input = count_files(2);
+    let held = [init_line(), spawn_line("t1", input.clone())];
+    let env = chat(&held, HOLD).await;
+    let mut c = env.client().await;
+    let mut child = vec![init_line()];
+    for job in jobs {
+        let id = format!("toolu_{job}");
+        let task = json!({"description": format!("Job {job}"), "prompt": "work"});
+        child.push(call(&id, "Agent", task));
+        child.push(started(job, &id, "local_agent"));
+        child.push(agent_says(&id, "Let me count."));
+        child.push(tool_result_line(&id));
+    }
+    child.push(assistant_text_line(LATER));
+    child.push(cost_line(LATER, 0.25));
+    let dir = env.dir.path().to_owned();
+    let own = [
+        init_line(),
+        assistant_text_line("Three files."),
+        cost_line("Three files.", 0.125),
+    ];
+    std::fs::write(dir.join("own.ndjson"), own.join("\n")).unwrap();
+    let extra = format!(
+        "FAKE_CLAUDE_SHELLS='{0}' FAKE_CLAUDE_OWN_FIXTURE='{0}/own.ndjson' {extra}",
+        dir.display()
+    );
+    second_account(&env, &mut c, &child, &extra).await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let reply = calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&input).await.unwrap();
+    // The driver asks for the context when it has read the end of the turn.
+    let read = || !(log_of(&env, "stdin ").iter()).any(|l| l.contains("get_context_usage"));
+    until("its first turn is over", || !read()).await;
+    let now = mcp.call("agent_result", json!({"wait_secs": 0})).await;
+    assert_eq!(now.unwrap()["agents"][0]["status"], "running");
+    (env, c, mcp, reply, id)
+}
+
+/// Whatever ended the agent: its process is gone, it counts no more, and its record stays as it is.
+async fn over_for_good(env: &Env, c: &mut Client, agent: &Agent) {
+    all_gone(env).await;
+    let work = c.call("daemon.version", json!({})).await;
+    assert_eq!(work["agents"], json!(0), "{work}");
+    let now = agents(c, agent.chat_id).await;
+    assert!(now.contains(agent), "{now:?}");
+    let runs = now.iter().any(|a| a.status == AgentStatus::Running);
+    assert!(!runs, "{now:?}");
+}
+
+#[tokio::test]
+async fn an_agent_that_leaves_work_to_its_own_answers_with_the_last_report() {
+    for (extra, how) in [("", "0"), ("FAKE_CLAUDE_HANDBACK=1", "0"), ("", "1")] {
+        let (env, mut c, mut mcp, _, id) = left_to(&["a1", "a2"], extra).await;
+        end(&env, "a1");
+        let three =
+            |e: &Event| matches!(e, Event::AssistantDelta { text, .. } if text == "Three files.");
+        c.wait_event(three).await;
+        let now = mcp.call("agent_result", json!({"wait_secs": 0})).await;
+        assert_eq!(now.unwrap()["agents"][0]["status"], "running", "a2 works");
+        end_as(&env, "a2", how);
+        let agent = ended(&mut c, id).await;
+        assert_eq!(agent.status, AgentStatus::Done);
+        assert_eq!(agent.answer.as_deref(), Some("Three files."));
+        let said = mcp.call("agent_result", json!({})).await.unwrap();
+        assert_eq!(said["agents"][0]["answer"], "Three files.", "that alone");
+        let again = mcp.call("agent_result", json!({})).await;
+        assert!(again.is_err(), "one answer");
+        let [_, run] = chat_of(&mut c, id).await;
+        let whole = format!("{LATER}\n\nThree files.\n\nThree files.");
+        assert_eq!(run.content.text, whole);
+        assert_eq!(run.content.cost_usd, Some(0.5));
+        over_for_good(&env, &mut c, &agent).await;
+    }
+}
+
+#[tokio::test]
+async fn an_agent_whose_own_agent_does_not_report_fails_and_says_so() {
+    for (how, why) in [
+        ("stopped", "without a report"),
+        ("no report", "without a report"),
+        ("dies", "exited without a result"),
+    ] {
+        let (env, mut c, mut mcp, _, id) = left_to(&["a1"], "").await;
+        match how {
+            "dies" => kill(&log_of(&env, "pid ")[0]),
+            how => end_as(&env, "a1", how),
+        }
+        let agent = ended(&mut c, id).await;
+        assert_eq!(agent.status, AgentStatus::Failed, "{how}");
+        let said = mcp.call("agent_result", json!({})).await.unwrap();
+        let said = &said["agents"][0];
+        assert_eq!(
+            (&said["status"], &said["answer"]),
+            (&json!("failed"), &json!(LATER))
+        );
+        assert!(said["reason"].as_str().unwrap().contains(why), "{said}");
+        let [_, run] = chat_of(&mut c, id).await;
+        assert_eq!(run.content.cost_usd, Some(0.25), "{how}");
+        over_for_good(&env, &mut c, &agent).await;
+    }
+}
+
+pub fn kill(pid: &str) {
+    let killed = std::process::Command::new("kill")
+        .args(["-9", pid])
+        .status();
+    assert!(killed.unwrap().success());
+}
+
+#[tokio::test]
+async fn a_stop_ends_an_agent_that_waits_for_its_own() {
+    for whose in ["the agent's", "the chat's", "the chat's, deaf"] {
+        let extra = match whose {
+            "the chat's, deaf" => "FAKE_CLAUDE_DEAF=1",
+            _ => "",
+        };
+        let (env, mut c, _mcp, reply, id) = left_to(&["a1", "a2"], extra).await;
+        let [task, _] = chat_of(&mut c, id).await;
+        let node = match whose {
+            "the agent's" => task.id,
+            _ => reply,
+        };
+        c.call("turn.cancel", json!({"node_id": node})).await;
+        let agent = ended(&mut c, id).await;
+        assert_eq!(agent.status, AgentStatus::Stopped, "{whose}");
+        let [_, run] = chat_of(&mut c, id).await;
+        assert_eq!(run.content.end, Some(EndReason::Cancelled));
+        assert_eq!(run.content.cost_usd, Some(0.25), "{whose}");
+        let asked = log_of(&env, "stdin ");
+        assert!(
+            asked.iter().any(|l| l.contains(r#""interrupt""#)),
+            "{whose}"
+        );
+        over_for_good(&env, &mut c, &agent).await;
+    }
+}
+
+#[tokio::test]
+async fn a_daemon_that_ends_takes_an_agent_that_waits_along() {
+    let (mut env, c, mcp, _, id) = left_to(&["a1"], "").await;
+    drop((c, mcp));
+    env.restart().await;
+    all_gone(&env).await;
+    let mut c = env.client().await;
+    let [task, run] = chat_of(&mut c, id).await;
+    assert_eq!(run.content.end, Some(EndReason::DaemonRestarted));
+    assert_eq!(run.content.text, LATER);
+    let all = agents(&mut c, task.id).await;
+    assert!(
+        all.iter().all(|a| a.status != AgentStatus::Running),
+        "{all:?}"
+    );
 }

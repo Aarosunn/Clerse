@@ -1,7 +1,8 @@
 use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
-use crate::drivers::event::{DriverEvent, End, Woke};
+use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
 use crate::drivers::{AnySession, Gone, Origin, Prompt, Setup, Stop};
+use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
@@ -344,10 +345,16 @@ impl Turn {
         let mut woken = None;
         // When the CLI, told of a Stop, must have ended the turn.
         let mut stop_by: Option<Instant> = None;
+        let mut heard = Instant::now();
         let left = loop {
             if !finished && let Some(why) = self.app.store.unsaved(self.node.id) {
                 break Left::Unsaved(why);
             }
+            if let Some(end) = self.left_alone(&session, stop_by.is_some()) {
+                self.turn_end(end);
+                break Left::Free;
+            }
+            let waits = self.spawned.as_ref().is_some_and(|a| a.held.waits());
             tokio::select! {
                 biased;
                 _ = cancel.notified(), if stop_by.is_none() && !finished => {
@@ -367,6 +374,7 @@ impl Turn {
                 }
                 // Before the CLI, so a user's answer is on the node before the tool's result.
                 decided = self.asks.decided() => {
+                    heard = Instant::now();
                     if let Some(u) = decided.update {
                         self.apply_permission(u);
                     }
@@ -375,6 +383,14 @@ impl Turn {
                         session.answer(verdict);
                     }
                 }
+                _ = tokio::time::sleep_until(heard + SILENT_FOR),
+                    if waits && stop_by.is_none() && !self.asks.any_open() =>
+                {
+                    let base = self.cost_base;
+                    let end = self.spawned.as_mut().and_then(|a| a.held.silent(base));
+                    self.turn_end(end.expect("it waits"));
+                    break Left::Free;
+                }
                 task = self.running.stop_asked() => session.stop_task(&task),
                 _ = tokio::time::sleep_until(self.ctx_deadline.unwrap_or_else(Instant::now)),
                     if self.ctx_deadline.is_some() =>
@@ -382,6 +398,7 @@ impl Turn {
                     break if failed { Left::Spent } else { Left::Free };
                 }
                 said = session.next() => {
+                    heard = Instant::now();
                     let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                     self.running.report_due(wakes || session.report_due());
                     let stopping = stop_by.is_some();
@@ -402,6 +419,12 @@ impl Turn {
                             }
                             _ => {}
                         }
+                    }
+                    if let DriverEvent::TurnEnd(end) = ev {
+                        let Some(end) = self.held_back(end, &session) else {
+                            continue;
+                        };
+                        ev = DriverEvent::TurnEnd(end);
                     }
                     if let DriverEvent::Ask(ask) = &mut ev {
                         paths::look(&self.app.looking, ask, &self.setup.cwd);
@@ -495,6 +518,23 @@ impl Turn {
             }
         }
         self.settling = None;
+    }
+
+    /// `None`: an agent of ours waits for what its own agents have to report.
+    fn held_back(&mut self, end: TurnEnd, session: &AnySession) -> Option<TurnEnd> {
+        let Some(agent) = &mut self.spawned else {
+            return Some(end);
+        };
+        let end = agent.held.turn_over(end, session, &mut self.cost_base);
+        if end.is_none() {
+            agent.answers_later(&self.app, &self.node);
+        }
+        end
+    }
+
+    fn left_alone(&mut self, session: &AnySession, stopped: bool) -> Option<TurnEnd> {
+        let held = &mut self.spawned.as_mut()?.held;
+        held.left_alone(session, stopped, self.cost_base)
     }
 
     /// "Deny and stop": not while an agent works, for only the user's own Stop may end those.

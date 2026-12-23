@@ -29,7 +29,7 @@ use tokio::time::Instant;
 const DEFAULT_MEMORY_MB: u64 = 4096;
 pub(crate) const MAX_MEMORY_MB: u64 = 1024 * 1024;
 /// `global/live_idle_secs`: 1-86400.
-const DEFAULT_IDLE_SECS: u64 = 3600;
+pub(crate) const DEFAULT_IDLE_SECS: u64 = 3600;
 const LOOK_SECS: u64 = 60;
 /// How long a turn of the CLI's own waits for its window's turn to take the session.
 const TAKE_WAIT: Duration = Duration::from_secs(1);

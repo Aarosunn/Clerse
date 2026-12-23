@@ -10,13 +10,13 @@ use clerse_protocol::{
 };
 use serde_json::{Value, json};
 
-fn call(id: &str, name: &str, input: Value) -> String {
+pub fn call(id: &str, name: &str, input: Value) -> String {
     json!({"type": "assistant", "parent_tool_use_id": null, "session_id": "s", "message": {
         "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}})
     .to_string()
 }
 
-fn started(task: &str, call: &str, kind: &str) -> String {
+pub fn started(task: &str, call: &str, kind: &str) -> String {
     json!({"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": call,
         "description": format!("Job {task}"), "is_backgrounded": true, "task_type": kind})
     .to_string()
@@ -34,7 +34,7 @@ fn says(text: &str) -> String {
     .to_string()
 }
 
-fn agent_says(call: &str, text: &str) -> String {
+pub fn agent_says(call: &str, text: &str) -> String {
     let mut line: Value = serde_json::from_str(&says(text)).unwrap();
     line["parent_tool_use_id"] = call.into();
     line.to_string()
@@ -100,9 +100,14 @@ fn asking() -> Vec<String> {
     ]
 }
 
-fn end(env: &Env, task: &str) {
+pub fn end(env: &Env, task: &str) {
+    end_as(env, task, "0");
+}
+
+/// `how`: an exit code, `stopped`, or `no report`.
+pub fn end_as(env: &Env, task: &str, how: &str) {
     let dir = env.dir.path();
-    std::fs::write(dir.join("tmp"), "0").unwrap();
+    std::fs::write(dir.join("tmp"), how).unwrap();
     std::fs::rename(dir.join("tmp"), dir.join(format!("{task}.end"))).unwrap();
 }
 

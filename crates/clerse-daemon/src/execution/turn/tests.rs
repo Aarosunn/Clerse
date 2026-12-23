@@ -1193,3 +1193,72 @@ async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
     turn.fail(EndReason::Crashed, "gone".into());
     assert!(stop_pending(app.store.to_disk()), "a reply that failed");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_ends_when_the_one_it_waits_for_gives_no_sign_for_an_hour() {
+    let (_dir, app, mut turn) = new_turn();
+    let agent = clerse_protocol::Agent {
+        id: 0,
+        project_id: turn.project_id,
+        chat_id: 0,
+        parent_node_id: turn.node.id,
+        parent_agent_id: None,
+        tool_call_id: "a".into(),
+        child_node_id: None,
+        description: "count".into(),
+        agent_type: None,
+        model: None,
+        account_id: Some(1),
+        effort: None,
+        status: AgentStatus::Running,
+        stuck: None,
+        asks_folder: false,
+        tool_call_count: 0,
+        recent_tools: vec![],
+        steps: vec![],
+        answer: None,
+        started_at: 1,
+        ended_at: None,
+    };
+    let content = NodeContent::default;
+    let (agent, _, reply) = (app.store)
+        .insert_agent(&agent, content(), content())
+        .unwrap();
+    turn.node = reply;
+    turn.spawned = Some(Spawned::new(agent, false));
+    let (mut session, script) = script::session(1);
+    session.agents_open = true;
+    let asks = Ask {
+        agent: Some("a1".into()),
+        ..match bash_ask() {
+            DriverEvent::Ask(ask) => ask,
+            _ => unreachable!(),
+        }
+    };
+    let hour = pool::DEFAULT_IDLE_SECS;
+    let cli = async {
+        script.says.send(completed(false)).unwrap();
+        tokio::time::sleep(Duration::from_secs(hour - 1)).await;
+        script.says.send(DriverEvent::Ask(asks)).unwrap();
+        // The user takes his time.
+        tokio::time::sleep(Duration::from_secs(hour * 3)).await;
+        assert!(script.open());
+        let ask = open_request(&app).await;
+        permissions::respond(&app, &ask, Decision::Deny, None, None).unwrap();
+        tokio::time::sleep(Duration::from_secs(hour - 1)).await;
+        assert!(script.open());
+        Instant::now()
+    };
+    let (idle, prompt) = (parked(&turn, session), prompt());
+    let run = turn.run_once(Some(idle), &Origin::New, &prompt);
+    let (_, late) = tokio::join!(run, cli);
+    assert!(late.elapsed() < Duration::from_secs(5));
+    assert_eq!(turn.node.status, NodeStatus::Error);
+    assert!(
+        turn.node
+            .content
+            .error
+            .unwrap()
+            .contains("no sign for an hour")
+    );
+}
