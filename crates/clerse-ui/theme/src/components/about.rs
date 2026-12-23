@@ -7,7 +7,6 @@ use crate::tokens::*;
 
 pub type OnHand = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The description on one line: its newlines read as spaces, an ellipsis cuts it.
 pub fn about_row(label: impl Into<SharedString>) -> Div {
     let label: SharedString = label.into();
     let label = if label.contains('\n') {
@@ -55,8 +54,6 @@ pub fn about_form(editor: AnyElement, keys: &str, hand: &str, on_hand: OnHand) -
         .rounded(u(6.))
         .cursor_pointer()
         .hover(|s| s.bg(color(WINDOW_RAISED)))
-        // The press, not the click: the press takes the focus from the field, and losing it saves
-        // the text.
         .on_mouse_down(MouseButton::Left, move |_, w, cx| {
             cx.stop_propagation();
             on_hand(w, cx);

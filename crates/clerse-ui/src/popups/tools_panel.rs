@@ -85,7 +85,6 @@ impl Workbench {
         let Body::Thread { items, .. } = &w.body else {
             return None;
         };
-        // Folded meanwhile, it is in another row of its reply.
         let of = |i: usize| self.live_ref()?.node_of_item.get(&(win, i));
         let reply = of(item);
         let rows = (items.iter().enumerate())

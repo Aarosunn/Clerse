@@ -41,7 +41,6 @@ pub struct MenuView {
     field_closing: Option<(String, u64, Option<Instant>)>,
     wait_opening: Option<(String, u64, Instant)>,
     wait_leaving: Option<(waiting::WaitLeaving, Option<Instant>)>,
-    /// How Waiting's open rows are laid out, as they were last drawn.
     wait_laid: waiting::Kept,
     drop_over: (Option<SideItem>, Option<SideItem>),
 }
@@ -120,7 +119,6 @@ pub struct DragGhost {
 
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        // gpui does not lay out a margin on a root view.
         div()
             .pl(self.grab.x + gpui::px(GHOST_GAP))
             .pt(self.grab.y + gpui::px(GHOST_GAP))
@@ -456,7 +454,6 @@ impl MenuView {
                 Self::redraw_after_slide(cx);
                 self.side_on = (None, None);
             }
-            // Not drawn while covered, the bulge never hears from gpui that the pointer left it.
             if covered(&scene) {
                 self.side_on.1 = None;
             }
@@ -647,14 +644,6 @@ fn sidebar_slid(side: gpui::Div, from: f32, to: f32, tx: &Tx) -> AnyElement {
         ),
         _ => side.into_any_element(),
     }
-}
-
-pub(super) fn tween_eased(
-    el: gpui::Div,
-    id: (&'static str, usize),
-    f: impl Fn(gpui::Div, f32) -> gpui::Div + 'static,
-) -> AnyElement {
-    motion::play(el, id, motion::SIDEBAR, f)
 }
 
 fn keys_sheet_over(k: &KeysSheet, tx: &Tx) -> AnyElement {

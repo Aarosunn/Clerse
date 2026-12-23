@@ -67,7 +67,6 @@ fn a_click_puts_the_caret_under_the_pointer(cx: &mut TestAppContext) {
     }
 }
 
-/// A press on a character made of several puts the caret on its nearer side, never inside it.
 #[gpui::test]
 fn a_click_on_an_emoji_goes_to_its_nearer_side(cx: &mut TestAppContext) {
     let (e, cx) = drawn("a👍🏽b", cx);
@@ -76,7 +75,6 @@ fn a_click_on_an_emoji_goes_to_its_nearer_side(cx: &mut TestAppContext) {
         let start = l.origin + point(px(0.), l.line_height * 0.5);
         (start, l.lines[0].1.unwrapped_layout.x_for_index(1))
     });
-    // `a` is one wide, each half of the emoji two (the tests' text system has no ligatures).
     for (x, caret) in [
         (0.8, 1),
         (1.2, 1),

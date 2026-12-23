@@ -1,21 +1,8 @@
-//! A window's rows, each with a stable id and a content version.
-//! - `id` names the same message, reply or tool line wherever it stands: folding tool lines and new
-//!   turns shift the indices.
-//! - `version` is new whenever something `ThreadWindow::item` reads from the scene about that row
-//!   changed. No two contents of a window share one, so `(id, version)` is a cache key.
-//!
-//! Not in the version: what every row shares (`heights::Basis`), and passing state such as hover,
-//! an open editor or a row arriving.
-
 use super::*;
 use crate::state::IdMap;
 
-/// (node id, or `-(index + 1)` without one, or the number of a line of output; kind tag; nth item
-/// of that kind in the node)
 pub type RowId = (i64, u8, usize);
 
-/// The row's name among the elements: a press and its release are one click for as long as the row is in
-/// the thread, wherever it stands by then.
 pub(super) fn element_id((node, kind, n): RowId) -> gpui::ElementId {
     let name = (node as u64) << 24 | u64::from(kind) << 20 | n as u64;
     gpui::ElementId::NamedInteger("msg".into(), name)
@@ -88,9 +75,7 @@ impl Source {
 #[derive(PartialEq)]
 struct Content<'a> {
     item: &'a Item,
-    /// A reply's tool line keeps room above it, a hidden reply's line moves up to a bubble.
     before: Option<std::mem::Discriminant<Item>>,
-    /// The last row makes room for its margin icons.
     last: bool,
     meta: ReplyMeta,
     time: Option<&'a TurnTime>,
@@ -117,7 +102,6 @@ fn content<'a>(items: &'a [Item], i: usize, b: Beside<'a>) -> Content<'a> {
     }
 }
 
-/// `times` go from top to bottom.
 pub(super) fn time_of(times: &[TurnTime], i: usize) -> Option<&TurnTime> {
     let at = times.binary_search_by_key(&i, |t| t.item).ok()?;
     Some(&times[at])
@@ -133,15 +117,12 @@ fn items_of(win: &Win) -> &[Item] {
 #[derive(Default)]
 pub(super) struct RowList {
     ids: Vec<RowId>,
-    /// Parallel to `ids`.
     versions: Vec<u64>,
     source: Option<Source>,
     newest: u64,
 }
 
 impl RowList {
-    /// True when anything about them changed; nothing is compared while the scene handed over the
-    /// same window and state.
     pub fn update(&mut self, win: &Rc<Win>, b: Beside) -> bool {
         if self.source.as_ref().is_some_and(|s| s.is(win, b)) {
             return false;
@@ -233,7 +214,6 @@ mod tests {
         let b = row_ids(&folded, &[Some(1), Some(1), Some(1)]);
         assert_eq!(a[2], b[1], "the reply keeps its id");
         assert_eq!(a[0], b[0]);
-        // So does what else stands among the tool lines.
         let stopped = || Item::Stopped(None);
         let apart = row_ids(&[tool(), tool(), stopped()], &[Some(1); 3]);
         let one = row_ids(&[tool(), stopped()], &[Some(1); 2]);

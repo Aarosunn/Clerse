@@ -1,7 +1,6 @@
 use super::*;
 use gpui::{Div, ElementId, InteractiveElement, Stateful, Styled, div};
 
-/// The clickable box of a menu row: put the row in it and add `.on_click(..)`.
 pub fn hit(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)

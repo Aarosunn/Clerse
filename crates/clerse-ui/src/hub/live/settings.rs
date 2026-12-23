@@ -32,8 +32,6 @@ pub const WHEN: [(&str, &str, &str); 2] = [
 ];
 const ON_TIMEOUT: &str = "permission_on_timeout";
 
-/// "Questions": `(name, what it does, the setting's value)`; the daemon reads
-/// `global/questions_wait`, missing as true.
 pub const QUESTIONS: [(&str, &str, bool); 2] = [
     (
         "Wait until I answer",
@@ -47,8 +45,6 @@ pub const QUESTIONS: [(&str, &str, bool); 2] = [
     ),
 ];
 
-/// A click on one of [`QUESTIONS`]. Sent also if it is the one shown: another window can have changed
-/// the setting since this one read it, and the daemon tells nobody.
 pub(super) fn set_questions_wait(waits: bool) -> Action {
     Action::Send(Call::SettingsSet {
         scope: s("global"),
@@ -79,8 +75,6 @@ pub(super) fn timeout_set(v: u64) -> Action {
     })
 }
 
-/// Pick option `i` of the open choice: it closes, and the setting is sent, as for
-/// [`set_questions_wait`].
 pub(super) fn pick_when(st: &mut MenuState, i: usize) -> Option<Action> {
     st.sheet.when = None;
     let (_, _, value) = WHEN.get(i)?;

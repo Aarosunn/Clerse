@@ -12,7 +12,6 @@ pub enum AttemptsHit {
     Next,
 }
 
-/// The versions of one message: the chat's own line first, then its docked branches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempts {
     pub index: usize,

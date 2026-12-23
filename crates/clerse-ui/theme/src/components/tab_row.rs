@@ -17,17 +17,14 @@ pub enum TabRowHit {
     Show(i64),
     Close(i64),
     Rename(i64),
-    /// A press on the row's free end, at this screen point.
     Hold(gpui::Point<gpui::Pixels>),
 }
 
 type TabRowHandler = Rc<dyn Fn(TabRowHit, &mut Window, &mut App)>;
 
-/// Its id, the screen point, and the tab's box on screen.
 type HoldTabHandler =
     Rc<dyn Fn(i64, gpui::Point<gpui::Pixels>, Bounds<gpui::Pixels>, &mut Window, &mut App)>;
 
-/// Its id, its box on screen, and the room from its right edge to the next tab.
 type TabLaidHandler = Rc<dyn Fn(i64, Bounds<Pixels>, Pixels)>;
 
 const ROW_GAP: f32 = 2.;
@@ -35,11 +32,8 @@ pub(super) const ROW_CLEAR: f32 = 8.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabTone {
-    /// The window is the selected one.
     Selected,
-    /// Its section is the selected chat's.
     Rest,
-    /// Another section is the selected one.
     Dim,
 }
 
@@ -48,15 +42,11 @@ pub struct RowTab {
     pub id: i64,
     pub label: SharedString,
     pub shown: bool,
-    /// It holds cards of the selected window.
     pub own: bool,
-    /// How its agent or shell stands.
     pub mark: Option<SideMark>,
     pub tip: Option<SharedString>,
 }
 
-/// As wide as its parent and [`TILE_TAB`] high. Its scroll and tweens are kept under the ids above
-/// it: those must stay the same whichever tab shows, or the caller keeps them ([`TabRow::place`]).
 #[derive(IntoElement)]
 pub struct TabRow {
     tone: TabTone,
@@ -67,15 +57,12 @@ pub struct TabRow {
     all: EveryTab,
 }
 
-/// A row from frame to frame: its scroll, its tabs' tweens and their order.
 #[derive(Clone, Default)]
 pub struct TabRowPlace(Rc<RefCell<Place>>);
 
 #[derive(Default)]
 struct Place {
     scroll: ScrollHandle,
-    /// The shown tab, how many there are, and how wide the row was, when the shown one was last
-    /// brought into view.
     seen: Option<(i64, usize, Pixels)>,
     order: Rc<RefCell<Order>>,
     looks: HashMap<i64, TabLook>,
@@ -88,8 +75,6 @@ struct TabLook {
 }
 
 impl Place {
-    /// Tab `id` on its way to `grown`, `fill` and `ink` as drawn at `now`, and whether that still
-    /// changes.
     fn look(
         &mut self,
         id: i64,
@@ -109,8 +94,6 @@ impl Place {
         (at, runs)
     }
 
-    /// Brings the shown tab (the `i`th) into view when another one shows, one came or went, or the
-    /// row's width changed. True: the row is to be drawn again at its new scroll.
     fn follow(&mut self, i: usize, shown: (i64, usize), growing: bool) -> bool {
         let row = self.scroll.bounds();
         let Some(tab) = self.scroll.bounds_for_item(i) else {
@@ -128,8 +111,6 @@ impl Place {
     }
 }
 
-/// The scroll offset nearest `at` that shows `tab` (its ends unscrolled) in `row`; its start when
-/// it is too wide for both ends.
 fn into_view(at: Pixels, tab: (Pixels, Pixels), row: (Pixels, Pixels)) -> Pixels {
     at.min(row.1 - tab.1).max(row.0 - tab.0).min(px(0.))
 }
@@ -143,7 +124,6 @@ struct EveryTab {
     held: Option<i64>,
 }
 
-/// `name`: tests find its parts by `{name}-{id}` and `{name}-x-{id}`.
 pub fn tab_row(
     name: &'static str,
     tone: TabTone,
@@ -173,18 +153,14 @@ impl TabRow {
         self.field = field;
         self
     }
-    /// For a caller that draws the row in another element or view when another tab shows.
     pub fn place(mut self, place: TabRowPlace) -> Self {
         self.place = Some(place);
         self
     }
-    /// The row keeps a free end, to hold the whole place by where a tab holds only itself.
     pub fn free_end(mut self) -> Self {
         self.free = STACK_ROW_FREE;
         self
     }
-    /// `f` starts the drag at the press. A release in place is still a click ([`TabRowHit::Show`]):
-    /// the caller drops the click that ends a drag.
     pub fn on_hold_tab(
         mut self,
         f: impl Fn(i64, gpui::Point<gpui::Pixels>, Bounds<gpui::Pixels>, &mut Window, &mut App)
@@ -193,13 +169,10 @@ impl TabRow {
         self.all.hold = Some(Rc::new(f));
         self
     }
-    /// Called every time the row is laid out. A tab still gliding to its place is said to be there
-    /// already.
     pub fn on_laid(mut self, f: impl Fn(i64, Bounds<Pixels>, Pixels) + 'static) -> Self {
         self.all.laid = Some(Rc::new(f));
         self
     }
-    /// The tab in the hand.
     pub fn held(mut self, id: Option<i64>) -> Self {
         self.all.held = id;
         self
@@ -209,13 +182,11 @@ impl TabRow {
 #[derive(Default)]
 struct Order {
     ids: Vec<i64>,
-    /// Each tab's place from the first one's (design px), and how far from it it is drawn.
     at: HashMap<i64, (f32, motion::Tween)>,
     start: Pixels,
 }
 
 impl Order {
-    /// True: the same tabs in another order.
     fn take(&mut self, tabs: &[RowTab]) -> bool {
         let same = |ids: &[i64]| ids.len() == tabs.len();
         if same(&self.ids) && self.ids.iter().zip(tabs).all(|(id, t)| *id == t.id) {
@@ -228,8 +199,6 @@ impl Order {
         moved
     }
 
-    /// `moved`: by a new order, so it glides there from where it was drawn. How far from `x` it is
-    /// drawn at `now`, and whether that still changes.
     fn stand(&mut self, id: i64, x: f32, moved: bool, now: f64) -> (f32, bool) {
         let (was, off) = (self.at.entry(id)).or_insert((x, motion::Tween::at_rest(0.)));
         if moved {
@@ -343,7 +312,6 @@ fn tab_room(k: f32) -> f32 {
     STACK_TAB_ROOM + (STACK_TAB_SHOWN_ROOM - STACK_TAB_ROOM) * k
 }
 
-/// `k`: 0 resting, 1 shown.
 fn row_tab(
     t: RowTab,
     k: f32,
@@ -374,9 +342,6 @@ fn row_tab(
     let bare = field.is_none();
     let text = field.unwrap_or_else(|| {
         row_label(TYPE_STACK_TAB, ink, t.label.clone())
-            // A set height: without one taffy lays the text out as wide as it likes each time it
-            // measures this box, and keeps that when the box itself was laid out before. The
-            // text was then cut hard by the box instead of ending in "\u{2026}".
             .h(u((TYPE_STACK_TAB * 1.25).ceil()))
             .font_weight(if shown { WEIGHT_BOLD } else { WEIGHT_SEMIBOLD })
             .when(!shown && !hot, |d| {
@@ -470,10 +435,7 @@ fn row_tab(
                     .border_color(color(BRICK)),
             )
         })
-        .children(t.mark.map(|m| {
-            // Above the tab's own shape, which is painted behind.
-            div().relative().child(side_mark(m, shown))
-        }))
+        .children(t.mark.map(|m| div().relative().child(side_mark(m, shown))))
         .child(div().flex_1().min_w_0().flex().child(text))
         .when(bare, |d| d.child(x))
         .when_some(t.tip, |d, tip| d.tooltip(text_tip(tip)))

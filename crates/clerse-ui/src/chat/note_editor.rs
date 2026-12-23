@@ -1,7 +1,3 @@
-//! The multi-line text area of a note; as a [`Field`] a short, capped text or a message box. The
-//! editing rules are `NoteBuffer`. Enter is the composer's `Submit` action, so both editors share
-//! the `TextInput` key context that keeps canvas letter keys out.
-
 mod text;
 use text::NoteText;
 
@@ -46,8 +42,6 @@ actions!(
     ]
 );
 
-/// Added on top of `input::CONTEXT` for the note editor's own bindings (clipboard, selection,
-/// undo).
 pub const NOTE_CONTEXT: &str = "NoteEditor";
 
 pub const FIELD_CONTEXT: &str = "NoteField";
@@ -65,13 +59,10 @@ impl gpui::EventEmitter<HistoryStep> for NoteEditor {}
 impl gpui::EventEmitter<PasteFiles> for NoteEditor {}
 impl gpui::EventEmitter<CopyNothing> for NoteEditor {}
 
-/// Ctrl+C in a composer with nothing selected: the owner may take the key.
 pub struct CopyNothing;
 
-/// Ctrl+V in a composer with files on the clipboard, or no text.
 pub struct PasteFiles;
 
-/// Text that only names some is none: it stays text.
 pub fn copied_files(held: &gpui::ClipboardItem) -> Option<&[std::path::PathBuf]> {
     held.entries().iter().find_map(|e| match e {
         gpui::ClipboardEntry::ExternalPaths(files) => Some(files.paths()),
@@ -94,11 +85,9 @@ pub enum Enter {
 pub struct Field {
     pub max_chars: usize,
     pub hint: &'static str,
-    /// Type size, line height (a multiple of it) and least height, design px.
     pub size: f32,
     pub line: f32,
     pub min_h: f32,
-    /// Past it the field scrolls instead of growing.
     pub max_h: Option<f32>,
     pub enter: Enter,
     pub caret: u32,
@@ -141,7 +130,6 @@ pub struct NoteEditor {
     view: Option<gpui::EntityId>,
     buf: NoteBuffer,
     selecting: bool,
-    /// Where the caret was asked to go with Up / Down: its x is kept across short lines.
     wanted_x: Option<Pixels>,
     scroll: Option<gpui::ScrollHandle>,
     scroll_to_caret: bool,
@@ -156,8 +144,6 @@ pub struct NoteEditor {
 struct Layout {
     origin: Point<Pixels>,
     line_height: Pixels,
-    /// One entry per `
-    /// `-separated line: its first byte and its wrapped shape.
     lines: Vec<(usize, gpui::WrappedLine)>,
     placeholder: bool,
 }
@@ -192,8 +178,6 @@ impl Layout {
         let bottom = self.top(self.lines.len() - 1) + last.size(self.line_height).height;
         self.point_of(at).y + self.line_height >= self.origin.y + bottom
     }
-    /// The side of the character with byte `i` of `line` that is nearer to `at`, a place in that line. The
-    /// layout knows glyphs, of which a character can have several.
     fn nearer_side(&self, line: &gpui::WrappedLine, i: usize, at: Point<Pixels>) -> usize {
         let whole = &line.unwrapped_layout;
         let row = (at.y / self.line_height) as usize;
@@ -223,7 +207,6 @@ impl Layout {
         let Some((start, line)) = self.lines.get(k) else {
             return 0;
         };
-        // `WrappedLine::closest_index_for_position` gives `Err(0)` for a row past the wraps.
         let last_row = line.size(self.line_height).height - self.line_height * 0.5;
         let local = point(
             rel.x.max(px(0.)),
@@ -245,7 +228,6 @@ impl NoteEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        // As `TextInput`: the input handler is only there after a focused paint.
         let _focus_watch = [
             cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
             cx.on_blur(&focus, window, |this, _, cx| {
@@ -311,7 +293,6 @@ impl NoteEditor {
         self.recalls += 1;
     }
 
-    /// Caret at the end. The undo history is dropped, and nothing is emitted.
     pub fn fill(&mut self, text: String) {
         let at = text.len();
         self.fill_at(text, at);
@@ -354,8 +335,6 @@ impl NoteEditor {
         cx.emit(NoteEvent::Edited);
         cx.notify();
     }
-    /// Ends a composition in progress, keeping its preedit as typed text, which is then an edit to
-    /// save.
     fn moved(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
         let settled = self.buf.settle();
         f(&mut self.buf);
@@ -367,8 +346,6 @@ impl NoteEditor {
         cx.notify();
     }
 
-    /// By one visual row; the first / last row goes to the start / end of the text. In a composer,
-    /// that same press (no selection) also asks the owner for an older / newer sent message.
     fn step_row(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
         let Some(l) = &self.layout else { return };
         let at = l.point_of(self.buf.cursor());

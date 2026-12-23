@@ -9,15 +9,11 @@ pub const FLIP_REFUSED: &str = "once this answer finishes";
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AttemptGroups {
-    /// Every node that belongs to a message with two or more attempts: its first attempt.
     origin: HashMap<NodeId, NodeId>,
-    /// Per first attempt: indices into the node list, oldest (lowest id) first.
     members: HashMap<NodeId, Vec<usize>>,
 }
 
 impl AttemptGroups {
-    /// `index`: id to position. An attempt whose first one is not loaded, or that is not beside it,
-    /// counts as a message of its own.
     pub(crate) fn new(nodes: &[Node], index: &IdMap<NodeId, usize>) -> Self {
         let mut members: HashMap<NodeId, Vec<usize>> = HashMap::new();
         for (i, n) in nodes.iter().enumerate() {
@@ -37,17 +33,14 @@ impl AttemptGroups {
         AttemptGroups { origin, members }
     }
 
-    /// `id` itself when it has no others.
     pub(crate) fn origin(&self, id: NodeId) -> NodeId {
         self.origin.get(&id).copied().unwrap_or(id)
     }
 
-    /// Oldest first; empty for a message with one attempt.
     pub(crate) fn members(&self, origin: NodeId) -> &[usize] {
         self.members.get(&origin).map_or(&[], Vec::as_slice)
     }
 
-    /// Between two events of one change none or two attempts may stand: then the newest.
     pub(crate) fn shown(&self, nodes: &[Node], i: usize) -> usize {
         let m = self.members(self.origin(nodes[i].id));
         let standing = m.iter().rfind(|&&j| !nodes[j].content.replaced);
@@ -56,8 +49,6 @@ impl AttemptGroups {
 }
 
 impl UiState {
-    /// One version along `hit`. Refused (`FLIP_REFUSED`) while `running`. `Ok`: what is shown now,
-    /// a branch or the own line (`None`); also `None` when there is nothing to flip to.
     pub fn flip_version(
         &mut self,
         on: NodeId,

@@ -12,7 +12,6 @@ pub mod fonts;
 pub mod gallery;
 pub mod icons;
 pub mod mark;
-// Generated coordinates: some happen to read like pi fractions, which clippy takes for constants.
 #[allow(clippy::approx_constant)]
 pub mod mark_data;
 pub mod motion;
@@ -20,7 +19,6 @@ pub mod shapes;
 pub mod tokens;
 
 pub use icons::{Assets, Icon, icon};
-/// Call once at startup, before opening a window. The app must also be built with [`Assets`].
 pub fn init(cx: &mut gpui::App) {
     fonts::register(cx);
 }

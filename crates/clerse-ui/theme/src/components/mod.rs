@@ -1,6 +1,3 @@
-//! Component library: plain builders and `RenderOnce` structs. Everything a component shows comes
-//! in as an argument. Sizes go through [`tokens::u`] (rems) so that they zoom with the canvas.
-
 mod about;
 mod agent_look;
 mod attempts;
@@ -108,10 +105,8 @@ pub use window::*;
 use crate::tokens::*;
 use gpui::{Div, FontWeight, Styled, div, relative};
 
-/// A multiple of the text's size.
 const LINE: f32 = 1.25;
 
-/// `size` in design px, `c` a token colour.
 pub fn text(size: f32, c: u32) -> Div {
     div()
         .font_family(ui_font())
@@ -121,7 +116,6 @@ pub fn text(size: f32, c: u32) -> Div {
         .whitespace_nowrap()
 }
 
-/// [`text`] in Geist Mono.
 pub fn mono(size: f32, c: u32) -> Div {
     text(size, c).font_family(mono_font())
 }

@@ -649,7 +649,6 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
     let onto = gpui::point(px(fit::SIDEBAR_ICONS_W + 20.), row.y);
     cx.simulate_mouse_move(onto, None, Modifiers::default());
     cx.run_until_parked();
-    // `debug_bounds` keeps the last drawn box: ask the view.
     let hot = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
         wb.read_with(cx, |t, cx| {
             t.menu_view.as_ref().unwrap().read(cx).side_hot()
@@ -1068,7 +1067,6 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
             Click::RemoveRule(2),
         ]
     );
-    // In a small window the text makes room for the buttons.
     cx.simulate_resize(size(px(900.), px(700.)));
     cx.run_until_parked();
     let row = cx.debug_bounds("settings-row-questions").expect("the row");
@@ -1266,7 +1264,6 @@ fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAp
 
     cx.simulate_mouse_move(gpui::point(px(10.), px(10.)), None, Modifiers::default());
     cx.run_until_parked();
-    // It fades out over its last day, and `debug_bounds` keeps the last drawn box: ask the view.
     assert_eq!(view.read_with(cx, |v, _| v.local.cost_hover), None);
 
     let got = clicks_of(&view, cx);
@@ -1442,7 +1439,6 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
     );
 }
 
-/// menu.css `.ln`: a line's number stands in the line of its code, so both have one baseline.
 #[gpui::test]
 fn a_lines_number_is_as_tall_as_its_code(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
@@ -1452,8 +1448,6 @@ fn a_lines_number_is_as_tall_as_its_code(cx: &mut TestAppContext) {
     assert_eq!(f32::from(number.size.height), WAIT_CODE_LINE);
 }
 
-/// Pressed on "allow" of one request, let go over that of the next, which has come into its place and
-/// has the keys by then.
 #[gpui::test]
 fn a_press_in_waiting_never_ends_on_the_next_request(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
@@ -1469,7 +1463,6 @@ fn a_press_in_waiting_never_ends_on_the_next_request(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
-    // A key for the one that went only picks the one that shows.
     cx.simulate_keystrokes("n");
     settle(cx, clerse_theme::motion::WAIT_OPEN.ms);
     let there = center(cx, "wait-btn-y");
@@ -1483,8 +1476,6 @@ fn a_press_in_waiting_never_ends_on_the_next_request(cx: &mut TestAppContext) {
     assert_eq!(held, 1, "pressed anew, it counts");
 }
 
-/// The open row is measured when it opens and when its text or the sheet's width is another, not each
-/// time Waiting is drawn.
 #[gpui::test]
 fn the_open_row_is_measured_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
@@ -1498,7 +1489,6 @@ fn the_open_row_is_measured_once(cx: &mut TestAppContext) {
     let again = kept(cx);
     assert_eq!((first.len(), again.len()), (1, 1));
     assert!(std::rc::Rc::ptr_eq(&first[0], &again[0]));
-    // The other row has another text, and the first one's rows are not kept.
     drop((first, again));
     cx.simulate_keystrokes("j");
     let script = kept(cx);
@@ -1510,7 +1500,6 @@ fn the_open_row_is_measured_once(cx: &mut TestAppContext) {
     assert!(other, "measured for the narrow sheet");
 }
 
-/// A row of a long command holds what fits by the text as it is drawn, whatever its letters.
 #[gpui::test]
 fn the_rows_of_a_long_command_go_by_its_drawn_width(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
@@ -1525,7 +1514,6 @@ fn the_rows_of_a_long_command_go_by_its_drawn_width(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("e");
     cx.run_until_parked();
     let (_, w) = open_row(&wb, cx);
-    // Each letter is 0.6 em wide in the tests' text system.
     let holds = (waiting::code_w(w) / (TYPE_MONO_CODE * 0.6)).floor();
     let rows = (command.chars().count() as f32 / holds).ceil();
     let pre = cx.debug_bounds("wait-pre").expect("pre");
@@ -1704,7 +1692,6 @@ fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
     );
 }
 
-/// The name of a server's tool can be longer than the row: "open thread" stays in the sheet.
 #[gpui::test]
 fn a_long_always_is_cut_and_its_tooltip_has_the_whole(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
@@ -1715,7 +1702,6 @@ fn a_long_always_is_cut_and_its_tooltip_has_the_whole(cx: &mut TestAppContext) {
         ask.unwrap().tool_name = tool.clone();
         cx.notify();
     });
-    // The sheet is in its place, and the row as long as its new name.
     let settle = |cx: &mut gpui::VisualTestContext| {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(600));

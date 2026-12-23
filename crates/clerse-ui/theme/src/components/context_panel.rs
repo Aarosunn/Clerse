@@ -9,15 +9,12 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CtxBarKind {
-    /// Row `i` of [`ContextData::rows`].
     Row(usize),
-    /// A total without a breakdown behind it.
     Used,
     Free,
     Reserve,
 }
 
-/// `frac`: its share of the window, 0..1.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CtxBar {
     pub kind: CtxBarKind,
@@ -28,7 +25,6 @@ pub struct CtxBar {
 pub struct CtxRow {
     pub name: String,
     pub tokens: String,
-    /// 0..1 of the biggest row.
     pub share: f32,
     pub color: u32,
     pub icon: Icon,
@@ -39,7 +35,6 @@ pub struct CtxRow {
 pub enum CtxSwatch {
     Free,
     Reserve,
-    /// Listed but not part of the total.
     Deferred,
 }
 
@@ -54,13 +49,10 @@ pub struct CtxDim {
 pub struct ContextData {
     pub model: String,
     pub used: String,
-    /// Empty when the window is not known.
     pub window: String,
     pub verdict: String,
     pub age: String,
-    /// Only the last known numbers.
     pub old: bool,
-    /// Past the point where the CLI compacts.
     pub warn: bool,
     pub bar: Vec<CtxBar>,
     pub rows: Vec<CtxRow>,
@@ -92,7 +84,6 @@ struct PanelState {
     hover: Option<usize>,
 }
 
-/// `id` keys which rows are unrolled: a new one starts closed.
 #[derive(IntoElement)]
 pub struct ContextPanel {
     id: ElementId,
@@ -535,8 +526,6 @@ struct PopupGeo {
     height: Rc<Cell<Pixels>>,
 }
 
-/// `at`: its bottom-right corner when it opens, window px. From then on its top edge stays put, so
-/// that a row that unrolls grows it downward.
 #[derive(IntoElement)]
 pub struct ContextPopup {
     id: ElementId,
@@ -564,7 +553,6 @@ pub fn context_popup(
 }
 
 impl ContextPopup {
-    /// Where the chat ends (window px): a panel its rows would take past it scrolls inside.
     pub fn foot(mut self, y: Pixels) -> Self {
         self.foot = y;
         self

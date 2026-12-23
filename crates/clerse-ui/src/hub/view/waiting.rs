@@ -38,7 +38,6 @@ pub fn code_w(sheet_w: f32) -> f32 {
     sheet_w - 2. - 40. - 2. - 14. - 84.
 }
 
-/// What an open row is laid out from.
 #[derive(Debug, Clone, PartialEq)]
 struct Of {
     lines: Vec<Vec<Tok>>,
@@ -58,8 +57,6 @@ impl Of {
     }
 }
 
-/// How the open rows on screen are laid out: measured once, and again when the text, the sheet's
-/// width or the size of the letters is another.
 #[derive(Default)]
 pub struct Kept(Vec<(Of, Rc<Laid>)>);
 
@@ -82,7 +79,6 @@ impl Kept {
         laid
     }
 
-    /// Those that nobody holds are let go: this draw did not take them.
     fn drop_unused(&mut self) {
         self.0.retain(|(_, laid)| Rc::strong_count(laid) > 1);
     }
@@ -93,18 +89,13 @@ impl Kept {
     }
 }
 
-/// The text of an open row, broken into the rows it is drawn as.
 pub struct Laid {
-    /// The code box's rows, for each of its lines.
     code: Vec<Vec<Vec<Tok>>>,
-    /// What else an allow covers.
     details: Vec<Vec<Tok>>,
-    /// How many rows the reason takes; it wraps by itself.
     reason: usize,
 }
 
 impl Laid {
-    /// `o` in a sheet `sheet_w` wide, by the text as it is drawn.
     pub fn new(o: &WaitOpen, sheet_w: f32, window: &Window) -> Laid {
         let number = if o.code.numbered { CODE_NUMBER_W } else { 0. };
         let (code, open) = (code_w(sheet_w) - number, sheet_w - 2. - 40.);
@@ -128,19 +119,15 @@ impl Laid {
         self.code.iter().map(Vec::len).sum()
     }
 
-    /// Taller than the cap (menu.js `capAll`: scrollHeight over 162).
     pub fn long(&self) -> bool {
         self.code_rows() > CAP_ROWS
     }
 }
 
-/// `design_px` as the window draws it.
 fn drawn_px(design_px: f32, window: &Window) -> Pixels {
     u(design_px).to_pixels(window.rem_size())
 }
 
-/// A line of code in rows at most `w` wide (menu.css `.full pre`: pre-wrap, `break-all`, so a row is
-/// broken where it fills, inside a word too). An empty line is one row.
 fn break_line(line: &[Tok], w: f32, window: &Window) -> Vec<Vec<Tok>> {
     let (text, runs) = code_runs(line);
     let size = drawn_px(TYPE_MONO_CODE, window);
@@ -152,15 +139,11 @@ fn break_line(line: &[Tok], w: f32, window: &Window) -> Vec<Vec<Tok>> {
     let mut chars: Vec<(usize, f32)> = (starts.iter().zip(ends))
         .map(|((i, x), end)| (*i, end - x))
         .collect();
-    // They stand as they are drawn, which for right-to-left text is not the order of the text.
     chars.sort_by_key(|(i, _)| *i);
     split(line, &breaks(&chars, drawn_px(w, window).into()))
 }
 
-/// Where the rows after the first start: each takes the characters (where it is, how wide) that `room`
-/// holds, and one at least.
 fn breaks(chars: &[(usize, f32)], room: f32) -> Vec<usize> {
-    // The sum of many widths is not exact.
     let room = room + 0.01;
     let mut starts = vec![];
     let mut used = 0.;
@@ -174,7 +157,6 @@ fn breaks(chars: &[(usize, f32)], room: f32) -> Vec<usize> {
     starts
 }
 
-/// `line` cut at these places in its text.
 fn split(line: &[Tok], starts: &[usize]) -> Vec<Vec<Tok>> {
     let mut rows = vec![vec![]];
     let mut starts = starts.iter().copied().peekable();
@@ -260,7 +242,6 @@ fn tone(t: Tone) -> (u32, FontWeight) {
     }
 }
 
-/// One row of a code line as coloured runs. An empty one keeps its height.
 fn code_line(toks: &[Tok]) -> StyledText {
     let (text, runs) = code_runs(toks);
     StyledText::new(text).with_runs(runs)
@@ -483,7 +464,6 @@ fn button(b: &Btn, tx: &Tx) -> AnyElement {
         cap.child(b.key.cap())
     };
     let key = b.key;
-    // What an "always" names can be too long for the row: its end is cut, and the tooltip has all.
     let long = b.key == KeyBtn::Always;
     let el = div()
         .id(SharedString::from(format!("wait-btn-{}", key.cap())))
@@ -568,7 +548,6 @@ fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> 
                     .child("Enter sends and denies · Esc goes back"),
             )
     });
-    // A press on a button is for the request it was pressed on.
     let body = div().id(SharedString::from(o.request.clone()));
     body.flex().flex_col().children(bar).child(
         div()
@@ -605,7 +584,6 @@ fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> 
     )
 }
 
-/// A row's right end: since when it waits, and the time it has left.
 fn times(r: &WaitRow, since_c: u32, clock_c: u32) -> impl Iterator<Item = Div> {
     let time = |c: u32, t: &String| mono(TYPE_META, c).flex_none().child(sh(t));
     let since = (r.since.as_ref()).map(|t| time(since_c, t).debug_selector(|| "wait-since".into()));
@@ -797,7 +775,6 @@ pub fn sheet(
             s.count
                 .map(|n| mono(TYPE_META, TEXT_FAINT).child(sh(&n.to_string()))),
         )
-        // A spacer, not `ml_auto`: see `open_body`.
         .child(div().flex_1())
         .child(
             div()
@@ -908,7 +885,6 @@ mod tests {
             tone,
         };
         let line = [tok("cargo", Tone::Command), tok(" clippy", Tone::Plain)];
-        // What is not ASCII is as wide as two.
         let chars = |text: &str| -> Vec<(usize, f32)> {
             let w = |c: char| if c.is_ascii() { 1. } else { 2. };
             text.char_indices().map(|(i, c)| (i, w(c))).collect()
@@ -922,7 +898,6 @@ mod tests {
         );
         let whole = split(&line, &breaks(&chars("cargo clippy"), 12.));
         assert_eq!(whole, [line.to_vec()]);
-        // One that no row has room for gets a row.
         let wide = |room| {
             let text = "a\u{4e00}\u{4e00}b";
             let rows = split(&[tok(text, Tone::Plain)], &breaks(&chars(text), room));

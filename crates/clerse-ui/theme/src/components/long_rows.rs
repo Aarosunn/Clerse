@@ -1,7 +1,3 @@
-//! A long column of rows of which only those that show are built. All heights are known without a
-//! layout: [`RowText`] counts the lines a text wraps to by gpui's own rule. A row that shows is
-//! laid out; if it is not as tall as thought, its real height counts from the next frame on.
-
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
@@ -12,22 +8,14 @@ use gpui::{
 
 use crate::tokens::mono_font;
 
-/// Lengths are in window px.
 pub trait RowSource: 'static {
     fn count(&self) -> usize;
-    /// Whether these are the rows of `was`, drawn alike: what is known of those is then kept, and
-    /// `was` with it.
     fn same(&self, was: &Self) -> bool;
-    /// Called once on rows that are to be kept, before the methods below.
     fn prepare(&mut self) {}
-    /// How tall row `i` is in a column this wide.
     fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32;
-    /// The height of row `i` hangs on no text, and counts its margins.
     fn fixed(&self, _: usize) -> bool {
         false
     }
-    /// How wide the column is by itself. Rows that wrap have no width of their own: they take what
-    /// they are given.
     fn width(&self, _: &mut RowText) -> f32 {
         0.
     }
@@ -50,12 +38,10 @@ struct Widths {
 }
 
 impl RowText<'_> {
-    /// `design_px` in window px (see [`crate::tokens::u`]).
     pub fn u(&self, design_px: f32) -> f32 {
         design_px / 16. * f32::from(self.rem)
     }
 
-    /// How many lines `text` takes at `size` design px when it wraps at `width` window px.
     pub fn lines(&mut self, text: &str, size: f32, width: f32) -> usize {
         let em = self.u(size);
         let width = width / em;
@@ -78,7 +64,6 @@ impl RowText<'_> {
         wrapped(glyphs, end, width)
     }
 
-    /// How wide `text` is on one line, in window px.
     pub fn width(&mut self, text: &str, size: f32) -> f32 {
         let ems = (self.widths.of(text)).unwrap_or_else(|| self.shaped(text).1);
         (ems * self.u(size)).ceil()
@@ -124,7 +109,6 @@ impl Widths {
         chars as f32 * self.char + tabs as f32 * self.tab
     }
 
-    /// `None` if some of it is not in the code font.
     fn of(self, text: &str) -> Option<f32> {
         let known = (text.bytes()).all(|b| matches!(b, b'\t' | b' '..=b'~'));
         let tabs = text.bytes().filter(|b| *b == b'\t').count();
@@ -159,14 +143,11 @@ pub struct KeptRows<S> {
     rem: Pixels,
     widths: Option<Widths>,
     shaped: HashMap<Box<str>, Rc<(Vec<Placed>, f32)>>,
-    /// Rows that are not as tall as thought, by index and the bits of the column's width.
     real: HashMap<(usize, u32), f32>,
-    /// The rows as placed at the last widths, the newest last: a layout asks for more than one.
     columns: Vec<Column>,
     natural: Option<f32>,
 }
 
-/// `tops`: where each row starts, and where the last one ends.
 struct Column {
     width: f32,
     tops: Vec<f32>,
@@ -273,14 +254,12 @@ impl<S: RowSource> KeptRows<S> {
     }
 }
 
-/// As tall as all its rows, and as wide as its column makes it: stretch it.
 pub struct LongRows<S> {
     id: ElementId,
     source: Option<S>,
     pad_top: f32,
 }
 
-/// `id` tells it from others in the same window.
 pub fn long_rows<S: RowSource>(id: impl Into<ElementId>, source: S) -> LongRows<S> {
     LongRows {
         id: id.into(),
@@ -290,7 +269,6 @@ pub fn long_rows<S: RowSource>(id: impl Into<ElementId>, source: S) -> LongRows<
 }
 
 impl<S: RowSource> LongRows<S> {
-    /// Every row, as a plain column would hold them.
     #[cfg(any(test, feature = "test-support"))]
     pub fn into_rows(self) -> Vec<AnyElement> {
         let mut source = self.source.expect("not drawn yet");
@@ -298,8 +276,6 @@ impl<S: RowSource> LongRows<S> {
         (0..source.count()).map(|i| source.row(i)).collect()
     }
 
-    /// Room above the first row, in design px. (Around the column it would be rounded to a pixel
-    /// by itself.)
     pub fn pad_top(mut self, design_px: f32) -> Self {
         self.pad_top = design_px;
         self
@@ -419,7 +395,6 @@ impl<S: RowSource> Element for LongRows<S> {
             }
         }
         if wrong {
-            // gpui drops a notify made while it draws.
             let view = window.current_view();
             cx.defer(move |cx| cx.notify(view));
         }

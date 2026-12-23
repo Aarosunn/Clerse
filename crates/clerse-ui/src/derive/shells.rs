@@ -1,5 +1,3 @@
-//! What a background shell says of itself, the same wherever it shows.
-
 use clerse_protocol::{AgentStatus, PermissionMode, Shell, ShellStatus};
 use clerse_theme::components::SideMark;
 
@@ -70,7 +68,6 @@ pub(super) fn shell_mark(s: &Shell) -> SideMark {
 
 pub(super) const IN_BACKGROUND: &str = "running in background";
 
-/// The CLI has its answer at once, so by itself the line would say it is done.
 pub(super) fn show_on(row: &mut ToolRow, s: &Shell) {
     row.background = Some(SideKind::Shells);
     row.time = None;
@@ -90,9 +87,6 @@ pub(super) fn show_on(row: &mut ToolRow, s: &Shell) {
     });
 }
 
-/// Each with the index of the reply it stands under, the last one there was when the shell ended.
-/// Only of one that ended by itself, and that nobody told the CLI of. None under a reply that is
-/// still being written.
 pub(super) fn news(model: &Model, nodes: &[&Node]) -> Vec<(usize, Item)> {
     let Some(root) = nodes.first().and_then(|n| model.root_of(n.id)) else {
         return vec![];
@@ -147,8 +141,6 @@ pub(super) fn old_rights(
         .collect()
 }
 
-/// The chat of the window `head` if that is in Bypass no more, and the index of the newest reply
-/// shown that is written.
 fn gave_bypass_up(model: &Model, head: NodeId, shown: &[&Node]) -> Option<(NodeId, usize)> {
     let given_up = (model.known_mode(head)).is_some_and(|m| m != PermissionMode::Bypass);
     let root = model.root_of(head).filter(|_| given_up)?;
@@ -156,7 +148,6 @@ fn gave_bypass_up(model: &Model, head: NodeId, shown: &[&Node]) -> Option<(NodeI
     Some((root, shown.iter().rposition(written)?))
 }
 
-/// `reply` is one of `cli` in this window, to a message that was sent in Bypass.
 fn began_in_bypass(model: &Model, cli: Driver, reply: NodeId, chain: &[&Node]) -> bool {
     let find = |id: NodeId| chain.iter().find(|n| n.id == id);
     let asked = find(reply).and_then(|reply| find(reply.parent_id?));

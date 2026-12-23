@@ -1,6 +1,3 @@
-//! What a window shows of its agents and background shells: chips, list, and the head and facts of
-//! the window that has a tab for each. Built by `derive::sides`.
-
 use clerse_theme::Icon;
 use clerse_theme::components::SideMark;
 
@@ -23,7 +20,6 @@ impl Side {
 pub struct Chip {
     pub kind: SideKind,
     pub text: String,
-    /// One asks or is stuck, or failed and none goes on.
     pub hot: bool,
     pub running: bool,
     pub open: bool,
@@ -62,7 +58,6 @@ pub struct ShellFacts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellTime {
-    /// Unix ms: the time is written as it is drawn.
     Since(i64),
     Ran(String),
 }
@@ -79,16 +74,13 @@ pub struct AgentFacts {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub id: SideId,
-    /// How many agents stand between it and the chat: 0 is the chat's own.
     pub depth: usize,
     pub name: String,
     pub mark: SideMark,
-    /// Its CLI's icon, and its model for the tooltip.
     pub whose: Option<(Icon, String)>,
     pub now: String,
     pub nums: String,
     pub secs: i64,
-    /// A shell that runs, since then (unix ms).
     pub since: Option<i64>,
     pub unseen: bool,
 }
@@ -119,7 +111,6 @@ pub struct Words {
     pub close: &'static str,
     pub owner: &'static str,
     pub all: &'static str,
-    /// Of a chat and of a branch.
     pub none: [&'static str; 2],
     pub tab: &'static str,
     pub chip: &'static str,
@@ -191,7 +182,6 @@ pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
     })
 }
 
-/// The text, and whether it is red.
 pub fn badge(kind: SideKind, of: &[Entry]) -> Option<(String, bool)> {
     let count = |n: usize| (n > 0).then(|| n.to_string());
     match kind {
@@ -204,7 +194,6 @@ pub fn badge(kind: SideKind, of: &[Entry]) -> Option<(String, bool)> {
     }
 }
 
-/// One that goes on says at least 1 minute: it is not drawn again every second.
 pub fn ran_for(secs: i64, going: bool) -> String {
     match secs.max(0) {
         secs @ 0..60 if !going => format!("{secs}s"),
@@ -244,8 +233,6 @@ pub fn can_open_all(of: &[Entry], has_tab: impl Fn(SideId) -> bool) -> bool {
 const AGENT_TAG: u64 = 1 << 57;
 const SHELL_TAG: u64 = 1 << 58;
 
-/// Tagged apart from node ids, Views and files. Every tab is a window of its own, so each keeps its
-/// scroll.
 pub fn side_win(kind: SideKind, id: SideId) -> WinId {
     let tag = match kind {
         SideKind::Agents => AGENT_TAG,

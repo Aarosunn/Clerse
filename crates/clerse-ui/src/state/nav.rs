@@ -3,7 +3,6 @@ use lost::Of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Line {
-    /// The window's id: its first message's first attempt.
     pub head: NodeId,
     pub tip: NodeId,
 }
@@ -39,14 +38,11 @@ impl Model {
             .collect()
     }
 
-    /// Where a prompt, `b` or a btw goes. A selection in a closed chat or on a deleted node is
-    /// `None`, so nothing is sent where it cannot be seen.
     pub fn live_selected(&self) -> Option<NodeId> {
         self.selected
             .filter(|&id| self.index_of(id).is_some() && !self.is_off_canvas(id))
     }
 
-    /// Puts a closed chat back on the canvas.
     pub(super) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
         self.select_named(id);
         match self.root_of(id) {
@@ -72,7 +68,6 @@ impl Model {
         }
     }
 
-    /// [`Self::select`], and the window scrolls to `id`.
     pub(super) fn select_named(&mut self, id: NodeId) {
         self.select(Some(id));
         self.named = Some(id);
@@ -83,8 +78,6 @@ impl Model {
         self.followed = Some(id);
     }
 
-    /// Follows reply `id` in the window the user is in; any other window streams on its own and
-    /// does not take the selection.
     pub(super) fn turn_started(&mut self, id: NodeId) {
         if self.live_selected().is_none_or(|s| self.same_window(s, id)) {
             self.follow_turn(id);
@@ -92,13 +85,10 @@ impl Model {
         }
     }
 
-    /// The line a message typed at `id` goes on: a docked branch's where one stands in place; of a
-    /// replaced attempt, the line that shows its message.
     pub(crate) fn line_of(&self, id: NodeId) -> Option<Line> {
         self.line(id, true)
     }
 
-    /// The line message `id` itself is on, shown or behind a counter.
     pub(crate) fn own_line(&self, id: NodeId) -> Option<Line> {
         self.line(id, false)
     }
@@ -117,13 +107,11 @@ impl Model {
         })
     }
 
-    /// What is typed at `a` goes on the line `b` is on.
     pub(super) fn same_window(&self, a: NodeId, b: NodeId) -> bool {
         let to = self.line_of(a).map(|l| l.head);
         to.is_some() && to == self.own_line(b).map(|l| l.head)
     }
 
-    /// Leaving the composer: drop what it was armed for.
     pub(super) fn disarm(&mut self) {
         self.coming.leave();
         self.resend = None;
@@ -143,8 +131,6 @@ impl Model {
         }
     }
 
-    /// Out of the text box by a click: the selection stays where it is, also when another chat
-    /// waits.
     fn box_left(&mut self) {
         self.disarm();
         self.mode = Mode::Normal;
@@ -162,8 +148,6 @@ impl Model {
         self.keys_to_box = true;
     }
 
-    /// By a click: the mode follows the keys (`typing`: to the text box). An armed edit keeps its
-    /// box: only Esc or sending ends it.
     pub fn keys_moved(&mut self, typing: bool) {
         let armed = self.resend.is_some() || self.btw_armed || self.desc_armed.is_some();
         match (self.mode, typing) {
@@ -177,7 +161,6 @@ impl Model {
         }
     }
 
-    /// A click took the keys from the text box. A card that waits gets the keys, not an answer.
     pub fn leave_box(&mut self) {
         match self.mode {
             Mode::Insert | Mode::AddProject => self.box_left(),
@@ -189,7 +172,6 @@ impl Model {
         }
     }
 
-    /// Like `set_mode`, but while a modal is up the mode takes effect when it closes.
     pub(super) fn enter_mode(&mut self, mode: Mode) {
         if mode == Mode::Normal {
             self.disarm();
@@ -223,8 +205,6 @@ impl Model {
         Some(req)
     }
 
-    /// `req` is in the daemon's list of what waits. One that is here already stays as it is, with what
-    /// was picked and typed for it, but for its time: that may have changed while nobody listened.
     pub(super) fn request_waits(&mut self, req: PermissionRequest) {
         self.drop_namesake(&req);
         let mut here = self.permissions.iter_mut();
@@ -261,8 +241,6 @@ impl Model {
         self.enter_modal();
     }
 
-    /// Selects the message of the card the keys answer or, where the selected chat waits for
-    /// nothing, of the one that waits longest.
     pub(super) fn show_front(&mut self) {
         let owner = (self.front().or(self.oldest_request())).map(|p| p.node_id);
         let typing = self.coming.typing().is_some();
@@ -274,7 +252,6 @@ impl Model {
         }
     }
 
-    /// False when the request does not wait any more.
     pub fn pick_card(&mut self, id: &str) -> bool {
         let owner = self.drawn_requests().find(|p| p.request_id == id);
         let Some(owner) = owner.map(|p| p.node_id) else {
@@ -288,7 +265,6 @@ impl Model {
         self.front_request() == Some(id)
     }
 
-    /// Not from the path field: that one keeps them, and gives them to the card when it closes.
     pub(super) fn enter_modal(&mut self) {
         if !matches!(self.mode, Mode::Modal | Mode::AddProject) {
             self.prev_mode = self.mode;
@@ -310,7 +286,6 @@ impl Model {
         self.answers_of = None;
     }
 
-    /// The answers so far wait for their card, which goes.
     pub(super) fn keep_answers_so_far(&mut self) {
         if let Some(id) = self.answers_of.take() {
             let answers = std::mem::take(&mut self.answers);
@@ -319,8 +294,6 @@ impl Model {
         }
     }
 
-    /// The answers so far are of one card. When another one comes to the front, they wait for
-    /// theirs to be there again.
     pub(super) fn front_moved(&mut self) {
         if self.answers_of.as_deref() == self.front_request() {
             return;
@@ -345,8 +318,6 @@ impl Model {
             .find(|n| n.id == id)
     }
 
-    /// A new version of a message under the same parent stays where it is: a reply sends many, and
-    /// an order costs a look at every message.
     pub(super) fn upsert(&mut self, node: Node) {
         let id = node.id;
         match self.index_of(id) {
@@ -375,7 +346,6 @@ impl Model {
         self.sync_modal();
     }
 
-    /// The node set changed: request mode follows whether a card is drawn.
     pub(super) fn sync_modal(&mut self) {
         self.front_moved();
         match (self.oldest_request().is_some(), self.mode) {

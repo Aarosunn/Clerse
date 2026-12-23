@@ -1,8 +1,3 @@
-//! The windows beside a chat or a branch that hold a tab for each of its agents, or of its
-//! background shells: which are open, their tabs, and which one shows. In the UI only, and ids
-//! alone. Opening and switching tabs are no undo steps; what takes a tab or the window away gives a
-//! [`Step`].
-
 use clerse_protocol::{NodeId, SectionTile};
 use std::collections::HashMap;
 
@@ -26,7 +21,6 @@ impl SideKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SideKey {
     pub kind: SideKind,
-    /// The node its chat or branch starts at.
     pub owner: NodeId,
 }
 
@@ -39,7 +33,6 @@ impl SideKey {
     }
 }
 
-/// Never empty, and `shown` is one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SideTabs {
     pub tabs: Vec<SideId>,
@@ -47,7 +40,6 @@ pub struct SideTabs {
 }
 
 impl SideTabs {
-    /// `None`: `listed` has none of them.
     pub fn only(&self, listed: impl Fn(SideId) -> bool) -> Option<Self> {
         let tabs: Vec<SideId> = self.tabs.iter().copied().filter(|&t| listed(t)).collect();
         let before = self.tabs.iter().take_while(|&&t| t != self.shown);
@@ -57,8 +49,6 @@ impl SideTabs {
         Some(Self { tabs, shown })
     }
 
-    /// The shown tab's place is taken by the one that moves into it, else by the last. `None`: it
-    /// was the only one.
     fn without(mut self, tab: SideId) -> Option<Self> {
         let at = self.tabs.iter().position(|&t| t == tab)?;
         self.tabs.remove(at);
@@ -85,7 +75,6 @@ enum Change {
     Fold,
 }
 
-/// A tab or a whole window that went, and the tabs from before.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Step {
     pub key: SideKey,
@@ -94,7 +83,6 @@ pub struct Step {
 }
 
 impl Step {
-    /// `None`: the whole window went.
     pub fn tab(&self) -> Option<SideId> {
         match self.change {
             Change::CloseTab(t) | Change::MinimiseTab(t) => Some(t),
@@ -106,7 +94,6 @@ impl Step {
         matches!(self.change, Change::MinimiseTab(_) | Change::Fold)
     }
 
-    /// It comes back where it stood; a closed one opens at its default place.
     pub fn folds(&self) -> bool {
         self.change == Change::Fold
     }
@@ -125,7 +112,6 @@ impl Step {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SideWindows {
     open: HashMap<SideKey, SideTabs>,
-    /// Of minimised windows, which have them again when they open.
     folded: HashMap<SideKey, SideTabs>,
 }
 
@@ -135,8 +121,6 @@ impl SideWindows {
         self.folded.retain(|k, _| live(k.owner));
     }
 
-    /// Forget the tabs `listed` does not have: nothing draws them, so what is done to the window
-    /// next must not count them.
     pub fn prune(&mut self, key: SideKey, listed: impl Fn(SideId) -> bool) {
         for of in [&mut self.open, &mut self.folded] {
             if let Some(w) = of.remove(&key).and_then(|w| w.only(&listed)) {
@@ -157,7 +141,6 @@ impl SideWindows {
         self.get(key).is_some_and(|w| w.tabs.contains(&tab))
     }
 
-    /// At the end of the row when it has no tab yet.
     pub fn open(&mut self, key: SideKey, tab: SideId) -> Opened {
         let was = self.open.get(&key).map(|w| w.shown);
         let old = self.folded.remove(&key);
@@ -178,7 +161,6 @@ impl SideWindows {
         }
     }
 
-    /// The shown one stays; a window that was not open shows the first of the list.
     pub fn open_all(&mut self, key: SideKey, all: &[SideId]) {
         let Some(&first) = all.first() else { return };
         let shown = self.get(key).map_or(first, |w| w.shown);
@@ -191,7 +173,6 @@ impl SideWindows {
         self.act(key, Change::CloseTab(tab))
     }
 
-    /// The shown tab goes, or, when it is the only one, the window folds.
     pub fn minimise(&mut self, key: SideKey) -> Option<Step> {
         let shown = self.get(key)?.shown;
         self.act(key, Change::MinimiseTab(shown))
@@ -201,8 +182,6 @@ impl SideWindows {
         self.act(key, Change::Close)
     }
 
-    /// The tabs from before `s`, beside those opened since. False: none is `alive`, nothing
-    /// changed.
     pub fn undo(&mut self, s: &Step, alive: impl Fn(SideId) -> bool) -> bool {
         let mut tabs = s.before.tabs.clone();
         tabs.retain(|&t| alive(t));
@@ -222,8 +201,6 @@ impl SideWindows {
         true
     }
 
-    /// The step it was this time, which the next undo takes back; `None` when there is nothing it
-    /// could take away.
     pub fn redo(&mut self, s: &Step) -> Option<Step> {
         self.act(s.key, s.change)
     }

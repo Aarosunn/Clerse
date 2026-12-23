@@ -1,9 +1,6 @@
-//! A chat's subagents in the model, read only.
-
 use super::*;
 use clerse_protocol::{Agent, AgentId};
 
-/// Of an agent without an open window nothing is kept.
 #[derive(Default)]
 pub(super) struct AgentChats(HashMap<AgentId, AgentChat>);
 
@@ -49,8 +46,6 @@ impl AgentChats {
 }
 
 impl Model {
-    /// The window of agent `id` shows: keeps its chat from now on. `Some`: the read of it, once per
-    /// connection.
     pub fn agent_chat_open(&mut self, id: AgentId) -> Option<Call> {
         let listens = self.listens();
         let chat = self.agent_chats.0.entry(id).or_default();
@@ -58,7 +53,6 @@ impl Model {
         ask.then_some(Call::AgentNodes { agent_id: id })
     }
 
-    /// The chats of agents not in `shown` are dropped.
     pub fn agent_chats_keep(&mut self, shown: &[AgentId]) {
         let closed = (self.agent_chats.0.iter()).filter(|(id, _)| !shown.contains(id));
         self.heard
@@ -78,14 +72,12 @@ impl Model {
         self.agents.find(id)
     }
 
-    /// By the reply (a chat's, or an agent's) and the call that started each.
     pub fn agent_calls(&self) -> HashMap<(NodeId, &str), &Agent> {
         (self.agents.all())
             .map(|a| ((a.parent_node_id, a.tool_call_id.as_str()), a))
             .collect()
     }
 
-    /// `node`, or for a message of an agent's own chat the reply of a chat or branch it all began with.
     pub fn in_chat(&self, node: NodeId) -> NodeId {
         let by = self.message(node).and_then(|n| n.content.agent_id);
         let mut agent = by.and_then(|id| self.agent(id));
@@ -99,7 +91,6 @@ impl Model {
         self.agents.of_call(node, call)
     }
 
-    /// The read of the subagents of window `win`'s chat, once per chat and connection.
     pub fn agents_request(&mut self, win: NodeId) -> Option<Call> {
         let root = self.root_of(win)?;
         self.agents.request(root, self.listens())

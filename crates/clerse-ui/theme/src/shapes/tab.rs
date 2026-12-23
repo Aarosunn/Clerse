@@ -1,25 +1,17 @@
 use super::*;
 use gpui::{Bounds, Hsla, Pixels, Window, point, px};
 
-/// Proportions of a folder tab: build them with [`TabGeom::for_height`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TabGeom {
-    /// Horizontal run per px of height.
     pub slant: f32,
     pub corner: Pixels,
-    /// Convex: where the top edge turns into the slant.
     pub shoulder: Pixels,
-    /// Concave: where the slant lands on the body's top edge.
     pub foot: Pixels,
-    /// How far the fill reaches below the tab's box, over the body's top border, so that there is
-    /// no seam.
     pub cover: Pixels,
-    /// Slanted on both sides; otherwise the left side is straight.
     pub two_sided: bool,
 }
 
 impl TabGeom {
-    /// `height`: tab top to the body's top edge.
     pub fn for_height(height: Pixels) -> Self {
         let h = f(height);
         TabGeom {
@@ -32,7 +24,6 @@ impl TabGeom {
         }
     }
 
-    /// The label has the rest.
     pub fn slant_width(&self, height: Pixels) -> Pixels {
         px(self.side_run(f(height)) + self.foot_tangent())
     }
@@ -49,7 +40,6 @@ impl TabGeom {
     }
 }
 
-/// Vertices and radii, clockwise from the bottom-left. `low`: the y the left end starts at.
 fn tab_polygon(b: Bounds<f32>, g: &TabGeom, low: f32) -> (Vec<P>, Vec<f32>) {
     let (l, t, r, btm) = (
         b.origin.x,
@@ -79,7 +69,6 @@ fn tab_polygon(b: Bounds<f32>, g: &TabGeom, low: f32) -> (Vec<P>, Vec<f32>) {
     (pts, rs)
 }
 
-/// Open, clockwise from the bottom left. Its extent is exactly `bounds`.
 #[cfg(test)]
 pub(super) fn tab_outline(bounds: Bounds<Pixels>, g: &TabGeom) -> Option<Outline> {
     let b = bf(bounds);
@@ -87,7 +76,6 @@ pub(super) fn tab_outline(bounds: Bounds<Pixels>, g: &TabGeom) -> Option<Outline
     round_corners(&pts, &rs, false)
 }
 
-/// Closed along the bottom, `cover` below the box.
 pub fn tab_fill(bounds: Bounds<Pixels>, g: &TabGeom) -> Option<Outline> {
     let b = bf(bounds);
     let low = b.origin.y + b.size.height + f(g.cover);
@@ -97,8 +85,6 @@ pub fn tab_fill(bounds: Bounds<Pixels>, g: &TabGeom) -> Option<Outline> {
     round_corners(&pts, &rs, true)
 }
 
-/// The stroke's centre line: the contour moved `width / 2` inward, so that the stroke sits inside
-/// the box. On the left it runs down over the cover and meets the body's own border.
 pub fn tab_stroke(bounds: Bounds<Pixels>, g: &TabGeom, width: Pixels) -> Option<Outline> {
     let b = bf(bounds);
     let low = b.origin.y + b.size.height + f(g.cover);
@@ -107,11 +93,9 @@ pub fn tab_stroke(bounds: Bounds<Pixels>, g: &TabGeom, width: Pixels) -> Option<
     round_corners(&pts, &rs, false)
 }
 
-/// `outline`: `None` paints no stroke.
 #[derive(Clone, Copy, Debug)]
 pub struct TabStyle {
     pub fill: Hsla,
-    /// The canvas zoom, if the body's shadow falls on its foot ([`shaded`]).
     pub shade: Option<f32>,
     pub outline: Option<Hsla>,
     pub outline_width: Pixels,
@@ -147,7 +131,6 @@ impl TabStyle {
     }
 }
 
-/// `bounds`: tab top to body top. Paint it before the body.
 pub fn paint_tab(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, s: &TabStyle) {
     let fill = s.background(bounds.size.height, g.cover);
     paint_outline(window, tab_fill(bounds, g), None, fill);
@@ -161,8 +144,6 @@ pub fn paint_tab(window: &mut Window, bounds: Bounds<Pixels>, g: &TabGeom, s: &T
     }
 }
 
-/// How dark the window body's shadow makes a point `e` px above the body's top edge, at `k` design
-/// px per px (CSS: the Gaussian's sigma is half the blur).
 pub fn body_shade(e: f32, k: f32) -> f32 {
     use crate::tokens::*;
     let sigma = BODY_SHADOW_BLUR * k / 2.;
@@ -170,7 +151,6 @@ pub fn body_shade(e: f32, k: f32) -> f32 {
     color_a(WINDOW_SHADOW_A).a * 0.5 * erfc(x / std::f32::consts::SQRT_2)
 }
 
-/// The complementary error function for x >= 0 (Abramowitz and Stegun 7.1.26, error under 1.5e-7).
 fn erfc(x: f32) -> f32 {
     let t = 1. / (1. + 0.327_591_1 * x);
     let p = t
@@ -181,8 +161,6 @@ fn erfc(x: f32) -> f32 {
 
 const SHADE_REACH: f32 = 16.;
 
-/// The window body's shadow on a tab's foot, as a straight line. gpui orders a shadow by its box,
-/// not its blur: the body's own would paint under the tab.
 fn shaded(fill: Hsla, h: Pixels, cover: Pixels, k: f32) -> gpui::Background {
     let (h, whole) = (f(h), f(h + cover));
     let dark = Hsla {

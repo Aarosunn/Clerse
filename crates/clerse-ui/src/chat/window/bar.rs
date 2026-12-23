@@ -12,7 +12,6 @@ const PAGE_GLIDE_MS: u64 = 160;
 pub(super) struct PillBar {
     state: ScrollbarState,
     seen: Option<f32>,
-    /// `(from_offset, to_offset, started_at)`
     glide: Option<(f32, f32, Instant)>,
     redraw: motion::Redraw,
 }
@@ -57,7 +56,6 @@ impl PillBar {
 }
 
 impl ThreadWindow {
-    /// Design px.
     fn pill_offset(&self, axis: ScrollAxis, k: f32) -> f32 {
         match axis {
             ScrollAxis::Vertical => -f32::from(self.scroll.offset().y) / k,
@@ -65,8 +63,6 @@ impl ThreadWindow {
         }
     }
 
-    /// For a window `span` design px long drawn at `k` screen px per design px. `None` when nothing
-    /// is out of sight.
     fn pill_geom(&self, axis: ScrollAxis, span: f32, k: f32) -> Option<(ScrollbarGeom, f32)> {
         let (visible, over) = match axis {
             ScrollAxis::Vertical => (
@@ -95,7 +91,6 @@ impl ThreadWindow {
         cx.notify();
     }
 
-    /// The pointer holds the thumb of one of its scrollbars.
     pub(crate) fn holds_thumb(&self) -> bool {
         self.pill.state.dragging || self.pill_h.state.dragging
     }
@@ -107,8 +102,6 @@ impl ThreadWindow {
         }
     }
 
-    /// At `k` screen px per design px. To be drawn after the list: they are built once it is laid
-    /// out and scrolled for this frame.
     pub(super) fn pill_bars(
         &mut self,
         size: (f32, f32),

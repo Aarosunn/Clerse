@@ -1,6 +1,3 @@
-//! Messages held while a window's turn runs, per window: the daemon takes one turn at a time. It
-//! knows nothing of them; `app::unsent` keeps them over the end of the app.
-
 use std::collections::{HashMap, HashSet};
 
 use clerse_protocol::{AttachmentInput, NodeId, NodeStatus, ProjectId};
@@ -63,17 +60,14 @@ impl Message {
 #[derive(Default)]
 pub struct Queue {
     held: HashMap<WinId, Held>,
-    /// The stop takes a moment, and what is sent meanwhile is meant for after it.
     stopped: HashSet<NodeId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
     pub project: ProjectId,
-    /// The streaming reply being waited on.
     pub node: NodeId,
     pub paragraphs: Vec<Message>,
-    /// Held after the stop: sent however the reply ends.
     pub after_stop: bool,
 }
 
@@ -102,8 +96,6 @@ impl Queue {
         held.paragraphs.push(Message { text, files });
     }
 
-    /// What waited for the normal end of `node` leaves the queue. What is held from now on goes out
-    /// once the turn is over.
     pub fn stop(&mut self, node: NodeId) -> Vec<(WinId, Message)> {
         self.stopped.insert(node);
         let wins: Vec<WinId> = (self.held.iter())
@@ -143,8 +135,6 @@ impl Queue {
         self.held.remove(&win)
     }
 
-    /// In front of what `win` holds by now. False: its reply was stopped since, and what waited for
-    /// its end does not go out.
     pub fn put_back(&mut self, win: WinId, was: Held) -> bool {
         if self.stopped.contains(&was.node) && !was.after_stop {
             return false;
@@ -190,9 +180,6 @@ impl Queue {
         }
     }
 
-    /// Windows whose awaited reply is no longer streaming: `(win, node, message, send)`. Not
-    /// `send`: the reply failed or is gone. A reply `status` does not know is gone only if `known`
-    /// says that its workspace is loaded; else its text waits.
     pub fn ended(
         &mut self,
         status: impl Fn(NodeId) -> Option<NodeStatus>,

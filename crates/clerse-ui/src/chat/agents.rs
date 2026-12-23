@@ -1,10 +1,7 @@
-//! A chat's subagents, read only: the daemon's list per chat root (`agent.list`, `agent_updated`).
-
 use std::collections::{BTreeSet, HashMap};
 
 use clerse_protocol::{Agent, AgentId, AgentStatus, Call, NodeId, ProjectId};
 
-/// It only moves forward, so of two copies of one agent the further one is the newer.
 fn progress(a: &Agent) -> (bool, u32) {
     (a.status != AgentStatus::Running, a.tool_call_count)
 }
@@ -16,8 +13,6 @@ pub struct Book {
 }
 
 impl Book {
-    /// Once per chat and connection. A list from before a lost socket shows until the new read
-    /// answers.
     pub fn request(&mut self, root: NodeId, connected: bool) -> Option<Call> {
         if !connected || !self.asked.insert(root) {
             return None;
@@ -63,8 +58,6 @@ impl Book {
         *self = Self::default();
     }
 
-    /// The answer may have been read before an event: an agent that event took further keeps the
-    /// event's copy.
     pub fn replace(&mut self, root: NodeId, list: Vec<Agent>) {
         self.asked.insert(root);
         let chat = self.chats.entry(root).or_default();

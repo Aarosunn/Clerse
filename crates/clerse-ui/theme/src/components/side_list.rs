@@ -10,17 +10,14 @@ use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideChip {
-    /// Its element id, and what tests find it by.
     pub id: SharedString,
     pub text: SharedString,
     pub tip: SharedString,
-    /// One of them wants to be looked at.
     pub hot: bool,
     pub running: bool,
     pub open: bool,
 }
 
-/// Design px, as [`mode_pill_width`].
 pub fn side_chip_width(text: &str) -> f32 {
     2. * MODE_PILL_PAD
         + SIDE_CHIP_EYE
@@ -79,19 +76,15 @@ pub fn side_chip(c: SideChip, on_click: RingHandler) -> AnyElement {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SideRow {
-    /// Whose row it is, among those of the list.
     pub id: i64,
-    /// How many steps it is set in: it was started by the last row above it with one less.
     pub depth: usize,
     pub mark: SideMark,
     pub name: SharedString,
     pub mono: bool,
-    /// Whose it is, and what its tooltip says.
     pub icon: Option<(Icon, SharedString)>,
     pub now: SharedString,
     pub nums: SharedString,
     pub stop: bool,
-    /// It has a tab in the open window.
     pub on: bool,
 }
 
@@ -106,9 +99,7 @@ pub enum SideListHit {
 pub struct SideWords {
     pub title: &'static str,
     pub note: SharedString,
-    /// Shown when there are no rows.
     pub empty: &'static str,
-    /// The tooltip of "Open all"; `None`: no such button.
     pub all: Option<&'static str>,
 }
 

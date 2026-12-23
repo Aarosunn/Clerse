@@ -24,10 +24,8 @@ fn sized_cell(c: &Column, d: Div) -> AnyElement {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RowLook {
     pub cursor: bool,
-    /// The sidebar has the keys: a grey pill, not the accent.
     pub quiet: bool,
     pub marked: bool,
-    /// Cut, waiting for its paste.
     pub cut: bool,
 }
 
@@ -48,7 +46,6 @@ fn mark_colors(cursor: bool) -> (u32, Option<u32>) {
     }
 }
 
-/// `beside`: what stands right of the name. Without a name column it is not drawn.
 pub fn hub_row(
     look: RowLook,
     lead: Icon,
@@ -286,7 +283,6 @@ pub fn top_filter(typed: &str, typing: bool) -> Div {
     )
 }
 
-/// `alone`: the sheet shows over the canvas, with no Hub behind.
 pub fn menu_scrim(alone: bool) -> Div {
     div()
         .absolute()
@@ -311,7 +307,6 @@ pub fn menu_group_header(label: &str, count: u32) -> Div {
         .child(mono(TYPE_MONO_TINY, TEXT_FAINT).child(SharedString::from(count.to_string())))
 }
 
-/// How a sidebar row is lit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SideLit {
     #[default]
@@ -330,8 +325,6 @@ impl SideLit {
     }
 }
 
-/// The opacity of its label and count, and how far into its swell a count that just grew is
-/// ([`crate::motion::count_bump`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RowFx {
     pub ink: f32,
@@ -458,7 +451,6 @@ pub fn menu_sidebar_header(label: &str, add: bool) -> Div {
     }
 }
 
-/// `grow`: how far the row's bulge has taken it over, 0..1.
 pub fn menu_side_icon(i: Icon, count: Option<u32>, alert: bool, lit: SideLit, grow: f32) -> Div {
     let rest = color(if lit == SideLit::Pill {
         TEXT
@@ -549,7 +541,6 @@ pub fn menu_side_wordmark() -> Div {
     )
 }
 
-/// `hints` drop from the right.
 pub fn menu_status_line(
     location: &str,
     position: &str,
@@ -638,8 +629,6 @@ pub fn menu_toast(msg: &str) -> Div {
         .child(SharedString::from(msg.to_string()))
 }
 
-/// A 2 px gap, then 2 px of the text colour, outside the positioned element it is put in: one with
-/// a `border` (design px) and corners of `radius`.
 pub fn focus_ring(border: f32, radius: f32) -> [Div; 2] {
     let ring = |gap| ring(border + gap, 2., radius - border);
     [
@@ -652,12 +641,8 @@ pub fn focus_ring(border: f32, radius: f32) -> [Div; 2] {
 
 pub const BULGE_H: f32 = 52.;
 pub const BULGE_FILLET: f32 = 12.;
-/// Transparent strip left of the body: the element reaches back to the icon's edge, so that the
-/// pointer never crosses a gap between the two.
 pub const BULGE_LEAD: f32 = 12.;
 
-/// `width`: the whole element's while it glides from another row's (`None`: its own). `ink`: the
-/// label's opacity. `natural` gets the element's own width in design px.
 pub fn menu_bulge(
     label: &str,
     count: Option<u32>,

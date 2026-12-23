@@ -9,28 +9,28 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// Layers, bottom to top: surface and dots, `canvas` children, the clay, `overlay` children.
-/// Geometry is in design px: it does not zoom with the canvas.
 #[derive(IntoElement)]
 pub struct Frame {
     canvas_rect: (f32, f32, f32, f32),
     notches: Vec<FrameNotch>,
     canvas_children: Vec<AnyElement>,
     overlay: Vec<AnyElement>,
-    dots: bool,
-    /// `(origin_x, origin_y, zoom)` of the camera the dots follow.
-    frame_dots: Option<(f32, f32, f32)>,
+    grid: Option<FrameGrid>,
 }
 
-/// `canvas_rect`: x, y, w, h in design px.
+#[derive(Clone, Copy)]
+struct FrameGrid {
+    origin: (f32, f32),
+    zoom: f32,
+}
+
 pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<FrameNotch>) -> Frame {
     Frame {
         canvas_rect,
         notches,
         canvas_children: vec![],
         overlay: vec![],
-        dots: true,
-        frame_dots: None,
+        grid: None,
     }
 }
 
@@ -40,8 +40,7 @@ impl Frame {
         self
     }
     pub fn frame_grid(mut self, origin: (f32, f32), zoom: f32) -> Self {
-        self.dots = false;
-        self.frame_dots = Some((origin.0, origin.1, zoom));
+        self.grid = Some(FrameGrid { origin, zoom });
         self
     }
     pub fn overlay(mut self, e: impl IntoElement) -> Self {
@@ -52,8 +51,6 @@ impl Frame {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FrameNotch {
-    /// `start` along the canvas edge, `depth` into the canvas, `corner`: radius of its two outer
-    /// corners, `fillet`: radius of the two joins with the frame.
     Edge {
         edge: Edge,
         start: f32,
@@ -110,8 +107,7 @@ impl RenderOnce for Frame {
         let (x, y, w, h) = self.canvas_rect;
         let notches = self.notches;
         let notches2 = notches.clone();
-        let dots = self.dots;
-        let frame_dots = self.frame_dots;
+        let grid = self.grid;
         let surface = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -121,7 +117,11 @@ impl RenderOnce for Frame {
                     bounds.origin + point(px(x * k), px(y * k)),
                     size(px(w * k), px(h * k)),
                 );
-                if let Some((ox, oy, zoom)) = frame_dots {
+                if let Some(FrameGrid {
+                    origin: (ox, oy),
+                    zoom,
+                }) = grid
+                {
                     shapes::paint_dot_grid(
                         window,
                         bounds,
@@ -129,9 +129,6 @@ impl RenderOnce for Frame {
                         zoom,
                         color(CANVAS_DOT),
                     );
-                    return;
-                }
-                if !dots {
                     return;
                 }
                 shapes::paint_dot_grid(
@@ -213,7 +210,6 @@ pub fn corner_tab_popout(width: f32, height: f32) -> FrameNotch {
     }
 }
 
-/// `rect`: x, y, w, h in design px.
 pub fn popout(rect: (f32, f32, f32, f32)) -> Div {
     div()
         .absolute()
@@ -260,11 +256,9 @@ pub struct Crumb {
     title_opacity: f32,
 }
 
-/// Called with the click count (2: a double click).
 pub type ThreadHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 impl Crumb {
-    /// What the whole row must fit in, design px, padding included.
     pub fn max_w(mut self, w: f32) -> Self {
         self.max_w = w;
         self
@@ -482,7 +476,6 @@ fn bar_button(a: BarAction, focus_stage: bool, on: &Option<BarHandler>, body: Di
     }
 }
 
-/// The zoom in percent, read in every frame: a zoom draws the number again, not the bar around it.
 pub type Percent = Rc<std::cell::Cell<u32>>;
 
 fn percent_label(percent: &Percent, c: u32) -> gpui::Live {
@@ -657,16 +650,10 @@ pub enum TileState {
     Active,
 }
 
-/// (x, y, w, h) in design px from the map's corner.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MapMark {
     Tile((f32, f32, f32, f32), TileState),
-    /// A 1 px line at each y: a folded window's head, or a column of text.
-    Lines {
-        x: f32,
-        w: f32,
-        ys: Vec<f32>,
-    },
+    Lines { x: f32, w: f32, ys: Vec<f32> },
 }
 
 pub fn minimap_marks(marks: Vec<MapMark>, view: (f32, f32, f32, f32)) -> impl IntoElement {

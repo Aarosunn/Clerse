@@ -49,8 +49,6 @@ pub fn name_field(text: impl Into<SharedString>, input: impl IntoElement) -> Nam
     }
 }
 
-/// The text of a field the app holds itself, with the caret at its end while the field has the
-/// keys.
 pub(super) fn typed_line(size: f32, typed: &str, placeholder: &str, caret: bool) -> Div {
     let sh = |s: &str| SharedString::from(s.to_string());
     div()
@@ -61,8 +59,6 @@ pub(super) fn typed_line(size: f32, typed: &str, placeholder: &str, caret: bool)
         .children((typed.is_empty()).then(|| text(size, TEXT_HINT).child(sh(placeholder))))
 }
 
-/// A name's field without a text input: the app holds what was typed. Not `on`: it waits for a
-/// click.
 pub fn typed_name_field(typed: &str, placeholder: &str, on: bool) -> NameField {
     let shown = if typed.is_empty() { placeholder } else { typed };
     let line = typed_line(TYPE_NAME_FIELD, typed, placeholder, on)
@@ -90,7 +86,6 @@ impl NameField {
         self
     }
 
-    /// The most width its header has for it. A parent that shrinks its children needs none.
     pub(super) fn room(mut self, w: f32) -> Self {
         self.room = w;
         self
