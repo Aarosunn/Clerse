@@ -1,14 +1,9 @@
-//! Shapes that bulge out of a window edge, closed with their last segment along that edge, so that
-//! [`rim`] strokes the rest.
-
 use super::*;
 use crate::tokens::{FAN_BUMP_DISC, FAN_BUMP_INSET, FAN_BUMP_JOIN};
 use gpui::{Bounds, point};
 
-/// How far inside the window's outer edge the bump starts: the centre of its 2 px border.
 const BUMP_EDGE_IN: f32 = 1.;
 
-/// The radial's bump at `anchor` (the middle of the window's left edge), `k` px per design px.
 pub fn arc_bump(anchor: P, k: f32) -> Outline {
     let (disc, join) = (FAN_BUMP_DISC * k, FAN_BUMP_JOIN * k);
     let edge = anchor.x + BUMP_EDGE_IN * k;
@@ -42,14 +37,11 @@ pub fn arc_bump(anchor: P, k: f32) -> Outline {
     }
 }
 
-/// Design px times `k`.
 pub fn arc_bump_half_h(k: f32) -> f32 {
     let dx = FAN_BUMP_INSET - BUMP_EDGE_IN + FAN_BUMP_JOIN;
     ((FAN_BUMP_DISC + FAN_BUMP_JOIN).powi(2) - dx * dx).sqrt() * k
 }
 
-/// `body` growing up out of a horizontal edge at its bottom. Closed; the last segment runs along
-/// the edge, `2 * join` wider than `body`.
 pub fn top_bulge(body: Bounds<f32>, radius: f32, join: f32) -> Outline {
     let (x0, y0) = (body.origin.x, body.origin.y);
     let (x1, y1) = (x0 + body.size.width, y0 + body.size.height);

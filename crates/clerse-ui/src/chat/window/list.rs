@@ -1,7 +1,3 @@
-//! The scroll list of a window's body: messages near the view are built, the rest are blanks of
-//! their height (`heights`), and messages never laid out are measured beside the list, a few per
-//! frame.
-
 use super::blocks::{BlockHeights, MIN_BLOCKS, block_hash};
 use super::heights::{Basis, Frame, Goal, Heights, OVERDRAW, Part, Plan};
 use super::rows::RowList;
@@ -15,15 +11,11 @@ struct Pads {
     top: f32,
     bottom: f32,
     gap: f32,
-    /// What the mark after the last row takes, with the room under it; 0: no mark.
     mark: f32,
 }
 
-/// Heights measured beside the list, for the next draw to take.
 type Found = Rc<RefCell<Vec<(Basis, RowId, f32)>>>;
 
-/// In the reply, or beside it (`BlockSpan::beside`) while a blank stood for it above the view or
-/// below.
 #[derive(Clone, Copy, PartialEq)]
 enum Laid {
     Inside,
@@ -31,15 +23,22 @@ enum Laid {
     Below,
 }
 
-/// (basis, reply, block, hash of the block, height, where)
-type BlocksFound = Rc<RefCell<Vec<(Basis, RowId, usize, u64, f32, Laid)>>>;
+struct FoundBlock {
+    basis: Basis,
+    row: RowId,
+    block: usize,
+    hash: u64,
+    height: f32,
+    at: Laid,
+}
+
+type BlocksFound = Rc<RefCell<Vec<FoundBlock>>>;
 
 pub(super) struct MdSpan {
     pub span: Option<BlockSpan>,
     pub seen: BlockSeen,
 }
 
-/// Message `i` (with the blocks of it to build, if it is a long reply), or a blank this tall.
 pub(super) enum Row {
     Item(usize, Option<MdSpan>),
     Blank(f64),
@@ -47,34 +46,22 @@ pub(super) enum Row {
 
 pub(super) struct Planned {
     rows: Vec<Row>,
-    /// Room for the messages above the first of them, with the gap: the list has it outside its
-    /// layout ([`ScrollHandle::set_room_above`]).
     above: f64,
-    /// Some of it is blank, which may be what shows if gpui lands the list far from the planned
-    /// offset.
     blanks: bool,
 }
 
 #[derive(Default)]
 pub(super) struct ThreadList {
     pub(super) heights: Heights,
-    /// The row versions the heights are of, and the ids they belong to.
     of: (Vec<RowId>, Vec<u64>),
-    /// Child index in the scroll list, key.
     built: Vec<(usize, RowId)>,
     basis: Option<Basis>,
     found: Found,
     blocks: BlockHeights,
     blocks_found: BlocksFound,
-    /// How much taller the blanks above the view in a long reply are than in the last frame.
     blocks_moved: f64,
-    /// How much lower than its padding the list starts, less than a device pixel: a correction
-    /// above the view scrolls by whole device pixels, and this takes up the rest, so no line moves
-    /// against the next.
     lead: f64,
-    /// Where the last frame that asked for another by [`redraw_after_jump`] was to land and landed.
     jumped: Rc<Cell<Option<(Pixels, Pixels)>>>,
-    /// The long reply whose blocks had their turn in the last frame ([`ThreadList::rest`]).
     turn: Option<RowId>,
 }
 
@@ -96,25 +83,22 @@ impl ThreadList {
         for (basis, key, h) in self.found.borrow_mut().drain(..) {
             self.heights.laid(basis, key, h, false);
         }
-        // It shows none of its blocks (hidden, or being edited): waiting for them has no end.
         if let Some(key) = self.turn.take()
-            && !self.blocks_found.borrow().iter().any(|b| b.1 == key)
+            && !self.blocks_found.borrow().iter().any(|b| b.row == key)
         {
             self.blocks.forget(key);
         }
-        for (basis, key, i, hash, h, at) in self.blocks_found.borrow_mut().drain(..) {
-            let by = self.blocks.laid(basis, key, i, hash, h).unwrap_or(0.);
-            if at != Laid::Inside {
-                self.heights.grow(basis, key, by);
+        for b in self.blocks_found.borrow_mut().drain(..) {
+            let by = (self.blocks.laid(b.basis, b.row, b.block, b.hash, b.height)).unwrap_or(0.);
+            if b.at != Laid::Inside {
+                self.heights.grow(b.basis, b.row, by);
             }
-            if at == Laid::Above {
+            if b.at == Laid::Above {
                 self.blocks_moved += f64::from(by);
             }
         }
     }
 
-    /// The zoom rests: messages with a height of another zoom are measured again. Long replies only
-    /// once a scroll up may show them next, and then block by block.
     fn rest(&mut self, basis: Basis, frame: Frame, offset: f32, items: &[Item], block_gap: f32) {
         let (tops, margin) = (self.heights.tops(frame, offset), frame.view * OVERDRAW);
         let next = |heights: &Heights, i: usize| {
@@ -137,8 +121,6 @@ impl ThreadList {
         }
     }
 
-    /// `lo` to `hi`: px below its top; `reach`: how far above those to lay blocks out beside it
-    /// ([`BlockHeights::beside`]; negative: none).
     fn md_span(
         &self,
         basis: Basis,
@@ -163,7 +145,14 @@ impl ThreadList {
                     Some(s) if i >= s.end => Laid::Below,
                     _ => Laid::Inside,
                 };
-                (found.borrow_mut()).push((basis, key, i, hashes[i], h.into(), at));
+                (found.borrow_mut()).push(FoundBlock {
+                    basis,
+                    row: key,
+                    block: i,
+                    hash: hashes[i],
+                    height: h.into(),
+                    at,
+                });
             }),
         })
     }
@@ -238,9 +227,6 @@ fn long_reply(it: &Item) -> Option<&Blocks> {
     }
 }
 
-/// gpui settles the scroll offset when it lays the list out, and asks for no further draw. Placed
-/// after the list, this draws the window once more if it landed `margin` or more from the plan, where
-/// blanks may show; not twice for the same landing, or it would for ever.
 fn redraw_after_jump(
     scroll: ScrollHandle,
     planned: Pixels,
@@ -268,11 +254,8 @@ fn redraw(window: &Window, cx: &mut App) {
     cx.defer(move |cx| cx.notify(view));
 }
 
-/// More than any row's negative top margin (px at 1x).
 const MEASURE_ROOM: f32 = 100.;
 
-/// Lays `batch` out without drawing it, and puts the heights in `found`; then the window draws
-/// again to use them.
 fn measure_beside(
     batch: Vec<(RowId, AnyElement)>,
     basis: Basis,
@@ -286,7 +269,6 @@ fn measure_beside(
                 gpui::AvailableSpace::Definite(w),
                 gpui::AvailableSpace::MinContent,
             );
-            // A row's margins count in its height; a padding above it takes up the negative ones.
             let room = px(MEASURE_ROOM * basis.scale);
             for (key, el) in batch {
                 let mut row = (div().w(w).pt(room).flex().flex_col().child(el)).into_any_element();
@@ -346,12 +328,10 @@ impl ThreadWindow {
         self.look().is_some_and(|l| l.rows == r)
     }
 
-    /// Its own, or full screen's.
     pub(super) fn body_width(&self) -> f32 {
         self.rect().w / self.win.scale - 2. * WINDOW_BORDER
     }
 
-    /// How wide the rows are; `column`: the reading column, in a window that has one.
     pub(super) fn row_width(&self, big: bool, column: Option<f32>) -> f32 {
         column.unwrap_or_else(|| {
             let pads = self.list_pads(big);
@@ -363,7 +343,6 @@ impl ThreadWindow {
         reading_column(self.body_width(), self.expanded.is_some())
     }
 
-    /// `children`, `above` px lower than its padding, with the Body clamp probe outside it.
     fn scroll_area(&self, children: Vec<AnyElement>, big: bool, above: f64) -> gpui::Div {
         let id = self.win.id;
         let pads = self.list_pads(big);
@@ -474,8 +453,6 @@ impl ThreadWindow {
             let el = match row {
                 Row::Item(i, md) => {
                     if card == Some(i) {
-                        // To this mark, not to the card: that would be under the fade at the list's
-                        // top.
                         self.scroll.scroll_to_top_of_item(rows.len());
                         let mark = div()
                             .flex_none()

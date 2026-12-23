@@ -1,17 +1,10 @@
-//! What a terminal would leave on the screen of the text a program wrote for one.
-//!
-//! For text to be drawn; what is stored keeps its codes. Not for what the user allows or denies:
-//! there each hidden character is shown (`derive::plain_line`).
-
 use std::borrow::Cow;
 use std::iter::Peekable;
 use std::str::Chars;
 
 const FURTHEST: usize = 1000;
 
-/// A code cut off at the end of the text is not shown: a reply on its way ends anywhere.
 pub fn shown(text: &str) -> Cow<'_, str> {
-    // 0xc2 begins, among others, the control characters past ASCII.
     let special = |b: u8| (b < b' ' && b != b'\n' && b != b'\t') || b == 0x7f || b == 0xc2;
     if !text.bytes().any(special) {
         return text.into();
@@ -31,7 +24,6 @@ pub fn shown(text: &str) -> Cow<'_, str> {
             '\u{1b}' => match chars.next_if(|c| !c.is_control()) {
                 Some('[') => line.control(&mut chars),
                 Some(']' | 'P' | 'X' | '^' | '_') => skip_string(&mut chars),
-                // Which letters there are: ESC ( B.
                 Some(' '..='/') => {
                     while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
                     chars.next_if(|c| !c.is_control());
@@ -48,7 +40,6 @@ pub fn shown(text: &str) -> Cow<'_, str> {
     out.into()
 }
 
-/// Up to BEL or ESC \, but never past its line.
 fn skip_string(chars: &mut Peekable<Chars>) {
     while let Some(c) = chars.next_if(|c| *c != '\n') {
         if matches!(c, '\u{7}' | '\u{9c}') {
@@ -78,7 +69,6 @@ impl Line {
         self.at += 1;
     }
 
-    /// The rest of `ESC [ numbers letter`.
     fn control(&mut self, chars: &mut Peekable<Chars>) {
         let mut numbers = String::new();
         while let Some(c) = chars.next_if(|c| !c.is_control()) {

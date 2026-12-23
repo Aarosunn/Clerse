@@ -14,19 +14,16 @@ use serde_json::json;
 use std::sync::Arc;
 
 const SETTING_KEY: &str = "permission_mode";
-/// The CLI `Bypass` was picked for. Absent: the CLI of the window's first message.
 const CLI_KEY: &str = "bypass_cli";
 
 fn scope(head: NodeId) -> String {
     format!("window:{head}")
 }
 
-/// So no client can forge a mode outside `chat.set_mode`.
 pub(crate) fn is_protected_setting(scope: &str, key: &str) -> bool {
     scope.starts_with("window:") || key == SETTING_KEY
 }
 
-/// Roots (`parent_id == None`) are window heads without a row, and in `Auto` without one.
 pub(crate) fn mark_window_head(
     store: &Store,
     head: NodeId,
@@ -48,7 +45,6 @@ pub(crate) fn ensure_window_head(
     Ok(())
 }
 
-/// After the branch's `node_created`.
 pub(crate) fn announce(app: &App, head: &Node, mode: PermissionMode) {
     if mode != PermissionMode::default() {
         app.emit(
@@ -78,7 +74,6 @@ pub(crate) fn for_window(
     for_cli(store, head, driver_of(store, account)?)
 }
 
-/// `Bypass` only when it was picked for that one.
 pub(crate) fn for_cli(
     store: &Store,
     head: NodeId,
@@ -112,8 +107,6 @@ fn driver_of(store: &Store, account: AccountId) -> Result<Driver, RpcError> {
     Ok(row.driver)
 }
 
-/// A `Bypass` picked for another CLI is over. Reads again under the lock, so a pick made meanwhile
-/// for this CLI stays.
 pub(crate) fn moves_to(
     app: &Arc<App>,
     project: ProjectId,
@@ -138,8 +131,6 @@ pub(crate) fn window_head(store: &Store, node_id: NodeId) -> Result<NodeId, RpcE
         .ok_or_else(|| not_found(format!("no node {node_id}")))
 }
 
-/// Missing or unrecognized values fall back to `Auto`, never to `Bypass`. An agent's own chat is in
-/// `Bypass` only while the chat that started it is too, for the agent's CLI.
 pub(crate) fn get_for_head(store: &Store, head: NodeId) -> Result<PermissionMode, RpcError> {
     let stored = store
         .get_setting(&scope(head), SETTING_KEY)
@@ -176,7 +167,6 @@ pub(crate) fn get_mode(app: &App, node_id: NodeId) -> Result<ChatMode, RpcError>
     })
 }
 
-/// `account`: whose CLI a `Bypass` is for; without it, that of the window's last message.
 pub(crate) fn set_mode(
     app: &Arc<App>,
     node_id: NodeId,
@@ -214,10 +204,8 @@ pub(crate) fn set_mode(
     })
 }
 
-/// By their id in the pool. Err: the purpose of one cannot be told.
 pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Vec<(u64, Purpose)>, RpcError> {
     let mut there = vec![];
-    // The pool's lock is free again before the store is asked.
     for (id, tip, purpose) in app.live.list() {
         if app.store.window_head(tip).map_err(internal)? == Some(head) {
             there.push((id, purpose));
@@ -226,7 +214,6 @@ pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Vec<(u64, Purpose)>, Rp
     Ok(there)
 }
 
-/// The caller holds [`App::mode_changes`].
 fn put(
     app: &Arc<App>,
     project: ProjectId,
@@ -238,7 +225,6 @@ fn put(
     let prev = (prev, bypass_cli(&app.store, head, prev));
     // Those of another mode have to go (ADR 0009 / 0013): known before anything changes.
     let idle = idle_in(app, head)?;
-    // Before the mode: a `Bypass` never stands beside the CLI of an older pick.
     if let Some(cli) = cli {
         (app.store.set_setting(&scope(head), CLI_KEY, &json!(cli))).map_err(internal)?;
     }

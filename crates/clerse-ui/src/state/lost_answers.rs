@@ -20,19 +20,14 @@ pub struct LostAnswer {
     tool_use_id: Option<String>,
     #[serde(default)]
     requested_at: Option<i64>,
-    /// Its project and its message.
     #[serde(default)]
     made: Option<(Made, Made)>,
     decision: Decision,
     reason: Option<String>,
-    /// To questions, by their text.
     #[serde(default)]
     answers: Option<Map<String, Value>>,
-    /// All the user wrote in it, also in answers to questions.
     words: String,
-    /// It went out whole, so the daemon can have it.
     written: bool,
-    /// On this connection.
     #[serde(skip)]
     pub(super) agent_asked: bool,
 }
@@ -40,7 +35,6 @@ pub struct LostAnswer {
 enum Fate {
     Done,
     NotThere,
-    /// The daemon tells that a request ended before its message says how.
     Open,
 }
 
@@ -119,7 +113,6 @@ impl Model {
         }
     }
 
-    /// `nodes` are of the own chat of agent `id`: `all` of it, or what changed.
     pub(super) fn settle_agent_answers(&mut self, id: AgentId, nodes: &[Node], all: bool) {
         for (request, lost) in std::mem::take(&mut self.lost_answers) {
             let about = lost.agent_id == Some(id) && !self.waits(&request);
@@ -156,7 +149,6 @@ impl Model {
         })
     }
 
-    /// Until the database it is of is there again, in this app or a later one.
     fn set_aside(&mut self, id: String, lost: LostAnswer) {
         let what = self.unsaved(&id, &lost);
         self.lost_reasons.remove(&id);
@@ -171,8 +163,6 @@ impl Model {
         }
     }
 
-    /// `req` waits. A new database counts from 1 again, so what is here under its id can be another
-    /// request's: that one is gone.
     pub(super) fn drop_namesake(&mut self, req: &PermissionRequest) {
         let id = &req.request_id;
         if let Some((id, lost)) = self.lost_answers.remove_entry(id) {
@@ -193,7 +183,6 @@ impl Model {
         }
     }
 
-    /// The app that gave the answer to request `id` ended before anybody knew whether it arrived.
     pub(crate) fn answer_before(
         &mut self,
         id: String,
@@ -249,7 +238,6 @@ impl LostAnswer {
             && (self.requested_at, &self.tool_use_id) == (r.requested_at, &r.tool_use_id)
     }
 
-    /// `None`: `nodes` do not have the call it is about.
     fn fate<'a>(&self, mut nodes: impl Iterator<Item = &'a Node>) -> Option<Fate> {
         if !self.written {
             return Some(Fate::NotThere);
@@ -267,7 +255,6 @@ impl LostAnswer {
             PermissionOutcome::Pending if status == NodeStatus::Streaming => {
                 return Some(Fate::Open);
             }
-            // Another window's answer can have won.
             PermissionOutcome::Allowed => {
                 let ours = self.answers.as_ref();
                 match ours.map(|ours| super::answer::answered_so(tool, ours)) {

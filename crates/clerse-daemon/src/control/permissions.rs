@@ -1,7 +1,6 @@
 //! Pending tool approvals and questions: a CLI asks, a client answers or the deadline does.
 //!
 //! Only this module can make a [`Verdict`], so nothing else in the daemon can say yes to a CLI.
-//!
 //! "Allow always" answers are rules in the store (ADR 0012). A question has no deadline while
 //! `global/questions_wait` is on (ADR 0037).
 
@@ -26,19 +25,15 @@ const CLOCK_CHECK: Duration = Duration::from_secs(1);
 
 const MAX_OPEN: usize = 100;
 
-/// The turn writes it onto the `ToolCall` itself: it rewrites all of `content_json` on every save.
 #[derive(Debug, PartialEq)]
 pub struct PermUpdate {
     pub tool_use_id: String,
     pub outcome: PermissionOutcome,
     pub resolved_at: i64,
     pub message: Option<String>,
-    /// What the user answered a question, as the call's input keeps it (PROTOCOL.md, "Questions").
     pub answers: Option<Value>,
 }
 
-/// The answer to one ask. No `Clone`, private fields and no constructor: only this module makes one,
-/// from what the user (or their rule, or the deadline) said.
 #[derive(Debug)]
 pub(crate) struct Verdict {
     ask: AskId,
@@ -47,10 +42,7 @@ pub(crate) struct Verdict {
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Say {
-    /// This once. `input`: what the tool gets instead of its own (a question's answers).
-    Allow {
-        input: Option<Value>,
-    },
+    Allow { input: Option<Value> },
     Deny(No),
 }
 
@@ -61,10 +53,8 @@ pub(crate) enum No {
     Because(String),
     PutOff,
     TimedOut,
-    /// Nobody answered this question before the deadline: the CLI is to decide ([`AWAY`]).
     Away,
     TooMany,
-    /// Not asked: how long the request may wait cannot be read.
     Unasked,
 }
 
@@ -91,22 +81,14 @@ impl Verdict {
     }
 }
 
-/// What the bridge tells the turn that asked, in one message so that the order is fixed: first the
-/// outcome goes on the node, then the verdict to the CLI, whose tool result comes after both.
 #[derive(Debug)]
 pub(crate) struct Decided {
-    /// `None`: the ask was about no tool call, or its outcome was told before.
     pub update: Option<PermUpdate>,
-    /// `None`: the CLI has taken the ask back.
     pub verdict: Option<Verdict>,
-    /// "Deny and stop": this reply, which asked, stops instead of saying the no, unless that ends an
-    /// agent. A later one that has the session by now says it and goes on.
     pub stop: Option<NodeId>,
     pub outlives: bool,
 }
 
-/// The requests of one session, and the way back for their answers. It goes with the session;
-/// dropped, nothing it asked is open any more.
 pub(crate) struct Asks {
     app: Arc<App>,
     tx: UnboundedSender<Decided>,
@@ -118,7 +100,6 @@ pub(crate) struct Asks {
 #[derive(Clone)]
 struct Asked {
     project_id: ProjectId,
-    /// The reply it was asked in. Its answer can come when another one runs.
     node_id: NodeId,
     shown_at: NodeId,
     agent_id: Option<AgentId>,
@@ -151,7 +132,6 @@ impl Asks {
         on_request(&self.app, project_id, node_id, self.tx.clone(), ask);
     }
 
-    /// What was decided next. Cancel safe.
     pub(crate) async fn decided(&mut self) -> Decided {
         self.rx.recv().await.expect("we hold a sender")
     }
@@ -161,8 +141,6 @@ impl Asks {
         (inner.pending.values()).any(|p| p.turn.same_channel(&self.tx))
     }
 
-    /// What was decided for the turn's calls and not taken yet. Its open requests are dropped, and
-    /// `why` says it to the clients; those of agents that work on stay, decided or not.
     pub(crate) fn turn_over(&mut self, why: &str) -> Vec<PermUpdate> {
         let dropped = self.drop_open(why, |p| !p.outlives);
         self.dropped.extend(dropped);
@@ -182,9 +160,6 @@ impl Asks {
         updates
     }
 
-    /// The CLI never heard the yes to `ask`: tells the clients what came of it instead. `told_no`: it
-    /// heard a no, else nothing. Returns the same for the call the ask was about, with its reply;
-    /// `None` if that call was asked about again since.
     pub(crate) fn yes_not_said(
         &self,
         ask: AskId,
@@ -206,8 +181,6 @@ impl Asks {
         (!again).then_some((asked.node_id, update))
     }
 
-    /// The requests that went with their turn, once: no client can answer them any more, and a session
-    /// that goes on has to be told no.
     pub(crate) fn dropped(&mut self) -> Vec<AskId> {
         std::mem::take(&mut self.dropped)
     }
@@ -239,11 +212,7 @@ impl Drop for Asks {
 #[derive(Default)]
 pub struct Permissions {
     inner: Mutex<Inner>,
-    /// Held while a rule is changed and `allow_rules_updated` sent, so those events go out in
-    /// the order the changes were stored. Taken before the store lock, never inside it.
     rule_changes: Mutex<()>,
-    /// Held from reading `global/questions_wait` until the deadlines that follow from it are set and
-    /// told, so none is set by a value that has changed since. Taken before the store lock.
     deadline_changes: Mutex<()>,
 }
 
@@ -255,11 +224,9 @@ struct Inner {
 struct Pending {
     req: PermissionRequest,
     ask: AskId,
-    /// The reply that asked; `req` names the one it shows at ([`Ask::started_by`]).
     node_id: NodeId,
     turn: UnboundedSender<Decided>,
     outlives: bool,
-    /// Has no deadline while `global/questions_wait` is on.
     can_wait: bool,
 }
 
@@ -335,10 +302,7 @@ pub fn inbox(app: &App, since: i64) -> Result<Inbox, RpcError> {
 pub(crate) struct Ask {
     pub id: AskId,
     pub driver: Driver,
-    /// The agent whose tool this is; `None`: the reply's own.
     pub agent_id: Option<AgentId>,
-    /// The reply that asks is an agent's own, which is in no window of a chat: clients show the request
-    /// at this one, that started the agent.
     pub started_by: Option<NodeId>,
     pub tool_use_id: Option<String>,
     pub tool_name: String,
@@ -348,19 +312,13 @@ pub(crate) struct Ask {
     pub details: Vec<String>,
     pub description: Option<String>,
     pub decision_reason: Option<String>,
-    /// As in [`PermissionRequest`].
     pub ask_rule: Option<RuleSource>,
-    /// What the CLI takes for an answer. Less than `Always`: an answer here is the user's input,
-    /// not a policy, so no rule answers it and none is made from it.
     pub allow: Allow,
-    /// The permission mode of the turn that asks: shown, never a reason to answer for the user.
     pub mode: PermissionMode,
-    /// It is an agent's in the background: the end of the turn changes nothing.
     pub outlives: bool,
 }
 
 impl Ask {
-    /// `agent`: whose tool it is, and whether that one works on after the turn.
     pub(crate) fn new(
         a: crate::drivers::event::Ask,
         driver: Driver,
@@ -388,7 +346,6 @@ impl Ask {
     }
 }
 
-/// The `permission_timeout_secs` setting clamped to [1, 86400]; missing → default.
 fn timeout_secs(setting: Option<f64>) -> f64 {
     let max = f64::from(clerse_protocol::PERMISSION_TIMEOUT_MAX_SECS);
     let default = f64::from(clerse_protocol::PERMISSION_TIMEOUT_DEFAULT_SECS);
@@ -401,24 +358,19 @@ enum OnTimeout {
     Stop,
 }
 
-/// How long a request waits, in seconds; its type is checked by `settings.set`.
 pub const TIMEOUT_KEY: &str = "permission_timeout_secs";
 
-/// `global/questions_wait`: whether a question of the CLI waits until the user answers. A boolean,
-/// checked by `settings.set`; missing: yes.
 pub const QUESTIONS_WAIT_KEY: &str = "questions_wait";
 
 fn questions_wait(app: &App) -> Result<bool, String> {
     Ok(app.store.global(QUESTIONS_WAIT_KEY)?.unwrap_or(true))
 }
 
-/// The time a request has, in ms.
 fn timeout_ms(app: &App) -> Result<i64, String> {
     let setting = app.store.global(TIMEOUT_KEY)?;
     Ok((timeout_secs(setting) * 1000.0) as i64)
 }
 
-/// The deadline of a request that comes at `now`; `None`: it `can_wait`, and so it does.
 fn deadline(app: &App, can_wait: bool, now: i64) -> Result<Option<i64>, String> {
     if can_wait && questions_wait(app)? {
         return Ok(None);
@@ -498,9 +450,6 @@ pub(crate) fn on_request(
         return refuse(app, project_id, node_id, &turn, ask, No::TooMany, why);
     }
 
-    // Two sorts of questions always have a deadline. One that can only be declined asks for a permission
-    // ([`PermissionRequest::is_choice`]). And the chat of an agent that the daemon runs is in no window,
-    // while the reply that started it waits for it.
     let is_choice = ask.kind == ToolKind::Question && ask.allow != Allow::No;
     let can_wait = is_choice && ask.started_by.is_none();
     let _order = app.perms.deadline_changes();
@@ -561,9 +510,6 @@ fn arm(app: &Arc<App>, public_id: String, deadline_ms: i64) {
     });
 }
 
-/// Sets `global/questions_wait` to `value`, a boolean or null, and the questions that are open follow it.
-/// One that waited gets its whole time from now on, one that counted loses its deadline. An error if that
-/// time cannot be read: then nothing is set.
 pub fn set_questions_wait(app: &Arc<App>, value: &Value) -> Result<(), RpcError> {
     let _order = app.perms.deadline_changes();
     let now = now_ms();
@@ -673,7 +619,6 @@ pub(crate) fn on_timeout_expired(app: &Arc<App>, public_id: &str, now: i64) {
     );
     let stop = !p.req.is_choice() && set == OnTimeout::Stop;
     let timed_out = PermissionOutcome::TimedOut;
-    // Only an "always" can fail.
     let _ = resolve(app, p, Decision::Deny, None, None, timed_out, stop);
 }
 
@@ -708,7 +653,6 @@ pub fn respond(
     resolve(app, p, decision, updated_input, message, outcome, false)
 }
 
-/// `stop`: see [`Decided::stop`]. Err: the answer went out, but no rule could be stored.
 fn resolve(
     app: &Arc<App>,
     p: Pending,
@@ -720,8 +664,6 @@ fn resolve(
 ) -> Result<(), RpcError> {
     let allowed = matches!(decision, Decision::Allow | Decision::AllowAlways);
     let always = decision == Decision::AllowAlways && p.req.allow == Allow::Always;
-    // Stored before the allow goes out, so the turn's next request already finds it. A request that
-    // takes no "always" is allowed this once.
     let remembered = match always {
         true => remember(app, &p.req),
         false => Ok(()),
@@ -821,7 +763,6 @@ fn remember(app: &App, req: &PermissionRequest) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Called with [`Permissions::rule_changes`] held.
 fn rules_changed(app: &App) {
     match app.store.allow_rules() {
         Ok(rules) => app.emit_to_all(Event::AllowRulesUpdated { rules }),

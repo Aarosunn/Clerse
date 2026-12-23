@@ -11,7 +11,9 @@ const ENV: [&str; 5] = ["GEMINI_", "GOOGLE_", "ANTIGRAVITY_", "AGY_", "CLERSE_"]
 
 #[path = "fake/recording.rs"]
 mod recording;
-use recording::{Step, steps};
+use recording::{find, steps};
+
+const LOG: &str = "FAKE_ACP_LOG";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,13 +21,13 @@ fn main() {
         println!("1.6.0");
         return;
     }
-    log(&format!("argv {}", args.join(" ")));
+    recording::log(LOG, &format!("argv {}", args.join(" ")));
     let mut names: Vec<_> = std::env::vars_os()
         .map(|(k, _)| k.to_string_lossy().into_owned())
         .filter(|k| ENV.iter().any(|p| k.starts_with(p)))
         .collect();
     names.sort();
-    log(&format!("env {}", names.join(" ")));
+    recording::log(LOG, &format!("env {}", names.join(" ")));
     if args.starts_with(&["usage".into(), "--json".into()]) {
         let path = std::env::var_os("FAKE_ACP_USAGE")
             .unwrap_or_else(|| fail(2, "FAKE_ACP_USAGE is not set"));
@@ -51,7 +53,7 @@ fn main() {
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        log(&format!("stdin {line}"));
+        recording::log(LOG, &format!("stdin {line}"));
         let message: Value = serde_json::from_str(&line).expect("the client sends JSON");
         let id = &message["id"];
         let method = message["method"].as_str();
@@ -62,7 +64,7 @@ fn main() {
             continue;
         }
         let at = match method {
-            Some(_) => find(&steps, &message),
+            Some(_) => find(&steps, &message, "sessionId"),
             None => {
                 (steps.iter()).position(|s| s.sent.get("method").is_none() && s.sent["id"] == *id)
             }
@@ -107,7 +109,7 @@ fn main() {
             }
         }
     }
-    log("exit");
+    recording::log(LOG, "exit");
 }
 
 fn set(settings: &mut HashMap<String, Value>, request: &Value) -> Value {
@@ -126,24 +128,6 @@ fn set(settings: &mut HashMap<String, Value>, request: &Value) -> Value {
         }
         None => json!({ "id": request["id"], "error": {
             "code": -32602, "message": "fake: no such setting" } }),
-    }
-}
-
-fn find(steps: &[Step], message: &Value) -> Option<usize> {
-    let same_method = |s: &Step| s.sent["method"] == message["method"];
-    let session = &message["params"]["sessionId"];
-    let same_session = |s: &Step| s.sent["params"]["sessionId"] == *session;
-    (steps.iter().position(|s| same_method(s) && same_session(s)))
-        .or_else(|| steps.iter().position(same_method))
-}
-
-fn log(line: &str) {
-    if let Some(path) = std::env::var_os("FAKE_ACP_LOG") {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path);
-        writeln!(file.expect("open log"), "{line}").expect("write log");
     }
 }
 

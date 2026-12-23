@@ -6,9 +6,7 @@ use clerse_theme::mark::{self, MarkPose, WorkEnd};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Work {
     Still,
-    /// Since (seconds on the window's clock).
     Working(f64),
-    /// Since, with the eye where `WorkEnd` says.
     Back(f64, WorkEnd),
 }
 
@@ -23,7 +21,6 @@ impl Work {
         }
     }
 
-    /// `None` at rest.
     pub fn pose(&self, now: f64) -> Option<MarkPose> {
         match *self {
             Work::Still => None,
@@ -36,7 +33,6 @@ impl Work {
         *self != Work::Still
     }
 
-    /// If no turn starts or ends before.
     pub fn moves_at(&self, now: f64) -> bool {
         match *self {
             Work::Still => false,

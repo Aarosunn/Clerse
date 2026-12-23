@@ -10,20 +10,16 @@ use super::ThreadWindow;
 use super::card::image_format;
 use crate::canvas::scene::Body;
 
-/// So long a picture stays that no window holds: a View that is minimised and restored has it at
-/// once.
 const STAYS: Duration = Duration::from_secs(5);
 
 pub(super) struct Shown {
     bytes: Arc<[u8]>,
     size: Option<(u32, u32)>,
-    /// `None`: of a type gpui cannot draw.
     picture: Option<(Arc<Image>, Entity<Held>)>,
 }
 
 struct Held(Arc<Image>);
 
-/// By gpui's id for their bytes.
 #[derive(Default)]
 struct Pictures(HashMap<u64, WeakEntity<Held>>);
 
@@ -62,7 +58,6 @@ fn let_go(image: Arc<Image>, cx: &mut App) {
 }
 
 impl ThreadWindow {
-    /// Called by each draw: has the picture of the image View it shows, and no other.
     pub(super) fn hold_picture(&mut self, cx: &mut App) {
         let Body::Image {
             media_type, bytes, ..

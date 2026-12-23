@@ -1,6 +1,3 @@
-//! The permission mode pill. The theme knows tones, not modes: the app maps its modes to them and
-//! supplies the words.
-
 use super::*;
 use gpui::{
     ClickEvent, ElementId, InteractiveElement, ParentElement, SharedString,
@@ -10,7 +7,6 @@ use gpui::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PillTone {
     Quiet,
-    /// Bypass: nothing is asked.
     ApprovalsOff,
 }
 

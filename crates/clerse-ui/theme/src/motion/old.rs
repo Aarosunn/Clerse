@@ -11,7 +11,6 @@ pub fn base() -> Duration {
     dur(BASE_MS)
 }
 
-/// Quintic: quick start, soft landing.
 pub fn ease(t: f32) -> f32 {
     1. - (1. - t.clamp(0., 1.)).powi(5)
 }
@@ -25,7 +24,6 @@ pub const UNFOLD_MS: u64 = TOOL_UNFOLD.ms;
 pub const DRAWER_OUT_MS: u64 = DRAWER_OUT.ms;
 pub const SPLASH_OUT_MS: u64 = SPLASH_OUT.total_ms();
 
-/// `t`: linear time (0..1) of [`SPLASH_OUT_MS`].
 pub fn splash_out(t: f32) -> f32 {
     1. - SPLASH_OUT.at(t * SPLASH_OUT_MS as f32)
 }

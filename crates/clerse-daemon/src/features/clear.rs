@@ -21,7 +21,6 @@ pub(crate) fn epoch_suffix(chain: &[Step], epoch: u32) -> &[Step] {
     &chain[start..]
 }
 
-/// `busy` while a turn runs in the window; nothing changes when nothing was said since the last clear.
 pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleared, RpcError> {
     let node = app
         .store

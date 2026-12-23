@@ -6,10 +6,8 @@ use gpui::{
 
 const DOTS: &str = "\u{2026}";
 
-/// One line of mono text cut at its start: gpui's own ellipsis cuts the end.
 pub(super) struct PathText {
     pub text: SharedString,
-    /// Design px.
     pub size: f32,
     pub ink: Hsla,
 }
@@ -36,8 +34,6 @@ impl PathText {
     }
 }
 
-/// The byte `text` is shown from so that it and the `dots` before it take at most `room`. `at`:
-/// where the character at a byte begins. `None`: not even the last one fits.
 fn cut(
     text: &str,
     at: impl Fn(usize) -> Pixels,

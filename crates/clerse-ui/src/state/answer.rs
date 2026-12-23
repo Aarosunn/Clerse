@@ -12,8 +12,6 @@ pub enum Left {
     Words,
 }
 
-/// `t` asks, and nobody waits for the answer. A CLI that waits asks through the permission bridge,
-/// which leaves its mark on the call.
 pub fn leaves_question(t: &ToolCall) -> bool {
     t.kind == ToolKind::Question
         && t.permission.is_none()
@@ -66,7 +64,6 @@ fn named(q: &Question) -> String {
     q.question.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The option alone, or a "question: option" line each.
 fn answer_text(qs: &[Question], picks: &[usize]) -> String {
     let label = |(q, &i): (&Question, &usize)| q.options[i].0.clone();
     match qs {
@@ -127,7 +124,6 @@ impl Model {
         }
     }
 
-    /// Option `i`; the last question's answer sends the message.
     pub fn answer_question(&mut self, node: NodeId, i: usize) -> Vec<Call> {
         if (self.open_question(node)).is_none_or(|q| i >= q.options.len()) {
             return vec![];
@@ -145,8 +141,6 @@ impl Model {
         text.map_or_else(Vec::new, |t| self.submit_to(node, t.as_str()))
     }
 
-    /// `true`: `prompt` was the card's answer, so the card asks again and nothing goes into the
-    /// text box.
     pub(super) fn unanswer(&mut self, node: NodeId, prompt: &str) -> bool {
         let Some(at) = self.index_of(node) else {
             return false;

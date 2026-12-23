@@ -33,16 +33,13 @@ impl SectionState {
 pub enum SectionHit {
     Title,
     Edge(HitZone),
-    /// Gutter `i` of the section's gutters: shares the room between two tiles.
     Gutter(usize),
 }
 
 type SectionHandler = Rc<dyn Fn(SectionHit, &MouseDownEvent, &mut Window, &mut App)>;
 
-/// A gutter: design px from the section's corner, and true between two columns.
 pub type GutterSpec = ((f32, f32, f32, f32), bool);
 
-/// Fills its parent, which is `w` x `h` design px. The folder tab stands above it.
 #[derive(IntoElement)]
 pub struct SectionFrame {
     shows: Shows,
@@ -88,8 +85,6 @@ pub fn section_frame(
 }
 
 impl SectionFrame {
-    /// Keeps what is painted for as long as it shows the same. What [`Self::on_down`] does may hang
-    /// on nothing but `id`.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
@@ -100,21 +95,16 @@ impl SectionFrame {
         self
     }
 
-    /// Another chat is the selected one.
     pub fn dim(mut self, on: bool) -> Self {
         self.shows.dim = on;
         self
     }
 
-    /// A chat alone in its section: a plain box in fainter colours, the title free above it. It
-    /// does not turn brick while something waits.
     pub fn plain(mut self, on: bool) -> Self {
         self.shows.plain = on;
         self
     }
 
-    /// `field` in place of the title; the tab grows with it, up to `room` for the field
-    /// ([`SECTION_NAME_KEEP`]).
     pub fn title_field(mut self, field: NameField, room: f32) -> Self {
         self.field = Some((field, room));
         self
@@ -203,10 +193,22 @@ fn gutter(i: usize, (r, beside): GutterSpec, on: &SectionHandler) -> impl IntoEl
 
 impl RenderOnce for SectionFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (shows, field) = (self.shows, self.field);
+        let (mut shows, field) = (self.shows, self.field);
         let Some(id) = self.id else {
             return shows.draw(field, window, cx);
         };
+        if let Some(on) = shows.on_down.take() {
+            let through = |cell: Rc<std::cell::RefCell<SectionHandler>>| -> SectionHandler {
+                Rc::new(move |hit, e, w, cx| {
+                    let on = cell.borrow().clone();
+                    on(hit, e, w, cx)
+                })
+            };
+            let on = window.with_global_id(id.clone(), |_, window| {
+                newest_handler("section-down".into(), on, through, window)
+            });
+            shows.on_down = Some(on);
+        }
         let within = px(shows.size.0);
         let edited = (field.is_some()).then(|| shows.draw(field, window, cx));
         let section = gpui::kept(id, within, shows, |shows, w, cx| shows.draw(None, w, cx));
@@ -340,7 +342,6 @@ impl Shows {
     }
 }
 
-/// Where a dragged tile or chat would land: fills its parent, which is the exact place and size.
 pub fn landing_box() -> gpui::Div {
     div()
         .absolute()

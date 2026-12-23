@@ -1,6 +1,5 @@
 use super::*;
 
-/// Every character is `1` wide.
 fn lines(text: &str, width: f32) -> usize {
     let glyphs = text.chars().enumerate().map(|(i, c)| (c, i as f32));
     wrapped(glyphs, text.chars().count() as f32, width)

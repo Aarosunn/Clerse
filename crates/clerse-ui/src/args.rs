@@ -1,6 +1,3 @@
-//! The command line of `clerse`. `--help`, `--version` and a mistake end the process before a
-//! window, a daemon or a file.
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -45,7 +42,6 @@ pub enum Start {
     Folder(String),
 }
 
-/// `Err` is the one line to say.
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Asked, String> {
     let mut out = Args::default();
     let mut args = args.into_iter();
@@ -85,7 +81,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Asked, String> 
 }
 
 impl Args {
-    /// A tape knows only the folders it was recorded with, so it starts on Home.
     pub fn start(
         &self,
         cwd: std::io::Result<PathBuf>,
@@ -98,7 +93,6 @@ impl Args {
             Ok(cwd) if !self.home && self.replay.is_none() && !is_nowhere(&cwd, home) => {
                 folder_at(&cwd)
             }
-            // Also in a folder that was removed meanwhile.
             _ => Ok(Start::Home),
         }
     }
@@ -118,7 +112,6 @@ fn folder_at(folder: &Path) -> Result<Start, String> {
     if !path.is_dir() {
         return Err(format!("{named:?} is not a folder"));
     }
-    // The protocol is JSON: it has no words for such a path.
     let path = path.into_os_string().into_string();
     path.map(Start::Folder)
         .map_err(|_| format!("the name of {named:?} is not UTF-8"))

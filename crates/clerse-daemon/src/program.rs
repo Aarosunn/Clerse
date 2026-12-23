@@ -26,7 +26,6 @@ fn id(path: &Path) -> std::io::Result<Id> {
 }
 
 impl Program {
-    /// Asked at the start: later the system may not know the path any more.
     pub(crate) fn this() -> Option<Program> {
         Program::at(std::env::current_exe().ok()?)
     }

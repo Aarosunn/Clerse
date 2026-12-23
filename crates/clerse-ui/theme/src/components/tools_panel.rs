@@ -9,11 +9,8 @@ use std::rc::Rc;
 pub struct ToolsRow {
     pub kind: SharedString,
     pub target: SharedString,
-    /// How long it ran ("1.2s"), if known.
     pub time: Option<SharedString>,
-    /// Lines an edited file gained and lost.
     pub counts: Option<(usize, usize)>,
-    /// Its output is open in a View.
     pub open: bool,
 }
 
@@ -22,7 +19,6 @@ const BAR_H: f32 = 16.;
 type RowHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type PanelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// `selected`: the row last opened.
 pub fn tools_list(
     rows: Vec<ToolsRow>,
     selected: Option<usize>,

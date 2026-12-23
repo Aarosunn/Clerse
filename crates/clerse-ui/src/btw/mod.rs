@@ -73,8 +73,6 @@ pub(crate) fn root_of(model: &crate::state::Model, id: NodeId) -> NodeId {
     model.root_of(id).unwrap_or(id)
 }
 
-/// The btws window `win` lists, newest first. A branch also lists its parent's, up to the turn it
-/// forked from.
 pub(crate) fn window_asides<'a>(
     nodes: &[Node],
     win_of_node: &IdMap<NodeId, WinId>,

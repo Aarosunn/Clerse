@@ -61,9 +61,7 @@ pub enum ComposerHit {
     PickerHover(PickAt),
     Dismiss,
     Suggest(usize),
-    /// A press on a control of the box, before its click: nothing else may take the press.
     Press,
-    /// A press on the box where it has no control: the text is typed there.
     Type,
 }
 
@@ -76,7 +74,6 @@ pub enum ComposerMenu {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChipMark {
     File,
-    /// `None`: no thumbnail yet, or a picture that cannot be drawn.
     Picture(Option<Arc<RenderImage>>),
 }
 
@@ -91,7 +88,6 @@ pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
 pub struct FullComposer {
     pub fill: u32,
     pub branch: SharedString,
-    /// "normal", "insert", "request" or "add-project".
     pub mode: SharedString,
     pub context: ContextMeter,
     pub model: SharedString,
@@ -99,9 +95,7 @@ pub struct FullComposer {
     pub busy: bool,
     pub turn: bool,
     pub agents: usize,
-    /// The selection is at a Views window.
     pub quiet: bool,
-    /// `true`: an error.
     pub status: Option<(SharedString, bool)>,
 }
 
@@ -150,8 +144,6 @@ impl Composer {
             off: false,
         }
     }
-    /// The box of a chat with nothing in it yet. `grown`: how far it is from a thread's box, 0..1
-    /// (1: at rest).
     pub fn empty(mut self, grown: f32) -> Self {
         self.empty = Some(grown);
         self
@@ -186,7 +178,6 @@ impl Composer {
         self.on_hit = Some(Rc::new(f));
         self
     }
-    /// `stays`: it can be edited but not removed.
     pub fn queue(mut self, paragraphs: Vec<SharedString>, stays: bool) -> Self {
         (self.queue, self.queue_stays) = (paragraphs, stays);
         self
@@ -203,7 +194,6 @@ impl Composer {
         self.picker = view;
         self
     }
-    /// Shown while the open menu is [`ComposerMenu::Context`].
     pub fn context(mut self, data: ContextData) -> Self {
         self.context = Some(data);
         self
@@ -212,8 +202,6 @@ impl Composer {
         self.cue = cue;
         self
     }
-    /// `at`: its origin in design px from the box's top left, [`super::SuggestGeom::origin`] of a
-    /// box at (0, 0).
     pub fn suggest(mut self, list: AnyElement, at: Point<f32>) -> Self {
         self.suggest = Some((list, at));
         self
@@ -860,7 +848,15 @@ impl RenderOnce for Composer {
             agents: st.agents,
             quiet: st.quiet,
             off,
-            on: on.clone(),
+            on: on.clone().map(|on| {
+                let through = |cell: Rc<std::cell::RefCell<HitHandler>>| -> HitHandler {
+                    Rc::new(move |hit, w, cx| {
+                        let on = cell.borrow().clone();
+                        on(hit, w, cx)
+                    })
+                };
+                newest_handler("composer-controls-on".into(), on, through, window)
+            }),
             meter: geo.meter.clone(),
         };
         let opened = (attach.is_some() || self.picker.is_some())

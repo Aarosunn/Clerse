@@ -5,7 +5,6 @@ const FIRST_PROMPT_GAP: f32 = 16.;
 const FIRST_PROMPT_BELOW: f32 = 26.;
 const HELLO_RISE: f32 = 6.;
 
-/// `since_clear`: the question comes in ([`HELLO_RISE`] px up).
 fn first_prompt(mark: gpui::AnyElement, since_clear: Option<f32>) -> gpui::Div {
     let e = since_clear.map_or(1., |ms| clerse_theme::motion::CLEAR_HELLO_IN.at(ms));
     div()
@@ -35,7 +34,6 @@ impl ThreadWindow {
         }
     }
 
-    /// What stands between the list and the window's edge, and how far from the edge.
     fn foot(&self, composer: &Composer, new_chat: bool, big: bool) -> (Option<AnyElement>, f32) {
         match composer {
             Composer::Full { .. } => (self.full_foot(composer, new_chat), ui::COMPOSER_BELOW),
@@ -176,7 +174,6 @@ impl ThreadWindow {
         Some(self.glide(el, new_chat))
     }
 
-    /// How far the box of a chat just cleared is on its way from the foot to the middle, 0..1.
     pub(super) fn box_glide(&self) -> f32 {
         (self.since_clear(self.now)).map_or(1., |ms| clerse_theme::motion::CLEAR_COMPOSER.at(ms))
     }
@@ -303,7 +300,6 @@ impl ThreadWindow {
 }
 
 impl ThreadWindow {
-    /// Prepainted before the box that asks ([`FromFoot`]).
     fn body_probe(&self) -> impl IntoElement + use<> {
         let at = self.body_at.clone();
         canvas(move |b, _, _| at.set(b), |_, _, _, _| {})
@@ -314,13 +310,9 @@ impl ThreadWindow {
     }
 }
 
-/// The box of a chat just cleared, on its way from the body's foot to its own place. Only layout
-/// knows where that is, so it is moved in prepaint; its clicks move with it.
 struct FromFoot {
     body: Rc<Cell<Bounds<Pixels>>>,
-    /// How much of the way is left, 0..1.
     left: f32,
-    /// How much taller the box gets on its way (design px).
     growth: f32,
     child: AnyElement,
 }

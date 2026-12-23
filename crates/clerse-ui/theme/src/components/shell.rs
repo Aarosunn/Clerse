@@ -6,8 +6,6 @@ use gpui::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The caller names it, says where it stands and what a click does. A press on it is not one on
-/// what it lies on.
 pub fn quiet_button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -32,8 +30,6 @@ pub fn quiet_button(
 
 #[derive(Clone)]
 pub enum RunTime {
-    /// The whole seconds until now, and how they are written. Asked every frame, written when they
-    /// change.
     Going(Rc<dyn Fn() -> i64>, fn(i64) -> String),
     Over(SharedString),
 }
@@ -154,7 +150,6 @@ pub fn to_end_button(label: impl Into<SharedString>) -> Stateful<Div> {
         .child(label.into())
 }
 
-/// `end`: the button that has the model told, [`shell_told`], a Stop, or nothing.
 pub fn shell_news(k: f32, words: impl Into<SharedString>, end: impl IntoElement) -> Div {
     text(TYPE_LABEL * k, SHELL_NEWS)
         .w_full()

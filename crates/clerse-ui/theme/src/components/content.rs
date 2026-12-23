@@ -109,14 +109,11 @@ impl Prose {
         self.pad_right = false;
         self
     }
-    /// An element after the last word: on the last line when it fits there, else on a line of its
-    /// own.
     pub fn trail(mut self, t: Option<Trail>) -> Self {
         self.trail = t;
         self
     }
 
-    /// In text sizes.
     pub(super) fn width(&self, window: &Window) -> TextWidth {
         let (text, runs) = self.styled();
         let size = u(self.size).to_pixels(window.rem_size());
@@ -255,16 +252,12 @@ impl RenderOnce for Prose {
 
 pub const FADE_PIECES: usize = 13;
 
-/// The newest text of a reply fading in: its last bytes, in pieces of one opacity each.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Fade {
-    /// (bytes, opacity), the newest last; the ones not used come first and are empty.
     pieces: [(usize, f32); FADE_PIECES],
 }
 
 impl Fade {
-    /// `pieces`: (bytes, opacity) up to the end of the text, the newest last. Of more than
-    /// [`FADE_PIECES`] the oldest show in full.
     pub fn new(pieces: impl Iterator<Item = (usize, f32)>) -> Self {
         let mut f = Fade::default();
         for p in pieces {
@@ -274,7 +267,6 @@ impl Fade {
         f
     }
 
-    /// What fades of a text that ends `bytes` before the one this is for; `None`: nothing.
     pub fn before(mut self, bytes: usize) -> Option<Self> {
         let mut after = bytes;
         for p in self.pieces.iter_mut().rev() {
@@ -442,7 +434,6 @@ pub fn bubble_with(content: impl IntoElement, size: f32) -> Div {
     bubble_marked(content, size, None)
 }
 
-/// As wide as its text up to `max_w` design px.
 pub fn bubble_capped(
     content: impl IntoElement,
     size: f32,
@@ -595,17 +586,21 @@ pub(super) fn tool_spinner(k: f32) -> Div {
 
 const SHORT_NOTE: usize = 32;
 
-/// `text`: the verb, its target and the note at the end ("Edit", "src/main.rs", "1.2s"). `wrench:
-/// false`: a row under a summary line. `dash`: the control that folds a finished line.
+#[derive(Clone, Copy, Default)]
+pub struct ToolText<'a> {
+    pub lead: &'a str,
+    pub rest: &'a str,
+    pub counts: &'a str,
+    pub note: &'a str,
+}
+
 pub fn tool_row(
     size: f32,
     wrench: bool,
-    text: [&str; 3],
+    text: ToolText,
     dash: Option<AnyElement>,
     mark: ToolMark,
 ) -> Div {
-    let [lead, rest, note] = text;
-    let text = [lead, rest, "", note];
     tool_row_warned(size, wrench.then_some(TEXT_HINT), text, dash, mark, None)
 }
 
@@ -651,18 +646,21 @@ fn is_path(lead: &str, rest: &str) -> bool {
 
 pub const ASKED: &str = "Asked:";
 
-/// `text`: the verb, its target, the counts of a summary line and the note at the end. `wrench`:
-/// its colour.
 pub fn tool_row_warned(
     size: f32,
     wrench: Option<u32>,
-    text: [&str; 4],
+    text: ToolText,
     dash: Option<AnyElement>,
     mark: ToolMark,
     warn: Option<AnyElement>,
 ) -> Div {
     let s = |x: &str| SharedString::from(x.to_string());
-    let [lead, rest, counts, note_full] = text;
+    let ToolText {
+        lead,
+        rest,
+        counts,
+        note: note_full,
+    } = text;
     let (note, subline) = match note_full.split_once('\n') {
         Some((a, b)) => (a, Some(b)),
         None => (note_full, None),
@@ -783,7 +781,6 @@ pub fn tool_row_warned(
     }
 }
 
-/// `more`: the whole reason, shown as its tip.
 pub fn failed_row(size: f32, why: &str, more: Option<(ElementId, String)>) -> Div {
     let k = size / TOOL_ROW_TYPE;
     let why = mono(size, TEXT_SECONDARY)
@@ -908,7 +905,6 @@ pub enum AttachKind {
     Terminal,
 }
 
-/// `open`: its window is showing.
 pub fn attach_button(kind: AttachKind, open: bool) -> Div {
     let i = match kind {
         AttachKind::File => Icon::File,

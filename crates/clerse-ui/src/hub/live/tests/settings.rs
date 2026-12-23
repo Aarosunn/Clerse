@@ -198,7 +198,6 @@ fn enter_opens_the_timeout_choice_which_takes_the_keys_until_a_pick_or_esc() {
         Some(set("permission_on_timeout", json!("stop")))
     );
     assert_eq!(perms(&l, &st).when_passes.open, None);
-    // It opens on the stored choice; picking it again sends it again.
     l.on_timeout = Some("stop".into());
     key(&mut st, &l, "enter");
     assert_eq!(perms(&l, &st).when_passes.open, Some(1));
@@ -267,8 +266,6 @@ fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
     assert_eq!(scene(&one, &st).cursors(), ["When the timeout passes"]);
 }
 
-/// Another window can have changed a setting since this one read it, and nobody tells: a click is always
-/// sent, also on what is shown as set.
 #[test]
 fn a_click_on_a_choice_is_sent_whatever_is_shown() {
     let l = with_rules();

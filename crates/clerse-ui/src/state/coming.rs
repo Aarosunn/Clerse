@@ -1,8 +1,3 @@
-//! Windows the user asked for that the daemon has not made yet: a new chat, a branch, a note. The
-//! keys belong to the new one from the click on. What is typed (and sent) waits under a stand-in
-//! for its line; if the daemon refuses the window, the words go back to the box the user came from,
-//! unsent.
-
 use super::*;
 use clerse_protocol::ViewId;
 
@@ -10,27 +5,20 @@ const COMING_TAG: u64 = 1 << 56;
 
 #[derive(Debug, Clone)]
 pub struct Coming {
-    /// Stands for its line until that has an id.
     pub line: u64,
     call: Call,
-    /// The message selected when it was asked for: its chat gets the words of a refused one.
     pub from: Option<NodeId>,
-    /// The head of that message's line then: with another workspace open its line is not known.
     pub home: Option<NodeId>,
     pub project: Option<ProjectId>,
     pub starts_with: String,
-    /// Go out when it is there.
     pub sent: Vec<Message>,
-    /// The note that was made for it, which is not on the canvas yet.
     note: Option<ViewId>,
 }
 
 #[derive(Debug, Default)]
 pub struct AllComing {
     waits: Vec<Coming>,
-    /// Has the text box and the keys; `None` once the user went elsewhere.
     typing: Option<u64>,
-    /// Made (a message in its line) or refused (`None`): the workbench moves its words.
     pub settled: Vec<(Coming, Option<NodeId>)>,
     made: u64,
 }
@@ -40,7 +28,6 @@ impl AllComing {
         self.typing
     }
 
-    /// It comes without taking the keys.
     pub fn leave(&mut self) {
         self.typing = None;
     }
@@ -59,7 +46,6 @@ impl AllComing {
         Some(self.waits.remove(i))
     }
 
-    /// `call` made note `view`: the words typed for it are that one's.
     pub(super) fn note_is_there(&mut self, call: &Call, view: ViewId) {
         let mut waits = self.waits.iter_mut();
         if let Some(c) = waits.find(|c| c.note.is_none() && c.call == *call) {
@@ -67,19 +53,16 @@ impl AllComing {
         }
     }
 
-    /// The new note that the user is typing.
     pub fn typed_note(&self) -> Option<ViewId> {
         let typing = self.typing?;
         self.waits.iter().find(|c| c.line == typing)?.note
     }
 
-    /// What waited for new note `view`.
     pub fn take_note(&mut self, view: ViewId) -> Option<Coming> {
         let i = self.waits.iter().position(|c| c.note == Some(view))?;
         Some(self.waits.remove(i))
     }
 
-    /// What waited for the new notes among `views` that the user is not typing.
     pub fn take_left_notes(&mut self, views: &[clerse_protocol::View]) -> Vec<(ViewId, Coming)> {
         let typed = self.typed_note();
         let made: Vec<ViewId> = (self.waits.iter().filter_map(|c| c.note))
@@ -104,8 +87,6 @@ impl Coming {
 }
 
 impl Model {
-    /// `call` makes a window the user goes on in: its box, which starts with `text`, has the keys
-    /// from now on.
     pub(crate) fn go_to_new(&mut self, call: Call, text: String) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
@@ -135,8 +116,6 @@ impl Model {
         vec![call]
     }
 
-    /// True: the user goes there now, because the keys are in its box already, or because they
-    /// stayed where they asked for it and type nowhere. `None`: nobody waited.
     pub(super) fn new_is_there(&mut self, call: &Call, id: NodeId) -> Option<bool> {
         let c = self.coming.take(call)?;
         let typing = self.coming.typing;
@@ -150,7 +129,6 @@ impl Model {
         Some(go)
     }
 
-    /// The daemon will not make the window of `call`, or nobody knows. True: one was waited for.
     pub(super) fn new_refused(&mut self, call: &Call) -> bool {
         let Some(c) = self.coming.take(call) else {
             return false;
@@ -178,7 +156,6 @@ impl Model {
         }
     }
 
-    /// A `/` command stays in the box, as it may be about the window. False: the box is another's.
     pub(super) fn send_when_there(&mut self) -> bool {
         let Some(line) = self.coming.typing else {
             return false;
@@ -196,8 +173,6 @@ impl Model {
         true
     }
 
-    /// The words typed for a window of workspace `of` that was refused are back in a box there: say
-    /// so, after the reason.
     pub(crate) fn say_words_back(&mut self, of: Option<ProjectId>) {
         let why = match self.status_is_error() {
             true => self.status.trim_end_matches('.').to_string(),

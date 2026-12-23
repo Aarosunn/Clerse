@@ -159,15 +159,12 @@ fn row_press(
     move |_, w, cx| tx.send(Click::PageRow(i), w, cx)
 }
 
-/// A choice whose options all show, side by side: `(name, is it the present one, its click)`. The
-/// options are `{id}-{i}` for scripts.
 fn segments<const N: usize>(
     id: &'static str,
     options: [(&'static str, bool, Click); N],
     tx: &Tx,
 ) -> Div {
     let option = |(i, (name, on, click)): (usize, (&'static str, bool, Click))| {
-        // The label's colour is the segment's own, so hovering brightens it.
         text(TYPE_META, if on { TEXT } else { TEXT_SECONDARY })
             .line_height(relative(HUB_LINE_HEIGHT))
             .id((id, i))

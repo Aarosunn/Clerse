@@ -7,6 +7,7 @@ pub mod event;
 pub mod inbox;
 pub mod link;
 pub mod message;
+pub mod processes;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

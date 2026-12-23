@@ -148,7 +148,6 @@ impl ThreadWindow {
         let k = zoom * self.win.scale;
         self.laid_out_zoom = k;
         self.scale_factor = window.scale_factor();
-        // While it moves, glyphs are scaled; the frame after draws the window anew.
         self.zoom_rests = window.glyph_zoom() == 1.;
         self.window_h = window.viewport_size().height.into();
         self.refresh_rows();
@@ -158,7 +157,6 @@ impl ThreadWindow {
         if self.step_reveals() && !self.win.folded {
             window.request_animation_frame();
         }
-        // Its end is timed from when it started (`arm_hold`), not from here.
         if self.holding() {
             window.request_animation_frame();
         }

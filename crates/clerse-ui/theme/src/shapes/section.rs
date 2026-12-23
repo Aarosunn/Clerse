@@ -1,11 +1,7 @@
-//! Curved outlines of the section view, in design px from the shape's top-left corner; painting
-//! scales them.
-
 use super::*;
 use crate::tokens::{SECTION_RADIUS, SECTION_TAB};
 use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, point, px};
 
-/// The last point is where it ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
     Line(P),
@@ -19,8 +15,6 @@ pub struct CurvePath {
     pub curves: Vec<Curve>,
 }
 
-/// The one line round a section `w` x `h` and its folder tab, which stands [`SECTION_TAB`] tall
-/// above the box.
 pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
     let (r, t) = (SECTION_RADIUS, -SECTION_TAB);
     let p = |x: f32, y: f32| point(x, y);
@@ -50,11 +44,8 @@ pub fn section_outline(w: f32, h: f32, tab_w: f32) -> CurvePath {
     }
 }
 
-/// The most a high tab's curve is stretched sideways: its slope then takes no more than the room
-/// right of the label (`WINDOW_TAB_TAIL`), down to where the label's letters end.
 const TAB_STRETCH: f32 = 1.7;
 
-/// The tab of a chat or branch that is no tile, `w` x `h`, reaching `cover` px further down.
 pub fn window_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     let sx = (w / 300.).min(TAB_STRETCH);
     let p = |x: f32, y: f32| {
@@ -79,8 +70,6 @@ pub fn window_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     }
 }
 
-/// A tile's tab `w` x `h`: its tail keeps its length whatever the width. It reaches `cover` px
-/// further down.
 pub fn tile_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     let p = |x: f32, y: f32| point(x, y);
     CurvePath {
@@ -96,7 +85,6 @@ pub fn tile_tab_outline(w: f32, h: f32, cover: f32) -> CurvePath {
     }
 }
 
-/// A body `w` wide, then a tail `tail` px long out of it. It reaches `cover` px further down.
 pub fn stack_tab_outline(w: f32, h: f32, tail: f32, cover: f32) -> CurvePath {
     let (sx, sy) = (tail / 36., h / 34.);
     let c = |x: f32, y: f32| point(w - 1. + x * sx, y * sy);
@@ -130,7 +118,6 @@ pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {
 }
 
 impl CurvePath {
-    /// `k`: px per design px. Without a pen: filled.
     fn kept(
         &self,
         pen: Option<Pixels>,
@@ -163,14 +150,12 @@ impl CurvePath {
     }
 }
 
-/// The outline, the scale, the pen (`None`: filled).
 type CurveKey = (CurvePath, f32, Option<Pixels>);
 
 thread_local! {
     static CURVES: RefCell<Kept<CurveKey>> = const { RefCell::new(Kept::new()) };
 }
 
-/// `k`: px per design px. Filled, then its line.
 pub fn paint_curves(
     window: &mut Window,
     bounds: Bounds<Pixels>,

@@ -4,10 +4,8 @@
 use gpui::{AssetSource, Hsla, Rems, Result, SharedString, Styled, Svg, svg};
 use std::borrow::Cow;
 
-/// Outlines, because gpui cannot rotate text.
 pub const WORDMARK_PATH: &str = "brand/clerse-vertical.svg";
 
-/// In their own colours, for `img()`: an `svg()` has one colour.
 pub const CODEX_COLOUR_PATH: &str = "brand/agent-codex.svg";
 pub const ANTIGRAVITY_COLOUR_PATH: &str = "brand/agent-antigravity.svg";
 

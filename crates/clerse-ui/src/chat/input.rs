@@ -21,23 +21,18 @@ pub struct Submitted(pub String);
 
 impl gpui::EventEmitter<Submitted> for TextInput {}
 
-/// Up (-1) / Down (+1), for the owner: the input does nothing with it.
 pub struct HistoryStep(pub i32);
 
 impl gpui::EventEmitter<HistoryStep> for TextInput {}
 
-/// Key context of the input. App-level single-letter bindings must exclude it (`"Canvas &&
-/// !TextInput"`), or they would eat typed letters before the IME path sees them.
 pub const CONTEXT: &str = "TextInput";
 
 pub struct TextInput {
     pub focus: FocusHandle,
-    /// Where it was last painted (window space).
     pub bounds: Bounds<Pixels>,
     view: Option<gpui::EntityId>,
     pub content: SharedString,
     pub placeholder: SharedString,
-    /// For typing, in characters; a longer text it was given stays.
     pub limit: Option<usize>,
     pub caret: u32,
     cursor: usize,
@@ -50,9 +45,6 @@ pub struct TextInput {
 impl TextInput {
     pub fn new(placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        // `Window::handle_input` takes the handler only while painting focused. A cached view
-        // replays an older paint, without it, and the first keys would be dropped: so repaint when
-        // the focus moves.
         let _focus_watch = [
             cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
             cx.on_blur(&focus, window, |_, _, cx| cx.notify()),
@@ -113,7 +105,6 @@ impl TextInput {
         cx.emit(HistoryStep(1));
     }
 
-    /// Clears the box; a refused prompt is put back with `set_text`.
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         self.submit_now(cx);
     }
@@ -126,9 +117,6 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Puts `text`, as much of it as [`TextInput::limit`] leaves room for, in place of `r`
-    /// (UTF-16), else of the selection, else of the preedit, else at the caret. Returns where it
-    /// stands.
     fn insert(&mut self, r: Option<Range<usize>>, text: &str) -> Range<usize> {
         let all = std::mem::take(&mut self.all);
         let r = r
@@ -167,7 +155,6 @@ impl TextInput {
     pub fn caret(&self) -> usize {
         self.cursor
     }
-    /// The next typed text or Backspace replaces it.
     pub fn select_all(&mut self) {
         self.all = !self.content.is_empty();
     }

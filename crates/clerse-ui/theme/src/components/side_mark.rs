@@ -9,9 +9,7 @@ use gpui::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideMark {
     Running,
-    /// It waits for a permission.
     Asks,
-    /// It cannot go on by itself.
     Stuck,
     Failed,
     Done,
@@ -19,13 +17,11 @@ pub enum SideMark {
 }
 
 impl SideMark {
-    /// It wants to be looked at.
     pub fn hot(self) -> bool {
         matches!(self, Self::Asks | Self::Stuck | Self::Failed)
     }
 }
 
-/// `lit`: on the shown tab.
 pub fn side_mark(mark: SideMark, lit: bool) -> AnyElement {
     let disc = div()
         .flex_none()
@@ -58,7 +54,6 @@ pub fn side_mark(mark: SideMark, lit: bool) -> AnyElement {
     }
 }
 
-/// `side`: design px. It paints alone in each frame, so that the window it is in keeps its drawing.
 pub(super) fn turning_square(side: f32, radius: f32, c: u32) -> AnyElement {
     let turn = motion::EYE_TURN;
     live(move |b: Bounds<Pixels>, window, _| {
@@ -77,7 +72,6 @@ pub(super) fn turning_square(side: f32, radius: f32, c: u32) -> AnyElement {
     .into_any_element()
 }
 
-/// `round`: its radius over its side. gpui's layout has no rotation, so it is painted.
 fn paint_square(b: Bounds<Pixels>, round: f32, deg: f32, c: u32, window: &mut Window) {
     let (sin, cos) = deg.to_radians().sin_cos();
     let side = f32::from(b.size.width);

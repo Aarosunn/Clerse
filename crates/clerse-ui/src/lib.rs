@@ -1,6 +1,3 @@
-//! Clerse UI library, one folder per feature. Pure, without gpui: `state`, `derive`,
-//! `canvas::scene`, `app::route`, `canvas::select`, `fixtures`.
-
 pub mod app;
 pub mod args;
 pub mod btw;
@@ -17,7 +14,6 @@ pub mod undo;
 pub mod viewer;
 mod views;
 
-// The tests in tests/ use the public `clerse_ui::` paths.
 #[cfg(test)]
 extern crate self as clerse_ui;
 #[cfg(test)]
@@ -42,7 +38,6 @@ mod route_props_tests;
 #[path = "../tests/section_restart.rs"]
 mod section_restart_tests;
 
-/// A file in tests/ without its `mod` line would never run.
 #[cfg(test)]
 #[test]
 fn every_tests_file_is_compiled_into_the_lib_tests() {

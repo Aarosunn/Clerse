@@ -1,6 +1,3 @@
-//! The thumbnails of the composer's picture chips. Each is made once, off the UI thread, and freed
-//! (memory and GPU) when the chip goes.
-
 use std::sync::Arc;
 
 use clerse_protocol::{AttachmentInput, AttachmentKind};
@@ -15,10 +12,8 @@ pub(crate) const AT_ONCE: usize = 2;
 pub(crate) struct Thumb {
     name: String,
     size: usize,
-    /// `None` until it is made, and for a picture that cannot be read.
     pub(crate) picture: Option<Arc<RenderImage>>,
     made: bool,
-    /// Dropped with the chip, which cancels it.
     pub(crate) making: Option<Task<()>>,
 }
 
@@ -40,7 +35,6 @@ impl Thumb {
 }
 
 impl Workbench {
-    /// A fixture's chips are its own.
     pub(crate) fn sync_chips(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &self.source else {
             return;
@@ -51,7 +45,6 @@ impl Workbench {
             .extract_if(.., |t| !list.iter().any(|a| t.is_of(a)))
         {
             if let Some(p) = gone.picture {
-                // `App::drop_image` misses a window that is being updated.
                 cx.defer(move |cx| cx.drop_image(p, None));
             }
         }

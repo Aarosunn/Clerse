@@ -32,7 +32,6 @@ fn picture_bounds(area: Bounds<Pixels>, natural: (u32, u32), k: f32) -> Bounds<P
     ObjectFit::Contain.get_bounds(room, size(dim(natural.0), dim(natural.1)))
 }
 
-/// `label`: `name · W×H`. `natural`: the picture's size in pixels.
 pub fn image_view(
     id: usize,
     content: AnyElement,

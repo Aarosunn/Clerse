@@ -32,11 +32,8 @@ impl CardLayout {
     }
 }
 
-/// The daemon refuses a section with more than 256 (`check_tiles` in its `socket.rs`).
 const AWAY_KEPT: usize = 64;
 
-/// The cards of one Views window. A card that left takes its old place again while its neighbours
-/// are still together.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct CardTree {
     pub tree: Option<TileTree<ViewId>>,
