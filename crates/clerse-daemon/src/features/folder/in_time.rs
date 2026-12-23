@@ -89,6 +89,11 @@ impl Late {
         }
     }
 
+    #[cfg(test)]
+    pub fn is_at_work(&self, folder: &Path) -> bool {
+        self.folders().contains_key(folder)
+    }
+
     fn folders(&self) -> MutexGuard<'_, HashMap<PathBuf, bool>> {
         self.0.folders.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -127,7 +132,7 @@ mod tests {
         assert_eq!(late.run(Path::new("/b"), LONG, |_| 2), Some(2));
         drop(go_on);
         assert!(told.recv().unwrap(), "it is told to stop");
-        while late.folders().contains_key(folder) {
+        while late.is_at_work(folder) {
             std::thread::yield_now();
         }
         assert_eq!(late.run(folder, LONG, |_| 3), Some(3));

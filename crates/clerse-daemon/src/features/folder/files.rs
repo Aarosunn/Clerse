@@ -577,6 +577,10 @@ impl Known {
     /// As if the drive that `folder` is on did not answer until the result is dropped.
     #[cfg(test)]
     pub fn hang(&self, folder: &Path) -> std::sync::mpsc::Sender<()> {
+        // The thread of the look before can still be on its way out: then this one would not begin.
+        while self.late.is_at_work(folder) {
+            std::thread::yield_now();
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let late = (self.late).run(folder, Duration::ZERO, move |_| rx.recv().is_ok());
         assert_eq!(late, None);
