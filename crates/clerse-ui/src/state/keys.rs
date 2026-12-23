@@ -1,6 +1,7 @@
 //! Keys: dispatch, view switches, the menu, prefs, and the modal / question / add-project keys.
 
 use super::*;
+use clerse_protocol::{Agent, AgentStatus};
 use std::path::Path;
 
 /// Those of `answers`, the ones so far to the questions of `req`, that are the user's own words.
@@ -427,14 +428,23 @@ impl Model {
     /// run at once, ADR 0008). With nothing selected it sends nothing: `turn.cancel {}` stops
     /// every turn in every workspace and window (the daemon keeps that for old clients; review-6
     /// #6). The daemon's cancel is idempotent, and the turn may be one this window hasn't seen
-    /// stream yet.
+    /// stream yet. Where only agents work it ends those (ADR 0009), and their rows say so.
     pub(super) fn stop_turn(&mut self) -> Vec<Call> {
         let Some(node_id) = self.live_selected() else {
             self.status = "no chat selected".into();
             return vec![];
         };
         let node_id = self.line_of(node_id).map_or(node_id, |l| l.tip);
-        self.status = "cancelling turn…".into();
+        let reply = self.index_of(node_id).map(|i| &self.nodes[i]);
+        let over = reply.is_some_and(|n| n.status != NodeStatus::Streaming);
+        let works = |a: &Agent| a.status == AgentStatus::Running;
+        if !(over
+            && self
+                .root_of(node_id)
+                .is_some_and(|r| self.agents_of(r).iter().any(works)))
+        {
+            self.status = "cancelling turn…".into();
+        }
         vec![Call::TurnCancel {
             node_id: Some(node_id),
         }]

@@ -117,9 +117,12 @@ impl ThreadWindow {
         } else {
             slot
         };
+        let turn = turn_runs(&self.win);
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
-            busy: typable && turn_runs(&self.win),
+            // While only agents work a message can be sent: then the button is for that.
+            busy: typable && (turn || *agents > 0 && self.box_empty),
+            turn,
             agents: *agents,
             branch: branch.clone().into(),
             mode: (*mode).into(),

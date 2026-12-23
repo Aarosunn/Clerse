@@ -725,6 +725,44 @@ fn the_line_of_a_background_agent_changes_when_it_ends(cx: &mut TestAppContext) 
     assert_eq!(line(cx), (task(), "42s".into(), ToolState::Done));
 }
 
+/// No turn runs, but an agent does: the send button stops it, unless there is something to send. So
+/// does ctrl-c. (The branch beside it has a send button all the time.)
+#[gpui::test]
+fn the_send_button_stops_agents_while_the_box_is_empty(cx: &mut TestAppContext) {
+    let runs = agent(10, 2, "Count the lines");
+    let (wb, cx) = open_with(vec![runs.clone()], cx);
+    let stop = [Call::TurnCancel { node_id: Some(2) }];
+    click_on(cx, "composer-stop");
+    assert_eq!(sent(&wb, cx), stop);
+    cx.simulate_keystrokes("ctrl-c");
+    assert_eq!(sent(&wb, cx), stop);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "", "the agent's row says it");
+    cx.simulate_keystrokes("escape enter");
+    cx.simulate_input("next");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer-stop").is_none());
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    assert!(
+        matches!(&calls[..], [Call::TurnSend { prompt, .. }] if prompt == "next"),
+        "{calls:?}"
+    );
+    let agent = Agent {
+        status: AgentStatus::Stopped,
+        ended_at: Some(20),
+        ..runs
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::AgentUpdated { agent });
+        l.dirty = true;
+    });
+    settle(&wb, cx);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("composer-stop").is_none());
+}
+
 /// An agent that another agent started stands under that one in the chat's list, a step further in,
 /// and a click on the line of the call that started it opens its window, as in a chat.
 #[gpui::test]

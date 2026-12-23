@@ -410,6 +410,8 @@ pub struct ThreadWindow {
     /// The `/` list as last drawn and when it stopped being wanted: it stays drawn while it
     /// folds away ([`SUGGEST_CLOSE_MS`](clerse_theme::tokens::SUGGEST_CLOSE_MS)).
     pub(super) suggest_ghost: Option<(crate::chat::slash::SuggestView, Option<std::time::Instant>)>,
+    /// Nothing stands in the text box this frame, and nothing is attached.
+    pub(super) box_empty: bool,
     /// `composer_ui` as drawn this frame (with a closing `/` list kept in).
     pub(super) composer_drawn: Option<ComposerView>,
     /// How the composer answers the last send, and how many there were.
@@ -715,6 +717,7 @@ impl ThreadWindow {
             sends: (0, None),
             suggest_ghost: None,
             composer_drawn: None,
+            box_empty: true,
             queue_slide: 0,
             hold: None,
             held,

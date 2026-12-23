@@ -139,6 +139,10 @@ impl ThreadWindow {
         self.step_mark();
         self.sync_new_chat_box(cx);
         self.composer_drawn = self.composer_view_drawn(cx);
+        self.box_empty = match (&self.input, &self.draft) {
+            (Some(i), _) => i.read(cx).text().trim().is_empty(),
+            (None, draft) => draft.as_ref().is_none_or(|d| d.trim().is_empty()),
+        } && (self.composer_drawn.as_ref()).is_none_or(|c| c.chips.is_empty());
         if self.me.is_none() {
             self.me = Some(cx.entity().downgrade());
         }
