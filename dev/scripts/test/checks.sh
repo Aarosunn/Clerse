@@ -13,6 +13,8 @@
 #   growth     lib/soak.py: files and memory that grow and turns that fail are named, a flat phase is not
 #   wrappers   lib/realrun.py runs-dir, which tools/perf.sh and perf-gate.sh ask for cap-run, finds .runs from a linked worktree
 #   binaries   lib/daemon_client.py takes the build of CARGO_TARGET_DIR, never an older one in .target
+#   budget     lib/realrun.py budget, the one owner of the $50 rule: what is left, a reserve that could pass it, a full or
+#              broken ledger
 # Exits 1 when a check did not see its fault.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -137,4 +139,14 @@ if stale or built != Path(target) / "debug/clerse-daemon":
     sys.exit(f"FAIL binaries: took {stale or built}, not the build of CARGO_TARGET_DIR")
 print("PASS binaries")
 PY
+ledger=$(mktemp "$top/ledger.XXXXXX")
+budget() { echo "$(python3 "$root/dev/scripts/lib/realrun.py" budget --ledger "$ledger" "$@" 2>/dev/null) $?"; }
+printf 'date,test,model,total_cost_usd\nd,t,haiku,12.5\n' >"$ledger"
+is "budget: left" "$(budget)" "12.500000 37.500000 0"
+is "budget: a reserve up to the cap" "$(budget --reserve 37.5)" "12.500000 37.500000 0"
+is "budget: a reserve past the cap" "$(budget --reserve 37.500001)" " 1"
+printf 'date,test,model,total_cost_usd\nd,t,haiku,50\n' >"$ledger"
+is "budget: nothing left" "$(budget)" " 1"
+printf 'date,test,model,total_cost_usd\nd,t,haiku,1' >"$ledger"
+is "budget: a cut ledger" "$(budget)" " 1"
 exit "$failed"
