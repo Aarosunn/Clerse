@@ -31,7 +31,6 @@ pub(crate) fn task_list_id(
     task_list_after(app, &context, node, epoch, account)
 }
 
-/// `context`: [`crate::data::store::Store::context`] of `node`, with it or without.
 fn task_list_after(
     app: &App,
     context: &[Step],
@@ -42,7 +41,6 @@ fn task_list_after(
     let context = clear::epoch_suffix(context, epoch);
     let start = context.first().map_or(node, |s| s.id);
     let mut root = mode::window_head(&app.store, start)?;
-    // A branch made at the epoch's first message has nothing before it: it goes by that message.
     while let Some(head) = app.store.get_node(root).map_err(internal)?
         && head.content.session_epoch == epoch
         && let Some(beside) = head.content.branch_of
@@ -62,7 +60,6 @@ fn task_list_after(
     })
 }
 
-/// `node` when there is none yet.
 fn epoch_start(app: &App, node: NodeId, epoch: u32) -> Result<NodeId, RpcError> {
     let context = app.store.context(node).map_err(internal)?;
     let first = clear::epoch_suffix(&context, epoch).first();
@@ -77,31 +74,23 @@ pub(super) fn task_list_of(root: NodeId, created_at: i64, epoch: u32) -> String 
     }
 }
 
-/// The head of its chat ([`Node::toward_chat`]).
 pub(crate) fn root_of(app: &App, id: NodeId) -> Result<NodeId, RpcError> {
     (app.store.chat_head(id).map_err(internal)?).ok_or_else(|| not_found(format!("no node {id}")))
 }
 
 pub(super) struct Plan {
     pub(super) epoch: u32,
-    /// For the CLI that runs it; a branch keeps the mode of the window it leaves.
     pub(super) mode: PermissionMode,
     pub(super) prompt: String,
     pub(super) options: TurnOptions,
-    /// See [`Request`]; a resend has the original's.
     pub(super) shell: Option<ShellId>,
-    /// The btw whose question it asks again in a branch.
     pub(super) aside: Option<AsideId>,
     pub(super) send_id: Option<u64>,
-    /// This turn's choice, else the account the chat last used.
     pub(super) account: AccountId,
-    /// The message before this one since the last `/clear`.
     pub(super) last: Option<NodeId>,
-    /// Linked Views the CLI does not know as they are now.
     pub(super) linked: Vec<(ViewId, AttachmentInput)>,
     pub(super) setup: Setup,
     pub(super) origin: Origin,
-    /// `prompt`, with the history as text when there is no session to go on from.
     pub(super) told: Told,
     pub(super) retry: Option<Retry>,
     pub(super) cost_base: Option<f64>,
@@ -120,7 +109,6 @@ pub(super) fn plan(
     let (prompt, options) = if place.resend {
         let prompt = (asked.prompt.clone()).unwrap_or_else(|| target.content.text.clone());
         check_prompt(&prompt)?;
-        // A model means nothing to another account.
         let options = match asked.options == TurnOptions::default() {
             true => TurnOptions {
                 account_id: Some(target.account_id),
@@ -157,7 +145,6 @@ pub(super) fn plan(
     if let Some(why) = drivers::no_command(cli.driver, &prompt) {
         return Err(bad_request(why));
     }
-    // Before anything is stored: a turn that must wait for the answer leaves no trace.
     let own_settings = folder::for_turn(app, project, cli.driver)?;
     let model = match &options.model {
         Some(m) => Some(m.clone()),
@@ -215,14 +202,11 @@ pub(super) fn plan(
         (None, _) => None,
     };
 
-    // A View linked to anything up to the chat's root stays linked after `/clear`.
     let linked = if place.resend {
         vec![]
     } else {
-        // What is linked to a message stays linked to its retry.
         let path = app.store.path(target.id).map_err(internal)?;
         let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
-        // A session that is not resumed has none of them.
         let known = if resume.is_some() { epoch_chain } else { &[] };
         crate::features::views::linked_context(app, project.id, &windows, known)?
     };
@@ -249,7 +233,6 @@ pub(super) fn plan(
     let told = if resume.is_some() {
         Told::just(&prompt)
     } else {
-        // A message asked again brings what it brought.
         let own = target.content.attachments.iter().filter(|_| place.resend);
         let own = own.filter_map(|a| a.view_id);
         let along = linked.iter().map(|(v, _)| *v).chain(own).collect();
@@ -290,15 +273,11 @@ pub(super) fn plan(
     })
 }
 
-/// `global/<key>`; an empty text is none.
 pub(crate) fn setting_str(app: &App, key: &str) -> Result<Option<String>, RpcError> {
     let set: Option<String> = app.store.global(key).map_err(internal)?;
     Ok(set.filter(|s| !s.is_empty()))
 }
 
-/// What a turn after `parent` tells once: the plan note, and whether the deny note is owed (only a
-/// turn that `continues_window` carries that). The caller takes them with the message that has
-/// them.
 pub(super) fn one_time_notes(
     app: &App,
     parent: NodeId,

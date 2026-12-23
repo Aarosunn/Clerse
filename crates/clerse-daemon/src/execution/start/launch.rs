@@ -16,7 +16,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// How long until a reply that could not be read is read again.
 const READ_AGAIN: Duration = Duration::from_secs(5);
 
 pub(super) fn launch(
@@ -57,7 +56,6 @@ pub(super) fn launch(
     }
 }
 
-/// In a session of its own from its first message on.
 pub(super) fn new_turn(
     app: &Arc<App>,
     slot: TurnSlot,
@@ -109,7 +107,6 @@ pub(super) fn in_task(
     app.spawn(supervise(app.clone(), project, reply, run));
 }
 
-/// If the turn's task panicked, its reply must not stay `streaming`.
 async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");

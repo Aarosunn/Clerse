@@ -61,7 +61,6 @@ fn send_from(node_id: NodeId) -> Request {
     }
 }
 
-/// A limit the user set is not the default one while it cannot be read: nothing starts, and why is said.
 #[tokio::test]
 async fn nothing_starts_past_a_limit_that_cannot_be_read() {
     let (_dir, app, nodes) = chat();
@@ -473,7 +472,6 @@ fn model_names_are_one_plain_token() {
     }
 }
 
-/// Its task died, and just then the database could not be read: the reply ends all the same.
 #[tokio::test(start_paused = true)]
 async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
     let (_dir, app, [.., reply]) = chat();
