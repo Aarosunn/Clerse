@@ -921,7 +921,7 @@ fn a_menu_open_brings_the_new_projects_card_on_screen() {
 }
 
 #[test]
-fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
+fn sends_carry_the_composers_choices_and_forks_inherit_the_nearest() {
     use clerse_protocol::TurnOptions;
     let mut m = model();
     m.upsert(node(5, Some(3), Role::Assistant));
@@ -950,9 +950,15 @@ fn sends_carry_the_composers_choices_and_forks_inherit_per_field() {
             n.content.model = Some("haiku".into());
         }
     }
-    let got = m.inherited_options(4);
-    assert_eq!(got.model.as_deref(), Some("haiku"));
-    assert_eq!(got.effort.as_deref(), Some("high"));
+    let haiku = TurnOptions {
+        model: Some("haiku".into()),
+        ..TurnOptions::default()
+    };
+    assert_eq!(m.inherited_options(4), haiku, "it was sent without a level");
+    let mut draft = node(5, Some(4), Role::User);
+    draft.status = NodeStatus::Draft;
+    m.upsert(draft);
+    assert_eq!(m.inherited_options(5), haiku);
     assert_eq!(m.inherited_options(3).model.as_deref(), Some("opus"));
     assert_eq!(m.inherited_options(999), TurnOptions::default());
 }
