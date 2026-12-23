@@ -656,7 +656,6 @@ pub fn dot_state(d: Dot) -> DotState {
         Dot::Waiting => DotState::Waiting,
         Dot::Running => DotState::Running,
         Dot::Idle => DotState::Idle,
-        Dot::Done => DotState::Done,
     }
 }
 

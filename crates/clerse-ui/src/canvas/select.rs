@@ -80,25 +80,11 @@ pub fn drawn_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)>
 }
 
 fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
-    let mut stacks: HashMap<u32, (usize, Rect)> = HashMap::new();
-    for (i, w) in scene.windows.iter().enumerate() {
-        if let Some(s) = w.stack {
-            let e = stacks.entry(s).or_insert((i, w.rect));
-            *e = (i, union(e.1, w.rect));
-        }
-    }
     scene
         .windows
         .iter()
-        .enumerate()
-        .filter(|(_, w)| !hidden.contains(&w.id))
-        .filter_map(|(i, w)| match w.stack {
-            Some(s) => {
-                let (last, r) = stacks[&s];
-                (last == i).then_some((w.id, r))
-            }
-            None => Some((w.id, w.rect)),
-        })
+        .filter(|w| !hidden.contains(&w.id))
+        .map(|w| (w.id, w.rect))
         .collect()
 }
 
@@ -106,7 +92,6 @@ fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
 pub struct WinView<'a> {
     pub win: &'a Win,
     pub anchored: Vec<usize>,
-    pub stack_back: Vec<&'a Win>,
     pub closed: Vec<WinId>,
     pub expanded: Option<Rect>,
     pub tile: bool,
@@ -118,12 +103,6 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
     for l in &scene.links {
         if l.kind == LinkKind::Branch || l.from_attachment.is_none() {
             anchored.entry(l.from_win).or_default().push(l.from_item);
-        }
-    }
-    let mut members: HashMap<u32, Vec<&Win>> = HashMap::new();
-    for w in &scene.windows {
-        if let Some(s) = w.stack {
-            members.entry(s).or_default().push(w);
         }
     }
     scene
@@ -141,14 +120,9 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
                     .collect(),
                 _ => vec![],
             };
-            let stack_back = match w.stack.and_then(|s| members.get(&s)) {
-                Some(m) if m.last().map(|f| f.id) == Some(w.id) => m[..m.len() - 1].to_vec(),
-                _ => vec![],
-            };
             WinView {
                 win: w,
                 anchored: anchored.remove(&w.id).unwrap_or_default(),
-                stack_back,
                 closed,
                 expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
                 tile: scene.tiled(w),
@@ -240,27 +214,11 @@ mod tests {
         let diff = s
             .windows
             .iter()
-            .find(|w| matches!(w.body, Body::Diff { .. }))
+            .find(|w| matches!(w.body, Body::Unified { .. }))
             .unwrap()
             .id;
         select_window(&mut s, diff, &mut saved);
         assert_eq!(s.selected, Some(1));
-    }
-
-    #[test]
-    fn drawn_rects_merge_stacks_into_their_front_window() {
-        let s = fixtures::load("canvas-2").unwrap();
-        let r = drawn_rects(&s, &HashSet::new());
-        let stack: Vec<&Win> = s.windows.iter().filter(|w| w.stack == Some(1)).collect();
-        let front = stack.last().unwrap();
-        assert!(
-            stack[..stack.len() - 1]
-                .iter()
-                .all(|b| !r.iter().any(|(id, _)| *id == b.id))
-        );
-        let (_, fr) = r.iter().find(|(id, _)| *id == front.id).unwrap();
-        assert_eq!(fr.y, stack[0].rect.y);
-        assert_eq!(fr.y + fr.h, front.rect.y + front.rect.h);
     }
 
     #[test]

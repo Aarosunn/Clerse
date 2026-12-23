@@ -13,7 +13,6 @@ use crate::app::route::{LinkSpec, Point as RPoint, exits_left, route};
 use crate::canvas::branches::elbow;
 use crate::canvas::camera::{ZOOM_MAX, ZOOM_MIN};
 use crate::canvas::scene::{LinkKind, Rect, Scene, SectionId, WinId};
-use crate::chat::items::dot_state;
 use crate::chat::stream::Lit;
 use crate::chat::window::{Anchor, Anchors, ThreadWindow};
 
@@ -643,9 +642,9 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                         ui::Lane {
                             label: s.label.clone().into(),
                             count: s.count,
-                            detail: s.detail.clone().map(Into::into),
-                            dot: dot_state(s.dot),
-                            inset: s.label_inset,
+                            detail: None,
+                            dot: ui::DotState::None,
+                            inset: 0.,
                             size: (r.w, r.h),
                         },
                     ))
@@ -802,7 +801,7 @@ pub fn size_f(s: Size<Pixels>) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::scene::{Dot, Section};
+    use crate::canvas::scene::Section;
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
         Rect { x, y, w, h }
@@ -858,9 +857,6 @@ mod tests {
             id: 1,
             label: "Tile".into(),
             count: None,
-            detail: None,
-            dot: Dot::None,
-            label_inset: 0.,
             rect: rect(1000., 1000., 400., 300.),
             tiled: None,
         };

@@ -504,9 +504,6 @@ mod tests {
             id: SEC,
             label: "c".into(),
             count: None,
-            detail: None,
-            dot: crate::canvas::scene::Dot::None,
-            label_inset: 0.,
             rect: frame,
             tiled: Some(Tiled {
                 chat: 1,

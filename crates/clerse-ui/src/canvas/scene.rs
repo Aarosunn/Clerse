@@ -1,10 +1,7 @@
-use std::collections::HashSet;
-
 use crate::state::side_windows::SideKind;
 
 pub type WinId = u64;
 pub type SectionId = u32;
-pub type StackId = u32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
@@ -74,9 +71,6 @@ pub struct Section {
     pub id: SectionId,
     pub label: String,
     pub count: Option<u32>,
-    pub detail: Option<String>,
-    pub dot: Dot,
-    pub label_inset: f32,
     pub rect: Rect,
     pub tiled: Option<Tiled>,
 }
@@ -116,7 +110,6 @@ pub struct Win {
     pub turn_time: Option<String>,
     pub mode: Option<(clerse_protocol::PermissionMode, clerse_protocol::Driver)>,
     pub folded: bool,
-    pub stack: Option<StackId>,
     pub dimmed: bool,
     pub clay: bool,
     pub own: bool,
@@ -144,7 +137,6 @@ impl Win {
             turn_time: None,
             mode: None,
             folded: false,
-            stack: None,
             dimmed: false,
             clay: false,
             own: false,
@@ -172,7 +164,6 @@ impl Win {
             turn_time,
             mode,
             folded,
-            stack,
             dimmed,
             clay,
             own,
@@ -196,7 +187,6 @@ impl Win {
             && *turn_time == other.turn_time
             && *mode == other.mode
             && *folded == other.folded
-            && *stack == other.stack
             && *dimmed == other.dimmed
             && *clay == other.clay
             && *own == other.own
@@ -297,7 +287,6 @@ pub enum Dot {
     Waiting,
     Running,
     Idle,
-    Done,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -354,10 +343,6 @@ pub enum Body {
         items: Rows,
         composer: Composer,
     },
-    Diff {
-        before: Vec<DiffLine>,
-        after: Vec<DiffLine>,
-    },
     Unified {
         path: String,
         rows: std::sync::Arc<[DiffLine]>,
@@ -377,14 +362,6 @@ pub enum Body {
     Terminal {
         lines: std::sync::Arc<[String]>,
         footer: Option<String>,
-    },
-    Summary {
-        spans: Vec<Span>,
-        streaming: bool,
-        meta: String,
-        note: Option<String>,
-        added: Option<String>,
-        removed: Option<String>,
     },
     Progress {
         plan: Vec<PlanStep>,
@@ -773,15 +750,16 @@ pub struct Link {
     pub to_win: WinId,
 }
 
+#[cfg(test)]
 impl Scene {
     pub fn validate(&self) -> Result<(), String> {
-        let mut ids = HashSet::new();
+        let mut ids = std::collections::HashSet::new();
         for w in &self.windows {
             if !ids.insert(w.id) {
                 return Err(format!("duplicate window id {}", w.id));
             }
         }
-        let mut sids = HashSet::new();
+        let mut sids = std::collections::HashSet::new();
         for s in &self.sections {
             if !sids.insert(s.id) {
                 return Err(format!("duplicate section id {}", s.id));
@@ -811,16 +789,6 @@ impl Scene {
                     != matches!(composer, Composer::Absent)
             {
                 return Err(format!("window {}: only a shell has no text box", w.id));
-            }
-        }
-        for w in &self.windows {
-            if let Some(k) = w.stack
-                && self
-                    .windows
-                    .iter()
-                    .any(|o| o.stack == Some(k) && o.section != w.section)
-            {
-                return Err(format!("stack {k} spans sections"));
             }
         }
         for w in &self.windows {

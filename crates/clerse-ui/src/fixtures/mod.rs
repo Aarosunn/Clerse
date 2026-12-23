@@ -2,10 +2,6 @@ use crate::canvas::scene::*;
 use crate::markdown::{self, paragraph};
 use clerse_protocol::{Account, AccountId, Capabilities, Driver, PermissionMode, ToolKind};
 
-pub fn names() -> &'static [&'static str] {
-    &["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"]
-}
-
 pub fn kind_of(name: &str) -> ToolKind {
     match name {
         "Bash" => ToolKind::Command,
@@ -87,15 +83,15 @@ pub fn accounts() -> Vec<Account> {
 }
 
 pub fn all_names() -> Vec<&'static str> {
-    let mut v = names().to_vec();
-    v.extend(DEV);
+    let mut v = DEV.to_vec();
     v.extend(perf::PERF);
     v.extend(MENU);
     v.extend(GALLERY);
     v
 }
 
-pub const DEV: &[&str] = &[
+const DEV: &[&str] = &[
+    "canvas-1",
     "canvas-md",
     "canvas-look",
     "canvas-look-full",
@@ -103,7 +99,6 @@ pub const DEV: &[&str] = &[
     "canvas-turns",
     "canvas-plan",
     "canvas-progress",
-    "canvas-diff",
     "canvas-diff-failed",
     "canvas-resized",
     "canvas-image",
@@ -159,7 +154,7 @@ pub const DEV: &[&str] = &[
     "canvas-panes",
 ];
 
-pub const MENU: &[&str] = &[
+const MENU: &[&str] = &[
     "hub-sidebar",
     "hub-sidebar-icons",
     "hub-sidebar-field",
@@ -314,10 +309,6 @@ pub fn carried(name: &str) -> Option<sections::Posed> {
 pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
-        "canvas-2" => canvas_2(),
-        "canvas-3" => canvas_3(),
-        "canvas-4" => canvas_4(),
-        "canvas-5" => canvas_5(),
         "canvas-md" => canvas_md(),
         "canvas-turns" => canvas_turns(),
         "canvas-look" => canvas_look(),
@@ -325,8 +316,6 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-cleared" => canvas_cleared(),
         "canvas-plan" => canvas_plan(),
         "canvas-progress" => canvas_progress(),
-        "canvas-viewer-min" => canvas_viewer_min(),
-        "canvas-diff" => canvas_diff(None),
         "canvas-image" => canvas_image(),
         "canvas-cards" => canvas_cards(),
         "canvas-note" => canvas_note(),
@@ -348,7 +337,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-attempts" => canvas_attempts(false),
         "canvas-docked" => canvas_attempts(true),
         "canvas-l3b" => canvas_l3b(),
-        "canvas-diff-failed" => canvas_diff(Some("Edit did not apply \u{b7} Nothing changed")),
+        "canvas-diff-failed" => canvas_diff_failed(),
         "canvas-resized" => canvas_resized(),
         "canvas-moved" => canvas_moved(),
         "canvas-section" => canvas_section(None),
@@ -450,47 +439,7 @@ mod tests {
         let s = load("canvas-1").unwrap();
         assert_eq!(s.validate(), Ok(()));
         assert_eq!(s.windows.len(), 10);
-    }
-
-    #[test]
-    fn canvases_2_to_5_have_their_windows_and_links() {
-        for (n, w, l) in [
-            ("canvas-2", 14, 2),
-            ("canvas-3", 10, 0),
-            ("canvas-4", 6, 5),
-            ("canvas-5", 9, 2),
-        ] {
-            let s = load(n).expect(n);
-            assert_eq!(s.validate(), Ok(()), "{n}");
-            assert_eq!((s.windows.len(), s.links.len()), (w, l), "{n}");
-        }
-        assert_eq!(names().len(), 5);
-    }
-
-    #[test]
-    fn each_canvas_main_thread_is_a_chat() {
-        for n in ["canvas-1", "canvas-2", "canvas-3", "canvas-4", "canvas-5"] {
-            let s = load(n).expect(n);
-            let main = (s.windows.iter())
-                .find(|w| w.id == 1 && w.kind == WinKind::Thread)
-                .expect(n);
-            assert!(main.is_chat(), "{n}");
-        }
-    }
-
-    #[test]
-    fn stacks_and_focus_are_recorded() {
-        let s = load("canvas-2").unwrap();
-        assert_eq!(s.windows.iter().filter(|w| w.stack == Some(1)).count(), 3);
-        let f = load("canvas-5").unwrap();
-        assert!(f.focus && f.windows.iter().filter(|w| w.dimmed).count() == 8);
-    }
-
-    #[test]
-    fn every_name_loads_and_validates() {
-        for n in names() {
-            assert_eq!(load(n).expect(n).validate(), Ok(()), "{n}");
-        }
+        assert!(s.windows.iter().any(|w| w.id == 1 && w.is_chat()));
     }
 
     #[test]

@@ -34,18 +34,23 @@ struct Row(&'static str, f32);
 
 impl gpui::Render for Row {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().w(px(self.1)).flex().flex_col().child(ui::tool_row(
-            13.,
-            true,
-            ui::ToolText {
-                lead: "Write",
-                rest: self.0,
-                counts: "",
-                note: "did not apply · User denied in Clerse 0.0s",
-            },
-            None,
-            ui::ToolMark::Failed,
-        ))
+        div()
+            .w(px(self.1))
+            .flex()
+            .flex_col()
+            .child(ui::tool_row_warned(
+                13.,
+                Some(TEXT_HINT),
+                ui::ToolText {
+                    lead: "Write",
+                    rest: self.0,
+                    counts: "",
+                    note: "did not apply · User denied in Clerse 0.0s",
+                },
+                None,
+                ui::ToolMark::Failed,
+                None,
+            ))
     }
 }
 
@@ -323,7 +328,6 @@ fn a_new_permission_card_refollows() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             expanded: None,
             tile: false,
@@ -369,7 +373,6 @@ fn text_after_a_tool_does_not_refollow() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             expanded: None,
             tile: false,
@@ -388,7 +391,7 @@ fn text_after_a_tool_does_not_refollow() {
 
 #[test]
 fn the_message_buttons_outlast_the_pointer_until_their_timer_runs_out() {
-    let mut h = HoverHold::default();
+    let mut h = actions::HoverHold::default();
     use HoverPart::{Buttons, Message};
     let (m3, m5): (RowId, RowId) = ((3, 1, 0), (5, 0, 0));
     assert!(
@@ -470,7 +473,6 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             expanded: None,
             tile: false,
@@ -536,7 +538,6 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
         let v = WinView {
             win: &cleared,
             anchored: vec![],
-            stack_back: vec![],
             closed: vec![],
             expanded: None,
             tile: false,
