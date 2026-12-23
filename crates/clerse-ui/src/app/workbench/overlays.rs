@@ -1,7 +1,6 @@
 use super::*;
 
 const NOTICE_W: f32 = 620.;
-const NOTICE_GAP: f32 = 24.;
 
 impl Workbench {
     pub(crate) fn canvas_frame(
@@ -227,16 +226,17 @@ impl Workbench {
     pub(crate) fn no_daemon_notice(&self, c: Rect, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = &self.live_ref()?.model;
         let no = model.unreachable()?;
-        let button = no.button().map(|label| {
-            let press = cx.listener(|t, _: &gpui::ClickEvent, w, cx| {
+        let button = no.offers().map(|offer| {
+            let press = cx.listener(move |t, _: &gpui::ClickEvent, w, cx| {
                 t.with_live(w, cx, |l| {
-                    l.model.perform(crate::hub::live::Action::RestartDaemon);
+                    l.model
+                        .perform(crate::hub::live::Action::RestartDaemon(offer));
                 });
             });
-            let button = ui::button(label, ui::ButtonKind::Primary)
+            let button = ui::button(offer.label(), ui::ButtonKind::Primary)
                 .icon(Icon::RotateCw)
                 .icon_size(14.)
-                .on_click("canvas-restart", press);
+                .on_click(("canvas-restart", offer as usize), press);
             let named = div().debug_selector(|| "canvas-restart".into());
             named.child(button).into_any_element()
         });
@@ -248,13 +248,21 @@ impl Workbench {
                 .bg(color(clerse_theme::tokens::WINDOW))
                 .occlude(),
         };
-        let named = (words.max_w(u(NOTICE_W))).debug_selector(|| "canvas-no-daemon".into());
-        let place = div().absolute().flex().justify_center();
-        let under_crumbs = c.y + crate::canvas::fit::CRUMB_DEPTH + crate::canvas::camera::MARGIN;
-        let place = match empty {
-            true => place.top_0().left_0().size_full().items_center(),
-            false => (place.top(px(under_crumbs)).left(px(c.x)).w(px(c.w))).px(u(NOTICE_GAP)),
+        let place = div().absolute().flex();
+        let (place, words) = match empty {
+            true => (
+                (place.top_0().left_0().size_full())
+                    .items_center()
+                    .justify_center(),
+                words.max_w(u(NOTICE_W)),
+            ),
+            false => {
+                let r = fit::notice_room(c, NOTICE_W);
+                let place = place.left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h));
+                (place.items_end(), words)
+            }
         };
+        let named = words.debug_selector(|| "canvas-no-daemon".into());
         Some(place.child(named).into_any_element())
     }
 

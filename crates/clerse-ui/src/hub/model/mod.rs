@@ -1,5 +1,6 @@
 use crate::canvas::scene::Dot;
 use crate::hub::live::KeyBtn;
+use crate::state::Press;
 use clerse_protocol::{AccountId, Driver};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,7 +194,7 @@ pub struct Empty {
     pub message: String,
     pub sub: Option<String>,
     pub new_canvas: Option<String>,
-    pub restart: Option<String>,
+    pub restart: Option<Press>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

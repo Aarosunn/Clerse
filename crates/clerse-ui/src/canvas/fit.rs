@@ -1,5 +1,6 @@
 //! Sizes in design px of the window.
 
+use super::camera::MARGIN;
 use crate::canvas::scene::Rect;
 use clerse_theme::tokens::{FRAME_THICKNESS, FRAME_TOP, RAIL_WIDTH};
 
@@ -48,6 +49,7 @@ pub const MAP_MIN_W: f32 = 170.;
 pub const MAP_TAB_W: f32 = 76.;
 pub const MAP_TAB_H: f32 = 44.;
 const POPOUT_GAP: f32 = 24.;
+const NOTICE_MIN_W: f32 = 400.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapAsk {
@@ -101,6 +103,25 @@ pub fn popouts(c: Rect, map: MapAsk) -> Popouts {
         crumb_len,
         bar_len,
         minimap,
+    }
+}
+
+/// Where a notice of width `most` stands, at the bottom: beside the bar, where the first view leaves
+/// the canvas free, or above it when that is too narrow.
+pub fn notice_room(c: Rect, most: f32) -> Rect {
+    let beside_bar = popout_start(c, popouts(c, MapAsk::Hidden).bar_len) - 2. * MARGIN;
+    let (w, x, depth) = match beside_bar >= NOTICE_MIN_W {
+        true => (most.min(beside_bar), MARGIN, 0.),
+        false => {
+            let w = most.min(c.w - 2. * MARGIN);
+            (w, popout_start(c, w), BAR_DEPTH)
+        }
+    };
+    Rect {
+        x: c.x + x,
+        y: c.y,
+        w,
+        h: c.h - depth - MARGIN,
     }
 }
 

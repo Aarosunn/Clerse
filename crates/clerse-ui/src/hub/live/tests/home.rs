@@ -221,10 +221,7 @@ fn an_empty_list_without_a_daemon_gives_the_reason() {
         let e = home_of(&l, &st).empty.unwrap();
         assert_eq!(e.message, "Your canvases can't be opened");
         assert_eq!(e.sub.as_deref(), Some("newer data"));
-        assert_eq!(
-            (e.new_canvas, e.restart.as_deref()),
-            (None, Some("Try again"))
-        );
+        assert_eq!((e.new_canvas, e.restart), (None, Some(Press::TryAgain)));
     }
     l.unreachable = Some(NoDaemon::Old {
         work: clerse_protocol::Work {
@@ -234,10 +231,14 @@ fn an_empty_list_without_a_daemon_gives_the_reason() {
         restarting: false,
     });
     let e = home_of(&l, &MenuState::default()).empty.unwrap();
-    assert_eq!(e.restart.as_deref(), Some("Restart now"));
+    assert_eq!(e.restart, Some(Press::RestartNow));
     assert_eq!(
-        click(&mut MenuState::default(), &l, Click::RestartDaemon),
-        Some(Action::RestartDaemon)
+        click(
+            &mut MenuState::default(),
+            &l,
+            Click::RestartDaemon(Press::RestartNow)
+        ),
+        Some(Action::RestartDaemon(Press::RestartNow))
     );
 }
 

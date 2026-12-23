@@ -14,7 +14,7 @@ use crate::derive::{
     threads, title_of,
 };
 use crate::hub::model::*;
-use crate::state::questions;
+use crate::state::{Press, questions};
 
 mod added;
 mod ctx;
@@ -336,7 +336,8 @@ pub enum Action {
     Redo,
     AddByPath,
     PickFolder,
-    RestartDaemon,
+    /// The button that was pressed: another may stand there by now.
+    RestartDaemon(Press),
     Copy(String),
     Close,
 }

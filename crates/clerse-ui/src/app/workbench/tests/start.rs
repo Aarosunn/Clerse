@@ -154,13 +154,12 @@ fn a_canvas_with_chats_offers_to_try_again_when_the_daemon_stopped(cx: &mut Test
     });
     let notice = cx.debug_bounds("canvas-no-daemon").expect("why");
     let c = crate::app::chrome::canvas_rect(1600., 1000.);
-    let middle = f32::from(notice.center().x) - (c.x + c.w / 2.);
-    assert!(middle.abs() < 1., "in the middle of the canvas: {notice:?}");
-    let crumbs = px(c.y + crate::canvas::fit::CRUMB_DEPTH);
-    assert!(
-        notice.top() > crumbs && notice.bottom() < px(200.),
-        "{notice:?}"
-    );
+    for win in ["win-1", "win-3", "win-5"] {
+        let covered = cx.debug_bounds(win).is_some_and(|w| w.intersects(&notice));
+        assert!(!covered, "{win} under {notice:?}");
+    }
+    let bar = px(c.x + crate::canvas::fit::popout_start(c, crate::canvas::fit::BAR_LEN));
+    assert!(notice.right() < bar && notice.bottom() < px(c.y + c.h));
     assert_eq!(cx.debug_bounds("win-5"), Some(chat), "the chats stay");
     let model = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -170,6 +169,23 @@ fn a_canvas_with_chats_offers_to_try_again_when_the_daemon_stopped(cx: &mut Test
     };
     assert_eq!(model(cx).0, None, "it starts none by itself");
     let button = cx.debug_bounds("canvas-restart").unwrap();
+    let old = NoDaemon::Old {
+        work: Default::default(),
+        restarting: false,
+    };
+    cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::default());
+    change(cx, &|m| m.on_unreachable(old.clone()));
+    let instead = cx.debug_bounds("canvas-restart").unwrap();
+    assert!(instead.contains(&button.center()), "in the same place");
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::default());
+    assert_eq!(
+        model(cx),
+        (None, Some(old.clone())),
+        "pressed on another one"
+    );
+    change(cx, &|m| {
+        m.on_unreachable(NoDaemon::Down("it stopped".into()))
+    });
     click(cx, button.center());
     draw(cx);
     let starting = Some(NoDaemon::Starting(None));

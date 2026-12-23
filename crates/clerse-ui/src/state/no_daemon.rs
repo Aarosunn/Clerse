@@ -1,14 +1,25 @@
 //! Why the app has no daemon to work with: none answers, or it is of another version (ADR 0027).
 
 use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError, Work};
+use serde::{Deserialize, Serialize};
 
 /// A press means the reason that was shown, whatever the try under way finds: only
 /// [`Press::RestartNow`] may end what an old daemon still does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
     TryAgain,
     RestartNow,
     GoOn,
+}
+
+impl Press {
+    pub fn label(self) -> &'static str {
+        match self {
+            Press::TryAgain => "Try again",
+            Press::RestartNow => "Restart now",
+            Press::GoOn => "Go on",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,14 +92,6 @@ impl NoDaemon {
             NoDaemon::PutAside(_) => Some(Press::GoOn),
             _ => None,
         }
-    }
-
-    pub fn button(&self) -> Option<&'static str> {
-        self.offers().map(|press| match press {
-            Press::TryAgain => "Try again",
-            Press::RestartNow => "Restart now",
-            Press::GoOn => "Go on",
-        })
     }
 
     /// What shows until the next try has ended. A reason `press` does not answer keeps its own

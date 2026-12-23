@@ -272,9 +272,9 @@ impl Model {
                 self.pick_folder = true;
                 vec![]
             }
-            Action::RestartDaemon => {
+            Action::RestartDaemon(press) => {
                 if let Some(no) = &mut self.unreachable
-                    && let Some(press) = no.offers()
+                    && no.offers() == Some(press)
                 {
                     no.pressed(press);
                     self.pressed = Some(press);

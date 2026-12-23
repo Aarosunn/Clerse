@@ -172,9 +172,15 @@ fn restart_now_is_taken_by_the_next_try() {
     };
     let mut m = Model::new("/w");
     m.on_unreachable(old.clone());
-    let offered = |m: &Model| m.menu_live(0).unreachable.unwrap().button();
+    let offered = |m: &Model| {
+        m.menu_live(0)
+            .unreachable
+            .unwrap()
+            .offers()
+            .map(Press::label)
+    };
     assert_eq!(offered(&m), Some("Restart now"));
-    assert_eq!(m.perform(Action::RestartDaemon), vec![]);
+    assert_eq!(m.perform(Action::RestartDaemon(Press::RestartNow)), vec![]);
     assert_eq!(m.pressed, Some(Press::RestartNow));
     assert_eq!(offered(&m), None);
     m.on_unreachable(old);
@@ -188,11 +194,11 @@ fn try_again_shows_the_start_it_asks_for() {
     let mut m = Model::new("/w");
     m.on_unreachable(NoDaemon::Down("no room".into()));
     let shown = |m: &Model| m.menu_live(0).unreachable.unwrap();
-    assert_eq!(shown(&m).button(), Some("Try again"));
-    m.perform(Action::RestartDaemon);
+    assert_eq!(shown(&m).offers().map(Press::label), Some("Try again"));
+    m.perform(Action::RestartDaemon(Press::TryAgain));
     assert_eq!(m.pressed, Some(Press::TryAgain));
     assert_eq!(shown(&m), NoDaemon::Starting(None));
-    assert_eq!(shown(&m).button(), None);
+    assert_eq!(shown(&m).offers().map(Press::label), None);
     m.pressed = None;
     m.on_unreachable(NoDaemon::Down("still no room".into()));
     assert_eq!(shown(&m), NoDaemon::Down("still no room".into()));
@@ -206,14 +212,18 @@ fn a_press_does_not_answer_for_a_reason_that_came_after_it() {
     };
     let mut m = Model::new("/w");
     m.on_unreachable(NoDaemon::Down("no room".into()));
-    m.perform(Action::RestartDaemon);
+    m.perform(Action::RestartDaemon(Press::TryAgain));
+    m.pressed = None;
+    m.on_unreachable(old.clone());
+    m.perform(Action::RestartDaemon(Press::TryAgain));
+    assert_eq!(m.pressed, None, "that button is gone");
     for (found, button) in [
         (old, "Restart now"),
         (NoDaemon::PutAside("/kept".into()), "Go on"),
     ] {
         m.on_unreachable(found);
         let shown = m.menu_live(0).unreachable.unwrap();
-        assert_eq!(shown.button(), Some(button));
+        assert_eq!(shown.offers().map(Press::label), Some(button));
     }
 }
 
