@@ -1547,7 +1547,6 @@ fn requests_match_the_pinned_schema() {
         ],
         model: Some("m".into()),
         effort: Some("low".into()),
-        access: Some(Access::Bypass),
     };
     for (schema, params) in [
         ("ThreadStartParams", new.request(&options).1),
@@ -1584,7 +1583,8 @@ fn requests_match_the_pinned_schema() {
         json!({ "type": "text", "text": "hi" })
     );
     assert_eq!(turn.params()["input"][1]["type"], "localImage");
-    assert_eq!(turn.params()["sandboxPolicy"]["type"], "dangerFullAccess");
+    let bypass = new.widen(Access::Bypass, "t").unwrap();
+    assert_eq!(bypass["sandboxPolicy"]["type"], "dangerFullAccess");
 }
 
 #[test]

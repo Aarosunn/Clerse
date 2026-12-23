@@ -1034,7 +1034,6 @@ pub struct TurnStart {
     pub input: Vec<Input>,
     pub model: Option<String>,
     pub effort: Option<String>,
-    pub access: Option<Access>,
 }
 
 impl TurnStart {
@@ -1045,11 +1044,6 @@ impl TurnStart {
         }
         if let Some(effort) = &self.effort {
             params["effort"] = json!(effort);
-        }
-        if let Some(access) = self.access {
-            params["sandboxPolicy"] = access.policy();
-            params["approvalPolicy"] = json!(access.approval());
-            params["approvalsReviewer"] = json!(REVIEWER);
         }
         params
     }
@@ -1062,8 +1056,6 @@ pub struct Model {
     #[serde(default, deserialize_with = "lenient")]
     pub display_name: String,
     #[serde(default, deserialize_with = "lenient")]
-    pub description: String,
-    #[serde(default, deserialize_with = "lenient")]
     pub hidden: bool,
     #[serde(default, deserialize_with = "lenient")]
     pub is_default: bool,
@@ -1071,8 +1063,6 @@ pub struct Model {
     pub default_reasoning_effort: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub supported_reasoning_efforts: Vec<Effort>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub input_modalities: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
