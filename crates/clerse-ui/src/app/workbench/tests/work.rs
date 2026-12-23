@@ -1,18 +1,10 @@
+//! Counts work for `dev/scripts/tools/perf-gate.sh`, which compares it with a tracked baseline.
 //! The five scenarios of `dev/scripts/tools/perf.sh`, zooms over long replies and over
 //! 20 windows, and changes, files
-//! and outputs of 5,000 lines, for a fixed number of frames, counted instead of timed: no GPU, no fonts, no daemon, and (run by `dev/scripts/tools/perf-gate.sh`, which
-//! compares the counts with a tracked baseline) no motion, whose frames depend on the clock. The
-//! numbers are the same on every machine and under any load. `working` and
-//! `waiting` are the ones with motion: a chat's marks move by themselves, and nothing else may be
-//! drawn for them.
-//!
-//! Each checks that what it counts really happened: work that is not done is no work saved.
-//! Ignored in a normal run, which has no baseline to compare with.
 use super::*;
 use crate::app::stats::Counts;
 use serde_json::{Map, Value};
 
-/// Frames per scenario.
 const FRAMES: usize = 120;
 
 fn sized(cx: &mut VisualTestContext) {
@@ -20,8 +12,6 @@ fn sized(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Runs `frame` [`FRAMES`] times, each followed by what the frame before asked to draw, and writes
-/// what they cost to `$CLERSE_WORK_COUNTS/<scenario>.json`. With motion on, what the marks paint
 /// depends on the clock: those counts are left out. `most_views` is no sum: the most views that one
 /// frame rendered.
 fn count(
@@ -30,7 +20,6 @@ fn count(
     mut frame: impl FnMut(usize, &mut VisualTestContext),
 ) {
     if clerse_theme::motion::disabled() {
-        // What still fades is over, and nothing starts to by the clock while this counts.
         clerse_theme::motion::hold_clock(clerse_theme::motion::now_ms() + 60_000.);
         cx.update(|w, _| w.refresh());
         for _ in 0..3 {
@@ -70,7 +59,6 @@ fn count(
     }
 }
 
-/// Nothing happens in a small open chat.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn idle(cx: &mut TestAppContext) {
@@ -79,7 +67,6 @@ fn idle(cx: &mut TestAppContext) {
     count("idle", cx, |_, _| {});
 }
 
-/// The selection walks up a chat of 400 messages, then down again.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn long_chat(cx: &mut TestAppContext) {
@@ -94,13 +81,11 @@ fn long_chat(cx: &mut TestAppContext) {
     assert_eq!(cursors.len(), FRAMES, "every key moved the cursor");
 }
 
-/// `at` moved along three sides of a square, 40 steps a side: right, up, left.
 fn along_a_square(at: Point<Pixels>, i: usize) -> Point<Pixels> {
     let side = |from: usize| i.saturating_sub(from).min(40) as f32 * 9.;
     at + point(px(side(0) - side(80)), px(-side(40)))
 }
 
-/// Presses `button` at `at` and moves it along the square, one step a frame.
 fn count_moving(
     scenario: &str,
     cx: &mut VisualTestContext,
@@ -117,7 +102,6 @@ fn count_moving(
     });
 }
 
-/// 20 chats and 10 Views under a middle-button pan.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn tiles_20(cx: &mut TestAppContext) {
@@ -135,7 +119,6 @@ fn tiles_20(cx: &mut TestAppContext) {
     assert_eq!(pans.len(), FRAMES, "every step moved the camera");
 }
 
-/// The lowest of three chats dragged by its section's tab.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn drag(cx: &mut TestAppContext) {
@@ -172,7 +155,6 @@ fn drag(cx: &mut TestAppContext) {
     assert_ne!(places(cx), before, "a chat moved");
 }
 
-/// The wheel turns by `by` px over what is at `at`; gives the offset window `id` then has.
 fn scroll(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -188,14 +170,12 @@ fn scroll(
     wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.offset().y)
 }
 
-/// The open request card of a change of 5,000 rows is scrolled.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn large_ask(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("perf-large-ask").unwrap(), cx);
     sized(cx);
     let at = cx.debug_bounds("win-1").expect("the chat").center();
-    // It opens at its start: down, then up again.
     let mut offsets = Vec::with_capacity(FRAMES);
     count("large-ask", cx, |i, cx| {
         let by = if i < FRAMES / 2 { -60. } else { 60. };
@@ -209,7 +189,6 @@ fn large_ask(cx: &mut TestAppContext) {
     assert!(height > px(50_000.), "every row has its place: {height:?}");
 }
 
-/// The four kinds of large View, scrolled one after the other.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn large_views(cx: &mut TestAppContext) {
@@ -239,20 +218,16 @@ pub(super) const PIECES: [&str; 8] = [
     "}\n```\n\n",
 ];
 
-/// A reply streams in, a piece a frame.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn stream(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     sized(cx);
     super::stream::start_turn(&wb, cx);
-    // Its time on the tab goes by the wall clock: a turn yet to begin stands at 0s, so a slow
-    // machine does not count more texts than a fast one.
     wb.update(cx, |t, _| {
         let nodes = &mut t.live_mut().unwrap().model.nodes;
         nodes.iter_mut().find(|n| n.id == 4).unwrap().created_at = i64::MAX / 2;
     });
-    // The length of the reply, and how much of the chat is out of sight.
     let grown = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, cx| {
             let nodes = &t.live_ref().unwrap().model.nodes;
@@ -276,8 +251,6 @@ fn stream(cx: &mut TestAppContext) {
     assert!(over > before.1 + px(1000.), "and shows it: {over:?}");
 }
 
-/// The reply of `break.sh`'s stream cases (`gen_stream` in `dev/scripts/lib/perf.py`): 40 sections of
-/// a heading, prose, a list, a code block and a long paragraph.
 fn long_reply() -> String {
     (0..40)
         .map(|s| {
@@ -321,7 +294,6 @@ fn zoom_tiles(cx: &mut TestAppContext) {
     assert_eq!(zooms.len(), FRAMES, "every step zoomed");
 }
 
-/// A chat of two long replies is zoomed from 200% to 100% and back, a step a frame.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn zoom(cx: &mut TestAppContext) {
@@ -360,7 +332,6 @@ fn zoom(cx: &mut TestAppContext) {
     assert!(height > px(10_000.), "both replies are there: {height:?}");
 }
 
-/// A turn runs and says nothing yet: the working mark turns, with motion on.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn working(cx: &mut TestAppContext) {
@@ -369,7 +340,6 @@ fn working(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     sized(cx);
     super::stream::start_turn(&wb, cx);
-    // What came with the turn fades in first, on the clock.
     cx.executor().advance_clock(clerse_theme::motion::dur(1000));
     cx.next_frame();
     cx.next_frame();
@@ -378,8 +348,6 @@ fn working(cx: &mut TestAppContext) {
     assert_ne!(cx.scene(), scene, "the mark turned");
 }
 
-/// A chat waits for an answer to a permission card, with motion on: its marks move, and nothing
-/// else may be drawn for them, for as long as nobody answers.
 #[gpui::test]
 #[ignore = "counted by perf-gate.sh"]
 fn waiting(cx: &mut TestAppContext) {
@@ -389,7 +357,6 @@ fn waiting(cx: &mut TestAppContext) {
     sized(cx);
     super::stream::start_turn(&wb, cx);
     incoming(&wb, cx, request("r1", 1));
-    // What came with the card fades in first, on the clock.
     cx.executor().advance_clock(clerse_theme::motion::dur(1500));
     cx.next_frame();
     cx.next_frame();
@@ -398,7 +365,6 @@ fn waiting(cx: &mut TestAppContext) {
     assert_ne!(cx.scene(), scene, "the marks moved");
 }
 
-/// A running reply from which nothing has come says so under what it wrote, until something comes.
 #[gpui::test]
 fn a_silent_running_reply_has_a_quiet_line(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

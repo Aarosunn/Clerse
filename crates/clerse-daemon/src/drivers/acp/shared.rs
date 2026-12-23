@@ -1,5 +1,3 @@
-//! One agy process per login, shared by its chats, and what each login has said about itself.
-
 use super::command::{Launch, shown_version, version_doubt};
 use super::connection::{Connection, Error, Limits};
 use super::wire::{self, ASK_MODE, Settings};
@@ -9,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use tokio::sync::watch;
 
-/// For errors and the log.
 pub(super) const NAME: &str = "Antigravity";
 
 /// The binary and the account's config folder.
@@ -17,35 +14,31 @@ type Login = (PathBuf, Option<PathBuf>);
 /// Locked while a process starts, so that two chats never start two.
 type Place = Arc<tokio::sync::Mutex<Weak<Connection>>>;
 
-/// What a login said when it was last asked.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Known {
-    /// The program's own word for its version.
     version: Option<String>,
     /// Lowest level of effort first. Empty: it was not asked, or did not say.
     pub models: Vec<Model>,
-    /// Told to work in its mode `auto`, it stayed in the one that asks before each edit and command.
+    /// Told to work in its mode `auto`, it stayed in the one that asks before each edit and
+    /// command.
     pub auto_asks: bool,
 }
 
 impl Known {
-    /// The version as an account shows it.
     pub fn version(&self) -> Option<String> {
         self.version.as_deref().map(shown_version)
     }
 }
 
-/// The running processes. Holds none of them: the chats do, and the last chat to go ends its process.
+/// Holds none of them: the chats do, and the last chat to go ends its process.
 #[derive(Default)]
 pub(crate) struct Connections {
     places: Mutex<HashMap<Login, Place>>,
     known: watch::Sender<HashMap<Login, Known>>,
     limits: Limits,
-    /// The logins that are being asked for their models.
     asked: Mutex<HashSet<Login>>,
 }
 
-/// A login that is being asked, until this is dropped.
 pub(super) struct Asking<'a>(&'a Connections, Login);
 impl Drop for Asking<'_> {
     fn drop(&mut self) {
@@ -76,8 +69,8 @@ impl Connections {
         new.then(|| Asking(self, login(launch)))
     }
 
-    /// The process of this login; starts one if none runs, or if it does not answer. The chats of that
-    /// one keep it until they end.
+    /// Starts one if none runs, or if it does not answer; the chats of that one keep it until they
+    /// end.
     pub(super) async fn get(&self, launch: &Launch) -> Result<Arc<Connection>, Error> {
         let place = {
             let mut places = self.places.lock().unwrap_or_else(|e| e.into_inner());
@@ -97,7 +90,6 @@ impl Connections {
         Ok(connection)
     }
 
-    /// What `settings`, those of a session opened or set for a chat in Auto, say about its login.
     pub(super) fn heard(&self, launch: &Launch, settings: &Settings) {
         if let Some(mode) = &settings.mode {
             self.learn(launch, |known| known.auto_asks = mode == ASK_MODE);
@@ -128,8 +120,7 @@ impl Connections {
         self.known.subscribe()
     }
 
-    /// `error` in words, for the chat. With a version we have not tested it says so: that is then the
-    /// likely reason.
+    /// With a version we have not tested it says so.
     pub(super) fn explain(&self, launch: &Launch, error: &Error) -> String {
         if let Error::Closed(exit) = error
             && exit.asked
@@ -146,12 +137,11 @@ impl Connections {
     }
 }
 
-/// The names agy has used for its levels, lowest first: it lists them in no order.
+/// Lowest first: agy lists them in no order.
 const LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 fn named(model: &wire::Model) -> Model {
     let mut efforts = model.efforts.clone();
-    // One without a place goes last.
     efforts.sort_by_key(|e| LEVELS.iter().position(|l| l == e).unwrap_or(LEVELS.len()));
     Model {
         id: model.id.clone(),

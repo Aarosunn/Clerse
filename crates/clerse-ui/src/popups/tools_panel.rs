@@ -1,14 +1,3 @@
-//! The tool panel (M32; artifact `.tpanel`, `togglePanel`, `posPanel`): a click on the line of a
-//! finished group of reads or searches opens its uses as a list in the left popup, on the chat's
-//! left edge (inside the chat in full screen). A row opens that tool's output as a View, as a
-//! click on a single tool line does. A group of edits lists its files, each with its +/- counts,
-//! and a row opens that file's diff; edits of one file alone open it at once. Esc, the x or a
-//! second click on the same line closes the panel.
-//!
-//! The model says it is the open left popup (`Model::tools_open`, one popup at a time); `ToolsPanel`
-//! keeps what the model cannot: which window and reply it lists and the row opened last. A child
-//! module of the workbench.
-
 use std::rc::Rc;
 
 use clerse_protocol::{NodeContent, NodeId, ToolCall, ViewState};
@@ -23,54 +12,38 @@ use crate::app::workbench::{FlashAt, Workbench};
 use crate::canvas::scene::{Body, Item, Rect, ToolGroup, WinId};
 use crate::popups::after_close;
 
-/// One line of the panel: a read or search, or a file with the edits its diff shows.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PanelRow {
-    /// The tool uses its View shows, each its place in the reply's `NodeContent::tools`: a file's
-    /// edits that applied (`NodeContent::diff_of`), the first one tried when none did. A click
-    /// opens the first.
     pub uses: Vec<usize>,
     pub kind: String,
     pub target: String,
     pub time: Option<String>,
-    /// Lines the edits added and removed in all.
     pub counts: Option<(usize, usize)>,
     pub opens: bool,
 }
 
-/// The open panel.
 pub(crate) struct ToolsPanel {
-    /// The thread window it hangs from.
     pub win: WinId,
-    /// The reply whose tools it lists, and the first use its first row shows: what names the group.
     pub node: NodeId,
     pub first: usize,
     pub rows: Vec<PanelRow>,
-    /// The row opened last.
     pub sel: Option<usize>,
-    /// Keys the shell's open animation: a new opening restarts it.
     serial: usize,
 }
 
 #[derive(Default)]
 pub(crate) struct ToolsPopup {
     pub panel: Option<ToolsPanel>,
-    /// The panel just closed, drawn until the shell's wipe is over.
     leaving: Option<ToolsPanel>,
     serial: usize,
 }
 
-/// What a click on a finished group's line does.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum GroupOpen {
-    /// Edits of one file: its diff opens at once (one of the tool uses it shows).
     Diff(usize),
-    /// The panel lists these.
     Panel(Vec<PanelRow>),
 }
 
-/// Decide what a click on group `g` of reply `c` opens (M32). `None` for a group that still runs
-/// (its rows show in place) and for one use alone (it has no group).
 pub(crate) fn group_open(g: &ToolGroup, c: &NodeContent) -> Option<GroupOpen> {
     if g.state.busy() || g.rows.len() < 2 {
         return None;
@@ -78,7 +51,6 @@ pub(crate) fn group_open(g: &ToolGroup, c: &NodeContent) -> Option<GroupOpen> {
     let edits = g.rows[0].verb != "Read" && g.rows[0].verb != "Search";
     let applied = |i: usize| c.tools.get(i).filter(|t| t.applied());
     let mut rows: Vec<PanelRow> = vec![];
-    // The edits that have their row already.
     let mut seen: Vec<usize> = vec![];
     for r in &g.rows {
         if seen.contains(&r.index) {
@@ -108,9 +80,6 @@ pub(crate) fn group_open(g: &ToolGroup, c: &NodeContent) -> Option<GroupOpen> {
 }
 
 impl Workbench {
-    /// The group whose first tool use is `first` at item `item` of thread window `win`, as
-    /// drawn: the item's own line, or one of its wrenches (minimised lines after a reply's words
-    /// or on a line of their own).
     fn group_at(&self, win: WinId, item: usize, first: usize) -> Option<ToolGroup> {
         let w = self.scene.windows.iter().find(|w| w.id == win)?;
         let Body::Thread { items, .. } = &w.body else {
@@ -131,8 +100,6 @@ impl Workbench {
             })
     }
 
-    /// A click on the line of the group at (`win`, `item`), a reply's tools of `node`. False when
-    /// this is no finished group (the caller falls back to its own handling).
     pub(crate) fn click_group(
         &mut self,
         win: WinId,
@@ -145,7 +112,6 @@ impl Workbench {
             (self.live_ref()).and_then(|l| Some(&l.model.nodes[l.model.index_of(node)?].content));
         let open = self.group_at(win, item, first).and_then(|g| match reply {
             Some(c) => group_open(&g, c),
-            // A fixture has the drawn rows only.
             None => group_open(&g, &NodeContent::default()),
         });
         let Some(open) = open else {
@@ -197,7 +163,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Esc, the x, or the same line again.
     pub(crate) fn close_tools_panel(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.tools.panel.take() {
             let serial = p.serial;
@@ -217,7 +182,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A row: that tool's output opens, and the row is the lit one.
     fn open_panel_row(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(p) = &mut self.tools.panel else {
             return;
@@ -234,8 +198,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Keep the panel and the model's left popup in step, every frame: it goes when another
-    /// popup took the spot or its window left the canvas.
     pub(crate) fn sync_tools_panel(&mut self) {
         let Some(p) = &self.tools.panel else {
             return;
@@ -252,8 +214,6 @@ impl Workbench {
         }
     }
 
-    /// The panel, in world units (the caller zooms and pans it): on the chat's left edge, or
-    /// inside the chat while it is in full screen.
     pub(crate) fn tools_items(
         &self,
         rects: &[(WinId, Rect)],

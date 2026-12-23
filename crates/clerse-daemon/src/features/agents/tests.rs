@@ -19,7 +19,6 @@ fn an_agents_answer_is_the_first_line_of_its_last_words() {
     let is = |s: &str| Some(s.to_owned());
     assert_eq!(said("Let me see.\n\nThree.\nMore", &[4, 11]), is("Three."));
     assert_eq!(said("One.\n\nTwo.", &[]), is("One."));
-    // It ended on a call: what it said before that.
     assert_eq!(said("Let me see.\n\nWriting", &[11, 20, 20]), is("Writing"));
     assert_eq!(said(" \n", &[0]), None);
     let long = said(&"word ".repeat(100), &[]).unwrap();
@@ -31,8 +30,7 @@ fn turn() -> TurnAgents {
     TurnAgents::new(1, 20)
 }
 
-/// Its request comes while the reply still runs, and stays when that is over: the one in the
-/// background waits for it (recorded after the reply's end: `agent_nested_ask`).
+/// Recorded: `agent_nested_ask`.
 #[test]
 fn what_an_agent_of_a_background_agent_asks_is_its_own_and_outlives_the_turn() {
     let dir = tempfile::tempdir().unwrap();
@@ -112,7 +110,6 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
     let mut c = turn();
     let proj = Path::new("/tmp/proj");
 
-    // 1. Spawn from Agent tool_use.
     let a = c
         .on_spawn(
             "toolu_1",
@@ -130,7 +127,6 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
     assert_eq!(a.started_at, 1000);
     assert_eq!(a.ended_at, None);
 
-    // 2. task_started links task_id.
     let a = c
         .on_task_started(
             &TaskStartedLine {
@@ -147,7 +143,6 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
     assert_eq!(a.tool_call_id, "toolu_1");
     assert_eq!(c.by_call["toolu_1"].native_id.as_deref(), Some("a9c"));
 
-    // 3. task_progress increments tool_call_count without overwriting task description.
     let a = c
         .on_task_progress(&TaskProgressLine {
             task_id: Some("a9c".into()),
@@ -160,8 +155,6 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
     assert_eq!(a.description, "Read files and report first lines");
     assert_eq!(a.tool_call_count, 1);
 
-    // 4. Four subagent tool calls: resolved model upgrades alias, recent_tools caps at 3
-    // newest first, tool_call_count does not double-count with task_progress.
     for (i, (tid, name, input)) in [
         ("t1", "Glob", json!({"pattern": "*"})),
         ("t2", "Read", json!({"file_path": "/tmp/proj/a.txt"})),
@@ -196,7 +189,6 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
         assert_eq!(a.tool_call_count, (i + 1) as u32);
     }
 
-    // Subagent TaskCreate result populates steps on the subagent itself.
     let a = c
         .on_subagent_tool_result(&SubagentToolResultLine {
             parent_tool_use_id: "toolu_1".into(),
@@ -215,12 +207,10 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
         vec!["TaskCreate read files", "Read b.txt", "Read a.txt"]
     );
 
-    // 5. task_updated correlates by task_id alone and finishes the agent.
     let a = c.on_task_updated("a9c", Some("completed"), 5000).unwrap();
     assert_eq!(a.status, AgentStatus::Done);
     assert_eq!(a.ended_at, Some(5000));
 
-    // 6. task_notification and SubagentResult reconcile final counts without reverting status.
     assert!(
         c.on_task_notification(
             &TaskNotificationLine {
@@ -237,7 +227,6 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
     let a = &c.by_call["toolu_1"].agent;
     assert_eq!((a.tool_call_count, a.ended_at), (6, Some(5000)));
 
-    // An ask names its agent by the tool call or by the CLI's id, once it is stored.
     assert_eq!(c.asking(Some("t2"), None), None, "not stored yet");
     c.by_call.get_mut("toolu_1").unwrap().agent.id = 7;
     assert_eq!(c.asking(Some("t2"), None), Some((7, false)));
@@ -249,7 +238,6 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
 #[test]
 fn a_background_shell_is_no_agent() {
     let mut c = turn();
-    // Background shell task_started with non-agent task_type is ignored.
     assert!(
         c.on_task_started(
             &TaskStartedLine {
@@ -264,7 +252,6 @@ fn a_background_shell_is_no_agent() {
         )
         .is_none()
     );
-    // Orphan task_notification (like dev/fixtures/claude/bg_idle.ndjson) is ignored.
     assert!(
         c.on_task_notification(
             &TaskNotificationLine {
@@ -280,7 +267,6 @@ fn a_background_shell_is_no_agent() {
     assert!(c.by_call.is_empty());
 }
 
-/// The list is the store's: it outlives the turn and the daemon, and nothing runs for ever.
 #[test]
 fn agents_are_stored_and_end_with_their_turn_or_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
@@ -341,15 +327,12 @@ fn agents_are_stored_and_end_with_their_turn_or_the_daemon() {
     assert_eq!(listed[0].model.as_deref(), Some("haiku"));
     assert_eq!(got(listed), want);
 
-    // The next daemon: what still ran died with this one.
     let next = Store::open(&db).unwrap();
     next.end_agents(None, AgentStatus::Stopped, 2000).unwrap();
     (want[3].2, want[3].3) = (AgentStatus::Stopped, true);
     assert_eq!(got(next.agents(chat).unwrap()), want);
 }
 
-/// Codex and older CLIs do not say that an agent goes on after its call was answered. And a
-/// call that turns out to be an agent's moves the one it started there.
 #[test]
 fn an_agent_that_goes_on_after_its_end_runs_again_until_the_next() {
     let dir = tempfile::tempdir().unwrap();
@@ -386,7 +369,6 @@ fn an_agent_that_goes_on_after_its_end_runs_again_until_the_next() {
     assert_eq!((now.status, now.content.end), (NodeStatus::Streaming, None));
     assert_eq!(list(&app, reply).unwrap()[0].status, AgentStatus::Running);
 
-    // The CLI names the agent "b" before the line of the call that starts it.
     let b = AgentLine::Started(TaskStartedLine {
         task_id: Some("t-b".into()),
         tool_use_id: Some("b".into()),
@@ -428,7 +410,6 @@ fn an_agent_that_goes_on_after_its_end_runs_again_until_the_next() {
     assert_eq!(own.content.error.as_deref(), Some("it broke"));
 }
 
-/// The next turn of the session has its own agents, and that one's lines still find it.
 #[test]
 fn an_agent_in_the_background_works_on_through_the_next_turn() {
     let dir = tempfile::tempdir().unwrap();
@@ -461,7 +442,7 @@ fn an_agent_in_the_background_works_on_through_the_next_turn() {
     };
     start(&mut c, "back", true);
     start(&mut c, "front", false);
-    c.on_result(&app, "back", CallOver::Done); // it was launched
+    c.on_result(&app, "back", CallOver::Done);
     c.turn_over(&app, AgentStatus::Done);
     c.on_event(&app, says("front", "too late"), root, None);
     c.go_on(two);
@@ -483,7 +464,6 @@ fn an_agent_in_the_background_works_on_through_the_next_turn() {
     assert_eq!(got(one), [back(AgentStatus::Stopped), front]);
 }
 
-/// `/clear` on a chat makes the branch this turn runs in a chat of its own.
 #[test]
 fn agents_follow_a_branch_that_becomes_a_chat_while_its_turn_runs() {
     let dir = tempfile::tempdir().unwrap();

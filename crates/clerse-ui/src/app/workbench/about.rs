@@ -1,16 +1,9 @@
-//! A chat's description field (artifact `editDesc`): the row above its messages becomes an
-//! editor. Enter or a click away saves, Esc cancels, "Let Claude write it" asks the daemon.
-//! Nothing here changes the shown text: it comes back as the daemon's `node_updated`.
-
 use super::*;
 use crate::chat::note_editor::{NoteEditor, NoteEvent};
 use crate::chat::window::about_field;
 
-/// An open description field: whose it is, and the editor with the watch on it.
 pub(crate) struct AboutEdit {
     win: WinId,
-    /// The row's text when the field opened: closed with the same, nothing is saved (a branch cut
-    /// loose shows a line nobody stored).
     pub(super) was: String,
     pub(crate) editor: Entity<NoteEditor>,
     _sub: gpui::Subscription,
@@ -22,20 +15,14 @@ impl AboutEdit {
     }
 }
 
-/// How the field was left.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum AboutEnd {
-    /// Enter, or the focus went elsewhere: what is typed is the owner's description.
     Save,
-    /// Esc: back to what was stored.
     Cancel,
-    /// "Let Claude write it": what is typed is dropped and Claude is asked.
     Hand,
 }
 
 impl Workbench {
-    /// Open window `win`'s description row as a field, with the stored text and the caret at its
-    /// end. Nothing happens for a window without such a row, or while a field is open.
     pub(crate) fn start_about_edit(
         &mut self,
         win: WinId,
@@ -71,7 +58,6 @@ impl Workbench {
         self.sync(cx);
     }
 
-    /// `--fixture canvas-description`: the field of the first chat whose row is empty is open.
     pub fn show_about_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let empty = self
             .scene
@@ -84,8 +70,6 @@ impl Workbench {
         }
     }
 
-    /// Close the open field. A save of unchanged text sends nothing; "Let Claude write it"
-    /// leaves the text as it was (artifact `fin("hand")`).
     pub(crate) fn finish_about_edit(
         &mut self,
         end: AboutEnd,
@@ -96,7 +80,6 @@ impl Workbench {
             return;
         };
         let typed = edit.editor.read(cx).text().to_string();
-        // It cannot be saved now: the field stays, with what was typed.
         if end == AboutEnd::Save
             && typed.trim() != edit.was.trim()
             && let Some(l) = self.live_mut()

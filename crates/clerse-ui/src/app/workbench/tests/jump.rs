@@ -1,4 +1,3 @@
-//! Going to another window (M51 the branch point chip, M55 "also edited in X").
 use super::*;
 use clerse_protocol::{CanvasLayout, ToolCall};
 use clerse_theme::components::now_ms;
@@ -21,8 +20,6 @@ fn edit(path: &str, n: usize) -> ToolCall {
     }
 }
 
-/// Chat 1 -> 2 -> 3 -> 4 and a branch 5 -> 6 forking reply 2. The chat's reply 2 edited two files
-/// and the branch's reply 6 one of them.
 fn open_branch(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
@@ -57,21 +54,16 @@ fn flash(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> Opti
     wb.read_with(cx, |t, cx| t.windows[&win].read(cx).flash)
 }
 
-/// The rings of a lit branch come and go although nothing but the lit window is drawn again: a
-/// window that is not notified keeps the picture it has.
 #[gpui::test]
 fn a_lit_branch_gets_its_rings_and_loses_them(cx: &mut TestAppContext) {
     let (wb, cx) = open_branch(cx);
-    // The windows have come: while one fades in its colours are not yet the ones looked for.
     wb.update(cx, |t, cx| {
         for w in t.windows.values() {
             w.update(cx, |w, _| w.stand());
         }
     });
     land_rows(&wb, cx);
-    // A frame asked for while the chats opened.
     cx.next_frame();
-    // The boxes in the flash's colour; gpui draws a wide ring in pieces.
     let rings = |cx: &mut VisualTestContext| {
         let colors = [FLASH_RING, FLASH_BODY_RING].map(|c| format!("{:?}", color_a(c)));
         let scene = cx.scene();
@@ -88,7 +80,6 @@ fn a_lit_branch_gets_its_rings_and_loses_them(cx: &mut TestAppContext) {
     }) {
         cx.next_frame();
     }
-    // The frame after it has gone out.
     cx.next_frame();
     assert_eq!((rings(cx), cx.scene().len()), ([0, 0], before));
     let end = cx.update(|w, _| w.draw_counters());
@@ -96,8 +87,6 @@ fn a_lit_branch_gets_its_rings_and_loses_them(cx: &mut TestAppContext) {
     assert!(views <= draws, "{views} windows drawn in {draws} frames");
 }
 
-/// M51: the chip in a branch's tab goes to the message it forks: that message is selected, and
-/// lit for a moment; a chat has no chip.
 #[gpui::test]
 fn the_branch_point_chip_selects_and_flashes_the_message_the_branch_forks(cx: &mut TestAppContext) {
     let (wb, cx) = open_branch(cx);
@@ -121,15 +110,12 @@ fn the_branch_point_chip_selects_and_flashes_the_message_the_branch_forks(cx: &m
     assert_eq!(selected, Some(2), "the forked reply");
     assert_eq!(flash(&wb, cx, 1), item, "and it is lit");
     assert!(sent(&wb, cx).is_empty(), "going there is the UI's own");
-    // It goes out by itself.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(1500));
     cx.run_until_parked();
     assert_eq!(flash(&wb, cx, 1), None);
 }
 
-/// M55: the chat's edit row of a file the branch also edited says so in amber, its group line
-/// carries the warning mark, and a click on the line goes to the branch.
 #[gpui::test]
 fn a_file_two_windows_edited_is_warned_about_on_both_sides(cx: &mut TestAppContext) {
     let (wb, cx) = open_branch(cx);
@@ -165,7 +151,6 @@ fn a_file_two_windows_edited_is_warned_about_on_both_sides(cx: &mut TestAppConte
         Some(1),
         "and the branch names the chat"
     );
-    // Warn only: nothing was sent, the group is drawn with its mark.
     assert!(sent(&wb, cx).is_empty());
     let group = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
@@ -182,8 +167,6 @@ fn a_file_two_windows_edited_is_warned_about_on_both_sides(cx: &mut TestAppConte
             .is_some(),
         "the mark"
     );
-    // A lone edit row of the chat says it in amber too, and a click on that line goes to the other
-    // window: its first node is selected (not the row's own click).
     let lone = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
         let Body::Thread { items, .. } = &w.body else {

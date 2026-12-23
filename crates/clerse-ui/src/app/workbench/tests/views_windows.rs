@@ -1,12 +1,8 @@
-//! Any number of Views windows: tabs, symbols, closing, and which one has the colour.
-
 use super::*;
 use crate::canvas::views_window::{Symbol, ViewsWin};
 use crate::viewer::view_win;
 use clerse_protocol::{SectionLayout, ViewState};
 
-/// The chat with Views 1 and 2 in one place as two windows: card 1 in the hidden one, card 2 in
-/// the shown one.
 fn open_stacked(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_views(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -40,7 +36,6 @@ fn layout(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> SectionLayout {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().sections[0].layout.clone())
 }
 
-/// What the section draws: its Views windows, its symbols, and whether one has the colour.
 fn shown(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Vec<ViewsWin>, Vec<Symbol>, bool) {
     draw(cx);
     wb.read_with(cx, |t, _| {
@@ -57,8 +52,6 @@ fn has_card(wb: &Entity<Workbench>, cx: &mut VisualTestContext, view: i64) -> bo
     })
 }
 
-/// A tab's miniature is small, its window's cards are not: they stay scrolled where they were,
-/// whether the tab goes home or becomes a window of its own.
 #[gpui::test]
 fn a_tab_drag_keeps_its_cards_scrolled_where_they_were(cx: &mut TestAppContext) {
     use super::sections::{screen, settle};
@@ -97,7 +90,6 @@ fn a_tab_drag_keeps_its_cards_scrolled_where_they_were(cx: &mut TestAppContext) 
     assert_eq!(shown(&wb, cx).0.len(), 2, "the drop made it a window");
 }
 
-/// A click on a tab shows its window in the same place, without an undo step.
 #[gpui::test]
 fn a_click_on_a_tab_shows_its_window_and_moves_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_stacked(cx);
@@ -115,7 +107,6 @@ fn a_click_on_a_tab_shows_its_window_and_moves_nothing(cx: &mut TestAppContext) 
     assert_eq!(undo, None);
 }
 
-/// The x closes the window with its cards in one step; one `u` brings all of it back as it was.
 #[gpui::test]
 fn the_x_closes_a_window_with_its_cards_and_one_u_brings_all_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
@@ -155,8 +146,6 @@ fn the_x_closes_a_window_with_its_cards_and_one_u_brings_all_back(cx: &mut TestA
     assert_eq!(shown(&wb, cx).0, []);
 }
 
-/// `u` on "add a Views window" closes the window with the cards it got since; `ctrl-r` brings
-/// both back.
 #[gpui::test]
 fn undoing_a_new_window_closes_the_cards_it_got_since(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_view(cx);
@@ -193,7 +182,6 @@ fn undoing_a_new_window_closes_the_cards_it_got_since(cx: &mut TestAppContext) {
     );
 }
 
-/// A press on a window's tab makes it the window a new card goes to.
 #[gpui::test]
 fn a_press_on_a_tab_makes_it_the_window_used_last(cx: &mut TestAppContext) {
     let (wb, cx) = open_stacked(cx);
@@ -203,7 +191,6 @@ fn a_press_on_a_tab_makes_it_the_window_used_last(cx: &mut TestAppContext) {
     assert_eq!(layout(&wb, cx).windows[0].cards, [1, 3]);
 }
 
-/// A window of a stack closes by its tab's x: the other one takes the place.
 #[gpui::test]
 fn a_tabs_x_closes_its_window_alone(cx: &mut TestAppContext) {
     let (wb, cx) = open_stacked(cx);
@@ -215,8 +202,6 @@ fn a_tabs_x_closes_its_window_alone(cx: &mut TestAppContext) {
     assert!(has_card(&wb, cx, 1) && !has_card(&wb, cx, 2));
 }
 
-/// The dash makes a symbol that names the window and counts its cards; a click brings it back in
-/// its place, with the colour.
 #[gpui::test]
 fn a_symbol_stands_for_a_minimised_window_and_brings_it_back(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
@@ -236,7 +221,6 @@ fn a_symbol_stands_for_a_minimised_window_and_brings_it_back(cx: &mut TestAppCon
     );
     let id = crate::canvas::views_window::window_id(1, symbols[0].id);
     let symbol: &'static str = Box::leak(format!("views-symbol-{id}").into_boxed_str());
-    // Its name fades in under the pointer and out again, 120 ms each (`.vsym .tip`).
     let mut now = clerse_theme::motion::now_ms();
     let mut after = |cx: &mut VisualTestContext, ms: f64| {
         now += ms;
@@ -260,8 +244,6 @@ fn a_symbol_stands_for_a_minimised_window_and_brings_it_back(cx: &mut TestAppCon
     );
 }
 
-/// A View asked for again shows where it is: its tab comes to the front, its minimised window
-/// comes back.
 #[gpui::test]
 fn a_card_that_cannot_be_seen_is_brought_to_sight(cx: &mut TestAppContext) {
     let (wb, cx) = open_stacked(cx);
@@ -274,8 +256,6 @@ fn a_card_that_cannot_be_seen_is_brought_to_sight(cx: &mut TestAppContext) {
     assert!(has_card(&wb, cx, 1), "its window is back");
 }
 
-/// A later edit of a file whose View cannot be seen: the daemon hands back that View, showing the
-/// edit, and its window comes back.
 #[gpui::test]
 fn a_later_edit_brings_the_files_view_to_sight(cx: &mut TestAppContext) {
     let (wb, cx) = open_stacked(cx);
@@ -318,7 +298,6 @@ fn a_later_edit_brings_the_files_view_to_sight(cx: &mut TestAppContext) {
     }
 }
 
-/// A closed card opened from the Views list brings its minimised window back with it.
 #[gpui::test]
 fn a_closed_card_of_a_minimised_window_opens_to_sight(cx: &mut TestAppContext) {
     let (wb, cx) = open_stacked(cx);
@@ -347,8 +326,6 @@ fn a_closed_card_of_a_minimised_window_opens_to_sight(cx: &mut TestAppContext) {
     );
 }
 
-/// A press on a card gives its Views window the colour and takes it from the chat, whose cards are
-/// not marked meanwhile; a press on the chat turns both round.
 #[gpui::test]
 fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
@@ -373,8 +350,6 @@ fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContex
     assert_eq!(look(cx), (false, 2, false));
 }
 
-/// Minimising a card is a press on it, so its window takes the colour; so does the window of one
-/// that the list brings back.
 #[gpui::test]
 fn a_card_minimised_or_brought_back_lights_its_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
@@ -395,8 +370,6 @@ fn a_card_minimised_or_brought_back_lights_its_window(cx: &mut TestAppContext) {
     assert!(has_card(&wb, cx, 1) && shown(&wb, cx).2);
 }
 
-/// [`open_with_views`] with View 1 made in branch 31 of the chat (31 asks, 32 answers), its reply
-/// selected.
 pub(super) fn open_with_branch_card(
     cx: &mut TestAppContext,
 ) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -425,7 +398,6 @@ pub(super) fn open_with_branch_card(
     (wb, cx)
 }
 
-/// The branch that View 1's card names, and whether the card is lit.
 fn owner_of_card(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -437,7 +409,6 @@ fn owner_of_card(
     })
 }
 
-/// The name of branch 31.
 fn branch_name(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     draw(cx);
     wb.read_with(cx, |t, _| {
@@ -454,7 +425,6 @@ fn delete_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     });
 }
 
-/// A card opened from a branch says so, and still does once the branch is deleted.
 #[gpui::test]
 fn a_card_names_its_branch_after_the_branch_went(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_branch_card(cx);
@@ -465,8 +435,6 @@ fn a_card_names_its_branch_after_the_branch_went(cx: &mut TestAppContext) {
     assert_eq!(owner_of_card(&wb, cx), Some((Some(gone), false)));
 }
 
-/// A branch folded onto its message keeps its cards: they name it and are not lit as the chat's
-/// own, and still name it when it is deleted from there.
 #[gpui::test]
 fn a_folded_branch_keeps_its_cards(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_branch_card(cx);
@@ -483,7 +451,6 @@ fn a_folded_branch_keeps_its_cards(cx: &mut TestAppContext) {
         let head = l.model.nodes.iter_mut().find(|n| n.id == 31).unwrap();
         head.content.docked = true;
         l.model.select(Some(2));
-        // A restart remembers no owner.
         l.ui.view_owners.clear();
         l.dirty = true;
     });
@@ -493,8 +460,6 @@ fn a_folded_branch_keeps_its_cards(cx: &mut TestAppContext) {
     assert_eq!(owner_of_card(&wb, cx), Some((Some(gone), false)));
 }
 
-/// The branch of a card is deleted in a chat whose section was never stored: it is stored then,
-/// so the card is still there after a restart, when only the section knows whose it is.
 #[gpui::test]
 fn a_card_outlives_its_branch_and_a_restart(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_branch_card(cx);
@@ -520,7 +485,6 @@ fn a_card_outlives_its_branch_and_a_restart(cx: &mut TestAppContext) {
     assert_eq!(owner_of_card(&wb, cx), Some((owner, false)));
 }
 
-/// The label of the next undo step, and the status line.
 fn said(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Option<String>, String) {
     wb.read_with(cx, |t, _| {
         let m = &t.live_ref().unwrap().model;
@@ -529,8 +493,6 @@ fn said(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Option<String>, 
     })
 }
 
-/// `tabRow`: a hidden tab dragged past the shown one takes its place in the row. The box shows
-/// that place, no window moves, the same tab shows, and `u` puts the row back.
 #[gpui::test]
 fn a_tab_dragged_along_its_row_takes_another_place(cx: &mut TestAppContext) {
     use super::sections::settle;
@@ -566,8 +528,6 @@ fn a_tab_dragged_along_its_row_takes_another_place(cx: &mut TestAppContext) {
     assert_eq!(order(&layout(&wb, cx)), (vec![1, 2], 2));
 }
 
-/// `cardPlace`: a card dropped on a minimised window's symbol shrinks into it. The window stays
-/// minimised with one card more, and `u` brings the card back.
 #[gpui::test]
 fn a_card_dropped_on_a_symbol_goes_into_its_window(cx: &mut TestAppContext) {
     use super::sections::{screen, settle};
@@ -577,7 +537,6 @@ fn a_card_dropped_on_a_symbol_goes_into_its_window(cx: &mut TestAppContext) {
     let (views, symbols, _) = shown(&wb, cx);
     assert_eq!((views.len(), views[0].id), (1, 2));
     assert_eq!((symbols[0].id, symbols[0].cards), (1, 1));
-    // All of the section on screen, its symbols too.
     let f = wb.update(cx, |t, _| {
         let f = t.scene.sections[0].rect;
         t.glide = None;
@@ -618,8 +577,6 @@ fn a_card_dropped_on_a_symbol_goes_into_its_window(cx: &mut TestAppContext) {
     assert!(has_card(&wb, cx, 2));
 }
 
-/// `stPeek`: a card held over a hidden tab opens it after 450 ms and can land in its window. Sent
-/// home, the stack shows what it showed and nothing was stored.
 #[gpui::test]
 fn a_card_held_over_a_hidden_tab_opens_it(cx: &mut TestAppContext) {
     use super::sections::{screen, settle};
@@ -662,9 +619,6 @@ fn a_card_held_over_a_hidden_tab_opens_it(cx: &mut TestAppContext) {
     assert_eq!((s.stacks[0].shown, &s.windows[1].cards[..]), (2, &[2][..]));
 }
 
-/// The page's wheel while a Views window is held by its tab over the chat: a tab out of a row is a
-/// miniature, so the chat under it scrolls; a window with no other tab is over the chat itself, so
-/// nothing does. The canvas stands still both times.
 #[gpui::test]
 fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppContext) {
     use super::sections::{screen, settle};
@@ -697,7 +651,6 @@ fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppConte
         let tab = cx.debug_bounds(tab).expect("the tab").center();
         let chat = rect_of(&wb, cx, 1);
         let over = screen(&wb, cx, (chat.x + 200., chat.y + chat.h / 2.));
-        // Over the bare canvas it pans, but not with something in the hand.
         let bare = point(px(1590.), px(500.));
         let pan = state(&wb, cx).1;
         wheel(cx, bare);
@@ -721,7 +674,6 @@ fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppConte
         cx.simulate_keystrokes("escape");
         cx.simulate_mouse_up(over, MouseButton::Left, m);
         settle(&wb, cx);
-        // The second time window 1 has no other tab beside it.
         if scrolls {
             click_on(cx, "views-tab-2");
             click_on(cx, "views-win-min");
@@ -736,8 +688,6 @@ impl Render for Flying {
     }
 }
 
-/// On its way into or out of its symbol a Views window looks as it does at rest: the selected one
-/// has the colour (page: the window itself flies).
 #[gpui::test]
 fn a_flying_window_keeps_its_colour(cx: &mut TestAppContext) {
     let mut drawn = |sel| {

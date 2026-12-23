@@ -1,10 +1,6 @@
-//! Versions of a message, wired (M52, M20, M21, M22, M23): a branch tile folds onto its message's
-//! switcher and back, a branch is pulled out by the counter, a message becomes a new branch with ctrl,
-//! and a reply moves into a note View.
 use super::*;
 use clerse_protocol::{CanvasLayout, ViewKind, ViewState};
 
-/// The head of a branch made at message 3.
 fn branch_5(docked: bool) -> clerse_protocol::Node {
     let mut n = heads_branch(said(5, Some(2), Role::User, "Try a table keyed by tool"));
     n.content.branch_of = Some(3);
@@ -12,7 +8,6 @@ fn branch_5(docked: bool) -> clerse_protocol::Node {
     n
 }
 
-/// Chat 1 -> 2 -> 3 -> 4 and a branch 5 -> 6 made at message 3 (a tile).
 fn open_versions(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
@@ -52,7 +47,6 @@ fn thread_wins(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<WinId>
     })
 }
 
-/// The counter beside window 1's `item`th item: `n/N`.
 fn pill_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, item: usize) -> Option<String> {
     draw(cx);
     wb.read_with(cx, |t, _| {
@@ -67,7 +61,6 @@ fn pill_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext, item: usize) -> O
     })
 }
 
-/// Where node `n` is drawn in window 1: its item.
 fn item_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> usize {
     wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
@@ -79,7 +72,6 @@ fn item_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext, n: NodeId) -> usi
     })
 }
 
-/// The daemon's answer to a dock of branch 5.
 fn docked(wb: &Entity<Workbench>, cx: &mut VisualTestContext, on: bool) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
@@ -105,7 +97,6 @@ fn dock_calls(calls: &[Call]) -> Vec<(i64, bool)> {
         .collect()
 }
 
-/// Press at `at`, move by `by` with the button held, release; `m` is held throughout.
 fn drag(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>, m: Modifiers) {
     cx.simulate_mouse_move(at, None, m);
     cx.simulate_mouse_down(at, MouseButton::Left, m);
@@ -114,8 +105,6 @@ fn drag(cx: &mut VisualTestContext, at: Point<Pixels>, by: Point<Pixels>, m: Mod
     cx.run_until_parked();
 }
 
-/// M52: folding a branch tile docks it (`branch.dock`) and `u` opens it again; once docked it has
-/// no tile and its message counts it.
 #[gpui::test]
 fn folding_a_branch_tile_docks_it_and_undo_opens_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -133,8 +122,6 @@ fn folding_a_branch_tile_docks_it_and_undo_opens_it(cx: &mut TestAppContext) {
     assert_eq!(thread_wins(&wb, cx), [1, 5], "unfolded: the tile is back");
 }
 
-/// The branch shown in place is live: its messages have their actions, what is typed goes to its
-/// end, and each line keeps its own unsent text. Flipping is the UI's own: no call.
 #[gpui::test]
 fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -158,7 +145,6 @@ fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
         "the branch \u{201c}Try a table keyed by tool\u{201d}: what you type goes to it"
     );
     assert_eq!(boxed(cx), "", "the branch has a box of its own");
-    // Also from a message of the chat above it.
     wb.update(cx, |t, cx| t.click_window(1, Some(0), cx));
     wb.update_in(cx, |t, w, cx| t.on_submit("more".into(), w, cx));
     let calls = sent(&wb, cx);
@@ -178,7 +164,6 @@ fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
             options: Default::default(),
         }]
     );
-    // Back: the chat's own line, with what was in its box.
     click_on(cx, sel(format!("att-1-{ask}-prev")));
     assert_eq!(pill_at(&wb, cx, ask), Some("1/2".into()));
     assert_eq!(boxed(cx), "half a thought");
@@ -186,8 +171,6 @@ fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
     assert_eq!(boxed(cx), "for the branch");
 }
 
-/// Going to a message behind a counter (undo, a jump) flips to it; a selection that a flip put
-/// behind one stays with what is shown.
 #[gpui::test]
 fn going_to_a_message_behind_a_counter_flips_to_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -211,7 +194,6 @@ fn going_to_a_message_behind_a_counter_flips_to_it(cx: &mut TestAppContext) {
     assert_eq!(selected, Some(6));
 }
 
-/// A branch whose turn runs, and one whose message was replaced, keep their window.
 #[gpui::test]
 fn minimise_is_refused_while_it_answers_and_without_its_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -231,7 +213,6 @@ fn minimise_is_refused_while_it_answers_and_without_its_message(cx: &mut TestApp
     assert_eq!(refused(cx), "minimise the branch once this answer finishes");
     reply.status = clerse_protocol::NodeStatus::Done;
     update(cx, reply);
-    // A retry of message 1 took message 3 with it.
     let mut first = said(1, None, Role::User, "Make the timeout configurable");
     first.content.replaced = true;
     update(cx, first);
@@ -244,7 +225,6 @@ fn minimise_is_refused_while_it_answers_and_without_its_message(cx: &mut TestApp
     );
 }
 
-/// Message 3 shows branch 5, docked on it, in its place: the item it stands at.
 fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
     docked(wb, cx, true);
     let ask = item_of(wb, cx, 3);
@@ -255,8 +235,6 @@ fn docked_in_place(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize 
     ask
 }
 
-/// Just under the chat's section (window px): near it, so what is dropped there lands under the
-/// chat.
 fn under_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Point<Pixels> {
     let chat = rect_of(wb, cx, 1);
     wb.read_with(cx, |t, _| {
@@ -284,8 +262,6 @@ fn a_flip_waits_for_the_running_answer(cx: &mut TestAppContext) {
     );
 }
 
-/// M21: the counter pulled out 5 px or more opens the docked branch it shows as a tile; over its
-/// own window, far from the section or with Esc it does nothing.
 #[gpui::test]
 fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -296,13 +272,11 @@ fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
         cx.debug_bounds(count).expect("the counter").center()
     };
     let to = under_chat(&wb, cx);
-    // Dropped back on its own window, or far from the section: nothing changed.
     for by in [point(px(10.), px(0.)), point(px(900.), px(300.))] {
         drag(cx, at, by, Modifiers::default());
         let s = sent(&wb, cx);
         assert!(s.is_empty(), "{by:?}: {s:?}");
     }
-    // Esc while pulling: nothing changed, and the release that follows is a plain release.
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
@@ -311,16 +285,12 @@ fn dragging_the_counter_out_opens_the_docked_branch(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     assert!(sent(&wb, cx).is_empty(), "Esc cancels");
-    // A click on the counter is not a drag.
     click(cx, at);
     assert!(sent(&wb, cx).is_empty());
-    // Out of the window, by the section: the branch shown is a tile again.
     drag(cx, at, to - at, Modifiers::default());
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
-/// On the chat's own line the counter gives the first branch, and what is in the hand is that
-/// branch, not the chat.
 #[gpui::test]
 fn on_the_own_line_the_counter_gives_the_first_branch(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -349,13 +319,11 @@ fn on_the_own_line_the_counter_gives_the_first_branch(cx: &mut TestAppContext) {
     assert_eq!(dock_calls(&sent(&wb, cx)), [(5, false)]);
 }
 
-/// How often the canvas is stored.
 fn saved(calls: &[Call]) -> usize {
     let set = |c: &&Call| matches!(c, Call::CanvasSet { .. });
     calls.iter().filter(set).count()
 }
 
-/// The branches asked for: at which message.
 fn made_at(calls: &[Call]) -> Vec<NodeId> {
     (calls.iter())
         .filter_map(|c| match c {
@@ -365,21 +333,18 @@ fn made_at(calls: &[Call]) -> Vec<NodeId> {
         .collect()
 }
 
-/// On the bubble of message `item`, at the row's right end: the counter stands left of it.
 fn on_bubble(cx: &mut VisualTestContext, item: usize) -> Point<Pixels> {
     draw(cx);
     let row = cx.debug_bounds(sel(format!("msg-1-{item}"))).unwrap();
     point(row.right() - px(20.), row.center().y)
 }
 
-/// M22: ctrl-drag of your message makes a new branch at it, also where its counter shows one.
 #[gpui::test]
 fn ctrl_dragging_a_message_of_a_branch_in_place_makes_a_new_branch_there(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     let ask = docked_in_place(&wb, cx);
     let row = on_bubble(cx, ask);
     let out = under_chat(&wb, cx) - row;
-    // Without ctrl the drag does nothing.
     drag(cx, row, out, Modifiers::default());
     assert!(sent(&wb, cx).is_empty());
     drag(cx, row, out, Modifiers::control());
@@ -387,7 +352,6 @@ fn ctrl_dragging_a_message_of_a_branch_in_place_makes_a_new_branch_there(cx: &mu
     assert_eq!((made_at(&calls), dock_calls(&calls)), (vec![5], vec![]));
 }
 
-/// What is pulled out grows out of its message, also in a chat that a pan only moved.
 #[gpui::test]
 fn a_press_knows_where_a_pan_left_the_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -408,7 +372,6 @@ fn a_press_knows_where_a_pan_left_the_message(cx: &mut TestAppContext) {
     let on_it = point(row.right() - px(20.), row.center().y);
     cx.simulate_mouse_move(on_it, None, Modifiers::control());
     cx.simulate_mouse_down(on_it, MouseButton::Left, Modifiers::control());
-    // What the press wrote down: after it the camera goes to the chat it selected.
     let from = wb
         .read_with(cx, |t, _| t.pulled_from())
         .expect("it is held");
@@ -420,8 +383,6 @@ fn a_press_knows_where_a_pan_left_the_message(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(on_it, MouseButton::Left, Modifiers::control());
 }
 
-/// The Branch button plus a place, in one undo step; also while the chat answers. Over its own
-/// window nothing happens.
 #[gpui::test]
 fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -434,7 +395,6 @@ fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestA
     let row = on_bubble(cx, ask);
     drag(cx, row, point(px(-30.), px(0.)), Modifiers::control());
     assert!(sent(&wb, cx).is_empty(), "over its own window");
-    // The press selected the chat, and the camera went to it: room under the section again.
     wb.update(cx, |t, _| t.camera.pan.y = -150.);
     land_rows(&wb, cx);
     let row = on_bubble(cx, ask);
@@ -445,12 +405,10 @@ fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestA
     let create = calls
         .iter()
         .find(|c| matches!(c, Call::BranchCreate { .. }));
-    // The keys are the new branch's from the drop on.
     cx.simulate_input("!");
     let mut head = heads_branch(said(9, Some(2), Role::User, ""));
     head.status = clerse_protocol::NodeStatus::Draft;
     head.content.branch_of = Some(3);
-    // The event comes before the answer.
     let ev = ServerMsg::event(Event::NodeCreated { node: head.clone() });
     incoming(&wb, cx, Incoming::msg(ev));
     draw(cx);
@@ -473,8 +431,6 @@ fn ctrl_dragging_a_message_out_makes_a_branch_where_it_is_dropped(cx: &mut TestA
     assert_eq!(saved(&undo), 1, "one step");
 }
 
-/// M23: ctrl-drag of a reply makes a note View of it and hides the reply: two calls, and one
-/// undo step that takes both back once the View's id is known.
 #[gpui::test]
 fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -513,7 +469,6 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
         display_text: None
     }));
     assert_eq!(calls.len(), 2, "two calls");
-    // The daemon answers with the View; `u` then takes both back in one step.
     let view = clerse_protocol::View {
         id: 9,
         project_id: 1,
@@ -544,8 +499,6 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
     );
 }
 
-/// A docked branch's counter dropped under the chat opens it there: one undo step takes the
-/// place and the window back.
 #[gpui::test]
 fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
     cx: &mut TestAppContext,
@@ -565,13 +518,10 @@ fn a_counter_dropped_in_the_section_opens_its_branch_there_in_one_undo_step(
     assert_eq!(saved(&sent(&wb, cx)), 1);
     let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
     assert_eq!((dock_calls(&undo), saved(&undo)), (vec![(5, true)], 1));
-    // It was shown in place, so it is again.
     docked(&wb, cx, true);
     assert_eq!(pill_at(&wb, cx, ask), Some("2/2".into()));
 }
 
-/// A new branch in the hand is what lands: the low tab "Branch" in colour, the text box at the
-/// foot with the message in it.
 #[gpui::test]
 fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -590,8 +540,6 @@ fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
     assert!(mini.branch_from.is_some(), "the arrow of a branch");
 }
 
-/// The page: `.wmin { pointer-events: none }`. A message in the hand is over the chat it is to be
-/// dropped in: the wheel scrolls that chat.
 #[gpui::test]
 fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
@@ -634,8 +582,6 @@ fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestApp
     assert_eq!(after.1, before.1, "the canvas stands still");
 }
 
-/// O4: a branch goes out of sight while one of its messages is edited: the user is told, and the
-/// changed text is in its editor again when the branch is back. Unchanged, it is only closed.
 #[gpui::test]
 fn a_changed_message_that_goes_out_of_sight_comes_back_changed(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);

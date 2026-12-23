@@ -1,8 +1,6 @@
-//! Where the socket and the data live. No hard-coded paths: env override, else `directories`.
-
 use std::path::PathBuf;
 
-/// Socket path: `$CLERSE_SOCKET`, else the per-user runtime dir, else the data dir.
+/// `$CLERSE_SOCKET`, else the per-user runtime dir, else the data dir.
 pub fn socket_path() -> PathBuf {
     if let Some(p) = std::env::var_os("CLERSE_SOCKET") {
         return p.into();
@@ -13,7 +11,7 @@ pub fn socket_path() -> PathBuf {
         .join("clerse.sock")
 }
 
-/// Data dir (SQLite lives here): `$CLERSE_DATA_DIR`, else the OS data dir.
+/// `$CLERSE_DATA_DIR`, else the OS data dir.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("CLERSE_DATA_DIR") {
         return p.into();

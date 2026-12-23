@@ -1,4 +1,4 @@
-//! Commands left running in the background (table `shells`, ADR 0026).
+//! ADR 0026.
 
 use super::{DbResult, Store, chat_of, enum_str};
 use clerse_protocol::{NodeId, Shell, ShellId, ShellStatus};
@@ -30,20 +30,17 @@ fn from_row(r: &Row) -> DbResult<Shell> {
     })
 }
 
-/// How a shell ended.
 pub struct ShellEnd {
     pub status: ShellStatus,
     pub exit_code: Option<i32>,
     pub at: i64,
     /// The end of its output; `None`: it could not be read.
     pub tail: Option<String>,
-    /// [`Shell::waited`].
     pub waited: bool,
 }
 
 impl Store {
-    /// Stores a shell that has just started, and returns it with its `id` and `chat_id` (the
-    /// caller's are ignored; as for [`Store::save_agent`]).
+    /// The caller's `id` and `chat_id` are ignored.
     pub fn insert_shell(&self, s: &Shell, native_id: &str) -> DbResult<Shell> {
         let db = self.db();
         let chat = chat_of(&db, s.parent_node_id)?;
@@ -78,7 +75,6 @@ impl Store {
             .optional()
     }
 
-    /// Every shell of the chat `chat_id`, oldest first.
     pub fn shells(&self, chat_id: NodeId) -> DbResult<Vec<Shell>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -87,7 +83,6 @@ impl Store {
         stmt.query_map([chat_id], from_row)?.collect()
     }
 
-    /// Every shell that runs, oldest first.
     pub fn running_shells(&self) -> DbResult<Vec<Shell>> {
         let db = self.db();
         let mut stmt = db.prepare(&format!(
@@ -104,6 +99,7 @@ impl Store {
         Ok(())
     }
 
+    /// The CLI's output file, and the end of the output that was kept.
     /// Where the CLI writes the output of shell `id`, and the end of it that was kept. No place for one
     /// that has ended: what it wrote could not be read ([`ShellEnd::tail`]).
     pub fn shell_output(&self, id: ShellId) -> DbResult<(Option<PathBuf>, String)> {
@@ -118,7 +114,6 @@ impl Store {
         )
     }
 
-    /// Ends shell `id`; `None`: it had ended before.
     pub fn end_shell(&self, id: ShellId, end: &ShellEnd) -> DbResult<Option<Shell>> {
         self.db()
             .query_row(
@@ -141,32 +136,28 @@ impl Store {
             .optional()
     }
 
-    /// The model heard of the end of shell `id` in its own turn; `None`: it was told before.
+    /// The model heard of its end in the turn that ran it; `None`: it was told before.
     pub fn shell_heard(&self, id: ShellId) -> DbResult<Option<Shell>> {
         self.set_told(id, "told = 1", "told = 0")
     }
 
-    /// The user wants shell `id` told: only one that ended by itself, and only once. It waits
-    /// ([`Self::shells_to_tell`]) until the message that tells it is stored
-    /// ([`Self::insert_turn`]), or [`Self::untell_shell`].
+    /// Only one that ended by itself, and only once. It waits in [`Self::shells_to_tell`] until the
+    /// message that tells it is stored ([`Self::insert_turn`]).
     pub fn tell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
         let may = "told = 0 AND status IN ('done', 'failed')";
         self.set_told(id, "told = 1, tell_waits = 1", may)
     }
 
-    /// It cannot be told.
     pub fn untell_shell(&self, id: ShellId) -> DbResult<Option<Shell>> {
         self.set_told(id, "told = 0, tell_waits = 0", "TRUE")
     }
 
-    /// Those the user wants told, oldest first.
     pub fn shells_to_tell(&self) -> DbResult<Vec<ShellId>> {
         let db = self.db();
         let mut stmt = db.prepare("SELECT id FROM shells WHERE tell_waits = 1 ORDER BY id")?;
         stmt.query_map([], |r| r.get(0))?.collect()
     }
 
-    /// At start-up: what ran died with the last daemon, and no turn is left to wait for.
     pub fn settle_shells(&self, now: i64) -> DbResult<()> {
         let db = self.db();
         db.execute(
@@ -181,7 +172,7 @@ impl Store {
         Ok(())
     }
 
-    /// In one statement: of two clients that ask at once, one finds that it `may`.
+    /// `None`: there is none that `may`. One statement, so that of two clients only one gets it.
     fn set_told(&self, id: ShellId, set: &str, may: &str) -> DbResult<Option<Shell>> {
         self.db()
             .query_row(
@@ -193,8 +184,6 @@ impl Store {
     }
 }
 
-/// The message that tells shell `id` is being stored, in the caller's transaction: a daemon that dies
-/// right after it does not tell it twice.
 pub(super) fn told_on(db: &Connection, id: ShellId) -> DbResult<()> {
     db.execute("UPDATE shells SET tell_waits = 0 WHERE id = ?1", [id])?;
     Ok(())

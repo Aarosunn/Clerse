@@ -1,7 +1,3 @@
-//! The scrollbar of a Hub list (the UX page's native thin bar, `#float-sb`): a thumb on the
-//! list's right edge that shows while it scrolls and goes [`motion::LIST_THUMB_MS`] after the last move.
-//! Only a sign of where you are; the wheel scrolls.
-
 use super::*;
 use crate::motion;
 use gpui::{
@@ -10,7 +6,7 @@ use gpui::{
 };
 use std::time::Duration;
 
-/// Whether a list scrolled recently. The first offset seen is where it starts, not a scroll.
+/// The first offset seen is where the list starts, not a scroll.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ScrollShown {
     offset: Option<f32>,
@@ -26,15 +22,14 @@ impl ScrollShown {
             .is_some_and(|t| now_ms - t < motion::LIST_THUMB_MS as f64)
     }
 
-    /// How much longer the thumb shows.
     fn left(&self, now_ms: f64) -> Duration {
         let end = (self.moved_at).map_or(0., |t| t + motion::LIST_THUMB_MS as f64);
         Duration::from_secs_f64((end - now_ms).max(0.) / 1000.)
     }
 }
 
-/// `(top, height)` of the thumb in a box `view` high that scrolls `over` more, `scrolled` of it
-/// gone by. None when nothing overflows.
+/// `(top, height)` in a box `view` high that scrolls `over` more, `scrolled` of it gone by. `None`
+/// when nothing overflows.
 pub fn thumb_span(view: f32, over: f32, scrolled: f32) -> Option<(f32, f32)> {
     if over < 1. || view <= 0. {
         return None;
@@ -45,7 +40,7 @@ pub fn thumb_span(view: f32, over: f32, scrolled: f32) -> Option<(f32, f32)> {
     Some(((view - h) * (scrolled / over).clamp(0., 1.), h))
 }
 
-/// `body` (a scrolling element already tracked by `handle`) inside `wrap`, with its thumb.
+/// `body`: a scrolling element already tracked by `handle`.
 #[derive(IntoElement)]
 pub struct ThinScroll {
     id: ElementId,
@@ -71,7 +66,6 @@ impl RenderOnce for ThinScroll {
         let seen = window.use_keyed_state(self.id, cx, |_, _| {
             <(ScrollShown, motion::Redraw)>::default()
         });
-        // The Hub is never zoomed: the handle's pixels are design px.
         let scrolled = -f32::from(self.handle.offset().y);
         let now = motion::now_ms();
         let (shown, left, redraw) = seen.update(cx, |(s, redraw), _| {

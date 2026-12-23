@@ -1,12 +1,8 @@
-//! Drawn on top of the canvas: the frame, the menu, help, add project and the splash.
-
 use super::*;
 
-/// The widest the lines of [`Workbench::no_daemon_notice`] get.
 const NOTICE_W: f32 = 620.;
 
 impl Workbench {
-    /// The canvas inside the clay frame, with its chrome.
     pub(crate) fn canvas_frame(
         &mut self,
         window: &mut Window,
@@ -22,7 +18,6 @@ impl Workbench {
             self.follow(c);
             self.fit_section(c, cx);
             self.restore_camera(c);
-            // It may have selected another chat: drawn in the next frame.
             if self.live_ref().is_some_and(|l| l.dirty) {
                 window.request_animation_frame();
             }
@@ -42,14 +37,11 @@ impl Workbench {
         }
         self.pin_expanded(c, cx);
         self.save_camera_later(cx);
-        // The dot stream advances once per frame and asks for the next frame only while a dot is
-        // lit or its nozzle is still catching up: at rest it costs nothing.
         let seconds = self.now_ms() / 1e3;
         if self.stream.step(seconds) {
             window.request_animation_frame();
         }
         let lit = self.stream.lit(seconds);
-        // Sections whose tiles move by themselves are drawn where their glide is now.
         let shown = self.motion.show(
             &self.scene,
             drawn_rects(&self.scene, &self.hidden),
@@ -60,7 +52,6 @@ impl Workbench {
         if shown.moving {
             window.request_animation_frame();
         }
-        // Sections, Views windows and lines fade into and out of the focus stage.
         let (now, stage) = (
             self.now_ms(),
             if self.scene.focus {
@@ -90,7 +81,6 @@ impl Workbench {
             || self.key_pan.active()
             || shown.moving
             || self.stage_fade.running(now)
-            // A window that still draws its old thread (`/clear`, a fold).
             || self.windows.values().any(|w| w.read(cx).in_hold());
         let typing = (self.composer_win).filter(|_| self.input.read(cx).focus.is_focused(window));
         super::super::ui_map::scene(&self.scene, &self.view(), cam, moving, typing);
@@ -119,8 +109,6 @@ impl Workbench {
             },
             cam,
         );
-        // Ctrl + wheel and a touchpad pinch zoom anywhere on the canvas, windows included: caught
-        // in the capture phase, before a window body scrolls or stops the event.
         let zoom_capture = {
             let this = cx.entity().downgrade();
             gpui::canvas(
@@ -191,7 +179,6 @@ impl Workbench {
             live,
         };
         let renamed = (self.renaming.as_ref()).filter(|f| f.at == FieldAt::Crumb);
-        // The field is drawn with what is typed in it, so not from the part.
         let crumb = match renamed.map(|f| f.field("crumb-rename", cx)) {
             Some(field) => chrome::crumb(&crumb, Some(field), &cx.entity().downgrade()),
             None => (self.parts.crumb).show(crumb, |c, on, _, _| chrome::crumb(c, None, on), cx),
@@ -236,8 +223,6 @@ impl Workbench {
         frame.into_any_element()
     }
 
-    /// Why nothing opens on the canvas the app was started for: the Hub's words and button
-    /// (`hub::live::home`), in the middle. With a workspace open its text box says it.
     pub(crate) fn no_daemon_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = &self.live_ref()?.model;
         let no = model.unreachable().filter(|_| model.project.is_none())?;
@@ -261,8 +246,6 @@ impl Workbench {
         Some(middle.into_any_element())
     }
 
-    /// The Hub or a sheet over the canvas, fading in and out over it (menu.js `open`, `close`): the
-    /// canvas is drawn under it all the while. `None` once it is gone.
     pub(crate) fn menu_layer(
         &mut self,
         shown: bool,
@@ -272,7 +255,6 @@ impl Workbench {
         let now = self.now_ms();
         let fresh = shown.then(|| self.menu(window, cx));
         let view = self.menu_view.clone();
-        // A sheet with no list behind it fades in by itself, its dim apart from its panel.
         if shown && view.as_ref().is_some_and(|v| v.read(cx).bare()) {
             self.menu_fade = motion::Tween::at_rest(1.);
         } else if shown {
@@ -290,7 +272,6 @@ impl Workbench {
             }
             return None;
         }
-        // On its way out it is what it was; `menu_click` drops its clicks.
         let layer = match fresh {
             Some(menu) => menu,
             None => div().size_full().child(view?).into_any_element(),
@@ -307,9 +288,6 @@ impl Workbench {
         )
     }
 
-    /// The menu (`tab`), drawn over the canvas, which stays as it was. The scene is
-    /// rebuilt from the model on every frame the workbench renders (keys, events, the ticker's
-    /// countdown); `set_scene` only notifies when it changed.
     pub(crate) fn menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(l) = self.live_ref() else {
             return div().into_any_element();
@@ -334,15 +312,9 @@ impl Workbench {
                 v
             }
         };
-        div()
-            .size_full()
-            // Clicks and the wheel stop here, not on the canvas windows underneath.
-            .occlude()
-            .child(view)
-            .into_any_element()
+        div().size_full().occlude().child(view).into_any_element()
     }
 
-    /// ctrl-n: one field over the dimmed canvas (misc-5's palette input).
     pub(crate) fn add_project_overlay(&self, h: f32) -> AnyElement {
         centred(
             h,
@@ -357,7 +329,6 @@ impl Workbench {
         )
     }
 
-    /// A step deletes a branch where shells still run: they go on unless the user says so.
     pub(crate) fn shell_ask_overlay(&self, h: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         let n = self.live_ref()?.model.shell_ask.as_ref()?.shells.len();
         let (runs, them) = match n {
@@ -400,8 +371,6 @@ impl Workbench {
         self.with_shells(cx, |m| m.answer_shells(a));
     }
 
-    /// `?`: the canvas's keys on the Hub's keys sheet (menu.js `canvasKeys`). A press on the dim
-    /// closes it, as `?` and Esc do.
     pub(crate) fn help_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
         let me = cx.entity().downgrade();
         let sheet = crate::hub::view::keys_sheet_element(
@@ -411,8 +380,6 @@ impl Workbench {
                 me.update(cx, |t, cx| t.close_help(cx)).ok();
             },
         );
-        // Its host ends over the bottom bar (`.cm-keyshost{bottom:34px}`): the sheet and its
-        // dim stand on that line.
         div()
             .absolute()
             .top_0()
@@ -423,7 +390,6 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// Hide the keys sheet.
     pub(crate) fn close_help(&mut self, cx: &mut Context<Self>) {
         self.keys_fixture = false;
         if let Some(l) = self.live_mut() {
@@ -432,13 +398,6 @@ impl Workbench {
         }
     }
 
-    /// The launch screen: the brick mark centred on the canvas colour over the whole window,
-    /// "Connecting to the daemon" under it for as long as it shows (the page's `.splash` text is
-    /// static). It leaves once the launch has played and what is under it is there to show
-    /// ([`Model::ready`]): Home, or the canvas of the folder the app was started in.
-    ///
-    /// [`Model::ready`]: crate::state::Model::ready
-    /// While it shows, clicks stop on it; a press (or a key) skips it.
     pub(crate) fn splash_overlay(
         &mut self,
         window: &mut Window,
@@ -456,9 +415,6 @@ impl Workbench {
             self.splash_keys = None;
             return None;
         }
-        // The mark moves in every phase: the launch, then it hovers with the eye turning while
-        // the daemon is not up, and keeps moving as it fades. With motion off it rests and no
-        // frame is requested (the launch and the fade take no time then).
         let moving = !motion::disabled();
         if moving {
             window.request_animation_frame();
@@ -467,7 +423,6 @@ impl Workbench {
             let at = s.frozen().or(moving.then(|| s.seconds(now)));
             at.map(mark::launch_pose)
         });
-        // Artifact `.wsplash .splash`: the 190 px mark, its line 10 below.
         let m = mark(u(190.)).pose(pose);
         let skippable = self.splash.as_ref().is_some_and(|s| s.skippable(now));
         let el = div()
@@ -479,7 +434,6 @@ impl Workbench {
             .size_full()
             .bg(color(SPLASH_BG))
             .occlude()
-            // A press skips it (a key too: `Workbench::show_splash`).
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|t, _, _, cx| {
@@ -509,11 +463,6 @@ impl Workbench {
         })
     }
 
-    /// A press or key while the splash shows: it leaves now (unless it is in its first moment or
-    /// already leaving, [`Splash::skip`]). Every press and key while it shows is its own, so none
-    /// reaches the canvas or Hub under it.
-    ///
-    /// [`Splash::skip`]: crate::chat::splash::Splash::skip
     pub(crate) fn skip_splash(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.splash.as_mut() else {
             return;
@@ -525,8 +474,6 @@ impl Workbench {
     }
 }
 
-/// Scrim plus `panel` centred horizontally, `top` design px from the top of a 1000 px window
-/// (less in a shorter one); a panel taller than the rest of the window scrolls (`fit::sheet_top`).
 pub(crate) fn centred(h: f32, panel: gpui::Div, top: f32) -> AnyElement {
     let (top, max_h) = fit::sheet_top(h, top);
     ui::scrim()
@@ -538,7 +485,6 @@ pub(crate) fn centred(h: f32, panel: gpui::Div, top: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// The canvas's keys, in the artifact's order (index.html `CANVAS_KEYS`; a test compares them).
 pub(crate) fn canvas_keys() -> crate::hub::model::KeysSheet {
     use crate::hub::model::{KeyGroup, KeysSheet};
     let group = |title: &str, rows: &[(&str, &str)]| KeyGroup {

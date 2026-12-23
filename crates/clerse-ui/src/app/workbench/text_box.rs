@@ -1,9 +1,5 @@
-//! The one text box: which line has it, and how the user's words get into the right one.
-//!
-//! `composer_win` says whose text is in it, and follows the selection when the scene is derived. Code
-//! that puts words in names the line they are for ([`Workbench::give_words`]): if the box is another's
-//! by then, they go to that line's draft. Code that has the user type somewhere else goes through
-//! [`Workbench::type_in`], or [`crate::state::Model::go_to_new`] for a window that is not there yet.
+//! ADR 0004, "Who owns input": which line has the one text box, and how words get to the line they
+//! are for.
 
 use super::*;
 use crate::chat::queue::Message;
@@ -11,8 +7,6 @@ use crate::state::MODAL_GRACE_MS;
 use crate::state::coming::Coming;
 
 impl Workbench {
-    /// The user goes on typing in window `win`: it is selected, the text box is its own, and has the
-    /// keys. All of it in one step: were the box still another's, the words would go to that chat.
     pub(crate) fn type_in(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.win_event(WinEvent::Select(win), window, cx);
         if !self.is_selected(win) {
@@ -25,8 +19,6 @@ impl Workbench {
         self.adopt_focus(window, cx);
     }
 
-    /// The user does something in the selected window's own box: it has the text box again, if a window
-    /// on its way had it.
     pub(crate) fn leave_coming(&mut self, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()
             && l.model.coming.typing().is_some()
@@ -37,13 +29,10 @@ impl Workbench {
         }
     }
 
-    /// Put `message` in front of whatever is typed for line `win`, its files before the ones there.
-    /// The caret stays where it was in what is typed.
     pub(crate) fn return_to_box(&mut self, win: WinId, message: Message, cx: &mut Context<Self>) {
         self.give_words(win, message, None, cx);
     }
 
-    /// The same, with the caret at `caret` in `message`, where the user was typing it.
     pub(crate) fn give_words(
         &mut self,
         win: WinId,
@@ -68,8 +57,6 @@ impl Workbench {
         }
     }
 
-    /// The windows that came, or were refused: the words typed for them go there, or back. Before the
-    /// derive that first shows them.
     pub(crate) fn settle_coming(&mut self, cx: &mut Context<Self>) {
         let settled = (self.live_mut()).map(|l| std::mem::take(&mut l.model.coming.settled));
         for (c, made) in settled.unwrap_or_default() {
@@ -88,11 +75,9 @@ impl Workbench {
         let (win, tip) = line.map_or((node, node), |l| (l.head, l.tip));
         let win = win as WinId;
         let chat = m.inherited_options(tip);
-        // As the composer does when it first shows the line, which comes after this.
         self.controls.follow(win, tip, || chat);
         let mut words = self.drafts.remove(&c.line);
         if self.composer_win == Some(c.line) {
-            // What is in the box is its own from here on.
             self.composer_win = Some(win);
             words = self.drafts.remove(&win);
         }
@@ -154,7 +139,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// What was typed for `c` and not sent, out of the box if it is there, which is then `to`'s.
     pub(crate) fn take_words(
         &mut self,
         c: &Coming,
@@ -167,16 +151,13 @@ impl Workbench {
         self.drafts.remove(&c.line).unwrap_or_default()
     }
 
-    /// The line the user came from when `c` was asked for.
     pub(crate) fn home_of(&self, c: &Coming) -> WinId {
         let m = self.live_ref().map(|l| &l.model);
         let line = c.from.and_then(|n| m?.own_line(n)).map(|l| l.head);
         line.or(c.home).map_or(EMPTY_WIN, |n| n as WinId)
     }
 
-    /// Enter with `text`, before anything else has it. True: it is not to be sent. In a note that is on
-    /// its way it is a line break; right after words came back from a refused window, it was meant for
-    /// that window.
+    /// `true`: `text` is not to be sent.
     pub(crate) fn not_for_this_chat(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let note = (self.live_ref()).is_some_and(|l| l.model.coming.typing_note());
         let back = self.words_back_ms.take();
@@ -196,8 +177,6 @@ impl Workbench {
         true
     }
 
-    /// What the user typed so far for a window that is on its way: the selected window shows it where
-    /// the box was. Nothing before the first key, for the daemon mostly answers sooner.
     pub(super) fn typed_for_coming(&self, cx: &App) -> Option<gpui::SharedString> {
         let coming = &self.live_ref()?.model.coming;
         let c = coming.at(coming.typing()?)?;
@@ -205,7 +184,6 @@ impl Workbench {
         (typed != c.starts_with).then(|| typed.to_string().into())
     }
 
-    /// The text box while its window is on its way: it is not drawn, and the keys still go through it.
     pub(super) fn box_without_window(&self) -> Option<impl IntoElement + use<>> {
         self.live_ref()?.model.coming.typing()?;
         let input = div()

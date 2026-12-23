@@ -1,6 +1,5 @@
-//! Where a path in a folder leads, link by link. The CLI looks there itself, later and as another process.
-//! So there are three answers, not two: what cannot be told for sure is never "nothing there", it is on
-//! the card as such (ADR 0032).
+//! Where a path in a folder leads, link by link. The CLI looks there itself, later and as another process:
+//! what cannot be told for sure is never "nothing there" (ADR 0032).
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -15,19 +14,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 
-/// Calls to the file system in one look, about: half a second. One path through 40 links can cost 30,000,
-/// and a repository can name as many as it likes.
+/// Calls to the file system in one look (ADR 0032).
 const MAX_STEPS: u32 = 500_000;
 /// As many as the kernel follows.
 const MAX_LINKS: usize = 40;
-/// Bytes in one name; no file system here has longer ones.
+/// No file system here has longer names.
 const MAX_NAME: usize = 255;
 
-/// What one look may still do. When it is over, all that is asked for is "nothing": whoever looks has to
-/// see to it ([`Steps::are_over`]) and say so.
+/// When it is over, all that is asked for is "nothing": whoever looks must ask [`Steps::are_over`] and say so.
 pub(super) struct Steps {
     left: Cell<u32>,
-    /// Nobody waits for this look any more.
     stop: Arc<AtomicBool>,
 }
 
@@ -37,7 +33,6 @@ impl Steps {
         Self { left, stop }
     }
 
-    /// False: there is no such step left.
     pub fn take(&self) -> bool {
         let is_left = !self.are_over();
         self.left.set(self.left.get().saturating_sub(1));
@@ -48,7 +43,6 @@ impl Steps {
         self.left.get() == 0 || self.is_stopped()
     }
 
-    /// Whatever is found now, nobody sees it.
     pub fn is_stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
@@ -61,9 +55,8 @@ impl Steps {
 
 #[derive(Debug)]
 pub(super) enum Way {
-    /// There is nothing, whoever looks.
     Nothing,
-    /// The real path of what is there and what it is: a file, a folder, a pipe, … Never a link.
+    /// Its real path, never a link.
     To(PathBuf, Metadata),
     Unsure(Unsure),
 }
@@ -73,14 +66,13 @@ pub(super) enum Way {
 pub(super) struct Unsure {
     /// The link, or the folder that cannot be looked into.
     pub at: PathBuf,
-    /// Said behind its name on the card.
     pub why: String,
     /// Another one when the link, or one that it leads to, is another.
     pub print: String,
 }
 
 impl Unsure {
-    /// `at` is a pipe, a device or a socket. Those are not opened.
+    /// A pipe, a device or a socket.
     pub fn no_file(at: PathBuf) -> Self {
         let why = super::NO_FILE.to_owned();
         Self {
@@ -90,7 +82,6 @@ impl Unsure {
         }
     }
 
-    /// `at` is there and cannot be read.
     pub fn unread(at: &Path, e: &Error) -> Self {
         let why = format!("could not be read ({e})");
         Self {
@@ -101,7 +92,6 @@ impl Unsure {
     }
 }
 
-/// The links that one name on the way led through so far.
 #[derive(Default)]
 struct Chain {
     /// Where each stands, and what it says.
@@ -114,7 +104,7 @@ impl Chain {
         let mut hash = Sha256::new();
         for part in self.links.iter().flat_map(|(link, to)| [link, to]) {
             hash.update(part.as_os_str().as_bytes());
-            hash.update([0]); // stands in no path
+            hash.update([0]);
         }
         hash.update(reason);
         let mut seen = HashSet::new();
@@ -135,14 +125,13 @@ impl Chain {
     }
 }
 
-/// One name still to go.
 struct Step {
     name: OsString,
     /// From the text of a link, not from the path that was asked for.
     of_link: bool,
 }
 
-/// Follows `path` from `base`, a real path. Opens nothing.
+/// `base`: a real path. Opens nothing.
 pub(super) fn way(steps: &Steps, base: &Path, path: &Path) -> Way {
     let names = |path: &Path, of_link| -> Vec<Step> {
         let names = path.components().rev().filter_map(|c| match c {
@@ -160,7 +149,7 @@ pub(super) fn way(steps: &Steps, base: &Path, path: &Path) -> Way {
     } else {
         base.to_owned()
     };
-    // The same as somebody in the folder would write it.
+    // As somebody in the folder would write it.
     let mut asked = here.clone();
     let mut left = names(path, false);
     let (mut chain, mut links) = (Chain::default(), 0);
@@ -208,7 +197,6 @@ pub(super) fn way(steps: &Steps, base: &Path, path: &Path) -> Way {
         };
         // Who follows a link there comes to a place of his own (`/proc/self/cwd`, `/dev/fd/3`).
         let is_link = meta.is_symlink();
-        // Of a link the call would speak of where it leads.
         let place = if is_link { &here } else { &at };
         if (is_link || links > 0) && answers_by_who_asks(place) {
             let at = match chain.links.is_empty() {
@@ -257,8 +245,6 @@ pub(super) fn way(steps: &Steps, base: &Path, path: &Path) -> Way {
     Way::To(here, meta)
 }
 
-/// Whether the kernel comes from `path` to what is at `real`. An editor may put a new file there between
-/// the two looks, so more than once.
 fn is_same(path: &Path, real: &Path) -> bool {
     let id = |m: Metadata| (m.dev(), m.ino());
     let look = || {
@@ -268,8 +254,8 @@ fn is_same(path: &Path, real: &Path) -> bool {
     (0..3).any(|_| look() == Some(true))
 }
 
-/// Whether `at` lies in a file system where a path means something else for each process. That is
-/// procfs, wherever it is mounted; `/dev/fd` and `/dev/stdin` are links into it.
+/// Whether a path there means something else for each process. That is procfs, wherever it is mounted;
+/// `/dev/fd` and `/dev/stdin` are links into it.
 #[cfg(target_os = "linux")]
 fn answers_by_who_asks(at: &Path) -> bool {
     let Ok(path) = std::ffi::CString::new(at.as_os_str().as_bytes()) else {

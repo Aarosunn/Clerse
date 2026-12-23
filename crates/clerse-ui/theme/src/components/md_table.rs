@@ -1,10 +1,5 @@
-//! A table of a reply. Every cell shows all its text: it wraps, and a word longer than its column
-//! breaks. The columns are as wide as what they say: a short one keeps its text on one line, the long
-//! ones share the rest, more to the one with more text. So many columns that not even that fits: the
-//! table scrolls sideways (Shift and the wheel), and the wheel alone still scrolls the chat.
-//!
-//! The rows are flex rows of the same bases, so their cells line up whatever the width, and nothing has
-//! to be measured for one: a cell's text is measured once ([`Measured`]).
+//! A table of a reply. A cell shows all its text; a column is as wide as what it says, and the long
+//! ones share the rest. When not even that fits, the table scrolls sideways.
 
 use super::*;
 use gpui::{
@@ -13,23 +8,15 @@ use gpui::{
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// Text size relative to the body size.
 const TEXT_SIZE: f32 = 0.93;
 
 // Widths in text sizes.
-/// Room beside the text, and above and below it.
 const PAD_X: f32 = 0.75;
 const PAD_Y: f32 = 0.45;
-/// A column whose text is no wider keeps it on one line while there is room.
 const SHORT: f32 = 9.;
-/// The longest word (or piece of code) a column stays wide enough for.
 const LONG_WORD: f32 = 14.;
-/// Below this no column goes: the table scrolls.
 const LEAST: f32 = 4.5;
-/// A text wider than this asks for no more room: one very long cell does not take it all, and while a
-/// reply comes the columns soon rest.
 const LONG: f32 = 45.;
-/// Added to a measured width, which may stand on another part of a pixel when it is laid out.
 const SLACK: f32 = 0.15;
 
 /// How wide a text is on one line, and the widest piece of it that no line breaks.
@@ -39,8 +26,8 @@ pub(super) struct TextWidth {
     pub word: f32,
 }
 
-/// A column's width: `basis`, less down to `least` where there is no room, more by its part `grow` of
-/// what is left over.
+/// `basis`, less down to `least` where there is no room, more by its part `grow` of what is left
+/// over.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Column {
     least: f32,
@@ -58,18 +45,15 @@ fn column(texts: impl Iterator<Item = TextWidth>) -> Column {
     Column {
         least: basis.min(LEAST),
         basis,
-        // The short ones take a little, so that a table of only those fills its frame too. Together it
-        // has to be 1 at least, or some room is left over.
         grow: 1. + 50. * (line - basis) + line,
     }
 }
 
-/// The widths of the texts of a table, by their place in it, each with what it was measured from.
+/// Each with the hash of what it was measured from.
 #[derive(Default)]
 struct Measured(Vec<(u64, TextWidth)>);
 
 impl Measured {
-    /// The width of text `i`, measured by `measure` if it is another one than in the last frame.
     fn get(&mut self, i: usize, of: u64, measure: impl FnOnce() -> TextWidth) -> TextWidth {
         if self.0.len() <= i {
             self.0.resize(i + 1, Default::default());
@@ -90,13 +74,12 @@ struct Cell {
 pub(super) struct MdTable {
     id: SharedString,
     size: f32,
-    /// The header, then the rows; each as long as the longest.
     rows: Vec<Vec<Cell>>,
     /// Its last row still comes in.
     growing: bool,
 }
 
-/// `id`: like no other table's of the text. `prose`: a cell of these runs in this text size.
+/// `id`: unlike any other table's of the text.
 pub(super) fn md_table(
     id: SharedString,
     header: &[Vec<Inline>],
@@ -135,8 +118,6 @@ pub(super) fn md_table(
 }
 
 impl MdTable {
-    /// The columns, from every row but one that still comes in: with that they would move at each word
-    /// of it, and so they move once, when it is whole.
     fn columns(&self, window: &mut Window, cx: &mut App) -> Vec<Column> {
         let whole = self.rows.len() - usize::from(self.growing && self.rows.len() > 1);
         let count = self.rows[0].len();
@@ -183,7 +164,6 @@ impl RenderOnce for MdTable {
         });
         let table = div().w_full().min_w(em(least)).children(rows);
         let mut scroller = div().id(self.id).w_full().overflow_x_scroll().child(table);
-        // Else the wheel would go sideways here, and draw the table anew where it cannot.
         scroller.style().restrict_scroll_to_axis = Some(true);
         div()
             .w_full()
@@ -212,10 +192,8 @@ mod tests {
         assert_eq!((long.basis, longer.basis), (SHORT, SHORT));
         assert!(longer.grow > 1.5 * long.grow && long.grow > 50. * short.grow);
         assert!(of(&[]).grow >= 1.);
-        // A long word has its room, up to a point.
         assert_eq!(of(&[(30., 12.)]).basis, 12. + SLACK);
         assert_eq!(of(&[(90., 90.)]).basis, LONG_WORD);
-        // More text than that changes nothing.
         assert_eq!(of(&[(90., 5.)]), of(&[(400., 5.)]));
         let number = of(&[(1., 1.)]);
         assert_eq!((number.least, number.basis), (1. + SLACK, 1. + SLACK));

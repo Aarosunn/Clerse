@@ -20,13 +20,11 @@ async fn deny_ends_turn_gracefully() {
         (req.tool_name.as_str(), req.node_id),
         ("Write", started["assistant_node"]["id"].as_i64().unwrap())
     );
-    // A second client sees it as pending on subscribe.
     let mut c2 = env.client().await;
     let pending = c2
         .call("events.subscribe", json!({"project_id": pid}))
         .await;
     assert_eq!(pending[0]["request_id"], json!(req.request_id));
-    // Mid-wait, node.list shows the tool as pending, linked to the request by tool_use_id.
     let mid = c.nodes(pid).await;
     assert_eq!(perm_of(&mid).outcome, PermissionOutcome::Pending);
     let tid = req.tool_use_id.clone().expect("request names its tool");
@@ -144,7 +142,6 @@ async fn unanswered_request_is_denied_after_timeout() {
     let req = c.control_request().await;
     let (from, to) = req.span().expect("it has a deadline");
     assert!(to - clerse_now() <= 1100);
-    // The request says when it was asked: its whole span is the 1 s timeout (H6's bar).
     assert_eq!((req.requested_at, to - from), (Some(from), 1000));
     let (allowed, reason) = c.resolved().await;
     assert!(!allowed && reason.contains("timed out"), "{reason}");
@@ -198,7 +195,6 @@ async fn allow_always_auto_allows_next_request() {
         ),
         "should not ask again: {ev:?}"
     );
-    // The auto-allowed path publishes the same namespaced id as an asked one.
     let Event::PermissionResolved { request_id, .. } = &ev else {
         unreachable!()
     };
@@ -209,7 +205,6 @@ async fn allow_always_auto_allows_next_request() {
         "node-prefixed id expected, got {request_id}"
     );
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
-    // The auto-allowed call (second turn) is `allowed` on its own node.
     let nodes = c.nodes(pid).await;
     let second = nodes.last().unwrap();
     let p = second.content.tools[0].permission.as_ref().unwrap();
@@ -231,7 +226,6 @@ async fn allow_always_is_never_remembered_for_questions() {
     for _ in 0..2 {
         c.call("turn.send", json!({"node_id": parent, "prompt": "ask me"}))
             .await;
-        // Both turns must prompt: the first answer said allow_always, which must not stick.
         let req = c.control_request().await;
         let mut input = req.input.clone();
         input["answers"] = json!({"Do you prefer red or blue?": "Blue"});
@@ -338,9 +332,6 @@ async fn an_ask_rule_of_the_settings_makes_a_card_for_a_tool_always_allowed() {
     assert_eq!(rules[0]["project_id"], pid);
 }
 
-/// H7b (ADR 0012): an "allow always" answer is a stored rule. Every connection hears the list,
-/// subscribed or not; the rule still answers after a restart; `allow_rule.delete` and
-/// `.restore` change it by id.
 #[tokio::test]
 async fn allow_always_is_kept_across_a_restart_until_it_is_removed() {
     let mut env = Env::new("deny").await;
@@ -418,8 +409,6 @@ async fn allow_always_is_kept_across_a_restart_until_it_is_removed() {
     assert_eq!(unknown.unwrap_err().0, wire_code(ErrorCode::NotFound));
 }
 
-/// H7b: `global/permission_on_timeout = stop` ("Deny and stop") times the request out AND stops
-/// its turn, the CLI never answered; anything but `continue`, `stop` or null is refused.
 #[tokio::test]
 async fn a_timeout_set_to_stop_denies_the_request_and_stops_the_turn() {
     let env = Env::new("deny").await;
@@ -561,7 +550,6 @@ async fn cancel_during_pending_permission_then_new_turn_works() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
-    // Nothing running: no-op.
     assert_eq!(c.call("turn.cancel", json!({})).await, Value::Null);
 
     let started = c
@@ -603,7 +591,6 @@ async fn cancel_during_pending_permission_then_new_turn_works() {
     ));
     assert_eq!(c.call("turn.cancel", json!({})).await, Value::Null);
 
-    // Busy was released before the error event, so a new turn starts at once.
     c.call("turn.send", json!({"node_id": aid, "prompt": "again"}))
         .await;
     let req = c.control_request().await;
@@ -627,7 +614,6 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     .await;
     let mut a = env.client().await;
     let (pid_a, root) = a.setup(&env.proj()).await;
-    // Second client views another project.
     let other = env.dir.path().join("other");
     std::fs::create_dir(&other).unwrap();
     let mut b = env.client().await;
@@ -645,17 +631,14 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     let ours = req.request_id.strip_prefix(&node).expect(&req.request_id);
     assert!(ours.parse::<u64>().is_ok(), "not the CLI's id: {ours}");
 
-    // Mid-turn, mid-block: node.list text is the deltas so far.
     let nodes = a.nodes(pid_a).await;
     assert_eq!(nodes.last().unwrap().content.text, "Hello");
 
-    // subscribe returns pending from other projects.
     let pending = b
         .call("events.subscribe", json!({"project_id": pid_b}))
         .await;
     assert_eq!(pending[0]["request_id"], json!(req.request_id));
 
-    // B answers A's request; both see it resolved.
     b.call(
         "permission.respond",
         json!({"request_id": req.request_id, "decision": "deny"}),
@@ -665,8 +648,6 @@ async fn permission_events_cross_projects_and_node_list_is_live() {
     assert!(!a.resolved().await.0);
 }
 
-/// It missed the card's event, and was told nothing: the turn waited for an answer nobody was
-/// asked for.
 #[tokio::test]
 async fn a_client_that_fell_behind_is_disconnected_and_finds_the_card_when_it_is_back() {
     let pieces: Vec<String> = (0..6000).map(|i| format!("{i:0500}")).collect();
@@ -683,7 +664,6 @@ async fn a_client_that_fell_behind_is_disconnected_and_finds_the_card_when_it_is
     c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
         .await;
     let req = c.control_request().await;
-    // It reads now: what was on its way, and then the end instead of a gap. The last line may be cut.
     let mut got = 0;
     while let Ok(Some(line)) = slow.lines.next_line().await {
         assert!(!line.contains("control_request"), "{line}");
@@ -700,8 +680,7 @@ async fn a_client_that_fell_behind_is_disconnected_and_finds_the_card_when_it_is
 
 #[tokio::test]
 async fn a_request_without_tool_use_id_still_works() {
-    // Synthetic: a can_use_tool line the CLI sent without `tool_use_id` (or for an unknown tool,
-    // as a subagent's would be). Nothing is annotated; the turn still completes.
+    // In no recording: an ask without `tool_use_id`.
     let ask = json!({"type":"control_request","request_id":"r1","request":{
         "subtype":"can_use_tool","tool_name":"Bash","input":{"command":"x"}}})
     .to_string();
@@ -725,8 +704,7 @@ async fn a_request_without_tool_use_id_still_works() {
 
 #[tokio::test]
 async fn a_request_that_arrives_before_its_tool_use_is_still_recorded_on_the_tool() {
-    // Synthetic order: can_use_tool, (answered), then the tool_use and a denied result:
-    // the request found no tool on the node, so no `permission` was ever stored.
+    // In no recording: an ask before the line of its tool call.
     let ask = json!({"type":"control_request","request_id":"r1","request":{
         "subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"x"}}})
     .to_string();
@@ -801,11 +779,9 @@ async fn deny_with_written_reason_reaches_the_cli() {
 
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == aid))
         .await;
-    // Kept with the tool call, so it shows after a restart too.
     let p = perm_of(&c.nodes(pid).await);
     assert_eq!(p.message.as_deref(), Some("use rg instead of grep"));
 
-    // Verify the exact control_response written to fake-claude's stdin carried the custom message.
     let log = env.log();
     let deny_resp: Value = log
         .lines()
@@ -819,8 +795,6 @@ async fn deny_with_written_reason_reaches_the_cli() {
         "use rg instead of grep"
     );
 }
-
-// ---------- inbox ----------
 
 #[tokio::test]
 async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() {
@@ -857,12 +831,9 @@ async fn the_inbox_lists_pending_requests_and_keeps_decisions_across_restarts() 
         (Some("denied"), Some("denied"))
     );
     assert!(d["resolved_at"].as_i64().unwrap() >= t0);
-    // "Decided today": nothing after a later cutoff.
     let later = c.call("inbox.list", json!({"since": i64::MAX})).await;
     assert_eq!(later["decided"], json!([]));
 }
-
-// ---------- permission modes: Auto, Bypass (ADR 0023) ----------
 
 #[tokio::test]
 async fn a_message_says_the_mode_its_turn_ran_in() {
@@ -880,7 +851,6 @@ async fn a_message_says_the_mode_its_turn_ran_in() {
         n.content.permission_mode
     };
     assert_eq!((mode(root), mode(u2)), (Some(Auto), Some(Bypass)));
-    // A turn takes no mode of its own.
     let sent = json!({"node_id": a1, "prompt": "try", "permission_mode": "bypass"});
     let u3 = c.call("turn.send", sent).await["user_node"].clone();
     c.wait_event(|e| matches!(e, Event::Result { .. })).await;
@@ -894,9 +864,7 @@ async fn a_message_says_the_mode_its_turn_ran_in() {
 
 #[tokio::test]
 async fn a_tool_the_cli_ran_without_asking_has_no_permission() {
-    // Real recording `plan.ndjson`: the CLI wrote ~/.claude/plans/... with no
-    // `can_use_tool`. The daemon must record that as it happened: a Write with no permission,
-    // no card, a done turn.
+    // Recorded: the CLI wrote its plan file without a `can_use_tool`.
     let env = Env::new("plan").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -926,8 +894,6 @@ async fn a_tool_the_cli_ran_without_asking_has_no_permission() {
     assert_eq!(write.permission, None, "it never reached the bridge");
 }
 
-/// Bypass reaches the CLI only from `chat.set_mode` on that window: a fresh chat is in Auto, and
-/// no setting sets a mode. Changing the mode evicts the window's parked live process.
 #[tokio::test]
 async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
     let env = Env::new("allow").await;
@@ -938,7 +904,6 @@ async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
         json!({"node_id": root, "mode": "auto"})
     );
 
-    // Global settings or direct window:* writes via `settings.set` cannot set permission mode.
     for (scope, key) in [
         ("global", "permission_mode"),
         (&format!("window:{root}"), "permission_mode"),
@@ -953,14 +918,12 @@ async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
             .unwrap_err();
         assert_eq!(err.0, wire_code(ErrorCode::BadRequest), "{scope}/{key}");
     }
-    // Even arbitrary global settings are ignored for permission mode.
     c.call(
         "settings.set",
         json!({"scope": "global", "key": "default_permission_mode", "value": "bypass"}),
     )
     .await;
 
-    // Two turns share one live process in Auto.
     let a1 = c.turn(root, "first").await;
     assert!(
         env.argv(0).contains("--permission-mode auto"),
@@ -970,7 +933,6 @@ async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
     let a2 = c.turn(a1, "second").await;
     assert_eq!(spawns(&env), 1, "same mode reuses live process");
 
-    // Switching the window to Bypass spawns `--permission-mode bypassPermissions`.
     let set = c
         .call("chat.set_mode", json!({"node_id": a2, "mode": "bypass"}))
         .await;
@@ -995,7 +957,6 @@ async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
         env.argv(1)
     );
 
-    // And back.
     c.call("chat.set_mode", json!({"node_id": a3, "mode": "auto"}))
         .await;
     c.turn(a3, "fourth").await;
@@ -1007,7 +968,6 @@ async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
     c.call("chat.set_mode", json!({"node_id": a3, "mode": "bypass"}))
         .await;
 
-    // A brand-new chat in the same project still starts in Auto.
     let root2 = c.call("branch.create", json!({"project_id": pid})).await["id"]
         .as_i64()
         .unwrap();
@@ -1023,7 +983,6 @@ async fn bypass_reaches_the_cli_only_via_chat_set_mode_for_that_window() {
     );
 }
 
-/// No client can set the mode of an agent's own chat, nor get round that by a branch made in it.
 #[tokio::test]
 async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
     let env = Env::new("allow").await;
@@ -1032,7 +991,6 @@ async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
     let reply = c.turn(root, "start an agent").await;
     c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
         .await;
-    // Nothing writes an agent's own chat yet: this is the one its driver would store.
     let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
     db.execute(
@@ -1053,7 +1011,6 @@ async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
     };
     let first = add(None, "user");
     let said = add(Some(first), "assistant");
-    // A database from before ADR 0031 can hold branches of it; nobody can make one now.
     let branch = add(Some(said), "user");
     let beside = add(None, "user");
     for from in [
@@ -1096,15 +1053,12 @@ async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
     assert_eq!(stored(), before);
 }
 
-/// The mode the turn of message `id` ran in.
 async fn ran_in(c: &mut Client, pid: i64, id: i64) -> clerse_protocol::PermissionMode {
     let nodes = c.nodes(pid).await;
     let n = nodes.iter().find(|n| n.id == id).unwrap();
     n.content.permission_mode.unwrap()
 }
 
-/// A new branch keeps the mode of the chat it is made from (ADR 0023, owner), and from then on the
-/// two are apart. A retry is no branch: it runs in its window.
 #[tokio::test]
 async fn branches_forks_and_btw_branches_keep_their_chats_mode() {
     use clerse_protocol::PermissionMode::{Auto, Bypass};
@@ -1112,13 +1066,11 @@ async fn branches_forks_and_btw_branches_keep_their_chats_mode() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
 
-    // Put the parent chat in Bypass and run two turns: root -> a1 -> u2 -> a2.
     c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
         .await;
     let a1 = c.turn(root, "turn one").await;
     let (u2, a2) = c.turn_with(a1, "turn two", json!({})).await;
 
-    // `branch.create` from the tip, and from an older reply: clients hear of the mode.
     let mut branches = vec![];
     for parent in [a2, a1] {
         let from = json!({"project_id": pid, "parent_id": parent});
@@ -1136,11 +1088,9 @@ async fn branches_forks_and_btw_branches_keep_their_chats_mode() {
         branches.push((b, reply));
     }
 
-    // A direct fork: `turn.send` on `a1`, which `u2` already continues.
     let (fork, _) = c.turn_with(a1, "direct fork", json!({})).await;
     assert_eq!(ran_in(&mut c, pid, fork).await, Bypass);
 
-    // `aside.branch` of a finished btw.
     let aside = c
         .call("aside.ask", json!({"node_id": a1, "prompt": "quick q"}))
         .await["id"]
@@ -1156,7 +1106,6 @@ async fn branches_forks_and_btw_branches_keep_their_chats_mode() {
         json!({"node_id": btw, "mode": "bypass", "bypass_cli": "claude"})
     );
 
-    // A branch's mode is its own: the chat it left stays in Bypass, a retry there too.
     let (b, b_reply) = branches[0];
     c.call("chat.set_mode", json!({"node_id": b, "mode": "auto"}))
         .await;
@@ -1177,7 +1126,6 @@ async fn branches_forks_and_btw_branches_keep_their_chats_mode() {
         assert_eq!(ran_in(&mut c, pid, retry).await, Bypass);
     }
 
-    // A branch of the branch in Auto is in Auto, and so is one beside a chat's first message.
     c.call("chat.set_mode", json!({"node_id": root, "mode": "auto"}))
         .await;
     for from in [
@@ -1198,7 +1146,6 @@ async fn branches_forks_and_btw_branches_keep_their_chats_mode() {
     );
 }
 
-/// `aside.branch` of a btw that failed asks it again as a turn: in its chat's mode too.
 #[tokio::test]
 async fn a_btw_asked_again_as_a_branch_runs_in_its_chats_mode() {
     let env = Env::with_aside("allow", "api_error", "").await;
@@ -1224,9 +1171,6 @@ async fn a_btw_asked_again_as_a_branch_runs_in_its_chats_mode() {
     );
 }
 
-/// A btw asked in a branch that has no reply yet forks a reply of the chat the branch left. Its
-/// own branch still runs in the mode of the window it was asked in, not in that chat's. `answer`:
-/// what the btw's process says, so that it `ends`.
 async fn a_btws_branch_is_in_the_mode_of_where_it_was_asked(answer: &str, ends: NodeStatus) {
     let env = Env::with_aside("allow", answer, "").await;
     let mut c = env.client().await;
@@ -1252,7 +1196,7 @@ async fn a_btws_branch_is_in_the_mode_of_where_it_was_asked(answer: &str, ends: 
         "auto"
     );
     if ends == NodeStatus::Error {
-        c.wait_event(|e| matches!(e, Event::Result { .. })).await; // it is asked again
+        c.wait_event(|e| matches!(e, Event::Result { .. })).await;
         assert_eq!(
             ran_in(&mut c, pid, branch).await,
             clerse_protocol::PermissionMode::Auto
@@ -1270,9 +1214,6 @@ async fn a_failed_btw_is_asked_again_in_the_mode_of_the_window_it_was_asked_in()
     a_btws_branch_is_in_the_mode_of_where_it_was_asked("api_error", NodeStatus::Error).await;
 }
 
-/// In both modes, any `control_request` the CLI sends goes through the permission bridge (never
-/// auto-answered) and carries `req.mode` on both `control_request` events and `inbox.list`
-/// (pending and decided).
 #[tokio::test]
 async fn control_requests_bridge_with_their_turns_mode_in_both_modes() {
     let env = Env::synthetic(&[
@@ -1325,10 +1266,8 @@ async fn control_requests_bridge_with_their_turns_mode_in_both_modes() {
     }
 }
 
-/// The reply names the model the CLI actually answered with (`message.model` / `modelUsage`), NOT
-/// the requested alias or `system:init`'s model (`dev/fixtures/claude/mode_plan.ndjson` requested
-/// `--model haiku` and init echoed `claude-haiku-5-5`, while the CLI answered on
-/// `claude-sonnet-5-5`).
+/// Recorded (`mode_plan`): asked for `haiku`, `init` says `claude-haiku-5-5`, the answer came from
+/// `claude-sonnet-5-5`.
 #[tokio::test]
 async fn a_reply_names_the_model_that_answered_not_the_one_asked_for() {
     let env = Env::new("mode_plan").await;
@@ -1351,8 +1290,6 @@ async fn a_reply_names_the_model_that_answered_not_the_one_asked_for() {
     assert_eq!(asst.content.text, "OK");
 }
 
-/// Replay `dev/fixtures/claude/mode_auto.ndjson` in a new chat, which is in Auto: the CLI runs tools
-/// without prompting, records them on the assistant node, and keeps the actual answering model.
 #[tokio::test]
 async fn auto_mode_fixture_replays_cleanly_without_prompting() {
     let env = Env::new("mode_auto").await;

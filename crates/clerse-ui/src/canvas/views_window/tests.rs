@@ -3,7 +3,6 @@ use crate::canvas::section::Drawn;
 use crate::canvas::section::solve;
 use crate::canvas::section::tests::{W1, drawn, open, with};
 
-/// Windows 1..=n in one stack, window `i` with card `10 * i`; the last one shows.
 fn stacked(n: i64) -> Drawn {
     let o = open(&[], &(1..=n).map(|i| 10 * i).collect::<Vec<_>>());
     let mut s = with(&open(&[], &[])).layout;
@@ -20,8 +19,6 @@ fn tiles(d: &Drawn) -> Vec<SectionTile> {
     solve(&d.layout).tiles.iter().map(|t| t.0).collect()
 }
 
-/// Add > View makes one more window, a tab of the open one used last; its first card takes over
-/// from "opened by hand", so it goes with its cards.
 #[test]
 fn a_window_opened_by_hand_lives_until_its_cards_go() {
     let d = with(&open(&[], &[]));
@@ -37,7 +34,6 @@ fn a_window_opened_by_hand_lives_until_its_cards_go() {
     assert_eq!(tiles(&drawn(&used.layout, &open(&[], &[]))), []);
 }
 
-/// A stack is one tile, the window it shows; another tab takes the tile with its width.
 #[test]
 fn a_stack_shows_one_window() {
     let d = stacked(3);
@@ -53,8 +49,6 @@ fn a_stack_shows_one_window() {
     assert_eq!(frame(&now), frame(&d));
 }
 
-/// The shown tab minimised: the next one shows, else the one before. Back, it is shown again at
-/// its place in the row.
 #[test]
 fn a_minimised_tab_leaves_its_stack_to_a_neighbour() {
     let d = stacked(3);
@@ -75,7 +69,6 @@ fn a_minimised_tab_leaves_its_stack_to_a_neighbour() {
     assert_eq!(back.layout.w, d.layout.w);
 }
 
-/// A tab moves within its row; the tabs of minimised windows keep their place between.
 #[test]
 fn a_tab_takes_another_place_in_the_row() {
     let mut d = stacked(3);
@@ -86,13 +79,11 @@ fn a_tab_takes_another_place_in_the_row() {
     assert_eq!(row(&d), [1, 2, 3]);
 }
 
-/// "Views", "Views 2": the lowest free number, kept as long as the window lives; a name wins.
 #[test]
 fn a_window_keeps_its_number() {
     let d = stacked(3);
     let names = |d: &Drawn| d.layout.windows.iter().map(name).collect::<Vec<_>>();
     assert_eq!(names(&d), ["Views", "Views 2", "Views 3"]);
-    // Window 1 loses its card; the next window takes its number.
     let o = open(&[], &[20, 30]);
     let mut s = drawn(&d.layout, &o).layout;
     let id = add(&mut s, &o);
@@ -102,7 +93,6 @@ fn a_window_keeps_its_number() {
     assert_eq!(id, 4);
 }
 
-/// A new View goes to the window used last, which comes back if it is minimised.
 #[test]
 fn a_new_view_goes_to_the_window_used_last() {
     let d = stacked(2);
@@ -112,13 +102,11 @@ fn a_new_view_goes_to_the_window_used_last() {
     let now = drawn(&s, &open(&[], &[10, 20, 70]));
     assert_eq!(find(&now.layout, 1).unwrap().cards, [10, 70]);
     assert_eq!(tiles(&now), [W1]);
-    // A card that is minimised itself does not open its window.
     let mut o = open(&[], &[10, 20]);
     o.resting = vec![70];
     assert_eq!(tiles(&drawn(&s, &o)), [SectionTile::Views(2)]);
 }
 
-/// Windows without a View are forgotten, the ones used longest ago first.
 #[test]
 fn old_windows_without_a_view_are_forgotten() {
     let mut s = with(&open(&[], &[])).layout;

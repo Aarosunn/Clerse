@@ -1,15 +1,6 @@
-//! One session's messages as neutral events (`drivers/rpc/event.rs`). Pure: no clock, no I/O; the
-//! same messages always give the same events.
-//!
-//! Promises to the caller:
-//! - every [`Event::ToolStart`] gets exactly one [`Event::ToolEnd`], before the turn's
-//!   [`Event::TurnEnd`];
-//! - a call's `input` has what its kind promises (PROTOCOL.md, "ToolKind"), from its title if the
-//!   agent does not say it otherwise;
-//! - an ask is only ever an event; nothing here answers one;
-//! - an ask that does not show all it would allow says so ([`Ask::can_allow`]), and one whose tool
-//!   call changed after it was shown can no longer be allowed ([`Translator::may_allow`]);
-//! - what the agent does while no turn is running is one [`Event::SelfTurn`] and nothing more.
+//! One session's messages as neutral events. Pure. Every [`Event::ToolStart`] gets exactly one
+//! [`Event::ToolEnd`], before the turn's [`Event::TurnEnd`]; what the agent does while no turn is
+//! running is one [`Event::SelfTurn`] and nothing more.
 
 use super::connection::{AskNumber, Message, Said};
 use super::diff::{asked_patches, file_patches};
@@ -35,19 +26,18 @@ pub use clerse_protocol::ToolKind;
 const ENDED_KEPT: usize = 64;
 
 pub struct Translator {
-    /// Turns so far: ACP has no ids for them.
+    /// ACP has no ids for them.
     turns: u64,
     running: bool,
     /// [`Event::SelfTurn`] was said.
     woke: bool,
     open: Vec<Tool>,
     ended: VecDeque<String>,
-    /// The message being streamed, by its id if it has one.
+    /// By its id if it has one.
     text: Option<Option<String>>,
     thought: Option<Option<String>>,
     /// What the last piece belonged to, until something else comes.
     writing: Option<Block>,
-    /// There was a thought in this turn.
     thought_before: bool,
     /// The last message of the turn that a fork can start after.
     message_id: Option<String>,
@@ -63,10 +53,8 @@ enum Block {
     Thought,
 }
 
-/// An unanswered ask.
 struct WaitingAsk {
     number: AskNumber,
-    /// The tool call it is about.
     tool_id: Option<String>,
     /// A yes that is on its way looks at it too.
     may_allow: Arc<AtomicBool>,
@@ -79,7 +67,7 @@ impl WaitingAsk {
     }
 }
 
-/// A tool call, put together from all that was said about it.
+/// Put together from all that was said about it.
 #[derive(Default)]
 struct Tool {
     id: String,
@@ -101,7 +89,6 @@ struct Tool {
 }
 
 impl Translator {
-    /// `settings`: what the session was opened with.
     pub fn new(settings: &Settings) -> Self {
         Self {
             turns: 0,
@@ -121,7 +108,6 @@ impl Translator {
         }
     }
 
-    /// Appends the events of one message to `out`.
     pub fn push(&mut self, said: Said, out: &mut VecDeque<Event>) {
         if said.in_turn && !self.running && !matches!(said.message, Message::AskGone { .. }) {
             self.running = true;
@@ -143,7 +129,7 @@ impl Translator {
         }
     }
 
-    /// May this ask be allowed? `None`: it is not open. Can turn to `false` after the ask was shown.
+    /// `None`: it is not open. Can turn to `false` after the ask was shown.
     pub(super) fn may_allow(&self, ask: AskNumber) -> Option<Arc<AtomicBool>> {
         let ask = self.asks.iter().find(|a| a.number == ask);
         ask.map(|a| a.may_allow.clone())
@@ -162,7 +148,6 @@ impl Translator {
 
     fn update(&mut self, update: Update, out: &mut VecDeque<Event>) {
         match update {
-            // The settings and counts of the session, at any time.
             Update::Commands(commands) => out.push_back(Event::Commands(commands)),
             Update::Mode(mode) => self.mode(Some(mode), out),
             Update::Settings(now) => {
@@ -199,7 +184,7 @@ impl Translator {
         }
     }
 
-    /// Each report counts all of the turn so far, both replies of a steered one too: never the sum.
+    /// Each report counts all of the turn so far: never the sum.
     fn count(&mut self, tokens: Option<Tokens>) {
         let more = |t: &Tokens| self.tokens.is_none_or(|now| now.total < t.total);
         self.tokens = tokens.filter(more).or(self.tokens);
@@ -219,7 +204,6 @@ impl Translator {
         }
     }
 
-    /// The piece of text or thinking before this is whole, or at least a good moment to save.
     fn block_end(&mut self, out: &mut VecDeque<Event>) {
         if self.writing.take().is_some() {
             out.push_back(Event::BlockEnd);
@@ -264,7 +248,6 @@ impl Translator {
         out.push_back(Event::Thinking(chunk.text));
     }
 
-    /// The open call `id`, made if it is new.
     fn open_tool(&mut self, id: &str, out: &mut VecDeque<Event>) -> usize {
         self.block_end(out);
         Self::interrupts(&mut self.text);
@@ -288,13 +271,13 @@ impl Translator {
         let asked = self.asks.iter().any(about);
         let shown = asked.then(|| tool.asked_about());
         tool.apply(change);
-        // The user saw what it was before: that can no longer be allowed.
+        // The user saw what it was before.
         if asked && (tool.unread || shown != Some(tool.asked_about())) {
             let asks = self.asks.iter().filter(|ask| about(ask));
             asks.for_each(WaitingAsk::changed);
         }
-        // A pending call is often announced before the model has written its input. A row cannot
-        // change later, so it waits until there is something to show.
+        // A pending call is often announced before the model has written its input, and a row
+        // cannot change later.
         if status != Status::Pending || tool.has_input() {
             tool.start(out);
         }
@@ -528,7 +511,6 @@ impl Tool {
         }
     }
 
-    /// What the finished call did to files.
     fn changed_files(&self) -> Vec<FilePatch> {
         let change = match self.kind {
             _ if !self.diffs.is_empty() => return file_patches(&self.diffs),
@@ -565,14 +547,13 @@ impl Tool {
         }
     }
 
-    /// A text of its input, under the first of these names it has.
     fn input_text(&self, names: &[&str]) -> Option<&str> {
         (names.iter())
             .find_map(|name| self.input[*name].as_str())
             .filter(|text| !text.is_empty())
     }
 
-    /// Its command, if the input has one under a name we know, or else its title.
+    /// Under a name we know, or else its title.
     fn command(&self) -> &str {
         self.input_text(&["command", "CommandLine", "command_line", "cmd"])
             .unwrap_or(&self.title)
@@ -582,7 +563,7 @@ impl Tool {
         self.input_text(&["cwd", "Cwd", "working_directory"])
     }
 
-    /// The input, with what its kind promises.
+    /// With what its kind promises (PROTOCOL.md, "ToolKind").
     fn shown_input(&self) -> Value {
         let mut input = match &self.input {
             Value::Object(fields) => fields.clone(),
@@ -627,7 +608,7 @@ impl Tool {
         Value::Object(input)
     }
 
-    /// All that an ask about it shows: when this changes, the user has not seen it.
+    /// When this changes, the user has not seen it.
     fn asked_about(&self) -> (AskKind, [String; 2], [Value; 2], Vec<String>) {
         let (what, _) = self.asked();
         let words = [self.title.clone(), self.text.clone()];
@@ -635,7 +616,7 @@ impl Tool {
         (what, words, values, self.paths.clone())
     }
 
-    /// What the user is asked to allow, and whether that shows all of it.
+    /// Also whether that shows all of it.
     fn asked(&self) -> (AskKind, bool) {
         let named = !self.title.trim().is_empty();
         if self.kind == Kind::Execute {

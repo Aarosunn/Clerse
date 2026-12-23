@@ -4,8 +4,6 @@ use gpui::{Modifiers, TestAppContext, px, size};
 
 #[gpui::test]
 fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
-    // Rewritten (H6): the inbox's side card (misc-6) went with the inbox; the main card takes
-    // the width beside the sidebar, which shrinks to its icons at the smallest window.
     let scene = menu_fixtures::load("hub-list").unwrap();
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     for (w, h, sidebar_w) in [
@@ -26,8 +24,6 @@ fn the_sidebar_gives_way_as_the_window_narrows(cx: &mut TestAppContext) {
     }
 }
 
-/// A reason longer than a line wraps, in the empty list and above a full one, and its button is
-/// in the window; one line would be cut off at both ends.
 #[gpui::test]
 fn a_long_reason_wraps(cx: &mut TestAppContext) {
     let height = |cx: &mut TestAppContext, fixture, sel, why: &str| {
@@ -52,7 +48,6 @@ fn a_long_reason_wraps(cx: &mut TestAppContext) {
     }
 }
 
-/// The keyboard's focus on New: its ring ends 4 px outside the button (`.cm-new.kfoc`).
 #[gpui::test]
 fn new_has_a_ring_while_the_keyboard_is_on_it(cx: &mut TestAppContext) {
     let mut scene = menu_fixtures::load("hub-sidebar").unwrap();
@@ -64,7 +59,6 @@ fn new_has_a_ring_while_the_keyboard_is_on_it(cx: &mut TestAppContext) {
     assert_eq!(cx.debug_bounds("focus-ring"), Some(button.dilate(px(4.))));
 }
 
-/// A long collection name ends before its count, which keeps its place at the row's end.
 #[gpui::test]
 fn a_long_collection_name_leaves_its_count_in_the_row(cx: &mut TestAppContext) {
     let mut scene = menu_fixtures::load("hub-sidebar").unwrap();
@@ -72,7 +66,6 @@ fn a_long_collection_name_leaves_its_count_in_the_row(cx: &mut TestAppContext) {
     side.collections.truncate(1);
     side.collections[0].label = "Everything about the move to the new office".into();
     side.collections[0].count = Some(12);
-    // Only the collection has a count, so the selectors name its parts.
     side.nav.clear();
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     cx.simulate_resize(size(px(1600.), px(1000.)));
@@ -83,8 +76,6 @@ fn a_long_collection_name_leaves_its_count_in_the_row(cx: &mut TestAppContext) {
     assert!(count.size.width > px(10.), "both digits: {count:?}");
 }
 
-/// Rewritten (H2b): the header's "+" went (menu.js has none); "New" asks for a new workspace,
-/// "New collection" for the name field, each sidebar row for its own `Click`.
 #[gpui::test]
 fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-sidebar").unwrap();
@@ -95,7 +86,6 @@ fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
     let sink = got.clone();
     cx.update(|_, cx| {
         cx.subscribe(&view, move |_, c: &Click, _| {
-            // A press also tells the list it has the keys when it lands on the card.
             if *c != Click::List {
                 sink.borrow_mut().push(c.clone())
             }
@@ -133,7 +123,6 @@ fn each_sidebar_control_sends_its_own_click(cx: &mut TestAppContext) {
     );
 }
 
-/// H8a: the empty list's "New canvas" asks for the same folder picker as the sidebar's New.
 #[gpui::test]
 fn the_empty_lists_new_canvas_button_is_new(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-list-empty").unwrap();
@@ -154,12 +143,8 @@ fn the_empty_lists_new_canvas_button_is_new(cx: &mut TestAppContext) {
     assert!(got.borrow().contains(&Click::New), "{:?}", got.borrow());
 }
 
-/// The sidebar's measures, at 1600 x 1000: rows 38 tall (their pill 36), New 118 x 44 (icons
-/// 48 x 48), the sidebar 240 or 64, the daemon card its full width. Icons stand where the canvas
-/// rail's buttons do (menu.css `.ic`): New 58 down, the rows 9 and the daemon card 8.5 lower.
 #[gpui::test]
 fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
-    // Rows: Recent, Archive, the last collection, New collection, Waiting, Canvas.
     const LABELS: [&str; 6] = [
         "menu-nav-0",
         "menu-nav-1",
@@ -176,10 +161,6 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
         "menu-icon-waiting",
         "menu-icon-canvas",
     ];
-    // The daemon card: labels the sidebar's full width; icons inside its 12 px padding (menu.css
-    // `.ic .cm-daemon` margin 0), 14 + 2 + 13 + 14 tall with its rule, 20 off the foot (drawn
-    // 8.5 lower). The search bar: centred between the sidebar and the 67 px controls, 8 px clear
-    // of each (`.cm-sw`).
     for (fixture, w, new, recent_y, rows, (daemon_x, daemon_w), daemon_foot, search_x, lift) in [
         (
             "hub-sidebar",
@@ -230,11 +211,9 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
         for row in rows {
             assert_eq!(b(row).size.height, px(38.), "{row}");
         }
-        // Recent starts under New, Archive right under it.
         let (recent, archive) = (b(rows[0]), b(rows[1]));
         assert_eq!(recent.origin.y, px(recent_y), "{fixture}");
         assert_eq!(archive.origin.y, recent.origin.y + px(38.), "{fixture}");
-        // The pinned rows sit on the daemon card.
         assert_eq!(
             b(rows[5]).origin.y + px(38.),
             daemon.origin.y + px(lift),
@@ -243,7 +222,6 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
     }
 }
 
-/// A wheel over `at`, `by` px down the content.
 fn wheel(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, by: f32) {
     cx.simulate_event(gpui::ScrollWheelEvent {
         position: at,
@@ -253,14 +231,12 @@ fn wheel(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, by: f3
     cx.run_until_parked();
 }
 
-/// The frame the list asked for after it moved itself (the test window draws none on its own).
 fn next_frame(cx: &mut gpui::VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
 }
 
-/// A settings page taller than the sheet scrolls to its end; the footer stays put.
 #[gpui::test]
 fn a_wheel_moves_a_cost_page_taller_than_the_sheet(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-cost").unwrap();
@@ -282,8 +258,6 @@ fn a_wheel_moves_a_cost_page_taller_than_the_sheet(cx: &mut TestAppContext) {
     assert_eq!(b(cx, "settings-keys"), keys);
 }
 
-/// A list taller than the card scrolls: the wheel moves it, and a cursor that walks past the edge
-/// brings its row into view.
 #[gpui::test]
 fn a_long_canvas_list_scrolls_and_follows_the_cursor(cx: &mut TestAppContext) {
     let (_, cx) = open_menu_with(cx, 16);
@@ -320,12 +294,10 @@ use clerse_protocol::{Call, Project};
 use gpui::Entity;
 use serde_json::json;
 
-/// A connected model with two workspaces, the menu open.
 fn open_menu(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::VisualTestContext) {
     open_menu_with(cx, 2)
 }
 
-/// [`open_menu`] with `n` workspaces.
 fn open_menu_with(
     cx: &mut TestAppContext,
     n: i64,
@@ -383,8 +355,6 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
     let sent = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
         wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox))
     };
-    // Rewritten (H4a): `d d` archives the marked canvases, else the cursor's, in one
-    // `project.update_many`, labelled with the count.
     let state = |s| Call::ProjectUpdateMany {
         updates: vec![clerse_protocol::ProjectPatch {
             project_id: 2,
@@ -392,7 +362,6 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
             state: Some(s),
         }],
     };
-    // Rows newest first: beta (2) has the cursor.
     cx.simulate_keystrokes("d d");
     assert_eq!(sent(&wb, cx), [state(clerse_protocol::ItemState::Archived)]);
     cx.simulate_keystrokes("u");
@@ -406,7 +375,6 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
             .map(str::to_string)
     });
     assert_eq!(toast.as_deref(), Some("Undid: archive 1 canvas"));
-    // The toast floats over the Hub (menu.css `.cm-toast`): centred, 62 px up from its foot.
     cx.run_until_parked();
     let at = cx.debug_bounds("menu-toast").expect("toast drawn");
     let win = cx.update(|w, _| w.viewport_size());
@@ -417,8 +385,6 @@ fn dd_archives_the_cursor_workspace_and_u_ctrl_r_undo_and_redo_it(cx: &mut TestA
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Menu);
 }
 
-/// H4a wiring: the space bar reaches the list as its mark key, and the status line draws the
-/// counts after the position (menu.js `status`), "1 marked" then "1 cut".
 #[gpui::test]
 fn space_marks_and_x_cuts_and_the_status_line_draws_the_counts(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -437,8 +403,6 @@ fn space_marks_and_x_cuts_and_the_status_line_draws_the_counts(cx: &mut TestAppC
     assert!(sent(&wb, cx).is_empty(), "nothing moves before p");
 }
 
-/// Press on the element `from`, pull it to the element `to` in steps (the pointer is `at` the
-/// last one), and release there unless `held`.
 fn drag(cx: &mut gpui::VisualTestContext, from: &'static str, to: &'static str, release: bool) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -456,9 +420,6 @@ fn drag(cx: &mut gpui::VisualTestContext, from: &'static str, to: &'static str, 
     cx.run_until_parked();
 }
 
-/// H4b wiring: a row pulled onto a sidebar collection and released sends the one move (the
-/// pointer's whole path is the view's: the rows' drag, the collection's drop); released on
-/// Recent, which is no drop target, it sends nothing.
 #[gpui::test]
 fn a_row_dragged_onto_a_collection_sends_one_move_and_onto_recent_none(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -470,10 +431,8 @@ fn a_row_dragged_onto_a_collection_sends_one_move_and_onto_recent_none(cx: &mut 
     drag(cx, "ws-row-0", "menu-nav-0", true);
     assert!(sent(&wb, cx).is_empty());
     drag(cx, "ws-row-0", "menu-collection-1", true);
-    // A drag never opens the canvas nor moves the cursor.
     assert_eq!(cursor(&wb, cx), before);
     assert_eq!(before.0, View::Menu);
-    // Rows newest first: beta (2) is row 0. Work is collection 2.
     assert_eq!(
         sent(&wb, cx),
         [Call::ProjectUpdateMany {
@@ -496,9 +455,6 @@ fn a_row_dragged_onto_a_collection_sends_one_move_and_onto_recent_none(cx: &mut 
     );
 }
 
-/// The collection under a dragged row lights up, and only a collection does; the light goes
-/// when the drag ends, however it ends. A press that stays under the drag threshold is still
-/// the row's click.
 #[gpui::test]
 fn a_dragged_row_lights_the_collection_under_it_until_the_drag_ends(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -529,9 +485,6 @@ fn a_dragged_row_lights_the_collection_under_it_until_the_drag_ends(cx: &mut Tes
     );
 }
 
-/// The collapsed sidebar has two drop elements per collection, its icon row and (while shown)
-/// its bulge, and both report every drag move. Each one's "not over" takes back only its own
-/// "over", whichever order they report in.
 #[gpui::test]
 fn the_icon_row_and_its_bulge_do_not_clear_each_others_light(cx: &mut TestAppContext) {
     let (view, cx) =
@@ -548,14 +501,11 @@ fn the_icon_row_and_its_bulge_do_not_clear_each_others_light(cx: &mut TestAppCon
     assert_eq!(report(cx, false, false), None);
 }
 
-/// The collapsed sidebar's collection icons are drop targets too: lit under the pointer, a drop
-/// there sends the move; its Recent icon takes nothing.
 #[gpui::test]
 fn a_row_dragged_onto_a_collection_icon_lights_it_and_drops_there(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     collections(&wb, cx, &["Inbox", "Work"]);
     cx.simulate_keystrokes("[");
-    // The collapse's slide wrapper leaves the tree when it ends: let it, as the bulge test does.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(450));
     let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
@@ -578,8 +528,6 @@ fn a_row_dragged_onto_a_collection_icon_lights_it_and_drops_there(cx: &mut TestA
     );
 }
 
-/// The ghost hangs off the pointer's lower right, whatever part of the row was grabbed, so it
-/// never covers the collection under the pointer.
 #[gpui::test]
 fn the_drag_ghost_sits_beside_the_pointer(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -595,8 +543,6 @@ fn the_drag_ghost_sits_beside_the_pointer(cx: &mut TestAppContext) {
     );
 }
 
-/// A press that moves a pixel and lets go is the row's click, not a drag: it puts the cursor
-/// there and sends nothing.
 #[gpui::test]
 fn a_press_that_barely_moves_is_a_click_not_a_drag(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -618,13 +564,9 @@ fn a_press_that_barely_moves_is_a_click_not_a_drag(cx: &mut TestAppContext) {
     assert!(sent(&wb, cx).is_empty());
 }
 
-/// Rewritten (H3): the column names no longer sort (that half went with the sort). A click on a
-/// row puts the cursor there and sends nothing; a click on the cursor row opens it. The day
-/// headers between rows are not rows: row 1 sits under "Earlier", after "Today" and row 0.
 #[gpui::test]
 fn a_click_moves_the_cursor_then_opens_across_the_day_headers(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
-    // alpha was active just now (Today); beta keeps its 1970 add time (Earlier).
     wb.update(cx, |t, _| {
         t.live_mut().unwrap().model.projects[0].created_at = crate::chat::live::unix_ms()
     });
@@ -646,8 +588,6 @@ fn a_click_moves_the_cursor_then_opens_across_the_day_headers(cx: &mut TestAppCo
     assert_eq!(wb.read_with(cx, |t, _| t.view()), View::Canvas);
 }
 
-/// The list's measures, as drawn: the column names' band 36 px, a day header 38, a row 40,
-/// and a status pill 20 (the list at 1600 x 1000).
 #[gpui::test]
 fn the_list_draws_its_head_headers_rows_and_pills_at_their_heights(cx: &mut TestAppContext) {
     let mut sc = menu_fixtures::load("hub-list").unwrap();
@@ -664,7 +604,6 @@ fn the_list_draws_its_head_headers_rows_and_pills_at_their_heights(cx: &mut Test
     assert_eq!(h(cx, "ws-pill"), px(20.));
 }
 
-/// Rewritten (H2b): the key is `[` (menu.js), not `b`.
 #[gpui::test]
 fn bracket_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -681,8 +620,6 @@ fn bracket_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut
     cx.simulate_keystrokes("[");
     assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
     assert!(saved());
-    // The chevron sits past the icon column and expands it again. (The brand block slides
-    // with the sidebar: let it land first.)
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(400));
     cx.update(|w, _| w.refresh());
@@ -698,8 +635,6 @@ fn bracket_and_the_chevron_collapse_the_sidebar_and_the_choice_is_saved(cx: &mut
 fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     cx.simulate_keystrokes("[");
-    // Let the slide end first: its wrapper leaving the tree resets the bulge's hover state,
-    // which made this test flaky.
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(450));
     cx.run_until_parked();
@@ -708,31 +643,24 @@ fn hovering_a_collapsed_row_opens_its_bulge_and_leaving_closes_it(cx: &mut TestA
     cx.simulate_mouse_move(row, None, Modifiers::default());
     bulge_out(cx);
     let b = cx.debug_bounds("menu-bulge").expect("bulge open");
-    // Its body starts at the sidebar's right edge (after the 12 px lead) and is 52 px tall
-    // plus the two fillets.
     assert_eq!(b.origin.x + px(BULGE_LEAD), px(fit::SIDEBAR_ICONS_W));
     assert_eq!(b.size.height, px(BULGE_H + 2. * BULGE_FILLET));
-    // The pointer can walk from the icon onto the bulge without it closing.
     let onto = gpui::point(px(fit::SIDEBAR_ICONS_W + 20.), row.y);
     cx.simulate_mouse_move(onto, None, Modifiers::default());
     cx.run_until_parked();
-    // (`debug_bounds` keeps the last drawn box, so it cannot show the bulge is still there:
-    // ask the view whose row is open.)
+    // `debug_bounds` keeps the last drawn box: ask the view.
     let hot = |wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext| {
         wb.read_with(cx, |t, cx| {
             t.menu_view.as_ref().unwrap().read(cx).side_hot()
         })
     };
     assert_eq!(hot(&wb, cx), Some(SideItem::Nav(1)));
-    // Out over the main card: closed.
     let away = gpui::point(px(700.), px(500.));
     cx.simulate_mouse_move(away, None, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(hot(&wb, cx), None);
 }
 
-/// Waiting opened from its row's label, the pointer then moved onto the sheet: closed, no label
-/// is left out.
 #[gpui::test]
 fn the_label_that_opened_waiting_is_gone_when_it_closes(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -759,9 +687,6 @@ fn the_label_that_opened_waiting_is_gone_when_it_closes(cx: &mut TestAppContext)
     assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
 }
 
-/// Hfix (menu.css 369: an open sheet covers the icon sidebar): the hover label is deferred, so
-/// it would paint and take clicks above the `?` sheet's dim. With the sheet up it is not drawn,
-/// though the keyboard's focus keeps a row open.
 #[gpui::test]
 fn no_bulge_shows_over_the_keys_sheet(cx: &mut TestAppContext) {
     let (_wb, cx) = open_menu(cx);
@@ -782,8 +707,6 @@ fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut Test
         .advance_clock(std::time::Duration::from_millis(450));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // Any later redraw (reopen, a resize that un-draws the animated element) draws the settled
-    // layout at once, not from 240 again.
     cx.simulate_resize(size(px(1600.), px(900.)));
     cx.simulate_keystrokes("tab tab");
     cx.run_until_parked();
@@ -799,7 +722,6 @@ fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut Test
         px(fit::SIDEBAR_ICONS_W),
         "resized across 960"
     );
-    // A hot row left over from before the menu closed is dropped, wherever the pointer is.
     let row = cx.debug_bounds("menu-icon-nav-1").expect("row").center();
     cx.simulate_mouse_move(row, None, Modifiers::default());
     let view = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
@@ -813,20 +735,15 @@ fn a_finished_slide_does_not_replay_and_a_stale_hot_row_is_dropped(cx: &mut Test
     assert_eq!(view.read_with(cx, |v, _| v.side_hot()), None);
 }
 
-/// Rewritten (H2b): the sidebar's rows below the nav are collections (a click shows one), not
-/// workspaces (a click opened one); the bulge still must not pass the click to the table.
 #[gpui::test]
 fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
     collections(&wb, cx, &["Inbox", "Work"]);
     cx.simulate_keystrokes("[");
-    // Let the collapse slide end first (its wrapper leaves the tree when it does, which
-    // would swallow a click that straddles it).
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(450));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // Every Click the menu emits, to check the bulge's click is the only one.
     let got = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
     let sink = got.clone();
     let menu = wb.read_with(cx, |t, _| t.menu_view.clone().unwrap());
@@ -845,14 +762,10 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
         cx.run_until_parked();
         bulge_out(cx);
         let b = cx.debug_bounds("menu-bulge").expect("bulge open");
-        // Over the bulge's body, to the right of the label's start: inside the main card,
-        // where the workspace table's rows are.
         let on = gpui::point(b.origin.x + px(BULGE_LEAD + 30.), b.center().y + px(15.));
         got.borrow_mut().clear();
         cx.simulate_click(on, Modifiers::default());
         cx.run_until_parked();
-        // Only the sidebar row's click: had it fallen through to the card beneath, a
-        // `Click::List` (and maybe a `Click::Row`) would come with it.
         assert_eq!(*got.borrow(), [Click::Collection(row)], "row {row}");
         assert_eq!(
             status(&wb, cx).location,
@@ -862,9 +775,7 @@ fn a_click_on_the_bulge_does_not_also_click_the_table_row_under_it(cx: &mut Test
     }
 }
 
-/// Let a motion of `ms` finish and draw its end.
 fn settle(cx: &mut gpui::VisualTestContext, ms: u64) {
-    // A frame first: a transition starts when its new state is first drawn.
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     cx.executor()
@@ -873,12 +784,10 @@ fn settle(cx: &mut gpui::VisualTestContext, ms: u64) {
     cx.run_until_parked();
 }
 
-/// Let the bulge finish sliding out.
 fn bulge_out(cx: &mut gpui::VisualTestContext) {
     settle(cx, clerse_theme::motion::BULGE_OUT.ms);
 }
 
-/// `names` as the daemon's collection list (the Inbox first).
 fn collections(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext, names: &[&str]) {
     wb.update(cx, |t, cx| {
         t.live_mut().unwrap().model.collections = names
@@ -922,7 +831,6 @@ fn new_collection_opens_the_name_field_and_enter_adds_it(cx: &mut TestAppContext
         cx.debug_bounds("menu-name-field").is_some(),
         "the field is open"
     );
-    // Keys are its text, `[` and `d` too; Enter adds the name.
     cx.simulate_keystrokes("w o r k [ d backspace backspace enter");
     assert_eq!(
         sent(&wb, cx),
@@ -932,7 +840,6 @@ fn new_collection_opens_the_name_field_and_enter_adds_it(cx: &mut TestAppContext
     );
     let sb = menu_scene(&wb, cx).screen.unwrap().shell.sidebar;
     assert_eq!((sb.name_field, sb.collapsed), (None, false));
-    // A press anywhere else closes a field that is open, nothing added.
     click_on(cx, "menu-add-collection");
     cx.simulate_keystrokes("x");
     click_on(cx, "menu-main-card");
@@ -941,9 +848,6 @@ fn new_collection_opens_the_name_field_and_enter_adds_it(cx: &mut TestAppContext
     assert!(sent(&wb, cx).is_empty());
 }
 
-/// H2b review: a closing name field slides back up over the sidebar's time (`.cm-slide`
-/// reversed) with what was typed, timed from its first draw, then leaves the tree.
-/// Read from the view's state: the test window's debug bounds can lag a frame behind under load.
 #[gpui::test]
 fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -954,7 +858,6 @@ fn the_name_field_slides_back_up_when_it_closes(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
-    // It slides with what was typed; its time started when a frame drew it.
     let (typed, drawn) = view.read_with(cx, |v, _| {
         let c = v.field_closing.as_ref().unwrap();
         (c.0.clone(), c.2.is_some())
@@ -994,12 +897,10 @@ fn ctrl_h_focuses_the_sidebar_and_a_pointer_move_hides_the_mark(cx: &mut TestApp
     };
     cx.simulate_keystrokes("ctrl-h j j j");
     assert_eq!(focus(&wb, cx), Some(SideItem::Collection(1)));
-    // `< <` on Work would move it before the Inbox: refused, nothing sent. `d d` deletes it.
     cx.simulate_keystrokes("< <");
     assert!(sent(&wb, cx).is_empty());
     cx.simulate_keystrokes("d d");
     assert_eq!(sent(&wb, cx), [Call::CollectionDelete { collection_id: 2 }]);
-    // A real pointer move hides the mark; the keys stay with the sidebar, and come back on a key.
     cx.simulate_mouse_move(gpui::point(px(700.), px(400.)), None, Modifiers::default());
     cx.simulate_mouse_move(gpui::point(px(720.), px(410.)), None, Modifiers::default());
     cx.run_until_parked();
@@ -1025,15 +926,12 @@ fn a_narrow_window_shows_icons_until_the_sidebar_is_opened_there(cx: &mut TestAp
     assert_eq!(width(cx), px(fit::SIDEBAR_ICONS_W));
 }
 
-/// menu.css `.cm-sheet`: 1120 x 848 at 1600 x 1000 with its section list 236 wide; a window under
-/// 948 px wide shrinks the list to 172 instead of hiding it; the Daemon card's rows are 68 high.
 #[gpui::test]
 fn the_settings_sheet_keeps_its_size_and_shrinks_its_section_list(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-daemon").unwrap();
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     for (w, h, sheet_w, sheet_h, nav_w) in [
         (1600., 1000., 1120., 848., 236.),
-        // The list shrinks when the sheet is under 900 wide: a window under 948.
         (948., 700., 900., 592., 236.),
         (947., 700., 899., 592., 172.),
         (900., 700., 852., 592., 172.),
@@ -1065,7 +963,6 @@ fn the_settings_sheet_keeps_its_size_and_shrinks_its_section_list(cx: &mut TestA
     }
 }
 
-/// A press on a section row and on the footer's `? keys` each send their own `Click`.
 #[gpui::test]
 fn the_settings_nav_and_footer_send_their_clicks(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-daemon").unwrap();
@@ -1095,7 +992,6 @@ fn the_settings_nav_and_footer_send_their_clicks(cx: &mut TestAppContext) {
     );
 }
 
-/// A press on the keys sheet's dim shows or hides it again; a press on its panel does nothing.
 #[gpui::test]
 fn the_keys_sheet_closes_on_its_dim_and_not_on_its_panel(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-keys").unwrap();
@@ -1114,13 +1010,11 @@ fn the_keys_sheet_closes_on_its_dim_and_not_on_its_panel(cx: &mut TestAppContext
     cx.simulate_click(at, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(*got.borrow(), []);
-    // Top left of the window: the dim, over the sheet and the Hub.
     cx.simulate_click(gpui::point(px(300.), px(120.)), Modifiers::default());
     cx.run_until_parked();
     assert_eq!(*got.borrow(), [Click::SheetKeys]);
 }
 
-/// The clicks a view sends, from `subscribe`.
 fn clicks_of(
     view: &gpui::Entity<MenuView>,
     cx: &mut gpui::VisualTestContext,
@@ -1136,9 +1030,6 @@ fn clicks_of(
     got
 }
 
-/// H7b (menu.css 383-415): the card's rows are 68 high and the always-allowed tools 52; a press
-/// on the choice's button puts the keys on its row and opens it, a press on a rule's `x` puts
-/// them on that rule and removes it.
 #[gpui::test]
 fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-permissions").unwrap();
@@ -1154,7 +1045,6 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     ] {
         assert_eq!(cx.debug_bounds(sel).expect(sel).size.height, px(h), "{sel}");
     }
-    // Three rules and the two borders: no scroll yet.
     let card = cx.debug_bounds("settings-rules").expect("rules");
     assert_eq!(card.size.height, px(3. * 52. + 2.));
     let got = clicks_of(&view, cx);
@@ -1185,8 +1075,6 @@ fn the_permissions_page_rows_send_their_clicks(cx: &mut TestAppContext) {
     assert!(last.right() < row.right(), "{last:?} in {row:?}");
 }
 
-/// The open choice: a press on an option picks it and nothing under the menu hears it; a press
-/// outside it closes it and reaches nothing else.
 #[gpui::test]
 fn the_open_choice_picks_on_a_press_and_closes_on_one_outside(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-dropdown").unwrap();
@@ -1195,7 +1083,6 @@ fn the_open_choice_picks_on_a_press_and_closes_on_one_outside(cx: &mut TestAppCo
     cx.run_until_parked();
     let menu = cx.debug_bounds("choice-option-1").expect("option");
     let button = cx.debug_bounds("settings-when-button").expect("button");
-    // `.ddm`: right edges aligned, 40 below the button's top, 300 wide less its 6 px padding.
     assert_eq!(menu.size.width, px(300. - 2. - 12.));
     assert_eq!(
         menu.origin.x + menu.size.width,
@@ -1209,7 +1096,6 @@ fn the_open_choice_picks_on_a_press_and_closes_on_one_outside(cx: &mut TestAppCo
     assert_eq!(*got.borrow(), [Click::WhenPick(1), Click::Dismiss]);
 }
 
-/// No always-allowed tool: the card says how one is added.
 #[gpui::test]
 fn the_permissions_page_without_rules_says_nothing_yet(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-norules").unwrap();
@@ -1220,7 +1106,6 @@ fn the_permissions_page_without_rules_says_nothing_yet(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("settings-rule-3").is_none());
 }
 
-/// The last rule removed: its row folds shut, then the card says how one is added.
 #[gpui::test]
 fn the_card_of_the_last_removed_rule_says_nothing_yet(cx: &mut TestAppContext) {
     let mut scene = menu_fixtures::load("hub-settings-permissions").unwrap();
@@ -1249,8 +1134,6 @@ fn the_card_of_the_last_removed_rule_says_nothing_yet(cx: &mut TestAppContext) {
     assert_eq!(card.size.height, says.size.height + px(2.));
 }
 
-/// P10 (menu.css 241-246): the other agents' pill is on the cursor row alone, right of the name:
-/// one 13 px mark padded 8 and 3.
 #[gpui::test]
 fn only_the_cursor_row_shows_the_other_agents(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-list-agents").unwrap();
@@ -1260,16 +1143,12 @@ fn only_the_cursor_row_shows_the_other_agents(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     cx.simulate_resize(size(px(1600.), px(1000.)));
     cx.run_until_parked();
-    // Bounds are kept by name and row 1 is drawn after row 0: a pill of its own would be found.
     let pill = cx.debug_bounds("agents-pill").expect("pill");
     let row = cx.debug_bounds("ws-row-0").expect("row");
     assert_eq!(pill.size, size(px(29.), px(19.)));
     assert!(row.contains(&pill.origin) && row.contains(&pill.bottom_right()));
 }
 
-/// H7c, P10 (menu.css 416-437): an account's header is 32 high, its window rows 44, its bars
-/// 160x6; clicking a header sends its account's `Click::UsageFold`; folded hides that card and
-/// shows its summary; an account without a report shows the empty notice.
 #[gpui::test]
 fn the_usage_page_measures_and_clicks_match_the_spec(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-usage-accounts").unwrap();
@@ -1314,9 +1193,6 @@ fn the_usage_page_measures_and_clicks_match_the_spec(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("settings-usage-updated-1").is_none());
 }
 
-/// D4: a double click on an account's name asks for its field and leaves the fold as it was; the
-/// row under the accounts and an idle field of its form send their clicks, a press away from the
-/// name's field ends it.
 #[gpui::test]
 fn an_accounts_name_and_the_add_row_take_clicks(cx: &mut TestAppContext) {
     let open = |name: &str, cx: &mut TestAppContext| {
@@ -1364,9 +1240,6 @@ fn an_accounts_name_and_the_add_row_take_clicks(cx: &mut TestAppContext) {
     assert_eq!(got.borrow()[0], Click::FieldAway);
 }
 
-/// H7d (menu.css 438-501): Cost plot is 236 high, table rows 56 high; clicking a segmented pill
-/// emits `Click::CostBy`; moving the pointer over the plot shows the floating tooltip and leaving
-/// hides it; empty state renders the empty notice.
 #[gpui::test]
 fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAppContext) {
     let scene = menu_fixtures::load("hub-settings-cost").unwrap();
@@ -1385,7 +1258,6 @@ fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAp
     );
     assert!(cx.debug_bounds("settings-cost-tip").is_none());
 
-    // Hovering inside the plot opens the day tooltip; moving away closes it.
     cx.simulate_mouse_move(plot.center(), None, Modifiers::default());
     cx.run_until_parked();
     let tip = cx.debug_bounds("settings-cost-tip").expect("hover tip");
@@ -1393,10 +1265,9 @@ fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAp
 
     cx.simulate_mouse_move(gpui::point(px(10.), px(10.)), None, Modifiers::default());
     cx.run_until_parked();
-    // It fades out over its last day, so ask the view: `debug_bounds` keeps the last drawn box.
+    // It fades out over its last day, and `debug_bounds` keeps the last drawn box: ask the view.
     assert_eq!(view.read_with(cx, |v, _| v.local.cost_hover), None);
 
-    // Clicking the Section and Model pills emits Click::CostBy.
     let got = clicks_of(&view, cx);
     for (sel, want) in [
         ("settings-cost-by-1", Click::CostBy(CostBy::Section)),
@@ -1415,7 +1286,6 @@ fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAp
     assert!(cx.debug_bounds("settings-cost-empty").is_some());
     assert!(cx.debug_bounds("settings-cost-plot").is_none());
 
-    // Tokens and no price: a chart of money would be flat.
     let tokens = menu_fixtures::load("hub-settings-cost-tokens").unwrap();
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(tokens));
     cx.simulate_resize(size(px(1600.), px(1000.)));
@@ -1431,10 +1301,6 @@ fn the_cost_page_measures_pills_and_hover_tooltip_match_the_spec(cx: &mut TestAp
     assert_eq!(shown, [true, true, true, false, false]);
 }
 
-// ---- Waiting (H6): wiring and geometry; its behaviour is in hub::live::tests::waiting ----------
-
-/// The menu with two requests waiting on the real clock (the bar reads it): a command asked
-/// 30 s ago with 30 s left, then a 12-line script with 90 s left. Waiting opened from its row.
 fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::VisualTestContext) {
     let (wb, cx) = open_menu(cx);
     let now = crate::chat::live::unix_ms();
@@ -1479,7 +1345,6 @@ fn open_waiting(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut gpui::Visua
     (wb, cx)
 }
 
-/// The open row: the scene's body and the drawn sheet's width.
 fn open_row(wb: &Entity<Workbench>, cx: &mut gpui::VisualTestContext) -> (WaitOpen, f32) {
     let Some(Overlay::Waiting(w)) = menu_scene(wb, cx).overlay else {
         panic!("Waiting is not up")
@@ -1501,15 +1366,12 @@ fn laid(cx: &mut gpui::VisualTestContext, o: &WaitOpen, sheet_w: f32) -> waiting
 fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
     let opened = std::time::Instant::now();
     let (_, cx) = open_waiting(cx);
-    // The sheet grows to its width as it pops in.
     settle(cx, clerse_theme::motion::WAIT_IN.ms);
     let sheet = cx.debug_bounds("wait-sheet").expect("sheet drawn");
     let win = cx.update(|w, _| w.viewport_size());
     assert_eq!(sheet.size.width, px(waiting::width(f32::from(win.width))));
     let track = cx.debug_bounds("wait-bar").expect("track");
     assert_eq!(track.size.width, sheet.size.width - px(2.));
-    // Half the span left: half the track, less what drained since (1/60 of it a second, by the real
-    // clock: a busy machine needs seconds to get here).
     let fill = f32::from(cx.debug_bounds("wait-bar-fill").expect("fill").size.width);
     let share = fill / f32::from(track.size.width);
     let least = 0.5 - opened.elapsed().as_secs_f32() / 60. - 0.013;
@@ -1519,7 +1381,6 @@ fn the_bar_is_drawn_its_share_of_the_sheet_wide(cx: &mut TestAppContext) {
     );
 }
 
-/// menu.css `.ch`: the buttons 28 tall, 8 apart; "open thread" at the row's right end.
 #[gpui::test]
 fn the_open_rows_buttons_sit_eight_apart(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
@@ -1530,8 +1391,6 @@ fn the_open_rows_buttons_sit_eight_apart(cx: &mut TestAppContext) {
     let (y, a) = (b(cx, "y"), b(cx, "a"));
     assert_eq!(y.size.height, px(28.));
     assert_eq!(a.origin.x - (y.origin.x + y.size.width), px(8.));
-    // "open thread" ends 10 px past the body's 20 px padding (its own `margin-right: -10px`),
-    // like "? keys" in the header ends at the padding.
     let sheet = cx.debug_bounds("wait-sheet").expect("sheet");
     let inner = sheet.origin.x + sheet.size.width - px(1. + 20.);
     let open = b(cx, "↵");
@@ -1547,7 +1406,6 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
         cx.run_until_parked();
         f32::from(cx.debug_bounds("wait-open").expect("open row").size.height)
     };
-    // One short command: no cap, no "show more".
     let (o, w) = open_row(&wb, cx);
     assert!(!laid(cx, &o, w).long());
     assert!(
@@ -1556,8 +1414,6 @@ fn the_open_row_is_as_tall_as_its_parts_capped_until_e(cx: &mut TestAppContext) 
         h(cx),
         waiting::open_h(&o, &laid(cx, &o, w), true)
     );
-    // The script is capped at seven rows with its footer; e opens all twelve.
-    // Wait out the 380 ms open-in-place animation before checking the settled height.
     cx.simulate_keystrokes("j");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(
@@ -1675,8 +1531,6 @@ fn the_rows_of_a_long_command_go_by_its_drawn_width(cx: &mut TestAppContext) {
     assert_eq!(f32::from(pre.size.height), rows * WAIT_CODE_LINE + 20.);
 }
 
-/// menu.css `.full.cap pre::after`: the fade covers the capped box's last 40 px, down to the
-/// "Show all" line, with no bare strip between.
 #[gpui::test]
 fn the_capped_codes_fade_ends_where_show_all_begins(cx: &mut TestAppContext) {
     let (_, cx) = open_waiting(cx);
@@ -1696,7 +1550,6 @@ fn the_capped_codes_fade_ends_where_show_all_begins(cx: &mut TestAppContext) {
     assert_eq!(more.size.height, px(32.));
 }
 
-/// menu.js 531: only a click on the scrim closes the keys sheet, not one on its panel.
 #[gpui::test]
 fn a_click_inside_the_keys_panel_keeps_it_up(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
@@ -1713,7 +1566,6 @@ fn a_click_inside_the_keys_panel_keeps_it_up(cx: &mut TestAppContext) {
     assert!(keys_up(&wb, cx));
     click_on(cx, "keys-panel");
     assert!(keys_up(&wb, cx), "a click on the panel closed it");
-    // The scrim above the panel closes it.
     let panel = cx.debug_bounds("keys-panel").expect("panel");
     cx.simulate_click(
         gpui::point(panel.center().x, panel.origin.y - px(10.)),
@@ -1723,8 +1575,6 @@ fn a_click_inside_the_keys_panel_keeps_it_up(cx: &mut TestAppContext) {
     assert!(!keys_up(&wb, cx));
 }
 
-/// A scene drawn mid-drain starts its own drain where the last one has got to (no time taken
-/// off twice, no snap back), and two requests never share a drain.
 #[test]
 fn the_bar_drains_on_from_each_new_scene() {
     let at = |left_ms: u64| Countdown {
@@ -1733,13 +1583,11 @@ fn the_bar_drains_on_from_each_new_scene() {
         left_ms,
     };
     let (first, later) = (at(30_000), at(29_600));
-    // 400 ms into the first scene's drain is where the later scene starts.
     let t = 400. / first.left_ms as f32;
     let full = 798.;
     let was = waiting::bar_w(full, first.fraction, t);
     assert!((was - waiting::bar_w(full, later.fraction, 0.)).abs() < 1e-3);
     assert_ne!(waiting::drain_id(&first), waiting::drain_id(&later));
-    // And it ends empty at the deadline.
     assert_eq!(waiting::bar_w(full, later.fraction, 1.), 0.);
     let other = Countdown {
         request: "r2".into(),
@@ -1760,8 +1608,6 @@ fn c_and_the_copy_button_put_the_request_on_the_clipboard(cx: &mut TestAppContex
     assert_eq!(clip(cx).as_deref(), Some("cargo test"));
 }
 
-/// S8: with no canvas open, clicking the Canvas row or the top-bar logo stays in the Hub and
-/// toasts "No canvas yet: + New adds one".
 #[gpui::test]
 fn clicking_canvas_row_or_logo_with_no_canvas_toasts(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu(cx);
@@ -1805,8 +1651,6 @@ fn clicking_canvas_row_or_logo_with_no_canvas_toasts(cx: &mut TestAppContext) {
     );
 }
 
-/// S29: clicking `wait-btn-N` opens the deny-reason reply box, and Enter holds a Deny with the
-/// written message sent through `permission.respond`.
 #[gpui::test]
 fn capital_n_button_opens_reply_box_and_sends_deny_message(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
@@ -1837,7 +1681,6 @@ fn capital_n_button_opens_reply_box_and_sends_deny_message(cx: &mut TestAppConte
     assert_eq!(open_row(&wb, cx).0.reply, None);
 }
 
-/// What else an allow covers is drawn whole, and the row's height counts it.
 #[gpui::test]
 fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
@@ -1899,8 +1742,6 @@ fn a_long_always_is_cut_and_its_tooltip_has_the_whole(cx: &mut TestAppContext) {
     );
 }
 
-/// The smallest window: a limit's share stands in its card, and the form that has the keys is in
-/// view, down to the sign-in command under a refusal of two lines.
 #[gpui::test]
 fn the_usage_page_shows_shares_and_the_form_in_the_smallest_window(cx: &mut TestAppContext) {
     let (w, h) = (crate::canvas::fit::MIN_W, crate::canvas::fit::MIN_H);
@@ -1918,7 +1759,6 @@ fn the_usage_page_shows_shares_and_the_form_in_the_smallest_window(cx: &mut Test
     let (_, cx) = cx.add_window_view(|_, _| MenuView::new(scene));
     cx.simulate_resize(size(px(w), px(h)));
     cx.run_until_parked();
-    // The page scrolls in the frame after the one that finds the form out of sight.
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     let at = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).expect(s);
@@ -1931,12 +1771,10 @@ fn the_usage_page_shows_shares_and_the_form_in_the_smallest_window(cx: &mut Test
     assert!(form.bottom() <= body.bottom(), "{form:?} in {body:?}");
 }
 
-/// A double click on "allow once" answers one request, not the one that takes its place too.
 #[gpui::test]
 fn a_double_click_answers_one_request(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
     for click_count in [1, 2] {
-        // The second press is on the button of the request that opened after the first.
         let at = center(cx, "wait-btn-y");
         cx.simulate_event(gpui::MouseDownEvent {
             button: gpui::MouseButton::Left,
@@ -1952,15 +1790,12 @@ fn a_double_click_answers_one_request(cx: &mut TestAppContext) {
             click_count,
         });
         next_frame(cx);
-        // The answered row folds away, and covers that button until it has.
         settle(cx, clerse_theme::motion::WAIT_LEAVE_FOLD.total_ms() + 60);
     }
     let held = wb.read_with(cx, |w, _| w.live_ref().unwrap().model.menu.held.len());
     assert_eq!(held, 1);
 }
 
-/// The wheel moved the list away from the cursor. A canvas that comes to the top gives the cursor's
-/// another place, and the list stays where it is.
 #[gpui::test]
 fn a_canvas_that_moves_up_does_not_scroll_the_list(cx: &mut TestAppContext) {
     let (wb, cx) = open_menu_with(cx, 16);

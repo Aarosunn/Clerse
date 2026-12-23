@@ -1,19 +1,13 @@
 //! The windows beside a chat or a branch that hold a tab for each of its agents, or of its
-//! background shells: which are open, their tabs, and which one shows.
-//!
-//! It lives in the UI only (after a restart all are closed) and knows ids alone: what an agent is
-//! called and how it stands comes from the model, where the window stands from the section's
-//! layout. Opening and switching tabs are no undo steps; what takes a tab or the window away
-//! gives a [`Step`], which [`SideWindows::undo`] and [`SideWindows::redo`] apply onto the tabs as
-//! they are then.
+//! background shells: which are open, their tabs, and which one shows. In the UI only, and ids
+//! alone. Opening and switching tabs are no undo steps; what takes a tab or the window away gives a
+//! [`Step`].
 
 use clerse_protocol::{NodeId, SectionTile};
 use std::collections::HashMap;
 
-/// An agent's or a shell's record id.
 pub type SideId = i64;
 
-/// What a window holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SideKind {
     Agents,
@@ -29,7 +23,6 @@ impl SideKind {
     }
 }
 
-/// Names a window: each chat and branch has at most one of a kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SideKey {
     pub kind: SideKind,
@@ -38,7 +31,6 @@ pub struct SideKey {
 }
 
 impl SideKey {
-    /// Its tile in the section.
     pub fn tile(self) -> SectionTile {
         match self.kind {
             SideKind::Agents => SectionTile::Agents(self.owner),
@@ -47,7 +39,7 @@ impl SideKey {
     }
 }
 
-/// The tabs of an open window: never empty, and `shown` is one of them.
+/// Never empty, and `shown` is one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SideTabs {
     pub tabs: Vec<SideId>,
@@ -55,8 +47,7 @@ pub struct SideTabs {
 }
 
 impl SideTabs {
-    /// The tabs that `listed` has; the shown one's place is taken as in [`SideTabs::without`].
-    /// `None`: it has none of them.
+    /// `None`: `listed` has none of them.
     pub fn only(&self, listed: impl Fn(SideId) -> bool) -> Option<Self> {
         let tabs: Vec<SideId> = self.tabs.iter().copied().filter(|&t| listed(t)).collect();
         let before = self.tabs.iter().take_while(|&&t| t != self.shown);
@@ -66,8 +57,8 @@ impl SideTabs {
         Some(Self { tabs, shown })
     }
 
-    /// `tab` goes. The shown one's place is taken by the tab that moves into it, else by the last.
-    /// `None`: it was the only one.
+    /// The shown tab's place is taken by the one that moves into it, else by the last. `None`: it
+    /// was the only one.
     fn without(mut self, tab: SideId) -> Option<Self> {
         let at = self.tabs.iter().position(|&t| t == tab)?;
         self.tabs.remove(at);
@@ -79,14 +70,10 @@ impl SideTabs {
     }
 }
 
-/// What opening a tab did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opened {
-    /// The window came with it.
     Window,
-    /// The window was open and now shows it.
     Tab,
-    /// It was shown already.
     Already,
 }
 
@@ -98,7 +85,7 @@ enum Change {
     Fold,
 }
 
-/// One undo step: a tab or a whole window that went, and the tabs from before.
+/// A tab or a whole window that went, and the tabs from before.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Step {
     pub key: SideKey,
@@ -107,7 +94,7 @@ pub struct Step {
 }
 
 impl Step {
-    /// The tab that went; `None`: the whole window did, so its tile left the section too.
+    /// `None`: the whole window went.
     pub fn tab(&self) -> Option<SideId> {
         match self.change {
             Change::CloseTab(t) | Change::MinimiseTab(t) => Some(t),
@@ -115,18 +102,15 @@ impl Step {
         }
     }
 
-    /// The dash did it, not an x.
     pub fn minimises(&self) -> bool {
         matches!(self.change, Change::MinimiseTab(_) | Change::Fold)
     }
 
-    /// The window was minimised: it comes back where it stood. A closed one opens at its default
-    /// place.
+    /// It comes back where it stood; a closed one opens at its default place.
     pub fn folds(&self) -> bool {
         self.change == Change::Fold
     }
 
-    /// The step's name; `tab_name` is that of [`Step::tab`].
     pub fn label(&self, tab_name: &str) -> String {
         let kind = self.key.kind.word();
         match self.change {
@@ -138,24 +122,21 @@ impl Step {
     }
 }
 
-/// Every agents and shells window of the workspace.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SideWindows {
     open: HashMap<SideKey, SideTabs>,
-    /// The tabs of minimised windows, which they have again when they open.
+    /// Of minimised windows, which have them again when they open.
     folded: HashMap<SideKey, SideTabs>,
 }
 
 impl SideWindows {
-    /// The windows of chats and branches that are gone are forgotten.
     pub fn retain_owners(&mut self, live: impl Fn(NodeId) -> bool) {
         self.open.retain(|k, _| live(k.owner));
         self.folded.retain(|k, _| live(k.owner));
     }
 
-    /// Forget the tabs of window `key`, open or minimised, that `listed` does not have: their agents
-    /// are gone, or belong to a reply that is not shown. Nothing draws them, so what is done to
-    /// the window next must not count them.
+    /// Forget the tabs `listed` does not have: nothing draws them, so what is done to the window
+    /// next must not count them.
     pub fn prune(&mut self, key: SideKey, listed: impl Fn(SideId) -> bool) {
         for of in [&mut self.open, &mut self.folded] {
             if let Some(w) = of.remove(&key).and_then(|w| w.only(&listed)) {
@@ -164,22 +145,19 @@ impl SideWindows {
         }
     }
 
-    /// The tabs of window `key`, while it is open.
     pub fn get(&self, key: SideKey) -> Option<&SideTabs> {
         self.open.get(&key)
     }
 
-    /// Every open window, in no order.
     pub fn iter(&self) -> impl Iterator<Item = (SideKey, &SideTabs)> {
         self.open.iter().map(|(k, w)| (*k, w))
     }
 
-    /// `tab` has a tab in the open window `key`.
     pub fn has(&self, key: SideKey, tab: SideId) -> bool {
         self.get(key).is_some_and(|w| w.tabs.contains(&tab))
     }
 
-    /// Show `tab` in window `key`: at the end of the row when it has no tab yet.
+    /// At the end of the row when it has no tab yet.
     pub fn open(&mut self, key: SideKey, tab: SideId) -> Opened {
         let was = self.open.get(&key).map(|w| w.shown);
         let old = self.folded.remove(&key);
@@ -200,8 +178,7 @@ impl SideWindows {
         }
     }
 
-    /// Give each of `all` (the sorted list) a tab in window `key`. The shown one stays; a window
-    /// that was not open shows the first of the list.
+    /// The shown one stays; a window that was not open shows the first of the list.
     pub fn open_all(&mut self, key: SideKey, all: &[SideId]) {
         let Some(&first) = all.first() else { return };
         let shown = self.get(key).map_or(first, |w| w.shown);
@@ -210,24 +187,22 @@ impl SideWindows {
         }
     }
 
-    /// The x of `tab`; that of the last tab closes the window.
     pub fn close_tab(&mut self, key: SideKey, tab: SideId) -> Option<Step> {
         self.act(key, Change::CloseTab(tab))
     }
 
-    /// The dash: the shown tab goes, or, when it is the only one, the window folds.
+    /// The shown tab goes, or, when it is the only one, the window folds.
     pub fn minimise(&mut self, key: SideKey) -> Option<Step> {
         let shown = self.get(key)?.shown;
         self.act(key, Change::MinimiseTab(shown))
     }
 
-    /// The x in the head: the window closes with all its tabs.
     pub fn close(&mut self, key: SideKey) -> Option<Step> {
         self.act(key, Change::Close)
     }
 
-    /// Take `s` back: the tabs from before it, beside those opened since. `alive` says which
-    /// agents or shells still exist. False when none does: nothing changed.
+    /// The tabs from before `s`, beside those opened since. False: none is `alive`, nothing
+    /// changed.
     pub fn undo(&mut self, s: &Step, alive: impl Fn(SideId) -> bool) -> bool {
         let mut tabs = s.before.tabs.clone();
         tabs.retain(|&t| alive(t));
@@ -247,15 +222,14 @@ impl SideWindows {
         true
     }
 
-    /// Do `s` again, on the tabs as they are now. The step it was this time, which the next undo
-    /// takes back; `None` when there is nothing it could take away.
+    /// The step it was this time, which the next undo takes back; `None` when there is nothing it
+    /// could take away.
     pub fn redo(&mut self, s: &Step) -> Option<Step> {
         self.act(s.key, s.change)
     }
 
     fn act(&mut self, key: SideKey, change: Change) -> Option<Step> {
         let before = self.get(key)?.clone();
-        // The only tab takes the window with it.
         let change = match change {
             Change::CloseTab(t) if before.tabs == [t] => Change::Close,
             Change::MinimiseTab(t) if before.tabs == [t] => Change::Fold,
@@ -296,7 +270,6 @@ mod tests {
         owner: 1,
     };
 
-    /// Window [`KEY`] with `tabs`, `shown` showing.
     fn with(tabs: &[SideId], shown: SideId) -> SideWindows {
         let mut s = SideWindows::default();
         for &t in tabs.iter().chain([&shown]) {
@@ -373,7 +346,6 @@ mod tests {
         assert_eq!((step.tab(), step.folds()), (None, true));
         assert_eq!(step.label(""), "minimise the agents window");
         assert_eq!(now(&s), None);
-        // Folded, it still has its tab; closed, it starts over.
         assert_eq!(s.open(KEY, 7), Opened::Window);
         assert_eq!(now(&s), Some((&[5, 7][..], 7)));
         s.close(KEY);
@@ -388,7 +360,6 @@ mod tests {
         s.open(KEY, 7);
         assert!(s.undo(&step, |_| true));
         assert_eq!(now(&s), Some((&[5, 6, 7][..], 6)));
-        // A tab comes back at its place, and shows if it did.
         let step = s.close_tab(KEY, 5).unwrap();
         s.open(KEY, 8);
         assert!(s.undo(&step, |_| true));
@@ -432,7 +403,6 @@ mod tests {
         let again = s.redo(&fold).unwrap();
         s.undo(&again, |_| true);
         assert_eq!(now(&s), Some((&[5, 7][..], 7)));
-        // 6 closed, and 5 gone since: redone, it takes the window.
         let mut s = with(&[5, 6], 6);
         let tab = s.close_tab(KEY, 6).unwrap();
         s.undo(&tab, |t| t == 6);

@@ -1,17 +1,11 @@
-//! The Hub's flows, replayed from tapes recorded off the real daemon (`dev/fixtures/tapes/hub-*`,
-//! how: `dev/fixtures/tapes/README.md`): each test steps a tape request by request and reads the Hub
-//! scene the model would draw after it. The scene logic has its own tests; these prove the
-//! recorded daemon answers and events end up on the Hub's screen.
+//! Tapes of the real daemon: `dev/fixtures/tapes/README.md`.
 use super::*;
 use crate::hub::live::{HomeView, open_settings, scene};
 use crate::hub::model::{Cost, MenuScene, Overlay, Page, Permissions, Section};
 use clerse_protocol::{ItemState, Node};
 
-/// When the tapes were recorded (2026-12-09, mid-morning UTC): the Hub's clock.
 const RECORDED_MS: i64 = 1_796_811_600_000;
 
-/// The tape's line count once the `nth` (from 0) request of `method` is done: the request, its
-/// answer and the events that follow it, up to the next request.
 fn through(tape: &str, method: &str, nth: usize) -> usize {
     let path = format!(
         "{}/../../dev/fixtures/tapes/{tape}",
@@ -36,7 +30,6 @@ fn through(tape: &str, method: &str, nth: usize) -> usize {
         .map_or(lines.len(), |next| at + 1 + next)
 }
 
-/// A live window on an empty model, to play a tape into.
 fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(Model::new("/w"), w, cx));
@@ -44,8 +37,6 @@ fn open_empty(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestCon
     (wb, cx)
 }
 
-/// Plays the tape on from line `from` until the `nth` request of `method` is done; returns where
-/// it stopped.
 fn play_through(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -59,7 +50,6 @@ fn play_through(
     to
 }
 
-/// What the Hub shows now, with its sheet open on `section` when given.
 fn hub(wb: &Entity<Workbench>, cx: &mut VisualTestContext, section: Option<Section>) -> MenuScene {
     wb.update(cx, |t, _| {
         let m = &mut t.live_mut().unwrap().model;
@@ -79,7 +69,6 @@ fn rows_of(scene: &MenuScene) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The sidebar's collection rows: name and count.
 fn collections_of(scene: &MenuScene) -> Vec<(String, Option<u32>)> {
     let side = &scene.screen.as_ref().unwrap().shell.sidebar;
     let rows = side.collections.iter();
@@ -115,21 +104,18 @@ fn an_archived_chat_keeps_its_place_and_an_archived_canvas_moves_to_the_archive(
     let (place, chat) = chat_root(&wb, cx);
     assert_eq!(chat.content.state, ItemState::Active);
 
-    // The chat is archived where it stands: same node, same slot, and the canvas still lists it.
     let at = play_through(&wb, cx, tape, at, "chat.update", 0);
     let (archived_place, chat) = chat_root(&wb, cx);
     assert_eq!(chat.content.state, ItemState::Archived);
     assert_eq!(archived_place, place);
     assert_eq!(threads_of(&hub(&wb, cx, None)), [1]);
 
-    // Brought back, the same.
     let at = play_through(&wb, cx, tape, at, "chat.update", 1);
     let (restored_place, chat) = chat_root(&wb, cx);
     assert_eq!(chat.content.state, ItemState::Active);
     assert_eq!(restored_place, place);
     assert_eq!(threads_of(&hub(&wb, cx, None)), [1]);
 
-    // The canvas archived: out of Recent, in the Archive with its chat, and the sidebar counts it.
     let at = play_through(&wb, cx, tape, at, "project.update_many", 0);
     let sc = hub(&wb, cx, None);
     assert_eq!(rows_of(&sc), []);
@@ -139,7 +125,6 @@ fn an_archived_chat_keeps_its_place_and_an_archived_canvas_moves_to_the_archive(
     assert_eq!(rows_of(&sc), [("proj".to_string(), "Inbox".to_string())]);
     assert_eq!(threads_of(&sc), [1]);
 
-    // And back from it: in Recent again, the Archive empty.
     play_through(&wb, cx, tape, at, "project.update", 0);
     assert_eq!(rows_of(&hub(&wb, cx, None)), []);
     show(&wb, cx, HomeView::Recent);
@@ -152,12 +137,10 @@ fn an_archived_chat_keeps_its_place_and_an_archived_canvas_moves_to_the_archive(
 fn collections_are_added_moved_deleted_and_restored_with_their_canvas(cx: &mut TestAppContext) {
     let tape = "hub-collections.ndjson";
     let (wb, cx) = open_empty(cx);
-    // An empty Inbox shows no count (menu.js `sidebarRaw`); an empty collection shows 0.
     let inbox = |n: u32| ("Inbox".to_string(), (n > 0).then_some(n));
     let work = |n| ("Work".to_string(), Some(n));
     let play = |n| ("Play".to_string(), Some(n));
 
-    // The canvas sits in the Inbox; Work, then Play, are added after it.
     let at = play_through(&wb, cx, tape, 0, "collection.list", 0);
     assert_eq!(collections_of(&hub(&wb, cx, None)), [inbox(1)]);
     let at = play_through(&wb, cx, tape, at, "collection.add", 0);
@@ -168,26 +151,22 @@ fn collections_are_added_moved_deleted_and_restored_with_their_canvas(cx: &mut T
         [inbox(1), work(0), play(0)]
     );
 
-    // The canvas filed in Work.
     let at = play_through(&wb, cx, tape, at, "project.update", 0);
     let sc = hub(&wb, cx, None);
     assert_eq!(collections_of(&sc), [inbox(0), work(1), play(0)]);
     assert_eq!(rows_of(&sc), [("proj".into(), "Work".into())]);
 
-    // Play moved up past Work.
     let at = play_through(&wb, cx, tape, at, "collection.move", 0);
     assert_eq!(
         collections_of(&hub(&wb, cx, None)),
         [inbox(0), play(0), work(1)]
     );
 
-    // Work deleted: its canvas is in the Inbox again.
     let at = play_through(&wb, cx, tape, at, "collection.delete", 0);
     let sc = hub(&wb, cx, None);
     assert_eq!(collections_of(&sc), [inbox(1), play(0)]);
     assert_eq!(rows_of(&sc), [("proj".into(), "Inbox".into())]);
 
-    // Restored with the canvas the delete answered, after Play where it stood.
     play_through(&wb, cx, tape, at, "collection.restore", 0);
     let sc = hub(&wb, cx, None);
     assert_eq!(collections_of(&sc), [inbox(0), play(0), work(1)]);
@@ -204,7 +183,6 @@ fn permissions(sc: MenuScene) -> Permissions {
     }
 }
 
-/// The tools of the Permissions page's rules, newest first.
 fn rules_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(String, String)> {
     let p = permissions(hub(wb, cx, Some(Section::Permissions)));
     p.rules
@@ -219,20 +197,16 @@ fn an_always_allow_answer_makes_a_rule_the_hub_lists_removes_and_restores(cx: &m
     let rule = || vec![("Write".to_string(), "proj".to_string())];
     let (wb, cx) = open_empty(cx);
 
-    // The daemon made the rule when the prompt was answered `allow_always`.
     let at = play_through(&wb, cx, tape, 0, "permission.respond", 0);
     assert_eq!(rules_of(&wb, cx), rule());
-    // The list read must fill the page by itself (R-C4: the push above already had).
     wb.update(cx, |t, _| t.live_mut().unwrap().model.allow_rules.clear());
     assert_eq!(rules_of(&wb, cx), []);
     let at = play_through(&wb, cx, tape, at, "allow_rule.list", 0);
     assert_eq!(rules_of(&wb, cx), rule());
 
-    // Removed.
     let at = play_through(&wb, cx, tape, at, "allow_rule.delete", 0);
     assert_eq!(rules_of(&wb, cx), []);
 
-    // Restored: the same rule is back.
     play_through(&wb, cx, tape, at, "allow_rule.restore", 0);
     assert_eq!(rules_of(&wb, cx), rule());
 }
@@ -251,14 +225,12 @@ fn cost_of(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Cost {
 fn the_turns_reported_cost_is_the_cost_page(cx: &mut TestAppContext) {
     let tape = "hub-cost.ndjson";
     let (wb, cx) = open_empty(cx);
-    // The turn has ended (its events follow `turn.send`'s answer) but the spend is not read yet.
     let turn = play_through(&wb, cx, tape, 0, "turn.send", 0);
     assert!(cost_of(&wb, cx).empty, "nothing read yet");
 
     play_tape_lines(&wb, cx, tape, turn..usize::MAX);
     let c = cost_of(&wb, cx);
     assert!(!c.empty);
-    // The one turn's `cost_usd` (0.00637419), to the cent, all of it today's.
     assert_eq!(c.total, "$0.01");
     assert_eq!(c.days.len(), 30);
     assert_eq!(c.days.last().map(|d| d.cents.as_str()), Some("$0.01"));

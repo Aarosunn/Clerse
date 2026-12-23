@@ -1,27 +1,10 @@
-//! One real run (CLAUDE.md "Hard rules": real `claude` usage is capped at $50 in total, and every
-//! run is logged in `docs/status/cost-ledger.csv`). [`RealRun::start`] is the first line of every
-//! real test:
-//! - Without `CLERSE_REAL=1` it prints a skip line and returns `None`: nothing is spawned.
-//! - It resolves the official `claude` (an absolute path on `PATH`) and writes the run's wrapper,
-//!   [`RealRun::claude_bin`] (for `Config::claude_bin`), which runs `dev/scripts/real/claude-capped.sh`:
-//!   each process gets `--max-budget-usd PROCESS_CAP`, the run may start at most `max_processes`,
-//!   and each process's stdout is kept in the run's dir. The daemon spawns the wrapper, so the
-//!   daemon's env scrub covers it; this module never spawns `claude` itself. A `global/claude_bin`
-//!   setting would bypass the wrapper: `client::run_daemon` checks it is unset and
-//!   `Client::call` refuses to set it.
-//! - It locks the ledger for the whole run (real runs go one at a time, so the budget check cannot
-//!   race another run), refuses a ledger that is missing, malformed or not newline-terminated
-//!   (never read as $0), and refuses the run if spent + its reserve (`PROCESS_CAP` ×
-//!   `max_processes`) could pass [`CAP`].
-//! - It appends a provisional row charging the whole reserve, so a run killed outright (SIGKILL,
-//!   OOM, a cap-run timeout) is still counted. [`RealRun::record`] (or `Drop`, when the test
-//!   panicked first) replaces that row with the real spend: it truncates the ledger to its length
-//!   before the provisional row, then appends. The run has held the lock since it wrote that row,
-//!   so it is still the last line; it is the only line ever rewritten.
-//! - The real spend comes from the kept stdout, not from the daemon's nodes (a btw stores no cost,
-//!   a turn's cost is clamped at 0): see [`process_cost`]. A process started with `--resume`
-//!   reports its source session's total too, so a fork is counted high, never low. A run that
-//!   started no process leaves no row.
+//! One real run, against the $50 cap (CLAUDE.md "Hard rules").
+//! - The ledger stays locked for the whole run, so no other run passes the same check.
+//! - A row that charges the whole reserve is written first: a run that is killed is counted too.
+//!   [`RealRun::record`], or `Drop`, puts the real spend in its place.
+//! - The spend comes from each process's kept stdout ([`process_cost`]).
+//!
+//! `dev/scripts/lib/realrun.py` follows the same rules.
 
 use serde_json::Value;
 use std::ffi::OsString;
@@ -35,15 +18,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Total real-tier spend ever allowed (owner, 2026-12-07).
 pub const CAP: Usd = Usd::dollars(50);
-/// `--max-budget-usd` for each `claude` process of a real run. A one-turn Haiku run costs a cent.
+/// `--max-budget-usd` of each process.
 pub const PROCESS_CAP: Usd = Usd::dollars(1);
 /// Model for real runs unless `CLERSE_REAL_MODEL` names another.
 pub const DEFAULT_MODEL: &str = "haiku";
-/// First line of the ledger.
 const HEADER: &str = "date,test,model,total_cost_usd";
 
-/// A dollar amount in whole micro-dollars, so ledger sums and the cap comparison are exact (ten
-/// f64 rows of 0.1 add up to 0.9999999999999999).
+/// Whole micro-dollars: ten f64 rows of 0.1 add up to 0.9999999999999999.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Usd(u64);
 
@@ -52,7 +33,6 @@ impl Usd {
         Usd(d * 1_000_000)
     }
 
-    /// A cost as the CLI reports it (`total_cost_usd`), rounded to the nearest micro-dollar.
     pub fn from_f64(usd: f64) -> Result<Usd, String> {
         if usd.is_finite() && usd >= 0.0 {
             Ok(Usd((usd * 1e6).round() as u64))
@@ -61,7 +41,6 @@ impl Usd {
         }
     }
 
-    /// A ledger cost field: decimal digits with at most one `.` between digits (`2`, `0.012346`).
     fn parse(field: &str) -> Result<Usd, String> {
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
         let plain = match field.split_once('.') {
@@ -90,24 +69,19 @@ impl fmt::Display for Usd {
     }
 }
 
-/// The most a run that may start `max_processes` processes can spend.
 pub fn reserve(max_processes: u32) -> Usd {
     Usd(PROCESS_CAP.0.saturating_mul(u64::from(max_processes)))
 }
 
-/// `docs/status/cost-ledger.csv`, tracked in git.
 fn ledger_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/status/cost-ledger.csv")
 }
 
-/// `dev/scripts/real/claude-capped.sh`, the body of every run's wrapper.
 fn capped_script() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dev/scripts/real/claude-capped.sh")
 }
 
-/// What a ledger's text says was spent. An error, never a silent $0, for an empty ledger, a last
-/// line without its newline (the next row would join it), a wrong first line, or a malformed row
-/// (named by its line number). Blank lines carry no cost.
+/// An error, never a silent $0, for a ledger that is empty, malformed or without its last newline.
 pub fn spent(ledger: &str) -> Result<Usd, String> {
     if ledger.is_empty() {
         return Err(format!(
@@ -151,7 +125,6 @@ fn row_cost(line: &str) -> Result<Usd, String> {
     Usd::parse(cost)
 }
 
-/// The $50 stop: a run starts only if, after spending its whole reserve, the total is within the cap.
 pub fn check_budget(spent: Usd, reserve: Usd, cap: Usd) -> Result<(), String> {
     if spent.saturating_add(reserve) <= cap {
         return Ok(());
@@ -162,7 +135,6 @@ pub fn check_budget(spent: Usd, reserve: Usd, cap: Usd) -> Result<(), String> {
     ))
 }
 
-/// One ledger line, `\n`-terminated. Fields are written as they are: see [`plain_field`].
 pub fn format_row(date: &str, test: &str, model: &str, cost: Usd) -> Result<String, String> {
     plain_field("date", date)?;
     plain_field("test", test)?;
@@ -170,8 +142,7 @@ pub fn format_row(date: &str, test: &str, model: &str, cost: Usd) -> Result<Stri
     Ok(format!("{date},{test},{model},{cost}\n"))
 }
 
-/// A field that would need CSV quoting (comma, quote, line break), or an empty one, is refused
-/// rather than escaped: the ledger stays readable by `awk -F,` and by `dev/scripts/lib/realrun.py`.
+/// Refused, not escaped: `awk -F,` and `realrun.py` read the ledger too.
 fn plain_field(name: &str, value: &str) -> Result<(), String> {
     if value.is_empty() || value.contains([',', '"', '\n', '\r']) {
         return Err(format!(
@@ -181,7 +152,6 @@ fn plain_field(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What one `claude` process spent, read from its kept stdout.
 #[derive(Debug, PartialEq)]
 pub struct ProcessCost {
     pub usd: Usd,
@@ -189,18 +159,10 @@ pub struct ProcessCost {
     pub settled: bool,
 }
 
-/// One process's spend from its stdout (`claude-<n>.ndjson`): the last `result`'s
-/// `total_cost_usd` (cumulative for the process's session) when no turn started after it.
-/// Otherwise (a turn in flight, a kill, no result at all) the most the CLI let the process spend,
-/// `cap`, or its last reported total if higher. A turn starts with `system:init` and streams
-/// `stream_event`/`assistant`/`user` lines (`dev/fixtures/claude/multiturn.ndjson`); control answers and
-/// other notices after a `result` are not a turn. A `conversation_reset` (`/clear`) starts a new
-/// session in the same process whose totals start again from 0
-/// (`dev/fixtures/claude/session_clear.ndjson`): the last total before it is banked and added. Lines
-/// that are not JSON (cut off by a kill) are skipped. `process_cost` in `dev/scripts/lib/realrun.py`
-/// applies the same rules (this one is the reference).
+/// The last `result`'s `total_cost_usd`, which counts up over a session. With a turn in flight or no result:
+/// `cap`, or the last total if that is higher. `/clear` (`conversation_reset`) starts a session whose totals
+/// begin at 0 (`session_clear.ndjson`), so the one before it is added.
 pub fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
-    // What the sessions this process cleared away spent.
     let mut banked = Usd(0);
     let mut last_total = None;
     let mut settled = false;
@@ -236,7 +198,6 @@ pub fn process_cost(stdout: &str, cap: Usd) -> ProcessCost {
     }
 }
 
-/// What a whole run spent: every `claude-<n>.ndjson` in its dir.
 #[derive(Debug, Default, PartialEq)]
 pub struct RunSpend {
     pub usd: Usd,
@@ -269,8 +230,7 @@ fn run_spend(dir: &Path, cap: Usd) -> Result<RunSpend, String> {
     Ok(spend)
 }
 
-/// Local wall-clock time, ISO 8601 without an offset (`2026-12-08T03:14:15`), as `date +%FT%T`
-/// prints it and `dev/scripts/lib/realrun.py` writes it. std has no time zones; `libc` is already ours.
+/// As `date +%FT%T`, which `realrun.py` writes too.
 fn local_now() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -297,7 +257,6 @@ fn local_now() -> String {
     )
 }
 
-/// The gate: exactly `CLERSE_REAL=1`.
 fn enabled(clerse_real: Option<&str>) -> bool {
     clerse_real == Some("1")
 }
@@ -308,8 +267,6 @@ fn model_from(clerse_real_model: Option<String>) -> String {
         .unwrap_or_else(|| DEFAULT_MODEL.to_owned())
 }
 
-/// The first executable file called `name` in an absolute directory of `path` (a `PATH` value).
-/// Relative entries are skipped: they would resolve against whatever the cwd is.
 fn find_on_path(name: &str, path: Option<OsString>) -> Option<PathBuf> {
     std::env::split_paths(&path?)
         .filter(|dir| dir.is_absolute())
@@ -320,12 +277,10 @@ fn find_on_path(name: &str, path: Option<OsString>) -> Option<PathBuf> {
         })
 }
 
-/// Quoted for `sh`: inside single quotes only `'` itself needs care.
 fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// The run's `claude`: hands the daemon's argv to `claude-capped.sh` with the run's limits.
 fn wrapper_script(capped: &str, claude: &str, cap: Usd, max_processes: u32, dir: &str) -> String {
     format!(
         "#!/bin/sh\n# Real tier run wrapper (crates/clerse-daemon/tests/real/run.rs).\n\
@@ -336,8 +291,7 @@ fn wrapper_script(capped: &str, claude: &str, cap: Usd, max_processes: u32, dir:
     )
 }
 
-/// The ledger file, open for reading and appending, exclusively locked until dropped. The lock is
-/// `flock(2)`, the same one `dev/scripts/lib/realrun.py` takes.
+/// Locked with `flock(2)` until dropped; `realrun.py` takes the same lock.
 struct Ledger {
     file: File,
 }
@@ -371,14 +325,12 @@ impl Ledger {
         Ok(text)
     }
 
-    /// `O_APPEND`: the row lands at the end whatever the read position.
     fn append(&mut self, row: &str) -> Result<(), String> {
         self.file
             .write_all(row.as_bytes())
             .map_err(|e| format!("cannot write the ledger: {e}"))
     }
 
-    /// Cuts the file back to `len` bytes: drops this run's provisional row (we hold the lock).
     fn truncate(&mut self, len: u64) -> Result<(), String> {
         self.file
             .set_len(len)
@@ -386,8 +338,6 @@ impl Ledger {
     }
 }
 
-/// One real run: holds the ledger lock and its provisional row from [`start`](Self::start) until
-/// [`record`](Self::record) (or `Drop`) writes the real row. Owns the run's dir.
 pub struct RealRun {
     test: String,
     model: String,
@@ -401,17 +351,13 @@ pub struct RealRun {
 }
 
 impl RealRun {
-    /// `None`, after a skip line, unless `CLERSE_REAL=1`. Otherwise fails the test if there is no
-    /// `claude` on `PATH`, the ledger is unusable, or this run could pass the cap. `max_processes`:
-    /// the most `claude` processes the test starts (a spawn, a fork, a btw each start one; a turn
-    /// that continues a live process does not).
+    /// `None` unless `CLERSE_REAL=1`. `max_processes`: a spawn, a fork and a btw start one each; a turn that
+    /// continues a live process does not.
     pub fn start(test: &str, max_processes: u32) -> Option<RealRun> {
         let model = model_from(std::env::var("CLERSE_REAL_MODEL").ok());
         RealRun::start_with(test, max_processes, &model)
     }
 
-    /// [`start`](Self::start) on a given model rather than `CLERSE_REAL_MODEL`: for a test about
-    /// one model (a `--model` alias capture). The ledger row names it.
     pub fn start_with(test: &str, max_processes: u32, model: &str) -> Option<RealRun> {
         if !enabled(std::env::var("CLERSE_REAL").ok().as_deref()) {
             eprintln!("skipped {test}: real tier, set CLERSE_REAL=1 to run it (spends quota)");
@@ -423,9 +369,7 @@ impl RealRun {
         Some(run.unwrap_or_else(|e| panic!("{e}")))
     }
 
-    /// [`start`](Self::start) past the gate, with the ledger and `claude` given (the tier's own
-    /// tests pass a scratch ledger and a fake). Everything that can fail without spending is
-    /// checked before the ledger is touched.
+    /// Past the gate. What can fail without spending is checked before the ledger is touched.
     pub fn open(
         test: &str,
         max_processes: u32,
@@ -484,25 +428,20 @@ impl RealRun {
         })
     }
 
-    /// The model this run is logged under; `client::run_daemon` sets it as `global/model`.
     pub fn model(&self) -> &str {
         &self.model
     }
 
-    /// The run's dir: the wrapper, each process's `claude-<n>.ndjson`, and room for the daemon's
-    /// socket and DB. Deleted when the run is dropped.
+    /// Deleted when the run is dropped.
     pub fn dir(&self) -> &Path {
         self.dir.path()
     }
 
-    /// The run's `claude` for `Config::claude_bin`.
     pub fn claude_bin(&self) -> &Path {
         &self.claude_bin
     }
 
-    /// Ends the run: replaces its provisional row with what its processes spent (see the module
-    /// doc) and releases the ledger. Stop the daemon first, so no process is still running, and
-    /// call it before asserting. Fails the test if the ledger cannot be written.
+    /// Stop the daemon first, so that no process still spends, and call it before asserting.
     pub fn record(mut self) {
         self.finish().unwrap_or_else(|e| panic!("real tier: {e}"));
     }
@@ -536,7 +475,6 @@ impl RealRun {
 }
 
 impl Drop for RealRun {
-    /// The test ended (most likely panicked) before [`RealRun::record`]: record it now.
     fn drop(&mut self) {
         if self.recorded {
             return;

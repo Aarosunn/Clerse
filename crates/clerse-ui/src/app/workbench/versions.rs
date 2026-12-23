@@ -1,8 +1,3 @@
-//! Versions of a message (M52, M20, M21, M22, M23): putting a branch behind its message's counter,
-//! pulling one out of it, and what a press on a message or its count picks up (the drag is
-//! `canvas::carrying`). The model of what is where is `derive::docked`; the calls are
-//! `Model::dock_branch` and `reply_to_note`.
-
 use super::*;
 use crate::canvas::carrying::{Pull, Pulled};
 use crate::canvas::scene::{TabStatus, WinKind};
@@ -10,13 +5,10 @@ use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::derive::{branch_name, can_dock, pull_out, title_of};
 
-/// The least height a message's part on screen counts as (`home`: 24 px).
 const MESSAGE_LEAST: f32 = 24.;
 
 impl Workbench {
-    /// Minimise branch window `win` (its `-`, or `p`): in a section it goes behind the counter of the
-    /// message it was made at instead of parking (M52). Not while its turn runs, nor when that
-    /// message is gone. False when `win` is not a tiled branch.
+    /// `false`: `win` is not a tiled branch.
     pub(crate) fn fold_branch(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
         let running = self.running_reply(win).is_some();
         let Some(l) = self.live_mut() else {
@@ -39,7 +31,6 @@ impl Workbench {
                 "the message {name} forks was replaced, so there is nowhere to minimise it to"
             );
         } else {
-            // Behind the counter: the chat's own line stays where it is.
             l.ui.dock_pick.retain(|_, h| *h != head);
             let calls = l.model.dock_branch(head, true, &name);
             l.send_all(calls);
@@ -49,13 +40,10 @@ impl Workbench {
         true
     }
 
-    /// What dragging counter `k` of message `item` of `win` out does: the branch it shows, or the
-    /// first one, gets its window back.
     fn version_pull(&self, win: WinId, item: usize, k: usize) -> Option<Pull> {
         let l = self.live_ref()?;
         let on = l.counters_of.get(&(win, item)).and_then(|c| c.get(k));
         let head = on.and_then(|&on| pull_out(&l.docks, &l.ui.dock_pick, on))?;
-        // Shown in place while it answers, it stays.
         let shown = l.ui.dock_pick.values().any(|&h| h == head);
         if shown && self.running_reply(win).is_some() {
             return Some(Pull::Stays(crate::derive::FLIP_REFUSED));
@@ -63,8 +51,6 @@ impl Workbench {
         Some(Pull::Undock { head })
     }
 
-    /// Ctrl-press on message or reply `item` at `at`: a move pulls it out, a message as a new branch
-    /// and a reply as a note.
     pub(crate) fn grab_message(
         &mut self,
         win: WinId,
@@ -89,7 +75,6 @@ impl Workbench {
             return;
         };
         if mine {
-            // Also while its window answers: a branch has a turn of its own.
             if l.model.is_sent_message(node) {
                 let what = Pull::Branch {
                     message: node,
@@ -100,12 +85,10 @@ impl Workbench {
             }
             return;
         }
-        // A reply becomes a note View of its text, and is hidden (M23).
         let text = reply_text(n, &l.ui.reply_show_orig);
         self.pull(win, item, Pull::Reply { node, text }, at, cx);
     }
 
-    /// A press on the `n/N` of counter `k` of message `item` at `at`: a move pulls a branch out.
     pub(crate) fn grab_count(
         &mut self,
         win: WinId,
@@ -143,7 +126,6 @@ impl Workbench {
         };
         let size = match (&what, own) {
             (Pull::Reply { .. }, _) => crate::viewer::place::LOOSE_MIN,
-            // As wide as the chat and as high as its section (`chatMini`).
             (_, Some(d)) => {
                 let s = section::solve(&d.layout);
                 let bottom = s.all().map(|(_, r)| r.y + r.h).fold(0., f32::max);
@@ -158,8 +140,6 @@ impl Workbench {
         self.carry_pulled(pulled, chat, at, size, from, cx);
     }
 
-    /// The part of message `item` of `win` that is on screen (canvas px), from where its window was
-    /// last rendered: right after a press in it, which renders a window that was only moved.
     pub(super) fn message_rect(&self, win: WinId, item: usize, cx: &Context<Self>) -> Option<Rect> {
         let row = *self.rows_of(win).get(item)?;
         let b = self.windows.get(&win)?.read(cx).message_bounds(row)?;
@@ -173,7 +153,6 @@ impl Workbench {
         })
     }
 
-    /// The window `p` becomes, `size` big, as its miniature shows it.
     pub(crate) fn pulled_window(&self, p: &Pulled, size: (f32, f32)) -> Option<ThreadWindow> {
         let own = self.scene.windows.iter().find(|w| w.id == p.win)?;
         let Body::Thread { items, composer } = &own.body else {
@@ -215,7 +194,6 @@ impl Workbench {
                 body: Body::Note { text: text.clone() },
                 ..plain
             },
-            // Empty, with the message in its box.
             Pull::Branch { text, .. } => Win {
                 status: TabStatus::None,
                 turn_time: None,
@@ -236,9 +214,7 @@ impl Workbench {
                 branch(own.title.clone(), items, composer.clone())
             }
         };
-        // Its own anchors and a deaf handler: nothing points at it, nothing in it is clicked.
         let mut mini = ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {}));
-        // As it will stand in its section: the low tab "Branch", in colour.
         mini.tile = mini.win.pane.is_some();
         mini.selected = mini.tile;
         match &p.what {
@@ -246,7 +222,6 @@ impl Workbench {
                 mini.draft = Some(text.trim().to_string().into());
                 mini.branch_from = Some(crate::derive::BRANCH_POINT_TIP.into());
             }
-            // Or the name the user gave it.
             Pull::Undock { head } => {
                 let nodes = self.live_ref().map_or(&[][..], |l| &l.model.nodes);
                 let node = nodes.iter().find(|n| n.id == *head);
@@ -258,8 +233,6 @@ impl Workbench {
         Some(mini)
     }
 
-    /// The messages branch `head` shows from the message `p` is pulled out of on: those on screen
-    /// (`items`), or on the chat's own line what a flip to the branch would show.
     fn shown_there(&self, p: &Pulled, head: clerse_protocol::NodeId, items: &[Item]) -> Vec<Item> {
         let from = |items: &[Item]| items[p.item.min(items.len())..].to_vec();
         let Some(l) = self.live_ref() else {
@@ -271,7 +244,6 @@ impl Workbench {
         if l.ui.dock_pick.get(&d.on) == Some(&head) {
             return from(items);
         }
-        // One derive for a press on the counter, none while it is dragged.
         let mut ui = l.ui.clone();
         ui.dock_pick.insert(d.on, head);
         let flipped = derive(&l.model, &ui, unix_ms()).scene;
@@ -287,7 +259,6 @@ impl Workbench {
     }
 }
 
-/// What a reply shows: your display edit unless the original was asked for, else its text.
 fn reply_text(
     n: &clerse_protocol::Node,
     show_orig: &std::collections::BTreeSet<clerse_protocol::NodeId>,

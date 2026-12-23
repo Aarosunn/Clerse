@@ -1,19 +1,11 @@
-//! One row of a thread: a message, a reply, a tool line or a card, with its marks, buttons and
-//! margin icons, and how it arrives.
-
 use super::*;
 
-/// How far below its place a queued message starts its slide to the thread (design px).
 const QUEUE_SLIDE_FROM: f32 = 44.;
 
 impl ThreadWindow {
-    /// An item that arrived while the window was open bumps in once (keyed by item, so a
-    /// re-render never restarts it). A message you sent rises 12 px into place and fades in
-    /// (page `bump`, 600 ms); a reply glides up from .4 em (the page's `wordup` of its first
-    /// words; the words fade in by themselves, `chat::reveal`).
+    /// Once per item, by its key.
     pub(super) fn arriving(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use clerse_theme::motion;
-        // It comes many lines at a time.
         if matches!(it, Item::Output { .. }) {
             return el;
         }
@@ -61,16 +53,12 @@ impl ThreadWindow {
         )
     }
 
-    /// Every row is in its place from the next draw on, as in a window just opened: a row that
-    /// arrives rises first, so a test that presses one lands it first.
     #[cfg(test)]
     pub(crate) fn land_rows(&mut self) {
         self.settled = None;
     }
 
-    /// How message `i` is marked as the one j / k picked, if it is (the workbench passes the
-    /// cursor only after a j / k): a bar beside a chat's bubble of yours, an outline round a
-    /// branch's message or reply; a chat's reply, a tool line or a card has no mark.
+    /// The workbench passes the cursor only after a j / k.
     pub(crate) fn mark(&self, i: usize) -> Option<ui::MessageMark> {
         if self.cursor != Some(i) || self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i) {
             return None;
@@ -85,10 +73,8 @@ impl ThreadWindow {
         }
     }
 
-    /// A reply's text with what follows its last word (UX page: inline after a `.prose`'s words):
-    /// the Progress note (`.tplan-in`), the edit toggle (`.rmark`) and the wrenches of its
-    /// minimised tool lines (`.twrs`), in that order; the wrenches' time and mark sit at the
-    /// text's right end, which keeps clear of them (`.ptail`, `paddingRight`).
+    /// What follows a reply's last word: the Progress note, the edit toggle and the wrenches of its
+    /// minimised tool lines.
     fn reply_after(
         &self,
         md: ui::Markdown,
@@ -154,8 +140,8 @@ impl ThreadWindow {
             .into_any_element()
     }
 
-    /// One thread item, with its probe, cursor marker and margin buttons. `big`: main-thread
-    /// type; `column`: the message column width when attachments hang in a margin beside it.
+    /// `big`: main-thread type; `column`: the message column's width when attachments hang in a
+    /// margin beside it.
     pub(super) fn item(
         &self,
         items: &[Item],
@@ -194,8 +180,6 @@ impl ThreadWindow {
                         }
                     };
                     let fit = match (&pill, column) {
-                        // Beside its switcher the bubble keeps 118 px of the column clear (UX
-                        // page `.bubble.hasatt { max-width: calc(100% - 118px) }`).
                         (Some(_), Some(c)) => ui::bubble_capped(
                             said,
                             bsize,
@@ -217,7 +201,6 @@ impl ThreadWindow {
                     }
                 });
                 if let Some(pill) = pill {
-                    // 6 px left of the bubble (UX page `forkPlace`).
                     div()
                         .w_full()
                         .flex()
@@ -240,13 +223,10 @@ impl ThreadWindow {
                 if meta.hidden {
                     let on = self.on_event.clone();
                     let after_bubble = i > 0 && matches!(items[i - 1], Item::User { .. });
-                    // As wide as the text column, like every other row: in full screen the line's
-                    // own "as wide as the list" comes out as nothing.
                     return ui::hidden_reply_line(i, after_bubble, move |w, cx| {
                         on(WinEvent::Row(id, row_key, RowHit::ReplyUnhide), w, cx)
                     })
                     .when_some(column, |d, c| d.w(u(c)))
-                    // Its time keeps the room it has under a reply that shows.
                     .when(rows::time_of(&self.turn_times, i).is_some(), |d| {
                         let [_, below] = ui::hidden_reply_margins(after_bubble);
                         d.mb(u(below + turn_time_room(big).0))
@@ -257,7 +237,6 @@ impl ThreadWindow {
                     ed
                 } else {
                     attachments = a;
-                    // The newest words fade in as they land (no caret: the page has none).
                     let mut md_el = ui::markdown_shared(blocks.clone(), size)
                         .fade(self.fade_of(i))
                         .kept(column.unwrap_or(self.body_width()), *streaming)
@@ -303,7 +282,6 @@ impl ThreadWindow {
                 let rows = (options.iter().enumerate())
                     .map(|(k, label)| {
                         let n = k + 1;
-                        // The keys go to 9; what is past them is clicked.
                         let key = if n < 10 { n.to_string() } else { String::new() };
                         let click = self.emit_click(WinEvent::Row(id, row_key, RowHit::Answer(k)));
                         div()
@@ -350,7 +328,6 @@ impl ThreadWindow {
                     ),
                 };
                 let driver = f.driver;
-                // An agent waits as long as its reply runs: nothing to take back.
                 let given = answers.into_iter().filter(|a| *later || a.2.is_some());
                 let buttons = given.map(|(label, name, choice)| {
                     ui::perm_button(label, choice == Some(Yes))
@@ -363,8 +340,6 @@ impl ThreadWindow {
                 ui::folder_card(title, parts, f.question.clone(), buttons, note).into_any_element()
             }
             Item::Permission(p) if p.is_question() => {
-                // Claude asks (UX page `.tq`): the answers stacked, a click is the answer's key. Only
-                // the card with the keys has the open field of "Other…", the last row with a number.
                 let field = (self.perm_reply.as_ref()).filter(|_| p.active);
                 let keys = self.card_keys(p);
                 let other = p.options.iter().rposition(|o| o.key.parse::<u32>().is_ok());
@@ -377,7 +352,6 @@ impl ThreadWindow {
                             let input = input.clone().into_any_element();
                             return ui::question_field(o.key.clone(), input).into_any_element();
                         }
-                        // The open field is what the keys are for.
                         let primary = field.is_none() && option_role(o) == OptionRole::Primary;
                         let on = decision_key(p, o).map(|key| {
                             let on = WinEvent::Decide(id, p.request_id.clone(), key);
@@ -419,8 +393,6 @@ impl ThreadWindow {
                 let on_more = Rc::new(self.emit_ring(WinEvent::AskMore(id, p.request_id.clone())));
                 let facts = perm_preview(p, &format!("{id}-{i}"), on_more);
                 let room = self.row_width(big, column);
-                // A click on a decision is its key (`WinEvent::Decide`), for this card whichever one
-                // the keyboard answers.
                 let buttons = p
                     .options
                     .iter()
@@ -505,13 +477,11 @@ impl ThreadWindow {
         if matches!(it, Item::Permission(_)) {
             main = main.child(self.card_probe(i));
         }
-        // A request card sits in the text column, 19 px in (UX page `.tperm`).
         main = match column {
             Some(c) => main.w(u(c)).flex_none(),
             None => main.flex_1().min_w_0(),
         };
         if self.anchored.contains(&i) {
-            // Covers the first text line: branch lines leave level with its middle (canvas-1).
             main = main.child(
                 div()
                     .absolute()
@@ -542,15 +512,11 @@ impl ThreadWindow {
         ) {
             main = (main.relative().child(self.drawn_probe(i))).children(self.under_reply(i));
         }
-        // A branch's reply j / k picked is outlined (a chat's reply has no mark; a message of
-        // yours carries its mark on the bubble).
         if let (Item::Assistant { .. }, Some(m)) = (it, self.mark(i)) {
             main = main.child(ui::message_mark(m));
         }
-        // Mouse down on a message puts the cursor there (it selects the window too). The press is
-        // the text column's, not the row's: the row runs under the margin icons of the messages
-        // above, and taking their press would leave them dead.
-        // Ctrl + press on a message of yours or a finished reply may start pulling it out.
+        // The press is the text column's, not the row's: the row runs under the margin icons of the
+        // messages above, and would take their press.
         let grabbable = self.look().is_some_and(|l| l.gives_messages)
             && !self.msg_edit.as_ref().is_some_and(|(at, _, _)| *at == i)
             && matches!(
@@ -584,14 +550,12 @@ impl ThreadWindow {
                     ),
                 |d| d.pt(u(TOOL_AFTER_REPLY_ROOM)),
             )
-            // A request stands right under the tool line it stops.
             .when(
                 matches!(it, Item::Permission(_))
                     && i > 0
                     && matches!(items[i - 1], Item::Tool(_) | Item::ToolGroup(_)),
                 |d| d.mt(u(PERM_UNDER_TOOL - item_gap(big))),
             )
-            // A finished turn's time keeps its room under the reply.
             .when(rows::time_of(&self.turn_times, i).is_some(), |d| {
                 d.pb(u(turn_time_room(big).0))
             })
@@ -600,8 +564,6 @@ impl ThreadWindow {
                 d.bg(color(MESSAGE_FLASH)).rounded(u(8.))
             })
             .child(main);
-        // A message of yours keeps room under it for its buttons and pill (`.bubble
-        // { margin-bottom: 12px }`), and shows the buttons while the pointer is on it.
         if matches!(it, Item::User { .. }) {
             row = row
                 .debug_selector(move || format!("msg-{id}-{i}"))
@@ -621,9 +583,6 @@ impl ThreadWindow {
         if attachments.is_empty() {
             return row.into_any_element();
         }
-        // In the selected window the margin buttons hang beside the message without changing its
-        // height (canvas-1); small windows have no margin column, so there they take space.
-        // A press on an icon is a press on its message.
         let on = self.on_event.clone();
         let icons = div().flex().flex_col().gap(u(ATTACH_GAP)).on_mouse_down(
             MouseButton::Left,
@@ -634,8 +593,6 @@ impl ThreadWindow {
         );
         let n = attachments.len() as f32;
         let (icons, row) = match column {
-            // The margin icons overhang the following rows (canvas-5); only the last message's
-            // icons count for the scroll height (canvas-4: they reach below its text).
             Some(c) => (
                 icons.absolute().top_0().left(u(c + 11.)),
                 if last {

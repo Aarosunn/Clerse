@@ -45,7 +45,6 @@ pub async fn env(tasks: &[&str], later: &str, extra: &str) -> Env {
     Env::build(dir, &fixture, &extra).await
 }
 
-/// Ends the shell `task` of the fake CLI.
 fn end(env: &Env, task: &str, code: i32) {
     // Whole at once: the fake may look at any time.
     let (tmp, file) = (format!("{task}.tmp"), format!("{task}.end"));
@@ -57,7 +56,6 @@ pub async fn shells(c: &mut Client, node: i64) -> Vec<Shell> {
     serde_json::from_value(c.call("shell.list", json!({"node_id": node})).await).unwrap()
 }
 
-/// The next change of shell `id` to `status`.
 async fn becomes(c: &mut Client, id: i64, status: ShellStatus) -> Shell {
     let ev = c
         .wait_event(|e| matches!(e, Event::ShellUpdated { shell } if shell.id == id && shell.status == status))
@@ -100,7 +98,6 @@ async fn one_shell_ending_leaves_the_other_running_and_the_clis_own_turn_never_r
         (ended.exit_code, ended.waited, ended.told),
         (Some(3), false, false)
     );
-    // What the CLI's own turn cost, stopped as it began, is the reply's.
     let old = before.iter().find(|n| n.id == a1).unwrap();
     let billed = c
         .wait_event(|e| {
@@ -137,7 +134,6 @@ async fn an_unanswered_interrupt_kills_and_marks_the_rest_stopped() {
     end(&env, "b1", 0);
     becomes(&mut c, both[0].id, ShellStatus::Done).await;
     becomes(&mut c, both[1].id, ShellStatus::Stopped).await;
-    // Its output outlives it.
     let output = c
         .call("shell.output", json!({"shell_id": both[1].id}))
         .await;
@@ -146,8 +142,6 @@ async fn an_unanswered_interrupt_kills_and_marks_the_rest_stopped() {
     assert_eq!(spawns(&env), 2, "{}", env.log());
 }
 
-/// A command the reply waited for, until its time was up (`moved_to_background`): it is a shell like
-/// one that began there.
 #[tokio::test]
 async fn a_command_that_was_moved_to_the_background_is_a_shell_and_keeps_its_process() {
     const RECORDED: &str = concat!(
@@ -193,7 +187,6 @@ async fn a_command_that_was_moved_to_the_background_is_a_shell_and_keeps_its_pro
     }
 }
 
-/// The process dies by itself, and what it ran has another parent before we hear of it.
 #[tokio::test]
 async fn a_crash_ends_the_shells_too_and_says_so() {
     let env = env(&["b1"], "resume", "").await;
@@ -214,7 +207,6 @@ async fn a_crash_ends_the_shells_too_and_says_so() {
     command_gone(&cli, "crashed").await;
 }
 
-/// The same with a command the reply waits for: nothing of it was told but that it began.
 #[tokio::test]
 async fn a_crash_ends_the_command_that_ran_too() {
     let dir = tempfile::tempdir().unwrap();
@@ -231,7 +223,7 @@ async fn a_crash_ends_the_command_that_ran_too() {
     let (_, root) = c.setup(&env.proj()).await;
     c.start(root, "build it").await.unwrap();
     c.wait_event(|e| matches!(e, Event::ToolUse { .. })).await;
-    tokio::time::sleep(Duration::from_millis(500)).await; // the first look is after 0.1 s
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let log = env.log();
     let pid = log.lines().find_map(|l| l.strip_prefix("pid ")).unwrap();
     let kill = std::process::Command::new("kill")
@@ -254,7 +246,7 @@ async fn stop_sends_stop_task_and_gives_no_quiet_row() {
     assert!(env.log().contains(r#""subtype":"stop_task""#));
     let told = c.try_call("shell.tell", json!({"shell_id": both[0].id}));
     assert_eq!(told.await.unwrap_err().0, "bad_request");
-    c.call("shell.stop", json!({"shell_id": both[0].id})).await; // nothing happens
+    c.call("shell.stop", json!({"shell_id": both[0].id})).await;
     let missing = c.try_call("shell.stop", json!({"shell_id": 99})).await;
     assert_eq!(missing.unwrap_err().0, "not_found");
     c.turn(a1, "go on").await;
@@ -283,7 +275,6 @@ async fn a_shell_of_a_deleted_branch_is_still_listed_and_can_be_stopped() {
 
 #[tokio::test]
 async fn tell_waits_for_the_running_turn_and_works_once() {
-    // Later turns ask to write a file: they run until the test answers.
     let env = env(&["b1"], "deny", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
@@ -306,7 +297,7 @@ async fn tell_waits_for_the_running_turn_and_works_once() {
     c.call("permission.respond", deny(&ask.request_id)).await;
     c.finished(a2).await;
 
-    let ask = c.control_request().await; // of the turn that tells it
+    let ask = c.control_request().await;
     let all = c.nodes(pid).await;
     assert_eq!(all.len(), nodes + 2);
     let said = all.iter().find(|n| n.content.shell_id == Some(id)).unwrap();
@@ -317,7 +308,6 @@ async fn tell_waits_for_the_running_turn_and_works_once() {
     c.call("permission.respond", deny(&ask.request_id)).await;
     c.finished(ask.node_id).await;
     assert_eq!(spawns(&env), 1, "in the process that ran it");
-    // Longer than a second message would take to come.
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(c.nodes(pid).await.len(), nodes + 2);
 }
@@ -404,7 +394,6 @@ async fn a_stop_right_behind_a_message_ends_its_reply() {
     assert_eq!(reply.content.end, Some(EndReason::Cancelled));
 }
 
-/// A turn that fails ends its process: that must not be the one the chat's shell runs in.
 #[tokio::test]
 async fn a_branch_gets_a_process_of_its_own_while_the_chats_runs_a_shell() {
     let fails = concat!(
@@ -429,7 +418,6 @@ async fn a_branch_gets_a_process_of_its_own_while_the_chats_runs_a_shell() {
     assert_eq!(shell.status, ShellStatus::Running);
     end(&env, "b1", 0);
     becomes(&mut c, shell.id, ShellStatus::Done).await;
-    // The chat itself goes on in its own process.
     let started = c.start(a1, "go on").await.unwrap();
     c.finished(started["assistant_node"]["id"].as_i64().unwrap())
         .await;

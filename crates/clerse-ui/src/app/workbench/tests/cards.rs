@@ -1,5 +1,3 @@
-//! Request cards that are not there, or only in part: what the keys do then.
-
 use super::requests::decision_of;
 use super::*;
 use std::time::Duration;
@@ -18,7 +16,6 @@ fn tell(wb: &Entity<Workbench>, cx: &mut VisualTestContext, event: Event) {
     draw(cx);
 }
 
-/// Message 1 was sent again: 3 and its reply 4 stand in its place.
 fn sent_again(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     let mut user = node(3, None, Role::User);
     user.content.resend_of = Some(1);
@@ -27,7 +24,6 @@ fn sent_again(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     tell(wb, cx, Event::NodeCreated { node });
 }
 
-/// The request of an agent that works on behind the chat's reply 2.
 fn by_agent(id: &str) -> Event {
     let mut r = permission(id, 1);
     r.agent_id = Some(7);
@@ -42,7 +38,6 @@ fn state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Mode, u32, Stri
     })
 }
 
-/// No window draws the message such a request stands at, so there is no card: the canvas has its keys.
 #[gpui::test]
 fn a_request_without_a_card_leaves_the_canvas_its_keys(cx: &mut TestAppContext) {
     for clear in [true, false] {
@@ -67,7 +62,6 @@ fn a_request_without_a_card_leaves_the_canvas_its_keys(cx: &mut TestAppContext) 
             assert_eq!((mode, waiting), (Mode::Normal, 1), "{what}");
             assert!(said.contains("Waiting"), "where it is answered: {said}");
             sent(&wb, cx);
-            // The canvas has its keys: Enter writes.
             cx.simulate_keystrokes("y");
             cx.simulate_keystrokes("enter");
             cx.simulate_input("on we go");
@@ -78,8 +72,6 @@ fn a_request_without_a_card_leaves_the_canvas_its_keys(cx: &mut TestAppContext) 
     }
 }
 
-/// Beside one without a card, a card is answered as always; and a card that is drawn again takes the
-/// keys again.
 #[gpui::test]
 fn a_request_without_a_card_is_in_nobodys_way(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -93,7 +85,6 @@ fn a_request_without_a_card_is_in_nobodys_way(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("y");
     let calls = sent(&wb, cx);
     assert_eq!(responses(&calls), [("r".to_string(), Decision::Allow)]);
-    // The one that replaced its message is deleted: the message shows again, and so does the card.
     wb.update(cx, |t, _| {
         let m = &mut t.live_mut().unwrap().model;
         m.permissions.retain(|p| p.request_id == "a");
@@ -107,7 +98,6 @@ fn a_request_without_a_card_is_in_nobodys_way(cx: &mut TestAppContext) {
     assert_eq!(responses(&calls), [("a".to_string(), Decision::Deny)]);
 }
 
-/// The way the status line names is there: the Hub's Waiting has the request, and answers it.
 #[gpui::test]
 fn a_request_without_a_card_is_answered_in_the_hub(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -119,7 +109,6 @@ fn a_request_without_a_card_is_answered_in_the_hub(cx: &mut TestAppContext) {
     pause(&wb, cx);
     sent(&wb, cx);
     cx.simulate_keystrokes("n");
-    // Held for the Hub's undo window, then sent (hub::live::due).
     let calls: Vec<_> = wb.update(cx, |t, _| {
         let m = &mut t.live_mut().unwrap().model;
         (0..crate::hub::live::HOLD_TICKS)
@@ -129,7 +118,6 @@ fn a_request_without_a_card_is_answered_in_the_hub(cx: &mut TestAppContext) {
     assert_eq!(responses(&calls), [("a".to_string(), Decision::Deny)]);
 }
 
-/// Half of a card is not what it asks. All of it has to stand on the screen before a key answers.
 #[gpui::test]
 fn a_key_answers_only_a_card_that_shows_whole(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -139,8 +127,6 @@ fn a_key_answers_only_a_card_that_shows_whole(cx: &mut TestAppContext) {
     tell(&wb, cx, Event::ControlRequest(r));
     pause(&wb, cx);
     let button = decision_of(&wb, cx, "r", "y");
-    // The bottom row of the card is on the canvas, and most of it, but its head is above the edge. Then
-    // the same at the left.
     for by in [(0., -1.), (-1., 0.)] {
         let at = cx.debug_bounds(button).unwrap();
         wb.update(cx, |t, cx| {
@@ -163,7 +149,6 @@ fn a_key_answers_only_a_card_that_shows_whole(cx: &mut TestAppContext) {
     assert_eq!(responses(&calls), [("r".to_string(), Decision::Allow)]);
 }
 
-/// However near one is: a card larger than the screen can be answered too.
 #[gpui::test]
 fn a_card_larger_than_the_screen_still_takes_keys(cx: &mut TestAppContext) {
     for (zoom, rows) in [(2., 1), (1., 80), (2., 80)] {
@@ -189,7 +174,6 @@ fn a_card_larger_than_the_screen_still_takes_keys(cx: &mut TestAppContext) {
     }
 }
 
-/// All that stands on a card which can only be denied does something.
 #[gpui::test]
 fn every_button_of_a_card_that_can_only_be_denied_works(cx: &mut TestAppContext) {
     for key in ["n", "d", "r"] {

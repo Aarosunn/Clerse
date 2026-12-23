@@ -12,7 +12,6 @@ const CONTEXT_SAMPLE: &str = concat!(
     "/../../dev/fixtures/claude/context_usage.json"
 );
 
-/// How long a test waits for something: less than the harness, whose failure has no log.
 pub const LIMIT: Duration = Duration::from_secs(8);
 
 /// A daemon whose CLI says about its limits and its context what is in the files `usage.json` and
@@ -21,7 +20,6 @@ pub async fn env() -> Env {
     env_with("").await
 }
 
-/// The same with more for the CLI's environment.
 pub async fn env_with(more: &str) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name).display().to_string();
@@ -52,7 +50,6 @@ fn says_context(env: &Env) {
     says(env, "context.json", &sample);
 }
 
-/// A pause in a wait for `what` that began at `since`; fails with the CLI's log when that is too long.
 async fn pause(env: &Env, since: Instant, what: &str) {
     assert!(since.elapsed() < LIMIT, "no {what}:\n{}", env.log());
     tokio::time::sleep(Duration::from_millis(5)).await;
@@ -92,7 +89,6 @@ async fn two_that_look_at_once_ask_once_in_a_process_that_ends() {
         panic!("{usage:?}")
     };
     assert_eq!((five.used, five.resets_at), (0.34, Some(1_800_000_000_000)));
-    // The number is new: it is not asked for again.
     let again = a.call("usage.refresh", json!({"account_id": 1})).await;
     assert_eq!(again, json!([usage]));
     assert_eq!((times_asked(&env, "get_usage"), spawns(&env)), (1, 1));
@@ -135,7 +131,6 @@ async fn the_process_of_a_reply_that_just_ended_is_asked_and_goes_on() {
 #[tokio::test]
 async fn no_answer_and_one_in_an_unknown_shape_keep_the_old_numbers_and_say_so() {
     let mut env = env().await;
-    // `null`: the CLI says that it knows no such request.
     for bad in [json!({"rate_limits": {"five_hour": "34 %"}}), Value::Null] {
         says_usage(&env, percent(34));
         let mut c = env.client().await;
@@ -143,7 +138,7 @@ async fn no_answer_and_one_in_an_unknown_shape_keep_the_old_numbers_and_say_so()
         let good = updated(&mut c).await;
         assert!(!good.refresh_failed);
         drop(c);
-        env.restart().await; // it forgets when it asked
+        env.restart().await;
 
         match &bad {
             Value::Null => std::fs::remove_file(env.dir.path().join("usage.json")).unwrap(),
@@ -199,14 +194,11 @@ async fn an_idle_chat_says_its_context_now() {
     let (_, root) = c.setup(&env.proj()).await;
     let id = c.turn(root, "one").await;
     let node = json!({"node_id": id});
-    // It could not say it at the turn's end. While that question is open no second one is asked; it
-    // ends without an answer, and then one is.
     let since = Instant::now();
     while times_asked(&env, "get_context_usage") < 2 {
         assert_eq!(c.call("context.refresh", node.clone()).await, Value::Null);
         pause(&env, since, "second question").await;
     }
-    // Only now: the turn's own question must not find it, or there would be nothing left to ask.
     says_context(&env);
     let since = Instant::now();
     while c.call("context.refresh", node.clone()).await == Value::Null {
@@ -218,7 +210,6 @@ async fn an_idle_chat_says_its_context_now() {
         panic!("no event:\n{}", env.log())
     };
     assert_eq!(node_id, id);
-    // It is from just now, so it is not asked for again.
     let asked = times_asked(&env, "get_context_usage");
     let now = c.call("context.refresh", node).await;
     assert_eq!(now["total_tokens"], 19_538);
@@ -227,7 +218,6 @@ async fn an_idle_chat_says_its_context_now() {
     assert_eq!(spawns(&env), 1);
 }
 
-/// The daemon starts again, so no chat has a process.
 async fn all_gone(env: &mut Env, c: Client) -> Client {
     drop(c);
     env.restart().await;
@@ -236,7 +226,6 @@ async fn all_gone(env: &mut Env, c: Client) -> Client {
     c
 }
 
-/// A chat with one reply whose process is gone and never said its context, and the reply.
 async fn left_chat(env: &mut Env) -> (Client, i64) {
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
@@ -244,7 +233,6 @@ async fn left_chat(env: &mut Env) -> (Client, i64) {
     (all_gone(env, c).await, id)
 }
 
-/// The same, with a number from long ago that was asked for with another model.
 async fn left_chat_with_a_number(env: &mut Env) -> (Client, i64, Value) {
     let (mut c, id) = left_chat(env).await;
     let raw = json!({"totalTokens": 7, "maxTokens": 9, "categories": []});
@@ -259,7 +247,6 @@ async fn left_chat_with_a_number(env: &mut Env) -> (Client, i64, Value) {
     (c, id, old)
 }
 
-/// Asks for the context of `id` until the CLI was started `n` times. Each look says `old` meanwhile.
 async fn look_until(env: &Env, c: &mut Client, id: i64, old: &Value, n: usize) {
     let since = Instant::now();
     while spawns(env) < n {
@@ -271,14 +258,12 @@ async fn look_until(env: &Env, c: &mut Client, id: i64, old: &Value, n: usize) {
     }
 }
 
-/// The process that the CLI's log names as number `n`.
 fn process(env: &Env, n: usize) -> PathBuf {
     let log = env.log();
     let pid = log.lines().filter_map(|l| l.strip_prefix("pid ")).nth(n);
     Path::new("/proc").join(pid.unwrap())
 }
 
-/// Its session is resumed only for the question, unless the setting says no.
 #[tokio::test]
 async fn a_chat_without_a_process_is_asked_by_resuming_it_unless_that_is_off() {
     let mut env = env().await;
@@ -317,7 +302,6 @@ async fn a_chat_without_a_process_is_asked_by_resuming_it_unless_that_is_off() {
     }
 }
 
-/// Makes what is known of the context of `id` look as if from long ago; it is not young any more then.
 async fn long_ago(c: &mut Client, id: i64) -> Value {
     let mut at = json!({"scope": format!("node:{id}"), "key": "context_usage"});
     let mut value = c.call("settings.get", at.clone()).await;
@@ -327,7 +311,6 @@ async fn long_ago(c: &mut Client, id: i64) -> Value {
     c.call("context.usage", json!({"node_id": id})).await
 }
 
-/// Looks three times at the context of `id`, which is from long ago, and nobody is asked.
 async fn three_looks_ask_nobody(env: &Env, c: &mut Client, id: i64, known: &Value) {
     let before = spawns(env);
     for _ in 0..3 {
@@ -342,8 +325,6 @@ fn told(id: i64) -> impl Fn(&Event) -> bool {
     move |e| matches!(e, Event::ContextUsage { node_id, .. } if *node_id == id)
 }
 
-/// Nothing changes what fills the window of a chat without a process, so one answer holds until there
-/// is another reply, or another model would read it.
 #[tokio::test]
 async fn a_chat_without_a_process_is_asked_once_for_each_reply() {
     let mut env = env().await;
@@ -369,7 +350,6 @@ async fn a_chat_without_a_process_is_asked_once_for_each_reply() {
     assert!(env.argv(4).contains("--model haiku"), "{}", env.argv(4));
 }
 
-/// It had all that the chat has; one that only resumes the session does not.
 #[tokio::test]
 async fn a_number_from_the_chats_own_process_is_not_asked_for_again() {
     let mut env = env().await;
@@ -386,7 +366,6 @@ async fn a_number_from_the_chats_own_process_is_not_asked_for_again() {
     three_looks_ask_nobody(&env, &mut c, id, &known).await;
 }
 
-/// Nobody has ever set it.
 #[tokio::test]
 async fn a_chat_without_a_process_is_asked_by_default() {
     let mut env = env().await;
@@ -396,7 +375,6 @@ async fn a_chat_without_a_process_is_asked_by_default() {
     c.wait_event(told(id)).await;
 }
 
-/// Waits until a question about `id` has failed, and says when that was.
 async fn failed(env: &Env, c: &mut Client, id: i64) -> i64 {
     let key = json!({"scope": format!("node:{id}"), "key": "context_failed"});
     let since = Instant::now();
@@ -408,12 +386,11 @@ async fn failed(env: &Env, c: &mut Client, id: i64) -> i64 {
     }
 }
 
-/// Its session may be gone: no process at each look, but one after an hour or another reply.
 #[tokio::test]
 async fn a_failed_resume_leaves_the_old_number_and_is_tried_again_only_later() {
     let mut env = env().await;
     let (mut c, id, old) = left_chat_with_a_number(&mut env).await;
-    look_until(&env, &mut c, id, &old, 2).await; // the CLI answers with an error
+    look_until(&env, &mut c, id, &old, 2).await;
     let at = failed(&env, &mut c, id).await;
     three_looks_ask_nobody(&env, &mut c, id, &old).await;
     let mut c = all_gone(&mut env, c).await;
@@ -424,7 +401,7 @@ async fn a_failed_resume_leaves_the_old_number_and_is_tried_again_only_later() {
     c.call("settings.set", ago(58)).await;
     three_looks_ask_nobody(&env, &mut c, id, &old).await;
     c.call("settings.set", ago(60)).await;
-    says(&env, "context.json", "{"); // now it dies of the question
+    says(&env, "context.json", "{");
     look_until(&env, &mut c, id, &old, 3).await;
     while failed(&env, &mut c, id).await < at {
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -437,8 +414,6 @@ async fn a_failed_resume_leaves_the_old_number_and_is_tried_again_only_later() {
     look_until(&env, &mut c, next, &Value::Null, 5).await;
 }
 
-/// While the CLI thinks about the question, the chat goes on beside it, and so does what idles: the
-/// question's process does not count for the idle ones' memory.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_slow_resume_holds_no_message_and_takes_no_place() {
@@ -448,9 +423,7 @@ async fn a_slow_resume_holds_no_message_and_takes_no_place() {
     let other = c.new_chat(1).await;
     says_context(&env);
     let other = c.turn(other, "beside it").await;
-    // Its process has read the file: from here on it waits for messages.
     c.wait_event(told(other)).await;
-    // Whoever reads this waits for somebody to write it.
     let pipe = env.dir.path().join("context.json");
     std::fs::remove_file(&pipe).unwrap();
     let pipe = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
@@ -463,9 +436,8 @@ async fn a_slow_resume_holds_no_message_and_takes_no_place() {
     while !holds.exists() {
         pause(&env, since, "memory held by the question's process").await;
     }
-    // Enough for the idle process, not for both.
     setting(&mut c, "live_memory_mb", json!(4)).await;
-    tokio::time::sleep(Duration::from_millis(500)).await; // looked at
+    tokio::time::sleep(Duration::from_millis(500)).await;
 
     c.turn(other, "goes on").await;
     assert_eq!(spawns(&env), 3, "the idle process was not sent away for it");

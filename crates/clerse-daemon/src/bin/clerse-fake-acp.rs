@@ -62,7 +62,6 @@ fn main() {
     let silent = std::env::var("FAKE_ACP_SILENT").unwrap_or_default();
     let exit_on = std::env::var("FAKE_ACP_EXIT_ON").unwrap_or_default();
 
-    // The recorded id of each request that was played, and the one the client used.
     let mut ids: Vec<(Value, Value)> = Vec::new();
     let mut settings: HashMap<String, Value> = HashMap::new();
     let mut out = std::io::stdout().lock();
@@ -99,7 +98,6 @@ fn main() {
             (None, Some("session/set_config_option")) => vec![set(&mut settings, &message)],
             (None, Some(_)) if !id.is_null() => vec![json!({ "id": id, "error": {
                 "code": -32601, "message": format!("fake: no step for {}", message["method"]) } })],
-            // A notification, or an answer to nothing we asked.
             (None, _) => Vec::new(),
         };
         for mut reply in replies {
@@ -120,16 +118,14 @@ fn main() {
                 }
             }
             reply["jsonrpc"] = json!("2.0");
-            // The daemon closed its end: nobody is left to play to.
             if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
                 exit(0);
             }
         }
     }
-    log("exit"); // stdin closed: the daemon is done with this process
+    log("exit");
 }
 
-/// Changes a setting; returns the reply.
 fn set(settings: &mut HashMap<String, Value>, request: &Value) -> Value {
     let params = &request["params"];
     let session = params["sessionId"].as_str().unwrap_or_default();

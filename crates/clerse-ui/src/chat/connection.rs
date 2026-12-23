@@ -1,5 +1,4 @@
-//! The workbench's two loops: the daemon connection (connect, pump messages into the model,
-//! reconnect) and the once-a-second ticker.
+//! The workbench's two loops: the daemon connection and the once-a-second ticker.
 
 use std::collections::VecDeque;
 use std::task::Poll;
@@ -14,23 +13,19 @@ use super::live::unix_ms;
 use crate::app::client::{Finder, Incoming};
 use crate::app::workbench::Workbench;
 
-/// Messages applied in one go at most.
 const MAX_BATCH: usize = 256;
 
-/// So many messages, streamed text aside, wait only when the window falls behind the daemon.
 const BEHIND: usize = 16;
 
-/// A streamed piece of text: many arrive per frame, and nothing reads the scene between two.
 fn is_delta(m: &Incoming) -> bool {
     matches!(m, Incoming::Msg(m) if matches!(&**m, ServerMsg::Event(ev)
         if matches!(**ev, Event::AssistantDelta { .. } | Event::ThinkingDelta { .. }
             | Event::ToolOutput { .. } | Event::AsideDelta { .. })))
 }
 
-/// How many of the messages that wait are applied at once, for one derive. Pieces of text are
-/// gathered; any other message goes alone, after a derive of everything before it. A window that is
-/// behind takes all of them, as it takes the whole tree on a reconnect: with a derive for each it
-/// would never catch up once a derive takes longer than the next message.
+/// How many of the messages that wait are applied for one derive. Pieces of text are gathered; any
+/// other message goes alone, after a derive of everything before it. A window that is behind takes
+/// all of them: with a derive for each it would never catch up.
 fn together(waiting: &VecDeque<Incoming>) -> usize {
     if waiting.iter().filter(|m| !is_delta(m)).count() >= BEHIND {
         return waiting.len();
@@ -38,7 +33,7 @@ fn together(waiting: &VecDeque<Incoming>) -> usize {
     waiting.iter().take_while(|m| is_delta(m)).count().max(1)
 }
 
-/// Applies what the daemon says until the connection is gone. False: the window is.
+/// Until the connection is gone. False: the window is.
 pub(crate) async fn pump(
     this: &WeakEntity<Workbench>,
     cx: &mut AsyncWindowContext,
@@ -68,8 +63,6 @@ pub(crate) async fn pump(
         if ok.is_err() {
             return false;
         }
-        // Frames and input have their turn after each step, whatever waits: when a step takes longer
-        // than the next message needs to come, there is always one.
         let mut asked = false;
         std::future::poll_fn(|cx| {
             if std::mem::replace(&mut asked, true) {
@@ -82,28 +75,21 @@ pub(crate) async fn pump(
     }
 }
 
-/// How long to look for a daemon that was not there, and to stay quiet about a lost one.
 const SECOND: Duration = Duration::from_secs(1);
 
-/// A connection that held so long took the reload well.
 const HELD: Duration = Duration::from_secs(60);
 
-/// The longest wait before connecting again.
 const LONGEST: Duration = Duration::from_secs(30);
 
-/// A connection that was lost.
 #[derive(Clone, Copy)]
 struct Lost {
     /// [`Finder::daemon`].
     daemon: i64,
-    /// The wait after it.
     wait: Duration,
 }
 
-/// How long to wait before connecting again when the connection to `daemon` is lost, which held for
-/// `held`; `last` is the one lost before it. At once; but an app too slow for the daemon is let go
-/// of, reads everything again and is let go of again, so it waits ever longer. A daemon that ended
-/// says nothing about the app.
+/// At once; but an app too slow for the daemon is let go of, reads everything again and is let go
+/// of again, so the wait grows with each connection to the same daemon that held only briefly.
 fn pause(last: Option<Lost>, daemon: i64, held: Duration) -> Duration {
     match last {
         Some(last) if last.daemon == daemon && held < HELD => {
@@ -113,7 +99,7 @@ fn pause(last: Option<Lost>, daemon: i64, held: Duration) -> Duration {
     }
 }
 
-/// [`Finder::wait`], on a thread of its own: it can take longer than the executor's few may be held.
+/// On a thread of its own: it can take longer than the executor's few may be held.
 async fn wait_for(mut finder: Finder, wait: Duration) -> Option<Finder> {
     let (done, waited) = oneshot::channel();
     std::thread::spawn(move || {
@@ -123,9 +109,8 @@ async fn wait_for(mut finder: Finder, wait: Duration) -> Option<Finder> {
     waited.await.ok()
 }
 
-/// Connects (starting the daemon if none runs, replacing an older one: [`Finder`]), pumps messages
-/// into the model, and connects again when the connection is lost ([`pause`]), trying every second
-/// while there is no daemon. On reconnect the model reloads the tree.
+/// Connects ([`Finder`] starts the daemon, or replaces an older one), pumps messages into the
+/// model, and connects again when the connection is lost.
 pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     let look = |executor: &BackgroundExecutor, mut finder: Finder, pressed| {
         executor.spawn(async move {
@@ -133,11 +118,9 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
             (finder, result)
         })
     };
-    // The first look begins here, beside the window's first frame: neither waits for the other.
     let mut looking = look(cx.background_executor(), Finder::default(), None);
     cx.spawn_in(window, async move |this, cx| {
         let mut last = None;
-        // Tells the model when a lost connection is not made good within a second.
         let mut _late = Task::ready(());
         loop {
             let (mut finder, result) = looking.await;
@@ -152,7 +135,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                         });
                     });
                     if ok.is_err() {
-                        return; // window closed
+                        return;
                     }
                     if !pump(&this, cx, rx).await {
                         return;
@@ -163,7 +146,7 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
                         let late = |v: &mut Workbench, window: &mut Window, cx: &mut Context<_>| {
                             v.with_live(window, cx, |l| l.model.on_late());
                         };
-                        this.update_in(cx, late).ok(); // no window, nobody to tell
+                        this.update_in(cx, late).ok();
                     });
                     let daemon = finder.daemon();
                     let wait = pause(last, daemon, since.elapsed());
@@ -187,19 +170,15 @@ pub fn run_connection(window: &Window, cx: &mut Context<Workbench>) -> Task<()> 
             }
             let pressed = this.update(cx, |v, _| v.live_mut().and_then(|l| l.model.pressed.take()));
             let Ok(pressed) = pressed else {
-                return; // window closed
+                return;
             };
             looking = look(cx.background_executor(), finder, pressed);
         }
     })
 }
 
-/// Has the scene made again once a second while a request is pending (its countdown ticks) or a
-/// turn is running (its seconds tick on the tab); also flushes the frame stats once the turn
-/// has gone quiet.
 pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
     cx.spawn_in(window, async move |this, cx| {
-        // When this tick last asked for a redraw (`Model::ticks`: the Hub's minute texts).
         let mut drawn = unix_ms();
         loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -210,8 +189,6 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
                     if let Some(s) = &mut l.stats {
                         s.maybe_write();
                     }
-                    // Hub inbox answers whose undo window ended (hub::live::Held). They keep while
-                    // a lost connection is made anew.
                     if l.model.connected || l.model.is_away() {
                         let pending = &l.model.permissions;
                         let due = crate::hub::live::due(&mut l.model.menu, pending, unix_ms());
@@ -241,7 +218,6 @@ pub fn run_ticker(window: &Window, cx: &mut Context<Workbench>) -> Task<()> {
 mod tests {
     use super::*;
 
-    /// One reload a minute at most, and none while it waits.
     #[test]
     fn an_app_that_keeps_losing_the_connection_waits_ever_longer() {
         let secs = Duration::from_secs;
@@ -299,7 +275,6 @@ mod tests {
         let some = VecDeque::from([text(), text(), gone(), text()]);
         assert_eq!(together(&some), 2);
         assert_eq!(together(&VecDeque::from([gone(), text()])), 1);
-        // Behind: everything.
         let mut many: VecDeque<_> = (1..BEHIND).map(|_| gone()).collect();
         assert_eq!(together(&many), 1);
         many.extend([text(), gone()]);

@@ -1,12 +1,10 @@
-//! The numbers on screen that go old by themselves, an account's usage and a chat's context: when
-//! the daemon is told to ask for them again (ADR 0033). Pure: the time is given.
+//! When the daemon is told to ask again for the numbers that go old by themselves, an account's
+//! usage and a chat's context (ADR 0033).
 
 use clerse_protocol::{Call, NodeId};
 
-/// How often a number that stays on screen is asked for.
 const EVERY_MS: u64 = 5 * 60_000;
 
-/// What is on screen, and when each was last asked for.
 #[derive(Default)]
 pub struct Looks {
     usage: Option<u64>,
@@ -14,9 +12,8 @@ pub struct Looks {
 }
 
 impl Looks {
-    /// The calls for what is on screen now: the accounts' `usage`, the `context` after a reply. What
-    /// was not there the last time is asked for at once; what was, every five minutes, and only
-    /// while the window is in `front`.
+    /// What was not on screen the last time is asked for at once; what was, every five minutes, and
+    /// only while the window is in `front`.
     pub fn due(
         &mut self,
         usage: bool,
@@ -57,10 +54,8 @@ mod tests {
         assert_eq!(looks.due(true, None, true, min(1)), [USAGE]);
         assert_eq!(looks.due(true, None, true, min(6) - 1), []);
         assert_eq!(looks.due(true, None, true, min(6)), [USAGE]);
-        // Behind other windows nothing is asked for; back in front, at once.
         assert_eq!(looks.due(true, None, false, min(30)), []);
         assert_eq!(looks.due(true, None, true, min(31)), [USAGE]);
-        // Shut and opened again: the daemon knows whether its number is new enough.
         assert_eq!(looks.due(false, None, true, min(31)), []);
         assert_eq!(looks.due(true, None, true, min(31)), [USAGE]);
     }

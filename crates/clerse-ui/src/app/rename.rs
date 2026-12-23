@@ -1,10 +1,5 @@
-//! Inline rename of a chat's, branch's or Viewer's tab title (preview Dsov v6). Pure: the
-//! workbench owns the text field; this is only the rules. A branch or Viewer name is kept in
-//! `UiState::titles`; a chat's goes to the daemon (`chat.update`, `TitleKey::Chat`).
-
 use crate::canvas::scene::{Win, WinId};
 
-/// A rename in progress on window `win`, started when its title was `old`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rename {
     pub win: WinId,
@@ -12,7 +7,6 @@ pub struct Rename {
 }
 
 impl Rename {
-    /// Open the field on `w`, if its title may be renamed.
     pub fn start(w: &Win) -> Option<Self> {
         can_rename(w).then(|| Rename {
             win: w.id,
@@ -20,7 +14,6 @@ impl Rename {
         })
     }
 
-    /// Open the field on something with no window of its own (a Views window), keyed `win`.
     pub fn named(win: WinId, old: &str) -> Self {
         Rename {
             win,
@@ -28,16 +21,12 @@ impl Rename {
         }
     }
 
-    /// Close the field. `typed` is its text to save, `None` for Esc. Returns the new title, or
-    /// `None` to keep the old one (cancelled, blank, or unchanged).
     pub fn finish(self, typed: Option<&str>) -> Option<String> {
         let t = typed?.trim();
         (!t.is_empty() && t != self.old).then(|| t.to_string())
     }
 }
 
-/// Not a minimised card's tab or a stack's member. Which windows can be renamed at all is decided by
-/// `derive`, which gives only those a title key.
 pub fn can_rename(w: &Win) -> bool {
     (!w.folded || w.pane.is_some()) && w.stack.is_none()
 }

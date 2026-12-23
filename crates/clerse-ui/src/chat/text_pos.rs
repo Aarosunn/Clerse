@@ -1,3 +1,5 @@
+//! Byte / UTF-16 / char-boundary arithmetic shared by the text editors: gpui's input handler speaks
+//! UTF-16 offsets, the editors keep UTF-8 byte offsets.
 //! Places in a text, for every field one types in. gpui's input handler speaks UTF-16 offsets; the
 //! fields keep UTF-8 byte offsets.
 //!
@@ -8,12 +10,11 @@ use std::ops::Range;
 
 use unicode_segmentation::GraphemeCursor;
 
-/// UTF-16 offset of byte offset `utf8` in `s`.
 pub(crate) fn utf16_at(s: &str, utf8: usize) -> usize {
     s[..utf8].encode_utf16().count()
 }
 
-/// Byte offset of UTF-16 offset `utf16` in `s` (the end when past it).
+/// The end when past it.
 pub(crate) fn utf8_at(s: &str, utf16: usize) -> usize {
     let mut n = 0;
     for (i, c) in s.char_indices() {
@@ -25,7 +26,7 @@ pub(crate) fn utf8_at(s: &str, utf16: usize) -> usize {
     s.len()
 }
 
-/// A UTF-16 range as an ordered byte range (an IME may send start > end).
+/// Ordered: an IME may send start > end.
 pub(crate) fn range8(s: &str, r: &Range<usize>) -> Range<usize> {
     let (a, b) = (utf8_at(s, r.start), utf8_at(s, r.end));
     a.min(b)..a.max(b)

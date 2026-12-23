@@ -2,8 +2,6 @@ use super::*;
 use crate::features::transcripts::tests::test_store;
 use clerse_protocol::{NodeContent, Role};
 
-/// `/clear` is whole or not at all: else the next message starts afresh in a chat that looks as
-/// before, and a second `/clear` finds nothing to do.
 #[test]
 fn a_clear_that_cannot_be_stored_whole_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();

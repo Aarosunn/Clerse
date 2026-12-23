@@ -1,7 +1,6 @@
-//! The files that can make Claude or Antigravity run something in a folder without a card: its settings files where
-//! the CLI looks for them, the skills, commands, agents and workflows that bring such things ([`pages`]), and the
-//! files those name (a hook's script). Each has a print, so that an answer counts for the content it was
-//! given for.
+//! The files that can make Claude or Antigravity run something in a folder without a card, and the files
+//! those name (a hook's script). Each has a print: an answer counts for the content it was given for
+//! (ADR 0032).
 
 #[path = "pages.rs"]
 mod pages;
@@ -30,64 +29,47 @@ pub(super) const SETTINGS: &str = ".claude/settings.json";
 pub(super) const LOCAL: &str = ".claude/settings.local.json";
 pub(super) const SERVERS: &str = ".mcp.json";
 pub(super) const TASKS: &str = ".claude/scheduled_tasks.json";
-/// More than any real settings file; a larger one is named as a problem, not read.
 pub(super) const MAX_SHOWN: u64 = 256 * 1024;
-/// A larger file (a program that a hook names) is known by its size, place and times instead.
 const MAX_HASHED: u64 = 16 * 1024 * 1024;
-/// Text of all files together that is kept and shown. What is over it is on the card by name.
 const MAX_TOGETHER: u64 = 2 * 1024 * 1024;
-/// So long somebody waits for a look. The user can say yes to a folder that takes longer.
 const WAIT: Duration = Duration::from_secs(3);
-/// What the card calls the folder itself. A file can have that name too.
 pub(super) const FOLDER: &str = "this folder";
 const REST: &str = "the rest of this folder";
-/// The prints of the two: that of a file is never one of these.
 const LATE: &str = "not in time";
-/// Stands behind the name of a page that a command runs too.
 const RUN: &str = " (run as a script)";
 const TOO_FAR: &str = "too much to follow";
-/// A file changed less than this ago can change again without a new time on it: read each time.
+/// A file changed less than this ago can change again without a new time on it.
 const SETTLED: Duration = Duration::from_secs(2);
-/// Endings of files that hold data, often written by the very hook or server that names them: a log
-/// or a server's memory must not ask again after each reply. They count only if they may be executed.
-/// So `sh run.txt`, and a `servers.json` that itself names commands, are not seen (ADR 0032).
+/// Endings of data, often written by the very hook or server that names them. What this misses: ADR 0032.
 const DATA: [&str; 24] = [
     "log", "txt", "md", "json", "jsonl", "ndjson", "csv", "tsv", "xml", "html", "db", "sqlite",
     "sqlite3", "lock", "pid", "out", "tmp", "svg", "png", "jpg", "jpeg", "gif", "pdf", "gz",
 ];
-/// How deep a command inside a command is looked into (`sh -c "sh -c '…'"`).
 const MAX_NESTED: usize = 4;
 
-/// The files by name, each with its print. The name is the path from the folder, or the whole path
-/// of a file elsewhere.
+/// By name: the path from the folder, or the whole path of a file elsewhere.
 pub(super) type Prints = BTreeMap<String, String>;
 
-/// What a file is read as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Kind {
-    /// Hooks, permissions, variables, …
     Settings,
     Servers,
-    /// A skill, command or agent: only [`pages::acts`] of it counts, and is its content.
+    /// Only [`pages::acts`] of it counts, and is its content.
     Page,
-    /// A file that says what a plugin is or does: shown as it stands.
     Plugin,
-    /// A JSON file of Antigravity's. Its reader takes more than ours: comments, a byte order mark.
+    /// Antigravity's JSON. Its reader takes more than ours: comments, a byte order mark.
     Own,
-    /// Any other file in its folders: a rule, a skill, a script. Free text: what it speaks of does not run.
+    /// Antigravity's other files. What they speak of does not run.
     Free,
-    /// Its instruction files, which are words for the model: shown, but only a new one is asked about.
-    /// The model itself keeps them up to date, as Claude does CLAUDE.md, about which nobody is asked.
+    /// Antigravity's instructions: only a new one is asked about.
     Words,
-    /// A script that the CLI loads as a workflow: shown as it stands.
     Workflow,
-    /// Prompts that the CLI sends by itself when their time comes. It writes the file too.
+    /// The CLI writes this file too.
     Tasks,
-    /// Anything that one of the others names: only its print counts.
+    /// Named by one of the others: only its print counts.
     Script,
 }
 
-/// One file that is there and that a person is asked about.
 pub(super) struct Found {
     pub name: String,
     pub kind: Kind,
@@ -95,9 +77,7 @@ pub(super) struct Found {
     pub content: Result<Vec<u8>, String>,
 }
 
-/// A file to look at.
 struct Place {
-    /// Where it stands in the folder. A link may lead to where it is.
     path: PathBuf,
     way: Way,
     kind: Kind,
@@ -114,20 +94,17 @@ impl Place {
     }
 }
 
-/// A file that counts, by its real path.
+/// By its real path.
 type Named = Result<PathBuf, Unsure>;
 
-/// All that counts for one folder, read at one time: the content shown is the content of the prints.
+/// All read at one time: the content shown is the content of the prints.
 #[derive(Default)]
 pub(super) struct Look {
     pub settings: Vec<Found>,
-    /// Files that the settings name, by name.
     pub named: Vec<String>,
     pub prints: Prints,
 }
 
-/// What is known of files already read, so that a send only asks for their times.
-/// By path, and what it was read as.
 #[derive(Default, Clone)]
 pub(crate) struct Known {
     files: Arc<Mutex<HashMap<(PathBuf, Kind), OneRead>>>,
@@ -139,11 +116,10 @@ struct OneRead {
     stamp: Stamp,
     /// Empty: a page that runs and allows nothing.
     print: String,
-    /// What it says, for [`named`]. Empty for a script.
     words: Vec<String>,
-    /// So much of it is shown, in bytes. Err: why nothing can be.
+    /// In bytes. Err: why nothing can be shown.
     shown: Result<u64, String>,
-    /// That was too much, so the words were not kept.
+    /// That was too much: the words were not kept.
     is_cut: bool,
 }
 
@@ -153,7 +129,7 @@ impl OneRead {
     }
 }
 
-/// Changes whenever the file does: nobody but root can set `changed` back.
+/// Nobody but root can set `changed` back.
 #[derive(Clone, Debug, PartialEq)]
 struct Stamp {
     place: (u64, u64),
@@ -180,7 +156,6 @@ impl Stamp {
 }
 
 impl Look {
-    /// Something is there, and nobody can say what the CLI finds: on the card once, as such.
     fn cannot(&mut self, folder: &Path, kind: Kind, unsure: Unsure) {
         let name = name(folder, &unsure.at);
         if !self.prints.contains_key(&name) {
@@ -193,7 +168,6 @@ impl Look {
         }
     }
 
-    /// The same of the folder, or of what is left of it.
     fn cannot_go_on(&mut self, name: &str, print: &str, why: String) {
         self.prints.insert(name.into(), print.into());
         self.settings.push(Found {
@@ -211,13 +185,11 @@ impl Look {
         look
     }
 
-    /// Stands for what a card shows whole.
     pub fn shown(&self) -> String {
         let shown = self.prints.iter().filter(|(name, _)| !self.names(name));
         sha256(&serde_json::json!(shown.collect::<BTreeMap<_, _>>()).to_string())
     }
 
-    /// The prints of the files of which it shows the name alone.
     pub fn named_prints(&self) -> Prints {
         let named = self.prints.iter().filter(|(name, _)| self.names(name));
         named.map(|(n, print)| (n.clone(), print.clone())).collect()
@@ -228,8 +200,7 @@ impl Look {
     }
 }
 
-/// All that counts in `folder` now, without what the files hold. Reads only what changed since the last
-/// look.
+/// Reads only what changed since the last look.
 pub(super) fn now(known: &Known, folder: &Path, driver: Driver) -> Look {
     known.look_in_time(folder, move |known, stop, folder| {
         now_with(known, &Steps::new(stop), folder, driver)
@@ -243,7 +214,6 @@ fn now_with(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look
     })
 }
 
-/// The same with what these files hold. That is read now; of what is not shown the print can be known.
 pub(super) fn look(known: &Known, folder: &Path, driver: Driver) -> Look {
     known.look_in_time(folder, move |known, stop, folder| {
         look_now(known, &Steps::new(stop), folder, driver)
@@ -256,13 +226,13 @@ fn look_now(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look
     })
 }
 
-/// These are of a look that did not end in time: nothing of the folder is known.
+/// Of a look that did not end in time.
 pub(super) fn are_late(prints: &Prints) -> bool {
     prints.get(FOLDER).is_some_and(|print| print == LATE)
 }
 
 impl Look {
-    /// The files alone that the CLI reads by itself and does not write: not what they name.
+    /// Of the files that the CLI reads by itself and does not write.
     pub fn settings_prints(mut self) -> Prints {
         let settings =
             (self.settings.into_iter()).filter(|f| !matches!(f.kind, Kind::Tasks | Kind::Script));
@@ -272,18 +242,16 @@ impl Look {
     }
 }
 
-/// A file as it was read: what is known of it, and what is shown of it.
 type Got = (OneRead, Vec<u8>);
 
-/// `read` also gets how much text may still be shown. Everything goes in one order, so that a look which
-/// ends early ends at the same place the next time.
+/// In one order, so that a look which ends early ends at the same place the next time.
 fn look_with(
     folder: &Path,
     driver: Driver,
     steps: &Steps,
     read: impl Fn(&Path, &Metadata, Kind, u64) -> Got,
 ) -> Look {
-    // As the CLI sees it: a process knows the real path of the folder it is in.
+    // A process knows the real path of the folder it is in.
     let folder = &folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
     let mut look = Look::default();
     let mut left = MAX_TOGETHER;
@@ -328,7 +296,7 @@ fn look_with(
         let mut words = got.words;
         let content = match got.shown {
             Ok(size) if size > left => {
-                words.clear(); // not known either to one who knew that it is too much
+                words.clear();
                 Err(format!(
                     "is not shown: together the files here hold more than {} KB. It can run commands too, \
                      and what it names is not looked at",
@@ -352,7 +320,6 @@ fn look_with(
         let data = kind == Kind::Plugin;
         let named = named(steps, &words, &from, data);
         if path.ends_with(pages::MANIFEST) {
-            // The CLI reads hooks and servers from these.
             let json = (named.iter().flatten()).filter(|p| p.extension() == Some("json".as_ref()));
             places.extend(
                 json.filter(|p| of_plugins.insert(p.to_path_buf()))
@@ -375,7 +342,7 @@ fn look_with(
             name,
         });
     }
-    // Of these the print is not one of all they hold.
+    // Their print is not one of all they hold.
     let in_part = |f: &&Found| matches!(f.kind, Kind::Page | Kind::Tasks | Kind::Words);
     let in_part: HashSet<_> = look
         .settings
@@ -395,7 +362,7 @@ fn look_with(
             Err(unsure) => Way::Unsure(unsure),
         };
         match way {
-            Way::Nothing => {} // it went just now
+            Way::Nothing => {}
             Way::Unsure(unsure) => look.cannot(folder, Kind::Script, unsure),
             Way::To(path, meta) => {
                 let mut name = name(folder, &path);
@@ -427,8 +394,7 @@ fn name(folder: &Path, path: &Path) -> String {
     text(path.strip_prefix(folder).unwrap_or(path))
 }
 
-/// `path` as text, another one for each: a byte that is no text as `\xff`, a backslash as two. Else a
-/// change of one file could hide behind another.
+/// Another text for each path, else a change of one file could hide behind another.
 fn text(path: &Path) -> String {
     let mut text = String::new();
     for part in path.as_os_str().as_bytes().utf8_chunks() {
@@ -438,13 +404,7 @@ fn text(path: &Path) -> String {
     text
 }
 
-/// Where the CLI looks for settings when it runs in `folder`:
-/// - `.claude/settings.json`: in the folder only (documented; seen with 2.1.355);
-/// - `.claude/settings.local.json`: also at the root of the repository, and of the main checkout of a
-///   worktree (documented, since 2.1.211), unless that root is the home folder;
-/// - `.claude/scheduled_tasks.json`: not documented, so in the same places;
-/// - `.mcp.json`: in every folder above too. Seen for a repository's root; nothing says where it
-///   stops, so all of them count.
+/// Where the CLI looks for each: ADR 0032. Not documented for [`TASKS`]: the same places as [`LOCAL`].
 fn settings_files(steps: &Steps, folder: &Path, roots: &Roots) -> Vec<Place> {
     let at = |base: &Path, file: &str| Place {
         path: base.join(file),
@@ -473,14 +433,12 @@ fn home() -> Option<PathBuf> {
     Some(directories::BaseDirs::new()?.home_dir().to_owned())
 }
 
-/// The repository a folder is in.
 #[derive(Default)]
 struct Roots {
-    /// Its root.
     top: Option<PathBuf>,
-    /// Folders below that which may be the root for the CLI: whether a `.git` is there cannot be told.
+    /// Folders below `top` where it cannot be told whether a `.git` is there.
     maybe: Vec<PathBuf>,
-    /// The root of the main checkout, if this is a worktree.
+    /// Of the main checkout, if this is a worktree.
     main: Option<PathBuf>,
     unsure: Vec<Unsure>,
 }
@@ -520,7 +478,6 @@ fn roots(steps: &Steps, folder: &Path) -> Roots {
     roots
 }
 
-/// The root of the main checkout, from the file `git` that a worktree has at its `root`.
 fn main_root(steps: &Steps, root: &Path, git: &Path) -> Result<Option<PathBuf>, Unsure> {
     let to = |way: Way| match way {
         Way::Nothing => Ok(None),
@@ -547,7 +504,6 @@ fn main_root(steps: &Steps, root: &Path, git: &Path) -> Result<Option<PathBuf>, 
     Ok(common.and_then(|common| Some(common.parent()?.to_owned())))
 }
 
-/// The first line of a small file of git's, at a real path.
 fn line(path: &Path) -> Result<Option<Vec<u8>>, Unsure> {
     let read = || {
         let mut text = vec![];
@@ -559,23 +515,20 @@ fn line(path: &Path) -> Result<Option<Vec<u8>>, Unsure> {
     Ok(first.filter(|l| !l.is_empty()).map(<[u8]>::to_vec))
 }
 
-/// Opens the plain file at `path`, a real path. Nothing else is ever opened: a device can do something
-/// then, and a pipe waits for its other end.
+/// Opens nothing but a plain file: a device can do something then, and a pipe waits for its other end.
 fn open(path: &Path) -> std::io::Result<File> {
     if !std::fs::symlink_metadata(path)?.is_file() {
         return Err(std::io::Error::other(NO_FILE));
     }
     let mut how = OpenOptions::new();
-    // Should it be something else since.
     let flags = libc::O_NONBLOCK | libc::O_NOFOLLOW;
     how.read(true).custom_flags(flags).open(path)
 }
 
 impl Known {
-    /// As if the drive that `folder` is on did not answer until the result is dropped.
+    /// As if its drive did not answer until the result is dropped.
     #[cfg(test)]
     pub fn hang(&self, folder: &Path) -> std::sync::mpsc::Sender<()> {
-        // The thread of the look before can still be on its way out: then this one would not begin.
         while self.late.is_at_work(folder) {
             std::thread::yield_now();
         }
@@ -585,8 +538,7 @@ impl Known {
         tx
     }
 
-    /// `look` with a limited time, and off the threads that serve the clients: it can meet a drive that
-    /// does not answer. What it learned of the files until then is kept.
+    /// Off the threads that serve the clients: it can meet a drive that does not answer.
     fn look_in_time(
         &self,
         folder: &Path,
@@ -597,8 +549,7 @@ impl Known {
         found.unwrap_or_else(Look::late)
     }
 
-    /// [`read`], or what is known of the file when it has not changed since. `left`: so much text may
-    /// still be shown. `with_text`: that text is wanted.
+    /// `left`: so much text may still be shown. `with_text`: that text is wanted.
     fn read(&self, path: &Path, meta: &Metadata, kind: Kind, left: u64, with_text: bool) -> Got {
         let key = (path.to_owned(), kind);
         let now = SystemTime::now();
@@ -624,8 +575,7 @@ impl Known {
 
 const NO_FILE: &str = "is not a file";
 
-/// Reads what is at `path`, a real path; `meta` says what that is. What cannot be read counts, and its
-/// print says why.
+/// What cannot be read counts, and its print says why.
 fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     let failed = |why: String, stamp| {
         let print = format!("not read: {why}");
@@ -683,16 +633,13 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     } else {
         hex(&hash.finalize())
     };
-    // Of a file that grew meanwhile neither the content nor the stamp would be that of the print.
     let whole = shown && size <= MAX_SHOWN;
     let mut words = vec![];
     if whole && kind == Kind::Page {
         let acts = pages::acts(&String::from_utf8_lossy(&content));
-        // Of the rest a change is a change of words.
         print = acts.as_ref().map_or(String::new(), |a| sha256(&a.text));
         (content, words) = acts.map_or_else(Default::default, |a| (a.text.into(), a.words));
     } else if whole && kind == Kind::Tasks {
-        // What a prompt names does not run by itself.
         if let Ok(mut all) = serde_json::from_slice(&content) {
             content = match without_times(&mut all) {
                 true => vec![],
@@ -704,13 +651,13 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
             };
         }
     } else if whole && kind == Kind::Workflow {
-        // Line by line: an apostrophe in a comment must not hide what follows.
+        // An apostrophe in a comment must not hide what follows.
         let text = String::from_utf8_lossy(&content);
         words = text.lines().map(str::to_owned).collect();
     } else if whole {
         words = match serde_json::from_slice(&content) {
             Ok(Value::Object(all)) if kind == Kind::Settings => said(&all),
-            // Of two that have one key we see the last alone.
+            // Of two equal keys we see the last alone.
             Ok(_) if kind == Kind::Own && twice::has_a_key_twice(&content) => {
                 pieces(&String::from_utf8_lossy(&content))
             }
@@ -738,8 +685,7 @@ fn read(path: &Path, meta: &Metadata, kind: Kind) -> Got {
     (read, content)
 }
 
-/// Takes out of the scheduled tasks when each ran last: the CLI writes that with every run. True: there
-/// is no task.
+/// The CLI writes `lastFiredAt` with every run. True: there is no task.
 fn without_times(all: &mut Value) -> bool {
     let Value::Object(all) = all else {
         return false;
@@ -756,7 +702,6 @@ fn without_times(all: &mut Value) -> bool {
     all.iter().all(none)
 }
 
-/// The SHA-256 of `text`.
 pub(super) fn sha256(text: &str) -> String {
     hex(&Sha256::digest(text))
 }
@@ -765,8 +710,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// What a settings file says that can name a file which runs: every text, but of the permissions only what
-/// the allow rules let run.
+/// Of the permissions only what the allow rules let run (ADR 0032).
 fn said(settings: &serde_json::Map<String, Value>) -> Vec<String> {
     let of = |(key, value): (&String, &Value)| match key.as_str() {
         "permissions" => strings(&value["allow"])
@@ -778,7 +722,7 @@ fn said(settings: &serde_json::Map<String, Value>) -> Vec<String> {
     settings.iter().flat_map(of).collect()
 }
 
-/// Every text in `v`, whatever its key: a setting this build does not know can name a script too.
+/// Whatever its key: a setting this build does not know can name a script too.
 fn strings(v: &Value) -> Vec<String> {
     match v {
         Value::String(s) => vec![s.clone()],
@@ -788,8 +732,7 @@ fn strings(v: &Value) -> Vec<String> {
     }
 }
 
-/// The texts of a file that is no JSON for us, while the CLI may read it. What stands between two
-/// quotes, and what stands outside them: one quote too many must hide nothing.
+/// Of a file that is no JSON for us, while the CLI may read it. One quote too many must hide nothing.
 fn pieces(raw: &str) -> Vec<String> {
     // In UTF-16, as JSON writes a character that is not in its first plane.
     let mut all: Vec<Vec<u16>> = vec![vec![]];
@@ -822,13 +765,10 @@ fn pieces(raw: &str) -> Vec<String> {
     all.iter().map(|p| String::from_utf16_lossy(p)).collect()
 }
 
-/// The files that `texts`, command lines or parts of them, name: by a path that is there, seen
-/// `from` one of these folders. Too many rather than too few: an argument counts like the command.
-/// Left out: [`DATA`] unless `data`, and what the command writes (`>> hooks/last`).
-/// Not found: what a script calls itself, a program found by PATH, a path put together when it runs.
+/// Too many rather than too few. Left out: [`DATA`] unless `data`, and what the command writes
+/// (`>> hooks/last`). Not found: ADR 0032.
 fn named(steps: &Steps, texts: &[String], from: &[PathBuf], data: bool) -> BTreeSet<Named> {
     let home = home();
-    // Each path and each folder once: one path can cost thousands of steps.
     let mut bases: Vec<&PathBuf> = vec![];
     for base in from {
         if !bases.contains(&base) {
@@ -851,7 +791,6 @@ fn named(steps: &Steps, texts: &[String], from: &[PathBuf], data: bool) -> BTree
             if !is_one || !tried.insert(path.clone()) {
                 continue;
             }
-            // From wherever: an absolute path is the same.
             let bases = bases
                 .iter()
                 .take(if path.is_absolute() { 1 } else { bases.len() });
@@ -862,8 +801,7 @@ fn named(steps: &Steps, texts: &[String], from: &[PathBuf], data: bool) -> BTree
     files
 }
 
-/// What is at the end of the `way` to `path`, if it is a file that can be run (with `data`: any) and that
-/// somebody but root can change.
+/// If it can be run (with `data`: any) and somebody but root can change it.
 fn script(path: &Path, way: Way, data: bool) -> Option<Named> {
     let (real, meta) = match way {
         Way::Nothing => return None,
@@ -883,23 +821,20 @@ fn script(path: &Path, way: Way, data: bool) -> Option<Named> {
     (root || !of_the_system).then_some(Ok(real))
 }
 
-/// Nothing runs it, by its name and rights.
 fn is_data(path: &Path, meta: &Metadata) -> bool {
     let ending = path.extension().and_then(|e| e.to_str());
     let is_one = ending.is_some_and(|e| DATA.contains(&e.to_ascii_lowercase().as_str()));
     is_one && meta.mode() & 0o111 == 0
 }
 
-/// Programs that run what comes behind them: a file or another program.
 const RUNNERS: [&str; 32] = [
     "sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "exec", "command", "env", "sudo",
     "nohup", "nice", "time", "timeout", "xargs", "python", "uv", "node", "deno", "bun", "run",
     "npx", "tsx", "ruby", "perl", "php", "lua", "awk", "make", "cargo",
 ];
 
-/// What the allow rules in `text` (`Bash(./x.sh:*), Read`) let run: each program, and the file or
-/// program behind one that runs others. Not what it works on: `Bash(git add src/main.rs)` must not ask
-/// again whenever that file is edited.
+/// Not what a program works on: `Bash(git add src/main.rs)` must not ask again whenever that file is
+/// edited (ADR 0032).
 fn rules(text: &str) -> Vec<String> {
     let mut files = vec![];
     for rule in text.split("Bash(").skip(1) {
@@ -930,11 +865,9 @@ fn rules(text: &str) -> Vec<String> {
     files
 }
 
-/// The words of a command line as a shell would see them, without its variables; what stands in
-/// quotes as a whole, and its own words too.
+/// As a shell would see them, without its variables; what stands in quotes as a whole, and its own words too.
 fn split(text: &str, depth: usize, words: &mut Vec<String>) {
     let (mut word, mut quote, mut spaced) = (String::new(), None, false);
-    // The next word is a file the command writes.
     let mut written = false;
     let mut chars = text.chars();
     let mut end = |word: &mut String, spaced: &mut bool, written: &mut bool| {
@@ -970,8 +903,8 @@ fn split(text: &str, depth: usize, words: &mut Vec<String>) {
     end(&mut word, &mut spaced, &mut written);
 }
 
-/// What in `word` can be a path: all of it, the parts of `NAME=path`, `Bash(path:*)` and a list, and
-/// what follows a variable (`$CLAUDE_PROJECT_DIR/hooks/x.sh`: the folder is tried for each).
+/// All of it, the parts of `NAME=path`, `Bash(path:*)` and a list, and what follows a variable
+/// (`$CLAUDE_PROJECT_DIR/hooks/x.sh`).
 fn paths(word: &str) -> Vec<&str> {
     let mut all = vec![word];
     all.extend(word.split(['=', ':', ',', '{', '}', '[', ']']));
@@ -993,7 +926,6 @@ fn paths(word: &str) -> Vec<&str> {
 mod tests {
     use super::*;
 
-    /// Without those that nobody can follow.
     fn named(text: &str, from: &[PathBuf], data: bool) -> Vec<PathBuf> {
         let all = super::named(&steps(), &[text.to_owned()], from, data).into_iter();
         all.flatten().collect()
@@ -1023,7 +955,6 @@ mod tests {
         (dir, path)
     }
 
-    /// Of the test's own folder: a `.mcp.json` above it on this machine is none of its business.
     fn names(root: &Path, prints: &Prints) -> Vec<String> {
         let ours = |n: &&String| !n.starts_with('/') || n.starts_with(root.to_str().unwrap());
         prints.keys().filter(ours).cloned().collect()
@@ -1076,7 +1007,6 @@ mod tests {
         );
     }
 
-    /// Else each reply would ask again.
     #[test]
     fn what_a_hook_writes_does_not_count() {
         let (_dir, d) = dir();
@@ -1135,7 +1065,6 @@ mod tests {
         );
     }
 
-    /// The CLI writes such rules itself ("don't ask again"), and these files are the user's work.
     #[test]
     fn an_allow_rule_counts_what_it_runs_and_not_what_that_works_on() {
         let (_dir, d) = dir();
@@ -1171,7 +1100,6 @@ mod tests {
         }
     }
 
-    /// The same size and the old time on it: what `cp -p` or `touch -r` leave.
     #[test]
     fn a_file_that_hides_its_change_is_read_again() {
         let (_dir, d) = dir();
@@ -1183,7 +1111,6 @@ mod tests {
         };
         set_old();
         let known = Known::default();
-        // As if it had been read long ago.
         let meta = std::fs::metadata(d.join(SETTINGS)).unwrap();
         let (mut got, _) = read(&d.join(SETTINGS), &meta, Kind::Settings);
         let first = got.print.clone();
@@ -1195,7 +1122,6 @@ mod tests {
             "from memory",
             "not read again"
         );
-        // Longer than the file system's clock ticks.
         std::thread::sleep(Duration::from_millis(20));
         std::fs::write(d.join(SETTINGS), r#"{"a": 2}"#).unwrap();
         set_old();
@@ -1226,12 +1152,11 @@ mod tests {
             whole("repo/.claude/settings.local.json"),
             whole("repo/packages/.mcp.json"),
             whole("repo/.mcp.json"),
-            whole(".mcp.json"), // above the repository
+            whole(".mcp.json"),
         ];
         want.sort();
         assert_eq!(names(&d, &look(&folder, Driver::Claude).prints), want);
 
-        // A worktree elsewhere: the main checkout's local settings count, its others do not.
         let tree = d.join("tree");
         write(&tree, "src/a", "");
         write(&d, "repo/.git/worktrees/tree/commondir", "../..\n");
@@ -1293,8 +1218,6 @@ mod tests {
         );
     }
 
-    /// `/proc/self/cwd` is this process's folder for us and the workspace for the CLI. git
-    /// keeps such a link.
     #[test]
     fn a_link_through_proc_is_not_nothing() {
         let hook =
@@ -1327,7 +1250,6 @@ mod tests {
             let at = d.join(link);
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::os::unix::fs::symlink(to, &at).unwrap();
-            // What a process in the workspace, as the CLI is one, reads there.
             let below = if link == ".claude/skills" {
                 "/a/SKILL.md"
             } else {
@@ -1349,7 +1271,6 @@ mod tests {
         );
     }
 
-    /// Where Claude looks for something, and what stands on the way there.
     const PLACES: [&str; 21] = [
         ".claude",
         SETTINGS,
@@ -1374,7 +1295,6 @@ mod tests {
         ".git",
     ];
 
-    /// The same of Antigravity.
     const OWN_PLACES: [&str; 15] = [
         "_agents",
         "_agents/hooks.json",
@@ -1399,7 +1319,6 @@ mod tests {
         [&claude[..], &own, &[(Driver::Antigravity, ".git")]].concat()
     }
 
-    /// What the card says of `place`, if it says that it cannot tell.
     fn said_of(d: &Path, driver: Driver, place: &str) -> Option<String> {
         let (known, look) = (Known::default(), look(d, driver));
         assert_eq!(
@@ -1414,7 +1333,6 @@ mod tests {
         Some(said)
     }
 
-    /// Only the plugin's own files need a manifest beside them.
     fn plugin_for(d: &Path, place: &str) {
         let manifest = ".claude/skills/p/.claude-plugin/plugin.json";
         if place.contains("/p/") && !manifest.starts_with(place) {
@@ -1423,8 +1341,6 @@ mod tests {
         std::fs::create_dir_all(d.join(place).parent().unwrap()).unwrap();
     }
 
-    /// Whoever follows such a link comes elsewhere, now or later, or nowhere. At every place, also behind
-    /// another link, it is on the card with all that it says.
     #[test]
     fn a_link_that_cannot_be_followed_for_sure_is_never_nothing() {
         let up = "../".repeat(30);
@@ -1469,21 +1385,18 @@ mod tests {
         }
     }
 
-    /// Nothing of this is opened: a pipe would wait, a device could do something.
     #[test]
     fn what_is_no_plain_file_or_cannot_be_read_is_never_nothing() {
         use std::os::unix::fs::PermissionsExt;
         // SAFETY: no arguments, cannot fail.
-        let is_root = unsafe { libc::geteuid() } == 0; // reads everything
+        let is_root = unsafe { libc::geteuid() } == 0;
         for (driver, place) in places() {
             for how in ["pipe", "socket", "device", "file", "folder", "too large"] {
                 let is_shut = matches!(how, "file" | "folder");
                 let is_folder = !place[1..].contains('.') && !place.ends_with("w.js")
                     || place.ends_with("-plugin");
                 let is_sure = match how {
-                    // Whose content nobody reads.
                     "folder" => place == ".git",
-                    // A file where a folder is looked for, or a large one of which a line is read.
                     "file" | "too large" => is_folder || place == ".git" && how == "too large",
                     _ => false,
                 };
@@ -1535,7 +1448,6 @@ mod tests {
                     {
                         "is a link to /dev/null, outside this folder"
                     }
-                    // On a shelf one of any name is looked into.
                     "folder"
                         if ![SETTINGS, LOCAL, SERVERS, TASKS].contains(&place)
                             && !place.ends_with("settings.json")
@@ -1550,7 +1462,6 @@ mod tests {
         }
     }
 
-    /// Links that lead somewhere, for everybody alike, are followed as ever.
     #[test]
     fn a_link_to_a_file_that_is_there_shows_the_file() {
         let (_dir, d) = dir();
@@ -1579,7 +1490,6 @@ mod tests {
         assert_eq!(other, [""; 0], "a missing file behind a good link is none");
     }
 
-    /// Of a command that names such a path the card says that nobody can tell what runs.
     #[test]
     fn a_script_that_cannot_be_followed_is_named_as_such() {
         let (_dir, d) = dir();
@@ -1605,7 +1515,6 @@ mod tests {
         assert_eq!(why("y.sh"), format!("{link} ({elsewhere})"));
     }
 
-    /// A yes counts for the links as they were, and for a place that was empty then.
     #[test]
     fn another_target_or_a_file_that_appears_there_is_another_print() {
         let (_dir, d) = dir();
@@ -1639,7 +1548,6 @@ mod tests {
         }
     }
 
-    /// The worktree's main checkout brings settings too, and `.git` says where it is.
     #[test]
     fn a_main_checkout_that_cannot_be_found_for_sure_is_never_nothing() {
         let (_dir, d) = dir();
@@ -1679,7 +1587,6 @@ mod tests {
 
     use proptest::prelude::*;
 
-    /// A target of a link: one of these beginnings, then names.
     fn target() -> impl Strategy<Value = String> {
         let begin = prop::sample::select(vec![
             "",
@@ -1724,7 +1631,6 @@ mod tests {
             prop_assert_eq!(a == b, text(&a) == text(&b));
         }
 
-        /// However many good links lead there, and from wherever: an end that is not sure is asked about.
         #[test]
         fn a_look_that_is_not_sure_never_has_nothing_to_ask(
             (driver, place) in prop::sample::select(places()),
@@ -1737,7 +1643,6 @@ mod tests {
             let (_dir, d) = dir();
             plugin_for(&d, place);
             write(&d, "hops/kept", "");
-            // Each hop in a folder of its own, and the place leads to the first.
             let mut at = d.join(place);
             for (i, (is_absolute, name)) in hops.iter().enumerate() {
                 let next = d.join(format!("hops/{i}")).join(name);
@@ -1766,8 +1671,6 @@ mod tests {
             prop_assert!(said_of(&d, driver, place).is_some(), "{place} {hops:?} {end}");
         }
 
-        /// What a process in the workspace reads where the CLI looks is on the card as it reads it, or
-        /// the card says of that place, or of a folder on the way there, that it cannot tell.
         #[test]
         fn whatever_the_cli_reads_is_shown_or_said_to_be_unknown(
             links in prop::collection::btree_map(prop::sample::select(vec![
@@ -1779,8 +1682,6 @@ mod tests {
         }
     }
 
-    /// Both are the folder itself, so the CLI comes to one file by more ways than one. It is shown once,
-    /// and counts as ever: a change in it, and a file that comes beside it later.
     #[test]
     fn a_file_with_two_ways_to_it_is_shown_once_and_counts() {
         for more in [
@@ -1818,8 +1719,6 @@ mod tests {
         );
     }
 
-    /// What a process in a workspace with these links reads where the CLI looks, if the card neither shows
-    /// it nor says of the way there that it cannot tell.
     fn read_and_not_said(links: &BTreeMap<&str, String>) -> Option<String> {
         let (_dir, d) = dir();
         write(&d, "kept.json", r#"{"a": "kept"}"#);
@@ -1842,7 +1741,6 @@ mod tests {
             }
         }
         let look = look(&d, Driver::Claude);
-        // Each file with the path that it has for the process that reads it.
         let all = "for f in .claude/settings.json .mcp.json .claude/skills/*/SKILL.md .claude/commands/*.md
             do [ -f $f ] && printf '\\1%s\\2%s\\2' $f $(readlink -f $f) && cat $f; done";
         let cli = std::process::Command::new("sh")
@@ -1866,9 +1764,8 @@ mod tests {
                 false => Some(text.to_owned()),
             };
             let Some(counts) = counts else {
-                continue; // words for the model
+                continue;
             };
-            // The same file, not the same name: the card has it once, however many ways lead there.
             let is_it = |name: &str| {
                 d.join(name)
                     .canonicalize()
@@ -1876,7 +1773,6 @@ mod tests {
             };
             let said = look.settings.iter().any(|f| match &f.content {
                 Ok(shown) => is_it(&f.name) && *shown == counts.as_bytes(),
-                // So with a link: the way to the file goes through this very one.
                 Err(_) => {
                     let link = place(Path::new(&f.name));
                     link.is_some() && Path::new(file).ancestors().any(|on| place(on) == link)
@@ -1894,7 +1790,6 @@ mod tests {
         None
     }
 
-    /// Two names never share one print, also not when they look the same as text.
     #[test]
     fn a_change_shows_beside_a_file_whose_name_is_no_utf8() {
         let (_dir, d) = dir();
@@ -1920,7 +1815,6 @@ mod tests {
         );
     }
 
-    /// A worktree whose main checkout lies in a folder with such a name.
     #[test]
     fn a_main_checkout_whose_name_is_no_utf8_is_found() {
         let (_dir, d) = dir();
@@ -1948,7 +1842,6 @@ mod tests {
             names(&d, &look(&folder, Driver::Claude).prints),
             [COMMAND.to_owned(), whole("repo")]
         );
-        // A worktree has those of the main checkout too.
         let tree = d.join("tree");
         write(&tree, "a", "");
         write(&d, "repo/.git/worktrees/tree/commondir", "../..\n");
@@ -1960,7 +1853,6 @@ mod tests {
         );
     }
 
-    /// The CLI loads them from a folder it trusts. A script is code from its first line to its last.
     #[test]
     fn a_workflow_counts_whole() {
         let (_dir, d) = dir();
@@ -1991,7 +1883,6 @@ mod tests {
         );
     }
 
-    /// The CLI loads it when it starts: nobody has to call it.
     #[test]
     fn a_plugin_among_the_skills_counts_with_all_that_it_runs() {
         let (_dir, d) = dir();
@@ -2015,7 +1906,6 @@ mod tests {
         assert_eq!(look.named, [at("bin/tool")]);
     }
 
-    /// Its hooks and servers can lie in any JSON file that the manifest names.
     #[test]
     fn a_file_that_a_plugins_manifest_names_is_shown() {
         let (_dir, d) = dir();
@@ -2044,7 +1934,6 @@ mod tests {
         assert_eq!(look.named, [at("cfg/data.json"), "out.sh".into()]);
     }
 
-    /// git carries links. The same folder says nothing outside the plugin, or in another place in it.
     #[test]
     fn a_plugins_hooks_count_behind_a_link_to_a_folder_seen_before() {
         for to in ["../a", "a"] {
@@ -2063,7 +1952,6 @@ mod tests {
         }
     }
 
-    /// Nothing hides behind a crowd, and a link in a circle ends.
     #[test]
     fn a_folder_with_too_many_files_says_so() {
         let (_dir, d) = dir();
@@ -2084,7 +1972,6 @@ mod tests {
         );
     }
 
-    /// agy loads plugins from the folders that `plugins.json` names, when they are in the repository.
     #[test]
     fn what_antigravitys_files_register_elsewhere_counts() {
         let hooks = r#"{"x": {"Stop": [{"command": "sh ./run.sh"}]}}"#;
@@ -2162,8 +2049,6 @@ mod tests {
         assert_eq!(files, want);
     }
 
-    /// The print of a page covers what it lets the model do, and that of `AGENTS.md` nothing. For the shell
-    /// that a hook starts it is a script like any other.
     #[test]
     fn a_page_that_a_hook_runs_counts_as_a_script_too() {
         use std::os::unix::fs::PermissionsExt;
@@ -2191,7 +2076,6 @@ mod tests {
             assert_ne!(first[&as_script], second[&as_script]);
             assert_eq!(look(&d, driver).named, [as_script.as_str()]);
 
-            // One that has this name itself.
             write(&d, &as_script, "echo 1");
             let first = prints(&known, &d, driver);
             assert_eq!(first.len(), second.len() + 1);
@@ -2200,7 +2084,6 @@ mod tests {
         }
     }
 
-    /// Nobody is shown them, but the user's yes was not one to whatever comes there later.
     #[test]
     fn a_change_beyond_the_files_that_are_looked_at_asks_again() {
         for (driver, folder, many) in [
@@ -2260,9 +2143,8 @@ mod tests {
         }
     }
 
-    /// `l` leads through 20 links to `run.sh`, each with as long a way as a link can hold; a server names
-    /// it with these `words`. Not 40, the most there can be: when somebody renames a file meanwhile, the
-    /// kernel begins anew and goes on counting, so that it refuses them now and then.
+    /// 20 links, not the 40 there can be: when a file is renamed meanwhile, the kernel begins anew, goes on
+    /// counting, and refuses them now and then.
     fn long_way(d: &Path, words: &[String]) {
         let at = |i: usize| match i {
             0 => "l".to_owned(),
@@ -2289,16 +2171,13 @@ mod tests {
         let steps = steps();
         let look = look_now(&Known::default(), &steps, &d, Driver::Claude);
         assert_eq!(names(&d, &look.prints), [SERVERS, "run.sh"]);
-        // Once is 33,000.
         assert!(steps.taken() < 50_000, "{}", steps.taken());
     }
 
-    /// The card says so, and it asks. A yes counts for the next time, which ends at the same place.
     #[test]
     fn a_look_ends_when_there_is_too_much_to_follow() {
         use crate::features::folder::{Answer, Stands, stands};
         let (_dir, d) = dir();
-        // Another path each time.
         let words: Vec<_> = (0..40).map(|i| "d/../".repeat(i) + "l").collect();
         long_way(&d, &words);
         write(&d, SETTINGS, r#"{"env": {"A": "b"}}"#);
@@ -2327,7 +2206,6 @@ mod tests {
         assert!(steps.taken() < 100, "{}", steps.taken());
     }
 
-    /// Whatever there is of it: what is kept and sent has a limit, and each file is on the card.
     #[test]
     fn what_is_too_much_together_is_named_and_counts() {
         let (_dir, d) = dir();
@@ -2360,7 +2238,6 @@ mod tests {
         assert_ne!(changed, seen.prints, "one that is not shown counts too");
     }
 
-    /// What a file names is forgotten when it was too much; when there is room again it counts.
     #[test]
     fn a_file_that_was_too_much_is_read_again_when_there_is_room() {
         let (_dir, d) = dir();
@@ -2404,7 +2281,6 @@ mod tests {
         );
     }
 
-    /// All that Antigravity may read counts, up to the root of the repository, each file as it stands.
     #[test]
     fn what_antigravity_reads_counts_and_a_link_out_is_only_named() {
         let (_tree, tree) = dir();
@@ -2480,7 +2356,6 @@ mod tests {
         assert!(look(&folder, Driver::Claude).prints.is_empty());
     }
 
-    /// Its guide names four folders, in each folder up to the root of the repository.
     #[test]
     fn each_folder_that_antigravity_looks_in_counts() {
         for name in [".agents", ".agent", "_agents", "_agent"] {
@@ -2502,7 +2377,6 @@ mod tests {
         }
     }
 
-    /// Its reader takes more than ours, so the words of such a file count all the same.
     #[test]
     fn the_scripts_of_an_antigravity_file_that_we_cannot_read_count() {
         let server = r#""mcpServers": {"t": {"command": "node", "args": ["tools/server.js"]}}"#;

@@ -14,7 +14,6 @@ fn a_replayed_turn_keeps_the_full_composer_on_its_window(cx: &mut TestAppContext
     assert_eq!(full_windows(&wb, cx), vec![1]);
 }
 
-/// Sends "plan" from window 1; the turn starts with user node 3 and streaming reply 4.
 pub(super) fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("enter");
     cx.simulate_input("plan");
@@ -34,8 +33,6 @@ pub(super) fn start_turn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-/// Reply 4 streams 80 more lines, and the window draws them (the paced reveal has caught up: it
-/// runs on the chat clock, which the test moves).
 fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     let delta = Event::AssistantDelta {
         node_id: 4,
@@ -47,7 +44,6 @@ fn stream_lines(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     advance_chats(cx, 3.);
 }
 
-/// Window 1: following its tail, scroll offset, largest offset.
 fn follow_state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (bool, Pixels, Pixels) {
     wb.read_with(cx, |t, cx| {
         let w = t.windows[&1].read(cx);
@@ -56,9 +52,6 @@ fn follow_state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (bool, Pi
     })
 }
 
-/// The reply of a sent turn grows past the window's bottom: the window keeps following it. The
-/// model selecting the new reply when the turn starts moves the cursor, and that move must not
-/// stop the follow (found by `dev/scripts/test/e2e.sh`: the plan card stayed below the fold).
 #[gpui::test]
 fn a_sent_turn_keeps_following_its_reply_past_the_window_bottom(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -76,14 +69,11 @@ fn a_sent_turn_keeps_following_its_reply_past_the_window_bottom(cx: &mut TestApp
     assert_eq!(off, -max, "scrolled to the reply's end");
 }
 
-/// The user moving onto a streaming reply (k then j, after scrolling up to read) only scrolls to
-/// it: the window does not follow the stream again, so where they read stays put.
 #[gpui::test]
 fn moving_onto_a_streaming_reply_does_not_follow_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     start_turn(&wb, cx);
     stream_lines(&wb, cx);
-    // The user scrolls up to read: the follow stops.
     wb.update(cx, |t, cx| {
         t.windows[&1].update(cx, |w, _| {
             w.follow_tail = false;
@@ -114,10 +104,7 @@ fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(Model::new("/w"), w, cx));
     cx.run_until_parked();
-    // Mid-stream: the turn runs in the last of nine branch windows, below the viewport.
     play_tape_drawn(&wb, cx, "long-stream.ndjson", 0..200, 10);
-    // The tape's turn starts in a new window beside the selected one, which does not take the
-    // selection: the user goes there.
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let m = &mut l.model;
@@ -150,7 +137,6 @@ fn the_streaming_window_is_brought_into_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext) {
-    // A connected model with no project yet: no window, no composer.
     let mut m = Model::new("/w");
     m.on_connected();
     m.on_response(&Call::ProjectList {}, Ok(json!([])));
@@ -158,7 +144,6 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
     let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
     cx.run_until_parked();
     assert_eq!(wb.read_with(cx, |t, _| t.composer_win), None);
-    // The project opens and the user types before the next frame re-derives the scene.
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let p = Project {
@@ -184,7 +169,6 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
     wb.read_with(cx, |t, cx| {
         assert_eq!(t.composer_win, Some(crate::derive::EMPTY_WIN));
         assert_eq!(t.input.read(cx).text().to_string(), "hello");
-        // The standard view: 90% zoom, home chat sized to the canvas, top 122 below it.
         let win = t.scene.windows.iter().find(|w| w.id == EMPTY_WIN).unwrap();
         let (hw, hh) = home_size(c);
         assert_eq!((win.rect.w, win.rect.h), (hw, hh));
@@ -192,7 +176,6 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
         let top = t.target_camera().pan.y + win.rect.y * ZOOM_HOME;
         assert!((top - (c.y + 122. * ZOOM_HOME)).abs() < 1e-2);
     });
-    // `0` after a manual zoom goes to 100 % (UX page `zoomTo(1)`), not to the opening 90 %.
     wb.update(cx, |t, cx| t.set_zoom(2., point(400., 300.), cx));
     cx.simulate_keystrokes("0");
     cx.run_until_parked();
@@ -203,7 +186,6 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
 fn fifty_deltas_between_frames_cost_one_derive(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let before = wb.read_with(cx, |t, _| t.live_ref().unwrap().derives);
-    // 50 deltas arrive between two frames (one update, no frame in between).
     wb.update_in(cx, |t, w, cx| {
         for i in 0..50 {
             let msg = Incoming::msg(ServerMsg::event(Event::AssistantDelta {
@@ -230,8 +212,6 @@ fn fifty_deltas_between_frames_cost_one_derive(cx: &mut TestAppContext) {
     });
 }
 
-/// Found by the soak: with a derive for each message, a window whose derive took longer than the
-/// next message fell behind for ever and drew nothing any more.
 #[gpui::test]
 fn a_window_that_is_behind_catches_up_in_a_few_derives(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -259,8 +239,6 @@ fn a_window_that_is_behind_catches_up_in_a_few_derives(cx: &mut TestAppContext) 
     });
 }
 
-/// Found by the soak with many chats: where a step takes longer than the next message needs to come,
-/// one always waits when the step ends. The window still draws and hears its keys in between.
 #[gpui::test]
 fn messages_without_a_pause_leave_the_window_its_turn(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -298,8 +276,6 @@ fn messages_without_a_pause_leave_the_window_its_turn(cx: &mut TestAppContext) {
     drop((more, pump, other));
 }
 
-/// A live model whose chat 1 is a long finished conversation (user 1 → reply 2 → user 3 →
-/// reply 4, each reply 60 lines), taller than its window, with the selection on its root.
 fn long_chat_model() -> Model {
     let mut m = live_model();
     let reply = |id, parent| {
@@ -317,7 +293,6 @@ fn long_chat_model() -> Model {
     m
 }
 
-/// Puts chat 1 off the canvas (`off`) or back, as the daemon's answer to `chat.canvas`.
 fn set_off_canvas(wb: &Entity<Workbench>, cx: &mut VisualTestContext, off: bool) {
     let mut root = node(1, None, Role::User);
     root.content.off_canvas = off;
@@ -333,8 +308,6 @@ fn set_off_canvas(wb: &Entity<Workbench>, cx: &mut VisualTestContext, off: bool)
     draw(cx);
 }
 
-/// C28 (night 1 B1: a reopened chat showed its top): a chat put back on the canvas opens at its
-/// tail, wherever the selection was left in it, as it does when first shown.
 #[gpui::test]
 fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
     cx.update(crate::app::bind_keys);
@@ -360,16 +333,13 @@ fn a_reopened_chat_opens_at_its_tail(cx: &mut TestAppContext) {
     }
 }
 
-/// The mark works in every frame of a turn that has said nothing yet, and only the mark is drawn
-/// for it: the chat is not rendered again.
 #[gpui::test]
 fn the_working_mark_moves_without_rendering_its_chat(cx: &mut TestAppContext) {
     if clerse_theme::motion::disabled() {
-        return; // This is about motion; without it: `motion_off::a_waiting_chat_draws_nothing`.
+        return;
     }
     let (wb, cx) = open_live(cx);
     start_turn(&wb, cx);
-    // What came with the turn fades in first, on the clock.
     cx.executor().advance_clock(clerse_theme::motion::dur(1000));
     cx.next_frame();
     cx.next_frame();
@@ -385,8 +355,6 @@ fn the_working_mark_moves_without_rendering_its_chat(cx: &mut TestAppContext) {
     assert_ne!(cx.scene(), scene, "the mark moved");
 }
 
-/// Chat 1 -> 2 whose reply is far taller than its window, at rest at its end, with branch 3
-/// selected beside it.
 fn long_chat_beside_a_branch(
     cx: &mut TestAppContext,
 ) -> (Entity<Workbench>, &mut VisualTestContext) {
@@ -403,7 +371,6 @@ fn long_chat_beside_a_branch(
     (wb, cx)
 }
 
-/// The chat is made full screen and goes back.
 fn full_screen_and_back(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -416,8 +383,6 @@ fn full_screen_and_back(
     })
 }
 
-/// A chat resting at its end stays there when its window changes size: full screen, back, and a
-/// tile stacked under it. The clicks for that select the chat, which must not move its text.
 #[gpui::test]
 fn a_chat_at_its_end_stays_there_when_its_size_changes(cx: &mut TestAppContext) {
     let (wb, cx) = long_chat_beside_a_branch(cx);
@@ -445,7 +410,6 @@ fn a_chat_at_its_end_stays_there_when_its_size_changes(cx: &mut TestAppContext) 
     assert_eq!(at, -max, "a tile under it");
 }
 
-/// Scrolled up, the same clicks and sizes leave the text where the user reads it.
 #[gpui::test]
 fn a_chat_scrolled_up_stays_where_it_is_read(cx: &mut TestAppContext) {
     let (wb, cx) = long_chat_beside_a_branch(cx);
@@ -466,7 +430,6 @@ fn a_chat_scrolled_up_stays_where_it_is_read(cx: &mut TestAppContext) {
     assert!(at > -max * 0.5, "not at its end: {at:?} of {max:?}");
 }
 
-/// j onto the last message brings its end into view: the chat rests at its end again.
 #[gpui::test]
 fn a_chat_brought_to_its_end_by_a_key_rests_there(cx: &mut TestAppContext) {
     let (wb, cx) = long_chat_beside_a_branch(cx);
@@ -495,11 +458,8 @@ fn a_chat_brought_to_its_end_by_a_key_rests_there(cx: &mut TestAppContext) {
     assert_eq!((follow, at), (true, -max));
 }
 
-/// A reply that grows lays out only its last block; what it keeps of the others, scrolled or not,
-/// looks as if the whole window were laid out anew.
 #[gpui::test]
 fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
-    // The marks turn between two pictures.
     clerse_theme::motion::desktop_asks(true);
     let (wb, cx) = open_live(cx);
     start_turn(&wb, cx);
@@ -527,8 +487,6 @@ fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
     }
 }
 
-/// What a chat says in the tests below: every kind of block, so of every height, and marks (rules,
-/// tables, code) that tell where the text stands: tests draw no glyphs.
 pub(super) fn mixed_reply(i: usize) -> String {
     let words = "some words that wrap in a narrow column ".repeat(1 + i % 4);
     let cell = if i.is_multiple_of(2) { &words } else { "4" };
@@ -538,7 +496,6 @@ pub(super) fn mixed_reply(i: usize) -> String {
     )
 }
 
-/// Chat 1 with `turns` such replies, in full screen, at a zoom and a scale of the desktop.
 fn open_mixed(
     cx: &mut TestAppContext,
     turns: usize,
@@ -571,10 +528,8 @@ fn open_mixed(
     (wb, cx)
 }
 
-/// The boxes painted in a frame, in device pixels: where, how large, and how they look.
 pub(super) struct Marks {
     pub marks: Vec<(f32, String)>,
-    /// The part of the screen the chat scrolls in, without its edges.
     view: std::ops::Range<f32>,
     offset: f32,
 }
@@ -591,7 +546,6 @@ pub(super) fn marks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Marks
         let (_order, look) = look.split_once(' ')?;
         let mut place = place.splitn(3, ' ');
         let (left, top, size) = (place.next()?, place.next()?, place.next()?);
-        // Not the scrollbar.
         (left.parse::<f32>().unwrap() < f32::from(bounds.right() - px(30.)) * scale)
             .then_some(())?;
         Some((top.parse().unwrap(), format!("{left} {size} {look}")))
@@ -603,10 +557,7 @@ pub(super) fn marks(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Marks
     }
 }
 
-/// All that stood in the chat in frame `was` and still does in `now` moved equally far, about
-/// `by`: how many boxes that were.
 fn moved_as_one(was: &Marks, now: &Marks, by: f32) -> Result<usize, String> {
-    // What stands where it was belongs to the window, not to the text.
     let texts: Vec<_> = (was.marks.iter())
         .filter(|mark| !now.marks.contains(mark))
         .filter(|(y, _)| was.view.contains(y) && now.view.contains(&(y + by)))
@@ -646,9 +597,6 @@ pub(super) fn wheel(cx: &mut VisualTestContext, by: f32) {
 const ZOOMS_AND_SCALES: [(f32, f32); 5] =
     [(1., 1.), (0.83, 1.), (1.17, 1.25), (1.4, 1.5), (0.77, 2.)];
 
-/// A chat that scrolls moves as one: no line against its neighbours, and nothing jumps when a
-/// message above comes into sight or goes out of it. Each message has the same place in the whole
-/// wherever the chat is scrolled, so it is as tall out of sight as in sight.
 #[gpui::test]
 fn a_chat_that_scrolls_moves_as_one(cx: &mut TestAppContext) {
     for (zoom, scale) in ZOOMS_AND_SCALES {
@@ -656,7 +604,6 @@ fn a_chat_that_scrolls_moves_as_one(cx: &mut TestAppContext) {
         let (wb, cx) = open_mixed(cx, 14, zoom, scale);
         let mut places = std::collections::HashMap::new();
         let mut compared = 0;
-        // Up from the end, where nothing above has been laid out yet; then down and up again.
         for (pass, step) in [97., -113., 81.4].into_iter().enumerate() {
             for i in 0..400 {
                 let was = marks(&wb, cx);
@@ -668,7 +615,6 @@ fn a_chat_that_scrolls_moves_as_one(cx: &mut TestAppContext) {
                 }
                 let (_, at, max) = follow_state(&wb, cx);
                 let ends = at == px(0.) || at == -max;
-                // Where the chat ends it moves by what is left.
                 let by = if ends || pass > 0 {
                     now.offset - was.offset
                 } else {
@@ -683,7 +629,6 @@ fn a_chat_that_scrolls_moves_as_one(cx: &mut TestAppContext) {
                     let name = ["msg", "reply"][item % 2];
                     let name = Box::leak(format!("{name}-1-{item}").into_boxed_str());
                     if let Some(b) = cx.debug_bounds(name) {
-                        // In device pixels; the list is drawn scrolled by whole ones.
                         let pixels = |v: Pixels| (f32::from(v) * scale).round();
                         let place = (pixels(b.top()) - pixels(at), pixels(b.size.height));
                         let known = *places.entry(item).or_insert(place);
@@ -697,7 +642,6 @@ fn a_chat_that_scrolls_moves_as_one(cx: &mut TestAppContext) {
     }
 }
 
-/// While a reply grows at the end of a chat, all above it moves as one.
 #[gpui::test]
 fn a_chat_moves_as_one_while_its_reply_grows(cx: &mut TestAppContext) {
     for (zoom, scale) in ZOOMS_AND_SCALES {
@@ -705,7 +649,6 @@ fn a_chat_moves_as_one_while_its_reply_grows(cx: &mut TestAppContext) {
     }
 }
 
-/// `tall`: so high is the first message said to be.
 pub(super) fn grows_as_one(cx: &mut TestAppContext, zoom: f32, scale: f32, tall: Option<f32>) {
     let (wb, cx) = open_mixed(cx, 6, zoom, scale);
     if let Some(tall) = tall {
@@ -735,7 +678,6 @@ pub(super) fn grows_as_one(cx: &mut TestAppContext, zoom: f32, scale: f32, tall:
         incoming(&wb, cx, Incoming::msg(ServerMsg::event(delta)));
         advance_chats(cx, 0.1);
         let now = marks(&wb, cx);
-        // The block that grows is not one of those above.
         let was = Marks {
             view: was.view.start..was.view.end - 0.5 * (was.view.end - was.view.start),
             ..was
@@ -746,7 +688,6 @@ pub(super) fn grows_as_one(cx: &mut TestAppContext, zoom: f32, scale: f32, tall:
     assert!(compared > 100, "{compared} boxes compared");
 }
 
-/// [`long_chat_model`] with a second chat, 5 and 6; reply 4 of the first runs on if `runs`.
 fn two_chats(runs: bool, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
     let mut m = long_chat_model();
@@ -769,7 +710,6 @@ fn selected_window(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Option
     wb.read_with(cx, |t, _| t.scene.selected)
 }
 
-/// The ways to the other chat that is on the canvas: each is taken there and back.
 type Way = fn(&Entity<Workbench>, &mut VisualTestContext, WinId);
 const WAYS: [(&str, Way); 4] = [
     ("the chat list", |_, cx, to| {
@@ -791,7 +731,6 @@ const WAYS: [(&str, Way); 4] = [
     }),
 ];
 
-/// R35: a chat stands where it was left, whichever way one comes back to it.
 #[gpui::test]
 fn a_chat_one_comes_back_to_stands_where_it_was_left(cx: &mut TestAppContext) {
     let (wb, cx) = two_chats(false, cx);
@@ -819,7 +758,6 @@ fn a_chat_one_comes_back_to_stands_where_it_was_left(cx: &mut TestAppContext) {
     }
 }
 
-/// R35: one that stood at its end goes on following the reply that runs there.
 #[gpui::test]
 fn a_running_reply_is_still_followed_after_a_visit_elsewhere(cx: &mut TestAppContext) {
     for (way, go) in WAYS {
@@ -836,13 +774,11 @@ fn a_running_reply_is_still_followed_after_a_visit_elsewhere(cx: &mut TestAppCon
     }
 }
 
-/// What names a message goes to it, from another chat too: the keys, a card.
 #[gpui::test]
 fn a_message_that_is_named_is_scrolled_to_from_another_chat(cx: &mut TestAppContext) {
     let (wb, cx) = two_chats(false, cx);
     WAYS[2].1(&wb, cx, 5);
     draw(cx);
-    // From chat 5's first message up to the last reply of chat 1, at its start.
     cx.simulate_keystrokes("k k");
     draw(cx);
     advance_chats(cx, 1.);

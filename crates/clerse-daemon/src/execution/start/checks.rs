@@ -1,5 +1,3 @@
-//! What a request for a turn may ask for: the limits and the checks of its words and options.
-
 use crate::errors::bad_request;
 use crate::features::accounts;
 use crate::{App, drivers};
@@ -19,8 +17,7 @@ pub(crate) fn check_prompt(prompt: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// A model name is its own argv element (no shell), but it still comes from the socket: keep it to
-/// one plain token, and never something `claude` could read as a flag.
+/// `m` comes from the socket and becomes an argument: `claude` must not read it as a flag.
 pub fn check_model(m: &str) -> Result<(), RpcError> {
     if m.is_empty() || m.chars().count() > 100 {
         return Err(bad_request("model must be 1-100 characters"));
@@ -33,7 +30,6 @@ pub fn check_model(m: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// `effort` as `--effort` takes it: one word (the CLI itself knows which ones a model has).
 pub(super) fn check_effort(effort: &str) -> Result<(), RpcError> {
     let word = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     if effort.is_empty()
@@ -46,7 +42,6 @@ pub(super) fn check_effort(effort: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// A CLI is never started in a mode it does not have: what it would do instead is not known.
 pub(super) fn check_mode(driver: Driver, mode: PermissionMode) -> Result<(), RpcError> {
     if drivers::capabilities(driver).modes.contains(&mode) {
         return Ok(());
@@ -56,7 +51,6 @@ pub(super) fn check_mode(driver: Driver, mode: PermissionMode) -> Result<(), Rpc
     )))
 }
 
-/// Options a client gives ahead of a turn: what `turn.send` would refuse is refused here.
 pub(crate) fn check_options(app: &App, o: &TurnOptions) -> Result<(), RpcError> {
     if let Some(m) = &o.model {
         check_model(m)?;

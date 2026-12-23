@@ -1,24 +1,17 @@
-//! Collections: the Hub's named, ordered groups of workspaces, the
-//! Inbox first. The store keeps the order and the rules (`data/store/collections.rs`); this checks
-//! names, answers a refusal with a typed error, and tells every connection what changed: a
-//! `project_updated` for each workspace that moved, then `collections_updated` with the list.
-//! Each change and its events happen under [`App::workspace_changes`], so events go out in the
-//! order the changes were stored.
+//! Each change and its events happen under [`App::workspace_changes`]: events go out in the order
+//! the changes were stored.
 
 use crate::App;
 use crate::data::store::Refusal;
 use crate::errors::{bad_request, internal, not_found};
 use clerse_protocol::{Collection, CollectionId, ErrorCode, Event, Project, ProjectId, RpcError};
 
-/// Longest name, in characters (as the free-text collection it replaces).
 const MAX_NAME: usize = 60;
 
-/// `collection.list`.
 pub fn list(app: &App) -> Result<Vec<Collection>, RpcError> {
     app.store.list_collections().map_err(internal)
 }
 
-/// `collection.add`: last in the list.
 pub fn add(app: &App, name: &str) -> Result<Collection, RpcError> {
     let name = check_name(name)?;
     let _order = app.workspace_changes();
@@ -31,7 +24,6 @@ pub fn add(app: &App, name: &str) -> Result<Collection, RpcError> {
     Ok(c)
 }
 
-/// `collection.move`: to index `to`.
 pub fn move_to(app: &App, id: CollectionId, to: u32) -> Result<Collection, RpcError> {
     let _order = app.workspace_changes();
     let (c, moved) = app
@@ -45,7 +37,6 @@ pub fn move_to(app: &App, id: CollectionId, to: u32) -> Result<Collection, RpcEr
     Ok(c)
 }
 
-/// `collection.delete`: soft; its workspaces go to the Inbox. Returns their ids.
 pub fn delete(app: &App, id: CollectionId) -> Result<Vec<ProjectId>, RpcError> {
     let _order = app.workspace_changes();
     let moved = app
@@ -57,8 +48,6 @@ pub fn delete(app: &App, id: CollectionId) -> Result<Vec<ProjectId>, RpcError> {
     Ok(moved.iter().map(|p| p.id).collect())
 }
 
-/// `collection.restore`: undo `collection.delete`; only the listed workspaces still in the Inbox
-/// move back (no event when it was not deleted).
 pub fn restore(
     app: &App,
     id: CollectionId,
@@ -76,7 +65,6 @@ pub fn restore(
     Ok(c)
 }
 
-/// The answer to a refusal of the store's rules.
 pub(crate) fn refused(r: Refusal) -> RpcError {
     match r {
         Refusal::NoCollection(id) => not_found(format!("no collection {id}")),
@@ -93,8 +81,6 @@ pub(crate) fn refused(r: Refusal) -> RpcError {
     }
 }
 
-/// The name as it is stored: trimmed, then refused when empty, over [`MAX_NAME`] characters or
-/// with a control character (a name is one line in the sidebar).
 fn check_name(name: &str) -> Result<&str, RpcError> {
     let name = name.trim();
     if name.is_empty() {
@@ -108,9 +94,7 @@ fn check_name(name: &str) -> Result<&str, RpcError> {
     Ok(name)
 }
 
-/// Tell every connection: each workspace that moved, then the whole list as it is now. The caller
-/// holds [`App::workspace_changes`], so the snapshots are still current. The change is stored
-/// already, so a failure to read the list back is logged, not answered.
+/// The caller holds [`App::workspace_changes`].
 fn announce(app: &App, moved: &[Project]) {
     for p in moved {
         app.emit_to_all(Event::ProjectUpdated { project: p.clone() });

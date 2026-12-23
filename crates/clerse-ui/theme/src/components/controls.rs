@@ -1,5 +1,3 @@
-//! Button, live count, search field.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion::Motion;
@@ -9,8 +7,7 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// An icon that turns to `angle` radians when that changes (a CSS `transition: transform`);
-/// first drawn, it is just there.
+/// An icon that turns to `angle` radians when that changes. The first draw is still.
 #[derive(IntoElement)]
 pub struct TurningIcon {
     id: ElementId,
@@ -47,17 +44,12 @@ impl RenderOnce for TurningIcon {
     }
 }
 
-/// How much of a pressed button shows (`brightness(.88)` on the dark surface).
 const PRESSED_OPACITY: f32 = 0.88;
 
-/// Look of a [`Button`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Menu "Open": raised grey fill with an outline.
     Primary,
-    /// No fill: "Canvas", "Archive".
     Ghost,
-    /// Ghost with danger-coloured text: "Delete".
     Danger,
 }
 
@@ -87,13 +79,10 @@ pub fn button(label: impl Into<SharedString>, kind: ButtonKind) -> Button {
 }
 
 impl Button {
-    /// Hover feedback without a click action (a button the mouse does not run, e.g. a decision
-    /// button: the keys answer). A clickable button (`on_click`) always has it.
     pub fn hover_only(mut self) -> Self {
         self.hover = true;
         self
     }
-    /// Keycap shown before the label.
     pub fn key(mut self, k: impl Into<SharedString>) -> Self {
         self.key = Some(k.into());
         self
@@ -102,12 +91,11 @@ impl Button {
         self.icon = Some(i);
         self
     }
-    /// The icon's side in design px (16 unless set; the Hub's `.cm-btn` icons are 14).
     pub fn icon_size(mut self, px: f32) -> Self {
         self.icon_size = px;
         self
     }
-    /// Click handler. `id` must be unique among siblings; it is the element id (never the label).
+    /// `id` must be unique among its siblings.
     pub fn on_click(
         mut self,
         id: impl Into<ElementId>,
@@ -147,7 +135,6 @@ impl RenderOnce for Button {
         }
         let hid = SharedString::from(format!("hover-{}", self.label));
         let b = b.child(self.label);
-        // One step lighter on hover, from existing tokens; no glow, no second solid accent.
         let hover_fill = match self.kind {
             ButtonKind::Primary => TAG_FILL,
             ButtonKind::Ghost | ButtonKind::Danger => PILL,
@@ -157,7 +144,6 @@ impl RenderOnce for Button {
                 .id(id)
                 .cursor_pointer()
                 .hover(|s| s.bg(color(hover_fill)))
-                // `.cm-btn:active`: dimmer (the dark behind shows through) and half a px down.
                 .active(|s| s.opacity(PRESSED_OPACITY).top(u(0.5)))
                 .relative()
                 .on_click(move |e, w, cx| h(e, w, cx))
@@ -171,7 +157,6 @@ impl RenderOnce for Button {
     }
 }
 
-/// How many sessions run ("4 live"), in the Hub's top bar.
 pub fn live_count(n: u32) -> Div {
     text(TYPE_LABEL, TEXT_SECONDARY)
         .h(u(36.))
@@ -187,7 +172,6 @@ pub fn live_count(n: u32) -> Div {
         .child(SharedString::from(format!("{n} live")))
 }
 
-/// Search field: icon, placeholder at `size` px, optional keycap at the right. `width` in design px.
 pub fn search_field_sized(placeholder: &str, key: Option<&str>, width: f32, size: f32) -> Div {
     let mut f = div()
         .w(u(width))

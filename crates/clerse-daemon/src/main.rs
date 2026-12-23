@@ -1,21 +1,15 @@
-//! Binary entry point for `clerse-daemon`: resolves socket, database, CLI, and transcript
-//! paths from the environment (or OS defaults) and runs the daemon server.
-
 use clerse_daemon::{Config, GUARD_ARG, RELAY_ARG, eprintln, run};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// The database in the data folder. Not v0.1.0's `clerse.db`: that file is neither read nor
-/// removed (ADR 0027).
+/// Not v0.1.0's `clerse.db` (ADR 0027).
 const DB_FILE: &str = "canvas.db";
 
 fn main() -> ExitCode {
-    // A CLI starts this program too, for the tools of its chat (ADR 0031). Then it is no daemon.
     if std::env::args_os().nth(1).is_some_and(|a| a == RELAY_ARG) {
         return clerse_daemon::relay_agent_tools();
     }
     match std::env::args_os().nth(1) {
-        // The daemon starts it, to end the CLIs if it cannot do so itself.
         Some(arg) if arg == GUARD_ARG => clerse_daemon::guard(),
         None => {
             clerse_daemon::memory::keep_little();
@@ -36,7 +30,6 @@ Options:
   -V, --version  print the version and exit
 ";
 
-/// Started with an argument: it says something and ends, and no daemon starts.
 fn answer(arg: &str) -> ExitCode {
     use std::io::Write;
     let text = match arg {
@@ -47,7 +40,6 @@ fn answer(arg: &str) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // Nobody reads it when the pipe is closed: no error.
     let _ = std::io::stdout().write_all(text.as_bytes());
     ExitCode::SUCCESS
 }
@@ -64,7 +56,6 @@ async fn daemon() -> ExitCode {
     let config = Config {
         socket: clerse_protocol::socket_path(),
         db_path: clerse_protocol::data_dir().join(DB_FILE),
-        // The bare name is looked up on PATH, then in the usual folders, for each spawn.
         claude_bin: std::env::var_os("CLERSE_CLAUDE_BIN")
             .map(PathBuf::from)
             .unwrap_or_else(|| "claude".into()),

@@ -1,8 +1,4 @@
-//! Attempts at one message (ADR 0024). A retry or an edit is a sibling of the message it asks
-//! again (`content.resend_of` = the first attempt, always). One of them stands in the message's
-//! place, the others are `content.replaced`: the `nodes_standing` index refuses a second one. The
-//! first attempt, standing or not, keeps what belongs to the place: the window's mark, mode,
-//! `/clear` epoch and title.
+//! Attempts at one message: ADR 0024.
 
 use super::{
     DbResult, Store, asides, insert_node_on, mark_head_on, now_ms, reports, save_node_on, shells,
@@ -13,21 +9,16 @@ use clerse_protocol::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// `?1`'s first attempt, itself for a message asked once (and for a reply).
 const FIRST_ATTEMPT: &str = "SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1";
 
-/// Every attempt at message `?1`, oldest first.
 pub(super) const ATTEMPTS: &str = "SELECT id FROM nodes
     WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
     ORDER BY id";
 
-/// The one of [`ATTEMPTS`] that stands.
 pub(super) const STANDING: &str = "SELECT id FROM nodes
     WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
       AND replaced = 0";
 
-/// Marks every attempt at the message whose first attempt is `first` replaced: the first half of
-/// putting another one in their place, in the caller's transaction.
 pub(super) fn replace_all(db: &Connection, first: NodeId) -> DbResult<()> {
     db.execute(
         "UPDATE nodes SET replaced = 1 WHERE COALESCE(resend_of, id) = ?1 AND replaced = 0",
@@ -41,7 +32,6 @@ pub(super) fn first_attempt(db: &Connection, id: NodeId) -> DbResult<NodeId> {
     Ok(first.unwrap_or(id))
 }
 
-/// The reply to `message`, whose turn starts.
 fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<Node> {
     let (role, runs) = (Role::Assistant, NodeStatus::Streaming);
     let (project, parent) = (message.project_id, Some(message.id));
@@ -66,19 +56,16 @@ pub struct NewBranch {
 }
 
 impl Store {
-    /// The first attempt at message `id`: `id` itself unless it is a retry or an edit.
     pub fn first_attempt(&self, id: NodeId) -> DbResult<NodeId> {
         first_attempt(&self.db(), id)
     }
 
-    /// Every attempt at message `id`, oldest first (`[id]` for one asked once).
     pub fn attempts(&self, id: NodeId) -> DbResult<Vec<NodeId>> {
         let db = self.db();
         let mut stmt = db.prepare_cached(ATTEMPTS)?;
         stmt.query_map([id], |r| r.get(0))?.collect()
     }
 
-    /// The attempt that stands in message `id`'s place: `id` itself for one asked once.
     pub fn standing(&self, id: NodeId) -> DbResult<NodeId> {
         let standing = (self.db())
             .prepare_cached(STANDING)?
@@ -87,7 +74,7 @@ impl Store {
         Ok(standing.unwrap_or(id))
     }
 
-    /// A new message (with `resend_of` another attempt at that one, in whose place it stands) and
+    /// The message and its reply, whose turn starts. `starts`: it is the head of a branch in that mode.
     /// its reply, whose turn starts: both or none. If it tells how a shell ended (`shell_id`), that one
     /// waits for it no longer.
     pub fn insert_turn(
@@ -126,8 +113,7 @@ impl Store {
         Ok((message, reply))
     }
 
-    /// Draft `id` becomes the sent message that `f` makes of it, with its reply, whose turn starts:
-    /// both or none. `None`: there is no such draft (any more): another send had it first.
+    /// `None`: there is no such draft; another send had it first.
     pub fn send_draft(
         &self,
         id: NodeId,
@@ -150,8 +136,7 @@ impl Store {
         Ok(Some((message, reply)))
     }
 
-    /// Put attempt `id` in its message's place. The nodes that changed: the one it replaces, then
-    /// itself; none when it already stood there.
+    /// The nodes that changed: the one it replaces, then itself.
     pub fn stand(&self, id: NodeId) -> DbResult<Vec<Node>> {
         let before = self.standing(id)?;
         if before == id {
@@ -210,7 +195,6 @@ mod tests {
         let (v, va) = (add(&s, p, Some(ua), None).id, add(&s, p, Some(5), None).id);
         assert_eq!(line(&s, r), [r, a, u, ua, v, va]);
 
-        // Retry u, then edit the retry: both name the first attempt, only the last one stands.
         let t = add(&s, p, Some(a), Some(u));
         let ta = add(&s, p, Some(t.id), None).id;
         let e = add(&s, p, Some(a), Some(t.id));
@@ -224,7 +208,6 @@ mod tests {
         assert_eq!(s.window_head(va).unwrap(), Some(r), "still in its window");
         assert!(!s.window_path(va).unwrap().unwrap().stands);
 
-        // Undo twice, redo once; the nodes that changed come back, the one that left first.
         let ids = |ns: Vec<Node>| -> Vec<(NodeId, bool)> {
             ns.iter().map(|n| (n.id, n.content.replaced)).collect()
         };
@@ -233,7 +216,6 @@ mod tests {
         assert_eq!(ids(s.stand(u).unwrap()), [(t.id, true), (u, false)]);
         assert_eq!(line(&s, r), [r, a, u, ua, v, va], "with all that followed");
         assert_eq!(s.stand(u).unwrap(), [], "it stands already");
-        // A row's column is the truth, not what is saved with its content.
         let mut old = s.get_node(t.id).unwrap().unwrap();
         old.content.replaced = false;
         s.save_node(&old).unwrap();
@@ -248,7 +230,6 @@ mod tests {
         assert_eq!(line(&s, r), [t]);
         let both = s.db().execute("UPDATE nodes SET replaced = 0", []);
         assert!(both.is_err(), "{both:?}");
-        // Deleting a message deletes every attempt at it, and restoring brings them all back.
         assert!(s.soft_delete_node(t).unwrap());
         assert!(s.is_hidden(r).unwrap());
         assert!(s.restore_node(r).unwrap());

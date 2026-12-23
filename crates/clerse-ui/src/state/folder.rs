@@ -1,9 +1,7 @@
-//! The question about what a folder brings along for Claude (ADR 0032) or Antigravity (ADR 0035), each with
-//! a card and an answer of its own: the daemon refuses what would start a
-//! turn with `folder_question`, the call waits here while its window shows the card, and goes out again
-//! with the answer. "Not now" and a lost connection give a message back to its text box: never sent
-//! twice. An agent waits in the daemon ([`Agent::asks_folder`]); its card is in the window that started
-//! it.
+//! The question about what a folder brings along for Claude (ADR 0032) or Antigravity (ADR 0035).
+//! The daemon refuses what would start a turn with `folder_question`; the call waits here while its
+//! window shows the card, and goes out again with the answer. "Not now" and a lost connection give
+//! a message back to its text box.
 
 use std::sync::Arc;
 
@@ -13,30 +11,24 @@ use super::daemon::turn_from;
 use super::*;
 use crate::canvas::scene::FolderCard;
 
-/// The CLIs a folder is asked about, in the order their cards come up in one window.
+/// In the order their cards come up in one window.
 const ASKED: [Driver; 2] = [Driver::Claude, Driver::Antigravity];
 
-/// One folder's question about one CLI, with the calls that wait for it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FolderAsk {
-    /// Those that were refused, oldest first ([`Model::waits_at`]). None: only agents wait.
+    /// Oldest first ([`Model::waits_at`]). None: only agents wait.
     kept: Vec<Call>,
-    /// The daemon is reading the folder.
     reading: bool,
-    /// What the folder holds, as the card shows it. None until the daemon has read it.
+    /// None until the daemon has read the folder.
     card: Option<Arc<FolderCard>>,
-    /// Since when the window shows it (ms). `None`: not drawn yet.
+    /// Unix ms; `None`: not drawn yet.
     shown_ms: Option<u64>,
-    /// [`FolderSettings::seen`] of that.
     seen: Option<String>,
-    /// The answer is on its way.
     answering: bool,
 }
 
 impl Model {
-    /// `call` was refused with `folder_question`, about the files of `cli`: keep it, and ask what the
-    /// folder holds. None: no window could show the card, for nothing of a loaded chat, or about a CLI
-    /// that has no card here.
+    /// `None`: no window could show the card.
     pub(super) fn keep_for_folder(
         &mut self,
         call: &Call,
@@ -45,13 +37,12 @@ impl Model {
         let driver = cli.filter(|cli| ASKED.contains(cli))?;
         let from = self.waits_at(call)?;
         let project_id = self.any_node(from)?.project_id;
-        self.status.clear(); // the card says it
+        self.status.clear();
         let ask = self.folder_asks.entry((project_id, driver)).or_default();
         ask.keep(call.clone());
         Some(ask.read(project_id, driver))
     }
 
-    /// The node whose window shows the card while `call` waits.
     fn waits_at(&self, call: &Call) -> Option<NodeId> {
         match call {
             Call::ShellTell { shell_id } => Some(self.shell(*shell_id)?.parent_node_id),
@@ -63,7 +54,7 @@ impl Model {
     }
 
     /// The read of the folder that agents of the open workspace wait for. To be called whenever the
-    /// windows are drawn from the model: from then on the card can be read.
+    /// windows are drawn: from then on the card can be read.
     pub fn folder_request(&mut self, now_ms: u64) -> Option<Call> {
         let open = self.project;
         for (_, ask) in self
@@ -76,13 +67,11 @@ impl Model {
             }
         }
         let project_id = self.project.filter(|_| self.connected)?;
-        // Antigravity runs no agents.
         let key = (project_id, Driver::Claude);
         let waits = self.agents.ask_folder(project_id).next().is_some();
         if waits {
             let is_new = !self.folder_asks.contains_key(&key);
             let ask = self.folder_asks.entry(key).or_default();
-            // After a failed read not at once again: the next send tries.
             return is_new
                 .then(|| ask.read(project_id, Driver::Claude))
                 .and_then(|mut c| c.pop());
@@ -99,8 +88,7 @@ impl Model {
         self.nodes.iter().chain(others).find(|n| n.id == node)
     }
 
-    /// The card for a window that `shows` a node something waits at, with that node. True: a call
-    /// waits there, which "Not now" can take back.
+    /// The node something waits at. True: a call waits there, which "Not now" can take back.
     pub fn folder_card(
         &self,
         shows: impl Fn(NodeId) -> bool,
@@ -119,7 +107,6 @@ impl Model {
         Some((from, card, false))
     }
 
-    /// `folder.get` answered. Another client may have answered the question meanwhile.
     pub(super) fn folder_read(&mut self, record: &FolderSettings) -> Vec<Call> {
         if let Some(claude) = record.claude {
             return self.folder_answered(FolderAnswered {
@@ -140,7 +127,7 @@ impl Model {
         vec![]
     }
 
-    /// A click on the Yes or No of the card about `driver`. None counts before the card could be read.
+    /// None counts before the card could be read.
     pub fn answer_folder(
         &mut self,
         driver: Driver,
@@ -150,7 +137,8 @@ impl Model {
         let Some(project_id) = self.project else {
             return vec![];
         };
-        // The second click of a double click must not answer a card that has just replaced the first.
+        // The second click of a double click must not answer a card that has just replaced the
+        // first.
         let is_read = |ask: &&mut FolderAsk| {
             let since = ask.shown_ms.map(|at| now_ms.saturating_sub(at));
             !ask.answering && since.is_some_and(|ms| ms >= MODAL_GRACE_MS)
@@ -168,7 +156,6 @@ impl Model {
         }]
     }
 
-    /// The question has an answer, from here or another client: what waited for it goes out.
     pub fn folder_answered(&mut self, a: FolderAnswered) -> Vec<Call> {
         match self
             .folders
@@ -183,25 +170,21 @@ impl Model {
             self.agents.folder_answered(a.project_id);
         }
         let ask = self.folder_asks.remove(&(a.project_id, a.driver));
-        // A mode picked while they waited comes first (`Model::turn`).
         let kept = ask.map_or(vec![], |ask| ask.kept);
         kept.into_iter().flat_map(|c| self.turn(c)).collect()
     }
 
-    /// The answer did not reach the daemon: the card can be clicked again.
     pub(super) fn folder_answer_failed(&mut self, project_id: ProjectId, driver: Driver) {
         if let Some(ask) = self.folder_asks.get_mut(&(project_id, driver)) {
             ask.answering = false;
         }
     }
 
-    /// The sends that wait for an answer about a folder.
     pub(super) fn folder_kept(&self) -> impl Iterator<Item = &Call> {
         self.folder_asks.values().flat_map(|ask| &ask.kept)
     }
 
-    /// "Not now", for the sends of this workspace that go from a node in `shows`: they go back to
-    /// their text box, and the next send asks again. False when none waits there.
+    /// For the sends of this workspace from a node in `shows`. False when none waits there.
     pub fn folder_not_now(&mut self, shows: impl Fn(NodeId) -> bool) -> bool {
         let Some(project_id) = self.project else {
             return false;
@@ -235,7 +218,6 @@ impl Model {
         any
     }
 
-    /// The folder could not be read, so there is no card: all that waited goes back.
     pub(super) fn drop_folder_ask(&mut self, project_id: ProjectId, driver: Driver) {
         if let Some(ask) = self.folder_asks.get_mut(&(project_id, driver)) {
             ask.reading = false;
@@ -244,7 +226,7 @@ impl Model {
         }
     }
 
-    /// The connection is new: a question that shows may have its answer by now.
+    /// Another client may have given the answer while there was no connection.
     pub(super) fn folder_asks_again(&self) -> Vec<Call> {
         (self.folder_asks.iter())
             .filter(|(_, ask)| ask.card.is_some())
@@ -258,7 +240,6 @@ impl Model {
         }
     }
 
-    /// None of these was sent.
     pub(super) fn give_back(&mut self, calls: Vec<Call>) {
         for call in calls {
             self.on_send_failed(&call);
@@ -267,7 +248,6 @@ impl Model {
 }
 
 impl FolderAsk {
-    /// The read of what the card shows, unless it is there or on its way.
     fn read(&mut self, project_id: ProjectId, driver: Driver) -> Vec<Call> {
         if self.card.is_some() || std::mem::replace(&mut self.reading, true) {
             return vec![];
@@ -275,8 +255,8 @@ impl FolderAsk {
         vec![Call::FolderGet { project_id, driver }]
     }
 
-    /// One more send. A message for the same place joins the one that waits there, as held
-    /// messages do: sent after it, it would find the window busy.
+    /// A message for the same place joins the one that waits there: sent after it, it would find
+    /// the window busy.
     fn keep(&mut self, call: Call) {
         let waits = self
             .kept

@@ -1,5 +1,5 @@
-//! JSON in which an object has a key twice. Ours keeps the last one; another reader may keep the first, or
-//! put both together.
+//! JSON in which an object has a key twice: serde_json keeps the last one, another reader may keep the first
+//! or put both together.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -13,7 +13,6 @@ pub fn has_a_key_twice(json: &[u8]) -> bool {
     read.is_ok() && found.get()
 }
 
-/// Goes through a value, whatever it is, and keeps nothing of it.
 struct Look<'a>(&'a Cell<bool>);
 
 impl<'de> DeserializeSeed<'de> for Look<'_> {
@@ -86,7 +85,7 @@ mod tests {
                 true,
             ),
             (r#"{"a": {"a": 1}, "b": [{"a": 1}, {"a": 1}]}"#, false),
-            (r#"{"a": 1, "a": 2"#, false), // shown whole anyway
+            (r#"{"a": 1, "a": 2"#, false),
         ] {
             assert_eq!(has_a_key_twice(json.as_bytes()), want, "{json}");
         }

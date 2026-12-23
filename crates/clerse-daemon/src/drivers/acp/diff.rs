@@ -1,4 +1,4 @@
-//! Hunks from an old and a new text, which is how ACP sends an edit. Pure and deterministic.
+//! Hunks from an old and a new text, which is how ACP sends an edit.
 
 use super::wire::Diff;
 use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_PATCH_BYTES};
@@ -7,19 +7,18 @@ use std::collections::HashMap;
 
 /// Unchanged lines around a change.
 const CONTEXT: usize = 3;
-/// With more changed lines than this, the changed part is shown as removed and added whole: the
-/// search for the shortest patch costs the square of it in memory.
+/// With more changed lines the changed part is shown as removed and added whole: the search costs
+/// the square of it in memory.
 const MAX_CHANGES: usize = 500;
 
-/// The files an edit has changed: one entry per file, in the order of the first diff of each, since
-/// an edit in several places comes as several diffs. Without hunks over the limit.
+/// One entry per file: an edit in several places comes as several diffs. Without hunks over the
+/// limit.
 pub(super) fn file_patches(diffs: &[Diff]) -> Vec<FilePatch> {
     (patches_within(MAX_PATCH_BYTES, diffs).into_iter())
         .map(file_patch)
         .collect()
 }
 
-/// `patch` for a client, which has no word for "we cannot show the change".
 pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
     FilePatch {
         path: patch.path,
@@ -48,7 +47,7 @@ fn patches_within(mut left: usize, diffs: &[Diff]) -> Vec<AskedPatch> {
         }
         let found = fits.then_some(found);
         match patches.iter_mut().find(|p| p.path == diff.path) {
-            // All hunks of a file or none: half a patch would look like the whole.
+            // Half a patch would look like the whole.
             Some(patch) => {
                 patch.hunks = patch.hunks.take().zip(found).map(|(mut all, more)| {
                     all.extend(more);
@@ -112,7 +111,7 @@ fn hunks(old: &str, new: &str) -> Vec<PatchHunk> {
     hunks
 }
 
-/// For each line, the index of the first changed line from there on (`usize::MAX / 2`: none).
+/// The index of the first changed line from there on (`usize::MAX / 2`: none).
 fn next_changes(lines: &[u8]) -> impl Iterator<Item = usize> {
     let mut next = usize::MAX / 2;
     let mut all: Vec<usize> = (lines.iter().enumerate().rev())
@@ -127,9 +126,8 @@ fn next_changes(lines: &[u8]) -> impl Iterator<Item = usize> {
     all.into_iter()
 }
 
-/// The sign of each line of the patch from `old` to `new` (Myers' shortest edit).
+/// The sign of each line of the patch (Myers' shortest edit).
 fn changes(old: &[&str], new: &[&str]) -> Vec<u8> {
-    // Numbers compare faster than lines.
     let mut numbers = HashMap::new();
     let mut number = |line| {
         let next = numbers.len();
@@ -173,7 +171,6 @@ fn changes(old: &[&str], new: &[&str]) -> Vec<u8> {
         return whole();
     }
 
-    // Back from the end, one change per step.
     let mut signs = Vec::new();
     let (mut x, mut y) = (n, m);
     for (d, step) in steps.iter().enumerate().rev() {
@@ -211,7 +208,6 @@ mod tests {
         }
     }
 
-    /// `old` with the hunks applied, checking every line they name.
     fn apply(old: &str, hunks: &[PatchHunk]) -> String {
         let old: Vec<&str> = old.lines().collect();
         let mut new: Vec<&str> = Vec::new();
@@ -266,7 +262,6 @@ mod tests {
 
     #[test]
     fn patches_lead_from_the_old_text_to_the_new_one() {
-        // xorshift: the same texts in every run.
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
         let mut random = move |below: u64| {
             seed ^= seed << 13;

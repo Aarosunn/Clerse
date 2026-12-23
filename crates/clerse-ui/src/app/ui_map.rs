@@ -1,20 +1,6 @@
-//! `CLERSE_UI_MAP=<path>`: a test-only map of the last drawn frame, so scripts find what they
-//! click by name (`dev/scripts/lib/drive.sh`: `at`, `click_on`, `wait_for`) instead of by pixel.
-//!
-//! One JSON object, replaced whole (written beside, then renamed) when a drawn frame differs from it:
-//! - `marks`: every element named with `debug_selector`, in paint order: `name`, `path` (the named
-//!   elements around it, then itself, joined by `/`), and `x`, `y`, `w`, `h`, the part that shows,
-//!   in window px (`w` or `h` 0: scrolled or clipped away); `bounds` `[x, y, w, h]`, the whole box,
-//!   and `opacity` as drawn, its parents' included. These are the names the gpui tests use.
-//! - `windows`: each window on the canvas: `id`, `kind`, `title`, its `chat` (none: loose),
-//!   `selected`, `expanded`, and `mark`, its name among the marks.
-//! - `sections`: each chat's section: `chat`, `title`, `mark`; `size`: the window; `cam`
-//!   `[x, y]`, where the canvas' origin is in the window, and `zoom`: both as drawn; `view`:
-//!   `Canvas` or `Menu`; `moving`: a glide, an eased pan or a fade still
-//!   runs, or a window plays out a `/clear` or a fold; `typing`:
-//!   the window whose composer has the keyboard (none: null).
-//!
-//! Unset, nothing here runs: no name is made ([`gpui::marks_on`]) and nothing is written.
+//! `CLERSE_UI_MAP=<path>`: a map of the last drawn frame, by which scripts find what they click
+//! (`dev/scripts/lib/drive.sh`). In window px; of a mark `x`, `y`, `w`, `h` are the part that shows
+//! (0: scrolled or clipped away), `bounds` the whole box.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -25,10 +11,8 @@ use serde_json::{Value, json};
 use crate::canvas::paint::Camera;
 use crate::canvas::scene::{Scene, WinId};
 
-/// What the workbench knows of the frame it renders ([`scene`]).
 static SCENE: Mutex<Value> = Mutex::new(Value::Null);
 
-/// Start the map when the environment asks for one. Before the first window opens.
 pub fn from_env() {
     let Some(path) = std::env::var_os("CLERSE_UI_MAP").filter(|p| !p.is_empty()) else {
         return;
@@ -48,8 +32,6 @@ pub fn from_env() {
     });
 }
 
-/// Tell the map what this frame shows, while there is a map. `moving`: it is not at rest yet;
-/// `typing`: the window whose composer has the keyboard.
 pub fn scene(
     scene: &Scene,
     view: &impl std::fmt::Debug,
@@ -98,7 +80,6 @@ fn facts(scene: &Scene, view: &impl std::fmt::Debug, cam: Camera, moving: bool) 
     })
 }
 
-/// The name of a chat's section on the canvas.
 pub fn section_mark(chat: clerse_protocol::NodeId) -> String {
     format!("chat-section-{chat}")
 }
@@ -137,7 +118,6 @@ fn map(scene: &Value, marks: &[Mark], size: Size<Pixels>) -> Value {
     out.into()
 }
 
-/// Tenths of a px: finer differences are not worth a new file.
 fn round(p: Pixels) -> f64 {
     tenths(f32::from(p))
 }
@@ -146,7 +126,6 @@ fn tenths(v: f32) -> f64 {
     (f64::from(v) * 10.).round() / 10.
 }
 
-/// Replace the file in one step, so a reader never sees half a map.
 fn write(path: &Path, text: &str) -> std::io::Result<()> {
     let mut beside = path.as_os_str().to_owned();
     beside.push(".tmp");
@@ -170,7 +149,6 @@ mod tests {
         }
     }
 
-    /// Two Views windows both have a `views-win-tab`: the path tells them apart.
     #[test]
     fn a_mark_is_placed_by_the_named_elements_around_it() {
         let marks = [
@@ -208,7 +186,6 @@ mod tests {
         );
     }
 
-    /// A half faded element with its left part scrolled away: what shows, the whole box, the fade.
     #[test]
     fn a_mark_tells_its_whole_box_and_its_opacity() {
         let whole = mark("msg-1", 0, -10.);

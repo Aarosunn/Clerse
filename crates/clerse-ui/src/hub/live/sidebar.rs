@@ -1,14 +1,6 @@
-//! The sidebar (menu.js `sidebarRaw`): its rows, the name field, collapse, keyboard
-//! focus, and the collection keys (`< <` / `> >` move, `d d` deletes, `p` pastes the cut).
-//!
-//! Focus is held by item, not index ([`SideFocus`]), so it stays on a collection when the list
-//! re-orders under it; [`focus_item`] turns it into the scene's row index.
-
 use super::*;
 use crate::state::NoDaemon;
 
-/// Where Home is, as drawn: a collection that is not in the list (deleted, or the list has not
-/// come yet) reads Recent.
 pub(super) fn location(live: &Live, st: &MenuState) -> HomeView {
     match st.home_view {
         HomeView::Collection(id) if !live.collections.iter().any(|c| c.id == id) => {
@@ -18,7 +10,6 @@ pub(super) fn location(live: &Live, st: &MenuState) -> HomeView {
     }
 }
 
-/// The location's name: the title, the status bar and the search placeholder.
 pub(super) fn location_label(live: &Live, v: HomeView) -> String {
     match v {
         HomeView::Recent => s("Recent"),
@@ -31,14 +22,10 @@ pub(super) fn location_label(live: &Live, v: HomeView) -> String {
     }
 }
 
-/// The sidebar is drawn as icons: the user collapsed it, or the window is narrow and the user did
-/// not open it there.
 pub(super) fn icons(st: &MenuState) -> bool {
     st.sidebar_collapsed || st.narrow && !st.wide_anyway
 }
 
-/// `[` and the chevron (menu.js `toggleSb`): icons open, labels collapse. Opened in a narrow
-/// window it stays open there (`wide_anyway`) until collapsed again.
 pub(super) fn toggle(st: &mut MenuState) {
     if icons(st) {
         st.sidebar_collapsed = false;
@@ -49,7 +36,6 @@ pub(super) fn toggle(st: &mut MenuState) {
     }
 }
 
-/// Every sidebar control, top to bottom (menu.js `sbItems`).
 pub(super) fn items(live: &Live) -> Vec<SideFocus> {
     let mut v = vec![SideFocus::New];
     v.extend(HomeView::NAV.map(SideFocus::View));
@@ -67,22 +53,16 @@ pub(super) fn items(live: &Live) -> Vec<SideFocus> {
     v
 }
 
-/// The sidebar takes keys: it has the keyboard with no sheet up (menu.js: not under an
-/// overlay, and Waiting is one).
 pub(super) fn side_keys(st: &MenuState) -> bool {
     st.zone == Zone::Side && st.layer == Layer::None
 }
 
-/// The item the sidebar's keyboard is on: the one it was last on while that still exists, else
-/// the row of the location (where ctrl-h starts).
 pub(super) fn side_focus(live: &Live, st: &MenuState) -> SideFocus {
     st.side
         .filter(|f| items(live).contains(f))
         .unwrap_or_else(|| SideFocus::View(location(live, st)))
 }
 
-/// The focus mark as the scene draws it: only while the sidebar takes keys and the keyboard is in
-/// use (menu.js `.kfoc`, gone after a pointer move).
 pub(super) fn focus_item(live: &Live, st: &MenuState) -> Option<SideItem> {
     if !side_keys(st) || st.mouse {
         return None;
@@ -101,10 +81,7 @@ pub(super) fn focus_item(live: &Live, st: &MenuState) -> Option<SideItem> {
     })
 }
 
-/// A key while the sidebar has the keyboard (menu.js 1057: j k move, Enter opens and
-/// hands the keys back, `< <` / `> >` / `d d` / `p` on a collection). `Some`: the sidebar took it (its
-/// answer inside); `None`: the key works as on the list (`u`, Esc, ...). `armed` is the first
-/// key of a doubled command pressed just before.
+/// `Some`: the sidebar took the key, and its answer. `None`: the key works as on the list.
 pub(super) fn side_key(
     st: &mut MenuState,
     live: &Live,
@@ -122,13 +99,11 @@ pub(super) fn side_key(
             st.side = moved(&items(live), Some(&at), d);
             None
         }
-        // Enter clicks the item and gives the list the keys.
         "enter" => {
             st.zone = Zone::List;
             st.side = Some(at);
             activate(st, live, at)
         }
-        // Only a collection takes these; on any other row they do nothing (not the list's `dd`).
         "d" | "<" | ">" => {
             let c = key.chars().next().unwrap_or_default();
             let Some(id) = collection else {
@@ -144,8 +119,6 @@ pub(super) fn side_key(
                 _ => move_by(live, id, 1),
             }
         }
-        // `p` pastes the cut into the focused collection; elsewhere it says where
-        // a paste goes.
         "p" => match collection {
             Some(id) => paste(st, live, id),
             None => {
@@ -153,26 +126,21 @@ pub(super) fn side_key(
                 None
             }
         },
-        // The list's own keys do nothing here (menu.js).
         "/" | " " | "space" | "v" | "x" => None,
         _ => return None,
     })
 }
 
-/// The cursor is on a canvas, not on the first row: the first one shown now, if it had none. One that
-/// comes to the top later does not get under it.
 pub fn on_first(st: &mut MenuState, live: &Live) {
     if st.ws.is_none() {
         st.ws = Ctx::new(live, st).ws().map(|w| w.p.id);
     }
 }
 
-/// Carry out a sidebar item, for its click or Enter on it.
 pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Option<Action> {
     match item {
         SideFocus::New => Some(Action::PickFolder),
         SideFocus::View(v) => {
-            // First, so a live range ends over the list it was started in.
             go(st, live);
             st.home_view = v;
             st.ws = None;
@@ -194,7 +162,6 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             }
             Some(Action::Close)
         }
-        // The card opens Settings on its own section (menu.js `data-act="daemon"`).
         SideFocus::Daemon => {
             open_settings(st, Some(Section::Daemon));
             None
@@ -202,8 +169,6 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
     }
 }
 
-/// "New collection": the name field opens, the sidebar first if it shows icons (the field has no
-/// room there).
 pub(super) fn open_field(st: &mut MenuState) {
     if icons(st) {
         toggle(st);
@@ -214,8 +179,6 @@ pub(super) fn open_field(st: &mut MenuState) {
     }
 }
 
-/// The daemon refused `name` for a new collection (the toast says why): its field opens again with
-/// it, now if the Hub's list `shows` and no other field has the keys.
 pub fn name_refused(st: &mut MenuState, name: &str, shows: bool) {
     st.name_back = Some(name.into());
     if shows && st.layer == Layer::None && st.editing == Editing::None {
@@ -223,8 +186,6 @@ pub fn name_refused(st: &mut MenuState, name: &str, shows: bool) {
     }
 }
 
-/// Enter in the name field: add the collection, last. Nothing is sent for an empty name, nor for
-/// one the list already has: that one stays in its field, and the toast says why.
 pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
     let name = std::mem::take(&mut st.text).trim().to_string();
     if name.is_empty() {
@@ -238,20 +199,16 @@ pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
     Some(Action::Send(Call::CollectionAdd { name }))
 }
 
-/// What the daemon does, on the sidebar's card and in the settings.
 pub(super) fn daemon_state(live: &Live) -> (&'static str, &'static str) {
     match &live.unreachable {
         _ if live.connected => ("Daemon running", "Running"),
         None | Some(NoDaemon::Down(_)) => ("Daemon stopped", "Stopped"),
         Some(NoDaemon::Starting(_)) => ("Daemon starting", "Starting"),
         Some(NoDaemon::PutAside(_)) => ("Daemon running", "Running"),
-        // One runs, but this window does not go on with it.
         Some(_) => ("Other version runs", "Other version runs"),
     }
 }
 
-/// "13 canvases, 81 chats": the daemon card's detail line and the Daemon page's count row. Canvases
-/// that are not archived; chats in every workspace.
 pub(super) fn daemon_counts(cx: &Ctx) -> String {
     let active = cx
         .live
@@ -263,7 +220,6 @@ pub(super) fn daemon_counts(cx: &Ctx) -> String {
     format!("{}, {}", canvases(active), plural(chats, "chat", "chats"))
 }
 
-/// "3 canvases", "1 canvas".
 pub(super) fn canvases(n: usize) -> String {
     if n == 1 {
         s("1 canvas")
@@ -272,21 +228,12 @@ pub(super) fn canvases(n: usize) -> String {
     }
 }
 
-/// `d d` on a collection: delete it (soft), its workspaces go to the Inbox; the undo restores it
-/// with them. The Inbox refuses with a toast.
-///
-/// The focus moves to the row that takes its place at once (menu.js keeps the index); the toast
-/// and Home's switch to Recent wait for the daemon's answer ([`collection_deleted`]), and a
-/// refusal puts the focus back ([`collection_refused`]). The undo's workspaces are this client's
-/// view of the collection until the answer replaces them with the ones the daemon moved
-/// (`Model::on_response`), so a `u` before the answer still brings them back.
 fn delete(st: &mut MenuState, live: &Live, id: CollectionId) -> Option<Action> {
     let c = live.collections.iter().find(|c| c.id == id)?;
     if c.id == INBOX {
         st.say("Inbox can't be deleted");
         return None;
     }
-    // Archived ones too: the daemon moves every workspace the collection holds.
     let mut held: Vec<ProjectId> = live
         .projects
         .iter()
@@ -314,9 +261,6 @@ fn delete(st: &mut MenuState, live: &Live, id: CollectionId) -> Option<Action> {
     })
 }
 
-/// The daemon deleted collection `id`, moving `moved` workspaces to the Inbox: the toast for the
-/// `d d` that asked (menu.js's words), and Home leaves it for Recent. An answer no `d d` waits for
-/// (a redo) says nothing of its own: the redo's toast stands.
 pub fn collection_deleted(st: &mut MenuState, id: CollectionId, moved: usize) {
     if let Some(d) = st.deleting.take_if(|d| d.id == id) {
         let moved = match moved {
@@ -330,8 +274,6 @@ pub fn collection_deleted(st: &mut MenuState, id: CollectionId, moved: usize) {
     }
 }
 
-/// The daemon refused to delete collection `id` (or it was never sent: offline): the focus goes
-/// back on it, unless the keyboard moved on meanwhile. The caller says the error.
 pub fn collection_refused(st: &mut MenuState, id: CollectionId) {
     if let Some(d) = st.deleting.take_if(|d| d.id == id)
         && st.side == d.focus
@@ -340,8 +282,6 @@ pub fn collection_refused(st: &mut MenuState, id: CollectionId) {
     }
 }
 
-/// `< <` / `> >`: the collection one place up or down. Refused silently for the Inbox, before it,
-/// and past the end (the daemon would refuse them too).
 fn move_by(live: &Live, id: CollectionId, d: isize) -> Option<Action> {
     let i = live.collections.iter().position(|c| c.id == id)?;
     let to = i.checked_add_signed(d)?;
@@ -359,7 +299,6 @@ fn move_by(live: &Live, id: CollectionId, d: isize) -> Option<Action> {
     })
 }
 
-/// The sidebar as the scene draws it: the location's row is the grey pill.
 pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
     let (live, st) = (cx.live, cx.s);
     let row = |glyph, label: &str, count, current| NavRow {
@@ -378,7 +317,6 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
     let waiting = waiting(live, st).count();
     Sidebar {
         new_label: s("New"),
-        // Recent has no count; Archive counts the archived.
         nav: vec![
             row(Glyph::Clock, "Recent", None, here(HomeView::Recent)),
             row(
@@ -389,8 +327,6 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
             ),
         ],
         collections_header: s("Collections"),
-        // Each counts its workspaces that are not archived; 0 shows too, except on the Inbox
-        // (menu.js `sidebarRaw`).
         collections: live
             .collections
             .iter()
@@ -403,8 +339,6 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
             .collect(),
         add_collection: s("New collection"),
         name_field: (st.editing == Editing::Collection).then(|| st.text.clone()),
-        // Never the current row, not even with its sheet open. The badge counts
-        // the requests still waiting (a held answer reads as decided).
         waiting: NavRow {
             alert: waiting > 0,
             ..row(

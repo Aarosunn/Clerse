@@ -1,7 +1,6 @@
 use super::*;
 use crate::fixtures::accounts;
 
-/// Controls that know the page's four accounts.
 fn controls() -> Controls {
     let mut c = Controls::default();
     c.set_accounts(&accounts());
@@ -12,7 +11,6 @@ fn own(label: &str) -> Own {
     Own::first(label)
 }
 
-/// Open the picker on `win`, which runs on `label` of account 1 until something is picked.
 fn open(c: &mut Controls, win: WinId, label: &str) {
     c.apply(c.hit(Hit::Model, win, own(label)));
     assert_eq!(c.open, Some((Menu::Model, win)));
@@ -26,7 +24,6 @@ fn keys(c: &mut Controls, ks: &str) {
     ks.split(' ').for_each(|k| key(c, k));
 }
 
-/// The open picker: (the account shown, the cursor).
 fn at(c: &Controls) -> (usize, PickAt) {
     let v = c.picker().expect("the picker is open");
     (v.shown, v.cursor)
@@ -60,12 +57,10 @@ fn the_picker_opens_on_the_chats_model_and_a_pick_is_that_chats_alone() {
         TurnOptions::default(),
         "untouched sends nothing"
     );
-    // A click picks too; a model no account lists starts at the top.
     open(&mut c, 2, "Model");
     assert_eq!(at(&c), (0, Mod(0)));
     c.apply(UiAction::PickRow(Mod(2)));
     assert_eq!(c.model_label(2, own("Model")), "Sonnet 5.5");
-    // The label again closes it.
     open(&mut c, 2, "Model");
     c.apply(c.hit(Hit::Model, 2, own("Model")));
     assert_eq!((c.open, c.composer(2, own("")).picker), (None, None));
@@ -84,7 +79,6 @@ fn a_click_on_an_account_shows_its_models_and_chooses_nothing() {
     c.apply(UiAction::PickRow(Acct(1)));
     assert_eq!(at(&c), (1, Acct(1)));
     assert_eq!(c.options(1), TurnOptions::default());
-    // Both Claude accounts have an "opus": the check stays with the chat's own account.
     let rows = c.picker().unwrap().rows;
     assert_eq!((rows.account, rows.model), (Some(0), Some(1)));
     c.apply(UiAction::PickRow(Mod(1)));
@@ -104,14 +98,12 @@ fn an_untouched_chat_of_a_later_account_finds_its_row_by_its_label() {
     };
     c.apply(c.hit(Hit::Model, 1, own.clone()));
     assert_eq!(at(&c), (1, Mod(1)));
-    // Only its account was inherited: the scene's label stays.
     let inherited = TurnOptions {
         account_id: Some(2),
         ..Default::default()
     };
     c.seed(1, inherited);
     assert_eq!(c.model_label(1, own.clone()), own.label);
-    // A rename shows.
     c.seed(3, picked(2, "opus", None));
     let mut renamed = accounts();
     renamed[1].name = "Work".into();
@@ -135,7 +127,6 @@ fn the_rows_are_the_same_for_every_account_shown_and_the_levels_the_own_models()
         assert_eq!(v.rows.levels, five.map(gpui::SharedString::from));
     }
     assert_eq!((rows.level_rows, rows.effort.as_ref()), (5, "default"));
-    // Codex has four levels, and the box keeps five rows for them.
     c.apply(UiAction::PickRow(Mod(0)));
     open(&mut c, 1, "Opus 5.5");
     let rows = c.picker().unwrap().rows;
@@ -189,7 +180,6 @@ fn a_chat_on_an_older_model_keeps_it_and_no_row_offers_it() {
     }];
     let mut c = Controls::default();
     c.set_accounts(&list);
-    // As its reply names it, and as the choice of a chat.
     for choice in [None, Some(picked(1, "claude-opus-4-6", None))] {
         if let Some(choice) = choice {
             c.seed(1, choice);
@@ -210,7 +200,6 @@ fn a_chat_on_an_older_model_keeps_it_and_no_row_offers_it() {
 
 #[test]
 fn an_account_whose_models_are_not_known_can_be_picked() {
-    // Codex says its models once one of its chats ran.
     let mut list = accounts();
     list[3].models.clear();
     let mut c = Controls::default();
@@ -228,7 +217,6 @@ fn an_account_whose_models_are_not_known_can_be_picked() {
     assert_eq!(c.model_label(1, own("Opus 5.5")), "Codex");
 }
 
-/// The box said the model and the tick stood at "Default".
 #[test]
 fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
     let mut list = accounts();
@@ -250,13 +238,11 @@ fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
     assert_eq!(row(&mut c, on_codex("gpt-6.2-sol")), ["gpt-6.2-sol"]);
     let unknown = on_codex(&list[3].name);
     assert_eq!(row(&mut c, unknown), ["Default"], "a new chat");
-    // One picked before the daemon started again stays picked.
     c.seed(1, picked(4, "gpt-6.3-astra", None));
     assert_eq!(row(&mut c, on_codex("gpt-6.2-sol")), ["gpt-6.3-astra"]);
     c.apply(c.hit(Hit::Model, 1, on_codex("gpt-6.2-sol")));
     c.apply(UiAction::PickRow(Mod(0)));
     assert_eq!(c.options(1), picked(4, "gpt-6.3-astra", None));
-    // The list comes while it is open: the chat's model stays the first row, under the cursor.
     let full = accounts();
     let last = full[3].models.len() - 1;
     c.seed(2, picked(4, &full[3].models[last].id, None));
@@ -269,7 +255,6 @@ fn a_chat_whose_account_has_no_list_yet_has_its_own_model_ticked() {
     assert_eq!(view.rows.accounts[3].models, [name(last), name(0)]);
     c.apply(UiAction::PickRow(Mod(0)));
     assert_eq!(c.options(2), picked(4, &full[3].models[last].id, None));
-    // The next time it has the order of its CLI.
     c.apply(c.hit(Hit::Model, 2, on_codex("gpt-6.2-sol")));
     let rows = c.picker().unwrap().rows;
     assert_eq!(rows.accounts[3].models, [name(0), name(last)]);
@@ -282,7 +267,6 @@ fn no_row_of_an_open_picker_moves_when_the_accounts_change() {
     c.seed(1, picked(1, "opus", Some("xhigh")));
     open(&mut c, 1, "Opus 5.5");
     c.apply(UiAction::Point(Mod(2)));
-    // Another order, one more, one that is gone, and Opus without its fourth level.
     let mut list = accounts();
     let named = |id: &str, name: &str| clerse_protocol::Model {
         id: id.into(),
@@ -306,7 +290,6 @@ fn no_row_of_an_open_picker_moves_when_the_accounts_change() {
     assert_eq!(view.rows.model_rows, 4, "the box is as big");
     let levels = ["Low", "Medium", "High", "Extra high", "Max"];
     assert_eq!(view.rows.levels, levels);
-    // A press gets what the row says; a level the model came without is its highest.
     let mut other = c.clone();
     other.apply(UiAction::PickRow(Mod(2)));
     assert_eq!(other.options(1), picked(1, "sonnet", Some("max")));
@@ -325,7 +308,6 @@ fn the_keys_go_round_a_column_and_step_between_the_three() {
     go("k", (0, Effort));
     go("j", (0, Mod(0)));
     go("l", (0, Mod(0)));
-    // The accounts: each shows its models at once.
     go("h", (0, Acct(0)));
     go("h", (0, Acct(0)));
     go("k", (3, Acct(3)));
@@ -335,7 +317,6 @@ fn the_keys_go_round_a_column_and_step_between_the_three() {
     go("up", (2, Effort));
     go("left", (2, Acct(2)));
     go("right", (2, Mod(0)));
-    // Effort leads into the levels, on High while none was picked.
     go("j j", (2, Effort));
     go("enter", (2, Level(2)));
     go("j j j", (2, Level(0)));
@@ -366,7 +347,6 @@ fn an_open_picker_follows_its_rows_when_the_accounts_change() {
     open(&mut c, 1, "Opus 5.5");
     c.apply(UiAction::PickRow(Acct(1)));
     c.apply(UiAction::Point(Mod(2)));
-    // An account comes before it, and a model before the cursor's: here they come last.
     let mut list = accounts();
     let mut first = list[1].models[0].clone();
     first.id = "new".into();
@@ -374,13 +354,11 @@ fn an_open_picker_follows_its_rows_when_the_accounts_change() {
     list.insert(0, crate::fixtures::account(9, "Other"));
     c.set_accounts(&list);
     assert_eq!(at(&c), (1, Mod(2)));
-    // The account shown is gone: the chat's own, on the same model.
     list.remove(2);
     c.set_accounts(&list);
     assert_eq!(at(&c), (0, Mod(2)));
     c.set_accounts(&[]);
     assert_eq!(c.open, None);
-    // With no account there is nothing to pick from.
     c.apply(c.hit(Hit::Model, 1, own("Opus 5.5")));
     assert_eq!(c.open, None);
 }
@@ -394,7 +372,6 @@ fn picking_what_a_chat_runs_on_already_changes_nothing_for_its_cache() {
     assert_eq!(c.picking(), Some((1, &own)));
     c.apply(UiAction::PickRow(Mod(1)));
     assert_eq!(c.now(1, &own), before);
-    // The same model of another account is another cache.
     open(&mut c, 1, "Opus 5.5");
     c.apply(UiAction::PickRow(Acct(1)));
     c.apply(UiAction::PickRow(Mod(1)));
@@ -417,7 +394,6 @@ fn a_fork_is_seeded_once_and_a_model_that_is_gone_shows_as_its_id() {
     assert_eq!(c.options(4), picked(4, "gpt-4", None), "and is still sent");
 }
 
-/// Thread 1 at message `tip`, by which it runs on `chat`; what its next message runs on then.
 fn after(c: &mut Controls, tip: NodeId, chat: TurnOptions) -> TurnOptions {
     c.follow(1, tip, || chat);
     c.options(1)
@@ -438,7 +414,6 @@ fn a_picked_level_stays_while_the_model_follows_the_chat() {
     assert_ne!(level, "low");
     let sonnet = picked(1, "sonnet", Some("low"));
     assert_eq!(after(&mut c, 4, sonnet), picked(1, "sonnet", Some(&level)));
-    // Also after the chat ran on the same level for one message.
     after(&mut c, 6, picked(1, "opus", Some(&level)));
     let next = after(&mut c, 8, picked(1, "opus", Some("low")));
     assert_eq!(next, picked(1, "opus", Some(&level)));
@@ -486,7 +461,6 @@ fn a_plus_row_the_cli_does_not_have_is_dim_and_says_so() {
     };
     let no = "not with Antigravity";
     assert_eq!(off(&c, &agy), [("Add an image", no), ("btw", no)]);
-    // Picked for the next message of a Claude chat: what was said can still be asked about.
     assert_eq!(off(&c, &own("Opus 5.5")), []);
     c.choice.insert(
         1,
@@ -515,7 +489,6 @@ fn plus_rows_are_the_artifacts_four_with_their_notes_and_picking_one_names_its_a
     c.apply(UiAction::Toggle(Menu::Attach, 1));
     let (m, rows, _) = c.menu(1, &own("x")).unwrap();
     assert_eq!(m, Menu::Attach);
-    // Opened by a click: no row is lit, and Enter picks none, until an arrow key.
     assert_eq!((c.cursor, c.attach_pick(&UiAction::Choose)), (None, None));
     let mut up = c.clone();
     up.apply(UiAction::Move(-1));
@@ -543,7 +516,6 @@ fn plus_rows_are_the_artifacts_four_with_their_notes_and_picking_one_names_its_a
         Some(AttachRow::SideQuestion)
     );
     assert_eq!(c.attach_pick(&UiAction::Move(1)), None);
-    // Not while another popover is open.
     open(&mut c, 1, "Opus 5.5");
     assert_eq!(c.attach_pick(&UiAction::Pick(0)), None);
     key(&mut c, "escape");

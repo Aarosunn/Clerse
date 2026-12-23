@@ -1,6 +1,3 @@
-//! FEATURES: what users do on top of the DAG (accounts, chat edits, btw side questions, plans, context, Views)
-//! and around it (the collections workspaces are grouped in).
-
 pub mod accounts;
 pub mod agent_tools;
 pub mod agents;

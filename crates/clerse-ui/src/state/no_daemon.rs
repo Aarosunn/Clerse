@@ -1,11 +1,9 @@
-//! Why the app has no daemon to work with: none answers, or the one that does is of another
-//! version of Clerse. The daemon outlives the app, so after an update the app may find the old one,
-//! and a window left open may find the new one.
+//! Why the app has no daemon to work with: none answers, or it is of another version (ADR 0027).
 
 use clerse_protocol::{DaemonVersion, ErrorCode, PROTOCOL, RpcError, Work};
 
-/// The button beside a reason. A press means the one that was shown, whatever the try under way
-/// finds: only [`Press::RestartNow`] may end what an old daemon still does.
+/// A press means the reason that was shown, whatever the try under way finds: only
+/// [`Press::RestartNow`] may end what an old daemon still does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Press {
     TryAgain,
@@ -15,19 +13,22 @@ pub enum Press {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NoDaemon {
-    /// None answers, or it did not start: the reason.
     Down(String),
-    /// Ours is on its way for longer than usual: what it says it does, if anything.
+    /// For longer than usual: what it says it does, if anything.
     Starting(Option<String>),
     /// An older one still works. `restarting`: the user asked not to wait for it.
-    Old { work: Work, restarting: bool },
+    Old {
+        work: Work,
+        restarting: bool,
+    },
     /// v0.1.0's, which a client can't stop.
     BeforeVersions,
-    /// A newer one. `replaced`: this window worked with an older one before, so it is the old part;
-    /// else the installation is.
-    Newer { replaced: bool },
-    /// Ours runs, on an empty canvas: the data it found was a development build's, and is at this
-    /// path now. Shown until the user has read it.
+    /// `replaced`: this window worked with an older one before, so it is the old part; else the
+    /// installation is.
+    Newer {
+        replaced: bool,
+    },
+    /// Ours runs on an empty canvas: the data of a development build is at this path now.
     PutAside(String),
 }
 
@@ -71,7 +72,6 @@ impl NoDaemon {
         }
     }
 
-    /// The button beside the reason.
     pub fn offers(&self) -> Option<Press> {
         match self {
             NoDaemon::Down(_) => Some(Press::TryAgain),
@@ -83,7 +83,6 @@ impl NoDaemon {
         }
     }
 
-    /// Its words.
     pub fn button(&self) -> Option<&'static str> {
         self.offers().map(|press| match press {
             Press::TryAgain => "Try again",
@@ -92,8 +91,8 @@ impl NoDaemon {
         })
     }
 
-    /// `press` waits for the next try: what shows until that has ended. A reason it does not answer
-    /// keeps its own button.
+    /// What shows until the next try has ended. A reason `press` does not answer keeps its own
+    /// button.
     pub fn pressed(&mut self, press: Press) {
         match (&mut *self, press) {
             (NoDaemon::Down(_), _) | (NoDaemon::PutAside(_), Press::GoOn) => {
@@ -105,7 +104,6 @@ impl NoDaemon {
     }
 }
 
-/// What the old daemon still does, and what that means for the new one.
 fn still_runs(r: &Work) -> String {
     let counts = [
         (r.turns, "reply", "replies"),
@@ -125,7 +123,6 @@ fn still_runs(r: &Work) -> String {
     } else {
         format!("{} and {last}", what.join(", "))
     };
-    // With no reply being written, say where they are.
     let background = r.agents > 0 && Work { agents: 0, ..*r } == Work::default();
     format!(
         "{what} still {} the old version. The new one starts when {} done; restarting now ends {}.",
@@ -140,11 +137,10 @@ fn still_runs(r: &Work) -> String {
     )
 }
 
-/// How a daemon's version compares with this app's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Age {
     Same,
-    /// Ours by its number, but another build of it was installed since it started.
+    /// Ours by its number, but another build was installed since it started.
     Replaced {
         work: Work,
     },
@@ -155,8 +151,7 @@ pub enum Age {
     Newer,
 }
 
-/// Judge the answer to `daemon.version`; `Err` is a refusal that says nothing about the version.
-/// The protocol decides, then the release.
+/// `Err` is a refusal that says nothing about the version.
 pub fn age_of(answer: Result<DaemonVersion, RpcError>) -> Result<Age, String> {
     use std::cmp::Ordering::*;
     match answer {
@@ -174,7 +169,7 @@ pub fn age_of(answer: Result<DaemonVersion, RpcError>) -> Result<Age, String> {
     }
 }
 
-/// "0.10.2" as numbers, so it is newer than "0.9.0". A suffix ("-rc1") does not count.
+/// A suffix ("-rc1") does not count.
 fn release(version: &str) -> Vec<u32> {
     version
         .split(['-', '+'])
@@ -252,7 +247,6 @@ mod tests {
         assert!(says(0, 0, 1, 0, 0).starts_with("1 chat description still runs in"));
         assert!(says(0, 0, 0, 1, 0).starts_with("1 background command still runs in"));
         assert!(says(0, 0, 0, 2, 1).starts_with("2 background commands and 1 agent still run in"));
-        // It says it is busy, and with what this version does not know.
         assert!(says(0, 0, 0, 0, 0).starts_with("Something still runs in"));
     }
 }

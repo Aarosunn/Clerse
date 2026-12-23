@@ -1,5 +1,3 @@
-//! The Views list's body (the left popup naming every View of a chat).
-
 use super::*;
 use gpui::{
     App, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement, Styled,
@@ -7,22 +5,17 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// One row of the Views list: the View's name and state word, and its dot and name's look.
 pub struct ViewsRow {
     pub name: SharedString,
     pub state: SharedString,
-    /// The dot is lit (an open View).
     pub lit: bool,
-    /// The name is dimmed (a closed View).
     pub dim: bool,
 }
 
 type RowHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type PanelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The body of the Views list's left popup (artifact `.vlib`: `.cside-head`, `.vl-list`,
-/// `.vl-r`): a "Views" tag and a close x, then one row per View (dot, name, state); a click on a
-/// row calls `on_row` with its index. `empty` shows instead of rows when there are none.
+/// `on_row` is called with the row's index. `empty` shows when there are none.
 pub fn views_list(
     rows: Vec<ViewsRow>,
     empty: &'static str,
@@ -79,7 +72,6 @@ pub fn views_list(
         .child(list_rows("views-list", list, none.then_some(empty)))
 }
 
-/// The rows of a list in the left popup, which scroll under its head, or the word that there are none.
 pub(super) fn list_rows(
     id: &'static str,
     rows: impl IntoIterator<Item = impl gpui::IntoElement>,
@@ -104,7 +96,6 @@ pub(super) fn list_rows(
     super::scroll_list(gpui::SharedString::from(format!("{id}-thumb")), div(), list)
 }
 
-/// The head of a list in the left popup: its tag and a close x, `id` for tests.
 pub(super) fn list_head(
     tag: &'static str,
     id: &'static str,

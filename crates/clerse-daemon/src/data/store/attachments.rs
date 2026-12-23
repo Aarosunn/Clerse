@@ -1,5 +1,3 @@
-//! The `attachments` table.
-
 use super::{DbResult, Store, enum_str, now_ms, to_json};
 use clerse_protocol::{
     Attachment, AttachmentId, AttachmentInput, AttachmentRef, ProjectId, ViewId,
@@ -9,9 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 impl Store {
-    // ---------- attachments ----------
-
-    /// Stores `a` as received; `size` is its decoded size (checked by the caller).
+    /// `size`: of the decoded data.
     pub fn insert_attachment(
         &self,
         project_id: ProjectId,
@@ -44,7 +40,7 @@ impl Store {
         })
     }
 
-    /// The attachments among `ids` that a linked View added, in id order, with that View's id.
+    /// Those that a linked View added, by id.
     pub fn view_attachments(
         &self,
         ids: &[AttachmentId],
@@ -76,7 +72,6 @@ impl Store {
         .collect()
     }
 
-    /// The first `chars` characters of the text attachments among `ids`, without pictures.
     pub fn attachment_texts(
         &self,
         ids: &[AttachmentId],

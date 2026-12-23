@@ -3,14 +3,11 @@
 use super::*;
 use lost::Of;
 
-/// The connection is back, the workspace takes long.
 pub(super) const READING: &str = "reading the chats again…";
 
-/// The daemon is there and does not read.
 const STUCK: &str = "clerse-daemon does not answer — what you do waits for it";
 
 impl Model {
-    /// The daemon has stopped reading (`on`), or goes on.
     pub fn on_stuck(&mut self, on: bool) {
         if on {
             self.notice(STUCK.into());
@@ -19,12 +16,11 @@ impl Model {
         }
     }
 
-    /// Called after (re)connecting: start from the project list. With the menu on screen the
-    /// list's answer also loads the other projects (see `on_response`). Back within the second
-    /// after [`Self::on_closed`], what was on screen stays there until the lists replace it.
+    /// Back within a second after [`Self::on_closed`], what was on screen stays there until the
+    /// lists replace it.
     pub fn on_connected(&mut self) -> Vec<Call> {
         self.connected = true;
-        self.subscribed = None; // also of a workspace that was opened without a daemon
+        self.subscribed = None;
         self.unreachable = None;
         self.pressed = None;
         if self.closed.is_none() {
@@ -70,18 +66,17 @@ impl Model {
         calls
     }
 
-    /// Why there is no daemon to work with; None before the first try has ended.
+    /// None before the first try has ended.
     pub fn unreachable(&self) -> Option<&NoDaemon> {
         self.unreachable.as_ref()
     }
 
-    /// There is no daemon to work with, told again at each try.
     pub fn on_unreachable(&mut self, mut no: NoDaemon) {
         if self.closed.is_some() {
             return;
         }
         if let Some(press) = self.pressed {
-            no.pressed(press); // while this try was under way
+            no.pressed(press);
         }
         let why = no.why();
         if self.status != why {
@@ -91,34 +86,25 @@ impl Model {
     }
 
     /// The connection is gone, maybe only to come back at once: the daemon closes one that missed
-    /// events. What was on its way is settled, and what an event may have changed meanwhile will be
-    /// read again; what is on screen stays, for a second ([`Self::on_late`]).
+    /// events. What is on screen stays for a second ([`Self::on_late`]).
     pub fn on_closed(&mut self, why: &str) {
         self.connected = false;
         self.closed = Some(why.into());
         self.on_stuck(false);
         self.lost_said.clear();
-        // A change of the canvas that was on its way goes on top of what the daemon has then.
-        // Not where the camera was alone: another window's look at it stands.
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
             self.layout_refused |=
                 (&own.windows, &own.sections) != (&stored.windows, &stored.sections);
         }
         self.layout_old = self.layout.is_some();
-        // A description Claude was writing is not coming (the daemon's answer died with the socket).
         self.describing.clear();
         self.menu_list_pending = false;
-        // Modes may have changed while away: read them again (the stored ones show meanwhile).
         self.modes_asked.clear();
-        // So may the chats' slash commands: read again when a composer next needs them.
         self.commands_asked.clear();
-        // And their agents.
         self.agents.forget_asked();
         self.shells.forget_asked();
         self.agent_chats.forget_asked();
         self.heard.clear();
-        // The Hub's adds in flight died with the socket too, and so did any undo or redo step
-        // no connection drained (`on_lost` gives up the drained ones first).
         self.menu.adding.clear();
         self.undo.drop_in_flight();
         self.listed.clear();
@@ -126,16 +112,13 @@ impl Model {
         self.turns_out.clear();
         self.asks_out.clear();
         if (self.surface()).is_some_and(|s| self.undo.unsettled(s)) {
-            self.shell_ask = None; // the step it asks about may not be the next one any more
+            self.shell_ask = None;
         }
-        // A prompt waiting for its root node, or for its chat's mode, must not auto-send after
-        // reconnect.
         self.first_message_back();
         self.modes_lost();
     }
 
-    /// A second after [`Self::on_closed`]. Says so if there is no daemon yet, or if it has not sent
-    /// the open workspace.
+    /// A second after [`Self::on_closed`].
     pub fn on_late(&mut self) {
         match self.closed.take() {
             Some(why) if !self.connected => self.on_disconnected(&why),
@@ -144,12 +127,10 @@ impl Model {
         }
     }
 
-    /// There is no daemon, and what waits for one has to go.
     pub fn on_disconnected(&mut self, why: &str) {
         self.on_closed(why);
         self.closed = None;
         self.status = format!("daemon disconnected ({why}); reconnecting…");
-        // The daemon re-sends pending permissions on the next events.subscribe.
         let unsent = self.menu.held_answers();
         for req in std::mem::take(&mut self.permissions) {
             self.card_away(&req);
@@ -161,7 +142,6 @@ impl Model {
         self.reset_question();
         self.picked_card = None;
         (self.answers_kept).retain(|id, _| self.lost_answers.contains_key(id));
-        // What ran may have died with the daemon; the snapshots tell until the next change.
         self.activity.clear();
         self.leave_modal();
         self.shell_ask = None;
@@ -173,12 +153,11 @@ impl Model {
         self.allow_rules = rules;
     }
 
-    /// There is no daemon, for so long that the user is told.
+    /// No daemon, for so long that the user is told.
     pub fn is_away(&self) -> bool {
         !self.connected && self.closed.is_none()
     }
 
-    /// The workspace on screen is as the daemon has it.
     fn reloaded(&mut self) {
         self.closed = None;
         if self.status == READING {
@@ -186,15 +165,10 @@ impl Model {
         }
     }
 
-    /// The connection is about to write batch `calls`, in this order: the undo token of each
-    /// (`None`: it carries no entry), to give back with [`Model::on_sent`] or
-    /// [`Model::on_unwritten`]. Calls an action or step handed out that the batch does not hold
-    /// were never sent, and are given up ([`Undo::tokens_for`]).
-    ///
-    /// [`Undo::tokens_for`]: crate::undo::Undo::tokens_for
+    /// The connection is about to write batch `calls`, in this order. The undo token of each goes
+    /// back with [`Model::on_sent`] or [`Model::on_unwritten`].
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
         self.sending(calls);
-        // Turns on their way until answered or failed (`turn_answered`).
         for c in calls {
             if let Call::AsideAsk { node_id, .. } = c {
                 self.asks_out.push(TurnOut {
@@ -221,7 +195,6 @@ impl Model {
         tokens
     }
 
-    /// A turn call is answered, refused, or will never be: it is no longer on its way.
     fn turn_answered(&mut self, call: &Call) -> Option<TurnOut> {
         let (out, from) = match call {
             Call::AsideAsk { node_id, .. } => (&mut self.asks_out, *node_id),
@@ -231,23 +204,16 @@ impl Model {
         Some(out.remove(i))
     }
 
-    /// The connection wrote a call as request `req`: the undo entry its `token` carries is
-    /// answered by that id ([`Model::on_answer`]), whatever other call equals it.
+    /// The connection wrote a call as request `req`.
     pub fn on_sent(&mut self, req: u64, token: Option<Token>) {
         if let Some(t) = token {
             self.undo.wrote(req, t);
         }
     }
 
-    /// Request `req` (`call`) got no answer and never will: the socket closed with it in flight.
-    /// An undo or redo step it was may or may not have happened, so its entry leaves the stack
-    /// until the daemon's lists tell ([`Undo::lost`]). So may what it was to start: a list tells too
-    /// ([`Self::settle_lost_sends`], [`Self::settle_lost_asks`]). A value that was set goes out again
-    /// (`state::lost`). Anything else is a failed send.
-    /// (`on_answer`'s refusals settle before calling [`Model::on_send_failed`] themselves: never
-    /// this, so nothing settles twice.)
-    ///
-    /// [`Undo::lost`]: crate::undo::Undo::lost
+    /// The socket closed with request `req` in flight: `call` may or may not have been done. What
+    /// becomes of each kind: ADR 0036, "Values set without a daemon" and "Clicks are never sent
+    /// again".
     pub fn on_lost(&mut self, req: u64, call: &Call) {
         let entry = self.undo.entry_of(req);
         if self.goes_again(call, entry) {
@@ -270,8 +236,7 @@ impl Model {
         self.lost_answer_written(call);
     }
 
-    /// Request `req` (`call`) still waited to be written when the connection ended: the daemon never
-    /// got it. As [`Self::on_unwritten`] and [`Self::lost_click`].
+    /// Request `req` still waited to be written when the connection ended: the daemon never got it.
     pub fn on_never_written(&mut self, req: u64, call: &Call) {
         let entry = self.undo.entry_of(req);
         if self.goes_again(call, entry) {
@@ -285,8 +250,8 @@ impl Model {
         self.lost_click(call, false);
     }
 
-    /// The nodes of `project` are in. A lost turn call from one of them has its message there and
-    /// goes on as if it had been answered, or it never arrived and goes back to its text box.
+    /// A lost turn call from a node of `project` has its message there, or it never arrived and
+    /// goes back to its text box.
     pub(super) fn settle_lost_sends(&mut self, project: ProjectId) {
         for (out, call) in std::mem::take(&mut self.lost_sends) {
             let open = Some(project) == self.project;
@@ -317,8 +282,7 @@ impl Model {
         }
     }
 
-    /// The asides of the open project are in: a lost question asked there is one of them, or it
-    /// never arrived and goes back to its box.
+    /// A lost question is among the asides, or it never arrived and goes back to its box.
     pub(super) fn settle_lost_asks(&mut self) {
         for (out, call) in std::mem::take(&mut self.lost_sends) {
             let Call::AsideAsk { node_id, prompt } = &call else {
@@ -340,11 +304,8 @@ impl Model {
         }
     }
 
-    /// Writing `call` (undo `token`) failed: the daemon never got it, so the undo entry it
-    /// carried leaves the stack, an action's included ([`Undo::unwritten`]); then it is a failed
-    /// send. True: it goes out once there is a daemon (`state::lost`), and its entry stays.
-    ///
-    /// [`Undo::unwritten`]: crate::undo::Undo::unwritten
+    /// Writing `call` failed. True: it goes out once there is a daemon (`state::lost`), and its
+    /// undo entry stays.
     pub fn on_unwritten(&mut self, call: &Call, token: Option<Token>) -> bool {
         let entry = token.and_then(|t| self.undo.entry_waiting(t));
         if self.goes_again(call, entry) {
@@ -363,8 +324,7 @@ impl Model {
         false
     }
 
-    /// A call never reached the daemon (write failed, or the socket closed with
-    /// the call in flight), or the daemon refused it: give a prompt back.
+    /// `call` was refused or never got there: gives a prompt back.
     pub fn on_send_failed(&mut self, call: &Call) {
         match call {
             Call::TurnSend {
@@ -382,14 +342,10 @@ impl Model {
                     files: attachments.clone(),
                 },
             )),
-            // The btw panel (or the composer, if no panel asked it) takes it back:
-            // `btw::return_refused_asks`. Never straight into the chat's composer.
             Call::AsideAsk { node_id, prompt } => {
                 self.refused_asks.push((*node_id, prompt.clone()));
             }
-            // An edit the daemon refused (`busy`) or never got stays an edit: the next Enter must
-            // resend it, not send it as a follow-up at the end of the thread. Only one at a time, and
-            // only in its own chat's box: else its text waits there like any other.
+            // An edit stays an edit: the next Enter must resend it, not send it as a follow-up.
             Call::TurnResend {
                 node_id,
                 prompt: Some(prompt),
@@ -429,7 +385,6 @@ impl Model {
             Call::FolderAnswer {
                 project_id, driver, ..
             } => self.folder_answer_failed(*project_id, *driver),
-            // Its card asks again.
             Call::PermissionRespond {
                 request_id,
                 message,
@@ -438,9 +393,7 @@ impl Model {
                 self.keep_lost_answer(call);
                 self.not_answered(request_id, message.as_deref())
             }
-            // Asked again once the daemon is back.
             Call::AttachmentGet { id } => self.fetched.push((*id, Fetched::Lost)),
-            // The Hub's New that never got an answer: nothing to wait for.
             Call::ProjectAdd { .. } => {
                 menu_live::add_answered(&mut self.menu, call);
             }
@@ -474,8 +427,7 @@ impl Model {
         }
     }
 
-    /// The message of an empty project goes back into the box, when that project is open: its chat
-    /// was not made, or nobody knows.
+    /// Its chat was not made, or nobody knows.
     fn first_message_back(&mut self) {
         self.first_returned.extend(self.first_message.take());
         let here = |m: &mut picked_mode::FirstMessage| Some(m.project) == self.project;
@@ -487,14 +439,10 @@ impl Model {
         }
     }
 
-    /// Subscribe to and load project `id`.
     pub(crate) fn open_project(&mut self, id: ProjectId) -> Vec<Call> {
         if self.project != Some(id) {
             self.coming.leave();
-            // The status said something about where we were: the workspace we leave (e.g.
-            // "redid delete branch"), or there being none yet.
             self.status.clear();
-            // The menu keeps the project we leave as a snapshot.
             if let Some(old) = self.project {
                 self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
                 if let Some(s) = self.selected {
@@ -522,22 +470,18 @@ impl Model {
             self.depth.clear();
             self.selected = None;
             self.followed = None;
-            // Its chats' subagents are read again on return (events stopped meanwhile).
             self.agents.clear();
             self.shells.clear();
             self.shell_ask = None;
             self.agent_chats = Default::default();
             self.heard.clear();
-            // So are their modes: `chat_mode_updated` only comes for the subscribed project.
             self.modes_asked.clear();
         }
-        // A pending menu Open for another project is void once a different one opens.
         self.select_after_load = None;
         self.opened_at_chat = false;
         self.project = Some(id);
         self.subscribed = Some(id);
         self.layout_old = self.layout.is_some();
-        // A request already pending for this project takes the keys now that its card shows.
         if self.oldest_request().is_some() {
             self.enter_modal();
         } else {
@@ -552,8 +496,7 @@ impl Model {
         ]
     }
 
-    /// Load the nodes of every project but `cur` for the menu; forget snapshots of projects that
-    /// are gone.
+    /// For the menu. Snapshots of projects that are gone are forgotten.
     pub(super) fn load_others(&mut self, cur: Option<ProjectId>) -> Vec<Call> {
         let ids: Vec<ProjectId> = self.projects.iter().map(|p| p.id).collect();
         self.menu_nodes.retain(|id, _| ids.contains(id));
@@ -565,13 +508,12 @@ impl Model {
     }
 
     /// The answer to `call` is the Hub's when the Hub sent it ([`Model::add_folder`]) and still
-    /// shows; either way the Hub's snapshot for it is used up.
+    /// shows.
     fn hub_add(&mut self, call: &Call) -> Option<menu_live::Adding> {
         let before = menu_live::add_answered(&mut self.menu, call);
         before.filter(|_| self.view == View::Menu)
     }
 
-    /// The daemon answered request `req`, which was `call`. Returns follow-up calls.
     pub fn on_answer(
         &mut self,
         req: u64,
@@ -586,7 +528,7 @@ impl Model {
         self.answered_all(call, ok, next)
     }
 
-    /// What every answer has at its end: `next` with what has to go out for texts and values.
+    /// `next` with what has to go out for texts and values.
     fn answered_all(&mut self, call: &Call, ok: bool, mut next: Vec<Call>) -> Vec<Call> {
         if ok {
             self.settle_lost_steps(call);
@@ -597,10 +539,7 @@ impl Model {
         next
     }
 
-    /// `call` was answered. If it was a list, undo and redo steps whose answer died with a
-    /// connection may be settled by it ([`Undo::settle_lost`]).
-    ///
-    /// [`Undo::settle_lost`]: crate::undo::Undo::settle_lost
+    /// A list may settle undo and redo steps whose answer died with a connection.
     fn settle_lost_steps(&mut self, call: &Call) {
         if !matches!(
             call,
@@ -614,7 +553,7 @@ impl Model {
         }
         if let Some(i) = self.lists_again.iter().position(|c| c == call) {
             self.lists_again.remove(i);
-            self.status.clear(); // it said that the list did not come
+            self.status.clear();
         }
         if !self.listed.contains(call) {
             self.listed.push(call.clone());
@@ -646,9 +585,8 @@ impl Model {
         self.undo = undo;
     }
 
-    /// The daemon's answer to a `call` no connection wrote (fixtures and tests drive the model
-    /// without a socket): an undo entry it carries is the newest one handed out with an equal
-    /// call. Returns follow-up calls.
+    /// [`Model::on_answer`] for a call no connection wrote: fixtures and tests drive the model
+    /// without a socket.
     pub fn on_response(&mut self, call: &Call, result: Result<Value, RpcError>) -> Vec<Call> {
         let result = readable(call, result);
         let refused = result.is_err() && !self.after_another_window(call, &result);
@@ -658,8 +596,7 @@ impl Model {
         self.answered_all(call, ok, next)
     }
 
-    /// The daemon answered `call`, a `node.list`, and the connection has read the nodes already
-    /// (`Incoming::Nodes`): [`Model::on_answer`] for what comes as nodes.
+    /// [`Model::on_answer`] for a `node.list` whose nodes the connection has read already.
     pub fn on_nodes(&mut self, req: u64, call: &Call, nodes: Vec<Node>) -> Vec<Call> {
         let Call::NodeList { project_id } = call else {
             return vec![];
@@ -669,11 +606,9 @@ impl Model {
         self.answered_all(call, true, next)
     }
 
-    /// These are the nodes of a project now: of the open one, or of another for the menu.
     fn list_nodes(&mut self, project_id: ProjectId, nodes: Vec<Node>) -> Vec<Call> {
         let first = !self.listed.contains(&Call::NodeList { project_id });
         if first {
-            // From before this connection. The nodes tell until the next change.
             self.activity.remove(&project_id);
         }
         let listed: HashSet<NodeId> = match self.again.is_empty() {
@@ -711,12 +646,9 @@ impl Model {
         if let Some(n) = self.select_after_load.take() {
             self.opened_at_chat = true;
             calls.extend(self.open_node(n));
-            // If a card has the keys, it is the one on screen (y / a / n answer it).
             self.show_front();
         }
         if self.selected_index().is_none() {
-            // Back to where this workspace was left (its camera comes back too), else
-            // the newest node on the canvas: that is where work continues.
             let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
             let left = (self.project.and_then(|p| self.left_selection.get(&p)))
                 .copied()
@@ -731,8 +663,7 @@ impl Model {
         calls
     }
 
-    /// How full the chats are whose replies ended while nobody listened: `nodes` have them ended, and
-    /// no event will say it.
+    /// Of chats whose replies ended while nobody listened: no event will say it.
     fn context_of_ended(&self, nodes: &[Node]) -> Vec<Call> {
         let over = |n: &Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
         let known: HashSet<NodeId> = (self.nodes.iter().filter(|n| over(n)))
@@ -744,8 +675,8 @@ impl Model {
             .collect()
     }
 
-    /// How full every window is, for its meter: its last reply, the last whole one if that failed (it
-    /// may have no number), and of a branch the reply it goes on from.
+    /// Of each window's last reply, the last whole one if that failed (it may have no number), and
+    /// of a branch the reply it goes on from.
     fn context_of_windows(&self) -> Vec<Call> {
         let over = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
         let mut asked = HashSet::new();
@@ -766,9 +697,7 @@ impl Model {
             .collect()
     }
 
-    /// `call`'s answer, with the undo entry it carried, already settled ([`Undo::answered`]).
-    ///
-    /// [`Undo::answered`]: crate::undo::Undo::answered
+    /// `carried`: the undo entry of `call`, already settled.
     fn respond(
         &mut self,
         call: &Call,
@@ -776,9 +705,6 @@ impl Model {
         carried: Option<crate::undo::Carried>,
     ) -> Vec<Call> {
         let turn = self.turn_answered(call);
-        // An undo or redo the daemon refused left the stack (no half state); one whose target
-        // is already gone (`not_found`) says so (UX page `UNDO.run`).
-        // A refused action left it too: it did not happen, so `u` must not take it back.
         let step = (carried.as_ref()).is_some_and(|k| k.kind == crate::undo::Kind::Step);
         let after_another = self.after_another_window(call, &result);
         if result.is_ok() || after_another {
@@ -797,7 +723,6 @@ impl Model {
         }
         let value = match result {
             Ok(v) => v,
-            // The form that sent it says why and keeps what was typed.
             Err(e)
                 if matches!(call, Call::AccountAdd { .. })
                     && menu_live::account_answered(
@@ -808,7 +733,6 @@ impl Model {
             {
                 return vec![];
             }
-            // What is shown of it stays; it is not asked for again.
             Err(_) if matches!(call, Call::ShellOutput { .. }) => {
                 if let Call::ShellOutput { shell_id, .. } = call {
                     self.shells.output_answer(*shell_id, None);
@@ -821,7 +745,6 @@ impl Model {
                 }
                 return vec![];
             }
-            // The last known numbers stay, and say how old they are.
             Err(_)
                 if matches!(
                     call,
@@ -830,19 +753,16 @@ impl Model {
             {
                 return vec![];
             }
-            // The message keeps the file's name.
             Err(_) if matches!(call, Call::AttachmentGet { .. }) => {
                 if let Call::AttachmentGet { id } = call {
                     self.fetched.push((*id, Fetched::Refused));
                 }
                 return vec![];
             }
-            // A clear while a turn runs: nothing changed; the composer says why.
             Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
                 self.clear_busy = true;
                 return vec![];
             }
-            // Not refused for good: it waits for the user's answer about the folder.
             Err(e)
                 if e.code == ErrorCode::FolderQuestion
                     && let Some(calls) = self.keep_for_folder(call, e.driver) =>
@@ -858,43 +778,32 @@ impl Model {
                 if start {
                     self.start_refused();
                 }
-                // The Hub's New: taken before `on_send_failed` drops it.
                 let hub = matches!(call, Call::ProjectAdd { .. }) && self.hub_add(call).is_some();
-                // On the Hub the canvas status is not drawn: the error is its toast too, in
-                // place of what the Hub said for the call (a delete's "Deleted ...").
                 match call {
                     Call::ChatSetMode { node_id, .. } if self.turn_waits(*node_id) => self.notice(
                         format!("not sent: the mode could not be set ({})", e.message),
                     ),
                     _ => self.refused(call, &e),
                 }
-                // A refused delete / close / move: what the Hub moved for it goes back (its
-                // undo entry left above).
                 self.hub_refused(call);
                 self.set_refused(call);
-                // Don't lose a prompt the daemon refused (e.g. `busy`).
                 self.on_send_failed(call);
                 match call {
-                    // What is shown stays. Asked once more: undo steps may wait for the list
-                    // (`settle_lost_steps`).
                     Call::NodeList { .. } | Call::ViewList { .. } | Call::AsideList { .. }
                         if e.code == ErrorCode::Internal && !self.lists_again.contains(call) =>
                     {
                         self.lists_again.push(call.clone());
                         return vec![call.clone()];
                     }
-                    // Gone already (timed out, another window answered): same as resolved.
                     Call::PermissionRespond { request_id, .. } if e.code == ErrorCode::NotFound => {
                         self.drop_permission(request_id);
                     }
-                    // The Hub's New: the toast says why; no path field opens behind the Hub.
                     Call::ProjectAdd { .. } if hub => {}
                     Call::ProjectAdd { .. } if start => return self.menu_refresh(),
                     Call::ProjectAdd { path, .. } => {
                         self.path_input.set(path);
                         self.enter_mode(Mode::AddProject);
                     }
-                    // A refused name is in its field again.
                     Call::CollectionAdd { name } => {
                         let shows = self.view == View::Menu;
                         menu_live::name_refused(&mut self.menu, name, shows);
@@ -925,16 +834,12 @@ impl Model {
                     .filter(|id| self.projects.iter().any(|p| p.id == *id));
                 let for_menu = std::mem::take(&mut self.menu_list_pending);
                 if self.start_call().is_some() {
-                    // Its answer comes next, and says which one to open.
                     let menu = for_menu || self.view == View::Menu;
                     return if menu { self.load_others(None) } else { vec![] };
                 }
                 if for_menu && let Some(cur) = keep.filter(|_| keep == self.subscribed) {
-                    // The menu opened: the current project is live already; load the others.
                     return self.load_others(Some(cur));
                 }
-                // Launch prefers a workspace not archived (old trashed ones are archived since
-                // migration 0017); an all-archived list still opens its first.
                 let launch = self
                     .projects
                     .iter()
@@ -948,7 +853,6 @@ impl Model {
                         }
                         let mut calls = self.open_project(id);
                         if for_menu || self.view == View::Menu {
-                            // (Re)connected on the menu: it shows every project, not just this one.
                             calls.extend(self.load_others(Some(id)));
                         }
                         calls
@@ -956,8 +860,6 @@ impl Model {
                     None => {
                         self.reloaded();
                         self.status = "no projects yet — ctrl-n to add one".into();
-                        // Started on the Hub: its New button is the mouse way to add the first
-                        // workspace.
                         vec![]
                     }
                 }
@@ -968,9 +870,6 @@ impl Model {
                 self.fetched.push((*id, got));
                 vec![]
             }
-            // `d d`'s answer: the workspaces the daemon moved to the Inbox (PROTOCOL.md). The
-            // undo restores exactly those (the reducer's were this client's view), and the toast
-            // counts them.
             Call::CollectionDelete { collection_id } => {
                 let Some(moved) = parse::<Vec<ProjectId>>(value) else {
                     self.unread(call);
@@ -986,20 +885,16 @@ impl Model {
                 menu_live::collection_deleted(&mut self.menu, *collection_id, moved.len());
                 vec![]
             }
-            // A move or an archive went through: the marks and the cut it took stay cleared.
             Call::ProjectUpdateMany { .. } => {
                 menu_live::update_answered(&mut self.menu, call);
                 vec![]
             }
-            // The other collection.* changes need no answer here: the daemon sends every
-            // connection the `collections_updated` that follows, workspace open or not.
             Call::CollectionList {} => {
                 match parse(value) {
                     Some(list) => {
                         self.collections = list;
                         self.heard_of(|of| matches!(of, Of::Collection(_)));
                     }
-                    // Keep the list it had: an empty one would show every workspace as "—".
                     None => self.unread(call),
                 }
                 vec![]
@@ -1012,12 +907,10 @@ impl Model {
                 self.shown_edit_over(*node_id, text);
                 vec![]
             }
-            // The description arrives as `node_updated`; the answer only ends the wait.
             Call::ChatDescribe { node_id } => {
                 self.describing.remove(node_id);
                 vec![]
             }
-            // The updated chat root: shown at once (current project) or in the menu's snapshot.
             Call::ChatUpdate { .. } => {
                 if let Call::ChatUpdate {
                     node_id,
@@ -1046,7 +939,6 @@ impl Model {
                     return vec![];
                 };
                 if let Some(before) = hub {
-                    // The Hub stays: the canvas is new, existing or restored.
                     match self.projects.iter_mut().find(|p| p.id == project.id) {
                         Some(p) => *p = project.clone(),
                         None => self.projects.push(project.clone()),
@@ -1094,7 +986,6 @@ impl Model {
                 }
                 vec![]
             }
-            // The btw is a branch now (or already was): jump to it. Its nodes arrive as events.
             Call::AsideBranch { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
                     let go = (a.branch_node_id).filter(|&id| {
@@ -1175,13 +1066,11 @@ impl Model {
                 vec![]
             }
             Call::EventsSubscribe { .. } => {
-                // All that wait: a card that is not among them was answered while nobody listened.
                 if let Some(waiting) = parse::<Vec<PermissionRequest>>(value) {
                     let ids = |of: &[PermissionRequest]| -> Vec<String> {
                         of.iter().map(|r| r.request_id.clone()).collect()
                     };
                     let there = ids(&waiting);
-                    // Their cards are gone: what was written for them goes to the chat's box.
                     let shown = ids(&self.permissions);
                     let unsettled = &self.lost_answers;
                     let gone = |id: &String| {
@@ -1201,9 +1090,8 @@ impl Model {
                 }
                 vec![]
             }
-            // The daemon writes this answer before the `permission_resolved` broadcast: keep the
-            // request aside so that event can still name it in the status (and, timed out,
-            // on Waiting's say line).
+            // The daemon writes this answer before it broadcasts `permission_resolved`: that event
+            // still has to name the request.
             Call::PermissionRespond { request_id, .. } => {
                 if let Some(req) = self.drop_permission(request_id) {
                     self.answered.push(req);
@@ -1232,7 +1120,6 @@ impl Model {
                     }
                 });
                 if Some(node.project_id) != self.project {
-                    // The workspace changed meanwhile; the message still goes to its chat.
                     return turn.map_or_else(Vec::new, |t| self.turn(t));
                 }
                 self.upsert(node);
@@ -1258,7 +1145,6 @@ impl Model {
                 if let Some(node) = parse::<Node>(value) {
                     let id = node.id;
                     self.upsert(node);
-                    // Its window is back: the user is in it.
                     if !docked && Some(id) != self.selected {
                         self.select(self.own_line(id).map(|l| l.tip));
                     }
@@ -1273,11 +1159,9 @@ impl Model {
                     let stands = !node.content.replaced;
                     self.upsert(node);
                     if !stands {
-                        return vec![]; // no more: the answer came late
+                        return vec![];
                     }
                     self.set_standing(id);
-                    // The daemon takes no send from the attempt that left: go on at the end of
-                    // the line that is back.
                     let line = self.own_line(id);
                     let at = self.live_selected().and_then(|s| self.own_line(s));
                     if at.map(|l| l.head) == line.map(|l| l.head) {
@@ -1347,8 +1231,6 @@ impl Model {
                 }
                 vec![]
             }
-            // Only for a chat of the open project, as `Event::AgentUpdated`: an answer that
-            // arrives after a project switch would keep a running agent (and the clock) alive.
             Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
@@ -1388,7 +1270,6 @@ impl Model {
                 self.heard_of(|of| matches!(of, Of::Setting(k) if k == key));
                 vec![]
             }
-            // Another project's snapshot, for the menu.
             Call::SettingsGet { scope, key } if scope == "global" && key == MENU_SETTINGS[0] => {
                 self.timeout_secs = value.as_u64();
                 self.heard_of(|of| matches!(of, Of::Setting(k) if k == key));
@@ -1407,12 +1288,9 @@ impl Model {
                 vec![]
             }
             Call::AccountList {} => {
-                // An answer that does not read keeps the accounts it had.
                 if let Some(accounts) = parse(value) {
                     self.set_accounts(accounts);
                 }
-                // Which chats may have a plan is the accounts' to say, and the nodes may have
-                // come before them.
                 let mut calls = self.plan_calls();
                 calls.retain(
                     |c| matches!(c, Call::PlanGet { node_id } if !self.plans.contains_key(node_id)),
@@ -1421,7 +1299,6 @@ impl Model {
             }
             Call::UsageLimits {} | Call::UsageRefresh { .. } => {
                 let mut usage: Vec<AccountUsage> = parse(value).unwrap_or_default();
-                // An event may have been faster than this answer.
                 for u in &mut usage {
                     let had = self.usage.iter().find(|h| h.account_id == u.account_id);
                     if let Some(had) = had.filter(|h| h.received_at > u.received_at) {
@@ -1431,7 +1308,6 @@ impl Model {
                 self.usage = usage;
                 vec![]
             }
-            // The daemon stored a menu setting: show it.
             Call::SettingsSet { scope, key, value } if scope == "global" => {
                 match key.as_str() {
                     "permission_timeout_secs" => self.timeout_secs = value.as_u64(),
@@ -1456,7 +1332,6 @@ impl Model {
                 claude,
                 ..
             } => match parse(value) {
-                // The files changed while the card showed, and it was a yes: now to what they hold.
                 Some(record @ clerse_protocol::FolderSettings { claude: None, .. }) => {
                     self.folder_read(&record)
                 }
@@ -1476,7 +1351,6 @@ impl Model {
             Call::AllowRuleList {} => {
                 match parse(value) {
                     Some(rules) => self.set_allow_rules(rules),
-                    // Keep the list it had rather than show every rule gone.
                     None => self.unread(call),
                 }
                 vec![]
@@ -1494,7 +1368,6 @@ impl Model {
     pub fn apply(&mut self, event: Event) {
         let made = matches!(event, Event::NodeCreated { .. });
         match event {
-            // An agent's own chat is no chat of the canvas.
             Event::NodeCreated { node } | Event::NodeUpdated { node }
                 if node.content.agent_id.is_some() =>
             {
@@ -1504,14 +1377,9 @@ impl Model {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
                 if Some(node.project_id) == self.project {
                     let id = node.id;
-                    // One that comes back can part a window: which one each chain continues is
-                    // asked again.
                     if made && self.index_of(id).is_none() && self.nodes.iter().any(|n| n.id > id) {
                         self.modes_asked.clear();
                     }
-                    // A turn starting (its streaming reply appears): follow it, but only in
-                    // Normal mode: not under the user's cursor while typing, nor away from a
-                    // request card they are answering.
                     let starts = node.role == Role::Assistant
                         && node.status == NodeStatus::Streaming
                         && self.index_of(id).is_none()
@@ -1524,8 +1392,6 @@ impl Model {
                     self.upsert(node);
                     self.settle_lost_answers();
                     self.first_mode_moves();
-                    // `/clear` closed the branch the selection was in (it stood in place at a
-                    // counter): the cleared window has it, as nothing in a closed chat can.
                     if let Some(tip) = cut_from.and_then(|w| self.own_line(w)).map(|l| l.tip)
                         && self.selected.and_then(|s| self.root_of(s)) == Some(id)
                         && self.is_off_canvas(id)
@@ -1535,7 +1401,6 @@ impl Model {
                     if starts {
                         self.turn_started(id);
                     } else if self.selected.is_none() {
-                        // An empty project filled from elsewhere: land on it.
                         self.select(Some(id));
                     }
                 }
@@ -1595,7 +1460,7 @@ impl Model {
                         known[at] = compaction;
                     } else if at == known.len() {
                         known.push(compaction);
-                    } // else one before it was missed: `node_updated` has them all
+                    }
                 }
             }
             Event::ToolUse {
@@ -1642,10 +1507,8 @@ impl Model {
                     t.files = files;
                 }
             }
-            // The call's `result` has the output once it ends; no CLI we run sends it before.
             Event::ToolOutput { .. } => {}
             Event::ControlRequest(req) => {
-                // Any project: the daemon routes these to every connection.
                 self.push_permission(req);
             }
             Event::PermissionDeadline {
@@ -1670,9 +1533,6 @@ impl Model {
                 message,
             } => {
                 let wrote = message.is_some();
-                // The node learns the typed outcome now; `node_updated` at turn end says the same.
-                // In the message that asked, or its agent's: another chat's call may have the same id.
-                // The request itself can be forgotten: this comes again if the yes was never heard.
                 if let (Some(tid), Some(outcome), Some(at)) = (&tool_use_id, outcome, resolved_at)
                     && let Some(asked) = node_id
                     && let Some(t) = self
@@ -1701,12 +1561,9 @@ impl Model {
                 let Some(req) = self.drop_permission(&request_id).or(answered) else {
                     return;
                 };
-                // Over Waiting, its say line tells (menu.js 503).
                 if outcome == Some(PermissionOutcome::TimedOut) {
                     crate::hub::live::timed_out(&mut self.menu, &req, self.home.as_deref());
                 }
-                // The tool's line shows the user's answer. What else ended the request is said in
-                // the window that asked, and nowhere else.
                 let answered = allowed
                     || wrote
                     || outcome == Some(PermissionOutcome::Deferred)
@@ -1760,8 +1617,6 @@ impl Model {
             }
             Event::AsideUpdated { aside } => {
                 if Some(aside.project_id) == self.project {
-                    // The canvas has no pane for btw: a finished answer shows on the
-                    // status line (review-5 #11). Only the streaming -> finished step says it.
                     let was_streaming = self
                         .asides
                         .iter()
@@ -1780,7 +1635,6 @@ impl Model {
                 }
             }
             Event::ProjectUpdated { project } => {
-                // A workspace changes in place (collection, archive).
                 let id = project.id;
                 self.projects.retain(|p| p.id != id);
                 self.projects.push(project);
@@ -1792,7 +1646,6 @@ impl Model {
                 self.heard_of(|of| matches!(of, Of::Collection(_)));
             }
             Event::AllowRulesUpdated { rules } => self.set_allow_rules(rules),
-            // It also lets go what waited for it, which has calls to send: `Live::on_incoming`.
             Event::FolderAnswered(_) => {}
             Event::UsageUpdated { usage } => {
                 match (self.usage.iter_mut()).find(|u| u.account_id == usage.account_id) {
@@ -1801,7 +1654,6 @@ impl Model {
                 }
             }
             Event::AccountsUpdated { accounts } => {
-                // Another folder is another login: what the old one used says nothing about it.
                 self.usage.retain(|u| {
                     let folder = |all: &[Account]| {
                         let a = all.iter().find(|a| a.id == u.account_id)?;
@@ -1828,8 +1680,6 @@ impl Model {
             } => {
                 self.remember_commands((node_id, account_id), commands);
             }
-            // Only for a chat of the open project: a late event of the one left behind would
-            // keep a running agent (and the clock) alive.
             Event::AgentUpdated { agent } => {
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
@@ -1843,7 +1693,6 @@ impl Model {
                     self.shells.update(shell);
                 }
             }
-            // Both name a window head, which is its own window's head.
             Event::ChatModeUpdated {
                 node_id,
                 mode,
@@ -1880,7 +1729,7 @@ impl Model {
                     n.content.end = reason.or(n.content.end);
                 }
                 if reason == Some(EndReason::Cancelled) {
-                    self.status.clear(); // the reply says "stopped"
+                    self.status.clear();
                 } else {
                     self.set_error(message);
                 }
@@ -1889,8 +1738,7 @@ impl Model {
     }
 }
 
-/// A list whose answer does not read is a refused one: as an empty list it would clear the canvas and
-/// say that nothing is there.
+/// A list whose answer does not read is a refused one: as an empty list it would clear the canvas.
 fn readable(call: &Call, result: Result<Value, RpcError>) -> Result<Value, RpcError> {
     use serde::Deserialize;
     let reads = |v: &Value| match call {
@@ -1908,9 +1756,8 @@ fn readable(call: &Call, result: Result<Value, RpcError>) -> Result<Value, RpcEr
     })
 }
 
-/// Appends a streamed `piece` that starts at byte `offset` of the whole text, without what `have`
-/// has of it already (`node.list` was read after the daemon wrote it). No offset: all of it is new.
-/// One that does not follow on `have` came after a gap: the list that is on its way has it.
+/// PROTOCOL.md, `assistant_delta`: `have` may hold a part of `piece` already. One that does not
+/// follow on `have` came after a gap: the list that is on its way has it.
 pub(super) fn push_new(have: &mut String, piece: &str, offset: Option<u32>) {
     let offset = offset.map_or(have.len(), |o| o as usize);
     let Some(had) = have.len().checked_sub(offset) else {
@@ -1919,7 +1766,6 @@ pub(super) fn push_new(have: &mut String, piece: &str, offset: Option<u32>) {
     have.push_str(piece.get(had..).unwrap_or_default());
 }
 
-/// The node a turn call goes from (`turn.send` continues it, `turn.resend` asks it again).
 pub(super) fn turn_from(call: &Call) -> Option<NodeId> {
     match call {
         Call::TurnSend { node_id, .. } | Call::TurnResend { node_id, .. } => Some(*node_id),

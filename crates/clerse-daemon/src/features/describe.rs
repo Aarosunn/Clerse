@@ -15,24 +15,17 @@ use clerse_protocol::{
 use std::path::Path;
 use std::sync::Arc;
 
-/// Maximum length of an auto-derived branch title from its first message (P12).
 pub(crate) const MAX_BRANCH_AUTO_TITLE: usize = 32;
 
-/// Maximum length of a refined auto-title on a chat after a turn completes (P12, `niceTitle`).
 pub(crate) const MAX_AUTO_CHAT_TITLE: usize = 46;
 
-/// Maximum length of a Claude-generated chat description (matches `const MAX = 200` in
-/// `docs/artifact/versions/v0/index.html`).
 pub(crate) const DESCRIBE_MAX: usize = 200;
 
-/// Maximum number of concurrent `chat.describe` aside turns across all chats.
 const MAX_DESCRIBING: usize = 2;
 
-/// Fixed prompt for `chat.describe` (ADR 0014): one plain sentence describing the chat.
 pub(crate) const DESCRIBE_PROMPT: &str = "Write one plain sentence (at most 200 characters) \
 describing what this chat is about. Reply with only that sentence — no quotes, markdown, or preamble.";
 
-/// Frees the per-chat `chat.describe` slot however the call ends.
 struct DescribeSlot(Arc<App>, NodeId);
 
 impl Drop for DescribeSlot {
@@ -45,11 +38,7 @@ impl Drop for DescribeSlot {
     }
 }
 
-/// `chat.describe` (ADR 0014): run a one-shot no-tools aside turn over `node_id`'s chat session to
-/// write a one-sentence description (at most [`DESCRIBE_MAX`] characters), store it on the chat's
-/// root node with `described_by = agent` (emitting `node_updated` when changed), and return it.
-/// `node_id` may be any node in the chat (resolved to its root, including resends). Not recorded
-/// in btw history (`aside.list`); costs are recorded like an aside's.
+/// ADR 0014. Not recorded in the btw history; its cost is.
 pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, RpcError> {
     crate::execution::start::not_hidden(app, node_id)?;
     let chat_id = crate::execution::start::root_of(app, node_id)?;
@@ -72,7 +61,6 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
         describe_chain(app, chat_id)?.ok_or_else(|| bad_request("nothing to describe yet"))?;
     let fork = btw::resolve_fork(app, &chain)?;
 
-    // One describe per chat at a time, capped across chats so repeated clicks cannot flood CLI spawns.
     {
         let mut active = app.describing.lock().unwrap_or_else(|e| e.into_inner());
         app.not_stopping()?;
@@ -113,8 +101,6 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
 
     let out = btw::run_one_shot(app, &setup, origin, text, fallback, fork.cost_base).await;
 
-    // Record spend like an aside's (even if the answer was empty or errored after billing),
-    // invisible to btw history (`status = 'internal'`).
     if (out.content.cost_usd.is_some() || out.content.usage.is_some())
         && let Err(e) = app.store.record_internal_aside_cost(
             project.id,
@@ -152,9 +138,8 @@ pub async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDescribed, 
     Ok(ChatDescribed { description })
 }
 
-/// Find the chain of `chat_id` ending at a node that reaches a finished assistant session:
-/// prefers the chat's main line (`line_tip`), falling back to the newest live finished reply in
-/// its subtree (e.g. when the first branch errored and a retry branch succeeded).
+/// Up to a node that reaches a finished session: on the chat's main line, else the newest finished
+/// reply in its subtree (the first branch failed and a retry did not).
 fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, RpcError> {
     let epoch = app.store.window_epoch(chat_id).map_err(internal)?;
     if let Some(tip) = app.store.line_tip(chat_id).map_err(internal)? {
@@ -181,12 +166,8 @@ fn describe_chain(app: &Arc<App>, chat_id: NodeId) -> Result<Option<Vec<Step>>, 
     Ok(None)
 }
 
-/// Write an explicitly requested Claude description (`chat.describe`) on the chat's root node with
-/// `described_by = agent` and emit `node_updated` if anything changed. Unlike passive `chat.update`
-/// with `by: agent`, this replaces a prior owner-written description because the owner asked Claude
-/// to write it — UNLESS the owner edited the description while `chat.describe` was running (in
-/// which case `described_by` is `Owner` and differs from `(started_desc, started_by)`), returning
-/// `busy` without overwriting.
+/// Replaces a description the owner wrote, since the owner asked for one; `busy` if the owner
+/// changed it while the CLI wrote.
 fn store_agent_description(
     app: &Arc<App>,
     chat_id: NodeId,
@@ -223,8 +204,7 @@ fn store_agent_description(
     Ok(node)
 }
 
-/// Trim, collapse whitespace, and cut to at most `max` characters at a word boundary (ending with
-/// `…`). Returns `None` when empty after cleaning.
+/// Cut at a word, ended with "…". `None` when nothing is left.
 pub(crate) fn clean_description(raw: &str, max: usize) -> Option<String> {
     if max == 0 {
         return None;
@@ -256,34 +236,27 @@ pub(crate) fn clean_description(raw: &str, max: usize) -> Option<String> {
     Some(format!("{trimmed}…"))
 }
 
-/// At most `max` characters, cut at a word and ended with "…".
 pub(crate) fn shorten(s: &str, max: usize) -> String {
     clean_description(s, max).unwrap_or_default()
 }
 
-/// Initial auto-title for a chat from its first message (at most 80 characters, P12).
 pub(crate) fn auto_chat_initial_title(prompt: &str) -> Option<String> {
     clean_description(prompt, MAX_TITLE)
 }
 
-/// Auto-title for a branch from its first message (at most 32 characters, P12).
 pub(crate) fn auto_branch_title(prompt: &str) -> Option<String> {
     clean_description(prompt, MAX_BRANCH_AUTO_TITLE)
 }
 
-/// Auto-description for a branch from its first message (at most 200 characters, P13).
 pub(crate) fn auto_branch_description(prompt: &str) -> Option<String> {
     clean_description(prompt, MAX_DESCRIPTION)
 }
 
-/// Short auto-title for a chat after its turn completes (at most 46 characters; matches `niceTitle`
-/// in `docs/artifact/versions/ux/index.html`, P12).
 pub(crate) fn nice_title(prompt: &str) -> Option<String> {
     let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         return None;
     }
-    // First sentence: split before whitespace immediately following `.`, `!`, or `?`.
     let first_sentence = {
         let bytes = collapsed.as_bytes();
         let mut end = collapsed.len();
@@ -333,8 +306,6 @@ pub(crate) fn nice_title(prompt: &str) -> Option<String> {
     clean_description(&titled, MAX_AUTO_CHAT_TITLE)
 }
 
-/// Apply initial auto-title (and for branches, auto-description) to a window head node when its
-/// first message is sent. Never overwrites an owner-written title or description.
 pub(crate) fn apply_initial_auto_meta(head: &mut Node, prompt: &str) {
     let is_chat = head.is_chat();
     if head.content.title.is_none() && head.content.title_by != Some(Author::Owner) {
@@ -358,8 +329,6 @@ pub(crate) fn apply_initial_auto_meta(head: &mut Node, prompt: &str) {
     }
 }
 
-/// Called when a turn completes successfully on `window_head`: refines a chat's auto-title
-/// using [`nice_title`] unless the owner has already renamed the chat (P12).
 pub(crate) fn on_turn_completed(app: &Arc<App>, window_head: NodeId) {
     let Ok(Some(head)) = app.store.get_node(window_head) else {
         return;

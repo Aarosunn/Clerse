@@ -1,8 +1,3 @@
-//! Views: the daemon's `View`s drawn as cards, and the calls the View actions
-//! send. Pure: no gpui. A View holds one item; the daemon stores it with its state and link,
-//! and the canvas layout stores where the card sits (`placement`). Answers and `view_updated`
-//! events update `Model::views`, so nothing here changes local state optimistically.
-
 use crate::state::IdMap;
 use std::collections::HashMap;
 
@@ -27,33 +22,27 @@ use crate::derive::{attach_kind, attachment_window, file_name, kept_in, str_of};
 use crate::state::Model;
 use crate::terminal_text::shown;
 
-/// Window ids of Views carry this bit (thread windows are node ids; pinned files use bit 61).
+/// Thread windows are node ids; pinned files use bit 61 (`derive`).
 const VIEW_TAG: u64 = 1 << 60;
 const LOW: u64 = u32::MAX as u64;
 
-/// The window of View `id`.
 pub fn view_win(id: ViewId) -> WinId {
     VIEW_TAG | (id as u64 & LOW)
 }
 
-/// The View a window id shows (not a tab id).
 pub fn view_of_win(w: WinId) -> Option<ViewId> {
     (w & !LOW == VIEW_TAG).then_some((w & LOW) as ViewId)
 }
 
-/// Whether a View has a card: an open one. A minimised card has left; the Views list brings it
-/// back.
 pub fn drawn(v: &View) -> bool {
     v.state == ViewState::Open
 }
 
-/// Whether a View is a card that rests in its Views window: minimised or hidden, not loose.
 pub fn resting(v: &View) -> bool {
     matches!(v.state, ViewState::Minimised | ViewState::Hidden) && v.place.is_none()
 }
 
-/// About how many tokens View `v` adds to its linked chat's next turn (UX `vwTokens`): its text
-/// over 4 plus 12 for the header; an image about 400; an empty note nothing.
+/// An estimate: the text's bytes over 4, plus 12 for the header.
 pub fn view_tokens(model: &Model, v: &View) -> u64 {
     let item = &v.item;
     if item.kind == ViewKind::Image {
@@ -71,8 +60,6 @@ pub fn view_tokens(model: &Model, v: &View) -> u64 {
     (text.len() as u64).div_ceil(4) + 12
 }
 
-/// The Views linked to chat `chat` that are still around, with their token estimates (the
-/// context popup's "View (linked)" row).
 pub fn linked_tokens(model: &Model, chat: NodeId) -> Vec<(String, u64)> {
     (model.views.iter())
         .filter(|v| v.linked_id == Some(chat) && v.state != ViewState::Closed)
@@ -81,7 +68,6 @@ pub fn linked_tokens(model: &Model, chat: NodeId) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// The tool call an item refers to: its node and the tool's index in `content.tools`.
 pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize)> {
     let n = &model.nodes[model.index_of(item.node_id?)?];
     let id = item.tool_use_id.as_deref()?;
@@ -89,8 +75,6 @@ pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize
     Some((n, t))
 }
 
-/// The tool calls an item shows: the one it refers to, with the other edits its diff takes in.
-/// `call` stands for it once its message is gone (`View::call`); with neither, `None`.
 fn uses_of<'a>(
     model: &'a Model,
     item: &ViewItem,
@@ -105,18 +89,13 @@ fn uses_of<'a>(
     }
 }
 
-/// What a card shows: the window kind, a meta word ("+3 −1") and the body.
 pub type Shown = (WinKind, Option<String>, Body);
 
-/// What an item shows on a card.
 #[cfg(test)]
 pub fn item_window(model: &Model, item: &ViewItem) -> Shown {
     item_window_with(model, item, None, image_bytes)
 }
 
-/// `item_window` of View `v`, also of one whose branch is deleted (`View::call`). Caches decoded
-/// image bytes by View and content fingerprint so `derive()` does not base64-decode on every tick
-/// or streaming chunk.
 pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> Shown {
     let decode = |t: &ViewItem| cache.decode(v.id, t, model.views_rev);
     item_window_with(model, &v.item, v.call.as_ref(), decode)
@@ -208,7 +187,6 @@ fn item_window_with(
     }
 }
 
-/// An image item's type and decoded bytes; `None` when it holds none or they are not base64.
 fn image_bytes(tab: &ViewItem) -> Option<(String, std::sync::Arc<[u8]>)> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
@@ -220,10 +198,8 @@ fn image_bytes(tab: &ViewItem) -> Option<(String, std::sync::Arc<[u8]>)> {
 #[derive(Debug, Clone)]
 struct CachedImage {
     media_type: String,
-    /// Where the base64 string lives in the model, its length, and the model's `views_rev` when
-    /// it was last checked: while all three are unchanged the string is the one decoded, so a
-    /// derive reads none of it. The address alone is not enough: a freed string's place can go
-    /// to the next one (same length, other content).
+    /// Address and length do not tell a string from another one that later takes the freed place;
+    /// `views_rev` does.
     data_addr: usize,
     views_rev: u64,
     data_len: usize,
@@ -231,12 +207,9 @@ struct CachedImage {
     bytes: std::sync::Arc<[u8]>,
 }
 
-/// Decoded image bytes cached by View and content fingerprint so `derive()` decodes
-/// each image once and `Arc::ptr_eq` survives window state changes (select, drag, resize, hover).
 #[derive(Debug, Default)]
 pub struct ImageCache {
     entries: std::cell::RefCell<HashMap<ViewId, CachedImage>>,
-    /// The keys looked up since the last [`sweep`](Self::sweep).
     visited: std::cell::RefCell<std::collections::HashSet<ViewId>>,
     #[cfg(test)]
     decodes: std::cell::Cell<usize>,
@@ -278,9 +251,6 @@ impl ImageCache {
             && hit.media_type == media_type
             && hit.data_len == data.len()
         {
-            // Same string in place, and no View content came in since: no need to read it.
-            // Otherwise (moved, or maybe replaced) it is compared by content once, then
-            // remembered at its place.
             let same = hit.data_addr == data_addr && hit.views_rev == views_rev;
             if same || hit.data_hash == self.hash(data) {
                 hit.data_addr = data_addr;
@@ -306,8 +276,6 @@ impl ImageCache {
         Some((mt, bytes))
     }
 
-    /// Drop the entries nothing looked up since the last sweep (deleted or closed Views, another project's Views): a derive calls this once it has looked up every
-    /// shown image.
     pub fn sweep(&self) {
         let visited = std::mem::take(&mut *self.visited.borrow_mut());
         self.entries.borrow_mut().retain(|k, _| visited.contains(k));
@@ -329,7 +297,6 @@ impl ImageCache {
         self.decodes.get()
     }
 
-    /// How many times image content was hashed.
     #[cfg(test)]
     pub fn hashes(&self) -> usize {
         self.hashes.get()
@@ -343,7 +310,6 @@ fn hash_str(s: &str) -> u64 {
     h.finish()
 }
 
-/// Natural pixel dimensions `(width, height)` parsed from PNG, GIF, JPEG, or WebP headers.
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     // PNG: 8-byte signature + IHDR length(4) + "IHDR"(4) + width(4) + height(4)
     if bytes.len() >= 24 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
@@ -416,7 +382,6 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// `.tv-bar` metadata label: `name · W×H` when dimensions are known, else `name`.
 pub fn image_bar_label(name: &str, bytes: &[u8]) -> String {
     match image_dimensions(bytes) {
         Some((w, h)) => format!("{name} · {w}×{h}"),
@@ -431,7 +396,6 @@ const ZERO: Rect = Rect {
     h: 0.,
 };
 
-/// The item for tool `t` of `n` (an edit, a command, a read), referenced, not copied.
 pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
     let tc = n.content.tools.get(t)?;
     let kind = match attach_kind(tc.kind)? {
@@ -456,20 +420,18 @@ pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
     })
 }
 
-/// At most `max` characters, no control characters (the daemon refuses longer titles).
+/// The daemon refuses control characters and a title over 200 characters (PROTOCOL.md,
+/// `view.create`).
 fn cut(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 
-/// The View showing tool `t` of node `node`, if one does: made from it, or from another edit of
-/// the same diff.
 pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<ViewId> {
     let n = &model.nodes[model.index_of(node)?];
     n.content.tools.get(t)?;
     holder(model, n, &n.content.diff_of(t)).map(|v| v.id)
 }
 
-/// The View made from one of tool uses `uses` of node `n` (the newest).
 pub fn holder<'a>(model: &'a Model, n: &Node, uses: &[usize]) -> Option<&'a View> {
     let made_from = |v: &View| {
         let id = v.item.tool_use_id.as_ref();
@@ -479,9 +441,6 @@ pub fn holder<'a>(model: &'a Model, n: &Node, uses: &[usize]) -> Option<&'a View
     model.views.iter().rev().find(|v| made_from(v))
 }
 
-/// A click on a tool line: its content opens as a card. The View that holds it
-/// opens again if it was not open; else the daemon is asked for one (which hands back the
-/// file's View, showing this edit, when there is one).
 pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
     if let Some(id) = find_tool(model, node, t) {
         let open = model
@@ -544,22 +503,16 @@ pub(crate) fn item_call(view_id: ViewId, item: ViewItem) -> Call {
     }
 }
 
-/// One row of a window's Views list: a View of that window in any state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CollectionRow {
     pub view: ViewId,
-    /// Its item's title.
     pub name: String,
     pub state: ViewState,
-    /// The chat whose section it stands in, when that is another one; else the Views window it is
-    /// in, when its section has several.
     pub place: Option<String>,
-    /// That window is minimised.
     pub asleep: bool,
 }
 
 impl CollectionRow {
-    /// The row's second column: "Views 2 · open" (`libFill`).
     pub fn says(&self) -> String {
         let state = match self.asleep {
             true if self.state != ViewState::Closed => ViewState::Minimised,
@@ -572,8 +525,6 @@ impl CollectionRow {
     }
 }
 
-/// The chat in whose section View `v` stands, when that is not the section window `owner` is in:
-/// one on the canvas, or a closed one.
 pub fn abroad(model: &Model, sections: &[Drawn], v: ViewId, owner: WinId) -> Option<NodeId> {
     let win = owner as NodeId;
     let home = (sections.iter())
@@ -588,19 +539,13 @@ pub fn abroad(model: &Model, sections: &[Drawn], v: ViewId, owner: WinId) -> Opt
     (at != home).then_some(at)
 }
 
-/// The name of chat `chat` for a card that stands in its section.
 pub fn chat_name(model: &Model, chat: NodeId) -> String {
     let node = model.index_of(chat).map(|i| &model.nodes[i]);
     node.map(crate::derive::branch_name).unwrap_or_default()
 }
 
-/// The Views list of window `owner` (artifact `vwList`), oldest first, in whatever state (open,
-/// minimised, hidden, closed). A branch's has the Views made at one of its turns; its chat's has
-/// those made in the chat and all that stand in its section: the branches' (those `/clear` cut
-/// loose as well), another chat's, and those whose branch was deleted. A list follows where a View
-/// was MADE (`node_id`), not what it is linked to now: a View made from a tool click is unlinked
-/// from the start, and closing unlinks the rest. One made with no message (`node_id: None`) is no
-/// window's.
+/// By where a View was made (`node_id`), not by its link: one made from a tool line is never
+/// linked, and closing unlinks the rest. One made with no message is no window's.
 pub fn collection(
     model: &Model,
     win_of_node: &IdMap<NodeId, WinId>,
@@ -647,7 +592,6 @@ pub fn collection(
         .collect()
 }
 
-/// The word a collection row shows for a state.
 pub fn state_word(s: ViewState) -> &'static str {
     match s {
         ViewState::Open => "open",
@@ -658,8 +602,7 @@ pub fn state_word(s: ViewState) -> &'static str {
     }
 }
 
-/// The user's own progress items in a progress tab's text: one per line, `- [ ] step` or
-/// `- [x] step` (a UI convention: the daemon stores the text and never sends a progress tab).
+/// One step per line: `- [ ] step` or `- [x] step`.
 pub fn own_items(text: &str) -> Vec<(String, bool)> {
     text.lines()
         .filter_map(|l| {
@@ -680,7 +623,6 @@ fn items_text(items: &[(String, bool)]) -> String {
         .collect()
 }
 
-/// The steps of `ours` and those that only `theirs` has; one is done if it is in either.
 pub(crate) fn steps_of_both(ours: &str, theirs: &str) -> String {
     let mut all = own_items(ours);
     let mut open: Vec<usize> = (0..all.len()).collect();
@@ -693,8 +635,6 @@ pub(crate) fn steps_of_both(ours: &str, theirs: &str) -> String {
     items_text(&all)
 }
 
-/// The progress or list card `id` with its own steps changed by `f`, as one `view.update`. The
-/// card shows it at once.
 fn edit_items(
     model: &mut Model,
     id: ViewId,
@@ -718,7 +658,6 @@ fn edit_items(
     vec![item_call(id, item)]
 }
 
-/// Tick or untick own item `i` of View `id`.
 pub fn toggle_item(model: &mut Model, id: ViewId, i: usize) -> Vec<Call> {
     edit_items(model, id, |v| {
         if let Some(x) = v.get_mut(i) {
@@ -727,8 +666,6 @@ pub fn toggle_item(model: &mut Model, id: ViewId, i: usize) -> Vec<Call> {
     })
 }
 
-/// Add an own item to View `id`: control characters are dropped, ends are
-/// trimmed, and a blank line does nothing.
 pub fn add_item(model: &mut Model, id: ViewId, text: &str) -> Vec<Call> {
     let t: String = text.chars().filter(|c| !c.is_control()).collect();
     let t = t.trim();
@@ -738,10 +675,7 @@ pub fn add_item(model: &mut Model, id: ViewId, text: &str) -> Vec<Call> {
     edit_items(model, id, |v| v.push((t.to_string(), false)))
 }
 
-/// A progress or list card's body: the plan at the chat's newest node (progress only) and the
-/// user's own steps.
 pub fn progress_body(model: &Model, v: &View) -> Body {
-    // Was a root walk per node per derive: O(nodes x depth x nodes) on long chats.
     let tip = v
         .node_id
         .filter(|_| v.item.kind == ViewKind::Progress)
@@ -755,8 +689,6 @@ pub fn progress_body(model: &Model, v: &View) -> Body {
     }
 }
 
-/// A progress or list card's title: `progress done/total` across Claude's plan and the user's own
-/// items, or plain `progress` when both are empty (artifact `planRender` / `named`).
 pub fn progress_title(model: &Model, v: &View) -> String {
     let Body::Progress { plan, mine } = progress_body(model, v) else {
         return "progress".into();
@@ -773,8 +705,6 @@ pub fn progress_title(model: &Model, v: &View) -> String {
     format!("progress {done}/{total}")
 }
 
-/// Whether an open or minimised progress card belongs to `node`'s chat: while one does, the
-/// chat's plan card steps aside (artifact `planPinned`).
 pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
     let chat = root_of(model, node);
     model.views.iter().any(|v| {
@@ -784,8 +714,6 @@ pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
     })
 }
 
-/// The chat's ONE progress card: shown again when a View holds it, else a new View made at
-/// `node`. The View is known at once only when it exists.
 pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>) {
     let chat = root_of(model, node);
     let has = model.views.iter().find(|v| {
@@ -814,7 +742,7 @@ pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>)
     (vec![create_call(project_id, node, None, item)], None)
 }
 
-/// The calls that take View `id` to state `to`, and back: (undo, redo); `None` when it is there.
+/// (undo, redo); `None` when it is there.
 pub fn state_step(model: &Model, id: ViewId, to: ViewState) -> Option<(Call, Call)> {
     let v = model.views.iter().find(|v| v.id == id)?;
     if v.state == to {
@@ -829,8 +757,7 @@ pub fn state_step(model: &Model, id: ViewId, to: ViewState) -> Option<(Call, Cal
         place: None,
         tile: false,
     };
-    // Closed = unlinked: the daemon sends every linked View as context whatever its state, and
-    // nothing on the canvas would show the link. The undo links it again.
+    // The daemon sends every linked View along, whatever its state (PROTOCOL.md, "Linked Views").
     let linked = v.linked_id.filter(|_| to == ViewState::Closed);
     Some((
         call(v.state, linked, false),
@@ -838,7 +765,6 @@ pub fn state_step(model: &Model, id: ViewId, to: ViewState) -> Option<(Call, Cal
     ))
 }
 
-/// Set a View's state as an undoable step (close from its x, open from the collection panel).
 pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> Vec<Call> {
     match state_step(model, id, to) {
         Some((undo, redo)) => model.act(label, vec![undo], vec![redo]),
@@ -846,8 +772,6 @@ pub fn set_state(model: &mut Model, id: ViewId, to: ViewState, label: &str) -> V
     }
 }
 
-/// The item a picked or dropped file makes: an image holds its bytes, any other file its text.
-/// The client reads it (the daemon never opens a user path), with the attachment limits.
 fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     let a = crate::chat::attach::read_file(path)?;
     let mut item = ViewItem {
@@ -870,15 +794,11 @@ fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
     Ok(item)
 }
 
-/// Whether card `v` is one a file can be put in: an image card, or a file card with no content.
 fn takes_file(v: &View) -> bool {
     v.item.kind == ViewKind::Image
         || (v.item.kind == ViewKind::File && v.item.text.is_none() && v.item.tool_use_id.is_none())
 }
 
-/// Put the file at `path` in card `view` (an empty card's Choose, a file dropped on it, an image
-/// card's drop): one undo step. An image card only takes an image; an empty file card takes
-/// anything and becomes an image or a file card.
 pub fn fill_card(
     model: &mut Model,
     view: ViewId,
@@ -904,9 +824,6 @@ pub fn fill_card(
     ))
 }
 
-/// A row of a Views window's + menu (`kind`: "Note", "Image" or "File"): an empty View made at
-/// chat `chat`'s newest turn, linked to the chat (a View made from a chat is linked: owner
-/// 2026-12-07), so it tiles into the chat's Views window.
 pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>, String> {
     let project_id = model.project.ok_or("add a project first")?;
     let node = model.chat_newest(chat).unwrap_or(chat);
@@ -934,17 +851,12 @@ pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>,
     Ok(vec![create_call(project_id, node, Some(chat), item)])
 }
 
-/// The Add menu's Note row: an empty note in a View of its own at `node` (the live selection;
-/// a View with no chat is never drawn). Unlinked, like every View made from the menu.
 #[cfg(test)]
 pub fn note_view(model: &Model, node: Option<NodeId>) -> Result<Vec<Call>, String> {
     empty_note(model, node, None)
 }
 
-/// The composer `+` menu's New note: the same empty note, made at `node`, linked to the chat or
-/// branch it was made from (owner 2026-12-07: a View made from a chat is linked), so it goes
-/// with the next message. `head`: that window's head node, which a View's chain links to (as
-/// a chain's), not the selected message.
+/// `head`: the first node of the window it is made in, which its link goes to.
 pub fn linked_note_view(
     model: &Model,
     node: Option<NodeId>,
@@ -953,7 +865,6 @@ pub fn linked_note_view(
     empty_note(model, node, head.or(node))
 }
 
-/// An empty note View made at `node`, linked to `linked_id` (`None`: unlinked).
 fn empty_note(
     model: &Model,
     node: Option<NodeId>,
@@ -974,7 +885,6 @@ fn empty_note(
     Ok(vec![create_call(project_id, node, linked_id, item)])
 }
 
-/// The name of a note made from `text`: its first line.
 pub fn note_title(text: &str) -> String {
     text.lines()
         .find(|l| !l.trim().is_empty())
@@ -985,8 +895,6 @@ pub fn note_title(text: &str) -> String {
         .collect()
 }
 
-/// A note View holding `text`, made from reply `reply` (M23): unlinked, at that reply's node,
-/// titled with the text's first line. The reply itself is the caller's to hide.
 pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>, String> {
     let project_id = model.project.ok_or("add a project first")?;
     let item = ViewItem {

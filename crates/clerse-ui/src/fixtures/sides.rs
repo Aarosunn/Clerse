@@ -1,13 +1,9 @@
-//! `canvas-agent-tabs`: a chat with four agents, one of which started another, and a branch with one, live but without a daemon
-//! (`Workbench::with_model`), its list and its agents window open (`Workbench::show_sides`).
-
 use clerse_protocol::{Agent, AgentStatus, Call, Event, Node, PlanTask, TaskStatus};
 
 use super::derived::*;
 use crate::canvas::scene::Scene;
 use crate::state::Model;
 
-/// A connected model of them, for a window without a daemon.
 pub fn model() -> Model {
     let now = crate::chat::live::unix_ms();
     let started = |id: &str, prompt: &str, result: Option<&str>| clerse_protocol::ToolCall {
@@ -105,8 +101,7 @@ pub fn model() -> Model {
     )
 }
 
-/// `canvas-agents-any-model`: the same chat, three of its agents run by the daemon on accounts of their
-/// own (`spawn_agent`, ADR 0031).
+/// Three of its agents run in the daemon, on accounts of their own (`spawn_agent`, ADR 0031).
 pub fn any_model() -> Model {
     let mut m = model();
     m.on_response(
@@ -118,7 +113,7 @@ pub fn any_model() -> Model {
             1 => (Some(2), "claude-opus-5-5", Some("medium")),
             2 => (Some(4), "gpt-5.6-terra", None),
             4 => (Some(4), "gpt-5.6-sol", Some("xhigh")),
-            6 => (None, "gpt-5.6-terra", None), // started by agent 2, in its CLI
+            6 => (None, "gpt-5.6-terra", None),
             _ => continue,
         };
         agent.account_id = account;
@@ -129,7 +124,6 @@ pub fn any_model() -> Model {
     m
 }
 
-/// `canvas-other-agent`: a chat that went from Claude to Codex and back.
 pub fn other_agent() -> Model {
     let mut nodes = vec![
         you(1, None, "Make the timeout a setting."),
@@ -151,7 +145,6 @@ pub fn other_agent() -> Model {
     loaded(nodes, Call::AccountList {}, accounts)
 }
 
-/// A connected model of `nodes`, with `answer` to `call`; reply 2 selected.
 pub(super) fn loaded(nodes: Vec<Node>, call: Call, answer: serde_json::Value) -> Model {
     let mut m = model_of(&nodes);
     laid_out(&mut m, Default::default());

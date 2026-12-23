@@ -1,6 +1,5 @@
-//! Messages held while a window's turn runs (the queue tray), per window: the daemon takes one turn
-//! at a time, so a send during a turn waits here until the turn ends. The daemon knows nothing of
-//! them; `app::unsent` keeps them over the end of the app.
+//! Messages held while a window's turn runs, per window: the daemon takes one turn at a time. It
+//! knows nothing of them; `app::unsent` keeps them over the end of the app.
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::canvas::scene::WinId;
 
-/// A message that is not sent yet, or was not: its text and the files on it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub text: String,
@@ -40,7 +38,6 @@ impl Message {
         self.text.trim().is_empty() && self.files.is_empty()
     }
 
-    /// Several as one, split by a blank line, with all their files.
     pub fn whole(paragraphs: Vec<Message>) -> Message {
         let texts: Vec<&str> = paragraphs.iter().map(|m| m.text.as_str()).collect();
         Message {
@@ -49,13 +46,11 @@ impl Message {
         }
     }
 
-    /// Put `other` in front, its files too.
     pub fn push_front(&mut self, other: Message) {
         self.text = Message::in_front(&other.text, &self.text);
         self.files.splice(0..0, other.files);
     }
 
-    /// `text` in front of what is `typed`, as a paragraph of its own (artifact `queueBack`).
     pub fn in_front(text: &str, typed: &str) -> String {
         match (text.is_empty(), typed.trim().is_empty()) {
             (true, _) => typed.into(),
@@ -68,33 +63,27 @@ impl Message {
 #[derive(Default)]
 pub struct Queue {
     held: HashMap<WinId, Held>,
-    /// Streaming replies the user told to stop. The stop takes a moment, and what is sent
-    /// meanwhile is meant for after it.
+    /// The stop takes a moment, and what is sent meanwhile is meant for after it.
     stopped: HashSet<NodeId>,
 }
 
-/// What one window holds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
     pub project: ProjectId,
     /// The streaming reply being waited on.
     pub node: NodeId,
-    /// Oldest first.
     pub paragraphs: Vec<Message>,
     /// Held after the stop: sent however the reply ends.
     pub after_stop: bool,
 }
 
 impl Held {
-    /// All of it as one message, paragraphs split by a blank line, with all their files.
     pub fn whole(self) -> Message {
         Message::whole(self.paragraphs)
     }
 }
 
 impl Queue {
-    /// Hold `message` for `win` until `node` (its running reply, in `project`) ends. Later sends add a
-    /// paragraph.
     pub fn hold(
         &mut self,
         win: WinId,
@@ -113,8 +102,8 @@ impl Queue {
         held.paragraphs.push(Message { text, files });
     }
 
-    /// The user stopped `node`: what waited for its normal end leaves the queue, `(win, message)`.
-    /// What is held from now on goes out once the turn is over.
+    /// What waited for the normal end of `node` leaves the queue. What is held from now on goes out
+    /// once the turn is over.
     pub fn stop(&mut self, node: NodeId) -> Vec<(WinId, Message)> {
         self.stopped.insert(node);
         let wins: Vec<WinId> = (self.held.iter())
@@ -126,12 +115,10 @@ impl Queue {
             .collect()
     }
 
-    /// Everything held, with the window it waits in.
     pub fn all(&self) -> impl Iterator<Item = (WinId, &Held)> {
         self.held.iter().map(|(win, held)| (*win, held))
     }
 
-    /// What an app that ended had held for `win`.
     pub fn hold_again(&mut self, win: WinId, held: Held) {
         if held.after_stop {
             self.stopped.insert(held.node);
@@ -141,7 +128,6 @@ impl Queue {
         }
     }
 
-    /// The texts held for `win`, oldest first.
     pub fn paragraphs(&self, win: WinId) -> Vec<String> {
         let held = self.held.get(&win);
         held.map_or_else(Vec::new, |h| {
@@ -149,18 +135,16 @@ impl Queue {
         })
     }
 
-    /// Take everything held for `win` as one message.
     pub fn take(&mut self, win: WinId) -> Option<Message> {
         self.clear(win).map(Held::whole)
     }
 
-    /// Take everything held for `win` as it is.
     pub fn clear(&mut self, win: WinId) -> Option<Held> {
         self.held.remove(&win)
     }
 
-    /// Put `was` back in front of what `win` holds by now. False: its reply was stopped since, and
-    /// what waited for its end does not go out.
+    /// In front of what `win` holds by now. False: its reply was stopped since, and what waited for
+    /// its end does not go out.
     pub fn put_back(&mut self, win: WinId, was: Held) -> bool {
         if self.stopped.contains(&was.node) && !was.after_stop {
             return false;
@@ -172,7 +156,6 @@ impl Queue {
         true
     }
 
-    /// Take `was` away again, if it still stands in front of the queue of `win`.
     pub fn clear_again(&mut self, win: WinId, was: &Held) -> bool {
         let Some(h) = self.held.get_mut(&win) else {
             return false;
@@ -187,7 +170,6 @@ impl Queue {
         true
     }
 
-    /// Pop the most recently queued paragraph for `win` (M70: Up in an empty box edits the last queued).
     pub fn pop_last(&mut self, win: WinId) -> Option<Message> {
         let h = self.held.get_mut(&win)?;
         let last = h.paragraphs.pop()?;
@@ -197,7 +179,6 @@ impl Queue {
         Some(last)
     }
 
-    /// Remove the held paragraph `i` (the tray's x on a line); the last one empties the window.
     pub fn remove(&mut self, win: WinId, i: usize) {
         if let Some(h) = self.held.get_mut(&win) {
             if i < h.paragraphs.len() {
@@ -209,10 +190,9 @@ impl Queue {
         }
     }
 
-    /// Windows whose awaited reply is no longer streaming: `(win, node, message, send)`, taken out
-    /// of the queue. `send` is true for a reply that finished normally, and for one the user had
-    /// stopped before the text was held; not for one that failed or is gone. A reply `status` does not know is gone only if `known` says that its
-    /// workspace is loaded; else nothing is known of it, and its text waits.
+    /// Windows whose awaited reply is no longer streaming: `(win, node, message, send)`. Not
+    /// `send`: the reply failed or is gone. A reply `status` does not know is gone only if `known`
+    /// says that its workspace is loaded; else its text waits.
     pub fn ended(
         &mut self,
         status: impl Fn(NodeId) -> Option<NodeStatus>,
@@ -314,7 +294,6 @@ mod tests {
         q.hold(1, 1, 7, "after");
         assert!(q.ended(streams, |_| true).is_empty());
         assert_eq!(q.ended(failed, |_| true), [(1, 7, "after".into(), true)]);
-        // The stop is over with its turn; a reply that is gone has nothing to send to.
         q.hold(1, 1, 7, "later");
         assert_eq!(q.ended(failed, |_| true), [(1, 7, "later".into(), false)]);
         q.stop(7);

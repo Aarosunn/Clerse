@@ -12,7 +12,6 @@ fn run(m: &Model, ui: &UiState) -> Derived {
     d
 }
 
-/// The chat in whose section card `v` is drawn, its grey words, and whether it is lit.
 fn card(d: &Derived, v: ViewId) -> Option<(NodeId, Option<String>, bool)> {
     let w = (d.scene.windows.iter()).find(|w| w.id == viewer::view_win(v))?;
     let s = d.sections.iter().find(|s| Some(s.id) == w.section)?;
@@ -44,7 +43,6 @@ fn a_card_abroad_names_its_chat_and_branch() {
     assert_eq!(grey(&d, 1), of_branch);
     assert_eq!(grey(&d, 2), from("Old plan (closed)"));
     assert_eq!(grey(&d, 3), None, "its own chat's");
-    // The owner is deleted, the branch first: the card stays and still says whose it was.
     ui.view_owners = d.view_owners;
     m.apply(Event::NodeDeleted { node_id: 3 });
     let gone = from(&format!("Fix the retry timeout. / {branch} (deleted)"));

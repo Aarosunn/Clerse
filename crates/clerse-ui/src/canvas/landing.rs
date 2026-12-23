@@ -1,9 +1,5 @@
-//! Picking up a tile, a tab or a card and putting it down in a section (UX page `dropSide`,
-//! `tPlace`, `winPlace`, `tabPlace`, `cardPlace`).
-//!
-//! [`target`] says which place the pointer means. [`preview`] says what that place is: the
-//! section's layout with the held thing there, and the box it takes. The box shown while dragging
-//! and the drop are the same call, so they cannot differ. Pure.
+//! Where a held tile, tab or card goes in a section. The box shown while dragging and the drop are
+//! the same [`preview`], so they cannot differ.
 
 use clerse_protocol::{
     SectionLayout, SectionTile, SplitDir, TileSide, TileTree, ViewId, ViewsWindowId,
@@ -15,58 +11,47 @@ use crate::canvas::split_tree::{self, drop_side, insert_at, same, split};
 use crate::canvas::views_window as windows;
 use clerse_theme::tokens::VIEWS_WIN_TAB_KEEP;
 
-/// How far outside a section its nearest tile still counts for something new (canvas px).
+/// Canvas px that a new thing may be outside a section.
 const NEAR: f32 = 160.;
-/// The middle of a Views window means its stack: this part of its sides does not (`stZone`).
+/// Part of a Views window's sides; inside of it its stack is meant.
 const RIM: f32 = 0.2;
 
-/// A View that is not made yet: a reply on its way out of its chat. It is new wherever it goes.
+/// A reply on its way out of its chat: not a View yet.
 pub const NEW_CARD: ViewId = 0;
 
-/// What is dragged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Held {
-    /// A tile: a branch, an agents window, a Views window with its whole stack. One that is not
-    /// in the section yet is new there (a message pulled out as a branch).
+    /// One that is not in the section is new there: a message pulled out as a branch.
     Tile(SectionTile),
-    /// One tab of a stack.
     Tab(ViewsWindowId),
-    /// A View: a card of the section, or one that comes from outside it.
     Card(ViewId),
 }
 
-/// A place in a section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
-    /// Beside, above or under a tile. The chat takes `Bottom` (the left column under it) and
-    /// `Right` (first right of that column).
+    /// The chat takes only `Bottom` and `Right`.
     Beside(SectionTile, TileSide),
-    /// A tab in the place of this Views window.
     Stack(ViewsWindowId),
-    /// A card: beside another one in this window.
     CardBeside(ViewsWindowId, ViewId, TileSide),
-    /// A card: the only one in this window.
+    /// The only card in it.
     Window(ViewsWindowId),
-    /// A card: a Views window of its own.
     NewWindow,
-    /// A card: into this minimised window, which stays minimised.
     Symbol(ViewsWindowId),
-    /// A tab: this place in its own row, counted without itself.
+    /// Counted without the tab itself.
     Row(usize),
 }
 
-/// A tab as its row laid it out (canvas px): its box, and the room from there to the next tab.
+/// Canvas px. `room`: from there to the next tab.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TabAt {
     pub rect: Rect,
     pub room: f32,
 }
 
-/// The row of tabs a held tab stands in, in order, as drawn; empty for anything else.
+/// In order, as drawn; empty when no tab is held.
 pub type Row<'a> = &'a [(ViewsWindowId, TabAt)];
 
-/// The place in section `d`, drawn as `now`, that `held` means at canvas point `at`; `None`: none,
-/// or its own. `row`: a held tab's.
+/// `now`: `d` as drawn. `None`: no place, or its own.
 pub fn target(d: &Drawn, now: &Solved, held: Held, row: Row, at: (f32, f32)) -> Option<Target> {
     match held {
         Held::Tile(t) => tile_target(d, now, t, at),
@@ -75,8 +60,7 @@ pub fn target(d: &Drawn, now: &Solved, held: Held, row: Row, at: (f32, f32)) -> 
     }
 }
 
-/// The section when `held` is put down at `target`, and the box it takes there (canvas px).
-/// `None`: that changes nothing. `row`: a held tab's.
+/// `None`: that changes nothing. The box: canvas px.
 pub fn preview(
     d: &Drawn,
     held: Held,
@@ -111,16 +95,13 @@ pub fn preview(
             let t = SectionTile::Views(w);
             let next = windows::next_tab(&s, &open, w);
             leave_stack(&mut s, &open, w);
-            // Beside its own stack: beside the tab that shows there without it.
             let k = match next {
                 Some(next) if k == t => SectionTile::Views(next),
                 _ => k,
             };
-            // It has a new window's width.
             section::set_own(&mut s, t, d.home.views_w);
             place(&mut s, t, k, side)?;
         }
-        // Only the row changes: the tile it stands over stays as it is.
         (Held::Tab(w), Target::Row(to)) => {
             return windows::reorder(&mut s, &open, w, to).then(|| (s, row_box(row, w, to)));
         }
@@ -135,7 +116,6 @@ pub fn preview(
     }
     let had = d.layout.tree.is_some();
     let s = settle_from(s, had, &d.home, &open);
-    // A loose card comes back even when its window still lists it as it was.
     let joins = matches!(held, Held::Card(v) if !d.open.views.contains(&v));
     if !joins && unchanged(&d.layout, &s) {
         return None;
@@ -150,14 +130,12 @@ pub fn preview(
     Some((s, rect))
 }
 
-/// [`target`] and [`preview`] at once: what letting go of `held` at `at` does. Not for a tab over
-/// its own row, which has to be measured.
+/// Not for a tab over its own row, which has to be measured.
 pub fn drop_at(d: &Drawn, held: Held, at: (f32, f32)) -> Option<(SectionLayout, Option<Rect>)> {
     let now = solve(&d.layout);
     preview(d, held, target(d, &now, held, &[], at)?, &[])
 }
 
-/// The same tiles and cards in the same places.
 fn unchanged(a: &SectionLayout, b: &SectionLayout) -> bool {
     fn both<T: PartialEq>(a: &Option<TileTree<T>>, b: &Option<TileTree<T>>) -> bool {
         match (a, b) {
@@ -173,9 +151,6 @@ fn unchanged(a: &SectionLayout, b: &SectionLayout) -> bool {
             .all(|(a, b)| a.id == b.id && a.cards == b.cards && both(&a.tree, &b.tree))
 }
 
-// ---------------------------------------------------------------- where the pointer is
-
-/// The Views window at `at` whose header row or middle that is: its stack.
 fn stack_under(now: &Solved, at: (f32, f32)) -> Option<ViewsWindowId> {
     let (id, r) = now.tiles.iter().find_map(|&(t, r)| match t {
         SectionTile::Views(id) if r.contains(at) => Some((id, r)),
@@ -187,7 +162,6 @@ fn stack_under(now: &Solved, at: (f32, f32)) -> Option<ViewsWindowId> {
     (y < 0. || middle(x) && middle(y)).then_some(id)
 }
 
-/// On the chat there are two places only: below it, and first right of its column.
 fn beside(hit: (SectionTile, TileSide)) -> Target {
     match hit {
         (SectionTile::Chat, TileSide::Bottom) => Target::Beside(hit.0, TileSide::Bottom),
@@ -213,15 +187,12 @@ fn tile_target(d: &Drawn, now: &Solved, t: SectionTile, at: (f32, f32)) -> Optio
     {
         return Some(Target::Stack(on));
     }
-    // Just outside the tiles the nearest one counts for something new, so a chat that is alone in
-    // its section has a place beside and under it.
     let new = !section::has(&d.layout, t);
     let near = new && !now.all().any(|(_, r)| r.contains(at)) && near(now.frame, at);
     drop_side(now.all().filter(|(k, _)| *k != t), at, near).map(beside)
 }
 
-/// The place of tab `held` in its row with the pointer at `x`: as many tabs before it as have their
-/// middle left of the pointer (`tabRow`). `None`: its own.
+/// `x`: the pointer's. `None`: its own place.
 fn row_index(row: Row, held: ViewsWindowId, x: f32) -> Option<usize> {
     let own = row.iter().position(|(id, _)| *id == held)?;
     let left = |(id, t): &&(ViewsWindowId, TabAt)| *id != held && t.rect.x + t.rect.w / 2. < x;
@@ -229,7 +200,6 @@ fn row_index(row: Row, held: ViewsWindowId, x: f32) -> Option<usize> {
     (to != own).then_some(to)
 }
 
-/// The box of tab `held` as tab `to` of its row: its own size, after the tabs before it.
 fn row_box(row: Row, held: ViewsWindowId, to: usize) -> Option<Rect> {
     let own = row.iter().find(|(id, _)| *id == held)?.1.rect;
     let before = row.iter().filter(|(id, _)| *id != held).take(to);
@@ -260,8 +230,7 @@ fn tab_target(
     drop_side(now.all(), at, false).map(beside)
 }
 
-/// The hidden tab of section `d` at `at`: `places` says where the tabs stand. Not one scrolled out
-/// of its row, which ends before the window's buttons.
+/// Not one scrolled out of its row.
 pub fn hidden_tab(
     d: &Drawn,
     now: &Solved,
@@ -276,15 +245,13 @@ pub fn hidden_tab(
         .find(|&id| !windows::shown(&d.layout, &d.open, id) && in_row(id))
 }
 
-/// Section `s`, whose stack of window `id` shows that window again.
 pub fn tab_back(s: &SectionLayout, id: ViewsWindowId, home: &Home, open: &Open) -> SectionLayout {
     let mut s = s.clone();
     windows::show(&mut s, id);
     section::settle(&s, home, open)
 }
 
-/// `layout` after card `v` of window `from` was let go in it: a tab opened on the way in the stack
-/// it left goes back, unless the card landed in the window that shows there now (`end`).
+/// A tab opened on the way goes back, unless the card landed in the window that shows there.
 pub fn left_stack(
     layout: SectionLayout,
     from: ViewsWindowId,
@@ -302,14 +269,12 @@ pub fn left_stack(
     }
 }
 
-/// The symbols of section `d`'s minimised windows, over its top edge.
 pub fn symbol_rects(d: &Drawn) -> impl Iterator<Item = (ViewsWindowId, Rect)> {
     let (all, frame) = (windows::minimised(&d.layout, &d.open), d.frame());
     let n = all.len();
     (all.into_iter().enumerate()).map(move |(i, (id, _))| (id, windows::symbol_rect(frame, i, n)))
 }
 
-/// Canvas point `at` is over section `d`: in its box, or on a symbol above it.
 pub fn over(d: &Drawn, at: (f32, f32)) -> bool {
     d.frame().contains(at) || symbol_rects(d).any(|(_, r)| r.contains(at))
 }
@@ -319,8 +284,6 @@ fn symbol(d: &Drawn, id: ViewsWindowId) -> Option<Rect> {
 }
 
 fn card_target(d: &Drawn, now: &Solved, v: ViewId, at: (f32, f32)) -> Option<Target> {
-    // A symbol first: it stands over the section's edge. A loose card may also go into the window
-    // it was in.
     let tiled = d.open.views.contains(&v);
     let own = |id| tiled && windows::find(&d.layout, id).is_some_and(|w| w.cards.contains(&v));
     if let Some((id, _)) = symbol_rects(d).find(|(id, r)| r.contains(at) && !own(*id)) {
@@ -331,7 +294,6 @@ fn card_target(d: &Drawn, now: &Solved, v: ViewId, at: (f32, f32)) -> Option<Tar
         .iter()
         .find(|(id, _)| (now.tile(SectionTile::Views(*id))).is_some_and(|r| r.contains(at)));
     let Some((id, cards)) = over else {
-        // Beside a section with no Views window a new card opens one.
         let here = now.frame.contains(at) || v == NEW_CARD && near(now.frame, at);
         return (now.cards.is_empty() && here).then_some(Target::NewWindow);
     };
@@ -345,9 +307,6 @@ fn card_target(d: &Drawn, now: &Solved, v: ViewId, at: (f32, f32)) -> Option<Tar
     Some(Target::CardBeside(*id, k, side))
 }
 
-// ---------------------------------------------------------------- putting it there
-
-/// A tile that is not open yet will be.
 fn join_open(open: &mut Open, t: SectionTile) {
     match t {
         SectionTile::Branch(n) if !open.branches.contains(&n) => open.branches.push(n),
@@ -358,7 +317,6 @@ fn join_open(open: &mut Open, t: SectionTile) {
     }
 }
 
-/// Tile `t` out of the trees, without a memory of its place.
 fn take_tile(s: &mut SectionLayout, t: SectionTile) {
     if t == SectionTile::Chat {
         return;
@@ -368,8 +326,6 @@ fn take_tile(s: &mut SectionLayout, t: SectionTile) {
     s.tree = (s.tree.take()).and_then(|n| split_tree::remove(n, t).0);
 }
 
-/// Tile `t` to `side` of tile `on`, half its room, with its own width (`tPlace`); a new one has
-/// the chat's.
 fn place(s: &mut SectionLayout, t: SectionTile, on: SectionTile, side: TileSide) -> Option<()> {
     if t == SectionTile::Chat || t == on {
         return None;
@@ -397,7 +353,6 @@ fn place(s: &mut SectionLayout, t: SectionTile, on: SectionTile, side: TileSide)
     Some(())
 }
 
-/// Window `w` leaves its stack; the stack's tile shows the next tab, or goes when there is none.
 fn leave_stack(s: &mut SectionLayout, open: &Open, w: ViewsWindowId) {
     let t = SectionTile::Views(w);
     if section::has(s, t) {
@@ -409,7 +364,6 @@ fn leave_stack(s: &mut SectionLayout, open: &Open, w: ViewsWindowId) {
     windows::unstack(s, open, w);
 }
 
-/// Windows `all` become tabs in the place of `on`, which shows `w`.
 fn stack_on(
     s: &mut SectionLayout,
     open: &Open,
@@ -422,7 +376,6 @@ fn stack_on(
     windows::touch(s, w);
 }
 
-/// Card `v` out of the trees and out of every Views window but `keep`.
 fn take_card(s: &mut SectionLayout, v: ViewId, keep: Option<ViewsWindowId>) {
     for w in &mut s.windows {
         w.tree = (w.tree.take()).and_then(|n| split_tree::remove(n, v).0);
@@ -433,8 +386,7 @@ fn take_card(s: &mut SectionLayout, v: ViewId, keep: Option<ViewsWindowId>) {
     }
 }
 
-/// Section `d`, arranged as `s`, without card `v`, which went to another section: a window it
-/// leaves empty goes too, as after a move inside the section.
+/// A window it leaves empty goes too.
 pub fn without(d: &Drawn, s: &SectionLayout, v: ViewId) -> SectionLayout {
     let (mut s, mut open) = (s.clone(), d.open.clone());
     let had = s.tree.is_some();
@@ -444,7 +396,6 @@ pub fn without(d: &Drawn, s: &SectionLayout, v: ViewId) -> SectionLayout {
     settle_from(s, had, &d.home, &open)
 }
 
-/// Card `v` to `target` (`cardPlace`).
 fn place_card(s: &mut SectionLayout, open: &Open, v: ViewId, target: Target) -> Option<()> {
     let id = match target {
         Target::CardBeside(id, ..) | Target::Window(id) | Target::Symbol(id) => id,

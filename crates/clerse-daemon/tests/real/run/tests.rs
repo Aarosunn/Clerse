@@ -24,7 +24,6 @@ const INIT: &str = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s
 const DELTA: &str = "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\"}}\n";
 const CONTROL: &str = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\"}}\n";
 
-/// A stand-in for the official binary: prints its argv on stderr and one `result` per call.
 fn fake_claude(dir: &Path, total: f64) -> PathBuf {
     let path = dir.join("fake-claude");
     let line = result_line(total);
@@ -37,7 +36,6 @@ fn fake_claude(dir: &Path, total: f64) -> PathBuf {
     path
 }
 
-/// A run on a scratch ledger whose `claude` is never executed.
 fn open(path: &Path, test: &str, max_processes: u32) -> Result<RealRun, String> {
     RealRun::open(
         test,
@@ -48,12 +46,9 @@ fn open(path: &Path, test: &str, max_processes: u32) -> Result<RealRun, String> 
     )
 }
 
-/// What a finished process leaves in the run's dir.
 fn captured(run: &RealRun, n: u32, stdout: &str) {
     std::fs::write(run.dir().join(format!("claude-{n}.ndjson")), stdout).unwrap();
 }
-
-// ---------- ledger text ----------
 
 #[test]
 fn a_ledger_with_only_its_header_has_spent_nothing() {
@@ -62,7 +57,6 @@ fn a_ledger_with_only_its_header_has_spent_nothing() {
 
 #[test]
 fn the_ledger_sum_is_exact_to_the_micro_dollar() {
-    // Ten rows of 0.1 drift in f64 (0.9999999999999999); micro-dollars do not.
     let rows: String = (0..10).map(|_| format!("{ROW},0.100000\n")).collect();
     let text = format!("{HEADER}\n{rows}{ROW},48.999999\n{ROW},0.000001\n");
     assert_eq!(spent(&text), Ok(Usd::dollars(50)));
@@ -108,7 +102,7 @@ fn a_ledger_without_its_header_is_an_error() {
 #[test]
 fn a_malformed_row_is_an_error_naming_its_line() {
     for bad in [
-        "2026-12-08T01:02:03,some_test,0.5".to_owned(), // a field missing
+        "2026-12-08T01:02:03,some_test,0.5".to_owned(),
         format!("{ROW},0.5,extra"),
         format!("{ROW},"),
         format!("{ROW},abc"),
@@ -130,8 +124,6 @@ fn a_malformed_row_is_an_error_naming_its_line() {
         assert!(e.contains("line 3"), "{bad}: {e}");
     }
 }
-
-// ---------- the $50 stop ----------
 
 #[test]
 fn a_run_may_start_when_its_reserve_ends_exactly_at_the_cap() {
@@ -163,8 +155,6 @@ fn a_run_reserves_the_process_cap_for_each_process_it_may_start() {
     assert_eq!(CAP, Usd::dollars(50));
     assert_eq!(DEFAULT_MODEL, "haiku");
 }
-
-// ---------- amounts and rows ----------
 
 #[test]
 fn reported_costs_round_to_the_micro_dollar() {
@@ -230,15 +220,12 @@ fn the_row_date_is_local_time_as_date_prints_it() {
     let before = date();
     let now = local_now();
     let after = date();
-    // Same format, so string order is time order: UTC on a non-UTC machine falls outside.
     assert_eq!(now.len(), 19, "{now}");
     assert!(
         before <= now && now <= after,
         "{before} <= {now} <= {after}"
     );
 }
-
-// ---------- what a process spent ----------
 
 #[test]
 fn a_finished_process_costs_its_last_reported_total() {
@@ -250,8 +237,6 @@ fn a_finished_process_costs_its_last_reported_total() {
             settled: true
         }
     );
-    // A live process's totals are cumulative: the last one is the process's spend. The
-    // context answer after a result is not a turn.
     let two_turns = format!(
         "{one_turn}{CONTROL}{INIT}{DELTA}{}{CONTROL}",
         result_line(0.02)
@@ -284,7 +269,6 @@ fn a_clear_inside_a_process_keeps_the_spend_before_it() {
             settled: true
         }
     );
-    // In flight after a clear: the cap on top of what the earlier session spent.
     let in_flight = format!("{INIT}{}{RESET}{INIT}{DELTA}", result_line(0.004));
     assert_eq!(
         process_cost(&in_flight, PROCESS_CAP),
@@ -351,8 +335,6 @@ fn a_line_cut_off_by_a_kill_is_skipped() {
         }
     );
 }
-
-// ---------- gate, model, PATH, wrapper ----------
 
 #[test]
 fn the_gate_opens_only_on_clerse_real_1() {
@@ -461,8 +443,6 @@ fn the_capped_wrapper_keeps_each_process_stdout_and_stops_at_the_max() {
     assert_eq!(text.lines().count(), 2, "{text}");
 }
 
-// ---------- runs against a ledger file ----------
-
 #[test]
 fn a_started_run_has_its_reserve_on_the_ledger_until_it_is_recorded() {
     let dir = tempfile::tempdir().unwrap();
@@ -527,7 +507,7 @@ fn a_run_dropped_before_recording_is_recorded_from_its_captures() {
     let path = ledger_file(dir.path(), &format!("{HEADER}\n"));
     let run = open(&path, "panicked", 1).unwrap();
     captured(&run, 1, &format!("{INIT}{}", result_line(0.125)));
-    drop(run); // what unwinding does when the test panics before `record`
+    drop(run);
     let text = read(&path);
     assert!(text.ends_with(",panicked,haiku,0.125000\n"), "{text}");
     assert_eq!(text.lines().count(), 2, "{text}");
@@ -591,9 +571,8 @@ fn a_run_waits_for_the_one_before_it_and_sees_its_cost() {
             early.is_err(),
             "the second run started while the first was running"
         );
-        first.record(); // 49.1 spent: no room left for another $1 run
+        first.record();
         let refused = rx.recv().unwrap().expect("the second run is refused");
-        // Not 49.5 (the first's reserve row) nor 48.5: it read the ledger after the first's row.
         assert!(refused.contains("49.100000"), "{refused}");
     });
 }

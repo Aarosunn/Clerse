@@ -1,5 +1,3 @@
-//! Building the `codex` process: its environment, and which versions we have tested.
-
 use crate::drivers::claude;
 use crate::drivers::rpc::command::{EnvRules, Numbers, agent, serve, version_in};
 use std::ffi::OsString;
@@ -9,10 +7,9 @@ use tokio::process::Command;
 
 pub use crate::drivers::rpc::command::Tested;
 
-/// Codex must use the login of its own config folder, never a key inherited from us. The whole
-/// `OPENAI_*` family goes (keys, but also a base URL or organisation that would send the user's
-/// turns elsewhere), and `CODEX_*` (`CODEX_ACCESS_TOKEN`, and what a Codex that started this
-/// daemon left behind). `CLERSE_*` and Claude's keys go too, see `scrub_inherited_env`.
+/// Codex must use the login of its own config folder. `OPENAI_*` also holds a base URL or
+/// organisation that would send the user's turns elsewhere; `CODEX_*` is also what a Codex that
+/// started this daemon left behind.
 const ENV: EnvRules = EnvRules {
     prefixes: &["OPENAI_", "CODEX_"],
     keep: &["CODEX_SQLITE_HOME", "CODEX_CA_CERTIFICATE"],
@@ -25,8 +22,7 @@ const BIN_ENV: &str = "CLERSE_CODEX_BIN";
 /// The desktop app's own copy: the last choice.
 const DESKTOP_FOLDER: &str = "/usr/lib/chatgpt/resources";
 
-/// The `codex` of an account that names none. Looked up each time, so installing it needs no
-/// restart of the daemon.
+/// Looked up each time, so installing it needs no restart of the daemon.
 pub(crate) fn installed() -> PathBuf {
     match std::env::var_os(BIN_ENV) {
         Some(bin) if !bin.is_empty() => bin.into(),
@@ -34,27 +30,24 @@ pub(crate) fn installed() -> PathBuf {
     }
 }
 
-/// The Codex on this computer, if there is one.
 pub(crate) fn found() -> Option<PathBuf> {
     Some(installed()).filter(|bin| bin.is_file())
 }
 
-/// How to start the Codex of one account.
 #[derive(Debug, Clone)]
 pub struct Launch {
     pub bin: PathBuf,
-    /// The account's config folder (`CODEX_HOME`); `None`: the CLI's default, whatever we
-    /// inherited. We only pass the path on and never open the folder.
+    /// `CODEX_HOME`; `None`: the CLI's default, whatever we inherited. We only pass the path on and
+    /// never open the folder.
     pub home: Option<PathBuf>,
-    /// Where the process starts. Never a project: Codex reads the settings of this folder, and one
-    /// process serves the chats of many.
+    /// Never a project: Codex reads the settings of this folder, and one process serves the chats
+    /// of many.
     folder: PathBuf,
     /// Set after the scrub (the fake CLI's settings, in tests and dev).
     pub env: Vec<(OsString, OsString)>,
 }
 
 impl Launch {
-    /// `folder`: a neutral one, e.g. our data folder.
     pub fn new(bin: impl Into<PathBuf>, folder: impl Into<PathBuf>) -> Self {
         Self {
             bin: bin.into(),
@@ -82,7 +75,6 @@ impl Launch {
         cmd
     }
 
-    /// Runs `codex --version`.
     pub async fn version(&self, limit: Duration) -> Result<Version, String> {
         let output = tokio::time::timeout(limit, self.command().arg("--version").output())
             .await
@@ -94,14 +86,14 @@ impl Launch {
     }
 }
 
-/// A Codex version, with what `--version` printed after the numbers (`-alpha.5.1`) kept in `text`.
+/// `text` keeps what `--version` printed after the numbers (`-alpha.5.1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub numbers: Numbers,
     pub text: String,
 }
 
-/// First and last tested `major.minor`; any patch and pre-release of them counts.
+/// First and last tested `major.minor`.
 const TESTED: ((u32, u32), (u32, u32)) = ((0, 179), (0, 179));
 
 impl Version {
@@ -116,7 +108,7 @@ impl Version {
         Tested::within(self.numbers, TESTED)
     }
 
-    /// What an account shows: `0.179.0`, or `0.181.0, not tested with this Clerse`.
+    /// `0.179.0`, or `0.181.0, not tested with this Clerse`.
     pub fn shown(&self) -> String {
         match self.tested() {
             Tested::Yes => self.text.clone(),
@@ -124,7 +116,7 @@ impl Version {
         }
     }
 
-    /// The sentence that goes behind an error; `None`: this version is tested.
+    /// `None`: this version is tested.
     pub fn doubt(&self) -> Option<String> {
         let ((major, first), (_, last)) = TESTED;
         let mut range = format!("{major}.{first}");
@@ -140,7 +132,7 @@ impl Version {
     }
 }
 
-/// `path` as text for a JSON message; Codex takes UTF-8 paths only.
+/// Codex takes UTF-8 paths only.
 pub(super) fn path_text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }

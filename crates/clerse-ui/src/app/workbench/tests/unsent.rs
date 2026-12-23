@@ -1,5 +1,4 @@
-//! What is typed and queued when the app ends is where it was in the next one, and nothing is sent
-//! by that.
+//! ADR 0036.
 
 use super::*;
 use crate::state::unsent::{Made, Unsent, What};
@@ -8,7 +7,6 @@ use clerse_theme::components::EditMode;
 
 pub(super) type App<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
-/// An app on workspace 1, which has `nodes`.
 pub(super) fn app(cx: &mut TestAppContext, nodes: Vec<clerse_protocol::Node>) -> App<'_> {
     cx.update(crate::app::bind_keys);
     let mut m = live_model();
@@ -20,7 +18,6 @@ pub(super) fn app(cx: &mut TestAppContext, nodes: Vec<clerse_protocol::Node>) ->
     (wb, cx)
 }
 
-/// Message 1, its reply 2 and the branch 3 at it.
 pub(super) fn chat(reply: NodeStatus) -> Vec<clerse_protocol::Node> {
     let mut nodes = vec![
         said(1, None, Role::User, "a question"),
@@ -32,13 +29,11 @@ pub(super) fn chat(reply: NodeStatus) -> Vec<clerse_protocol::Node> {
     nodes
 }
 
-/// What the app would leave, as it comes back from the disk.
 fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Unsent> {
     let all = wb.update(cx, |t, cx| t.unsent(cx));
     serde_json::from_value(json!(all)).unwrap()
 }
 
-/// The app finds `all`. It has the same to leave from then on, wherever it put it.
 fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
     wb.update(cx, |t, cx| t.unsent_found(all, cx));
     draw(cx);
@@ -110,7 +105,6 @@ fn drafts_are_back_in_their_boxes_with_files_and_picks(cx: &mut TestAppContext) 
     });
     select(&wb, cx, 3);
     cx.simulate_input("for the branch");
-    // The next workspace is empty: what is typed there is for its first chat.
     open_workspace(&wb, cx, 2, &[]);
     wb.update(cx, |t, cx| {
         t.input.update(cx, |i, _| i.fill("for a new chat".into()));
@@ -172,7 +166,6 @@ fn a_queue_whose_reply_still_runs_goes_on_waiting(cx: &mut TestAppContext) {
     assert_eq!(sent(&wb, cx), [send]);
 }
 
-/// Nobody saw how the reply ended: the user looks at it first.
 #[gpui::test]
 fn a_queue_whose_reply_ended_meanwhile_is_in_its_box_and_not_sent(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -189,7 +182,6 @@ fn a_queue_whose_reply_ended_meanwhile_is_in_its_box_and_not_sent(cx: &mut TestA
     assert_eq!(sent(&wb, cx), vec![]);
 }
 
-/// The app sent it and was killed before it wrote that down.
 #[gpui::test]
 fn a_queue_that_was_sent_does_not_come_back(cx: &mut TestAppContext) {
     let mut nodes = chat(NodeStatus::Done);
@@ -246,7 +238,6 @@ fn open_editors_and_side_questions_come_back(cx: &mut TestAppContext) {
     assert_eq!(open(&wb, cx), (EditMode::ReplyEdit, shown));
 }
 
-/// The rule in the running app too: x hides the panel, it does not throw the question away.
 #[gpui::test]
 fn a_closed_btw_panel_opens_with_the_question_that_was_not_asked(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -290,7 +281,6 @@ fn went_out(call: Call) -> What {
     }
 }
 
-/// The app ended with the send on its way: the daemon's messages tell, by the request's id.
 #[gpui::test]
 fn a_send_without_an_answer_is_there_or_back_in_the_box(cx: &mut TestAppContext) {
     let send = Call::TurnSend {
@@ -349,7 +339,6 @@ fn a_side_question_without_an_answer_is_there_or_back(cx: &mut TestAppContext) {
     }
 }
 
-/// Ids are used again after a purge, and a text of another daemon's workspace is not for this one.
 #[gpui::test]
 fn a_text_goes_to_no_other_chat_or_workspace(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -364,7 +353,6 @@ fn a_text_goes_to_no_other_chat_or_workspace(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx), [elsewhere], "it waits for its own");
 }
 
-/// Two apps that both had a text for one chat, and one that ended while it took over another's.
 #[gpui::test]
 fn the_texts_of_two_apps_are_both_there_and_the_same_one_only_once(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -376,7 +364,6 @@ fn the_texts_of_two_apps_are_both_there_and_the_same_one_only_once(cx: &mut Test
     assert_eq!(box_text(&wb, cx), "two\n\none");
 }
 
-/// The whole way, over the disk: typed, the window closed, the next app opened.
 #[gpui::test]
 fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -396,7 +383,6 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     keeps(&wb, cx);
     select(&wb, cx, 2);
-    // The thread that reads is a real one.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while box_text(&wb, cx).is_empty() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -448,8 +434,6 @@ fn what_cannot_be_read_back_is_said_in_the_app(cx: &mut TestAppContext) {
     assert_eq!(said, why);
 }
 
-/// F55: what was picked for the next message is kept without a text beside it, by one app after the
-/// other, until a message goes out on it.
 #[gpui::test]
 fn a_pick_outlives_the_app_though_the_box_is_empty(cx: &mut TestAppContext) {
     use super::composer::pick_model;
@@ -483,7 +467,6 @@ fn a_pick_outlives_the_app_though_the_box_is_empty(cx: &mut TestAppContext) {
     assert_eq!(on, Some(&options), "{calls:?}");
     assert!(left(&wb, cx).iter().all(|u| u.what != all[0].what));
 
-    // Another app sent in that chat since: that message says what the next one runs on.
     let mut nodes = chat(NodeStatus::Done);
     nodes.push(said(4, Some(2), Role::User, "from elsewhere"));
     let (wb, cx) = app(cx, nodes);
@@ -491,8 +474,6 @@ fn a_pick_outlives_the_app_though_the_box_is_empty(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx), []);
 }
 
-/// F57: another app moved the chat while this one was closed. The text in its box comes back, and
-/// goes out on what the chat runs on now.
 #[gpui::test]
 fn a_text_comes_back_without_its_old_model_when_the_chat_went_on(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -514,7 +495,6 @@ fn a_text_comes_back_without_its_old_model_when_the_chat_went_on(cx: &mut TestAp
     assert_eq!(options.account_id, None);
 }
 
-/// The same for the "New chat" of a workspace without a chat, also while another one is open.
 #[gpui::test]
 fn a_pick_for_a_new_chat_outlives_the_app(cx: &mut TestAppContext) {
     use super::composer::pick_model;
@@ -537,7 +517,6 @@ fn a_pick_for_a_new_chat_outlives_the_app(cx: &mut TestAppContext) {
     assert_eq!(again, options);
 }
 
-/// No workspace was open: it is for the first one that is.
 #[gpui::test]
 fn a_text_typed_before_any_workspace_was_open_is_for_the_first(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -567,7 +546,6 @@ fn titles(calls: &[Call]) -> Vec<String> {
         .collect()
 }
 
-/// Leaving the field would have saved it, and so does the end of the app.
 #[gpui::test]
 fn a_name_that_was_being_typed_is_saved(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -581,7 +559,6 @@ fn a_name_that_was_being_typed_is_saved(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx), []);
 }
 
-/// A card's texts wait for the cards. A name is saved, a step stands in its line again, unsent.
 #[gpui::test]
 fn what_was_typed_on_a_card_comes_back_to_it(cx: &mut TestAppContext) {
     use clerse_protocol::ViewKind::{List, Note};
@@ -630,7 +607,6 @@ fn what_was_typed_on_a_card_comes_back_to_it(cx: &mut TestAppContext) {
     assert_eq!(titles(&sent(&wb, cx)), ["Ideas"]);
 }
 
-/// The daemon is away: the field stays open with the text, as a rename field does.
 #[gpui::test]
 fn a_description_stays_in_its_field_while_the_daemon_is_away(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -648,7 +624,6 @@ fn a_description_stays_in_its_field_while_the_daemon_is_away(cx: &mut TestAppCon
     assert_eq!(typed.as_deref(), Some("about this"));
 }
 
-/// `E` puts the description into the text box, where only Enter saves it: a start does not.
 #[gpui::test]
 fn a_description_in_the_text_box_is_back_there_and_not_saved(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -671,8 +646,6 @@ fn a_description_in_the_text_box_is_back_there_and_not_saved(cx: &mut TestAppCon
     assert_eq!(left(&wb, cx).len(), 1);
 }
 
-/// The app was killed right after Enter: what it had written down is the text of the box, up to a
-/// second old.
 #[gpui::test]
 fn a_text_that_was_sent_just_before_the_end_is_not_back_in_the_box(cx: &mut TestAppContext) {
     for (typed, back) in [("go on", ""), ("go o", ""), ("stop", "stop")] {
@@ -690,7 +663,6 @@ fn a_text_that_was_sent_just_before_the_end_is_not_back_in_the_box(cx: &mut Test
     }
 }
 
-/// The daemon stood still, and stores the message of the app before only now.
 #[gpui::test]
 fn a_text_whose_message_comes_after_all_leaves_the_box(cx: &mut TestAppContext) {
     let send = Call::TurnSend {
@@ -721,8 +693,6 @@ fn a_text_whose_message_comes_after_all_leaves_the_box(cx: &mut TestAppContext) 
     }
 }
 
-/// The app starts in the chat with the newest message, which is another one: the description is in
-/// the box of its own chat, and nothing of it in the other's.
 #[gpui::test]
 fn a_description_comes_back_in_the_box_of_its_own_chat(cx: &mut TestAppContext) {
     let two = || {
@@ -750,8 +720,6 @@ fn a_description_comes_back_in_the_box_of_its_own_chat(cx: &mut TestAppContext) 
     );
 }
 
-/// The app ended before the daemon had a name that was saved: the next one sends it, unless another
-/// window has named the chat since.
 #[gpui::test]
 fn a_saved_name_the_daemon_does_not_have_is_sent_by_the_next_app(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -775,8 +743,6 @@ fn a_saved_name_the_daemon_does_not_have_is_sent_by_the_next_app(cx: &mut TestAp
     assert_eq!(titles(&sent(&wb, cx)), Vec::<String>::new());
 }
 
-/// What stands in the "Add a step" line of a list is there again after a visit to another workspace,
-/// and an app that ends meanwhile leaves it to the next.
 #[gpui::test]
 fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
     let item = clerse_protocol::ViewItem {
@@ -840,7 +806,6 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx).len(), 1);
 }
 
-/// Workspace 2 is opened, which has chat 9, or workspace 1 again, which has no message.
 fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
     let mut there = said(9, None, Role::User, "elsewhere");
     there.project_id = 2;
@@ -869,8 +834,6 @@ fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
     draw(cx);
 }
 
-/// A new chat was asked for in a workspace without one, and another workspace was opened before it
-/// was there. What was typed for it stays in the first, over the end of the app and after a refusal.
 #[gpui::test]
 fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, vec![]);
@@ -913,8 +876,6 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
 }
 
-/// Another branch at the same reply says the same, or the same line got the words with another file:
-/// that is not the queued message.
 #[gpui::test]
 fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
     let sent_as = |branch: bool, file: Option<&str>| {
@@ -957,7 +918,6 @@ fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
     }
 }
 
-/// The daemon died with the name on its way to it, and the app ended before it heard of that.
 #[gpui::test]
 fn a_name_on_its_way_is_sent_by_the_next_app(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -973,7 +933,6 @@ fn a_name_on_its_way_is_sent_by_the_next_app(cx: &mut TestAppContext) {
     finds(&wb, cx, all.clone());
     assert_eq!(titles(&sent(&wb, cx)), ["second"]);
 
-    // It got the first one and died with the second.
     let named = |name: &str| {
         let mut nodes = chat(NodeStatus::Done);
         nodes[2].content.title = Some(name.into());

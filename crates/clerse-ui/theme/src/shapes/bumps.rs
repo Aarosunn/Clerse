@@ -1,25 +1,18 @@
-//! C0: shapes that bulge out of a window edge: the hover radial's arc bump (artifact `.rhub`,
-//! index.html 3202) and the composer's suggestion bulge (`.cpop.csug`, 1047-1052). Both are
-//! closed with their last segment along the edge they grow from, so [`rim`] strokes the rest.
+//! Shapes that bulge out of a window edge, closed with their last segment along that edge, so that
+//! [`rim`] strokes the rest.
 
 use super::*;
 use crate::tokens::{FAN_BUMP_DISC, FAN_BUMP_INSET, FAN_BUMP_JOIN};
 use gpui::{Bounds, point};
 
-/// How far inside the window's outer edge the bump starts: the centre of its 2 px border
-/// (the artifact's path starts 1 px in).
+/// How far inside the window's outer edge the bump starts: the centre of its 2 px border.
 const BUMP_EDGE_IN: f32 = 1.;
 
-/// The radial's bump at `anchor` (the middle of the window's left edge), `k` px per
-/// design px: concave `FAN_BUMP_JOIN` joins leave the edge, then a cap of a `FAN_BUMP_DISC`
-/// radius disc centred `FAN_BUMP_INSET` inside the window. At zoom 1 that is the artifact's
-/// `M-1 0 A10 10 0 0 0 5.2 9.25 A40 40 0 0 1 5.2 83.25 A10 10 0 0 0 -1 92.5` around y = 46.25,
-/// mirrored to the left as the page does.
+/// The radial's bump at `anchor` (the middle of the window's left edge), `k` px per design px.
 pub fn arc_bump(anchor: P, k: f32) -> Outline {
     let (disc, join) = (FAN_BUMP_DISC * k, FAN_BUMP_JOIN * k);
     let edge = anchor.x + BUMP_EDGE_IN * k;
     let disc_c = point(anchor.x + FAN_BUMP_INSET * k, anchor.y);
-    // A join circle touches the edge line and the disc from outside.
     let join_cx = edge - join;
     let dx = join_cx - disc_c.x;
     let dy = ((disc + join).powi(2) - dx * dx).max(0.).sqrt();
@@ -49,19 +42,17 @@ pub fn arc_bump(anchor: P, k: f32) -> Outline {
     }
 }
 
-/// Half the height of [`arc_bump`] (where its joins leave the edge), design px times `k`.
+/// Design px times `k`.
 pub fn arc_bump_half_h(k: f32) -> f32 {
     let dx = FAN_BUMP_INSET - BUMP_EDGE_IN + FAN_BUMP_JOIN;
     ((FAN_BUMP_DISC + FAN_BUMP_JOIN).powi(2) - dx * dx).sqrt() * k
 }
 
-/// A body `body` growing up out of a horizontal edge at its bottom (the composer's top edge):
-/// convex `radius` top corners, concave `join` arcs at the bottom left and right that run out
-/// along the edge. Closed; the last segment runs along the edge, `2 * join` wider than `body`.
+/// `body` growing up out of a horizontal edge at its bottom. Closed; the last segment runs along
+/// the edge, `2 * join` wider than `body`.
 pub fn top_bulge(body: Bounds<f32>, radius: f32, join: f32) -> Outline {
     let (x0, y0) = (body.origin.x, body.origin.y);
     let (x1, y1) = (x0 + body.size.width, y0 + body.size.height);
-    // A body lower than its joins (an empty list) gets joins as tall as it, and square corners.
     let join = join.min(body.size.height.max(0.));
     let r = radius
         .min(body.size.width / 2.)
@@ -110,14 +101,12 @@ mod tests {
 
     #[test]
     fn the_bump_matches_the_artifact_path() {
-        // The artifact's path mirrored, shifted so the anchor (edge middle) is the origin.
         let o = arc_bump(point(0., 0.), 1.);
         assert!(close(o.start, 1., -46.25), "{:?}", o.start);
         let tos: Vec<P> = o.segs.iter().map(Seg::to).collect();
         assert!(close(tos[0], -5.2, -37.), "{:?}", tos[0]);
         assert!(close(tos[1], -5.2, 37.), "{:?}", tos[1]);
         assert!(close(tos[2], 1., 46.25), "{:?}", tos[2]);
-        // The cap reaches 30 px out: a 40 px disc centred 10 px inside the edge.
         let (lo, _) = o.extent();
         assert!((lo.x + 30.).abs() < 0.2, "{lo:?}");
         assert!((arc_bump_half_h(1.) - 46.25).abs() < 0.01);
@@ -139,7 +128,6 @@ mod tests {
         let (lo, hi) = o.extent();
         assert!(close(lo, 86., 40.), "{lo:?}");
         assert!(close(hi, 414., 100.), "{hi:?}");
-        // The joins meet the body's sides 14 px above the edge.
         let tos: Vec<P> = o.segs.iter().map(Seg::to).collect();
         assert!(close(tos[0], 100., 86.));
         assert!(close(tos[6], 414., 100.));
@@ -147,7 +135,6 @@ mod tests {
 
     #[test]
     fn a_bulge_lower_than_its_joins_shrinks_them_and_stays_inside_its_body() {
-        // An empty suggestion list: 10 tall (its padding), with 14 px joins and 12 px corners.
         for h in [10., 0.] {
             let body = Bounds::new(point(100., 40.), size(300., h));
             let o = top_bulge(body, 12., 14.);
@@ -161,7 +148,6 @@ mod tests {
                 lo.y >= 40. - 0.01 && hi.y <= 40. + h + 0.01,
                 "h {h}: {lo:?} {hi:?}"
             );
-            // The joins shrink to the body's height.
             assert!(close(o.start, 100. - h, 40. + h), "h {h}: {:?}", o.start);
         }
     }

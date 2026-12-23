@@ -3,22 +3,19 @@
 use super::*;
 use crate::markdown::Cut;
 
-/// Maximum number of parsed Markdown pieces kept in [`PARSED`]. More than the chats on screen have:
-/// each derive asks for every piece in turn, so with one too many the oldest entry is always the
-/// next one asked for, and all are parsed again each time (it was 512: a chat of 260 turns).
+/// More pieces than the chats on screen have: each derive asks for every piece in turn, so with one
+/// too many the oldest entry is always the next one asked for, and all are parsed again each time.
 const PARSED_MAX_ENTRIES: usize = 16 * 1024;
-/// Maximum total source bytes cached in [`PARSED`] (evicts LRU entries past this budget).
+/// Of source text; least recently used go first.
 const PARSED_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 type ParseKey = (NodeId, usize);
 
-/// The piece that is a message of yours: shown as written.
 const WRITTEN: usize = usize::MAX;
 
 struct ParseEntry {
     streaming: bool,
-    /// Of the source, not the source: that is in the model, and most of it once more in `blocks`. In
-    /// two parts, before and after `cut`.
+    /// Of the source, in two parts, before and after `cut`.
     hash: (u64, u64),
     len: usize,
     /// Where the source was in memory when it was last read ([`ParseCache::untouched`]).
@@ -40,8 +37,6 @@ struct ParseCache {
     derives: u64,
 }
 
-/// Asked of every message on the canvas at each derive, so the fast one: it is only compared with the
-/// hash of an earlier text of the same piece.
 fn hash_of(text: &str) -> u64 {
     use std::hash::Hasher;
     let mut h = rustc_hash::FxHasher::default();
@@ -50,10 +45,8 @@ fn hash_of(text: &str) -> u64 {
 }
 
 impl ParseCache {
-    /// What piece `piece` of a message that nothing touched since the last derive was parsed to,
-    /// without reading the text again: a reply that streams derives its whole chat on each delta.
-    /// That nothing touched it is what the kept windows go by too (`Model::touches`); the text has to be
-    /// where it was, too, and as long.
+    /// For a message that nothing touched since the last derive (`Model::touches`), without reading
+    /// the text again; the text has to be where it was, and as long.
     fn untouched(&mut self, key: ParseKey, text: &str, streaming: bool) -> Option<Blocks> {
         let e = self.entries.get_mut(&key)?;
         let same = (e.streaming, e.at, e.len) == (streaming, text.as_ptr() as usize, text.len());
@@ -79,7 +72,6 @@ impl ParseCache {
         worked(|w| w.read += text.len());
         self.seq = self.seq.wrapping_add(1);
         let (seq, seen) = (self.seq, self.derives);
-        // What was parsed for good of a shorter version of this text.
         let known = (self.entries.get(&key)).filter(|e| {
             let same = |start| hash_of(start) == e.hash.0;
             e.streaming && streaming && text.get(..e.cut.at).is_some_and(same)
@@ -144,7 +136,6 @@ impl ParseCache {
     }
 
     /// Drop every entry not asked for since the last sweep (cleared epochs, closed chats, deleted
-    /// nodes, switched projects).
     fn sweep(&mut self) {
         let now = self.derives;
         self.derives += 1;
@@ -167,17 +158,12 @@ thread_local! {
     static PARSED: std::cell::RefCell<ParseCache> = Default::default();
 }
 
-/// `markdown::written` of message `id` of yours, remembered like [`parsed`].
 pub(super) fn written_by_you(id: NodeId, text: &str, untouched: bool) -> Blocks {
     parsed(id, WRITTEN, text, false, untouched)
 }
 
-/// `markdown::parse`, remembered per node and piece (`reply_pieces`)
-/// while its text and streaming flag are unchanged: a streaming reply parses only the end of its last
-/// piece on each delta ([`Cut`]) and overwrites its streaming entry in place when finished. Swept at the
-/// end of each [`derive`] so cleared/closed/deleted messages are dropped immediately, and LRU
-/// capped by entries and source bytes. `untouched`: nothing changed the message since the last derive
-/// ([`Ctx::untouched`]).
+/// A streaming reply parses only the end of its last piece on each delta ([`Cut`]). `untouched`:
+/// nothing changed the message since the last derive ([`Ctx::untouched`]).
 pub(super) fn parsed(
     id: NodeId,
     piece: usize,
@@ -202,7 +188,6 @@ pub(super) fn parsed(
     })
 }
 
-/// Drop cached parses that were not used in the latest `derive()` pass.
 pub(super) fn sweep_parsed() {
     PARSED.with(|c| c.borrow_mut().sweep());
 }
@@ -214,7 +199,6 @@ mod tests {
     #[test]
     fn parse_cache_replaces_streaming_entry_sweeps_unvisited_and_bounds_by_entries_and_bytes() {
         let mut c = ParseCache::default();
-        // Streaming -> done replaces the same (node, piece) entry in place rather than keeping both.
         let a = c.get_or_parse(1, 0, "hello **world", true, 16, 1024);
         assert_eq!(c.entries.len(), 1);
         let b = c.get_or_parse(1, 0, "hello **world", false, 16, 1024);
@@ -227,7 +211,6 @@ mod tests {
         let b2 = c.get_or_parse(1, 0, "hello **world", false, 16, 1024);
         assert!(b.same(&b2));
 
-        // Sweep drops entries that were not visited in the latest pass (cleared / closed chats).
         c.get_or_parse(2, 0, "second reply", false, 16, 1024);
         c.sweep();
         assert_eq!(c.entries.len(), 2);
@@ -236,12 +219,10 @@ mod tests {
         assert_eq!(c.entries.len(), 1);
         assert!(c.entries.contains_key(&(2, 0)));
         assert_eq!(c.total_bytes, "second reply".len());
-        // Full sweep (e.g. after /clear) empties the cache completely.
         c.sweep();
         assert!(c.entries.is_empty());
         assert_eq!(c.total_bytes, 0);
 
-        // Entry cap evicts least-recently-used entries.
         for id in 1..=5 {
             c.get_or_parse(id, 0, "short", false, 3, 1024);
         }
@@ -249,7 +230,6 @@ mod tests {
         assert!(!c.entries.contains_key(&(1, 0)) && !c.entries.contains_key(&(2, 0)));
         assert!(c.entries.contains_key(&(5, 0)));
 
-        // Byte cap evicts older entries when total cached source bytes exceed the budget.
         let mut by_bytes = ParseCache::default();
         let chunk = "x".repeat(60);
         for id in 1..=4 {
@@ -260,7 +240,6 @@ mod tests {
         assert!(by_bytes.entries.contains_key(&(4, 0)));
     }
 
-    /// However long a reply is by now, a word more of it costs its last blocks.
     #[test]
     fn a_reply_on_its_way_is_parsed_from_its_last_blocks_on() {
         let part = "Some *words* of it.\n\n- one\n- two\n\n```rust\nfn a() {}\n```\n\n";
@@ -281,7 +260,6 @@ mod tests {
             assert!(WORK.take().parsed < 2 * part.len(), "{word:?}");
             assert_eq!(got, markdown::parse(&text, true));
         }
-        // Another text of the same message (an edit) is not read on from.
         let other = text.replacen("Some", "Same", 1);
         let got = c.get_or_parse(1, 0, &other, true, 16, PARSED_MAX_BYTES);
         assert_eq!(got, markdown::parse(&other, true));
@@ -289,7 +267,6 @@ mod tests {
         assert_eq!(done, markdown::parse(&other, false));
     }
 
-    /// A text that nothing touched is not read again; one that grew, moved or began to stream is.
     #[test]
     fn an_untouched_text_is_not_read_again() {
         let mut text = String::with_capacity(64);
@@ -324,8 +301,6 @@ mod tests {
         assert!(first.iter().zip(&second).all(kept));
     }
 
-    /// A reply is kept once here, as what it was parsed to: no copy of its source, no room for runs
-    /// that do not come.
     #[test]
     fn a_parsed_reply_has_no_copy_of_its_source_and_no_spare_room() {
         let text = "A plain paragraph of some length, as most of a reply is, over a line or two. \
@@ -338,7 +313,6 @@ mod tests {
             }
         });
         let each = bytes as f32 / 100. / text.len() as f32;
-        // Short items cost the most: 4.2 here. A copy of the source makes it 5.2, spare room 7.
         assert!(each < 4.5, "{each} times its text");
     }
 }

@@ -8,8 +8,7 @@ use gpui::{
 };
 
 /// One line of mono text that gives way before what stands beside it, and is not drawn once it has
-/// less room than it needs. (A clip would cut a letter, an ellipsis leave one of them.) One node of
-/// the layout, where a clipped `div` with its text takes two.
+/// less room than it needs.
 pub(super) struct WholeText {
     pub text: SharedString,
     /// Design px.
@@ -55,8 +54,7 @@ impl Element for WholeText {
             strikethrough: None,
         };
         let em = u(self.size).to_pixels(window.rem_size());
-        // Not `shape_line`: a kept head ([`gpui::kept`]) keeps only what `shape_text` shaped, and
-        // would shape its age again each time it is drawn.
+        // Not `shape_line`: a kept head ([`gpui::kept`]) keeps only what `shape_text` shaped.
         let line = (window.text_system())
             .shape_text(self.text.clone(), em, &[run], None, None)
             .ok()
@@ -95,7 +93,6 @@ impl Element for WholeText {
         if let Some(line) = line
             && fits(line.width(), bounds.size.width)
         {
-            // A frame without it is drawn again with the next minute.
             let _ = line.paint(
                 bounds.origin,
                 bounds.size.height,
@@ -108,8 +105,7 @@ impl Element for WholeText {
     }
 }
 
-/// Whether a line `needs` px wide shows in `room` px. The layout rounds to whole device pixels, so
-/// a line that has all its room may miss a part of one.
+/// The layout rounds to whole device pixels: a line that has all its room may miss a part of one.
 fn fits(needs: Pixels, room: Pixels) -> bool {
     room + px(1.) > needs
 }

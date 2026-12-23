@@ -1,8 +1,3 @@
-//! A chat's Views windows on the canvas (UX page `.vpanel`, `winMin`, `vpmenu`, Add > View):
-//! their tabs, + menu, minimise, close and rename, drawn over the section frame. What it shows is derived
-//! (`canvas::views_window`); what it changes is stored with the chat's section (`canvas.set`,
-//! one undo step each) or made as Views (`view.create`). Impls on the workbench.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -26,41 +21,27 @@ use crate::canvas::views_window::{self, Symbol, ViewsWin};
 use crate::chat::live::Live;
 use crate::derive::{LitOn, TitleKey};
 
-/// What a press on a Views window's tab does.
 pub type ViewsPress = Rc<dyn Fn(WinKey, ViewsWinHit, &mut Window, &mut App)>;
 
-/// A Views window: its chat and its own id.
 pub type WinKey = (NodeId, ViewsWindowId);
 
-/// The workbench's parts of the Views windows drawn this frame: the press handler, and the one
-/// window that has its rename field or + menu open.
 pub struct Parts {
     pub on: ViewsPress,
     pub field: Option<(WinKey, ui::NameField)>,
-    /// The rename field of a chat's section tab, and the room it has (design px).
     pub section_field: Option<(NodeId, ui::NameField, f32)>,
     pub menu: Option<(WinKey, AnyElement)>,
-    /// The tab in the hand.
     pub held_tab: Option<WinKey>,
-    /// Where the tabs of the stacks stand, and the camera they are drawn with.
     pub tab_places: (TabPlaces, Camera),
 }
 
-/// Where the tabs of the stacks stood when they were drawn last (canvas px): for the drag over a
-/// row, whose widths only the layout knows. Emptied before each drawing, so a row that is gone is
-/// not in it.
 pub type TabPlaces = Rc<RefCell<HashMap<WinKey, TabAt>>>;
 
-/// The + menu's rows (UX `.vp-menu`): the View types a Views window takes.
 pub const MENU: [(&str, &str); 3] = [
     ("Note", "you write it"),
     ("Image", "screenshot, mock-up"),
     ("File", "text or code"),
 ];
 
-/// Views window `v`, drawn at `tile` this opaque, of a section whose box is drawn at `section`:
-/// positioned in that box.
-/// `accent`: true when this section is the selected chat's section (UX `.psection.csel`).
 pub fn element(
     v: &ViewsWin,
     (tile, opacity): (Rect, f32),
@@ -129,8 +110,6 @@ fn stack_tabs(v: &ViewsWin) -> Vec<ui::RowTab> {
         .collect()
 }
 
-/// Views window `v` drawn `size` large on its way into or out of its symbol: nothing in it
-/// answers. The one selected has its colour on the way already.
 pub fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
     let id = views_window::window_id(v.chat, v.place());
     let tone = if v.sel {
@@ -143,8 +122,6 @@ pub fn ghost(v: &ViewsWin, size: (f32, f32)) -> AnyElement {
         .into_any_element()
 }
 
-/// The symbols of a section's minimised Views windows, positioned in the section's box, which is
-/// `size` as drawn now.
 pub fn symbols(
     of: &[Symbol],
     size: (f32, f32),
@@ -176,7 +153,6 @@ pub fn symbols(
     })
 }
 
-/// The Views window that holds card `view` in its chat's section as drawn.
 pub(crate) fn window_of(l: &Live, view: ViewId) -> Option<WinKey> {
     (l.sections.iter()).find_map(|s| {
         let w = views_window::of_card(&s.layout, view)?;
@@ -184,7 +160,6 @@ pub(crate) fn window_of(l: &Live, view: ViewId) -> Option<WinKey> {
     })
 }
 
-/// [`window_of`] when that window cannot be seen: minimised, or behind another tab.
 pub(crate) fn unseen(l: &Live, view: ViewId) -> Option<WinKey> {
     window_of(l, view).filter(|(chat, id)| {
         (l.sections.iter())
@@ -193,15 +168,12 @@ pub(crate) fn unseen(l: &Live, view: ViewId) -> Option<WinKey> {
     })
 }
 
-/// The window of card `view` comes back and shows it, should it be minimised or behind another
-/// tab. No undo step: nothing was moved.
 pub(crate) fn reveal(l: &mut Live, view: ViewId) {
     if let Some((chat, id)) = unseen(l, view) {
         arrange(l, chat, |s| views_window::minimise(s, id, false), None);
     }
 }
 
-/// The cards of Views window `(chat, id)`, the minimised and hidden ones too.
 fn cards_of(l: &Live, (chat, id): WinKey) -> Vec<ViewId> {
     let Some(s) = l.sections.iter().find(|s| s.layout.root == chat) else {
         return vec![];
@@ -211,13 +183,11 @@ fn cards_of(l: &Live, (chat, id): WinKey) -> Vec<ViewId> {
     all.filter(|v| held.contains(v)).copied().collect()
 }
 
-/// The name of Views window `(chat, id)`.
 fn name_of(l: &Live, (chat, id): WinKey) -> Option<String> {
     let s = l.sections.iter().find(|s| s.layout.root == chat)?;
     views_window::find(&s.layout, id).map(views_window::name)
 }
 
-/// "its 3 cards", "its card".
 fn its_cards(n: usize) -> String {
     match n {
         1 => "its card".into(),
@@ -225,8 +195,6 @@ fn its_cards(n: usize) -> String {
     }
 }
 
-/// Store `change` of chat `chat`'s section as drawn, pushing its neighbours if it grew, in one
-/// undo step `label` (`None`: not undoable). False when it changes nothing.
 pub(crate) fn arrange(
     l: &mut Live,
     chat: NodeId,
@@ -260,8 +228,6 @@ pub(crate) fn arrange(
     true
 }
 
-/// [`arrange`] for a change of the Views windows that brings a tile or takes one: the section is
-/// settled with it.
 pub(crate) fn change(
     l: &mut Live,
     chat: NodeId,
@@ -278,7 +244,6 @@ pub(crate) fn change(
     arrange(l, chat, settled, Some(label));
 }
 
-/// Views window `id` of chat `root` takes the name `name` (a rename field closed), undoable.
 pub(crate) fn rename(l: &mut Live, root: NodeId, id: ViewsWindowId, name: String) {
     let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
     arrange(
@@ -294,7 +259,6 @@ pub(crate) fn rename(l: &mut Live, root: NodeId, id: ViewsWindowId, name: String
 }
 
 impl Workbench {
-    /// This frame's [`Parts`].
     pub(crate) fn views_parts(&self, cx: &mut Context<Self>) -> Parts {
         let this = cx.entity().downgrade();
         let on: ViewsPress = Rc::new(move |key, hit, w, cx| {
@@ -345,7 +309,6 @@ impl Workbench {
         }
     }
 
-    /// A press on the tab of Views window `key`.
     pub(crate) fn views_hit(
         &mut self,
         key: WinKey,
@@ -360,7 +323,6 @@ impl Workbench {
                     Some(k) if k == key => None,
                     _ => Some(key),
                 };
-                // The list has the keys: Esc closes it.
                 window.focus(&self.focus);
                 self.adopt_focus(window, cx);
                 cx.notify();
@@ -379,7 +341,6 @@ impl Workbench {
                 let tab = self.drawn_camera().world_rect(tab);
                 self.start_tab_carry(id, key.0, tab, at, cx);
             }
-            // The release of a drag that ended on its own tab is no click.
             ViewsWinHit::Show(_) if std::mem::take(&mut self.suppress_head_click) => {}
             ViewsWinHit::Show(id) => self.show_views((key.0, id), cx),
             ViewsWinHit::CloseTab(id) => self.close_views((key.0, id), cx),
@@ -388,13 +349,10 @@ impl Workbench {
         }
     }
 
-    /// Views window `key` takes the colour from its chat's window, and is the one used last. In
-    /// another chat's section that chat is selected first.
     pub(crate) fn select_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
         self.select_views_with(key, |_| {}, cx);
     }
 
-    /// [`Self::select_views`], its section changed by `change` in the same write.
     fn select_views_with(
         &mut self,
         (chat, id): WinKey,
@@ -416,7 +374,6 @@ impl Workbench {
             views_window::touch(s, id);
         };
         arrange(l, chat, used, None);
-        // A hold that starts with this press stores the section as it is drawn: that knows too.
         if let Some(d) = l.sections.iter_mut().find(|s| s.layout.root == chat) {
             views_window::touch(&mut d.layout, id);
         }
@@ -424,7 +381,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The selected chat's or branch's window has the colour again.
     pub(crate) fn unselect_views(&mut self, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut()
             && l.ui.lit.take().is_some()
@@ -434,14 +390,11 @@ impl Workbench {
         }
     }
 
-    /// A click on the tab of window `key` in its stack: it shows, and nothing else moves. No undo
-    /// step.
     fn show_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
         self.views_menu = None;
         self.select_views_with(key, |s| views_window::show(s, key.1), cx);
     }
 
-    /// The dash: window `key` goes to its symbol with its cards.
     fn minimise_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
         self.views_menu = None;
         let Some(l) = self.live_mut() else {
@@ -464,7 +417,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A click on the symbol of window `key`: it is back in its place, and selected.
     fn bring_back_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
         let Some(l) = self.live_mut() else {
             return;
@@ -481,7 +433,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The x: window `key` closes and its cards with it, one undo step.
     fn close_views(&mut self, key: WinKey, cx: &mut Context<Self>) {
         self.views_menu = None;
         self.flush_note_saves(cx);
@@ -526,7 +477,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A double-click on the tab of Views window `(chat, id)`: its name becomes a selected field.
     fn start_views_rename(
         &mut self,
         (chat, id): WinKey,
@@ -543,8 +493,6 @@ impl Workbench {
         self.open_rename(Rename::named(win, &name), key, name, window, cx);
     }
 
-    /// Row `i` of the + menu of Views window `(chat, id)`: a new View of that type tiles into it
-    /// (the window used last takes a new card). A new note takes the keyboard.
     pub(crate) fn views_menu_pick(
         &mut self,
         (chat, id): WinKey,
@@ -564,9 +512,6 @@ impl Workbench {
         });
     }
 
-    /// Add > View (UX `C.addView("view")`): the selected chat's section gets one more Views
-    /// window, empty: a tab in the one used last, if one is open. It takes the colour. A chat in
-    /// full screen goes back first: the window stands beside it.
     pub(crate) fn add_views_window(&mut self, cx: &mut Context<Self>) {
         if let Some(chat) = self.live_ref().and_then(|l| l.selected_section()) {
             self.unfold_chat(chat as u64, cx);
@@ -602,7 +547,6 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Window `key`, just changed and used last already, takes the colour.
     pub(crate) fn light_views(&mut self, (chat, id): WinKey) {
         if let Some(l) = self.live_mut() {
             l.light(LitOn::Views(chat, id));

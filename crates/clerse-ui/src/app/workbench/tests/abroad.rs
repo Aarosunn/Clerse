@@ -1,11 +1,7 @@
-//! Cards in another chat's section.
-
 use super::*;
 use crate::canvas::scene::Rect;
 use crate::viewer::view_win;
 
-/// [`open_with_views`] and a second chat 10 (10 asks, 11 answers) under it, with card 1 in a Views
-/// window there when `over`. Both sections are stored; chat 1 is selected.
 fn open_two(over: bool, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_with_views(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -43,7 +39,6 @@ fn open_two(over: bool, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut Vis
     (wb, cx)
 }
 
-/// The rect of window `id` on the screen as the camera is going to show it.
 fn going_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> Rect {
     let r = rect_of(wb, cx, id);
     let c = wb.read_with(cx, |t, _| t.target_camera());
@@ -55,8 +50,6 @@ fn going_to(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> Re
     }
 }
 
-/// `cardShow`: the owner's Views list and a second click on the file both take the camera to the
-/// card in the other section, and make no second one.
 #[gpui::test]
 fn asking_for_a_card_in_another_section_moves_the_camera_there(cx: &mut TestAppContext) {
     let (wb, cx) = open_two(true, cx);
@@ -85,7 +78,6 @@ fn asking_for_a_card_in_another_section_moves_the_camera_there(cx: &mut TestAppC
         let made = |c: &Call| matches!(c, Call::ViewCreate { .. } | Call::ViewUpdate { .. });
         assert!(!calls.iter().any(made), "ask {i}: {calls:?}");
     }
-    // One in its own section lights where it is.
     wb.update(cx, |t, cx| {
         t.camera.pan = home;
         t.glide = None;
@@ -95,7 +87,6 @@ fn asking_for_a_card_in_another_section_moves_the_camera_there(cx: &mut TestAppC
     assert_eq!(wb.read_with(cx, |t, _| t.target_camera().pan), home);
 }
 
-/// What is stored of each section: its chat, and the cards of its Views windows.
 fn cards_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, Vec<i64>)> {
     wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap().model.layout.clone().unwrap();
@@ -114,9 +105,6 @@ fn link(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Option<i64>, boo
     })
 }
 
-/// `cardDrag` across: a tiled card and a loose one, dropped in the other chat's section, open a
-/// Views window there. One `canvas.set`, one `view.update`, one undo step; that chat and window are
-/// selected and the camera stays. `u` puts both sections and the link back.
 #[gpui::test]
 fn a_card_dropped_in_another_section_moves_there(cx: &mut TestAppContext) {
     use super::sections::{screen, settle};
@@ -193,7 +181,6 @@ fn a_card_dropped_in_another_section_moves_there(cx: &mut TestAppContext) {
     }
 }
 
-/// Over the chat of another section that has a Views window there is no place for a tiled card.
 #[gpui::test]
 fn beside_the_views_window_of_another_section_a_card_goes_home(cx: &mut TestAppContext) {
     use super::sections::{screen, settle};
@@ -222,9 +209,6 @@ fn beside_the_views_window_of_another_section_a_card_goes_home(cx: &mut TestAppC
     }
 }
 
-/// Onto the symbol of a minimised Views window in another section: the card goes in, the window
-/// stays minimised, the user's chat stays selected and the camera does not move, although that
-/// chat's section lost its Views window.
 #[gpui::test]
 fn a_card_dropped_on_a_symbol_of_another_section_leaves_the_camera(cx: &mut TestAppContext) {
     use super::sections::{screen, settle};
@@ -270,9 +254,6 @@ fn a_card_dropped_on_a_symbol_of_another_section_leaves_the_camera(cx: &mut Test
     });
 }
 
-/// The Hub's search found a canvas by its second chat, and Enter opens it from another canvas: that
-/// chat shows, though the canvas was left with the camera on the first one. It stayed there when the
-/// layout came after the messages.
 #[gpui::test]
 fn a_canvas_opened_at_a_chat_shows_it_wherever_its_camera_was(cx: &mut TestAppContext) {
     let (wb, cx) = open_two(false, cx);

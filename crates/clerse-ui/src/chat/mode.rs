@@ -1,21 +1,17 @@
-//! The permission-mode pill of a chat or branch window (ADR 0023, artifact `.pmode`): which word,
-//! tone and tooltip each mode gets, and what a click changes it to. The daemon owns the stored mode
-//! (`chat.set_mode`); nothing here keeps state.
+//! The permission-mode pill of a chat or branch window (ADR 0023). The daemon owns the stored mode
+//! (`chat.set_mode`).
 
 use clerse_protocol::{Account, AccountId, Driver, PermissionMode};
 use clerse_theme::components::{ModePill, PillTone};
 
-/// What the account of a chat makes of the modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Modes {
     pub driver: Driver,
-    /// It has Bypass.
     pub bypass: bool,
     /// Its login has no Auto: a chat in it runs in the CLI's asking mode (`Account::auto_asks`).
     pub asks: bool,
     /// The chat's Bypass is for another CLI: the next turn runs in Auto.
     pub not_its_bypass: bool,
-    /// A reply runs in the chat.
     pub runs: Option<Runs>,
 }
 
@@ -24,12 +20,10 @@ pub struct Modes {
 pub struct Runs {
     pub mode: PermissionMode,
     pub driver: Driver,
-    /// [`Modes::asks`] of its account.
     pub asks: bool,
 }
 
 impl Modes {
-    /// Those of a login of `driver` that lacks nothing.
     pub fn all(driver: Driver) -> Self {
         Self {
             driver,
@@ -52,7 +46,6 @@ impl Modes {
         })
     }
 
-    /// The word for the next message in a chat that is in `mode`.
     fn next_word(&self, mode: PermissionMode) -> &'static str {
         let mode = match self.not_its_bypass {
             true => PermissionMode::Auto,
@@ -61,8 +54,6 @@ impl Modes {
         words(mode, self.driver, self.asks).0
     }
 
-    /// What the box says of the next message in a chat that is in `mode`, when a reply runs in
-    /// another one: the pill says that one's.
     pub fn next_differs(&self, mode: PermissionMode) -> Option<String> {
         let runs = self.runs?;
         let next = self.next_word(mode);
@@ -71,8 +62,6 @@ impl Modes {
     }
 }
 
-/// The mode a click on the pill asks for; `bypass`: the chat's account has it. `None`: nothing to
-/// change to.
 pub fn next(mode: PermissionMode, bypass: bool) -> Option<PermissionMode> {
     match mode {
         PermissionMode::Auto => bypass.then_some(PermissionMode::Bypass),
@@ -80,10 +69,8 @@ pub fn next(mode: PermissionMode, bypass: bool) -> Option<PermissionMode> {
     }
 }
 
-/// The pill of a chat that is in `mode`: lowercase word, the quiet tone for auto, the brick look for
-/// bypass (approvals off), and the artifact's tooltip style. `of`: the chat's account, as auto is
-/// another thing with each CLI (ADR 0029). While a reply runs it is that one's mode; the next
-/// message's stands in the tooltip and in the box. Without Bypass it says why a click does nothing.
+/// `of`: the chat's account, as Auto is another thing with each CLI (ADR 0029). While a reply runs
+/// it is that one's mode; the next message's stands in the tooltip and in the box.
 pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
     let mode_next = match of.not_its_bypass {
         true => PermissionMode::Auto,
@@ -109,8 +96,6 @@ pub fn pill(mode: PermissionMode, of: Modes) -> ModePill {
     }
 }
 
-/// The word, the tone and the meaning of `mode` with an account of `driver`; `asks`:
-/// [`Modes::asks`].
 fn words(
     mode: PermissionMode,
     driver: Driver,
@@ -191,7 +176,6 @@ mod tests {
         assert!(bypass.tip.starts_with("bypass: no permission prompts"));
     }
 
-    /// The word is the mode the CLI really runs in, not the one that was wished for.
     #[test]
     fn a_login_without_auto_says_ask() {
         let mut agy = crate::fixtures::account(3, "Antigravity");

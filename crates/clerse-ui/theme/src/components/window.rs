@@ -1,5 +1,3 @@
-//! Windows: the folder-tab window frame, its controls and scrollbar.
-
 use super::window_head::{Acts, Buttons, Does, Head};
 use super::*;
 use crate::icons::{Icon, icon};
@@ -10,31 +8,24 @@ use gpui::{
 };
 use std::rc::Rc;
 
-/// How a window's head is drawn: its tab's height and its controls.
 #[derive(Clone, Copy)]
 pub(super) struct HeadLook {
     pub tab: f32,
     pub pad_left: f32,
-    /// Size of a control's glyph, the room between two, and from the last to the window's edge.
     pub glyph: f32,
     pub gap: f32,
     right: f32,
-    /// What the two usual glyphs take of the head, with a little air.
     keep: f32,
-    /// The controls' colour.
     pub ink: u32,
-    /// Padding and corner radius of each control's hover box (0: a bare glyph), and the room
-    /// under the controls to the head's bottom (0: centred in the head).
+    /// Padding and corner radius of each control's hover box, and the room under the controls (0:
+    /// centred in the head).
     btn_pad: f32,
     btn_radius: f32,
     bottom: f32,
-    /// Each control sits in a hover box of this size (a View card's buttons).
     hit: Option<f32>,
 }
 
 impl HeadLook {
-    /// Selected window: 14 px glyphs, centres 28 apart; other windows 11 px, 21 apart (canvas-1).
-    /// A tile's head is the same selected or not (UX page `.insec .cwin-ctl`).
     pub(super) fn of(selected: bool, tile: bool) -> Self {
         match (tile, selected) {
             (true, _) => HeadLook {
@@ -79,11 +70,6 @@ impl HeadLook {
         }
     }
 
-    /// A chat's or branch's head (UX page `.play .ctab`, `.cwin-ctl`): a 50 px tab selected or
-    /// not, title 20 px in, 11 px gaps; 13 px glyphs in 4 px hover boxes, 14 apart, 12 px from
-    /// the right edge and 11 px above the body. Tiled (`.insec`): the 26 px tab, controls 12
-    /// apart, 8 px in and 4 px up. The tile's tab ends 20 px before them (`.cwin-head` gap 12,
-    /// `.cwin-ctl` padding 8).
     pub(super) fn thread(tile: bool) -> Self {
         let (tab, pad_left, gap, right, bottom, keep) = if tile {
             (TILE_TAB, 14., 12., 8., 4., 82.)
@@ -105,7 +91,6 @@ impl HeadLook {
         }
     }
 
-    /// A View card's head (UX `.tview .vhead`): 26 px buttons, 2 px apart, 8 px from the edge.
     pub(super) fn card() -> Self {
         HeadLook {
             tab: VIEW_CARD_TAB_H,
@@ -122,7 +107,6 @@ impl HeadLook {
         }
     }
 
-    /// The controls of a chat that is not the selected one are clay (see `CLAY_INK`).
     pub(super) fn clay(mut self, on: bool) -> Self {
         if on {
             self.ink = CLAY_CONTROL;
@@ -131,8 +115,6 @@ impl HeadLook {
     }
 }
 
-/// The tooltips of a window head's fold and expand buttons: a chat or branch folds ("Fold",
-/// `#win-min`, `.bw-fold`; folded "Unfold") and a View card minimises to its tab (`.tv-min`).
 pub(super) const fn fold_expand_tips(view: bool, folded: bool) -> (&'static str, &'static str) {
     match (view, folded) {
         (true, _) => ("Minimise to its tab", "Expand"),
@@ -141,7 +123,6 @@ pub(super) const fn fold_expand_tips(view: bool, folded: bool) -> (&'static str,
     }
 }
 
-/// The close control's tooltip: x closes a chat (`.ccls`) or a View (`.tv-x`).
 pub(super) const fn close_tip(view: bool) -> &'static str {
     if view {
         "Close this View (u undoes)"
@@ -150,19 +131,15 @@ pub(super) const fn close_tip(view: bool) -> &'static str {
     }
 }
 
-/// Which of a head's two buttons are drawn and what each says on hover.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct HeadButtons {
     pub fold: bool,
-    /// It is folded: a square stands in the dash's place.
     pub folded: bool,
     pub arrows: bool,
     pub tips: (&'static str, &'static str),
 }
 
-/// Window controls (`-` and the maximise glyph) at the right end of the tab row, after `lead` (a
-/// chat's mode pill, artifact `.cwin-ctl`). `shown`: the `-` and the arrows; an expanded window
-/// does not fold (artifact `.cwin.maxed #win-min`), a loose View card has neither (UX `.vcard`).
+/// `lead`: a chat's mode pill. `shown`: the `-` and the arrows.
 pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
     lead: Option<AnyElement>,
     height: f32,
@@ -188,7 +165,6 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         ..
     } = look;
     let btn = |i: Icon, name: &'static str, tip: &'static str, h: Option<F>| -> AnyElement {
-        // A card's dash is a pixel smaller than its other glyphs (`.tv-min svg`).
         let size = if hit.is_some() && i == Icon::Minus {
             isz - 1.
         } else {
@@ -227,9 +203,6 @@ pub(super) fn controls<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
         .children(arrows.then(|| btn(Icon::Maximize2, "win-max", max_tip, max)))
 }
 
-/// One control's box: a View card button's rounded hover box (`hit`), a chat's padded rounded
-/// box that fills on hover (UX page `.cwin-ctl button { padding: 4px; border-radius: 5px }`,
-/// `look.btn_pad`), or the bare glyph.
 pub(super) fn ctl_box(look: HeadLook) -> Div {
     if let Some(size) = look.hit {
         return div()
@@ -249,15 +222,13 @@ pub(super) fn ctl_box(look: HeadLook) -> Div {
         .hover(|s| s.bg(color(WIN_CTL_HOVER)))
 }
 
-/// A tab control keeps its press: the window under it would select on it, and a selected tab
-/// draws its controls bigger and elsewhere, so the release would miss and the first click do
-/// nothing (Verify A, B). The control acts on its click without selecting the window.
+/// A window selects on a press, and a selected one draws its controls elsewhere: the release would
+/// miss them.
 pub(super) fn keep_press(_: &gpui::MouseDownEvent, _: &mut Window, cx: &mut App) {
     cx.stop_propagation();
 }
 
-/// Window: tab on the top-left, body below with radius 0 / 12 / 12 / 12, a 2 px border and a
-/// 14 px scroll fade at both ends (messages fade out under the top one). Fill the parent; children are the body content.
+/// Fill the parent; children are the body content.
 #[derive(IntoElement)]
 pub struct WindowFrame {
     id: Option<ElementId>,
@@ -270,29 +241,25 @@ pub struct WindowFrame {
     show_controls: bool,
     on_min: Option<ClickHandler>,
     on_max: Option<ClickHandler>,
-    /// A third control after maximise: close a chat (x) or delete a branch (bin).
+    /// Close a chat (x) or delete a branch (bin).
     on_close: Option<(Icon, ClickHandler)>,
-    /// The chips before the mode pill, for the window's agents and shells.
     side_chips: Vec<(SideChip, RingHandler)>,
-    /// An arrow before the other controls, to the window this one belongs to (tooltip, click).
+    /// An arrow to the window this one belongs to (tooltip, click).
     on_owner: Option<(SharedString, ClickHandler)>,
-    /// What the dash and the x say, when it is not what a chat's or a card's say.
     head_tips: Option<(&'static str, &'static str)>,
-    /// A chat's permission-mode pill before the glyphs, and what its click does.
     mode_pill: Option<(ModePill, RingHandler)>,
-    /// A View's chain: lit when linked; click toggles, hover previews.
+    /// A View's chain, and whether it is linked.
     chain: Option<bool>,
     on_tab: Option<ClickHandler>,
     on_head_down: Option<DownHandler>,
     on_tab_down: Option<DownHandler>,
     on_title_dbl: Option<ClickHandler>,
-    /// A branch's chip in its tab: the message it forks (tooltip text, click).
+    /// The message this branch forks (tooltip, click).
     on_from: Option<(SharedString, ClickHandler)>,
-    /// What stands there once that message is gone (label, tooltip text).
+    /// What stands there once that message is gone (label, tooltip).
     cut_from: Option<(SharedString, SharedString)>,
     label_opacity: f32,
     title_field: Option<NameField>,
-    /// A row of tabs in place of the folder tab.
     tab_row: Option<TabRow>,
     scroll: Option<(f32, f32)>,
     floating_scroll_v: Option<AnyElement>,
@@ -300,27 +267,24 @@ pub struct WindowFrame {
     viewer: bool,
     picked: bool,
     tile: bool,
-    /// The body's fill, when it is not a chat's.
     fill: Option<u32>,
-    /// Folded to its head and a strip of its body.
     folded: bool,
-    /// In full screen: no fold control, the canvas colour behind the head row, a deep shadow.
     expanded: bool,
-    /// A View card opened from the window that is selected: a quiet brick head.
+    /// A View card opened from the selected window.
     own: bool,
-    /// Nothing to minimise it to: no `-`.
+    /// It cannot be minimised.
     fixed: bool,
-    /// A loose View card: its chain and x only.
+    /// A View card loose on the canvas: its chain and x only.
     loose: bool,
-    /// A View card tiled inside a Views window: its chain and minimise (`-`) only.
+    /// A View card tiled inside a Views window: its chain and `-` only.
     tiled_view: bool,
-    /// A window of a chat that is not the selected one (see `CLAY_INK`).
+    /// A window of a chat that is not the selected one.
     clay: bool,
-    /// Waits for the user without a pill on its tab (a tile's): the frame still lights.
+    /// It waits for the user, also without a waiting pill on its tab.
     waiting: bool,
-    /// How strongly it is lit after a jump to it (0: not).
+    /// 0..1, after a jump to it.
     lit: f32,
-    /// How strongly its body shows while that comes in.
+    /// 0..1, while the body comes in.
     body_in: f32,
     children: Vec<AnyElement>,
 }
@@ -374,83 +338,70 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
 }
 
 impl WindowFrame {
-    /// The window waits for the user (lights its frame) even with no waiting pill on its tab.
     pub fn waiting(mut self, on: bool) -> Self {
         self.waiting = on;
         self
     }
-    /// Recoloured to clay: the window belongs to a chat that is not the selected one.
     pub fn clay(mut self, on: bool) -> Self {
         self.clay = on;
         self
     }
-    /// A View card loose on the canvas (UX `.vcard`): no minimise and no maximise, only its
-    /// chain and x.
+    /// A View card loose on the canvas: its chain and x only.
     pub fn loose(mut self, on: bool) -> Self {
         self.loose = on;
         self
     }
 
-    /// A View card tiled inside a Views window (UX `.insec`): chain and minimise only (no expand
-    /// icon or close x; double-click on the head still fills the Views window).
+    /// A View card tiled inside a Views window: its chain and `-` only.
     pub fn tiled_view(mut self, on: bool) -> Self {
         self.tiled_view = on;
         self
     }
-    /// The View look: grey header tab, strip-grey frame fill, code-dark content.
     pub fn viewer(mut self) -> Self {
         self.viewer = true;
         self
     }
-    /// The selected View (the one clicked last): its tab a step lighter.
+    /// The View clicked last.
     pub fn picked(mut self, on: bool) -> Self {
         self.picked = on;
         self
     }
-    /// A window tiled in a section: a low tab stretched up to the controls.
     pub fn tile(mut self, on: bool) -> Self {
         self.tile = on;
         self
     }
-    /// The body's fill instead of a chat's [`WINDOW`] (a token colour).
     pub fn fill(mut self, c: u32) -> Self {
         self.fill = Some(c);
         self
     }
-    /// Folded to its head and a strip of its body (UX page `.cwin.min`); its dash is a square.
     pub fn folded(mut self, on: bool) -> Self {
         self.folded = on;
         self
     }
-    /// A chat window in full screen (artifact `.cwin.maxed`, index.html 416-417): its fold
-    /// control goes away, the canvas colour fills behind its head row so nothing shows through
-    /// beside the tab, and it casts a deep shadow over what it covers.
     pub fn expanded(mut self, on: bool) -> Self {
         self.expanded = on;
         self
     }
-    /// A View card opened from the window that is selected now (UX `.tview.own`).
+    /// A View card opened from the selected window.
     pub fn own(mut self, on: bool) -> Self {
         self.own = on;
         self
     }
-    /// It cannot be minimised (the empty project's "New chat"): no `-`.
+    /// It cannot be minimised.
     pub fn fixed(mut self, on: bool) -> Self {
         self.fixed = on;
         self
     }
-    /// A View's chain before the close x, lit while `linked`. It lights under the pointer and
-    /// does nothing else: linking from it is off.
+    /// A View's chain before the close x, lit while `linked`.
     pub fn chain(mut self, linked: bool) -> Self {
         self.chain = Some(linked);
         self
     }
-    /// Scope for the control handlers; required for `on_minimize` / `on_maximize` to be attached.
+    /// The scope of the control handlers: without it none is attached.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
         self
     }
-    /// Kind icon before the title (diff, terminal, PDF); chats have none.
     pub fn icon(mut self, i: Icon) -> Self {
         self.lead = TabLead::Icon(i);
         self
@@ -459,12 +410,11 @@ impl WindowFrame {
         self.meta = Some(m.into());
         self
     }
-    /// Draw the meta word as a status pill (a chat that is live, waiting, failed or stopped).
     pub fn pill(mut self, p: Pill) -> Self {
         self.pill = Some(p);
         self
     }
-    /// A running turn's time so far ("12s"), drawn after the status.
+    /// A running turn's time so far.
     pub fn time(mut self, t: impl Into<SharedString>) -> Self {
         self.time = Some(t.into());
         self
@@ -481,7 +431,7 @@ impl WindowFrame {
         self.on_max = Some(Rc::new(f));
         self
     }
-    /// The permission-mode pill before the controls (a chat's or branch's window). Needs `id`.
+    /// Needs `id`.
     pub fn mode_pill(
         mut self,
         pill: ModePill,
@@ -490,13 +440,12 @@ impl WindowFrame {
         self.mode_pill = Some((pill, Rc::new(on_click)));
         self
     }
-    /// Chips before the mode pill (as wide as their words: they are never cut). Needs `id`.
+    /// Needs `id`.
     pub fn side_chips(mut self, chips: Vec<(SideChip, RingHandler)>) -> Self {
         self.side_chips = chips;
         self
     }
-    /// An arrow before the other controls: a click shows the window this one belongs to. Needs
-    /// `id`.
+    /// A click shows the window this one belongs to. Needs `id`.
     pub fn on_owner(
         mut self,
         tip: impl Into<SharedString>,
@@ -505,12 +454,11 @@ impl WindowFrame {
         self.on_owner = Some((tip.into(), Rc::new(f)));
         self
     }
-    /// The tooltips of the dash and of the close control.
     pub fn head_tips(mut self, dash: &'static str, close: &'static str) -> Self {
         self.head_tips = Some((dash, close));
         self
     }
-    /// A third control, `i` (x = close a chat, bin = delete a branch). Needs `id`.
+    /// A third control, `i`: x closes a chat, a bin deletes a branch. Needs `id`.
     pub fn on_close(
         mut self,
         i: Icon,
@@ -519,7 +467,7 @@ impl WindowFrame {
         self.on_close = Some((i, Rc::new(f)));
         self
     }
-    /// A click on the tab (double clicks too: see `ClickEvent::click_count`). Needs `id`.
+    /// Double clicks too: see `ClickEvent::click_count`. Needs `id`.
     pub fn on_tab_click(
         mut self,
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -527,8 +475,7 @@ impl WindowFrame {
         self.on_tab = Some(Rc::new(f));
         self
     }
-    /// A double click on the title text (not the rest of the tab; it is not passed on to
-    /// `on_tab_click`). Needs `id`.
+    /// On the title's text alone; not passed on to `on_tab_click`. Needs `id`.
     pub fn on_title_double_click(
         mut self,
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -536,8 +483,7 @@ impl WindowFrame {
         self.on_title_dbl = Some(Rc::new(f));
         self
     }
-    /// The branch point chip after the tab's label: an arrow up and left; a click goes to the
-    /// message this branch forks. `tip` is its tooltip ("Show the message this branch forks"). Needs `id`.
+    /// A click goes to the message this branch forks. Needs `id`.
     pub fn branch_point(
         mut self,
         tip: impl Into<SharedString>,
@@ -546,8 +492,7 @@ impl WindowFrame {
         self.on_from = Some((tip.into(), Rc::new(f)));
         self
     }
-    /// In the place of [`WindowFrame::branch_point`] when the message is gone: `label` says what
-    /// the branch was forked from, `tip` why there is nothing to go to. Needs `id`.
+    /// In the place of [`WindowFrame::branch_point`] when the message is gone. Needs `id`.
     pub fn cut_from(
         mut self,
         label: impl Into<SharedString>,
@@ -556,30 +501,25 @@ impl WindowFrame {
         self.cut_from = Some((label.into(), tip.into()));
         self
     }
-    /// How strongly [`WindowFrame::branch_point`] or [`WindowFrame::cut_from`] shows, while one
-    /// takes the other's place.
+    /// Of [`WindowFrame::branch_point`] or [`WindowFrame::cut_from`], while one takes the other's
+    /// place.
     pub fn label_opacity(mut self, o: f32) -> Self {
         self.label_opacity = o;
         self
     }
-    /// Edit the name in the tab: `field` in place of all the tab shows, its text where the name
-    /// starts. It ends before the tab's slope (the tab's own right padding).
+    /// `field` in place of all the tab shows.
     pub fn title_field(mut self, field: NameField) -> Self {
         self.title_field = Some(field);
         self
     }
-    /// The head is `row` instead of the folder tab and its title: a tab for each thing the window
-    /// can show. The row takes every press on the head's free part itself
-    /// ([`TabRowHit::Hold`]), so [`WindowFrame::on_head_down`] is not used. For a tile, whose
-    /// head is as high as the row.
+    /// `row` instead of the folder tab. It takes every press on the head's free part itself
+    /// ([`TabRowHit::Hold`]): [`WindowFrame::on_head_down`] is not used.
     pub fn tab_row(mut self, row: TabRow) -> Self {
         self.tab_row = Some(row);
         self
     }
-    /// A left press on the head (a window drag starts here): the row along the window's top,
-    /// the tab and the free space after it up to the controls (artifact `.cwin-head`, a flex
-    /// row the width of the window). It shows the grab cursor (`HitZone::Head`). The controls
-    /// and the title field keep their own presses, so they never start a drag. Needs `id`.
+    /// A left press on the head: the tab and the free space after it, not the controls or the title
+    /// field. Needs `id`.
     pub fn on_head_down(
         mut self,
         f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -587,9 +527,7 @@ impl WindowFrame {
         self.on_head_down = Some(Rc::new(f));
         self
     }
-    /// A left press on the tab itself (needs [`WindowFrame::on_head_down`] too): the handler
-    /// takes it instead of the head's, so the tab and the rest of the head can do different
-    /// things (a chat's tab moves it in its section, the rest of the head moves the section).
+    /// Takes a left press on the tab instead of [`WindowFrame::on_head_down`], which it needs.
     pub fn on_tab_down(
         mut self,
         f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
@@ -597,32 +535,27 @@ impl WindowFrame {
         self.on_tab_down = Some(Rc::new(f));
         self
     }
-    /// Show a floating pill scrollbar outside the window's right edge: `top` and `height` as
-    /// fractions (0..1) of the track (C38).
+    /// `top` and `height`: fractions (0..1) of the track.
     pub fn scrolled(mut self, top: f32, height: f32) -> Self {
         self.scroll = Some((top, height));
         self
     }
-    /// Attach an interactive vertical floating pill scrollbar outside the window's right edge
-    /// (C38): a [`FloatingScrollbar`], or an element over the whole window that puts the pills of
-    /// both edges there. It is drawn after the content.
+    /// A [`FloatingScrollbar`], or an element over the whole window that puts the pills of both
+    /// edges there.
     pub fn floating_scroll_v(mut self, bar: impl IntoElement) -> Self {
         self.floating_scroll_v = Some(bar.into_any_element());
         self
     }
-    /// The body at `strength` (0..1), on its way in (UX `tfSwap`).
     pub fn body_in(mut self, strength: f32) -> Self {
         self.body_in = strength;
         self
     }
-    /// Light the window at `strength` (0..1) after a jump to it: a View card's line and
-    /// ring (UX `bFlashM`), else a branch window's brick ring (`bFlash` / `bFlashW`).
+    /// `strength`: 0..1, after a jump to it.
     pub fn lit(mut self, strength: f32) -> Self {
         self.lit = strength;
         self
     }
 
-    /// Attach an interactive horizontal floating pill scrollbar outside the window's bottom edge (C38).
     pub fn floating_scroll_h(mut self, bar: impl IntoElement) -> Self {
         self.floating_scroll_h = Some(bar.into_any_element());
         self
@@ -635,7 +568,6 @@ impl ParentElement for WindowFrame {
     }
 }
 
-/// Soft dark drop shadow under an open window (not a glow): darkens the canvas just below it.
 pub fn window_shadow() -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(WINDOW_SHADOW_A),
@@ -645,9 +577,7 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
-/// The shadow under a window body on the canvas, scaled with the canvas zoom `k` (design px per
-/// px) like the rest of the window: artifact `.cwin-body`, `0 10px 28px rgba(0, 0, 0, .45)` in
-/// world px. `window_shadow` stays for chrome that does not zoom (sheet, popovers).
+/// `k`: the canvas zoom. [`window_shadow`] is for chrome that does not zoom.
 pub fn body_shadow(k: f32) -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(WINDOW_SHADOW_A),
@@ -657,7 +587,6 @@ pub fn body_shadow(k: f32) -> Vec<gpui::BoxShadow> {
     }]
 }
 
-/// The lower shadow of a folded chat's strip ([`FOLD_SHADOW_A`]), scaled like [`body_shadow`].
 fn fold_shadow(k: f32) -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(FOLD_SHADOW_A),
@@ -667,8 +596,6 @@ fn fold_shadow(k: f32) -> Vec<gpui::BoxShadow> {
     }]
 }
 
-/// The deep shadow of a window in full screen, over everything it covers (artifact `.cwin.maxed`:
-/// `0 18px 60px rgba(0, 0, 0, .55)`).
 pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(EXPANDED_SHADOW_A),
@@ -678,9 +605,7 @@ pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
-/// The top of a chat's message list (UX page `.cwin-bar` + `.cwin-msgs` mask): a 14 px band
-/// that never scrolls, then messages fading out over 28 px under it. `fill`: the body's colour.
-/// Lay it over the list, at the list's top.
+/// Lay it over the list, at the list's top. `fill`: the body's colour.
 pub fn list_fade(fill: u32) -> Div {
     let c = color(fill);
     let height = LIST_BAND + LIST_FADE;
@@ -697,9 +622,7 @@ pub fn list_fade(fill: u32) -> Div {
         ))
 }
 
-/// A window body at canvas zoom `k` (design px per px, the rem size / 16). Its 2 px border is in
-/// design px, so it thins with the zoom like the artifact's (`.cwin-body { border: 2px }` inside
-/// the zoomed world): at 60% it is 1.2 px, not a fixed 2 px.
+/// `k`: design px per px. The border is in design px too, so it thins with the zoom.
 pub(super) fn window_body(fill: u32, k: f32) -> Div {
     let mut d = div();
     d.style().border_widths = gpui::EdgesRefinement {
@@ -730,10 +653,7 @@ impl RenderOnce for WindowFrame {
             HeadLook::thread(full_tab).clay(self.clay)
         };
         let th = look.tab;
-        // A chat that waits for the user lights its whole frame, not just the pill.
         let waiting = self.waiting || self.pill == Some(Pill::Waiting);
-        // No fades over the whole body: a chat's message list fades under its own top band
-        // ([`list_fade`]), and View cards have none (UX page `.cwin-msgs` mask only).
         let fill = (self.fill).unwrap_or(if card { VIEWER_SURFACE } else { WINDOW });
         let body = window_body(fill, k)
             .when(self.clay && !card, |d| d.border_color(color(CLAY_HAIRLINE)))
@@ -830,7 +750,6 @@ impl RenderOnce for WindowFrame {
                 + if has_link { WIN_CLOSE_SLOT } else { 0. }
         };
         let head = if let Some(row) = self.tab_row.take() {
-            // A folder tab's slope may run under the buttons; a row stops where they start.
             let shown = [fold, arrows, close.is_some(), has_link, has_owner];
             let n = shown.iter().filter(|&&b| b && self.show_controls).count() as f32;
             let keep = look.right + n * (look.glyph + 2. * look.btn_pad + look.gap) - look.gap;
@@ -860,7 +779,6 @@ impl RenderOnce for WindowFrame {
                 label_opacity: self.label_opacity,
                 acts,
             };
-            // From the left edge to the controls: the whole free head is the drag zone.
             div()
                 .absolute()
                 .top_0()
@@ -887,10 +805,6 @@ impl RenderOnce for WindowFrame {
             .flex()
             .flex_col()
             .children(flash_layers(self.lit, card, th))
-            // The tab before the body, as on the UX page (`.cwin-head` comes before `.cwin-body`):
-            // the body's top border runs along the tab's foot, and its shadow darkens the tab's
-            // lower part (part of the tab's own fill, `TabStyle::shade`: gpui orders a
-            // shadow by its box, so the body's own would stay under the tab).
             .child(head)
             .child(body)
             .children(ctl)
@@ -908,14 +822,9 @@ impl RenderOnce for WindowFrame {
     }
 }
 
-/// The corners of a lit card (UX page `.bflash:not(.bwin)`).
 const CARD_FLASH_RADIUS: f32 = 7.;
-/// How wide the ring around a lit branch's body is.
 const BODY_RING: f32 = 5.;
 
-/// What lies behind a lit window, at `strength`: a card's fill, seen beside its tab and through its
-/// body while that comes in, and round it a 2 px line on an 8 px ring; a branch's fill over its box, a 6 px ring outside it and a 5 px
-/// one around its body, which begins `tab` below its top.
 fn flash_layers(strength: f32, card: bool, tab: f32) -> Vec<Div> {
     if strength <= 0. {
         return vec![];
@@ -963,8 +872,6 @@ mod tests {
         assert_eq!(close_tip(true), "Close this View (u undoes)");
     }
 
-    /// Artifact `bFlashW`: the body's ring stands 5 px outside it on every side, square at the
-    /// corner under the tab. (As a shadow without blur it was never drawn.)
     #[test]
     fn a_lit_branch_has_a_ring_around_its_body() {
         use gpui::{AbsoluteLength, Styled};
@@ -982,8 +889,6 @@ mod tests {
         assert!(flash_layers(0., false, 42.).is_empty());
     }
 
-    /// Artifact `bFlashM`: `background: rgba(180, 71, 58, .3)` under the card, `box-shadow:
-    /// 0 0 0 2px #D0604F, 0 0 0 8px rgba(180, 71, 58, .28)` round it, the line over the ring.
     #[test]
     fn a_lit_card_has_a_line_and_a_ring_round_it() {
         use gpui::{AbsoluteLength, Styled};
@@ -1010,10 +915,6 @@ mod tests {
         );
     }
 
-    /// Artifact `.cwin-body` (index.html 368, measured in Chromium 2026-12-11): border 2 px,
-    /// radius 0 12 12 12 and shadow 0 10 28 rgba(0,0,0,.45), all in world px, so they zoom with
-    /// the canvas. The app drew a fixed 2 px border and an 8/20 px shadow at every zoom, and a
-    /// 14 px radius: at 60% the border was 2 px against the artifact's 1.2.
     #[test]
     fn window_body_geometry_zooms_like_the_artifact() {
         use gpui::{AbsoluteLength, Styled};

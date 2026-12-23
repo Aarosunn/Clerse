@@ -1,5 +1,3 @@
-//! What Codex says of a thread, told as the events of a reply: text, calls, asks, the turn's end.
-
 use super::super::asks::OurCall;
 use super::super::connection::Error;
 use super::super::images::Images;
@@ -18,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::time::sleep_until;
 
 impl CodexSession {
-    /// Takes in one thing: a reply, or a word of the thread. Cancel safe.
+    /// Cancel safe.
     pub(super) async fn read(&mut self) {
         let looks = self.can_look && !self.looking && !self.left.is_empty();
         let Some(thread) = &mut self.thread else {
@@ -28,7 +26,6 @@ impl CodexSession {
             // A turn's reply before what the turn says.
             biased;
             Some(done) = self.work.join_next() => {
-                // Err: only `kill` ends one early.
                 if let Ok(done) = done {
                     self.done(done);
                 }
@@ -41,7 +38,6 @@ impl CodexSession {
         }
     }
 
-    /// Tells the daemon what Codex did; `child`: the subagent that did it.
     fn tell(&mut self, event: Event, child: Option<&str>) {
         let event = match event {
             Event::Child { child_id, event } => return self.tell(*event, Some(&child_id)),
@@ -49,7 +45,7 @@ impl CodexSession {
             Event::AskGone(number) => {
                 let open = self.asks.iter().find(|(_, open)| open.number == number);
                 let Some((&id, _)) = open else {
-                    return; // it was answered
+                    return;
                 };
                 self.asks.remove(&id);
                 DriverEvent::AskGone(id)
@@ -86,7 +82,6 @@ impl CodexSession {
             Event::ToolOutput { id, text } => DriverEvent::ToolOutput { id, text },
             Event::ToolEnd(tool) => {
                 self.our_calls.retain(|c| c.id != tool.id);
-                // Of a question that waits for the next message it is empty, and stays so.
                 let (output, is_error) = tool.result();
                 DriverEvent::ToolEnd(ToolEnd {
                     stopped: tool.stopped(),
@@ -123,14 +118,13 @@ impl CodexSession {
                 return self.turn_end(end, tokens.map(usage).unwrap_or_default());
             }
             Event::Plan(steps) => DriverEvent::Plan(steps.into_iter().map(step).collect()),
-            // Codex has no modes and commands to tell.
             Event::Context { max: None, .. } | Event::Mode(_) | Event::Commands(_) => return,
         };
         self.ready.push_back(event);
     }
 
-    /// Codex may do something else from now on than the user picked. The chat never shows that as a
-    /// mode of its own: its turn ends here, and the next message opens another thread.
+    /// The chat never shows that as a mode of its own: its turn ends here, and the next message
+    /// opens another thread (ADR 0029).
     fn other_rights(&mut self, differs: &[String]) {
         let message = format!("Codex changed this chat's rights: {}", differs.join("; "));
         if matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
@@ -163,9 +157,9 @@ impl CodexSession {
             return self.reply(id, Answer::Deny, None, false);
         }
         if self.stopping {
-            return; // refused at the turn's end
+            return;
         }
-        // A subagent of Codex has no use of our tools: only the reply starts agents.
+        // Only the reply starts agents, so a subagent of Codex has no use of our tools.
         let own = child.is_none() && self.agent_tools.is_some();
         let ours = match &ask.what {
             AskKind::Server { server, .. } => own && server == agent_tools::SERVER,
@@ -185,8 +179,7 @@ impl CodexSession {
     }
 
     fn tool_start(&mut self, tool: translate::ToolStart) {
-        // Ours: an agent that starts with it is the daemon's, not one of Codex. A thread without them
-        // can have a server of the user's with that name.
+        // A thread without our tools can have a server of the user's with that name.
         let ours = (self.agent_tools.as_ref()).and_then(|_| {
             tool.name
                 .strip_prefix(agent_tools::SERVER)?
@@ -220,12 +213,12 @@ impl CodexSession {
 
     fn turn_end(&mut self, end: translate::TurnEnd, usage: Value) {
         if !matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
-            return; // of a turn nobody sent for, or one that was given up
+            return;
         }
         self.phase = Phase::Idle;
         self.images = Images::default();
         self.our_calls.clear();
-        // Codex takes back its own. These are of its subagents, which are over with it.
+        // Codex takes back its own. These are of its subagents.
         for ask in self.asks.keys().copied().collect::<Vec<_>>() {
             self.reply(ask, Answer::Deny, None, false);
         }
@@ -255,12 +248,8 @@ impl CodexSession {
         }));
     }
 
-    /// Tells Codex the answer to an ask. Nothing is sent for one that was answered or that Codex
-    /// took back.
-    ///
-    /// Codex waits until it hears something. So if it cannot take a yes, or may not get it, it is
-    /// told no: a yes is said once and never tried again.
-    ///
+    /// Codex waits until it hears something: if it cannot take a yes, it is told no. `words` follow
+    /// the answer as a message in the running turn.
     /// `words` follow the answer as a message in the running turn, if it still runs. `is_yes`: the user
     /// gave the answer. What Codex reads for one who is away ([`asks::away`]) is nobody's, and if it does
     /// not get there the question has timed out all the same.
@@ -277,7 +266,6 @@ impl CodexSession {
         let words = words.map(|text| {
             let turn = match &self.phase {
                 Phase::Running { turn_id } => turn_id.clone(),
-                // Codex refuses a message for a turn without a name.
                 Phase::Idle | Phase::Starting | Phase::Lost => String::new(),
             };
             let (connection, thread) = (self.connection.clone(), self.thread_id.clone());
@@ -303,7 +291,6 @@ impl CodexSession {
             let (told_no, why) = match said.await {
                 Ok(()) => return Done::Answered(None),
                 Err(Error::AskGone | Error::Closed(_)) => (false, None),
-                // The ask is still open.
                 Err(e) => match no.await {
                     Ok(()) => {
                         let what = if is_yes { "yes" } else { "answer" };
@@ -335,7 +322,7 @@ pub(super) fn agent_started(id: &str) -> DriverEvent {
     }))
 }
 
-/// Codex knows three states of a step. One we do not know is not said to be done.
+/// One that we do not know is not said to be done.
 pub(super) fn step(step: Step) -> PlanStep {
     let status = match step.status {
         Status::InProgress => TaskStatus::InProgress,

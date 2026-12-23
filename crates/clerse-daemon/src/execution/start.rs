@@ -1,6 +1,3 @@
-//! Starting a turn (`turn.send`, `turn.resend`, `turn.restore`): check the request, claim the
-//! window's slot, plan what the CLI is told, store the nodes, and launch the [`Turn`].
-
 use crate::data::store::{NewBranch, Step};
 use crate::drivers;
 use crate::drivers::Origin;
@@ -30,7 +27,7 @@ use plan::{DENY_NOTE, Plan, one_time_notes, plan, task_list_of};
 pub(crate) use plan::{root_of, setting_str, task_list_id};
 use store::{Stored, store};
 
-/// `not_found` for a node in a deleted branch: nothing grows there until it is restored.
+/// `not_found` for a node in a deleted branch.
 pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
     if app.store.is_hidden(id).map_err(internal)? {
         return Err(not_found(format!("node {id} is in a deleted branch")));
@@ -38,35 +35,30 @@ pub(crate) fn not_hidden(app: &App, id: NodeId) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// The most `global/max_concurrent_turns` can be set to.
 pub(crate) const MAX_TURNS: u64 = 12;
 const DEFAULT_TURNS: u64 = 10;
 
-/// The most agents that chats start themselves can run at once, and how many may unless
-/// `global/max_agents` says less (ADR 0031).
+/// The default too (ADR 0031).
 pub(crate) const MAX_AGENTS: u64 = 3;
 
-/// The mode of every agent that a chat starts, whatever that chat's own is, and never read from
-/// anywhere else (ADR 0031). An agent must not have more rights than its chat, and there is no mode
-/// below this one: if one comes, an agent gets the lower of the two.
+/// Whatever the chat's own mode is (ADR 0031).
 pub(crate) const AGENT_MODE: PermissionMode = PermissionMode::Auto;
 
-/// What an agent is told before its task. Not stored: the user sees the task.
+/// Not stored: the user sees the task.
 const AGENT_NOTE: &str = "You were started by another chat. Your last message is returned to it.";
 
-/// `global/max_agents`: 0 (no chat can start one) to [`MAX_AGENTS`], the default.
+/// `global/max_agents`; 0: no chat can start one.
 pub(crate) fn max_agents(app: &App) -> Result<usize, RpcError> {
     let set: Option<u64> = app.store.global("max_agents").map_err(internal)?;
     Ok(set.map_or(MAX_AGENTS, |n| n.min(MAX_AGENTS)) as usize)
 }
 
-/// `global/max_concurrent_turns`: 1 to [`MAX_TURNS`] (ADR 0008).
+/// `global/max_concurrent_turns` (ADR 0008).
 fn max_turns(app: &App) -> Result<usize, RpcError> {
     let set: Option<u64> = (app.store.global("max_concurrent_turns")).map_err(internal)?;
     Ok(set.unwrap_or(DEFAULT_TURNS).clamp(1, MAX_TURNS) as usize)
 }
 
-/// `turn.send`: validate, create the user + assistant nodes, start the turn in the background.
 pub fn start_turn(
     app: &Arc<App>,
     node_id: NodeId,
@@ -93,8 +85,8 @@ pub fn start_turn(
     begin_turn(app, asked)
 }
 
+/// A new branch in `mode` under `parent_id`.
 /// Start a turn as a brand-new window `branch` under `parent_id` (used by `aside.branch`'s
-/// re-ask fallback).
 pub(crate) fn start_branch_turn(
     app: &Arc<App>,
     parent_id: NodeId,
@@ -119,7 +111,7 @@ pub(crate) fn start_branch_turn(
     begin_turn(app, asked)
 }
 
-/// A turn from `node_id` that says how shell `shell` ended: `report` is ours, nobody wrote it.
+/// `report`, the daemon's own words, says how `shell` ended.
 pub(crate) fn start_shell_turn(
     app: &Arc<App>,
     node_id: NodeId,
@@ -140,8 +132,7 @@ pub(crate) fn start_shell_turn(
     begin_turn(app, asked)
 }
 
-/// `turn.resend`: ask the sent user node `node_id` again as a new sibling turn, which stands in
-/// its place in its window (ADR 0024).
+/// A new sibling that stands in the place of the sent message `node_id` (ADR 0024).
 pub fn resend_turn(
     app: &Arc<App>,
     node_id: NodeId,
@@ -168,8 +159,8 @@ pub fn resend_turn(
     begin_turn(app, asked)
 }
 
-/// `turn.restore`: put attempt `node_id` back in its message's place (ADR 0024), once the turn
-/// that runs in its window is stopped. Nothing runs after it.
+/// Puts attempt `node_id` back in its message's place (ADR 0024) once the turn that runs in its
+/// window is stopped.
 pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, RpcError> {
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
@@ -205,11 +196,8 @@ pub async fn restore_attempt(app: &Arc<App>, node_id: NodeId) -> Result<Node, Rp
     }
 }
 
-/// Why a cleared message is neither re-asked nor restored: Claude's session no longer has it, and
-/// the window's line starts after it.
 const BEFORE_CLEAR: &str = "that message is from before /clear: make a branch from it instead";
 
-/// Why `target` is not a node to send (or, `resend`, re-send) from; None when it is.
 fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
     if resend && target.content.woken {
         return Some(bad_request(
@@ -224,30 +212,28 @@ fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
     }
 }
 
-/// What a client asked for, checked as far as that goes without looking at the chat.
 struct Request {
     /// The assistant reply to go on from, or a draft; `resend`: the sent message to ask again.
     node_id: NodeId,
-    /// Missing only in a resend: then it is the original's text.
+    /// `None` only in a resend: the original's text.
     prompt: Option<String>,
     resend: bool,
+    /// The turn starts a branch in this mode.
     /// The turn starts this branch of its own, whatever follows `node_id`.
     new_window: Option<NewBranch>,
-    /// Nobody wrote the message: it says how this shell ended.
+    /// The message says how this shell ended; nobody wrote it.
     shell: Option<ShellId>,
-    /// In a resend without any: the original's.
+    /// None set in a resend: the original's.
     options: TurnOptions,
-    /// New ones, with their decoded sizes. A resend has the original's.
+    /// With their decoded sizes. A resend has the original's.
     attachments: Vec<(AttachmentInput, u64)>,
-    /// The client's request, for `NodeContent::send_id`.
     send_id: Option<u64>,
 }
 
-/// Every turn starts here. No node exists before all that can be refused has been: an error after
-/// that would leave one `streaming`.
+/// No node is stored before all that can be refused has been: it would stay `streaming`.
 fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
-    let (slot, epoch) = claim(app, &mut place, wrong)?; // any early return frees it
+    let (slot, epoch) = claim(app, &mut place, wrong)?;
     let mut plan = plan(app, &place, epoch, &asked)?;
     if let (Origin::Fork { .. }, Some(last)) = (&plan.origin, plan.last)
         && !drivers::copies_sessions(plan.setup.cli.driver)
@@ -263,25 +249,20 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     Ok(launch(app, place, plan, stored, slot))
 }
 
-/// Where in the tree a turn goes.
 struct Place {
-    /// The node the client named.
     target: Node,
     project: Project,
-    /// Root of its chat.
     root: NodeId,
-    /// The messages before the new one ([`crate::data::store::Store::context`]).
+    /// [`crate::data::store::Store::context`], without the new message.
     chain: Vec<Step>,
-    /// The window it goes on in, by its head; `None`: it starts one.
+    /// The head of the window it goes on in; `None`: it starts one.
     head: Option<NodeId>,
-    /// The new message takes `target`'s place.
     resend: bool,
     /// `target` is the message itself, not sent until now.
     is_draft: bool,
 }
 
 impl Place {
-    /// The node the new message comes after (a draft is there already).
     fn after(&self) -> Option<NodeId> {
         if self.resend {
             self.target.parent_id
@@ -291,8 +272,7 @@ impl Place {
     }
 }
 
-/// Also says why nothing can be sent there: [`claim`] refuses it, since "busy" is the answer that
-/// wins.
+/// Also why nothing can be sent there: [`claim`] says so, since "busy" wins.
 fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), RpcError> {
     let (node_id, resend) = (asked.node_id, asked.resend);
     let target = app
@@ -307,8 +287,7 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
         .get_project(target.project_id)
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
-    // A send in an archived canvas restores it, even one refused as busy; one from a node nothing
-    // can be sent from does not.
+    // A send in an archived canvas restores it, even one refused as busy.
     let wrong = wrong_target(&target, resend);
     if wrong.is_none() {
         crate::features::projects::restore_on_send(app, &project)?;
@@ -341,16 +320,15 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
     Ok((place, wrong))
 }
 
-/// One turn per window, a few windows at once (ADR 0008). Also the window's epoch, and what can
-/// only be refused once nothing else can change the window.
+/// One turn per window, a few windows at once (ADR 0008). What is read here nothing else can change
+/// until the slot is free.
 fn claim(
     app: &Arc<App>,
     place: &mut Place,
     wrong: Option<RpcError>,
 ) -> Result<(TurnSlot, u32), RpcError> {
     let (slot, epoch) = {
-        // With `chat.clear`: a clear either finishes before the epoch is read, or finds this window
-        // busy and refuses.
+        // A `chat.clear` is over before the epoch is read, or finds this window busy.
         let _clear_order = app.clear_changes();
         if wrong.is_none()
             && !place.resend
@@ -361,9 +339,9 @@ fn claim(
             place.head = None;
         }
         let slot = app.claim_turn(place.head, max_turns(app)?)?;
-        not_hidden(app, place.target.id)?; // `node.delete` finds the slot, or was first
+        not_hidden(app, place.target.id)?;
         if place.target.status == NodeStatus::Streaming {
-            // Its turn may have ended since `find` read it, and will not say so again.
+            // Its turn may have ended since `find` read it.
             let now = app.store.get_node(place.target.id).map_err(internal)?;
             place.target = now.ok_or_else(|| not_found("that reply is gone"))?;
         }
@@ -379,8 +357,7 @@ fn claim(
     }
     let target = &place.target;
     if place.head.is_some() {
-        // The turn goes on its window's line. (Read after the claim: `turn.restore` cannot move
-        // the line now.) A replaced attempt itself can be asked again.
+        // The turn goes on its window's line; a replaced attempt itself can be asked again.
         let path = (place.after())
             .map(|id| app.store.window_path(id))
             .transpose();

@@ -1,5 +1,3 @@
-//! Codex's per-file diffs as our [`PatchHunk`]s.
-
 use super::wire::{ChangeKind, FileChange, Shown};
 use crate::drivers::rpc::event::{AskedPatch, MAX_PATCH_BYTES};
 use clerse_protocol::{self as protocol, FilePatch, PatchHunk};
@@ -11,8 +9,6 @@ pub(super) fn file_patches(changes: &[FileChange]) -> Vec<FilePatch> {
         .collect()
 }
 
-/// `patch` for a client. It has no place for where a file is moved to, nor for "we cannot show the
-/// change": whoever asks the user about it says both beside it.
 pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
     FilePatch {
         path: patch.path,
@@ -76,10 +72,9 @@ fn whole_file(text: &str, sign: char) -> Vec<PatchHunk> {
     }]
 }
 
-/// The hunks of a one-file unified diff. The counts in each `@@` line say where a hunk ends, so a
-/// removed line `-- x` is never taken for a file header. Outside the hunks only what we know is left
-/// out: the file header, and Codex's "Moved to: ..." if it names the target `moved`. All hunks or
-/// none: half a patch would hide a change. Without a hunk, only a move is a change.
+/// The counts in each `@@` line say where a hunk ends, so a removed line `-- x` is never taken for
+/// a file header. All hunks or none: half a patch would hide a change. `moved`: the target, which
+/// Codex names once more as "Moved to: ...".
 fn unified(diff: &str, moved: Option<&str>) -> Option<Vec<PatchHunk>> {
     let mut hunks = Vec::new();
     let mut lines = diff.split('\n');
@@ -179,10 +174,8 @@ mod tests {
             "text",
             "",
             "\n",
-            // More than the hunk's counts say.
             "@@ -1 +1 @@\n-a\n+b\n+c",
             "@@ -1 +1 @@\n-a\n+b\n--- c",
-            // A move that the change itself does not name.
             "@@ -1 +1 @@\n-a\n+b\n\n\nMoved to: b.txt",
         ] {
             assert_eq!(unified(bad, None), None, "{bad:?}");

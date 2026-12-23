@@ -1,33 +1,25 @@
-//! Records of what may run: a chat's mode, the asks, their answers and the rules.
-
 use super::*;
 
-/// How tool approvals work for a chat or branch window (ADR 0023). A closed list on purpose:
-/// no client string ever reaches a CLI's flag, and `acceptEdits`, `dontAsk` and
-/// `--dangerously-skip-permissions` are never representable. `chat.set_mode` takes these two words
-/// only; where a client reads a mode, one it does not know (a newer daemon's) reads as `auto`,
-/// never as `bypass`.
+/// A closed list (ADR 0023): no client string reaches a CLI's flag. One that a client does not know (a
+/// newer daemon's) reads as `auto`, never as `bypass`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
-    /// The CLI approves safe actions itself; risky ones ask through the bridge. The default of
-    /// every new chat.
+    /// The CLI approves safe actions itself; risky ones ask through the bridge.
     #[default]
     Auto,
-    /// The CLI skips its permission prompts; a request it still sends goes through the bridge like
-    /// any other. Only from the user's pick for that window (`chat.set_mode`) or for the chat a
-    /// new branch was made from; an agent never gets it from its parent (ADR 0023).
+    /// The CLI skips its prompts; a request it still sends goes through the bridge like any other. Only
+    /// from the user's pick.
     Bypass,
 }
 
-/// Reads a mode; one this build does not know is the default, `auto`.
+/// One this build does not know is `auto`.
 pub(crate) fn mode_or_auto<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<PermissionMode, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
 }
 
-/// [`mode_or_auto`] for an optional mode.
 pub(super) fn some_mode<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Option<PermissionMode>, D::Error> {
@@ -35,7 +27,7 @@ pub(super) fn some_mode<'de, D: serde::Deserializer<'de>>(
     Ok(v.map(|v| serde_json::from_value(v).unwrap_or_default()))
 }
 
-/// Reads a list of modes, leaving out the ones this build does not know.
+/// Leaves out those this build does not know.
 pub(crate) fn known_modes<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<PermissionMode>, D::Error> {
@@ -45,15 +37,12 @@ pub(crate) fn known_modes<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-/// What happened to a tool's approval request.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionOutcome {
-    /// The CLI asked, nobody has answered.
     Pending,
-    /// `allow`, `allow_always`, or auto-allowed from "allow always" memory.
+    /// By the user or by an [`AllowRule`].
     Allowed,
-    /// `deny`.
     Denied,
     /// `defer`: for the CLI a deny, for the user "not now".
     Deferred,
@@ -69,9 +58,7 @@ pub enum PermissionOutcome {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ToolPermission {
     pub outcome: PermissionOutcome,
-    /// Unix ms (daemon clock): when the CLI asked.
     pub requested_at: i64,
-    /// Unix ms: when it was answered. `None` while pending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_at: Option<i64>,
     /// What the user wrote with a deny (`permission.respond`'s `message`).
@@ -83,12 +70,11 @@ pub struct ToolPermission {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Allow {
-    /// This one time (`allow`).
     Once,
-    /// This one time, or this tool from now on (`allow_always`).
+    /// This one time, or this tool from now on.
     Always,
-    /// Nothing: the CLI did not say clearly what it wants. Also how a value this build does not
-    /// know reads, and a missing one: never as more.
+    /// The CLI did not say clearly what it wants. A value this build does not know and a missing one read
+    /// like this too: never as more.
     #[default]
     #[serde(other)]
     No,
@@ -109,7 +95,6 @@ impl PermissionRequest {
 }
 
 impl Allow {
-    /// `true`: a client may offer `d`.
     pub fn takes(self, d: Decision) -> bool {
         match d {
             Decision::Allow => self != Self::No,
@@ -182,6 +167,7 @@ pub struct PermissionRequest {
     /// Unix ms (daemon clock): when the CLI asked. `None` in rows stored before the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_at: Option<i64>,
+    /// The daemon denies by itself after this.
     /// Unix ms: the daemon answers by itself after this. `None`: it waits for the user (a question,
     /// while `global/questions_wait` is on). [`Event::PermissionDeadline`](crate::Event) changes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,31 +175,26 @@ pub struct PermissionRequest {
     /// Unix ms: when the time to `deadline_ms` began, if not at `requested_at`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counts_from: Option<i64>,
-    /// The permission mode of the turn that asks.
     #[serde(default, deserialize_with = "mode_or_auto")]
     pub mode: PermissionMode,
 }
 
-/// `inbox.list` result: the Hub's "Waiting on you" across every chat, and what was decided.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Inbox {
+    /// Soonest deadline first.
     /// Still waiting, soonest deadline first, then those without one (the same list `events.subscribe` returns).
     pub pending: Vec<PermissionRequest>,
-    /// Answered or timed out since `since`, newest first.
+    /// Newest first.
     pub decided: Vec<DecidedPermission>,
 }
 
-/// A request that waited for the user and was answered or timed out (never an auto-allow or a
-/// request dropped because its turn ended). Who: `timed_out` = the deadline; otherwise the user.
+/// Never an auto-allow, or a request dropped because its turn ended.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct DecidedPermission {
-    /// What was asked (tool, input, chat node, workspace).
     pub request: PermissionRequest,
-    /// `allowed`, `denied` or `timed_out`.
     pub outcome: PermissionOutcome,
-    /// Display text ("allowed", "allowed always", "denied", "timed out").
+    /// To show.
     pub reason: String,
-    /// Unix ms.
     pub resolved_at: i64,
 }
 
@@ -222,8 +203,7 @@ pub struct DecidedPermission {
 pub enum Decision {
     Allow,
     Deny,
-    /// Allow, and auto-allow this tool in this project from now on: an [`AllowRule`], kept
-    /// until it is removed (ADR 0012).
+    /// An [`AllowRule`] from now on, kept until it is removed (ADR 0012).
     AllowAlways,
     /// Not now: the CLI is told to go on without it.
     Defer,
@@ -231,9 +211,8 @@ pub enum Decision {
 
 pub type AllowRuleId = i64;
 
-/// An "always allowed" tool (`allow_rule.*`): `permission.respond allow_always` made it, and
-/// every later request for `tool` in `project_id` is allowed without asking (never one whose
-/// [`Allow`] is less than `Always`). Kept across restarts until removed.
+/// Made by `allow_always`: every later request for `tool` in the project is allowed without asking, but
+/// not one whose [`Allow`] is less than `Always` (ADR 0012).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AllowRule {
     pub id: AllowRuleId,
@@ -241,10 +220,10 @@ pub struct AllowRule {
     /// The CLI the tool belongs to: the same name in another CLI is another tool.
     #[serde(default)]
     pub driver: Driver,
-    /// The whole tool, as the CLI names it ("Bash", "Edit", "mcp__x__y").
+    /// As the CLI names it.
     pub tool: String,
     #[serde(default, skip_serializing_if = "ToolKind::is_other")]
     pub kind: ToolKind,
-    /// Unix ms: when the answer was given.
+    /// When the answer was given.
     pub created_at: i64,
 }

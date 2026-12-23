@@ -1,10 +1,8 @@
-//! Drawing a window: the frame, its tab strip, and the Render impl.
-
 use super::*;
 use clerse_theme::motion::{self, Entry};
 
-/// The user clicked the permission-mode pill. Made here only, where the pill is drawn: the model takes
-/// a mode from nobody without it (`Model::pick_mode`), so nothing else can ask for Bypass.
+/// The user clicked the permission-mode pill. Made only where the pill is drawn: the model takes no
+/// mode without it (`Model::pick_mode`), so nothing else can ask for Bypass (ADR 0023).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PillClick(());
 
@@ -16,19 +14,12 @@ impl PillClick {
 }
 
 impl Render for ThreadWindow {
-    /// A window comes in once, the way its kind does ([`motion::Entry`]). A pinned file fades in
-    /// again when it folds or unfolds; a chat takes its new height at once and only its content
-    /// fades (UX page `.cwin.min`). Closing is instant. Going into or out of the focus stage fades the
-    /// windows outside it.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.cards_at.borrow_mut().clear();
         self.drawn_at.borrow_mut().clear();
         let now = clerse_theme::components::now_ms();
         let folded = self.win.folded;
         let entry = self.look().map_or(Entry::Card, |l| l.entry);
-        // A card's flash runs for as long as its class would; a branch's until it has faded. A card
-        // then comes in once more: on the page its opening animation, which the flash stood in for,
-        // plays again (`.tfloat`, `.bflash`).
         if self.lit.is_some_and(|_| self.lit_strength(now) <= 0.) {
             self.lit = None;
             if self.win.pane.is_none() {
@@ -72,7 +63,6 @@ impl Render for ThreadWindow {
 }
 
 impl ThreadWindow {
-    /// Bring the rows up to the window and what the workbench said of them.
     pub(super) fn refresh_rows(&mut self) {
         let mut rows = std::mem::take(&mut self.rows);
         let changed = rows.update(
@@ -97,8 +87,6 @@ impl ThreadWindow {
         }
     }
 
-    /// How strongly the window is drawn: faint outside the focus stage's window, half while its
-    /// chat is dragged by the tab.
     pub(super) fn rest_opacity(&self) -> f32 {
         match (self.win.dimmed, self.staged) {
             (false, _) => 1.,
@@ -107,8 +95,6 @@ impl ThreadWindow {
         }
     }
 
-    /// Light the window after a jump to it; a jump while it is lit starts over. A card asked for by
-    /// the line of its tool shows its content anew (UX page `openFloat`, `vwShow`).
     pub(crate) fn light(&mut self, hold_ms: u64) {
         let now = clerse_theme::components::now_ms();
         self.lit = Some((now, hold_ms));
@@ -117,7 +103,6 @@ impl ThreadWindow {
         }
     }
 
-    /// How strongly a card's body shows at `now`.
     pub(crate) fn body_in(&self, now: f64) -> f32 {
         match self.swapped {
             Some(at) if !motion::disabled() => motion::CARD_SWAP.at((now - at) as f32),
@@ -125,7 +110,6 @@ impl ThreadWindow {
         }
     }
 
-    /// How strongly the window is lit at `now`.
     pub(crate) fn lit_strength(&self, now: f64) -> f32 {
         match self.lit {
             None => 0.,
@@ -145,11 +129,9 @@ impl ThreadWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        // Rendered inside the canvas zoom scope; the window's own scale applies below.
         self.ensure_note(window, cx);
         self.ensure_about(cx);
         self.hold_picture(cx);
-        // First the clock: all below is drawn for this moment.
         self.step_mark();
         self.sync_new_chat_box(cx);
         self.composer_drawn = self.composer_view_drawn(cx);
@@ -173,20 +155,15 @@ impl ThreadWindow {
         if self.settled.is_none() {
             self.settled = Some(self.rows.ids().iter().copied().collect());
         }
-        // A streamed reply shows at a steady pace, so the window draws every frame until it has
-        // caught up and faded in (the deltas themselves come in lumps).
         if self.step_reveals() && !self.win.folded {
             window.request_animation_frame();
         }
-        // A change played out before it shows (`hold`): draw every frame. Its end is timed from
-        // when it started (`arm_hold`, called by the workbench), not from here.
+        // Its end is timed from when it started (`arm_hold`), not from here.
         if self.holding() {
             window.request_animation_frame();
         }
 
         self.follow_tail |= self.at_tail.take();
-        // Follow the tail: applied during this frame's layout, so no frame lags behind.
-        // To a card's start the list scrolls itself (`thread_list`).
         if self.follow_tail && self.first_card().is_none() {
             self.scroll.scroll_to_bottom();
         }
@@ -221,9 +198,8 @@ impl ThreadWindow {
                     },
                 ))
             })
-            // Wheel over a window scrolls only its body: the scroll div does not stop
-            // propagation (gpui div.rs:2417), so stop it here, above the body. The body has
-            // already scrolled (bubble phase), so back at the bottom re-arms follow-tail.
+            // gpui's scroll `div` does not stop propagation (`paint_scroll_listener`), and has
+            // scrolled by now.
             .on_scroll_wheel(cx.listener(|t, _, _, cx| {
                 if t.carried {
                     return;
@@ -233,7 +209,6 @@ impl ThreadWindow {
             }))
             .on_mouse_down(MouseButton::Left, self.emit_down(WinEvent::Select(id)));
 
-        // The window's content scale nests inside the canvas zoom (rem override).
         let win_scale = self.win.scale;
         let scaled = move |e: AnyElement| -> AnyElement {
             if win_scale == 1. {
@@ -249,7 +224,6 @@ impl ThreadWindow {
         };
         let w = &self.win;
         if w.folded && look.is_none() {
-            // A minimised pinned file: its tab and restore; the tab restores too.
             let word = tab_meta(w).unwrap_or_default();
             let row = ui::minimised_view(
                 lead(w),
@@ -267,7 +241,6 @@ impl ThreadWindow {
         }
         let w = &self.win;
         let body = if w.folded {
-            // The strip: what stands in it fades out at the height it had, then is not drawn.
             let head = rect.h / win_scale - FOLD_STRIP;
             let content = (shows > 0.).then(|| {
                 div()
@@ -309,11 +282,8 @@ impl ThreadWindow {
             };
             let mut tabs: Vec<StackTab> = self.stack_back.iter().map(|b| tab(b)).collect();
             tabs.push(tab(w));
-            // Tab i selects that member; the front's controls park it / focus it.
             let ids: Vec<WinId> = self.stack_back.iter().map(|b| b.id).chain([id]).collect();
             let on = self.on_event.clone();
-            // The stack's front body is absolutely placed without a bottom, so give its content
-            // the height left under the tabs.
             let top = self.stack_back.first().map_or(w.rect.y, |b| b.rect.y);
             let left = (w.rect.y + w.rect.h - top) / w.scale
                 - TAB_STACK
@@ -336,9 +306,6 @@ impl ThreadWindow {
             Some(Arrows::FullScreen) => WinEvent::Expand(id),
             _ => WinEvent::Focus(id),
         };
-        // A window tiled in its section shows its kind's word on its low tab until it is named
-        // there, and no age, status or time: the section's tab names the chat (UX page
-        // `:is(.bwin, #win).insec .ctab[data-name]::after`).
         let tile = look.filter(|_| self.tile);
         let title: SharedString = match tile.filter(|_| !self.named) {
             Some(l) => l.tile_name.into(),
@@ -357,8 +324,6 @@ impl ThreadWindow {
             .fixed(id == crate::derive::EMPTY_WIN || look.is_some_and(|l| !l.minimises))
             .on_minimize(self.emit_click(WinEvent::Park(id)))
             .on_maximize(self.emit_click(arrows))
-            // A double click on the tab = z (the first click already selected the window); a
-            // tile is renamed by its whole tab, the word on it being short.
             .on_tab_click({
                 let on = self.on_event.clone();
                 let renames = look.is_some_and(|l| l.renames);
@@ -373,7 +338,6 @@ impl ThreadWindow {
                     }
                 }
             });
-        // Any but the empty project's "New chat" can go; a chat only when 2+ are open (M7).
         if let Some(l) = look
             && let Some(glyph) = l.close
             && id != crate::derive::EMPTY_WIN
@@ -410,8 +374,6 @@ impl ThreadWindow {
                 frame = frame.on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
             }
         }
-        // A chat or branch moves by its head (C8): the press selects it and starts the move.
-        // A chat's folder tab moves it within its section (C35).
         if crate::canvas::drag::movable(w) {
             let on = self.on_event.clone();
             frame = frame.on_head_down(move |e, w, cx| {
@@ -481,7 +443,6 @@ impl ThreadWindow {
         let body = if look.is_some() {
             body
         } else {
-            // An image or empty card takes a dropped file in place of what it shows (V20).
             let takes = matches!(w.body, Body::Image { .. } | Body::Blank { .. });
             let on = self.on_event.clone();
             div()
@@ -495,9 +456,6 @@ impl ThreadWindow {
                 })
                 .into_any_element()
         };
-        // A loose card's resize handles over its frame (their strips reach 5 px past the edges). A
-        // press starts a resize, a double-click resets. Tiles have none: their section's edges and
-        // gutters size them.
         let handles = crate::canvas::resize::resizable(w).then(|| {
             let on = self.on_event.clone();
             ui::resize_handles(

@@ -1,5 +1,3 @@
-//! A chat's description row: what saving and "Let Claude write it" send, and what they leave.
-
 use super::*;
 use clerse_protocol::{Author, ChatDescribed};
 

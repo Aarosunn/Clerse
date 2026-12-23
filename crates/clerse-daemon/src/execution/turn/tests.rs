@@ -1,5 +1,3 @@
-//! Tests of a running turn.
-
 use super::*;
 use crate::control::permissions;
 use crate::data::store::now_ms;
@@ -17,8 +15,6 @@ use std::time::Duration;
 
 #[test]
 fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {
-    // Hfix: "Deny and stop" (a withheld timeout) or the user's Stop can land after the first
-    // try's loop ended on its resume miss, before the retry starts: its permit is waiting.
     let n = Notify::new();
     assert!(!stop_pending(&n), "no stop: the retry runs");
     n.notify_one();
@@ -29,7 +25,6 @@ fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {
     assert!(!stop_pending(&n), "the stop is taken once");
 }
 
-/// A turn that has just been stored, in a chat of its own.
 fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -99,7 +94,6 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
     (dir, app, turn)
 }
 
-/// The driver could not say a yes that the call already shows as given.
 #[tokio::test]
 async fn a_yes_that_was_not_said_leaves_the_call() {
     let (_dir, app, mut turn) = new_turn();
@@ -139,13 +133,11 @@ async fn a_yes_that_was_not_said_leaves_the_call() {
         not_said(&mut turn, first, false),
         PermissionOutcome::Cancelled
     );
-    // Asked about again: the first answer says nothing of it any more.
     let second = ask(&mut turn);
     assert_eq!(not_said(&mut turn, first, true), PermissionOutcome::Pending);
     assert_eq!(not_said(&mut turn, second, true), PermissionOutcome::Denied);
     assert_eq!(app.perms.pending().len(), 2);
 
-    // A click that crosses with the end of the turn.
     let third = ask(&mut turn);
     let id = format!("{}:{third}", turn.node.id);
     permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
@@ -153,7 +145,6 @@ async fn a_yes_that_was_not_said_leaves_the_call() {
     let tool = &turn.node.content.tools[0];
     let outcome = tool.permission.as_ref().unwrap().outcome;
     assert_eq!(outcome, PermissionOutcome::Cancelled);
-    // No yes reached the CLI, so the list of what was decided has none.
     let decided = permissions::inbox(&app, 0).unwrap().decided;
     let yes = |d: &clerse_protocol::DecidedPermission| d.outcome == PermissionOutcome::Allowed;
     assert!(!decided.iter().any(yes), "{decided:?}");
@@ -163,8 +154,6 @@ async fn a_yes_that_was_not_said_leaves_the_call() {
 async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() {
     let (_dir, app, mut turn) = new_turn();
 
-    // Case 1: SubagentToolUse arrives before CanUseTool -> must not park in `early`, while
-    // the permission bridge still receives the request normally.
     turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
         SubagentToolUseLine {
             parent_tool_use_id: "toolu_agent_1".into(),
@@ -206,7 +195,6 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
         "permission bridge must still receive the subagent request, and which agent asks"
     );
 
-    // Case 2: CanUseTool arrives before SubagentToolUse -> SubagentToolUse evicts it.
     turn.handle(DriverEvent::Ask(Ask {
         id: AskId::next(),
         tool_id: Some("toolu_sub_2".into()),
@@ -248,7 +236,6 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
         "permission bridge must still hold the subagent request after eviction from early"
     );
 
-    // Both calls are in the agent's own chat, with their requests and the answers.
     let agent = (app.perms.pending().iter())
         .find_map(|r| r.agent_id)
         .unwrap();
@@ -269,7 +256,6 @@ async fn subagent_can_use_tool_is_not_parked_in_early_and_settle_clears_early() 
     });
     assert_eq!(asked(&app)[0], Some(PermissionOutcome::Allowed));
 
-    // Case 3: Any unmatched early entry is dropped at turn end by `settle_permissions`.
     turn.early.insert("toolu_orphan".into(), (100, None));
     turn.settle_permissions("turn ended");
     assert!(turn.early.is_empty());
@@ -314,7 +300,6 @@ fn bash_ask() -> DriverEvent {
     })
 }
 
-/// As the pool gives it back.
 fn parked(turn: &Turn, session: script::ScriptSession) -> Live {
     Live {
         session: AnySession::Script(session),
@@ -325,7 +310,6 @@ fn parked(turn: &Turn, session: script::ScriptSession) -> Live {
     }
 }
 
-/// A session that calls a tool, asks for it, and then says `last` when told to.
 fn asking() -> (script::ScriptSession, script::Script) {
     asking_with(bash_ask())
 }
@@ -337,7 +321,6 @@ fn asking_with(ask: DriverEvent) -> (script::ScriptSession, script::Script) {
     (session, script)
 }
 
-/// The call that [`bash_ask`] is about.
 fn bash_call() -> DriverEvent {
     DriverEvent::ToolStart(ToolStart {
         id: "t1".into(),
@@ -389,8 +372,6 @@ async fn only_the_bridge_answers_an_ask_and_its_outcome_is_on_the_node_first() {
     }
 }
 
-/// The driver finds out after the turn that its yes did not get there: the idle session still
-/// says it, and the stored reply is corrected.
 #[tokio::test]
 async fn a_yes_that_was_not_said_is_corrected_after_the_turn_too() {
     let (_dir, app, mut turn) = new_turn();
@@ -436,7 +417,6 @@ fn deny_and_stop(app: &App) {
         .unwrap();
 }
 
-/// The id for clients of the one request that is open, once it is.
 async fn open_request(app: &App) -> String {
     while app.perms.pending().is_empty() {
         tokio::time::sleep(Duration::from_millis(1)).await;
@@ -444,8 +424,6 @@ async fn open_request(app: &App) -> String {
     app.perms.pending()[0].request_id.clone()
 }
 
-/// The turn that asked is stopped, and its CLI gets no answer to act on. But a Stop ends every agent,
-/// and nobody clicked one: while one works, the request is denied and the turn goes on.
 #[tokio::test]
 async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
     for agent in ["none", "in the turn", "known to the driver", "of ours"] {
@@ -496,8 +474,6 @@ async fn deny_and_stop_stops_the_turn_only_while_no_agent_works() {
     }
 }
 
-/// The process has the folder's files from before the answer, though the reply began after it (a turn
-/// that the CLI started by itself).
 #[tokio::test]
 async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
     for answered in [false, true] {
@@ -529,7 +505,6 @@ async fn the_session_of_a_branch_deleted_before_it_was_idle_ends() {
     assert!(app.live.list().is_empty());
 }
 
-/// The user deletes the branch between the look for a place and the storing.
 #[tokio::test]
 async fn a_turn_of_the_clis_own_is_not_stored_in_a_branch_that_was_deleted_meanwhile() {
     let (_dir, app, turn) = new_turn();
@@ -558,8 +533,6 @@ async fn a_turn_of_the_clis_own_is_not_stored_in_a_branch_that_was_deleted_meanw
     assert_eq!(app.store.subtree(message).unwrap().len(), 2);
 }
 
-/// Asked by an agent that nobody here knows, so its card goes with the turn. It may work on all the
-/// same, and wait.
 #[tokio::test]
 async fn a_request_that_goes_with_the_turn_is_refused() {
     let (_dir, app, mut turn) = new_turn();
@@ -578,8 +551,6 @@ async fn a_request_that_goes_with_the_turn_is_refused() {
     assert!(no.starts_with("refused"), "{no}");
 }
 
-/// The yes is on the call when the driver finds out that the CLI never heard it, and the user
-/// presses Stop just then.
 #[tokio::test]
 async fn a_yes_that_was_not_said_is_corrected_though_the_session_is_killed() {
     let (_dir, app, mut turn) = new_turn();
@@ -594,7 +565,6 @@ async fn a_yes_that_was_not_said_is_corrected_though_the_session_is_killed() {
         permissions::respond(&app, &id, Decision::Allow, None, None).unwrap();
         assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
         assert!(script.stdin.recv().await.unwrap().starts_with("Allow"));
-        // So that a Stop has to kill it.
         script.says.send(bash_ask()).unwrap();
         open_request(&app).await;
         let (told_no, why) = (false, "why".into());
@@ -624,8 +594,6 @@ async fn a_session_that_ends_in_a_turn_fails_it_in_the_drivers_words() {
     assert_eq!(node.content.text, "half", "what it said is kept");
 }
 
-/// A stopped reply has no resume point: only its process knows the chat, and here that ends just
-/// before the next message.
 #[tokio::test]
 async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone() {
     use std::os::unix::fs::PermissionsExt;
@@ -640,12 +608,11 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     std::fs::write(&bin, cli).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     (turn.setup.cli.bin, turn.setup.cwd) = (bin, dir.path().into());
-    // Of a folder that is no workspace nobody could have said yes to its settings.
     let folder = dir.path().to_str().unwrap();
     app.store.add_project(folder, "of this test").unwrap();
 
     let (session, script) = script::session(1);
-    drop(script.stdin); // it takes no message any more
+    drop(script.stdin);
     let whose = Parked {
         tip: 7,
         project_id: turn.project_id,
@@ -673,8 +640,6 @@ async fn a_new_session_hears_the_history_when_the_one_of_a_stopped_reply_is_gone
     assert_eq!(node.content.replayed, replayed);
 }
 
-/// The disk is full: the reply ends with the reason, in the middle or with its last word, and
-/// is written once there is room.
 #[tokio::test]
 async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
     for at_the_end in [false, true] {
@@ -707,7 +672,6 @@ async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
             .any(|(_, e)| matches!(&*e, Event::Error { message, .. } if *message == why));
         assert!(told);
 
-        // Any later save takes it along.
         app.store.fill_disk(false);
         let other = app.store.get_node(turn.chat_root).unwrap().unwrap();
         app.store.save_node(&other).unwrap();
@@ -718,8 +682,6 @@ async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
     }
 }
 
-/// There is room again while its process is still being ended, and another save takes the reply along,
-/// as one that runs.
 #[tokio::test]
 async fn a_reply_that_was_saved_late_still_ends() {
     let (_dir, app, mut turn) = new_turn();
@@ -733,7 +695,7 @@ async fn a_reply_that_was_saved_late_still_ends() {
     let (idle, prompt) = (Some(parked(&turn, session)), prompt());
     let (id, root) = (turn.node.id, turn.chat_root);
     let room_again = async {
-        script.says.closed().await; // it was killed
+        script.says.closed().await;
         app.store.fill_disk(false);
         let other = app.store.get_node(root).unwrap().unwrap();
         app.store.save_node(&other).unwrap();
@@ -748,8 +710,6 @@ async fn a_reply_that_was_saved_late_still_ends() {
     assert_eq!(node.content.text, long);
 }
 
-/// Runs a turn in `session` that is stopped once the CLI has said "half", and then goes on as
-/// `cli` does.
 async fn stopped(
     turn: &mut Turn,
     session: script::ScriptSession,
@@ -761,7 +721,7 @@ async fn stopped(
     let cancel = turn.cancel.clone();
     let user = async {
         assert_eq!(script.stdin.recv().await.as_deref(), Some("hi"));
-        tokio::time::sleep(Duration::from_millis(5)).await; // so that "half" is read
+        tokio::time::sleep(Duration::from_millis(5)).await;
         cancel.notify_one();
         assert_eq!(script.stdin.recv().await.as_deref(), Some("interrupt"));
         cli(&mut script).await;
@@ -832,7 +792,6 @@ async fn a_stop_lets_the_cli_end_the_turn_and_keeps_what_it_said_and_cost() {
     assert_eq!(c.error.as_deref(), Some("cancelled"));
     assert_eq!((c.text.as_str(), c.cost_usd), ("half and more", Some(0.25)));
     assert_eq!(turn.node.status, NodeStatus::Error);
-    // To the clients it is the same as a turn that was killed.
     let mut said = vec![];
     while let Ok((_, ev)) = events.try_recv() {
         match &*ev {
@@ -844,8 +803,6 @@ async fn a_stop_lets_the_cli_end_the_turn_and_keeps_what_it_said_and_cost() {
     assert_eq!(said, [Some(EndReason::Cancelled)]);
 }
 
-/// The report of an agent came before the reply. What it cost stands on the reply however that ends, and
-/// once.
 #[tokio::test]
 async fn the_cost_of_a_report_stays_on_a_reply_that_has_none_of_its_own() {
     let unsent = || {
@@ -858,7 +815,6 @@ async fn the_cost_of_a_report_stays_on_a_reply_that_has_none_of_its_own() {
             ..t
         })
     };
-    // Stopped before it was asked, with a cost of its own, killed.
     for (end, cost) in [
         (Some(unsent()), 0.5),
         (Some(ended(End::Interrupted)), 0.75),
@@ -973,7 +929,6 @@ async fn a_finished_session_is_parked_unless_it_starts_a_turn_of_its_own() {
     }
 }
 
-/// The user presses Stop twice as the last words come: both reach a reply that is complete.
 #[tokio::test]
 async fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cancelled() {
     for context_follows in [false, true] {
@@ -995,8 +950,6 @@ async fn a_stop_that_lands_after_the_result_does_not_turn_a_done_turn_into_cance
     }
 }
 
-/// The session of a deleted branch goes on while something runs in it, and can say what a turn of
-/// its own has cost, or that it never heard a yes.
 #[tokio::test]
 async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_client() {
     let (_dir, app, mut turn) = new_turn();
@@ -1048,7 +1001,7 @@ async fn a_stopped_session_is_kept_if_it_had_begun_or_something_runs_in_it() {
         let (cancel, prompt) = (turn.cancel.clone(), prompt());
         let user = async {
             script.stdin.recv().await;
-            tokio::time::sleep(Duration::from_millis(5)).await; // so that it is read
+            tokio::time::sleep(Duration::from_millis(5)).await;
             cancel.notify_one();
             script.stdin.recv().await;
             script.says.send(ended(End::Interrupted)).unwrap();
@@ -1061,7 +1014,6 @@ async fn a_stopped_session_is_kept_if_it_had_begun_or_something_runs_in_it() {
     }
 }
 
-/// As every driver says before the first word of a reply.
 fn opened() -> DriverEvent {
     let session_id = "s".into();
     DriverEvent::Opened { session_id }
@@ -1074,7 +1026,6 @@ fn started(task: &str) -> DriverEvent {
     })
 }
 
-/// Nobody goes on in its session, and that can be one of many in a process that lives on.
 #[tokio::test]
 async fn what_a_failed_turn_left_running_is_ended_or_stays_a_shell() {
     let task = || "b1".to_owned();
@@ -1111,7 +1062,6 @@ async fn what_a_failed_turn_left_running_is_ended_or_stays_a_shell() {
     }
 }
 
-/// The CLI has only the model's words for it. The command is in the agent's own chat.
 #[tokio::test]
 async fn the_shell_of_a_subagent_shows_its_command() {
     let (_dir, app, mut turn) = new_turn();

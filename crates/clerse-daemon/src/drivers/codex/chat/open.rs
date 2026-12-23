@@ -1,5 +1,3 @@
-//! Opening a conversation: its process, its thread and the rights it gets, or why there is none.
-
 use super::super::command::{Launch, path_text};
 use super::super::connection::{Connection, Error, Limits};
 use super::super::images::Images;
@@ -26,7 +24,7 @@ impl CodexSession {
         // A neutral folder: Codex would read the settings of a project there.
         let mut launch = Launch::new(&cli.bin, &app.data_dir);
         launch.home = cli.config_dir.clone();
-        // Codex does not save the thread of a side question: no list of its own shows it.
+        // No list of Codex's own shows the thread of a side question.
         let ephemeral = !matches!(setup.purpose, Purpose::Chat { .. });
         let open = match origin {
             Origin::New => Open::New { ephemeral },
@@ -36,7 +34,6 @@ impl CodexSession {
                 ephemeral,
             },
         };
-        // A side question has no MCP server at all (`turn_tools_off`), so not ours either.
         let agent_tools = (!ephemeral)
             .then(|| agent_tools::give(app, setup))
             .flatten();
@@ -54,7 +51,7 @@ impl CodexSession {
         }
         let mut session = Self::open_in(app, setup, origin, connection, &open, &options).await?;
         if session.thread.is_none() {
-            return Ok(session); // the old conversation is lost
+            return Ok(session);
         }
         session.agent_tools = agent_tools;
         let (app, connection) = (app.clone(), session.connection.clone());
@@ -65,7 +62,6 @@ impl CodexSession {
         Ok(session)
     }
 
-    /// The chat in the process of `connection`.
     pub(super) async fn open_in(
         app: &Arc<App>,
         setup: &Setup,
@@ -85,15 +81,13 @@ impl CodexSession {
         }
         let (opened, thread) = match Thread::open(&connection, open, options).await {
             Ok(open) => open,
-            // E.g. "no rollout found for thread id ...". Whatever the reason, the history is ours.
+            // Whatever the reason, the history is ours.
             Err(e) if refused_fork(&e) => {
                 let why = app.codex.explain(&cli.bin, &e);
                 return Ok(Self::lost(app, setup, connection, why));
             }
             Err(e) => return Err(failed(e)),
         };
-        // `open` has compared it. Once more here, where the chat's mode is known: nothing is ever
-        // sent to a thread that may do something else than the user picked.
         if opened.access != Some(options.access) {
             return Err(failed(Error::OtherRights(vec![
                 "they are not known".into(),
@@ -108,8 +102,7 @@ impl CodexSession {
         ))
     }
 
-    /// A session that is over before it began, and says that the old conversation cannot go on: the
-    /// turn runner then sends the history as text to a new one, once.
+    /// The turn runner then sends the history as text to a new one, once.
     fn lost(app: &Arc<App>, setup: &Setup, connection: Arc<Connection>, why: String) -> Self {
         let mut session = Self::new(app, setup, connection, None, None);
         session.finish(End::SessionGone, why.clone());
@@ -161,8 +154,7 @@ impl CodexSession {
     }
 }
 
-/// The settings of a thread that has the agent tools (ADR 0031), beside the user's own servers. Codex
-/// ends a call after `tool_timeout_sec`, so that is more than the longest wait.
+/// Codex ends a call after `tool_timeout_sec`, so that is more than the longest wait (ADR 0031).
 fn tools_config(given: &Given) -> Map<String, Value> {
     let mut server = given.server();
     server["tool_timeout_sec"] = (agent_tools::MAX_WAIT_SECS + 20).into();
@@ -174,7 +166,7 @@ fn refused_fork(e: &Error) -> bool {
     matches!(e, Error::Refused { method, .. } if *method == "thread/fork")
 }
 
-/// Why there is no conversation. Nothing was sent.
+/// Nothing was sent.
 fn not_open(app: &App, cli: &Cli, e: &Error) -> Gone {
     let reason = match e {
         Error::Spawn(_) => EndReason::SpawnFailed,

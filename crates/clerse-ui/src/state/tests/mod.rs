@@ -17,7 +17,6 @@ mod notes;
 mod picked_mode;
 mod start;
 
-/// A done node of project 1 (shared by the state, workbench, btw and radial tests).
 pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
     Node {
         id,
@@ -34,7 +33,6 @@ pub(crate) fn node(id: NodeId, parent: Option<NodeId>, role: Role) -> Node {
     }
 }
 
-/// `n` made as the head of a branch.
 pub(crate) fn heads_branch(mut n: Node) -> Node {
     n.content.branch_head = true;
     n
@@ -50,14 +48,12 @@ pub(crate) fn project(id: ProjectId, name: &str) -> Project {
     }
 }
 
-/// The daemon is back and has answered with its workspaces: the open one is subscribed to again.
 fn connect_again(m: &mut Model) {
     m.on_connected();
     m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
 }
 
-/// Model with project 1 open and the tree 1 → 2 → {3, 4}, given
-/// in scrambled order like a daemon replay might.
+/// Project 1 open with the tree 1 → 2 → {3, 4}, given in scrambled order.
 pub(crate) fn model() -> Model {
     let mut m = Model::new("/home/me");
     m.on_connected();
@@ -150,9 +146,7 @@ fn respond_call(id: &str) -> Call {
     }
 }
 
-/// An armed edit of sent message `id` holding `text`, the way one arises since C18: the bubble's
-/// Save sends `turn.resend` with the text and the daemon refuses it (`busy`), so the text comes
-/// back in the box and the next Enter resends it. The user is in the chat of that message.
+/// An edit of sent message `id` that the daemon refused (`busy`): its text is back in the box.
 fn armed_edit(m: &mut Model, id: NodeId, text: &str) {
     m.select(Some(id));
     let calls = m.resend_edited(id, text);

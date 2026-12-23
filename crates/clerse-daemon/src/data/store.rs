@@ -1,6 +1,3 @@
-//! SQLite persistence: projects and their collections, the node DAG, the event log, settings,
-//! always-allowed tools. One file per table or job under `store/`.
-
 use clerse_protocol::{AsideId, NodeId};
 use rusqlite::config::DbConfig::{SQLITE_DBCONFIG_ENABLE_QPSG, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE};
 use rusqlite::{Connection, OpenFlags, Row};
@@ -57,17 +54,15 @@ pub type DbResult<T> = rusqlite::Result<T>;
 pub struct Store {
     path: PathBuf,
     conn: Mutex<Connection>,
+    /// What of a node is newer than its row; node reads overlay it, `save_node` drops it.
+    /// Lock `conn` first: else a read can see a row older than a dropped entry.
     /// What of a node is newer than its row: the text of a streaming one since its last save, all of
     /// one whose save failed. Node reads overlay it, `save_node`
-    /// drops it. Only touched while `conn` is held by
-    /// readers and `save_node`, so a read never sees a row older than a dropped entry.
     live_text: Mutex<HashMap<NodeId, LiveText>>,
-    /// As `live_text`, the text of a running btw since its last save; `save_aside` drops it.
     live_asides: Mutex<HashMap<AsideId, String>>,
     late: Mutex<Late>,
     /// See [`Store::text_waits`].
     text_waits: Notify,
-    /// See [`Store::put_aside`].
     put_aside: Mutex<Option<PathBuf>>,
 }
 
@@ -85,7 +80,8 @@ impl Store {
 
     fn open_with(path: &Path, migrations: &[&str]) -> DbResult<Store> {
         let conn = Connection::open(path)?;
-        // A refused file keeps its bytes: closing it must not write a leftover `-wal` into it.
+        // SQLite moves a leftover `-wal` into the file when it is closed; a refused file keeps its bytes.
+        // https://sqlite.org/c3ref/c_dbconfig_defensive.html (NO_CKPT_ON_CLOSE)
         conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
         refuse_foreign(&conn, path)?;
         let version = refuse_newer(&conn, path, migrations.len())?;
@@ -102,14 +98,13 @@ impl Store {
             *store.put_aside.lock().unwrap_or_else(|e| e.into_inner()) = Some(kept);
             return Ok(store);
         }
-        // WAL lets a second reader (sqlite3 CLI while debugging) look while the daemon writes.
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // A crash of the daemon loses no commit, a power cut the last ones (the file stays whole). FULL
         // waits for the disk at each: 8 ms, and a send makes four (measured 2026-12-23, btrfs, NVMe).
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        // Without it SQLite prepares a kept statement again for each new value, if the value could
-        // matter to its plan (a partial index is enough): a walk up a chat parsed SQL per message.
+        // Else SQLite prepares a kept statement again when a bound value could change its plan.
+        // https://sqlite.org/queryplanner-ng.html#qpsg
         conn.set_db_config(SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
         if (1..migrations.len()).contains(&version) {
             crate::log::tell_starter("Copying your canvases before an upgrade");
@@ -129,8 +124,7 @@ impl Store {
         })
     }
 
-    /// Where the database went that a development build had made and [`Self::open`] found in its
-    /// place, for the user; said once.
+    /// Where [`Self::open`] moved an unreadable database to; `None` once it was told.
     pub fn put_aside(&self) -> Option<PathBuf> {
         (self.put_aside.lock())
             .unwrap_or_else(|e| e.into_inner())
@@ -138,7 +132,6 @@ impl Store {
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
-        // A panic while holding the lock leaves SQLite itself consistent; keep going.
         crate::in_time::lock(&self.conn)
     }
 
@@ -154,12 +147,10 @@ impl Store {
         Ok(Snapshot { db, live })
     }
 
-    /// Lets SQLite forget the pages it read. It reads them again from the system's cache.
     pub fn free_cache(&self) {
-        let _ = self.db().release_memory(); // an error only says there was nothing to free
+        let _ = self.db().release_memory();
     }
 
-    /// What SQLite holds of pages it read.
     #[cfg(test)]
     pub(crate) fn cached_bytes(&self) -> usize {
         let (mut now, mut most) = (0, 0);
@@ -178,7 +169,6 @@ struct Snapshot {
     live: HashMap<NodeId, LiveText>,
 }
 
-/// Column `i`, the wire name of a unit enum ([`enum_str`]).
 fn enum_from_row<T: serde::de::DeserializeOwned>(r: &Row, i: usize) -> DbResult<T> {
     use serde::de::IntoDeserializer;
     let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
@@ -188,7 +178,6 @@ fn enum_from_row<T: serde::de::DeserializeOwned>(r: &Row, i: usize) -> DbResult<
     })
 }
 
-/// The snake_case wire name of a unit enum (`Role`, `NodeStatus`), so DB text == protocol text.
 fn enum_str<T: serde::Serialize>(v: &T) -> String {
     match serde_json::to_value(v) {
         Ok(Value::String(s)) => s,

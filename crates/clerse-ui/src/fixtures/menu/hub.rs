@@ -1,94 +1,4 @@
-//! The live Hub's sidebar (H2b) as fixtures: `hub::live::scene` over a fixed `Live`, driven
-//! through the real reducer, with the preview's data (docs/artifact/menu.js: 13 canvases in six
-//! collections, 4 archived, 6 requests waiting).
-//!
-//! - `hub-sidebar`: labels, Recent current, every collection with its count.
-//! - `hub-sidebar-icons`: the same, collapsed to icons (hover a row with `SHOT_POINTER`).
-//! - `hub-sidebar-field`: the name field open, "Reading" typed.
-//! - `hub-sidebar-focus`: the sidebar has the keyboard, on Clerse (`ctrl-h j j j`).
-//!
-//! The list (H3), on the preview's list itself (menu.js `WORKSPACES` and `ARCHIVE`: who is in
-//! which collection, the chats, the "Last active" texts) at a fixed clock in UTC:
-//!
-//! - `hub-list`: Recent in its Today / This week / Earlier groups, one canvas waiting and two
-//!   running.
-//! - `hub-list-collection`: the Clerse collection (folder title, no Collection column).
-//! - `hub-list-archive`: Archive.
-//! - `hub-list-empty`: no canvas at all ("No canvases yet" and its New canvas button).
-//! - `hub-list-no-daemon`: ours did not start, with the longest reason it gives (data of a newer
-//!   Clerse); "Try again". `hub-list-no-daemon-file`: a file it may not write.
-//!   `hub-list-no-daemon-copy`: no room for the copy before an upgrade.
-//!   `hub-list-put-aside`: the data was a development build's.
-//!   `hub-list-no-daemon-rows`: it went away while the list was shown.
-//! - `hub-list-starting`: ours copies the data before an upgrade.
-//! - `hub-list-old-daemon`: the daemon of the version before an update still works; "Restart now".
-//!   `hub-list-old-daemon-rows`: the same, above a list.
-//! - `hub-list-newer-daemon`: an older version was installed while a newer daemon runs.
-//!   `hub-list-old-window`: this window was left open during an update.
-//! - `hub-list-filter`: `/ee` typed, the field still has the keys.
-//! - `hub-list-filter-open`: `/` alone: the "Filter" placeholder, the list without its groups.
-//! - `hub-list-narrow`: the sidebar opened in a narrow window: shoot at 760 wide, where Chats
-//!   and Collection give way.
-//! - `hub-list-marks`: a cut row and a marked row, the cursor below them (`j x j space`).
-//!
-//! The marking keys (H4a). Each lists the keys pressed for the preview's reference shot
-//! of the same state:
-//!
-//! - `hub-list-range`: `j space v j j`, a mark and a live range ("Range · 4 marked").
-//! - `hub-list-cut`: `j space v j j escape x`, four rows cut ("4 cut") and the cut's toast.
-//! - `hub-list-refused`: `space space space d d`, three busy canvases marked: "Chat is running,
-//!   can't archive", the marks kept.
-//! - `hub-list-archived`: `j j space space space d d` and the daemon's answer: two archived, "1
-//!   running kept". Shoot with `SHOT_WAIT=1`: the toast shows for 2.2 s.
-//!
-//! Dragging rows onto a collection (H4b):
-//!
-//! - `hub-list-drag`: `j j j space space`, nvim-config and dotfiles marked. Shoot with
-//!   `SHOT_POINTER` pulling one of them over a collection (the drop target lights, nothing
-//!   else is state).
-//! - `hub-list-dropped`: the same two dragged onto Learning and the daemon's answer: "Moved 2
-//!   canvases to Learning". Shoot with `SHOT_WAIT=1`.
-//!
-//! New, folder first (H8a), each after the picker chose a folder and the daemon answered:
-//!
-//! - `hub-list-new`: `~/Desktop/sketches`, no canvas yet: it tops Recent, the cursor on it.
-//! - `hub-list-existing`: `~/Dev/Projects/clerse`, a canvas already: "Already a canvas in
-//!   Clerse, opening it" (shoot with `SHOT_WAIT=1`).
-//! - `hub-list-restored`: `old-experiments`, archived: "..., restored from Archive, opening it"
-//!   (`SHOT_WAIT=1`).
-//!
-//! Waiting (H6), on the preview's requests (menu.js `WT_FIX`) with a question in place of its
-//! long export script, opened from the sidebar row:
-//!
-//! - `hub-waiting`: six requests, soonest first; the first open, its bar at 41 of 60 s.
-//! - `hub-waiting-open`: `j j j`, the ten-line script open: numbered, capped, "Show all".
 //! - `hub-waiting-question`: the question waits for the user, so it is last and has no countdown.
-//! - `hub-waiting-files`: the first one Codex's, an edit of three files that covers more.
-//! - `hub-waiting-change`: the same after `e`, the change of each file under its path.
-//! - `hub-waiting-keys`: `?`, the keys sheet over it.
-//! - `hub-waiting-empty`: nothing waiting.
-//!
-//! Settings (H7a-H7d):
-//!
-//! - `hub-list-agents`: the list with the marks of more than one agent (P10).
-//! - `hub-settings-daemon`: the settings sheet opened from the daemon card (Daemon page). Shot at
-//!   SHOT_W=900 it is the narrow sheet.
-//! - `hub-settings-permissions`: the sheet on Permissions with the keys on its page (`j l`):
-//!   three always-allowed tools (H7b).
-//! - `hub-settings-dropdown`: the same with "When the timeout passes" open (`j enter`).
-//! - `hub-settings-norules`: Permissions with no always-allowed tool ("Nothing yet").
-//! - `hub-settings-keys`: the `?` keys sheet over the Daemon page.
-//! - `hub-settings-usage`: Settings > Usage with both bars (H7c).
-//! - `hub-settings-usage-folded`: Usage with the Claude Code header folded and focused.
-//! - `hub-settings-usage-empty`: Usage before any `rate_limit_event` arrived.
-//! - `hub-settings-usage-accounts`: Usage with three accounts (P10): two of Claude's, the second
-//!   focused, and one of a CLI this app does not know, without a report.
-//! - `hub-settings-add-account`: the same with "Add a Claude account" open and refused, its folder not there (D4).
-//! - `hub-settings-rename-account`: the second account's name being edited.
-//! - `hub-settings-cost`: Settings > Cost with 30 days of Claude fixture data (H7d).
-//! - `hub-settings-cost-empty`: Cost before any turn has recorded cost.
-//! - `hub-settings-cost-tokens`: Cost when the agent told its tokens and no price.
-
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
 use crate::state::NoDaemon;
@@ -122,7 +32,6 @@ pub fn load(name: &str) -> Option<MenuScene> {
             driver: Driver::Unknown,
             ..crate::fixtures::account(3, "Another CLI")
         });
-        // menu.js `USAGE`'s second row.
         l.usage.push(AccountUsage {
             account_id: 2,
             windows: vec![
@@ -130,7 +39,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
                 usage_window("seven_day", "This week, all models", 0.38, 24 * HOUR),
             ],
             received_at: NOW - 6 * MIN,
-            refresh_failed: true, // drawn as the last known
+            refresh_failed: true,
         });
     }
     if name == "hub-settings-cost-empty" {
@@ -160,7 +69,6 @@ pub fn load(name: &str) -> Option<MenuScene> {
             keys(&mut st, &["R", "e", "a", "d", "i", "n", "g"]);
         }
         "hub-sidebar-focus" => keys(&mut st, &["ctrl-h", "j", "j", "j"]),
-        // H8b: the daemon card is the sidebar's last control in j / k order.
         "hub-sidebar-daemon" => {
             keys(&mut st, &["ctrl-h"]);
             keys(&mut st, &["j"; 14]);
@@ -246,8 +154,6 @@ fn list(name: &str) -> Option<MenuScene> {
     match name {
         "hub-list" | "hub-list-empty" => {}
         n if no_daemon(n).is_some() => {}
-        // P10: the cursor row's workspace and the next one used a second agent; the third's main
-        // agent is not Claude.
         "hub-list-agents" => {
             l.agents = [
                 (1, vec![Driver::Claude, Driver::Unknown]),
@@ -294,7 +200,6 @@ fn list(name: &str) -> Option<MenuScene> {
         }
         "hub-list-dropped" => {
             keys(&mut st, &l, &["j", "j", "j", " ", " "]);
-            // Pull the marked nvim-config (row 3) onto Learning (collection 5).
             live::click(&mut st, &l, Click::DragStart(3));
             let done: Vec<Action> = live::click(&mut st, &l, Click::Drop(5))
                 .into_iter()
@@ -305,7 +210,6 @@ fn list(name: &str) -> Option<MenuScene> {
             let done = keys(&mut st, &l, &["j", "j", " ", " ", " ", "d", "d"]);
             answer(&mut l, &done);
         }
-        // H8b: `d d` archived dotfiles, then `u` put it back (the daemon answered both).
         "hub-list-undone" => {
             let done = keys(&mut st, &l, &["j", "j", "j", "j", "d", "d"]);
             answer(&mut l, &done);
@@ -323,7 +227,6 @@ fn list(name: &str) -> Option<MenuScene> {
             let [Action::Do { label, .. }] = &undone[..] else {
                 return None;
             };
-            // What the Model says for `u` on the Hub (`Model::undo`).
             st.say(format!("Undid: {label}"));
         }
         "hub-list-new" | "hub-list-existing" | "hub-list-restored" => {
@@ -343,7 +246,6 @@ fn list(name: &str) -> Option<MenuScene> {
                 }
                 "hub-list-existing" => l.projects[0].clone(),
                 _ => {
-                    // The daemon restores it (its `project_updated`) and answers it.
                     let p = (l.projects.iter_mut())
                         .find(|p| p.name == "old-experiments")
                         .unwrap();
@@ -359,8 +261,6 @@ fn list(name: &str) -> Option<MenuScene> {
     Some(live::scene(&l, &st))
 }
 
-/// The daemon's part in a fixture: the `project.update_many`s that `actions` asked for, applied
-/// to `l`.
 fn answer(l: &mut Live, actions: &[Action]) {
     for a in actions {
         let Action::Do { redo, .. } = a else { continue };
@@ -379,32 +279,26 @@ fn answer(l: &mut Live, actions: &[Action]) {
     }
 }
 
-/// 2025-12-03, a Wednesday, 14:00 UTC: the preview's "today 9:12", "yesterday", "Nov 25".
+/// 2025-12-03, a Wednesday, 14:00 UTC.
 const LIST_NOW: i64 = 1_764_770_400_000;
 const MIN: i64 = 60_000;
 
-/// The preview's canvases, newest first: (name, collection, chats, minutes before
-/// [`LIST_NOW`]). The collections in sidebar order are menu.js's.
 const LIST: [(&str, &str, u32, i64); 13] = [
     ("clerse", "Clerse", 2, 4),
     ("quickshell-bar", "Desktop", 5, 12),
     ("eecs482-p3-pager", "School", 7, 20),
     ("nvim-config", "Desktop", 3, 65),
     ("dotfiles", "Desktop", 9, 190),
-    // today 9:12
     ("eecs482-p4-fs", "Inbox", 2, 288),
-    // yesterday, twice; 2 days ago
     ("optiver-oa-prep", "Career", 5, 24 * 60 + 60),
     ("qt-rust-bridge", "Learning", 4, 24 * 60 + 300),
     ("gpui-playground", "Clerse", 4, 2 * 24 * 60 + 120),
-    // Nov 25, Nov 24, Nov 20, Nov 19
     ("linalg-notes", "Inbox", 1, 8 * 24 * 60 + 120),
     ("gitoxide-worktrees", "Learning", 6, 9 * 24 * 60 + 120),
     ("class-planner", "Inbox", 3, 13 * 24 * 60 + 120),
     ("cpp-hotpath-ports", "Clerse", 8, 14 * 24 * 60 + 120),
 ];
 
-/// menu.js `ARCHIVE`: Oct 12, Oct 3, Sep 28, Sep 14.
 const LIST_ARCHIVED: [(&str, &str, u32, i64); 4] = [
     ("old-experiments", "Inbox", 2, 52 * 24 * 60),
     ("advent-of-code", "Learning", 6, 61 * 24 * 60),
@@ -414,7 +308,6 @@ const LIST_ARCHIVED: [(&str, &str, u32, i64); 4] = [
 
 const LIST_COLLECTIONS: [&str; 6] = ["Inbox", "Clerse", "Desktop", "School", "Career", "Learning"];
 
-/// The message that starts a chat.
 fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
     Node {
         id,
@@ -434,7 +327,6 @@ fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
     }
 }
 
-/// A canvas with `chats` root messages, the newest at `at`, a minute apart.
 fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state: ItemState) {
     let id = l.projects.len() as i64 + 1;
     let first = l.nodes.values().map(Vec::len).sum::<usize>() as i64 + 1;
@@ -480,8 +372,6 @@ fn list_data() -> Live {
             canvas(&mut l, name, chats, LIST_NOW - ago * MIN, c, state);
         }
     }
-    // quickshell-bar and eecs482-p3-pager run a turn begun at their last activity (12 and 20
-    // min ago): a streaming reply under their newest chat.
     for p in [2, 3] {
         let ns = l.nodes.get_mut(&p).unwrap();
         let newest = ns[0].clone();
@@ -493,7 +383,6 @@ fn list_data() -> Live {
             ..newest
         });
     }
-    // clerse waits on the preview's six requests, the nearest due in 30 s.
     l.pending = (0..6)
         .map(|i| PermissionRequest {
             driver: clerse_protocol::Driver::Claude,
@@ -520,7 +409,6 @@ fn list_data() -> Live {
     l
 }
 
-/// A fresh daemon: the Inbox and nothing in it.
 fn empty() -> Live {
     Live {
         connected: true,
@@ -537,7 +425,6 @@ fn empty() -> Live {
 const NOW: i64 = 1_765_000_000_000;
 const HOUR: i64 = 3_600_000;
 
-/// The collections, in order, and their canvases: (name, chats).
 const FILED: [(&str, &[(&str, u32)]); 6] = [
     (
         "Inbox",
@@ -564,7 +451,6 @@ const FILED: [(&str, &[(&str, u32)]); 6] = [
     ("Learning", &[("linalg-notes", 2), ("eecs482-p3-pager", 3)]),
 ];
 
-/// Archived canvases (in the Inbox): (name, chats).
 const ARCHIVED: [(&str, u32); 4] = [
     ("old-experiments", 2),
     ("rust-ray-tracer", 3),
@@ -572,8 +458,6 @@ const ARCHIVED: [(&str, u32); 4] = [
     ("sketches", 1),
 ];
 
-/// No daemon to work with: nothing was ever listed.
-/// The texts are the daemon's own (`refuse_newer`, `lock::named`, `backup::before_migration`).
 fn no_daemon(name: &str) -> Option<NoDaemon> {
     Some(match name {
         "hub-list-no-daemon" => NoDaemon::Down(
@@ -634,7 +518,6 @@ fn data() -> Live {
         data_dir: "~/.local/share/clerse".into(),
         ..Live::default()
     };
-    // The newest chat an hour apart per canvas.
     let add = |l: &mut Live, name: &str, chats, c, state| {
         let at = NOW - (l.projects.len() as i64 + 1) * HOUR;
         canvas(l, name, chats, at, c, state);
@@ -653,7 +536,6 @@ fn data() -> Live {
     for (name, chats) in ARCHIVED {
         add(&mut l, name, chats, 1, ItemState::Archived);
     }
-    // Six requests waiting, on the first canvases.
     l.pending = (1..=6)
         .map(|i| PermissionRequest {
             driver: clerse_protocol::Driver::Claude,
@@ -677,8 +559,6 @@ fn data() -> Live {
             mode: Default::default(),
         })
         .collect();
-    // Three always-allowed tools, newest first (as `allow_rule.list` gives them): two today in
-    // clerse, one two days back in dotfiles.
     let id_of = |name: &str| {
         l.projects
             .iter()
@@ -707,7 +587,6 @@ fn data() -> Live {
         rule(2, "clerse", "Edit", 3 * HOUR),
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
     ];
-    // Two commands run in the background: a chat's, and one whose branch was deleted.
     let project_id = id_of("clerse");
     if let Some(chat) = l.nodes.get(&project_id).and_then(|n| n.first()) {
         let shell = |id, command: &str, parent_node_id, ago| clerse_protocol::Shell {
@@ -730,13 +609,12 @@ fn data() -> Live {
             shell(2, "npx vitest --watch", 0, 3 * HOUR),
         ];
     }
-    // Claude Code plan usage (menu.js USAGE[0], two CLI windows: five_hour 34%, seven_day 21%).
     l.accounts = vec![crate::fixtures::account(1, "Claude Code")];
     l.usage = vec![AccountUsage {
         account_id: 1,
         windows: vec![
             usage_window("five_hour", "Current session", 0.34, 3 * HOUR + 12 * MIN),
-            // 2025-12-08 09:00:00 UTC (Mon 9:00).
+            // 2025-12-08, a Monday, 09:00 UTC.
             usage_window("seven_day", "This week", 0.21, 1_765_184_400_000 - NOW),
         ],
         received_at: NOW - 2 * MIN,
@@ -746,7 +624,6 @@ fn data() -> Live {
     l
 }
 
-/// A plan limit used to `used`, resetting `left` ms after [`NOW`].
 fn usage_window(id: &str, label: &str, used: f64, left: i64) -> UsageWindow {
     UsageWindow {
         id: id.into(),
@@ -757,8 +634,6 @@ fn usage_window(id: &str, label: &str, used: f64, left: i64) -> UsageWindow {
     }
 }
 
-/// 30 days of seeded Claude-only cost data matching `docs/artifact/menu.js` 566-583's Claude series
-/// and canvas/section/model breakdown, ending on 2025-12-03 (`NOW`).
 fn cost_fixture(l: &Live) -> CostReport {
     let mut seed: u64 = 7;
     let mut next_rnd = || -> f64 {
@@ -793,7 +668,7 @@ fn cost_fixture(l: &Live) -> CostReport {
         })
         .collect();
     let tot: f64 = days.iter().map(|d| d.usd).sum();
-    let per_usd = 195_820.0; // menu.js CTOK: 190k cached + 5.2k uncached + 620 output
+    let per_usd = 195_820.0;
     let id_of = |name: &str| {
         l.projects
             .iter()
@@ -821,7 +696,6 @@ fn cost_fixture(l: &Live) -> CostReport {
             }
         })
         .collect();
-    // 8 more canvases sharing the remaining 10% so "Other" reads "8 more canvases".
     let rem_canvas = tot * 0.10 / 8.0;
     for k in 0..8 {
         by_canvas.push(CostCanvas {
@@ -900,7 +774,6 @@ fn cost_fixture(l: &Live) -> CostReport {
     }
 }
 
-/// The preview's ten-line script (menu.js `WT_SCRIPT_MED`).
 const SCRIPT: &str = "set -euo pipefail
 cd ~/Dev/Projects/Clerse
 git stash push -m \"wip before bump\"
@@ -912,7 +785,6 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain nightly
 rustup override set nightly
 cargo clippy --workspace --all-targets -- -D warnings";
 
-/// [`data`] with the Waiting requests: (canvas, chat, tool, input, why, seconds left, of).
 fn waiting_data() -> Live {
     let mut l = data();
     l.home = Some("/home/me".into());
@@ -984,7 +856,6 @@ fn waiting_data() -> Live {
     l.pending.clear();
     for (i, (canvas, chat, tool, input, why, left, of)) in asks.into_iter().enumerate() {
         let project_id = l.projects.iter().find(|p| p.name == canvas).unwrap().id;
-        // The chat the request is in: a root with its title.
         let node_id = 1_000 + i as i64;
         let mut node = chat_node(node_id, project_id, chat, NOW - 40 * 24 * HOUR);
         node.content.title = Some(chat.into());

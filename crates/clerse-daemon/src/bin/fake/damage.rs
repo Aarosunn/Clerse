@@ -21,7 +21,6 @@ use std::time::Duration;
 pub struct Damaged<W> {
     out: W,
     line: Vec<u8>,
-    /// How many lines were written before this one.
     written: usize,
     damage: Option<(usize, String)>,
     held: Option<Vec<u8>>,
@@ -116,7 +115,6 @@ impl<W: Write> Damaged<W> {
     }
 }
 
-/// `line` with what it is and its ids in front.
 fn named_first(line: &[u8]) -> Vec<u8> {
     let Value::Object(mut fields) = serde_json::from_slice(line).expect("JSON") else {
         panic!("an object");
@@ -137,7 +135,6 @@ fn named_first(line: &[u8]) -> Vec<u8> {
     format!("{{{}{comma}{rest}\n", parts.join(",")).into_bytes()
 }
 
-/// Every text in `v` but the names of what it is becomes a number.
 fn numbers(v: &mut Value) {
     match v {
         Value::Object(fields) => (fields.iter_mut())

@@ -36,7 +36,6 @@ pub(in crate::canvas) fn drawn(s: &SectionLayout, o: &Open) -> Drawn {
         views: vec![],
     }
 }
-/// The section of a chat with `o` open.
 pub(in crate::canvas) fn with(o: &Open) -> Drawn {
     drawn(&first(), o)
 }
@@ -52,7 +51,6 @@ pub(in crate::canvas) fn leaf<T>(t: T) -> TileTree<T> {
 fn xywh(r: Rect) -> [f32; 4] {
     [r.x, r.y, r.w, r.h]
 }
-/// Every tile and its width, the chat first.
 fn widths(s: &SectionLayout) -> Vec<(SectionTile, f32)> {
     solve(s).all().map(|(t, r)| (t, r.w)).collect()
 }
@@ -60,8 +58,6 @@ fn rects(s: &SectionLayout) -> (Rect, Vec<(SectionTile, Rect)>) {
     let r = solve(s);
     (r.frame, r.all().collect())
 }
-
-// ---------------------------------------------------------------- the page's own numbers
 
 fn tile_named(name: &str) -> SectionTile {
     let id = || name[1..].parse().unwrap();
@@ -81,8 +77,7 @@ fn side_named(v: &Value) -> TileSide {
     }
 }
 
-/// `page.json`: 30 runs of 20 random steps (open, close, edges, gutters, moves, cards) through the
-/// UX page's functions (`page.mjs` writes it). The same steps here give the same rects.
+/// `page.mjs` writes `page.json`: 30 runs of 20 random steps through the UX page's own functions.
 #[test]
 fn the_section_is_laid_out_as_on_the_page() {
     let runs: Vec<Value> = serde_json::from_str(include_str!("page.json")).unwrap();
@@ -183,11 +178,6 @@ fn the_section_is_laid_out_as_on_the_page() {
     }
 }
 
-// ---------------------------------------------------------------- one rule at a time
-
-/// UX page `fitSection` (`m = 28`, 22 more above): the box stands 28 round a chat alone and 50
-/// above it, and it is the chat, not that box, others keep away from (`C.rects`). Its first tile
-/// draws the section closer (14, 12 above) and leaves the chat where it is; it stays so after.
 #[test]
 fn a_chat_alone_stands_free_in_its_section_until_its_first_tile() {
     let one = settled(&open(&[], &[]));
@@ -207,21 +197,17 @@ fn a_chat_alone_stands_free_in_its_section_until_its_first_tile() {
     assert_eq!(xywh(solve(&again).frame), [368., 112., 888., 926.]);
 }
 
-/// The first tile beside a lone chat widens the section by its own width; the next ones share the
-/// room there is. The Views window stays last. One gutter per neighbour pair, under the tabs.
 #[test]
 fn opening_a_tile_widens_only_a_section_without_room() {
     let one = settled(&open(&[2], &[]));
     assert_eq!(one.w, 888. + 14. + 860.);
     let o = open(&[2, 3], &[7]);
     let s = settle(&one, &home(), &o);
-    // The tiles right of the chat give first, to their minimums, then the chat.
     assert_eq!(s.w, one.w);
     assert_eq!(
         widths(&s),
         [(CHAT, 572.), (B2, 390.), (B3, 390.), (W1, 340.)]
     );
-    // Without room even for the minimums it grows by what they lack.
     let mut small = one.clone();
     small.w = 900.;
     assert_eq!(
@@ -236,18 +222,15 @@ fn opening_a_tile_widens_only_a_section_without_room() {
     assert_eq!(settle(&wide, &home(), &o).w, 3000.);
 }
 
-/// A chat that already has Views when it is first laid out shares its width with them.
 #[test]
 fn a_chat_that_starts_with_views_is_narrower() {
     let home = Home::new((860., 900.), true);
     let o = open(&[], &[7]);
     let s = settle(&home.layout(ROOT, (0., 0.)), &home, &o);
     assert_eq!(widths(&s), [(CHAT, 777.), (W1, 703.)]);
-    // A small chat with Views still gets 300 px of height.
     assert_eq!(Home::new((390., 250.), true).h, 300. + HEAD + PAD);
 }
 
-/// A tile that stood in the left column comes back there with its share of the height.
 #[test]
 fn a_tile_under_the_chat_comes_back_under_it() {
     let o = open(&[2], &[]);
@@ -261,7 +244,6 @@ fn a_tile_under_the_chat_comes_back_under_it() {
     assert_eq!(rects(&settle(&gone, &home(), &o)), before);
 }
 
-/// When its neighbours are gone too, a tile joins the row instead.
 #[test]
 fn a_tile_without_its_neighbour_joins_the_row() {
     let s = settle(&settled(&open(&[2, 3], &[])), &home(), &open(&[2], &[]));
@@ -270,8 +252,6 @@ fn a_tile_without_its_neighbour_joins_the_row() {
     assert_eq!(s.tree.map(|t| t.leaves().len()), Some(2));
 }
 
-/// All tiles beside the chat leave at once (a branch deleted with its child) and come back: one
-/// above the other as they were, not side by side.
 #[test]
 fn tiles_that_leave_the_chat_alone_come_back_as_they_stood() {
     let o = open(&[2, 3], &[]);
@@ -290,8 +270,6 @@ fn tiles_that_leave_the_chat_alone_come_back_as_they_stood() {
     assert_eq!(rects(&back), was);
 }
 
-/// Branch 2 comes back left of branch 3 although the Views window that stood there too was dragged
-/// under the chat meanwhile.
 #[test]
 fn a_tile_comes_back_beside_what_still_stands_there() {
     let o = open(&[2, 3], &[7]);
@@ -299,7 +277,6 @@ fn a_tile_comes_back_beside_what_still_stands_there() {
     let order = |s: &SectionLayout| -> Vec<SectionTile> {
         (s.tree.iter()).flat_map(|t| t.leaves()).copied().collect()
     };
-    // Branch 2 left of the two others: that is where it stood.
     let (s, _) = landing::preview(
         &d,
         Dragged::Tile(B2),
@@ -319,7 +296,6 @@ fn a_tile_comes_back_beside_what_still_stands_there() {
     assert_eq!(order(&settle(&s, &home(), &o)), [B2, B3]);
 }
 
-/// A saved layout that remembers a place for a tile it shows: the memory goes.
 #[test]
 fn a_tile_that_shows_has_no_place_to_come_back_to() {
     let o = open(&[2, 3], &[]);
@@ -332,7 +308,6 @@ fn a_tile_that_shows_has_no_place_to_come_back_to() {
     assert_eq!(leaves(&s), [CHAT, B2, B3]);
 }
 
-/// The default layout puts every tile back in the row at its first size.
 #[test]
 fn the_default_layout_undoes_every_arrangement() {
     let o = open(&[2, 3], &[7]);
@@ -347,8 +322,6 @@ fn the_default_layout_undoes_every_arrangement() {
     );
 }
 
-/// An agents window stands right of the branch that started its agents; the chat's own stands
-/// first beside the chat; one whose branch is closed is no tile.
 #[test]
 fn an_agents_window_stands_beside_what_started_it() {
     let mut o = open(&[2, 3], &[]);
@@ -358,7 +331,6 @@ fn an_agents_window_stands_beside_what_started_it() {
     assert_eq!(order, [of_chat, B2, of_b2, B3]);
 }
 
-/// A branch that is minimised takes its agents window along, and brings it back where it stood.
 #[test]
 fn a_parked_branch_takes_its_agents_window() {
     let agents = SectionTile::Agents(2);
@@ -374,7 +346,6 @@ fn a_parked_branch_takes_its_agents_window() {
     assert_eq!(rects(&settle(&away, &home(), &all)), was);
 }
 
-/// Closing an agents window gives every other tile the width it had.
 #[test]
 fn closing_gives_the_exact_widths_back() {
     let two = open(&[2, 3], &[]);
@@ -388,7 +359,6 @@ fn closing_gives_the_exact_widths_back() {
     assert_eq!(widths(&settle(&with, &home(), &two)), was);
 }
 
-/// A window that was closed comes back at its first place, a minimised one where it stood.
 #[test]
 fn x_forgets_the_place_a_fold_keeps_it() {
     let (agents, two) = (SectionTile::Agents(2), open(&[2, 3], &[]));
@@ -407,8 +377,6 @@ fn x_forgets_the_place_a_fold_keeps_it() {
     assert_eq!(order(&gone), [B2, agents, B3]);
 }
 
-/// Ids nobody knows any more, a stack of unknown windows, a chat that is not on top: it loads, and
-/// what is open is drawn.
 #[test]
 fn a_layout_with_unknown_ids_still_loads() {
     let o = open(&[2], &[7]);
@@ -432,8 +400,6 @@ fn a_layout_with_unknown_ids_still_loads() {
     assert_eq!(s.col, leaf(CHAT));
     assert_eq!(solve(&s).tiles.len(), 2);
 }
-
-// ---------------------------------------------------------------- whatever happens
 
 #[derive(Debug, Clone)]
 enum Step {
@@ -464,7 +430,6 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-/// One step of a user, on a section as drawn.
 fn take(d: &Drawn, step: &Step) -> Drawn {
     let (mut s, mut o) = (d.layout.clone(), d.open.clone());
     let toggle = |all: &mut Vec<i64>, id: i64| match all.iter().position(|x| *x == id) {
@@ -521,7 +486,6 @@ fn take(d: &Drawn, step: &Step) -> Drawn {
     drawn(&s, &o)
 }
 
-/// The chat top left, no tile under its minimum, none over another, all inside the section.
 fn is_a_tiling(d: &Drawn) {
     let (s, o) = (&d.layout, &d.open);
     assert_eq!(&settle(s, &d.home, o), s, "settling twice changes nothing");
@@ -533,12 +497,10 @@ fn is_a_tiling(d: &Drawn) {
         tiles.iter().map(|t| t.0).collect::<HashSet<_>>(),
         want.into_iter().collect()
     );
-    // A chat alone has more room round it than a tile.
     let f = r.frame;
     let (left, top) = if alone(s) { (28., 50.) } else { (14., 12.) };
     assert_eq!((r.chat.x, r.chat.y), (f.x + left, f.y + top));
     for (i, (t, q)) in tiles.iter().enumerate() {
-        // A chat with nothing under it is as tall as its section, which has its own least height.
         let alone = *t == CHAT && s.col == leaf(CHAT);
         let h = if alone { INNER_MIN_H } else { (TILES.h)(t) } as f32;
         let w = (TILES.w)(t) as f32;
@@ -567,7 +529,6 @@ fn is_a_tiling(d: &Drawn) {
 proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..Default::default() })]
 
-    /// Whatever is opened, closed, dragged and dropped: a tiling with the chat top left.
     #[test]
     fn any_arrangement_stays_a_tiling(steps in prop::collection::vec(step(), 1..24)) {
         let mut d = with(&open(&[], &[]));
@@ -577,7 +538,6 @@ proptest! {
         }
     }
 
-    /// Any tile minimised or closed and brought back finds every rect as it was.
     #[test]
     fn a_tile_that_goes_and_comes_back_changes_nothing(
         steps in prop::collection::vec(step(), 1..16),
@@ -608,8 +568,6 @@ proptest! {
         prop_assert_eq!(rects(&back.layout), before);
     }
 
-    /// A drag that ends where it began changes nothing; dragged on and let go, and dragged back by
-    /// as much, every rect is as it was when only the two tiles at the gutter gave.
     #[test]
     fn a_gutter_dragged_back_brings_every_rect_back(
         steps in prop::collection::vec(step(), 1..16),
@@ -641,7 +599,6 @@ proptest! {
         }
     }
 
-    /// Saved and loaded, every rect and every own width is exactly as it was.
     #[test]
     fn a_saved_section_loads_exactly(steps in prop::collection::vec(step(), 1..16)) {
         let d = steps.iter().fold(with(&open(&[], &[])), |d, s| take(&d, s));
@@ -651,8 +608,6 @@ proptest! {
         prop_assert_eq!(&loaded.layout.widths, &d.layout.widths);
     }
 }
-
-// ---------------------------------------------------------------- the canvas's sections
 
 #[test]
 fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not() {
@@ -667,17 +622,14 @@ fn a_chat_made_or_closed_is_shown_at_the_held_zoom_but_opening_a_canvas_is_not()
     let both = [a.clone(), b.clone()];
     let one = [a.clone()];
     let none = BTreeSet::new();
-    // Made or reopened.
     assert_eq!(
         chats_changed(&one, &both, &b, &none, None),
         Some(b.footprint())
     );
-    // The selected one closed: the chat now selected is shown. Another one: nothing moves.
     let left = |root| chats_changed(&both, &one, &a, &none, root);
     assert_eq!(left(Some(10)), Some(a.footprint()));
     assert_eq!(left(None), None);
     assert_eq!(chats_changed(&both, &both, &a, &none, None), None);
-    // The canvas being opened, or the empty project's first chat.
     assert_eq!(chats_changed(&[], &one, &a, &none, None), None);
     assert_eq!(
         chats_changed(&[drawn(NO_CHAT)], &one, &a, &none, None),
@@ -696,7 +648,6 @@ fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
     };
     let a = drawn(ROOT);
     let closed = BTreeSet::from([ROOT]);
-    // The only chat was closed (the "New chat" window was drawn) and came back.
     assert_eq!(
         chats_changed(
             &[drawn(NO_CHAT)],
@@ -707,15 +658,12 @@ fn the_only_chat_reopened_from_the_new_chat_window_is_shown() {
         ),
         Some(a.footprint())
     );
-    // The canvas being opened with that chat closed before: its saved camera stays.
     assert_eq!(
         chats_changed(&[], std::slice::from_ref(&a), &a, &closed, None),
         None
     );
 }
 
-/// UX page `relax` with `C.rects`: 80 from the window of a chat alone to a tiled section's box, so
-/// the two boxes stand 52 apart.
 #[test]
 fn a_tiled_section_is_pushed_52_from_the_box_of_a_chat_alone() {
     let at = |id, root, branches: &[NodeId], y| {
@@ -749,15 +697,12 @@ fn a_new_chat_is_placed_120_under_the_lowest_one_at_the_left_edge() {
     };
     let new = at(9, 0., 0.);
     let others = [at(1, 900., 500.), at(2, 300., 100.), new.clone()];
-    // The lowest ends 14 above its section's stored end; its own chat starts 12 under its top.
     let got = below(&new, &others).unwrap();
     assert_eq!((got.x, got.y), (300., 900. - 14. + 120. - 12.));
     assert_eq!(solve(&got).chat.y, footprint(&others[0]).y + 374. + 120.);
     assert_eq!(below(&new, std::slice::from_ref(&new)), None);
 }
 
-/// A card is in one section (`canvas.set` refuses it in two): the one stored last has it, and an
-/// older step done again leaves it in one.
 #[test]
 fn a_stored_section_takes_its_cards_out_of_the_others() {
     let with = |root, cards: &[i64], x| SectionLayout {

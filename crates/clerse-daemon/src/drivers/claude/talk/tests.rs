@@ -49,7 +49,6 @@ impl Chat {
         );
     }
 
-    /// What was written since, in short.
     fn wrote(&mut self) -> Vec<&'static str> {
         let short = |l: Line| {
             let v: Value = serde_json::from_str(l.as_str()).unwrap();
@@ -80,7 +79,6 @@ fn init() -> Value {
     json!({"type": "system", "subtype": "init", "session_id": "s", "model": "m"})
 }
 
-/// The CLI asks the model: there is something in the turn that has begun.
 fn requesting() -> Value {
     json!({"type": "system", "subtype": "status", "status": "requesting"})
 }
@@ -99,7 +97,6 @@ fn result(origin: Option<Value>) -> Value {
     v
 }
 
-/// The end of the turn the CLI starts for `task`.
 fn own_result(task: &str) -> Value {
     result(Some(
         json!({"kind": "task-notification", "runId": format!("r-{task}")}),
@@ -170,7 +167,6 @@ fn a_turn_that_does_not_come_holds_a_message_for_a_second_only() {
     assert!(c.wake());
     assert_eq!(c.now - ended, DUE_LIMIT);
     assert_eq!(c.wrote(), ["user"]);
-    // Not kept back as if it could be the CLI's.
     c.says(init());
     c.says(says("yours"));
     assert_eq!(texts(&c.told()), ["yours"]);
@@ -207,7 +203,6 @@ fn a_stop_takes_a_waiting_message_back() {
     assert_eq!(c.wrote(), ["interrupt"], "that of the CLI's turn");
 }
 
-/// The task ends just as a message is written: which turn comes first is seen at its end only.
 #[test]
 fn a_turn_that_crossed_with_our_message_is_told_once_it_is_known_whose_it_is() {
     for own_first in [true, false] {
@@ -232,7 +227,6 @@ fn a_turn_that_crossed_with_our_message_is_told_once_it_is_known_whose_it_is() {
     }
 }
 
-/// A kill would end every other background shell with it.
 #[test]
 fn a_stop_while_nobody_knows_whose_turn_began_interrupts_and_does_not_kill() {
     for own_first in [true, false] {
@@ -275,7 +269,7 @@ fn what_ended_before_the_next_question_to_the_model_was_told_in_that_turn() {
     c.says(init());
     c.ends("a");
     c.says(json!({"type": "system", "subtype": "status", "status": "requesting"}));
-    c.ends("b"); // while the last answer streams
+    c.ends("b");
     c.says(result(None));
     let told = |events: Vec<DriverEvent>| -> Vec<String> {
         let task = |e| match e {
@@ -290,8 +284,6 @@ fn what_ended_before_the_next_question_to_the_model_was_told_in_that_turn() {
     assert_eq!(c.wrote(), ["interrupt"], "the turn for b");
 }
 
-/// Recorded: its report is a turn whose origin names no run, then an empty one that does. A message
-/// that comes meanwhile waits for both, and its reply starts with the report.
 #[test]
 fn a_message_waits_for_both_turns_after_a_background_agent() {
     let mut c = Chat::new(&[]);
@@ -311,8 +303,6 @@ fn a_message_waits_for_both_turns_after_a_background_agent() {
     assert_eq!(ends_of_turns(&told), [&End::Completed]);
 }
 
-/// The user is asked whenever an agent asks, and the answer still finds its request in the next
-/// turn, or after it.
 #[test]
 fn what_a_background_agent_asks_is_asked_at_any_time() {
     let asks = |c: &mut Chat| {
@@ -344,7 +334,7 @@ fn what_a_background_agent_asks_is_asked_at_any_time() {
     }
 }
 
-/// It started in the foreground. In the CLI's schema; nobody has recorded it.
+/// In the CLI's schema; nobody has recorded it.
 #[test]
 fn a_task_that_is_moved_to_the_background_is_told_as_started_there_once() {
     for (kind, is_shell) in [("local_bash", true), ("local_agent", false)] {
@@ -382,7 +372,7 @@ fn a_task_that_is_moved_to_the_background_is_told_as_started_there_once() {
     }
 }
 
-/// The order is made up: each line is in the CLI's schema, the three together were not recorded.
+/// Each line is in the CLI's schema, the three together were not recorded.
 #[test]
 fn a_task_told_as_in_the_background_twice_over_is_started_once() {
     let mut c = Chat::new(&[]);
@@ -404,7 +394,6 @@ fn a_task_told_as_in_the_background_twice_over_is_started_once() {
     assert_eq!(c.told().iter().filter(|e| starts(e)).count(), 1);
 }
 
-/// The one in the background waits for it, and so works on (`TurnAgents::works_on`).
 #[test]
 fn what_an_agent_of_a_background_agent_asks_can_be_answered_after_the_turn() {
     let mut c = Chat::new(&["a"]);
@@ -427,8 +416,6 @@ fn what_an_agent_of_a_background_agent_asks_can_be_answered_after_the_turn() {
     assert!(c.talk.close_ask(ask.id, true).is_some());
 }
 
-/// It asks, takes that back, and goes on, just before the next message is written: nobody has read
-/// it yet.
 #[test]
 fn what_an_agent_said_before_the_next_message_is_told_after_it() {
     let mut c = Chat::new(&["a"]);
@@ -463,7 +450,6 @@ fn what_an_agent_said_before_the_next_message_is_told_after_it() {
     );
 }
 
-/// The lines of the recording `name`.
 fn recorded(name: &str) -> Vec<Value> {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude");
     let text = std::fs::read_to_string(format!("{dir}/{name}.ndjson")).unwrap();
@@ -472,7 +458,6 @@ fn recorded(name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// A new process with its first message.
 fn asked_once() -> Chat {
     let now = Instant::now();
     let mut chat = Chat {
@@ -484,9 +469,6 @@ fn asked_once() -> Chat {
     chat
 }
 
-/// Stopped while a call of the reply waits for an answer, or one of an agent in the background
-/// (which ends with it): the CLI takes the request back, and a yes is not said, also one that
-/// crosses with that. The process takes the next message.
 #[test]
 fn a_stop_takes_back_what_is_asked() {
     for (name, by_agent) in [("interrupt_ask", false), ("interrupt_agent_ask", true)] {
@@ -505,7 +487,7 @@ fn a_stop_takes_back_what_is_asked() {
             };
             if by_agent {
                 c.send("two");
-                c.says(lines.next().unwrap()); // its init
+                c.says(lines.next().unwrap());
                 c.told();
                 assert_eq!(c.wrote(), ["user"]);
             }
@@ -615,7 +597,6 @@ fn a_turn_of_the_clis_own_is_a_whole_turn_while_an_agent_works_and_for_the_last_
     assert_eq!(own_turns(&told), 0);
     assert_eq!(c.talk.wake_at(), None);
 
-    // Recorded so when the agent does not hand over: one turn, whose origin names its run.
     c.ends("a");
     c.says(init());
     c.says(says("its answer"));
@@ -636,7 +617,7 @@ fn by_agent(task: &str, failed: bool) -> Woke {
     }
 }
 
-/// The turn with the report of `task`, as recorded with CLI 2.1.356.
+/// Seen with 2.1.356.
 fn reports(c: &mut Chat, task: &str) {
     c.says(init());
     c.says(requesting());
@@ -650,7 +631,6 @@ fn handed_over(task: &str) -> Value {
     ))
 }
 
-/// The one that follows it.
 fn empty_turn(c: &mut Chat, task: &str) {
     c.says(init());
     let mut end = own_result(task);
@@ -660,7 +640,6 @@ fn empty_turn(c: &mut Chat, task: &str) {
     c.says(end);
 }
 
-/// Who asks for an agent gets its answer. The empty turn is none.
 #[test]
 fn the_last_agents_report_is_a_reply_and_the_empty_turn_after_it_is_not() {
     let mut c = Chat::new(&[]);
@@ -685,7 +664,6 @@ fn the_last_agents_report_is_a_reply_and_the_empty_turn_after_it_is_not() {
     assert_eq!(c.wrote(), ["user"]);
 }
 
-/// Its `result` has what the other agent has spent meanwhile: a cost, and still nothing to read.
 #[test]
 fn an_empty_turn_with_a_cost_is_no_reply() {
     let mut c = Chat::new(&[]);
@@ -709,7 +687,6 @@ fn an_empty_turn_with_a_cost_is_no_reply() {
 
 #[test]
 fn two_agents_have_a_reply_each_in_whatever_order_their_turns_come() {
-    // One after the other (recorded); both at once, by task and by kind; one turn for both reports.
     for (order, replies) in [("aAbB", 2), ("abAB", 2), ("aABb", 2), ("aAB", 1)] {
         for together in [false, true] {
             let mut c = Chat::new(&[]);
@@ -737,7 +714,6 @@ fn two_agents_have_a_reply_each_in_whatever_order_their_turns_come() {
     }
 }
 
-/// The turn for a shell stays interrupted, but never while the report may be what begins.
 #[test]
 fn an_agent_and_a_shell_that_end_together() {
     let mut c = Chat::new(&["shell"]);
@@ -754,7 +730,6 @@ fn an_agent_and_a_shell_that_end_together() {
     c.says(own_result("shell"));
     assert!(woken(&c.told()).is_empty());
 
-    // The shell first: nobody can tell its turn from the agent's before its end.
     let mut c = Chat::new(&["shell"]);
     c.says(started("a"));
     c.ends("shell");
@@ -769,7 +744,6 @@ fn an_agent_and_a_shell_that_end_together() {
     assert_eq!(texts(&told), ["the shell", "report of a"]);
     assert_eq!(woken(&told)[1], &by_agent("a", false));
 
-    // The shell while the empty one is still due.
     let mut c = Chat::new(&["shell"]);
     c.says(started("a"));
     c.ends("a");
@@ -784,8 +758,6 @@ fn an_agent_and_a_shell_that_end_together() {
     assert!(woken(&c.told()).is_empty());
 }
 
-/// It ends every agent, and nothing may wake Claude after it: not a report that was due already, nor one
-/// that crosses with the Stop.
 #[test]
 fn after_a_stop_no_report_is_told() {
     for crosses in [false, true] {
@@ -818,7 +790,6 @@ fn after_a_stop_no_report_is_told() {
         empty_turn(&mut c, "b");
         let told = c.told();
         assert!(woken(&told).is_empty() && ends_of_turns(&told).is_empty());
-        // The next message starts afresh.
         c.send("two");
         c.wrote();
         c.says(init());
@@ -855,7 +826,6 @@ fn a_stopped_agent_wakes_nobody_and_a_failed_one_does() {
     }
 }
 
-/// The message was written before the agent ended.
 #[test]
 fn a_report_that_crosses_with_a_message_is_the_start_of_its_reply() {
     let mut c = Chat::new(&[]);
@@ -873,7 +843,6 @@ fn a_report_that_crosses_with_a_message_is_the_start_of_its_reply() {
     assert_eq!(ends_of_turns(&c.told()), [&End::Completed]);
     assert_eq!(c.wrote(), ["user"]);
 
-    // Ours comes before the empty one: it still streams.
     c.send("three");
     c.says(started("b"));
     c.ends("b");
@@ -885,8 +854,6 @@ fn a_report_that_crosses_with_a_message_is_the_start_of_its_reply() {
     assert_eq!(texts(&c.told()), ["yours"]);
 }
 
-/// The model was asked something after the agent's end, and so has its report: no turn follows (recorded
-/// 2026-12-22, CLI 2.1.356). One that does is for something else, and is interrupted.
 #[test]
 fn an_agent_that_ends_in_a_turn_of_ours() {
     for next in ["report", "empty", "shell"] {
@@ -915,8 +882,7 @@ fn an_agent_that_ends_in_a_turn_of_ours() {
     }
 }
 
-/// Nobody has recorded what the CLI does with the report then: its process stays the second in which it
-/// can come.
+/// Nobody has recorded what the CLI does with the report then.
 #[test]
 fn the_report_is_due_again_when_the_reply_that_had_it_fails() {
     for fails in [false, true] {
@@ -955,7 +921,6 @@ fn an_own_turn_that_only_fails_is_told() {
     assert!(matches!(ends_of_turns(&told)[..], [End::Failed { .. }]));
 }
 
-/// Else the process would be kept for it for good.
 #[test]
 fn a_report_that_does_not_come_is_waited_for_a_second_only() {
     let mut c = Chat::new(&[]);
@@ -972,7 +937,6 @@ fn a_report_that_does_not_come_is_waited_for_a_second_only() {
     assert_eq!(woken(&c.told()).len(), 1, "late is better than never");
 }
 
-/// Its kind is not known, and only the CLI's list had it.
 #[test]
 fn the_end_of_an_unknown_kind_of_task_counts_as_an_agents() {
     let mut c = Chat::new(&[]);
@@ -988,7 +952,6 @@ fn the_end_of_an_unknown_kind_of_task_counts_as_an_agents() {
     assert!(c.wrote().is_empty());
 }
 
-/// Only the list says that there is one, and of a kind nobody knows.
 #[test]
 fn a_turn_is_not_interrupted_when_the_cli_only_lists_an_agent() {
     let mut c = Chat::new(&["shell"]);
@@ -1001,7 +964,6 @@ fn a_turn_is_not_interrupted_when_the_cli_only_lists_an_agent() {
     assert!(c.wrote().is_empty());
 }
 
-/// The CLI's turn is the start of the reply to a message that waits for its end.
 #[test]
 fn a_message_sent_in_a_told_turn_waits_for_its_end_and_has_all_of_it() {
     for read_first in [false, true] {
@@ -1028,7 +990,6 @@ fn a_message_sent_in_a_told_turn_waits_for_its_end_and_has_all_of_it() {
     }
 }
 
-/// The whole turn came before anybody read it.
 #[test]
 fn a_told_turn_that_is_over_does_not_end_the_message_sent_after_it() {
     let mut c = Chat::new(&["shell"]);
@@ -1071,8 +1032,6 @@ fn a_stop_ends_a_told_turn_and_the_message_that_waits_for_it() {
     }
 }
 
-/// As recorded with CLI 2.1.356: an interrupt between turns ends the agents without a turn. What comes
-/// after it wakes nobody until the next message.
 #[test]
 fn a_stop_between_turns_ends_the_agents_and_what_they_had_to_report() {
     let killed = |task: &str| {
@@ -1084,7 +1043,7 @@ fn a_stop_between_turns_ends_the_agents_and_what_they_had_to_report() {
     for task in ["a", "b", "c"] {
         c.says(started(task));
     }
-    c.ends("a"); // its report is due
+    c.ends("a");
     c.told();
     assert!(matches!(c.talk.interrupt(c.now), Stop::Asked(_)));
     assert_eq!(c.wrote(), ["interrupt"]);
@@ -1114,7 +1073,6 @@ fn a_stop_between_turns_ends_the_agents_and_what_they_had_to_report() {
     assert_eq!(woken(&c.told()).len(), 1, "told again");
 }
 
-/// It lands on a turn that has just begun: that one must end too.
 #[test]
 fn a_stop_between_turns_ends_the_one_that_has_begun() {
     let mut c = Chat::new(&[]);
@@ -1126,7 +1084,6 @@ fn a_stop_between_turns_ends_the_one_that_has_begun() {
     assert!(!c.wake(), "it does not end: killed");
 }
 
-/// The message was written as the turn began: the Stop hits that one, and then the message's.
 #[test]
 fn a_stop_that_a_turn_of_the_clis_own_took_is_written_again() {
     let mut c = Chat::new(&["shell"]);
@@ -1169,7 +1126,6 @@ fn a_recorded_turn_for_the_last_agent_is_told_and_the_next_message_answered() {
     assert_eq!(own_turns(&told), 0);
 }
 
-/// The message was written just before the CLI said that the shell has ended.
 #[test]
 fn a_recorded_message_that_crosses_with_the_clis_own_turn_gets_its_own_answer() {
     let mut c = asked_once();
@@ -1211,7 +1167,6 @@ const RECORDED: &[&str] = &[
 ];
 
 proptest! {
-    /// Whatever happens to the lines of a turn before its `result`: nothing panics, and the turn ends.
     #[test]
     fn a_damaged_turn_still_ends(name in proptest::sample::select(RECORDED), harms in harms()) {
         let path = format!("{}/../../dev/fixtures/claude/{name}.ndjson", env!("CARGO_MANIFEST_DIR"));

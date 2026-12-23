@@ -1,12 +1,3 @@
-//! The context panel: what fills the model's window, opened from the composer's meter (UX page
-//! `.ctxpop`). A header (title, model and window, close), the used total, one stacked bar, a row per
-//! category with its own icon (biggest first, a group unrolls to the files or skills inside it), and
-//! the free space and the auto-compact reserve dimmed below. Everything under the bar scrolls once
-//! unrolled rows would take the panel past its chat's foot.
-//!
-//! Display only: the numbers come in as [`ContextData`]. The panel keeps just which rows are
-//! unrolled and which row or bar segment the pointer is on (a segment and its row light together).
-
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
@@ -16,50 +7,42 @@ use gpui::{
 };
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
-/// What a bar segment stands for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CtxBarKind {
-    /// Row `i` of [`ContextData::rows`]: drawn in that row's colour.
+    /// Row `i` of [`ContextData::rows`].
     Row(usize),
-    /// What a header-only total filled, with no breakdown behind it.
+    /// A total without a breakdown behind it.
     Used,
-    /// Free space: left empty.
     Free,
-    /// The auto-compact reserve: hatched.
     Reserve,
 }
 
-/// One segment of the stacked bar; `frac` is its share of the window (0..1).
+/// `frac`: its share of the window, 0..1.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CtxBar {
     pub kind: CtxBarKind,
     pub frac: f32,
 }
 
-/// One category row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CtxRow {
     pub name: String,
-    /// "73.5k".
     pub tokens: String,
-    /// Its share bar's fill, 0..1 of the biggest row.
+    /// 0..1 of the biggest row.
     pub share: f32,
     pub color: u32,
     pub icon: Icon,
-    /// What is inside it (name, tokens), when the CLI listed it: the row unrolls.
     pub items: Vec<(String, String)>,
 }
 
-/// The little swatch before a dimmed row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CtxSwatch {
     Free,
     Reserve,
-    /// Listed but not part of the total (tools the CLI loads on demand).
+    /// Listed but not part of the total.
     Deferred,
 }
 
-/// A dimmed row under the categories: free space, the reserve.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CtxDim {
     pub name: String,
@@ -67,32 +50,24 @@ pub struct CtxDim {
     pub swatch: CtxSwatch,
 }
 
-/// Everything the panel shows.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct ContextData {
-    /// The model's display name ("Opus 5.5"); the header adds "· 1M window".
     pub model: String,
-    /// "109k" (the bold number).
     pub used: String,
-    /// What it is of: "1M". Empty when the window is not known.
+    /// Empty when the window is not known.
     pub window: String,
-    /// "11% used", or "auto-compact soon · 76% used".
     pub verdict: String,
-    /// How old the numbers are ("2 min ago"), after what they are of. Empty: not said.
     pub age: String,
-    /// They are only the last known: drawn quieter.
+    /// Only the last known numbers.
     pub old: bool,
-    /// Past the point where the CLI compacts: the verdict and the meter turn amber.
+    /// Past the point where the CLI compacts.
     pub warn: bool,
     pub bar: Vec<CtxBar>,
     pub rows: Vec<CtxRow>,
     pub dim: Vec<CtxDim>,
-    /// A line instead of the rows when there are none ("No turn yet").
     pub note: Option<String>,
 }
 
-/// A bar segment's tooltip (UX `.cx-bar i[title]`): a category's "Name: 73.5k", the reserve's
-/// "Reserved for auto-compact: 50k". The free space and a bare total have none.
 pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
     match kind {
         CtxBarKind::Row(i) => d.rows.get(i).map(|r| format!("{}: {}", r.name, r.tokens)),
@@ -104,35 +79,26 @@ pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
 }
 
 const ROW_ICON: f32 = 15.;
-/// An unrolled item row: 12 px mono on a 16 px line, 2 px air above and below.
 const ITEM_H: f32 = 20.;
-/// What an unrolled group adds under its row beyond its items (4 px of air below).
 const ITEMS_PAD_B: f32 = 4.;
-/// The panel's text size (page `.ctxpop` 13 px) and the dimmed rows' (12.5 px).
 const PANEL_TEXT: f32 = 13.;
 const DIM_TEXT: f32 = 12.5;
-/// How far the rows' scroll area reaches into the panel's side padding.
 const CTX_THUMB_LANE: f32 = 8.;
 
 #[derive(Default)]
 struct PanelState {
-    /// Rows unrolled.
     open: HashSet<usize>,
-    /// How many times a row was clicked: a new count restarts the unroll animation.
     clicks: u32,
-    /// The row or bar segment under the pointer.
     hover: Option<usize>,
 }
 
-/// The panel card. `id` keys its state (which rows are unrolled); a new `id` starts closed.
+/// `id` keys which rows are unrolled: a new one starts closed.
 #[derive(IntoElement)]
 pub struct ContextPanel {
     id: ElementId,
     data: ContextData,
     on_close: Option<CloseFn>,
-    /// Measures the card (the popup's `PopupGeo`); drawn inside it.
     probe: Option<gpui::Canvas<()>>,
-    /// The popup: it has an arrow, and may grow this tall.
     popup: Option<Pixels>,
 }
 
@@ -163,7 +129,6 @@ impl ContextPanel {
     }
 }
 
-/// The height an unrolled group's items take (design px).
 fn items_h(n: usize) -> f32 {
     n as f32 * ITEM_H + ITEMS_PAD_B
 }
@@ -255,7 +220,6 @@ impl RenderOnce for ContextPanel {
                         )
                         .child(SharedString::from(d.used.clone())),
                     )
-                    // The long verdict needs its room; the header has the window too.
                     .children(
                         (!d.window.is_empty() && (!d.warn || d.age.is_empty())).then(|| {
                             text(TYPE_BTW_ACTION, TEXT_SECONDARY)
@@ -281,7 +245,6 @@ impl RenderOnce for ContextPanel {
             .mb(u(10.))
             .children(d.bar.iter().enumerate().map(|(si, seg)| {
                 let basis = gpui::relative(seg.frac.max(0.));
-                // A hairline of the panel's own colour keeps neighbours apart.
                 let seg_el = div()
                     .id(("ctx-seg", si))
                     .h_full()
@@ -410,7 +373,6 @@ impl RenderOnce for ContextPanel {
                                     )
                             }),
                         );
-                        // Unrolls from its top edge (`.cx-items`: its height, and a faster fade).
                         let full = items_h(r.items.len());
                         crate::motion::timeline(
                             list,
@@ -425,7 +387,6 @@ impl RenderOnce for ContextPanel {
                 div().flex_none().child(head).children(items)
             });
 
-        // Grown downward its bottom no longer meets the button (page `:has(.cx-row.open)::after`).
         let arrow = open.is_empty().then(arrow);
         let dim = (!d.dim.is_empty()).then(|| {
             div()
@@ -504,7 +465,6 @@ impl RenderOnce for ContextPanel {
             }))
             .child(scroll_list(
                 (self.id, "list"),
-                // Its thumb runs in the panel's padding, beside the numbers.
                 div().mx(u(-CTX_THUMB_LANE)),
                 div()
                     .id("ctx-list")
@@ -524,7 +484,6 @@ impl RenderOnce for ContextPanel {
     }
 }
 
-/// `0 18px 40px rgba(0, 0, 0, .5)`: the page's shadow under the card.
 fn panel_shadow() -> Vec<gpui::BoxShadow> {
     vec![gpui::BoxShadow {
         color: color_a(CTX_PANEL_SHADOW_A),
@@ -534,14 +493,9 @@ fn panel_shadow() -> Vec<gpui::BoxShadow> {
     }]
 }
 
-/// Where the panel's arrow stands: its tip's distance from the card's right edge (page: a 10 px
-/// square rotated 45 degrees, 54 px from the edge).
 const ARROW_FROM_RIGHT: f32 = 59.;
-/// Half the arrow's width and its height (the half diagonal of that square).
 const ARROW_HALF: f32 = 7.;
 
-/// The little triangle under the card that points at the composer, in the card's fill with the
-/// border carried round its two slanted sides.
 fn arrow() -> gpui::Canvas<()> {
     gpui::canvas(
         |_, _, _| (),
@@ -574,25 +528,21 @@ fn arrow() -> gpui::Canvas<()> {
     .h(u(ARROW_HALF))
 }
 
-/// A close handler.
 type CloseFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// What the popup remembers between frames: the card's height when it first showed.
 #[derive(Default)]
 struct PopupGeo {
     height: Rc<Cell<Pixels>>,
 }
 
-/// The panel floating above the composer: its bottom-right corner at `at` (window px) when it
-/// opens, then its top edge stays put, so a row that unrolls grows the card downward (page
-/// `ctxPlace`). A press outside closes it; it fades in and out.
+/// `at`: its bottom-right corner when it opens, window px. From then on its top edge stays put, so
+/// that a row that unrolls grows it downward.
 #[derive(IntoElement)]
 pub struct ContextPopup {
     id: ElementId,
     data: ContextData,
     open: bool,
     at: Point<Pixels>,
-    /// The chat's foot (window px): it grows no further down.
     foot: Pixels,
     on_close: Option<CloseFn>,
 }
@@ -620,7 +570,6 @@ impl ContextPopup {
         self
     }
 
-    /// The close button and a press outside call this.
     pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(f));
         self
@@ -653,8 +602,6 @@ impl RenderOnce for ContextPopup {
             .left_0()
             .size_full()
         };
-        // From its top edge, which stays put, to the chat's foot or the app window's. Never less
-        // than it opened with.
         let foot = self.foot.min(window.viewport_size().height);
         let max_h = match measured > Pixels::ZERO {
             true => (foot - (self.at.y - measured)).max(measured),
@@ -677,7 +624,6 @@ impl RenderOnce for ContextPopup {
             ),
         };
         let placed = if measured > Pixels::ZERO {
-            // Pinned by its top edge: bottom-right target less the height it opened with.
             anchored()
                 .position(gpui::point(self.at.x, self.at.y - measured))
                 .anchor(Corner::TopRight)

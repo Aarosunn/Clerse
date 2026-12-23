@@ -1,8 +1,5 @@
-//! canvas-1 with another card where its changes window is, or its chat elsewhere.
-
 use super::*;
 
-/// Dev fixture: the Changes window of canvas-1 as one edit's unified diff.
 pub(super) fn canvas_diff(banner: Option<&str>) -> Scene {
     let mut scene = canvas_1();
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
@@ -24,7 +21,6 @@ pub(super) fn canvas_diff(banner: Option<&str>) -> Scene {
     scene
 }
 
-/// Dev fixture: an image View (a PNG from `docs/artifact/`) where the changes window is.
 pub(super) fn canvas_image() -> Scene {
     let mut scene = canvas_1();
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
@@ -44,8 +40,6 @@ pub(super) fn canvas_image() -> Scene {
     scene
 }
 
-/// Dev fixture: `canvas-1`'s changes window as a new file's diff, with a Rust file card and an empty
-/// image card beside it (every card 480 px wide, the narrowest that is still side by side).
 pub(super) fn canvas_cards() -> Scene {
     let mut scene = canvas_diff(None);
     let Some(first) = scene.windows.iter().position(|w| w.kind == WinKind::Diff) else {
@@ -83,7 +77,6 @@ pub(super) fn canvas_cards() -> Scene {
     {
         (*new_file, *hunks) = (true, 2);
     }
-    // Only the cards, loose and side by side (480 px wide: the narrowest a diff is still side by side).
     let mut diff = scene.windows.swap_remove(first);
     scene.windows.clear();
     scene.links.clear();
@@ -100,7 +93,6 @@ pub(super) fn canvas_cards() -> Scene {
     scene
 }
 
-/// Dev fixture: a note View (text, the caret in it: main.rs focuses it) where the changes window is.
 pub(super) fn canvas_note() -> Scene {
     let mut scene = canvas_1();
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
@@ -115,7 +107,6 @@ pub(super) fn canvas_note() -> Scene {
     scene
 }
 
-/// Dev fixture: the changes window folded to its tab.
 pub(super) fn canvas_viewer_min() -> Scene {
     let mut scene = canvas_diff(None);
     for w in scene.windows.iter_mut().filter(|w| w.kind == WinKind::Diff) {
@@ -129,8 +120,6 @@ pub(super) fn canvas_viewer_min() -> Scene {
     scene
 }
 
-/// C6: `canvas-1` with its chat 100 px narrower and 150 px shorter, the size a corner drag of
-/// (-100, -150) canvas px saves (`canvas::resize`); the scene draws a stored w / h as its rect.
 pub(super) fn canvas_resized() -> Scene {
     let mut scene = canvas_1();
     let w = main_chat(&mut scene);
@@ -139,9 +128,6 @@ pub(super) fn canvas_resized() -> Scene {
     scene
 }
 
-/// C8: `canvas-1` with its chat 100 px right and 80 px down, the spot a head drag of
-/// (+100, +80) canvas px saves (`canvas::drag`); the scene draws a stored x / y as its rect.
-/// Only the chat moves (C9 carries its section); its branch lines follow it.
 pub(super) fn canvas_moved() -> Scene {
     let mut scene = canvas_1();
     let w = main_chat(&mut scene);

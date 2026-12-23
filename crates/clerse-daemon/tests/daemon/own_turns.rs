@@ -22,7 +22,6 @@ fn started(task: &str, call: &str, kind: &str) -> String {
     .to_string()
 }
 
-/// `total`: what the session has cost.
 fn over(text: &str, total: f64) -> String {
     let mut line: Value = serde_json::from_str(&result_line(text)).unwrap();
     line["total_cost_usd"] = total.into();
@@ -41,8 +40,6 @@ fn agent_says(call: &str, text: &str) -> String {
     line.to_string()
 }
 
-/// A first turn that leaves the agents `a1`, `a2` and the shell `b1` running. The CLI's own turns are
-/// `own`, later ones of ours `later`.
 async fn env(own: &[String], later: &[String]) -> Env {
     env_with(own, later, "").await
 }
@@ -90,7 +87,6 @@ fn short(text: &str) -> Vec<String> {
     vec![init_line(), says(text), over(text, 0.05)]
 }
 
-/// It calls a tool, and waits for the user's answer.
 fn asking() -> Vec<String> {
     let mut ask: Value = serde_json::from_str(&ask_line("t1")).unwrap();
     ask["request"]["tool_use_id"] = "t1".into();
@@ -110,7 +106,6 @@ fn end(env: &Env, task: &str) {
     std::fs::rename(dir.join("tmp"), dir.join(format!("{task}.end"))).unwrap();
 }
 
-/// The next message nobody wrote.
 async fn woken(c: &mut Client) -> Node {
     let ev = c
         .wait_event(|e| matches!(e, Event::NodeCreated { node } if node.content.woken))
@@ -127,7 +122,6 @@ async fn reply_to(c: &mut Client, message: &Node) -> Node {
         .unwrap()
 }
 
-/// The next turn of the CLI's own, which asks for something and gets it. Its reply.
 async fn allowed(c: &mut Client) -> Node {
     let message = woken(c).await;
     let reply = reply_to(c, &message).await;
@@ -182,7 +176,6 @@ async fn an_agents_end_becomes_a_reply_and_the_other_agent_goes_on() {
         (&version["turns"], &version["agents"]),
         (&json!(1), &json!(1))
     );
-    // As for any reply that runs.
     let busy = c.start(reply.id, "meanwhile").await.unwrap_err();
     assert_eq!(busy.0, "busy");
     allow(&mut c, card.request_id).await;
@@ -253,16 +246,14 @@ async fn a_shells_end_is_told_that_way_too_and_the_last_agents_end_as_well() {
     assert_eq!(c.nodes(pid).await.len(), before + 4);
 }
 
-/// As recorded with CLI 2.1.356: each agent hands its report over, and an empty turn follows. The chat's
-/// mode changed meanwhile and no idle process may stay, so this one ends with the last agent, but not
-/// before its report. The turn for the shell is still interrupted.
+/// Recorded with CLI 2.1.356: each agent hands its report over, and an empty turn follows.
 #[tokio::test]
 async fn each_agents_report_is_a_reply_and_the_empty_turns_leave_nothing() {
     let env = env_with(&short("Mine."), &short("Yours."), "FAKE_CLAUDE_HANDBACK=1").await;
     let (mut c, pid, mut tip) = begin(&env).await;
     let before = c.nodes(pid).await.len();
     end(&env, "b1");
-    let message = woken(&mut c).await; // the agents work
+    let message = woken(&mut c).await;
     tip = {
         assert_eq!(message.parent_id, Some(tip));
         let reply = reply_to(&mut c, &message).await;
@@ -295,7 +286,6 @@ async fn each_agents_report_is_a_reply_and_the_empty_turns_leave_nothing() {
     assert_eq!((interrupts(&env), spawns(&env)), (0, 1));
 }
 
-/// A shell that ends after the last agent does not make Claude react.
 #[tokio::test]
 async fn a_shell_that_ends_after_the_last_agent_is_not_told() {
     let env = env_with(&asking(), &short("Yours."), "FAKE_CLAUDE_HANDBACK=1").await;
@@ -308,7 +298,6 @@ async fn a_shell_that_ends_after_the_last_agent_is_not_told() {
     let (before, last) = (nodes.len(), nodes.last().unwrap());
     let (last, cost) = (last.id, last.content.cost_usd);
     end(&env, "b1");
-    // The cost of the interrupted turn is that reply's.
     c.wait_event(|e| matches!(e, Event::NodeUpdated { node } if node.id == last && node.content.cost_usd > cost))
         .await;
     c.turn(last, "go on").await;
@@ -336,9 +325,6 @@ async fn a_stop_ends_the_clis_own_turn_and_the_agents_but_no_shell() {
     assert_eq!(spawns(&env), 1, "{}", env.log());
 }
 
-/// No turn runs, only what the last one left: a Stop in its window ends the agents, not the shell, and
-/// Claude does not go on by itself any more. Also right after the reply, whose process is still asked
-/// about its context.
 #[tokio::test]
 async fn a_stop_where_only_agents_work_ends_them() {
     for extra in ["", "FAKE_CLAUDE_CONTEXT=silent"] {
@@ -363,8 +349,6 @@ async fn a_stop_where_only_agents_work_ends_them() {
     }
 }
 
-/// The message waits behind an agent's report, whose words its reply begins with. Stopped there, Claude
-/// has never read it: the next one must bring it along.
 #[tokio::test]
 async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     let mut report = asking();
@@ -400,7 +384,6 @@ async fn a_message_that_was_stopped_behind_a_report_goes_along_with_the_next() {
     assert_eq!((heard("the second one"), heard("the third one")), (1, 1));
 }
 
-/// The chat went on in another process: the old one's own reply has a window of its own.
 #[tokio::test]
 async fn the_reply_is_a_branch_when_its_chat_went_on_without_that_process() {
     let env = env(&short("Mine."), &short("Yours.")).await;
@@ -417,7 +400,6 @@ async fn the_reply_is_a_branch_when_its_chat_went_on_without_that_process() {
     assert_eq!(interrupts(&env), 0);
 }
 
-/// Nothing goes on with rights the chat gave up, nor in a chat that was deleted.
 #[tokio::test]
 async fn a_turn_that_may_not_go_on_is_interrupted() {
     for deleted in [false, true] {
@@ -519,7 +501,6 @@ async fn a_report_whose_turn_crashed_goes_with_the_next_message() {
     assert!(sent.next_back().unwrap().contains("Found by a1."));
 }
 
-/// The report of the last agent gets no reply with rights the chat gave up.
 #[tokio::test]
 async fn the_last_agents_report_is_interrupted_when_bypass_was_taken_back() {
     let env = env_with(&asking(), &short("Yours."), "FAKE_CLAUDE_HANDBACK=1").await;
@@ -540,7 +521,6 @@ async fn the_last_agents_report_is_interrupted_when_bypass_was_taken_back() {
     assert_eq!(c.nodes(pid).await.len(), before);
 }
 
-/// A turn that fails is no click on Stop.
 #[tokio::test]
 async fn an_error_leaves_the_agents_in_the_background() {
     let mut failed: Value = serde_json::from_str(&result_line("API Error: 529")).unwrap();

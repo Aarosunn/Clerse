@@ -1,8 +1,6 @@
 use super::*;
 use std::time::Duration;
 
-/// Review fix 4: an event tagged `NO_PROJECT` reaches every connection, subscribed or not,
-/// whatever the event; nothing else reaches one that has not subscribed.
 #[test]
 fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_one() {
     let any = Event::NodeDeleted { node_id: 1 };
@@ -13,7 +11,6 @@ fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_
     assert!(!forwards(Some(5), 6, &any));
 }
 
-/// An app that serves one connection, whose other end this gives.
 fn served(dir: &tempfile::TempDir) -> (Arc<App>, UnixStream, tokio::task::JoinHandle<()>) {
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
     let app = App::for_test(store);
@@ -32,8 +29,6 @@ fn piece(text: String) -> Event {
 
 const LONG: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// It got the later events with nothing to tell that some were missing, a permission card's
-/// among them.
 #[tokio::test]
 async fn a_client_that_missed_events_is_disconnected_and_gets_none_after_them() {
     use tokio::io::AsyncReadExt;
@@ -43,7 +38,6 @@ async fn a_client_that_missed_events_is_disconnected_and_gets_none_after_them() 
         client.write_all(b"{\"id\":1}\n").await.unwrap();
         let mut answer = [0; 1024];
         assert!(client.read(&mut answer).await.unwrap() > 0, "it listens");
-        // This test's thread serves too: nothing is read between these.
         for i in 0..events {
             app.emit(NO_PROJECT, piece(format!("{i};")));
         }
@@ -60,14 +54,11 @@ async fn a_client_that_missed_events_is_disconnected_and_gets_none_after_them() 
     }
 }
 
-/// Nothing looked at the events while a write waited for the client, so one that never reads
-/// held up to [`EVENTS_KEPT`] of them, each as long as a reply, for as long as it lived.
 #[tokio::test]
 async fn a_client_that_never_reads_is_disconnected_once_it_missed_an_event() {
     let dir = tempfile::tempdir().unwrap();
     let (app, client, serving) = served(&dir);
-    tokio::task::yield_now().await; // it listens
-    // More than a socket takes: the write of the first is stuck.
+    tokio::task::yield_now().await;
     app.emit(NO_PROJECT, piece("x".repeat(4 << 20)));
     for _ in 0..EVENTS_KEPT {
         tokio::task::yield_now().await;
@@ -80,7 +71,6 @@ async fn a_client_that_never_reads_is_disconnected_once_it_missed_an_event() {
     drop(client);
 }
 
-/// As a list of nodes and a `Value` of it, the answer took ten times its own size to make.
 #[test]
 fn the_answer_to_node_list_needs_little_more_than_its_own_size() {
     let dir = tempfile::tempdir().unwrap();
@@ -104,7 +94,6 @@ fn the_answer_to_node_list_needs_little_more_than_its_own_size() {
     let answer: Response = serde_json::from_str(&line).unwrap();
     let want = serde_json::to_value(app.store.list_visible_nodes(project).unwrap()).unwrap();
     assert_eq!((answer.id, answer.outcome), (7, Outcome::Result(want)));
-    // A string that grows doubles: at the worst the old and the new one are there together.
     assert!(peak < 3 * line.len() + 100_000, "{} -> {peak}", line.len());
     assert_eq!(
         node_list(&app, 7, 99).unwrap_err().code,
@@ -112,8 +101,6 @@ fn the_answer_to_node_list_needs_little_more_than_its_own_size() {
     );
 }
 
-/// A restore that had to wait is answered after the events since, which the client has by then: with
-/// the message as it was, a deleted branch came back in the app.
 #[tokio::test]
 async fn a_late_answer_says_what_is_so_when_it_is_written() {
     use clerse_protocol::{NodeContent, NodeStatus, Role};
@@ -135,7 +122,6 @@ async fn a_late_answer_says_what_is_so_when_it_is_written() {
     let app = App::for_test(store);
     let mut sub = Sub::default();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    // Request `method`, done but not written yet.
     let mut late = async |method: &str| {
         let request = json!({"id": 1, "method": method, "params": {"node_id": asked}});
         let request = serde_json::from_value(request).unwrap();
@@ -221,9 +207,6 @@ async fn shutting_down_app_tasks_aborts_in_flight_async_request_handler() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_returns_only_after_an_in_flight_async_handler_is_gone() {
-    // R-B3: `Handle::shutdown` flushes the store right after `tasks.shutdown()`. A handler in
-    // a synchronous store write when shutdown starts must have finished it (and been
-    // dropped) by then, not still be writing SQLite beside that flush.
     use std::sync::atomic::{AtomicBool, Ordering};
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
@@ -234,7 +217,6 @@ async fn shutdown_returns_only_after_an_in_flight_async_handler_is_gone() {
     let flag = wrote.clone();
     spawn_async_response(&app, 101, &tx, async move {
         let _ = started_tx.send(());
-        // Stands in for a synchronous store write (no await point: abort can't cut it).
         std::thread::sleep(std::time::Duration::from_millis(300));
         flag.store(true, Ordering::SeqCst);
         std::future::pending::<Result<Value, RpcError>>().await

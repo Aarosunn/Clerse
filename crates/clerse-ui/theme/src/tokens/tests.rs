@@ -4,13 +4,11 @@ use super::*;
 fn colours_match_handoff_table() {
     let table: [(&str, u32, u32); 20] = [
         ("FRAME", FRAME, 0x2F221E),
-        // rgba(47, 34, 30, .5): alpha .5 * 255 = 127.5 -> 0x80
         ("FRAME_A", FRAME_A, 0x2F221E80),
         ("CANVAS", CANVAS, 0x161211),
         ("CANVAS_DOT", CANVAS_DOT, 0x24201F),
         ("WINDOW", WINDOW, 0x221E1D),
         ("WINDOW_RAISED", WINDOW_RAISED, 0x2C2725),
-        // alpha .042 * 255 = 10.7 -> 0x0B
         ("SECTION_FILL_A", SECTION_FILL_A, 0xA880740B),
         ("MENU_APP", MENU_APP, 0x151110),
         ("MENU_CARD", MENU_CARD, 0x1D1918),
@@ -31,8 +29,7 @@ fn colours_match_handoff_table() {
     }
 }
 
-/// Window geometry as the artifact draws it (`.ctab` 50 px, `.cwin-body` radius 12 and a
-/// 2 px border, world px; measured in Chromium 2026-12-11).
+/// As the artifact draws it, measured in Chromium.
 #[test]
 fn window_metrics_match_the_artifact() {
     assert_eq!(TAB_SELECTED, 50.);
@@ -40,8 +37,8 @@ fn window_metrics_match_the_artifact() {
     assert_eq!(WINDOW_BORDER, 2.);
 }
 
-/// The see-through frame over the canvas lands on the artifact's measured pixel #231A17
-/// (probe 2026-12-11, `P1/shots/artifact-http-canvas.png`), within 1 per channel.
+/// The see-through frame over the canvas lands on the artifact's measured pixel, within 1 per
+/// channel.
 #[test]
 fn frame_over_canvas_matches_artifact_pixel() {
     let a = (FRAME_A & 0xFF) as f32 / 255.;
@@ -56,7 +53,7 @@ fn frame_over_canvas_matches_artifact_pixel() {
     }
 }
 
-/// `line` without a trailing `//` comment (one inside a string literal is kept).
+/// A `//` inside a string literal is kept.
 fn code_of(line: &str) -> &str {
     let b = line.as_bytes();
     let (mut in_str, mut i) = (false, 0);
@@ -72,9 +69,8 @@ fn code_of(line: &str) -> &str {
     line
 }
 
-/// A colour written out in `line`'s code (a trailing `//` comment is skipped): a `0x` / `0X`
-/// run of 6 or 8 hex digits (`_` separators allowed), a `"#RRGGBB"` or `"#RGB"` string, an
-/// `rgb(` / `rgba(` / `hsla(` call on literal numbers, or gpui's `white()` / `black()`.
+/// A `0x` run of 6 or 8 hex digits (`_` allowed), a `"#RRGGBB"` or `"#RGB"` string, an `rgb(` /
+/// `rgba(` / `hsla(` call on literal numbers, or gpui's `white()` / `black()`.
 fn colour_literal(line: &str) -> bool {
     let line = code_of(line);
     let b = line.as_bytes();
@@ -141,13 +137,12 @@ fn the_colour_scanner_catches_each_pattern() {
     }
 }
 
-/// Every colour is a token: no colour literal ([`colour_literal`]) in any other file of this
-/// crate or of the app (`clerse-ui/src`, where `hsla(` is refused on variables too).
+/// In `clerse-ui/src` `hsla(` is refused on variables too.
 #[test]
 fn no_colour_literals_outside_tokens() {
     // What only reads like a colour: the end of its file's path, and the code.
     const NO_COLOURS: [(&str, &str); 2] = [
-        ("src/chat/stream.rs", ".wrapping_mul(0x"), // a hash's multipliers
+        ("src/chat/stream.rs", ".wrapping_mul(0x"),
         (
             "src/chat/window/tests.rs",
             "CodeRun::new(text.clone(), 0xffffff)",
@@ -155,7 +150,6 @@ fn no_colour_literals_outside_tokens() {
     ];
     let theme = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let app = theme.parent().unwrap().join("src");
-    // The table and this file, which checks it.
     let tokens = ["src/tokens.rs", "src/tokens/tests.rs"].map(|f| theme.join(f));
     let mut dirs = vec![theme.join("src"), app.clone()];
     let mut bad = vec![];
@@ -184,8 +178,6 @@ fn no_colour_literals_outside_tokens() {
     assert!(bad.is_empty(), "colour literals:\n{}", bad.join("\n"));
 }
 
-/// The window mode pill's looks (artifact `.mode-pill`; pinned here so the pill's own tests
-/// can name tokens instead of colour literals).
 #[test]
 fn mode_pill_colours_match_the_artifact() {
     let table = [

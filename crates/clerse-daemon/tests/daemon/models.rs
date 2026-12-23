@@ -8,7 +8,6 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 const ALIASES: [&str; 4] = ["Fable", "Opus", "Sonnet", "Haiku"];
-/// What the fake CLI says, in the aliases' order: only the names change (it says Opus first).
 const SAID: [&str; 4] = ["Fable 5.2", "Opus 5.6", "Sonnet 5.6", "Haiku 5.5"];
 
 fn names(a: &Account) -> Vec<&str> {
@@ -20,7 +19,6 @@ async fn first(c: &mut Client) -> Account {
     serde_json::from_value(all[0].clone()).unwrap()
 }
 
-/// As a client does when a picker opens.
 async fn look(c: &mut Client) {
     let id = json!({"account_id": 1});
     assert_eq!(c.call("account.models", id).await, Value::Null);
@@ -34,7 +32,6 @@ async fn told(c: &mut Client) -> Account {
     accounts[0].clone()
 }
 
-/// Every file below `dir` that has one of `words` in it.
 fn files_with(dir: &Path, words: &[&str], found: &mut Vec<String>) {
     for file in std::fs::read_dir(dir).unwrap().map(|f| f.unwrap()) {
         let kind = file.file_type().unwrap();
@@ -71,7 +68,6 @@ async fn a_look_brings_the_models_of_the_cli_and_nothing_else_it_says() {
     assert!(!env.log().contains(r#""type":"user""#), "it got no message");
     assert!(env.argv(0).contains("--no-session-persistence"));
 
-    // Known: not asked for again, not after a restart either.
     look(&mut c).await;
     drop(c);
     env.restart().await;
@@ -80,11 +76,10 @@ async fn a_look_brings_the_models_of_the_cli_and_nothing_else_it_says() {
     assert_eq!(first(&mut c).await, account);
     assert_eq!((times_asked(&env, "initialize"), spawns(&env)), (1, 1));
 
-    // The same answer names the user.
     let answer = include_str!("../../src/bin/fake/initialize.json");
     let words = ["someone@example.com", "Example Org"];
     assert!(words.iter().all(|w| answer.contains(w)));
-    env.restart().await; // all is written
+    env.restart().await;
     let mut found = vec![];
     files_with(env.dir.path(), &words, &mut found);
     assert_eq!(found, [""; 0]);
@@ -96,7 +91,6 @@ async fn another_build_of_the_cli_is_asked_again() {
     let mut c = env.client().await;
     look(&mut c).await;
     told(&mut c).await;
-    // An update writes the program anew. This one says nothing: what the old one said may be wrong.
     let bin = env.dir.path().join("claude.sh");
     let text = std::fs::read_to_string(&bin).unwrap();
     let text = text.replacen(
@@ -136,7 +130,6 @@ async fn the_process_that_is_asked_for_the_limits_is_asked_for_the_models_too() 
     assert_eq!((asked(&env), spawns(&env)), ((1, 1), 1));
 }
 
-/// An older CLI: the limits come all the same, and it is left alone about its models for a while.
 #[tokio::test]
 async fn a_cli_that_does_not_say_its_models_keeps_the_aliases() {
     let env = env_with("FAKE_CLAUDE_MODELS=none").await;

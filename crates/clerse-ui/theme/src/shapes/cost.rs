@@ -1,22 +1,17 @@
-//! Settings > Cost daily bar chart painter and pure layout geometry (docs/artifact/menu.js 596-646,
-//! menu.css 460-485; Claude-only).
-
 use crate::tokens::*;
 use gpui::{Bounds, BoxShadow, Corners, Pixels, Window, bounds, fill, point, px, size};
 
-/// Column geometry for `n` daily columns inside a plot of width `plot_w` and column area height
-/// `cols_h`, in design px (or any consistent coordinate space).
+/// Any consistent coordinate space.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CostBarGeom {
     pub col_w: f32,
     pub gap: f32,
-    /// `(left, block_height)` per day; `block_height == 0.0` when `usd <= 0.0`.
+    /// `(left, block_height)` per day; the height is 0 for a day without cost.
     pub cols: Vec<(f32, f32)>,
 }
 
 impl CostBarGeom {
-    /// Lay out daily `usd` values into `cols_h` height with `gap` between columns and `min_h`
-    /// floor for any positive day (menu.js 596-599).
+    /// `min_h`: the least height of a day with any cost.
     pub fn layout(
         usd: &[f64],
         max_usd: f64,
@@ -51,8 +46,7 @@ impl CostBarGeom {
         Self { col_w, gap, cols }
     }
 
-    /// Column index whose horizontal centre is closest to `rel_x` (relative to plot left,
-    /// menu.js 635).
+    /// `rel_x`: from the plot's left.
     pub fn nearest(&self, rel_x: f32) -> Option<usize> {
         let mut best: Option<(usize, f32)> = None;
         for (i, &(left, _)) in self.cols.iter().enumerate() {
@@ -65,9 +59,7 @@ impl CostBarGeom {
     }
 }
 
-/// Place the day summary tooltip beside column `i` (right of it in the left half, left of it past
-/// the middle), level with its top and clamped inside the plot card (menu.js 642-645).
-/// Returns `(left, top)` in design px relative to `.cs-plot` (`plot_w` x `plot_h`).
+/// `(left, top)` of the tooltip of column `i` in design px, inside the plot (`plot_w` x `plot_h`).
 pub fn cost_tip_position(
     geom: &CostBarGeom,
     i: usize,
@@ -92,7 +84,6 @@ pub fn cost_tip_position(
     (left, top)
 }
 
-/// Drop shadow of `.cs-tip` (menu.css 473: `0 12px 32px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.3)`).
 pub fn cost_tip_shadow() -> Vec<BoxShadow> {
     vec![
         BoxShadow {
@@ -110,8 +101,7 @@ pub fn cost_tip_shadow() -> Vec<BoxShadow> {
     ]
 }
 
-/// Paint the 4 faint horizontal quarter gridlines, the optional hover halo, and the daily Claude
-/// cost blocks inside `cols_bounds` (the 210 px `.cs-cols` region).
+/// `cols_bounds`: the columns' region of the plot. `dims`: how far each column is dimmed, 0..1.
 pub fn paint_cost_chart(
     cols_bounds: Bounds<Pixels>,
     usd: &[f64],
@@ -129,7 +119,6 @@ pub fn paint_cost_chart(
         return;
     }
 
-    // 4 horizontal gridlines at 0%, 25%, 50%, 75% (menu.css 462).
     let grid_color = color_a(COST_GRIDLINE_A);
     let line_h = px(1.);
     for q in 0..4 {
@@ -149,12 +138,10 @@ pub fn paint_cost_chart(
         COST_BLOCK_MIN_H * scale,
     );
 
-    // Faint band behind the hovered day (`.cs-col.on`, menu.css 467).
     if let Some(hi) = hovered
         && let Some(&(left, block_h)) = geom.cols.get(hi)
     {
         let pad = COST_HALO_PAD * scale;
-        // A day with no cost has no block: its band is the halo alone.
         let top = oy + h - block_h;
         let mut halo = fill(
             bounds(
@@ -167,8 +154,6 @@ pub fn paint_cost_chart(
         window.paint_quad(halo);
     }
 
-    // Daily blocks in Claude's accent; non-hovered dim to 0.55 on hover
-    // (`dims`: how far each column is into that).
     let base_col = color(ACCENT_OUTLINE);
 
     for (i, &(left, block_h)) in geom.cols.iter().enumerate() {
@@ -185,7 +170,6 @@ pub fn paint_cost_chart(
             ),
             col,
         );
-        // Each block is a pill (`border-radius: 999px`, clamped to half its shorter side).
         q.corner_radii = Corners::all(px(geom.col_w.min(block_h) / 2.));
         window.paint_quad(q);
     }
@@ -199,10 +183,8 @@ mod tests {
     fn bar_layout_scales_heights_floors_positive_days_and_skips_zero() {
         let usd = [0.0, 0.05, 5.0, 10.0];
         let g = CostBarGeom::layout(&usd, 10.0, 412.0, 210.0, 4.0, 4.0);
-        // 4 cols, 3 gaps of 4 = 12 -> 400 / 4 = 100 each.
         assert!((g.col_w - 100.0).abs() < 1e-4);
         assert_eq!(g.cols[0], (0.0, 0.0));
-        // Tiny positive day gets the 4 px minimum floor so it remains visible.
         assert_eq!(g.cols[1], (104.0, 4.0));
         assert_eq!(g.cols[2], (208.0, 105.0));
         assert_eq!(g.cols[3], (312.0, 210.0));
@@ -228,7 +210,6 @@ mod tests {
             lx > c2_left + g.col_w,
             "left-half column puts tooltip to its right: lx={lx}"
         );
-        // Full-height bar top is at 236 - 210 = 26 -> top = 26 - 4 = 22.
         assert!((ly - 22.0).abs() < 1e-4);
 
         let (rx, _) = cost_tip_position(&g, 25, 774.0, 236.0, 256.0, 112.0);
@@ -238,7 +219,6 @@ mod tests {
             "right-half column puts tooltip to its left: rx={rx}"
         );
 
-        // Zero-height day clamps bottom inside plot_h - tip_h = 124.
         let mut z = usd;
         z[0] = 0.0;
         let gz = CostBarGeom::layout(&z, 10.0, 774.0, 210.0, 4.0, 4.0);

@@ -1,12 +1,11 @@
 //! Chat windows kept from one derive to the next: what the daemon says of one chat makes only that
-//! chat's windows anew. A chat goes with its section: its branches, the counters on its messages and
-//! what `/clear` cut loose from it read each other.
+//! chat's windows anew. A chat goes with its section, as its branches and the counters on its
+//! messages read each other.
 //!
-//! A window is kept when nothing it is made of changed: its messages (nothing touched its chat), the
-//! time (each text that says one says until when it holds, [`Clock`]) and the little it reads from
-//! outside its chat ([`Outside`]). Whatever is not known to be a change of one chat makes all of
-//! them anew ([`Scope::All`]). A drag derives on every frame: looking for what changed builds nothing,
-//! what is remembered is written only when it is another. In tests each derive that keeps windows is compared with a whole one.
+//! A window is kept when nothing it is made of changed: its messages, the time (each text that says
+//! one says until when it holds, [`Clock`]) and the little it reads from outside its chat
+//! ([`Outside`]). Whatever is not known to be a change of one chat makes all of them anew
+//! ([`Scope::All`]). In tests each derive that keeps windows is compared with a whole one.
 
 use super::*;
 use clerse_protocol::AccountId;
@@ -15,7 +14,6 @@ use std::collections::BTreeMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
-/// The chats a derive makes the windows of anew.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Scope {
     All,
@@ -23,8 +21,8 @@ pub enum Scope {
     Chats(BTreeSet<NodeId>),
 }
 
-/// The time a scene is made at. What says a time asks here, so the clock knows how long all that was
-/// said holds.
+/// The time a scene is made at. What says a time asks here, so the clock knows how long all that
+/// was said holds.
 pub(super) struct Clock {
     now_ms: i64,
     until: Cell<i64>,
@@ -49,14 +47,13 @@ impl Clock {
         self.until.set(self.until.get().min(at));
     }
 
-    /// The time since `start`, in whole `step`s.
+    /// In whole `step`s.
     fn steps(&self, start: i64, step: i64) -> i64 {
         let gone = (self.now_ms - start).max(0) / step;
         self.holds_until(start + (gone + 1) * step);
         gone
     }
 
-    /// "12s", "1m 4s" since `start`.
     pub(super) fn ran(&self, start: i64) -> String {
         format_duration(self.steps(start, 1000) * 1000)
     }
@@ -65,7 +62,7 @@ impl Clock {
         self.steps(start, MINUTE)
     }
 
-    /// Seconds to `deadline`, the last one begun counted whole.
+    /// The last one begun counted whole.
     pub(super) fn seconds_to(&self, deadline: i64) -> u32 {
         let left = ((deadline - self.now_ms).max(0) as u64).div_ceil(1000);
         if left > 0 {
@@ -74,18 +71,16 @@ impl Clock {
         left as u32
     }
 
-    /// [`relative_time`].
     pub(super) fn ago(&self, at: i64) -> String {
         match (self.now_ms - at).max(0) / MINUTE {
             0..60 => _ = self.steps(at, MINUTE),
             60..1440 => _ = self.steps(at, 60 * MINUTE),
             1440..2880 => self.holds_until(at + 2880 * MINUTE),
-            _ => {} // a date
+            _ => {}
         }
         relative_time(at, self.now_ms)
     }
 
-    /// [`is_old`].
     pub(super) fn old(&self, at: i64) -> bool {
         let old = is_old(at, self.now_ms);
         if !old {
@@ -105,7 +100,7 @@ struct Outside {
     project: Option<ProjectId>,
     front: Option<String>,
     question: usize,
-    /// The model of each account's newest reply.
+    /// Of each account's newest reply.
     said_model: Vec<(AccountId, String)>,
     /// How many tokens a chat of each model holds ([`newest_context`]).
     sizes: BTreeMap<String, u64>,
@@ -146,7 +141,6 @@ impl Outside {
     }
 }
 
-/// A chat window or branch window, and what it adds to the maps of [`Derived`].
 #[derive(Debug, Clone)]
 pub(super) struct Made {
     pub(super) win: Win,
@@ -241,7 +235,6 @@ impl Found {
         let mut open = thread_map(nodes);
         let heads = nodes.iter().filter(|n| n.content.off_canvas);
         let heads: HashSet<NodeId> = heads.map(|n| n.id).collect();
-        // In tree order: what a head hangs off is in an earlier thread, of the same chat.
         let mut off: HashSet<NodeId> = HashSet::new();
         let (closed, list) = open.list.into_iter().partition(|t: &Thread| {
             let closed = (t.from).map_or(heads.contains(&t.head), |from| off.contains(&from));
@@ -255,22 +248,18 @@ impl Found {
     }
 }
 
-/// The windows of the last derive.
 #[derive(Debug, Clone, Default)]
 pub struct Windows {
     kept: RefCell<(Option<Outside>, HashMap<WinId, Kept>)>,
-    /// The threads, and the messages they were found in.
     threads: RefCell<Option<(Vec<Shape>, Rc<Found>)>>,
 }
 
-/// A cache says nothing about the state it is in.
 impl PartialEq for Windows {
     fn eq(&self, _: &Self) -> bool {
         true
     }
 }
 
-/// The windows of one derive as they are made: those that can be are taken from the last one.
 pub(super) struct Making<'a> {
     cache: &'a Windows,
     outside: Outside,
@@ -280,7 +269,7 @@ pub(super) struct Making<'a> {
 }
 
 impl Windows {
-    /// The threads: the last ones, while no message came, went or moved.
+    /// The last ones, while no message came, went or moved.
     pub(super) fn threads(&self, nodes: &[Node]) -> Rc<Found> {
         let shapes = || nodes.iter().map(Shape::of);
         let mut last = self.threads.borrow_mut();
@@ -308,7 +297,7 @@ impl Windows {
 }
 
 impl Making<'_> {
-    /// The window of thread `head` (`None`: the empty workspace's), in the section of chat `section`.
+    /// `None`: the empty workspace's.
     pub(super) fn window(
         &mut self,
         ctx: &Ctx,
@@ -360,18 +349,15 @@ impl Making<'_> {
         kept.made.show(d)
     }
 
-    /// All are made: they are what the next derive has.
     pub(super) fn done(mut self) {
         self.kept.retain(|_, k| k.shown);
         self.cache.kept.replace((Some(self.outside), self.kept));
     }
 }
 
-/// `d`, made with windows of the derive before, is what a whole derive makes.
 #[cfg(test)]
 pub(crate) fn assert_whole(d: &Derived, model: &Model, ui: &UiState, now_ms: i64) {
     let work = WORK.get();
-    // The app does none of this: it is not in what the performance gate counts.
     crate::app::allocs::uncounted(|| {
         let ui = UiState {
             windows: Default::default(),
@@ -394,7 +380,6 @@ mod tests {
     type Says = fn(&Clock, i64) -> String;
 
     proptest! {
-        /// What the clock says stays until the time it names, and is something else then.
         #[test]
         fn a_time_holds_until_the_clock_says(
             at in 0..4_000_000_000i64,

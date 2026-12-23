@@ -1,20 +1,14 @@
-//! Thread changes the page plays out before it shows them: `/clear` (the messages fade and lift
-//! away one after another, then the empty chat takes their place) and the tool lines folding
-//! (each collapses and fades before its wrench stands in for it). The window keeps drawing the
-//! old thread while that plays, then swaps in the newest one it was handed. Unfolding needs no
-//! hold: the lines are already there, and grow in as they appear.
+//! Thread changes that play out before they show: `/clear` and the folding of tool lines. The
+//! window keeps drawing the old thread meanwhile, then swaps in the newest one it was handed.
 
 use super::*;
 use clerse_theme::motion::{self, ClearSchedule};
 use std::collections::HashMap;
 use std::time::Duration;
 
-/// What changed in a thread, as far as the page animates it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
-    /// Every message went (`/clear`).
     Clear,
-    /// The finished tool lines minimised to wrenches.
     Fold,
 }
 
@@ -33,12 +27,10 @@ fn items_of(b: &Body) -> &[Item] {
     }
 }
 
-/// Some tool lines are minimised to wrenches (after a reply's words or on a line of their own).
 fn folded(v: &[Item]) -> bool {
     v.iter().any(|i| !i.minimised().is_empty())
 }
 
-/// How the thread `old` became `new`, when the page animates it.
 pub(super) fn change(old: &Body, new: &Body) -> Option<Change> {
     let (old, new) = (items_of(old), items_of(new));
     if !old.is_empty() && new.is_empty() {
@@ -50,48 +42,45 @@ pub(super) fn change(old: &Body, new: &Body) -> Option<Change> {
     }
 }
 
-/// The wrenches came apart again: the tool lines are back.
 pub(super) fn unfolds(old: &Body, new: &Body) -> bool {
     let (old, new) = (items_of(old), items_of(new));
     folded(old) && !folded(new) && new.iter().any(finished_tool)
 }
 
-/// How long `change` takes to play, for a thread of `n` items.
 pub(super) fn length(change: Change, n: usize) -> Duration {
     match change {
         Change::Clear => motion::dur(ClearSchedule::new(n, false).out_total_ms(false)),
         Change::Fold => motion::dur(motion::FOLD_MS),
     }
+/// While `held` is set the old thread is still drawn: an event naming an item index is dropped,
+/// because the workbench would resolve that index against the new thread.
 }
 
-/// A change being played out.
 pub(super) struct Hold {
     pub change: Change,
-    /// The thread to show once it has played; kept current while it plays.
+    /// Kept current while it plays.
     pub pending: Win,
-    /// The nodes the held items were keyed by (the workbench hands the new ones over already).
+    /// Of the held items: the workbench hands the new ones over already.
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
-    /// Counts the holds, so each plays from its start.
     pub serial: u64,
-    /// The height (screen px) each finished tool line had when the fold began.
+    /// Screen px, by finished tool line, when the fold began.
     pub heights: HashMap<RowId, f32>,
     /// When it began (the window's clock), and how long it plays.
     pub since: f64,
     pub wait: Duration,
-    /// The timer that ends it was started.
     pub armed: bool,
 }
 
 impl ThreadWindow {
-    /// Take the thread `new` in place of the current one, or hold the current one while the
-    /// change plays. True when what shows changed.
+    /// Take the thread `new`, or hold the current one while the change plays. True when what shows
+    /// changed.
     pub(super) fn show_win(&mut self, new: &Win) -> bool {
         let lines = self.lines_left;
         let now = self.clock();
         self.note_cut(new);
         if let Some(h) = &mut self.hold {
-            // The branches may be cut just after the thread emptied: the answer to `chat.clear`
-            // comes before the daemon's events.
+            // The answer to `chat.clear` comes before the daemon's events that cut the branches
+            // loose.
             if h.change == Change::Clear && !lines.is_zero() {
                 h.wait = h
                     .wait
@@ -102,8 +91,6 @@ impl ThreadWindow {
             }
             return false;
         }
-        // Where it stands is the canvas's business, except in a stack: its tabs are laid out by
-        // the rects of its members.
         let same = if new.stack.is_some() {
             *self.win == *new
         } else {
@@ -135,8 +122,6 @@ impl ThreadWindow {
             if c == Change::Clear {
                 self.hover.clear();
             }
-            // Every row is in its place: wrapped to leave, one that arrived here would play its
-            // arrival again.
             if let Some(settled) = &mut self.settled {
                 settled.extend(self.rows.ids().iter().copied());
             }
@@ -150,14 +135,10 @@ impl ThreadWindow {
         true
     }
 
-    /// Make `new` the thread shown, with what changes about following its tail and the composer.
     pub(super) fn swap_win(&mut self, new: &Win) {
-        // A turn that starts in an existing window follows its tail like a new one.
-        // Sending re-follows too: a new user message at the end, even before the reply starts.
         if (streaming(&new.body) && !streaming(&self.win.body)) || sent(&self.win.body, &new.body) {
             self.follow_tail = true;
         }
-        // So does a card that comes, or that is the next one to answer: it shows from its start.
         let asks = asked(&new.body);
         if !asks.is_empty() && asks != asked(&self.win.body) {
             (self.follow_tail, self.card_first) = (true, true);
@@ -172,7 +153,6 @@ impl ThreadWindow {
         self.win = Rc::new(new.clone());
     }
 
-    /// How long `c` plays here: a clear also waits for the lines of the branches it cut loose.
     fn hold_length(&self, c: Change) -> Duration {
         let own = length(c, self.win_items().len());
         match c {
@@ -181,7 +161,6 @@ impl ThreadWindow {
         }
     }
 
-    /// A branch that is cut loose from its message in `new` gives up its label in steps.
     fn note_cut(&mut self, new: &Win) {
         let was = self.win.pane == Some(WindowKind::Branch);
         if was && new.pane == Some(WindowKind::Detached) && !motion::disabled() {
@@ -189,8 +168,7 @@ impl ThreadWindow {
         }
     }
 
-    /// The label of a branch just cut loose, while the old one goes and the new one comes:
-    /// (it is the new one, opacity).
+    /// (it is the new one, opacity)
     pub(super) fn cut_label(&self) -> Option<(bool, f32)> {
         let ms = ((self.now - self.cut?) * 1e3) as f32;
         if ms >= (motion::CLEAR_LINE.ms + motion::CLEAR_LABEL_IN.ms) as f32 {
@@ -199,14 +177,12 @@ impl ThreadWindow {
         Some(motion::clear_label(ms))
     }
 
-    /// Ms since the empty chat took the cleared thread's place, while something of it moves.
     pub(super) fn since_clear(&self, now: f64) -> Option<f32> {
         let ms = ((now - self.cleared?) * 1e3) as f32;
         (!motion::disabled() && ms < motion::CLEAR_COMPOSER.total_ms() as f32).then_some(ms)
     }
 
-    /// The chat's title outside the window while `/clear` plays: the old one for as long as the old
-    /// thread shows (`None`: the scene's), and how strongly the crumb shows it.
+    /// The title (`None`: the scene's), and how strongly the crumb shows it.
     pub fn clear_title(&self) -> Option<(Option<gpui::SharedString>, f32)> {
         let now = self.clock();
         if let Some(h) = self.hold.as_ref().filter(|h| h.change == Change::Clear) {
@@ -218,7 +194,6 @@ impl ThreadWindow {
         Some((None, motion::CLEAR_HEAD_IN.at(ms)))
     }
 
-    /// The description row, fading with the messages.
     pub(super) fn held_about(&self) -> Option<AnyElement> {
         let row = self.about()?;
         let Some(h) = self.hold.as_ref().filter(|h| h.change == Change::Clear) else {
@@ -250,7 +225,6 @@ impl ThreadWindow {
         items_of(&self.win.body)
     }
 
-    /// The held change has played: show the thread that was waiting.
     pub(super) fn end_hold(&mut self) {
         if let Some(h) = self.hold.take() {
             self.swap_win(&h.pending);
@@ -265,13 +239,12 @@ impl ThreadWindow {
         }
     }
 
-    /// A change is being played out: the thread drawn is not the one the workbench has.
     pub fn in_hold(&self) -> bool {
         self.hold.is_some()
     }
 
-    /// Start the timer that ends the hold, once. The workbench calls it right after it hands the
-    /// window its thread (`apply`), so the hold ends on time whether or not the window draws.
+    /// Once. The workbench calls it right after `apply`, so the hold ends on time whether or not
+    /// the window draws.
     pub fn arm_hold(&mut self, cx: &mut Context<Self>) {
         let Some(h) = &mut self.hold else { return };
         if h.armed {
@@ -303,13 +276,10 @@ impl ThreadWindow {
         .detach();
     }
 
-    /// The nodes the items shown now were keyed by.
     pub(super) fn key_nodes(&self) -> &[Option<clerse_protocol::NodeId>] {
         self.hold.as_ref().map_or(&self.nodes, |h| &h.nodes)
     }
 
-    /// Row `i` as the held change draws it: a message fading and lifting away in its turn, a
-    /// finished tool line folding shut; or, just after tool lines unfolded, a line growing in.
     pub(super) fn held_row(&self, i: usize, it: &Item, big: bool, el: AnyElement) -> AnyElement {
         use gpui::px;
         if let Some(h) = &self.hold {
@@ -378,7 +348,6 @@ impl ThreadWindow {
         }
     }
 
-    /// Whether a change plays on now, so the window wants every frame.
     pub(super) fn holding(&self) -> bool {
         self.hold.is_some()
             || self.unfolded.is_some_and(|(_, at)| {
@@ -389,10 +358,7 @@ impl ThreadWindow {
     }
 }
 
-/// How far a message lifts as it fades away on `/clear` (page `translateY(-10px)`).
 const CLEAR_LIFT: f32 = 10.;
-/// A tool line's height in its type size, by estimate (type's line plus its padding): what an
-/// unfolding line grows to.
 const TOOL_LINE_EM: f32 = 2.1;
 
 #[cfg(test)]
@@ -436,7 +402,6 @@ mod tests {
             change(&thread(vec![done.clone()]), &thread(vec![bare.clone()])),
             Some(Change::Fold)
         );
-        // A running tool is not folded: nothing to play.
         assert_eq!(
             change(
                 &thread(vec![tool(ToolState::Running)]),
@@ -445,7 +410,6 @@ mod tests {
             None
         );
         assert!(unfolds(&thread(vec![bare]), &thread(vec![done.clone()])));
-        // A wrench after a reply's words is a fold too.
         let reply = || Item::reply(Vec::<crate::canvas::scene::Block>::new(), vec![], false);
         let mut carried = reply();
         if let Item::Assistant { after, .. } = &mut carried {
@@ -466,9 +430,7 @@ mod tests {
 
     #[test]
     fn a_clear_lasts_to_the_last_messages_fade_and_a_fold_220_ms() {
-        // With motion off nothing plays, so nothing is waited for.
         let ms = |ms| Duration::from_millis(if motion::disabled() { 0 } else { ms });
-        // Ten messages: the stagger stops at the eighth, 144 ms in, then its 260 ms fade.
         assert_eq!(length(Change::Clear, 10), ms(144 + 260));
         assert_eq!(length(Change::Clear, 1), ms(260));
         assert_eq!(length(Change::Fold, 3), ms(220));

@@ -1,14 +1,7 @@
-//! One thread's messages as neutral events, in the shape of `docs/spec/DRIVERS.md` §3. Pure: no
-//! clock, no I/O; the same messages always give the same events.
-//!
-//! Promises to the caller, per thread:
-//! - every [`Event::ToolStart`] gets exactly one [`Event::ToolEnd`], before the turn's
-//!   [`Event::TurnEnd`];
-//! - a call's `input` has what its kind promises (PROTOCOL.md, "ToolKind");
-//! - an ask is only ever an event; nothing here answers one;
-//! - an ask that does not show all it would allow says so ([`Ask::can_allow`]);
-//! - a subagent is one call of kind `agent`, whose id is the subagent's thread. What it does itself
-//!   comes wrapped in [`Event::Child`].
+//! One thread's messages as neutral events. Pure. Every [`Event::ToolStart`] gets exactly one
+//! [`Event::ToolEnd`], before the turn's [`Event::TurnEnd`]. A subagent is one call of kind
+//! `agent`, whose id is the subagent's thread; what it does itself comes wrapped in
+//! [`Event::Child`].
 
 use super::connection::{AskNumber, Message, Routed};
 use super::diff::{asked_patches, file_patches};
@@ -28,10 +21,9 @@ pub use crate::drivers::rpc::event::{
 };
 pub use clerse_protocol::ToolKind;
 
-/// One usage window of an account.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitWindow {
-    /// The limit it belongs to; an account can have several.
+    /// An account can have several.
     pub limit_id: String,
     pub name: Option<String>,
     pub minutes: Option<u32>,
@@ -42,8 +34,7 @@ pub struct LimitWindow {
 }
 
 pub(super) const DEFAULT_LIMIT: &str = "codex";
-/// How much is kept of what a command writes while its turn runs: what is shown of a shell that is
-/// over.
+/// Of what a command writes while its turn runs.
 const MAX_KEPT: usize = 64 * 1024;
 
 pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> + '_ {
@@ -61,7 +52,7 @@ pub fn limit_windows(limits: &RateLimits) -> impl Iterator<Item = LimitWindow> +
         })
 }
 
-/// A window as the clients show it: by its length, in the words of Claude's two.
+/// By its length, in the words of Claude's two.
 pub(super) fn usage_window(w: LimitWindow) -> UsageWindow {
     let length = |minutes: u32| match minutes {
         300 => "Current session".to_owned(),
@@ -98,12 +89,10 @@ impl Translator {
         }
     }
 
-    /// Says whether a turn of ours comes now.
     pub(super) fn sent(&mut self, sent: bool) {
         self.sent = sent;
     }
 
-    /// Appends the events of one message to `out`.
     pub fn push(&mut self, routed: Routed, out: &mut VecDeque<Event>) {
         let Routed { thread_id, message } = routed;
         let from = out.len();
@@ -127,7 +116,7 @@ impl Translator {
             }
         }
         if thread_id == self.root {
-            // Only the root: a subagent's turns are its parent's doing.
+            // A subagent's turns are its parent's doing.
             for event in out.range_mut(from..) {
                 if matches!(event, Event::TurnStart { .. }) && !std::mem::take(&mut self.sent) {
                     *event = Event::SelfTurn;
@@ -144,39 +133,36 @@ impl Translator {
         }
     }
 
-    /// May this ask be allowed? `None`: it is not open.
+    /// `None`: it is not open.
     pub(super) fn can_allow(&self, ask: AskNumber) -> Option<bool> {
         let mut asks = self.threads.values().flat_map(|t| &t.asks);
         asks.find(|a| a.number == ask).map(|a| a.can_allow)
     }
 }
 
-/// An unanswered ask.
 struct WaitingAsk {
     number: AskNumber,
-    /// The tool call it is about.
     tool_id: Option<String>,
     can_allow: bool,
 }
 
 struct OpenTool {
     id: String,
-    /// What it runs, if it is a command: that can outlive the turn.
+    /// If it is a command: that can outlive the turn.
     command: Option<String>,
     /// The end of what the command wrote so far.
     output: String,
-    /// An edit's files: Codex's ask for it does not repeat them.
+    /// Codex's ask for an edit does not repeat its files.
     changes: Vec<FileChange>,
 }
 
 impl OpenTool {
-    /// Keeps the end of it, for the case that the turn ends before the command does.
     fn wrote(&mut self, text: &str) {
         if self.command.is_none() {
             return;
         }
         self.output.push_str(text);
-        // Seldom, and then by half: not each piece moves all that is kept.
+        // By half: not each piece moves all that is kept.
         if self.output.len() > 2 * MAX_KEPT {
             let from = self.output.ceil_char_boundary(self.output.len() - MAX_KEPT);
             self.output.drain(..from);
@@ -190,19 +176,16 @@ struct Thread {
     open: Vec<OpenTool>,
     /// Tools closed at a turn's end whose own end may still come; it is not reported again.
     closed: Vec<OpenTool>,
-    /// Commands that go on after their turn.
     left: Vec<String>,
-    /// Subagents (their threads) that had their call. One that its parent writes to again gets no
-    /// second one.
+    /// One that its parent writes to again gets no second call.
     agents: HashSet<String>,
-    /// The last whole message.
     said: String,
     /// Messages and thoughts of which a part was already sent.
     streamed: Vec<String>,
-    /// The thought being streamed: its item, whether it is the summary, its paragraph.
+    /// Its item, whether it is the summary, its paragraph.
     thought: Option<(String, bool, i64)>,
     asks: Vec<WaitingAsk>,
-    /// Token count of the thread when the turn began, and now.
+    /// Of the thread: when the turn began, and now.
     base: Option<Tokens>,
     total: Option<Tokens>,
 }
@@ -240,16 +223,14 @@ impl Thread {
                     out.push_back(Event::Retrying(failure(error)));
                 }
             }
-            // The connection knows which ask it was, and sends `Message::AskGone`; it also reads the
-            // settings.
+            // The connection knows which ask it was, and sends `Message::AskGone`.
             ThreadEvent::RequestResolved(_) | ThreadEvent::Settings(_) => {}
             ThreadEvent::Warning(message) => out.push_back(Event::Warning(message)),
             ThreadEvent::ModelRerouted { to } => out.push_back(Event::Model(to)),
         }
     }
 
-    /// Kept in step with `State::note` of the connection: what it would end with this turn, and
-    /// nothing else, is reported as stopped with it.
+    /// Kept in step with `State::note` of the connection.
     fn turn_start(&mut self, turn_id: String, out: &mut VecDeque<Event>) {
         match &self.turn {
             Some(now) if same_turn(now, &turn_id) => {
@@ -268,8 +249,6 @@ impl Thread {
         out.push_back(Event::TurnStart { turn_id });
     }
 
-    /// The diff of an edit is now `changes`. What was asked about the one before is over by now, and
-    /// comes again (the connection's `ask_again`).
     fn changed(&mut self, item_id: &str, changes: &[FileChange]) {
         if let Some(tool) = self.open.iter_mut().find(|t| t.id == item_id) {
             tool.changes = changes.to_vec();
@@ -277,7 +256,6 @@ impl Thread {
     }
 
     fn turn_end(&mut self, turn: Turn, out: &mut VecDeque<Event>) {
-        // The end of a turn that is not the running one says nothing about the running one.
         if self.turn.as_ref().is_some_and(|now| !turn.ends(now)) {
             return;
         }
@@ -302,7 +280,6 @@ impl Thread {
         });
     }
 
-    /// The turn is over: so are its tools, its asks and its texts.
     fn close(&mut self, interrupted: bool, out: &mut VecDeque<Event>) {
         for tool in std::mem::take(&mut self.open) {
             // One that still waits for the user has not begun.
@@ -334,7 +311,6 @@ impl Thread {
         self.thought = None;
     }
 
-    /// `tool` is a command that goes on without its turn.
     fn leave(&mut self, tool: OpenTool, out: &mut VecDeque<Event>) {
         self.left.push(tool.id.clone());
         out.push_back(Event::LeftRunning {
@@ -344,7 +320,6 @@ impl Thread {
         });
     }
 
-    /// A Stop did not end these commands: they are left running like any other.
     fn still_running(&mut self, ids: Vec<String>, out: &mut VecDeque<Event>) {
         let left: Vec<_> = (self.closed)
             .extract_if(.., |t| t.command.is_some() && ids.contains(&t.id))
@@ -367,7 +342,6 @@ impl Thread {
         });
     }
 
-    /// Is this the first text of `item`?
     fn first_part(&mut self, item: &str) -> bool {
         let first = !self.streamed.iter().any(|i| i == item);
         if first {
@@ -480,7 +454,7 @@ impl Thread {
         }
     }
 
-    /// Codex sends no call for a subagent, only that it works: that is its call.
+    /// Codex sends no call for a subagent, only that it works (recorded).
     fn agent_start(
         &mut self,
         id: String,
@@ -512,7 +486,7 @@ impl Thread {
             out.push_back(Event::ToolEnd(ToolEnd {
                 id: id.to_owned(),
                 outcome,
-                output: String::new(), // the translator knows what it said
+                output: String::new(),
                 exit_code: None,
                 files: Vec::new(),
             }));
@@ -529,7 +503,6 @@ impl Thread {
         }
         if let Some(at) = self.left.iter().position(|id| *id == open.id) {
             self.left.swap_remove(at);
-            // Before it is cut to what a call's line keeps.
             let output = match &item {
                 Item::CommandExecution {
                     aggregated_output, ..
@@ -638,8 +611,7 @@ impl Thread {
     }
 }
 
-/// A question in a message is a finished call: nobody waits for the answer, which is the user's next
-/// message (PROTOCOL.md, "Questions").
+/// Nobody waits for the answer, which is the user's next message (PROTOCOL.md, "Questions").
 fn message_question(id: String, questions: Vec<AsyncQuestion>) -> [Event; 2] {
     let questions: Vec<_> = (questions.into_iter())
         .map(|q| {
@@ -663,7 +635,7 @@ fn message_question(id: String, questions: Vec<AsyncQuestion>) -> [Event; 2] {
     [Event::ToolStart(start), Event::ToolEnd(end)]
 }
 
-/// The row of a tool item; `None` for items that are not tools.
+/// `None` for items that are not tools.
 fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
     let mut edits: &[FileChange] = &[];
     let (id, kind, name, input) = match item {
@@ -700,7 +672,6 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
         }
         Item::WebSearch { id, query, action } => {
             let mut input = json!({ "query": query, "action": action });
-            // It opened a page.
             if let Some(url) = action["url"].as_str() {
                 input["url"] = json!(url);
             }
@@ -720,7 +691,7 @@ fn tool_start(item: &Item) -> Option<(ToolStart, OpenTool)> {
             "generate_image",
             json!({ "prompt": revised_prompt }),
         ),
-        // Not a tool of the model, but a step of its turn that takes time: it gets a line like one.
+        // A step of the turn that takes time, so it gets a line like a call.
         Item::ContextCompaction { id } => (id, ToolKind::Other, "Compact history", json!({})),
         Item::AgentMessage { .. }
         | Item::Reasoning { .. }
@@ -749,8 +720,8 @@ fn open_tool(id: &str, changes: &[FileChange]) -> OpenTool {
     }
 }
 
-/// What a command is to the user. It counts as reading or searching only if every part of it does,
-/// and if there is one file, or something looked for, to show. `raw` is always what Codex ran.
+/// It counts as reading or searching only if every part of it does, and there is something to show.
+/// `raw` is always what Codex ran.
 fn command_input(raw: &str, cwd: &str, actions: &[CommandAction]) -> (ToolKind, Value) {
     let mut input = json!({ "command": raw, "raw": raw, "cwd": cwd });
     if let [action] = actions

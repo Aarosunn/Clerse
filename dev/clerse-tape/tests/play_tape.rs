@@ -1,5 +1,3 @@
-//! Play `dev/fixtures/tapes/stream-allow.ndjson` and watch a scripted client's view of a turn.
-
 use clerse_tape::{Tape, serve};
 use serde_json::{Value, json};
 use std::{

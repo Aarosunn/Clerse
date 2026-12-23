@@ -1,19 +1,7 @@
-//! One `agy acp` process and its sessions.
-//!
-//! `drivers/rpc/link.rs` owns the process and the pipes. The reader brings each line here
-//! ([`Shared::receive`]), which hands each session its messages. A [`Connection`] is the handle;
-//! dropping it ends the process.
-//!
-//! No request of the agent is ever approved here. What a chat must decide goes to its
-//! [`SessionEvents`] under a number of our own ([`AskNumber`]). What nobody can decide (no chat has
-//! the session, no turn is running, we cannot read it or do not serve the method) is answered with
-//! an error; what a stopped turn still asks, with the protocol's "cancelled".
-//!
-//! A turn that nobody follows is stopped here, and its session then closed in the agent, which also
-//! ends what it does in the background. It stays saved.
-//!
-//! The reply to a prompt is the end of its turn, so it goes to the session's queue like every other
-//! message, after all that the agent said before it.
+//! One `agy acp` process and its sessions. No request of the agent is ever approved here. What
+//! nobody can decide is answered with an error; what a stopped turn still asks, with the protocol's
+//! "cancelled". A turn that nobody follows is stopped and its session closed in the agent, which
+//! also ends what it does in the background.
 
 use super::command::Launch;
 use super::wire::{
@@ -36,10 +24,8 @@ pub use crate::drivers::rpc::AskNumber;
 pub use crate::drivers::rpc::inbox::End as SessionEnd;
 pub use crate::drivers::rpc::link::{Error, Exit, Limits};
 
-/// For the log and for errors.
 const NAME: &str = "agy";
 
-/// A message of one session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Said {
     /// A prompt of ours had no reply yet when it came.
@@ -52,7 +38,7 @@ pub enum Message {
     Update(Update),
     /// The agent waits for [`Connection::answer`] with this number.
     Ask(AskNumber, AgentRequest),
-    /// The ask was answered. One that ends with its turn is not named again.
+    /// One that ends with its turn is not named again.
     AskGone {
         ask: AskNumber,
         denied: bool,
@@ -68,7 +54,6 @@ pub enum Message {
     Woke,
 }
 
-/// A request of the agent that a chat was asked about.
 struct OpenAsk {
     id: RequestId,
     session: String,
@@ -96,7 +81,6 @@ impl State {
             .collect()
     }
 
-    /// What to send for `answer` to `ask`, if that is open in `session` and can be answered so.
     fn answer(&self, session: &str, ask: AskNumber, answer: &Answer) -> Result<Value, Error> {
         let open = self.asks.get(&ask).filter(|open| open.session == session);
         let open = open.ok_or(Error::AskGone)?;
@@ -104,7 +88,6 @@ impl State {
         Ok(json!({ "id": open.id, "result": result }))
     }
 
-    /// The same, for what is sent now.
     fn take_answer(
         &mut self,
         session: &str,
@@ -113,8 +96,8 @@ impl State {
     ) -> Result<Value, Error> {
         let line = self.answer(session, ask, answer)?;
         self.asks.remove(&ask);
-        // The agent does not confirm, so the chat hears it from us, and before all that follows
-        // from the answer.
+        // The agent does not confirm, so the chat hears it from us, before all that follows from
+        // the answer.
         if let Some(slot) = self.sessions.get(session) {
             let denied = *answer == Answer::Deny;
             slot.jump(Said {
@@ -155,7 +138,7 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Starts the process and shakes hands. Signing in is the user's, in a terminal.
+    /// Signing in is the user's, in a terminal.
     pub async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
         let (shared, process) = start(launch.server(), NAME, true, limits, Shared::new)?;
         // Only what we serve: forms. No file system, no terminal, no pages to open.
@@ -184,7 +167,6 @@ impl Connection {
         self.process.pid()
     }
 
-    /// How the process ended; `None`: it runs.
     pub fn ended(&self) -> Option<Exit> {
         self.shared.link.exit()
     }
@@ -194,25 +176,20 @@ impl Connection {
         !self.shared.hangs.load(Ordering::Relaxed) && self.ended().is_none()
     }
 
-    /// Does a chat have this session?
     pub fn has_open(&self, session: &str) -> bool {
         self.shared.state().sessions.contains_key(session)
     }
 
-    /// Ends the process: closes its stdin, then kills what is left after [`Limits::stop`].
-    #[cfg(test)] // A chat that goes drops it.
+    #[cfg(test)]
     pub async fn close(self) {
         self.process.close().await;
     }
 
-    /// Kills the process at once. Every session of it ends, so only when it ignores a stop.
+    /// Every session of it ends, so only when it ignores a stop.
     pub fn kill(&self) {
         self.shared.link.kill();
     }
 
-    /// Opens a session and gives it our settings. Its messages go to the returned
-    /// [`SessionEvents`] from the first one on.
-    ///
     /// Fails with [`Error::WrongMode`] if the agent then runs in a mode that allows more than
     /// asked, or does not say in which. A stricter one is reported in [`Opened`].
     pub async fn open_session(
@@ -266,9 +243,7 @@ impl Connection {
         Ok((opened, events))
     }
 
-    /// Changes what differs from `options` in a session with the settings `now`; also for one that
-    /// is open already, between its turns. Returns what the agent then reports. After an error the
-    /// session may be in any mode: do not send it a message.
+    /// Between turns. After an error the session may be in any mode: do not send it a message.
     pub async fn configure(
         &self,
         session: &str,
@@ -326,13 +301,13 @@ impl Connection {
         })
     }
 
-    /// Sends a user message. It starts a turn, or steers the running one. After `Ok` the turn has
-    /// exactly one end, or the process is gone.
+    /// It starts a turn, or steers the running one. After `Ok` the turn has exactly one end, or the
+    /// process is gone.
     pub async fn prompt(&self, session: &str, input: &[Input]) -> Result<(), Error> {
         self.say(session, input, false).await
     }
 
-    /// The same, but only into a turn that runs: it never starts one.
+    /// Only into a turn that runs: it never starts one.
     pub async fn steer(&self, session: &str, input: &[Input]) -> Result<(), Error> {
         self.say(session, input, true).await
     }
@@ -359,8 +334,8 @@ impl Connection {
         Err(link.exit().map_or(Error::NotOpen, Error::Closed))
     }
 
-    /// Stops the turn and waits for its end, whether or not anybody reads the session. The agent
-    /// stops the session's background work with it. Its open asks are answered with "cancelled".
+    /// Waits for the turn's end, whether or not anybody reads the session. Its open asks are
+    /// answered with "cancelled".
     pub async fn interrupt(&self, session: &str) -> Result<(), Error> {
         self.shared.cancel(session).await?;
         let link = &self.shared.link;
@@ -379,14 +354,9 @@ impl Connection {
         link.exit().map_or(Ok(()), |exit| Err(Error::Closed(exit)))
     }
 
-    /// Answers an ask that came to the session `session`. After an error other than
-    /// [`Error::AskGone`] and [`Error::Closed`] the ask is still open.
-    ///
-    /// A no never waits. A yes waits in the queue, and is looked at again when it is written: not
-    /// after a Stop, and not once `may` says that the tool call is no longer what the user saw. The
-    /// chat finds that out when it reads, so a yes is only written when it has read all there is.
-    ///
-    /// It cannot tell that by itself: call `Session::answer`.
+    /// After an error other than [`Error::AskGone`] and [`Error::Closed`] the ask is still open. A
+    /// yes is looked at again when it is written: not after a Stop, not once `may` says that the
+    /// tool call is no longer what the user saw, and only when the chat has read all there is.
     pub(super) async fn answer(
         &self,
         session: &str,
@@ -438,8 +408,7 @@ fn cancelled(ask: OpenAsk) -> Value {
     json!({ "id": ask.id, "result": ask.request.cancelled() })
 }
 
-/// The messages of one opened session. Dropping it gives the session up: asks still open are
-/// refused, a running turn is stopped, and later messages are thrown away.
+/// Dropping it gives the session up: asks still open are refused, a running turn is stopped.
 pub struct SessionEvents {
     session_id: String,
     messages: Inbox<Said>,
@@ -451,7 +420,7 @@ impl SessionEvents {
         &self.session_id
     }
 
-    /// The next message; after the last one, why there are no more. Cancel safe.
+    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Said, SessionEnd> {
         self.messages.next().await
     }
@@ -505,7 +474,7 @@ impl Shared {
         }
     }
 
-    /// Notes a request that got no answer in time: new chats then get a process of their own.
+    /// New chats then get a process of their own.
     fn heed<T>(&self, said: Result<T, Error>) -> Result<T, Error> {
         if matches!(said, Err(Error::TimedOut { .. })) {
             self.hangs.store(true, Ordering::Relaxed);
@@ -517,7 +486,7 @@ impl Shared {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Tells the agent to stop the turn, and that nobody decides about its open asks any more.
+    /// Nobody decides about its open asks any more.
     async fn cancel(&self, session: &str) -> Result<(), Error> {
         let place = self.link.place(self.link.limits.stop).await?;
         let mut state = self.state();
@@ -531,8 +500,8 @@ impl Shared {
         Ok(())
     }
 
-    /// Ends what a session without an owner still does: first its turn, and when that is over, the
-    /// session in the agent. Never waits.
+    /// Ends what a session without an owner still does: first its turn, then the session in the
+    /// agent. Never waits.
     fn leave(self: &Arc<Self>, session: String) {
         let shared = self.clone();
         self.runtime.spawn(async move {
@@ -586,7 +555,7 @@ impl Shared {
         }
     }
 
-    /// Gives a session to a chat; an earlier owner loses it.
+    /// An earlier owner loses it.
     fn give_session(&self, session: String, slot: Slot<Said>) {
         let mut state = self.state();
         let gone = match state.sessions.insert(session.clone(), slot) {
@@ -672,18 +641,16 @@ impl Shared {
         self.deliver(Some(slot), said).await;
     }
 
-    /// Puts a message in the queue of its session's owner, if there is one.
     async fn deliver(self: &Arc<Self>, slot: Option<Slot<Said>>, said: Said) {
         let Some(slot) = slot else { return };
         if !slot.deliver(said, &self.link).await {
-            // An owner that is gone gave the session up (`SessionEvents::drop`), asks included;
-            // unless this ask came in between.
+            // An owner that is gone gave the session up, asks included; unless this ask came in
+            // between.
             self.forget_session(|s| s.same(&slot));
         }
     }
 
-    /// Takes a session from its owner: refuses what still waits for them, and stops what still works
-    /// for them.
+    /// Refuses what still waits for its owner, and stops what still works for them.
     fn forget_session(self: &Arc<Self>, owned: impl Fn(&Slot<Said>) -> bool) {
         let mut state = self.state();
         let Some(session) = (state.sessions.iter())
@@ -706,7 +673,6 @@ impl Shared {
     }
 }
 
-/// Why an ask without an owner is refused.
 const NOBODY: &str = "no chat has this session open";
 
 #[cfg(test)]
@@ -720,7 +686,6 @@ pub(super) mod tests {
     use tokio::io::AsyncWriteExt;
     use tokio::sync::mpsc;
 
-    /// A connection whose agent is played by the test.
     struct Played {
         connection: Arc<Connection>,
         lines: Lines,
@@ -773,7 +738,7 @@ pub(super) mod tests {
         }
     }
 
-    /// The settings of a session in `mode` (`"?"`: it does not say).
+    /// `"?"`: it does not say.
     fn in_mode(mode: &str) -> Value {
         if mode == "?" {
             return json!({});
@@ -829,7 +794,6 @@ pub(super) mod tests {
             serde_json::from_str(&self.rest.pop_front().unwrap()).unwrap()
         }
 
-        /// Takes the next request, checks it and answers it.
         async fn serves(&mut self, method: &str, mut reply: Value) -> Value {
             let sent = self.sent().await;
             assert_eq!(sent["method"], method, "{sent}");
@@ -838,7 +802,7 @@ pub(super) mod tests {
             sent["params"].clone()
         }
 
-        /// Opens `session`. `modes`: what the agent reports after each change (`null`: it refuses).
+        /// `modes`: what the agent reports after each change (`null`: it refuses).
         async fn opens_as(
             &mut self,
             session: &str,
@@ -849,7 +813,7 @@ pub(super) mod tests {
             let options = options(access);
             let opening =
                 tokio::spawn(async move { Session::open(&connection, &Open::New, &options).await });
-            let mut reply = in_mode("accept-edits"); // the user's own settings for agy
+            let mut reply = in_mode("accept-edits");
             reply["sessionId"] = json!(session);
             (self.serves("session/new", json!({ "result": reply }))).await;
             let mut asked = Vec::new();
@@ -872,7 +836,6 @@ pub(super) mod tests {
             opened.unwrap().1
         }
 
-        /// Sends a prompt; returns the id of its request.
         async fn prompted(&mut self, session: &str) -> Value {
             let hi = [Input::Text("hi".into())];
             self.connection.prompt(session, &hi).await.unwrap();
@@ -886,7 +849,6 @@ pub(super) mod tests {
                 .await;
         }
 
-        /// The ids refused so far.
         fn refusals(&mut self) -> Vec<Value> {
             std::iter::from_fn(|| self.refused.try_recv().ok())
                 .map(|l| serde_json::from_str::<Value>(&l).unwrap())
@@ -930,7 +892,6 @@ pub(super) mod tests {
         let (mut a, mut b) = (agy.opens("a").await, agy.opens("b").await);
         agy.prompted("a").await;
         agy.prompted("b").await;
-        // The agent's own ids can come again.
         agy.asks(1, "a").await;
         let old = ask_of(&mut a).await;
         let yes = json!({ "outcome": { "outcome": "selected", "optionId": "yes" } });
@@ -956,7 +917,6 @@ pub(super) mod tests {
         assert_eq!(agy.sent().await["result"]["outcome"]["optionId"], "no");
     }
 
-    /// The yes waits in the queue, and the call becomes another one, or stays as it was shown.
     #[tokio::test]
     async fn a_yes_that_waits_to_be_sent_is_only_for_what_was_shown() {
         for (update, sent) in [
@@ -970,7 +930,7 @@ pub(super) mod tests {
             agy.asks(1, "s").await;
             let ask = ask_of(&mut session).await;
             let yes = tokio::spawn(session.answer(&connection, ask, Answer::Allow));
-            tokio::task::yield_now().await; // it is in the queue
+            tokio::task::yield_now().await;
             let mut change = update.clone();
             change["sessionUpdate"] = json!("tool_call_update");
             change["toolCallId"] = json!("i");
@@ -993,7 +953,6 @@ pub(super) mod tests {
         }
     }
 
-    /// A change has arrived when the yes is written, and the chat is busy and has not read it.
     #[tokio::test]
     async fn a_yes_waits_until_the_chat_has_read_all_that_came() {
         for (update, sent) in [
@@ -1007,7 +966,7 @@ pub(super) mod tests {
             agy.asks(1, "s").await;
             let ask = ask_of(&mut session).await;
             let yes = tokio::spawn(session.answer(&connection, ask, Answer::Allow));
-            tokio::task::yield_now().await; // it is in the queue
+            tokio::task::yield_now().await;
             let mut change = update.clone();
             change["sessionUpdate"] = json!("tool_call_update");
             change["toolCallId"] = json!("i");
@@ -1030,7 +989,6 @@ pub(super) mod tests {
         }
     }
 
-    /// The agent does not read, and nothing more can wait for it: a yes cannot go out, a no does.
     #[tokio::test]
     async fn a_no_finds_its_way_past_a_full_queue() {
         let mut agy = play(Limits {
@@ -1057,14 +1015,11 @@ pub(super) mod tests {
     #[tokio::test]
     async fn no_ask_is_lost() {
         let mut agy = play(Limits::default());
-        // Nobody has the session open.
         agy.asks(1, "x").await;
         let mut session = agy.opens("s").await;
-        // No turn runs: the chat only hears that the agent works.
         agy.asks(2, "s").await;
         agy.asks(3, "s").await;
         assert_eq!(next(&mut session).await, Event::SelfTurn);
-        // What we do not serve, and what we cannot read.
         let params = json!({ "sessionId": "s", "path": "/etc/passwd" });
         agy.says(json!({ "method": "fs/read_text_file", "params": params, "id": 4 }))
             .await;
@@ -1072,7 +1027,6 @@ pub(super) mod tests {
         let line = format!(r#"{{"method":"session/request_permission","params":{deep},"id":5}}"#);
         agy.connection.shared.receive(line.as_bytes()).await;
         assert_eq!(agy.refusals(), [1, 2, 3, 4, 5]);
-        // Its turn ends.
         let prompt = agy.prompted("s").await;
         agy.asks(6, "s").await;
         let ask = ask_of(&mut session).await;
@@ -1080,14 +1034,12 @@ pub(super) mod tests {
         assert_eq!(agy.refusals(), [6]);
         let late = session.answer(&agy.connection, ask, Answer::Allow).await;
         assert_eq!(late, Err(Error::AskGone));
-        // Its chat closes.
         agy.prompted("s").await;
         agy.asks(7, "s").await;
         drop(session);
         assert_eq!(agy.refusals(), [7]);
     }
 
-    /// The queue is full, and nobody reads: Stop works all the same.
     #[tokio::test]
     async fn stop_does_not_depend_on_a_reader() {
         let mut agy = play(Limits {
@@ -1106,7 +1058,6 @@ pub(super) mod tests {
         let cancelled = json!({ "outcome": { "outcome": "cancelled" } });
         let answer = agy.sent().await;
         assert_eq!((&answer["id"], &answer["result"]), (&json!(1), &cancelled));
-        // It asks once more before it has heard of the stop: no new card.
         agy.asks(2, "s").await;
         let answer = agy.refused.try_recv().unwrap();
         let answer: Value = serde_json::from_str(&answer).unwrap();
@@ -1114,7 +1065,6 @@ pub(super) mod tests {
         assert!(!stop.is_finished());
         agy.ends(&prompt, "cancelled").await;
         timeout(SOON, stop).await.unwrap().unwrap().unwrap();
-        // The card is taken back, and cannot be answered.
         let ask = ask_of(&mut session).await;
         assert_eq!(end_of(&mut session).await, TurnEnd::Interrupted);
         let late = session.answer(&agy.connection, ask, Answer::Allow).await;
@@ -1142,7 +1092,6 @@ pub(super) mod tests {
         agy.ends(&prompt, "cancelled").await;
         let closed = agy.serves("session/close", json!({ "result": {} })).await;
         assert_eq!(closed, json!({ "sessionId": "s" }));
-        // Another chat of the process is left alone.
         let other = agy.opens("o").await;
         agy.prompted("o").await;
         agy.is_quiet();
@@ -1170,7 +1119,6 @@ pub(super) mod tests {
         assert_eq!(ended, SessionEnd::TooSlow);
     }
 
-    /// The mode is what the agent says, not what we asked for.
     #[tokio::test]
     async fn the_mode_is_read_back() {
         let refused = Value::Null;
@@ -1182,9 +1130,7 @@ pub(super) mod tests {
                 Some("default"),
             ),
             (Access::Auto, vec!["auto"], vec!["auto"], Some("auto")),
-            // It stays stricter.
             (Access::Auto, vec!["default"], vec!["auto"], Some("default")),
-            // It does something else, and then what we ask.
             (
                 Access::Auto,
                 vec!["accept-edits", "default"],
@@ -1197,7 +1143,6 @@ pub(super) mod tests {
                 vec!["auto", "default"],
                 Some("default"),
             ),
-            // It never does.
             (
                 Access::Ask,
                 vec!["accept-edits", "accept-edits"],
@@ -1231,7 +1176,6 @@ pub(super) mod tests {
                     assert_eq!(opened.settings.mode.as_deref(), Some(mode));
                 }
                 (Err(Error::WrongMode(_)), None) => {
-                    // Given up again.
                     agy.serves("session/close", json!({ "result": {} })).await;
                 }
                 (opened, _) => panic!("{:?}, not {mode:?}", opened.map(|(o, _)| o)),
@@ -1239,7 +1183,6 @@ pub(super) mod tests {
         }
     }
 
-    /// A second message steers the turn, which then ends with the last reply.
     #[tokio::test]
     async fn a_steered_turn_has_one_end() {
         let mut agy = play(Limits::default());
@@ -1258,7 +1201,6 @@ pub(super) mod tests {
         assert!(seen.contains(&Event::Text("more".into())));
     }
 
-    /// What the agent waits for, and the end of a turn, count also when their line is too long.
     #[tokio::test]
     async fn a_huge_line_is_not_lost_when_it_matters() {
         let mut agy = play(Limits::default());
@@ -1278,7 +1220,6 @@ pub(super) mod tests {
             let write = async move { stdin.write_all(text.as_bytes()).await.unwrap() };
             tokio::join!(read, write);
         };
-        // It may have changed what the user was asked about.
         feed(format!("{update}\n{request}\n")).await;
         assert_eq!(agy.refusals(), [3]);
         assert!(
@@ -1292,7 +1233,6 @@ pub(super) mod tests {
         assert_eq!(end_of(&mut session).await, TurnEnd::Completed);
     }
 
-    /// A fork that would silently copy the whole conversation is not asked for.
     #[tokio::test]
     async fn an_old_agent_is_not_asked_to_fork_at_a_message() {
         let mut agy = play(Limits::default());

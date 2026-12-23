@@ -13,23 +13,17 @@ use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 #[cfg(test)]
 pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP};
 
-/// A CLI session replaced by `chat.clear` and scheduled for transcript deletion after the 7-day
-/// retention window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplacedSession {
     pub id: i64,
-    /// Whose session it is.
     pub driver: Driver,
     /// The settings folder its account had then; `None`: the CLI's default one.
     pub config_dir: Option<String>,
     pub session_id: String,
     pub cwd: String,
-    /// Unix milliseconds, UTC, when the session was replaced.
     pub replaced_at: i64,
 }
 
-/// Schedules session `?1` of account `?4` for deletion, with the folder the account has now: it can
-/// get another one before the time is up, and the transcript stays where it is.
 const REPLACE_SESSION: &str =
     "INSERT INTO replaced_sessions (session_id, cwd, replaced_at, account_id, config_dir)
      VALUES (?1, ?2, ?3, ?4, (SELECT config_dir FROM accounts WHERE id = ?4))
@@ -38,11 +32,7 @@ const REPLACE_SESSION: &str =
          replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)";
 
 impl Store {
-    /// A `/clear` of window `head`, whole or not at all: its `window_epochs.session_epoch` becomes
-    /// `new_epoch`, every replaced session (account, session id; with `cwd` and `cleared_at`) is
-    /// noted for the retention sweep, `branches` become chats ([`Self::detach_on`]), and `head`
-    /// loses its title and description ("New chat"; the next message gives it one again). Returns
-    /// the nodes that changed.
+    /// The nodes that changed.
     pub fn clear_window(
         &self,
         head: NodeId,
@@ -88,11 +78,6 @@ impl Store {
         Ok(changed)
     }
 
-    /// Detach the visible branch whose head is `id` into its own root chat (`parent_id = NULL`,
-    /// every attempt at its first message; [`Store::context`] still finds what was above it), with
-    /// `content.detached_from = cleared`, the head of the window that was cleared. A docked one had
-    /// no window and gets none: it becomes a closed chat (`off_canvas`). Returns the nodes that
-    /// changed, none if `id` is deleted.
     fn detach_on(&self, tx: &Connection, id: NodeId, cleared: NodeId) -> DbResult<Vec<Node>> {
         if is_hidden_db(tx, id)? {
             return Ok(vec![]);
@@ -117,8 +102,6 @@ impl Store {
              WHERE id = ?1",
             [id, cleared],
         )?;
-        // What its replies started goes with it, those of the branches made in it too: `chat_id`
-        // names the chat they are in now.
         for table in ["agents", "shells"] {
             let replies: Vec<NodeId> = tx
                 .prepare(&format!(
@@ -140,7 +123,6 @@ impl Store {
             .collect()
     }
 
-    /// Record a single replaced session row (used by tests).
     #[cfg(test)]
     pub fn record_replaced_session(
         &self,
@@ -161,7 +143,6 @@ impl Store {
         )
     }
 
-    /// All pending `replaced_sessions` rows, oldest first.
     pub fn list_replaced_sessions(&self) -> DbResult<Vec<ReplacedSession>> {
         let db = self.db();
         let mut stmt = db.prepare(
@@ -182,7 +163,6 @@ impl Store {
         .collect()
     }
 
-    /// Remove a handled `replaced_sessions` row (deleted on disk, or already gone).
     pub fn remove_replaced_session(&self, id: i64) -> DbResult<bool> {
         Ok(self
             .db()
@@ -190,11 +170,8 @@ impl Store {
             > 0)
     }
 
-    /// Every `claude_session_id` in the current epoch of ANY visible window across all projects
-    /// (including archived projects and Draft branches waiting to resume their parent's session):
-    /// what a next turn could resume, on the window's line or after `turn.restore` of a replaced
-    /// attempt. The transcript sweep cross-checks this set before unlinking so it can never
-    /// delete a session a window still needs.
+    /// What a next turn in any visible window could resume, a restored attempt's session and an
+    /// unsent draft's included: the transcript sweep keeps these (ADR 0015, gate 6).
     pub fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
         struct MiniNode {
             id: NodeId,
@@ -203,13 +180,11 @@ impl Store {
             status: NodeStatus,
             session_id: Option<String>,
             session_epoch: u32,
-            /// The message it is an attempt at, by the first one.
             message: NodeId,
             replaced: bool,
         }
 
         let db = self.db();
-        // Load every visible node (neither deleted itself nor under a deleted ancestor).
         let mut stmt = db.prepare(
             "WITH RECURSIVE gone(id) AS (
                  SELECT id FROM nodes WHERE deleted_at IS NOT NULL
@@ -252,7 +227,6 @@ impl Store {
                 })
             })?
             .collect::<DbResult<_>>()?;
-        // Directly deleted nodes, for the window rule's view of their (visible) parents' children.
         let deleted: Vec<(NodeId, Child)> = {
             let mut stmt = db.prepare(
                 "SELECT id, parent_id, deleted_seq, role = 'user', status = 'draft' FROM nodes
@@ -262,7 +236,7 @@ impl Store {
                 let child = Child {
                     id: r.get(0)?,
                     deleted_seq: Some(r.get(2)?),
-                    candidate: false, // set below, once the marks are read
+                    candidate: false,
                     user: r.get(3)?,
                     draft: r.get(4)?,
                 };
@@ -271,7 +245,6 @@ impl Store {
             .collect::<DbResult<_>>()?
         };
 
-        // Explicitly marked window heads (`window:<id>/permission_mode`, ADR 0013).
         let mut marked_heads: HashSet<NodeId> = HashSet::new();
         {
             let mut stmt = db.prepare(
@@ -285,7 +258,6 @@ impl Store {
             }
         }
 
-        // Stored window clear epochs.
         let mut cleared_epochs: HashMap<NodeId, u32> = HashMap::new();
         {
             let mut stmt = db.prepare("SELECT window_head, session_epoch FROM window_epochs")?;
@@ -295,8 +267,7 @@ impl Store {
             }
         }
 
-        // What an unsent branch goes on from, by the branch: the reply above it, or the one that was
-        // there before a `/clear` (then in another chat, which may be deleted).
+        // What an unsent branch goes on from: the reply above it, or the one a `/clear` cut it from.
         let mut goes_on_from: HashMap<NodeId, (u32, String)> = HashMap::new();
         {
             let mut stmt = db.prepare(
@@ -310,8 +281,6 @@ impl Store {
             }
         }
 
-        // Index messages by their attempts, and build each node's children as the window rule sees
-        // them (visible and directly deleted, by id).
         let mut attempts: HashMap<NodeId, Vec<&MiniNode>> = HashMap::new();
         for n in &rows {
             attempts.entry(n.message).or_default().push(n);
@@ -338,11 +307,9 @@ impl Store {
             kids.sort_by_key(|c| c.id);
         }
         let kids_of = |id: NodeId| children.get(&id).map_or(&[][..], Vec::as_slice);
-        // The message continuing each node's window (the single shared `continuation` rule).
         let continuation_of = |id: NodeId| continuation(kids_of(id));
 
         let mut active = HashSet::new();
-        // Every window head via the single shared `is_window_boundary` rule.
         for head in rows.iter().filter(|n| n.message == n.id) {
             let marked = marked_heads.contains(&head.id);
             let forked = match head.parent_id {
@@ -352,8 +319,7 @@ impl Store {
             if !is_window_boundary(head.parent_id, marked, forked) {
                 continue;
             }
-            // Down the window's line first: its epoch depends on the last node ([`line_epoch`],
-            // the rule `window_epoch` uses).
+            // The window's epoch depends on the last node of its line ([`line_epoch`]).
             let standing = |m: NodeId| {
                 (attempts.get(&m).into_iter().flatten())
                     .find(|n| !n.replaced)
@@ -369,8 +335,7 @@ impl Store {
             let cleared = cleared_epochs.get(&head.id).copied();
             let cur_epoch = line_epoch(cleared, first, last);
 
-            // Then down every line through its attempts: a turn at its end resumes the last
-            // session of that epoch on it.
+            // A turn at the end of any line through the attempts resumes that line's last session.
             let mut found = false;
             let mut messages: Vec<(NodeId, Option<&String>)> = vec![(head.id, None)];
             while let Some((m, above)) = messages.pop() {
@@ -392,7 +357,6 @@ impl Store {
                 && let Some((epoch, sid)) = goes_on_from.get(&head.id)
                 && *epoch == cur_epoch
             {
-                // Unsent draft branch waiting to resume that session.
                 active.insert(sid.clone());
             }
         }

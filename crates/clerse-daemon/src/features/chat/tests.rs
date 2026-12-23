@@ -2,7 +2,6 @@ use super::*;
 use crate::execution::start::restore_attempt;
 use clerse_protocol::NodeContent;
 
-/// Undo and then redo, pressed while the turn still runs: the undo has to stop it first.
 #[tokio::test]
 async fn the_later_of_two_undo_steps_holds_though_the_first_had_to_wait() {
     let dir = tempfile::tempdir().unwrap();
@@ -55,8 +54,6 @@ fn renamed(app: &Arc<App>, node_id: NodeId, title: &str) -> Result<Node, RpcErro
     update_chat(app, node_id, patch)
 }
 
-/// A branch is renamed and deleted at once. Whichever is first, no app hears of the branch after it
-/// heard that it went: it would show it again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_deleted_branch_is_not_heard_of_again_by_its_rename() {
     let dir = tempfile::tempdir().unwrap();

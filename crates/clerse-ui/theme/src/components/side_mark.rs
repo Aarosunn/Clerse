@@ -1,6 +1,3 @@
-//! The mark of what works beside a chat, an agent or a background shell: on its tab, in its list
-//! and over its window (`.ag-mk`).
-
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
@@ -9,7 +6,6 @@ use gpui::{
     point, px,
 };
 
-/// How an agent or a shell stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideMark {
     Running,
@@ -19,19 +15,17 @@ pub enum SideMark {
     Stuck,
     Failed,
     Done,
-    /// The user stopped it.
     Stopped,
 }
 
 impl SideMark {
-    /// It wants to be looked at: brick, and its text red.
+    /// It wants to be looked at.
     pub fn hot(self) -> bool {
         matches!(self, Self::Asks | Self::Stuck | Self::Failed)
     }
 }
 
-/// The mark: a cream square that turns while it runs, else a sign (on brick when it is hot).
-/// `lit`: on the shown tab, where a tick is paler.
+/// `lit`: on the shown tab.
 pub fn side_mark(mark: SideMark, lit: bool) -> AnyElement {
     let disc = div()
         .flex_none()
@@ -64,8 +58,7 @@ pub fn side_mark(mark: SideMark, lit: bool) -> AnyElement {
     }
 }
 
-/// A rounded square of `side` design px that turns for as long as it is drawn. It paints alone in
-/// each frame: the window it is in keeps its drawing. All of them turn together.
+/// `side`: design px. It paints alone in each frame, so that the window it is in keeps its drawing.
 pub(super) fn turning_square(side: f32, radius: f32, c: u32) -> AnyElement {
     let turn = motion::EYE_TURN;
     live(move |b: Bounds<Pixels>, window, _| {
@@ -84,8 +77,7 @@ pub(super) fn turning_square(side: f32, radius: f32, c: u32) -> AnyElement {
     .into_any_element()
 }
 
-/// The square that fills `b`, turned by `deg`; `round`: its radius over its side. Layout has no
-/// rotation, so it is painted.
+/// `round`: its radius over its side. gpui's layout has no rotation, so it is painted.
 fn paint_square(b: Bounds<Pixels>, round: f32, deg: f32, c: u32, window: &mut Window) {
     let (sin, cos) = deg.to_radians().sin_cos();
     let side = f32::from(b.size.width);

@@ -1,4 +1,4 @@
-//! Transparent Unix-socket proxy that records client/daemon NDJSON traffic to a tape file.
+//! Transparent proxy that records what a client and the daemon say.
 
 use crate::{Dir, Entry};
 use serde_json::Value;
@@ -12,7 +12,7 @@ use std::{
     time::Instant,
 };
 
-/// The tape file plus the clock (starts at the first logged message).
+/// The clock starts at the first message.
 struct Log {
     file: File,
     start: Option<Instant>,
@@ -23,7 +23,6 @@ impl Log {
         let start = *self.start.get_or_insert_with(Instant::now);
         let t = start.elapsed().as_millis() as u64;
         let line = clerse_protocol::encode(&Entry { t, dir, msg });
-        // A failed log write must not break the proxied session.
         let _ = self
             .file
             .write_all(line.as_bytes())
@@ -31,7 +30,7 @@ impl Log {
     }
 }
 
-/// Proxy `listen` to `daemon`, one client at a time, logging every line to `out`. Runs until killed.
+/// One client at a time. Runs until killed.
 pub fn record(daemon: &Path, listen: &Path, out: &Path) -> io::Result<()> {
     let _ = std::fs::remove_file(listen);
     let listener = UnixListener::bind(listen)?;
@@ -53,13 +52,12 @@ fn proxy(client: UnixStream, server: UnixStream, log: &Arc<Mutex<Log>>) -> io::R
         std::thread::spawn(move || pump(server, client_w, Dir::DaemonToClient, &log))
     };
     pump(client, server_w, Dir::ClientToDaemon, log);
-    // The c2d pump half-closed the daemon socket on exit; the daemon then closes, ending d2c.
+    // The c2d pump half-closed the daemon's socket: the daemon then closes, which ends d2c.
     let _ = d2c.join();
     Ok(())
 }
 
-/// Takes out what the files of a folder hold (`found` of a `FolderSettings`): the values of variables
-/// stand there, keys among them, and a tape is a file that gets committed.
+/// `found` of a `FolderSettings` holds the values of variables, keys among them, and tapes get committed.
 fn leave_out_values(msg: &mut Value) {
     let found = msg
         .pointer_mut("/result/found")
@@ -73,7 +71,6 @@ fn leave_out_values(msg: &mut Value) {
     }
 }
 
-/// Copy lines `from` -> `to` unchanged, logging each one that parses as JSON ([`leave_out_values`]).
 fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) {
     let mut lines = BufReader::new(from);
     let mut line = String::new();
@@ -102,7 +99,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The client gets the line as it is; the tape does not.
     #[test]
     fn a_folders_values_are_not_on_the_tape() {
         let path = std::env::temp_dir().join(format!("clerse-tape-{}.ndjson", std::process::id()));

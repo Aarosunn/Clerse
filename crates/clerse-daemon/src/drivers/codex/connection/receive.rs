@@ -1,5 +1,3 @@
-//! The reader's side: each line of Codex, routed to the thread it is of.
-
 use super::super::translate::{DEFAULT_LIMIT, limit_windows};
 use super::super::wire::{
     Incoming, Item, RateLimits, RequestId, ServerRequest, Status, ThreadEvent, parse_line,
@@ -14,7 +12,6 @@ use crate::drivers::rpc::message::REFUSED;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The thread that the reply to its opening names.
 pub(super) fn thread_of(reply: &Value) -> Option<&str> {
     reply["thread"]["id"].as_str()
 }
@@ -78,17 +75,17 @@ impl Shared {
         }
     }
 
-    /// A thread was opened, and whoever wanted it has given up (a Stop): Codex may unload it again.
+    /// Whoever wanted it has given up (a Stop): Codex may unload it again.
     fn opened_for_nobody(self: &Arc<Self>, thread: String) {
         let mut state = self.state();
         if !state.threads.contains_key(&thread) {
             state.left.insert(thread.clone());
         }
         drop(state);
-        self.leave(&thread); // not one that a chat has
+        self.leave(&thread);
     }
 
-    /// Gives a thread to a chat; an earlier owner loses it.
+    /// An earlier owner loses it.
     pub(super) fn give_thread(&self, thread_id: &str, slot: Slot<Routed>) {
         let mut gone = Vec::new();
         let mut state = self.state();
@@ -230,8 +227,8 @@ impl Shared {
         }
     }
 
-    /// Codex uses the id of an ask that waits for its answer for another one: a yes to one could be
-    /// taken for the other, so both are refused and the first card goes. An answered id is free.
+    /// A yes to one of the two could be taken for the other, so both are refused. An answered id is
+    /// free.
     async fn asked_twice(self: &Arc<Self>, id: &RequestId) -> bool {
         let (first, unanswered) = {
             let mut state = self.state();
@@ -257,7 +254,6 @@ impl Shared {
         true
     }
 
-    /// Puts a message in the queue of its thread's owner.
     pub(super) async fn deliver(
         self: &Arc<Self>,
         slot: Slot<Routed>,
@@ -266,14 +262,14 @@ impl Shared {
     ) {
         let routed = Routed { thread_id, message };
         if !slot.deliver(routed, &self.link).await {
-            // An owner that is gone gave the thread up (`ThreadEvents::drop`), asks included;
-            // unless this ask came in between.
+            // An owner that is gone gave the thread up, asks included; unless this ask came in
+            // between.
             self.forget_thread(|s| s.same(&slot));
         }
     }
 
-    /// Takes a thread from its owner: refuses what still waits for them, stops what still works for
-    /// them, what they left running too, and lets Codex unload the thread after that.
+    /// Refuses what still waits for its owner, stops what still works for them, and lets Codex
+    /// unload the thread after that.
     pub(super) fn forget_thread(self: &Arc<Self>, owned: impl Fn(&Slot<Routed>) -> bool) {
         let mut state = self.state();
         let Some(thread_id) = (state.threads.iter())

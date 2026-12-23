@@ -1,7 +1,5 @@
-//! What a window shows of its agents and background shells, whatever draws it: the chips in a
-//! chat's or branch's head, the list in its left popup, and the head and facts of the window that
-//! has a tab for each. Everything takes a [`SideKind`]; what the two kinds say differently is in
-//! [`words`]. Built by `derive::sides`. No gpui.
+//! What a window shows of its agents and background shells: chips, list, and the head and facts of
+//! the window that has a tab for each. Built by `derive::sides`.
 
 use clerse_theme::Icon;
 use clerse_theme::components::SideMark;
@@ -9,17 +7,13 @@ use clerse_theme::components::SideMark;
 use crate::canvas::scene::{PlanStep, WinId};
 use crate::state::side_windows::{SideId, SideKey, SideKind};
 
-/// What a window has of them besides its own content.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Side {
-    /// A chat's or branch's chips, one per kind it has any of.
     pub chips: Vec<Chip>,
-    /// The window is an agents or shells window: its head and facts.
     pub head: Option<Box<Head>>,
 }
 
 impl Side {
-    /// Which agents or shells window this is.
     pub fn key(&self) -> Option<SideKey> {
         self.head.as_ref().map(|h| h.key)
     }
@@ -32,14 +26,12 @@ pub struct Chip {
     /// One asks or is stuck, or failed and none goes on.
     pub hot: bool,
     pub running: bool,
-    /// Its list is open.
     pub open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Head {
     pub key: SideKey,
-    /// It is the selected window: the colour is here.
     pub lit: bool,
     pub tabs: Vec<Tab>,
     pub shown: SideId,
@@ -50,12 +42,10 @@ pub struct Head {
 pub struct Tab {
     pub id: SideId,
     pub name: String,
-    /// "npm run dev: running".
     pub tip: String,
     pub mark: SideMark,
 }
 
-/// The rows under the head.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Facts {
     Agent(AgentFacts),
@@ -66,16 +56,14 @@ pub enum Facts {
 pub struct ShellFacts {
     pub command: String,
     pub mark: SideMark,
-    /// "Finished, exit 0".
     pub state: String,
     pub time: ShellTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellTime {
-    /// It runs since then (unix ms): the time is written as it is drawn.
+    /// Unix ms: the time is written as it is drawn.
     Since(i64),
-    /// How long it ran.
     Ran(String),
 }
 
@@ -88,35 +76,26 @@ pub struct AgentFacts {
     pub why: Option<String>,
 }
 
-/// One agent or shell as every place shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub id: SideId,
-    /// How many agents stand between it and the chat: 0 is the chat's own, 1 one that such an
-    /// agent started. The list sets it in by as many steps.
+    /// How many agents stand between it and the chat: 0 is the chat's own.
     pub depth: usize,
     pub name: String,
     pub mark: SideMark,
     /// Its CLI's icon, and its model for the tooltip.
     pub whose: Option<(Icon, String)>,
-    /// What it does, why it stands still, or how it ended: one line.
     pub now: String,
-    /// "8 tools \u{b7} 12m".
     pub nums: String,
-    /// How long an agent has run, in seconds.
     pub secs: i64,
-    /// A shell that runs, since then (unix ms): its time goes after `now` as it is drawn.
+    /// A shell that runs, since then (unix ms).
     pub since: Option<i64>,
-    /// A shell that failed, and whose output was not looked at since.
     pub unseen: bool,
 }
 
-/// The kinds that have a chip.
 pub const CHIPS: [SideKind; 1] = [SideKind::Agents];
-/// The kinds that have a button on the left radial, in its order.
 pub const FAN: [SideKind; 2] = [SideKind::Agents, SideKind::Shells];
 
-/// A tab's word for how it stands ("Reviewer: running" is its tooltip).
 pub fn state_word(mark: SideMark) -> &'static str {
     match mark {
         SideMark::Running => "Running",
@@ -128,25 +107,20 @@ pub fn state_word(mark: SideMark) -> &'static str {
     }
 }
 
-/// It has not ended.
 pub fn unfinished(mark: SideMark) -> bool {
     matches!(mark, SideMark::Running | SideMark::Asks | SideMark::Stuck)
 }
 
-/// The words of one kind.
 pub struct Words {
-    /// The list's tag, the chip's and the fan button's tooltip.
     pub title: &'static str,
     pub one: &'static str,
     pub many: &'static str,
-    /// Tooltips of its window's dash, x and arrow, and of the list's "Open all".
     pub dash: &'static str,
     pub close: &'static str,
     pub owner: &'static str,
     pub all: &'static str,
-    /// An empty list, of a chat and of a branch.
+    /// Of a chat and of a branch.
     pub none: [&'static str; 2],
-    /// What tests find its tabs, chip and fan button by.
     pub tab: &'static str,
     pub chip: &'static str,
     pub fan: &'static str,
@@ -189,7 +163,6 @@ pub fn words(kind: SideKind) -> &'static Words {
     }
 }
 
-/// The chip over `of` (`None`: there are none): the first of these that is true.
 pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
     let n = |f: &dyn Fn(SideMark) -> bool| of.iter().filter(|e| f(e.mark)).count();
     let asks = n(&|m| m == SideMark::Asks);
@@ -216,8 +189,7 @@ pub fn chip(kind: SideKind, of: &[Entry], open: bool) -> Option<Chip> {
     })
 }
 
-/// What the button on the left radial says of `of`, and whether that is red. Agents: how many there
-/// are. Shells: how many run; when none does, a mark for a failure nobody looked at.
+/// The text, and whether it is red.
 pub fn badge(kind: SideKind, of: &[Entry]) -> Option<(String, bool)> {
     let count = |n: usize| (n > 0).then(|| n.to_string());
     match kind {
@@ -230,8 +202,7 @@ pub fn badge(kind: SideKind, of: &[Entry]) -> Option<(String, bool)> {
     }
 }
 
-/// How long an agent ran: whole minutes, or the seconds of one that ended sooner. One that goes on
-/// says at least 1 minute: it is not drawn again every second.
+/// One that goes on says at least 1 minute: it is not drawn again every second.
 pub fn ran_for(secs: i64, going: bool) -> String {
     match secs.max(0) {
         secs @ 0..60 if !going => format!("{secs}s"),
@@ -239,8 +210,6 @@ pub fn ran_for(secs: i64, going: bool) -> String {
     }
 }
 
-/// The line over the list: "2 running \u{b7} 12m", the time of the longest. Shells say their time
-/// one by one.
 pub fn note(kind: SideKind, of: &[Entry]) -> String {
     let going = of.iter().filter(|e| unfinished(e.mark)).count();
     if kind == SideKind::Shells {
@@ -266,7 +235,6 @@ pub fn note(kind: SideKind, of: &[Entry]) -> String {
     }
 }
 
-/// "Open all" has something to do: two or more, one of them without a tab.
 pub fn can_open_all(of: &[Entry], has_tab: impl Fn(SideId) -> bool) -> bool {
     of.len() > 1 && of.iter().any(|e| !has_tab(e.id))
 }
@@ -274,8 +242,8 @@ pub fn can_open_all(of: &[Entry], has_tab: impl Fn(SideId) -> bool) -> bool {
 const AGENT_TAG: u64 = 1 << 57;
 const SHELL_TAG: u64 = 1 << 58;
 
-/// The window of agent (or shell) `id`: every tab of an agents window is a window of its own, of
-/// which one is drawn, so each keeps its scroll. Tagged apart from node ids, Views and files.
+/// Tagged apart from node ids, Views and files. Every tab is a window of its own, so each keeps its
+/// scroll.
 pub fn side_win(kind: SideKind, id: SideId) -> WinId {
     let tag = match kind {
         SideKind::Agents => AGENT_TAG,

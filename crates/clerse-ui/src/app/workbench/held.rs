@@ -1,12 +1,9 @@
-//! The held queue: text sent while a turn runs waits here and goes out when it ends.
-
 use std::sync::Arc;
 
 use super::*;
 use crate::chat::queue::{Held, Message};
 use crate::undo::{Cleared, Local};
 
-/// The messages in `held` in words, and the word for them after that.
 fn many(held: &Held) -> (String, &'static str) {
     match held.paragraphs.len() {
         1 => ("1 queued message".into(), "it"),
@@ -15,8 +12,6 @@ fn many(held: &Held) -> (String, &'static str) {
 }
 
 impl Workbench {
-    /// The streaming reply in window `win` (or the one that shows line `win`): its turn is running
-    /// (live only). A docked branch that is not shown has a turn of its own.
     pub(crate) fn running_reply(&self, win: WinId) -> Option<clerse_protocol::NodeId> {
         let l = self.live_ref()?;
         let win = l.win_of_line(win);
@@ -27,10 +22,6 @@ impl Workbench {
             .max()
     }
 
-    /// The user stopped reply `node`: what was held for its end is back in the text box at once
-    /// (artifact `stopTurn`). A message sent from now on waits only for the stop ([`Queue::stop`]).
-    ///
-    /// [`Queue::stop`]: crate::chat::queue::Queue::stop
     pub(crate) fn turn_stopped(&mut self, node: clerse_protocol::NodeId, cx: &mut Context<Self>) {
         for (win, message) in self.queue.stop(node) {
             self.return_to_box(win, message, cx);
@@ -38,9 +29,6 @@ impl Workbench {
         self.redraw_queue(cx);
     }
 
-    /// Held messages whose turn ended: a normal finish sends them to that reply (the window's
-    /// tail) through the model, and so does the stop they were sent after. A failure, a stop from
-    /// elsewhere or a chat closed meanwhile puts them back in the text box, never sent.
     pub(crate) fn pump_queue(&mut self, cx: &mut Context<Self>) {
         let Source::Live(l) = &mut self.source else {
             return;
@@ -54,7 +42,6 @@ impl Workbench {
         let mut sent_wins = vec![];
         let any = !ended.is_empty();
         for (win, node, message, send) in ended {
-            // A chat closed meanwhile gets no turn nobody sees: the text waits in its box.
             if send && !l.model.is_off_canvas(node) {
                 if let Some(line) = l.model.own_line(win as NodeId) {
                     let chat = || l.model.inherited_options(line.tip);
@@ -88,8 +75,6 @@ impl Workbench {
         }
     }
 
-    /// Messages the model gives back, each to the box of its own line. One whose workspace is not
-    /// open (or whose chat is deleted: undo brings it back) waits until it is there.
     pub(crate) fn take_returned(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.live_mut().map(|l| &mut l.model) else {
             return;
@@ -111,7 +96,6 @@ impl Workbench {
         }
     }
 
-    /// The tray's edit: held text back into the box.
     pub(crate) fn queue_edit(&mut self, win: WinId, cx: &mut Context<Self>) {
         if let Some(message) = self.queue.take(win) {
             self.return_to_box(win, message, cx);
@@ -119,7 +103,6 @@ impl Workbench {
         self.redraw_queue(cx);
     }
 
-    /// The tray's x: all that waits is taken away, one undo step.
     pub(crate) fn queue_clear(&mut self, win: WinId, window: &Window, cx: &mut Context<Self>) {
         let Some(held) = self.queue.clear(win).map(Arc::new) else {
             return;
@@ -142,8 +125,6 @@ impl Workbench {
         self.redraw_queue(cx);
     }
 
-    /// ctrl-z in the box right after the x of the queue: it takes that back, not what was typed
-    /// before.
     pub(crate) fn undo_queue_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let input = self.input.read(cx);
         let same = input.focus.is_focused(window)
@@ -162,8 +143,6 @@ impl Workbench {
         true
     }
 
-    /// An undo (`back`) or redo of [`Self::queue_clear`]. What waited for a reply that is over by now
-    /// is not sent without a look at it: it goes to the text box.
     pub(crate) fn apply_queue(&mut self, was: &Cleared, back: bool, cx: &mut Context<Self>) {
         self.cleared_over = None;
         let (win, held) = (was.win, Held::clone(&was.held));
@@ -190,7 +169,6 @@ impl Workbench {
         self.redraw_queue(cx);
     }
 
-    /// The tray shows from the queue: have the next frame derive and sync it.
     pub(crate) fn redraw_queue(&mut self, cx: &mut Context<Self>) {
         if let Some(l) = self.live_mut() {
             l.dirty = true;
@@ -198,16 +176,10 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Enter in the composer. A prompt the model sent on joins the history (a refused one comes
-    /// back into the input instead); the same prompt twice in a row is kept once.
     pub(crate) fn on_submit(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.not_for_this_chat(&text, cx) {
             return;
         }
-        // A turn is running in this window: hold the message instead of sending (an edit-and-resend
-        // is not a continuation of the running turn: it goes to the daemon, which says `busy`).
-        // A description (`E`) or a side question (`b`) is not a prompt at all: never held, never
-        // sent as a turn later.
         let resending = self.live_ref().is_some_and(|l| {
             l.model.resend.is_some() || l.model.desc_armed.is_some() || l.model.btw_armed
         });
@@ -238,7 +210,6 @@ impl Workbench {
         self.with_live(window, cx, |l| {
             l.model.turn_options = options;
             let calls = l.model.submit(&text);
-            // Refused, it stays there or goes back.
             sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
             l.send_all(calls);
         });
@@ -255,7 +226,6 @@ impl Workbench {
         self.keep_now(cx);
     }
 
-    /// Seed `SentHistory` for `key` from existing sent user nodes in the live model if empty.
     fn seed_history(&mut self, key: WinId) {
         let needs = self.history.get(&key).is_none_or(|h| h.is_empty());
         if !needs {
@@ -283,12 +253,9 @@ impl Workbench {
         }
     }
 
-    /// Up (`step` < 0) / Down in the composer: show the older / newer sent prompt (M68).
-    /// Up in an empty box while messages are queued pops the last queued message to edit (M70).
     pub(crate) fn recall(&mut self, step: i32, cx: &mut Context<Self>) {
         let current = self.input.read(cx).text().to_string();
         let key = self.history_key();
-        // M70: Up in an empty box edits the last queued message.
         if step < 0
             && current.is_empty()
             && !self.history.get(&key).is_some_and(|h| h.is_walking())

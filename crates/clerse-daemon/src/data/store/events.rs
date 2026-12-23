@@ -1,12 +1,8 @@
-//! The event log.
-
 use super::{DbResult, Store, now_ms};
 use clerse_protocol::NodeId;
 use rusqlite::params;
 
 impl Store {
-    // ---------- events & settings ----------
-
     pub fn insert_event(&self, node_id: Option<NodeId>, kind: &str, payload: &str) -> DbResult<()> {
         self.db().execute(
             "INSERT INTO events (node_id, kind, payload_json, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -15,9 +11,8 @@ impl Store {
         Ok(())
     }
 
-    /// (control_request payload, permission_resolved payload) pairs for requests resolved at or
-    /// after `since`, newest first: what the permission bridge already logs, joined on
-    /// `request_id`. Auto-allows have no control_request row, so they are not here.
+    /// (control_request payload, permission_resolved payload), newest first.
+    /// An auto-allow has no control_request, so it is not here.
     pub fn resolved_permissions(
         &self,
         since: i64,

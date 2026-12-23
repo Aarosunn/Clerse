@@ -1,7 +1,6 @@
-//! The picture of an image View. gpui decodes it when it is first drawn and keeps that, in memory
-//! and on the GPU, for as long as the app runs: some 15 MB each for a screenshot. So the windows
-//! that have drawn it hold it here, all that have the same bytes the same one, and it is freed when
-//! none does any more.
+//! The picture of an image View. gpui keeps a decoded one until it is told to drop it
+//! (`App::fetch_asset`), so the windows that draw it hold it here, all with the same bytes the same
+//! one, and it is freed when none does any more.
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -11,22 +10,19 @@ use super::ThreadWindow;
 use super::card::image_format;
 use crate::canvas::scene::Body;
 
-/// So long a picture stays that no window holds: a View that is minimised and restored, or goes on
-/// in another window, has it at once instead of decoding it again.
+/// So long a picture stays that no window holds: a View that is minimised and restored has it at
+/// once.
 const STAYS: Duration = Duration::from_secs(5);
 
-/// What a window with an image View has drawn.
 pub(super) struct Shown {
-    /// The View's bytes, to tell whether it still shows the same.
     bytes: Arc<[u8]>,
     /// `None`: of a type gpui cannot draw.
     picture: Option<(Arc<Image>, Entity<Held>)>,
 }
 
-/// Alive while a window holds the picture.
 struct Held(Arc<Image>);
 
-/// The pictures that windows hold, by gpui's id for their bytes.
+/// By gpui's id for their bytes.
 #[derive(Default)]
 struct Pictures(HashMap<u64, WeakEntity<Held>>);
 
@@ -85,7 +81,6 @@ impl ThreadWindow {
         });
     }
 
-    /// The picture to draw; `None` for a type gpui cannot.
     pub(super) fn picture(&self) -> Option<Arc<Image>> {
         let shown = self.picture.as_ref()?.picture.as_ref()?;
         Some(shown.0.clone())

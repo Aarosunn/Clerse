@@ -1,7 +1,3 @@
-//! A row of tabs, one for each window or thing that shares a place: the Views windows of one
-//! place, the agents (or shells) of one window. The caller says what each tab is; the row draws
-//! them, scrolls, and keeps the shown one in view.
-
 use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
@@ -16,38 +12,30 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// What a press on a row of tabs landed on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TabRowHit {
-    /// A click on this tab: it shows.
     Show(i64),
-    /// The x on this tab.
     Close(i64),
-    /// A double-click on this tab.
     Rename(i64),
-    /// A press on the row's free end, at this screen point: the place is held, to be dragged.
+    /// A press on the row's free end, at this screen point.
     Hold(gpui::Point<gpui::Pixels>),
 }
 
 type TabRowHandler = Rc<dyn Fn(TabRowHit, &mut Window, &mut App)>;
 
-/// A press on a tab: its id, the screen point, and the tab's box on screen.
+/// Its id, the screen point, and the tab's box on screen.
 type HoldTabHandler =
     Rc<dyn Fn(i64, gpui::Point<gpui::Pixels>, Bounds<gpui::Pixels>, &mut Window, &mut App)>;
 
-/// Where a tab was laid out: its id, its box on screen, and the room from its right edge to the
-/// next tab.
+/// Its id, its box on screen, and the room from its right edge to the next tab.
 type TabLaidHandler = Rc<dyn Fn(i64, Bounds<Pixels>, Pixels)>;
 
-/// Between two tabs' slots.
 const ROW_GAP: f32 = 2.;
-/// Between the row and the window's first button.
 pub(super) const ROW_CLEAR: f32 = 8.;
 
-/// The colour of a window's shown tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabTone {
-    /// The window is the selected one: brick.
+    /// The window is the selected one.
     Selected,
     /// Its section is the selected chat's.
     Rest,
@@ -55,37 +43,31 @@ pub enum TabTone {
     Dim,
 }
 
-/// One tab of a row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowTab {
     pub id: i64,
-    /// "Views \u{b7} 2", "Reviewer".
     pub label: SharedString,
-    /// The one the place shows.
     pub shown: bool,
-    /// It holds cards of the selected window: ringed while it does not show.
+    /// It holds cards of the selected window.
     pub own: bool,
-    /// How its agent or shell stands. A hot one's name is red while it does not show.
+    /// How its agent or shell stands.
     pub mark: Option<SideMark>,
-    /// Its tooltip.
     pub tip: Option<SharedString>,
 }
 
-/// A row of tabs (`.ag-tabs`) as wide as its parent and [`TILE_TAB`] high. Its scroll and tweens
-/// are kept under the ids above it, so it stands inside an element whose id stays the same
-/// whichever tab shows; else the caller keeps them ([`TabRow::place`]).
+/// As wide as its parent and [`TILE_TAB`] high. Its scroll and tweens are kept under the ids above
+/// it: those must stay the same whichever tab shows, or the caller keeps them ([`TabRow::place`]).
 #[derive(IntoElement)]
 pub struct TabRow {
     tone: TabTone,
     tabs: Vec<RowTab>,
     field: Option<AnyElement>,
     place: Option<TabRowPlace>,
-    /// What stays free at the end, whatever the tabs need.
     free: f32,
     all: EveryTab,
 }
 
-/// A row from frame to frame: how far it is scrolled, its tabs' tweens and their order.
+/// A row from frame to frame: its scroll, its tabs' tweens and their order.
 #[derive(Clone, Default)]
 pub struct TabRowPlace(Rc<RefCell<Place>>);
 
@@ -99,7 +81,6 @@ struct Place {
     looks: HashMap<i64, TabLook>,
 }
 
-/// How far a tab has grown to be the shown one, its fill and its ink.
 struct TabLook {
     grown: motion::Tween,
     fill: motion::Tween<gpui::Hsla>,
@@ -107,8 +88,8 @@ struct TabLook {
 }
 
 impl Place {
-    /// Tab `id` on its way to `grown`, `fill` and `ink`, as it is drawn at `now`, and whether
-    /// that still changes.
+    /// Tab `id` on its way to `grown`, `fill` and `ink` as drawn at `now`, and whether that still
+    /// changes.
     fn look(
         &mut self,
         id: i64,
@@ -128,9 +109,8 @@ impl Place {
         (at, runs)
     }
 
-    /// The row is laid out: when another tab shows, one came or went, or the row is as wide as it
-    /// was not before, the shown tab (the `i`th) comes into view, tail and all, and stays there
-    /// while it grows. True: the row is to be drawn again at its new scroll.
+    /// Brings the shown tab (the `i`th) into view when another one shows, one came or went, or the
+    /// row's width changed. True: the row is to be drawn again at its new scroll.
     fn follow(&mut self, i: usize, shown: (i64, usize), growing: bool) -> bool {
         let row = self.scroll.bounds();
         let Some(tab) = self.scroll.bounds_for_item(i) else {
@@ -140,7 +120,6 @@ impl Place {
         if self.seen == Some(seen) {
             return false;
         }
-        // Grown, it is in view for good: the wheel may take it away.
         self.seen = (!growing).then_some(seen);
         let at = self.scroll.offset();
         let x = into_view(at.x, (tab.left(), tab.right()), (row.left(), row.right()));
@@ -155,7 +134,6 @@ fn into_view(at: Pixels, tab: (Pixels, Pixels), row: (Pixels, Pixels)) -> Pixels
     at.min(row.1 - tab.1).max(row.0 - tab.0).min(px(0.))
 }
 
-/// What every tab of a row has alike.
 struct EveryTab {
     name: &'static str,
     close_tip: &'static str,
@@ -165,8 +143,7 @@ struct EveryTab {
     held: Option<i64>,
 }
 
-/// `name`: what tests find its parts by (`{name}-{id}`, `{name}-x-{id}`). `close_tip`: the
-/// tooltip of a tab's x.
+/// `name`: tests find its parts by `{name}-{id}` and `{name}-x-{id}`.
 pub fn tab_row(
     name: &'static str,
     tone: TabTone,
@@ -192,26 +169,22 @@ pub fn tab_row(
 }
 
 impl TabRow {
-    /// A rename field in place of the shown tab's label.
     pub fn field(mut self, field: Option<AnyElement>) -> Self {
         self.field = field;
         self
     }
-    /// The row stands at `place`, for a caller that draws it in another element or view when
-    /// another tab shows.
+    /// For a caller that draws the row in another element or view when another tab shows.
     pub fn place(mut self, place: TabRowPlace) -> Self {
         self.place = Some(place);
         self
     }
-    /// The row keeps a free end, to hold the whole place by where a tab holds only itself
-    /// (`.vptab.stk { padding: 0 22px 0 0 }`; an agents' row has none).
+    /// The row keeps a free end, to hold the whole place by where a tab holds only itself.
     pub fn free_end(mut self) -> Self {
         self.free = STACK_ROW_FREE;
         self
     }
-    /// A tab can be dragged: `f` starts the drag at the press, with the tab's id, the pointer and
-    /// the tab's box on screen. A release in place is still a click ([`TabRowHit::Show`]), so the
-    /// caller drops the click that ends a drag.
+    /// `f` starts the drag at the press. A release in place is still a click ([`TabRowHit::Show`]):
+    /// the caller drops the click that ends a drag.
     pub fn on_hold_tab(
         mut self,
         f: impl Fn(i64, gpui::Point<gpui::Pixels>, Bounds<gpui::Pixels>, &mut Window, &mut App)
@@ -220,31 +193,29 @@ impl TabRow {
         self.all.hold = Some(Rc::new(f));
         self
     }
-    /// `f` hears where each tab stands, every time the row is laid out: its id, its box on screen
-    /// and the room to the next tab. A tab still gliding there is said to be there already.
+    /// Called every time the row is laid out. A tab still gliding to its place is said to be there
+    /// already.
     pub fn on_laid(mut self, f: impl Fn(i64, Bounds<Pixels>, Pixels) + 'static) -> Self {
         self.all.laid = Some(Rc::new(f));
         self
     }
-    /// The tab in the hand: faint in the row meanwhile.
+    /// The tab in the hand.
     pub fn held(mut self, id: Option<i64>) -> Self {
         self.all.held = id;
         self
     }
 }
 
-/// Where the tabs of a row stand, for the glide to a new order.
 #[derive(Default)]
 struct Order {
     ids: Vec<i64>,
     /// Each tab's place from the first one's (design px), and how far from it it is drawn.
     at: HashMap<i64, (f32, motion::Tween)>,
-    /// The first tab's left edge on screen.
     start: Pixels,
 }
 
 impl Order {
-    /// The row is `tabs` now. True: the same tabs in another order.
+    /// True: the same tabs in another order.
     fn take(&mut self, tabs: &[RowTab]) -> bool {
         let same = |ids: &[i64]| ids.len() == tabs.len();
         if same(&self.ids) && self.ids.iter().zip(tabs).all(|(id, t)| *id == t.id) {
@@ -257,8 +228,8 @@ impl Order {
         moved
     }
 
-    /// Tab `id` is laid out at `x`; `moved`: by a new order, so it glides there from where it was
-    /// drawn. How far from `x` it is drawn at `now`, and whether that still changes.
+    /// `moved`: by a new order, so it glides there from where it was drawn. How far from `x` it is
+    /// drawn at `now`, and whether that still changes.
     fn stand(&mut self, id: i64, x: f32, moved: bool, now: f64) -> (f32, bool) {
         let (was, off) = (self.at.entry(id)).or_insert((x, motion::Tween::at_rest(0.)));
         if moved {
@@ -270,14 +241,12 @@ impl Order {
     }
 }
 
-/// A tab with the room right of it, drawn on its way to its place in a new order.
 struct Slot {
     id: i64,
     child: AnyElement,
     order: Rc<RefCell<Order>>,
     first: bool,
     moved: bool,
-    /// The part of its width that is the room right of the tab (design px).
     room: f32,
     laid: Option<TabLaidHandler>,
 }
@@ -361,7 +330,6 @@ pub(super) fn row_label(size: f32, c: gpui::Hsla, label: SharedString) -> Div {
         .child(label)
 }
 
-/// A tab's fill and ink.
 fn stack_colours(shown: bool, tone: TabTone) -> (u32, u32) {
     match (shown, tone) {
         (true, TabTone::Selected) => (BRICK, CREAM),
@@ -371,13 +339,11 @@ fn stack_colours(shown: bool, tone: TabTone) -> (u32, u32) {
     }
 }
 
-/// The room a tab grown by `k` leaves on its right, for its tail.
 fn tab_room(k: f32) -> f32 {
     STACK_TAB_ROOM + (STACK_TAB_SHOWN_ROOM - STACK_TAB_ROOM) * k
 }
 
-/// One tab of the row, grown by `k` (0 resting, 1 shown): its slot is as wide as the tab and the
-/// room its tail takes.
+/// `k`: 0 resting, 1 shown.
 fn row_tab(
     t: RowTab,
     k: f32,
@@ -439,7 +405,6 @@ fn row_tab(
             .child(icon(Icon::X, u(11.), ink))
             .map(|d| match shown {
                 true => d.opacity(0.8),
-                // Over the end of the name, under the pointer alone.
                 false => d
                     .absolute()
                     .right_0()
@@ -450,7 +415,6 @@ fn row_tab(
             })
     };
     let on = on.clone();
-    // Where the tab was laid out, for the drag that starts on it.
     let place = hold
         .is_some()
         .then(|| Rc::new(Cell::new(Bounds::default())));
@@ -515,7 +479,6 @@ fn row_tab(
         .when_some(t.tip, |d, tip| d.tooltip(text_tip(tip)))
         .on_mouse_down(MouseButton::Left, move |e, w, cx| {
             cx.stop_propagation();
-            // While its name is edited a press is in the field.
             if let (Some(hold), Some(place), true) = (&hold, &place, bare && e.click_count == 1) {
                 hold(id, e.position, place.get(), w, cx);
             }
@@ -527,7 +490,6 @@ fn row_tab(
             };
             on(hit, w, cx)
         });
-    // Hidden tabs shrink, then the row scrolls.
     let slot = match shown {
         true => div().flex_none(),
         false => div().flex_shrink().min_w(u(STACK_TAB_MIN + STACK_TAB_ROOM)),
@@ -599,8 +561,6 @@ impl RenderOnce for TabRow {
             .gap(u(ROW_GAP))
             .overflow_x_scroll()
             .track_scroll(&handle)
-            // The wheel scrolls the row and does not pan the canvas too; with nothing to scroll it
-            // is the canvas's.
             .on_scroll_wheel(move |_, _, cx| {
                 if scrolls.max_offset().width > px(0.) {
                     cx.stop_propagation();
@@ -642,8 +602,6 @@ mod tests {
         assert_eq!(x(0., 60., 200.), -50., "too wide: its start");
     }
 
-    /// The recording `P3-reorder-tabs`: the tabs glide to a new order in 240 ms, from where they
-    /// are drawn; a tab that comes, goes or grows moves none of them.
     #[test]
     fn tabs_glide_to_a_new_order_only() {
         if motion::disabled() {
@@ -660,7 +618,6 @@ mod tests {
         assert_eq!(o.stand(1, 90., true, 1000.), (-90., true));
         let (mid, _) = o.stand(1, 90., false, 1060.);
         assert!(mid > -90. && mid < 0.);
-        // Put back half way: from where it is drawn.
         assert!(o.take(&tabs(&[1, 2])));
         let (back, _) = o.stand(1, 0., true, 1060.);
         assert!((back - (90. + mid)).abs() < 0.01);

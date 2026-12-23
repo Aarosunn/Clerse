@@ -1,6 +1,3 @@
-//! Image View tab (`.tv-img` checkerboard + `.tv-bar` metadata bar and Replace button,
-//! `docs/artifact/index.html:748-753`).
-
 use std::rc::Rc;
 
 use gpui::{
@@ -12,18 +9,12 @@ use gpui::{
 use super::{mono, text_w};
 use crate::tokens::*;
 
-/// Callback for the image tab's Replace button.
 pub type OnReplace = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Whether the checker cell at (`row`, `col`) is the lighter colour `A`. The CSS conic gradient
-/// `repeating-conic-gradient(A 0 25%, B 0 50%)` over a 16 px tile paints B in the top-left
-/// quarter, so the cell at the origin is B.
 fn checker_is_a(row: usize, col: usize) -> bool {
     (row + col) % 2 == 1
 }
 
-/// Where the picture of `natural` size (`W`, `H`, design px at `k` px each) lands in `area`:
-/// aspect kept, whole picture, centred, and never larger than it is (CSS `max-width: 100%`).
 fn picture_bounds(area: Bounds<Pixels>, natural: (u32, u32), k: f32) -> Bounds<Pixels> {
     let dim = |n: u32| DevicePixels(i32::try_from(n).unwrap_or(i32::MAX));
     let cap = size(px(natural.0 as f32 * k), px(natural.1 as f32 * k));
@@ -41,9 +32,7 @@ fn picture_bounds(area: Bounds<Pixels>, natural: (u32, u32), k: f32) -> Bounds<P
     ObjectFit::Contain.get_bounds(room, size(dim(natural.0), dim(natural.1)))
 }
 
-/// Image View body: `.tv-img` checkerboard backdrop around `content` (with 14 px padding) and
-/// `.tv-bar` footer showing `label` (`name · W×H`) and a `Replace` button. `natural` is the
-/// picture's pixel size: the picture's drop shadow (`.tv-img img`) follows its fitted edges.
+/// `label`: `name · W×H`. `natural`: the picture's size in pixels.
 pub fn image_view(
     id: usize,
     content: AnyElement,
@@ -86,7 +75,6 @@ pub fn image_view(
     .inset_0()
     .size_full();
 
-    // Behind the picture, on the area it is fitted into (the picture rounds its own corners).
     let shadow = canvas(
         |_, _, _| (),
         move |area: Bounds<Pixels>, (), window: &mut Window, _| {
@@ -159,8 +147,6 @@ pub fn image_view(
     div().size_full().flex().flex_col().child(stage).child(bar)
 }
 
-/// The picture's drop shadow (artifact `.tv-img img`: `0 4px 14px`), in design px that scale
-/// with the window's zoom like its corners.
 fn picture_shadow(rem: Pixels) -> BoxShadow {
     BoxShadow {
         color: color_a(IMAGE_SHADOW_A),
@@ -174,7 +160,6 @@ fn picture_shadow(rem: Pixels) -> BoxShadow {
 mod tests {
     use super::*;
 
-    /// R-C3: at 72% zoom the shadow shrinks with the picture.
     #[test]
     fn the_shadow_scales_with_the_zoom() {
         let s = picture_shadow(px(16. * 0.72));
