@@ -474,8 +474,8 @@ new_chat() {
 }
 roots_gt() { [ "$(roots_n)" -gt "$1" ]; }
 c_12_chats() {
-  # the text fixture: a turn waiting on a permission card holds one of the daemon's two turn slots (max_concurrent_turns), so twelve
-  # such chats could not all send
+  # the text fixture: a turn waiting on a permission card holds a turn slot (max_concurrent_turns, 10), so twelve such chats could
+  # not all send
   profile text
   local i n
   for i in $(seq 12); do

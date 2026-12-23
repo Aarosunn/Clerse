@@ -965,18 +965,21 @@ async fn turn_cancel_without_a_node_stops_every_turn() {
 }
 
 #[tokio::test]
-async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
+async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
     // `deny` parks every turn on a permission, so all of them stay running.
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, a) = c.setup(&env.proj()).await;
-    let (b, d) = (c.new_chat(pid).await, c.new_chat(pid).await);
     c.start(a, "1").await.unwrap();
-    c.start(b, "2").await.unwrap();
-    let third = c.start(d, "3").await.unwrap_err();
-    assert_eq!(third.0, "busy");
-    assert!(third.1.contains("max_concurrent_turns"), "{third:?}");
-    // Out-of-range values are refused; raised to 3, the third chat fits and a fourth does not.
+    for n in 2..=10 {
+        let chat = c.new_chat(pid).await;
+        c.start(chat, &n.to_string()).await.expect("ten fit");
+    }
+    let next = c.new_chat(pid).await;
+    let (code, why) = c.start(next, "11").await.unwrap_err();
+    assert_eq!(code, "busy");
+    assert!(why.starts_with("10 chats reply already"), "{why}");
+    // Out-of-range values are refused; raised to 11, the eleventh chat fits and a twelfth does not.
     let set = |n| json!({"scope": "global", "key": "max_concurrent_turns", "value": n});
     for (n, ok) in [(0, false), (13, false), (12, true)] {
         let answer = c.try_call("settings.set", set(n)).await;
@@ -990,10 +993,10 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_two() {
             "{n}"
         );
     }
-    c.call("settings.set", set(3)).await;
-    c.start(d, "3").await.expect("the third chat fits");
-    let e = c.new_chat(pid).await;
-    assert_eq!(c.start(e, "4").await.unwrap_err().0, "busy");
+    c.call("settings.set", set(11)).await;
+    c.start(next, "11").await.expect("the eleventh chat fits");
+    let last = c.new_chat(pid).await;
+    assert_eq!(c.start(last, "12").await.unwrap_err().0, "busy");
 }
 
 /// A chat whose first turn is done, and an empty branch made at its reply. Every turn waits for
@@ -1116,6 +1119,8 @@ async fn stop_finds_the_turn_of_a_branch_that_a_clear_detached() {
 async fn two_new_branches_count_against_the_cap() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
+    let two = json!({"scope": "global", "key": "max_concurrent_turns", "value": 2});
+    c.call("settings.set", two).await;
     let (pid, a1, _) = chat_and_branch(&env, &mut c).await;
     let main = c.start(a1, "two").await.unwrap();
     deny_next(&mut c, main["assistant_node"]["id"].as_i64().unwrap()).await;
@@ -1124,7 +1129,7 @@ async fn two_new_branches_count_against_the_cap() {
     let before = c.nodes(pid).await.len();
     let third = c.start(a1, "fork three").await.unwrap_err();
     assert_eq!(third.0, "busy");
-    assert!(third.1.contains("max_concurrent_turns"), "{third:?}");
+    assert!(third.1.starts_with("2 chats reply already"), "{third:?}");
     assert_eq!(c.nodes(pid).await.len(), before, "refused before any node");
 }
 

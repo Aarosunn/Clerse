@@ -170,7 +170,7 @@ pub enum Call {
     BranchDock { node_id: NodeId, docked: bool },
     /// → [`TurnStarted`]. Fills `node_id` if it is a draft, else adds a user child to it.
     /// Progress arrives as events on `events.subscribe`. One turn per window (a chat, or a branch
-    /// of it), at most `global/max_concurrent_turns` (default 2) in all; otherwise `busy`
+    /// of it), at most `global/max_concurrent_turns` (default 10) in all; otherwise `busy`
     /// (ADR 0008).
     #[serde(rename = "turn.send")]
     /// `model` / `effort` (all optional, see [`TurnOptions`]) ride beside `prompt`.
