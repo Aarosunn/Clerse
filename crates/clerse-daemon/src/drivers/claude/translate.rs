@@ -454,9 +454,7 @@ impl Translator {
                     input: a.input,
                     files: vec![], // the input names the one file, and its change
                     moves_to: vec![],
-                    details: (a.unknown.iter())
-                        .map(|(name, v)| format!("Clerse does not know this part: {name} = {v}"))
-                        .collect(),
+                    details: ask_details(&a.unknown),
                     description: a.description,
                     reason: a.decision_reason,
                 }));
@@ -768,4 +766,15 @@ fn context_now(raw: Value) -> Option<ContextNow> {
         return None;
     };
     Some(ContextNow { used, max, raw })
+}
+
+/// What a request says beside its tool and input, a line each. `blocked_path` is the path for which
+/// Claude Code asks, as when a command leaves the folders it may work in.
+fn ask_details(more: &[(String, Value)]) -> Vec<String> {
+    (more.iter())
+        .map(|(name, v)| match (name.as_str(), v.as_str()) {
+            ("blocked_path", Some(path)) => format!("Asks because of this path: {path}"),
+            _ => format!("Clerse does not know this part: {name} = {v}"),
+        })
+        .collect()
 }
