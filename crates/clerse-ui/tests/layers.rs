@@ -1668,6 +1668,8 @@ struct ZoomedSheet {
     pictures: f32,
     /// Since when it glides to the right, by a rem in 10 ms.
     glides: Option<std::time::Instant>,
+    /// Something comes in, over 300 ms: how far it was in the last frame.
+    comes: Option<std::rc::Rc<std::cell::Cell<f32>>>,
 }
 
 impl Render for ZoomedSheet {
@@ -1680,11 +1682,19 @@ impl Render for ZoomedSheet {
             .w(rems(self.size))
             .h(rems(self.size));
         let sheet = AnyView::from(self.sheet.clone()).cached(place);
-        div().size_full().child(ZoomScope {
+        let comes = self.comes.clone().map(|at| {
+            let over = gpui::Animation::new(std::time::Duration::from_millis(300));
+            gpui::AnimationExt::with_animation(div(), "comes", over, move |el, t| {
+                at.set(t);
+                el
+            })
+        });
+        let zoomed = ZoomScope {
             scale: self.zoom,
             glyphs: Some(self.pictures / self.zoom),
             child: Some(div().size_full().child(sheet).into_any_element()),
-        })
+        };
+        div().size_full().child(zoomed).children(comes)
     }
 }
 
@@ -1704,6 +1714,7 @@ fn open_sheet(
         zoom: 1.,
         pictures: 1.,
         glides: None,
+        comes: None,
     });
     cx.simulate_resize(size(px(800.), px(600.)));
     cx.simulate_scale(1.);
@@ -1857,4 +1868,33 @@ fn a_press_hits_what_showed_though_the_view_glides(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let now = cx.debug_bounds("sheet-button").unwrap();
     assert!(now.left() - shown.left() > px(40.), "{now:?} {shown:?}");
+}
+
+/// A window that stood still for long has an old last frame. What begins in the draw before a press
+/// begins now, not then: it would be over in the next frame.
+#[gpui::test]
+fn what_begins_with_a_press_after_a_long_rest_plays_whole(cx: &mut TestAppContext) {
+    let (desk, sheet, cx) = open_sheet(cx);
+    zoom(&desk, cx, 0.96, 1.);
+    let ms = std::time::Duration::from_millis;
+    cx.executor().advance_clock(ms(60_000));
+    cx.run_until_parked();
+    let far = std::rc::Rc::new(std::cell::Cell::new(-1.));
+    // It arrived, and no frame was drawn for it yet.
+    desk.update(cx, |d, _| d.comes = Some(far.clone()));
+    let renders = |cx: &mut VisualTestContext| sheet.read_with(cx, |s, _| s.renders);
+    let before = renders(cx);
+    let at = cx.debug_bounds("sheet-button").unwrap().center();
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    assert_eq!(
+        (renders(cx), far.get()),
+        (before + 1, 0.),
+        "drawn for the press"
+    );
+    for (more, t) in [(150, 0.5), (75, 0.75), (75, 1.)] {
+        cx.executor().advance_clock(ms(more));
+        desk.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!((far.get() - t).abs() < 0.01, "{} instead of {t}", far.get());
+    }
 }
