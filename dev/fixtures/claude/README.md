@@ -233,8 +233,9 @@ result of the call that started it only says that the report was delivered.
   remembers (PINEAPPLE). Its `total_cost_usd` (0.00520582) includes the source session's
   (0.00438981; output tokens 76 = 66 + 10), as `per_turn_cost` assumes.
 - A btw forked from a live chat does not: `tasks_btw`'s total (0.00360085) is below
-  `tasks_chat`'s (0.00691687), so it is the btw's own turn only. `per_turn_cost` takes a total below
-  its base as unknown.
+  `tasks_chat`'s (0.00691687), so it is the btw's own turn only. The daemon does not need to know which:
+  it takes `model_usage_since_last_result`, the turn's own cost in both. Without that field
+  `per_turn_cost` subtracts the chat's total, and takes a total below it as unknown.
 - The literal `/clear` sent as a user message in `-p` stream-json mode: after the previous
   `result` comes a `conversation_reset` line (`trigger: "clear"`, `new_conversation_id`,
   `user_message_uuid`, `timestamp`), a `system:background_tasks_changed` (`tasks: []`), a
