@@ -15,8 +15,13 @@ pub struct Frame {
     notches: Vec<FrameNotch>,
     canvas_children: Vec<AnyElement>,
     overlay: Vec<AnyElement>,
-    dots: bool,
-    frame_dots: Option<(f32, f32, f32)>,
+    grid: Option<FrameGrid>,
+}
+
+#[derive(Clone, Copy)]
+struct FrameGrid {
+    origin: (f32, f32),
+    zoom: f32,
 }
 
 pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<FrameNotch>) -> Frame {
@@ -25,8 +30,7 @@ pub fn frame(canvas_rect: (f32, f32, f32, f32), notches: Vec<FrameNotch>) -> Fra
         notches,
         canvas_children: vec![],
         overlay: vec![],
-        dots: true,
-        frame_dots: None,
+        grid: None,
     }
 }
 
@@ -36,8 +40,7 @@ impl Frame {
         self
     }
     pub fn frame_grid(mut self, origin: (f32, f32), zoom: f32) -> Self {
-        self.dots = false;
-        self.frame_dots = Some((origin.0, origin.1, zoom));
+        self.grid = Some(FrameGrid { origin, zoom });
         self
     }
     pub fn overlay(mut self, e: impl IntoElement) -> Self {
@@ -104,8 +107,7 @@ impl RenderOnce for Frame {
         let (x, y, w, h) = self.canvas_rect;
         let notches = self.notches;
         let notches2 = notches.clone();
-        let dots = self.dots;
-        let frame_dots = self.frame_dots;
+        let grid = self.grid;
         let surface = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
@@ -115,7 +117,7 @@ impl RenderOnce for Frame {
                     bounds.origin + point(px(x * k), px(y * k)),
                     size(px(w * k), px(h * k)),
                 );
-                if let Some((ox, oy, zoom)) = frame_dots {
+                if let Some(FrameGrid { origin: (ox, oy), zoom }) = grid {
                     shapes::paint_dot_grid(
                         window,
                         bounds,
@@ -123,9 +125,6 @@ impl RenderOnce for Frame {
                         zoom,
                         color(CANVAS_DOT),
                     );
-                    return;
-                }
-                if !dots {
                     return;
                 }
                 shapes::paint_dot_grid(
