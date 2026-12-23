@@ -16,14 +16,12 @@ use serde_json::{Value, json};
 use tokio::time::sleep_until;
 
 impl CodexSession {
-    /// Cancel safe.
     pub(super) async fn read(&mut self) {
         let looks = self.can_look && !self.looking && !self.left.is_empty();
         let Some(thread) = &mut self.thread else {
             return;
         };
         tokio::select! {
-            // A turn's reply before what the turn says.
             biased;
             Some(done) = self.work.join_next() => {
                 if let Ok(done) = done {
@@ -130,13 +128,11 @@ impl CodexSession {
         if matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
             self.fail(EndReason::CliError, message.clone());
         }
-        // Without its thread the turn is stopped, also one that has not started yet, and its asks
-        // are refused.
         self.end(Gone {
             reason: EndReason::CliError,
             message,
         });
-        self.phase = Phase::Lost;
+        self.leave_turn(Phase::Lost);
     }
 
     pub(super) fn ask(&mut self, mut ask: translate::Ask, child: Option<&str>) {
@@ -152,14 +148,11 @@ impl CodexSession {
         };
         self.asks.insert(id, asked);
         if !matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
-            // Of a subagent that has not heard yet that its parent's turn is over, or of a turn
-            // nobody sent for: there is no reply that could show it.
             return self.reply(id, Answer::Deny, None, false);
         }
         if self.stopping {
             return;
         }
-        // Only the reply starts agents, so a subagent of Codex has no use of our tools.
         let own = child.is_none() && self.agent_tools.is_some();
         let ours = match &ask.what {
             AskKind::Server { server, .. } => own && server == agent_tools::SERVER,
@@ -179,7 +172,6 @@ impl CodexSession {
     }
 
     fn tool_start(&mut self, tool: translate::ToolStart) {
-        // A thread without our tools can have a server of the user's with that name.
         let ours = (self.agent_tools.as_ref()).and_then(|_| {
             tool.name
                 .strip_prefix(agent_tools::SERVER)?
@@ -215,10 +207,9 @@ impl CodexSession {
         if !matches!(self.phase, Phase::Starting | Phase::Running { .. }) {
             return;
         }
-        self.phase = Phase::Idle;
+        self.leave_turn(Phase::Idle);
         self.images = Images::default();
         self.our_calls.clear();
-        // Codex takes back its own. These are of its subagents.
         for ask in self.asks.keys().copied().collect::<Vec<_>>() {
             self.reply(ask, Answer::Deny, None, false);
         }
@@ -248,8 +239,6 @@ impl CodexSession {
         }));
     }
 
-    /// Codex waits until it hears something: if it cannot take a yes, it is told no. `words` follow the
-    /// answer as a message in the running turn. `is_yes`: the user gave the answer, not [`asks::away`].
     pub(super) fn reply(
         &mut self,
         ask: AskId,
@@ -257,20 +246,24 @@ impl CodexSession {
         words: Option<String>,
         is_yes: bool,
     ) {
-        let (Some(asked), Some(thread)) = (self.asks.remove(&ask), &self.thread) else {
+        let Some(asked) = self.asks.remove(&ask) else {
             return;
         };
-        let words = words.map(|text| {
-            let turn = match &self.phase {
-                Phase::Running { turn_id } => turn_id.clone(),
-                Phase::Idle | Phase::Starting | Phase::Lost => String::new(),
-            };
+        let words = words.map(|text| (text, self.turn_id()));
+        let Some(thread) = &self.thread else {
+            return;
+        };
+        let words = words.map(|(text, turn)| {
             let (connection, thread) = (self.connection.clone(), self.thread_id.clone());
             async move {
+                let not_heard = "Codex did not hear why the user said no";
+                let Ok(turn) = turn.await else {
+                    return Some(format!("{not_heard}: its turn ended before Codex named it"));
+                };
                 let steered = connection
                     .steer(&thread, &turn, &[Input::Text { text }])
                     .await;
-                (steered.err()).map(|e| format!("Codex did not hear why the user said no: {e}"))
+                (steered.err()).map(|e| format!("{not_heard}: {e}"))
             }
         });
         let say = |answer| thread.answer(&self.connection, asked.number, answer);
@@ -307,7 +300,6 @@ impl CodexSession {
     }
 }
 
-/// A subagent's own id, by which its asks name it, is that of its call.
 pub(super) fn agent_started(id: &str) -> DriverEvent {
     DriverEvent::Agent(AgentLine::Started(TaskStartedLine {
         task_id: Some(id.to_owned()),
@@ -319,7 +311,6 @@ pub(super) fn agent_started(id: &str) -> DriverEvent {
     }))
 }
 
-/// One that we do not know is not said to be done.
 pub(super) fn step(step: Step) -> PlanStep {
     let status = match step.status {
         Status::InProgress => TaskStatus::InProgress,

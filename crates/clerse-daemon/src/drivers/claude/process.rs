@@ -9,28 +9,21 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
-/// Lines that may wait to be read here, and their bytes in all. A process that says more waits.
 const WAITING_LINES: usize = 1024;
 const WAITING_BYTES: usize = 2 * MAX_LINE_BYTES;
-/// Of a line that is too long: enough to know what it was.
 const LINE_START_BYTES: usize = 4096;
 
-/// Each process that rests keeps so much.
 const READ_BYTES: usize = 8 * 1024;
 
-/// With the room it takes until it is read.
 pub(crate) struct Printed(pub String, pub OwnedSemaphorePermit);
 
 const CLOSE_LIMIT: Duration = Duration::from_secs(2);
 
 pub(crate) struct Live {
-    /// Before the child, which alone is killed when it is dropped: then nobody knows its children.
     tree: KillTree,
     pub child: Child,
-    /// A task writes them, so a stalled process cannot block us.
     tx: mpsc::UnboundedSender<Line>,
     sent: u64,
-    /// How many of them the process took. Closed once it takes no more.
     pub taken: watch::Receiver<u64>,
     pub lines: mpsc::Receiver<Printed>,
     tail: Arc<Mutex<Vec<u8>>>,
@@ -71,7 +64,6 @@ impl Live {
                 took.send_modify(|n| *n += 1);
             }
         }));
-        // By a task: an idle process's output, and its exit, must not be lost between turns.
         let (line_tx, lines) = mpsc::channel(WAITING_LINES);
         let pump = AbortOnDrop(tokio::spawn(read_lines(stdout, line_tx)));
         Ok(Live {
@@ -88,7 +80,6 @@ impl Live {
         })
     }
 
-    /// Its number: [`Self::taken`] gets there once the process has it.
     pub(crate) fn write(&mut self, line: Line) -> u64 {
         let _ = self.tx.send(line);
         self.sent += 1;
@@ -103,7 +94,6 @@ impl Live {
         self.tree.kill();
     }
 
-    /// For a command that is left running: it ends with the process even if that one crashes.
     pub(crate) fn note_tree(&mut self) {
         self.tree.note();
     }
@@ -120,15 +110,12 @@ impl Live {
         self.tree.look();
     }
 
-    /// By closing its stdin, so that it can end its commands itself; what is left after a moment is
-    /// killed.
     pub(crate) async fn close(mut self) {
         self.tree.note();
         self.writer.0.abort();
         let _ = tokio::time::timeout(CLOSE_LIMIT, self.child.wait()).await;
     }
 
-    /// Whether or not its stdout has said so yet.
     pub(crate) fn exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
     }
@@ -144,7 +131,6 @@ impl Live {
         }
     }
 
-    /// Once the process has ended.
     pub(crate) async fn stderr_tail(&mut self) -> String {
         let _ = tokio::time::timeout(Duration::from_secs(1), &mut self.stderr_task.0).await;
         let t = self.tail.lock().unwrap_or_else(|e| e.into_inner());
@@ -152,7 +138,6 @@ impl Live {
     }
 }
 
-/// Of a line that is too long the start; bytes that are no UTF-8 are replaced.
 async fn read_lines(stdout: impl AsyncRead + Unpin, to: mpsc::Sender<Printed>) {
     let room = Arc::new(Semaphore::new(WAITING_BYTES));
     let mut stdout = BufReader::with_capacity(READ_BYTES, stdout);
@@ -160,7 +145,6 @@ async fn read_lines(stdout: impl AsyncRead + Unpin, to: mpsc::Sender<Printed>) {
         let mut line = Vec::new();
         match read_line(&mut stdout, &mut line, MAX_LINE_BYTES).await {
             Ok(Read::Whole) => {}
-            // How the process ended says more than half a line does.
             Ok(Read::Last) if !is_whole(&line) => return,
             Ok(Read::Last) => {}
             Ok(Read::TooLong { .. }) => {

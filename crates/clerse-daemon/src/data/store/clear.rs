@@ -17,7 +17,6 @@ pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP};
 pub struct ReplacedSession {
     pub id: i64,
     pub driver: Driver,
-    /// The settings folder its account had then; `None`: the CLI's default one.
     pub config_dir: Option<String>,
     pub session_id: String,
     pub cwd: String,
@@ -32,7 +31,6 @@ const REPLACE_SESSION: &str =
          replaced_at = MAX(replaced_sessions.replaced_at, excluded.replaced_at)";
 
 impl Store {
-    /// The nodes that changed.
     pub fn clear_window(
         &self,
         head: NodeId,
@@ -267,7 +265,6 @@ impl Store {
             }
         }
 
-        // What an unsent branch goes on from: the reply above it, or the one a `/clear` cut it from.
         let mut goes_on_from: HashMap<NodeId, (u32, String)> = HashMap::new();
         {
             let mut stmt = db.prepare(
@@ -319,7 +316,6 @@ impl Store {
             if !is_window_boundary(head.parent_id, marked, forked) {
                 continue;
             }
-            // The window's epoch depends on the last node of its line ([`line_epoch`]).
             let standing = |m: NodeId| {
                 (attempts.get(&m).into_iter().flatten())
                     .find(|n| !n.replaced)
@@ -335,7 +331,6 @@ impl Store {
             let cleared = cleared_epochs.get(&head.id).copied();
             let cur_epoch = line_epoch(cleared, first, last);
 
-            // A turn at the end of any line through the attempts resumes that line's last session.
             let mut found = false;
             let mut messages: Vec<(NodeId, Option<&String>)> = vec![(head.id, None)];
             while let Some((m, above)) = messages.pop() {

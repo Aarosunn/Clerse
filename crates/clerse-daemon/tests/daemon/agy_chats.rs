@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio::time::timeout;
 
-/// The recorded session.
 pub const ONE: &str = "00000000-0000-0000-0000-000000000628";
 
 fn send(msg: Value) -> Value {
@@ -41,7 +40,6 @@ fn opened() -> Value {
     all.find(is_reply).unwrap()["result"].take()
 }
 
-/// A request that opens a session by `method`, and its reply: the recorded one, for `session`.
 fn opens(method: &str, session: &str) -> Vec<Value> {
     let mut reply = opened();
     reply["sessionId"] = json!(session);
@@ -67,7 +65,6 @@ fn prompt(session: &str, id: i64) -> Value {
     send(json!({ "id": id, "method": "session/prompt", "params": { "sessionId": session } }))
 }
 
-/// The reply to a prompt that a model has answered, with its tokens (recorded).
 fn ends(id: i64, reason: &str) -> Value {
     let usage = json!({ "inputTokens": 9, "outputTokens": 1, "totalTokens": 10 });
     recv(json!({ "id": id, "result": { "stopReason": reason, "usage": usage } }))
@@ -542,7 +539,6 @@ async fn a_no_with_words_is_heard_before_the_turn_goes_on() {
     );
 }
 
-/// Its form takes only what it offers, so the words go into the turn, before the no.
 #[tokio::test]
 async fn an_unanswered_form_is_declined_with_the_word_that_the_user_is_away() {
     let schema = json!({ "type": "object", "required": ["db"], "properties": {

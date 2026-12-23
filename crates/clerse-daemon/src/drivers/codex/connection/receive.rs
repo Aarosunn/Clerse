@@ -40,7 +40,6 @@ impl Peer for Shared {
         }
         self.commands_ended.notify_waiters();
         let limits = std::mem::take(&mut state.limits);
-        // Dropping the slots wakes the chats.
         *state = State {
             limits,
             ..State::default()
@@ -52,7 +51,6 @@ impl Shared {
     async fn take_in(self: &Arc<Self>, incoming: Incoming) {
         match incoming {
             Incoming::Reply { id, result } => {
-                // Only the reply that opens a thread names one.
                 let opened = result.as_ref().ok().and_then(thread_of).map(str::to_owned);
                 if !self.link.replied(&id, result)
                     && let Some(thread) = opened
@@ -75,7 +73,6 @@ impl Shared {
         }
     }
 
-    /// Whoever wanted it has given up (a Stop): Codex may unload it again.
     fn opened_for_nobody(self: &Arc<Self>, thread: String) {
         let mut state = self.state();
         if !state.threads.contains_key(&thread) {
@@ -85,7 +82,6 @@ impl Shared {
         self.leave(&thread);
     }
 
-    /// An earlier owner loses it.
     pub(super) fn give_thread(&self, thread_id: &str, slot: Slot<Routed>) {
         let mut gone = Vec::new();
         let mut state = self.state();
@@ -129,7 +125,6 @@ impl Shared {
         if let ThreadEvent::Settings(settings) = &event {
             let mut state = self.state();
             if let Some(tell) = state.settings.remove(&thread_id) {
-                // From here on every change is for the chat.
                 state.narrow.remove(&thread_id);
                 let _ = tell.send(settings.clone());
                 return;
@@ -164,7 +159,6 @@ impl Shared {
             if matches!(event, ThreadEvent::TurnStarted { .. }) {
                 state.starting.remove(&thread_id);
                 if state.unfollowed(&thread_id, &root) {
-                    // A subagent may start its turn just when its parent's ends.
                     stop.extend(state.stop(&thread_id));
                 }
             }
@@ -181,10 +175,8 @@ impl Shared {
             {
                 asks = unanswered;
                 if thread_id == root {
-                    // For the chat its subagents are over with this turn.
                     stop = state.stop_all(&root);
                 }
-                // A turn can end by itself just when its chat is closed.
                 if turn.status == Status::Interrupted || state.left.contains(&root) {
                     state.ends(&thread_id, &commands);
                     end = Some(commands).filter(|commands| !commands.is_empty());
@@ -206,7 +198,6 @@ impl Shared {
                 }
                 event => messages.push(Message::Event(event)),
             }
-            // The card goes, the edit changes, and the new card shows that.
             for (old, new, request) in again.into_iter().flatten() {
                 messages.insert(0, Message::AskGone(old));
                 messages.push(Message::Ask(new, request));
@@ -231,8 +222,6 @@ impl Shared {
         }
     }
 
-    /// A yes to one of the two could be taken for the other, so both are refused. An answered id is
-    /// free.
     async fn asked_twice(self: &Arc<Self>, id: &RequestId) -> bool {
         let (first, unanswered) = {
             let mut state = self.state();
@@ -267,14 +256,10 @@ impl Shared {
     ) {
         let routed = Routed { thread_id, message };
         if !slot.deliver(routed, &self.link).await {
-            // An owner that is gone gave the thread up, asks included; unless this ask came in
-            // between.
             self.forget_thread(|s| s.same(&slot));
         }
     }
 
-    /// Refuses what still waits for its owner, stops what still works for them, and lets Codex
-    /// unload the thread after that.
     pub(super) fn forget_thread(self: &Arc<Self>, owned: impl Fn(&Slot<Routed>) -> bool) {
         let mut state = self.state();
         let Some(thread_id) = (state.threads.iter())
@@ -309,7 +294,6 @@ impl Shared {
         let mut state = self.state();
         let id = new.limit_id.clone().unwrap_or(DEFAULT_LIMIT.into());
         let kept = state.limits.entry(id).or_default();
-        // An update leaves out what it does not know; that does not mean it is gone.
         *kept = RateLimits {
             limit_id: new.limit_id.or(kept.limit_id.take()),
             limit_name: new.limit_name.or(kept.limit_name.take()),
@@ -317,7 +301,6 @@ impl Shared {
             secondary: new.secondary.or(kept.secondary.take()),
         };
         let windows: Vec<_> = state.limits.values().flat_map(limit_windows).collect();
-        // Comes after every request to the model, mostly unchanged.
         self.windows.send_if_modified(|now| {
             let changed = *now != windows;
             *now = windows;

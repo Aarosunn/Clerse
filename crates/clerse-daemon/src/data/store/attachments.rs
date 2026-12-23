@@ -7,7 +7,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 impl Store {
-    /// `size`: of the decoded data.
     pub fn insert_attachment(
         &self,
         project_id: ProjectId,
@@ -40,7 +39,6 @@ impl Store {
         })
     }
 
-    /// Those that a linked View added, by id.
     pub fn view_attachments(
         &self,
         ids: &[AttachmentId],

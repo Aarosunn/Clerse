@@ -13,8 +13,6 @@ const ASK_AGAIN: Duration = Duration::from_millis(500);
 const ASK_AGAIN_MAX: Duration = Duration::from_secs(30);
 
 impl Shared {
-    /// A Stop holds until the turn is over: if that does not follow, also because Codex refused, it
-    /// is asked again, whether or not the chat still has the thread.
     pub(super) async fn interrupt(
         self: &Arc<Self>,
         thread: &str,
@@ -28,7 +26,6 @@ impl Shared {
         reply
     }
 
-    /// Does not keep the process: once that has ended, no turn runs.
     async fn insist(&self, thread: &str, turn_id: &str) {
         let mut pause = ASK_AGAIN;
         loop {
@@ -55,7 +52,6 @@ impl Shared {
             .map(drop)
     }
 
-    /// Never waits.
     pub(super) fn stop_turns(self: &Arc<Self>, turns: Vec<(String, String)>) {
         for (thread, turn) in turns {
             let shared = self.clone();
@@ -68,14 +64,12 @@ impl Shared {
         }
     }
 
-    /// If nothing of it runs; it stays saved.
     pub(super) fn leave(self: &Arc<Self>, root: &str) {
         if !self.state().done_with(root) {
             return;
         }
         let (shared, root) = (self.clone(), root.to_owned());
         self.runtime.spawn(async move {
-            // It may have been opened again meanwhile.
             if !shared.state().done_with(&root) {
                 return;
             }
@@ -87,7 +81,6 @@ impl Shared {
         });
     }
 
-    /// Beside the reader, which must bring the replies.
     pub(super) fn end_soon(
         self: &Arc<Self>,
         root: String,
@@ -102,7 +95,6 @@ impl Shared {
         });
     }
 
-    /// The chat has already heard that the turn is stopped, so it is told what may run on.
     async fn end_commands(self: &Arc<Self>, thread: String, commands: Vec<RunningCommand>) {
         let ended = self.end_each(&thread, &commands).await;
         let item = |id: &str| (thread.clone(), id.to_owned());
@@ -111,7 +103,6 @@ impl Shared {
             for id in &ended {
                 state.stopping.remove(&item(id));
             }
-            // Gone from there: it reported its own end meanwhile, or the process is gone.
             let left: Vec<_> = (commands.into_iter())
                 .filter(|c| state.stopping.contains(&item(&c.item_id)))
                 .collect();
@@ -131,8 +122,6 @@ impl Shared {
             self.tell(slot, &thread, Message::StillRunning(left.clone()))
                 .await;
         }
-        // Who waits for the end of this finds the word about it in the queue
-        // ([`Connection::commands_ended`]).
         let mut state = self.state();
         for id in &left {
             let there = state.left_running.get(&thread);
@@ -142,8 +131,6 @@ impl Shared {
         }
     }
 
-    /// From beside the reader, so it may wait. A chat that does not hear it loses the thread, and what
-    /// still runs is ended.
     async fn tell(self: &Arc<Self>, slot: Slot<Routed>, thread: &str, message: Message) {
         let routed = Routed {
             thread_id: thread.to_owned(),
@@ -154,7 +141,6 @@ impl Shared {
         }
     }
 
-    /// Returns the items of the commands that are over for sure.
     async fn end_each(self: &Arc<Self>, thread: &str, commands: &[RunningCommand]) -> Vec<String> {
         let mut named = Vec::new();
         let mut unnamed = Vec::new();
@@ -178,7 +164,6 @@ impl Shared {
         for (item, terminal) in named {
             match self.terminate(thread, &terminal).await {
                 Ok(true) => ended.push(item),
-                // If it has ended by itself, it says so.
                 Ok(false) => {}
                 Err(e) if e.not_served() => return self.end_all_commands(thread, commands).await,
                 Err(e) => failed(e),
@@ -187,7 +172,6 @@ impl Shared {
         ended
     }
 
-    /// Codex's name for the terminal, by item.
     pub(super) async fn terminals(&self, thread: &str) -> Result<HashMap<String, String>, Error> {
         let method = "thread/backgroundTerminals/list";
         let listed = self.list(method, json!({ "threadId": thread })).await?;
@@ -198,7 +182,6 @@ impl Shared {
             .collect())
     }
 
-    /// `false`: Codex has none of that name.
     pub(super) async fn terminate(&self, thread: &str, terminal: &str) -> Result<bool, Error> {
         let params = json!({ "threadId": thread, "processId": terminal });
         let method = "thread/backgroundTerminals/terminate";
@@ -206,8 +189,6 @@ impl Shared {
         Ok(reply["terminated"] == true)
     }
 
-    /// Only for a Codex that cannot end single commands: the thread's older commands end with it, and the
-    /// chat is told how many.
     async fn end_all_commands(
         self: &Arc<Self>,
         thread: &str,

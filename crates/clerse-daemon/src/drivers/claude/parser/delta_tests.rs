@@ -51,7 +51,6 @@ fn an_exit_code_is_read_from_the_summary() {
             "Background command \"Wait\" failed with exit code 3",
             (Failed, Some(3)),
         ),
-        // The description is the model's: a number in it is not the code.
         (
             "failed",
             "Background command \"failed with exit code 7\" ended",

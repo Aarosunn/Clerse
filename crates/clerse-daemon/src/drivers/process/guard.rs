@@ -10,9 +10,7 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// The daemon's program is the guard when this is its first argument ([`run`]).
 pub const GUARD_ARG: &str = "guard";
-/// Not the daemon's: `killall clerse-daemon` must not take it along.
 const NAME: &str = "clerse-guard";
 const LIMIT: Duration = Duration::from_secs(2);
 
@@ -26,7 +24,6 @@ pub fn guard_with(program: PathBuf) {
     guard().who = Who::Program(program);
 }
 
-/// `ending`: we are about to stop and kill the tree. True: if this process dies, somebody ends it.
 pub(super) fn knows(root: Proc, others: &[Proc], ending: bool) -> bool {
     guard().knows(root, others, ending)
 }
@@ -38,14 +35,12 @@ pub(super) fn gone(root: Proc) {
 enum Who {
     Nobody,
     Program(PathBuf),
-    /// This process is the guard.
     This,
 }
 
 pub(super) struct Guard {
     who: Who,
     process: Option<Child>,
-    /// The last line about each tree, for a guard that has to start anew.
     trees: BTreeMap<Proc, String>,
 }
 
@@ -81,7 +76,6 @@ impl Guard {
 
     fn start(&mut self) -> bool {
         if let Some(mut old) = self.process.take() {
-            // Killed before its pipe closes: that would tell it that the daemon is dead.
             let _ = old.kill();
             let _ = old.wait();
         }
@@ -132,7 +126,6 @@ const TREE: &str = "tree";
 const END: &str = "end";
 const GONE: &str = "gone";
 
-/// `word pid/start pid/start …`, the root first. Without a start where it is not known.
 fn line(word: &str, root: Proc, others: &[Proc]) -> String {
     let mut line = word.to_owned();
     for p in std::iter::once(&root).chain(others) {
@@ -187,7 +180,6 @@ pub fn run() -> ExitCode {
     let mut trees = BTreeMap::new();
     let mut from = std::io::stdin().lock();
     let mut line = String::new();
-    // A line without its end: the daemon died while it wrote.
     while from.read_line(&mut line).is_ok() && line.ends_with('\n') {
         hear(&mut trees, line.trim_end());
         line.clear();
@@ -196,8 +188,6 @@ pub fn run() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// A CLI may end by itself, since its input has closed too. Not one that the daemon was killing:
-/// some of it may be stopped.
 fn end(trees: BTreeMap<Proc, Known>) {
     let mut left = vec![];
     for (root, Known { others, ending }) in trees {
@@ -242,7 +232,7 @@ mod tests {
         hear(&mut trees, line(TREE, one, &[two]).trim_end());
         hear(&mut trees, line(TREE, two, &[]).trim_end());
         hear(&mut trees, line(END, one, &[two, one]).trim_end());
-        // 0, 1 and what is below are more than one process to `kill`.
+        // 0, 1 and what is below are more than one process to `kill` (kill(2)).
         for wrong in [
             "",
             "tree",

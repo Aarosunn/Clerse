@@ -1,8 +1,3 @@
-//! What may be written to one `claude` when. Pure: the time is given, the lines to write are left
-//! in [`Talk::lines`]. A turn the CLI starts by itself for a shell is interrupted at once; all that
-//! runs in the background goes on. One with an agent's report, and any while an agent works in the
-//! background, is told ([`DriverEvent::Woken`]). A message waits for the end of either.
-
 use super::lines::{self, Line};
 use super::parser::parse_line;
 use super::translate::{OpenAsk, Out, Translator};
@@ -12,25 +7,17 @@ use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::time::Instant;
 
-/// How long an interrupted turn may take to end: recorded 0.01 to 0.1 s.
 pub(super) const STOP_LIMIT: Duration = Duration::from_secs(3);
-/// How long after the end of a task, or of a turn, the CLI may take to start its own turn: recorded
-/// 0.02 to 0.1 s.
 const DUE_LIMIT: Duration = Duration::from_secs(1);
 
 pub(super) struct Talk {
     translator: Translator,
     pub events: VecDeque<DriverEvent>,
     pub lines: Vec<Line>,
-    /// A message that waits for the end of a turn of the CLI's own.
     waiting: Option<Line>,
-    /// A message was given up while the CLI's own turn ran: its end is told after that one's.
     given_up: bool,
-    /// A Stop was written in a turn; `true`: a turn of the CLI's own took it, so it is due again.
     stopped: Option<bool>,
-    /// When the CLI's own turn, interrupted, must have ended.
     own_ends_by: Option<Instant>,
-    /// When something in the background, or a turn, last ended.
     last_end: Instant,
     interrupts: u64,
 }
@@ -91,9 +78,7 @@ impl Talk {
         self.send_waiting(now);
     }
 
-    /// Now, or as soon as the CLI is free for it.
     pub(super) fn send(&mut self, message: Line, now: Instant) {
-        // A turn of the CLI's own that nobody has read to its end is told as the start of this one.
         let mut own = self.translator.told_own_turn();
         for e in &mut self.events {
             if let DriverEvent::TurnEnd(t) = e {
@@ -101,8 +86,6 @@ impl Talk {
                 own = true;
             }
         }
-        // Not a late answer about the turn before. What is of the background still has to be said:
-        // a request nobody hears of is never answered.
         self.events.retain(|e| {
             let of_none = matches!(
                 e,
@@ -143,7 +126,6 @@ impl Talk {
         (self.own_ends_by).or_else(|| waits.then(|| self.last_end + DUE_LIMIT))
     }
 
-    /// It is [`Self::wake_at`]. False: the CLI does not end its own turn, and has to be killed.
     pub(super) fn wake(&mut self, now: Instant) -> bool {
         if self.own_ends_by.is_some_and(|by| by <= now) {
             self.own_ends_by = None;
@@ -157,32 +139,25 @@ impl Talk {
         true
     }
 
-    /// The process is over: the end of the turn whose message still waited.
     pub(super) fn never_sent(&mut self) -> Option<DriverEvent> {
         self.waiting.take().map(|_| unsent(End::SessionGone))
     }
 
-    /// Or its report is still to come.
     pub(super) fn agents_open(&self) -> bool {
         self.translator.agents_open() || self.translator.report_comes()
     }
 
-    /// The turn with an agent's report is to come, or has come and nobody has heard of it.
     pub(super) fn report_due(&self) -> bool {
         let woken = |e: &DriverEvent| matches!(e, DriverEvent::Woken(_));
         self.translator.report_comes() || self.events.iter().any(woken)
     }
 
-    /// See [`Translator::untold`].
     pub(super) fn untold(&self) -> Vec<String> {
         self.translator.untold()
     }
 
-    /// Between turns it ends the agents that work, and the CLI says that at once, without a turn
-    /// (seen with 2.1.356).
     pub(super) fn interrupt(&mut self, now: Instant) -> Stop {
         if self.waiting.take().is_some() {
-            // The CLI never heard of it.
             if self.translator.told_own_turn() || self.translator.own_turn_begun() {
                 self.interrupt_line();
                 self.translator.stopped(true);
@@ -208,7 +183,6 @@ impl Talk {
         Stop::Asked(STOP_LIMIT)
     }
 
-    /// The CLI answers beside whatever else it does.
     pub(super) fn ask(&mut self, question: Question) {
         let line = self.translator.ask(question);
         self.lines.push(line);

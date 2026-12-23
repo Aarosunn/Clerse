@@ -1,8 +1,3 @@
-//! One `agy acp` process and its sessions. No request of the agent is ever approved here. What
-//! nobody can decide is answered with an error; what a stopped turn still asks, with the protocol's
-//! "cancelled". A turn that nobody follows is stopped and its session closed in the agent, which
-//! also ends what it does in the background.
-
 use super::command::Launch;
 use super::wire::{
     ASK_MODE, Access, Agent, AgentRequest, Answer, Incoming, Open, Opened, RequestId, RpcError,
@@ -28,7 +23,6 @@ const NAME: &str = "agy";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Said {
-    /// A prompt of ours had no reply yet when it came.
     pub in_turn: bool,
     pub message: Message,
 }
@@ -36,21 +30,16 @@ pub struct Said {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Update(Update),
-    /// The agent waits for [`Connection::answer`] with this number.
     Ask(AskNumber, AgentRequest),
-    /// One that ends with its turn is not named again.
     AskGone {
         ask: AskNumber,
         denied: bool,
     },
     PromptEnd {
         reply: Result<Value, RpcError>,
-        /// We asked for it.
         stopped: bool,
-        /// No other prompt of the session is open: the turn is over.
         last: bool,
     },
-    /// The agent wanted something although no turn is running, and was refused.
     Woke,
 }
 
@@ -69,7 +58,6 @@ struct OpenPrompt {
 struct State {
     sessions: HashMap<String, Slot<Said>>,
     asks: HashMap<AskNumber, OpenAsk>,
-    /// By the id of the request, whether or not a chat has the session open.
     prompts: HashMap<i64, OpenPrompt>,
 }
 
@@ -96,8 +84,6 @@ impl State {
     ) -> Result<Value, Error> {
         let line = self.answer(session, ask, answer)?;
         self.asks.remove(&ask);
-        // The agent does not confirm, so the chat hears it from us, before all that follows from
-        // the answer.
         if let Some(slot) = self.sessions.get(session) {
             let denied = *answer == Answer::Deny;
             slot.jump(Said {
@@ -120,13 +106,9 @@ impl State {
 struct Shared {
     link: Link,
     state: Mutex<State>,
-    /// A prompt got its reply, or the process ended.
     prompt_ended: Notify,
-    /// It did not answer a request in time.
     hangs: AtomicBool,
-    /// The agent serves `session/close`.
     closes: AtomicBool,
-    /// A chat can be dropped where there is none.
     runtime: Handle,
 }
 
@@ -138,10 +120,8 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Signing in is the user's, in a terminal.
     pub async fn open(launch: &Launch, limits: Limits) -> Result<Self, Error> {
         let (shared, process) = start(launch.server(), NAME, true, limits, Shared::new)?;
-        // Only what we serve: forms. No file system, no terminal, no pages to open.
         let client = json!({
             "protocolVersion": VERSION,
             "clientInfo": { "name": "clerse", "title": "Clerse", "version": env!("CARGO_PKG_VERSION") },
@@ -171,7 +151,6 @@ impl Connection {
         self.shared.link.exit()
     }
 
-    /// It runs, and has let no request of a chat wait for too long.
     pub fn answers(&self) -> bool {
         !self.shared.hangs.load(Ordering::Relaxed) && self.ended().is_none()
     }
@@ -185,13 +164,10 @@ impl Connection {
         self.process.close().await;
     }
 
-    /// Every session of it ends, so only when it ignores a stop.
     pub fn kill(&self) {
         self.shared.link.kill();
     }
 
-    /// Fails with [`Error::WrongMode`] if the agent then runs in a mode that allows more than
-    /// asked, or does not say in which. A stricter one is reported in [`Opened`].
     pub async fn open_session(
         &self,
         open: &Open,
@@ -205,7 +181,6 @@ impl Connection {
             messages,
             shared: self.shared.clone(),
         };
-        // Its messages follow the reply at once, so the reader itself must put it in place.
         let (shared, asked) = (self.shared.clone(), open.clone());
         let opens = move |reply: &Value| {
             if let Some(session) = asked.opened(reply) {
@@ -218,7 +193,6 @@ impl Connection {
         let reply = self.shared.heed(reply)?;
         let session_id = open.opened(&reply).ok_or(Error::BadReply { method })?;
         events.session_id = session_id.clone();
-        // An error drops `events`, which gives the session up.
         let settings = Settings::parse(&reply);
         let settings = self.configure(&session_id, settings, options).await?;
         let opened = Opened {
@@ -228,14 +202,12 @@ impl Connection {
         Ok((opened, events))
     }
 
-    /// Between turns. After an error the session may be in any mode: do not send it a message.
     pub async fn configure(
         &self,
         session: &str,
         mut now: Settings,
         options: &SessionOptions,
     ) -> Result<Settings, Error> {
-        // The model first: a new one brings its own efforts.
         if let Some(model) = &options.model
             && now.model.as_ref() != Some(model)
         {
@@ -249,11 +221,9 @@ impl Connection {
         }
         let access = options.access;
         let covered = |now: &Settings| now.mode.as_deref().is_some_and(|m| access.covers(m));
-        // Always, although it may say so already: the user's own settings for agy are not ours.
         let set = self.set(session, Setting::Mode, access.mode(), now.clone());
         now = match set.await {
             Ok(set) => set,
-            // agy does not offer Auto everywhere.
             Err(Error::Refused { .. }) if access != Access::Ask => {
                 self.set(session, Setting::Mode, ASK_MODE, now).await?
             }
@@ -279,20 +249,16 @@ impl Connection {
         let link = &self.shared.link;
         let reply = link.request("session/set_config_option", params).await;
         let reply = self.shared.heed(reply)?;
-        // Only the reply that opened the session tells the efforts of every model.
         Ok(Settings {
             models: before.models,
             ..Settings::parse(&reply)
         })
     }
 
-    /// It starts a turn, or steers the running one. After `Ok` the turn has exactly one end, or the
-    /// process is gone.
     pub async fn prompt(&self, session: &str, text: &str) -> Result<(), Error> {
         self.say(session, text, false).await
     }
 
-    /// Only into a turn that runs: it never starts one.
     pub async fn steer(&self, session: &str, text: &str) -> Result<(), Error> {
         self.say(session, text, true).await
     }
@@ -310,7 +276,6 @@ impl Connection {
                     session: session.to_owned(),
                     stopped: false,
                 };
-                // Before it is sent, and under the lock: its reply must find it.
                 state.prompts.insert(id, open);
                 place.send(json!({ "id": id, "method": "session/prompt", "params": message }));
                 return Ok(());
@@ -319,8 +284,6 @@ impl Connection {
         Err(link.exit().map_or(Error::NotOpen, Error::Closed))
     }
 
-    /// Waits for the turn's end, whether or not anybody reads the session. Its open asks are
-    /// answered with "cancelled".
     pub async fn interrupt(&self, session: &str) -> Result<(), Error> {
         self.shared.cancel(session).await?;
         let link = &self.shared.link;
@@ -339,9 +302,6 @@ impl Connection {
         link.exit().map_or(Ok(()), |exit| Err(Error::Closed(exit)))
     }
 
-    /// After an error other than [`Error::AskGone`] and [`Error::Closed`] the ask is still open. A
-    /// yes is looked at again when it is written: not after a Stop, not once `may` says that the
-    /// tool call is no longer what the user saw, and only when the chat has read all there is.
     pub(super) async fn answer(
         &self,
         session: &str,
@@ -393,7 +353,6 @@ fn cancelled(ask: OpenAsk) -> Value {
     json!({ "id": ask.id, "result": ask.request.cancelled() })
 }
 
-/// Dropping it gives the session up: asks still open are refused, a running turn is stopped.
 pub struct SessionEvents {
     session_id: String,
     messages: Inbox<Said>,
@@ -405,7 +364,6 @@ impl SessionEvents {
         &self.session_id
     }
 
-    /// After the last one, why there are no more. Cancel safe.
     pub async fn next(&mut self) -> Result<Said, SessionEnd> {
         self.messages.next().await
     }
@@ -440,7 +398,6 @@ impl Peer for Shared {
         for slot in state.sessions.values() {
             slot.end(SessionEnd::Closed(exit.clone()));
         }
-        // Dropping the slots wakes the chats.
         *state = State::default();
         drop(state);
         self.prompt_ended.notify_waiters();
@@ -459,7 +416,6 @@ impl Shared {
         }
     }
 
-    /// New chats then get a process of their own.
     fn heed<T>(&self, said: Result<T, Error>) -> Result<T, Error> {
         if matches!(said, Err(Error::TimedOut { .. })) {
             self.hangs.store(true, Ordering::Relaxed);
@@ -471,7 +427,6 @@ impl Shared {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Nobody decides about its open asks any more.
     async fn cancel(&self, session: &str) -> Result<(), Error> {
         let place = self.link.place(self.link.limits.stop).await?;
         let mut state = self.state();
@@ -485,8 +440,6 @@ impl Shared {
         Ok(())
     }
 
-    /// Ends what a session without an owner still does: first its turn, then the session in the
-    /// agent. Never waits.
     fn leave(self: &Arc<Self>, session: String) {
         let shared = self.clone();
         self.runtime.spawn(async move {
@@ -496,9 +449,7 @@ impl Shared {
                 (owned, state.in_turn(&session))
             };
             let (what, done) = match (owned, in_turn) {
-                // It was opened again meanwhile.
                 (true, _) => return,
-                // The end of its turn leads here again.
                 (_, true) => ("a turn that nobody follows may go on", {
                     shared.cancel(&session).await
                 }),
@@ -540,7 +491,6 @@ impl Shared {
         }
     }
 
-    /// An earlier owner loses it.
     fn give_session(&self, session: String, slot: Slot<Said>) {
         let mut state = self.state();
         let gone = match state.sessions.insert(session.clone(), slot) {
@@ -572,7 +522,6 @@ impl Shared {
             })
         };
         let Some((session, slot, stopped, last, asks)) = ended else {
-            // Only the reply to `session/new` names one: whoever opened that has given up.
             let opened = result.as_ref().ok().and_then(|r| r["sessionId"].as_str());
             let opened = opened.map(str::to_owned);
             if !self.link.replied(&id, result)
@@ -615,7 +564,6 @@ impl Shared {
                 state.asks.insert(ask, open);
                 (slot, Said { in_turn, message })
             } else if in_turn {
-                // The user has pressed Stop: no new card for that.
                 return self.link.refuse_with(cancelled(open));
             } else {
                 self.refuse_all(vec![open], "no turn is running");
@@ -629,13 +577,10 @@ impl Shared {
     async fn deliver(self: &Arc<Self>, slot: Option<Slot<Said>>, said: Said) {
         let Some(slot) = slot else { return };
         if !slot.deliver(said, &self.link).await {
-            // An owner that is gone gave the session up, asks included; unless this ask came in
-            // between.
             self.forget_session(|s| s.same(&slot));
         }
     }
 
-    /// Refuses what still waits for its owner, and stops what still works for them.
     fn forget_session(self: &Arc<Self>, owned: impl Fn(&Slot<Said>) -> bool) {
         let mut state = self.state();
         let Some(session) = (state.sessions.iter())
@@ -674,7 +619,6 @@ pub(super) mod tests {
     struct Played {
         connection: Arc<Connection>,
         lines: Lines,
-        /// Lines that were queued together with one that was read.
         rest: VecDeque<String>,
         refused: mpsc::UnboundedReceiver<String>,
     }
@@ -723,7 +667,6 @@ pub(super) mod tests {
         }
     }
 
-    /// `"?"`: it does not say.
     fn in_mode(mode: &str) -> Value {
         if mode == "?" {
             return json!({});
@@ -787,7 +730,6 @@ pub(super) mod tests {
             sent["params"].clone()
         }
 
-        /// `modes`: what the agent reports after each change (`null`: it refuses).
         async fn opens_as(
             &mut self,
             session: &str,

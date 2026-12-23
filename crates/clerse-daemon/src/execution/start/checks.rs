@@ -17,7 +17,6 @@ pub(crate) fn check_prompt(prompt: &str) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// `m` comes from the socket and becomes an argument: `claude` must not read it as a flag.
 pub fn check_model(m: &str) -> Result<(), RpcError> {
     if m.is_empty() || m.chars().count() > 100 {
         return Err(bad_request("model must be 1-100 characters"));
