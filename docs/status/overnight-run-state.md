@@ -1,12 +1,15 @@
 # v0.2.0 run: state
-status: RUNNING
-until: 2026-12-23 17:00 (owner, 23 Dec 11:50; aim 16:20-16:30, owner 13:16)
+status: DONE
+ended: 2026-12-23 (finish line 17:00, aim 16:00; owner, 23 Dec 11:50 and 13:47)
 plan: docs/plans/v020-run.md (rules: docs/plans/autonomous-runs.md). Tag before the run: `pre-v020-run`.
 Orchestrator session: ebcf39de-dfff-4250-915f-595a58066d23. Lanes: `.runs/wt-L1`..`wt-L7`, target `.runs/target-L<n>`.
 Briefs: `.runs/briefs/V-<row>.md` (common part `.runs/briefs/V-COMMON.md`). Gate: `.runs/run3/gate L<n> "<msg>"`.
 
 ## Now
-23 Dec 11:50, the owner's finish line: all done by 17:00 (`.runs/briefs/FINISH.md`). Reliable in 95 % of ordinary use is enough; the rest is v0.3.0. Cleanup merged by 13:11 (4544d5e0). 13:21-14:25 claude2 testers, 14:44 Codex, 15:15 last merge, then release build, checks, package, tag, report; aim 16:20-16:30.
+The run is over. Code frozen at `b1fc837a` (23 Dec 13:55); after it only documents and one line of `dev/packaging/PKGBUILD`.
+All five checks on it: 3,675 of 3,675 tests. Measured against v0.1.0 at 14:05 (`README.md`), package built and its programs
+tested (rough handling 91 of 91, real Codex). What is left: `docs/status/v030-list.md`. The owner installs, tries it on a real
+display and pushes `main` and the tag `v0.2.0`.
 
 Before:
 Phase 2, features and drivers. Phase 1 closed on `9c5680b3` at 03:35: 2065 tests, doc tests, clippy, clippy with replay, fmt all green; only the complete `e2e.sh` run is still open (row E2E).
