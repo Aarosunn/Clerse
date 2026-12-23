@@ -88,6 +88,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   `copied_areas`): a path is drawn and copied within its bounds rounded out to whole pixels. At the
   bounds themselves every soft pixel whose middle lies outside was lost: a line was soft on one side
   and cut on the other. Areas that then share a pixel are copied as one. Not done for macOS and Windows.
+- `src/platform/blade/blade_renderer.rs`: a path's bounds and clip are worked out once per path, not for each of its
+  vertices, and the list of vertices is made as long as it gets: a fifth of a pan over 20 tiles.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after

@@ -670,14 +670,16 @@ impl BladeRenderer {
             };
             let mut encoder = pass.with(&self.pipelines.path_rasterization);
 
-            let mut vertices = Vec::new();
+            let count = paths.iter().map(|path| path.vertices.len()).sum();
+            let mut vertices = Vec::with_capacity(count);
             for path in paths {
+                let (bounds, clip) = (path.clipped_bounds(), path.drawn_area());
                 vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {
                     xy_position: v.xy_position,
                     st_position: v.st_position,
                     color: path.color,
-                    bounds: path.clipped_bounds(),
-                    clip: path.drawn_area(),
+                    bounds,
+                    clip,
                 }));
             }
             let vertex_buf = unsafe { self.instance_belt.alloc_typed(&vertices, &self.gpu) };
