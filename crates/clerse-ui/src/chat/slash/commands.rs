@@ -138,6 +138,12 @@ fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-')
 }
 
+pub fn is_command(text: &str) -> bool {
+    let first = text.split_whitespace().next();
+    let name = first.and_then(|word| word.strip_prefix('/'));
+    name.is_some_and(|n| !n.is_empty() && n.chars().all(name_char))
+}
+
 pub fn query(text: &str, caret: usize) -> Option<Query> {
     let before = text.get(..caret)?;
     if let Some(q) = before.strip_prefix('/')
