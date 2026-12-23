@@ -149,6 +149,8 @@ pub(crate) enum CliEvent {
     /// `system` / `status` `compacting`, how that ended (`compact_result`), and `compact_boundary`,
     /// which has the sizes.
     Compacting(Compacting),
+    /// `usage` of one call to the model: what it read and wrote, which is what fills the window.
+    Filled(u64),
     /// Subagent summary metadata carried on the spawn's top-level `tool_result` line
     /// (`tool_use_result`: `agentId`, `agentType`, `resolvedModel`, `totalToolUseCount`, ...).
     SubagentResult(SubagentResultLine),
@@ -229,6 +231,20 @@ const HAND_BACK: &str = "SubagentHandback";
 /// How the CLI's text begins when its settings folder has no login: it then gives no API status
 /// (wording from the 2.1.354 binary, not recorded yet).
 const NOT_LOGGED_IN: &str = "Not logged in";
+
+/// The sum of a call's `usage`. `None` without what it read (a newer CLI's shape), and for the lines the
+/// CLI writes itself, which have zeros.
+fn filled(usage: &Value) -> Option<CliEvent> {
+    let n = |k: &str| usage[k].as_u64();
+    let read = n("input_tokens")?;
+    let rest = [
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+        "output_tokens",
+    ];
+    let total = (rest.iter()).fold(read, |sum, k| sum.saturating_add(n(k).unwrap_or(0)));
+    (total > 0).then_some(CliEvent::Filled(total))
+}
 
 /// Why a `result` line ended the turn. Shape verified for a 404 (`api_error.ndjson`); an overload
 /// that arrives some other way is `CliError` and its text is still shown.
@@ -585,6 +601,7 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                         out.push(CliEvent::AssistantModel(m));
                     }
                 }
+                Some("message_delta") => out.extend(filled(&ev["usage"])),
                 Some("content_block_start") if ev["content_block"]["type"] == "text" => {
                     out.push(CliEvent::TextStart)
                 }
@@ -629,6 +646,7 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
                     _ => {}
                 }
             }
+            out.extend(filled(&v["message"]["usage"]));
             if let Some(u) = s(&v["uuid"]) {
                 out.push(CliEvent::MessageUuid(u));
             }

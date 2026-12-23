@@ -469,6 +469,22 @@ fn a_compaction_is_told_whole_and_kept_with_its_place() {
 }
 
 #[test]
+fn what_fills_the_window_is_told_while_a_reply_runs() {
+    let ev = Event::ContextFill {
+        node_id: 1,
+        tokens: 38_914,
+    };
+    let v: Value = serde_json::from_str(&encode(&ev)).unwrap();
+    assert_eq!(
+        v,
+        json!({"event": "context_fill", "node_id": 1, "tokens": 38914})
+    );
+    assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+    let none = serde_json::to_value(NodeContent::default()).unwrap();
+    assert!(none.get("context_tokens").is_none());
+}
+
+#[test]
 fn end_reason_unknown_values_do_not_break_a_node() {
     let c: NodeContent = serde_json::from_str(r#"{"end":"some_future_reason"}"#).unwrap();
     assert_eq!(c.end, Some(EndReason::Unknown));

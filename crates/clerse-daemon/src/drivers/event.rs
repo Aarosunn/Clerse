@@ -28,6 +28,8 @@ pub(crate) enum DriverEvent {
     BlockEnd,
     /// The CLI summarises the chat to make room, or has.
     Compaction(Compacting),
+    /// So many tokens fill the context window after the last call to the model.
+    Filled(u64),
     ToolStart(ToolStart),
     /// A piece of a running call's output. [`Self::ToolEnd`] has what is kept of it.
     ToolOutput {

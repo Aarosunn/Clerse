@@ -220,6 +220,35 @@ fn a_compaction_says_that_it_runs_and_what_came_of_it() {
 }
 
 #[test]
+fn what_a_call_read_and_wrote_fills_the_window() {
+    let filled = |line: &str| {
+        let mut said = parse_line(line).into_iter();
+        said.find_map(|e| match e {
+            CliEvent::Filled(n) => Some(n),
+            _ => None,
+        })
+    };
+    let usage = r#"{"input_tokens":2,"cache_read_input_tokens":21055,"cache_creation_input_tokens":3197,"output_tokens":306}"#;
+    let delta = |usage: &str| {
+        filled(&format!(
+            r#"{{"type":"stream_event","event":{{"type":"message_delta","usage":{usage}}}}}"#
+        ))
+    };
+    assert_eq!(delta(usage), Some(24_560));
+    let whole = |usage: &str, parent: &str| {
+        filled(&format!(
+            r#"{{"type":"assistant","parent_tool_use_id":{parent},"message":{{"content":[],"usage":{usage}}}}}"#
+        ))
+    };
+    assert_eq!(whole(usage, "null"), Some(24_560));
+    assert_eq!(whole(usage, r#""t1""#), None, "an agent has its own window");
+    let zeros = r#"{"input_tokens":0,"output_tokens":0}"#;
+    assert_eq!(whole(zeros, "null"), None, "the CLI wrote that line");
+    assert_eq!(delta(r#"{"output_tokens":306}"#), None);
+    assert_eq!(delta("null"), None);
+}
+
+#[test]
 fn junk_and_unknown_lines_are_ignored() {
     assert_eq!(parse_line("not json"), vec![]);
     assert_eq!(parse_line(r#"{"type":"brand_new","x":1}"#), vec![]);

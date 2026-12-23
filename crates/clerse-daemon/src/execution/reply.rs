@@ -118,6 +118,10 @@ pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
         index: u32::try_from(index).unwrap_or(u32::MAX),
         compaction: last.clone(),
     };
+    if matches!(now, Compacting::Done { .. }) {
+        // Of the chat as it was: the next call to the model says what is left.
+        c.context_tokens = None;
+    }
     save(app, node);
     app.emit(node.project_id, event);
 }

@@ -155,7 +155,29 @@ fn the_meter_is_right_before_the_next_full_answer() {
     next.content.compactions = vec![done(0, 0)];
     m.nodes.extend([node(3, Some(2), Role::User), next]);
     assert_eq!(meter(&m), "36k");
+    // The next call to the model says it exactly.
+    m.nodes[3].content.context_tokens = Some(37_500);
+    assert_eq!(meter(&m), "37.5k");
     // Its own answer has come: that one counts.
     m.context.insert(4, answer(4));
     assert_eq!(meter(&m), "46k");
+}
+
+/// R36: the first reply has no full answer before it, and can take many minutes.
+#[test]
+fn the_meter_runs_in_the_first_reply() {
+    let mut m = chat(NodeStatus::Streaming, "Hi.", vec![]);
+    assert_eq!(meter(&m), "");
+    m.apply(clerse_protocol::Event::ContextFill {
+        node_id: 2,
+        tokens: 38_900,
+    });
+    assert_eq!(meter(&m), "38.9k");
+    // It was summarised: until the next call nothing says how much is left.
+    m.apply(clerse_protocol::Event::Compaction {
+        node_id: 2,
+        index: 0,
+        compaction: done(0, 3),
+    });
+    assert_eq!(meter(&m), "");
 }

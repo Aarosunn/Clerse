@@ -1282,6 +1282,39 @@ async fn a_daemon_shutdown_mid_block_keeps_the_streamed_text() {
     assert_eq!(a.content.end, Some(EndReason::DaemonRestarted));
 }
 
+/// R36: the first reply of a chat can run for many minutes before the CLI's full answer.
+#[tokio::test]
+async fn what_fills_the_window_is_told_after_each_call_to_the_model() {
+    let call = |read: u64| {
+        json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_delta",
+            "delta":{},"usage":{"input_tokens":2,"cache_read_input_tokens":read,"output_tokens":8}}})
+        .to_string()
+    };
+    let env = Env::synthetic(&[
+        init_line(),
+        call(1_000),
+        call(1_000),
+        call(2_000),
+        ask_line("r1"),
+    ])
+    .await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
+        .await;
+    let seen = std::cell::RefCell::new(vec![]);
+    c.wait_event(|e| {
+        if let Event::ContextFill { tokens, .. } = e {
+            seen.borrow_mut().push(*tokens);
+        }
+        matches!(e, Event::ControlRequest(_))
+    })
+    .await;
+    assert_eq!(seen.into_inner(), [1_010, 2_010], "the same is said once");
+    let live = c.nodes(pid).await.pop().unwrap();
+    assert_eq!(live.content.context_tokens, Some(2_010));
+}
+
 #[tokio::test]
 async fn a_compaction_is_told_as_it_runs_and_kept_in_its_place() {
     let status = |rest: Value| {

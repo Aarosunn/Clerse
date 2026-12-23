@@ -287,6 +287,10 @@ pub struct NodeContent {
     /// there on the model knows only the summary of what was before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compactions: Vec<Compaction>,
+    /// Assistant node: what filled the context window after its last call to the model so far, in
+    /// tokens, if the CLI says so while it works. Its full answer ([`ContextUsage`]) comes later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
     /// Cost of THIS turn in USD: the CLI's `total_cost_usd` (cumulative per session, and a resumed
     /// session inherits its source's total) minus the total last seen for the source session.
     /// Rows written before the per-turn fix hold the cumulative total here.

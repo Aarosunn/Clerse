@@ -369,6 +369,11 @@ impl Translator {
                     out.events.push_back(DriverEvent::Compaction(now));
                 }
             }
+            CliEvent::Filled(tokens) => {
+                if self.in_turn || self.woken {
+                    out.events.push_back(DriverEvent::Filled(tokens));
+                }
+            }
             CliEvent::ThinkingStart => {
                 // Its whole block did not come: the one before ends all the same.
                 if matches!(self.thought, Some((_, true))) {
@@ -734,6 +739,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::TaskEnded { .. }
         | CliEvent::Requesting
         | CliEvent::Compacting(_)
+        | CliEvent::Filled(_)
         | CliEvent::SubagentResult(_) => false,
     }
 }

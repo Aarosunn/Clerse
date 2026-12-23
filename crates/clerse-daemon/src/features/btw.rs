@@ -637,6 +637,7 @@ impl Attempt<'_> {
                 // A btw shows its answer only.
                 DriverEvent::Thinking(_)
                 | DriverEvent::Compaction(_)
+                | DriverEvent::Filled(_)
                 | DriverEvent::Agent(_)
                 | DriverEvent::Commands(_)
                 | DriverEvent::Plan(_)

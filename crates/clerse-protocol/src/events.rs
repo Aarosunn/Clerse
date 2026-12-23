@@ -53,6 +53,11 @@ pub enum Event {
         index: u32,
         compaction: Compaction,
     },
+    /// `content.context_tokens` of a running reply, after each call to the model.
+    ContextFill {
+        node_id: NodeId,
+        tokens: u64,
+    },
     ToolUse {
         node_id: NodeId,
         id: String,

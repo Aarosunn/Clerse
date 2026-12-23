@@ -1442,6 +1442,11 @@ impl Model {
                     }
                 }
             }
+            Event::ContextFill { node_id, tokens } => {
+                if let Some(n) = self.node_mut(node_id) {
+                    n.content.context_tokens = Some(tokens);
+                }
+            }
             Event::Compaction {
                 node_id,
                 index,
@@ -1449,6 +1454,9 @@ impl Model {
             } => {
                 if let Some(n) = self.node_mut(node_id) {
                     n.status = NodeStatus::Streaming;
+                    if compaction.finished_at.is_some() && !compaction.failed {
+                        n.content.context_tokens = None;
+                    }
                     let known = &mut n.content.compactions;
                     let at = index as usize;
                     if at < known.len() {

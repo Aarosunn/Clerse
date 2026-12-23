@@ -775,6 +775,14 @@ struct BoxOf<'a> {
     forked_from: Option<NodeId>,
 }
 
+/// What fills the window after reply `n`, as far as its CLI said while it worked.
+fn said_since(n: &Node) -> Option<context::Since> {
+    let c = &n.content;
+    let done = |c: &&clerse_protocol::Compaction| c.finished_at.is_some() && !c.failed;
+    let chat = || (c.compactions.iter().rev().filter(done)).find_map(|c| c.after_tokens);
+    (c.context_tokens.map(context::Since::All)).or_else(|| chat().map(context::Since::Chat))
+}
+
 /// The text box under a thread: what its session runs on and how full it is.
 fn composer(
     ctx: &Ctx,
@@ -798,20 +806,30 @@ fn composer(
     // The daemon's snapshot at the end of the thread's last finished turn (exact total and
     // window); without one, the header-only meter from the last `result` event.
     let snapshot = (nodes.iter().rev().find_map(|n| model.context.get(&n.id))).or(base);
-    // The chat was summarised since: what the CLI said of that is newer than its last full answer.
-    let since = (nodes.iter().rev()).take_while(|n| !model.context.contains_key(&n.id));
-    let after = since
-        .flat_map(|n| n.content.compactions.iter().rev())
-        .filter(|c| c.finished_at.is_some() && !c.failed)
-        .find_map(|c| c.after_tokens);
-    let compacted = (snapshot.zip(after)).and_then(|(u, after)| context::compacted(u, after));
-    let snapshot = compacted.as_ref().or(snapshot);
-    let tokens = snapshot.map(|u| u.total_tokens).or_else(|| {
+    // What a running reply said is newer than the last full answer.
+    let since = (nodes.iter().rev())
+        .take_while(|n| !model.context.contains_key(&n.id))
+        .find_map(|n| Some((*n, said_since(n)?)));
+    let now = (snapshot.zip(since)).and_then(|(u, (_, s))| context::brought_up(u, s));
+    let snapshot = now.as_ref().or(snapshot);
+    let fill = since.and_then(|(n, s)| match s {
+        context::Since::All(tokens) => Some((n, tokens)),
+        context::Since::Chat(_) => None,
+    });
+    let tokens = (snapshot.map(|u| u.total_tokens)).or(fill.map(|f| f.1));
+    let tokens = tokens.or_else(|| {
         (!nodes.is_empty())
             .then(|| ctx.ui.context_tokens.get(&(line as NodeId)).copied())
             .flatten()
     });
-    let window = snapshot.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
+    // The first reply of a chat does not say how large the window is. Another chat's may have.
+    let alike = || {
+        let on = fill?.0.content.model.as_deref()?;
+        let of_it = model.context.values().filter(|u| u.model == on);
+        of_it.max_by_key(|u| u.captured_at)
+    };
+    let sized = snapshot.or_else(alike);
+    let window = sized.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
     let linked = chat_root.map_or(0, |r| {
         (viewer::linked_tokens(model, r.id).iter())
             .map(|(_, t)| t)
