@@ -266,12 +266,13 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     for node in [&task, &reply] {
         app.emit(node.project_id, Event::NodeCreated { node: node.clone() });
     }
-    app.emit(
-        agent.project_id,
-        Event::AgentUpdated {
-            agent: agent.clone(),
-        },
-    );
+    let started = Event::AgentUpdated {
+        agent: agent.clone(),
+    };
+    match agent.asks_folder {
+        true => app.emit_to_all(started),
+        false => app.emit(agent.project_id, started),
+    }
 
     let other_cli = cli.driver != asked.by.cli.driver;
     let setup = Setup {

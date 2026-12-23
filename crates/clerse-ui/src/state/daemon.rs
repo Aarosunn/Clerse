@@ -33,6 +33,7 @@ impl Model {
                 key: "model".into(),
             },
             Call::AccountList {},
+            Call::AgentWaiting {},
         ];
         calls.extend(self.start_call());
         calls.extend(self.folder_asks_again());
@@ -112,6 +113,7 @@ impl Model {
         self.undo.drop_in_flight();
         self.listed.clear();
         self.lists_again.clear();
+        self.lists_failed.clear();
         self.turns_out.clear();
         self.asks_out.clear();
         if (self.surface()).is_some_and(|s| self.undo.unsettled(s)) {
@@ -149,6 +151,7 @@ impl Model {
         self.leave_modal();
         self.shell_ask = None;
         self.drop_folder_asks();
+        self.folder_waits.clear();
     }
 
     fn set_allow_rules(&mut self, rules: Vec<clerse_protocol::AllowRule>) {
@@ -460,6 +463,9 @@ impl Model {
             self.nodes_of = None;
             self.asides.clear();
             self.views.clear();
+            let of_the_open =
+                |c: &Call| matches!(c, Call::ViewList { .. } | Call::AsideList { .. });
+            self.listed.retain(|c| !of_the_open(c));
             self.views_made.clear();
             self.plans.clear();
             self.context.clear();
@@ -554,6 +560,7 @@ impl Model {
                 | Call::ViewList { .. }
                 | Call::AsideList { .. }
                 | Call::CollectionList {}
+                | Call::AgentWaiting {}
                 | Call::EventsSubscribe { .. }
         ) {
             return;
@@ -561,6 +568,12 @@ impl Model {
         if let Some(i) = self.lists_again.iter().position(|c| c == call) {
             self.lists_again.remove(i);
             self.status.clear();
+        }
+        self.lists_failed.retain(|c| c != call);
+        if let Call::ViewList { project_id } | Call::AsideList { project_id } = call
+            && Some(*project_id) != self.project
+        {
+            return;
         }
         if !self.listed.contains(call) {
             self.listed.push(call.clone());
@@ -796,11 +809,22 @@ impl Model {
                 self.set_refused(call);
                 self.on_send_failed(call);
                 match call {
-                    Call::NodeList { .. } | Call::ViewList { .. } | Call::AsideList { .. }
+                    Call::NodeList { .. }
+                    | Call::ViewList { .. }
+                    | Call::AsideList { .. }
+                    | Call::AgentWaiting {}
                         if e.code == ErrorCode::Internal && !self.lists_again.contains(call) =>
                     {
                         self.lists_again.push(call.clone());
                         return vec![call.clone()];
+                    }
+                    Call::NodeList { .. }
+                    | Call::ViewList { .. }
+                    | Call::AsideList { .. }
+                    | Call::CollectionList {}
+                        if !self.lists_failed.contains(call) =>
+                    {
+                        self.lists_failed.push(call.clone());
                     }
                     Call::AgentNodes { agent_id } if e.code == ErrorCode::NotFound => {
                         self.settle_agent_answers(*agent_id, &[], true);
@@ -1264,6 +1288,12 @@ impl Model {
                 self.running_shells = parse(value).unwrap_or_default();
                 vec![]
             }
+            Call::AgentWaiting {} => {
+                if let Some(waits) = parse(value) {
+                    self.folder_waits = waits;
+                }
+                vec![]
+            }
             Call::AgentNodes { agent_id } => {
                 if let Some(nodes) = parse::<Vec<Node>>(value) {
                     self.settle_agent_answers(*agent_id, &nodes, true);
@@ -1704,6 +1734,7 @@ impl Model {
                 self.remember_commands((node_id, account_id), commands);
             }
             Event::AgentUpdated { agent } => {
+                self.folder_wait(&agent);
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
                 }
@@ -1769,6 +1800,7 @@ fn readable(call: &Call, result: Result<Value, RpcError>) -> Result<Value, RpcEr
         Call::NodeList { .. } => Vec::<Node>::deserialize(v).is_ok(),
         Call::ViewList { .. } => Vec::<clerse_protocol::View>::deserialize(v).is_ok(),
         Call::AsideList { .. } => Vec::<Aside>::deserialize(v).is_ok(),
+        Call::AgentWaiting {} => Vec::<clerse_protocol::Agent>::deserialize(v).is_ok(),
         _ => true,
     };
     result.and_then(|v| match reads(&v) {
