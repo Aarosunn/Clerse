@@ -376,10 +376,8 @@ impl Workbench {
             .map(|t| crate::derive::str_of(&t.input, "file_path"))
             .filter(|p| !p.is_empty())
             .collect();
-        let windows = &l.win_of_node;
-        let here = |v: &clerse_protocol::View| {
-            (v.node_id).is_some_and(|n| windows.get(&n) == windows.get(&node))
-        };
+        let line = |n: &NodeId| l.folded.get(n).or(l.win_of_node.get(n));
+        let here = |v: &clerse_protocol::View| (v.node_id).is_some_and(|n| line(&n) == line(&node));
         let (calls, back) = crate::viewer::pin_files(&mut l.model, node, &paths, here);
         l.send_all(calls);
         if let Some(view) = back {

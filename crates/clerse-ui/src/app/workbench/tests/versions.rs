@@ -122,6 +122,74 @@ fn folding_a_branch_tile_docks_it_and_undo_opens_it(cx: &mut TestAppContext) {
     assert_eq!(thread_wins(&wb, cx), [1, 5], "unfolded: the tile is back");
 }
 
+/// `shift-p`: the docked branch keeps the file it has pinned, and each of the two gets its own.
+#[gpui::test]
+fn a_chat_does_not_unpin_the_file_of_a_branch_docked_into_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    docked(&wb, cx, true);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.rs").display().to_string();
+    std::fs::write(&path, "fn a() {}").unwrap();
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for id in [4, 6] {
+            let n = l.model.nodes.iter_mut().find(|n| n.id == id).unwrap();
+            n.content.tools = vec![clerse_protocol::ToolCall {
+                id: format!("t{id}"),
+                input: json!({ "file_path": path }),
+                ..Default::default()
+            }];
+        }
+        l.dirty = true;
+    });
+    let item = clerse_protocol::ViewItem {
+        kind: ViewKind::File,
+        title: "a.rs".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: Some(path.clone()),
+        text: Some("fn a() {}".into()),
+        media_type: None,
+        data: None,
+    };
+    let mut pinned = a_view(9, item);
+    (pinned.node_id, pinned.linked_id) = (Some(6), Some(5));
+    view_answer(&wb, cx, pinned);
+    let mut press = |on: NodeId, cx: &mut VisualTestContext| {
+        draw(cx);
+        let at = (1, item_of(&wb, cx, on));
+        wb.update(cx, |t, _| t.cursor = Some(at));
+        sent(&wb, cx);
+        cx.simulate_keystrokes("shift-p");
+        sent(&wb, cx)
+    };
+    let calls = press(4, cx);
+    assert!(
+        matches!(
+            &calls[..],
+            [Call::ViewCreate {
+                node_id: Some(4),
+                ..
+            }]
+        ),
+        "{calls:?}"
+    );
+    let ask = item_of(&wb, cx, 3);
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    let calls = press(6, cx);
+    assert!(
+        matches!(
+            &calls[..],
+            [Call::ViewUpdate {
+                view_id: 9,
+                state: Some(ViewState::Closed),
+                ..
+            }]
+        ),
+        "the branch's own: {calls:?}"
+    );
+}
+
 #[gpui::test]
 fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
