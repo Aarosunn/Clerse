@@ -677,6 +677,28 @@ fn the_plus_menu_has_four_rows_new_note_is_linked_and_btw_opens_the_panel(cx: &m
     assert!(wb.read_with(cx, |t, _| t.btw.panel.as_ref().is_some_and(|p| p.win == 1)));
 }
 
+/// Files copied in a file manager are attached as dropped ones are: each that can be, and the line
+/// says what could not (a folder, a file that is gone), whatever its place among them.
+#[gpui::test]
+fn copied_files_are_pasted_as_chips(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    cx.run_until_parked();
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    std::fs::create_dir(path("src")).unwrap();
+    std::fs::write(path("a.txt"), "one").unwrap();
+    std::fs::write(path("b c.txt"), "two").unwrap();
+    let copied = ["src", "a.txt", "gone.txt", "b c.txt"].map(path);
+    let files = gpui::ExternalPaths(copied.to_vec().into());
+    cx.write_to_clipboard(gpui::ClipboardEntry::ExternalPaths(files).into());
+    cx.simulate_keystrokes("enter ctrl-v");
+    cx.run_until_parked();
+    assert_eq!(chip_names(&wb, cx), ["a.txt", "b c.txt"]);
+    let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(status, "src: not a file (and 1 more not attached)");
+}
+
 /// C3: the same file twice is one chip (same name and size); Add an image refuses a text file.
 #[gpui::test]
 fn an_attached_file_twice_is_one_chip_and_add_an_image_takes_only_images(cx: &mut TestAppContext) {

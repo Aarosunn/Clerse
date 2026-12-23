@@ -713,21 +713,36 @@ impl Workbench {
     ) {
         let no_images = self.no_images();
         self.with_live(window, cx, |l| {
+            let mut refused = vec![];
             for p in paths {
-                match &no_images {
-                    Some(why) if crate::chat::attach::is_image(p) => l.model.set_error(why.clone()),
+                let done = match &no_images {
+                    Some(why) if crate::chat::attach::is_image(p) => Err(why.clone()),
                     _ => l.model.attach_path(p, images_only),
+                };
+                refused.extend(done.err());
+            }
+            // Said last: a file that was taken clears the line.
+            match &refused[..] {
+                [] => {}
+                [why] => l.model.set_error(why.clone()),
+                [why, more @ ..] => {
+                    (l.model).set_error(format!("{why} (and {} more not attached)", more.len()))
                 }
             }
         });
     }
 
-    /// ctrl-v: an image on the clipboard becomes a chip. (Text paste is not built.)
+    /// ctrl-v: the files on the clipboard, or its image, become chips. Its text the box takes.
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let held = cx.read_from_clipboard();
+        let files = held.as_ref().and_then(super::note_editor::copied_files);
+        if let Some(files) = files {
+            return self.attach_paths(files, false, window, cx);
+        }
         if let Some(why) = self.no_images() {
             return self.attach_note(why, window, cx);
         }
-        let img = cx.read_from_clipboard().and_then(|c| {
+        let img = held.and_then(|c| {
             c.entries().iter().find_map(|e| match e {
                 gpui::ClipboardEntry::Image(i) => Some(i.clone()),
                 _ => None,

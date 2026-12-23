@@ -7,7 +7,7 @@
 //! the newline and Esc cancels. As a composer ([`Field::composer`]: the chat's message box and the
 //! btw box) Enter sends the text out (`Submitted`), Shift+Enter is the newline, Up / Down step
 //! through the owner's sent messages (`HistoryStep`) once the caret is on the first / last row,
-//! and Ctrl+V with no text on the clipboard asks for an image (`PasteImage`).
+//! and Ctrl+V with files or no text on the clipboard asks for them (`PasteFiles`).
 
 mod text;
 use text::NoteText;
@@ -76,15 +76,24 @@ pub enum NoteEvent {
 impl gpui::EventEmitter<NoteEvent> for NoteEditor {}
 impl gpui::EventEmitter<Submitted> for NoteEditor {}
 impl gpui::EventEmitter<HistoryStep> for NoteEditor {}
-impl gpui::EventEmitter<PasteImage> for NoteEditor {}
+impl gpui::EventEmitter<PasteFiles> for NoteEditor {}
 impl gpui::EventEmitter<CopyNothing> for NoteEditor {}
 
 /// Ctrl+C in a composer with nothing selected: there is nothing to copy, so the owner may take
 /// the key (the workbench stops the running turn with it; M69).
 pub struct CopyNothing;
 
-/// Ctrl+V in a composer with no text on the clipboard: the owner may attach an image from it.
-pub struct PasteImage;
+/// Ctrl+V in a composer with files on the clipboard, or no text: the owner may attach them, or an
+/// image from it.
+pub struct PasteFiles;
+
+/// The files on the clipboard. Text that only names some is none: it stays text.
+pub fn copied_files(held: &gpui::ClipboardItem) -> Option<&[std::path::PathBuf]> {
+    held.entries().iter().find_map(|e| match e {
+        gpui::ClipboardEntry::ExternalPaths(files) => Some(files.paths()),
+        _ => None,
+    })
+}
 
 /// Min height of the text area (artifact `min-height: 120px`), design px.
 const MIN_H: f32 = 120.;
@@ -515,10 +524,15 @@ impl NoteEditor {
         }
     }
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
+        let composer = self.field.is_some_and(|f| f.enter == Enter::Send);
+        let held = cx.read_from_clipboard();
+        if composer && held.as_ref().is_some_and(|c| copied_files(c).is_some()) {
+            return cx.emit(PasteFiles);
+        }
+        if let Some(t) = held.and_then(|c| c.text()) {
             self.edited(cx, |b| b.replace(None, &t.replace("\r\n", "\n")));
-        } else if self.field.is_some_and(|f| f.enter == Enter::Send) {
-            cx.emit(PasteImage);
+        } else if composer {
+            cx.emit(PasteFiles);
         }
     }
     fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {

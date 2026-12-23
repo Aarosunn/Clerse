@@ -209,7 +209,7 @@ fn composer_drawn<'a>(
     (e, cx)
 }
 
-/// What a composer says to its owner while `f` runs: "sent <text>", "history <step>", "image".
+/// What a composer says to its owner while `f` runs: "sent <text>", "history <step>", "files".
 fn heard(
     e: &Entity<NoteEditor>,
     cx: &mut gpui::VisualTestContext,
@@ -225,8 +225,8 @@ fn heard(
             app.subscribe(e, move |_, ev: &HistoryStep, _| {
                 b.borrow_mut().push(format!("history {}", ev.0))
             }),
-            app.subscribe(e, move |_, _: &PasteImage, _| {
-                c.borrow_mut().push("image".into())
+            app.subscribe(e, move |_, _: &PasteFiles, _| {
+                c.borrow_mut().push("files".into())
             }),
         )
     });
@@ -297,7 +297,8 @@ fn up_and_down_ask_for_history_only_on_the_first_and_last_row(cx: &mut TestAppCo
 }
 
 /// A paste keeps its newlines (and turns CRLF into LF); with no text on the clipboard the
-/// owner is asked for an image instead.
+/// owner is asked for an image instead. Files are the owner's too, though their names come along as
+/// text; text that only names a file is text.
 #[gpui::test]
 fn a_paste_keeps_newlines_and_without_text_asks_for_an_image(cx: &mut TestAppContext) {
     let (e, cx) = composer_drawn("", cx);
@@ -307,7 +308,21 @@ fn a_paste_keeps_newlines_and_without_text_asks_for_an_image(cx: &mut TestAppCon
     e.read_with(cx, |e, _| assert_eq!(e.text(), "a\nb\nc"));
     cx.write_to_clipboard(ClipboardItem::new_image(&gpui::Image::empty()));
     let said = heard(&e, cx, |e, w, cx| e.paste(&Paste, w, cx));
-    assert_eq!(said, ["image"]);
+    assert_eq!(said, ["files"]);
+
+    let name = ClipboardItem::new_string("file:///w/a.txt".into());
+    let mut entries = vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+        vec!["/w/a.txt".into()].into(),
+    ))];
+    entries.extend(name.clone().into_entries());
+    cx.write_to_clipboard(ClipboardItem::from(entries));
+    let said = heard(&e, cx, |e, w, cx| e.paste(&Paste, w, cx));
+    assert_eq!(said, ["files"]);
+    e.read_with(cx, |e, _| assert_eq!(e.text(), "a\nb\nc"));
+    cx.write_to_clipboard(name);
+    let said = heard(&e, cx, |e, w, cx| e.paste(&Paste, w, cx));
+    assert!(said.is_empty());
+    e.read_with(cx, |e, _| assert_eq!(e.text(), "a\nb\ncfile:///w/a.txt"));
 }
 
 /// The editor in a short scrolling box, as a note window holds it.
