@@ -668,23 +668,30 @@ EOF
   c_select_chat_one
 }
 
-# c9_text <shot.png>: how far the brightest pixel of each text stands above its ground, in levels: the other chat's message,
-# file name and answer, then the selected chat's message.
+# c9_text <shot.png> <before.png>: how far the letters of each text stand above their ground, in levels: the other chat's message,
+# file name and answer, then the selected chat's message. The letters are the pixels at 0.9 or more of the brightest one's height in
+# <before.png>, and their median counts: a dot of the canvas grid that shines through the dimmed window lies under a few of them only.
 c9_text() {
-  local name box out=
+  local name box out= crop
   for name in "win-$C_CH2/msg-$C_CH2-0" "win-$C_CH2/tool-target" "win-$C_CH2/reply-$C_CH2-2" "win-$C_CH1/msg-$C_CH1-0"; do
     box=$(ui_box "$name") || { ui_unknown "$name"; return 1; }
-    out+="$(magick "$1" -crop "$(awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }' <<<"$box")" +repage -colorspace Gray -depth 8 txt:- |
-      awk -F'[(,)]' 'NR > 1 { n++; v = $3 + 0; c[int(v)]++; if (v > top) top = v } END { for (g = 0; g < 256; g++) if ((s += c[g]) * 2 >= n) break; printf "%d", top - g }') "
+    crop=$(awk '{ printf "%dx%d+%d+%d", $3, $4, $1, $2 }' <<<"$box")
+    out+="$(paste -d, <(c9_levels "$2" "$crop") <(c9_levels "$1" "$crop") | awk -F, '
+      function median(c, n,   g, s) { for (g = 0; g < 256; g++) if ((s += c[g]) * 2 >= n) return g }
+      { was[NR] = $1; now[NR] = $2; a[$1]++; b[$2]++; if ($1 > top) top = $1 }
+      END { ground = median(a, NR); for (i = 1; i <= NR; i++) if (was[i] - ground >= 0.9 * (top - ground)) { l[now[i]]++; n++ }
+        printf "%d", median(l, n) - median(b, NR) }') "
   done
   echo "$out"
 }
+# c9_levels <shot.png> <crop>: the grey level of each pixel, one a line.
+c9_levels() { magick "$1" -crop "$2" +repage -colorspace Gray -depth 8 gray:- | od -An -v -tu1 -w1 | tr -d ' '; }
 row_C9() { # Focus button dims all other windows to 0.18 of what they were
   c_two_reset || return 1
   local a b c other=win-$C_CH1 one two
-  a=$(snap c9-before); one=$(c9_text "$a") || return 1
+  a=$(snap c9-before); one=$(c9_text "$a" "$a") || return 1
   click_on bar-Focus; c_settle; wait_still
-  b=$(snap c9-focus); two=$(c9_text "$b") || return 1
+  b=$(snap c9-focus); two=$(c9_text "$b" "$a") || return 1
   # The window is drawn at 0.18 over the ground: its text stands out about 0.18 of what it did (0.15 to 0.22: levels are whole and
   # the edges of small letters are drawn a little stronger on the darker ground)
   awk -v a="$one" -v b="$two" 'BEGIN { n = split(a, x, " "); split(b, y, " "); if (n != 4) exit 1
