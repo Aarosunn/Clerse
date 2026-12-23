@@ -8,7 +8,6 @@ pub const DESIGN_H: f32 = 1000.;
 pub const MIN_W: f32 = 760.;
 pub const MIN_H: f32 = 552.;
 
-/// Window px.
 pub fn canvas_rect(w: f32, h: f32) -> Rect {
     Rect {
         x: RAIL_WIDTH,
@@ -20,7 +19,6 @@ pub fn canvas_rect(w: f32, h: f32) -> Rect {
 
 pub const FIT_MIN_ZOOM: f32 = 0.6;
 
-/// The mockups' composition, centred in `c`.
 pub fn initial_camera(c: Rect) -> ((f32, f32), f32) {
     let d = canvas_rect(DESIGN_W, DESIGN_H);
     let zoom = (c.w / d.w).min(c.h / d.h).clamp(FIT_MIN_ZOOM, 1.);
@@ -58,12 +56,8 @@ pub enum MapAsk {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MapFit {
-    Open {
-        w: f32,
-    },
-    /// Folded, or no room for the map.
+    Open { w: f32 },
     Tab,
-    /// Full screen, or no room for the tab.
     None,
 }
 
@@ -104,7 +98,6 @@ pub fn popouts(c: Rect, map: MapAsk) -> Popouts {
     }
 }
 
-/// From the canvas's left edge.
 pub fn popout_start(c: Rect, len: f32) -> f32 {
     c.w / 2. - len / 2.
 }
@@ -132,7 +125,6 @@ pub const MAIN_PAD: f32 = 56.;
 pub struct MenuFit {
     pub sidebar_w: f32,
     pub icons: bool,
-    /// Too narrow for labels, and the user did not open the sidebar.
     pub forced: bool,
     pub main_w: f32,
 }
@@ -160,8 +152,6 @@ pub enum ColFit {
     Hidden,
 }
 
-/// `design`: `None` is the flexible last column. `drop`: the order in which columns hide while the
-/// rest do not fit at `min`. `lead`: px before the columns.
 pub fn table_columns(
     w: f32,
     design: &[Option<f32>],
@@ -204,14 +194,12 @@ pub fn table_columns(
         .collect()
 }
 
-/// Name, Collection, Chats, Last active, Status.
 pub const HUB_DESIGN: [Option<f32>; 5] = [Some(236.), Some(124.), Some(78.), Some(115.), None];
 pub const HUB_MIN: [f32; 5] = [140., 90., 50., 84., 128.];
 pub const HUB_DROP: [usize; 4] = [2, 1, 4, 3];
 pub const HUB_LEAD: f32 = 44.;
 pub const HUB_GAP: f32 = 12.;
 
-/// `collection`: its column shows.
 pub fn hub_columns(w: f32, collection: bool) -> Vec<ColFit> {
     let hidden: &[usize] = if collection { &[] } else { &[1] };
     table_columns(
@@ -227,7 +215,6 @@ pub fn hub_columns(w: f32, collection: bool) -> Vec<ColFit> {
 
 pub const OVERLAY_MARGIN: f32 = 24.;
 
-/// Centred, `top` px from the top; `size`: design px.
 pub fn overlay(w: f32, h: f32, size: (f32, f32), top: f32) -> Rect {
     let ow = size.0.min(w - 2. * OVERLAY_MARGIN).max(0.);
     let oh = size.1.min(h - top - OVERLAY_MARGIN).max(0.);
@@ -239,7 +226,6 @@ pub fn overlay(w: f32, h: f32, size: (f32, f32), top: f32) -> Rect {
     }
 }
 
-/// Its top and its greatest height. `design_top`: in a window 1000 px high.
 pub fn sheet_top(h: f32, design_top: f32) -> (f32, f32) {
     let top = design_top * (h / DESIGN_H).min(1.);
     (top, (h - top - OVERLAY_MARGIN).max(0.))

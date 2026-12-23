@@ -10,7 +10,6 @@ use crate::canvas::section::{self, Open, Solved};
 use crate::canvas::split_tree;
 use clerse_theme::tokens::{SYMBOL, SYMBOL_ABOVE, SYMBOL_GAP, SYMBOL_RIGHT};
 
-/// Bit 59 marks a Views window's id; Views have bit 60.
 const WINDOW_TAG: u64 = 1 << 59;
 const WINDOW_BITS: u32 = 16;
 
@@ -20,7 +19,6 @@ pub fn window_id(chat: NodeId, window: ViewsWindowId) -> WinId {
 
 pub const DEFAULT_NAME: &str = "Views";
 
-/// Windows without a View that a section remembers.
 const UNSEEN_KEPT: usize = 16;
 
 pub fn find(s: &SectionLayout, id: ViewsWindowId) -> Option<&ViewsWindow> {
@@ -39,7 +37,6 @@ pub fn name(w: &ViewsWindow) -> String {
     }
 }
 
-/// Oldest first.
 pub fn open_cards(w: &ViewsWindow, open: &Open) -> Vec<ViewId> {
     (open.views.iter())
         .filter(|v| w.cards.contains(v))
@@ -47,7 +44,6 @@ pub fn open_cards(w: &ViewsWindow, open: &Open) -> Vec<ViewId> {
         .collect()
 }
 
-/// With the minimised and hidden ones.
 pub fn card_count(w: &ViewsWindow, open: &Open) -> usize {
     let all = open.views.iter().chain(&open.resting);
     all.filter(|v| w.cards.contains(v)).count()
@@ -69,7 +65,6 @@ fn stack_of(s: &SectionLayout, id: ViewsWindowId) -> Option<&ViewsStack> {
     s.stacks.iter().find(|k| k.tabs.contains(&id))
 }
 
-/// In the order of the row.
 pub fn tabs(s: &SectionLayout, open: &Open, id: ViewsWindowId) -> Vec<ViewsWindowId> {
     let all = stack_of(s, id).map_or(std::slice::from_ref(&id), |k| &k.tabs);
     (all.iter().copied())
@@ -77,7 +72,6 @@ pub fn tabs(s: &SectionLayout, open: &Open, id: ViewsWindowId) -> Vec<ViewsWindo
         .collect()
 }
 
-/// Is the stack's shown one gone: the next tab, else the one before.
 pub fn top(s: &SectionLayout, open: &Open, id: ViewsWindowId) -> ViewsWindowId {
     let Some(k) = stack_of(s, id) else {
         return id;
@@ -95,7 +89,6 @@ pub fn shown(s: &SectionLayout, open: &Open, id: ViewsWindowId) -> bool {
     id_open(s, open, id) && top(s, open, id) == id
 }
 
-/// Also one whose cards are all minimised: nothing else of it is on the canvas.
 pub fn minimised(s: &SectionLayout, open: &Open) -> Vec<(ViewsWindowId, usize)> {
     (s.windows.iter())
         .filter(|w| live(w, open) && !is_open(w, open))
@@ -164,7 +157,6 @@ pub fn minimise(s: &mut SectionLayout, id: ViewsWindowId, on: bool) {
     }
 }
 
-/// It stays in the list unseen, for an undo.
 pub fn close(s: &mut SectionLayout, id: ViewsWindowId) {
     if let Some(w) = find_mut(s, id) {
         w.empty = false;
@@ -213,7 +205,6 @@ pub(super) fn unstack(s: &mut SectionLayout, open: &Open, id: ViewsWindowId) {
     }
 }
 
-/// The next one, else the one before.
 pub(super) fn next_tab(s: &SectionLayout, open: &Open, id: ViewsWindowId) -> Option<ViewsWindowId> {
     let row = tabs(s, open, id);
     let i = row.iter().position(|&t| t == id)?;
@@ -222,7 +213,6 @@ pub(super) fn next_tab(s: &SectionLayout, open: &Open, id: ViewsWindowId) -> Opt
         .copied()
 }
 
-/// `to`: counted without `id` itself. `false`: it is there already.
 pub fn reorder(s: &mut SectionLayout, open: &Open, id: ViewsWindowId, to: usize) -> bool {
     let row = tabs(s, open, id);
     let rest: Vec<_> = row.iter().copied().filter(|&t| t != id).collect();
@@ -327,7 +317,6 @@ fn forget_unseen(s: &mut SectionLayout, open: &Open) {
     }
 }
 
-/// The lowest free one, kept as long as it lives.
 fn number(s: &mut SectionLayout, open: &Open) {
     let mut taken: Vec<u32> = vec![];
     for w in &mut s.windows {
@@ -347,9 +336,7 @@ fn number(s: &mut SectionLayout, open: &Open) {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tab {
     pub id: ViewsWindowId,
-    /// "Views · 2".
     pub label: String,
-    /// It holds cards of the selected window.
     pub own: bool,
 }
 
@@ -359,7 +346,6 @@ pub struct Symbol {
     pub id: ViewsWindowId,
     pub name: String,
     pub cards: usize,
-    /// It holds cards of the selected window.
     pub own: bool,
 }
 
@@ -375,16 +361,12 @@ pub fn symbol_rect(section: Rect, i: usize, n: usize) -> Rect {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewsWin {
-    /// Its root node.
     pub chat: NodeId,
     pub id: ViewsWindowId,
-    /// Under the tab; canvas px.
     pub frame: Rect,
     pub name: String,
     pub cards: Vec<WinId>,
-    /// All windows that share its place, itself too; none when it stands alone.
     pub tabs: Vec<Tab>,
-    /// It has the colour.
     pub sel: bool,
 }
 
@@ -393,7 +375,6 @@ fn label(name: &str, cards: usize) -> String {
 }
 
 impl ViewsWin {
-    /// `tile`: tab included.
     pub fn at(chat: NodeId, w: &ViewsWindow, cards: Vec<ViewId>, tile: Rect) -> Self {
         let tab = section::TAB as f32;
         ViewsWin {
@@ -423,7 +404,6 @@ impl ViewsWin {
         label(&self.name, self.cards.len())
     }
 
-    /// Its place's id, the same whichever tab of the stack shows.
     pub fn place(&self) -> ViewsWindowId {
         (self.tabs.iter().map(|t| t.id).min()).unwrap_or(self.id)
     }
