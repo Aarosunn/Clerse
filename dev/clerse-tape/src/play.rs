@@ -81,7 +81,9 @@ pub fn serve(tape: Tape, listener: UnixListener, speed: f32) -> io::Result<()> {
     for stream in listener.incoming() {
         let (plan, stream) = (plan.clone(), stream?);
         std::thread::spawn(move || {
-            let _ = connection(plan, stream, speed);
+            if let Err(e) = connection(plan, stream, speed) {
+                eprintln!("clerse-tape: a client's connection ended with: {e}");
+            }
         });
     }
     Ok(())

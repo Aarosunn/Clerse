@@ -18,14 +18,12 @@ struct Log {
 }
 
 impl Log {
-    fn push(&mut self, dir: Dir, msg: Value) {
+    fn push(&mut self, dir: Dir, msg: Value) -> io::Result<()> {
         let start = *self.start.get_or_insert_with(Instant::now);
         let t = start.elapsed().as_millis() as u64;
         let line = clerse_protocol::encode(&Entry { t, dir, msg });
-        let _ = self
-            .file
-            .write_all(line.as_bytes())
-            .and_then(|_| self.file.flush());
+        self.file.write_all(line.as_bytes())?;
+        self.file.flush()
     }
 }
 
@@ -49,9 +47,9 @@ fn proxy(client: UnixStream, server: UnixStream, log: &Arc<Mutex<Log>>) -> io::R
         let log = Arc::clone(log);
         std::thread::spawn(move || pump(server, client_w, Dir::DaemonToClient, &log))
     };
-    pump(client, server_w, Dir::ClientToDaemon, log);
-    let _ = d2c.join();
-    Ok(())
+    let c2d = pump(client, server_w, Dir::ClientToDaemon, log);
+    let d2c = d2c.join().map_err(|_| io::Error::other("the pump from the daemon panicked"))?;
+    c2d.and(d2c)
 }
 
 fn leave_out_values(msg: &mut Value) {
@@ -67,7 +65,7 @@ fn leave_out_values(msg: &mut Value) {
     }
 }
 
-fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) {
+fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) -> io::Result<()> {
     let mut lines = BufReader::new(from);
     let mut line = String::new();
     loop {
@@ -84,10 +82,14 @@ fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) {
         }
         if let Ok(mut msg) = serde_json::from_str(&line) {
             leave_out_values(&mut msg);
-            log.lock().unwrap().push(dir, msg);
+            if let Err(e) = log.lock().unwrap().push(dir, msg) {
+                let _ = to.shutdown(Shutdown::Write);
+                return Err(io::Error::new(e.kind(), format!("the tape could not be written: {e}")));
+            }
         }
     }
     let _ = to.shutdown(Shutdown::Write);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -112,11 +114,28 @@ mod tests {
         let (to, client) = UnixStream::pair().unwrap();
         daemon.write_all(sent.as_bytes()).unwrap();
         drop(daemon);
-        pump(from, to, Dir::DaemonToClient, &log);
+        pump(from, to, Dir::DaemonToClient, &log).unwrap();
         assert_eq!(io::read_to_string(client).unwrap(), sent);
         let tape = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert!(!tape.contains("s3cret"), "{tape}");
         assert!(tape.contains("KEY") && tape.contains("kept"), "{tape}");
+    }
+
+    #[test]
+    fn a_tape_that_cannot_be_written_ends_the_recording_with_why() {
+        let path = std::env::temp_dir().join(format!("clerse-tape-ro-{}.ndjson", std::process::id()));
+        File::create(&path).unwrap();
+        let log = Mutex::new(Log {
+            file: File::open(&path).unwrap(),
+            start: None,
+        });
+        let (mut daemon, from) = UnixStream::pair().unwrap();
+        let (to, _client) = UnixStream::pair().unwrap();
+        daemon.write_all(b"{\"id\": 1, \"result\": null}\n").unwrap();
+        drop(daemon);
+        let err = pump(from, to, Dir::DaemonToClient, &log).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.to_string().contains("the tape could not be written"), "{err}");
     }
 }
