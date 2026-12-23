@@ -2,9 +2,7 @@ use super::*;
 
 #[gpui::test]
 fn a_lit_card_dips_its_content_and_comes_in_again(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     use clerse_theme::motion::{Entry, FLASH_MS, FLASH_TOOL_MS};
     let (wb, cx) = open_with_viewer(cx);
     let card = wb.read_with(cx, |t, _| t.windows[&FILE_CARD].clone());
@@ -328,9 +326,7 @@ fn the_views_list_slides_a_cut_off_canvas_into_view(cx: &mut TestAppContext) {
 fn the_views_list_and_the_btw_history_take_turns_and_a_closed_list_fades_out(
     cx: &mut TestAppContext,
 ) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     let (wb, cx) = open_live(cx);
     let win = wb.read_with(cx, |t, _| t.scene.selected.unwrap());
     wb.update_in(cx, |t, window, cx| t.toggle_btw_history(win, window, cx));

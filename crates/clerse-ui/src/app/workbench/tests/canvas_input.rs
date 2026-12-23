@@ -380,9 +380,7 @@ fn a_closed_path_field_leaves_no_dead_shift_pan_zone(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     use std::time::Duration;
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -435,9 +433,7 @@ fn the_pointer_lights_grid_dots_on_bare_canvas_only(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_pointer_lights_grid_dots_in_a_live_canvas(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     use std::time::Duration;
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -554,9 +550,7 @@ fn a_chat_windows_focus_button_flips_focus_like_z_and_stays_on_the_canvas(cx: &m
 
 #[gpui::test]
 fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     use crate::chat::splash::SplashPhase;
     let (wb, cx) = open_live(cx);
     let phase = |cx: &mut VisualTestContext| {
@@ -690,9 +684,7 @@ fn space_left_drag_pans_over_windows(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn shift_hjkl_pans_quarter_screen(cx: &mut TestAppContext) {
-    if clerse_theme::motion::disabled() {
-        return;
-    }
+    clerse_theme::motion::force_on();
     let mut scene = fixtures::load("canvas-1").unwrap();
     scene.windows.truncate(1);
     let (wb, cx) = open(scene, cx);
@@ -1420,13 +1412,11 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_press_hits_what_showed_though_a_key_pans(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     zoom_to(&wb, cx, 1.);
     zoom_rests(cx);
-    if clerse_theme::motion::disabled() {
-        return;
-    }
     let selected = wb.read_with(cx, |t, _| {
         let selected = t.scene.selected.unwrap();
         let r = (t.scene.windows.iter().find(|w| w.id == selected))
