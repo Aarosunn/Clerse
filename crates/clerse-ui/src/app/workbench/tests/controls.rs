@@ -5,8 +5,9 @@ use super::shells::open_with as open_shells;
 use super::side::{agent, open_answered, settle};
 use super::*;
 use crate::chat::shells::tests::shell;
+use crate::chat::side::side_win;
 use crate::state::side_windows::{SideKey, SideKind};
-use clerse_protocol::{Agent, AgentStatus, Aside, NodeStatus, ShellStatus};
+use clerse_protocol::{Agent, AgentStatus, Aside, Node, NodeStatus, ShellStatus};
 use gpui::Bounds;
 
 type World<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
@@ -14,6 +15,7 @@ type World<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 /// What is open. The last `bool`: tool lines are minimised.
 #[derive(Debug, Clone)]
 enum Shown {
+    Agent(std::ops::Range<usize>, bool),
     /// How it ended.
     Record(AgentStatus, bool),
     Command,
@@ -25,6 +27,7 @@ impl Shown {
     fn open<'a>(&self, cx: &'a mut TestAppContext) -> World<'a> {
         clerse_theme::motion::desktop_asks(true);
         let (wb, cx) = match self {
+            Shown::Agent(of, minimised) => agents(cx, of.clone(), *minimised),
             Shown::Record(status, minimised) => recorded(cx, *status, *minimised),
             Shown::Command => commands(cx),
             Shown::Btw(id) => btw(cx, *id),
@@ -55,6 +58,47 @@ fn change(wb: &Entity<Workbench>, cx: &mut VisualTestContext, f: impl FnOnce(&mu
     });
 }
 
+fn edit(id: &str, file: &str) -> serde_json::Value {
+    let input = json!({"file_path": file, "old_string": "a", "new_string": "b"});
+    json!({"id": id, "name": "Edit", "kind": "edit", "input": input, "result": "ok"})
+}
+
+/// The messages of agent 10, with a row of every kind that a reply can have.
+fn messages() -> Vec<Node> {
+    let said = |id: i64, role, text: &str| {
+        let mut n = node(id, (id > 50).then_some(id - 1), role);
+        n.content.text = text.into();
+        n.content.agent_id = Some(10);
+        n
+    };
+    let mut works = said(51, Role::Assistant, "Found it.");
+    works.content.tools = serde_json::from_value(json!([
+        {"id": "r", "name": "Read", "kind": "read", "input": {"file_path": "/w/b.rs"}, "result": "x"},
+        edit("e1", "/w/a.rs"),
+        edit("e2", "/w/c.rs"),
+        {"id": "t11", "name": "Agent", "kind": "agent", "input": {}, "result": "done"},
+        {"id": "t30", "name": "Bash", "kind": "command", "input": {"command": "npm t"}, "result": "runs"},
+    ]))
+    .unwrap();
+    let mut edited = said(53, Role::Assistant, "As it was said.");
+    edited.content.display_text = Some("As it was edited.".into());
+    let mut hidden = said(55, Role::Assistant, "Not to be seen.");
+    hidden.content.hidden = true;
+    let mut silent = said(57, Role::Assistant, "");
+    silent.content.tools = serde_json::from_value(json!([edit("e3", "/w/a.rs")])).unwrap();
+    let user = |id| said(id, Role::User, "Look for it");
+    vec![
+        user(50),
+        works,
+        user(52),
+        edited,
+        user(54),
+        hidden,
+        user(56),
+        silent,
+    ]
+}
+
 /// One that runs shows its minutes, and those change by themselves.
 fn ended(id: i64, name: &str) -> Agent {
     Agent {
@@ -62,6 +106,41 @@ fn ended(id: i64, name: &str) -> Agent {
         ended_at: Some(60_000),
         ..agent(id, 2, name)
     }
+}
+
+/// Agent 10's window over `of` its messages, beside a chat that edited the same file. With the first
+/// of them it asks for permission.
+fn agents(cx: &mut TestAppContext, of: std::ops::Range<usize>, minimised: bool) -> World<'_> {
+    let first = of.start == 0;
+    let inner = Agent {
+        parent_agent_id: Some(10),
+        parent_node_id: 51,
+        ..ended(11, "Helper")
+    };
+    let all = json!([ended(10, "Reader"), inner]);
+    let (wb, cx) = open_answered(Call::AgentList { node_id: 1 }, all, cx);
+    let shells = json!([clerse_protocol::Shell {
+        parent_node_id: 51,
+        tool_call_id: "t30".into(),
+        ..shell(30, ShellStatus::Done)
+    }]);
+    change(&wb, cx, |l| {
+        let edits = serde_json::from_value(json!([edit("e0", "/w/a.rs")])).unwrap();
+        l.model.nodes[1].content.tools = edits;
+        (l.model).on_response(&Call::ShellList { node_id: 1 }, Ok(shells));
+        l.ui.tools_min = minimised;
+    });
+    wb.update(cx, |t, cx| t.open_side(AGENTS, 10, cx));
+    draw(cx);
+    change(&wb, cx, |l| {
+        let nodes = json!(messages()[of]);
+        (l.model).on_response(&Call::AgentNodes { agent_id: 10 }, Ok(nodes));
+    });
+    if first {
+        incoming(&wb, cx, super::side::asks());
+        past_grace(cx);
+    }
+    (wb, cx)
 }
 
 /// An agent of which only its record is known: no messages of its own.
@@ -118,6 +197,11 @@ fn btw(cx: &mut TestAppContext, open: i64) -> World<'_> {
     change(&wb, cx, |l| l.model.expand_btw(open));
     opened(cx);
     (wb, cx)
+}
+
+fn past_grace(cx: &mut VisualTestContext) {
+    let grace = std::time::Duration::from_millis(crate::state::MODAL_GRACE_MS + 50);
+    cx.executor().advance_clock(grace);
 }
 
 fn side_bounds(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
@@ -191,6 +275,87 @@ fn all_work(shown: Shown, cx: &mut TestAppContext) -> Vec<String> {
     controls.into_iter().map(|(name, _)| name).collect()
 }
 
+/// The kind of a row that an agent's window can have with something to press on it.
+fn pressed(item: &Item) -> Option<&'static str> {
+    match item {
+        Item::User { .. } => Some("task"),
+        Item::Assistant { .. } => Some("reply"),
+        Item::Tool(_) => Some("tool"),
+        Item::ToolGroup(_) => Some("tools"),
+        Item::ToolsFolded(_) => Some("wrenches"),
+        Item::Failed { .. } => Some("failed"),
+        Item::Permission(_) => Some("permission"),
+        Item::Plan(_)
+        | Item::PlanNote { .. }
+        | Item::Stopped(_)
+        | Item::Quiet(_)
+        | Item::Folder(..)
+        | Item::Question { .. }
+        | Item::Woken(_)
+        | Item::NowOn(_)
+        | Item::Compacted(_)
+        | Item::ShellEnded { .. }
+        | Item::ShellRights { .. }
+        | Item::AgentRights { .. }
+        | Item::Output { .. } => None,
+    }
+}
+
+fn kinds(shown: &Shown, cx: &mut TestAppContext) -> Vec<&'static str> {
+    let (wb, cx) = shown.open(cx);
+    wb.read_with(cx, |t, _| {
+        let id = side_win(SideKind::Agents, 10);
+        let win = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+        let Body::Thread { items, .. } = &win.body else {
+            panic!("a thread")
+        };
+        items.iter().filter_map(pressed).collect()
+    })
+}
+
+#[gpui::test]
+fn every_control_of_an_agents_window_works(cx: &mut TestAppContext) {
+    all_work(Shown::Agent(0..2, false), cx);
+}
+
+#[gpui::test]
+fn every_control_of_an_agents_window_works_with_its_tools_minimised(cx: &mut TestAppContext) {
+    all_work(Shown::Agent(0..2, true), cx);
+}
+
+#[gpui::test]
+fn every_control_of_an_agents_later_messages_works(cx: &mut TestAppContext) {
+    all_work(Shown::Agent(2..8, false), cx);
+}
+
+#[gpui::test]
+fn every_control_of_an_agents_later_messages_works_with_their_tools_minimised(
+    cx: &mut TestAppContext,
+) {
+    all_work(Shown::Agent(2..8, true), cx);
+}
+
+#[gpui::test]
+fn those_windows_have_every_kind_of_row(cx: &mut TestAppContext) {
+    let shown = [
+        Shown::Agent(0..8, false),
+        Shown::Agent(0..8, true),
+        Shown::Record(AgentStatus::Failed, false),
+    ];
+    let kinds: std::collections::BTreeSet<_> =
+        (shown.iter()).flat_map(|shown| kinds(shown, cx)).collect();
+    let all = [
+        "failed",
+        "permission",
+        "reply",
+        "task",
+        "tool",
+        "tools",
+        "wrenches",
+    ];
+    assert_eq!(Vec::from_iter(kinds), all);
+}
+
 #[gpui::test]
 fn every_control_of_an_agents_record_works(cx: &mut TestAppContext) {
     for (status, minimised) in [
@@ -213,4 +378,80 @@ fn every_control_of_the_btw_panel_works(cx: &mut TestAppContext) {
     for id in [5, 6, 7] {
         all_work(Shown::Btw(id), cx);
     }
+}
+
+#[gpui::test]
+fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
+    let (wb, cx) = Shown::Agent(0..2, false).open(cx);
+    let id = side_win(SideKind::Agents, 10);
+    sent(&wb, cx);
+    let views = |cx: &mut VisualTestContext| -> Vec<_> {
+        (sent(&wb, cx).into_iter())
+            .filter_map(|c| match c {
+                Call::ViewCreate { node_id, item, .. } => {
+                    Some((node_id, item.node_id, item.tool_use_id.unwrap()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let of = |call: &str| vec![(Some(2), Some(51), call.to_string())];
+    click_on(cx, sel(format!("tool-{id}-2-0")));
+    assert_eq!(views(cx), of("r"), "in the Views of the chat it began with");
+    click_on(cx, sel(format!("tool-{id}-5-4")));
+    assert_eq!(views(cx), of("t30"));
+    click_on(cx, sel(format!("tools-{id}-3")));
+    click_on(cx, "tools-row-1");
+    assert_eq!(views(cx), of("e2"));
+
+    let lit = |cx: &mut VisualTestContext| -> Vec<bool> {
+        wb.read_with(cx, |t, _| {
+            let win = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+            let Body::Thread { items, .. } = &win.body else {
+                panic!("a thread")
+            };
+            let Item::Assistant { attachments, .. } = &items[1] else {
+                panic!("the reply")
+            };
+            attachments.iter().map(|a| a.active).collect()
+        })
+    };
+    assert_eq!(lit(cx), [false; 4]);
+    let view = json!({
+        "id": 1, "project_id": 1, "node_id": 2, "state": "open", "created_at": 1, "updated_at": 1,
+        "item": {"kind": "file", "title": "b.rs", "node_id": 51, "tool_use_id": "r"},
+    });
+    let view = serde_json::from_value(view).unwrap();
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ViewUpdated { view })),
+    );
+    settle(&wb, cx);
+    assert_eq!(lit(cx), [true, false, false, false]);
+
+    click_on(cx, sel(format!("tool-{id}-4-3")));
+    settle(&wb, cx);
+    let shown = super::side::tabs(&wb, cx, AGENTS);
+    assert_eq!(shown, Some((vec![10, 11], 11)));
+}
+
+#[gpui::test]
+fn a_file_also_edited_by_an_agent_leads_to_its_window(cx: &mut TestAppContext) {
+    let (wb, cx) = Shown::Agent(0..2, false).open(cx);
+    let id = side_win(SideKind::Agents, 10);
+    wb.update(cx, |t, cx| t.go_to_window(1, cx));
+    settle(&wb, cx);
+    let at = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let side = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+            let lit = side.side.head.as_ref().unwrap().lit;
+            (t.live_ref().unwrap().model.selected, lit)
+        })
+    };
+    let (node, lit) = at(cx);
+    assert!(!lit);
+    wb.update(cx, |t, cx| t.go_to_window(id, cx));
+    settle(&wb, cx);
+    assert_eq!(at(cx), (node, true));
 }

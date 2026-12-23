@@ -69,6 +69,12 @@ impl Workbench {
     }
 
     pub(crate) fn go_to_window(&mut self, win: WinId, cx: &mut Context<Self>) {
+        let side = self.scene.windows.iter().find(|w| w.id == win);
+        if let Some((key, tab)) =
+            side.and_then(|w| Some((w.side.key()?, w.side.head.as_ref()?.shown)))
+        {
+            return self.open_side(key, tab, cx);
+        }
         self.unselect_views(cx);
         if let Some(l) = self.live_mut() {
             l.model.select(Some(win as clerse_protocol::NodeId));

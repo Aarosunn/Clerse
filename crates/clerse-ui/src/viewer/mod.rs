@@ -69,7 +69,7 @@ pub fn linked_tokens(model: &Model, chat: NodeId) -> Vec<(String, u64)> {
 }
 
 pub fn tool_of<'a>(model: &'a Model, item: &ViewItem) -> Option<(&'a Node, usize)> {
-    let n = &model.nodes[model.index_of(item.node_id?)?];
+    let n = model.message(item.node_id?)?;
     let id = item.tool_use_id.as_deref()?;
     let t = n.content.tools.iter().position(|t| t.id == id)?;
     Some((n, t))
@@ -427,7 +427,7 @@ fn cut(s: &str, max: usize) -> String {
 }
 
 pub fn find_tool(model: &Model, node: NodeId, t: usize) -> Option<ViewId> {
-    let n = &model.nodes[model.index_of(node)?];
+    let n = model.message(node)?;
     n.content.tools.get(t)?;
     holder(model, n, &n.content.diff_of(t)).map(|v| v.id)
 }
@@ -455,13 +455,11 @@ pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
     }
     let (Some(project_id), Some(item)) = (
         model.project,
-        model
-            .index_of(node)
-            .and_then(|i| item_for_tool(&model.nodes[i], t)),
+        model.message(node).and_then(|n| item_for_tool(n, t)),
     ) else {
         return vec![];
     };
-    vec![create_call(project_id, node, None, item)]
+    vec![create_call(project_id, model.in_chat(node), None, item)]
 }
 
 fn create_call(
