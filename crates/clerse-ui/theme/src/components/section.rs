@@ -163,7 +163,7 @@ impl Shows {
         };
         let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
         let line = if self.state == SectionState::Waiting {
-            BRICK
+            SECTION_LINE_WAITING
         } else {
             SECTION_LINE
         };
