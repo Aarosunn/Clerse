@@ -4,6 +4,7 @@
 .gx svg text { white-space: pre; letter-spacing: 0; user-select: none; }
 .gx-slot { width: 100%; min-width: 0; }
 .gx-slot[hidden] { display: none; }
+.gx-no { margin: 0; color: #8D8A85; font: 13px/1.5 Geist, system-ui, sans-serif; }
 .gx-slot .gx { cursor: grab; touch-action: none; }
 .gx-slot .gx.wait { cursor: default; }
 .gx-slot .gx::after { content: ""; position: absolute; inset: -6px; border-radius: 16px; border: 1px solid #5C5652; opacity: 0; transition: opacity .15s; pointer-events: none; }
@@ -19,6 +20,7 @@
 .gx-try { display: none; flex-wrap: wrap; align-items: center; gap: 6px; box-sizing: border-box; flex: none; width: min(calc(100% - 32px), 712px); margin: 0 auto; padding: 0 0 5px 66px; font: 13px/1.4 Geist, system-ui, sans-serif; color: #8D8A85; }
 .cwin.empty .gx-try, .cwin.gx-on .gx-try { display: flex; }
 .cwin.empty .gx-try { width: min(540px, calc(100% - 56px)); padding: 0 0 12px; justify-content: center; }   /* else beside the branch tab on the text box */
+.cwin:not(.empty):has(.cstat:not([hidden])) .gx-try { padding-bottom: 24px; }   /* the line above the text box says something: the buttons stand over it */
 .cwin.busy .gx-try { opacity: .45; pointer-events: none; }
 .gx-try button, .gx-asks button { all: unset; box-sizing: border-box; padding: 5px 11px; border-radius: 8px; background: #2D2A28; color: #DAD9D5; font: 13px/1.4 Geist, system-ui, sans-serif; cursor: pointer; transition: background-color .15s; }
 .gx-try button:hover, .gx-asks button:hover { background: #3A3836; color: #ECEBE7; }
