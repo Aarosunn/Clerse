@@ -172,7 +172,9 @@ impl Workbench {
                     && !l.closed_chats.contains(&root)
                     && !l.sections.iter().any(|w| w.layout.root == root);
                 let placed = new.then(|| l.place_new_chat(s, &d.sections)).flatten();
-                self.section_fit = Some((placed.unwrap_or(f), true));
+                let f = placed.unwrap_or(f);
+                self.new_chat_at = (new || root == crate::derive::NO_CHAT).then_some(f);
+                self.section_fit = Some((f, true));
             } else if let Some(f) = section::refitted(&l.sections, s) {
                 self.section_fit = Some((f, false));
                 tile_fit = true;
