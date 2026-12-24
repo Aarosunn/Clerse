@@ -32,7 +32,7 @@ Also: agents and background commands you can follow, plans, notes, usage limits 
 
 You need Linux on x86_64 with Wayland or X11 and Vulkan, and the `claude` CLI installed and logged in. `codex` and `agy` are optional.
 
-On Arch, download the package from [Releases](https://github.com/Aarosunn/Clerse/releases) and run `sudo pacman -U ./clerse-0.2.0-1-x86_64.pkg.tar.zst`. Elsewhere, with Rust stable:
+On Arch, download the package from [Releases](https://github.com/Aarosunn/Clerse/releases) and run `sudo pacman -U ./clerse-0.2.1-1-x86_64.pkg.tar.zst`. Elsewhere, with Rust stable:
 
 ```sh
 git clone https://github.com/Aarosunn/Clerse && cd Clerse

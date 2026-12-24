@@ -13,7 +13,7 @@ Clerse is two programs: `clerse` (the window) and `clerse-daemon` (keeps your ch
 Download it from [Releases](https://github.com/Aarosunn/Clerse/releases), then:
 
 ```sh
-sudo pacman -U ./clerse-0.2.0-1-x86_64.pkg.tar.zst    # install or update; paru -U works too
+sudo pacman -U ./clerse-0.2.1-1-x86_64.pkg.tar.zst    # install or update; paru -U works too
 ```
 
 It installs both programs to `/usr/bin`, a menu entry and an icon. To build the same package from a checkout (about 15 minutes):
@@ -83,7 +83,7 @@ pkill -x clerse-daemon
 cp -a ~/.local/share/clerse ~/clerse-data-backup
 ```
 
-A newer Clerse that has to upgrade the database first copies it to `canvas.db.v<n>.bak` in the same folder. `<n>` is the old schema number; a later copy is `canvas.db.v<n>.2.bak`, then `.3`. It never deletes a copy. An older Clerse refuses an upgraded database and leaves it as it is.
+A newer Clerse that has to upgrade the database first copies it to `canvas.db.v<n>.bak` in the same folder. `<n>` is the old schema number; a later copy is `canvas.db.v<n>.2.bak`, then `.3`. It never deletes a copy. An older Clerse refuses an upgraded database and leaves it as it is. v0.2.1 upgrades the database of v0.2.0.
 
 ## Go back to an older version
 

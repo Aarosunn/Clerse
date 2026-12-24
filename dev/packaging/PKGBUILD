@@ -24,6 +24,8 @@ install=clerse.install
 build() {
   cd "$_root"
   export CARGO_TARGET_DIR="$_root/.target"
+  # No path of the builder's home in the programs.
+  export RUSTFLAGS="--remap-path-prefix=$_root=clerse --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
   cargo build --release --locked --bin clerse --bin clerse-daemon
 }
 
