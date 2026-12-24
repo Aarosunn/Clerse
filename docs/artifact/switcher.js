@@ -7,14 +7,14 @@
 (() => {
   /* The versions, in bar order: [id, label, folder in versions/, tooltip, hidden]. A new iteration = copy a folder and add its line here.
      hidden = no button in the bar, the page is only kept for history; delete the word to bring the button back.
-     "hub" = v0: the tour drives it through button[data-m="hub"] and its frame #sw-hub, so that id stays. */
+     "hub" = v0: its page also holds the Animation sheet, which the tour finds through the frame #sw-hub, so that id stays. */
   const VERSIONS = [
     ["before", "Before", "before", "The frozen snapshot from before v0", "hidden"],
-    ["hub", "v0", "v0", "The v0 version"],
-    ["ux", "UX", "ux", "The UX version: the default"],
+    ["hub", "v0", "v0", "The v0 version", "hidden"],
+    ["ux", "UX", "ux", "The UX version: the page v3 grew from"],
     ["v3", "v3", "v3", "The app as it is in v0.2.0, plus drawings in the chat: open the canvas called drawings"],
   ];
-  const DEFAULT = "ux";
+  const DEFAULT = "v3";
   const WORKHUB = [["anim", "Animation", "Launch animation sheet"], ["tour", "Tour", "Your review list: what to decide and what to test by hand"], ["preview", "Preview", "One-off design previews; they never change the Clerse screen"], ["map", "Feature map", "Every feature and plan on one canvas"]];
   /* screen -> [frame id, page]. Animation is a sheet inside v0's page, so the two share a frame and the hash picks. */
   const FRAME = {
