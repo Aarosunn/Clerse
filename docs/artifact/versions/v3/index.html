@@ -6622,7 +6622,7 @@
   .play .psection .vpanel > .vptab.stk { padding: 0 22px 0 0; } .play .psection .vpanel > .vptab.stk > :is(.ctab-bg, span) { display: none; }
   .play .psection .ag-tabs .tf-t > span { position: relative; inset: auto; height: auto; padding: 0; background: none; border-radius: 0; font: inherit; color: inherit; letter-spacing: inherit; } .play .psection .ag-tabs .tf-t > span::before { display: none; } .play :is(.vptab, .vmini) .ag-tabs .tf-t, .play .vmini .tf-t { border-top-left-radius: 6px; }
   .play .vmini .tf-t.on, .play .psection:not(.dim) .vpanel.sel .ag-tabs .tf-t.on { --tb: var(--brick); background: var(--brick); color: var(--cream); } .play .psection.dim .ag-tabs .tf-t.on { --tb: var(--mute); background: var(--mute); color: var(--mute-ink); }
-  .play .ag-tabs .tf-t.own:not(.on) { box-shadow: inset 0 0 0 1.5px var(--brick); }   /* it holds cards of the selected window, as on a minimised window's symbol */
+  .play .ag-tabs .tf-t.own:not(.on) { --tb: #5A3029; background: #5A3029; color: #F1E3C8; }   /* it holds cards of the selected window: the quiet brick those cards have. A fill, as an outline would not follow the slope */
   .play .vmini { position: absolute; box-sizing: border-box; border: 2px solid #3B3634; border-radius: 0 12px 12px 12px; background: #131110; } .play .vmini > .ag-tabs { position: absolute; left: -2px; bottom: calc(100% + 2px); width: 100%; display: flex; align-items: flex-end; }
   .play .cpop.vp-menu { right: auto; bottom: auto; z-index: 70; }
   /* a minimised Views window: a light round symbol with a small window in it, above the section's top right corner */
