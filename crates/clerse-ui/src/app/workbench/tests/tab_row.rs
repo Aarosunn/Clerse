@@ -1,10 +1,15 @@
 use super::*;
 use clerse_theme::components::{RowTab, SideMark, TabRowHit, TabTone, tab_row, window_frame};
+use clerse_theme::tokens::{
+    STACK_TAB_FILL, STACK_TAB_HOVER_FILL, STACK_TAB_TEXT, VIEW_CARD_OWN_TAB, VIEW_CARD_OWN_TEXT,
+    VIEW_TAB, color,
+};
 use gpui::{Bounds, Context, Pixels, Point, Render, Window};
 
 struct Row {
     count: i64,
     shown: i64,
+    own: Option<i64>,
     width: f32,
     long: Option<&'static str>,
     hits: Vec<TabRowHit>,
@@ -22,7 +27,7 @@ impl Render for Row {
                 _ => format!("Agent {id}").into(),
             },
             shown: id == self.shown,
-            own: false,
+            own: self.own == Some(id),
             mark: Some(SideMark::Done),
             tip: None,
         });
@@ -74,6 +79,7 @@ fn row_at(
     let (view, cx) = cx.add_window_view(|_, _| Row {
         count,
         shown,
+        own: None,
         width: 400.,
         long: None,
         hits: vec![],
@@ -237,4 +243,109 @@ fn the_tabs_of_an_agents_window_use_the_whole_row(cx: &mut TestAppContext) {
     let (row, last) = (bounds(cx, "agent-tab-row"), bounds(cx, "agent-tab-3"));
     let end = last.right() + px(clerse_theme::tokens::STACK_TAB_ROOM);
     assert!((row.right() - end).abs() < px(1.), "{row:?} {last:?}");
+}
+
+fn drawn_at(line: &str) -> Option<([f32; 4], &str)> {
+    let (place, look) = line.split_once(" seen ")?;
+    let n: Vec<f32> = place.split([' ', 'x']).flat_map(str::parse).collect();
+    Some((n.try_into().ok()?, look))
+}
+
+fn tab_shapes(cx: &mut VisualTestContext, tab: &'static str, kind: &str) -> Vec<(String, f32)> {
+    let scale = cx.update(|w, _| w.scale_factor());
+    let at = bounds(cx, tab).map(|v| f32::from(v) * scale);
+    let shape = |line: &String| {
+        let ([x, y, w, h], look) = drawn_at(line)?;
+        let corner = (x - at.left()).abs() < 1.5 && (y - at.top()).abs() < 1.5;
+        let here = corner && (-1.5..2.5 * scale).contains(&(y + h - at.bottom()));
+        let look = look.split_once(kind)?.1;
+        here.then(|| (look.to_string(), (x + w - at.right()) / h))
+    };
+    cx.scene().iter().filter_map(shape).collect()
+}
+
+pub(super) fn is_filled(cx: &mut VisualTestContext, tab: &'static str, hex: u32) {
+    let fills = tab_shapes(cx, tab, " path ");
+    let fill = format!("{:?}", gpui::Background::from(color(hex)));
+    let [(look, slope)] = &fills[..] else {
+        panic!("{tab} has one fill and nothing over it: {fills:?}");
+    };
+    assert!(look.contains(&fill), "{tab} is {hex:06X}: {look}");
+    assert!(*slope > 0.7, "{tab}: the fill has its slope: {slope}");
+    let boxes = tab_shapes(cx, tab, " quad ");
+    assert!(boxes.is_empty(), "{tab} has no outline: {boxes:?}");
+}
+
+fn quads(cx: &mut VisualTestContext, hex: u32) -> usize {
+    let fill = format!("{:?}", gpui::Background::from(color(hex)));
+    let quad = |l: &&String| l.contains(" quad ") && l.contains(&fill);
+    cx.scene().iter().filter(quad).count()
+}
+
+fn is_inked(cx: &mut VisualTestContext, tab: &'static str, hex: u32) {
+    let scale = cx.update(|w, _| w.scale_factor());
+    let at = bounds(cx, tab).map(|v| f32::from(v) * scale);
+    let ink = format!("{:?}", color(hex));
+    let scene = cx.scene();
+    let signs: Vec<&str> = (scene.iter())
+        .filter_map(|line| drawn_at(line))
+        .filter(|([x, y, ..], look)| look.contains(" sprite ") && at.contains(&point(*x, *y)))
+        .map(|(_, look)| look)
+        .collect();
+    assert!(!signs.is_empty(), "{tab} has a name");
+    let all = signs.iter().all(|look| look.contains(&ink));
+    assert!(all, "{tab} is written in {hex:06X}: {signs:?}");
+}
+
+#[gpui::test]
+fn a_tab_with_own_cards_has_their_fill_in_its_whole_shape(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (view, cx) = row(3, cx);
+    rest(&view, cx);
+    is_filled(cx, "agent-tab-2", STACK_TAB_FILL);
+    is_inked(cx, "agent-tab-2", STACK_TAB_TEXT);
+
+    view.update(cx, |t, _| t.own = Some(2));
+    draw(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(60));
+    draw(cx);
+    let own = format!("{:?}", gpui::Background::from(color(VIEW_CARD_OWN_TAB)));
+    let rest_fill = format!("{:?}", gpui::Background::from(color(STACK_TAB_FILL)));
+    let half = tab_shapes(cx, "agent-tab-2", " path ");
+    let ended = [&own, &rest_fill].map(|end| half[0].0.contains(end));
+    assert_eq!(ended, [false, false], "it fades: {half:?}");
+    rest(&view, cx);
+    is_filled(cx, "agent-tab-2", VIEW_CARD_OWN_TAB);
+    is_filled(cx, "agent-tab-3", STACK_TAB_FILL);
+    is_inked(cx, "agent-tab-2", VIEW_CARD_OWN_TEXT);
+
+    view.update(cx, |t, _| t.own = Some(1));
+    rest(&view, cx);
+    is_filled(cx, "agent-tab-2", STACK_TAB_FILL);
+    is_inked(cx, "agent-tab-2", STACK_TAB_TEXT);
+    is_filled(cx, "agent-tab-1", VIEW_TAB);
+}
+
+#[gpui::test]
+fn the_pointer_on_a_tab_with_own_cards_leaves_its_fill(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (view, cx) = row(3, cx);
+    view.update(cx, |t, _| t.own = Some(2));
+    rest(&view, cx);
+    let on = |cx: &mut VisualTestContext, tab| {
+        let at = bounds(cx, tab).center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        rest(&view, cx);
+    };
+    on(cx, "agent-tab-3");
+    let fills = tab_shapes(cx, "agent-tab-3", " path ");
+    assert_eq!(fills.len(), 2, "the grey of a hover: {fills:?}");
+    assert_eq!(quads(cx, STACK_TAB_HOVER_FILL), 1, "under the x");
+
+    on(cx, "agent-tab-2");
+    is_filled(cx, "agent-tab-2", VIEW_CARD_OWN_TAB);
+    is_inked(cx, "agent-tab-2", VIEW_CARD_OWN_TEXT);
+    assert_eq!(quads(cx, STACK_TAB_HOVER_FILL), 0);
+    assert_eq!(quads(cx, VIEW_CARD_OWN_TAB), 1, "under the x");
 }

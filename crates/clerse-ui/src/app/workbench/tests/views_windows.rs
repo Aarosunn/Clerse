@@ -393,6 +393,30 @@ fn a_card_lights_its_window_and_the_chat_lights_its_cards(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_tab_behind_has_the_fill_of_its_cards_while_their_chat_is_selected(cx: &mut TestAppContext) {
+    use super::tab_row::is_filled;
+    use clerse_theme::tokens::{BRICK, STACK_TAB_FILL, VIEW_CARD_OWN_TAB, VIEW_TAB};
+    let (wb, cx) = open_stacked(cx);
+    let press = |cx: &mut VisualTestContext, id| {
+        wb.update_in(cx, |t, w, cx| {
+            t.win_event(crate::chat::window::WinEvent::Select(id), w, cx);
+        });
+        for _ in 0..3 {
+            draw(cx);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(300));
+        }
+        draw(cx);
+    };
+    press(cx, 1);
+    is_filled(cx, "views-tab-1", VIEW_CARD_OWN_TAB);
+    is_filled(cx, "views-tab-2", VIEW_TAB);
+    press(cx, view_win(2));
+    is_filled(cx, "views-tab-1", STACK_TAB_FILL);
+    is_filled(cx, "views-tab-2", BRICK);
+}
+
+#[gpui::test]
 fn a_card_minimised_or_brought_back_lights_its_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_with_views(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
