@@ -95,7 +95,7 @@
   function W(name, coll, threads, agent, last, st) { return { name: name, coll: coll, threads: threads, agent: agent, last: last, st: st || null }; }
   var WORKSPACES = [
     W('demo', 'Clerse', 1, CC, 'just now'),   /* index.html opens this name on its own content (prefillSimple), whatever the toggle says */
-    W('drawings', 'Clerse', 1, CC, 'just now'),   /* v3: an empty chat with three prompts Claude answers with a drawing */
+    W('drawings', 'Clerse', 1, CC, 'just now'),   /* v3: an empty chat; "demo tree", "demo adder" and "demo RC" are answered with a drawing */
     W('clerse', 'Clerse', 2, CC, '4 min ago', ['waiting', 'waiting on you', 41]),
     W('quickshell-bar', 'Desktop', 5, CX, '12 min ago', ['running', 'writing', 52]),
     W('eecs482-p3-pager', 'School', 7, CC, '20 min ago', ['running', 'running tests', 48]),

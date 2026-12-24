@@ -1570,6 +1570,7 @@
           </ul></section>
           <section><h3>Tools</h3><ul>
             <li>Send <kbd>demo read</kbd> <kbd>demo run</kbd> <kbd>demo fail</kbd> <kbd>demo ask</kbd> or <kbd>demo turn</kbd> (all); <kbd>demo subagents</kbd> or <kbd>demo subagents ask</kbd> (one needs permission); <kbd>demo shells</kbd> (one finishes: you tell Claude).</li>
+            <li>Drawings: <kbd>demo tree</kbd> <kbd>demo adder</kbd> <kbd>demo RC</kbd>.</li>
             <li>Ask card: <kbd>y</kbd> once &middot; <kbd>a</kbd> always &middot; <kbd>n</kbd> deny &middot; <kbd>d</kbd> defer &middot; <kbd>r</kbd> deny with reason. <kbd>demo ask rule</kbd>: a rule that asks every time &middot; <kbd>demo folder</kbd>: a folder's own settings.</li>
             <li><kbd>demo changed</kbd>: files a command changed &middot; <kbd>demo link</kbd>: a link shows its address first.</li>
             <li>Click a line (<kbd>Enter</kbd>) for its files; dash minimises it to a wrench.</li>
@@ -3760,8 +3761,6 @@
   dBox.innerHTML = `<div>${layer("", `<path fill="#B4473A" d="${BODY_D}"/>`)}</div>` + `<div class="weye">${layer("", `<path fill="#F1E3C8" d="${PANE_D}"/>`)}</div>`;
   const dm = { body: dBox.querySelector("path"), eye: dBox.querySelector(".weye"), eyePath: dBox.querySelector(".weye path"), size: 30 };
   const dHello = document.createElement("p"); dHello.className = "chello"; dHello.textContent = "What are we working on?";
-  /* v3: three prompts to try; they stand above the text box of an empty chat and of one that drew something */
-  if (!W.br && !W.ag) { const row = document.createElement("div"); row.className = "gx-try"; row.innerHTML = "<span>Draw</span>"; GENUI.DEFS.forEach(d => { const b = document.createElement("button"); b.type = "button"; b.textContent = d.label; b.title = GENUI_REPLIES[d.key].prompt; b.addEventListener("click", () => send(GENUI_REPLIES[d.key].prompt)); row.append(b); }); win.querySelector(".ccomposer").before(row); }
   // -- the composer --
   /* Accounts: a CLI with its own sign-in. Claude 2 is the same claude CLI with its own config folder, so its models carry the account's name (the owner can rename an account in the app).
      A chat's model is its full label ("Opus 5.5 · Claude 2"): labels are unique, so the label alone says the account. top: how many effort levels the CLI has. */
@@ -4109,7 +4108,7 @@
   const tickers = new Set();
   const ticker = (el, from) => { const id = setInterval(() => { const s = (performance.now() - (from.t ?? from)) / 1000; el.textContent = s < 60 ? s.toFixed(1) + "s" : fmtDur(s); }, 100);   /* from: when it began, or { t } when that can move */ const stop = () => { clearInterval(id); tickers.delete(stop); }; tickers.add(stop); return stop; };
   /* v3: a reply with a drawing (genui.js). It forms where it is written; dragged out it is a View card, and closing that card puts it back here */
-  const runDraw = def => { const t0 = performance.now() - 700; win.classList.add("gx-on"); setStatus("thinking"); let top = null, mine = -1, left = false;   /* top: this reply's drawing. The chat follows the text only until the drawing reaches the top, so one sees it form; scrolling by hand (left) ends that */
+  const runDraw = def => { const t0 = performance.now() - 700; setStatus("thinking"); let top = null, mine = -1, left = false;   /* top: this reply's drawing. The chat follows the text only until the drawing reaches the top, so one sees it form; scrolling by hand (left) ends that */
     const toEnd = () => { if (left) return; if (mine >= 0 && Math.abs(dMsgs.scrollTop - mine) > 4) { left = true; return; } const most = dMsgs.scrollHeight - dMsgs.clientHeight; dMsgs.scrollTop = Math.max(0, top ? Math.min(most, top.slot.offsetTop - 30) : most); mine = dMsgs.scrollTop; };
     return GENUI.play(def, { say: () => { setStatus("writing"); return newSay(); }, put: el => dMsgs.insertBefore(el, dBox), wait: scriptWait, toEnd, fast: demo.fast, late: performance.now() - t0,
       fig: d => { const f = new GENUI.Figure(d, { toEnd, btw: f => C.figBtw(f) }); f.pane = P; top ||= f; (C.figs = C.figs || []).push(f); return f; } }); };
@@ -6078,7 +6077,7 @@
     resetAll(); const g = gen, A = chats[0]; await A.prefill({ simple: true }); if (g !== gen) return;
     A.tidy(true); relax(); select(A); { const g2 = A.bbox(); camFit({ x: g2.L - 16, y: g2.T - 40, w: g2.R - g2.L + 32, h: g2.B - g2.T + 56 }); }   /* fit the whole section, not just the chat */
   };
-  const prefillDrawings = async () => { resetAll(); const A = chats[0]; select(A); A.home(); GENUI.ready().catch(() => {}); };   /* v3, the Hub's "drawings" canvas: an empty chat with the three prompts */
+  const prefillDrawings = async () => { resetAll(); const A = chats[0]; select(A); A.home(); GENUI.ready().catch(() => {}); };   /* v3, the Hub's "drawings" canvas: an empty chat; demo tree, demo adder and demo RC draw */
   const findByTitle = (list, name) => { const nm = String(name || "").toLowerCase(); return nm ? list.find(c => titleOf(c).toLowerCase() === nm) : null; };
   const openThread = name => {   /* the Hub opened a thread: select the chat whose title it names; a closed one comes back to its row */
     const C = findByTitle(chats, name), K = !C && findByTitle(closed, name);
@@ -6621,7 +6620,7 @@
   .play .psection .vpanel > .vptab.stk { padding: 0 22px 0 0; } .play .psection .vpanel > .vptab.stk > :is(.ctab-bg, span) { display: none; }
   .play .psection .ag-tabs .tf-t > span { position: relative; inset: auto; height: auto; padding: 0; background: none; border-radius: 0; font: inherit; color: inherit; letter-spacing: inherit; } .play .psection .ag-tabs .tf-t > span::before { display: none; } .play :is(.vptab, .vmini) .ag-tabs .tf-t, .play .vmini .tf-t { border-top-left-radius: 6px; }
   .play .vmini .tf-t.on, .play .psection:not(.dim) .vpanel.sel .ag-tabs .tf-t.on { --tb: var(--brick); background: var(--brick); color: var(--cream); } .play .psection.dim .ag-tabs .tf-t.on { --tb: var(--mute); background: var(--mute); color: var(--mute-ink); }
-  .play .ag-tabs .tf-t.own:not(.on) { box-shadow: inset 0 0 0 1.5px var(--brick); }   /* it holds cards of the selected window, as on a minimised window's symbol */
+  .play .ag-tabs .tf-t.own:not(.on) { --tb: #5A3029; background: #5A3029; color: #F1E3C8; }   /* it holds cards of the selected window: the quiet brick those cards have. A fill, as an outline would not follow the slope */
   .play .vmini { position: absolute; box-sizing: border-box; border: 2px solid #3B3634; border-radius: 0 12px 12px 12px; background: #131110; } .play .vmini > .ag-tabs { position: absolute; left: -2px; bottom: calc(100% + 2px); width: 100%; display: flex; align-items: flex-end; }
   .play .cpop.vp-menu { right: auto; bottom: auto; z-index: 70; }
   /* a minimised Views window: a light round symbol with a small window in it, above the section's top right corner */

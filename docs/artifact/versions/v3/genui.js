@@ -103,7 +103,7 @@ window.GENUI = (() => {
   const bits = [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i >> 2 & 1, i >> 1 & 1, i & 1]);
   const num = s => +s.replace(",", "."), corner = s => { const f = 1 / (2 * Math.PI * s.r * s.c * 1e-9); return f >= 1000 ? `${+(f / 1000).toPrecision(3)} kHz` : `${+f.toPrecision(3)} Hz`; };
   const DEFS = [
-    { key: "bst", name: "Binary search tree", label: "Insert into a tree", match: /\b(bst|binary search tree)\b/i, start: () => ({ root: node(8, node(3, node(1), node(6, node(5))), node(10, null, node(14))), hot: 5 }),
+    { key: "bst", name: "Binary search tree", label: "Insert into a tree", match: /\b(bst|binary search tree|demo tree)\b/i, start: () => ({ root: node(8, node(3, node(1), node(6, node(5))), node(10, null, node(14))), hot: 5 }),
       draw: s => `root = Col([steps, tree])\nsteps = Steps(${q(s.head)}, [${s.steps.map(([a, b]) => `Step(${q(a)}, "done", ${q(b)})`).join(", ")}])\ntree = Tree(${q(s.title)}, ${tree(s.root, s.hot)})`,
       asks: s => { const v = [7, 12, 4, 9, 2].find(v => !has(s.root, v)); return [...(v ? [`Insert ${v} too`] : []), ...(has(s.root, 14) ? ["Remove 14"] : has(s.root, 3) ? ["Remove 3"] : [])]; },
       edit: (t, s) => { let m = /\b(?:insert|add|put)\D*(\d{1,3})\b/i.exec(t); if (m) { const v = +m[1]; if (has(s.root, v)) return { say: `${v} is already in the tree, so nothing changes.` }; const w = walk(s.root, v), up = w.at(-1), root = grow(s.root, v); if (deep(root) > 6) return { say: `${v} would make the tree seven levels deep: too tall for one card.` };
@@ -112,7 +112,7 @@ window.GENUI = (() => {
         m = /\b(?:remove|delete|drop|take out)\D*(\d{1,3})\b/i.exec(t); if (!m) return null; const v = +m[1], n = find(s.root, v); if (!n) return { say: `${v} is not in the tree, so nothing changes.` }; if (!n.l && !n.r && n === s.root) return { say: `${v} is the last one: I left it, an empty tree has nothing to draw.` };
         const two = n.l && n.r, m2 = two && least(n.r), how = two ? `it has two children, so ${m2}, the next larger key, takes its place` : n.l || n.r ? `its only child ${(n.l || n.r).v} moves up` : "it is a leaf, so it is simply gone";
         return { say: `Done: ${v} is out: ${how}.`, state: { root: drop(s.root, v), hot: two ? m2 : null, head: `Remove ${v}`, title: `BST after removing ${v}`, steps: [...walk(s.root, v), ["Remove", how]] } }; } },
-    { key: "adder", name: "Full adder", label: "A full adder", match: /\b(full|half)[ -]?adder\b/i, start: () => ({ half: false, rows: 4 }),
+    { key: "adder", name: "Full adder", label: "A full adder", match: /\b(full|half|demo)[ -]?adder\b/i, start: () => ({ half: false, rows: 4 }),
       draw: s => { const name = s.half ? "Half adder" : "Full adder", all = s.half ? [[0, 0], [0, 1], [1, 0], [1, 1]] : s.rows === 8 ? bits : [bits[0], bits[3], bits[6], bits[7]];
         const row = b => { const n = b.reduce((a, x) => a + x, 0); return `[${[...b, n & 1, n >> 1].map(q).join(", ")}]`; };
         return `root = Col([fa, tt])\nfa = Logic(${q(name)}, [${(s.half ? ["S = XOR(A, B)", "Cout = AND(A, B)"] : ["X = XOR(A, B)", "S = XOR(X, Cin)", "C1 = AND(A, B)", "C2 = AND(X, Cin)", "Cout = OR(C1, C2)"]).map(q).join(", ")}])\ntt = Table("Truth table", [${(s.half ? ["A", "B", "S", "Cout"] : ["A", "B", "Cin", "S", "Cout"]).map(q).join(", ")}], [${all.map(row).join(", ")}])`; },
@@ -120,7 +120,7 @@ window.GENUI = (() => {
       edit: (t, s) => /\bhalf\b/i.test(t) ? s.half ? { say: "It is a half adder already." } : { say: "Done: without a carry-in one XOR and one AND are enough.", state: { half: true, rows: s.rows } }
         : /\bfull adder\b/i.test(t) ? s.half ? { say: "Done: the carry-in is back, with the second XOR and AND and the OR.", state: { half: false, rows: s.rows } } : { say: "It is a full adder already." }
         : /\brows?\b|\btable\b/i.test(t) ? s.half || s.rows === 8 ? { say: "The table already has every row." } : { say: "Done: the table has all eight inputs now.", state: { half: false, rows: 8 } } : null },
-    { key: "filter", name: "RC low-pass filter", label: "An RC low-pass filter", match: /\blow[ -]?pass\b|\bRC\b.*\bfilter\b/i, start: () => ({ r: 1000, c: 159, high: false }),
+    { key: "filter", name: "RC low-pass filter", label: "An RC low-pass filter", match: /\blow[ -]?pass\b|\bRC\b.*\bfilter\b|\bdemo (rc|filter)\b/i, start: () => ({ r: 1000, c: 159, high: false }),
       draw: s => { const R = `R("R", ${q(kOhm(s.r))})`, K = `C("C", ${q(s.c + " nF")})`; return `root = Col([circ, plot])\ncirc = Card(${q(s.high ? "RC high-pass filter" : "RC low-pass filter")}, [net])\nnet = Circuit("Vin to Vout", [Down([V("Vin", "1 V")]), ${s.high ? K : R}, Tap("Vout"), Down([${s.high ? R : K}])])\nplot = Plot("Gain |Vout/Vin| vs f/fc", [${q(s.high ? "x/sqrt(1+x^2)" : "1/sqrt(1+x^2)")}], [0, 5], "f / f_c", "gain")`; },
       asks: s => [s.high ? "Make it a low-pass again" : "Make it a high-pass", s.r === 10000 ? "Use 1 kΩ" : "Use 10 kΩ"],
       edit: (t, s) => { let m = /(\d+(?:[.,]\d+)?)\s*(k|M)?\s*(?:Ω|ohms?\b)/i.exec(t); if (m) { const r = num(m[1]) * (m[2] ? m[2] === "M" ? 1e6 : 1e3 : 1); if (!(r > 0)) return null; const n = { ...s, r }; return { say: `Done: R is ${kOhm(r)}, so the cutoff moves to ${corner(n)}. The curve keeps its shape: it is drawn against f/fc.`, state: n }; }
