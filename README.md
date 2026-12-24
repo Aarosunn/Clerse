@@ -72,7 +72,7 @@ Measured on 23 December 2026 on a laptop (Intel i9-13900H, integrated graphics, 
 
 - All chats and branches of a project edit the same folder. Two that edit one file can collide; Clerse only warns. Use git.
 - Undo (`u`) takes back the branch you made last with all its answers. `ctrl-r` brings it back, but only until your next action. Undo never changes files.
-- Stop also ends the chat's agents. Background commands end when the daemon stops. Command output is kept only up to 4,096 bytes.
+- Stop also ends the chat's agents. Background commands end when the daemon stops. Command output is kept only up to 1 MiB.
 - You cannot select chat text with the mouse, and not everything works from the keyboard.
 - Antigravity has no agents, side questions or images, and has hardly been tried with the real program.
 - Tried on Arch-based Linux only (x86_64). macOS and other distributions are untested; Windows does not work.
