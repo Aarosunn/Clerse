@@ -23,6 +23,41 @@ pub struct DrawnGlyph {
     pub size: f32,
     /// Nothing cuts it.
     pub whole: bool,
+    /// How much of its picture reaches the screen: 1 as large as it was made, 0 if it falls between
+    /// the pixels.
+    pub seen: f32,
+}
+
+/// How much of the picture with these `shades` (rows of `size.width`) shows when it is drawn at `at`:
+/// what `vs_mono_sprite` and `sprite_shade` in `platform/blade/shaders.wgsl` do, in Rust.
+fn seen_of(size: Size<usize>, shades: &[u8], at: Bounds<f32>) -> f32 {
+    let filled = Bounds::centered_at(at.center(), at.size.map(|v| v.max(1.)));
+    // For each pixel whose middle is in the picture: the rows or columns it takes, and how much of them.
+    let taken = |from: f32, long: f32, of: usize| {
+        let shrunk = of as f32 / long;
+        let half = shrunk.max(1.) / 2.;
+        let apart = (shrunk - 1.).max(0.) / 2.;
+        let middles = (from - 0.5).ceil() as i32..(from + long - 0.5).ceil() as i32;
+        middles.map(move |pixel| {
+            let v = (pixel as f32 + 0.5 - from) * shrunk;
+            let v = v.min(of as f32 - half).max(half) - 0.5;
+            [v - apart, v + apart].map(|v| {
+                let v = v.clamp(0., (of - 1) as f32);
+                (v as usize, (v as usize + 1).min(of - 1), v.fract())
+            })
+        })
+    };
+    let mut drawn = 0.;
+    for (top, bottom, down) in taken(filled.origin.y, filled.size.height, size.height).flatten() {
+        for (left, right, across) in taken(filled.origin.x, filled.size.width, size.width).flatten() {
+            let shade = |x: usize, y: usize| shades[y * size.width + x] as f32 / 4.;
+            let row = |y| shade(left, y) * (1. - across) + shade(right, y) * across;
+            drawn += row(top) * (1. - down) + row(bottom) * down;
+        }
+    }
+    let all: f32 = shades.iter().map(|shade| *shade as f32).sum();
+    let per_pixel = (size.width * size.height) as f32 / (filled.size.width * filled.size.height);
+    drawn * per_pixel / all.max(1.)
 }
 
 /// A TestAppContext is provided to tests created with `#[gpui::test]`, it provides
@@ -880,11 +915,14 @@ impl VisualTestContext {
                 let past = made_for.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32;
                 let corner = picture.origin.map(|v| v.0 as f32) - point(past, 0.);
                 let at = sprite.bounds.origin.map(|v| v.0);
+                let (size, shades) = window.text_system().rasterize_glyph(made_for).ok()?;
+                let size = size.map(|v| v.0 as usize);
                 Some(DrawnGlyph {
                     glyph: (made_for.font_id, made_for.glyph_id),
                     at: at - corner.map(|v| v * scale),
                     size: made_for.font_size.0 * made_for.scale_factor * scale,
                     whole: (sprite.bounds).is_contained_within(&sprite.content_mask.bounds),
+                    seen: seen_of(size, &shades, sprite.bounds.map(|v| v.0)),
                 })
             };
             sprites.iter().filter_map(glyph).collect()

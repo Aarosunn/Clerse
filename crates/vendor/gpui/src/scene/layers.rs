@@ -894,7 +894,7 @@ mod tests {
             .translate(point(px(-20.), px(-10.)));
         let sprite = MonochromeSprite {
             order: 1,
-            pad: 0,
+            letter: 0,
             bounds: rect(15., 5., 10., 10.),
             content_mask: ContentMask { bounds: ALL },
             color: hsla(0., 0., 0., 1.),

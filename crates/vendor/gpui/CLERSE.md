@@ -145,8 +145,11 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/window.rs` (`with_glyph_zoom`), `src/layer.rs`: while a zoom moves, glyphs are drawn from
   pictures of one size, scaled, instead of new ones for every frame.
   `src/platform/blade/shaders.wgsl` (`tile_sample_range`): a scaled sprite samples only its own
-  tile; before, slivers of the glyph beside it in the atlas showed. Not done in the macOS
-  shader (`src/platform/mac/shaders.metal`), where they would still show. `src/text_system.rs`,
+  tile; before, slivers of the glyph beside it in the atlas showed. A letter is drawn at least a pixel wide and high, around its
+  middle and as much paler (`vs_mono_sprite`), and a pixel shows the mean of what it spans of a larger picture (`sprite_shade`):
+  dashes, full stops and colons fell between two pixels for single frames. None of this is done in the shaders
+  of macOS (`src/platform/mac/shaders.metal`) and Windows.
+  `src/text_system.rs`,
   `src/draw_counters.rs`: counts the pictures made.
 - `src/platform.rs`, `src/interactive.rs`: an input handler and a mouse event can be moved by an
   offset. `src/app/entity_map.rs`, `src/app.rs`: a view that is not rendered still counts as having
@@ -204,7 +207,7 @@ by `dev/scripts/tools/perf-gate.sh`):
   `pressables` (all that shows a pointing hand, for tests that press every control) and
   `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale),
   `simulate_events` (several before the next frame), `cursor_style`,
-  `glyphs` (where each letter is drawn; with real fonts by `TestAppContext::use_text_system`).
+  `glyphs` (where each letter is drawn and how much of it shows, by what the shader does worked out again in Rust; with real fonts by `TestAppContext::use_text_system`).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.

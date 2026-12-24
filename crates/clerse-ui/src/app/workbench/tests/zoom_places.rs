@@ -1,4 +1,5 @@
 use super::*;
+use crate::canvas::camera::Glide;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -223,4 +224,61 @@ fn text_settles_near_its_place_when_a_zoom_rests(cx: &mut TestAppContext) {
         let most = most(off.into_iter());
         assert!(most < 1.8, "{most} px at {percent}%");
     }
+}
+
+fn nothing_is_lost(cx: &mut VisualTestContext, when: &str) {
+    let letters = cx.glyphs();
+    assert!(letters.len() > 20, "{} letters {when}", letters.len());
+    for g in letters.iter().filter(|g| g.whole) {
+        assert!(g.seen > 0.15, "{g:?} is lost {when}");
+    }
+}
+
+fn every_letter_shows_in_every_frame_of_a_zoom(scale: f32, cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_reply(scale, cx);
+    let zoom = |cx: &mut VisualTestContext| wb.read_with(cx, |t, _| t.drawn_camera().zoom);
+    rest_at(&wb, cx, 1.);
+    for percent in (25..100).rev() {
+        wb.update(cx, |t, cx| {
+            t.set_zoom(percent as f32 / 100., AT.map(f32::from), cx);
+        });
+        cx.run_until_parked();
+        nothing_is_lost(cx, &format!("at {percent}% by hand"));
+    }
+    for (from, to) in [(1., 0.42), (1.52, 0.42), (0.35, 1.2), (1., 0.8)] {
+        rest_at(&wb, cx, from);
+        wb.update(cx, |t, cx| {
+            let shown = ((t.camera.pan.x, t.camera.pan.y), t.camera.zoom);
+            let end = (shown.0, to);
+            t.glide = Some(Glide::retarget(None, shown, end, t.now_ms(), 400.));
+            cx.notify();
+        });
+        for _ in 0..30 {
+            cx.next_frame();
+            let when = format!("at {} from {from} to {to}", zoom(cx));
+            nothing_is_lost(cx, &when);
+        }
+        assert_eq!(zoom(cx), to);
+    }
+}
+
+#[gpui::test]
+fn no_thin_letter_blinks_in_a_zoom_at_scale_1(cx: &mut TestAppContext) {
+    every_letter_shows_in_every_frame_of_a_zoom(1., cx);
+}
+
+#[gpui::test]
+fn no_thin_letter_blinks_in_a_zoom_at_scale_125(cx: &mut TestAppContext) {
+    every_letter_shows_in_every_frame_of_a_zoom(1.25, cx);
+}
+
+#[gpui::test]
+fn no_thin_letter_blinks_in_a_zoom_at_scale_15(cx: &mut TestAppContext) {
+    every_letter_shows_in_every_frame_of_a_zoom(1.5, cx);
+}
+
+#[gpui::test]
+fn no_thin_letter_blinks_in_a_zoom_at_scale_2(cx: &mut TestAppContext) {
+    every_letter_shows_in_every_frame_of_a_zoom(2., cx);
 }

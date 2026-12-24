@@ -3053,7 +3053,7 @@ impl Window {
             let content_mask = self.content_mask().scale(scale_factor);
             self.next_frame.scene.insert_primitive(MonochromeSprite {
                 order: 0,
-                pad: 0,
+                letter: 1,
                 bounds,
                 content_mask,
                 color: color.opacity(element_opacity),
@@ -3188,7 +3188,7 @@ impl Window {
         };
         self.next_frame.scene.insert_primitive(MonochromeSprite {
             order: 0,
-            pad: 0,
+            letter: 0,
             bounds,
             content_mask,
             color: color.opacity(element_opacity),
