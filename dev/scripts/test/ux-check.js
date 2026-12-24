@@ -2,7 +2,7 @@
 /* Regression check of docs/artifact/versions/ux/index.html (the UX preview): the bugs fixed so far stay fixed, at three window
    sizes, with a clean console.
    Run:  (cd docs/artifact && python3 -m http.server 8766 &)   then   node dev/scripts/test/ux-check.js
-   Env:  UX_URL (default http://localhost:8766/versions/ux/index.html), PLAYWRIGHT_CORE (playwright-core's folder, needed when
+   Env:  UX_URL (default http://localhost:8766/versions/ux/index.html; .../versions/v3/index.html adds the checks of ux-check-v3.js), PLAYWRIGHT_CORE (playwright-core's folder, needed when
          node cannot find the package), CHROME (a browser; default: the one of that playwright-core),
          UX_SIZES=1920x1080 (that size only), UX_VERBOSE=1 (also what passed), UX_JSON=<path> (the results),
          UX_TRACE=1 (what moves the camera while the page loads).
@@ -12,6 +12,7 @@ const { chromium } = (() => {
   catch (e) { console.error(`ux-check: no playwright-core (${e.message.split("\n")[0]}); set PLAYWRIGHT_CORE to its folder`); process.exit(2); }
 })();
 const URL = process.env.UX_URL || "http://localhost:8766/versions/ux/index.html";
+const VERSION = /versions\/([^/]+)\//.exec(URL)?.[1] || "ux";   /* its folder, which its storage keys start with */
 const SIZES = (process.env.UX_SIZES || "1600x1000,1366x768,1920x1080").split(",").map(s => s.split("x").map(Number));
 
 /* Runs in the page. Returns [{ name, ok, got }]. Lengths are world px (screen px / zoom). */
@@ -117,6 +118,10 @@ const inPage = async (size) => {
 const trace = async (page, tag) => { if (!process.env.UX_TRACE) return; console.log("   trace", tag, await page.evaluate(() => { const s = document.querySelector(".psection"), C = window.__chats && window.__chats.cur; if (!s || !C || !C.sect) return "no section"; const r = s.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right), "z", (C.el.getBoundingClientRect().width / C.el.offsetWidth).toFixed(3), "tab", document.body.dataset.tab, "nb", C.sect.nb, "branches", C.branches.length, "hover", [...document.querySelectorAll(":hover")].pop()?.className].join(" "); }).catch(e => "err " + e.message.split("\n")[0])); };
 const toCanvas = async page => { for (let i = 0; i < 6; i++) { await page.waitForTimeout(1000); await trace(page, "load+" + (i + 1) + "s"); } await page.locator(".cm-tr.cur").click(); await trace(page, "clicked"); await page.waitForTimeout(750); await trace(page, "+750"); await page.waitForTimeout(750); await trace(page, "+1500"); };
 const sect = page => page.evaluate(() => { const S = window.__chats.cur.sect; return { fx: +S.fx.toFixed(4), w: Math.round(S.w), h: Math.round(S.h), min: window.__chats.cur.vwins.some(W => W.min), hs: S.hs.map(Math.round).join() }; });
+/* a part starts from the page's own first state. In v3 a reload brings back the chat used last and what was typed, so those are put right first */
+const fresh = async page => {
+  await page.evaluate(v => { localStorage.removeItem(v + "-clerse-sect"); const L = window.__chats.list; window.__chats.select(L[0]); L.forEach(c => c.unsent?.().forEach(u => { u.P.dInput.value = ""; })); }, VERSION);
+  await page.reload(); await toCanvas(page); };
 const persist = async page => {
   const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) });
   const rest = async sel => { for (let i = 0, last = ""; i < 30; i++) { const now = JSON.stringify(await page.locator(sel).first().boundingBox()); if (now === last) return; last = now; await page.waitForTimeout(150); } };
@@ -340,14 +345,15 @@ const renameUndo = async page => {
     await page.locator(".cm-tr.cur").click(); await page.waitForTimeout(1500);
     let res; try { res = await page.evaluate(inPage, `${w}x${h}`); } catch (e) { res = [{ name: "checks ran", ok: false, got: e.message.split("\n")[0] }]; }
     try { res.push(...await dnd(page)); } catch (e) { res.push({ name: "drag and drop checks ran", ok: false, got: e.message.split("\n")[0] }); }
-    await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);
+    await fresh(page);
     try { res.push(...await renameUndo(page)); } catch (e) { res.push({ name: "rename and undo checks ran", ok: false, got: e.message.split("\n")[0] }); }
-    await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);
+    await fresh(page);
     try { res.push(...await actions(page)); } catch (e) { res.push({ name: "message action checks ran", ok: false, got: e.message.split("\n").slice(0, 4).join(" | ") }); }
-    await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);
+    await fresh(page);
     try { res.push(...await versions(page)); } catch (e) { res.push({ name: "version switcher checks ran", ok: false, got: e.message.split("\n")[0] }); }
-    await page.evaluate(() => localStorage.removeItem("ux-clerse-sect")); await page.reload(); await toCanvas(page);
+    await fresh(page);
     try { res.push(...await persist(page)); } catch (e) { res.push({ name: "persist checks ran", ok: false, got: e.message.split("\n")[0] }); }
+    if (VERSION === "v3") { await fresh(page); try { res.push(...await require("./ux-check-v3.js")(page)); } catch (e) { res.push({ name: "v3 checks ran", ok: false, got: e.message.split("\n")[0] }); } }
     res.push({ name: "console clean", ok: errors.length === 0, got: errors.slice(0, 3).join(" | ") });
     const bad = res.filter(r => !r.ok); fails += bad.length; matrix.push({ size: `${w}x${h}`, pass: res.length - bad.length, total: res.length, bad });
     console.log(`${bad.length ? "FAIL" : "ok  "} ${w}x${h}: ${res.length - bad.length}/${res.length}`);

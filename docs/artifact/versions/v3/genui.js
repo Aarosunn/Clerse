@@ -70,15 +70,17 @@ window.GENUI = (() => {
 
   /* ---- a recorded reply, played at its real speed. W: the chat's own helpers { say, put, wait, toEnd, fig, now } ---- */
   const play = async (def, W) => {
-    await ready(); const reply = window.GENUI_REPLIES[def.key], all = reply.deltas.map(d => d[1]).join(""), figs = [], paras = [];
+    const can = await ready().then(() => true, () => false), reply = window.GENUI_REPLIES[def.key], all = reply.deltas.map(d => d[1]).join(""), figs = [], paras = [];
     const show = (text, ended) => {   /* text, drawing, text: odd parts are drawings */
       const cut = text.split(/^```(?:ui\n|(?=\n|$))/m); if (!ended) cut[cut.length - 1] = cut.at(-1).replace(/\n?`{1,3}(ui?)?$/, "");
       cut.forEach((part, i) => {
+        if (i % 2 && !can) { if (!figs[i]) { const p = figs[i] = document.createElement("p"); p.className = "gx-no"; p.textContent = "This drawing can't be shown here: the page may not run its drawing engine."; W.put(p); } return; }
         if (i % 2) { if (!figs[i]) { figs[i] = W.fig(def); W.put(figs[i].slot); } figs[i].text(part.replace(/\n$/, ""), ended || i < cut.length - 1); return; }
         const words = part.trim() ? part.trim().split(/\s+/) : [], whole = ended || i < cut.length - 1 || /\s$/.test(part) ? words.length : words.length - 1, o = paras[i] || (paras[i] = { p: null, n: 0 });
         for (; o.n < whole; o.n++) { o.p ||= W.say(); const w = document.createElement("span"); w.className = "w"; w.textContent = words[o.n] + " "; o.p.append(w); } });
       W.toEnd(); };
     if (reduced || W.fast) { show(all, true); return; }
+    if (!can) { let got = ""; const t0 = performance.now() - W.late; for (const [at, piece] of reply.deltas) { const ms = at - (performance.now() - t0); if (ms > 0) await W.wait(ms); show(got += piece, false); } show(all, true); return; }   /* no engine (a page policy without WebAssembly, an old browser): the words come as they were recorded */
     const pace = E.pace_new(), bytes = enc.encode(all), t0 = performance.now() - W.late; let used = 0, last = -1;
     try {
       for (;;) {

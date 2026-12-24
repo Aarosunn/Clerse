@@ -27,6 +27,8 @@
   var MARK = "<svg viewBox='38 38 436 436' fill='currentColor'><path fill='currentColor' fill-rule='evenodd' d='M109.6 237.2C113.9 237.2 119.5 237.3 122.4 239.8C125.4 242.2 126.4 247.8 127.2 252.0C128.0 256.2 127.1 260.8 127.4 265.1C127.7 269.5 128.1 273.9 128.9 278.1C129.6 282.4 132.0 286.7 131.7 290.7C131.5 294.7 130.2 299.7 127.5 302.2C124.7 304.7 119.4 304.5 115.3 305.5C111.1 306.4 106.5 306.5 102.4 307.9C98.3 309.2 94.2 311.2 90.7 313.6C87.1 316.0 83.7 319.1 81.1 322.5C78.5 325.9 76.2 329.8 74.8 333.7C73.4 337.7 72.5 342.0 72.5 346.1C72.6 350.3 73.4 354.7 75.2 358.4C76.9 362.1 79.8 365.8 83.1 368.5C86.4 371.1 90.7 373.1 94.8 374.2C99.0 375.3 103.7 375.4 108.0 375.0C112.3 374.7 116.7 373.4 120.7 371.9C124.8 370.4 128.7 368.3 132.3 365.8C135.8 363.4 138.7 359.9 142.0 357.2C145.4 354.6 148.5 350.6 152.1 350.0C155.8 349.4 160.4 351.4 163.9 353.5C167.3 355.7 169.8 359.8 172.9 362.8C176.0 365.9 179.2 368.7 182.5 371.6C185.7 374.5 189.4 377.0 192.3 380.2C195.2 383.4 199.1 387.1 199.7 390.8C200.3 394.6 197.9 399.2 195.8 402.7C193.7 406.3 189.3 408.6 186.9 412.1C184.4 415.7 182.5 419.8 181.2 424.0C179.9 428.1 179.1 432.5 179.1 436.8C179.1 441.1 179.5 445.8 181.1 449.8C182.6 453.8 185.1 458.0 188.4 460.7C191.6 463.5 196.2 465.5 200.4 466.1C204.5 466.7 209.3 465.7 213.2 464.2C217.2 462.8 220.8 460.1 224.0 457.4C227.2 454.6 230.0 451.3 232.3 447.8C234.7 444.3 236.7 440.4 238.1 436.3C239.4 432.3 238.8 427.4 240.4 423.6C242.1 419.9 244.5 415.5 247.8 413.8C251.2 412.1 256.2 413.2 260.4 413.5C264.6 413.8 268.9 415.1 273.2 415.7C277.5 416.4 281.9 416.9 286.2 417.3C290.5 417.6 294.9 417.9 299.3 417.9C303.6 417.9 308.0 417.7 312.3 417.1C316.7 416.6 321.0 415.7 325.2 414.7C329.4 413.8 333.6 412.5 337.8 411.3C341.9 410.1 346.0 408.7 350.1 407.4C354.3 406.1 358.4 404.2 362.7 403.6C366.9 403.0 371.4 403.6 375.8 403.6C380.2 403.6 384.6 403.8 388.9 403.4C393.2 403.0 398.0 402.9 401.6 401.0C405.2 399.1 408.8 395.6 410.7 391.9C412.6 388.3 413.5 383.3 412.9 379.2C412.3 375.1 409.9 370.4 407.0 367.4C404.1 364.4 399.4 363.0 395.4 361.2C391.4 359.4 387.2 358.1 383.1 356.7C379.0 355.3 374.8 353.8 370.7 352.6C366.6 351.3 362.6 349.4 358.4 349.0C354.3 348.7 350.0 349.5 345.9 350.3C341.7 351.2 337.7 353.2 333.5 354.3C329.3 355.5 325.1 356.4 320.8 357.2C316.5 357.9 312.2 358.6 307.9 358.9C303.6 359.2 299.2 359.3 294.8 359.0C290.5 358.7 286.2 358.2 281.9 357.3C277.7 356.4 273.5 355.1 269.4 353.8C265.3 352.4 261.3 350.8 257.3 349.2C253.4 347.5 249.4 345.7 245.6 343.7C241.8 341.7 237.9 339.6 234.3 337.1C230.7 334.6 227.2 332.0 224.0 329.0C220.9 326.0 217.9 322.7 215.2 319.2C212.6 315.8 210.2 312.1 208.0 308.3C205.8 304.6 203.8 300.7 202.0 296.7C200.1 292.8 198.4 288.8 197.0 284.7C195.6 280.6 194.4 276.4 193.5 272.1C192.7 267.8 192.2 263.5 192.0 259.2C191.8 254.8 192.0 250.5 192.3 246.2C192.7 241.9 193.3 237.6 194.0 233.3C194.7 229.1 195.6 224.9 196.7 220.7C197.7 216.5 198.9 212.3 200.4 208.2C201.9 204.1 203.7 200.1 205.8 196.3C207.9 192.5 210.4 188.8 213.1 185.4C215.8 181.9 218.9 178.8 222.0 175.8C225.2 172.7 228.5 169.9 231.9 167.3C235.4 164.6 238.9 162.1 242.6 159.8C246.3 157.5 250.1 155.3 254.1 153.6C258.1 151.8 262.2 150.4 266.4 149.2C270.6 148.1 274.9 147.4 279.2 146.8C283.5 146.3 287.8 146.1 292.2 146.0C296.5 145.8 300.8 145.9 305.1 146.2C309.4 146.4 313.7 146.7 318.0 147.4C322.3 148.0 326.6 148.9 330.7 150.2C334.9 151.5 339.0 153.2 342.9 155.2C346.8 157.1 350.5 159.5 354.1 161.9C357.6 164.4 360.9 167.3 364.3 170.1C367.6 172.9 370.5 176.4 374.1 178.7C377.6 181.0 381.7 182.9 385.8 184.0C389.9 185.1 394.3 185.6 398.6 185.3C402.8 185.1 407.3 184.3 411.3 182.7C415.3 181.1 419.3 178.7 422.5 175.7C425.7 172.8 428.5 168.9 430.4 165.0C432.2 161.1 433.2 156.4 433.5 152.1C433.7 147.8 432.5 143.5 431.9 139.2C431.2 134.9 428.6 130.0 429.6 126.3C430.7 122.6 435.1 119.6 438.2 116.7C441.4 113.9 445.7 112.0 448.7 109.0C451.8 106.0 454.5 102.4 456.6 98.7C458.7 95.0 460.4 90.9 461.4 86.7C462.4 82.6 463.0 78.2 462.8 74.0C462.6 69.7 461.9 65.2 460.2 61.4C458.4 57.5 455.7 53.5 452.4 50.8C449.0 48.1 444.4 46.2 440.2 45.4C435.9 44.7 431.1 45.2 426.9 46.3C422.7 47.4 418.6 49.5 415.0 51.8C411.4 54.1 408.1 57.1 405.1 60.2C402.2 63.3 399.5 66.8 397.3 70.5C395.1 74.2 394.7 79.1 392.2 82.4C389.7 85.7 386.1 89.5 382.3 90.4C378.5 91.3 373.8 89.0 369.6 87.8C365.5 86.6 361.5 84.7 357.4 83.2C353.3 81.8 349.3 80.3 345.1 79.1C341.0 77.8 336.8 76.5 332.5 75.5C328.3 74.5 324.0 73.7 319.6 73.2C315.3 72.7 310.9 72.5 306.6 72.4C302.2 72.4 297.8 72.8 293.5 73.2C289.1 73.5 284.8 74.0 280.5 74.6C276.2 75.2 271.9 75.8 267.7 76.6C263.4 77.4 259.1 78.2 254.9 79.3C250.7 80.5 246.6 81.8 242.5 83.3C238.5 84.9 234.5 86.6 230.6 88.5C226.6 90.3 222.9 93.4 218.8 94.5C214.7 95.6 209.3 96.7 205.9 95.0C202.5 93.4 200.6 88.4 198.4 84.7C196.1 81.0 195.1 76.5 192.6 72.9C190.1 69.4 186.9 66.0 183.4 63.4C179.9 60.8 175.8 58.7 171.7 57.4C167.6 56.0 163.0 55.2 158.8 55.4C154.6 55.5 150.0 56.4 146.3 58.4C142.6 60.3 138.9 63.4 136.6 66.8C134.3 70.3 132.9 74.9 132.4 79.1C131.9 83.2 132.6 87.8 133.6 91.9C134.7 96.0 136.6 100.0 138.7 103.6C140.9 107.3 143.5 110.8 146.5 113.8C149.4 116.9 153.7 119.0 156.5 122.0C159.3 125.1 162.9 128.5 163.4 132.1C163.9 135.7 161.4 139.8 159.6 143.6C157.8 147.3 154.8 150.8 152.6 154.5C150.5 158.2 148.5 162.1 146.5 166.0C144.5 169.9 143.6 174.8 140.8 177.8C138.0 180.7 133.6 183.6 129.8 183.8C126.1 184.0 122.1 180.5 118.2 178.7C114.4 177.0 110.6 174.5 106.5 173.1C102.5 171.8 98.2 171.0 93.9 170.6C89.7 170.2 85.3 170.2 81.1 170.7C76.9 171.2 72.5 172.0 68.6 173.6C64.6 175.2 60.5 177.3 57.3 180.2C54.2 183.1 51.3 187.1 49.7 191.1C48.2 195.1 47.8 200.0 48.2 204.2C48.7 208.5 50.5 212.8 52.6 216.6C54.7 220.3 57.6 223.8 60.7 226.7C63.9 229.7 67.6 232.3 71.4 234.3C75.2 236.3 79.5 237.8 83.7 238.7C87.9 239.6 92.4 239.9 96.7 239.6C101.0 239.4 105.3 237.1 109.6 237.2Z'/><path fill='currentColor' d='M336.0 215.5C331.7 214.9 327.1 215.9 322.7 216.0C318.2 216.0 313.8 215.6 309.3 215.6C304.8 215.7 299.9 214.9 295.9 216.5C292.0 218.1 287.7 221.6 285.6 225.3C283.5 229.0 283.7 234.2 283.4 238.6C283.1 243.1 283.8 247.6 283.9 252.1C284.0 256.6 283.4 261.2 283.9 265.5C284.5 269.9 284.8 275.0 287.1 278.4C289.4 281.9 293.7 284.9 297.7 286.3C301.7 287.7 306.5 286.7 311.0 286.8C315.4 286.8 319.9 286.6 324.4 286.6C328.8 286.7 333.4 288.0 337.7 287.3C342.1 286.6 347.1 285.4 350.3 282.7C353.5 279.9 355.8 275.0 356.9 270.8C357.9 266.5 356.8 261.7 356.7 257.2C356.6 252.7 356.5 248.2 356.4 243.7C356.2 239.3 357.2 234.4 355.9 230.3C354.6 226.3 351.9 221.7 348.6 219.3C345.3 216.8 340.4 216.0 336.0 215.5Z'/></svg>";
   /* sidebar toggle chevrons */
   ICONS['chev-l'] = ['1.75', "<path d='m15 18-6-6 6-6'/>"]; ICONS['chev-r'] = ['1.75', "<path d='m9 18 6-6-6-6'/>"];
+  ICONS.refresh = ['2.5', "<path d='M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8'/><path d='M21 3v5h-5'/>"];
+  ICONS.message = ['2.5', "<path d='M7.9 20A9 9 0 1 0 4 16.1L2 22Z'/>"];
   ICONS.gauge = ['2', "<path d='m12 14 4-4'/><path d='M3.34 19a10 10 0 1 1 17.32 0'/>"];
   ICONS.coins = ['2', "<circle cx='8' cy='8' r='6'/><path d='M18.09 10.37A6 6 0 1 1 10.34 18'/><path d='M7 6h1v4'/><path d='m16.71 13.88.7.71-2.82 2.82'/>"];
   function ic(name, size, style) {
@@ -92,8 +94,8 @@
   var CC = 'Claude Code', CX = 'Codex CLI';
   function W(name, coll, threads, agent, last, st) { return { name: name, coll: coll, threads: threads, agent: agent, last: last, st: st || null }; }
   var WORKSPACES = [
-    W('drawings', 'Clerse', 1, CC, 'just now'),   /* v3: an empty chat with three prompts Claude answers with a drawing */
     W('demo', 'Clerse', 1, CC, 'just now'),   /* index.html opens this name on its own content (prefillSimple), whatever the toggle says */
+    W('drawings', 'Clerse', 1, CC, 'just now'),   /* v3: an empty chat with three prompts Claude answers with a drawing */
     W('clerse', 'Clerse', 2, CC, '4 min ago', ['waiting', 'waiting on you', 41]),
     W('quickshell-bar', 'Desktop', 5, CX, '12 min ago', ['running', 'writing', 52]),
     W('eecs482-p3-pager', 'School', 7, CC, '20 min ago', ['running', 'running tests', 48]),
@@ -121,7 +123,7 @@
   /* ---------- state ---------- */
   var S = { zone: 'list', sb: 0, L: { icons: false, mainW: 1000 }, overlay: null, cur: 0, showSb: lsGet('sidebar'), coll: null, list: 'recent', newColls: [], addColl: null, fdlg: null, search: null,
     pending: null, icur: 0,   /* pending is filled at the end of the script, once PENDING exists */
-    set: { sec: 0, zone: 'nav', timeout: 60, when: 0, urow: 0, ushut: [false, false, false, false], cby: 0 }, newRules: [] };
+    set: { sec: 0, zone: 'nav', timeout: 60, when: 0, wait: 0, urow: 0, ushut: [false, false, false, false], cby: 0, add: null, addErr: '', ren: null }, newRules: [], newFolders: [], daemon: null };
   var lastAgx = null, openedArch = null, root = null, DATA = 'filled', onOpenThread = null, sbSec = -1;   /* sbSec: the settings section the page scroll belongs to */
   function blank() { return DATA === 'blank'; }
   function empty(msg, sub, btnLabel) {
@@ -166,7 +168,7 @@
     if (S.addColl !== null) h += '<div class="cm-nav cm-slide"><div class="cm-addc">' + ic('folder-closed', 15) + '<input class="cm-cinput" value="' + esc(S.addColl) + '" placeholder="Collection name" spellcheck="false" aria-label="New collection name"></div></div>';
     h += '<div class="cm-nav cm-hit" data-act="addcoll"><div>' + ic('plus', 15) + '<span class="l">New collection</span></div></div>';
     var np = blank() ? 0 : S.pending.length;
-    return h + '</div>' + '<div class="cm-nav cm-hit cm-inboxrow" data-act="nav" data-id="inbox"><div>' + ic('circle-alert', 15) + '<span class="l">Waiting</span>' + (np ? '<span class="cm-badge' + (np < 10 ? ' one' : '') + '">' + np + '</span>' : '') + '</div></div>' + '<div class="cm-nav cm-hit' + (noCanvas() ? ' off' : '') + '" data-act="canvas" title="Back to the canvas"><div>' + '<span class="cm-cmark">' + MARK.replace("viewBox", 'width="15" height="15" viewBox') + '</span><span class="l">Canvas</span></div></div>' +       '<div class="cm-daemon" data-act="daemon">' + ic('server', 13) + '<div><div class="a">Daemon running</div><div class="b">' + counts() + '</div></div></div></div>';
+    return h + '</div>' + '<div class="cm-nav cm-hit cm-inboxrow" data-act="nav" data-id="inbox"><div>' + ic('circle-alert', 15) + '<span class="l">Waiting</span>' + (np ? '<span class="cm-badge' + (np < 10 ? ' one' : '') + '">' + np + '</span>' : '') + '</div></div>' + '<div class="cm-nav cm-hit' + (noCanvas() ? ' off' : '') + '" data-act="canvas" title="Back to the canvas"><div>' + '<span class="cm-cmark">' + MARK.replace("viewBox", 'width="15" height="15" viewBox') + '</span><span class="l">Canvas</span></div></div>' +       '<div class="cm-daemon" data-act="daemon">' + ic('server', 13) + '<div><div class="a">' + (S.daemon ? DAEMON[S.daemon].word : 'Daemon running') + '</div><div class="b">' + counts() + '</div></div></div></div>';
   }
   function status(st) {   /* left: where you are; right: the one ? keys hint */
     return '<div class="cm-status"><div class="l"><b>' + esc(st.loc) + '</b><span>' + esc(st.pos) + '</span><span>' + esc(st.extra || '') + '</span></div><div class="r">' +
@@ -215,7 +217,7 @@
     var r = rows();
     if (S.cur >= r.length) S.cur = Math.max(0, r.length - 1);
     var L = S.list, h = '<div class="cm-title"' + (S.coll ? ' style="display:flex;align-items:center;gap:12px"' : '') + '>' + (S.coll ? ic('folder-closed', 22, 'color:var(--t2)') + esc(S.coll) : TITLES[L]) + '</div>';
-    h += '<div class="cm-tbl-head" style="margin-top:28px">' + head(L === 'recent' ? (S.coll ? 'Canvases' : 'All canvases') : TITLES[L] + ' canvases', r.length) + '</div>' + tableHead();
+    h += daemonHtml() + '<div class="cm-tbl-head" style="margin-top:' + (S.daemon ? 22 : 28) + 'px">' + head(L === 'recent' ? (S.coll ? 'Canvases' : 'All canvases') : TITLES[L] + ' canvases', r.length) + '</div>' + tableHead();
     if (!r.length) h += S.coll && !WORKSPACES.some(function (w) { return w.coll === S.coll; }) ? empty('No canvases in ' + esc(S.coll), 'Select canvases in Recent with space and move them here.', '') : blank() && L === 'recent' ? empty('No canvases yet', 'Open a folder to start your first chat.', 'New canvas') : blank() || !S.search ? empty(EMPTY[L][0], EMPTY[L][1], '') : empty('No canvases match', '', '');
     var grouped = L === 'recent' && !S.coll && S.search == null, lastG = null, pk = picked();
     r.forEach(function (w, i) {
@@ -266,7 +268,7 @@
   /* a key pressed twice in a row (d d, << >>): S[name] remembers the first press */
   function twice(name, k) { if (S[name] !== k) { S[name] = k; return false; } S[name] = null; return true; }
   function plural(n) { return n + ' canvas' + (n === 1 ? '' : 'es'); }
-  function counts() { return blank() ? plural(WORKSPACES.length) + ', 0 chats' : '14 canvases, 82 chats'; }   /* the daemon line and Settings > Daemon */
+  function counts() { return blank() ? plural(WORKSPACES.length) + ', 0 chats' : '15 canvases, 83 chats'; }   /* the daemon line and Settings > Daemon */
   function moveTo(objs, name) {
     var was = objs.map(function (o) { return o.coll; });
     function apply() { objs.forEach(function (o) { o.coll = name; }); }
@@ -360,8 +362,10 @@ echo "pushed"`;
     { g: "terminal", kind: "cmd", cmd: "cd crates/clerse-daemon && cargo test --lib permissions -- --nocapture 2>&1 | tee /tmp/perm.log | grep -E \"FAILED|panicked\" ; echo exit=$?", where: "clerse / Permission timeouts", q: "Run the permission tests and keep only the failures", secs: 66, max: 120, short: "cargo test" },
     { g: "diff", kind: "path", cmd: "~/.config/quickshell/modules/bar/widgets/battery/BatteryIndicator.qml", where: "quickshell-bar / Battery widget", q: "", secs: 150, max: 180, short: "edits to BatteryIndicator.qml" },
     { g: "search", kind: "url", cmd: "https://wiki.hyprland.org/Configuring/Binds/#bind-flags?ref=sidebar&version=0.45&lang=en", where: "dotfiles / Hypr keybinds", q: "Find the syntax for binding a key to a dispatcher", secs: 245, max: 300, short: "wiki.hyprland.org" },
+    { g: "message", kind: "ask", cmd: "Where should always-allow rules live?", opts: ["SQLite table: Kept across restarts", "In memory: Gone when the daemon stops"], where: "clerse / Permission bridge", q: "", short: "this question" },
     { g: "terminal", kind: "script", cmd: WT_SCRIPT_MED, where: "clerse / Dependency bump", q: "Bump rusqlite, rebuild and run the store tests", secs: 190, max: 300, short: "this script" },
-    { g: "terminal", kind: "script", cmd: WT_SCRIPT_LONG, where: "clerse / Export migration", q: "Migrate the old exports into the new data folder", secs: 280, max: 300, short: "this script" }
+    { g: "terminal", kind: "script", cmd: WT_SCRIPT_LONG, where: "clerse / Export migration", q: "Migrate the old exports into the new data folder", secs: 280, max: 300, short: "this script" },
+    { g: "folder-closed", kind: "folder", cmd: "This folder has its own Claude settings", agents: ["Check the links", "Read the notes"], where: "clerse / Permission timeouts", q: "This folder has its own Claude settings. These agents wait for your answer, in the thread.", short: "this folder" }
   ];
   /* one line for the list: keep the end that matters */
   const wtRowText = p => {
@@ -397,7 +401,9 @@ echo "pushed"`;
   /* the whole request, laid out by kind */
   function wtFull(p) {
     let body;
-    if (p.kind === "cmd") body = p.cmd.split(/ (?=&&|\|\||\||;)/).map((st, i) => (i ? "  " : "") + wtHl(st, true)).join("\n");   /* one step per line */
+    if (p.kind === "ask") body = `<span class="hi">${esc(p.cmd)}</span>\n` + p.opts.map(o => `<span class="dim">  ${esc(o)}</span>`).join("\n");
+    else if (p.kind === "folder") body = p.agents.map(esc).join("\n");
+    else if (p.kind === "cmd") body = p.cmd.split(/ (?=&&|\|\||\||;)/).map((st, i) => (i ? "  " : "") + wtHl(st, true)).join("\n");   /* one step per line */
     else if (p.kind === "path") { const i = p.cmd.lastIndexOf("/"); body = `<span class="dim">Edit </span><span class="dim">${esc(p.cmd.slice(0, i + 1))}</span><span class="hi">${esc(p.cmd.slice(i + 1))}</span>`; }
     else if (p.kind === "url") { const m = p.cmd.match(/^(https?:\/\/)([^/]+)(.*)$/); body = `<span class="dim">Fetch ${esc(m[1])}</span><span class="hi">${esc(m[2])}</span><span class="dim">${esc(m[3])}</span>`; }
     else body = p.cmd.split("\n").map((l, i) => `<span class="ln">${i + 1}</span>${wtHl(l, true)}`).join("\n");
@@ -413,27 +419,30 @@ echo "pushed"`;
     });
   }
   var PENDING = WT_FIX.map(function (p) { return Object.assign({ path: p.where.split(' / ') }, p); });
-  function pendingFresh() { return PENDING.map(function (p) { return Object.assign({}, p); }); }
+  function wtSince(p) { var t = new Date(Date.now() - (p.max ? p.max - p.secs : 260) * 1000); return (t.getHours() % 12 || 12) + ':' + ('0' + t.getMinutes()).slice(-2); }
+  function pendingFresh() { return PENDING.map(function (p) { return Object.assign({}, p, { since: wtSince(p) }); }); }
+  /* always allow: what a yes covers, said before you press it */
+  var COVERS = { Bash: 'any command, also outside its folder', Edit: 'any file, also outside its folder', WebFetch: 'any page or search' };
   /* always allow covers the whole tool in that canvas, so the label names the tool, not the one command */
   function wtTool(p) { return p.g === 'terminal' ? 'Bash' : p.g === 'diff' ? 'Edit' : 'WebFetch'; }
-  function wtWhat(p) { return p.g === 'diff' ? 'edits' : wtTool(p); }   /* the same tool, as the buttons and toasts say it */
   function pendingShown() { return blank() ? [] : S.pending; }
   /* Waiting: one list, the selected request open in place (the Preview tab design). Built once and kept: render()
      re-attaches it (mountWaiting), so selecting, opening and leaving animate instead of being redrawn. */
-  var WT = null;
+  var WT = null, HOLD = 5000;   /* HOLD: how long an answer can be taken back; it goes to the agent after that */
   function makeWaiting() {
     var list = pendingShown(), cur = Math.min(S.icur, Math.max(0, list.length - 1));
     var el = document.createElement('div'); el.className = 'wt';
     el.innerHTML = '<div class="wt-h">Waiting<i class="n"></i><span class="k" data-act="keys">' + kbd('?') + 'keys</span></div><div class="wt-b"></div><div class="wt-say"></div>';
     var body = el.querySelector('.wt-b'), count = el.querySelector('.n'), sayEl = el.querySelector('.wt-say'), sayT = null;
-    function say(t) { sayEl.textContent = t; sayEl.classList.add('on'); clearTimeout(sayT); sayT = setTimeout(function () { sayEl.classList.remove('on'); }, 3200); }
+    function say(t) { sayEl.textContent = t; sayEl.classList.add('on'); clearTimeout(sayT); sayT = setTimeout(function () { sayEl.classList.remove('on'); }, HOLD); }
     function row(p) {
       var r = document.createElement('div'); r.className = 'wr';
       r.innerHTML = '<div class="wr-l">' + ic(p.g === 'terminal' ? 'terminal-wide' : p.g, 14) + '<span class="wr-c">' + esc(wtRowText(p)) + '</span>' + (wtLines(p) ? '<span class="tag">' + wtLines(p) + ' lines</span>' : '') +
-        '<span class="wr-w">' + esc(p.where) + '</span><span class="wr-t"></span></div><div class="wr-x"><div class="wr-xi"><div class="bar"><i></i></div><div class="wr-in">' +
+        '<span class="wr-w">' + esc(p.where) + '</span><span class="wr-s">since ' + p.since + '</span>' + (p.max ? '<span class="wr-t"></span>' : '') + '</div><div class="wr-x"><div class="wr-xi">' + (p.max ? '<div class="bar"><i></i></div>' : '') + '<div class="wr-in">' +
         (p.q ? '<div class="wr-q">' + esc(p.q) + '</div>' : '') + wtFull(p) +
-        '<div class="ch"><button type="button" class="go" data-k="y"><kbd>y</kbd>allow once</button><button type="button" data-k="a"><kbd>a</kbd>always allow ' + wtWhat(p) + ' here</button>' +
-        '<button type="button" data-k="n"><kbd>n</kbd>deny</button><button type="button" data-k="N"><kbd>N</kbd>deny, say why</button><button type="button" data-k="Enter"><kbd>↵</kbd>open thread</button></div>' +
+        (p.max ? '<div class="wr-cov">always allow ' + wtTool(p) + ' in this project: ' + COVERS[wtTool(p)] + ', in all its chats and by their agents, until removed in the Hub</div>' : '') +
+        '<div class="ch">' + (p.max ? '<button type="button" class="go" data-k="y"><kbd>y</kbd>allow once</button><button type="button" data-k="a"><kbd>a</kbd>always allow ' + wtTool(p) + ' in this project</button>' : '') +
+        (p.kind === 'folder' ? '' : '<button type="button" data-k="n"><kbd>n</kbd>deny</button><button type="button" data-k="N"><kbd>N</kbd>deny, say why</button>') + '<button type="button"' + (p.kind === 'folder' ? ' class="go"' : '') + ' data-k="Enter"><kbd>↵</kbd>open thread</button></div>' +
         '<div class="rp"><div><textarea rows="1" placeholder="Tell Claude why"></textarea><small>Enter sends and denies · Esc goes back</small></div></div></div></div></div>';
       r.addEventListener('click', function (e) {
         e.stopPropagation();   /* the menu's own click handler never sees Waiting clicks */
@@ -443,23 +452,31 @@ echo "pushed"`;
       });
       p.el = r; return r;
     }
-    function clocks() { list.forEach(function (p) { var t = p.el.querySelector('.wr-t'); t.textContent = clk(p.secs); t.classList.toggle('soon', p.secs < 60); }); }
-    function drain(p) { var b = p.el.querySelector('.bar i'); b.style.transition = 'none'; b.style.width = (100 * p.secs / p.max) + '%'; b.offsetWidth; b.style.transition = 'width ' + p.secs + 's linear'; b.style.width = '0%'; }
+    function clocks() { list.forEach(function (p) { if (!p.max) return; var t = p.el.querySelector('.wr-t'); t.textContent = clk(p.secs); t.classList.toggle('soon', p.secs < 60); }); }
+    function drain(p) { if (!p.max) return; var b = p.el.querySelector('.bar i'); b.style.transition = 'none'; b.style.width = (100 * p.secs / p.max) + '%'; b.offsetWidth; b.style.transition = 'width ' + p.secs + 's linear'; b.style.width = '0%'; }
     function select(i, quiet) {
       if (!list.length) return; cur = S.icur = Math.max(0, Math.min(list.length - 1, i));
       list.forEach(function (p, j) { p.el.classList.toggle('cur', j === cur); if (j !== cur) p.el.classList.remove('reply'); });
       drain(list[cur]); if (!quiet) list[cur].el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
     function empty() { body.innerHTML = '<div class="wt-empty">Nothing waiting</div>'; }
-    function leave(p, said, how) {
+    var last = null;   /* the newest answer: u takes it back while its line shows */
+    function leave(p, said, how, rule) {
       var i = list.indexOf(p); if (i < 0) return;
-      say(said + ': ' + p.cmd.split('\n')[0]);
+      say(said + ': ' + p.cmd.split('\n')[0] + (how === 'late' ? '' : ' \u00b7 u undoes')); last = how === 'late' ? null : { p: p, i: i, rule: rule, at: Date.now() };
       list.splice(i, 1);
       emitPending(); count.textContent = list.length || '';
       p.el.style.maxHeight = p.el.offsetHeight + 'px'; p.el.offsetHeight;   /* collapse from its real height, however tall */
       p.el.classList.add('out'); p.el.style.maxHeight = '0px';
-      setTimeout(function () { p.el.remove(); if (!list.length) empty(); }, 520);
+      var gone = p.el; setTimeout(function () { gone.remove(); if (!list.length) empty(); }, 520);
       if (list.length) select(i <= cur ? Math.min(cur, list.length - 1) : cur);
+    }
+    function takeBack() {
+      var l = last; last = null; if (!l || Date.now() - l.at > HOLD) return false;
+      if (l.rule) { var R = rulesShown(), j = R.indexOf(l.rule); if (j >= 0) R.splice(j, 1); }
+      var none = body.querySelector('.wt-empty'); if (none) none.remove();
+      list.splice(Math.min(l.i, list.length), 0, l.p); emitPending(); count.textContent = list.length;
+      row(l.p); body.insertBefore(l.p.el, list[l.i + 1] ? list[l.i + 1].el : null); capAll(); clocks(); select(l.i); sayEl.classList.remove('on'); return true;
     }
     function expand(p) {
       var f = p.el.querySelector('.full.cap'); if (!f) return;
@@ -476,12 +493,14 @@ echo "pushed"`;
       });
     }
     function act(k) {
+      if (k === 'u') return takeBack();
       var p = list[cur]; if (!p) return false;
+      if (/^[yanN]$/.test(k) && !p.el.querySelector('[data-k="' + k + '"]')) return true;   /* a question is answered in its thread, a folder too */
       if (p.el.classList.contains('reply')) { if (k === 'Escape') { p.el.classList.remove('reply'); document.activeElement.blur(); return true; } return false; }
       if (k === 'j' || k === 'ArrowDown') select(cur + 1);
       else if (k === 'k' || k === 'ArrowUp') select(cur - 1);
       else if (k === 'y') leave(p, 'Allowed once', 'ok');
-      else if (k === 'a') { var nw = new Date(); rulesShown().unshift([wtTool(p), p.path[0], clk(nw.getHours() * 60 + nw.getMinutes())]); leave(p, 'Always allowed ' + wtWhat(p) + ' in ' + p.path[0], 'rule'); }   /* shows up in Settings > Permissions */
+      else if (k === 'a') { var nw = new Date(), rl = [wtTool(p), p.path[0], clk(nw.getHours() * 60 + nw.getMinutes())]; rulesShown().unshift(rl); leave(p, 'Always allowed ' + wtTool(p) + ' in ' + p.path[0], 'rule', rl); }   /* shows up in Settings > Permissions */
       else if (k === 'n') leave(p, 'Denied', 'no');
       else if (k === 'N') { p.el.classList.add('reply'); setTimeout(function () { p.el.querySelector('textarea').focus(); }, 120); }
       else if (k === 'e') expand(p);
@@ -502,7 +521,7 @@ echo "pushed"`;
     return { el: el, list: list, key: act,
       /* after each mount: cap long requests (needs layout), restart the selected bar */
       mounted: function () { capAll(); clocks(); if (!list.length) empty(); select(cur, true); },
-      tick: function () { clocks(); var gone = list.filter(function (p) { return p.secs <= 0; })[0]; if (gone) leave(gone, 'Timed out, denied', 'no'); } };
+      tick: function () { clocks(); var gone = list.filter(function (p) { return p.secs <= 0; })[0]; if (gone) leave(gone, 'Timed out, denied', 'late'); } };
   }
   function mountWaiting() {
     var m = root.querySelector('.wt-mount'); if (!m) return;
@@ -513,12 +532,12 @@ echo "pushed"`;
      An open Waiting only redraws its clocks and lets the first run-out row leave (animated, with its line). */
   setInterval(function () {
     if (blank()) return;
-    S.pending.forEach(function (p) { if (p.secs > 0) p.secs--; });
+    S.pending.forEach(function (p) { if (p.max && p.secs > 0) p.secs--; });
     if (WT && WT.list === S.pending && WT.el.isConnected) return WT.tick();
     S.pending.filter(function (p) { return p.secs <= 0; }).forEach(function (p) { S.pending.splice(S.pending.indexOf(p), 1); if (p.el) p.el.remove(); emitPending(); });   /* a kept Waiting drops the row too */
   }, 1000);
   /* the full key list for Waiting on you: a small popover over the inbox, Esc or ? closes it */
-  var INBOX_KEYS = [['j k', 'Move between requests'], ['y', 'Allow once'], ['a', 'Always allow that tool in this canvas'], ['n', 'Deny'], ['N', 'Deny and say why'], ['e', 'Show all of a long request'], ['c', 'Copy the request'], ['\u21b5', 'Open the thread'], ['esc', 'Close Waiting'], ['?', 'Show or hide these keys']];
+  var INBOX_KEYS = [['j k', 'Move between requests'], ['y', 'Allow once'], ['a', 'Always allow that tool in this project'], ['n', 'Deny'], ['N', 'Deny and say why'], ['e', 'Show a change, or all of a long request'], ['c', 'Copy the request'], ['\u21b5', 'Open the thread'], ['u', 'Take the last answer back'], ['esc', 'Close Waiting'], ['?', 'Show or hide these keys']];
   /* v0 Hub keys */
   /* the Clerse list's keys: the ? sheet is built from this table, so change it with any key in key() */
   var HUB_KEYS = [['Keys here', [['j k', 'Move'], ['↵', 'Open'],['/', 'Filter'], ['space', 'Mark or unmark'], ['v', 'Mark a range'], ['x', 'Cut the marked canvases'], ['p', 'Paste into this collection'], ['d d', 'Archive'], ['[', 'Sidebar'], ['ctrl h', 'Focus the sidebar'], ['ctrl l', 'Focus the list']]],
@@ -554,6 +573,9 @@ echo "pushed"`;
   }
   /* ---------- settings sheet (misc-7) ---------- */
   var SET_NAV = [['server', 'Daemon'], ['circle-alert', 'Permissions'], ['gauge', 'Usage'], ['coins', 'Cost']];   /* v0 settings sections, S.set.sec indexes them; the rest have nothing to set yet */
+  var ACCT_LOOK = { 'Antigravity': 'agy', 'Codex': 'codex' };   /* the colours of a provider; every other account is a Claude one */
+  function uLook(p) { return ACCT_LOOK[p[0]] || 'claude'; }
+  function uAge(p) { return !p[1] ? '' : (/ h | d /.test(p[1]) ? 'last known ' : 'updated ') + p[1]; }   /* a report older than 15 minutes is only the last one known */
   /* Usage per provider, in this order. Mock numbers: each CLI reports its own limits; Clerse shows the last report and when it came. */
   var USAGE = [
     ['Claude Code', '2 min ago', [['Current session', 'Resets in 3 h 12 min', 34], ['This week, all models', 'Resets Mon 9:00', 21], ['This week, Fable', 'Resets Mon 9:00', 47]]],
@@ -650,43 +672,57 @@ echo "pushed"`;
     });
   }
   /* Permissions (the Preview tab design): timeout, what a timeout does, and the tools you always allowed. */
-  var WHEN = [['Deny and keep going', 'Claude carries on without it.'], ['Deny and stop', "The turn stops until you're back."]];
+  var WHEN = [['Deny and keep going', 'The agent carries on without it.'], ['Deny and stop', "The turn stops until you're back; if agents work, only the request is denied."]];
+  /* a question of the agent: it stays open, or it ends with the approval timeout */
+  var ASKS = [['Wait until I answer', 'A question stays open however long it takes. Those of agents a chat started still time out.'], ["Don't wait", 'When the timeout passes, the agent decides and says what it assumed.']];
+  /* the answers to "This folder has its own Claude settings": [canvas, used]. A click changes one */
+  var FOLDERS = [['clerse', true], ['dotfiles', false]];
+  function foldersShown() { return blank() ? S.newFolders : FOLDERS; }
   var TOOL_IC = { Bash: 'terminal-wide', Edit: 'file-diff', Write: 'file-diff', WebFetch: 'book-open', WebSearch: 'search' };
   var RULES = [['Bash', 'clerse', '14:02'], ['Edit', 'clerse', '13:40'], ['WebFetch', 'dotfiles', '11:15'], ['Write', 'clerse', '10:52'], ['Bash', 'nvim-config', '10:31'],
-    ['Edit', 'quickshell-bar', '10:04'], ['WebSearch', 'eecs482-p3-pager', '9:47'], ['Edit', 'eecs482-p3-pager', '9:40'], ['Bash', 'eecs482-p3-pager', '9:38'], ['Write', 'dotfiles', '9:12']];
+    ['Edit', 'quickshell-bar', 'Dec 21'], ['WebSearch', 'eecs482-p3-pager', 'Dec 19'], ['Edit', 'eecs482-p3-pager', 'Dec 19'], ['Bash', 'eecs482-p3-pager', 'Dec 18'], ['Write', 'dotfiles', 'Dec 4']];
   function rulesShown() { return blank() ? S.newRules : RULES; }
   /* Built once and kept, like Waiting: render() re-attaches it, so j k only move the highlight and the list never jumps. */
   var PM = null;
   function makePerms() {
     var el = document.createElement('div'); el.className = 'pm';
-    var row = 0, open = false, dcur = 0, list = rulesShown();
-    function rows() { return 2 + list.length; }
+    var row = 0, open = false, dcur = 0, list = rulesShown(), FIX = 3;   /* FIX: the rows above the always-allowed tools; the folders come after them */
+    function rows() { return FIX + list.length + foldersShown().length; }
     function on() { return S.set.zone === 'page'; }
     function draw() {
       var st = S.set, f = (st.timeout - 10) / 110, keep = (el.querySelector('.pm-rules') || {}).scrollTop || 0;
       el.innerHTML = '<div class="cm-scard">' +
         '<div class="srow" data-r="0"><div><div class="a">Approval timeout</div><div class="b">10 to 120 s</div></div>' +
           '<div class="ctl"><div class="slider" data-act="slider"><i class="tr"><i style="width:' + f * 100 + '%"></i></i><i class="th" style="left:calc((100% - 16px) * ' + f + ')"></i></div><span class="cm-mono v">' + st.timeout + ' s</span></div></div>' +
-        '<div class="srow last" data-r="1"><div><div class="a">When the timeout passes</div><div class="b">' + WHEN[st.when][1] + '</div></div>' +
+        '<div class="srow" data-r="1"><div><div class="a">Questions</div><div class="b">' + ASKS[st.wait][1] + '</div></div>' +
+          '<div class="cs-seg pm-ask">' + ASKS.map(function (w, i) { return '<span class="' + (i === st.wait ? 'on' : '') + '" data-pm="ask" data-i="' + i + '">' + w[0] + '</span>'; }).join('') + '</div></div>' +
+        '<div class="srow last" data-r="2"><div><div class="a">When the timeout passes</div><div class="b">' + WHEN[st.when][1] + '</div></div>' +
           '<div class="dd' + (open ? ' open' : '') + '"><span class="ddb" data-pm="dd">' + WHEN[st.when][0] + ic('chevron-down', 12) + '</span><div class="ddm">' + WHEN.map(function (w, i) {
             return '<div class="' + (i === st.when ? 'on' : '') + (i === dcur ? ' cur' : '') + '" data-pm="w" data-i="' + i + '"><b>' + w[0] + '</b><span>' + w[1] + '</span></div>'; }).join('') + '</div></div></div></div>' +
-        '<div class="lb">Always allowed <i>' + list.length + '</i><small>until the daemon restarts</small></div>' +
+        '<div class="lb">Always allowed <i>' + list.length + '</i><small>until you remove them</small></div>' +
         '<div class="cm-scard pm-rules">' + (list.length ? list.map(function (r, i) {
-          return '<div class="srow rule' + (i === list.length - 1 ? ' last' : '') + '" data-r="' + (i + 2) + '"><div class="a">' + ic(TOOL_IC[r[0]] || 'wrench', 15) + r[0] + '<span class="w">in ' + esc(r[1]) + '</span></div>' +
+          return '<div class="srow rule' + (i === list.length - 1 ? ' last' : '') + '" data-r="' + (i + FIX) + '"><div class="a">' + ic(TOOL_IC[r[0]] || 'wrench', 15) + r[0] + '<span class="w">in ' + esc(r[1]) + '</span></div>' +
             '<div class="ctl"><span class="w">since ' + r[2] + '</span><span class="x" data-pm="x" data-i="' + i + '" title="Remove">' + ic('x', 12) + '</span></div></div>'; }).join('')
           : '<div class="empty">Nothing yet. ' + kbd('a') + ' in Waiting adds one.</div>') + '</div>' +
-        '<div class="note">Covers the whole tool in that canvas.</div>';
+        '<div class="note">Covers the whole tool in that canvas.</div>' + foldersHtml();
       el.querySelector('.pm-rules').scrollTop = keep;
       mark();
     }
+    function foldersHtml() {
+      var F = foldersShown(), at = FIX + list.length; if (!F.length) return '';
+      return '<div class="lb">Folders\u2019 own Claude settings <i>' + F.length + '</i></div><div class="cm-scard">' + F.map(function (f, i) {
+        return '<div class="srow rule' + (i === F.length - 1 ? ' last' : '') + '" data-r="' + (at + i) + '" data-pm="fold" data-i="' + i + '" title="Click to change the answer"><div class="a">' + esc(f[0]) + '</div><span class="pm-said">' + (f[1] ? 'used' : 'left out') + '</span></div>'; }).join('') +
+        '</div><div class="note pm-end">Hooks, MCP servers, allow rules, variables, skills and commands a folder brings along. Counts from the next message on.</div>';
+    }
+    function turnFolder(i) { var f = foldersShown()[i]; if (f) { f[1] = !f[1]; draw(); } }
     function mark() {   /* the highlight shows only while the page has the keys */
       row = Math.max(0, Math.min(rows() - 1, row));
       [].forEach.call(el.querySelectorAll('[data-r]'), function (r) { r.classList.toggle('focus', on() && +r.dataset.r === row); });
-      var fo = el.querySelector('.pm-rules .focus'); if (fo) fo.scrollIntoView({ block: 'nearest' });
+      var fo = el.querySelector('.srow.focus'); if (fo) fo.scrollIntoView({ block: 'nearest' });
     }
     function remove(i) {
       var r = list[i]; if (!r) return;
-      var rw = el.querySelector('.rule[data-r="' + (i + 2) + '"]');
+      var rw = el.querySelector('.rule[data-r="' + (i + FIX) + '"]');
       if (rw) { rw.style.height = rw.offsetHeight + 'px'; rw.offsetHeight; rw.classList.add('out'); }
       setTimeout(function () {
         var j = list.indexOf(r); if (j < 0) return; list.splice(j, 1); draw();
@@ -707,8 +743,10 @@ echo "pushed"`;
       if (k === 'j' || k === 'ArrowDown') { row++; mark(); }
       else if (k === 'k' || k === 'ArrowUp') { row--; mark(); }
       else if ((k === 'h' || k === 'l' || k === 'ArrowLeft' || k === 'ArrowRight') && row === 0) { S.set.timeout = Math.max(10, Math.min(120, S.set.timeout + (k === 'h' || k === 'ArrowLeft' ? -5 : 5))); draw(); }
-      else if (k === 'Enter' && row === 1) { open = true; dcur = S.set.when; draw(); }
-      else if (k === 'd' && row >= 2) { if (twice('dd', k)) remove(row - 2); }
+      else if (row === 1 && (k === 'h' || k === 'l' || k === 'ArrowLeft' || k === 'ArrowRight' || k === 'Enter')) { S.set.wait = k === 'Enter' ? 1 - S.set.wait : k === 'l' || k === 'ArrowRight' ? 1 : 0; draw(); }
+      else if (k === 'Enter' && row === 2) { open = true; dcur = S.set.when; draw(); }
+      else if (k === 'Enter' && row >= FIX + list.length) turnFolder(row - FIX - list.length);
+      else if (k === 'd' && row >= FIX && row < FIX + list.length) { if (twice('dd', k)) remove(row - FIX); }
       else return false;
       return true;
     }
@@ -719,7 +757,9 @@ echo "pushed"`;
       if (r) row = +r.dataset.r;
       if (t && t.dataset.pm === 'x') return remove(+t.dataset.i);
       if (t && t.dataset.pm === 'w') { S.set.when = +t.dataset.i; open = false; return draw(); }
-      if (t && t.dataset.pm === 'dd') { open = !open; dcur = S.set.when; row = 1; return draw(); }
+      if (t && t.dataset.pm === 'dd') { open = !open; dcur = S.set.when; row = 2; return draw(); }
+      if (t && t.dataset.pm === 'ask') { S.set.wait = +t.dataset.i; row = 1; return draw(); }
+      if (t && t.dataset.pm === 'fold') return turnFolder(+t.dataset.i);
       if (open) { open = false; return draw(); }
       mark();
     });
@@ -732,21 +772,65 @@ echo "pushed"`;
     if (!PM || PM.list !== rulesShown()) PM = makePerms();
     m.appendChild(PM.el); PM.draw();
   }
+  /* another sign-in of the claude CLI: a name and the folder it keeps its settings in. The CLI itself signs in, in a terminal */
+  var TAKEN = [['Claude Code', '~/.claude'], ['Claude 2', '~/.claude-2']];
+  function addAcctHtml() {
+    var st = S.set, f = st.add, field = function (label, k, ph) { return '<label class="srow cm-urow"><span class="a">' + label + '</span><input class="cm-in" data-f="' + k + '" value="' + esc(f[k]) + '" placeholder="' + ph + '" spellcheck="false"></label>'; };
+    return '<div class="cm-ulb cm-addac' + (st.zone === 'page' && st.urow === uShown().length ? ' focus' : '') + '" data-act="addac">' + ic('plus', 13) + 'Add a Claude account</div>' +
+      (f ? '<div class="cm-scard cm-acform">' + field('Name', 'name', 'Claude 2') + field('Settings folder', 'folder', '/home/you/.claude-2') +
+        '<div class="hint">' + (st.addErr ? '<b>' + esc(st.addErr) + '</b>' : '') + '<span>Sign in there first:</span><code>CLAUDE_CONFIG_DIR=&lt;folder&gt; claude auth login</code></div></div>' : '');
+  }
+  function openAdd(on) { var st = S.set; st.add = on ? { name: '', folder: '' } : null; st.addErr = ''; st.zone = 'page'; st.urow = uShown().length; render(); if (on) root.querySelector('.cm-acform input').focus(); }
+  function sendAdd() {
+    var st = S.set, f = st.add, dir = f.folder.trim().replace(/\/$/, ''), nm = f.name.trim(), was = TAKEN.filter(function (t) { return t[1] === dir.replace(/^\/home\/[^/]+/, '~'); })[0];
+    st.addErr = !nm ? 'An account needs a name' : USAGE.some(function (p) { return p[0] === nm; }) ? 'There is already an account named ' + nm : !dir ? 'Account Claude Code already uses ~/.claude' : was ? 'Account ' + was[0] + ' already uses ' + dir : '';
+    if (st.addErr) { render(); return root.querySelector('.cm-acform input[data-f="' + (nm ? 'folder' : 'name') + '"]').focus(); }
+    USAGE.splice(USAGE.filter(function (p) { return uLook(p) === 'claude'; }).length, 0, [nm, '', []]); TAKEN.push([nm, dir]); st.ushut.splice(USAGE.length - 1, 0, false); st.add = null; st.urow = 0; render();
+  }
+  function endRename(keep) {
+    var st = S.set, i = st.ren, t = root.querySelector('.cm-ren'), v = t ? t.value.trim() : ''; if (i === null) return; st.ren = null;
+    if (keep && v && !USAGE.some(function (p, j) { return j !== i && p[0] === v; })) { if (ACCT_LOOK[USAGE[i][0]]) ACCT_LOOK[v] = ACCT_LOOK[USAGE[i][0]]; TAKEN.forEach(function (x) { if (x[0] === USAGE[i][0]) x[0] = v; }); USAGE[i][0] = v; }
+    render();
+  }
+  /* what still runs in the background on the open canvas: the page hands them over (setShells) as { cmd, place, time(), stop() } */
+  var shellsOf = function () { return []; };
+  function shellsHtml() {
+    var L = shellsOf();
+    return '<div class="cm-lb">Running in the background</div><div class="cm-scard cm-bg">' + (L.length ? L.map(function (s, i) {
+      return '<div class="srow rule' + (i === L.length - 1 ? ' last' : '') + '"><div class="w"><span class="cm-mono">' + esc(s.cmd) + '</span><small>' + esc(s.place) + '</small></div><span class="t">' + s.time() + '</span><button type="button" data-act="shstop" data-i="' + i + '">Stop</button></div>'; }).join('')
+      : '<div class="cm-uempty">None right now.</div>') + '</div>';
+  }
+  /* no daemon, or not ours: a line over the list with what to do, and the word in the sidebar (null: all is well) */
+  var DAEMON = {
+    down: { word: 'Daemon stopped', st: 'Stopped', a: "Your canvases can't be opened", b: 'The part of Clerse that runs in the background (clerse-daemon) has stopped.', go: 'Try again', to: 'starting' },
+    old: { word: 'Other version runs', st: 'Other version runs', a: 'Clerse was updated', b: '1 reply and 2 agents still run in the old version. The new one starts when they are done; restarting now ends them.', go: 'Restart now', to: 'restarting' },
+    restarting: { word: 'Other version runs', st: 'Other version runs', a: 'Clerse was updated', b: 'Restarting\u2026', to: null, ms: 1800 },
+    starting: { word: 'Daemon starting', st: 'Starting', a: 'Opening your canvases', b: 'This takes longer than usual. They show as soon as they are ready.', to: null, ms: 1800 } };
+  function daemonHtml() {
+    var d = DAEMON[S.daemon]; if (!d) return '';
+    return '<div class="cm-notice" role="status"><div><div class="a">' + d.a + '</div><div class="b">' + d.b + '</div></div>' + (d.go ? '<button type="button" data-act="dmgo">' + ic('refresh', 14) + d.go + '</button>' : '') + '</div>';
+  }
+  function daemonIs(k) { S.daemon = k; var d = DAEMON[k]; if (d && d.ms) setTimeout(function () { if (S.daemon === k) daemonIs(d.to); }, d.ms); if (root && root.parentNode) render(); }
+  function daemonGo() { var d = DAEMON[S.daemon]; if (d) daemonIs(d.to); }
+  function daemonSays(k) { if (k === 'lost') { close(); window.dispatchEvent(new Event('clersemenu:lost')); return; } S.only = null; S.overlay = null; S.list = 'recent'; S.coll = null; S.search = null; daemonIs(k); }
+  /* preview only: the rare states of the daemon have no trigger on a page without one */
+  function daemonDemo() { return '<div class="cm-demo">Preview what Clerse says when the daemon <button type="button" data-act="dmdemo" data-id="down">has stopped</button>, <button type="button" data-act="dmdemo" data-id="old">is still the old version</button> or <button type="button" data-act="dmdemo" data-id="lost">loses the connection</button></div>'; }
   function settingsSheet() {
     var st = S.set;
     var left = '<div class="cm-sl">' + SET_NAV.map(function (n, i) {
       return '<div class="cm-hit"><div class="sn' + (i === st.sec ? ' cur' : '') + '" data-act="snav" data-i="' + i + '">' + ic(n[0], 15) + '<span>' + n[1] + '</span></div></div>'; }).join('') + '</div>';
-    var body = '<div class="cm-sb"><div class="st">' + SET_NAV[st.sec][1] + '</div>' + (st.sec === 1 ? '<div class="ss">How long Claude waits, and what it can do without asking.</div>' : '');
-    if (st.sec === 0) body += '<div class="cm-scard" style="margin-top:22px">' + [['Status', 'Running'], ['Canvases and chats', counts()], ['Socket', '$XDG_RUNTIME_DIR/clerse/clerse.sock'], ['Data', '~/.local/share/clerse']].map(function (r, i, a) {
-      return '<div class="srow' + (i === a.length - 1 ? ' last' : '') + '"><div class="a">' + r[0] + '</div><span class="cm-mono" style="font-size:12.5px;color:var(--t2)">' + r[1] + '</span></div>'; }).join('') + '</div>';
-    else if (st.sec === 2 && (st.urow = Math.min(st.urow, uShown().length - 1)) >= 0) body += '<div class="ss">Your plan limits, as each provider\'s CLI reports them.</div>' + uShown().map(function (p, pi) {   /* each provider in its own colours; its header folds it */
-      var shut = st.ushut[pi], th = ['claude', 'claude', 'agy', 'codex'][pi];
-      return '<div class="cm-ulb u-' + th + (shut ? ' shut' : '') + (st.zone === 'page' && st.urow === pi ? ' focus' : '') + '" data-act="ufold" data-i="' + pi + '">' + ic('chevron-down', 13) + UICONS[pi] + p[0] +
-        (shut && !blank() ? uSum(p) : '') + '<small>' + (blank() ? '' : 'updated ' + p[1]) + '</small></div>' +
-        '<div class="cm-ufold' + (shut ? ' shut' : '') + '"><div><div class="cm-scard u-' + th + '">' + (blank() ? '<div class="cm-uempty">No report yet. Usage appears after your first chat.</div>' : p[2].map(function (u, i, a) {
+    var body = '<div class="cm-sb"><div class="st">' + SET_NAV[st.sec][1] + '</div>' + (st.sec === 1 ? '<div class="ss">How long an agent waits, and what it can do without asking.</div>' : '');
+    if (st.sec === 0) body += '<div class="cm-scard" style="margin-top:22px">' + [['Status', S.daemon ? DAEMON[S.daemon].st : 'Running'], ['Canvases and chats', counts()], ['Socket', '$XDG_RUNTIME_DIR/clerse/clerse.sock'], ['Data', '~/.local/share/clerse']].map(function (r, i, a) {
+      return '<div class="srow' + (i === a.length - 1 ? ' last' : '') + '"><div class="a">' + r[0] + '</div><span class="cm-mono" style="font-size:12.5px;color:var(--t2)">' + r[1] + '</span></div>'; }).join('') + '</div>' + shellsHtml() + daemonDemo();
+    else if (st.sec === 2 && (st.urow = Math.min(st.urow, uShown().length)) >= 0) body += '<div class="ss">Your plan limits, as each provider\'s CLI reports them.</div>' + uShown().map(function (p, pi) {   /* each provider in its own colours; its header folds it */
+      var shut = st.ushut[pi], th = uLook(p), none = blank() || !p[2].length;
+      return '<div class="cm-ulb u-' + th + (shut ? ' shut' : '') + (st.zone === 'page' && st.urow === pi ? ' focus' : '') + '" data-act="ufold" data-i="' + pi + '">' + ic('chevron-down', 13) + pic(th, 15) +
+        (st.ren === pi ? '<input class="cm-in cm-ren" data-f="ren" value="' + esc(p[0]) + '" spellcheck="false" aria-label="Account name">' : '<span class="nm" title="Double-click to rename">' + esc(p[0]) + '</span>') +
+        (shut && !none ? uSum(p) : '') + '<small>' + (blank() ? '' : uAge(p)) + '</small></div>' +
+        '<div class="cm-ufold' + (shut ? ' shut' : '') + '"><div><div class="cm-scard u-' + th + (/^last/.test(uAge(p)) ? ' old' : '') + '">' + (none ? '<div class="cm-uempty">No report yet.</div>' : p[2].map(function (u, i, a) {
         var pct = uPct(u);
         return '<div class="srow cm-urow' + (i === a.length - 1 ? ' last' : '') + '"><div class="a">' + u[0] + '<span class="b">' + u[1] + '</span></div><div class="ctl">' +
-          '<i class="ubar"><i style="width:' + pct + '%"></i></i><span class="cm-mono v">' + pct + '%</span></div></div>'; }).join('')) + '</div></div></div>'; }).join('');
+          '<i class="ubar"><i style="width:' + pct + '%"></i></i><span class="cm-mono v">' + pct + '%</span></div></div>'; }).join('')) + '</div></div></div>'; }).join('') + addAcctHtml();
     else if (st.sec === 3) body += costHtml();   /* Cost: read-only, c or a click picks Canvas / Section / Model */
     else body += '<div class="pm-mount"></div>';   /* Permissions: makePerms, attached after render */
     body += '</div><div class="cm-sfoot"><div></div><div class="hs">' +   /* no save step: each change goes to the daemon (settings.set) and is stored in its database (the Data path) */
@@ -984,6 +1068,12 @@ echo "pushed"`;
     else if (a === 'search') { if (S.search == null) S.search = ''; render(); var si0 = root.querySelector('.cm-sinput'); if (si0) si0.focus(); }   /* the bar is a plain filter, like / */
     else if (a === 'snav') { S.set.sec = i; S.set.zone = 'nav'; render(); }
     else if (a === 'cby') { S.set.cby = i; render(); }   /* Cost: Where it went by Canvas / Section / Model */
+    else if (a === 'addac') openAdd(!S.set.add);
+    else if (a === 'shstop') { var sh = shellsOf()[i]; if (sh) { sh.stop(); render(); } }
+    else if (a === 'dmdemo') daemonSays(el.dataset.id);
+    else if (a === 'dmgo') daemonGo();
+    else if (a === 'ufold' && e.target.closest('.cm-ren')) return;
+    else if (a === 'ufold' && e.detail > 1 && e.target.closest('.nm')) { ufold(i, false); S.set.ren = i; render(); var rn = root.querySelector('.cm-ren'); rn.focus(); rn.select(); }
     else if (a === 'ufold') { var was = S.set.zone; S.set.urow = i; S.set.zone = 'page'; if (was !== 'page') render(); ufold(i, !S.set.ushut[i]); }
     else if (a === 'slider') sliderTo(e, el);
   }
@@ -1036,7 +1126,8 @@ echo "pushed"`;
     if (n) extShow(n); else if (extNav && !(e.target.closest && e.target.closest('.cm-ext'))) extHide();
   }
   function onInput(e) {
-    if (e.target.classList.contains('cm-cinput')) S.addColl = e.target.value;
+    if (e.target.dataset.f && S.set.add && e.target.dataset.f !== 'ren') S.set.add[e.target.dataset.f] = e.target.value;
+    else if (e.target.classList.contains('cm-cinput')) S.addColl = e.target.value;
     else if (e.target.classList.contains('cm-sinput')) { S.search = e.target.value; var p = e.target.selectionStart; render(); var n = root.querySelector('.cm-sinput'); n.focus(); n.setSelectionRange(p, p); }
   }
 
@@ -1076,7 +1167,7 @@ echo "pushed"`;
       if (k === 'p') { var pid = sbi[S.sb] && sbi[S.sb].dataset.id; if (pid && pid.indexOf('c:') === 0) return paste(pid.slice(2)); return hubToast('Paste goes into a collection'); }
       if (k === '/' || k === ' ' || k === 'v' || k === 'x') return;
     }
-    if (k === 'u') { hubRun(HU.st, HU.rd, 'undo'); return; }
+    if (k === 'u') { if (!(S.overlay === 'inbox' && WT && WT.key(k))) hubRun(HU.st, HU.rd, 'undo'); return; }
     if (k === '/') { if (!S.overlay) { S.search = ''; render(); var si = root.querySelector('.cm-sinput'); if (si) si.focus(); } return; }
     if (!S.overlay) {   /* settings returned above, so an overlay here is Waiting */
       var r = rows();
@@ -1098,7 +1189,7 @@ echo "pushed"`;
   /* Enter / Open on a thread or workspace: tell the host, then close. */
   function openCur() {
     var name = null;
-    if (S.overlay === 'inbox') { var p0 = pendingShown()[S.icur]; if (p0) name = p0.path[1]; }
+    if (S.overlay === 'inbox') { var p0 = pendingShown()[S.icur]; if (p0) { name = p0.path[1]; if (p0.kind === 'folder') window.dispatchEvent(new CustomEvent('clersemenu:folder')); } }
     else { var r = rows(); if (r[S.cur]) name = r[S.cur].name; }
     if (name == null && blank()) return;
     openedArch = S.list === 'archive' && !S.overlay ? name : null;   /* opening does not restore; a send does (noteSend) */
@@ -1107,18 +1198,18 @@ echo "pushed"`;
     close();
   }
   /* Usage: fold or open a provider in place (no redraw, so it animates); i < 0 only moves the highlight */
-  var UICONS = [pic('claude', 15), pic('claude', 15), pic('agy', 15), pic('codex', 15)];   /* USAGE order: Claude Code, Claude 2, Antigravity, Codex */
   function uShown() { return blank() ? USAGE.slice(0, 1) : USAGE; }   /* only the harnesses you have: Blank assumes just Claude Code */
   function uPct(u) { return blank() ? 0 : u[2]; }
   function uSum(p) { return '<span class="sum cm-mono">' + p[2].map(function (u) { return uPct(u) + '%'; }).join(' \u00b7 ') + '</span>'; }   /* a folded provider's percentages, after its name */
   function ufold(i, shut) {
     var st = S.set; if (i >= 0) st.ushut[i] = shut;
     [].forEach.call(root.querySelectorAll('.cm-ulb'), function (h, j) {
+      if (j === uShown().length) return h.classList.toggle('focus', st.zone === 'page' && j === st.urow);   /* the add row */
       h.classList.toggle('focus', st.zone === 'page' && j === st.urow);
       h.classList.toggle('shut', st.ushut[j]); h.nextElementSibling.classList.toggle('shut', st.ushut[j]);
       var p = uShown()[j], sum = h.querySelector('.sum');   /* folded: the percentages sit after the name */
       if (sum) sum.remove();
-      if (st.ushut[j] && !blank()) h.querySelector('small').insertAdjacentHTML('beforebegin', uSum(p));
+      if (st.ushut[j] && !blank() && p[2].length) h.querySelector('small').insertAdjacentHTML('beforebegin', uSum(p));
     });
   }
   function setKey(k) {
@@ -1138,8 +1229,9 @@ echo "pushed"`;
     }
     if (k === 'ctrl h') { st.zone = 'nav'; return render(); }
     if (st.sec === 2) {   /* Usage: j k pick a provider, Enter or space folds it, h folds, l opens */
-      var us = step(k, st.urow, uShown().length);
+      var us = step(k, st.urow, uShown().length + 1);
       if (us != null) st.urow = us;
+      else if (st.urow === uShown().length) { if (k === 'Enter' || k === ' ') return openAdd(!st.add); return false; }
       else if (k === 'Enter' || k === ' ') return ufold(st.urow, !st.ushut[st.urow]);
       else if (k === 'h' || k === 'ArrowLeft') return ufold(st.urow, true);
       else if (k === 'l' || k === 'ArrowRight') return ufold(st.urow, false);
@@ -1167,6 +1259,12 @@ echo "pushed"`;
     e.stopImmediatePropagation();
     if (t && t.classList && t.classList.contains('cm-cinput')) {
       if (k === 'Enter') addCollection(t.value); else if (k === 'Escape') cancelField('addColl');
+      return;
+    }
+    if (t && t.dataset && t.dataset.f) {   /* the fields of Settings > Usage */
+      if (t.dataset.f === 'ren') { if (k === 'Enter') endRename(true); else if (k === 'Escape') endRename(false); }
+      else if (k === 'Escape') openAdd(false);
+      else if (k === 'Enter') { if (t.dataset.f === 'name' && !S.set.add.folder) root.querySelector('.cm-acform input[data-f="folder"]').focus(); else sendAdd(); }
       return;
     }
     if (t && t.tagName === 'INPUT') {
@@ -1217,6 +1315,7 @@ echo "pushed"`;
       root.addEventListener('focusout', function (e) {
         extHide();
         /* click-away cancels a name field; Enter already cleared its state, so this is a no-op then */
+        if (e.target.classList && e.target.classList.contains('cm-ren')) setTimeout(function () { endRename(true); }, 0);
         if (e.target.classList && e.target.classList.contains('cm-cinput')) setTimeout(function () { cancelField('addColl'); }, 0);
       });
       root.addEventListener('input', onInput);
@@ -1264,6 +1363,7 @@ echo "pushed"`;
   // window capture runs before any document capture listener, so the menu is modal for keys.
   window.addEventListener('keydown', onKey, true);
   window.ClerseMenu = { open: open, close: close, canvasKeys: canvasKeys,
+    set shells(f) { shellsOf = f; }, get daemon() { return S.daemon; }, folderAnswered: function (used) { var f = foldersShown()[0]; if (f) f[1] = used; S.pending = S.pending.filter(function (p) { return p.kind !== 'folder'; }); WT = null; S.icur = 0; emitPending(); }, get waits() { return S.set.wait === 0; },
     setData: function (d) { DATA = d === 'blank' ? 'blank' : 'filled'; WORKSPACES = DATA === 'blank' ? BLANK_WS : FILLED_WS; ARCHIVE = DATA === 'blank' ? BLANK_AR : FILLED_AR; S.cur = 0; S.icur = 0; emitPending(); if (root && root.parentNode) render(); },
     get pending() { return pendingCount(); },
     resetInbox: function () { S.pending = pendingFresh(); WT = null; S.icur = 0; emitPending(); if (root && root.parentNode) render(); },   /* the looks demos put the inbox back after deciding in it */

@@ -4,22 +4,24 @@
 - `spec/PROTOCOL.md` -> socket wire contract between the daemon and any client
 - `spec/DECISIONS.md` -> ADRs: why each decision or change (one entry per number)
 - `spec/DRIVERS.md` -> how each CLI (Claude Code, Codex, Antigravity) can be driven: capabilities, differences, open tests
-- `status/` -> `UNSETTLED.md` (open questions for the owner), `live-progress.md` (side-chat inbox), `release-v0.2.0.md` (draft release notes), `cost-ledger.csv` (real `claude`
-  spend; the cap check reads it), `overnight-run-state.md` (state of the running v0.2.0 run), `speed-log.md` (its log of time and waste)
-- `plans/` -> what is next:
-  - `next.md` -> what is left: before the release, open items, small open points, later work, deferred keyboard work
-  - `v020-run.md` -> the approved plan of the v0.2.0 run
-  - `ideas.md` -> idea bank (nothing decided) and the measurements behind it
+- `INSTALL.md` -> how to install Clerse
+- `DEVELOPING.md` -> how to build, run and test it
+- `status/v030-list.md` -> the one to-do list: decisions for the owner, faults, jobs for agents, bigger work, cleanup, what to try by
+  hand, and what to do at each release
+- `status/` also has `live-progress.md` (side-chat inbox) and `cost-ledger.csv` (real `claude` spend; the cap check reads it)
+- `plans/` -> what may come:
+  - `ideas.md` -> idea bank, the measurements behind it, and longer notes on ideas that were worked out
   - `autonomous-runs.md` -> rules, runners and lessons for hands-off runs
   - `core-architecture.md`, `roadmap-ideas.md` -> owner's local drafts (untracked)
 - `artifact/map/` -> the feature map: every feature and plan on one canvas (Clerse Artifact > Workhub > Feature map); the data is
   in `map-data.js` (its head explains the fields), the still pictures in `pictures/` (made by `pictures/capture.cjs`)
 - `artifact/` -> the published HTML prototype "Clerse Artifact" (every screen, the deck, the benchmark data); the design
-  source the app is ported from. Files load each other by relative path. Layout: `CLAUDE.md`. `versions/before/` is a
+  source the app is ported from. `versions/v3/` shows what the app does in v0.2.0, plus drawings in the chat: change it together with the app. Files load each other by relative path. Layout: `CLAUDE.md`. `versions/before/` is a
   frozen snapshot: never edit
 - `media/` -> images and gifs used by the root `README.md`
 
 Outside `docs/`: `crates/` (the code), `crates/vendor/gpui` (patched gpui), `dev/packaging/` (Arch package), `dev/scripts/`
 (test and measuring scripts) and `dev/fixtures/` (recorded output of `claude`, `codex` and `agy`, and socket tapes; the tests replay them), and
 the root `justfile` (short names for the usual commands). The early mockups (`design/`) were removed on 2026-12-20;
-they are in git history at tag `pre-restructure-2026-12-20`.
+they are in git history at tag `pre-restructure-2026-12-20`. The papers of the v0.2.0 run (`plans/v020-run.md`, `plans/next.md`,
+`status/overnight-run-state.md`, `status/speed-log.md`, `status/UNSETTLED.md`) were removed on 2026-12-23; read them at tag `v0.2.0`.
