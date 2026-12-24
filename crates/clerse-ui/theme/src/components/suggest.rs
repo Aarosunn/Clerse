@@ -4,8 +4,10 @@ use crate::shapes::{self, Outline};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Point, SharedString, StatefulInteractiveElement, Styled, Window, canvas, div, point, size,
+    Point, RenderOnce, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    canvas, div, point, px, size,
 };
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -32,6 +34,43 @@ pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
 fn match_in(matched: &Range<usize>, len: usize) -> Range<usize> {
     let start = matched.start.min(len);
     start..matched.end.clamp(start, len)
+}
+
+#[derive(Clone, Default)]
+pub struct SuggestScroll {
+    at: Rc<Cell<f32>>,
+    handle: ScrollHandle,
+    pill: ScrollPill,
+}
+
+impl SuggestScroll {
+    pub fn at(&self) -> f32 {
+        self.at.get()
+    }
+
+    pub fn go(&self, to: f32) {
+        self.at.set(to);
+    }
+
+    pub fn back_to_top(&mut self) {
+        self.at = Rc::default();
+    }
+
+    fn follow_handle(&self, k: f32) {
+        self.go(-f32::from(self.handle.offset().y) / k);
+    }
+}
+
+impl PartialEq for SuggestScroll {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.at, &other.at)
+    }
+}
+
+impl std::fmt::Debug for SuggestScroll {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_tuple("SuggestScroll").field(&self.at()).finish()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -75,9 +114,12 @@ impl SuggestGeom {
         point(self.body.origin.x - SUGGEST_JOIN, self.body.origin.y)
     }
 
+    fn all_h(&self) -> f32 {
+        (self.rows as f32 * (self.row_h + SUGGEST_ROW_GAP) - SUGGEST_ROW_GAP).max(0.)
+    }
+
     pub fn max_scroll(&self) -> f32 {
-        let all = self.rows as f32 * (self.row_h + SUGGEST_ROW_GAP) - SUGGEST_ROW_GAP;
-        (all - self.list_h).max(0.)
+        (self.all_h() - self.list_h).max(0.)
     }
 }
 
@@ -116,16 +158,14 @@ pub fn suggest_list(
     g: SuggestGeom,
     rows: &[SuggestRow],
     cursor: usize,
-    scroll: f32,
+    scroll: &SuggestScroll,
     closing: bool,
     key: impl Into<ElementId>,
     on_pick: PickHandler,
 ) -> AnyElement {
-    let stride = g.row_h + SUGGEST_ROW_GAP;
-    let clamped_scroll = scroll.clamp(0., g.max_scroll());
-    let range = suggest_visible_range(&g, clamped_scroll);
-    let top = range.start as f32 * stride - clamped_scroll;
-    let list = div()
+    let range = suggest_visible_range(&g, scroll.at());
+    let top = range.start as f32 * (g.row_h + SUGGEST_ROW_GAP);
+    let drawn = div()
         .absolute()
         .left_0()
         .top(u(top))
@@ -137,7 +177,70 @@ pub fn suggest_list(
             rows.get(i)
                 .map(|r| suggest_row(i, r, i == cursor, g.row_h, on_pick.clone()))
         }));
-    bulge(g, list.into_any_element(), closing, key)
+    SuggestList {
+        g,
+        drawn: drawn.into_any_element(),
+        scroll: scroll.clone(),
+        closing,
+        key: key.into(),
+    }
+    .into_any_element()
+}
+
+#[derive(IntoElement)]
+struct SuggestList {
+    g: SuggestGeom,
+    drawn: AnyElement,
+    scroll: SuggestScroll,
+    closing: bool,
+    key: ElementId,
+}
+
+impl RenderOnce for SuggestList {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let SuggestList {
+            g,
+            drawn,
+            scroll,
+            closing,
+            key,
+        } = self;
+        let k = f32::from(window.rem_size()) / 16.;
+        let at = scroll.at().clamp(0., g.max_scroll());
+        scroll.handle.set_offset(point(px(0.), px(-at * k)));
+        let rows = div()
+            .id("suggest-rows")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&scroll.handle)
+            .child(div().relative().w_full().h(u(g.all_h())).child(drawn));
+        let dragged = scroll.clone();
+        let bar = pill_bar(
+            "suggest-bar",
+            ScrollAxis::Vertical,
+            &scroll.handle,
+            &scroll.pill,
+        )
+        .beside(SUGGEST_JOIN)
+        .shown_over()
+        .on_scrolled(move |_, _| dragged.follow_handle(k));
+        let beside = div()
+            .absolute()
+            .top_0()
+            .left(u(SUGGEST_JOIN))
+            .w(u(g.body.size.width))
+            .h_full()
+            .child(bar);
+        let list = bulge(g, rows.into_any_element(), closing, key);
+        div()
+            .relative()
+            .on_scroll_wheel(move |_, _, cx| {
+                scroll.follow_handle(k);
+                cx.stop_propagation();
+            })
+            .child(list)
+            .when(!closing, |d| d.child(beside))
+    }
 }
 
 pub fn suggest_content_w(rows: &[SuggestRow]) -> f32 {

@@ -397,7 +397,8 @@ fn suggest_demo(comp: R) -> Div {
         .collect();
     let g = suggest_geom(c, 320., rows.len(), SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
     let cursor = 6;
-    let scroll = suggest_scroll(cursor, 0., &g);
+    let scroll = SuggestScroll::default();
+    scroll.go(suggest_scroll(cursor, 0., &g));
     let o = g.origin();
     div()
         .absolute()
@@ -407,7 +408,7 @@ fn suggest_demo(comp: R) -> Div {
             g,
             &rows,
             cursor,
-            scroll,
+            &scroll,
             false,
             "gallery-suggest",
             std::rc::Rc::new(|_, _, _| {}),

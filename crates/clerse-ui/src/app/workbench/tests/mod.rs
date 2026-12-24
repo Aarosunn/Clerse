@@ -51,6 +51,7 @@ mod side;
 mod start;
 mod still_box;
 mod stream;
+mod suggest;
 mod tab_row;
 mod tables;
 mod text_box;

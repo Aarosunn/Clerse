@@ -643,7 +643,7 @@ fn suggest_list(
             );
             let pick: ui::PickHandler =
                 Rc::new(move |i, w, cx| on_hit(ComposerHit::Suggest(i), w, cx));
-            let list = ui::suggest_list(g, rows, *cursor, *scroll, closing, key, pick);
+            let list = ui::suggest_list(g, rows, *cursor, scroll, closing, key, pick);
             (list, g.origin())
         }
         SuggestBody::Message(text) => {
