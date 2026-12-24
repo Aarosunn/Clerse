@@ -6,6 +6,8 @@ queued on 2026-12-23, without Bash rows; batch B is not.**
 
 ## Batch A: artifact (design page only, no protocol or backend work)
 
+**Done in v3 on 2026-12-23, except Bash rows. The owner has not judged the looks yet.**
+
 **Views: display and edit**
 - Display (markdown rendered) is the default. Double-click edits at the spot clicked; Esc or a toggle button in the window's head goes back.
   No vim keys (proposal, after the owner asked whether they are needed).
