@@ -20,6 +20,7 @@ mod cost;
 mod events;
 mod live;
 mod nodes;
+mod outputs;
 mod path;
 mod plans;
 mod projects;

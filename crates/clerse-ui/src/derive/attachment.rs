@@ -105,8 +105,14 @@ fn diff_body(edits: &[&ToolCall]) -> Body {
     }
 }
 
-pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Win {
+pub(crate) fn attachment_window(
+    id: WinId,
+    uses: &[&ToolCall],
+    whole: Option<&str>,
+    rect: Rect,
+) -> Win {
     let t = uses[0];
+    let result = whole.or(t.result.as_deref());
     let kind = attach_kind(t.kind).unwrap_or(WinKind::File);
     let lines = |s: &str| shown(s).lines().map(str::to_string).collect::<Vec<_>>();
     let (title, body) = match kind {
@@ -117,7 +123,7 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
         WinKind::Terminal => {
             let cmd = shown(&str_of(&t.input, "command")).into_owned();
             let mut out = vec![format!("$ {cmd}")];
-            out.extend(t.result.as_deref().map_or_default(lines));
+            out.extend(result.map_or_default(lines));
             let footer = t
                 .result
                 .as_ref()
@@ -137,7 +143,7 @@ pub(crate) fn attachment_window(id: WinId, uses: &[&ToolCall], rect: Rect) -> Wi
         }
         _ => {
             let path = str_of(&t.input, "file_path");
-            let (first, lines) = read_lines(&shown(t.result.as_deref().unwrap_or("")));
+            let (first, lines) = read_lines(&shown(result.unwrap_or("")));
             (
                 file_name(&path),
                 Body::Code {
@@ -294,7 +300,7 @@ mod tests {
             ..Default::default()
         };
         let edits = [edit(1, 1, &["-a", "+b", "+c"]), edit(5, 5, &["-d", "+e"])];
-        let w = attachment_window(0, &edits.each_ref(), ZERO);
+        let w = attachment_window(0, &edits.each_ref(), None, ZERO);
         assert_eq!(w.meta.as_deref(), Some("+3 \u{2212}2"));
         let Body::Unified { rows, hunks, .. } = w.body else {
             panic!("a diff")

@@ -194,6 +194,7 @@ fn an_agents_lines_give_its_model_tools_steps_and_end() {
             parent_tool_use_id: "toolu_1".into(),
             tool_use_id: "t4".into(),
             content: "Task #1 created successfully: read files".into(),
+            whole: None,
             is_error: false,
             stopped: None,
             files: vec![],

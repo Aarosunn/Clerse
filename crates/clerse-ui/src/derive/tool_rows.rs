@@ -394,6 +394,7 @@ mod tests {
         let win = attachment_window(
             0,
             &[&t],
+            None,
             Rect {
                 x: 0.,
                 y: 0.,
@@ -417,6 +418,7 @@ mod tests {
             kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({}),
             result: None,
+            has_more: false,
             is_error: false,
             stopped: None,
             started_at: None,
@@ -569,7 +571,7 @@ mod tests {
             w: 0.,
             h: 0.,
         };
-        let w = attachment_window(1, &[&t], at);
+        let w = attachment_window(1, &[&t], None, at);
         assert!(w.title.contains("a.rs +1"), "{}", w.title);
         let Body::Unified { rows, new_file, .. } = &w.body else {
             panic!("not a diff");
@@ -610,6 +612,7 @@ mod tests {
             kind: crate::fixtures::kind_of("Bash"),
             input: serde_json::json!({"command": "rm -rf /tmp/x"}),
             result: Some("denied".into()),
+            has_more: false,
             is_error: true,
             stopped: None,
             started_at: None,

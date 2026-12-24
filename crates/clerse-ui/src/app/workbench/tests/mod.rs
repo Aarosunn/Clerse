@@ -33,6 +33,7 @@ mod keys_at;
 mod motion_off;
 mod new_canvas;
 mod notes;
+mod outputs;
 mod panels;
 mod partial;
 mod parts;
@@ -333,6 +334,7 @@ fn tool_ran(
         node_id: 2,
         tool_use_id: id.into(),
         content: "ok".into(),
+        has_more: false,
         is_error: false,
         stopped: None,
         finished_at: None,

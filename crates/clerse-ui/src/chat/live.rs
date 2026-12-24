@@ -566,6 +566,7 @@ mod tests {
                 node_id: 2,
                 tool_use_id: "bad".into(),
                 content: "Exit code 1".into(),
+                has_more: false,
                 is_error: true,
                 stopped: None,
                 finished_at: None,

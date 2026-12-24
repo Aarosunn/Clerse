@@ -645,6 +645,7 @@ fn tool_events_attach_to_the_node() {
         node_id: 2,
         tool_use_id: "t1".into(),
         content: "ok".into(),
+        has_more: false,
         is_error: false,
         stopped: None,
         finished_at: None,

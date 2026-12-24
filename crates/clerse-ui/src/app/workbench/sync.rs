@@ -293,6 +293,10 @@ impl Workbench {
             .map(|h| h.shown)
             .collect();
         asks.extend(l.model.shells_shown(&open, &shown));
+        let cards: Vec<_> = (scene.windows.iter())
+            .filter_map(|w| crate::viewer::view_of_win(w.id))
+            .collect();
+        asks.extend(l.model.outputs_shown(&cards));
         l.ask(asks);
         let now = at(&l.node_of_item, d.cursor);
         let moved = now != was;

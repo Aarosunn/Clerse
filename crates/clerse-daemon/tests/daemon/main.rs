@@ -18,6 +18,7 @@ mod folder;
 mod fresh;
 mod harness;
 mod models;
+mod outputs;
 mod own_turns;
 mod permissions;
 mod plan;

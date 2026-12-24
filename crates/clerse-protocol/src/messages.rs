@@ -369,6 +369,12 @@ pub enum Call {
         #[serde(default)]
         from: u64,
     },
+    /// → [`ToolOutput`](crate::ToolOutput) of a call whose `has_more` is set.
+    #[serde(rename = "tool.output")]
+    ToolOutput {
+        node_id: NodeId,
+        tool_use_id: String,
+    },
     /// → `null` when it has ended.
     #[serde(rename = "shell.stop")]
     ShellStop { shell_id: ShellId },

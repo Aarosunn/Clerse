@@ -74,6 +74,8 @@ pub enum Event {
         node_id: NodeId,
         tool_use_id: String,
         content: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        has_more: bool,
         is_error: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stopped: Option<ToolStop>,
