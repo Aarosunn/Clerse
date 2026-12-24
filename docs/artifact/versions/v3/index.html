@@ -1055,7 +1055,7 @@
   @keyframes sugDown { from { clip-path: inset(-20px -20px -20px -20px); } to { clip-path: inset(100% -20px -20px -20px); } }
   .cpop.csug .csug-list { max-height: 168px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; scrollbar-width: thin; }   /* 6 whole rows */
   .cpop.csug button { justify-content: flex-start; gap: 14px; text-align: left; padding: 5px 9px; }
-  .cpop.csug button span { font-family: var(--mono); font-size: 12.5px; color: #C9C7C2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cpop.csug button span { font-family: var(--mono); font-size: 12.5px; color: #C9C7C2; white-space: nowrap; overflow: clip; text-overflow: ellipsis; }   /* clip: hidden would take the wheel from the list */
   .cpop.csug button span b { font-weight: 500; color: #E0A08C; }
   .cpop.csug button small { margin-left: auto; white-space: nowrap; }
   .cpop.csug button:hover, .cpop.csug button.on { background: #3A3836; }
@@ -1566,6 +1566,7 @@
             <li><kbd>Enter</kbd> queues the message; it sends when the answer ends. <kbd>&uarr;</kbd> edits it, the x removes all that wait (<kbd>u</kbd> or <kbd>ctrl</kbd> <kbd>z</kbd> brings them back).</li>
             <li>What you typed or queued is still there after a reload.</li>
             <li><kbd>demo quiet</kbd>: nothing comes for minutes &middot; <kbd>/compact</kbd>: the chat is summarised.</li>
+            <li><kbd>/resume</kbd>: go on with a Claude Code session of this folder.</li>
             <li>Header pill shows the state; afterwards the time ages.</li>
           </ul></section>
           <section><h3>Tools</h3><ul>
@@ -2308,6 +2309,18 @@
   ST.on = true; glow.hidden = true;   // the cursor effect is the dot stream (final; the glow is gone from the picker)
   applyCam();
 
+  /* /resume: the folder's Claude Code sessions (sample data). at: minutes since it was last used; says: your messages and the answers in turn, an object = a command that ran */
+  const SESSIONS = [
+    { at: 25, t: "Fix the flaky login test", says: ["The login test fails about once in ten runs. Can you find out why?", "It compares two timestamps that are taken a moment apart. When the clock ticks over between them, the test fails.", "Can we fix the clock in the test?", "Yes. The session code takes a clock now, and the test hands it one that stands still.", { cmd: "cargo test login", secs: 2.1, ok: true, meta: "9 passed", out: ["running 9 tests", "test login::expires_after_an_hour ... ok", "test login::same_second_is_valid ... ok", "...", "test result: ok. 9 passed; 0 failed; 0 ignored"] }, "Run it a few more times to be sure.", "200 runs, no failure. The change is two lines in the session code and one in the test."] },
+    { at: 190, t: "Speed up the nightly build", says: ["The nightly build takes 40 minutes. Where does the time go?", "Most of it is spent twice: the release build and the test build share nothing, so every dependency is compiled two times. That is 22 of the 40 minutes.", "What is the smallest change that helps?", "Keep the compiled dependencies between runs. It is one step in the workflow file and should bring a normal night to about 15 minutes."] },
+    { at: 60 * 26, t: "How the client retries", says: ["How does the client decide when to try again?", "It tries again after a timeout or a 5xx answer, at most four times. The wait doubles each time, with a little randomness so that clients do not all come back at once.", "And after the fourth time?", "The error goes to the caller as it is. Nothing is queued, so the caller decides whether the work is lost."] },
+    { at: 60 * 50, t: "Settings from JSON to TOML", says: ["Our settings file is JSON and people keep asking for comments in it. What would a move to TOML take?", "The reader is in one place, so the code is small. The work is in the files people already have.", "Read both for a while, and write only TOML.", "Done. A JSON file is still read, and the next save writes a TOML file beside it.", { cmd: "cargo test settings", secs: 1.8, ok: true, meta: "21 passed", out: ["running 21 tests", "test settings::reads_json ... ok", "test settings::saves_as_toml ... ok", "...", "test result: ok. 21 passed; 0 failed; 0 ignored"] }, "What happens to the old file?", "It stays where it is. Once the TOML file is there, the old one is not read any more."] },
+    { at: 60 * 74, t: "Release notes for 1.4", says: ["Write short release notes for 1.4 from the commits since 1.3.", "Version 1.4: imports are about three times as fast, the search finds words with accents, and a lost connection no longer closes the window. It also fixes 11 smaller bugs."] },
+    { at: 60 * 122, t: "Memory leak in the worker", says: ["The worker grows by about 50 MB a day. Any idea?", "The cache of parsed files has no limit. Every file that was ever opened stays in memory.", "Would a limit slow it down?", "Hardly. In the logs, 95% of the hits go to the last 200 files.", "Then keep 200.", "Done. In a one-hour run the memory stays flat at 80 MB."] },
+    { at: 60 * 194, t: "Dry run for the importer", says: ["I want to see what an import would change before it does it.", "I added --dry-run. It goes through the same steps, but prints each change where it would save it.", { cmd: "cargo run -- import sample.csv --dry-run", secs: 1.2, ok: true, meta: "3 changes", out: ["would add     118 rows", "would change    7 rows", "would skip      2 rows (no id)", "nothing was saved"] }, "Good. Should it say why rows are skipped?", "It does: the two rows here have no id. The reason stands behind the count."] },
+    { at: 60 * 290, t: "Remove old feature flags", says: ["Which of our feature flags are always on by now?", "Six of nine. The other three are still switched off for some accounts.", "Remove the six.", "Removed, with the code behind them that could not run any more: 410 lines less, and nothing else changes."] },
+    { at: 60 * 460, t: "Clearer error messages", says: ["Go through our error messages. Which ones would you not understand as a user?", "Four of them name an internal function instead of the problem. For each I wrote one sentence on what went wrong and one on what to do."] },
+  ].map((s, id) => ({ ...s, id, n: s.says.filter(x => typeof x === "string").length, at: Date.now() - s.at * 6e4 }));
   const mkChat = win => {
   const C = { id: ++chatId, el: win }, mine = [];   /* mine: what to undo when the chat closes */
   let sideRoot = null;   /* the btw panel moves out to the canvas, so $ looks there too */
@@ -3954,17 +3967,19 @@
     effort: ["opens the effort picker", () => { openModels(); Object.assign(pick, { col: 1, row: EFFORT_ROW }); fillModels(); }],
     context: ["opens context", () => ctxOpen(true)],
     usage: ["opens Settings › Usage", () => window.ClerseMenu && window.ClerseMenu.open("settings", 2)],
+    resume: ["opens a Claude Code session", () => { dInput.value = "/resume "; dInput.focus(); dInput.setSelectionRange(8, 8); sugUpdate(); }],
   };
   const SLASH_PASS = ["compact", "simplify", "debug", "verify", "security-review", "deep-research", "batch", "loop", "recap", "dataviz"];   /* from the fixture init list; /cost too is sent as typed (no cost page yet) */
-  const SLASH_NA = ["login", "logout", "memory", "config", "doctor", "mcp", "permissions", "resume", "hooks", "ide", "terminal-setup", "vim", "exit"];   /* terminal-only */
+  const SLASH_NA = ["login", "logout", "memory", "config", "doctor", "mcp", "permissions", "hooks", "ide", "terminal-setup", "vim", "exit"];   /* terminal-only */
   const nat = n => ({ n, d: SLASH_NATIVE[n][0], k: "native" }), pass = n => ({ n, d: "sent to Claude", k: "pass" });
-  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "context", "usage"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
+  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "context", "usage", "resume"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
   const sugEl = document.createElement("div"); sugEl.className = "cpop csug"; sugEl.hidden = true; sugEl.setAttribute("role", "listbox"); dInput.parentNode.appendChild(sugEl);
   const sug = { kind: null, from: 0, q: "", rows: [], i: 0 };
   const sugClose = () => { sug.kind = null; hidePop(sugEl); };
   const sugQuery = () => {   /* the "@word" or leading "/word" just before the caret, or null */
     const before = dInput.value.slice(0, dInput.selectionStart);
     let m = before.match(/^\/([\w:-]*)$/); if (m) return { kind: "/", from: 0, q: m[1] };
+    m = before.match(/^\/resume +(.*)$/); if (m) return { kind: "resume", from: 0, q: m[1].trimEnd() };
     m = before.match(/(^|\s)@([^\s@]*)$/); if (m) return { kind: "@", from: before.length - m[2].length - 1, q: m[2] };
     return null;
   };
@@ -3973,28 +3988,35 @@
     if (at < 0) { el.textContent = text; return; }
     const b = document.createElement("b"); b.textContent = text.slice(at, at + q.length); el.append(text.slice(0, at), b, text.slice(at + q.length));
   };
+  const sesText = s => window.__chats.list.some(c => c.session === s.id) ? "open" : ageText(s.at);
+  let sugBar = null;
   const sugDraw = () => {
+    const at = sugEl.querySelector(".csug-list")?.scrollTop || 0; sugEl.classList.toggle("ses", sug.kind === "resume");
+    if (!sugBar) { sugBar = floatBar(sugEl, () => { if (isShut(sugEl) || !sug.rows.length) return null; const r = sugEl.getBoundingClientRect(), p = play.getBoundingClientRect(); return { x: (r.left - p.left - panX) / zoom, y: (r.top - p.top - panY) / zoom, w: r.width / zoom, h: r.height / zoom }; }, () => sugEl.querySelector(".csug-list")); sugBar.classList.add("sug"); sugBar.addEventListener("mousedown", ev => ev.preventDefault()); own.push(sugBar.off); }
+    if (!sug.rows.length) { sugEl.innerHTML = '<div class="csug-msg">No session matches</div>'; return; }
     sugEl.innerHTML = `<div class="csug-list">${sug.rows.map((r, i) => `<button type="button" role="option" data-i="${i}" class="${i === sug.i ? "on" : ""} ${r.k || ""}"><span></span><small></small></button>`).join("")}</div>`;
-    sugEl.querySelectorAll("button").forEach((b, i) => { sugHi(b.firstChild, sug.rows[i].t, sug.q); b.lastChild.textContent = sug.rows[i].d || ""; });
-    sugEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+    sugEl.querySelectorAll("button").forEach((b, i) => { sugHi(b.firstChild, sug.rows[i].t, sug.q); b.lastChild.textContent = sug.rows[i].d || ""; if (sug.rows[i].s) { b.lastChild.before(document.createElement("small")); b.children[1].textContent = sesText(sug.rows[i].s); } });
+    sugEl.firstChild.scrollTop = at; sugEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   };
   const sugUpdate = () => {
     const q = sugQuery(); if (!q) { sugClose(); return; }
     const lq = q.q.toLowerCase(), rank = s => s.toLowerCase().startsWith(lq) ? 0 : s.toLowerCase().includes(lq) ? 1 : 2;
-    const rows = (q.kind === "/" ? SLASH_ROWS.map(r => ({ ...r, key: r.n, t: "/" + r.n })) : SUG_FILES.map(f => ({ key: f, t: f, d: "", k: "" })))
+    const rows = q.kind === "resume" ? SESSIONS.filter(s => s.t.toLowerCase().includes(lq)).map(s => ({ t: s.t, d: `${s.n} messages`, s })) : (q.kind === "/" ? SLASH_ROWS.map(r => ({ ...r, key: r.n, t: "/" + r.n })) : SUG_FILES.map(f => ({ key: f, t: f, d: "", k: "" })))
       .filter(r => rank(r.key) < 2).sort((a, b) => rank(a.key) - rank(b.key));   /* stable sort: prefix matches first, list order kept */
-    if (!rows.length) { sugClose(); return; }
-    const was = sug.kind; Object.assign(sug, { kind: q.kind, from: q.from, q: q.q, rows, i: was === q.kind ? Math.min(sug.i, rows.length - 1) : 0 }); sugDraw();
+    if (!rows.length && q.kind !== "resume") { sugClose(); return; }
+    const was = sug.kind; Object.assign(sug, { kind: q.kind, from: q.from, q: q.q, rows, i: was === q.kind ? Math.max(0, Math.min(sug.i, rows.length - 1)) : 0 }); sugDraw();
     if (isShut(sugEl)) { closePops(); showPop(sugEl); }
   };
   const slashRun = text => {   /* a Clerse shortcut or terminal-only command typed in full; false = send it to Claude as typed */
+    if (/^\/resume\s+\S/.test(text)) { dInput.focus(); dInput.setSelectionRange(text.length, text.length); sugUpdate(); return true; }
     const m = text.trim().match(/^\/([\w:-]+)$/); if (!m) return false;
-    if (SLASH_NATIVE[m[1]]) { dInput.value = ""; grow(); sugClose(); SLASH_NATIVE[m[1]][1](); return true; }
+    if (SLASH_NATIVE[m[1]]) { dInput.value = ""; grow(); if (m[1] !== "resume") sugClose(); SLASH_NATIVE[m[1]][1](); return true; }
     if (SLASH_NA.includes(m[1])) { const t = `/${m[1]} is not supported in Clerse (it only works in the terminal)`; sug.kind = null; sugEl.innerHTML = '<div class="csug-msg"></div>'; sugEl.firstChild.textContent = t; if (isShut(sugEl)) showPop(sugEl); say(t); return true; }   /* the message stays in the list box until you type or leave */
     return false;
   };
   const sugPick = i => {
     const r = sug.rows[i]; if (!r) return;
+    if (r.s) { dInput.value = ""; grow(); sugClose(); resumeSession(r.s); return; }
     if (sug.kind === "@") { const v = dInput.value, end = dInput.selectionStart, ins = "@" + r.t + " "; dInput.value = v.slice(0, sug.from) + ins + v.slice(end); dInput.setSelectionRange(sug.from + ins.length, sug.from + ins.length); sugClose(); grow(); return; }
     if (slashRun(r.t)) return;
     dInput.value = r.t + " " + dInput.value.slice(dInput.selectionStart); dInput.setSelectionRange(r.t.length + 1, r.t.length + 1); sugClose(); grow();   /* sent to Claude: Enter sends it as typed */
@@ -4007,7 +4029,7 @@
   dInput.addEventListener("keydown", ev => {   /* before the box's own keys: while the list is open it owns arrows, Enter, Tab, Esc */
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && isShut(sugEl) && slashRun(dInput.value)) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
     if (isShut(sugEl) || !sug.kind) return;
-    const n = sug.rows.length;
+    const n = sug.rows.length || 1;
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { sug.i = (sug.i + (ev.key === "ArrowDown" ? 1 : n - 1)) % n; sugDraw(); }
     else if ((ev.key === "Enter" && !ev.shiftKey) || ev.key === "Tab") sugPick(sug.i);
     else if (ev.key === "Escape") sugClose();
@@ -4034,7 +4056,7 @@
   });
   let sentOn = acctOf(modelName.textContent);   /* the account the last message went to */
   const hist = Object.assign([], { at: -1, draft: "" });   // sent messages, oldest first
-  $("demo-send").addEventListener("click", () => { if (nx("stop") && working()) stopTurn(); else if (win.classList.contains("agstop")) say(`stopped ${agsStop()} agents`); else send(dInput.value); });
+  $("demo-send").addEventListener("click", () => { if (nx("stop") && working()) stopTurn(); else if (win.classList.contains("agstop")) say(`stopped ${agsStop()} agents`); else if (!slashRun(dInput.value)) send(dInput.value); });
   docOn("keydown", ev => {   // ctrl+c stops the running turn (the app's key), unless text is selected (then it copies)
     const t = ev.target, inSel = t.matches?.("textarea, input") && t.selectionStart !== t.selectionEnd;
     if (!(ev.ctrlKey && ev.key.toLowerCase() === "c") || !nx("stop") || String(getSelection()) || inSel) return;
@@ -4816,7 +4838,7 @@
   const demoReset = keep => {   /* keep: /clear, the same window empties in place (no move, no resize); its Views stay */
     agClear(main); shClear(main);
     main.halt(); closePanel(true);
-    if (keep) { forksHome(dMsgs); detachBranches(); } else clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?"; grow();
+    if (keep) { forksHome(dMsgs); detachBranches(); } else clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; C.session = null; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?"; grow();
     if (!keep) { vws.slice().forEach(vwDrop); vwGone.slice().forEach(vwDrop); vw = null; side.saved = []; }   // every View, closed ones too
     if (keep) { place(); say("chat cleared: your next message starts a fresh session"); } else { home(); say("ready: everything reset"); }
   };
@@ -5658,6 +5680,13 @@
     await new Promise(r => setTimeout(r, 80)); C.setMeta && C.setMeta("Clock algorithm", "How a second-chance clock picks its victim page, and whether the daemon's resume cache needs one.");
   };
 
+  C.resume = async s => {   /* a Claude Code session in this new chat: its messages, then where it goes on */
+    C.session = s.id; win.classList.remove("empty"); dHello.remove(); dInput.placeholder = "Reply, or press / for commands"; C.setMeta(s.t); demo.fast = true; demo.phase = "script";
+    try { let mine = true; for (const x of s.says) { if (typeof x !== "string") await runCmd(x); else { mine ? main.newAsk(x) : main.newSay(x); mine = !mine; } } }
+    catch (e) { if (e !== "reset") throw e; return; } finally { demo.fast = false; }
+    demo.phase = "idle"; setStatus("just now", s.at); main.news("Resumed from Claude Code"); main.ctxMeter(); toEnd(true); say(`resumed: ${s.t}`);
+  };
+
   /* ---- Subagents (fake data). Every window (the chat, each branch) has its own list, P.ags; its chip, the left list and its agents window all draw from it.
      An agent: { name, task, steps [what, what it is doing now], run, res, ans, s: run | stuck | perm | done, at: the step it is on, calls: tools used, mins, tk: seconds it has run, w: its window }.
      run = what it does, a list per step, played by agRun in the agent's own pane of the turn engine, so its messages ARE its run and grow also while the window is closed:
@@ -6059,6 +6088,7 @@
     C.input.focus({ preventScroll: true }); sayG(`chat ${chats.length}: a new chat with a section of its own`);
     return C;
   };
+  const resumeSession = s => { const C = [...chats, ...closed].find(c => c.session === s.id); if (!C) newChat().resume(s); else if (closed.includes(C)) reopenChat(C); else { select(C); fitChat(C, true); C.input.focus({ preventScroll: true }); } };   /* a session that has a chat already is not opened twice */
   const resetAll = () => {
     gen++; UNDO.clear(); cancelAnimationFrame(zoomAnim); zoom = ZOOM_HOME; panX = panY = 0; applyCam(); play.classList.remove("focus-stage");
     chats.splice(0).forEach(c => c.destroy()); closed.splice(0).forEach(c => c.destroy()); syncOff(); cur = null; window.__wsBranches = []; parked.length = 0;
@@ -6551,6 +6581,12 @@
   .play .tnews { align-self: stretch; display: flex; align-items: center; gap: 10px; min-height: 24px; color: #8D8A85; font: 13px var(--win-ui, var(--ui)); } .play .tnews > span { min-width: 0; overflow-wrap: anywhere; } .play .tnews em { margin-left: auto; font-style: normal; white-space: nowrap; }
   .play .tnews .sh-q { margin: 0 -8px 0 auto; color: #E0A08C; font-family: inherit; }
   @media (prefers-reduced-motion: reduce) { .cwin-ctl button.agchip.run i, .play .ag-mk.run::before { animation: none; } }
+
+  /* ---- /resume: the sessions in the "/" list ---- */
+  .cpop.csug.ses { width: 480px; }
+  .cpop.csug.ses button span { flex: 1; min-width: 0; font: 13px var(--win-ui, var(--ui)); }
+  .cpop.csug.ses button small { flex: none; margin: 0; width: 74px; text-align: right; } .cpop.csug.ses button small + small { width: 76px; }
+  .play .cwsb.sug { z-index: 6; }
   .cm-keyshost .cm-keys .kg { grid-template-rows: repeat(5, auto); }   /* canvas keys sheet: Claude asks has 5 rows, keep it one column */
   .cm-keyshost .cm-keys .kk { width: 104px; }   /* "y a n d" is 4 keys wide */
 </style>
