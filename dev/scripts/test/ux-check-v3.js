@@ -1,4 +1,4 @@
-/* What v2 shows since the app's v0.2.0 and the ux version does not. ux-check.js runs this when the page it checks is v2. */
+/* What v3 shows and the ux version does not: the app's v0.2.0, and drawings in the chat. ux-check.js runs this when the page it checks is v3. */
 module.exports = async page => {
   const out = [], add = (name, ok, got) => out.push({ name, ok: !!ok, got: JSON.stringify(got) }), wait = ms => page.waitForTimeout(ms);
   const here = (f, a) => page.evaluate(([s, a]) => { const el = window.__chats.cur.el, q = x => [...el.querySelectorAll(x)]; return new Function("el", "q", "a", "return (" + s + ")(el, q, a)")(el, q, a); }, [f.toString(), a]);
@@ -58,5 +58,17 @@ module.exports = async page => {
 
   /* the chat used last */
   const names = await page.evaluate(() => { const L = window.__chats.list; window.__chats.select(L[1]); return L.map(c => c.titleEl.textContent.trim()); }); await reload(); const now = await page.evaluate(() => window.__chats.cur.titleEl.textContent.trim()); add("a reload opens with the chat used last", names.length > 1 && now === names[1], [names, now]);
+
+  /* drawings: they have a canvas of their own, the second in the Hub */
+  const row = page.locator(".cm-tr").nth(1); await page.evaluate(() => window.ClerseMenu.open("home")); await wait(500); const rowName = await row.textContent(); for (let i = 0; i < 3 && await page.evaluate(() => document.querySelector(".clf").dataset.ws) !== "drawings"; i++) { await row.click().catch(() => {}); await wait(700); }
+  await until(() => last(".gx-try button").then(t => t !== null)); await wait(600); add("the second canvas is the one for drawings, with three to try", /^drawings/.test(rowName) && (await all(".gx-try button")).length === 3, [rowName, await all(".gx-try button")]);
+  const figs = () => page.evaluate(() => [...document.querySelectorAll(".gx")].map(g => ({ at: g.closest(".tview") ? "card" : "chat", w: g.offsetWidth, parts: g.querySelectorAll("svg > :not(defs)").length, words: [...g.querySelectorAll("text")].map(t => t.textContent).join(" ") }))), fig = async () => (await figs()).at(-1) || {};
+  const WORDS = [/^Insert 5 .*BST after inserting 5/, /^Full adder .*Truth table/, /^RC low-pass filter .*Gain/];
+  for (let i = 0; i < 3; i++) { const name = (await all(".gx-try button"))[i]; await here((el, q, i) => q(".gx-try button")[i].click(), i); await until(async () => (await figs()).length === i + 1); await wait(500); const early = (await fig()).parts, busy = await here(el => el.classList.contains("busy")); await idle(); const f = await fig(); add(`it draws, part by part: ${name}`, busy && early < f.parts && f.parts > 60 && WORDS[i].test(f.words), [early, f.parts, f.words]); }
+  await click(".gx-btw"); await wait(300); await page.locator("#side-gx button", { hasText: "high-pass" }).click(); const high = await until(async () => /^RC high-pass/.test((await fig()).words), 6000); await until(() => page.evaluate(() => !document.getElementById("side-acts").hidden)); await key("Escape"); await wait(300); await blur(); await key("u"); const low = await until(async () => /^RC low-pass/.test((await fig()).words), 4000); add("btw changes a drawing in place, u takes it back", high && low, [high, low]);
+  const from = await page.locator(".gx-slot .gx").last().boundingBox(), size = page.viewportSize(); await page.mouse.move(from.x + 40, from.y + 14); await page.mouse.down(); await page.mouse.move(from.x + 90, from.y + 40, { steps: 4 }); await page.mouse.move(size.width - 150, size.height * 0.3, { steps: 12 }); await wait(300); await page.mouse.up(); await wait(800); const out1 = await fig(), views = await page.evaluate(() => document.querySelectorAll(".tview").length);
+  await page.evaluate(() => [...document.querySelectorAll(".tview")].pop()?.querySelector(".tv-x").click()); await wait(600); const back = (await figs()).filter(f => f.at === "chat").length; add("a drawing drags out as a card; closing the card puts it back in the chat", (await figs()).length === 3 && views === 1 && back === 3, [out1, views, back]);
+  await send("Draw a full adder with logic gates."); await until(async () => (await figs()).length === 4); await wait(300); await key("Control+c"); await wait(2500); const cut = (await fig()).parts; await wait(800); add("stop ends a drawing half-way, and it stays", !(await here(el => el.classList.contains("busy"))) && cut < 100 && (await fig()).parts === cut, cut);
+  await here((el, q) => { window.__chats.cur.stat("a line", true); }); await wait(300); const gap = await here((el, q) => q(".cstat")[0].getBoundingClientRect().top - q(".gx-try button")[0].getBoundingClientRect().bottom); add("the line above the text box leaves the draw buttons free", gap >= 0, gap);
   return out;
 };
