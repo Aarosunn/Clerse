@@ -2,7 +2,8 @@ use super::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::canvas::camera::{ZOOM_HOME, home_size, start_camera};
+use crate::canvas::camera::{ZOOM_HOME, start_camera};
+use crate::canvas::layout::NEW_CHAT;
 
 #[gpui::test]
 fn a_replayed_turn_keeps_the_full_composer_on_its_window(cx: &mut TestAppContext) {
@@ -170,7 +171,7 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
         assert_eq!(t.composer_win, Some(crate::derive::EMPTY_WIN));
         assert_eq!(t.input.read(cx).text().to_string(), "hello");
         let win = t.scene.windows.iter().find(|w| w.id == EMPTY_WIN).unwrap();
-        let (hw, hh) = home_size(c);
+        let (hw, hh) = NEW_CHAT;
         assert_eq!((win.rect.w, win.rect.h), (hw, hh));
         assert_eq!(t.target_camera().zoom, ZOOM_HOME);
         let (start, _) = start_camera(win.rect, c, None);
@@ -241,15 +242,12 @@ fn an_empty_project_starts_whole_and_stays_so_through_resizes_and_the_first_mess
     for layout_first in [false, true] {
         let (wb, cx) = empty_project(cx, (896., 561.), layout_first);
         let (chat, zoom) = at_the_start(&wb, cx);
-        assert_eq!((chat.w, chat.h), (860., 720.));
-        assert!((zoom - 0.548).abs() < 1e-3, "{zoom}");
-        for ((w, h), want) in [
-            ((1900., 1130.), (900., ZOOM_HOME)),
-            ((896., 561.), (720., zoom)),
-        ] {
+        assert_eq!((chat.w, chat.h), NEW_CHAT);
+        assert!((zoom - 0.447).abs() < 1e-3, "{zoom}");
+        for ((w, h), want) in [((1900., 1130.), ZOOM_HOME), ((896., 561.), zoom)] {
             cx.simulate_resize(gpui::size(px(w), px(h)));
             let (chat, zoom) = at_the_start(&wb, cx);
-            assert_eq!((chat.w, chat.h, zoom), (860., want.0, want.1));
+            assert_eq!(((chat.w, chat.h), zoom), (NEW_CHAT, want));
         }
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
@@ -289,7 +287,7 @@ fn a_chat_added_in_a_small_window_is_seen_whole(cx: &mut TestAppContext) {
     });
     draw(cx);
     let chat = rect_of(&wb, cx, 10);
-    assert_eq!((chat.w, chat.h), (860., 720.));
+    assert_eq!((chat.w, chat.h), NEW_CHAT);
     let shown = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
         draw(cx);
         wb.read_with(cx, |t, _| {

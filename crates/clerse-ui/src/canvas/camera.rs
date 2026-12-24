@@ -155,10 +155,6 @@ const HOME_BOTTOM: f32 = 78.;
 const HEAD_ROOM: f32 = HOME_TOP - CRUMB_DEPTH / ZOOM_HOME;
 const FOOT_ROOM: f32 = HOME_BOTTOM - BAR_DEPTH / ZOOM_HOME;
 
-pub fn home_size(c: Rect) -> (f32, f32) {
-    crate::canvas::layout::new_chat_size(c.h / ZOOM_HOME - HOME_TOP - HOME_BOTTOM)
-}
-
 fn between_bars(c: Rect) -> f32 {
     c.h - CRUMB_DEPTH - BAR_DEPTH
 }
@@ -574,8 +570,8 @@ mod tests {
         assert!(!kp.active());
     }
 
-    fn new_chat(c: Rect) -> Rect {
-        let (w, h) = home_size(c);
+    fn new_chat() -> Rect {
+        let (w, h) = crate::canvas::layout::NEW_CHAT;
         Rect {
             x: 382.,
             y: 124.,
@@ -597,22 +593,19 @@ mod tests {
         assert_eq!(reveal(chat, pan, zoom, c, false), (0., 0.));
     }
 
-    const WINDOWS: [(f32, f32, f32, f32); 6] = [
-        (896., 561., 720., 0.548),
-        (896., 1136., 900., 0.854),
-        (1600., 1000., 884.4, 0.9),
-        (1900., 1130., 900., 0.9),
-        (760., 552., 720., 0.537),
-        (640., 400., 720., 0.346),
+    const WINDOWS: [(f32, f32, f32); 6] = [
+        (896., 561., 0.447),
+        (896., 1136., 0.854),
+        (1600., 1000., 0.886),
+        (1900., 1130., 0.9),
+        (760., 552., 0.438),
+        (640., 400., 0.282),
     ];
 
     #[test]
     fn a_new_chat_is_seen_whole_at_the_start_in_every_window() {
-        for (w, h, chat_h, want) in WINDOWS {
-            let c = canvas_of(w, h);
-            let chat = new_chat(c);
-            assert_eq!(chat.w, 860.);
-            assert!((chat.h - chat_h).abs() < 0.1, "{w}x{h}: {}", chat.h);
+        for (w, h, want) in WINDOWS {
+            let (c, chat) = (canvas_of(w, h), new_chat());
             let cam = start_camera(chat, c, None);
             assert!((cam.1 - want).abs() < 1e-3, "{w}x{h}: {}", cam.1);
             sees_new_chat(chat, cam, c);
@@ -623,20 +616,12 @@ mod tests {
     fn the_start_follows_the_window_to_another_size_and_back() {
         for (w, h, ..) in WINDOWS {
             let (large, small) = (canvas_of(1900., 1130.), canvas_of(w, h));
-            for resizes_the_chat in [true, false] {
-                let mut f = Follow::default();
-                let chat = new_chat(large);
-                let first = f.start(chat, large, None);
-                let there = if resizes_the_chat {
-                    new_chat(small)
-                } else {
-                    chat
-                };
-                let cam = f.resized(first, Some(there), large, small);
-                assert_eq!(cam, start_camera(there, small, None));
-                sees_new_chat(there, cam, small);
-                assert_eq!(f.resized(cam, Some(chat), small, large), first);
-            }
+            let (mut f, chat) = (Follow::default(), new_chat());
+            let first = f.start(chat, large, None);
+            let cam = f.resized(first, Some(chat), large, small);
+            assert_eq!(cam, start_camera(chat, small, None));
+            sees_new_chat(chat, cam, small);
+            assert_eq!(f.resized(cam, Some(chat), small, large), first);
         }
     }
 
@@ -644,7 +629,7 @@ mod tests {
     fn a_start_that_was_panned_away_is_not_brought_back() {
         let (large, small) = (canvas_of(1900., 1130.), canvas_of(896., 561.));
         let mut f = Follow::default();
-        let chat = new_chat(large);
+        let chat = new_chat();
         let ((x, y), zoom) = f.start(chat, large, None);
         let moved = ((x + 400., y), zoom);
         assert_eq!(
@@ -657,14 +642,14 @@ mod tests {
     fn a_chat_added_at_a_held_zoom_keeps_it_while_it_is_seen_whole() {
         let zoom = |w: f32, h: f32, held: f32| {
             let c = canvas_of(w, h);
-            start_camera(new_chat(c), c, Some(held)).1
+            start_camera(new_chat(), c, Some(held)).1
         };
         assert_eq!(zoom(1600., 1000., 0.8), 0.8);
-        assert_eq!(zoom(1600., 1000., 1.), 1.);
-        assert_eq!(zoom(1600., 1000., 1.5), ZOOM_HOME);
+        assert_eq!(zoom(1900., 1130., 1.), 1.);
+        assert_eq!(zoom(1900., 1130., 1.5), ZOOM_HOME);
         assert_eq!(zoom(1900., 1130., 0.5), ZOOM_HOME);
         let room = zoom(896., 561., 0.9);
-        assert!((room - 0.548).abs() < 1e-3, "{room}");
+        assert!((room - 0.447).abs() < 1e-3, "{room}");
         assert_eq!(zoom(896., 561., room), room);
         assert_eq!(zoom(896., 561., 0.3), room);
         assert_eq!(zoom(896., 1136., 0.75), 0.75);
@@ -673,7 +658,7 @@ mod tests {
     #[test]
     fn a_saved_camera_that_shows_the_section_whole_is_kept() {
         let c = canvas_of(896., 561.);
-        let chat = new_chat(c);
+        let chat = new_chat();
         let start = start_camera(chat, c, None);
         assert!(start.1 > cam_fit(chat_fit_box(chat), c).1);
         assert_eq!(opened_camera(Some(start), Some(chat), c), Some(start));
@@ -881,16 +866,6 @@ mod tests {
         assert!((pan.0 + (MAIN.x + MAIN.w / 2.) * k - (C.x + C.w / 2.)).abs() < 1e-3);
         sees_new_chat(MAIN, (pan, zoom), C);
         assert_eq!(f.step(t, (pan.0 - 300., pan.1), 1., C, true), None);
-    }
-
-    #[test]
-    fn home_chat_numbers() {
-        let (w, h) = home_size(C);
-        assert_eq!(w, 860.);
-        assert!((h - (976. / 0.9 - 200.)).abs() < 1e-3);
-        assert_eq!(home_size(Rect { h: 600., ..C }), (860., 720.));
-        let (_, h) = home_size(C);
-        assert!((HOME_TOP + h - (C.h / ZOOM_HOME - 78.)).abs() < 1e-2);
     }
 
     #[test]

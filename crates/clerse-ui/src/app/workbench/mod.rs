@@ -315,7 +315,6 @@ impl Workbench {
             expanded: None,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
-        this.measure_new_chat(window);
         this.refresh(cx);
         this
     }
@@ -635,7 +634,6 @@ impl Render for Workbench {
         let started = (self.live_ref().is_some_and(|l| l.stats.is_some())
             || self.fixture_stats.is_some())
         .then(std::time::Instant::now);
-        self.measure_new_chat(window);
         self.refresh(cx);
         if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
             self.follow_model(window, cx);
