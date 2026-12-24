@@ -4,7 +4,7 @@
 .gx svg text { white-space: pre; letter-spacing: 0; user-select: none; }
 .gx-slot { width: 100%; min-width: 0; }
 .gx-slot[hidden] { display: none; }
-.gx-no { margin: 0; color: #8D8A85; font: 13px/1.5 Geist, system-ui, sans-serif; }
+.gx-no { width: 100%; margin: 0; color: #8D8A85; font: 13px/1.5 Geist, system-ui, sans-serif; }
 .gx-slot .gx { cursor: grab; touch-action: none; }
 .gx-slot .gx.wait { cursor: default; }
 .gx-slot .gx::after { content: ""; position: absolute; inset: -6px; border-radius: 16px; border: 1px solid #5C5652; opacity: 0; transition: opacity .15s; pointer-events: none; }
