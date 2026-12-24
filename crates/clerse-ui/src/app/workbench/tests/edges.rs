@@ -150,8 +150,12 @@ fn sweep(
                 Side::Bottom => from + point(px(0.), out),
             };
             look_at(wb, cx, edge, zoom);
-            if bar_shows {
-                scrolls(cx, (i % 2) as f32);
+            match bar_shows {
+                true => scrolls(cx, (i % 2) as f32),
+                false => {
+                    (cx.executor()).advance_clock(std::time::Duration::from_secs(2));
+                    draw(cx);
+                }
             }
             does(wb, cx, id, at)
         })

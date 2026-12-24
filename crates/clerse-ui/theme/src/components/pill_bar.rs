@@ -350,6 +350,7 @@ impl Scrolls {
         let view = window.current_view();
         let pill = self.pill.clone();
         let bar = drawn.pages.clone().or_else(|| drawn.thumb.clone());
+        let outside = drawn.pages.is_none();
         window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture {
                 return;
@@ -358,7 +359,11 @@ impl Scrolls {
             let (hovered, near) = (on(&bar), on(&over));
             let bar = &mut pill.0.borrow_mut().bar;
             if (bar.hovered, bar.near) != (hovered, near) {
+                let left = bar.near && !near;
                 bar.set_near(near, now_ms());
+                if left && outside {
+                    bar.wake(now_ms());
+                }
                 bar.set_hovered(hovered, now_ms());
                 cx.notify(view);
             }

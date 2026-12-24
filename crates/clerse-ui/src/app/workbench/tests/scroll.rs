@@ -218,6 +218,23 @@ fn a_wide_file_scrolls_sideways_and_what_wraps_has_no_bar(cx: &mut TestAppContex
         assert_eq!(bar.is_some(), wide);
         let Some(bar) = bar else { continue };
         let at = over(&wb, 1, cx);
+        let shows = |cx: &mut VisualTestContext| {
+            wb.read_with(cx, |t, cx| t.windows[&1].read(cx).shown_thumbs().count()) > 0
+        };
+        let none = gpui::Modifiers::default();
+        cx.simulate_mouse_move(point(px(2.), px(2.)), None, none);
+        advance_chats(cx, 2.);
+        assert!(!shows(cx), "nobody is there: no bar");
+        cx.simulate_mouse_move(at, None, none);
+        draw(cx);
+        assert!(shows(cx), "the pointer over the file shows it");
+        advance_chats(cx, 3.);
+        assert!(shows(cx), "as long as it is there");
+        cx.simulate_mouse_move(point(px(2.), px(2.)), None, none);
+        advance_chats(cx, 0.5);
+        assert!(shows(cx), "time to reach the bar below the edge");
+        advance_chats(cx, 2.);
+        assert!(!shows(cx), "then it goes");
         let y = chat_offset(&wb, 1, cx);
         cx.simulate_event(notch(at, point(-1., 0.)));
         assert!(cx.debug_bounds("cwsb-h-1-thumb").unwrap().left() > bar.left());

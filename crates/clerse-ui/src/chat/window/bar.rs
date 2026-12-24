@@ -30,7 +30,7 @@ impl ThreadWindow {
                 me.update(cx, |t, _| t.user_scrolled(up)).ok();
             });
         let across = matches!(self.win.body, Body::Code { .. })
-            .then(|| bar("cwsb-h", ScrollAxis::Horizontal, &self.bars.across));
+            .then(|| bar("cwsb-h", ScrollAxis::Horizontal, &self.bars.across).shown_over());
         [Some(down), across]
     }
 
