@@ -7,6 +7,8 @@ The Clerse Artifact (preview + deck) lives in `docs/artifact/` and at
 https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes it.
 
 ## Inbox
+- `[to: main]` 2026-12-23, queued by the owner: **artifact batch A** in `docs/plans/v030-batches.md`, to be built with subagents. Four items:
+  Views display and edit; `/resume`; `/remote-control`; no orange box when a View card is dragged to free space. Not Bash rows, not batch B.
 
 ## Queued batch (sent to the Clerse chat 2026-12-21; remove an item when it is done)
 7. **Subagents design, what is left** (the design itself is in `ux` since 2026-12-21): the message box to an agent, once it is
