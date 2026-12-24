@@ -128,7 +128,7 @@ pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool)
     let pictures = match glide {
         Some((from, to)) => {
             let mut size = quantize_zoom(from).max(quantize_zoom(to));
-            while size / 2. > drawn - 0.001 {
+            while size / 2. > drawn + 0.001 {
                 size /= 2.;
             }
             size
@@ -974,6 +974,10 @@ mod tests {
             for ends in [(0.2, 1.), (1., 0.2)] {
                 let by = picture_zoom(drawn, Some(ends), false);
                 assert!((0.999..2.01).contains(&by), "{pct}%: {by}");
+                assert!(
+                    by != 1. || drawn == 1.,
+                    "{pct}% on the way: laid out as at rest"
+                );
                 let halvings = (drawn * by).log2();
                 near(halvings, halvings.round());
             }
