@@ -61,7 +61,10 @@ by `dev/scripts/tools/perf-gate.sh`):
   rounded each text its own way: at scale 1.5 letters were up to 4.6 px from their place, and jumped by up to 3.8.
 - `src/style.rs` (`border_room`, `line_height_in_pixels`), `src/elements/text.rs` (`whole_at_default_rem`): at another rem
   size than 16 px, the room of a border, a line height and the width of a text are those at 16 px in proportion, not whole
-  pixels again. Else what is below or beside them moves against the rest in a zoom. At 16 px nothing changes.
+  pixels again. Else what is below or beside them moves against the rest in a zoom.
+  At 16 px one thing differs from 0.2.2: a text as wide as whole pixels has just those, where 0.2.2 took the error of `f32`
+  (0.00002 px) for one more; so a few labels stand 1 px further left. With 0.2.2's rule at 16 px alone they would hop by that
+  pixel whenever a zoom starts from 100% or ends there.
 - `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
   run by run: copied as a block, then moved, cut and faded where they are. Renderers read `scene.drawn` where they read `scene` before

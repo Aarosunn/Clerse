@@ -365,9 +365,10 @@ impl Cut {
 
 /// The room for a line this `wide`: rounded up to whole pixels at the default rem size, and in
 /// proportion to it at others. Whole at each size, what stands beside it would shake in a zoom.
+/// Under 1/1024 px over a whole one is the error of `f32`, which differs from size to size.
 fn whole_at_default_rem(wide: Pixels, rem_size: Pixels) -> Pixels {
     let pixel = rem_size / DEFAULT_REM_SIZE;
-    let whole = px((wide.0 / pixel - 1. / 64.).ceil() * pixel);
+    let whole = px((wide.0 / pixel - 1. / 1024.).ceil() * pixel);
     if whole >= wide { whole } else { wide + px(pixel / 64.) }
 }
 
