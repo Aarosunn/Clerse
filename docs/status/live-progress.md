@@ -1,7 +1,7 @@
 # Side-chat inbox
 
 Side chats add lines here tagged `[to: main]`; main removes a line when it is handled. Open questions for the owner go to
-`docs/status/UNSETTLED.md`, not here.
+part 1 of `docs/status/v030-list.md`, not here.
 
 The Clerse Artifact (preview + deck) lives in `docs/artifact/` and at
 https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes it.
@@ -10,7 +10,7 @@ https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G. Only the main chat publishes 
 
 ## Queued batch (sent to the Clerse chat 2026-12-21; remove an item when it is done)
 7. **Subagents design, what is left** (the design itself is in `ux` since 2026-12-21): the message box to an agent, once it is
-   known how a message reaches a running agent. The rest is in the app (row P5 of the v0.2.0 run).
+   known how a message reaches a running agent. The rest is in the app since v0.2.0.
 22. **Branches share the project's files**: two branches that both edit code can collide (noted with the owner, 2026-12-21; later).
 
 ## Owner's review of `ux` and the Feature map (remove a line when the owner has checked it)
