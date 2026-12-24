@@ -1,0 +1,57 @@
+# Developing Clerse
+
+Rust stable, `cargo`, and for the tests [`cargo nextest`](https://nexte.st). With [`just`](https://github.com/casey/just) the root `justfile` has short names for everything here; `just` alone lists them.
+
+## Build and run
+
+```sh
+cargo build && .target/debug/clerse    # or: just run
+```
+
+`cargo run -p clerse-ui` alone does not build the daemon.
+
+## Without spending quota
+
+Stand-in CLIs replay recorded or scripted output: `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`. The normal tests use only these.
+
+```sh
+cargo build
+CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 .target/debug/clerse
+```
+
+These variables only reach a daemon that the window starts. If one is already running, stop it (`pkill -x clerse-daemon`) before you switch between fake and real. To leave your own data alone, also set `CLERSE_SOCKET` and `CLERSE_DATA_DIR`.
+
+## Checks
+
+- `just check`: `cargo fmt --check`, clippy with and without the `replay` feature, all tests, doc tests, and gpui's own tests.
+- `just e2e`: the real window against the fake CLI, without a screen.
+- `just rows <out-dir>` and `just long <name> <out-dir>`: click-through passes and longer runs.
+- `just perf <out.json>` and `just gate`: measuring, and a check that drawing does not cost more work than before.
+
+`dev/scripts/real/` runs the real CLI and spends quota. Read [`CLAUDE.md`](../CLAUDE.md) (Hard rules) first.
+
+## How the CLIs are run
+
+- Claude: `claude -p` with stream-json input and output; a branch is `--resume … --fork-session`. Codex: `codex app-server`. Antigravity: `agy acp`. Details: [DRIVERS.md](spec/DRIVERS.md).
+- Clerse never passes `--dangerously-skip-permissions`. Bypass, which only the user can pick, is `--permission-mode bypassPermissions`; for Codex it is the sandbox `danger-full-access` with approval `never`.
+- Variables that carry or pick another login (API keys, `ANTHROPIC_CUSTOM_HEADERS` and the like) are removed from the environment of a CLI.
+- Each `claude` process is labelled `CLAUDE_CODE_ENTRYPOINT=clerse` (override: `CLERSE_CLAUDE_ENTRYPOINT`), never `cli`. Plain `claude -p` reports `sdk-cli`, which in our measurement used the 5-hour limit about 2.5x faster than the interactive CLI for the same work. Anthropic has published nothing on this, and it may change.
+- Claude Code's own transcript files are a disposable resume cache. The SQLite graph is the source of truth.
+- The window talks to the daemon only through the socket protocol in [PROTOCOL.md](spec/PROTOCOL.md), so it can be replaced.
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O. |
+| `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
+| `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
+| `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |
+| `crates/vendor/gpui`, `crates/vendor/taffy` | gpui 0.2.2 and its layout engine taffy 0.9.0 with a few patches, listed in the `CLERSE.md` of each. |
+| `dev/clerse-tape` | Record and replay of the daemon socket. The window links it only with `--features replay` (`just replay <tape>`). |
+| `dev/fixtures/` | Sanitised recordings of the real CLIs (`claude/`, `codex/`, `agy/`) and of the daemon socket (`tapes/`), used by the tests. |
+| `dev/scripts/` | `test/`, `tools/` (screenshots, measuring), `real/` (spends quota). Each script's header says how to run it. |
+| `dev/packaging/` | Arch package: `PKGBUILD`, desktop entry, icon. |
+| `docs/artifact/` | Clickable HTML prototype of every screen; the design source the app is ported from. |
+| `docs/spec/` | [SPEC.md](spec/SPEC.md) (decisions, architecture, how the app works), [PROTOCOL.md](spec/PROTOCOL.md), [DRIVERS.md](spec/DRIVERS.md), [DECISIONS.md](spec/DECISIONS.md). |
+| `docs/media/` | The pictures of the README. |
