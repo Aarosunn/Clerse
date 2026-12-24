@@ -2158,7 +2158,7 @@
     e.preventDefault(); cancelAnimationFrame(zoomAnim);
     const r = play.getBoundingClientRect(); setZoom(zoom * Math.exp(-e.deltaY * 0.003), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
-  window.addEventListener("resize", () => { refillAll(); applyCam(); placeAll(); });
+  window.addEventListener("resize", () => { startAgain(); refillAll(); applyCam(); placeAll(); });
   /* UX: keyboard pan. Shift+H/J/K/L moves the view a quarter screen left/down/up/right and glides; held keys keep going, faster.
      Space held + drag pans with the mouse. Both only on the canvas, never while typing in a field. */
   let spaceHeld = false, kpAnim = 0; const kpGoal = { x: 0, y: 0 };
@@ -2332,7 +2332,7 @@
   let fullFrom = 0;   /* while the camera glides to it the box waits at its end place */
   const fullBox = (z, px, py) => { const top = 37 + 26 * z; return { x: (8 - px) / z, y: (top - py) / z, w: (play.clientWidth - 16) / z, h: (play.clientHeight - top - 62) / z }; };
   const refill = () => { if (!box.before || performance.now() < fullFrom) return; Object.assign(box, fullBox(zoom, panX, panY)); place(); };
-  const homeSize = () => { const W = play.clientWidth / ZOOM_HOME, H = play.clientHeight / ZOOM_HOME; return { w: Math.min(860, W - 140), h: Math.min(900, H - 200) }; };   /* a new chat's size, measured at the home zoom so it does not grow when zoomed out; also what a double-click on an edge puts back */
+  const homeSize = () => ({ w: 860, h: clampN(play.clientHeight / ZOOM_HOME - 200, 720, 900) });   /* a new chat's size, never flat: in a small window the camera zooms out instead (startCam); also what a double-click on an edge puts back */
   const home = () => { const v = view(), s = homeSize(); box.w = s.w; box.h = s.h; /* the standard view: canvas margin round it, reaching down to just above the bottom bar */ box.x = v.x + (v.w - box.w) / 2; box.y = v.y + 122; box.before = null; win.classList.remove("min", "maxed");  place(); };
   // Dragging: by the tab row to move, by an edge to resize.
   const drag = (el, start, move, end) => el.addEventListener("pointerdown", ev => {
@@ -4645,7 +4645,7 @@
     main.halt(); closePanel(true);
     if (keep) { forksHome(dMsgs); detachBranches(); } else clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?"; grow();
     if (!keep) { vws.slice().forEach(vwDrop); vwGone.slice().forEach(vwDrop); vw = null; side.saved = []; }   // every View, closed ones too
-    if (keep) { place(); say("chat cleared: your next message starts a fresh session"); } else { home(); say("ready: everything reset"); }
+    if (keep) { place(); say("chat cleared: your next message starts a fresh session"); } else { home(); if (cur === C) startAt(C); say("ready: everything reset"); }
   };
   const clearSoft = () => {   /* /clear: messages fade and lift away and each branch line pulls back into its branch (the branches stay, detached), then the empty chat fades in; Views stay */
     if (reduced) { demoReset(true); return; }
@@ -5719,7 +5719,7 @@
     branches.splice(0).forEach(b => { b.pane.destroy(); b.el.remove(); b.path.remove(); });
     [tp && tp.el, tf && tf.el, sideQ, lib, sec, win, vmark, bmark].forEach(e => e && e.remove()); agG.length = 0; agW.splice(0).forEach(agDrop);   /* lib: the Views list, else an open one stays on the canvas after a rebuild */
   };
-  Object.assign(C, { box, place, refill, home, step: dt => [...panes(), ...agG.filter(g => g.on && g.cur.pane).map(g => g.cur.pane)].forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, vwGone, vwins, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
+  Object.assign(C, { box, place, refill, home, homeSize, step: dt => [...panes(), ...agG.filter(g => g.on && g.cur.pane).map(g => g.cur.pane)].forEach(p => p.demoStep(dt)), reset: demoReset, prefill, prefill2, runDemo, closePops, vws, vwGone, vwins, branches, msgs: dMsgs, status: dMeta, titleEl: dTitle, input: dInput,
     quiet: () => { panes().forEach(p => { p.closePops(); p.ctxOpen(false); }); selMsg(null); C.closeTools(); },   /* what a chat leaves behind when you move to another */
     stop: main.stopTurn, send, btwList: () => side.saved, agList: () => agList(C), newNote: vwNewNote, flyToBranch: b => jumpToBranch(b), closeTools: () => { closeFloat(); if (tp) closePanel(true); } });
   /* busy: the chat's own turn. waiting, asks and state count its branches too: the section, the chat list and the rail badge show the whole chat */
@@ -5774,15 +5774,33 @@
   const titleOf = c => c.titleEl.textContent.trim() || "New chat";
   const makeHooks = [];   /* scripts below (title and description) attach their parts to every chat, present and future */
   const camFit = (r, keepZoom) => {
-    if (cur && cur.box.before) return;   /* full screen: there is nothing else to fit, and the zoom is the text size you chose */
-    cancelAnimationFrame(zoomAnim);
     const W = play.clientWidth, TOP = 50, H = play.clientHeight - 74 - TOP;   // clear of the bottom bar and the crumb notch
     const z = keepZoom && zoom >= 0.7 ? zoom : clampN(Math.min(1, (W - 64) / r.w, (H - 48) / r.h), 0.4, ZOOM_MAX);   /* fitting stops at 40%; only the user zooms further out */
-    const to = { zoom: z, panX: W / 2 - (r.x + r.w / 2) * z, panY: TOP + H / 2 - (r.y + r.h / 2) * z }, from = { zoom, panX, panY }, t0 = performance.now();
+    camTo({ zoom: z, panX: W / 2 - (r.x + r.w / 2) * z, panY: TOP + H / 2 - (r.y + r.h / 2) * z });
+  };
+  const camTo = to => {
+    if (cur && cur.box.before) return;   /* full screen: there is nothing else to fit, and the zoom is the text size you chose */
+    cancelAnimationFrame(zoomAnim);
+    const from = { zoom, panX, panY }, t0 = performance.now();
     const step = now => { const k = reduced ? 1 : Math.min(1, (now - t0) / 320), e = glide(k);
       zoom = from.zoom + (to.zoom - from.zoom) * e; panX = from.panX + (to.panX - from.panX) * e; panY = from.panY + (to.panY - from.panY) * e;
       applyCam(); placeAll(); if (k < 1) zoomAnim = requestAnimationFrame(step); };
     zoomAnim = requestAnimationFrame(step);
+  };
+  /* Where a new chat is first seen: at 90 %, or zoomed out until the chat, its frame and its name stand between the crumb (40) and the bottom bar (44). held: the zoom it was added at, kept while the chat fits whole. */
+  let start = null;
+  const startCam = (C, held) => {
+    const b = C.box, W = play.clientWidth, H = play.clientHeight - 84, HEAD = 122 - 40 / ZOOM_HOME, FOOT = 78 - 44 / ZOOM_HOME;
+    const room = W ? Math.max(ZOOM_MIN, Math.min((W - 32) / (b.w + 56), H / (HEAD + b.h + FOOT), (H - 16) / (HEAD + b.h))) : ZOOM_HOME, small = room < ZOOM_HOME - 1e-3;
+    const keep = held >= 0.7 && (small || b.w * held <= W - 32 && b.h * held <= H), z = keep ? (small ? Math.min(held, room) : held) : Math.min(room, ZOOM_HOME);
+    const foot = Math.max(FOOT * z, 16), to = { zoom: z, panX: W / 2 - (b.x + b.w / 2) * z, panY: 40 + (H - (HEAD + b.h) * z - foot) / 2 + (HEAD - b.y) * z };
+    start = { C, held, to, x: b.x, y: b.y, h: b.h }; return to;
+  };
+  const startAt = C => { cancelAnimationFrame(zoomAnim); ({ zoom, panX, panY } = startCam(C)); applyCam(); placeAll(); };
+  const startAgain = () => {   /* the window changed its size while the new chat was where it started: so it stays, and an empty first chat takes the size for this window */
+    const s = start, C = s && s.C, b = C && C.box; if (!s || C !== cur || b.before || b.x !== s.x || b.y !== s.y || Math.abs(zoom - s.to.zoom) > 1e-3 || Math.abs(panX - s.to.panX) > 1 || Math.abs(panY - s.to.panY) > 1) return;
+    if (!s.held && b.h === s.h && C.el.classList.contains("empty")) Object.assign(b, C.homeSize());
+    ({ zoom, panX, panY } = startCam(C, s.held));
   };
   const fitChat = (C, keep) => { const b = C.bbox(); camFit({ x: b.L - 16, y: b.T - 40, w: b.R - b.L + 32, h: b.B - b.T + 56 }, keep); };
   /* Sections never overlap: when one grows or a chat arrives, the chat under it moves down (its contents with it). Rows = chats. */
@@ -5867,14 +5885,14 @@
   };
   const newChat = () => {
     const C = addChat(); placeBelow(C); select(C); relax();
-    const b = C.bbox(); camFit({ x: b.L - 16, y: b.T - 40, w: b.R - b.L + 32, h: b.B - b.T + 56 }, true);
+    camTo(startCam(C, zoom));
     C.input.focus({ preventScroll: true }); sayG(`chat ${chats.length}: a new chat with a section of its own`);
     return C;
   };
   const resetAll = () => {
     gen++; UNDO.clear(); cancelAnimationFrame(zoomAnim); zoom = ZOOM_HOME; panX = panY = 0; applyCam(); play.classList.remove("focus-stage");
     chats.splice(0).forEach(c => c.destroy()); closed.splice(0).forEach(c => c.destroy()); syncOff(); cur = null; window.__wsBranches = []; parked.length = 0;
-    const C = addChat(); select(C); C.home(); play.toggleAttribute("data-multi", false); sayG("ready: everything reset");
+    const C = addChat(); select(C); C.home(); startAt(C); play.toggleAttribute("data-multi", false); sayG("ready: everything reset");
     window.dispatchEvent(new Event("clerse:asks"));
   };
   let runTok = 0;   /* bumped when a demo starts: a demo still running sees a new gen and stops */
@@ -5972,7 +5990,7 @@
   document.querySelectorAll("[data-lk]").forEach(b => b.addEventListener("click", () => lkRun(b.dataset.lk)));
   window.__looks = { run: lkRun, get cur() { return lkK; } };
   play.style.setProperty("--reply-font", '"Source Serif 4", Georgia, "Times New Roman", serif'); play.style.setProperty("--reply-size", "16.5px"); play.style.setProperty("--reply-track", "-0.003em");
-  { const C = addChat(); select(C); C.home(); }
+  { const C = addChat(); select(C); C.home(); startAt(C); }
 
   const scrub = document.getElementById("scrub"), scrubT = document.getElementById("scrub-t");
   const toggle = document.getElementById("toggle");
