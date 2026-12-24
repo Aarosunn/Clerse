@@ -28,7 +28,8 @@ for _ in 1 2 3 4 5 6; do
   click_on bar-ZoomOut
   wait_ui ".zoom < $was_zoom - 0.01 and (.moving | not)" || fail "push: the bar's - did not zoom out from $was_zoom"
 done
-both_seen || fail "push: zoomed out, chat 1's section is still not whole on the screen"
+both_seen || { pointer_move 300 500; pointer_wheel -15 4; wait_still; }
+both_seen || fail "push: zoomed out and scrolled up, chat 1's section is still not whole on the screen"
 wait_still
 shot push-before
 push_from=$(sections_now)

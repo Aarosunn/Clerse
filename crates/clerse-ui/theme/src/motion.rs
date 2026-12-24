@@ -63,7 +63,6 @@ pub fn wait_leave(ms: f32) -> (f32, f32) {
     (1. - WAIT_LEAVE_FADE.at(ms), 1. - WAIT_LEAVE_FOLD.at(ms))
 }
 
-pub const SPLASH_HOLD_MS: u64 = 500;
 pub const STREAM_LIFE_MS: u64 = 700;
 
 pub fn count_bump(t: f32) -> f32 {

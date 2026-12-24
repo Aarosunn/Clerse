@@ -40,10 +40,6 @@ where
         self.levels.iter_mut().for_each(Vec::clear);
     }
 
-    pub fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
-        self.insert_span(new_bounds, 1)
-    }
-
     /// The highest order in the tree, 0 when it is empty.
     pub fn max_order(&self) -> u32 {
         let top = self.levels.iter().rfind(|level| !level.is_empty());
@@ -54,14 +50,6 @@ where
     pub fn max_order_in(&self, bounds: &Bounds<U>) -> u32 {
         let top = self.levels.iter().rposition(|level| !level.is_empty());
         top.map_or(0, |top| self.max_order_under(top, 0, bounds, 0))
-    }
-
-    /// Inserts something that takes `span` orders in a row, and returns the first of them.
-    pub fn insert_span(&mut self, new_bounds: Bounds<U>, span: u32) -> u32 {
-        debug_assert!(span > 0);
-        let first = self.max_order_in(&new_bounds) + 1;
-        self.insert_at(new_bounds, first + span - 1);
-        first
     }
 
     /// Inserts something whose order is known: what comes later and overlaps it is above `ordering`.
@@ -130,6 +118,21 @@ mod tests {
     use super::*;
     use crate::{Bounds, Point, Size};
     use rand::{Rng, SeedableRng};
+
+    impl<U> BoundsTree<U>
+    where
+        U: Clone + Debug + PartialEq + PartialOrd + Add<U, Output = U> + Sub<Output = U> + Default,
+    {
+        fn insert(&mut self, new_bounds: Bounds<U>) -> u32 {
+            self.insert_span(new_bounds, 1)
+        }
+
+        fn insert_span(&mut self, new_bounds: Bounds<U>, span: u32) -> u32 {
+            let first = self.max_order_in(&new_bounds) + 1;
+            self.insert_at(new_bounds, first + span - 1);
+            first
+        }
+    }
 
     #[test]
     fn test_insert() {

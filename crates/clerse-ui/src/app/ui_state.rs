@@ -278,6 +278,10 @@ impl Controls {
         self.bypass_off.contains(&win)
     }
 
+    pub fn has_cue(&self, win: WinId) -> bool {
+        self.bypass_off.contains(&win) || self.cache_reset.contains(&win)
+    }
+
     fn cue(&self, win: WinId, own: &Own) -> Option<String> {
         let bypass = self.bypass_off.contains(&win).then(|| {
             match crate::chat::mode::Modes::of(&self.accounts, self.now(win, own).account).bypass {
@@ -404,14 +408,6 @@ impl Controls {
             Hit::Point(at) => UiAction::Point(at),
             Hit::Dismiss => UiAction::Close,
         }
-    }
-
-    pub fn names(&self, win: WinId, own: Own) -> (String, String) {
-        let effort = self.choice.get(&win).and_then(|c| c.effort.as_deref());
-        (
-            self.model_label(win, own),
-            effort.map_or_default(effort_label),
-        )
     }
 
     pub fn composer(&self, win: WinId, own: Own) -> ComposerView {

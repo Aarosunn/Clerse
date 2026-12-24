@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, collections::HashSet, rc::Rc};
 use clerse_protocol::NodeId;
 use clerse_theme::{
     Icon, components as ui,
-    mark::{self, mark},
+    mark::mark,
     motion,
     tokens::{KEYS_CANVAS_BOTTOM, SPLASH_BG, TEXT_HINT, TYPE_LABEL, color, u},
 };
@@ -160,6 +160,7 @@ pub struct Workbench {
     pub(crate) sections_move: bool,
     pub(crate) zooming: Option<gpui::Task<()>>,
     pub(crate) section_fit: Option<(Rect, bool)>,
+    pub(crate) new_chat_at: Option<Rect>,
     pub(crate) keep_camera: bool,
     pub(crate) motion: crate::canvas::motion::Motion,
     pub(crate) stream: Stream,
@@ -168,6 +169,7 @@ pub struct Workbench {
     pub(crate) frozen_ms: Option<f64>,
     pub(crate) splash: Option<Splash>,
     splash_first: bool,
+    splash_redraw: motion::Redraw,
     splash_keys: Option<gpui::Subscription>,
     _tasks: Vec<Task<()>>,
     pub(crate) note_saves: crate::viewer::NoteSaves,
@@ -266,7 +268,7 @@ impl Workbench {
     }
 
     pub fn show_splash(&mut self, cx: &mut Context<Self>) {
-        self.splash = Some(Splash::new(cx.background_executor().now()));
+        self.splash = Some(Splash::default());
         self.splash_first = true;
         let wb = cx.entity().downgrade();
         self.splash_keys = Some(cx.intercept_keystrokes(move |_, _, cx| {
@@ -313,7 +315,6 @@ impl Workbench {
             expanded: None,
         };
         let mut this = Self::build(empty, Source::Live(Box::new(l)), window, cx);
-        this.measure_new_chat(window);
         this.refresh(cx);
         this
     }
@@ -465,6 +466,7 @@ impl Workbench {
             sections_move: false,
             zooming: None,
             section_fit: None,
+            new_chat_at: None,
             keep_camera: false,
             motion: Default::default(),
             stream: Stream::default(),
@@ -473,6 +475,7 @@ impl Workbench {
             frozen_ms: None,
             splash: None,
             splash_first: false,
+            splash_redraw: motion::Redraw::default(),
             splash_keys: None,
             _tasks: vec![],
             note_saves: Default::default(),
@@ -631,7 +634,6 @@ impl Render for Workbench {
         let started = (self.live_ref().is_some_and(|l| l.stats.is_some())
             || self.fixture_stats.is_some())
         .then(std::time::Instant::now);
-        self.measure_new_chat(window);
         self.refresh(cx);
         if self.live_ref().is_some_and(|l| l.model.keys_to_box) {
             self.follow_model(window, cx);
@@ -681,6 +683,9 @@ impl Render for Workbench {
             cx.on_next_frame(window, |_, window, cx| {
                 cx.on_next_frame(window, |t, _, cx| {
                     t.splash_first = false;
+                    if let Some(s) = t.splash.as_mut() {
+                        s.start(cx.background_executor().now());
+                    }
                     cx.notify();
                 });
             });

@@ -299,6 +299,51 @@ fn how_a_call_was_stopped_is_omitted_when_it_was_not() {
 }
 
 #[test]
+fn a_call_says_that_there_is_more_output_only_when_there_is() {
+    let old: ToolCall = serde_json::from_str(r#"{"id":"t","name":"X","input":{}}"#).unwrap();
+    assert!(
+        !old.has_more
+            && serde_json::to_value(&old)
+                .unwrap()
+                .get("has_more")
+                .is_none()
+    );
+    let cut = ToolCall {
+        has_more: true,
+        ..old
+    };
+    let v = serde_json::to_value(&cut).unwrap();
+    assert_eq!(v["has_more"], true);
+    assert_eq!(serde_json::from_value::<ToolCall>(v).unwrap(), cut);
+
+    let said = json!({"event": "tool_result", "node_id": 1, "tool_use_id": "t", "content": "",
+        "is_error": false});
+    let ev: Event = serde_json::from_value(said.clone()).unwrap();
+    assert!(matches!(
+        ev,
+        Event::ToolResult {
+            has_more: false,
+            ..
+        }
+    ));
+    assert_eq!(serde_json::to_value(&ev).unwrap(), said);
+
+    let params = json!({"node_id": 2, "tool_use_id": "t"});
+    let req = parse(json!({"id": 1, "method": "tool.output", "params": params}));
+    let call = Call::ToolOutput {
+        node_id: 2,
+        tool_use_id: "t".into(),
+    };
+    assert_eq!(req.call, call);
+    assert_eq!(serde_json::to_value(&req).unwrap()["params"], params);
+    let answer = ToolOutput { text: "a\n".into() };
+    assert_eq!(
+        serde_json::to_value(&answer).unwrap(),
+        json!({"text": "a\n"})
+    );
+}
+
+#[test]
 fn a_tool_calls_place_in_the_text_is_optional_and_omitted_when_unknown() {
     let old: ToolCall = serde_json::from_str(r#"{"id":"t","name":"X","input":{}}"#).unwrap();
     assert_eq!(old.text_offset, None);

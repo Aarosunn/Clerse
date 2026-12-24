@@ -311,6 +311,7 @@ pub struct Model {
     pub running_shells: Vec<clerse_protocol::Shell>,
     pub shell_ask: Option<shells::ShellAsk>,
     agent_chats: agents::AgentChats,
+    outputs: outputs::Outputs,
     pub asides: Vec<Aside>,
     pub views: Vec<clerse_protocol::View>,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
@@ -475,6 +476,7 @@ impl Model {
             running_shells: vec![],
             shell_ask: None,
             agent_chats: Default::default(),
+            outputs: Default::default(),
             asides: vec![],
             views: vec![],
             unsaved: Default::default(),
@@ -920,6 +922,7 @@ mod lost_answers;
 mod nav;
 pub mod no_daemon;
 mod notes;
+mod outputs;
 mod picked_mode;
 mod send;
 pub(crate) use send::inherited_options;

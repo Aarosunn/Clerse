@@ -98,6 +98,7 @@ impl Model {
         self.agents.forget_asked();
         self.shells.forget_asked();
         self.agent_chats.forget_asked();
+        self.outputs.forget_asked();
         for lost in self.lost_answers.values_mut() {
             lost.agent_asked = false;
         }
@@ -752,7 +753,9 @@ impl Model {
             Err(_)
                 if matches!(
                     call,
-                    Call::UsageRefresh { .. } | Call::ContextRefresh { .. }
+                    Call::UsageRefresh { .. }
+                        | Call::ContextRefresh { .. }
+                        | Call::ToolOutput { .. }
                 ) =>
             {
                 return vec![];
@@ -1281,6 +1284,15 @@ impl Model {
                     false => vec![],
                 }
             }
+            Call::ToolOutput {
+                node_id,
+                tool_use_id,
+            } => {
+                if let Some(output) = parse(value) {
+                    self.output_answered(*node_id, tool_use_id, output);
+                }
+                vec![]
+            }
             Call::ShellRunning {} => {
                 self.running_shells = parse(value).unwrap_or_default();
                 vec![]
@@ -1538,6 +1550,7 @@ impl Model {
                 node_id,
                 tool_use_id,
                 content,
+                has_more,
                 is_error,
                 stopped,
                 finished_at,
@@ -1548,6 +1561,7 @@ impl Model {
                     .and_then(|n| n.content.tools.iter_mut().find(|t| t.id == tool_use_id));
                 if let Some(t) = tool {
                     t.result = Some(content);
+                    t.has_more = has_more;
                     t.is_error = is_error;
                     t.stopped = stopped;
                     t.finished_at = finished_at;

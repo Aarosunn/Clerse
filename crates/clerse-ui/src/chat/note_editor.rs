@@ -106,6 +106,44 @@ impl Field {
             caret: ACCENT_TEXT,
         }
     }
+
+    fn lines(&self, roomy: Option<f32>) -> gpui::Div {
+        let (size, min_h) = match roomy {
+            Some(grown) => (ROOMY_SIZE, ROOMY_MIN_H - ROOMY_GROWTH * (1. - grown)),
+            None => (self.size, self.min_h),
+        };
+        ui::text(size, TEXT)
+            .line_height(relative(self.line))
+            .w_full()
+            .min_h(u(min_h))
+            .whitespace_normal()
+    }
+
+    /// What a box without the caret shows: the words, as large and where the editor has them.
+    pub fn still(
+        &self,
+        words: SharedString,
+        ink: u32,
+        roomy: Option<f32>,
+        scroll: &gpui::ScrollHandle,
+    ) -> gpui::Stateful<gpui::Div> {
+        let lines = self.lines(roomy).text_color(color(ink)).child(words);
+        scrolled(self.max_h, scroll, lines)
+    }
+}
+
+fn scrolled(
+    max_h: Option<f32>,
+    scroll: &gpui::ScrollHandle,
+    lines: impl IntoElement,
+) -> gpui::Stateful<gpui::Div> {
+    gpui::div()
+        .id("note-field")
+        .w_full()
+        .when_some(max_h, |d, h| d.max_h(u(h)))
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(lines)
 }
 
 const ROOMY_SIZE: f32 = 15.5;
@@ -281,7 +319,13 @@ impl NoteEditor {
         e
     }
 
-    pub fn set_roomy(&mut self, on: Option<f32>, cx: &mut Context<Self>) {
+    pub fn stand_in(
+        &mut self,
+        scroll: &gpui::ScrollHandle,
+        on: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        self.scroll = Some(scroll.clone());
         if self.roomy != on && self.field.is_some_and(|f| f.enter == Enter::Send) {
             self.roomy = on;
             cx.notify();
@@ -605,19 +649,19 @@ impl EntityInputHandler for NoteEditor {
 
 impl Render for NoteEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (size, line, min_h) = self
-            .field
-            .map_or((TYPE_BODY, 1.6, MIN_H), |f| (f.size, f.line, f.min_h));
-        let (size, min_h) = match self.roomy {
-            Some(grown) => (ROOMY_SIZE, ROOMY_MIN_H - ROOMY_GROWTH * (1. - grown)),
-            None => (size, min_h),
+        let lines = match &self.field {
+            Some(field) => field.lines(self.roomy),
+            None => ui::text(TYPE_BODY, TEXT)
+                .line_height(relative(1.6))
+                .w_full()
+                .min_h(u(MIN_H))
+                .whitespace_normal(),
         };
         let context = match self.field.map(|f| f.enter) {
             Some(Enter::Save) => "TextInput NoteEditor NoteField",
             _ => "TextInput NoteEditor",
         };
-        let editor = ui::text(size, TEXT)
-            .line_height(relative(line))
+        let editor = lines
             .debug_selector(|| "note-editor".into())
             .key_context(context)
             .track_focus(&self.focus)
@@ -648,13 +692,10 @@ impl Render for NoteEditor {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .w_full()
-            .min_h(u(min_h))
             .when(self.field.is_none(), |d| {
                 let (x, y) = PAGE_PAD;
                 d.flex_grow().flex_shrink_0().px(u(x)).py(u(y))
             })
-            .whitespace_normal()
             .cursor_text()
             .child(NoteText(cx.entity()));
         let editor = match self.recalls {
@@ -664,14 +705,8 @@ impl Render for NoteEditor {
             }),
         };
         match (self.field.and_then(|f| f.max_h), &self.scroll) {
-            (Some(max_h), Some(scroll)) => gpui::div()
-                .id("note-field")
+            (Some(max_h), Some(scroll)) => scrolled(Some(max_h), scroll, editor)
                 .debug_selector(|| "note-field".into())
-                .w_full()
-                .max_h(u(max_h))
-                .overflow_y_scroll()
-                .track_scroll(scroll)
-                .child(editor)
                 .into_any_element(),
             _ => editor,
         }

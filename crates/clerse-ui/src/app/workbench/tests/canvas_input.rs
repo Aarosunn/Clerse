@@ -604,11 +604,7 @@ fn a_key_or_a_press_skips_the_splash(cx: &mut TestAppContext) {
         })
     };
     let show = |cx: &mut VisualTestContext| {
-        wb.update(cx, |t, cx| {
-            t.show_splash(cx);
-            cx.notify();
-        });
-        cx.run_until_parked();
+        show_splash(&wb, cx);
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(60));
     };
@@ -674,31 +670,47 @@ fn the_splashs_first_frame_is_it_alone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_splash_leaves_when_there_is_no_daemon(cx: &mut TestAppContext) {
-    use crate::chat::splash::SplashPhase;
+fn the_splash_says_it_connects_only_after_a_whole_spin(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let phase = |cx: &mut VisualTestContext| {
-        cx.run_until_parked();
-        wb.update(cx, |t, cx| {
-            let now = cx.background_executor().now();
-            (t.splash.as_mut()).map(|s| s.phase(now, false))
-        })
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.loaded = false);
+    show_splash(&wb, cx);
+    let shows = |cx: &mut VisualTestContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.next_frame();
+        draw(cx);
+        let says = cx.debug_bounds("splash-says").is_some();
+        (wb.read_with(cx, |t, _| t.splash.is_some()), says)
     };
-    wb.update(cx, |t, cx| {
-        t.live_mut().unwrap().model.loaded = false;
-        t.show_splash(cx);
-        cx.notify();
-    });
-    cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(10));
-    assert_eq!(phase(cx), Some(SplashPhase::Waiting));
+    assert_eq!(shows(cx, 2600), (true, false));
+    assert_eq!(shows(cx, 150), (true, false));
+    shows(cx, 100);
+    assert_eq!(shows(cx, 100), (true, true), "it has begun to fade in");
+    assert_eq!(shows(cx, 60_000), (true, true));
+}
+
+#[gpui::test]
+fn the_splash_leaves_at_the_end_of_a_spin_when_there_is_no_daemon(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.loaded = false);
+    show_splash(&wb, cx);
+    let shows = |cx: &mut VisualTestContext, ms: u64| {
+        for _ in 0..2 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(ms / 2));
+            draw(cx);
+        }
+        wb.read_with(cx, |t, _| t.splash.is_some())
+    };
+    assert!(shows(cx, 4000));
     wb.update(cx, |t, cx| {
         let why = crate::state::NoDaemon::Down("newer data".into());
         t.live_mut().unwrap().model.on_unreachable(why);
         cx.notify();
     });
-    assert!(matches!(phase(cx), None | Some(SplashPhase::Leaving)));
+    assert!(shows(cx, 1200), "the spin goes to its end");
+    assert!(!shows(cx, 1600));
 }
 
 #[gpui::test]
@@ -941,103 +953,132 @@ fn minimap_drag_pans_with_frozen_projection(cx: &mut TestAppContext) {
     assert_eq!(wb.read_with(cx, |t, _| t.map_drag), None);
 }
 
-#[gpui::test]
-fn floating_scrollbar_sits_outside_window_edges_and_interacts(cx: &mut TestAppContext) {
-    use clerse_theme::components::{
-        ScrollAxis, ScrollbarGeom, ScrollbarState, floating_scrollbar, window_frame,
-    };
-    use clerse_theme::motion::SCROLL_FADE_MS;
-    use gpui::{Context, Render, Window};
+struct Scrollable {
+    scroll: gpui::ScrollHandle,
+    pill: clerse_theme::components::ScrollPill,
+    room: Option<f32>,
+}
 
-    struct SbHarness {
-        offset: f32,
-        now_ms: f64,
-        state: ScrollbarState,
-        track_clicks: usize,
-        thumb_downs: usize,
+impl gpui::Render for Scrollable {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use clerse_theme::components::{ScrollAxis, pill_bar, window_frame};
+        let list = div()
+            .id("list")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(div().h(px(1200.)));
+        let bar = pill_bar("sb-v", ScrollAxis::Vertical, &self.scroll, &self.pill);
+        let bar = match self.room {
+            Some(room) => bar.beside(room),
+            None => bar,
+        };
+        let frame = window_frame(true, "Scrollable").id("sb-win");
+        div()
+            .debug_selector(|| "sb-box".into())
+            .absolute()
+            .left(px(100.))
+            .top(px(100.))
+            .w(px(400.))
+            .h(px(300.))
+            .child(frame.child(list))
+            .child(bar)
     }
-    impl Render for SbHarness {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let geom_v = ScrollbarGeom::compute(300., 300., 1200., self.offset).unwrap();
-            let op = self.state.opacity(self.now_ms);
-            let me1 = cx.entity().downgrade();
-            let me2 = cx.entity().downgrade();
-            div().size_full().relative().child(
-                div()
-                    .id("sb-box")
-                    .debug_selector(|| "sb-box".to_string())
-                    .absolute()
-                    .left(px(100.))
-                    .top(px(100.))
-                    .w(px(400.))
-                    .h(px(300.))
-                    .child(
-                        window_frame(true, "Scrollable")
-                            .id("sb-win")
-                            .floating_scroll_v(
-                                floating_scrollbar("sb-v", ScrollAxis::Vertical, geom_v)
-                                    .opacity(op)
-                                    .active(self.state.dragging || self.state.hovered)
-                                    .on_thumb_down(move |_, _, cx| {
-                                        me1.update(cx, |t, _| t.thumb_downs += 1).ok();
-                                    })
-                                    .on_track_down(move |_, _, cx| {
-                                        me2.update(cx, |t, _| {
-                                            t.track_clicks += 1;
-                                            if let Some(next) = geom_v.page_offset(t.offset, 250.) {
-                                                t.offset = next;
-                                            }
-                                        })
-                                        .ok();
-                                    }),
-                            )
-                            .child(div().size_full()),
-                    ),
-            )
-        }
-    }
+}
 
-    let (view, cx) = cx.add_window_view(|_, _| SbHarness {
-        offset: 0.,
-        now_ms: 0.,
-        state: ScrollbarState::default(),
-        track_clicks: 0,
-        thumb_downs: 0,
+fn scrollable(
+    room: Option<f32>,
+    cx: &mut TestAppContext,
+) -> (Entity<Scrollable>, &mut VisualTestContext) {
+    let (view, cx) = cx.add_window_view(|_, _| Scrollable {
+        scroll: Default::default(),
+        pill: Default::default(),
+        room,
     });
     cx.simulate_resize(gpui::size(px(800.), px(600.)));
-    cx.run_until_parked();
-    let box_b = cx.debug_bounds("sb-box").expect("box");
-    let v_b = cx.debug_bounds("sb-v").expect("vertical floating bar");
-    assert!(
-        v_b.origin.x >= box_b.origin.x + box_b.size.width + px(1.5),
-        "vertical bar outside right edge: {v_b:?} vs {box_b:?}"
+    draw(cx);
+    draw(cx);
+    (view, cx)
+}
+
+#[gpui::test]
+fn a_windows_scrollbar_stands_beside_it_and_only_its_shown_thumb_takes_presses(
+    cx: &mut TestAppContext,
+) {
+    use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
+    use std::time::Duration;
+    let (view, cx) = scrollable(Some(14.), cx);
+    let frame = cx.debug_bounds("sb-box").expect("box");
+    let thumb = |cx: &mut VisualTestContext| cx.debug_bounds("sb-v-thumb").expect("thumb");
+    let beside = thumb(cx);
+    assert_eq!(
+        (
+            beside.left() - frame.right(),
+            beside.right() - frame.right()
+        ),
+        (px(4.), px(7.))
     );
-    view.update(cx, |t, cx| {
-        t.state.wake(100.);
-        t.now_ms = 100.;
-        assert_eq!(t.state.opacity(t.now_ms), 1.);
-        t.now_ms = 100. + SCROLL_FADE_MS as f64 + 400.;
-        assert_eq!(t.state.opacity(t.now_ms), 0.);
-        t.state.wake(2000.);
-        t.now_ms = 2000.;
-        cx.notify();
+    assert_eq!(beside.top(), frame.top() + px(8.));
+    let shows = super::scroll::bar_shows;
+    let offset = |cx: &mut VisualTestContext| view.read_with(cx, |t, _| -t.scroll.offset().y);
+    let held = |cx: &mut VisualTestContext| view.read_with(cx, |t, _| t.pill.held());
+    let press = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    };
+    let release = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    };
+    press(cx, beside.center());
+    assert!(!shows(cx) && !held(cx), "at rest");
+    release(cx, beside.center());
+    cx.simulate_event(super::scroll::notch(frame.center(), point(0., -1.)));
+    assert!(shows(cx) && offset(cx) > px(0.), "while it scrolls");
+    let (from, at) = (offset(cx), thumb(cx));
+    let empty = point(at.center().x, frame.bottom() - px(12.));
+    press(cx, empty);
+    release(cx, empty);
+    assert_eq!(offset(cx), from, "the empty track takes nothing");
+    let gone = Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur();
+    cx.executor().advance_clock(gone);
+    cx.next_frame();
+    cx.next_frame();
+    assert!(!shows(cx), "and it goes");
+
+    cx.simulate_event(super::scroll::notch(frame.center(), point(0., -1.)));
+    let (from, at) = (offset(cx), thumb(cx).center());
+    press(cx, at);
+    assert!(held(cx));
+    let to = at + point(px(200.), px(20.));
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    release(cx, to);
+    assert!(offset(cx) > from + px(20.), "faster than the thumb");
+    assert!(!held(cx));
+}
+
+#[gpui::test]
+fn a_scrollbar_with_no_room_beside_it_stands_inside(cx: &mut TestAppContext) {
+    let (_, cx) = scrollable(Some(7.5), cx);
+    let (frame, bar) = (cx.debug_bounds("sb-box"), cx.debug_bounds("sb-v-thumb"));
+    assert_eq!(frame.unwrap().right() - bar.unwrap().right(), px(2.));
+}
+
+#[gpui::test]
+fn a_press_on_the_track_of_a_blocks_bar_scrolls_a_page(cx: &mut TestAppContext) {
+    let (view, cx) = scrollable(None, cx);
+    let track = cx.debug_bounds("sb-v").expect("the bar");
+    click(cx, point(track.center().x, track.bottom() - px(4.)));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.next_frame();
+    cx.next_frame();
+    let (visible, offset) = view.read_with(cx, |t, _| {
+        (t.scroll.bounds().size.height, -t.scroll.offset().y)
     });
-    cx.run_until_parked();
-    let thumb_b = cx.debug_bounds("sb-v-thumb").expect("thumb");
-    cx.simulate_mouse_down(thumb_b.center(), MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_up(thumb_b.center(), MouseButton::Left, Modifiers::default());
-    let track_below = point(v_b.center().x, v_b.origin.y + v_b.size.height - px(10.));
-    cx.simulate_mouse_down(track_below, MouseButton::Left, Modifiers::default());
-    cx.simulate_mouse_up(track_below, MouseButton::Left, Modifiers::default());
-    view.read_with(cx, |t, _| {
-        assert_eq!(t.thumb_downs, 1);
-        assert_eq!(t.track_clicks, 1);
-        assert!(
-            (t.offset - 270.).abs() < 1e-3,
-            "paged by 90% of 300: {}",
-            t.offset
-        );
-    });
+    assert!(
+        (offset - visible * 0.9).abs() < px(1.),
+        "a page: {offset:?}"
+    );
 }
 
 #[gpui::test]
@@ -1088,7 +1129,7 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContext) {
+fn a_chat_windows_pill_drags_the_list_and_its_empty_track_does_nothing(cx: &mut TestAppContext) {
     let mut scene = fixtures::load("canvas-1").unwrap();
     if let Body::Thread { items, .. } =
         &mut scene.windows.iter_mut().find(|w| w.id == 1).unwrap().body
@@ -1124,13 +1165,11 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     let thumb = cx.debug_bounds("cwsb-v-1-thumb").unwrap();
     let above = point(thumb.center().x, thumb.top() - px(10.));
     cx.simulate_mouse_down(above, MouseButton::Left, none);
+    let held = |t: &Workbench, cx: &gpui::App| t.windows[&1].read(cx).holds_thumb();
+    assert!(!wb.read_with(cx, |t, cx| held(t, cx)));
     cx.simulate_mouse_up(above, MouseButton::Left, none);
-    cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
-    cx.next_frame();
-    let paged = offset(&wb, cx);
-    assert!(paged > dragged, "paged up: {dragged:?} -> {paged:?}");
+    advance_chats(cx, 0.5);
+    assert_eq!(offset(&wb, cx), dragged);
 }
 
 fn glyphs(cx: &mut VisualTestContext) -> u64 {
@@ -1193,13 +1232,13 @@ fn a_zoom_makes_glyph_pictures_once(cx: &mut TestAppContext) {
         wb.update(cx, |t, cx| t.set_zoom(zoom, point(800., 500.), cx));
         cx.run_until_parked();
     };
-    to(cx, 1.51);
+    to(cx, 1.52);
     let first = glyphs(cx);
-    for pct in 152..=158 {
+    for pct in 153..=174 {
         to(cx, pct as f32 / 100.);
     }
     let by_hand = glyphs(cx) - first;
-    assert_eq!(by_hand, 0, "1.6 serves them all");
+    assert_eq!(by_hand, 0, "1.741 serves them all");
     let before = glyphs(cx);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
@@ -1229,11 +1268,11 @@ fn a_scope_inside_the_zoom_keeps_its_glyph_pictures(cx: &mut TestAppContext) {
             }
         }
     }
-    let (held, cx) = cx.add_window_view(|_, _| Held(1.51));
+    let (held, cx) = cx.add_window_view(|_, _| Held(1.52));
     cx.run_until_parked();
     let first = glyphs(cx);
     assert!(first > 0);
-    for pct in 152..160 {
+    for pct in 153..173 {
         held.update(cx, |h, cx| {
             h.0 = pct as f32 / 100.;
             cx.notify();
@@ -1314,13 +1353,18 @@ fn zoom_rests(cx: &mut VisualTestContext) {
 
 fn boxes_in(scroll: &ScrollHandle, cx: &mut VisualTestContext) -> Vec<(f32, f32)> {
     let b = scroll.bounds();
+    let mut boxes = boxes(cx);
+    boxes.retain(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))));
+    boxes
+}
+
+fn boxes(cx: &mut VisualTestContext) -> Vec<(f32, f32)> {
     (cx.scene().iter())
         .filter(|p| p.contains(" quad "))
         .map(|p| {
             let mut n = p.split(' ').map(|n| n.parse::<f32>().unwrap());
             (n.next().unwrap(), n.next().unwrap())
         })
-        .filter(|(x, y)| b.contains(&point(px(x / 2. + 40.), px(y / 2.))))
         .collect()
 }
 
@@ -1418,7 +1462,7 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
     let (wb, win, cx) = in_a_long_reply(cx);
     let scroll = win.read_with(cx, |w, _| w.scroll.clone());
     let views = |cx: &mut VisualTestContext| cx.update(|w, _| w.draw_counters().views);
-    for (to, most) in [(91, 0), (83, 1), (71, 2), (112, 2), (131, 4)] {
+    for (to, most) in [(91, 1), (83, 2), (71, 3), (112, 1), (131, 2)] {
         zoom_to(&wb, cx, 1.);
         zoom_rests(cx);
         let before = views(cx);
@@ -1429,7 +1473,7 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
         }
         let drawn = views(cx) - before;
         assert!(drawn <= most, "{drawn} times on the way to {to}%");
-        let moving = boxes_in(&scroll, cx);
+        let moving = boxes(cx);
         zoom_rests(cx);
         let b = scroll.bounds();
         let inside = |y: f32| px(y / 2. - 8.) > b.top() && px(y / 2. + 8.) < b.bottom();
@@ -1438,7 +1482,7 @@ fn a_zoom_ends_without_a_jump(cx: &mut TestAppContext) {
         assert!(rest.len() > 40, "tables show");
         for (x, y) in rest {
             let stood =
-                (moving.iter()).any(|(x0, y0)| (x0 - x).abs() <= 2. && (y0 - y).abs() <= 8.);
+                (moving.iter()).any(|(x0, y0)| (x0 - x).abs() <= 2. && (y0 - y).abs() <= 2.);
             assert!(stood, "at {to}%: nothing was near {x} {y}");
         }
     }

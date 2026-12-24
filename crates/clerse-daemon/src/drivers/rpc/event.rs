@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 pub(crate) const MAX_OUTPUT_BYTES: usize = 4096;
+pub(crate) const MAX_WHOLE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_PATCH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,18 +89,25 @@ pub(crate) struct ToolEnd {
     pub id: String,
     pub outcome: ToolOutcome,
     pub output: String,
+    pub whole: Option<String>,
     pub exit_code: Option<i64>,
     pub files: Vec<FilePatch>,
 }
 
 impl ToolEnd {
     pub(crate) fn result(&self) -> (String, bool) {
+        self.told(&self.output)
+    }
+
+    pub(crate) fn whole_result(&self) -> Option<String> {
+        self.whole.as_ref().map(|whole| self.told(whole).0)
+    }
+
+    fn told(&self, output: &str) -> (String, bool) {
         let code = self.exit_code.filter(|code| *code != 0);
         let (says, is_error) = match self.outcome {
             ToolOutcome::Done => (None, false),
-            ToolOutcome::Failed if code.is_none() && self.output.is_empty() => {
-                (Some("failed"), true)
-            }
+            ToolOutcome::Failed if code.is_none() && output.is_empty() => (Some("failed"), true),
             ToolOutcome::Failed => (None, true),
             ToolOutcome::Declined => (Some("declined"), true),
             ToolOutcome::Unknown => (Some("ended; not known whether it worked"), false),
@@ -109,7 +117,7 @@ impl ToolEnd {
         let parts = [
             says.map(str::to_owned),
             code.map(|code| format!("exit code {code}")),
-            Some(self.output.clone()).filter(|output| !output.is_empty()),
+            Some(output.to_owned()).filter(|output| !output.is_empty()),
         ];
         let parts: Vec<_> = parts.into_iter().flatten().collect();
         (parts.join("\n"), is_error)

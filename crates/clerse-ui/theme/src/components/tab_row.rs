@@ -299,11 +299,12 @@ pub(super) fn row_label(size: f32, c: gpui::Hsla, label: SharedString) -> Div {
         .child(label)
 }
 
-fn stack_colours(shown: bool, tone: TabTone) -> (u32, u32) {
-    match (shown, tone) {
+fn stack_colours(t: &RowTab, tone: TabTone) -> (u32, u32) {
+    match (t.shown, tone) {
         (true, TabTone::Selected) => (BRICK, CREAM),
         (true, TabTone::Rest) => (VIEW_TAB, VIEWS_WIN_LABEL),
         (true, TabTone::Dim) => (STACK_TAB_DIM_FILL, STACK_TAB_DIM_TEXT),
+        (false, _) if t.own => (VIEW_CARD_OWN_TAB, VIEW_CARD_OWN_TEXT),
         (false, _) => (STACK_TAB_FILL, STACK_TAB_TEXT),
     }
 }
@@ -321,7 +322,7 @@ fn row_tab(
 ) -> impl IntoElement + use<> {
     let (name, on, hold) = (all.name, &all.on, all.hold.clone());
     let mix = |a: f32, b: f32| a + (b - a) * k;
-    let (id, shown) = (t.id, t.shown);
+    let (id, shown, own) = (t.id, t.shown, t.own);
     let hot = t.mark.is_some_and(SideMark::hot);
     let group = SharedString::from(format!("stack-tab-{id}"));
     let tail = STACK_TAIL * mix(STACK_TAIL_REST, 1.);
@@ -344,7 +345,7 @@ fn row_tab(
         row_label(TYPE_STACK_TAB, ink, t.label.clone())
             .h(u((TYPE_STACK_TAB * 1.25).ceil()))
             .font_weight(if shown { WEIGHT_BOLD } else { WEIGHT_SEMIBOLD })
-            .when(!shown && !hot, |d| {
+            .when(!shown && !own && !hot, |d| {
                 d.group_hover(group.clone(), |s| s.text_color(color(STACK_TAB_HOVER_TEXT)))
             })
             .into_any_element()
@@ -374,7 +375,11 @@ fn row_tab(
                     .absolute()
                     .right_0()
                     .top(u(3.))
-                    .bg(color(STACK_TAB_HOVER_FILL))
+                    .bg(if own {
+                        fill
+                    } else {
+                        color(STACK_TAB_HOVER_FILL)
+                    })
                     .invisible()
                     .group_hover(group.clone(), gpui::Styled::visible),
             })
@@ -410,7 +415,7 @@ fn row_tab(
                 }))
                 .child(shape(fill)),
         )
-        .when(!shown, |d| {
+        .when(!shown && !own, |d| {
             d.child(
                 div()
                     .absolute()
@@ -420,19 +425,6 @@ fn row_tab(
                     .invisible()
                     .group_hover(group.clone(), gpui::Styled::visible)
                     .child(shape(color(STACK_TAB_HOVER_FILL))),
-            )
-        })
-        .when(t.own && !shown, |d| {
-            d.child(
-                div()
-                    .debug_selector(move || format!("{name}-own-{id}"))
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .rounded_tl(u(6.))
-                    .border(u(1.5))
-                    .border_color(color(BRICK)),
             )
         })
         .children(t.mark.map(|m| div().relative().child(side_mark(m, shown))))
@@ -481,7 +473,7 @@ impl RenderOnce for TabRow {
         let mut moves = false;
         let row: Vec<AnyElement> = (tabs.into_iter().enumerate())
             .map(|(i, t)| {
-                let (fill, mut ink) = stack_colours(t.shown, tone);
+                let (fill, mut ink) = stack_colours(&t, tone);
                 if !t.shown && t.mark.is_some_and(SideMark::hot) {
                     ink = SIDE_HOT_TEXT;
                 }

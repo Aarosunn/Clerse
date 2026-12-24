@@ -117,8 +117,7 @@ fn owner_text(o: &ViewOwner, here: bool, chat: ChatIs, gone: bool) -> Option<Str
 
 impl UiState {
     pub fn new_chat_size(&self) -> (f32, f32) {
-        self.new_chat_size
-            .unwrap_or((layout::CHAT_MAX_W, layout::CHAT_MAX_H))
+        self.new_chat_size.unwrap_or(layout::NEW_CHAT)
     }
 
     pub fn keep_homes(&mut self, d: &Derived) {
@@ -601,7 +600,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         top = section::top_under(top + below) as f32;
         d.scene.sections.push(Section {
             id,
-            label: main.title.clone(),
+            label: main.title.clone().into(),
             count: None,
             rect: frame,
             tiled: Some(Tiled {

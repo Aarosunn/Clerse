@@ -821,6 +821,7 @@ mod tests {
                 node_id: 7,
                 tool_use_id: "t1".into(),
                 content: "long output".into(),
+                has_more: false,
                 is_error: false,
                 stopped: None,
                 finished_at: None,

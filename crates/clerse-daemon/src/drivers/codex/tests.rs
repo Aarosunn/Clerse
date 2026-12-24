@@ -799,10 +799,17 @@ fn a_calls_end_in_words() {
             id: "i".into(),
             outcome,
             output: output.into(),
+            whole: None,
             exit_code,
             files: Vec::new(),
         };
         assert_eq!(end.result(), (text.to_owned(), is_error));
+        assert_eq!(end.whole_result(), None);
+        let whole = ToolEnd {
+            whole: Some(end.output.clone()),
+            ..end
+        };
+        assert_eq!(whole.whole_result().as_deref(), Some(text));
     }
 }
 
@@ -1829,10 +1836,12 @@ fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
         let over = [("item/completed", json!({ "turnId": "x", "item": item }))];
         let events = feed(&mut Translator::new("t"), &over);
         let end = events.into_iter().find_map(|e| match e {
-            Event::ToolEnd(end) => Some(end.output),
+            Event::ToolEnd(end) => Some(end),
             _ => None,
         });
-        end.unwrap()
+        let end = end.unwrap();
+        assert_eq!(end.whole.as_ref(), Some(&long));
+        end.output
     };
     let ran = kept(json!([]));
     let read = kept(json!([{ "type": "read", "command": "cat a", "name": "a", "path": "/a" }]));

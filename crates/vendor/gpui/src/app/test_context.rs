@@ -1,16 +1,64 @@
 use crate::{
     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, DrawPhase, Drawable,
-    Element, Empty, EventEmitter, ForegroundExecutor, Global, InputEvent, Keystroke, Modifiers,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Platform, Point, Render, Result, Size, Task, TestDispatcher, TestPlatform,
+    Element, Empty, EventEmitter, FontId, ForegroundExecutor, Global, GlyphId, InputEvent, Keystroke, Modifiers,
+    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Platform, Point, Render, Result, SUBPIXEL_VARIANTS_X, Size, Task, TestDispatcher, TestPlatform,
     TestScreenCaptureSource, TestWindow, TextSystem, VisualContext, Window, WindowBounds,
-    WindowHandle, WindowOptions,
+    WindowHandle, WindowOptions, point,
 };
 use anyhow::{anyhow, bail};
 use futures::{Stream, StreamExt, channel::oneshot};
 use rand::{SeedableRng, rngs::StdRng};
 use std::{cell::RefCell, future::Future, ops::Deref, rc::Rc, sync::Arc, time::Duration};
+
+/// A glyph on screen, in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnGlyph {
+    /// Its font and its number there.
+    pub glyph: (FontId, GlyphId),
+    /// Where the line of text has it: on the baseline.
+    pub at: Point<f32>,
+    /// Its font size.
+    pub size: f32,
+    /// Nothing cuts it.
+    pub whole: bool,
+    /// How much of its picture reaches the screen: 1 as large as it was made, 0 if it falls between
+    /// the pixels.
+    pub seen: f32,
+}
+
+/// How much of the picture with these `shades` (rows of `size.width`) shows when it is drawn at `at`:
+/// what `vs_mono_sprite` and `sprite_shade` in `platform/blade/shaders.wgsl` do, in Rust.
+fn seen_of(size: Size<usize>, shades: &[u8], at: Bounds<f32>) -> f32 {
+    let filled = Bounds::centered_at(at.center(), at.size.map(|v| v.max(1.)));
+    // For each pixel whose middle is in the picture: the rows or columns it takes, and how much of them.
+    let taken = |from: f32, long: f32, of: usize| {
+        let shrunk = of as f32 / long;
+        let half = shrunk.max(1.) / 2.;
+        let apart = (shrunk - 1.).max(0.) / 2.;
+        let middles = (from - 0.5).ceil() as i32..(from + long - 0.5).ceil() as i32;
+        middles.map(move |pixel| {
+            let v = (pixel as f32 + 0.5 - from) * shrunk;
+            let v = v.min(of as f32 - half).max(half) - 0.5;
+            [v - apart, v + apart].map(|v| {
+                let v = v.clamp(0., (of - 1) as f32);
+                (v as usize, (v as usize + 1).min(of - 1), v.fract())
+            })
+        })
+    };
+    let mut drawn = 0.;
+    for (top, bottom, down) in taken(filled.origin.y, filled.size.height, size.height).flatten() {
+        for (left, right, across) in taken(filled.origin.x, filled.size.width, size.width).flatten() {
+            let shade = |x: usize, y: usize| shades[y * size.width + x] as f32 / 4.;
+            let row = |y| shade(left, y) * (1. - across) + shade(right, y) * across;
+            drawn += row(top) * (1. - down) + row(bottom) * down;
+        }
+    }
+    let all: f32 = shades.iter().map(|shade| *shade as f32).sum();
+    let per_pixel = (size.width * size.height) as f32 / (filled.size.width * filled.size.height);
+    drawn * per_pixel / all.max(1.)
+}
 
 /// A TestAppContext is provided to tests created with `#[gpui::test]`, it provides
 /// an implementation of `Context` with additional methods that are useful in tests.
@@ -284,6 +332,13 @@ impl TestAppContext {
     /// returns the TextSystem
     pub fn text_system(&self) -> &Arc<TextSystem> {
         &self.text_system
+    }
+
+    /// Text is shaped and pictured by `text_system` in the windows opened from here on. A test has
+    /// one without pictures, in which all letters are as wide.
+    pub fn use_text_system(&mut self, text_system: Arc<TextSystem>) {
+        self.app.borrow_mut().text_system = text_system.clone();
+        self.text_system = text_system;
     }
 
     /// Simulates writing to the platform clipboard
@@ -847,6 +902,33 @@ impl VisualTestContext {
         self.update(|window, _| window.rendered_frame.scene.describe())
     }
 
+    /// Every glyph on screen, in no order.
+    pub fn glyphs(&mut self) -> Vec<DrawnGlyph> {
+        let atlas = self.test_window(self.window).0.lock().sprite_atlas.clone();
+        let pictures = atlas.glyphs();
+        self.update(|window, _| {
+            let sprites = &window.rendered_frame.scene.drawn.monochrome_sprites;
+            let glyph = |sprite: &MonochromeSprite| {
+                let (made_for, tile) = pictures.get(&sprite.tile.tile_id.0)?;
+                let picture = window.text_system().raster_bounds(made_for).ok()?;
+                let scale = sprite.bounds.size.height.0 / tile.bounds.size.height.0 as f32;
+                let past = made_for.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32;
+                let corner = picture.origin.map(|v| v.0 as f32) - point(past, 0.);
+                let at = sprite.bounds.origin.map(|v| v.0);
+                let (size, shades) = window.text_system().rasterize_glyph(made_for).ok()?;
+                let size = size.map(|v| v.0 as usize);
+                Some(DrawnGlyph {
+                    glyph: (made_for.font_id, made_for.glyph_id),
+                    at: at - corner.map(|v| v * scale),
+                    size: made_for.font_size.0 * made_for.scale_factor * scale,
+                    whole: (sprite.bounds).is_contained_within(&sprite.content_mask.bounds),
+                    seen: seen_of(size, &shades, sprite.bounds.map(|v| v.0)),
+                })
+            };
+            sprites.iter().filter_map(glyph).collect()
+        })
+    }
+
     /// Draw an element to the window. Useful for simulating events or actions
     pub fn draw<E>(
         &mut self,
@@ -879,6 +961,24 @@ impl VisualTestContext {
         self.test_window(self.window)
             .simulate_input(event.to_platform_input());
         self.background_executor.run_until_parked();
+    }
+
+    /// Events that all come before the next frame.
+    pub fn simulate_events<E: InputEvent>(&mut self, events: impl IntoIterator<Item = E>) {
+        self.update(|window, cx| {
+            for event in events {
+                window.dispatch_event(event.to_platform_input(), cx);
+            }
+        });
+        self.background_executor.run_until_parked();
+    }
+
+    /// The cursor the last frame shows where the pointer is.
+    pub fn cursor_style(&mut self) -> crate::CursorStyle {
+        self.update(|window, _| {
+            let style = window.rendered_frame.cursor_style(window);
+            style.unwrap_or_default()
+        })
     }
 
     /// Simulates the user blurring the window.

@@ -475,6 +475,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **The folder as it is:** no jump up to the repository's root. A folder inside a workspace is a workspace of its own.
 - **No folder anybody chose:** started in the home folder itself or in `/` (the desktop entry), or in a folder that is gone, the app opens the Hub as before. Named (`clerse ~`), these two open like any folder. `--home` opens the Hub anywhere; dev scripts use it. So does `--replay`: a tape knows only its own folders.
 - **The splash covers it all:** it leaves once the workspace's chats and its canvas are there, so neither the Hub nor an empty canvas shows on the way. The daemon is asked beside the first frame, as before.
+- **How long it stays** (owner, 2026-12-23): one spin, 2.7 s, then the 0.12 s + 0.35 s fade, as on the page. A start that is not done by then spins on and ends at the end of a spin; from there on it says "Connecting to the daemon". The page's mark stands still after its second spin; the app's spins for as long as it loads. A click or a key ends it at any moment.
 - **When it fails:** without a daemon the empty canvas shows the Hub's words and button, and the folder opens once there is one. A folder removed after the start leads to the Hub, which says so.
 - **The command line:** `--help` and `--version` print and end; an unknown option, a second folder or a path that is no folder is one line on stderr and exit 2. None of them opens a window, starts a daemon or writes a file. `clerse-daemon` does the same.
 - Rejected: the repository's root (surprising in a monorepo, and the owner wants "this directory"); a new `project.open` call (`project.add` already does it).
@@ -544,3 +545,15 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Permissions keep their deadline:** nobody decides them in the user's place. So does a question that can only be declined (`allow` = `no`: one that hides an approval, as Codex's for a tool of an MCP server or a yes for good, or that asks for a secret; 2026-12-23). It ends as a permission does, with a plain no and as `permission_on_timeout` says, and the agent is not told to decide.
 - **Not covered:** a question that Codex asks by ending its turn (outside plan mode). No process waits for it, and a turn that nobody sent is not ours to start.
 - **Not proven with the real CLIs:** that Claude, Codex and Antigravity go on well after these words. Codex's `requestUserInput` is recorded since 2026-12-23 (`question.jsonl`), with a shorter form of the words: it went on and said what it assumed.
+
+## ADR 0038: The whole output of a call is kept beside the short one
+2026-12-23 · accepted (the owner: "I wanna see the whole file that claude read or at least what it accurately read").
+
+**Why.** Only the first 4 KiB of a tool's output were kept, so the card of a file ended in the middle with `[truncated by clerse]`. A larger limit in the reply itself would make every `node.list` and the app's memory heavy.
+
+- **Stored twice, only when it was cut:** `ToolCall.result` stays as short as it was. The whole output, up to 1 MiB, is a row of `tool_outputs` (migration 3), by node and call, written before the reply that says `has_more`. It is removed where the rows of a node are.
+- **`tool.output` gives it**, once, when a card that shows it is drawn; the app holds it only as long. Until it comes, after an error, and for replies from before, the card shows the short text with its line.
+- **For every driver and every kind of call**, since all outputs end at one place (`execution/reply.rs`). A side question's calls keep the short text only: they have no cards.
+- **What a CLI is sent has not changed:** history and linked Views are made from `result`.
+- **The protocol number stays 3:** an app that does not know `has_more` shows what it showed before, and a daemon that does not know it never sends it, so nobody asks it for `tool.output`.
+- **The way back:** v0.2.0 refuses a database with migration 3 and leaves it as it is; the copy made before the upgrade (`canvas.db.v2.bak`) is what it can open.

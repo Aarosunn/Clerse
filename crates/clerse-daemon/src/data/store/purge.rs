@@ -39,6 +39,7 @@ impl Store {
         )?;
         tx.execute_batch(
             "DELETE FROM plans WHERE node_id IN purge;
+             DELETE FROM tool_outputs WHERE node_id IN purge;
              DELETE FROM window_epochs WHERE window_head IN purge;
              DELETE FROM settings WHERE scope IN (
                  SELECT 'window:' || id FROM purge

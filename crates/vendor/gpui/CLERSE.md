@@ -24,11 +24,13 @@ Input and text:
   clipped without the "…" (cutting inside the measure instead leaves whatever the last sizing probe
   asked for). Drop with a release that ellipsizes in flex rows.
   The line it was measured with is used again if that is the whole one, else a kept part shaped it twice.
+  The width is that of the box before it is rounded to pixels, so a label that just fits is not cut when a zoom rests.
 - `src/marks.rs` (new), `src/elements/div.rs`, `src/window.rs`: `debug_selector` names elements in every
   build once `on_marks` has set a listener, which gets each drawn frame's names, boxes and opacities (0.2.2 keeps
   them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a
   listener no name is made. A layer keeps its marks and
-  passes them on from where it stands.
+  passes them on from where it stands. `Window::with_mark` names what a `canvas` paints itself; without a
+  size the name only stands in the path of those inside it.
 
 Start (release, busy machine: 165 to 82 ms from process start to the first picture given to the screen):
 
@@ -50,10 +52,19 @@ by `dev/scripts/tools/perf-gate.sh`):
   (`WindowInvalidator::take_view`), not a frame later: the app's bars get what they show this way.
 - `src/layer.rs` (`Placement`, `CachedView::scale_at`), `src/scene/layers.rs` (`ScenePlace`): while a zoom moves
   (`with_glyph_zoom`), a cached view whose lengths only follow the rem size is placed larger or smaller, not rendered.
-  It is rendered when its glyph pictures are to be of another size, every 15%, when it changes, and at rest. Edges that
-  were on whole pixels stay on whole ones, and a line of 1 px keeps its width. Each zoom step rendered every window that
+  It is rendered when its glyph pictures are to be of another size, every 15%, when it changes, when the zoom begins and at rest. Edges of
+  boxes are drawn on whole pixels, and a line of 1 px keeps its width. Each zoom step rendered every window that
   shows: 1,327 elements laid out for 12 of them, now 299 as a mean over a zoom by hand. A wheel that scrolls renders such
   a view first: what it can be scrolled by is in px of its render.
+- `src/window.rs` (`between_pixels`), `src/taffy.rs` (`exact_bounds`), `src/elements/div.rs` (scroll offset): while a zoom
+  moves nothing is rounded to device pixels in the layout, only box edges where they are drawn. Each render at a new size
+  rounded each text its own way: at scale 1.5 letters were up to 4.6 px from their place, and jumped by up to 3.8.
+- `src/style.rs` (`border_room`, `line_height_in_pixels`), `src/elements/text.rs` (`whole_at_default_rem`): at another rem
+  size than 16 px, the room of a border, a line height and the width of a text are those at 16 px in proportion, not whole
+  pixels again. Else what is below or beside them moves against the rest in a zoom.
+  At 16 px one thing differs from 0.2.2: a text as wide as whole pixels has just those, where 0.2.2 took the error of `f32`
+  (0.00002 px) for one more; so a few labels stand 1 px further left. With 0.2.2's rule at 16 px alone they would hop by that
+  pixel whenever a zoom starts from 100% or ends there.
 - `src/scene.rs`, `src/scene/layers.rs` (new): a `Scene` holds the layers in it by reference;
   `finish` sorts the primitives of the frame itself and merges the layers' sorted ones into them
   run by run: copied as a block, then moved, cut and faded where they are. Renderers read `scene.drawn` where they read `scene` before
@@ -82,9 +93,12 @@ by `dev/scripts/tools/perf-gate.sh`):
   nodes, now 66,000. The drawing orders are the same: one more than the highest of what a box overlaps. Many small boxes at
   random places cost about five times what they did; nothing we paint is like that.
 - `src/text_system/line_layout.rs`: which lines belong to a kept part is looked up in a set, not in a list.
-- `src/bounds_tree.rs`: `insert_span` gives a layer as many draw orders as it has.
+- `src/scene/orders.rs`: `insert_span` gives a layer as many draw orders as it has.
   The blur of a layer's shadow is over what was drawn before and under what comes later, as in a
   browser (`Scene::drop_shadows`); 0.2.2 goes by the box alone, as a single shadow still does.
+- `src/scene/orders.rs` (new), `Window::join_quads`: a quad that asks for it takes the draw order of the quads under it, if
+  it overlaps nothing else; the quads of one order are drawn as they were painted. With `paint_quad` it is one
+  later: a window's scrollbar, over the (empty) strip of its outline, cut the two paths of the mark into two batches.
 - `src/text_system/font_features.rs`: the default is one shared empty list. 0.2.2 allocates a new one for every
   `Window::text_style`, so for each text and each layer in every frame.
 - `src/window.rs`: element states live in the window, not in the frame, and go when a frame that
@@ -131,8 +145,11 @@ by `dev/scripts/tools/perf-gate.sh`):
 - `src/window.rs` (`with_glyph_zoom`), `src/layer.rs`: while a zoom moves, glyphs are drawn from
   pictures of one size, scaled, instead of new ones for every frame.
   `src/platform/blade/shaders.wgsl` (`tile_sample_range`): a scaled sprite samples only its own
-  tile; before, slivers of the glyph beside it in the atlas showed. Not done in the macOS
-  shader (`src/platform/mac/shaders.metal`), where they would still show. `src/text_system.rs`,
+  tile; before, slivers of the glyph beside it in the atlas showed. A letter is drawn at least a pixel wide and high, around its
+  middle and as much paler (`vs_mono_sprite`), and a pixel shows the mean of what it spans of a larger picture (`sprite_shade`):
+  dashes, full stops and colons fell between two pixels for single frames. None of this is done in the shaders
+  of macOS (`src/platform/mac/shaders.metal`) and Windows.
+  `src/text_system.rs`,
   `src/draw_counters.rs`: counts the pictures made.
 - `src/platform.rs`, `src/interactive.rs`: an input handler and a mouse event can be moved by an
   offset. `src/app/entity_map.rs`, `src/app.rs`: a view that is not rendered still counts as having
@@ -170,8 +187,12 @@ by `dev/scripts/tools/perf-gate.sh`):
   but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
   their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as
   we do: with it this can go. taffy's own rounding is off.
+- `src/window.rs` (`DeferredDraw::rem_size`): what is `deferred` is prepainted and painted at the rem size it was laid
+  out at. In 0.2.2 it got the window's, so on a zoomed canvas a popup's corners and scrollbar kept their size at 100 %.
 - `src/elements/div.rs`: what scrolls is drawn scrolled by whole device pixels (the offset itself keeps its fraction).
   Else text and kept layers, which snap to pixels, move against boxes, which do not.
+  A wheel stops at the ends as it comes (`scroll_max`), not at the next draw: in 0.2.2 the notches past an end that came
+  between two frames were taken from the next ones back.
   `ScrollHandle::exact_height_of_item`: an item's height with its margins, not rounded, for a blank in its place.
   `ScrollHandle::set_room_above`: room above the items that the layout does not know of. Positions are added up in `f32`; under
   a blank a million px tall they were off by up to 1/16 px, otherwise for each height, so a chat jumped by a pixel while it
@@ -186,7 +207,9 @@ by `dev/scripts/tools/perf-gate.sh`):
   the batches they are drawn in.
 - `src/app/test_context.rs`: `VisualTestContext::scene` (the painted primitives as text),
   `pressables` (all that shows a pointing hand, for tests that press every control) and
-  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale).
+  `next_frame` (a sixtieth of a second passes) and `frame_now` (none does), `simulate_scale` (the desktop's scale),
+  `simulate_events` (several before the next frame), `cursor_style`,
+  `glyphs` (where each letter is drawn and how much of it shows, by what the shader does worked out again in Rust; with real fonts by `TestAppContext::use_text_system`).
 - `src/motion_clock.rs` (new), `motion_now`: the time animations run on (`src/elements/animation.rs` and all of
   the app's own). `Instant::now()` in the app; in a `#[gpui::test]` the test dispatcher's time (`src/test.rs`
   sets it), so motion and timers move together, by `advance_clock` only.

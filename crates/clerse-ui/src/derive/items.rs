@@ -1160,6 +1160,7 @@ mod tests {
                     kind: crate::fixtures::kind_of("AskUserQuestion"),
                     input: serde_json::json!({"questions": []}),
                     result: Some("ok".into()),
+                    has_more: false,
                     is_error: false,
                     stopped: None,
                     started_at: None,

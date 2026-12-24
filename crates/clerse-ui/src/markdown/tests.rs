@@ -353,6 +353,28 @@ fn streaming_closes_fences() {
 }
 
 #[test]
+fn a_link_on_its_way_that_begins_a_line_is_text_and_no_list_or_code() {
+    for (before, link) in [
+        ("", "1. Intro"),
+        ("", "- a dash"),
+        ("", "# a mark"),
+        ("", "> said"),
+        ("- word\n\n", "    word"),
+    ] {
+        let known = parse_on(&format!("{before}["), None);
+        let text = format!("{before}[{link}](http");
+        let whole = parse(&text, true);
+        assert_eq!(parse_on(&text, Some((&known.0, known.1))).0, whole);
+        let Some(Block::Paragraph(runs)) = whole.last() else {
+            panic!("{text:?}: {whole:?}")
+        };
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].text.trim_start(), link.trim_start());
+        assert_eq!(runs[0].link, None, "no address yet");
+    }
+}
+
+#[test]
 fn a_link_on_its_way_shows_its_text_and_not_its_address() {
     for link in [
         "[the **docs**](http://x.y/a_(b)_c \"a *title\")",

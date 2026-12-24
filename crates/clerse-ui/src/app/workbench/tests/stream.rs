@@ -2,7 +2,8 @@ use super::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::canvas::camera::{ZOOM_HOME, home_size};
+use crate::canvas::camera::{ZOOM_HOME, start_camera};
+use crate::canvas::layout::NEW_CHAT;
 
 #[gpui::test]
 fn a_replayed_turn_keeps_the_full_composer_on_its_window(cx: &mut TestAppContext) {
@@ -170,16 +171,137 @@ fn text_typed_before_the_composer_window_appears_is_kept(cx: &mut TestAppContext
         assert_eq!(t.composer_win, Some(crate::derive::EMPTY_WIN));
         assert_eq!(t.input.read(cx).text().to_string(), "hello");
         let win = t.scene.windows.iter().find(|w| w.id == EMPTY_WIN).unwrap();
-        let (hw, hh) = home_size(c);
+        let (hw, hh) = NEW_CHAT;
         assert_eq!((win.rect.w, win.rect.h), (hw, hh));
         assert_eq!(t.target_camera().zoom, ZOOM_HOME);
-        let top = t.target_camera().pan.y + win.rect.y * ZOOM_HOME;
-        assert!((top - (c.y + 122. * ZOOM_HOME)).abs() < 1e-2);
+        let (start, _) = start_camera(win.rect, c, None);
+        assert_eq!((t.target_camera().pan.x, t.target_camera().pan.y), start);
     });
     wb.update(cx, |t, cx| t.set_zoom(2., point(400., 300.), cx));
     cx.simulate_keystrokes("0");
     cx.run_until_parked();
     wb.read_with(cx, |t, _| assert_eq!(t.target_camera().zoom, 1.));
+}
+
+fn empty_project(
+    cx: &mut TestAppContext,
+    (w, h): (f32, f32),
+    layout_first: bool,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    cx.update(crate::app::bind_keys);
+    let mut m = Model::new("/w");
+    m.on_connected();
+    m.on_response(&Call::ProjectList {}, Ok(json!([])));
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.simulate_resize(gpui::size(px(w), px(h)));
+    let add = Call::ProjectAdd {
+        path: "/w".into(),
+        collection_id: None,
+    };
+    let p = Project {
+        id: 1,
+        path: "/w".into(),
+        name: "w".into(),
+        ..Default::default()
+    };
+    let nodes = (Call::NodeList { project_id: 1 }, json!([]));
+    let camera = json!({"x": 900., "y": 900., "zoom": 0.4});
+    let layout = json!({"windows": [], "camera": camera});
+    let layout = (Call::CanvasGet { project_id: 1 }, layout);
+    let mut answers = vec![nodes, layout];
+    if layout_first {
+        answers.reverse();
+    }
+    answers.insert(0, (add, json!(p)));
+    for (call, answer) in answers {
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                l.model.on_response(&call, Ok(answer));
+            });
+        });
+        draw(cx);
+    }
+    (wb, cx)
+}
+
+fn at_the_start(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (Rect, f32) {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let chat = t.scene.windows[0].rect;
+        let cam = t.target_camera();
+        let want = start_camera(chat, t.last_canvas.unwrap(), None);
+        assert_eq!(((cam.pan.x, cam.pan.y), cam.zoom), want);
+        (chat, cam.zoom)
+    })
+}
+
+#[gpui::test]
+fn an_empty_project_starts_whole_and_stays_so_through_resizes_and_the_first_message(
+    cx: &mut TestAppContext,
+) {
+    for layout_first in [false, true] {
+        let (wb, cx) = empty_project(cx, (896., 561.), layout_first);
+        let (chat, zoom) = at_the_start(&wb, cx);
+        assert_eq!((chat.w, chat.h), NEW_CHAT);
+        assert!((zoom - 0.447).abs() < 1e-3, "{zoom}");
+        for ((w, h), want) in [((1900., 1130.), ZOOM_HOME), ((896., 561.), zoom)] {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            let (chat, zoom) = at_the_start(&wb, cx);
+            assert_eq!(((chat.w, chat.h), zoom), (NEW_CHAT, want));
+        }
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            for n in [node(1, None, Role::User), node(2, Some(1), Role::Assistant)] {
+                l.model.apply(Event::NodeCreated { node: n });
+            }
+            l.model.select(Some(2));
+            l.dirty = true;
+        });
+        assert_eq!(at_the_start(&wb, cx), (chat, zoom), "the first message");
+        cx.simulate_resize(gpui::size(px(1900.), px(1130.)));
+        assert_eq!(at_the_start(&wb, cx), (chat, ZOOM_HOME), "a chat keeps it");
+        cx.simulate_resize(gpui::size(px(896.), px(561.)));
+        assert_eq!(at_the_start(&wb, cx), (chat, zoom));
+    }
+}
+
+#[gpui::test]
+fn a_chat_added_in_a_small_window_is_seen_whole(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(896.), px(561.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.layout = Some(clerse_protocol::CanvasLayout::default());
+        l.dirty = true;
+    });
+    draw(cx);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.zoom = ZOOM_HOME;
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::NodeCreated {
+            node: node(10, None, Role::User),
+        });
+        l.model.select(Some(10));
+        l.dirty = true;
+    });
+    draw(cx);
+    let chat = rect_of(&wb, cx, 10);
+    assert_eq!((chat.w, chat.h), NEW_CHAT);
+    let shown = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, _| {
+            let cam = t.target_camera();
+            let c = t.last_canvas.unwrap();
+            let start = start_camera(chat, c, Some(ZOOM_HOME));
+            assert_eq!(((cam.pan.x, cam.pan.y), cam.zoom), start);
+        });
+    };
+    shown(&wb, cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    shown(&wb, cx);
+    cx.simulate_resize(gpui::size(px(896.), px(561.)));
+    shown(&wb, cx);
 }
 
 #[gpui::test]
@@ -415,7 +537,7 @@ fn a_chat_scrolled_up_stays_where_it_is_read(cx: &mut TestAppContext) {
     wb.update(cx, |t, cx| {
         t.windows[&1].update(cx, |w, _| {
             w.scroll.set_offset(point(px(0.), read_at));
-            w.user_scrolled(read_at);
+            w.user_scrolled(true);
         });
     });
     super::sections::settle(&wb, cx);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use super::mention;
 use crate::derive::agent_name;
 use clerse_protocol::{Driver, SlashCommand};
-use clerse_theme::components::{SuggestRow, suggest_geom, suggest_scroll};
+use clerse_theme::components::{SuggestRow, SuggestScroll, suggest_geom, suggest_scroll};
 use clerse_theme::tokens::{SUGGEST_MAX_ROWS, SUGGEST_ROW_H};
 use gpui::{Bounds, SharedString};
 
@@ -30,6 +30,7 @@ const QUERY_CACHE_CAP: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SlashMenu {
     kind: Option<Kind>,
+    listed: String,
     files: Option<Query>,
     asked: bool,
     pub shown: Arc<[Shown]>,
@@ -40,7 +41,7 @@ pub struct SlashMenu {
     pub message: Option<String>,
     seen: Option<(String, usize)>,
     pub opened: u64,
-    pub scroll: f32,
+    pub scroll: SuggestScroll,
     version: u64,
 }
 
@@ -49,7 +50,7 @@ pub enum SuggestBody {
     Rows {
         rows: Arc<[SuggestRow]>,
         cursor: usize,
-        scroll: f32,
+        scroll: SuggestScroll,
     },
     Message(SharedString),
 }
@@ -102,19 +103,36 @@ impl SlashMenu {
             }
             return;
         }
-        self.cursor = if self.kind == Some(q.kind) {
-            self.cursor.min(shown.len() - 1)
-        } else {
-            0
+        if !showed {
+            self.open_anew();
+        }
+        self.list(q, shown, suggest);
+    }
+
+    fn open_anew(&mut self) {
+        self.opened += 1;
+        self.scroll = SuggestScroll::default();
+    }
+
+    fn list(&mut self, q: Query, shown: Arc<[Shown]>, suggest: Arc<[SuggestRow]>) {
+        let same_kind = self.kind == Some(q.kind);
+        let cursor = match same_kind {
+            true => self.cursor.min(shown.len() - 1),
+            false => 0,
         };
+        let same_query = same_kind && self.listed == q.q;
+        let stays = same_query && self.cursor == cursor;
+        self.cursor = cursor;
         self.kind = Some(q.kind);
+        self.listed = q.q;
         self.shown = shown;
         self.suggest_rows = suggest;
-        if !showed {
-            self.opened += 1;
-            self.scroll = 0.;
+        if !same_query {
+            self.scroll.back_to_top();
         }
-        self.follow();
+        if !stays {
+            self.follow();
+        }
         self.bump();
     }
 
@@ -174,9 +192,9 @@ impl SlashMenu {
     }
 
     pub fn offer_files(&mut self, q: &str, files: Vec<String>) {
-        if self.files.as_ref().is_none_or(|f| f.q != q) {
+        let Some(asked) = self.files.clone().filter(|f| f.q == q) else {
             return;
-        }
+        };
         let showed = self.shows();
         let shown: Arc<[Shown]> = files.into_iter().map(|p| file_row(p, q)).collect();
         if shown.is_empty() {
@@ -187,20 +205,11 @@ impl SlashMenu {
             }
             return;
         }
-        self.cursor = if self.kind == Some(Kind::File) {
-            self.cursor.min(shown.len() - 1)
-        } else {
-            0
-        };
-        self.kind = Some(Kind::File);
-        self.suggest_rows = shown.iter().map(suggest_row).collect();
-        self.shown = shown;
         if !showed {
-            self.opened += 1;
-            self.scroll = 0.;
+            self.open_anew();
         }
-        self.follow();
-        self.bump();
+        let suggest = shown.iter().map(suggest_row).collect();
+        self.list(asked, shown, suggest);
     }
 
     pub fn view(&self) -> Option<SuggestView> {
@@ -210,7 +219,7 @@ impl SlashMenu {
             SuggestBody::Rows {
                 rows: self.suggest_rows.clone(),
                 cursor: self.cursor,
-                scroll: self.scroll,
+                scroll: self.scroll.clone(),
             }
         } else {
             return None;
@@ -224,7 +233,7 @@ impl SlashMenu {
     fn follow(&mut self) {
         let zero = Bounds::default();
         let g = suggest_geom(zero, 0., self.shown.len(), SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
-        self.scroll = suggest_scroll(self.cursor, self.scroll, &g);
+        (self.scroll).go(suggest_scroll(self.cursor, self.scroll.at(), &g));
     }
 
     pub fn kind(&self) -> Option<Kind> {
@@ -233,7 +242,7 @@ impl SlashMenu {
 
     fn light(&mut self, lit: Option<String>) {
         let at = lit.and_then(|lit| self.shown.iter().position(|s| s.label == lit));
-        if let Some(at) = at.filter(|_| self.is_open()) {
+        if let Some(at) = at.filter(|at| self.is_open() && *at != self.cursor) {
             self.cursor = at;
             self.follow();
             self.bump();

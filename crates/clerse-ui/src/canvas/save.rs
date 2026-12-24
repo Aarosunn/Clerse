@@ -26,9 +26,16 @@ impl Workbench {
                 .as_ref()
                 .map(|cam| placement::camera_restored(cam, c))
         });
+        let fresh = sel == Some(crate::derive::EMPTY_WIN);
+        if fresh && l.model.nodes_of != l.model.project {
+            return;
+        }
         let Some(saved) = l.follow.restore(saved) else {
             return;
         };
+        if fresh {
+            return;
+        }
         let mut reveal = l.model.opened_at_chat;
         if let (Some(cam), Some(r)) = (saved, chat)
             && !reveal
@@ -56,6 +63,9 @@ impl Workbench {
             if let Some(r) = chat.filter(|_| reveal) {
                 let (dx, dy) = camera::reveal(r, pan, zoom, c, minimap);
                 pan = (pan.0 + dx, pan.1 + dy);
+            }
+            if let Some(r) = chat {
+                l.follow.found_at_start((pan, zoom), r, c);
             }
             self.camera_auto = false;
             self.glide_eased(

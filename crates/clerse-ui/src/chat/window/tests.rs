@@ -188,11 +188,22 @@ struct Section(Rc<RefCell<Vec<u32>>>, u32);
 impl gpui::Render for Section {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         let (hits, n) = (self.0.clone(), self.1);
-        let frame = ui::section_frame("Work", ui::SectionState::Idle, (300., 200.));
-        let frame = frame
-            .id("section")
-            .on_down(move |_, _, _, _| hits.borrow_mut().push(n));
-        div().pt(px(40.)).pl(px(20.)).child(frame)
+        let grips = ui::SectionGrips {
+            chat: 1,
+            rect: (20., 40., 300., 200.),
+            gutters: vec![],
+            tiles: vec![],
+            head: Some(("Work".into(), false)),
+        };
+        let name = |chat| format!("section-{chat}");
+        ui::section_grips(
+            vec![grips],
+            name,
+            |_| vec![],
+            move |_, _, _, _, _| {
+                hits.borrow_mut().push(n);
+            },
+        )
     }
 }
 
@@ -206,7 +217,7 @@ fn a_section_drawn_again_alike_runs_the_handler_of_its_last_draw(cx: &mut gpui::
         cx.notify();
     });
     cx.run_until_parked();
-    let title = cx.debug_bounds("section-title").unwrap().center();
+    let title = cx.debug_bounds("section-head").unwrap().center();
     cx.simulate_mouse_down(title, gpui::MouseButton::Left, gpui::Modifiers::default());
     assert_eq!(*hits.borrow(), [2]);
 }
@@ -384,7 +395,7 @@ fn a_new_permission_card_refollows() {
     next.command = "ls".into();
     apply(&mut t, vec![Item::Permission(next)]);
     assert!(t.follow_tail && t.first_card() == Some(0));
-    t.user_scrolled(px(0.));
+    t.user_scrolled(true);
     assert_eq!(t.first_card(), None, "the user scrolls it");
 }
 

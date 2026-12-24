@@ -69,7 +69,7 @@ pub struct Crumb {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Section {
     pub id: SectionId,
-    pub label: String,
+    pub label: gpui::SharedString,
     pub count: Option<u32>,
     pub rect: Rect,
     pub tiled: Option<Tiled>,

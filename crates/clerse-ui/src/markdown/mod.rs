@@ -222,7 +222,7 @@ impl Builder {
             italic: self.italic > 0,
             strike: self.strike > 0,
             code,
-            link: self.link.last().cloned(),
+            link: self.link.last().filter(|l| !l.is_empty()).cloned(),
         };
         match self.inl.last_mut() {
             Some(last) if last.same_style(&i) => last.text.push_str(&i.text),
@@ -481,7 +481,7 @@ fn without_open_link(p: &str) -> Cow<'_, str> {
                 {
                     let before = &p[..from];
                     let before = before.strip_suffix('!').unwrap_or(before);
-                    return format!("{before}{}", &p[from + 1..i]).into();
+                    return format!("{before}[{}](<>)", &p[from + 1..i]).into();
                 }
             }
             _ => {}

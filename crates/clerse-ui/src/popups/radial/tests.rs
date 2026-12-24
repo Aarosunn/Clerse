@@ -450,7 +450,7 @@ fn no_fan_on_a_dimmed_window_or_under_a_modal_overlay(cx: &mut TestAppContext) {
             t.controls.open = on.then_some((crate::app::ui_state::Menu::Model, 1));
         }),
         ("splash", |t, on| {
-            t.splash = on.then(|| crate::chat::splash::Splash::new(clerse_theme::motion::now()));
+            t.splash = on.then(crate::chat::splash::Splash::default);
         }),
     ];
     for (what, set) in overlays {

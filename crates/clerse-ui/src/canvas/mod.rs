@@ -21,5 +21,4 @@ pub mod views_window;
 mod chats;
 mod glide;
 mod save;
-mod sizes;
 mod window_moves;

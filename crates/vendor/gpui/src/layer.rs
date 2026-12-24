@@ -22,15 +22,18 @@
 //! again. Hit tests, listeners and cursors walk through the placed layers; the scene copies a
 //! layer's sorted primitives to where they now are (`scene/layers.rs`).
 //!
-//! **Sharp text.** A layer is rendered with its origin on a device pixel and stands on one, so it
-//! only ever moves by whole device pixels and every glyph stays the one rasterized for it.
+//! **Sharp text.** Except in a zoom, a layer is rendered with its origin on a device pixel and stands
+//! on one, so it only ever moves by whole device pixels and every glyph stays the one rasterized for it.
 //!
 //! **Zoom.** While a zoom moves ([`Window::with_glyph_zoom`]) everything in a view keeps its
 //! proportions, so its layer is placed at another scale instead of rendered ([`CachedView::scale_at`]):
 //! boxes, lines and the glyph pictures it has are drawn larger or smaller. It is rendered when it
 //! needs glyph pictures of another size, when the zoom has gone some way ([`SCALES`]), when it is
-//! notified, and when the zoom rests, which puts everything on whole pixels again. An edge that was on a whole pixel stays on one meanwhile,
-//! and a line of 1 px keeps its width, as the layout would have it.
+//! notified, when the zoom begins, and when it rests, which puts everything on whole pixels again.
+//! Until then nothing is rounded in the layout (`Window::between_pixels`): rounded, each text would
+//! be off by its own part of a pixel, and by another one after each render, which shows as shaking.
+//! Only the edges of boxes go to whole pixels, where they are drawn ([`ScenePlace::snaps`]); a line
+//! of 1 px keeps its width.
 //!
 //! **Positions.** Closures in a view keep the bounds they saw when it was rendered. A listener in a
 //! layer that has moved since is therefore called with the event (and `Window::mouse_position`)
@@ -77,9 +80,7 @@ const REST: Duration = Duration::from_millis(100);
 /// pointer, and what starts to move in that draw would start in the past: over before it shows.
 const RECENT: Duration = Duration::from_millis(250);
 
-/// How far the scale a layer is drawn at may be from the one it was rendered at. A line of 1 px is
-/// that at every scale, so a table of 30 rows laid out again at 87% ends 4 px further down than it
-/// was drawn: with more between two renders, the end of a zoom would show as a jump.
+/// How far the scale a layer is drawn at may be from the one it was rendered at in the same zoom.
 const SCALES: RangeInclusive<f32> = 1. / 1.151..=1.151;
 
 /// Where a view that was drawn once stands now: what was at `p` is at `p * scale + offset`.
@@ -130,18 +131,20 @@ impl Placement {
         }
     }
 
-    fn on_screen(&self, scale_factor: f32) -> ScenePlace {
+    /// `rounded`: what stands here was laid out on whole pixels. `snaps`: see [`ScenePlace::snaps`].
+    fn on_screen(&self, scale_factor: f32, rounded: bool, snaps: bool) -> ScenePlace {
         let offset = self.offset.scale(scale_factor);
         ScenePlace {
-            // Both ends of a move are whole device pixels; rounding only drops the error of the
-            // way there.
-            offset: if self.scale == 1. {
+            // Then both ends of a move are whole device pixels; rounding only drops the error of
+            // the way there.
+            offset: if rounded {
                 offset.map(|v| v.round())
             } else {
                 offset
             },
             scale: self.scale,
             hairline: px(1.).scale(scale_factor),
+            snaps,
         }
     }
 }
@@ -190,6 +193,8 @@ pub(crate) struct LivePaint {
     clip: ContentMask<Pixels>,
     opacity: f32,
     order: DrawOrder,
+    /// Its bounds are those of a layout that was not rounded.
+    between_pixels: bool,
     /// It asked for another frame when it was last run.
     asks: bool,
 }
@@ -248,6 +253,10 @@ pub(crate) struct Fit {
 }
 
 impl LayerKey {
+    fn between_pixels(&self) -> bool {
+        self.glyph_zoom != 1.
+    }
+
     /// The rem size its glyph pictures are made for.
     fn picture_rem(&self) -> Pixels {
         self.rem_size * self.glyph_zoom
@@ -289,7 +298,7 @@ impl CachedView {
     /// `key` and `exact_size`; `None` if more than its scale differs, or the size of the
     /// pictures its glyphs are drawn from.
     fn scale_at(&self, key: &LayerKey, exact_size: Option<Size<Pixels>>) -> Option<f32> {
-        if key.glyph_zoom == 1. {
+        if !key.between_pixels() || !self.key.between_pixels() {
             return None;
         }
         let scale = key.rem_size / self.key.rem_size;
@@ -386,9 +395,11 @@ impl Window {
         prepaint: impl FnOnce(Point<Pixels>, &mut Window, &mut App) -> AnyElement,
     ) -> Option<AnyElement> {
         let key = self.layer_key(bounds.size, fit);
-        let origin = bounds
-            .origin
-            .map(|v| px((v.0 * key.scale_factor).round() / key.scale_factor));
+        let origin = if key.between_pixels() {
+            bounds.origin
+        } else {
+            (bounds.origin).map(|v| px((v.0 * key.scale_factor).round() / key.scale_factor))
+        };
         // A view around it can change it in this very draw.
         let notified = self.invalidator.take_view(view);
         let changed =
@@ -403,7 +414,6 @@ impl Window {
                 } else if cached.key == key {
                     (cached.can_stand_at(origin)).then(|| (origin - cached.origin).into())
                 } else if let Some(scale) = cached.scale_at(&key, exact_size) {
-                    // To where it stands exactly: from frame to frame its rounded place would shake.
                     exact.map(|exact| Placement {
                         offset: exact.origin - cached.origin.map(|v| v * scale),
                         scale,
@@ -514,7 +524,10 @@ impl Window {
             });
             let mut lifted = None;
             if let Some(scene) = layer.scene.get() {
-                let place = cached.place.on_screen(scale_factor);
+                let between = cached.key.between_pixels();
+                // In a layer around it nothing is rounded yet: that layer will be scaled too.
+                let snaps = between && !window.in_layer;
+                let place = cached.place.on_screen(scale_factor, !between, snaps);
                 lifted = (frame.scene).insert_layer(scene.clone(), place, clip, opacity);
             }
             let mut painted = layer.frame.borrow_mut();
@@ -638,6 +651,7 @@ impl Window {
             clip,
             opacity: self.element_opacity(),
             order: self.next_frame.scene.reserve(visible),
+            between_pixels: self.between_pixels(),
             asks: false,
         };
         self.place_live(painter, Placement::default(), 0, 1.);
@@ -678,9 +692,9 @@ impl Window {
         let mut asks = false;
         for painter in &mut painters {
             let LivePaint { place, clip, .. } = painter;
-            // At another scale it paints as it did in its view, and that is placed as the view is.
-            let scaled = place.scale != 1.;
-            let (bounds, mask) = if scaled {
+            // In a zoom it paints as it did in its view, and that is placed as the view is.
+            let zooms = painter.between_pixels;
+            let (bounds, mask) = if zooms {
                 (painter.bounds, UNCLIPPED)
             } else {
                 (place.bounds(painter.bounds), clip.clone())
@@ -696,10 +710,10 @@ impl Window {
             self.element_opacity = around;
             self.content_mask_stack.pop();
             self.next_frame.scene.pop_reserved();
-            if scaled {
+            if zooms {
                 let scale_factor = self.scale_factor();
                 let clip = clip.bounds.scale(scale_factor);
-                let place = place.on_screen(scale_factor);
+                let place = place.on_screen(scale_factor, false, true);
                 self.next_frame.scene.place_painted(before, place, clip);
             }
         }

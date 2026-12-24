@@ -222,12 +222,26 @@ pub(crate) fn start_tool(
     );
 }
 
+fn keep_whole(app: &App, node: NodeId, tool: &ToolEnd) -> bool {
+    let Some(whole) = &tool.whole else {
+        return false;
+    };
+    let kept = app.store.keep_output(node, &tool.id, whole);
+    if let Err(e) = &kept {
+        eprintln!("clerse-daemon: could not save an output of node {node}: {e}");
+    }
+    kept.is_ok()
+}
+
 pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
     let now = now_ms();
     let mut finished_at = Some(now);
+    let mut has_more = false;
     if let Some(t) = (node.content.tools.iter_mut()).find(|t| t.id == tool.id) {
+        has_more = keep_whole(app, node.id, &tool);
         finished_at = Some(now.max(t.started_at.unwrap_or(now)));
         t.result = Some(tool.output.clone());
+        t.has_more = has_more;
         t.is_error = tool.is_error;
         t.stopped = tool.stopped;
         t.files = tool.files.clone();
@@ -240,6 +254,7 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
             node_id: node.id,
             tool_use_id: tool.id,
             content: tool.output,
+            has_more,
             is_error: tool.is_error,
             stopped: tool.stopped,
             finished_at,

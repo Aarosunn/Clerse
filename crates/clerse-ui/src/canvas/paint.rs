@@ -128,12 +128,15 @@ pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool)
     let pictures = match glide {
         Some((from, to)) => {
             let mut size = quantize_zoom(from).max(quantize_zoom(to));
-            while size / 2. > drawn - 0.001 {
+            while size / 2. > drawn + 0.001 {
                 size /= 2.;
             }
             size
         }
-        None if by_hand => ((drawn * 10. + 0.001).floor() + 1.) / 10.,
+        None if by_hand && drawn < 1. => ((drawn * 10. + 0.001).floor() + 1.) / 10.,
+        // As far apart as a layer may be scaled (`SCALES` in gpui's `layer.rs`): more often would
+        // render the windows for the pictures alone.
+        None if by_hand => (((drawn.log2() * 5. + 0.001).floor() + 1.) / 5.).exp2(),
         None => drawn,
     };
     if (pictures - drawn).abs() < 0.001 {
@@ -563,6 +566,11 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         })
     };
 
+    let dim = |s: SectionId| (scene.windows.iter()).all(|w| w.section != Some(s) || w.clay);
+    let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
+        (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
+    };
+    let renaming = views.section_field.as_ref().map(|(chat, ..)| *chat);
     let sections = (scene.sections.iter())
         .filter(|s| {
             let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
@@ -572,29 +580,14 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .map(|s| match &s.tiled {
             Some(t) => {
                 let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
-                let gutters = (t.gutters.iter())
-                    .filter(|_| rect == s.rect)
-                    .map(|g| {
-                        let r = g.rect;
-                        let beside = g.dir == clerse_protocol::SplitDir::Row;
-                        ((r.x - s.rect.x, r.y - s.rect.y, r.w, r.h), beside)
-                    })
-                    .collect();
-                let (id, on) = (s.id, on_section.clone());
-                let accent = scene
-                    .windows
-                    .iter()
-                    .any(|w| w.section == Some(s.id) && !w.clay);
                 let chat = t.chat;
-                let title =
-                    (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone().into());
+                let accent = !dim(s.id);
                 at(rect)
                     .debug_selector(move || crate::app::ui_map::section_mark(chat))
                     .opacity(stage)
                     .child(
-                        ui::section_frame(title, t.state, (rect.w, rect.h))
+                        ui::section_frame(title_of(s, chat), t.state, (rect.w, rect.h))
                             .id(("section", s.id as u64))
-                            .gutters(gutters)
                             .dim(!accent)
                             .plain(t.alone.is_some())
                             .map(|f| {
@@ -604,8 +597,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                                     Some((_, field, width)) => f.title_field(field, width),
                                     None => f,
                                 }
-                            })
-                            .on_down(move |hit, e, w, cx| on(id, hit, e, w, cx)),
+                            }),
                     )
                     .children(
                         (t.views.iter())
@@ -640,7 +632,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .child(ui::lane(
                         ("lane", s.id as u64),
                         ui::Lane {
-                            label: s.label.clone().into(),
+                            label: s.label.clone(),
                             count: s.count,
                             size: (r.w, r.h),
                         },
@@ -648,6 +640,53 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .into_any_element()
             }
         });
+    let (held, grips): (Vec<_>, Vec<_>) = (scene.sections.iter())
+        .filter_map(|s| {
+            let t = s.tiled.as_ref()?;
+            let rect = frames.get(&s.id).copied().unwrap_or(s.rect);
+            if !intersects(section_reach(s, rect), visible) {
+                return None;
+            }
+            let gutters = (t.gutters.iter())
+                .filter(|_| rect == s.rect)
+                .map(|g| {
+                    let r = g.rect;
+                    let beside = g.dir == clerse_protocol::SplitDir::Row;
+                    ((r.x - s.rect.x, r.y - s.rect.y, r.w, r.h), beside)
+                })
+                .collect();
+            let tiles = (scene.windows.iter())
+                .filter(|w| w.section == Some(s.id) && rect == s.rect)
+                .map(|w| (w.rect.x - rect.x, w.rect.y - rect.y, w.rect.w, w.rect.h))
+                .collect();
+            let head = (renaming != Some(t.chat)).then(|| (title_of(s, t.chat), dim(s.id)));
+            let grips = ui::SectionGrips {
+                chat: t.chat,
+                rect: (rect.x, rect.y, rect.w, rect.h),
+                gutters,
+                tiles,
+                head,
+            };
+            Some((s.id, grips))
+        })
+        .unzip();
+    let grips = (!grips.is_empty()).then(|| {
+        let in_sections = scene.windows.iter().filter(|w| w.section.is_some());
+        let shown: Vec<_> = in_sections
+            .filter_map(|w| windows.get(&w.id).cloned())
+            .collect();
+        ui::section_grips(
+            grips,
+            crate::app::ui_map::section_mark,
+            move |cx| {
+                shown
+                    .iter()
+                    .flat_map(|w| w.read(cx).shown_thumbs())
+                    .collect()
+            },
+            move |i, hit, e, w, cx| on_section(held[i], hit, e, w, cx),
+        )
+    });
     let flying: Vec<AnyElement> = (flying.iter())
         .map(|f| {
             at(f.rect)
@@ -656,15 +695,19 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 .into_any_element()
         })
         .collect();
-    let wins = rects
-        .iter()
-        .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
-        .filter_map(|(id, r)| {
-            windows.get(id).map(|e| {
-                let look = look.get(id).copied().unwrap_or_default();
-                drawn_window(*r, look, e)
+    let in_section = |id: WinId| (scene.windows.iter()).any(|w| w.id == id && w.section.is_some());
+    let (tiled, loose): (Vec<_>, Vec<_>) = (rects.iter()).partition(|(id, _)| in_section(*id));
+    let wins = |of: Vec<&(WinId, Rect)>| -> Vec<AnyElement> {
+        of.into_iter()
+            .filter(|(id, r)| (renamed_in == Some(*id) || intersects(*r, visible)) && !lifted(*id))
+            .filter_map(|(id, r)| {
+                windows.get(id).map(|e| {
+                    let look = look.get(id).copied().unwrap_or_default();
+                    drawn_window(*r, look, e)
+                })
             })
-        });
+            .collect()
+    };
 
     let rect_of: HashMap<WinId, Rect> = rects.iter().copied().collect();
     let dimmed = |id: WinId| scene.windows.iter().any(|w| w.id == id && w.dimmed);
@@ -758,7 +801,8 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                 .size_full(),
             )
     });
-    let (sections, wins): (Vec<_>, Vec<_>) = (sections.collect(), wins.collect());
+    let sections: Vec<_> = sections.collect();
+    let (tiled, loose) = (wins(tiled), wins(loose));
     let mark = mark.map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
     let hand = hand.map(|h| in_hand(h, camera.zoom, windows, &mut views));
     let world = div()
@@ -769,7 +813,9 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .children(sections)
         .children(flying)
         .child(lines_under)
-        .children(wins)
+        .children(tiled)
+        .children(grips)
+        .children(loose)
         .child(lines)
         .children(mark)
         .children(hand);
@@ -943,12 +989,18 @@ mod tests {
             for ends in [(0.2, 1.), (1., 0.2)] {
                 let by = picture_zoom(drawn, Some(ends), false);
                 assert!((0.999..2.01).contains(&by), "{pct}%: {by}");
+                assert!(
+                    by != 1. || drawn == 1.,
+                    "{pct}% on the way: laid out as at rest"
+                );
                 let halvings = (drawn * by).log2();
                 near(halvings, halvings.round());
             }
         }
         near(0.83 * picture_zoom(0.83, None, true), 0.9);
         near(0.9 * picture_zoom(0.9, None, true), 1.);
+        near(1.6 * picture_zoom(1.6, None, true), 0.8f32.exp2());
+        near(2. * picture_zoom(2., None, true), 1.2f32.exp2());
         assert_eq!(picture_zoom(0.83, None, false), 1., "at rest");
     }
 

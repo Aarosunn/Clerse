@@ -100,12 +100,16 @@ pub fn section_mark(chat: clerse_protocol::NodeId) -> String {
 fn map(scene: &Value, marks: &[Mark], size: Size<Pixels>) -> Value {
     let mut around: Vec<&str> = vec![];
     let marks: Vec<Value> = (marks.iter())
-        .map(|m| {
+        .filter_map(|m| {
             around.truncate(m.depth);
             around.push(&m.name);
+            let only_a_path = m.bounds.size == Size::default();
+            if only_a_path {
+                return None;
+            }
             let Bounds { origin, size } = m.visible;
             let whole = m.bounds;
-            json!({
+            Some(json!({
                 "name": m.name,
                 "path": around.join("/"),
                 "x": round(origin.x),
@@ -119,7 +123,7 @@ fn map(scene: &Value, marks: &[Mark], size: Size<Pixels>) -> Value {
                     round(whole.size.height),
                 ],
                 "opacity": (f64::from(m.opacity) * 1000.).round() / 1000.,
-            })
+            }))
         })
         .collect();
     let mut out = scene.as_object().cloned().unwrap_or_default();
@@ -164,6 +168,16 @@ mod tests {
             visible: bounds,
             opacity: 1.,
         }
+    }
+
+    #[test]
+    fn a_name_without_a_size_only_stands_in_the_path() {
+        let mut section = mark("chat-section-1", 0, 0.);
+        section.bounds = Bounds::default();
+        let marks = [section, mark("gutter-0", 1, 10.)];
+        let m = map(&json!({}), &marks, size(px(1600.), px(1000.)));
+        assert_eq!(m["marks"].as_array().unwrap().len(), 1);
+        assert_eq!(m["marks"][0]["path"], "chat-section-1/gutter-0");
     }
 
     #[test]

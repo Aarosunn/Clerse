@@ -441,7 +441,7 @@ pub(crate) fn survive_items(long: bool) -> Vec<Item> {
 pub(crate) fn sec(id: SectionId, label: &str, count: Option<u32>, rect: Rect) -> Section {
     Section {
         id,
-        label: label.into(),
+        label: label.to_string().into(),
         count,
         rect,
         tiled: None,

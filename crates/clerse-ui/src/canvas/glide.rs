@@ -65,11 +65,12 @@ impl Workbench {
             return;
         }
         let around = camera::chat_fit_box(frame);
-        let (pan, zoom) = if keep {
-            let held = self.glide.map_or(self.camera.zoom, |g| g.to.1);
-            camera::cam_fit_keep(around, c, held)
-        } else {
-            camera::cam_fit(around, c)
+        let held = self.glide.map_or(self.camera.zoom, |g| g.to.1);
+        let new = self.new_chat_at.take() == Some(frame);
+        let (pan, zoom) = match self.live_mut() {
+            Some(l) if new => l.follow.start(frame, c, Some(held)),
+            _ if keep => camera::cam_fit_keep(around, c, held),
+            _ => camera::cam_fit(around, c),
         };
         let chosen = (self.scene.windows.iter()).find(|w| Some(w.id) == self.scene.selected);
         let pan = chosen.map_or(pan, |w| {
@@ -260,9 +261,10 @@ impl Workbench {
                 return;
             }
             Some(old) if self.expanded.is_some() => {
-                let section = self.selected_section();
-                if let Some(e) = &mut self.expanded {
-                    e.camera = camera::resized(e.camera, section, old, c);
+                let was = self.expanded.as_ref().map(|e| e.camera);
+                let now = was.map(|cam| self.camera_resized(cam, old, c));
+                if let (Some(e), Some(now)) = (&mut self.expanded, now) {
+                    e.camera = now;
                 }
                 self.last_canvas = Some(c);
                 return;
@@ -270,12 +272,7 @@ impl Workbench {
             _ if self.camera_auto && fixture => fit::initial_camera(c),
             Some(old) => {
                 let t = self.target_camera();
-                camera::resized(
-                    ((t.pan.x, t.pan.y), t.zoom),
-                    self.selected_section(),
-                    old,
-                    c,
-                )
+                self.camera_resized(((t.pan.x, t.pan.y), t.zoom), old, c)
             }
             None => {
                 self.last_canvas = Some(c);
@@ -289,6 +286,19 @@ impl Workbench {
             zoom,
         };
         self.last_canvas = Some(c);
+    }
+
+    fn camera_resized(
+        &mut self,
+        cam: ((f32, f32), f32),
+        old: Rect,
+        new: Rect,
+    ) -> ((f32, f32), f32) {
+        let section = self.selected_section();
+        match self.live_mut() {
+            Some(l) => l.follow.resized(cam, section, old, new),
+            None => camera::resized(cam, section, old, new),
+        }
     }
 
     pub(crate) fn rescale_scrolls(&self, from: f32, to: f32, cx: &mut Context<Self>) {

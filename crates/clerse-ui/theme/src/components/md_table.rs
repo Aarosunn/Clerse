@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div,
+    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
+    div,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -152,17 +152,15 @@ impl RenderOnce for MdTable {
                 false => row,
             }
         });
-        let table = div().w_full().min_w(em(least)).children(rows);
-        let mut scroller = div().id(self.id).w_full().overflow_x_scroll().child(table);
-        scroller.style().restrict_scroll_to_axis = Some(true);
-        div()
+        let table = (div().w_full().min_w(em(least)).flex_none()).children(rows);
+        let frame = div()
             .w_full()
             .min_w_0()
             .overflow_hidden()
             .rounded(u(8.))
             .border_1()
-            .border_color(color(WINDOW_HAIRLINE))
-            .child(scroller)
+            .border_color(color(WINDOW_HAIRLINE));
+        sideways(self.id, frame, table)
     }
 }
 

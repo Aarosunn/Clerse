@@ -76,39 +76,28 @@ impl ThreadWindow {
             return None;
         };
         let typable = self.look().is_some_and(Look::typable);
-        let slot: AnyElement = match (self.input.as_ref().filter(|_| typable), &self.draft) {
-            (Some(i), _) => i.clone().into_any_element(),
-            (None, Some(text)) => ui::text(TYPE_BODY, TEXT)
-                .line_height(gpui::relative(COMPOSER_LINE))
-                .max_h(u(CHAT_MAX_H))
-                .overflow_hidden()
-                .child(text.clone())
-                .into_any_element(),
-            (None, None) => ui::text(
-                TYPE_BODY,
-                if typable {
-                    TEXT_PLACEHOLDER
-                } else {
-                    SEND_QUIET_INK
-                },
-            )
-            .child(placeholder.clone())
-            .into_any_element(),
-        };
         let id = self.win.id;
-        let slot = if typable && self.input.is_none() {
-            div()
-                .debug_selector(move || format!("box-{id}"))
-                .w_full()
-                .cursor_text()
-                .child(slot)
-                .into_any_element()
-        } else {
-            slot
+        let slot: AnyElement = match self.input.as_ref().filter(|_| typable) {
+            Some(input) => input.clone().into_any_element(),
+            None => {
+                let (words, ink) = match &self.draft {
+                    Some(text) => (text.clone(), TEXT),
+                    None if typable => (placeholder.clone(), TEXT_PLACEHOLDER),
+                    None => (placeholder.clone(), SEND_QUIET_INK),
+                };
+                chat_box()
+                    .still(words, ink, self.roomy(new_chat), &self.box_scroll)
+                    .when(typable, |d| {
+                        d.debug_selector(move || format!("box-{id}")).cursor_text()
+                    })
+                    .into_any_element()
+            }
         };
         let turn = turn_runs(&self.win);
-        let own = || (model.clone(), effort.clone());
-        let (model, effort) = self.picked.clone().unwrap_or_else(own);
+        let (model, effort) = match &self.composer_drawn {
+            Some(v) => (&v.model, v.effort.as_deref().unwrap_or_default()),
+            None => (model, effort.as_str()),
+        };
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
             busy: typable && (turn || *agents > 0 && self.box_empty),
@@ -123,8 +112,8 @@ impl ThreadWindow {
                 label: context_tokens.clone().into(),
                 open: false,
             },
-            model: model.into(),
-            effort: effort.into(),
+            model: model.clone().into(),
+            effort: effort.to_string().into(),
             quiet: !self.selected || self.muted || !typable,
             status: (self.status.clone()).map(|(words, error)| ui::ComposerStatus {
                 words: words.into(),

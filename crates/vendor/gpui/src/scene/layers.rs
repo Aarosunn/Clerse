@@ -42,6 +42,9 @@ pub(crate) struct ScenePlace {
     pub scale: f32,
     /// How wide a line of 1 px is, which has that width at every scale.
     pub hairline: ScaledPixels,
+    /// Box edges go to the nearest whole pixel: a box is sharp, though the layout it is from was
+    /// not rounded.
+    pub snaps: bool,
 }
 
 impl From<Point<ScaledPixels>> for ScenePlace {
@@ -50,6 +53,7 @@ impl From<Point<ScaledPixels>> for ScenePlace {
             offset,
             scale: 1.,
             hairline: ScaledPixels(1.),
+            snaps: false,
         }
     }
 }
@@ -69,24 +73,25 @@ impl ScenePlace {
         }
     }
 
-    /// As [`Self::bounds`], but edges the layout had put on whole pixels are on whole ones again:
-    /// a box stays sharp, and a line of 1 px is never between two.
-    fn snapped(&self, b: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
-        if self.scale == 1. {
+    /// As [`Self::bounds`], for a box: two that touch still do, and a line of 1 px keeps its width.
+    pub fn snapped(&self, b: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        if self.scale == 1. && !self.snaps {
             return b + self.offset;
         }
         let side = |from: ScaledPixels, length: ScaledPixels, offset: ScaledPixels| {
             let start = from.0 * self.scale + offset.0;
-            if from.0.fract() != 0. || length.0.fract() != 0. {
-                return (ScaledPixels(start), self.thickness(length));
+            let long = length.0 * self.scale;
+            let thin = self.is_hairline(length);
+            if !self.snaps {
+                let kept = if thin { length.0 } else { long };
+                return (ScaledPixels(start + (long - kept) / 2.), ScaledPixels(kept));
             }
-            let end = start + length.0 * self.scale;
-            if self.is_hairline(length) {
-                let middle = (start + end) / 2.;
-                return (ScaledPixels((middle - length.0 / 2.).round()), length);
+            if thin {
+                let whole = length.0.floor().max(1.);
+                return (ScaledPixels(nearest(start + (long - whole) / 2.)), ScaledPixels(whole));
             }
-            let whole = (end.round() - start.round()).max(length.0.min(1.));
-            (ScaledPixels(start.round()), ScaledPixels(whole))
+            let whole = (nearest(start + long) - nearest(start)).max(length.0.min(1.));
+            (ScaledPixels(nearest(start)), ScaledPixels(whole))
         };
         let (x, width) = side(b.origin.x, b.size.width, self.offset.x);
         let (y, height) = side(b.origin.y, b.size.height, self.offset.y);
@@ -99,7 +104,7 @@ impl ScenePlace {
     /// What anything within `b` is drawn within.
     fn reach(&self, b: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
         let reach = self.snapped(b);
-        if self.scale == 1. {
+        if self.scale == 1. && !self.snaps {
             return reach;
         }
         Bounds::from_corners(
@@ -130,6 +135,12 @@ impl ScenePlace {
             ..shadow.clone()
         }
     }
+}
+
+/// The whole pixel an edge at `v` is drawn at. Two boxes that share an edge have it worked out on two
+/// ways, which differ in the last bits; so the limit is a little under the half.
+fn nearest(v: f32) -> f32 {
+    (v + 0.5 + 1. / 64.).floor()
 }
 
 /// Neighbours in a sorted list that have one draw order and, for sprites, one texture.
@@ -883,7 +894,7 @@ mod tests {
             .translate(point(px(-20.), px(-10.)));
         let sprite = MonochromeSprite {
             order: 1,
-            pad: 0,
+            letter: 0,
             bounds: rect(15., 5., 10., 10.),
             content_mask: ContentMask { bounds: ALL },
             color: hsla(0., 0., 0., 1.),
@@ -929,6 +940,7 @@ mod tests {
                 offset: point(px(x), px(0.)),
                 scale,
                 hairline: px(1.),
+                snaps: false,
             };
             scene.insert_layer(layer.clone(), place, ALL, 1.);
             scene.finish();
@@ -943,8 +955,8 @@ mod tests {
         assert_eq!(frame(1., 1.), frame(2.5, 0.75));
     }
 
-    /// What is drawn at another scale: boxes that touch still do, on whole pixels; a line of 1 px
-    /// keeps that width, and what stood between two pixels still may.
+    /// What is drawn at another scale: boxes that touch still do, on whole pixels, wherever they were
+    /// laid out; a line of 1 px keeps that width. In a layer that is placed again nothing is rounded.
     #[test]
     fn a_scaled_layer_keeps_its_proportions() {
         // At 100% a layer only ever moves by whole pixels.
@@ -953,6 +965,7 @@ mod tests {
                 offset: point(px(3.3), px(-7.6)),
                 scale: percent as f32 / 100.,
                 hairline: px(1.),
+                snaps: true,
             };
             let upper = place.snapped(rect(10., 10., 30., 21.));
             let lower = place.snapped(rect(10., 31., 30., 9.));
@@ -964,7 +977,12 @@ mod tests {
             assert_eq!(place.thickness(px(1.)), px(1.));
             assert_eq!(place.thickness(px(2.)), px(2. * place.scale));
             let loose = rect(10.25, 31.5, 30.5, 9.);
-            assert_eq!(place.snapped(loose), place.bounds(loose));
+            let (drawn, exact) = (place.snapped(loose), place.bounds(loose));
+            let off = |a: ScaledPixels, b: ScaledPixels| (a - b).0.abs();
+            assert!(off(drawn.top(), exact.top()).max(off(drawn.bottom(), exact.bottom())) < 0.52);
+            assert_eq!((drawn.top().0.fract(), drawn.bottom().0.fract()), (0., 0.));
+            let inner = ScenePlace { snaps: false, ..place };
+            assert_eq!(inner.snapped(loose), inner.bounds(loose));
             assert!(upper.is_contained_within(&place.reach(rect(10., 10., 30., 21.))));
         }
     }
@@ -981,6 +999,7 @@ mod tests {
             offset: point(px(100.), px(0.)),
             scale: 0.5,
             hairline: px(1.),
+            snaps: false,
         };
         scene.place_painted(before, place, rect(0., 0., 130., 100.));
         scene.finish();

@@ -21,7 +21,7 @@ use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
-use crate::chat::note_editor::{CHAT_MAX_H, COMPOSER_LINE, NoteEditor};
+use crate::chat::note_editor::{NoteEditor, chat_box};
 use crate::chat::pane::{Arrows, Look, Rows, WindowKind};
 use crate::markdown::text_len;
 
@@ -228,18 +228,17 @@ pub struct ThreadWindow {
     open_h: f32,
     pub status: Option<(String, bool)>,
     pub composer_ui: Option<ComposerView>,
-    pub picked: Option<(String, String)>,
     pub turn_times: Vec<TurnTime>,
     pub queue: Vec<String>,
     pub queue_stays: bool,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
-    pill: bar::PillBar,
-    pill_h: bar::PillBar,
+    bars: bar::Bars,
     pub(crate) plan_open: bool,
     anchors: Anchors,
     pub follow_tail: bool,
     pub(crate) draft: Option<SharedString>,
+    pub(crate) box_scroll: ScrollHandle,
     card_first: bool,
     read_to: Option<u64>,
     laid_out_zoom: f32,
@@ -348,9 +347,10 @@ impl ThreadWindow {
             on(ev.clone(), w, cx);
         }
     }
-    pub(crate) fn user_scrolled(&mut self, y: gpui::Pixels) {
-        let max = self.scroll.max_offset().height;
-        self.follow_tail = near_end(y, max, self.follow_slack());
+    pub(crate) fn user_scrolled(&mut self, up: bool) {
+        let (y, max) = (self.scroll.offset().y, self.scroll.max_offset().height);
+        let slack = if up { px(0.) } else { self.follow_slack() };
+        self.follow_tail = near_end(y, max, slack);
         self.card_first = false;
     }
     pub(crate) fn first_card(&self) -> Option<usize> {
@@ -448,18 +448,17 @@ impl ThreadWindow {
             open_h: 0.,
             status: None,
             composer_ui: None,
-            picked: None,
             turn_times: vec![],
             queue: vec![],
             queue_stays: false,
             on_event,
             scroll: ScrollHandle::new(),
-            pill: Default::default(),
-            pill_h: Default::default(),
+            bars: Default::default(),
             plan_open: false,
             anchors,
             follow_tail,
             draft: None,
+            box_scroll: ScrollHandle::new(),
             card_first: true,
             read_to: None,
             laid_out_zoom: 0.,
@@ -637,8 +636,12 @@ impl ThreadWindow {
         };
         let full = matches!(&self.win.body, Body::Thread { composer, .. }
             if matches!(composer, Composer::Full { .. }));
-        let roomy = (full && asks_first(&self.win)).then(|| self.box_glide());
-        input.update(cx, |e, cx| e.set_roomy(roomy, cx));
+        let roomy = self.roomy(full);
+        input.update(cx, |e, cx| e.stand_in(&self.box_scroll, roomy, cx));
+    }
+
+    pub(super) fn roomy(&self, full: bool) -> Option<f32> {
+        (full && asks_first(&self.win)).then(|| self.box_glide())
     }
 
     pub(super) fn composer_view_drawn(&mut self, cx: &mut Context<Self>) -> Option<ComposerView> {

@@ -21,6 +21,7 @@ mod composer;
 mod controls;
 mod description;
 mod drawer;
+mod edges;
 mod expand;
 mod fold;
 mod folder;
@@ -32,6 +33,7 @@ mod keys_at;
 mod motion_off;
 mod new_canvas;
 mod notes;
+mod outputs;
 mod panels;
 mod partial;
 mod parts;
@@ -42,11 +44,14 @@ mod reconnect;
 mod rename;
 mod requests;
 mod rest;
+mod scroll;
 mod sections;
 mod shells;
 mod side;
 mod start;
+mod still_box;
 mod stream;
+mod suggest;
 mod tab_row;
 mod tables;
 mod text_box;
@@ -60,6 +65,7 @@ mod views_windows;
 mod window_head;
 mod windows;
 mod work;
+mod zoom_places;
 
 fn open(scene: Scene, cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
     cx.update(crate::app::bind_keys);
@@ -232,6 +238,16 @@ fn camera_saved(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     sent(wb, cx);
 }
 
+fn show_splash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, cx| {
+        t.show_splash(cx);
+        cx.notify();
+    });
+    draw(cx);
+    cx.next_frame();
+    cx.next_frame();
+}
+
 fn draw(cx: &mut VisualTestContext) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
@@ -319,6 +335,7 @@ fn tool_ran(
         node_id: 2,
         tool_use_id: id.into(),
         content: "ok".into(),
+        has_more: false,
         is_error: false,
         stopped: None,
         finished_at: None,

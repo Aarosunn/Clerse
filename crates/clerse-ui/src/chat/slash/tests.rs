@@ -237,7 +237,7 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
     for _ in 0..6 {
         m.key("down", "/", &rows);
     }
-    assert_eq!(m.scroll, 41.);
+    assert_eq!(m.scroll.at(), 41.);
     let Some(SuggestView {
         body:
             SuggestBody::Rows {
@@ -250,14 +250,15 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
     else {
         panic!("{:?}", m.view())
     };
-    assert_eq!((cursor, scroll, drawn.len()), (6, 41., rows.len()));
+    assert_eq!((cursor, scroll.at(), drawn.len()), (6, 41., rows.len()));
     assert_eq!(drawn[0].label.as_ref(), "/clear");
     assert!(drawn.last().unwrap().dimmed && !drawn[0].dimmed);
     m.key("down", "/", &rows);
     m.key("up", "/", &rows);
     m.key("up", "/", &rows);
     assert_eq!(
-        m.scroll, 71.,
+        m.scroll.at(),
+        71.,
         "row 7 pulled it down; moving up inside the view keeps it"
     );
     m.update("/v", 2, &rows, 1);

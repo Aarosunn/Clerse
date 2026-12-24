@@ -564,7 +564,6 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        l.ui.new_chat_size = Some((400., 300.));
         for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
             l.model.apply(Event::NodeCreated { node: n });
         }
@@ -623,26 +622,14 @@ fn a_chat_dropped_onto_another_pushes_it_and_one_undo_puts_both_back(cx: &mut Te
 }
 
 #[gpui::test]
-fn first_refresh_measures_viewport_and_ignores_zero_viewport(cx: &mut TestAppContext) {
+fn a_chat_without_a_stored_size_has_the_standard_one_in_every_window(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
-    let (w, h) = cx.update(|w, _| size_f(w.viewport_size()));
-    assert!(w > 0. && h > 0., "test window has a non-zero viewport");
-    let expected = crate::canvas::camera::home_size(chrome::canvas_rect(w, h));
-    let r = rect_of(&wb, cx, 1);
-    assert_eq!(
-        (r.w, r.h),
-        expected,
-        "first refresh sizes the loaded chat to the viewport, not the fallback"
-    );
-    cx.simulate_resize(gpui::size(px(0.), px(0.)));
-    draw(cx);
-    wb.read_with(cx, |t, _| {
-        assert_eq!(
-            t.live_ref().unwrap().ui.new_chat_size,
-            Some(expected),
-            "0x0 viewport must not overwrite new_chat_size"
-        );
-    });
+    for (w, h) in [(1900., 1130.), (896., 561.), (0., 0.)] {
+        cx.simulate_resize(gpui::size(px(w), px(h)));
+        draw(cx);
+        let r = rect_of(&wb, cx, 1);
+        assert_eq!((r.w, r.h), (860., 900.), "{w}x{h}");
+    }
 }
 
 #[gpui::test]
