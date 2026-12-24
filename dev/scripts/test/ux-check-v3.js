@@ -81,5 +81,19 @@ module.exports = async page => {
   add("typing filters; Enter opens the session as a new chat with its messages", hits.length === 1 && (await chats()) === c0 + 1 && hits[0].startsWith(await title()) && hits[0].endsWith(`${await says()} messages`) && (await last(".tnews")) === "Resumed from Claude Code", [hits, await title(), await says(), await chats()]);
   const s1 = await says(); await send("quick"); await wait(300); await idle(); add("one can go on writing in it", (await says()) === s1 + 2, [s1, await says()]);
   await send("/resume"); await page.keyboard.type("leak"); await wait(200); const again = await all(".csug button"); await key("Enter"); await wait(600); add("a session that is open is not opened twice", /open\d/.test(again[0]) && (await chats()) === c0 + 1, [again, await chats()]);
+
+  /* /remote-control */
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const rc = () => here((el, q) => { const p = q(".rcpop")[0], b = q(".rcbtn")[0]; return [p.hidden || p.classList.contains("out") ? "" : (p.classList.contains("note") ? "notice: " : "") + p.querySelector(".rc-st").textContent, b.hidden ? "" : b.classList.contains("on") ? "lit" : "there"].join(); }), rcIs = (s, ms = 12000) => until(() => rc().then(x => x === s), ms);
+  await send("/remote-control"); const wait1 = await rcIs("Connecting,there", 1000), ready = await rcIs("Ready to scan,there"); add("/remote-control: connecting, then ready to scan", wait1 && ready, await rc());
+  await click(".rc-copy"); await wait(150); const link = await page.evaluate(() => navigator.clipboard.readText()); add("Copy link carries the page's own address", link === "https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G", link);
+  await click(".rc-off"); await wait(250); const cut0 = await rc(), first = await page.evaluate(() => window.__chats.list.indexOf(window.__chats.cur));
+  await page.evaluate(() => window.__demo.newChat()); await wait(500); await send("/remote-control"); await here((el, q) => { const i = q(".ccomposer textarea")[0]; i.value = "a draft"; i.focus(); });
+  const note = await rcIs("notice: Phone connected,lit"), quiet = await rcIs(",lit"); add("the phone connects: a short notice, and the icon stays lit", note && quiet, await rc());
+  await shown(".bubble.phone"); await until(() => all(".prose").then(L => L.some(t => /all 148 pass/.test(t)))); add("a message from the phone gets its answer; the text box is left alone", (await all(".bubble.phone")).length === 1 && /all 148 pass/.test(await last(".prose")) && (await box()) === "a draft", [await all(".bubble, .prose"), await box()]); await idle();
+  add("Turn off half-way: the icon is gone and no message comes", cut0 === "," && await page.evaluate(i => !window.__chats.list[i].el.querySelector(".bubble.phone"), first), cut0);
+  await click(".rcbtn"); await wait(300); const back1 = await rc(); await key("Escape"); await wait(250); const shut1 = await rc(); await click(".rcbtn"); await wait(200); await click(".rc-off"); await wait(250); add("the icon opens the panel again, Esc closes it, Turn off ends it", back1 === "Phone connected,lit" && shut1 === ",lit" && (await rc()) === ",", [back1, shut1, await rc()]);
+  await here((el, q) => { q(".ccomposer textarea")[0].value = ""; }); await send("/remote-control"); await wait(200); const on1 = await rc(); await page.evaluate(() => window.ClerseMenu.open("home")); await wait(200); const off1 = await rc(); await page.evaluate(() => window.ClerseMenu.close()); await wait(400);
+  await send("/remote-control"); await wait(200); const on2 = await rc(); const off2 = await page.evaluate(() => { const c = window.__chats.cur; c.el.querySelector(".ccls").click(); return c.el.querySelector(".rcbtn").hidden; }); add("the home list and closing the chat end it", on1 === "Connecting,there" && off1 === "," && on2 === on1 && off2, [on1, off1, on2, off2]);
   return out;
 };
