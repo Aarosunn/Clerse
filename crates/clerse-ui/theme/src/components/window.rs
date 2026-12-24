@@ -199,7 +199,6 @@ pub struct WindowFrame {
     label_opacity: f32,
     title_field: Option<NameField>,
     tab_row: Option<TabRow>,
-    scroll_bars: [Option<PillBar>; 2],
     viewer: bool,
     picked: bool,
     tile: bool,
@@ -243,7 +242,6 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         label_opacity: 1.,
         title_field: None,
         tab_row: None,
-        scroll_bars: [None, None],
         viewer: false,
         picked: false,
         tile: false,
@@ -426,10 +424,6 @@ impl WindowFrame {
         f: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_tab_down = Some(Rc::new(f));
-        self
-    }
-    pub fn scroll_bars(mut self, bars: [Option<PillBar>; 2]) -> Self {
-        self.scroll_bars = bars;
         self
     }
     pub fn body_in(mut self, strength: f32) -> Self {
@@ -668,8 +662,7 @@ impl RenderOnce for WindowFrame {
             .children(flash_layers(self.lit, card, th))
             .child(head)
             .child(body)
-            .child(ctl)
-            .children((self.scroll_bars.into_iter().flatten()).map(|bar| bar.below(u(th))));
+            .child(ctl);
         let content = if self.expanded {
             content.bg(color(CANVAS)).shadow(expanded_shadow())
         } else {

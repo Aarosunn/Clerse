@@ -29,6 +29,8 @@ impl HitZone {
 }
 
 pub const GRIP: f32 = 14.;
+const INTO_TILE: f32 = 4.;
+const MOST_PAD: f32 = 30.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HandleSpec {
@@ -76,14 +78,35 @@ pub fn gutter_rect(r: (f32, f32, f32, f32), beside: bool, zoom: f32) -> Bounds<f
     let (x, y, w, h) = (r.0 * zoom, r.1 * zoom, r.2 * zoom, r.3 * zoom);
     match beside {
         true => {
-            let more = (GRIP - w).max(0.);
+            let more = (GRIP - w).max(2. * INTO_TILE);
             Bounds::new(point(x - more / 2., y), size(w + more, h))
         }
         false => {
-            let more = (GRIP - h).max(0.);
+            let more = (GRIP - h).max(INTO_TILE);
             Bounds::new(point(x, y - more), size(w, h + more))
         }
     }
+}
+
+pub fn last_tile_rects(
+    (x, y, w, h): (f32, f32, f32, f32),
+    section: (f32, f32),
+    zoom: f32,
+) -> impl Iterator<Item = (HitZone, Bounds<f32>)> {
+    let (right, bottom) = (section.0 - x - w, section.1 - y - h);
+    let from = |v: f32| v * zoom - INTO_TILE;
+    let to = |v: f32| v * zoom + INTO_TILE;
+    let beside = Bounds::new(point(from(x + w), y * zoom), size(to(right), h * zoom));
+    let under = Bounds::new(point(x * zoom, from(y + h)), size(w * zoom, to(bottom)));
+    let corner = Bounds::new(point(from(x + w), from(y + h)), size(to(right), to(bottom)));
+    let (last_x, last_y) = (right < MOST_PAD, bottom < MOST_PAD);
+    [
+        last_x.then_some((HitZone::Right, beside)),
+        last_y.then_some((HitZone::Bottom, under)),
+        (last_x && last_y).then_some((HitZone::Corner, corner)),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 fn held_at(r: Bounds<f32>) -> Div {
@@ -193,19 +216,32 @@ mod tests {
     }
 
     #[test]
-    fn a_gap_is_held_by_all_of_it_and_by_no_less_than_the_grip() {
+    fn a_gap_is_held_by_all_of_it_and_the_edges_of_the_windows_beside_it() {
         for zoom in ZOOMS {
-            let (gap, wide) = (14. * zoom, (14. * zoom).max(GRIP));
+            let gap = 14. * zoom;
             let beside = gutter_rect((100., 20., 14., 300.), true, zoom);
-            assert!((beside.size.width - wide).abs() < 1e-3);
+            assert!((beside.size.width - (gap + 8.).max(GRIP)).abs() < 1e-3);
             assert!((beside.center().x - (100. * zoom + gap / 2.)).abs() < 1e-3);
             let under = gutter_rect((0., 100., 300., 14.), false, zoom);
-            assert!((under.size.height - wide).abs() < 1e-3);
+            assert!((under.size.height - (gap + 4.).max(GRIP)).abs() < 1e-3);
             assert!(
                 (under.bottom() - 114. * zoom).abs() < 1e-3,
                 "not over the tab below"
             );
         }
+    }
+
+    #[test]
+    fn a_sections_pad_is_held_from_inside_its_last_windows() {
+        let zones = |tile| last_tile_rects(tile, (500., 400.), 0.5).collect::<Vec<_>>();
+        let last = zones((14., 12., 472., 374.));
+        let kinds: Vec<_> = last.iter().map(|(z, _)| *z).collect();
+        assert_eq!(kinds, [HitZone::Right, HitZone::Bottom, HitZone::Corner]);
+        let ends = |b: &Bounds<f32>| (b.origin.x, b.right(), b.origin.y, b.bottom());
+        assert_eq!(ends(&last[0].1), (239., 250., 6., 193.));
+        assert_eq!(ends(&last[1].1), (7., 243., 189., 200.));
+        assert_eq!(ends(&last[2].1), (239., 250., 189., 200.));
+        assert_eq!(zones((14., 12., 200., 200.)), []);
     }
 
     #[test]

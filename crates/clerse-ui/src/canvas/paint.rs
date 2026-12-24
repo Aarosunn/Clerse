@@ -568,7 +568,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
 
     let dim = |s: SectionId| (scene.windows.iter()).all(|w| w.section != Some(s) || w.clay);
     let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
-        (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone().into())
+        (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
     };
     let renaming = views.section_field.as_ref().map(|(chat, ..)| *chat);
     let sections = (scene.sections.iter())
@@ -632,7 +632,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .child(ui::lane(
                         ("lane", s.id as u64),
                         ui::Lane {
-                            label: s.label.clone().into(),
+                            label: s.label.clone(),
                             count: s.count,
                             size: (r.w, r.h),
                         },
@@ -655,20 +655,35 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     ((r.x - s.rect.x, r.y - s.rect.y, r.w, r.h), beside)
                 })
                 .collect();
+            let tiles = (scene.windows.iter())
+                .filter(|w| w.section == Some(s.id) && rect == s.rect)
+                .map(|w| (w.rect.x - rect.x, w.rect.y - rect.y, w.rect.w, w.rect.h))
+                .collect();
             let head = (renaming != Some(t.chat)).then(|| (title_of(s, t.chat), dim(s.id)));
             let grips = ui::SectionGrips {
                 chat: t.chat,
                 rect: (rect.x, rect.y, rect.w, rect.h),
                 gutters,
+                tiles,
                 head,
             };
             Some((s.id, grips))
         })
         .unzip();
     let grips = (!grips.is_empty()).then(|| {
+        let in_sections = scene.windows.iter().filter(|w| w.section.is_some());
+        let shown: Vec<_> = in_sections
+            .filter_map(|w| windows.get(&w.id).cloned())
+            .collect();
         ui::section_grips(
             grips,
             crate::app::ui_map::section_mark,
+            move |cx| {
+                shown
+                    .iter()
+                    .flat_map(|w| w.read(cx).shown_thumbs())
+                    .collect()
+            },
             move |i, hit, e, w, cx| on_section(held[i], hit, e, w, cx),
         )
     });

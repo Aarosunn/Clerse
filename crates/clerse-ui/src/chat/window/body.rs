@@ -94,6 +94,10 @@ impl ThreadWindow {
             }
         };
         let turn = turn_runs(&self.win);
+        let (model, effort) = match &self.composer_drawn {
+            Some(v) => (&v.model, v.effort.as_deref().unwrap_or_default()),
+            None => (model, effort.as_str()),
+        };
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
             busy: typable && (turn || *agents > 0 && self.box_empty),
@@ -109,7 +113,7 @@ impl ThreadWindow {
                 open: false,
             },
             model: model.clone().into(),
-            effort: effort.clone().into(),
+            effort: effort.to_string().into(),
             quiet: !self.selected || self.muted || !typable,
             status: (self.status.clone()).map(|(words, error)| ui::ComposerStatus {
                 words: words.into(),

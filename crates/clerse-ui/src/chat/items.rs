@@ -577,7 +577,7 @@ pub fn hit(h: ComposerHit) -> Option<Hit> {
 
 pub fn full_composer(
     slot: AnyElement,
-    mut state: FullComposer,
+    state: FullComposer,
     view: Option<&ComposerView>,
     context: &clerse_theme::components::ContextData,
     composer_w: f32,
@@ -588,8 +588,6 @@ pub fn full_composer(
     let Some(v) = view else {
         return ui::Composer::full(slot, state).on_hit(move |h, w, cx| hit(h, w, cx));
     };
-    state.model = v.model.clone().into();
-    state.effort = v.effort.clone().unwrap_or_default().into();
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))

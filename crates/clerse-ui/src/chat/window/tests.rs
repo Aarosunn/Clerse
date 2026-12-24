@@ -192,12 +192,18 @@ impl gpui::Render for Section {
             chat: 1,
             rect: (20., 40., 300., 200.),
             gutters: vec![],
+            tiles: vec![],
             head: Some(("Work".into(), false)),
         };
         let name = |chat| format!("section-{chat}");
-        ui::section_grips(vec![grips], name, move |_, _, _, _, _| {
-            hits.borrow_mut().push(n);
-        })
+        ui::section_grips(
+            vec![grips],
+            name,
+            |_| vec![],
+            move |_, _, _, _, _| {
+                hits.borrow_mut().push(n);
+            },
+        )
     }
 }
 

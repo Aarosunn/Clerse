@@ -52,7 +52,7 @@ impl Workbench {
         let known = (self.live_ref()).is_some_and(|l| l.title_key.values().any(|k| *k == key));
         let name = (self.scene.sections.iter())
             .find(|s| s.tiled.as_ref().is_some_and(|t| t.chat == root))
-            .map(|s| s.label.clone());
+            .map(|s| s.label.to_string());
         let Some(name) = name.filter(|_| known) else {
             return;
         };

@@ -442,11 +442,13 @@ impl ThreadWindow {
             .into_iter()
             .map(move |(z, h)| h.debug_selector(move || format!("resize-{id}-{z:?}")))
         });
-        if !self.win.folded {
-            frame = frame.scroll_bars(self.scroll_bars(zoom, cx));
-        }
+        let bars = match self.win.folded {
+            true => [None, None],
+            false => self.scroll_bars(zoom, cx),
+        };
         outer
             .child(scaled(frame.child(body).into_any_element()))
             .children(handles.into_iter().flatten())
+            .children(bars.into_iter().flatten())
     }
 }

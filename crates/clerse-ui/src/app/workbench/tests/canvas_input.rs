@@ -956,6 +956,7 @@ fn minimap_drag_pans_with_frozen_projection(cx: &mut TestAppContext) {
 struct Scrollable {
     scroll: gpui::ScrollHandle,
     pill: clerse_theme::components::ScrollPill,
+    room: Option<f32>,
 }
 
 impl gpui::Render for Scrollable {
@@ -968,6 +969,10 @@ impl gpui::Render for Scrollable {
             .track_scroll(&self.scroll)
             .child(div().h(px(1200.)));
         let bar = pill_bar("sb-v", ScrollAxis::Vertical, &self.scroll, &self.pill);
+        let bar = match self.room {
+            Some(room) => bar.beside(room),
+            None => bar,
+        };
         let frame = window_frame(true, "Scrollable").id("sb-win");
         div()
             .debug_selector(|| "sb-box".into())
@@ -976,58 +981,104 @@ impl gpui::Render for Scrollable {
             .top(px(100.))
             .w(px(400.))
             .h(px(300.))
-            .child(frame.child(list).scroll_bars([Some(bar), None]))
+            .child(frame.child(list))
+            .child(bar)
     }
 }
 
-#[gpui::test]
-fn a_scrollbar_sits_inside_the_window_edge_and_interacts(cx: &mut TestAppContext) {
-    use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
-    use std::time::Duration;
+fn scrollable(
+    room: Option<f32>,
+    cx: &mut TestAppContext,
+) -> (Entity<Scrollable>, &mut VisualTestContext) {
     let (view, cx) = cx.add_window_view(|_, _| Scrollable {
         scroll: Default::default(),
         pill: Default::default(),
+        room,
     });
     cx.simulate_resize(gpui::size(px(800.), px(600.)));
     draw(cx);
     draw(cx);
+    (view, cx)
+}
+
+#[gpui::test]
+fn a_windows_scrollbar_stands_beside_it_and_only_its_shown_thumb_takes_presses(
+    cx: &mut TestAppContext,
+) {
+    use clerse_theme::motion::{SCROLL_FADE_MS, SCROLLBAR_OUT};
+    use std::time::Duration;
+    let (view, cx) = scrollable(Some(14.), cx);
     let frame = cx.debug_bounds("sb-box").expect("box");
-    let track = cx.debug_bounds("sb-v").expect("the bar");
-    assert!(
-        track.left() > frame.center().x && track.right() <= frame.right(),
-        "inside the right edge: {track:?} in {frame:?}"
+    let thumb = |cx: &mut VisualTestContext| cx.debug_bounds("sb-v-thumb").expect("thumb");
+    let beside = thumb(cx);
+    assert_eq!(
+        (
+            beside.left() - frame.right(),
+            beside.right() - frame.right()
+        ),
+        (px(4.), px(7.))
     );
+    assert_eq!(beside.top(), frame.top() + px(8.));
     let shows = super::scroll::bar_shows;
     let offset = |cx: &mut VisualTestContext| view.read_with(cx, |t, _| -t.scroll.offset().y);
-    let none = Modifiers::default();
-    assert!(!shows(cx), "at rest");
+    let held = |cx: &mut VisualTestContext| view.read_with(cx, |t, _| t.pill.held());
+    let press = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    };
+    let release = |cx: &mut VisualTestContext, at: Point<Pixels>| {
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    };
+    press(cx, beside.center());
+    assert!(!shows(cx) && !held(cx), "at rest");
+    release(cx, beside.center());
     cx.simulate_event(super::scroll::notch(frame.center(), point(0., -1.)));
     assert!(shows(cx) && offset(cx) > px(0.), "while it scrolls");
+    let (from, at) = (offset(cx), thumb(cx));
+    let empty = point(at.center().x, frame.bottom() - px(12.));
+    press(cx, empty);
+    release(cx, empty);
+    assert_eq!(offset(cx), from, "the empty track takes nothing");
     let gone = Duration::from_millis(SCROLL_FADE_MS) + SCROLLBAR_OUT.dur();
     cx.executor().advance_clock(gone);
     cx.next_frame();
     cx.next_frame();
     assert!(!shows(cx), "and it goes");
 
-    let thumb = cx.debug_bounds("sb-v-thumb").expect("thumb").center();
-    let from = offset(cx);
-    cx.simulate_mouse_move(thumb, None, none);
-    cx.simulate_mouse_down(thumb, MouseButton::Left, none);
-    assert!(view.read_with(cx, |t, _| t.pill.held()));
-    let to = thumb + point(px(200.), px(20.));
-    cx.simulate_mouse_move(to, Some(MouseButton::Left), none);
-    cx.simulate_mouse_up(to, MouseButton::Left, none);
+    cx.simulate_event(super::scroll::notch(frame.center(), point(0., -1.)));
+    let (from, at) = (offset(cx), thumb(cx).center());
+    press(cx, at);
+    assert!(held(cx));
+    let to = at + point(px(200.), px(20.));
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    release(cx, to);
     assert!(offset(cx) > from + px(20.), "faster than the thumb");
-    assert!(!view.read_with(cx, |t, _| t.pill.held()));
+    assert!(!held(cx));
+}
 
-    let from = offset(cx);
+#[gpui::test]
+fn a_scrollbar_with_no_room_beside_it_stands_inside(cx: &mut TestAppContext) {
+    let (_, cx) = scrollable(Some(7.5), cx);
+    let (frame, bar) = (cx.debug_bounds("sb-box"), cx.debug_bounds("sb-v-thumb"));
+    assert_eq!(frame.unwrap().right() - bar.unwrap().right(), px(2.));
+}
+
+#[gpui::test]
+fn a_press_on_the_track_of_a_blocks_bar_scrolls_a_page(cx: &mut TestAppContext) {
+    let (view, cx) = scrollable(None, cx);
+    let track = cx.debug_bounds("sb-v").expect("the bar");
     click(cx, point(track.center().x, track.bottom() - px(4.)));
-    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
     cx.next_frame();
     cx.next_frame();
-    let visible = view.read_with(cx, |t, _| t.scroll.bounds().size.height);
-    let page = offset(cx) - from;
-    assert!((page - visible * 0.9).abs() < px(1.), "a page: {page:?}");
+    let (visible, offset) = view.read_with(cx, |t, _| {
+        (t.scroll.bounds().size.height, -t.scroll.offset().y)
+    });
+    assert!(
+        (offset - visible * 0.9).abs() < px(1.),
+        "a page: {offset:?}"
+    );
 }
 
 #[gpui::test]
@@ -1078,7 +1129,7 @@ fn a_lit_pill_is_in_step_and_draws_only_while_it_fades(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContext) {
+fn a_chat_windows_pill_drags_the_list_and_its_empty_track_does_nothing(cx: &mut TestAppContext) {
     let mut scene = fixtures::load("canvas-1").unwrap();
     if let Body::Thread { items, .. } =
         &mut scene.windows.iter_mut().find(|w| w.id == 1).unwrap().body
@@ -1114,13 +1165,11 @@ fn a_chat_windows_pill_drags_the_list_and_its_track_pages(cx: &mut TestAppContex
     let thumb = cx.debug_bounds("cwsb-v-1-thumb").unwrap();
     let above = point(thumb.center().x, thumb.top() - px(10.));
     cx.simulate_mouse_down(above, MouseButton::Left, none);
+    let held = |t: &Workbench, cx: &gpui::App| t.windows[&1].read(cx).holds_thumb();
+    assert!(!wb.read_with(cx, |t, cx| held(t, cx)));
     cx.simulate_mouse_up(above, MouseButton::Left, none);
-    cx.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(500));
-    cx.next_frame();
-    let paged = offset(&wb, cx);
-    assert!(paged > dragged, "paged up: {dragged:?} -> {paged:?}");
+    advance_chats(cx, 0.5);
+    assert_eq!(offset(&wb, cx), dragged);
 }
 
 fn glyphs(cx: &mut VisualTestContext) -> u64 {
