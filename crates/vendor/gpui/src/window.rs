@@ -667,6 +667,7 @@ pub(crate) struct DeferredDraw {
     parent_node: DispatchNodeId,
     element_id_stack: SmallVec<[ElementId; 32]>,
     text_style_stack: Vec<TextStyleRefinement>,
+    rem_size: Pixels,
     element: AnyElement,
     absolute_offset: Point<Pixels>,
 }
@@ -2297,8 +2298,10 @@ impl Window {
                 .set_active_node(deferred_draw.parent_node);
 
             self.with_rendered_view(deferred_draw.current_view, |window| {
-                window.with_absolute_element_offset(deferred_draw.absolute_offset, |window| {
-                    deferred_draw.element.prepaint(window, cx)
+                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                    window.with_absolute_element_offset(deferred_draw.absolute_offset, |window| {
+                        deferred_draw.element.prepaint(window, cx)
+                    });
                 });
             });
         }
@@ -2325,7 +2328,9 @@ impl Window {
                 .set_active_node(deferred_draw.parent_node);
 
             self.with_rendered_view(deferred_draw.current_view, |window| {
-                deferred_draw.element.paint(window, cx);
+                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                    deferred_draw.element.paint(window, cx);
+                });
             });
         }
         self.next_frame.deferred_draws = deferred_draws;
@@ -2803,6 +2808,7 @@ impl Window {
             parent_node,
             element_id_stack: self.element_id_stack.clone(),
             text_style_stack: self.text_style_stack.clone(),
+            rem_size: self.rem_size(),
             priority,
             element,
             absolute_offset,
