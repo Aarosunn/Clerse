@@ -3,7 +3,7 @@ use crate::motion;
 use gpui::{
     AnyElement, App, Bounds, CursorStyle, DispatchPhase, Div, ElementId, Hitbox, HitboxBehavior,
     InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Rems, RenderOnce, ScrollHandle, Size, StatefulInteractiveElement,
+    ParentElement, Pixels, Point, RenderOnce, ScrollHandle, Size, StatefulInteractiveElement,
     Styled, Window, canvas, div, fill, point, px, size,
 };
 use std::cell::{Cell, RefCell};
@@ -19,6 +19,7 @@ struct PillState {
     glide: Option<(f32, f32, Instant)>,
     lit: Option<motion::Tween<f32>>,
     redraw: motion::Redraw,
+    thumb: Option<Hitbox>,
 }
 
 impl PillState {
@@ -55,6 +56,10 @@ impl ScrollPill {
 
     pub fn stop_glide(&self) {
         self.0.borrow_mut().glide = None;
+    }
+
+    pub fn shown_thumb(&self) -> Option<Hitbox> {
+        self.0.borrow().thumb.clone()
     }
 }
 
@@ -108,8 +113,7 @@ pub struct PillBar {
     id: ElementId,
     scrolls: Scrolls,
     shown_over: bool,
-    clear: (f32, f32),
-    top: Rems,
+    room: Option<f32>,
 }
 
 pub fn pill_bar(
@@ -127,19 +131,13 @@ pub fn pill_bar(
             on_scrolled: None,
         },
         shown_over: false,
-        clear: (0., 0.),
-        top: u(0.),
+        room: None,
     }
 }
 
 impl PillBar {
-    pub fn clear_of(mut self, right_px: f32, bottom_px: f32) -> Self {
-        self.clear = (right_px, bottom_px);
-        self
-    }
-
-    pub(super) fn below(mut self, head: Rems) -> Self {
-        self.top = head;
+    pub fn beside(mut self, room: f32) -> Self {
+        self.room = Some(room);
         self
     }
 
@@ -156,7 +154,12 @@ impl PillBar {
 
 impl RenderOnce for PillBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (id, scrolls, shown_over) = (self.id, self.scrolls, self.shown_over);
+        let PillBar {
+            id,
+            scrolls,
+            shown_over,
+            room,
+        } = self;
         let step = scrolls.pill.0.borrow_mut().step_glide();
         if let Some(at) = step {
             scrolls.scroll_to(at, f32::from(window.rem_size()) / 16., cx);
@@ -165,148 +168,194 @@ impl RenderOnce for PillBar {
         let lit = scrolls.pill.0.borrow_mut().widen(window);
         let placed = scrolls.clone();
         canvas(
-            move |bounds, window, _| {
+            move |bounds, window, cx| {
                 let k = f32::from(window.rem_size()) / 16.;
-                let geom = placed.geom(bounds, k)?;
-                Some(placed.place(geom, bounds, k, shown_over, window))
+                let geom = placed.geom(bounds, k);
+                let drawn = geom.map(|geom| placed.place(geom, bounds, k, room, window, cx));
+                let thumb = drawn.as_ref().and_then(|d| d.thumb.clone());
+                placed.pill.0.borrow_mut().thumb = thumb.filter(|_| room.is_some());
+                let over = shown_over.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+                drawn.zip(Some(over))
             },
-            move |_, drawn, window, cx| {
-                if let Some(drawn) = drawn {
-                    scrolls.paint(&id, drawn, lit, window, cx);
+            move |_, drawn, window, _| {
+                if let Some((drawn, over)) = drawn {
+                    scrolls.paint(&id, drawn, over, lit, window);
                 }
             },
         )
         .absolute()
-        .top(self.top)
+        .top_0()
         .left_0()
-        .right(px(self.clear.0))
-        .bottom(px(self.clear.1))
+        .size_full()
+    }
+}
+
+const TAKES_AROUND_PX: f32 = 1.5;
+const EDGE_KEEPS_PX: f32 = 2.;
+const NEXT_KEEPS_PX: f32 = 1.;
+
+struct OutFromEdge {
+    bar: (f32, f32),
+    takes: (f32, f32),
+}
+
+impl OutFromEdge {
+    fn of(room: Option<f32>, k: f32) -> Self {
+        let far = SCROLL_OUT + SCROLL_THUMB_W;
+        let wider = (SCROLL_THUMB_HOVER_W - SCROLL_THUMB_W) / 2.;
+        match room {
+            Some(room) if room >= far + wider => OutFromEdge {
+                bar: (SCROLL_OUT * k, far * k),
+                takes: (
+                    (SCROLL_OUT * k - TAKES_AROUND_PX).max(EDGE_KEEPS_PX),
+                    (far * k + TAKES_AROUND_PX).min(room * k - NEXT_KEEPS_PX),
+                ),
+            },
+            _ => OutFromEdge {
+                bar: (-(SCROLL_IN + SCROLL_THUMB_W) * k, -SCROLL_IN * k),
+                takes: (-(SCROLL_TRACK_W * k).max(SCROLL_GRAB_MIN), 0.),
+            },
+        }
     }
 }
 
 struct Drawn {
     geom: ScrollbarGeom,
     k: f32,
-    track: Hitbox,
-    thumb: Hitbox,
-    shown_over: Option<Hitbox>,
+    opacity: f32,
+    track: Bounds<Pixels>,
+    bar: Bounds<Pixels>,
+    pages: Option<Hitbox>,
+    thumb: Option<Hitbox>,
 }
 
 pub fn paint_thumb(
-    thumb: Bounds<Pixels>,
+    bar: Bounds<Pixels>,
     axis: ScrollAxis,
     lit: f32,
     opacity: f32,
     window: &mut Window,
 ) {
     let k = f32::from(window.rem_size()) / 16.;
-    let mix = |a: f32, b: f32| a + (b - a) * lit;
-    let thick = px(mix(SCROLL_THUMB_W, SCROLL_THUMB_HOVER_W) * k);
-    let off = px(mix(2., 1.) * k);
-    let bar = match axis {
-        ScrollAxis::Vertical => Bounds::new(
-            point(thumb.right() - off - thick, thumb.top()),
-            size(thick, thumb.size.height),
-        ),
-        ScrollAxis::Horizontal => Bounds::new(
-            point(thumb.left(), thumb.bottom() - off - thick),
-            size(thumb.size.width, thick),
-        ),
+    let wider = px((SCROLL_THUMB_HOVER_W - SCROLL_THUMB_W) / 2. * lit * k);
+    let by = match axis {
+        ScrollAxis::Vertical => point(wider, px(0.)),
+        ScrollAxis::Horizontal => point(px(0.), wider),
     };
+    let bar = Bounds::from_corners(bar.origin - by, bar.bottom_right() + by);
     let (rest, over) = (color_a(SCROLL_THUMB_A), color_a(SCROLL_THUMB_HOVER_A));
     let color = gpui::Hsla {
-        a: mix(rest.a, over.a) * opacity,
+        a: (rest.a + (over.a - rest.a) * lit) * opacity,
         ..rest
     };
     window.join_quads(fill(bar, color).corner_radii(px(2. * k)));
 }
 
 impl Scrolls {
+    fn rect(
+        &self,
+        of: Bounds<Pixels>,
+        (at, len): (f32, f32),
+        (from, to): (f32, f32),
+    ) -> Bounds<Pixels> {
+        let (at, len, from, thick) = (px(at), px(len), px(from), px(to - from));
+        match self.axis {
+            ScrollAxis::Vertical => {
+                Bounds::new(point(of.right() + from, of.top() + at), size(thick, len))
+            }
+            ScrollAxis::Horizontal => {
+                Bounds::new(point(of.left() + at, of.bottom() + from), size(len, thick))
+            }
+        }
+    }
+
     fn place(
         &self,
         geom: ScrollbarGeom,
         bounds: Bounds<Pixels>,
         k: f32,
-        shown_over: bool,
+        room: Option<f32>,
         window: &mut Window,
+        cx: &mut App,
     ) -> Drawn {
-        let across = px((SCROLL_TRACK_W * k).max(SCROLL_GRAB_MIN));
-        let (start, long) = (px(SCROLL_INSET * k), px(geom.track * k));
-        let (at, len) = (px(geom.thumb_pos * k), px(geom.thumb_len * k));
-        let (track, thumb) = match self.axis {
-            ScrollAxis::Vertical => {
-                let corner = point(bounds.right() - across, bounds.top() + start);
-                (
-                    Bounds::new(corner, size(across, long)),
-                    Bounds::new(corner + point(px(0.), at), size(across, len)),
-                )
-            }
-            ScrollAxis::Horizontal => {
-                let corner = point(bounds.left() + start, bounds.bottom() - across);
-                (
-                    Bounds::new(corner, size(long, across)),
-                    Bounds::new(corner + point(at, px(0.)), size(len, across)),
-                )
-            }
+        let opacity = self.opacity(k, window, cx);
+        let out = OutFromEdge::of(room, k);
+        let track = (SCROLL_INSET * k, geom.track * k);
+        let thumb = (track.0 + geom.thumb_pos * k, geom.thumb_len * k);
+        let holds = out.takes.1 > out.takes.0 && (room.is_none() || opacity > 0.);
+        let mut hitbox = |along| {
+            let at = self.rect(bounds, along, out.takes);
+            window.insert_hitbox(at, HitboxBehavior::Normal)
         };
-        let mut hitbox = |b| window.insert_hitbox(b, HitboxBehavior::Normal);
         Drawn {
             geom,
             k,
-            shown_over: shown_over.then(|| hitbox(bounds)),
-            track: hitbox(track),
-            thumb: hitbox(thumb),
+            opacity,
+            track: self.rect(bounds, track, out.takes),
+            bar: self.rect(bounds, thumb, out.bar),
+            pages: room.is_none().then(|| hitbox(track)),
+            thumb: holds.then(|| hitbox(thumb)),
         }
     }
 
-    fn paint(self, id: &ElementId, drawn: Drawn, lit: f32, window: &mut Window, cx: &mut App) {
-        let (now, offset) = (now_ms(), self.offset(drawn.k));
-        let (bar, left, redraw) = {
+    fn opacity(&self, k: f32, window: &mut Window, cx: &mut App) -> f32 {
+        let (now, offset) = (now_ms(), self.offset(k));
+        let (bar, redraw) = {
             let mut pill = self.pill.0.borrow_mut();
             if pill.seen.is_some_and(|s| (s - offset).abs() > 0.5) {
                 pill.bar.wake(now);
             }
             pill.seen = Some(offset);
-            (pill.bar, pill.bar.next_draw(now), pill.redraw.clone())
+            (pill.bar, pill.redraw.clone())
         };
-        if let Some(left) = left {
+        if let Some(left) = bar.next_draw(now) {
             redraw.after(left, window, cx);
         }
-        let opacity = bar.opacity(now);
+        bar.opacity(now)
+    }
+
+    fn paint(
+        self,
+        id: &ElementId,
+        drawn: Drawn,
+        over: Option<Hitbox>,
+        lit: f32,
+        window: &mut Window,
+    ) {
+        let opacity = drawn.opacity;
         window.with_mark(
             || id.to_string(),
-            drawn.track.bounds,
+            drawn.track,
             opacity,
             |window| {
                 let name = || format!("{id}-thumb");
-                window.with_mark(name, drawn.thumb.bounds, opacity, |window| {
+                window.with_mark(name, drawn.bar, opacity, |window| {
                     if opacity > 0. {
-                        paint_thumb(drawn.thumb.bounds, self.axis, lit, opacity, window);
+                        paint_thumb(drawn.bar, self.axis, lit, opacity, window);
                     }
                 });
             },
         );
-        window.set_cursor_style(CursorStyle::OpenHand, &drawn.thumb);
-        self.show_under_pointer(&drawn, window);
+        if let Some(thumb) = &drawn.thumb {
+            window.set_cursor_style(CursorStyle::OpenHand, thumb);
+        }
+        self.show_under_pointer(&drawn, over, window);
         self.take_presses(&drawn, window);
-        if bar.dragging {
+        if self.pill.held() {
             self.follow_pointer(drawn.geom, drawn.k, window);
         }
     }
 
-    fn show_under_pointer(&self, drawn: &Drawn, window: &mut Window) {
+    fn show_under_pointer(&self, drawn: &Drawn, over: Option<Hitbox>, window: &mut Window) {
         let view = window.current_view();
-        let (pill, track, area) = (
-            self.pill.clone(),
-            drawn.track.clone(),
-            drawn.shown_over.clone(),
-        );
+        let pill = self.pill.clone();
+        let bar = drawn.pages.clone().or_else(|| drawn.thumb.clone());
         window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture {
                 return;
             }
-            let hovered = track.is_hovered(window);
-            let near = area.as_ref().is_some_and(|a| a.is_hovered(window));
+            let on = |h: &Option<Hitbox>| h.as_ref().is_some_and(|h| h.is_hovered(window));
+            let (hovered, near) = (on(&bar), on(&over));
             let bar = &mut pill.0.borrow_mut().bar;
             if (bar.hovered, bar.near) != (hovered, near) {
                 bar.set_near(near, now_ms());
@@ -319,23 +368,24 @@ impl Scrolls {
     fn take_presses(&self, drawn: &Drawn, window: &mut Window) {
         let view = window.current_view();
         let (this, geom, k) = (self.clone(), drawn.geom, drawn.k);
-        let (track, thumb) = (drawn.track.clone(), drawn.thumb.clone());
+        let (pages, thumb) = (drawn.pages.clone(), drawn.thumb.clone());
         window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
-            let left = phase == DispatchPhase::Bubble && e.button == MouseButton::Left;
-            if !left || !track.is_hovered(window) {
+            if phase != DispatchPhase::Bubble || e.button != MouseButton::Left {
                 return;
             }
-            cx.stop_propagation();
             let from = this.offset(k);
             let mut pill = this.pill.0.borrow_mut();
-            if thumb.is_hovered(window) {
+            if thumb.as_ref().is_some_and(|t| t.is_hovered(window)) {
                 pill.glide = None;
                 pill.bar.begin_drag(this.along(e.position) / k, from);
-            } else {
+            } else if let Some(track) = pages.as_ref().filter(|t| t.is_hovered(window)) {
                 let at = this.along(e.position - track.origin) / k;
                 pill.bar.wake(now_ms());
                 pill.glide = (geom.page_offset(from, at)).map(|to| (from, to, motion::now()));
+            } else {
+                return;
             }
+            cx.stop_propagation();
             cx.notify(view);
         });
     }

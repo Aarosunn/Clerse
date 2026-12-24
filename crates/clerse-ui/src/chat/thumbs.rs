@@ -39,7 +39,9 @@ impl Workbench {
         let Source::Live(l) = &self.source else {
             return;
         };
-        let list = &l.model.attachments;
+        let list: Vec<&AttachmentInput> = (l.model.attachments.iter())
+            .chain(self.drafts.values().flat_map(|d| &d.files))
+            .collect();
         for gone in self
             .thumbs
             .extract_if(.., |t| !list.iter().any(|a| t.is_of(a)))
@@ -49,7 +51,7 @@ impl Workbench {
             }
         }
         let mut busy = self.thumbs.iter().filter(|t| t.making.is_some()).count();
-        for a in list.iter().filter(|a| a.kind == AttachmentKind::Image) {
+        for a in list.into_iter().filter(|a| a.kind == AttachmentKind::Image) {
             let i = self.thumbs.iter().position(|t| t.is_of(a));
             let i = i.unwrap_or_else(|| {
                 self.thumbs.push(Thumb::waiting(a));
@@ -61,6 +63,10 @@ impl Workbench {
                 busy += 1;
             }
         }
+        self.controls.chips = self.chips_of(&l.model.attachments);
+    }
+
+    pub(crate) fn chips_of(&self, files: &[AttachmentInput]) -> Vec<FileChip> {
         let mark = |a: &AttachmentInput| match a.kind {
             AttachmentKind::Image => {
                 let thumb = self.thumbs.iter().find(|t| t.is_of(a));
@@ -68,12 +74,12 @@ impl Workbench {
             }
             _ => ChipMark::File,
         };
-        self.controls.chips = (list.iter())
+        (files.iter())
             .map(|a| FileChip {
                 name: a.name.clone().into(),
                 mark: mark(a),
             })
-            .collect();
+            .collect()
     }
 
     pub fn show_chips(&mut self, cx: &mut Context<Self>) {

@@ -601,7 +601,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         top = section::top_under(top + below) as f32;
         d.scene.sections.push(Section {
             id,
-            label: main.title.clone(),
+            label: main.title.clone().into(),
             count: None,
             rect: frame,
             tiled: Some(Tiled {

@@ -651,8 +651,8 @@ pub(super) fn parts_page() -> impl IntoElement {
                         )
                         .absolute()
                         .top(u(35.))
-                        .right_0()
-                        .w(u(SCROLL_TRACK_W))
+                        .right(u(SCROLL_IN))
+                        .w(u(SCROLL_THUMB_W))
                         .h(u(30.)),
                     ),
             ),

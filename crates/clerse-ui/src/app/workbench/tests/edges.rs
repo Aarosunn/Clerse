@@ -4,11 +4,10 @@ use crate::canvas::drag::{Grip, Hold};
 use crate::canvas::scene::Rect;
 use crate::viewer::view_win;
 use clerse_protocol::{ViewItem, ViewKind};
-use clerse_theme::components::GRIP;
 use gpui::CursorStyle;
 
-const REACH: i32 = 42;
-const STEP: usize = 2;
+const INSIDE: i32 = 10;
+const OUTSIDE: i32 = 34;
 const BRANCH: WinId = 3;
 const TILED_VIEW: i64 = 1;
 const FREE_VIEW: i64 = 2;
@@ -41,14 +40,15 @@ fn everything_open(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTe
             .on_response(&call, Ok(json!([agent(10, 2, "Reader")])));
         l.dirty = true;
     });
+    let wide = ("wide ".repeat(300) + "\n").repeat(200);
     for id in [TILED_VIEW, FREE_VIEW] {
         let item = ViewItem {
-            kind: ViewKind::Note,
-            title: "Note".into(),
-            text: Some(long.clone()),
+            kind: ViewKind::File,
+            title: "wide.txt".into(),
+            text: Some(wide.clone()),
             node_id: None,
             tool_use_id: None,
-            path: None,
+            path: Some("/w/wide.txt".into()),
             media_type: None,
             data: None,
         };
@@ -107,9 +107,9 @@ fn does(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId, at: Point
 fn sweep(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
-    id: WinId,
-    side: Side,
+    (id, side): (WinId, Side),
     zoom: f32,
+    bar_shows: bool,
 ) -> String {
     let Rect { x, y, w, h } = rect_of(wb, cx, id);
     let edge = match side {
@@ -118,50 +118,72 @@ fn sweep(
         Side::Bottom => (x + w / 2., y + h),
     };
     look_at(wb, cx, edge, zoom);
-    wb.update(cx, |t, cx| {
-        t.windows[&id].update(cx, |w, cx| {
-            w.follow_tail = false;
-            let half = w.scroll.max_offset().height / 2.;
-            w.scroll.set_offset(point(px(0.), -half));
-            cx.notify();
+    let scrolls = |cx: &mut VisualTestContext, by: f32| {
+        wb.update(cx, |t, cx| {
+            t.windows[&id].update(cx, |w, cx| {
+                w.follow_tail = false;
+                let half = w.scroll.max_offset() / 2.;
+                let at = point(-half.width + px(by), -half.height + px(by));
+                w.scroll.set_offset(at);
+                cx.notify();
+            });
         });
-    });
-    draw(cx);
+        draw(cx);
+    };
+    scrolls(cx, 0.);
     let mut from = point(px(800.), px(500.));
-    if side == Side::Right {
-        let thumb = cx.debug_bounds(sel(format!("cwsb-v-{id}-thumb")));
-        from.y = thumb.map_or(from.y, |t| t.center().y);
+    match side {
+        Side::Right => from.y = bounds_of(cx, sel(format!("cwsb-v-{id}-thumb"))).center().y,
+        Side::Bottom if crate::viewer::view_of_win(id).is_some() => {
+            from.x = bounds_of(cx, sel(format!("cwsb-h-{id}-thumb"))).center().x;
+        }
+        _ => {}
     }
-    (-REACH..=REACH)
-        .step_by(STEP)
-        .map(|by| {
-            let by = px(by as f32 + 0.5);
+    advance_chats(cx, 2.);
+    (-INSIDE..OUTSIDE)
+        .enumerate()
+        .map(|(i, out)| {
+            let out = px(out as f32 + 0.5);
             let at = match side {
-                Side::Bottom => from + point(px(0.), by),
-                Side::Left | Side::Right => from + point(by, px(0.)),
+                Side::Left => from - point(out, px(0.)),
+                Side::Right => from + point(out, px(0.)),
+                Side::Bottom => from + point(px(0.), out),
             };
             look_at(wb, cx, edge, zoom);
+            if bar_shows {
+                scrolls(cx, (i % 2) as f32);
+            }
             does(wb, cx, id, at)
         })
         .collect()
 }
 
-fn edges_and_bars_share_the_place(cx: &mut TestAppContext, zoom: f32) {
+fn edges_go_before_bars(cx: &mut TestAppContext, zoom: f32) {
     let (wb, cx) = everything_open(cx);
-    let free = view_win(FREE_VIEW);
+    let (tiled, free) = (view_win(TILED_VIEW), view_win(FREE_VIEW));
     let mut wrong = vec![];
-    for id in [1, BRANCH, view_win(TILED_VIEW), free] {
+    for id in [1, BRANCH, tiled, free] {
         for side in [Side::Left, Side::Right, Side::Bottom] {
-            let seen = sweep(&wb, cx, id, side, zoom);
-            let held = seen.matches('R').count();
-            let whole = seen.trim_matches(|c| c != 'R').len() == held;
-            let bar = side != Side::Right || seen.matches('B').count() >= 5;
-            let grip = match side == Side::Left && [1, free].contains(&id) {
-                true => 0,
-                false => GRIP as usize / STEP,
-            };
-            if held < grip || !whole || !bar || seen.contains(['r', 'c']) {
-                wrong.push(format!("window {id} {side:?}: {seen}"));
+            if side == Side::Left && [1, free].contains(&id) {
+                continue;
+            }
+            let has_bar =
+                side == Side::Right || side == Side::Bottom && [tiled, free].contains(&id);
+            for bar_shows in [false, true].into_iter().filter(|&b| !b || has_bar) {
+                let seen = sweep(&wb, cx, (id, side), zoom, bar_shows);
+                let edge = &seen[INSIDE as usize - 3..INSIDE as usize + 2];
+                let held = seen.trim_matches('.');
+                let bar = held.trim_matches('R');
+                let least = if zoom >= 1. { 4 } else { 0 };
+                let ok = match bar_shows {
+                    true => bar.len() >= least && bar.bytes().all(|b| b == b'B'),
+                    false => bar.is_empty(),
+                };
+                let grip = held.matches('R').count();
+                println!("{zoom} window {id} {side:?} {bar_shows}: {seen}");
+                if !ok || !(side == Side::Left || edge == "RRRRR") || grip < 7 {
+                    wrong.push(format!("window {id} {side:?} {bar_shows}: {seen}"));
+                }
             }
         }
     }
@@ -170,17 +192,17 @@ fn edges_and_bars_share_the_place(cx: &mut TestAppContext, zoom: f32) {
 
 #[gpui::test]
 fn an_edge_is_held_where_the_cursor_says_so_zoomed_out(cx: &mut TestAppContext) {
-    edges_and_bars_share_the_place(cx, 0.35);
+    edges_go_before_bars(cx, 0.35);
 }
 
 #[gpui::test]
 fn an_edge_is_held_where_the_cursor_says_so(cx: &mut TestAppContext) {
-    edges_and_bars_share_the_place(cx, 1.);
+    edges_go_before_bars(cx, 1.);
 }
 
 #[gpui::test]
 fn an_edge_is_held_where_the_cursor_says_so_zoomed_in(cx: &mut TestAppContext) {
-    edges_and_bars_share_the_place(cx, 1.5);
+    edges_go_before_bars(cx, 1.5);
 }
 
 #[gpui::test]
