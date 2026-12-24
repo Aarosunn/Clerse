@@ -4,7 +4,7 @@ use crate::drivers::event::{
     SubagentToolUseLine, TaskNotificationLine, TaskProgressLine, TaskStartedLine, WEEK_LIMIT,
 };
 use crate::drivers::json;
-use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
+use crate::drivers::rpc::event::{MAX_OUTPUT_BYTES, MAX_WHOLE_BYTES};
 use crate::drivers::rpc::message::text_at;
 use crate::features::agent_tools;
 use clerse_protocol::{
@@ -449,10 +449,13 @@ fn subagent_line(v: &Value, ty: &str) -> Vec<CliEvent> {
                     out.extend(said(s(&block["text"])).map(|t| say(Said::Prompt(t))));
                 } else if block["type"] == "tool_result" {
                     let stopped = stopped(v, &block["tool_use_id"]);
+                    let text = own_words(result_text(&block["content"]), stopped);
+                    let (content, whole) = kept_and_whole(text, false);
                     out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
                         parent_tool_use_id: parent.clone(),
                         tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
-                        content: own_words(tool_result_text(&block["content"]), stopped),
+                        content,
+                        whole,
                         is_error: block["is_error"].as_bool().unwrap_or(false),
                         stopped,
                         files: file_patch(&v["tool_use_result"]).into_iter().collect(),
@@ -1014,10 +1017,6 @@ fn patch_hunks(patch: &[Value]) -> Vec<PatchHunk> {
         .unwrap_or_default()
 }
 
-fn tool_result_text(content: &Value) -> String {
-    truncate(result_text(content), MAX_OUTPUT_BYTES)
-}
-
 fn result_text(content: &Value) -> String {
     match content {
         Value::String(s) => s.clone(),
@@ -1077,10 +1076,19 @@ fn own_words(result: String, stopped: Option<ToolStop>) -> String {
     }
 }
 
-pub(crate) fn kept_output(output: String, is_command: bool) -> String {
+pub(crate) fn kept_and_whole(output: String, is_command: bool) -> (String, Option<String>) {
+    if output.len() <= MAX_OUTPUT_BYTES {
+        return (output, None);
+    }
+    let whole = cut(output, MAX_WHOLE_BYTES, is_command);
+    let kept = cut(whole.clone(), MAX_OUTPUT_BYTES, is_command);
+    (kept, Some(whole))
+}
+
+fn cut(output: String, max: usize, is_command: bool) -> String {
     match is_command {
-        true => cut_middle(output, MAX_OUTPUT_BYTES, CUT_MARK),
-        false => truncate(output, MAX_OUTPUT_BYTES),
+        true => cut_middle(output, max, CUT_MARK),
+        false => truncate(output, max),
     }
 }
 

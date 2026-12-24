@@ -85,8 +85,11 @@ mod tests {
 
     const FIRST: &str = include_str!("old/v0.2.0-dev.sql");
 
-    const RELEASED: [Option<u64>; MIGRATIONS.len()] =
-        [Some(0xa502_1ab1_0544_76ae), Some(0x7d17_caf0_1286_bdaf)];
+    const RELEASED: [Option<u64>; MIGRATIONS.len()] = [
+        Some(0xa502_1ab1_0544_76ae),
+        Some(0x7d17_caf0_1286_bdaf),
+        None,
+    ];
 
     /// FNV-1a: std's hasher may change between releases (std's `DefaultHasher` docs).
     fn checksum(text: &str) -> u64 {

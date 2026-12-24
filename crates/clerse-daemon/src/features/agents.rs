@@ -543,6 +543,7 @@ impl TurnAgents {
                     let end = ToolEnd {
                         id: l.tool_use_id,
                         output: l.content,
+                        whole: l.whole,
                         is_error: l.is_error,
                         stopped: l.stopped,
                         files: l.files,

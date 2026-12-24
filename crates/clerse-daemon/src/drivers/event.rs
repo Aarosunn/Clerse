@@ -110,6 +110,7 @@ pub(crate) struct ToolStart {
 pub(crate) struct ToolEnd {
     pub id: String,
     pub output: String,
+    pub whole: Option<String>,
     pub is_error: bool,
     pub stopped: Option<ToolStop>,
     pub files: Vec<FilePatch>,
@@ -260,6 +261,7 @@ pub(crate) struct SubagentToolResultLine {
     pub parent_tool_use_id: String,
     pub tool_use_id: String,
     pub content: String,
+    pub whole: Option<String>,
     pub is_error: bool,
     pub stopped: Option<ToolStop>,
     pub files: Vec<FilePatch>,

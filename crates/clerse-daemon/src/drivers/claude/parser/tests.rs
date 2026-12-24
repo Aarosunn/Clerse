@@ -335,8 +335,8 @@ fn thinking_is_read_from_deltas_and_whole_blocks_and_never_empty() {
 #[test]
 fn tool_result_blocks_are_flattened_and_truncated() {
     let v = json!([{"type":"text","text":"a"},{"type":"image"}]);
-    assert_eq!(tool_result_text(&v), "a\n[image]");
-    let long = tool_result_text(&json!("é".repeat(5000)));
+    assert_eq!(result_text(&v), "a\n[image]");
+    let (long, _) = kept_and_whole(result_text(&json!("é".repeat(5000))), false);
     assert!(long.len() <= MAX_OUTPUT_BYTES && long.ends_with("[truncated by clerse]"));
     let max = crate::features::attachments::MAX_TEXT_BYTES as usize;
     for s in ["a".repeat(max + 1), "é".repeat(max)] {
@@ -349,15 +349,32 @@ fn tool_result_blocks_are_flattened_and_truncated() {
 fn a_commands_output_keeps_its_start_and_its_end() {
     for pad in 0..4 {
         let text = format!("{}START {} END", "a".repeat(pad), "🦀".repeat(2000));
-        let kept = kept_output(text.clone(), true);
+        let (kept, whole) = kept_and_whole(text.clone(), true);
+        assert_eq!(whole.as_ref(), Some(&text));
         assert!(kept.len() <= MAX_OUTPUT_BYTES, "{}", kept.len());
         assert!(kept.len() > MAX_OUTPUT_BYTES - 16, "{}", kept.len());
         assert!(kept.contains("START") && kept.ends_with(" END"));
         assert_eq!(kept.matches("🦀\n[truncated by clerse]\n🦀").count(), 1);
-        assert!(kept_output(text, false).ends_with("🦀\n[truncated by clerse]"));
+        let (kept, whole) = kept_and_whole(text.clone(), false);
+        assert!(kept.ends_with("🦀\n[truncated by clerse]"));
+        assert_eq!(whole, Some(text));
     }
     let whole = "é".repeat(MAX_OUTPUT_BYTES / 2);
-    assert_eq!(kept_output(whole.clone(), true), whole);
+    assert_eq!(kept_and_whole(whole.clone(), true), (whole, None));
+}
+
+#[test]
+fn a_whole_output_over_a_mebibyte_is_cut_and_says_so() {
+    let text = format!("START {} END", "🦀".repeat(MAX_WHOLE_BYTES / 4));
+    for is_command in [true, false] {
+        let (kept, whole) = kept_and_whole(text.clone(), is_command);
+        let whole = whole.unwrap();
+        for (cut, max) in [(&kept, MAX_OUTPUT_BYTES), (&whole, MAX_WHOLE_BYTES)] {
+            assert!(cut.len() <= max && cut.len() > max - 16, "{}", cut.len());
+            assert_eq!(cut.matches(CUT_MARK).count(), 1);
+            assert!(cut.starts_with("START") && cut.ends_with(" END") == is_command);
+        }
+    }
 }
 
 #[test]
@@ -402,6 +419,7 @@ fn a_subagents_words_and_results_stay_its_own() {
             parent_tool_use_id: "toolu_1".into(),
             tool_use_id: "t".into(),
             content: "x".into(),
+            whole: None,
             is_error: false,
             stopped: None,
             files: vec![],

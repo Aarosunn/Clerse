@@ -1567,6 +1567,7 @@ fn lost_answers_in_words_come_back_with_their_card_or_go_to_the_box() {
                 node_id: 2,
                 tool_use_id: "t1".into(),
                 content,
+                has_more: false,
                 is_error: false,
                 stopped: None,
                 finished_at: None,

@@ -752,7 +752,9 @@ impl Model {
             Err(_)
                 if matches!(
                     call,
-                    Call::UsageRefresh { .. } | Call::ContextRefresh { .. }
+                    Call::UsageRefresh { .. }
+                        | Call::ContextRefresh { .. }
+                        | Call::ToolOutput { .. }
                 ) =>
             {
                 return vec![];
@@ -1538,6 +1540,7 @@ impl Model {
                 node_id,
                 tool_use_id,
                 content,
+                has_more,
                 is_error,
                 stopped,
                 finished_at,
@@ -1548,6 +1551,7 @@ impl Model {
                     .and_then(|n| n.content.tools.iter_mut().find(|t| t.id == tool_use_id));
                 if let Some(t) = tool {
                     t.result = Some(content);
+                    t.has_more = has_more;
                     t.is_error = is_error;
                     t.stopped = stopped;
                     t.finished_at = finished_at;

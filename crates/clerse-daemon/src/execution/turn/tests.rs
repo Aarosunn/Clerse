@@ -879,6 +879,7 @@ async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
         let end = ToolEnd {
             id: "t".into(),
             output: String::new(),
+            whole: None,
             is_error: true,
             stopped: Some(ToolStop::DuringRun),
             files: vec![],

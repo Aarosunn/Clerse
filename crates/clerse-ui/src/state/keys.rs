@@ -384,6 +384,7 @@ impl Model {
                 | Call::ShellList { .. }
                 | Call::ShellRunning { .. }
                 | Call::ShellOutput { .. }
+                | Call::ToolOutput { .. }
                 | Call::ShellTell { .. }
                 | Call::ChatDescribe { .. }
                 | Call::ChatSetMode { .. }

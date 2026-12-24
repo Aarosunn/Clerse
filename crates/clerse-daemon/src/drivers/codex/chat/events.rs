@@ -83,6 +83,7 @@ impl CodexSession {
                 let (output, is_error) = tool.result();
                 DriverEvent::ToolEnd(ToolEnd {
                     stopped: tool.stopped(),
+                    whole: tool.whole_result(),
                     id: tool.id,
                     output,
                     is_error,

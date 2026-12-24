@@ -39,6 +39,9 @@ pub struct ToolCall {
     /// Tool output, cut by the daemon ([`CUT_MARK`]). `None` while running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
+    /// `tool.output` gives more of the output than `result` has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_more: bool,
     #[serde(default)]
     pub is_error: bool,
     /// The CLI said that a Stop ended this call: `is_error` is true then, but nothing failed. To
@@ -60,6 +63,11 @@ pub struct ToolCall {
     /// Never goes down along `NodeContent.tools`. `None`: not known, clients draw the text first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_offset: Option<u32>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ToolOutput {
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]

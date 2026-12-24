@@ -2,7 +2,8 @@ use super::coming::Coming;
 use super::command::warn_unlisted;
 use super::lines::{self, Line};
 use super::parser::{
-    AskLine, CliEvent, Origin, classify, is_resume_miss, kept_output, models_answer, usage_answer,
+    AskLine, CliEvent, Origin, classify, is_resume_miss, kept_and_whole, models_answer,
+    usage_answer,
 };
 use crate::drivers::Question;
 use crate::drivers::event::{
@@ -518,13 +519,17 @@ impl Translator {
                 is_error,
                 stopped,
                 files,
-            } => out.events.push_back(DriverEvent::ToolEnd(ToolEnd {
-                output: kept_output(content, self.commands.remove(&tool_use_id)),
-                id: tool_use_id,
-                is_error,
-                stopped,
-                files: if is_error { vec![] } else { files },
-            })),
+            } => {
+                let (output, whole) = kept_and_whole(content, self.commands.remove(&tool_use_id));
+                out.events.push_back(DriverEvent::ToolEnd(ToolEnd {
+                    id: tool_use_id,
+                    output,
+                    whole,
+                    is_error,
+                    stopped,
+                    files: if is_error { vec![] } else { files },
+                }));
+            }
             CliEvent::CanUseTool(a) => {
                 let id = AskId::next();
                 let details = ask_details(&a);

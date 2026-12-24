@@ -333,6 +333,7 @@ fn tool_ran(
         node_id: 2,
         tool_use_id: id.into(),
         content: "ok".into(),
+        has_more: false,
         is_error: false,
         stopped: None,
         finished_at: None,

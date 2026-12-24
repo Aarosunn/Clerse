@@ -310,6 +310,21 @@ fn a_tool_call_is_put_together_from_its_updates() {
 }
 
 #[test]
+fn a_long_output_is_kept_whole_beside_the_short_one() {
+    let long = format!("FIRST\n{}LAST", "line\n".repeat(2000));
+    for (kind, ends) in [("read", clerse_protocol::CUT_MARK), ("execute", "LAST")] {
+        let mut chat = Chat::new();
+        let content = json!({ "type": "content", "content": { "type": "text", "text": long } });
+        let call = json!({ "toolCallId": "t", "title": "T", "kind": kind, "status": "completed",
+            "content": [content] });
+        let events = chat.update("tool_call", call);
+        let row = end(&events);
+        assert!(row.output.len() <= 4096 && row.output.ends_with(ends));
+        assert_eq!(row.whole.as_ref(), Some(&long));
+    }
+}
+
+#[test]
 fn a_calls_input_has_what_its_kind_promises() {
     for (kind, input, key, value) in [
         ("execute", Value::Null, "command", "T"),

@@ -1494,10 +1494,12 @@ fn a_command_keeps_the_end_of_a_long_output_and_a_read_its_start() {
         let lines = [call, result].map(|l| l.to_string());
         let out = told(&mut t, lines.iter().flat_map(|l| parse_line(l)).collect());
         let end = out.events.into_iter().find_map(|e| match e {
-            DriverEvent::ToolEnd(end) => Some(end.output),
+            DriverEvent::ToolEnd(end) => Some(end),
             _ => None,
         });
-        end.unwrap()
+        let end = end.unwrap();
+        assert_eq!(end.whole.as_ref(), Some(&long));
+        end.output
     };
     let (ran, read) = (kept("Bash"), kept("Read"));
     assert!(ran.len() <= 4096 && read.len() <= 4096);

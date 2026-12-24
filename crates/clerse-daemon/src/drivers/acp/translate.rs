@@ -8,7 +8,7 @@ use super::wire::{
     AgentRequest, Chunk, Diff, Field, FieldKind, FormAsk, Kind, NO, PermissionAsk, PromptReply,
     RpcError, SIGNED_OUT, Settings, Shown, StopReason, ToolChange, ToolContent, Update, YES,
 };
-use crate::drivers::claude::{kept_output, truncate};
+use crate::drivers::claude::{kept_and_whole, truncate};
 use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_OUTPUT_BYTES};
 use clerse_protocol::{FileChange, FilePatch};
 use serde_json::{Value, json};
@@ -474,10 +474,12 @@ impl Tool {
             Value::String(text) => text.clone(),
             other => other.to_string(),
         };
+        let (output, whole) = kept_and_whole(output, is_command);
         ToolEnd {
             id: self.id,
             outcome,
-            output: kept_output(output, is_command),
+            output,
+            whole,
             exit_code,
             files,
         }

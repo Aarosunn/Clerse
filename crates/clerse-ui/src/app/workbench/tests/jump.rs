@@ -11,6 +11,7 @@ fn edit(path: &str, n: usize) -> ToolCall {
         kind: crate::fixtures::kind_of("Edit"),
         input: json!({"file_path": path, "old_string": "a", "new_string": "b"}),
         result: Some("ok".into()),
+        has_more: false,
         is_error: false,
         stopped: None,
         started_at: Some(0),

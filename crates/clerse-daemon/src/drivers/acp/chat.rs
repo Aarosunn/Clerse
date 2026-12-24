@@ -356,6 +356,7 @@ impl AcpSession {
             stopped: None,
             id,
             output: format!("{NAME} went into its mode \u{201c}{mode}\u{201d} by itself: {means}."),
+            whole: None,
             is_error: false,
             files: Vec::new(),
         }));
@@ -429,6 +430,7 @@ impl AcpSession {
                 let (output, is_error) = tool.result();
                 DriverEvent::ToolEnd(ToolEnd {
                     stopped: tool.stopped(),
+                    whole: tool.whole_result(),
                     id: tool.id,
                     output,
                     is_error,

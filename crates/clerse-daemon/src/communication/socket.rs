@@ -11,7 +11,8 @@ use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
-    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree, encode,
+    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree,
+    ToolOutput, encode,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -301,6 +302,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellList { .. }
         | Call::ShellRunning {}
         | Call::ShellOutput { .. }
+        | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
         | Call::ProjectFiles { .. } => true,
         Call::ProjectAdd { .. }
@@ -1403,6 +1405,16 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::ShellList { node_id } => to_value(shells::list(app, node_id)?),
         Call::ShellRunning {} => to_value(app.store.running_shells().map_err(internal)?),
         Call::ShellOutput { shell_id, from } => to_value(shells::output(app, shell_id, from)?),
+        Call::ToolOutput {
+            node_id,
+            tool_use_id,
+        } => {
+            let output = app.store.output(node_id, &tool_use_id).map_err(internal)?;
+            let none = || not_found(format!("no more output of {tool_use_id} in node {node_id}"));
+            to_value(ToolOutput {
+                text: output.ok_or_else(none)?,
+            })
+        }
         Call::ShellTell { shell_id } => {
             let shell = shells::tell(app, shell_id)?;
             sub.started.push(Started::Telling(shell_id));

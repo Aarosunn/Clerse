@@ -484,6 +484,7 @@ impl Model {
             | Call::ShellList { .. }
             | Call::ShellRunning {}
             | Call::ShellOutput { .. }
+            | Call::ToolOutput { .. }
             | Call::ChatGetMode { .. }
             | Call::ProjectFiles { .. } => return None,
             Call::TurnSend { .. }

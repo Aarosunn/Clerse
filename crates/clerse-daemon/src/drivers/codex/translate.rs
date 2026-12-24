@@ -5,7 +5,7 @@ use super::wire::{
     AgentActivity, Answer, AsyncQuestion, CommandAction, CommandAskKind, FileChange, Item,
     RateLimits, ServerRequest, Shown, ThreadEvent, TokenUsage, Turn, TurnError,
 };
-use crate::drivers::claude::{kept_output, truncate};
+use crate::drivers::claude::{kept_and_whole, truncate};
 use crate::drivers::event::{SESSION_LIMIT, WEEK_LIMIT};
 use crate::drivers::rpc::event::MAX_OUTPUT_BYTES;
 use clerse_protocol::{Driver, UsageWindow};
@@ -262,6 +262,10 @@ impl Thread {
     fn close(&mut self, running: &[String], out: &mut VecDeque<Event>) {
         for tool in std::mem::take(&mut self.open) {
             let running = running.contains(&tool.id);
+            let (output, whole) = match running {
+                true => Default::default(),
+                false => kept_and_whole(tool.output.clone(), tool.command.is_some()),
+            };
             out.push_back(Event::ToolEnd(ToolEnd {
                 id: tool.id.clone(),
                 outcome: if running {
@@ -269,10 +273,8 @@ impl Thread {
                 } else {
                     ToolOutcome::Stopped
                 },
-                output: match running {
-                    true => String::new(),
-                    false => kept_output(tool.output.clone(), tool.command.is_some()),
-                },
+                output,
+                whole,
                 exit_code: None,
                 files: Vec::new(),
             }));
@@ -460,6 +462,7 @@ impl Thread {
                 id: id.to_owned(),
                 outcome,
                 output: String::new(),
+                whole: None,
                 exit_code: None,
                 files: Vec::new(),
             }));
@@ -522,6 +525,7 @@ impl Thread {
                 id: id.to_owned(),
                 outcome,
                 output,
+                whole: None,
                 exit_code: None,
                 files: Vec::new(),
             }));
@@ -655,6 +659,7 @@ fn message_question(id: String, questions: Vec<AsyncQuestion>) -> [Event; 2] {
         id,
         outcome: ToolOutcome::Done,
         output: String::new(),
+        whole: None,
         exit_code: None,
         files: Vec::new(),
     };
@@ -823,10 +828,12 @@ fn tool_end(open: OpenTool, item: Item, kind: ToolKind) -> ToolEnd {
         },
     };
     let made = outcome == ToolOutcome::Done;
+    let (output, whole) = kept_and_whole(output, kind == ToolKind::Command);
     ToolEnd {
         id: open.id,
         outcome,
-        output: kept_output(output, kind == ToolKind::Command),
+        output,
+        whole,
         exit_code,
         files: if made {
             file_patches(&open.changes)

@@ -327,6 +327,7 @@ pub fn synth(n_deltas: usize, threads: usize, gap_ms: u64) -> Tape {
                 node_id: asst_id,
                 tool_use_id: tool_id.clone(),
                 content: tool.result.clone().unwrap_or_default(),
+                has_more: false,
                 is_error: false,
                 stopped: None,
                 files: vec![],

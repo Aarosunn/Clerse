@@ -223,6 +223,7 @@ impl CodexSession {
                 let line = AgentLine::ToolResult(SubagentToolResultLine {
                     parent_tool_use_id: call,
                     stopped: tool.stopped(),
+                    whole: tool.whole_result(),
                     tool_use_id: tool.id,
                     content,
                     is_error,
