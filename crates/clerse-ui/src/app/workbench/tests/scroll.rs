@@ -46,7 +46,7 @@ fn turns_back_at_once(cx: &mut VisualTestContext, at: Point<Pixels>, offset: Off
     }
 }
 
-fn chat_offset(wb: &Entity<Workbench>, id: WinId, cx: &mut VisualTestContext) -> Pixels {
+pub(super) fn chat_offset(wb: &Entity<Workbench>, id: WinId, cx: &mut VisualTestContext) -> Pixels {
     wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.offset().y)
 }
 
@@ -54,7 +54,7 @@ fn over(wb: &Entity<Workbench>, id: WinId, cx: &mut VisualTestContext) -> Point<
     wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.bounds().center())
 }
 
-fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, lines: usize) {
+pub(super) fn says(wb: &Entity<Workbench>, cx: &mut VisualTestContext, lines: usize) {
     writes(wb, cx, "a line\n\n".repeat(lines));
 }
 

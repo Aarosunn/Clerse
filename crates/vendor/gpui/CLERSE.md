@@ -187,6 +187,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   but a place only within its parent; so two boxes that touch overlapped by a pixel, or left one between them, where
   their parent stands between two pixels (seen as lines between the tinted rows of a diff). taffy 0.15 does the same as
   we do: with it this can go. taffy's own rounding is off.
+- `src/window.rs` (`DeferredDraw::rem_size`): what is `deferred` is prepainted and painted at the rem size it was laid
+  out at. In 0.2.2 it got the window's, so on a zoomed canvas a popup's corners and scrollbar kept their size at 100 %.
 - `src/elements/div.rs`: what scrolls is drawn scrolled by whole device pixels (the offset itself keeps its fraction).
   Else text and kept layers, which snap to pixels, move against boxes, which do not.
   A wheel stops at the ends as it comes (`scroll_max`), not at the next draw: in 0.2.2 the notches past an end that came
