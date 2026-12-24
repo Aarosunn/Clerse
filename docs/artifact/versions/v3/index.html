@@ -1055,7 +1055,7 @@
   @keyframes sugDown { from { clip-path: inset(-20px -20px -20px -20px); } to { clip-path: inset(100% -20px -20px -20px); } }
   .cpop.csug .csug-list { max-height: 168px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; scrollbar-width: thin; }   /* 6 whole rows */
   .cpop.csug button { justify-content: flex-start; gap: 14px; text-align: left; padding: 5px 9px; }
-  .cpop.csug button span { font-family: var(--mono); font-size: 12.5px; color: #C9C7C2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cpop.csug button span { font-family: var(--mono); font-size: 12.5px; color: #C9C7C2; white-space: nowrap; overflow: clip; text-overflow: ellipsis; }   /* clip: hidden would take the wheel from the list */
   .cpop.csug button span b { font-weight: 500; color: #E0A08C; }
   .cpop.csug button small { margin-left: auto; white-space: nowrap; }
   .cpop.csug button:hover, .cpop.csug button.on { background: #3A3836; }
@@ -1566,6 +1566,7 @@
             <li><kbd>Enter</kbd> queues the message; it sends when the answer ends. <kbd>&uarr;</kbd> edits it, the x removes all that wait (<kbd>u</kbd> or <kbd>ctrl</kbd> <kbd>z</kbd> brings them back).</li>
             <li>What you typed or queued is still there after a reload.</li>
             <li><kbd>demo quiet</kbd>: nothing comes for minutes &middot; <kbd>/compact</kbd>: the chat is summarised.</li>
+            <li><kbd>/resume</kbd>: go on with a Claude Code session of this folder &middot; <kbd>/remote-control</kbd>: this chat on your phone.</li>
             <li>Header pill shows the state; afterwards the time ages.</li>
           </ul></section>
           <section><h3>Tools</h3><ul>
@@ -2308,6 +2309,22 @@
   ST.on = true; glow.hidden = true;   // the cursor effect is the dot stream (final; the glow is gone from the picker)
   applyCam();
 
+  /* /resume: the folder's Claude Code sessions (sample data). at: minutes since it was last used; says: your messages and the answers in turn, an object = a command that ran */
+  const SESSIONS = [
+    { at: 25, t: "Fix the flaky login test", says: ["The login test fails about once in ten runs. Can you find out why?", "It compares two timestamps that are taken a moment apart. When the clock ticks over between them, the test fails.", "Can we fix the clock in the test?", "Yes. The session code takes a clock now, and the test hands it one that stands still.", { cmd: "cargo test login", secs: 2.1, ok: true, meta: "9 passed", out: ["running 9 tests", "test login::expires_after_an_hour ... ok", "test login::same_second_is_valid ... ok", "...", "test result: ok. 9 passed; 0 failed; 0 ignored"] }, "Run it a few more times to be sure.", "200 runs, no failure. The change is two lines in the session code and one in the test."] },
+    { at: 190, t: "Speed up the nightly build", says: ["The nightly build takes 40 minutes. Where does the time go?", "Most of it is spent twice: the release build and the test build share nothing, so every dependency is compiled two times. That is 22 of the 40 minutes.", "What is the smallest change that helps?", "Keep the compiled dependencies between runs. It is one step in the workflow file and should bring a normal night to about 15 minutes."] },
+    { at: 60 * 26, t: "How the client retries", says: ["How does the client decide when to try again?", "It tries again after a timeout or a 5xx answer, at most four times. The wait doubles each time, with a little randomness so that clients do not all come back at once.", "And after the fourth time?", "The error goes to the caller as it is. Nothing is queued, so the caller decides whether the work is lost."] },
+    { at: 60 * 50, t: "Settings from JSON to TOML", says: ["Our settings file is JSON and people keep asking for comments in it. What would a move to TOML take?", "The reader is in one place, so the code is small. The work is in the files people already have.", "Read both for a while, and write only TOML.", "Done. A JSON file is still read, and the next save writes a TOML file beside it.", { cmd: "cargo test settings", secs: 1.8, ok: true, meta: "21 passed", out: ["running 21 tests", "test settings::reads_json ... ok", "test settings::saves_as_toml ... ok", "...", "test result: ok. 21 passed; 0 failed; 0 ignored"] }, "What happens to the old file?", "It stays where it is. Once the TOML file is there, the old one is not read any more."] },
+    { at: 60 * 74, t: "Release notes for 1.4", says: ["Write short release notes for 1.4 from the commits since 1.3.", "Version 1.4: imports are about three times as fast, the search finds words with accents, and a lost connection no longer closes the window. It also fixes 11 smaller bugs."] },
+    { at: 60 * 122, t: "Memory leak in the worker", says: ["The worker grows by about 50 MB a day. Any idea?", "The cache of parsed files has no limit. Every file that was ever opened stays in memory.", "Would a limit slow it down?", "Hardly. In the logs, 95% of the hits go to the last 200 files.", "Then keep 200.", "Done. In a one-hour run the memory stays flat at 80 MB."] },
+    { at: 60 * 194, t: "Dry run for the importer", says: ["I want to see what an import would change before it does it.", "I added --dry-run. It goes through the same steps, but prints each change where it would save it.", { cmd: "cargo run -- import sample.csv --dry-run", secs: 1.2, ok: true, meta: "3 changes", out: ["would add     118 rows", "would change    7 rows", "would skip      2 rows (no id)", "nothing was saved"] }, "Good. Should it say why rows are skipped?", "It does: the two rows here have no id. The reason stands behind the count."] },
+    { at: 60 * 290, t: "Remove old feature flags", says: ["Which of our feature flags are always on by now?", "Six of nine. The other three are still switched off for some accounts.", "Remove the six.", "Removed, with the code behind them that could not run any more: 410 lines less, and nothing else changes."] },
+    { at: 60 * 460, t: "Clearer error messages", says: ["Go through our error messages. Which ones would you not understand as a user?", "Four of them name an internal function instead of the problem. For each I wrote one sentence on what went wrong and one on what to do."] },
+  ].map((s, id) => ({ ...s, id, n: s.says.filter(x => typeof x === "string").length, at: Date.now() - s.at * 6e4 }));
+  /* /remote-control: the page's own address, as a QR code (version 4, error level M; drawn once with qrencode, in modules) */
+  const RC_URL = "https://claude.ai/artifact/Dsov1rxCvjp3Abk2fJqQ1G", RC_EYE = [[0, 0], [26, 0], [0, 26]].map(([x, y]) => `M${x} ${y}h7v7h-7zm1 1v5h5v-5zm1 1h3v3h-3z`).join("");
+  const RC_QR = `<svg class="rc-qr" viewBox="-4 -4 41 41" shape-rendering="crispEdges" role="img" aria-label="QR code of the link"><path fill="#8E3428" fill-rule="evenodd" d="${RC_EYE}"/><path fill="#2A1F1B" d="M9 0h1v1h-1zM11 0h4v1h-4zM17 0h2v1h-2zM22 0h1v1h-1zM8 1h2v1h-2zM11 1h2v1h-2zM16 1h1v1h-1zM18 1h1v1h-1zM21 1h1v1h-1zM24 1h1v1h-1zM8 2h3v1h-3zM12 2h1v1h-1zM14 2h1v1h-1zM20 2h2v1h-2zM8 3h2v1h-2zM11 3h2v1h-2zM14 3h1v1h-1zM16 3h1v1h-1zM18 3h1v1h-1zM20 3h2v1h-2zM24 3h1v1h-1zM9 4h1v1h-1zM13 4h5v1h-5zM20 4h3v1h-3zM10 5h2v1h-2zM13 5h3v1h-3zM18 5h2v1h-2zM22 5h1v1h-1zM24 5h1v1h-1zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h1v1h-1zM24 6h1v1h-1zM8 7h1v1h-1zM11 7h2v1h-2zM14 7h3v1h-3zM19 7h2v1h-2zM22 7h2v1h-2zM0 8h1v1h-1zM6 8h1v1h-1zM8 8h2v1h-2zM12 8h3v1h-3zM16 8h2v1h-2zM19 8h2v1h-2zM24 8h3v1h-3zM29 8h3v1h-3zM0 9h1v1h-1zM4 9h2v1h-2zM8 9h3v1h-3zM13 9h1v1h-1zM15 9h1v1h-1zM17 9h3v1h-3zM22 9h2v1h-2zM28 9h4v1h-4zM0 10h4v1h-4zM6 10h1v1h-1zM8 10h2v1h-2zM11 10h5v1h-5zM17 10h1v1h-1zM21 10h1v1h-1zM28 10h1v1h-1zM30 10h2v1h-2zM0 11h1v1h-1zM2 11h3v1h-3zM8 11h3v1h-3zM12 11h2v1h-2zM16 11h4v1h-4zM22 11h1v1h-1zM25 11h6v1h-6zM32 11h1v1h-1zM1 12h1v1h-1zM3 12h1v1h-1zM6 12h6v1h-6zM13 12h1v1h-1zM15 12h1v1h-1zM17 12h1v1h-1zM19 12h1v1h-1zM21 12h1v1h-1zM23 12h2v1h-2zM26 12h1v1h-1zM31 12h2v1h-2zM1 13h3v1h-3zM7 13h3v1h-3zM13 13h1v1h-1zM18 13h1v1h-1zM21 13h3v1h-3zM31 13h2v1h-2zM1 14h1v1h-1zM3 14h1v1h-1zM6 14h2v1h-2zM9 14h1v1h-1zM11 14h1v1h-1zM13 14h1v1h-1zM15 14h3v1h-3zM20 14h1v1h-1zM22 14h1v1h-1zM24 14h4v1h-4zM30 14h2v1h-2zM0 15h2v1h-2zM5 15h1v1h-1zM9 15h1v1h-1zM11 15h1v1h-1zM16 15h1v1h-1zM18 15h1v1h-1zM20 15h1v1h-1zM22 15h4v1h-4zM28 15h3v1h-3zM32 15h1v1h-1zM1 16h1v1h-1zM5 16h2v1h-2zM8 16h3v1h-3zM12 16h1v1h-1zM15 16h1v1h-1zM17 16h1v1h-1zM20 16h1v1h-1zM22 16h1v1h-1zM25 16h1v1h-1zM27 16h2v1h-2zM30 16h1v1h-1zM32 16h1v1h-1zM0 17h1v1h-1zM2 17h1v1h-1zM4 17h1v1h-1zM7 17h2v1h-2zM10 17h1v1h-1zM13 17h1v1h-1zM16 17h1v1h-1zM18 17h3v1h-3zM23 17h1v1h-1zM26 17h1v1h-1zM29 17h4v1h-4zM0 18h1v1h-1zM2 18h3v1h-3zM6 18h2v1h-2zM11 18h1v1h-1zM14 18h2v1h-2zM17 18h3v1h-3zM21 18h3v1h-3zM25 18h3v1h-3zM29 18h2v1h-2zM32 18h1v1h-1zM2 19h1v1h-1zM5 19h1v1h-1zM7 19h1v1h-1zM9 19h2v1h-2zM12 19h5v1h-5zM22 19h1v1h-1zM24 19h2v1h-2zM28 19h4v1h-4zM0 20h1v1h-1zM5 20h9v1h-9zM18 20h1v1h-1zM25 20h1v1h-1zM28 20h2v1h-2zM0 21h3v1h-3zM4 21h1v1h-1zM8 21h1v1h-1zM10 21h1v1h-1zM12 21h1v1h-1zM14 21h1v1h-1zM23 21h2v1h-2zM27 21h2v1h-2zM30 21h1v1h-1zM0 22h1v1h-1zM2 22h1v1h-1zM4 22h4v1h-4zM9 22h2v1h-2zM12 22h3v1h-3zM18 22h2v1h-2zM21 22h1v1h-1zM27 22h3v1h-3zM31 22h1v1h-1zM0 23h1v1h-1zM3 23h2v1h-2zM10 23h2v1h-2zM13 23h4v1h-4zM19 23h2v1h-2zM22 23h5v1h-5zM28 23h4v1h-4zM0 24h2v1h-2zM3 24h2v1h-2zM6 24h2v1h-2zM10 24h2v1h-2zM13 24h1v1h-1zM16 24h1v1h-1zM20 24h1v1h-1zM24 24h5v1h-5zM31 24h2v1h-2zM8 25h1v1h-1zM10 25h4v1h-4zM15 25h1v1h-1zM17 25h4v1h-4zM24 25h1v1h-1zM28 25h1v1h-1zM30 25h3v1h-3zM11 26h2v1h-2zM15 26h1v1h-1zM17 26h1v1h-1zM20 26h2v1h-2zM23 26h2v1h-2zM26 26h1v1h-1zM28 26h1v1h-1zM30 26h1v1h-1zM9 27h1v1h-1zM11 27h3v1h-3zM17 27h3v1h-3zM23 27h2v1h-2zM28 27h3v1h-3zM10 28h3v1h-3zM15 28h2v1h-2zM19 28h1v1h-1zM21 28h2v1h-2zM24 28h6v1h-6zM31 28h1v1h-1zM9 29h2v1h-2zM12 29h1v1h-1zM18 29h1v1h-1zM21 29h1v1h-1zM24 29h2v1h-2zM27 29h6v1h-6zM9 30h1v1h-1zM15 30h1v1h-1zM18 30h2v1h-2zM21 30h2v1h-2zM25 30h1v1h-1zM27 30h3v1h-3zM31 30h2v1h-2zM10 31h2v1h-2zM19 31h2v1h-2zM22 31h1v1h-1zM27 31h4v1h-4zM8 32h1v1h-1zM10 32h1v1h-1zM12 32h1v1h-1zM15 32h3v1h-3zM23 32h2v1h-2zM26 32h2v1h-2zM31 32h1v1h-1z"/></svg>`;
+  const PHONE_I = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.8"/><path d="M11 18h2"/></svg>';
   const mkChat = win => {
   const C = { id: ++chatId, el: win }, mine = [];   /* mine: what to undo when the chat closes */
   let sideRoot = null;   /* the btw panel moves out to the canvas, so $ looks there too */
@@ -2754,7 +2771,7 @@
     if (tp && gone.some(o => o.el.contains(tp.owner))) closePanel(true);
     if (bf && gone.includes(bf)) bfLeave();
     const at = gone.map(o => branches.indexOf(o)), pieces = o => [o.el, o.path, ...(o.rings || []).flatMap(r => [r.zone, r.ring])];
-    const rm = () => { gone.forEach(o => { if (o.pane.working()) o.pane.stopTurn();   /* nobody could answer it or see it: it stops, and u brings it back stopped */ (o.shared || []).forEach(n => { n.style.display = "none"; }); (o.rings || []).forEach(r => { const i = rings.indexOf(r); if (i >= 0) rings.splice(i, 1); }); pieces(o).forEach(e => e.remove()); const i = branches.indexOf(o); if (i >= 0) branches.splice(i, 1); }); selWin(null); posBranches(); };
+    const rm = () => { gone.forEach(o => { o.pane.rcOff(); if (o.pane.working()) o.pane.stopTurn();   /* nobody could answer it or see it: it stops, and u brings it back stopped */ (o.shared || []).forEach(n => { n.style.display = "none"; }); (o.rings || []).forEach(r => { const i = rings.indexOf(r); if (i >= 0) rings.splice(i, 1); }); pieces(o).forEach(e => e.remove()); const i = branches.indexOf(o); if (i >= 0) branches.splice(i, 1); }); selWin(null); posBranches(); };
     const back = () => { gone.map((o, k) => [at[k], o]).sort((x, y) => x[0] - y[0]).forEach(([i, o]) => { branches.splice(Math.min(i, branches.length), 0, o); cam.appendChild(o.el); bLinks.append(o.path); (o.rings || []).forEach(r => { cam.append(r.zone, r.ring); rings.push(r); }); (o.shared || []).forEach(n => { n.style.display = ""; }); }); posBranches(); };
     return { rm, back, n: gone.length };
   };
@@ -3954,17 +3971,20 @@
     effort: ["opens the effort picker", () => { openModels(); Object.assign(pick, { col: 1, row: EFFORT_ROW }); fillModels(); }],
     context: ["opens context", () => ctxOpen(true)],
     usage: ["opens Settings › Usage", () => window.ClerseMenu && window.ClerseMenu.open("settings", 2)],
+    resume: ["opens a Claude Code session", () => { dInput.value = "/resume "; dInput.focus(); dInput.setSelectionRange(8, 8); sugUpdate(); }],
+    "remote-control": ["this chat on your phone", () => rcStart()],
   };
   const SLASH_PASS = ["compact", "simplify", "debug", "verify", "security-review", "deep-research", "batch", "loop", "recap", "dataviz"];   /* from the fixture init list; /cost too is sent as typed (no cost page yet) */
-  const SLASH_NA = ["login", "logout", "memory", "config", "doctor", "mcp", "permissions", "resume", "hooks", "ide", "terminal-setup", "vim", "exit"];   /* terminal-only */
+  const SLASH_NA = ["login", "logout", "memory", "config", "doctor", "mcp", "permissions", "hooks", "ide", "terminal-setup", "vim", "exit"];   /* terminal-only */
   const nat = n => ({ n, d: SLASH_NATIVE[n][0], k: "native" }), pass = n => ({ n, d: "sent to Claude", k: "pass" });
-  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "context", "usage"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
+  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "context", "usage", "resume", "remote-control"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
   const sugEl = document.createElement("div"); sugEl.className = "cpop csug"; sugEl.hidden = true; sugEl.setAttribute("role", "listbox"); dInput.parentNode.appendChild(sugEl);
   const sug = { kind: null, from: 0, q: "", rows: [], i: 0 };
   const sugClose = () => { sug.kind = null; hidePop(sugEl); };
   const sugQuery = () => {   /* the "@word" or leading "/word" just before the caret, or null */
     const before = dInput.value.slice(0, dInput.selectionStart);
     let m = before.match(/^\/([\w:-]*)$/); if (m) return { kind: "/", from: 0, q: m[1] };
+    m = before.match(/^\/resume +(.*)$/); if (m) return { kind: "resume", from: 0, q: m[1].trimEnd() };
     m = before.match(/(^|\s)@([^\s@]*)$/); if (m) return { kind: "@", from: before.length - m[2].length - 1, q: m[2] };
     return null;
   };
@@ -3973,28 +3993,35 @@
     if (at < 0) { el.textContent = text; return; }
     const b = document.createElement("b"); b.textContent = text.slice(at, at + q.length); el.append(text.slice(0, at), b, text.slice(at + q.length));
   };
+  const sesText = s => window.__chats.list.some(c => c.session === s.id) ? "open" : ageText(s.at);
+  let sugBar = null;
   const sugDraw = () => {
+    const at = sugEl.querySelector(".csug-list")?.scrollTop || 0; sugEl.classList.toggle("ses", sug.kind === "resume");
+    if (!sugBar) { sugBar = floatBar(sugEl, () => { if (isShut(sugEl) || !sug.rows.length) return null; const r = sugEl.getBoundingClientRect(), p = play.getBoundingClientRect(); return { x: (r.left - p.left - panX) / zoom, y: (r.top - p.top - panY) / zoom, w: r.width / zoom, h: r.height / zoom }; }, () => sugEl.querySelector(".csug-list")); sugBar.classList.add("sug"); sugBar.addEventListener("mousedown", ev => ev.preventDefault()); own.push(sugBar.off); }
+    if (!sug.rows.length) { sugEl.innerHTML = '<div class="csug-msg">No session matches</div>'; return; }
     sugEl.innerHTML = `<div class="csug-list">${sug.rows.map((r, i) => `<button type="button" role="option" data-i="${i}" class="${i === sug.i ? "on" : ""} ${r.k || ""}"><span></span><small></small></button>`).join("")}</div>`;
-    sugEl.querySelectorAll("button").forEach((b, i) => { sugHi(b.firstChild, sug.rows[i].t, sug.q); b.lastChild.textContent = sug.rows[i].d || ""; });
-    sugEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
+    sugEl.querySelectorAll("button").forEach((b, i) => { sugHi(b.firstChild, sug.rows[i].t, sug.q); b.lastChild.textContent = sug.rows[i].d || ""; if (sug.rows[i].s) { b.lastChild.before(document.createElement("small")); b.children[1].textContent = sesText(sug.rows[i].s); } });
+    sugEl.firstChild.scrollTop = at; sugEl.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   };
   const sugUpdate = () => {
     const q = sugQuery(); if (!q) { sugClose(); return; }
     const lq = q.q.toLowerCase(), rank = s => s.toLowerCase().startsWith(lq) ? 0 : s.toLowerCase().includes(lq) ? 1 : 2;
-    const rows = (q.kind === "/" ? SLASH_ROWS.map(r => ({ ...r, key: r.n, t: "/" + r.n })) : SUG_FILES.map(f => ({ key: f, t: f, d: "", k: "" })))
+    const rows = q.kind === "resume" ? SESSIONS.filter(s => s.t.toLowerCase().includes(lq)).map(s => ({ t: s.t, d: `${s.n} messages`, s })) : (q.kind === "/" ? SLASH_ROWS.map(r => ({ ...r, key: r.n, t: "/" + r.n })) : SUG_FILES.map(f => ({ key: f, t: f, d: "", k: "" })))
       .filter(r => rank(r.key) < 2).sort((a, b) => rank(a.key) - rank(b.key));   /* stable sort: prefix matches first, list order kept */
-    if (!rows.length) { sugClose(); return; }
-    const was = sug.kind; Object.assign(sug, { kind: q.kind, from: q.from, q: q.q, rows, i: was === q.kind ? Math.min(sug.i, rows.length - 1) : 0 }); sugDraw();
+    if (!rows.length && q.kind !== "resume") { sugClose(); return; }
+    const was = sug.kind; Object.assign(sug, { kind: q.kind, from: q.from, q: q.q, rows, i: was === q.kind ? Math.max(0, Math.min(sug.i, rows.length - 1)) : 0 }); sugDraw();
     if (isShut(sugEl)) { closePops(); showPop(sugEl); }
   };
   const slashRun = text => {   /* a Clerse shortcut or terminal-only command typed in full; false = send it to Claude as typed */
+    if (/^\/resume\s+\S/.test(text)) { dInput.focus(); dInput.setSelectionRange(text.length, text.length); sugUpdate(); return true; }
     const m = text.trim().match(/^\/([\w:-]+)$/); if (!m) return false;
-    if (SLASH_NATIVE[m[1]]) { dInput.value = ""; grow(); sugClose(); SLASH_NATIVE[m[1]][1](); return true; }
+    if (SLASH_NATIVE[m[1]]) { dInput.value = ""; grow(); if (m[1] !== "resume") sugClose(); SLASH_NATIVE[m[1]][1](); return true; }
     if (SLASH_NA.includes(m[1])) { const t = `/${m[1]} is not supported in Clerse (it only works in the terminal)`; sug.kind = null; sugEl.innerHTML = '<div class="csug-msg"></div>'; sugEl.firstChild.textContent = t; if (isShut(sugEl)) showPop(sugEl); say(t); return true; }   /* the message stays in the list box until you type or leave */
     return false;
   };
   const sugPick = i => {
     const r = sug.rows[i]; if (!r) return;
+    if (r.s) { dInput.value = ""; grow(); sugClose(); resumeSession(r.s); return; }
     if (sug.kind === "@") { const v = dInput.value, end = dInput.selectionStart, ins = "@" + r.t + " "; dInput.value = v.slice(0, sug.from) + ins + v.slice(end); dInput.setSelectionRange(sug.from + ins.length, sug.from + ins.length); sugClose(); grow(); return; }
     if (slashRun(r.t)) return;
     dInput.value = r.t + " " + dInput.value.slice(dInput.selectionStart); dInput.setSelectionRange(r.t.length + 1, r.t.length + 1); sugClose(); grow();   /* sent to Claude: Enter sends it as typed */
@@ -4007,7 +4034,7 @@
   dInput.addEventListener("keydown", ev => {   /* before the box's own keys: while the list is open it owns arrows, Enter, Tab, Esc */
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && isShut(sugEl) && slashRun(dInput.value)) { ev.preventDefault(); ev.stopImmediatePropagation(); return; }
     if (isShut(sugEl) || !sug.kind) return;
-    const n = sug.rows.length;
+    const n = sug.rows.length || 1;
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { sug.i = (sug.i + (ev.key === "ArrowDown" ? 1 : n - 1)) % n; sugDraw(); }
     else if ((ev.key === "Enter" && !ev.shiftKey) || ev.key === "Tab") sugPick(sug.i);
     else if (ev.key === "Escape") sugClose();
@@ -4034,7 +4061,7 @@
   });
   let sentOn = acctOf(modelName.textContent);   /* the account the last message went to */
   const hist = Object.assign([], { at: -1, draft: "" });   // sent messages, oldest first
-  $("demo-send").addEventListener("click", () => { if (nx("stop") && working()) stopTurn(); else if (win.classList.contains("agstop")) say(`stopped ${agsStop()} agents`); else send(dInput.value); });
+  $("demo-send").addEventListener("click", () => { if (nx("stop") && working()) stopTurn(); else if (win.classList.contains("agstop")) say(`stopped ${agsStop()} agents`); else if (!slashRun(dInput.value)) send(dInput.value); });
   docOn("keydown", ev => {   // ctrl+c stops the running turn (the app's key), unless text is selected (then it copies)
     const t = ev.target, inSel = t.matches?.("textarea, input") && t.selectionStart !== t.selectionEnd;
     if (!(ev.ctrlKey && ev.key.toLowerCase() === "c") || !nx("stop") || String(getSelection()) || inSel) return;
@@ -4691,7 +4718,7 @@
     dInput.value = dInput.value.trim() ? t + "\n\n" + dInput.value : t; grow(); if (front()) { dInput.focus(); dInput.setSelectionRange(dInput.value.length, dInput.value.length); }
     say(why);
   };
-  const send = (text, again, carry) => {
+  const send = (text, again, carry, phone) => {   // `phone`: it comes from the phone, so what is in the text box stays there; phone() is the answer
     follow = true;   // your own message always brings you to the bottom   // `again`: an existing message to ask again (retry); no new bubble. `carry`: a hand-off's mark time
     if (!text.trim()) { say("nothing to send"); return; }
     if (window.__noDaemon) { stat("not connected \u2014 prompt kept", true); return; }
@@ -4706,8 +4733,8 @@
       win.classList.remove("empty"); dHello.remove(); dInput.placeholder = "Reply, or press / for commands";
       const line = text.trim().split("\n")[0]; if (!C.metaState || C.metaState.S.t === "auto") dTitle.textContent = line.length > 80 ? line.slice(0, 79).trimEnd() + "\u2026" : line;   // the chat takes its name from the first prompt, as in the app
     }
-    const b = again || hole || newAsk(text.trim()); if (hole) { setText(hole, text.trim()); hole.classList.remove("bdraft"); hole.title = ""; line.pane.dInput.value = ""; }
-    if (!again && attached.length) {                           // attached files go out with the message, shown above its text
+    const b = again || hole || newAsk(text.trim()); if (hole) { setText(hole, text.trim()); hole.classList.remove("bdraft"); hole.title = ""; if (!phone) line.pane.dInput.value = ""; } if (phone) { b.classList.add("phone"); b.title = "Sent from your phone"; }
+    if (!again && !phone && attached.length) {                           // attached files go out with the message, shown above its text
       const fl = document.createElement("div"); fl.className = "bfiles";
       fl.innerHTML = attached.map(f => fileChip(f)).join(""); b.prepend(fl);
       attached.length = 0; drawChips();   // the bubble keeps the previews
@@ -4716,14 +4743,15 @@
     if (moved) { const says = [`now on ${ACCTS[acct].name}`]; if (demo.ctxFull) { const n = Math.max(1, dMsgs.querySelectorAll(":scope > .bubble, :scope > .prose").length - 3), vs = line || W.br ? [] : vwSent(); says.push(`${n} older message${n === 1 ? "" : "s"} left out`); if (vs.length) { left = `linked View${vs.length === 1 ? "" : "s"} not sent along: ${vs.map(t => t.name).join(", ")}`; says.push(left); } demo.ctxFull = false; } lineRow(says.join(" \u00b7 "), b); }
     permRun = permNext();
     if (!again) { if (line) line.asked(text.trim()); else if (!left) vwStamp(b); }   /* linked Views go with the chat's messages only: a branch is not a link target */
-    if (!again) { if (text.trim() && hist[hist.length - 1] !== text.trim()) hist.push(text.trim()); hist.at = -1; dInput.value = ""; grow(); }
+    if (!again && !phone) { if (text.trim() && hist[hist.length - 1] !== text.trim()) hist.push(text.trim()); hist.at = -1; dInput.value = ""; grow(); }
     closePops(); win.classList.add("busy"); setStatus("thinking");
     if (again) { /* the composer did not send anything */ }
     else if (was) [comp, dBox].forEach((el, i) => {
       const now = el.getBoundingClientRect(), from = was[i];
       el.animate([{ transformOrigin: "0 0", transform: `translate(${(from.left - now.left) / zoom}px, ${(from.top - now.top) / zoom}px) scale(${from.width / now.width}, ${from.height / now.height})` }, { transformOrigin: "0 0", transform: "none" }], { duration: 420, easing: "cubic-bezier(.2, .8, .3, 1)" });
     });
-    else if (carry == null) { comp.classList.remove("sent"); void comp.offsetWidth; comp.classList.add("sent"); }
+    else if (carry == null && !phone) { comp.classList.remove("sent"); void comp.offsetWidth; comp.classList.add("sent"); }
+    if (phone) { startTurnClock(); runScript("phone", carry, phone); return; }
     const how = `${modelName.textContent} ${effortName.textContent}`;
     if (/\bdemo full\b/i.test(text) && nx("ctx")) { demo.ctxFull = !demo.ctxFull; demo.short = 0; ctxMeter(); setTimeout(() => ctxOpen(true), 300); say(demo.ctxFull ? "context nearly full: amber, auto-compact soon (send demo full again to go back)" : "context back to the sample"); }
     if (/\bdemo status\b/i.test(text)) { runStatusDemo(); return; }
@@ -4795,8 +4823,38 @@
     const d = [...dMsgs.querySelectorAll(".tdur")].pop(); if (d) { d.textContent = "stopped \u00b7 " + d.textContent; d.classList.add("stopped"); }
     say("stopped: what was written stays; send again to carry on");
   };
+  /* /remote-control, scripted: connecting, ready to scan, then the phone is there (the panel becomes a short notice) and writes once. Turn off, /clear, closing the window and the Hub's home list end it */
+  const rcBtn = document.createElement("button"); rcBtn.type = "button"; rcBtn.className = "rcbtn"; rcBtn.hidden = true; rcBtn.innerHTML = PHONE_I; ags.chip.before(rcBtn);
+  const rcPop = document.createElement("div"); rcPop.className = "ctxpop below rcpop"; rcPop.hidden = true; rcPop.setAttribute("role", "dialog"); rcPop.setAttribute("aria-label", "Remote control");
+  rcPop.innerHTML = `<div class="cx-head"><b>Remote control</b><button type="button" class="cx-x" aria-label="Close" title="Close (it stays on)">&times;</button></div>${RC_QR}<div class="rc-st" role="status"><i></i><span></span></div><div class="rc-acts"><button type="button" class="rc-copy">Copy link</button><button type="button" class="rc-off">Turn off</button></div>`; win.appendChild(rcPop);
+  const RC_SAYS = { wait: "Connecting", ready: "Ready to scan", on: "Phone connected" }, rc = { s: "", timers: [] };
+  const rcIn = (ms, f) => rc.timers.push(setTimeout(f, ms));
+  const rcSet = s => { rc.s = s; rcPop.dataset.s = s; rcPop.querySelector(".rc-st span").textContent = RC_SAYS[s] || ""; rcPop.querySelector(".rc-copy").disabled = s === "wait"; rcBtn.hidden = !s; rcBtn.classList.toggle("on", s === "on"); rcBtn.title = `Remote control: ${(RC_SAYS[s] || "off").toLowerCase()}`; rcBtn.setAttribute("aria-label", rcBtn.title); };
+  /* under its icon, above the bottom bar, and about as large on the screen at any zoom, so that a phone can read the code */
+  const rcPlace = () => { if (isShut(rcPop) || !rcBtn.offsetWidth) return; if (C !== cur) { hidePop(rcPop); return; } const b = rcBtn.getBoundingClientRect(), w = win.getBoundingClientRect(), v = play.getBoundingClientRect(), left = v.left + 8, k = clampN(Math.min(clampN(zoom, .95, 1.2), (v.bottom - 66 - b.bottom) / rcPop.offsetHeight), .75, 1.2) / zoom, mid = b.left + b.width / 2, right = Math.max(mid + 28 * k * zoom, left + rcPop.offsetWidth * k * zoom);
+    const key = [k, right - w.right, b.bottom - w.top, right - mid].map(v => v.toFixed(1)).join(); if (key === rc.at) return; rc.at = key;
+    Object.assign(rcPop.style, { scale: k, right: (w.right - right) / zoom + "px", top: (b.bottom - w.top) / zoom + 9 * k + "px" }); rcPop.style.setProperty("--ar", (right - mid) / zoom / k + "px"); };
+  const rcOpen = (on, note) => { if (!on) { hidePop(rcPop); return; } if (!rc.s) return; closePops(); ctxOpen(false); rcPop.classList.toggle("note", !!note); showPop(rcPop); rc.at = ""; rcPlace(); rcPop.classList.remove("in"); void rcPop.offsetWidth; rcPop.classList.add("in"); };
+  const rcOff = () => { rc.timers.splice(0).forEach(clearTimeout); if (rc.s) { rcSet(""); hidePop(rcPop); } };
+  const rcStart = () => {
+    if (rc.s) { rcOpen(true); return; }
+    rcSet("wait"); rcOpen(true); say("remote control: connecting");
+    rcIn(1700, () => { rcSet("ready"); say("remote control: ready to scan"); });
+    rcIn(7200, () => { rcSet("on"); rcOpen(true, true); say("remote control: phone connected"); });
+    rcIn(9800, () => { if (rcPop.classList.contains("note")) rcOpen(false); });
+    const write = () => { if (busy() || pendingAsk || window.__noDaemon) { rcIn(400, write); return; }
+      send("Away from my desk for a while. Do all the tests still pass?", null, null, async () => { await sayLine("Running them now."); await runCmd({ cmd: "cargo test --workspace", secs: 2.6, ok: true, meta: "148 passed", out: ["    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.94s", "     Running unittests src/lib.rs", "running 148 tests", "...", "test result: ok. 148 passed; 0 failed; 0 ignored"] }); await sayLine("Yes, all 148 pass. Nothing here needs you right now."); }); };
+    rcIn(11200, write);
+  };
+  rcBtn.addEventListener("click", ev => { ev.stopPropagation(); rcOpen(isShut(rcPop) || rcPop.classList.contains("note")); });
+  rcPop.addEventListener("click", ev => { const b = ev.target.closest("button"); if (!b) return;
+    if (b.matches(".cx-x")) rcOpen(false); else if (b.matches(".rc-off")) { rcOff(); say("remote control: off"); }
+    else { const tell = t => { b.textContent = t; setTimeout(() => { b.textContent = "Copy link"; }, 1200); }, no = () => { tell("Copy blocked"); say("this browser blocked copying"); }; try { navigator.clipboard.writeText(RC_URL).then(() => { tell("Copied"); say("copied the link"); }, no); } catch { no(); } } });
+  docOn("keydown", ev => { if (ev.key === "Escape" && !isShut(rcPop) && !rcPop.classList.contains("note")) { ev.preventDefault(); ev.stopPropagation(); rcOpen(false); } }, true);
+  docOn("pointerdown", ev => { if (!isShut(rcPop) && !rcPop.contains(ev.target) && !rcBtn.contains(ev.target) && !rcPop.classList.contains("note")) rcOpen(false); });
+  (window.__fbs ||= new Set()).add(rcPlace); own.push(() => { rcOff(); window.__fbs.delete(rcPlace); });   /* it follows its icon in the frame loop of the floating scrollbars */
   /* back to a fresh window: the running turn, its queue, plan and attachments go (the messages are the caller's) */
-  const halt = () => {
+  const halt = () => { rcOff();
     plan.items = []; plan.dismissed = false; planRender(); planOpen(false);
     if (queued) { queued.el.remove(); queued = null; } queueGone = null; demo.short = 0; sentOn = acctOf(modelName.textContent);
     demo.tok++; clearInterval(turnClock.id); turnClock.id = 0; dTime.textContent = ""; if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } folderNo?.(-1); stat("");
@@ -4805,7 +4863,7 @@
     dInput.value = ""; grow(); closePops(); win.classList.remove("busy"); setMode("normal"); setStatus(""); paintLogo(dm);
   };
   const destroy = () => { demo.tok++; [...tickers].forEach(f => f()); clearInterval(turnClock.id); if (pendingAsk) { pendingAsk.rej("reset"); pendingAsk = null; } queued = null; own.splice(0).forEach(f => f()); };   /* the queue watcher ends itself once queued is null */
-  const P = { SCRIPTS, ags, shs, wake, stat, askFolder, attached, busy, closePops, ctxMeter, ctxOpen, dBox, dChips, dHello, dInput, demo, demoStep, destroy, dm, docOn, drawChips, el: win, finishTool, front, grow, halt,
+  const P = { SCRIPTS, ags, shs, rcOff, wake, stat, askFolder, attached, busy, closePops, ctxMeter, ctxOpen, dBox, dChips, dHello, dInput, demo, demoStep, destroy, dm, docOn, drawChips, el: win, finishTool, front, grow, halt,
     mact, msgTok, msgs: dMsgs, newAsk, newSay, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, stopTurn, ticker, toEnd, working, settle,
     br: W.br, ag: W.ag, answer: (id, a) => { if (pendingAsk && pendingAsk.id === id) pendingAsk.res(a); }, perm: permNext, who, setPerm, agsStop, rights, news, stopSync, lost, unsent: () => ({ text: dInput.value, queue: queued ? queued.parts.join("\n\n") : "" }), pending: () => !!pendingAsk, asking: () => !!pendingAsk || !!dMsgs.querySelector(":scope > .tq, :scope > .tfold-c"), waiting: () => win.classList.contains("waiting") };   /* pending: a permission card; asking: that or a question */
   return P;
@@ -4816,7 +4874,7 @@
   const demoReset = keep => {   /* keep: /clear, the same window empties in place (no move, no resize); its Views stay */
     agClear(main); shClear(main);
     main.halt(); closePanel(true);
-    if (keep) { forksHome(dMsgs); detachBranches(); } else clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?"; grow();
+    if (keep) { forksHome(dMsgs); detachBranches(); } else clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; C.session = null; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?"; grow();
     if (!keep) { vws.slice().forEach(vwDrop); vwGone.slice().forEach(vwDrop); vw = null; side.saved = []; }   // every View, closed ones too
     if (keep) { place(); say("chat cleared: your next message starts a fresh session"); } else { home(); if (cur === C) startAt(C); say("ready: everything reset"); }
   };
@@ -5658,6 +5716,13 @@
     await new Promise(r => setTimeout(r, 80)); C.setMeta && C.setMeta("Clock algorithm", "How a second-chance clock picks its victim page, and whether the daemon's resume cache needs one.");
   };
 
+  C.resume = async s => {   /* a Claude Code session in this new chat: its messages, then where it goes on */
+    C.session = s.id; win.classList.remove("empty"); dHello.remove(); dInput.placeholder = "Reply, or press / for commands"; C.setMeta(s.t); demo.fast = true; demo.phase = "script";
+    try { let mine = true; for (const x of s.says) { if (typeof x !== "string") await runCmd(x); else { mine ? main.newAsk(x) : main.newSay(x); mine = !mine; } } }
+    catch (e) { if (e !== "reset") throw e; return; } finally { demo.fast = false; }
+    demo.phase = "idle"; setStatus("just now", s.at); main.news("Resumed from Claude Code"); main.ctxMeter(); toEnd(true); say(`resumed: ${s.t}`);
+  };
+
   /* ---- Subagents (fake data). Every window (the chat, each branch) has its own list, P.ags; its chip, the left list and its agents window all draw from it.
      An agent: { name, task, steps [what, what it is doing now], run, res, ans, s: run | stuck | perm | done, at: the step it is on, calls: tools used, mins, tk: seconds it has run, w: its window }.
      run = what it does, a list per step, played by agRun in the agent's own pane of the turn engine, so its messages ARE its run and grow also while the window is closed:
@@ -5900,6 +5965,7 @@
     say("Subagents demo done: the chip opens the list; to tell an agent something, ask the chat that started it");
   };
 
+  C.rcOff = () => panes().forEach(p => p.rcOff());
   C.destroy = () => {
     main.destroy(); clearInterval(side.timer); clearTimeout(side.timer);
     mine.splice(0).forEach(f => f());
@@ -6054,7 +6120,7 @@
   const closeChat = (C, rec = true) => {
     if (chats.length < 2 || !chats.includes(C)) return false; const i = chats.indexOf(C), was = C === cur;
     if (document.activeElement && C.el.contains(document.activeElement)) document.activeElement.blur();
-    C.quiet(); C.closeSpace(); if (C.box.before) C.el.querySelector("#win-max").click();   /* an expanded chat goes back to its size first */
+    C.quiet(); C.rcOff(); C.closeSpace(); if (C.box.before) C.el.querySelector("#win-max").click();   /* an expanded chat goes back to its size first */
     C.el.removeAttribute("id"); chats.splice(i, 1); closed.push(C); parked.push(titleOf(C)); syncOff(); play.toggleAttribute("data-multi", chats.length > 1);
     if (was) { cur = null; select(chats[Math.max(0, i - 1)]); fitChat(cur, true); }
     sayG(`chat closed (${titleOf(C)}); u undoes`); window.dispatchEvent(new Event("clerse:asks"));
@@ -6077,6 +6143,8 @@
     C.input.focus({ preventScroll: true }); sayG(`chat ${chats.length}: a new chat with a section of its own`);
     return C;
   };
+  const resumeSession = s => { const C = [...chats, ...closed].find(c => c.session === s.id); if (!C) newChat().resume(s); else if (closed.includes(C)) reopenChat(C); else { select(C); fitChat(C, true); C.input.focus({ preventScroll: true }); } };   /* a session that has a chat already is not opened twice */
+  window.addEventListener("clersemenu:home", () => [...chats, ...closed].forEach(c => c.rcOff()));
   const resetAll = () => {
     gen++; UNDO.clear(); cancelAnimationFrame(zoomAnim); zoom = ZOOM_HOME; panX = panY = 0; applyCam(); play.classList.remove("focus-stage");
     chats.splice(0).forEach(c => c.destroy()); closed.splice(0).forEach(c => c.destroy()); syncOff(); cur = null; window.__wsBranches = []; parked.length = 0;
@@ -6569,6 +6637,27 @@
   .play .tnews { align-self: stretch; display: flex; align-items: center; gap: 10px; min-height: 24px; color: #8D8A85; font: 13px var(--win-ui, var(--ui)); } .play .tnews > span { min-width: 0; overflow-wrap: anywhere; } .play .tnews em { margin-left: auto; font-style: normal; white-space: nowrap; }
   .play .tnews .sh-q { margin: 0 -8px 0 auto; color: #E0A08C; font-family: inherit; }
   @media (prefers-reduced-motion: reduce) { .cwin-ctl button.agchip.run i, .play .ag-mk.run::before { animation: none; } }
+
+  /* ---- /resume: the sessions in the "/" list; /remote-control: its icon in the window's head, its panel, a message from the phone ---- */
+  .cpop.csug.ses { width: 480px; }
+  .cpop.csug.ses button span { flex: 1; min-width: 0; font: 13px var(--win-ui, var(--ui)); }
+  .cpop.csug.ses button small { flex: none; margin: 0; width: 74px; text-align: right; } .cpop.csug.ses button small + small { width: 76px; }
+  .play .cwsb.sug { z-index: 6; }
+  .cwin-ctl button.rcbtn { display: grid; place-items: center; align-self: center; box-sizing: border-box; width: 24px; height: 22px; padding: 0; border-radius: 11px; background: #262524; color: #A9A7A2; }
+  .cwin-ctl button.rcbtn[hidden] { display: none; } .cwin-ctl button.rcbtn:hover { background: #38322F; color: var(--text); }
+  .play .cwin .cwin-ctl button.rcbtn.on { background: var(--brick); color: var(--cream); } .play .cwin .cwin-ctl button.rcbtn.on:hover { background: #C6523F; }
+  .play .cwin .ctxpop.rcpop { bottom: auto; width: 236px; padding: 14px; transform-origin: 100% 0; } .play .ctxpop.rcpop::after { right: var(--ar, 28px); margin-right: -5px; }
+  .play .rcpop .cx-head { justify-content: space-between; margin-bottom: 10px; }
+  .play .rc-qr { display: block; width: 100%; border-radius: 10px; background: #F1E3C8; } .play .rc-qr path { transition: opacity .35s; }
+  .play .rcpop[data-s="wait"] .rc-qr path { opacity: .07; animation: rcWait 1.1s ease-in-out infinite alternate; } @keyframes rcWait { to { opacity: .16; } }
+  .play .rc-st { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 12px 0; font-size: 13px; color: var(--text); white-space: nowrap; }
+  .play .rc-st i { width: 7px; height: 7px; border-radius: 50%; background: var(--cream); } .play .rcpop[data-s="wait"] .rc-st i { background: #78766F; } .play .rcpop[data-s="on"] .rc-st i { background: var(--sage); }
+  .play .rc-acts { display: flex; gap: 8px; } .play .cwin .rc-acts button { flex: 1; padding: 7px 0; border-radius: 8px; background: #323130; color: var(--text); text-align: center; font-size: 13px; } .play .cwin .rc-acts button:hover { background: #3E3B39; } .play .cwin .rc-acts button[disabled] { color: #78766F; background: #2B2A29; cursor: default; }
+  .play .cwin .ctxpop.rcpop.note { width: auto; padding: 9px 14px; border-radius: 12px; } .play .rcpop.note > :not(.rc-st) { display: none; } .play .rcpop.note .rc-st { margin: 0; }
+  .play .cwin .bubble.phone { position: relative; }
+  .play .cwin .bubble.phone::before { content: ""; position: absolute; right: calc(100% + 9px); top: 50%; width: 15px; height: 15px; margin-top: -7.5px; background: #A9A7A2; mask: var(--phone) center / contain no-repeat; -webkit-mask: var(--phone) center / contain no-repeat; }
+  .play { --phone: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6' y='2.5' width='12' height='19' rx='2.8'/%3E%3Cpath d='M11 18h2'/%3E%3C/svg%3E"); }
+  @media (prefers-reduced-motion: reduce) { .play .rcpop[data-s="wait"] .rc-qr path { animation: none; } }
   .cm-keyshost .cm-keys .kg { grid-template-rows: repeat(5, auto); }   /* canvas keys sheet: Claude asks has 5 rows, keep it one column */
   .cm-keyshost .cm-keys .kk { width: 104px; }   /* "y a n d" is 4 keys wide */
 </style>

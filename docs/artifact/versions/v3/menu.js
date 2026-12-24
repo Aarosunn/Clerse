@@ -1322,6 +1322,7 @@ echo "pushed"`;
     }
     S.overlay = screen === 'settings' || screen === 'inbox' ? screen : null;
     S.only = screen === 'settings' || screen === 'inbox' ? screen : null;
+    if (!S.only) window.dispatchEvent(new Event('clersemenu:home'));
     if (screen === 'settings') S.set.zone = 'nav';   /* settings reopens on the last section (Daemon the first time) */
     root.dataset.enter = '1'; setTimeout(function () { if (root) delete root.dataset.enter; }, 450);
     S.cur = screen === 'home' && sec || 0; S.icur = 0; S.search = null; S.list = 'recent'; S.addColl = null; S.fdlg = null; S.keys = false; S.kbd = true; S.zone = 'list'; S.sb = -1; S.marks = []; S.cutL = []; S.vis = null;
