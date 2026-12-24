@@ -152,8 +152,9 @@ It grows out of the trial `dev/genui` (on main since 2026-12-23, not used by the
 no one-line link). One block is one card, so its parts must belong together.
 
 **Approved (owner, 2026-12-21):** look and speed of the three redrawn diagrams `6a-bst`, `7a-adder` and `7b-lowpass` in
-`dev/genui/samples/`. They wait to go into the Clerse Artifact as demos with the rest of the flow (forms in the chat, dragged out as a
-card, changed in place by a side question). Start only when the owner says so.
+`dev/genui/samples/`. Since 2026-12-23 they
+are in the Clerse Artifact (v3) with the rest of the flow: they form in the chat, are dragged out as a card and changed in place by a
+side question. Primer itself starts only when the owner says so.
 
 **Proposed, not decided or built:**
 - Claude writes short text that names parts, how they connect and what drives them; never coordinates, timings or code.
