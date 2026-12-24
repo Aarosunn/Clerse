@@ -4,7 +4,7 @@
    AREA:    id, row ("top" | "bottom": above or below the root), cols (columns of features: 1 or 2), name, text.
             The order here is the order on the page; the longest areas, with 2 columns, stand near the ends, which keeps the opening view narrow.
    FEATURE: id (unique), parent (an area, or the feature it extends), name, text (one or two plain sentences),
-            in:   "both" (the app and the artifact's version v2) | "app" | "artifact" | null (planned, not made yet),
+            in:   "both" (the app and the artifact's version v3) | "app" | "artifact" | null (planned, not made yet),
             ver:  the version it is planned for: "v0.2.0" ... "v1.0" | "later" (wanted, no version) | "idea" (nothing decided).
                   What is in the app without a ver came with v0.1.0; what came after it says which. Something drawn in the
                   artifact only may have a ver for the app.
@@ -367,8 +367,8 @@ window.CLERSE_MAP = {
       text: "Go through everything that changed in one place and answer line by line." },
     { id: "vw-draw", parent: "vw-card", name: "Views Claude draws", in: null, ver: "v0.6",
       text: "Claude builds small screens with buttons and tabs from ready-made parts." },
-    { id: "vw-figures", parent: "vw-card", name: "Live figures", in: null, ver: "later",
-      text: "Claude describes a drawing in a few words and it forms in the chat. Click and drag its parts, or keep it as a card." },
+    { id: "vw-figures", parent: "vw-card", name: "Live figures", in: "artifact", ver: "later",
+      text: "Claude describes a drawing in a few words and it forms in the chat. Keep it as a card, or ask btw to change it. To come: click and drag its parts." },
     { id: "vw-code", parent: "vw-card", name: "Map of the code", in: null, ver: "idea",
       text: "How the parts of a project hang together, and what a change would touch." },
     { id: "vw-window", parent: "views", name: "Views window", in: "both",
