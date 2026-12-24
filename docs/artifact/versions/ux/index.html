@@ -1128,7 +1128,7 @@
   /* A chat waiting for you lights its whole frame (tab included) in the waiting pill's orange, so it is found
      even folded or zoomed out. Clears when answered. */
   .play .cwin.waiting .cwin-body { border-color: var(--brick); animation: attnPulse 1.8s ease-in-out infinite; }   /* the brick frame, breathing: border colour only, no glow */
-  @keyframes attnPulse { 0%, 100% { border-color: #D45A46; } 50% { border-color: #5E2C25; } }
+  @keyframes attnPulse { 0%, 100% { border-color: #A8483B; } 50% { border-color: #5E2C25; } }
   @media (prefers-reduced-motion: reduce) { .play .cwin.waiting .cwin-body { animation: none; } }
   .play .cwin .ctab-bg { transition: filter .3s; }
   .play .cwin .cwin-body { transition: border-color .3s, box-shadow .3s, opacity .22s; }
@@ -1284,7 +1284,7 @@
   .play .psection.spd { border: 0; background: none; } .play .psection.moving > span { cursor: grabbing; }
   .play .psection .spath { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
   .play .psection .spath path { fill: rgba(47, 34, 30, .22); stroke: #6B554C; stroke-width: 1.5px; transition: stroke .2s; }
-  .play .psection[data-st="waiting"] .spath path { stroke: var(--brick); }   /* only a chat waiting for you (permission, a question) lights the section's outline; a working turn does not (owner 2026-12-18) */
+  .play .psection[data-st="waiting"] .spath path { stroke: #8F3D33; }   /* only a chat waiting for you (permission, a question) lights the section's outline; a working turn does not (owner 2026-12-18) */
   .play .psection > span { pointer-events: auto; cursor: grab; z-index: 1; left: 20px; top: -32px; height: 32px; display: inline-flex; align-items: center; font: 600 13.5px var(--ui); letter-spacing: -.005em; color: #ECEBE7; }
   .play.space-pan, .play.space-pan * { cursor: grab !important; } .play.panning, .play.panning * { cursor: grabbing !important; }
   .rail { position: absolute; left: 0; top: 0; width: 64px; height: 100%; display: flex; flex-direction: column; align-items: center; padding: 12px 0 8px; z-index: 6; }
@@ -2332,7 +2332,7 @@
   let fullFrom = 0;   /* while the camera glides to it the box waits at its end place */
   const fullBox = (z, px, py) => { const top = 37 + 26 * z; return { x: (8 - px) / z, y: (top - py) / z, w: (play.clientWidth - 16) / z, h: (play.clientHeight - top - 62) / z }; };
   const refill = () => { if (!box.before || performance.now() < fullFrom) return; Object.assign(box, fullBox(zoom, panX, panY)); place(); };
-  const homeSize = () => ({ w: 860, h: clampN(play.clientHeight / ZOOM_HOME - 200, 720, 900) });   /* a new chat's size, never flat: in a small window the camera zooms out instead (startCam); also what a double-click on an edge puts back */
+  const homeSize = () => ({ w: 860, h: 900 });   /* a new chat's size, the same in every window: in a small one the camera zooms out instead (startCam); also what a double-click on an edge puts back */
   const home = () => { const v = view(), s = homeSize(); box.w = s.w; box.h = s.h; /* the standard view: canvas margin round it, reaching down to just above the bottom bar */ box.x = v.x + (v.w - box.w) / 2; box.y = v.y + 122; box.before = null; win.classList.remove("min", "maxed");  place(); };
   // Dragging: by the tab row to move, by an edge to resize.
   const drag = (el, start, move, end) => el.addEventListener("pointerdown", ev => {

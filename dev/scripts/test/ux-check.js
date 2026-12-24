@@ -54,7 +54,7 @@ const inPage = async (size) => {
     const curve = t.querySelector(".tf-curve"), tail = Math.max(R(t).right, curve ? R(curve).right : 0);
     const btns = [...v.querySelectorAll(".vctl button")].filter(vis), gap = (Math.min(...btns.map(b => R(b).left)) - tail) / zoom;
     add(`card ${i}: tail ends ~16px before the first button`, gap >= 14 && gap <= 40, gap.toFixed(1));
-    add(`card ${i}: buttons are chain and minimise only`, btns.map(b => b.className).join() === "tv-link,tv-min", btns.map(b => b.className));
+    add(`card ${i}: buttons are chain and minimise only, and edit on a rendered text`, btns.map(b => b.className).join() === (v.querySelector(".md-v") ? "tv-ed," : "") + "tv-link,tv-min", btns.map(b => b.className));
     add(`card ${i}: overscroll contained`, cs(body).overscrollBehaviorY === "contain", cs(body).overscrollBehaviorY);
     const link = v.querySelector(".tv-link"), before = link.getAttribute("aria-pressed"); link.click(); await sleep(60);
     add(`card ${i}: chain click changes nothing`, link.getAttribute("aria-pressed") === before, link.getAttribute("aria-pressed"));

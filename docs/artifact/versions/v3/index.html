@@ -754,6 +754,29 @@
   .play .tv-bar button:hover { background: #363433; }
   .play .tv-note { flex: none; min-height: 120px; overflow: hidden; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); padding: 14px 16px; font: 14px/1.6 var(--ui); }
   .play .tv-note::placeholder { color: #6E6B67; }
+  /* markdown in a View: shown rendered (.md-v), its source is a .tv-note on the same page box, so a line keeps its size when one becomes the other */
+  .play .tfloat.tview .tp-body[data-kind="md"] { padding: 0; }
+  .play .tp-body article { position: relative; box-sizing: border-box; min-height: 100%; } .play .tp-body article p { max-width: none; }
+  .play .md-v { padding: 14px 16px; color: #DAD9D5; font: 14px/1.6 var(--ui); overflow-wrap: anywhere; cursor: text; }
+  .play .md-v > * { margin: 0 0 10px; } .play .md-v > :last-child { margin-bottom: 0; }
+  .play .md-v :is(h1, h2, h3, h4) { color: var(--text); font-weight: 600; line-height: 1.35; } .play .md-v > :is(h1, h2, h3, h4):not(:first-child) { margin-top: 18px; }
+  .play .md-v h1 { font-size: 19px; } .play .md-v h2 { font-size: 16px; } .play .md-v :is(h3, h4) { font-size: 14px; }
+  .play .md-v strong { color: var(--text); font-weight: 600; } .play .md-v del { color: #8D8A85; }
+  .play .md-v code { padding: 1px 5px; border-radius: 5px; background: #2B2A29; font: 12.5px var(--mono); } .play .md-v a { color: #E0A08C; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .play .md-v pre { padding: 9px 12px; border-radius: 8px; background: #171514; font: 12px/1.6 var(--mono); color: #C9C7C2; overflow-x: auto; } .play .md-v pre span { white-space: pre; }
+  .play .md-v blockquote { padding-left: 12px; border-left: 2px solid #4A4744; color: #A9A7A2; } .play .md-v hr { height: 0; border: 0; border-top: 1px solid var(--hairline); }
+  .play .md-v table { border-collapse: collapse; font-size: 13px; } .play .md-v :is(th, td) { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: top; } .play .md-v th { color: #A9A7A2; font-weight: 600; }
+  .play .md-v ul { padding: 0; list-style: none; } .play .md-v li { position: relative; padding-left: calc(24px + var(--d) * 22px); } .play .md-v li + li { margin-top: 4px; }
+  .play .md-v li::before { content: attr(data-m); position: absolute; left: calc(var(--d) * 22px); width: 18px; text-align: center; color: #8D8A85; font-variant-numeric: tabular-nums; } .play .md-v li.off { color: #8D8A85; }
+  .play .md-ck { all: unset; box-sizing: border-box; position: absolute; left: calc(var(--d) * 22px + 1px); top: 3px; width: 16px; height: 16px; display: grid; place-items: center; border: 1.5px solid #6A625C; border-radius: 5px; color: var(--cream); cursor: pointer; transition: background .12s, border-color .12s; }
+  .play .md-ck:hover { border-color: #A9A7A2; } .play .md-ck:focus-visible { box-shadow: 0 0 0 2px #171514, 0 0 0 3.5px var(--cream); } .play .md-ck[aria-checked="true"] { background: var(--brick); border-color: var(--brick); } .play .md-ck svg { width: 11px; height: 11px; }
+  .play .md-v.br :is(p, li) { white-space: pre-line; }   /* a note keeps its line breaks; a file's lines are only wrapped */
+  .play .md-none { color: #6E6B67; }
+  .play .tv-note.md-m { position: absolute; inset: 0 0 auto; margin: 0; box-sizing: border-box; visibility: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; }
+  .play .tfloat.tview:is(.insec, .vcard) .vbody .tp-body:has(.tv-note:focus) { border-color: #6A625C; }
+  .play .md-new { animation: mdNew 2.6s ease-out; border-radius: 5px; } .play .md-band { position: absolute; left: 8px; right: 8px; pointer-events: none; }
+  @keyframes mdNew { 0%, 35% { background-color: rgba(224, 112, 90, .2); box-shadow: 0 0 0 4px rgba(224, 112, 90, .2); } 100% { background-color: transparent; box-shadow: 0 0 0 4px transparent; } }
+  .play .tview:not(.md) .vctl .tv-ed, .play .tview.vmin .vctl .tv-ed { display: none; } .play .vctl .tv-ed[aria-pressed="true"] { color: #D9A592; }
   .play .cprog { position: absolute; top: 10px; right: 14px; z-index: 4; width: min(300px, calc(100% - 28px)); border-radius: 12px; background: rgba(38, 37, 36, .94); border: 1px solid #383634; box-shadow: 0 8px 22px rgba(0, 0, 0, .35); backdrop-filter: blur(6px); }
   .play .cwin-body:has(.cprog:not([hidden])) .cwin-msgs { padding-top: 46px; }   /* the folded card never covers the first message */
   .play .cwin-body:has(.cdesc:not([hidden]):not(:empty)) .cprog { top: 38px; }   /* nor the chat's one-line description above the messages */
@@ -1148,7 +1171,7 @@
   /* A chat waiting for you lights its whole frame (tab included) in the waiting pill's orange, so it is found
      even folded or zoomed out. Clears when answered. */
   .play .cwin.waiting .cwin-body { border-color: var(--brick); animation: attnPulse 1.8s ease-in-out infinite; }   /* the brick frame, breathing: border colour only, no glow */
-  @keyframes attnPulse { 0%, 100% { border-color: #D45A46; } 50% { border-color: #5E2C25; } }
+  @keyframes attnPulse { 0%, 100% { border-color: #A8483B; } 50% { border-color: #5E2C25; } }
   @media (prefers-reduced-motion: reduce) { .play .cwin.waiting .cwin-body { animation: none; } }
   .play .cwin .ctab-bg { transition: filter .3s; }
   .play .cwin .cwin-body { transition: border-color .3s, box-shadow .3s, opacity .22s; }
@@ -1304,7 +1327,7 @@
   .play .psection.spd { border: 0; background: none; } .play .psection.moving > span { cursor: grabbing; }
   .play .psection .spath { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
   .play .psection .spath path { fill: rgba(47, 34, 30, .22); stroke: #6B554C; stroke-width: 1.5px; transition: stroke .2s; }
-  .play .psection[data-st="waiting"] .spath path { stroke: var(--brick); }   /* only a chat waiting for you (permission, a question) lights the section's outline; a working turn does not (owner 2026-12-18) */
+  .play .psection[data-st="waiting"] .spath path { stroke: #8F3D33; }   /* only a chat waiting for you (permission, a question) lights the section's outline; a working turn does not (owner 2026-12-18) */
   .play .psection > span { pointer-events: auto; cursor: grab; z-index: 1; left: 20px; top: -32px; height: 32px; display: inline-flex; align-items: center; font: 600 13.5px var(--ui); letter-spacing: -.005em; color: #ECEBE7; }
   .play.space-pan, .play.space-pan * { cursor: grab !important; } .play.panning, .play.panning * { cursor: grabbing !important; }
   .rail { position: absolute; left: 0; top: 0; width: 64px; height: 100%; display: flex; flex-direction: column; align-items: center; padding: 12px 0 8px; z-index: 6; }
@@ -1579,6 +1602,7 @@
           </ul></section>
           <section><h3>Edits and plans</h3><ul>
             <li><kbd>demo edit</kbd> &middot; <kbd>demo edit ask</kbd> &middot; <kbd>demo edit fail</kbd>: diffs; <kbd>[</kbd> <kbd>]</kbd> jump hunks.</li>
+            <li>A note or an <kbd>.md</kbd> file in a View is shown rendered; double-click the text to edit it there, <kbd>Esc</kbd> shows it rendered again. It is saved as you type. <kbd>demo live</kbd>: Claude changes a plan that is open.</li>
             <li><kbd>demo plan</kbd>: task list at top right; pin copies it to a View.</li>
             <li><kbd>demo question</kbd> (a number, or Other for your own words) &middot; <kbd>demo question several</kbd> (tick, then <kbd>Enter</kbd>). They wait for you; Settings, Permissions can change that.</li>
             <li><kbd>demo error</kbd> &middot; <kbd>demo error limit</kbd> &middot; <kbd>demo error login</kbd> &middot; <kbd>demo status</kbd>.</li>
@@ -2388,7 +2412,7 @@
   let fullFrom = 0;   /* while the camera glides to it the box waits at its end place */
   const fullBox = (z, px, py) => { const top = 37 + 26 * z; return { x: (8 - px) / z, y: (top - py) / z, w: (play.clientWidth - 16) / z, h: (play.clientHeight - top - 62) / z }; };
   const refill = () => { if (!box.before || performance.now() < fullFrom) return; Object.assign(box, fullBox(zoom, panX, panY)); place(); };
-  const homeSize = () => ({ w: 860, h: clampN(play.clientHeight / ZOOM_HOME - 200, 720, 900) });   /* a new chat's size, never flat: in a small window the camera zooms out instead (startCam); also what a double-click on an edge puts back */
+  const homeSize = () => ({ w: 860, h: 900 });   /* a new chat's size, the same in every window: in a small one the camera zooms out instead (startCam); also what a double-click on an edge puts back */
   const home = () => { const v = view(), s = homeSize(); box.w = s.w; box.h = s.h; /* the standard view: canvas margin round it, reaching down to just above the bottom bar */ box.x = v.x + (v.w - box.w) / 2; box.y = v.y + 122; box.before = null; win.classList.remove("min", "maxed");  place(); };
   // Dragging: by the tab row to move, by an edge to resize.
   const drag = (el, start, move, end) => el.addEventListener("pointerdown", ev => {
@@ -2581,6 +2605,7 @@
     "crates/clerse-daemon/src/store.rs": ["use rusqlite::{params, Connection};", "", "/// One message in the DAG. `parent_id` is None only for a thread's first message.", "pub struct Message {", "    pub id: i64,", "    pub parent_id: Option<i64>,", "    pub role: Role,", "    pub created_ms: i64,", "}", "", "impl Store {", "    pub fn children(&self, id: i64) -> Result<Vec<Message>> {", "        let mut q = self.db.prepare(\"SELECT * FROM messages WHERE parent_id = ?1\")?;", "        q.query_map(params![id], Message::from_row)?.collect()", "    }", "}"],
     "crates/clerse-protocol/src/lib.rs": ["//! Every IPC message. No I/O here.", "", "#[derive(Serialize, Deserialize)]", "pub struct Branch {", "    pub from: i64,     // the reply the new branch grows from", "    pub prompt: String,", "}", "", "pub fn preorder(nodes: &[Node]) -> Vec<i64> { /* ... */ }"],
     "docs/spec/SPEC.md": ["## 5. The conversation DAG", "", "Every message has at most one parent. A branch is a second", "child of the same reply; nothing is copied.", "", "Our SQLite DAG is the source of truth. Claude's JSONL", "transcripts are a disposable resume cache."],
+    "docs/plans/timeouts.md": ["# Permission timeouts", "", "A request that nobody answers is **denied**, not left waiting. The limit is a setting, `timeout_secs`, from 5 to 600.", "", "## Steps", "", "- [x] Read how a pending request waits", "- [ ] Add the setting, clamped on load", "- [ ] Deny the request when the timer fires", "- [ ] Run the checks", "", "## Open", "", "- Should Bash get a shorter limit than Edit?", "- A late click on Allow: *ignored*, or said in the chat?"],
     /* what the sample subagents read */
     "crates/clerse-daemon/src/control/permissions.rs": ["use std::time::Duration;", "use tokio::time::timeout;", "", "const MIN: Duration = Duration::from_secs(5);", "const MAX: Duration = Duration::from_secs(600);", "", "impl Bridge {", "    /// Waits for your answer; no answer in time counts as a deny.", "    pub async fn wait(&self, req: Request, set: &PermissionSettings) -> Answer {", "        let rx = self.pending.insert(req.id);", "        let answer = timeout(set.timeout(), rx);", "        let limit = set.timeout().clamp(MIN, MAX);", "        match answer.await {", "            Ok(Ok(a)) => a,", "            _ => self.on_timeout(req.id, limit),", "        }", "    }", "", "    fn on_timeout(&self, id: RequestId, after: Duration) -> Answer {", "        self.log.expired(id, after);", "        self.deny(id)   // deny() logs the request too", "    }", "}"],
     "crates/clerse-daemon/src/drivers/claude/turn.rs": ["impl Turn {", "    async fn on_permission(&mut self, req: Request) -> Result<()> {", "        // the bridge owns the wait; the turn only shows how long it lasts", "        self.show_deadline(req.id, self.settings.timeout());", "        let answer = self.bridge.wait(req, &self.settings).await;", "        self.reply(answer).await", "    }", "}"],
@@ -3264,6 +3289,28 @@
     }
     return out + esc(line.slice(last));
   };
+  /* Markdown as it is read. Every run of text is a span that knows where it starts in the source (data-o), so a click finds its place there; a paragraph, a list item and so on is one data-u, which a change is marked by. */
+  const MD_IN = /`([^`\n]+)`|\*\*(?=\S)([\s\S]+?)\*\*|(?<!\w)__(?=\S)([\s\S]+?)__(?!\w)|\*(?=\S)([^*]+?)\*|(?<!\w)_(?=\S)([^_]+?)_(?!\w)|~~([\s\S]+?)~~|\[([^\]\n]+)\]\(([^)\s]+)\)|(https?:\/\/[^\s<>)]*[^\s<>).,;:])/g;
+  const mdIn = (tx, o) => { const run = (t, at) => t ? `<span data-o="${at}">${esc(t)}</span>` : ""; let out = "", last = 0;
+    for (const m of tx.matchAll(MD_IN)) { const i = m.slice(1, 8).findIndex(x => x !== undefined), at = o + m.index, url = m[8] || m[9]; out += run(tx.slice(last, m.index), o + last); last = m.index + m[0].length;
+      if (url && !/^https?:/.test(url)) out += mdIn(m[7], at + 1); else if (url) out += `<a role="link" tabindex="0" data-url="${esc(url).replace(/"/g, "&quot;")}">${run(m[7] || url, at + (m[7] ? 1 : 0))}</a>`;
+      else { const tag = ["code", "strong", "strong", "em", "em", "del"][i], k = [1, 2, 2, 1, 1, 2][i]; out += `<${tag}>${i ? mdIn(m[i + 1], at + k) : run(m[1], at + k)}</${tag}>`; } }
+    return out + run(tx.slice(last), o + last); };
+  const MD_LI = /^([ \t]*)([-*+]|\d+[.)])[ \t]+(?:\[([ xX])\](?:[ \t]+|$))?/, MD_ROW = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/, MD_CUT = /^(#{1,6}\s|\s*(```|~~~)|\s*>|\s*$|\s*([-*_])(\s*\3){2,}\s*$)/;
+  const mdHtml = src => { const L = src.split("\n"), at = []; let n = 0, out = ""; L.forEach(l => { at.push(n); n += l.length + 1; });
+    for (let i = 0; i < L.length;) { const l = L[i], from = i; let m;
+      if (!l.trim()) { i++; continue; }
+      if ((m = /^\s*(```|~~~)/.exec(l))) { for (i++; i < L.length && !L[i].trim().startsWith(m[1]);) i++; const code = L.slice(from + 1, i).join("\n"); out += `<pre data-u>${code ? `<span data-o="${at[from + 1]}">${esc(code)}</span>` : ""}</pre>`; i++; continue; }
+      if ((m = /^(#{1,6})\s+/.exec(l))) { const h = Math.min(4, m[1].length); out += `<h${h} data-u>${mdIn(l.slice(m[0].length), at[i] + m[0].length)}</h${h}>`; i++; continue; }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out += "<hr data-u>"; i++; continue; }
+      if (/^\s*>/.test(l)) { out += "<blockquote data-u>"; for (; i < L.length && (m = /^\s*> ?/.exec(L[i])); i++) out += (i > from ? "<br>" : "") + mdIn(L[i].slice(m[0].length), at[i] + m[0].length); out += "</blockquote>"; continue; }
+      if (l.includes("|") && L[i + 1]?.includes("-") && MD_ROW.test(L[i + 1])) { out += "<table>"; for (; i < L.length && L[i].includes("|"); i++) { if (i === from + 1) continue; const c = i === from ? "th" : "td"; out += "<tr data-u>"; for (const q of L[i].matchAll(/[^|]+/g)) { const t = q[0].trim(); if (t || q.index && q.index + q[0].length < L[i].length) out += `<${c}>${mdIn(t, at[i] + q.index + q[0].indexOf(t))}</${c}>`; } out += "</tr>"; } out += "</table>"; continue; }
+      if (MD_LI.test(l)) { out += "<ul>"; const deep = []; for (; i < L.length && (m = MD_LI.exec(L[i])) && !MD_CUT.test(L[i]);) { const w = m[1].replace(/\t/g, "    ").length, a = at[i]; while (deep.length && deep.at(-1) >= w) deep.pop(); deep.push(w);
+          let e = i + 1; while (e < L.length && !MD_CUT.test(L[e]) && !MD_LI.test(L[e])) e++; const tx = L.slice(i, e).join("\n").slice(m[0].length), on = /x/i.test(m[3] || "");
+          out += `<li data-u data-m="${m[3] ? "" : /\d/.test(m[2]) ? m[2] : "\u2022"}" style="--d:${deep.length - 1}"${on ? ' class="off"' : ""}>${m[3] ? `<button type="button" class="md-ck" role="checkbox" aria-checked="${on}" aria-label="${esc(tx).replace(/"/g, "&quot;")}" data-k="${a + m[0].indexOf("[") + 1}">${on ? ICON.done : ""}</button>` : ""}${mdIn(tx, a + m[0].length)}</li>`;
+          i = e; while (i < L.length && !L[i].trim() && L.slice(i).find(x => x.trim())?.match(MD_LI)) i++; } out += "</ul>"; continue; }
+      for (i++; i < L.length && !MD_CUT.test(L[i]) && !MD_LI.test(L[i]);) i++; out += `<p data-u>${mdIn(L.slice(from, i).join("\n"), at[from])}</p>`; }
+    return out; };
   const langOf = it => it.kind === "$" ? "out" : it.kind === "Search" ? "grep" : /\.rs$/.test(it.arg) ? "rust" : /\.md$/.test(it.arg) ? "md" : "";
   // The floating window holds tabs, like a browser: each file or output you open becomes a tab in the
   // same window. Click a tab (or h/l) to switch, its x closes it, the x at the right closes them all (Esc).
@@ -3360,6 +3407,7 @@
   };
   // Viewer: one persistent canvas window for everything Claude can be given (files now; images, notes, output,
   // diffs next). Same tab strip as the file window, but it stays until you close it, and it resizes.
+  const MD_EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></svg>';
   const PIN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.8V6h6v4.8l2.6 3.2H6.4z"/><path d="M8 3h8"/></svg>';
   // Several Viewer windows: `vws` holds them all, `vw` is the active one (the last pressed or focused). Every
   // handler inside a window acts on `vw`, and pressing a window makes it `vw` first, so each acts on its own.
@@ -3395,6 +3443,43 @@
   });
   const vwEach = f => { const keep = vw; vws.slice().forEach(v => { vw = v; f(v); }); vw = vws.includes(keep) ? keep : vws.at(-1) || null; };
   const vwBody = () => vw.el.querySelector(".tp-body");
+  /* A note or an .md file: read rendered, edited as source where you double-click; t.ed = its source is open. There is one text: typing changes it at once, and so does Claude, in every card that shows it. */
+  const isMd = t => t.kind === "note" || t.kind === "file" && /\.md$/i.test(t.title), mdText = t => t.kind === "note" ? t.text : t.lines.join("\n");
+  const mdPage = (t, tx) => { const p = document.createElement("article"); p.className = "md-v" + (t.kind === "note" ? " br" : ""); p.innerHTML = mdHtml(tx) || `<p class="md-none">${t.kind === "note" ? "Write a note" : "Empty file"}</p>`; return p; };
+  const mdDraw = (v, t) => { const body = v.el.querySelector(".tp-body"), b = v.el.querySelector(".tv-ed"), tx = mdText(t); body.dataset.kind = "md"; if (t.focus) t.ed = true;
+    b.setAttribute("aria-pressed", String(!!t.ed)); b.title = t.ed ? "Show it rendered (Esc)" : "Edit (or double-click the text)"; b.setAttribute("aria-label", b.title); b.innerHTML = t.ed ? MD_EYE : ICON.edit;
+    if (t.ed) { const p = document.createElement("article"); p.innerHTML = `<textarea class="tv-note" spellcheck="false" placeholder="Write a note" aria-label="Source"></textarea>`; const ta = p.firstChild; ta.value = tx; body.replaceChildren(p); mdGrow(ta);
+      ta.addEventListener("input", () => { mdPut(t, ta.value, ta); mdGrow(ta); }); ta.addEventListener("keydown", ev => { ev.stopPropagation(); if (ev.key === "Escape") { ev.preventDefault(); mdTurn(v, t); } }); return; }
+    const p = mdPage(t, tx); body.replaceChildren(p);
+    p.addEventListener("click", ev => { const c = ev.target.closest(".md-ck"), a = ev.target.closest("a[data-url]"); if (a) lnkOpen(a, ev.clientX, ev.clientY); if (!c) return;
+      const s = mdText(t), k = +c.dataset.k, i = [...p.querySelectorAll(".md-ck")].indexOf(c), keys = c.matches(":focus-visible"); mdPut(t, s.slice(0, k) + (s[k] === " " ? "x" : " ") + s.slice(k + 1)); if (keys) body.querySelectorAll(".md-ck")[i]?.focus({ preventScroll: true }); });
+    p.addEventListener("dblclick", ev => { if (!ev.target.closest("button, a")) mdTurn(v, t, mdAt(p, ev.clientX, ev.clientY)); }); };
+  const mdGrow = ta => { const b = ta.closest(".tp-body"), y = b.scrollTop; ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; b.scrollTop = y; };   /* as tall as its text: the card scrolls, not the text box */
+  const mdAt = (p, x, y) => { const g = document.caretPositionFromPoint?.(x, y), r = g ? null : document.caretRangeFromPoint?.(x, y), n = g ? g.offsetNode : r?.startContainer, sp = n?.nodeType === 3 && n.parentNode.closest("[data-o]"); if (sp && p.contains(sp)) return +sp.dataset.o + (g ? g.offset : r.startOffset);
+    let best = 0, bd = Infinity; p.querySelectorAll("[data-o]").forEach(e => [...e.getClientRects()].forEach(q => { const d = Math.max(q.top - y, 0, y - q.bottom) * 1000 + Math.max(q.left - x, 0, x - q.right); if (d < bd) { bd = d; best = +e.dataset.o + (x > q.left ? e.textContent.length : 0); } })); return best; };   /* beside the text: the end of the nearest piece */
+  /* where a place in the text stands on the page, in the card's own px from its top: the middle of its line */
+  const mdY = (body, o, end = o) => { const p = body.firstChild, ta = p.querySelector("textarea"), z = body.getBoundingClientRect().height / body.offsetHeight || 1;
+    if (ta) { const m = document.createElement("p"), a = document.createRange(); m.className = "tv-note md-m"; m.style.padding = getComputedStyle(ta).padding; m.textContent = ta.value + " "; p.append(m); a.setStart(m.firstChild, o); a.setEnd(m.firstChild, Math.max(end, o + 1)); const L = [...a.getClientRects()], t0 = p.getBoundingClientRect().top; m.remove(); return { y: ((L[0].top + L[0].bottom) / 2 - t0) / z, top: (L[0].top - t0) / z, bottom: (L.at(-1).bottom - t0) / z }; }
+    const sp = [...p.querySelectorAll("[data-o]")].filter(e => +e.dataset.o <= o).pop() || p.querySelector("[data-o]"); if (!sp) return { y: 0 };
+    const r = document.createRange(), n = sp.firstChild; r.setStart(n, clampN(o - sp.dataset.o, 0, n.length)); r.collapse(true); const q = r.getClientRects()[0] || sp.getBoundingClientRect(); return { y: ((q.top + q.bottom) / 2 - p.getBoundingClientRect().top) / z }; };
+  /* rendered <-> source. The line at `at` (the click; else the first one in sight) stays at the height it has on screen: the card scrolls to it, and gets a little room above or below when there is none to scroll */
+  const mdTurn = (v, t, at) => { const body = v.el.querySelector(".tp-body"), ta0 = body.querySelector("textarea"); if (at === undefined) at = ta0 ? ta0.selectionStart : +([...body.querySelectorAll("[data-o]")].find(e => e.getBoundingClientRect().bottom > body.getBoundingClientRect().top + 8)?.dataset.o || 0);
+    const y = mdY(body, at).y - body.scrollTop; if (!v.sized && !v.min) { v.sized = true; v.el.style.height = v.el.offsetHeight + "px"; }   /* the card keeps its height */ t.ed = !t.ed; vw = v; mdDraw(v, t);
+    const ta = body.querySelector("textarea"), to = mdY(body, at).y - y; if (ta) { if (to < 0) { ta.style.paddingTop = parseFloat(getComputedStyle(ta).paddingTop) - to + "px"; mdGrow(ta); } body.firstChild.style.minHeight = Math.ceil(body.clientHeight + Math.max(0, to)) + "px"; focusMine(ta); ta.setSelectionRange(at, at); }
+    body.scrollTop = to; vwLink(); say(ta ? "editing: what you type is saved as you go; Esc shows it rendered" : "saved, shown rendered; double-click the text to edit it"); };
+  /* the text is now tx: `from` is the text box it was typed in; mark: show what is new in it (Claude changed it) */
+  const mdPut = (t, tx, from, mark) => { chatsHere().forEach(T => T.mdGot(t, tx, from, mark)); };
+  C.mdGot = (t, tx, from, mark) => { if (t.kind === "file" && FILE_TEXT[t.title]) FILE_TEXT[t.title] = tx.split("\n");
+    [...vws, ...vwGone].forEach(v => v.tabs.forEach((x, n) => { if (x !== t && !(t.kind === "file" && x.kind === "file" && x.title === t.title)) return; const old = mdText(x); if (old === tx && !from) return;
+      if (x.kind === "file") x.lines = tx.split("\n"); else { const auto = x.name === noteName(old); x.text = tx; if (auto && x.name !== noteName(tx)) { x.name = noteName(tx); const s = v.el.querySelector(`.tf-t[data-n="${n}"] span`); if (s) s.textContent = x.name; } }
+      if (v.cur === n && !(from && v.el.contains(from))) mdShow(v, x, old, tx, mark); }));
+    vwLink(); };
+  const mdShow = (v, t, old, tx, mark) => { const body = v.el.querySelector(".tp-body"), ta = body.querySelector("textarea"), y = body.scrollTop, had = old.split("\n");
+    if (!ta) { const was = [...body.querySelectorAll("[data-u]")].map(e => e.outerHTML.replace(/ data-[ok]="\d+"/g, "")); mdDraw(v, t); body.scrollTop = y; if (mark) body.querySelectorAll("[data-u]").forEach(e => { const i = was.indexOf(e.outerHTML.replace(/ data-[ok]="\d+"/g, "")); if (i < 0) e.classList.add("md-new"); else was.splice(i, 1); }); return; }
+    let a = 0, b = 0; while (a < Math.min(old.length, tx.length) && old[a] === tx[a]) a++; while (b < Math.min(old.length, tx.length) - a && old.at(-1 - b) === tx.at(-1 - b)) b++;   /* what stays before and after the change: the caret keeps its place in the words */
+    const go = c => c <= a ? c : c >= old.length - b ? c + tx.length - old.length : tx.length - b, s = go(ta.selectionStart), e = go(ta.selectionEnd), y0 = mdY(body, ta.selectionStart).y, act = document.activeElement === ta;
+    ta.value = tx; mdGrow(ta); ta.setSelectionRange(s, e); if (act) body.scrollTop = y + mdY(body, s).y - y0;
+    if (mark) { let o = 0; tx.split("\n").forEach(l => { const i = had.indexOf(l); if (i >= 0) had.splice(i, 1); else if (l.trim()) { const q = mdY(body, o, o + l.length), d = document.createElement("p"); d.className = "md-band md-new"; d.style.top = q.top + "px"; d.style.height = q.bottom - q.top + "px"; d.addEventListener("animationend", () => d.remove()); body.firstChild.prepend(d); } o += l.length + 1; }); } };
   const vwDraw = (fresh, prev) => {
     const strip = vw.el.querySelector(".tf-tabs");
     while (strip.children.length > vw.tabs.length) strip.lastChild.remove();
@@ -3406,7 +3491,9 @@
       d.classList.toggle("on", n === vw.cur); d.classList.toggle("fresh", n === fresh);
     });
     const t = vw.tabs[vw.cur], body = vwBody(); body.replaceChildren(); body.dataset.kind = t.kind;
-    if (t.kind === "file") t.lines.forEach((ln, k) => { const d = document.createElement("div"); d.innerHTML = `<i>${k + 1}</i><span>${highlight(ln, t.lang)}</span>`; body.appendChild(d); });
+    vw.el.classList.toggle("md", isMd(t));
+    if (isMd(t)) mdDraw(vw, t);
+    else if (t.kind === "file") t.lines.forEach((ln, k) => { const d = document.createElement("div"); d.innerHTML = `<i>${k + 1}</i><span>${highlight(ln, t.lang)}</span>`; body.appendChild(d); });
     else if (t.kind === "image") {
       body.innerHTML = `<div class="tv-img"><img alt=""></div><div class="tv-bar"><span></span><button type="button">Replace</button></div>`;
       const img = body.querySelector("img"); img.src = t.src; img.alt = t.name;
@@ -3431,15 +3518,7 @@
       ol.querySelectorAll("li").forEach((li, i) => li.addEventListener("click", () => { t.items[i].st = t.items[i].st === "done" ? "todo" : "done"; named(); vwDraw(); }));
       inp.addEventListener("keydown", ev => { if (ev.key !== "Enter" || !inp.value.trim()) return; t.items.push({ text: inp.value.trim(), st: "todo" }); named(); vwDraw(); vw.el.querySelector(".tv-step")?.focus(); });
     }
-    else if (t.kind === "note") {
-      body.innerHTML = `<textarea class="tv-note" spellcheck="false" placeholder="Write a note"></textarea>`;
-      const ta = body.querySelector("textarea"); ta.value = t.text;
-      const grow = () => { ta.style.height = "auto"; ta.style.height = ta.scrollHeight + "px"; };   // as tall as its text, so the viewer can fit it
-      grow();
-      ta.addEventListener("input", () => { t.text = ta.value; grow(); vwLink(); const nm = noteName(t.text); if (nm !== t.name) { t.name = nm; const sp = vw.el.querySelector(`.tf-t[data-n="${vw.tabs.indexOf(t)}"] span`); if (sp) sp.textContent = nm; } });
-      ta.addEventListener("keydown", ev => { ev.stopPropagation(); if (ev.key === "Escape") ta.blur(); });
-      if (t.focus) { t.focus = false; requestAnimationFrame(() => focusMine(ta)); }
-    }
+    if (isMd(t) && t.focus) { t.focus = false; const ta = body.querySelector("textarea"); if (ta) requestAnimationFrame(() => focusMine(ta)); }
     body.style.setProperty("--dir", prev == null || prev === vw.cur ? "0px" : vw.cur > prev ? "14px" : "-14px");
     body.classList.remove("swap"); void body.offsetWidth; body.classList.add("swap");
     vw.el.setAttribute("aria-label", "View: " + t.title); vw.el.querySelector(".vcount").textContent = vw.tabs.length;
@@ -3465,7 +3544,7 @@
     if (!nx("viewer")) return openFloatOld(owner, i);
     const it = owner._items[i], by = srcOf(owner) || undefined; if (!it) return; revealAll();
     if (it.edit) { const k = vwDiff(it, true, by); vw.tabs[k].from = C; vwShow(k, k); say(`${tabName(it)}: a diff tab in a View`); }
-    else vwOwn(it.kind === "$" ? { kind: "out", by, name: tabName(it), title: "out " + it.arg, lines: ["$ " + it.arg, ...it.lines] } : { kind: "file", by, name: tabName(it), title: it.arg, lines: it.lines.slice(), lang: langOf(it) });
+    else vwOwn(it.kind === "$" ? { kind: "out", by, name: tabName(it), title: "out " + it.arg, lines: ["$ " + it.arg, ...it.lines] } : { kind: "file", by, name: tabName(it), title: it.arg, lines: (/\.md$/i.test(it.arg) && FILE_TEXT[it.arg] || it.lines).slice(), lang: langOf(it) });
     cardShow(vw); flashEl(vw.el, 900);
     if (vw.sec !== C) { say(`${vwName(vw)} is in the section of ${chatName(vw.sec)}`); vw = vws.at(-1) || null; return; }
     if (by && by.ag) intoView(vw.el);   /* beside an agents window the camera may show only part of the section */
@@ -3474,7 +3553,7 @@
   };
   const vwSize = () => ({ w: 460, h: Math.min(Math.max(320, box.h), 460) });   /* a new View's size, beside its chat */
   let vSeq = 0;   /* a card's number in this chat (v.no), the same after a reload: the saved layout names cards by it */
-  const vwHtml = () => `<div class="vhead"><div class="ctab vtab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><b>View</b><span class="vcount"></span></div><div class="vctl"><button type="button" class="tv-add" title="Add to this View" aria-label="Add to this View" aria-expanded="false">+</button><button type="button" class="tv-link" aria-pressed="false" title="Not linked: click to link it to the closest chat (hover shows which)" aria-label="Link to the closest chat">${LINK_SVG}<svg class="ul" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.8 12.3l1.7-1.7a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M5.2 11.7l-1.7 1.7a5 5 0 0 0 7.1 7.1l1.7-1.7"/><path d="M8 2v3M2 8h3M16 19v3M19 16h3"/></svg></button><button type="button" class="tv-min" title="Minimise to its tab" aria-label="Minimise this View"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path class="dash" d="M2 6.5h9"/><rect class="box" x="2.5" y="2.5" width="8" height="8" rx="1.5"/></svg></button><button type="button" class="tv-x" title="Close this View (u undoes)" aria-label="Close this View">&times;</button></div></div>`
+  const vwHtml = () => `<div class="vhead"><div class="ctab vtab"><svg class="ctab-bg" viewBox="0 0 300 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 42V11Q0 0 11 0H236C251 0 256 9 261 21S273 42 290 42H300Z"/></svg><b>View</b><span class="vcount"></span></div><div class="vctl"><button type="button" class="tv-add" title="Add to this View" aria-label="Add to this View" aria-expanded="false">+</button><button type="button" class="tv-ed" aria-pressed="false"></button><button type="button" class="tv-link" aria-pressed="false" title="Not linked: click to link it to the closest chat (hover shows which)" aria-label="Link to the closest chat">${LINK_SVG}<svg class="ul" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.8 12.3l1.7-1.7a5 5 0 0 0-7.1-7.1l-1.7 1.7"/><path d="M5.2 11.7l-1.7 1.7a5 5 0 0 0 7.1 7.1l1.7-1.7"/><path d="M8 2v3M2 8h3M16 19v3M19 16h3"/></svg></button><button type="button" class="tv-min" title="Minimise to its tab" aria-label="Minimise this View"><svg viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path class="dash" d="M2 6.5h9"/><rect class="box" x="2.5" y="2.5" width="8" height="8" rx="1.5"/></svg></button><button type="button" class="tv-x" title="Close this View (u undoes)" aria-label="Close this View">&times;</button></div></div>`
       + `<div class="vbody"><div class="tf-head"><div class="tf-tabs"></div></div><div class="tp-body" tabindex="0"></div></div><div class="rs rs-r" aria-hidden="true"></div><div class="rs rs-b" aria-hidden="true"></div><div class="rs rs-c tv-grip" aria-hidden="true"></div>
       <div class="cpop tv-menu" hidden><button type="button" data-a="note">New note <small>you write it</small></button><button type="button" data-a="image">Image <small>screenshot, mock-up</small></button><button type="button" data-a="file">File <small>text or code</small></button><button type="button" data-a="sample">Sample image <small>demo</small></button></div>
       <input type="file" class="tv-pick-img" accept="image/*" hidden><input type="file" class="tv-pick-file" hidden>`;
@@ -3497,6 +3576,7 @@
     const menu = el.querySelector(".tv-menu"), addB = el.querySelector(".tv-add"), pImg = el.querySelector(".tv-pick-img"), pFile = el.querySelector(".tv-pick-file");
     const menuOpen = on => { menu.hidden = !on; addB.setAttribute("aria-expanded", String(on)); };
     addB.addEventListener("click", () => menuOpen(menu.hidden));
+    el.querySelector(".tv-ed").addEventListener("click", () => { const v = me(); if (v) mdTurn(v, v.tabs[v.cur]); });
     const linkB = el.querySelector(".tv-link");
     const LINKING_ON = false;   /* the chain still clicks and hovers but does nothing for now (owner 2026-12-15) */
     /* V010 \u00a74 Link (restored 2026-12-05): the chain is the only control. Click unlinks; on an unlinked View it links to the CLOSEST chat; hovering previews that target with a dashed line */
@@ -3593,7 +3673,7 @@
     const tv = body.closest(".tview"); if (tv && !tv.classList.contains("tiled") && !tv.classList.contains("narrow") && parseFloat(tv.style.width) < 720) tv.style.width = "720px";   /* ponytail: two code columns need room; a narrower resize comes back on redraw */
   };
   let noteSeq = 0;
-  const noteName = tx => (tx.trim().split("\n")[0] || "").slice(0, 28) || "note";
+  const noteName = tx => (tx.trim().split("\n")[0] || "").replace(/^(#{1,6}|>|[-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "").replace(/[*`]/g, "").slice(0, 28) || "note";   /* without the marks of a heading or a list */
   const vwNewNote = (text = "", by) => { const t = { kind: "note", by, name: noteName(text), title: "note " + ++noteSeq, text, focus: !text }; vwAdd(t); };
   const vwImage = (f, replace) => {   // replace >= 0: that tab gets the new picture (its old one is let go)
     const src = URL.createObjectURL(f);
@@ -4153,7 +4233,7 @@
   };
   // One edit on its own line: may wait for approval (the permission card shows the diff), may fail to apply.
   const runOneEdit = async (path, o = {}) => {
-    const e = editOf(path), c = diffCount(editLines(e)), name = path.split("/").pop(), el = document.createElement("div"); el.className = "tcmd tedit";
+    const e = o.edit || editOf(path), c = diffCount(editLines(e)), name = path.split("/").pop(), el = document.createElement("div"); el.className = "tcmd tedit";
     el.innerHTML = `<button class="trow" type="button"><span class="ticon">${WRENCH}</span><span class="tk"></span><span class="ta"></span><span class="tm"></span><span class="tst">${SPIN}</span></button>`;
     el.querySelector(".tk").textContent = e.kind === "new" ? "Write" : "Edit"; el.querySelector(".ta").textContent = name; dMsgs.insertBefore(el, dBox); toEnd();
     const row = el.firstChild, tm = row.querySelector(".tm"), st = row.querySelector(".tst"), done = (state, meta, err) => { el._items = [editItem(e, meta, state, err)]; finishTool(el, row, `${e.kind === "new" ? "Write" : "Edit"} ${name}`); };
@@ -4491,6 +4571,18 @@
       plan.items = plan.items.filter(it => !gone.includes(it)); planRender();
       await sayLine(`Turns out ${gone.length > 1 ? "those aren't" : "that isn't"} needed, so I've dropped ${gone.length > 1 ? "them" : "it"} from the plan.`); planNote(`dropped ${gone.length} step${gone.length > 1 ? "s" : ""}`);
     },
+    live: async () => {   /* Claude works on a file that is open in a View. Each change is made to the text as it is then, so what you typed meanwhile stays */
+      const path = "docs/plans/timeouts.md", now = () => FILE_TEXT[path].join("\n"), lines = n => `${n} line${n === 1 ? "" : "s"}`;
+      const change = async go => { const a = now().split("\n"), b = go(now()).split("\n"); let i = 0, j = 0; while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++; while (j < Math.min(a.length, b.length) - i && a.at(-1 - j) === b.at(-1 - j)) j++; if (i + j >= Math.max(a.length, b.length)) return;
+        const k = Math.max(0, i - 2), row = (x, m) => x.map(l => m + l); await runOneEdit(path, { edit: { path, kind: "edit", hunks: [{ o: k + 1, n: k + 1, lines: [...row(a.slice(k, i), " "), ...row(a.slice(i, a.length - j), "-"), ...row(b.slice(i, b.length - j), "+"), ...row(a.slice(a.length - j, a.length - j + 2), " ")] }] } });
+        mdPut({ kind: "file", title: path }, go(now()), null, true); };
+      await sayLine("The plan is in docs/plans/timeouts.md. I'll keep it up to date while I work."); await runReads([["Read", path, 420, lines(FILE_TEXT[path].length)]]);
+      if (vwHas(t => t.title === path && t.by === (W.br || undefined)) < 0 && vws.filter(v => !v.loose && !v.min).length > 1) C.addView("view");   /* a Views window of its own: beside four other cards it would be too small to read */
+      vwOwn({ kind: "file", by: W.br || undefined, name: "timeouts.md", title: path, lines: FILE_TEXT[path].slice(), lang: "md" }, true); cardShow(vw); flashEl(vw.el, 900); await scriptWait(3500);
+      const tick = t => t.replace("- [ ]", "- [x]"), found = "- Found on the way: a process that waits for you must not be stopped as idle.";
+      await change(tick); await sayLine("The setting is in. Next, the timer."); await scriptWait(2500);
+      await change(t => t.includes(found) ? t : t.replace(/\n*$/, "\n" + found)); await sayLine("One more thing to watch, so it is in the plan too."); await scriptWait(2500);
+      await runCmd("run"); await change(tick); await sayLine("The timer works. Only the checks are left."); },
     read: async () => { await sayLine("Let me look at how the store keeps the tree."); await runReads(); await sayLine("Each message keeps its parent's id, so a branch is just a second child of the same reply. Nothing is copied."); },
     run: async () => { await sayLine("Running the daemon tests."); await runCmd("run"); await sayLine("All 12 pass."); },
     fail: async () => { await sayLine("Running the UI tests."); await runCmd("fail"); await sayLine("One test fails: it still expects the Continue/Branch switch we removed. I'll update the test rather than bring the switch back."); },
@@ -4758,7 +4850,7 @@
     if (/\bdemo folder\b/i.test(text)) { askFolder(b, text.trim()); return; }
     const err = text.match(/\bdemo error( limit| login| start)?\b/i); if (err && nx("fail")) { runError(b, (err[1] || "").trim().toLowerCase()); return; }
     if (/^\/compact\b/.test(text.trim()) && cliNow() !== "antigravity") { startTurnClock(); runScript("compact", carry); return; }
-    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|run|fail|quiet|link|changed|ask rule|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question several|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
+    const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|live|run|fail|quiet|link|changed|ask rule|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question several|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
     startTurnClock();
     const draws = !trig && GENUI.match(text); if (draws) { runScript("drawing", carry, () => runDraw(draws)); return; }
     if (trig) { runScript(trig[1].toLowerCase(), carry); return; }
@@ -4945,7 +5037,7 @@
       (window.__wsBranches = window.__wsBranches || []).push(br(a3, "Per-tool timeouts", "Try a table keyed by tool instead of one number.", "Bash 30 s, Edit and Write 120 s, WebFetch 45 s, and anything unlisted falls back to the default."),
         ...(opt.simple ? [] : [br(a3, "Restart safety", "What happens to a pending request if the daemon restarts?", "It is lost: the pipe to claude closes and the turn ends. I would deny on restart rather than replay.")]));
       selWin(null); shareFile(window.__wsBranches.at(opt.simple ? -1 : -2), "crates/clerse-ui/src/views/input.rs");
-      vwShow(vwDiff(editItem(editOf("crates/clerse-ui/src/views/input.rs", [0]), "+2 −4"), true));   /* quiet makes the tab without drawing it; the diff is alone in its View now, so draw it */ vwNewNote("Check what Claude Code does on SIGTERM before we persist anything."); vws.forEach(v => v.tabs.forEach(t => { t.turn = t.kind === "note" ? 1 : 2; })); C.viewSeed();
+      vwShow(vwDiff(editItem(editOf("crates/clerse-ui/src/views/input.rs", [0]), "+2 −4"), true));   /* quiet makes the tab without drawing it; the diff is alone in its View now, so draw it */ vwNewNote("Check what Claude Code does on SIGTERM before we persist anything.\n\n- [ ] Does it end by itself?\n- [ ] What is left on **disk**?"); vws.forEach(v => v.tabs.forEach(t => { t.turn = t.kind === "note" ? 1 : 2; })); C.viewSeed();
       { const n = Date.now(); side.saved = [{ q: "What does clamp do in this setting?", a: "It keeps the value inside a safe range: below the minimum becomes the minimum, above the maximum becomes the maximum, so a typo cannot switch the timeout off.", at: n - 2 * 86400000, turn: 1, br: null }, { q: "Is Duration Copy?", a: "Yes. std::time::Duration is Copy, so you can pass it by value and keep it in the settings struct without cloning.", at: n - 3 * 3600000, turn: 2, br: null }, { q: "Which file reads the timeout default?", a: "The default comes from PermissionTimeouts::default in timeouts.rs; the settings loader only overrides it when the key is present.", at: n - 11 * 60000, turn: 3, br: null }]; }
       toEnd(); if (!opt.simple) C.agSeed();
     } catch (e) { if (e !== "reset") throw e; return; } finally { demo.fast = false; }
@@ -5310,11 +5402,11 @@
     try { const all = JSON.parse(localStorage.getItem(SKEY)) || {}; const stacked = stacks().map(st => ({ t: st.tabs.filter(W => live.includes(W)).map(W => live.indexOf(W)), c: live.indexOf(stTop(st.cur)) })).filter(o => o.t.length > 1); all[sectKey()] = { v: 3, stacks: stacked, w: L.w, one: L.tree ? one : 0, h: S.h, fx: L.fx, col: tSave(L.col, id), tree: tSave(L.tree, id), wins: live.map(W => ({ name: W.name, empty: W.empty, min: W.min, used: W.used, cards: cardsOf(W).map(tId), tree: tSave(W.tree, tId) })) }; localStorage.setItem(SKEY, JSON.stringify(all)); } catch (e) {} };
   /* ---- Dragging a window of the section (owner 2026-12-21), one way for all: branches, agents windows, Views windows, View cards.
      Nothing else moves while you drag. ONE outlined box shows the place the window takes if you let go now: it starts at the window's own place, glides from place to place, and goes back home over nothing.
-     The window shrinks round the pointer, so it does not hide the box; on a drop it glides into the box, and only then the box fades. Esc, a cancelled pointer or a page that loses focus: back home.
+     The window shrinks round the pointer, so it does not hide the box; on a drop it glides into the box, and only then the box fades. Open canvas has no box: there the card has the size it will stand at, so letting go moves nothing. Esc, a cancelled pointer or a page that loses focus: back home.
      All of it is in world units and read fresh every frame, so the camera may move and tiles may come and go meanwhile.
-     A place = { key: the same key is the same place, r(): its rect, drop(): what letting go there does; it returns the elements that stand there from now on, if they are not the ones you dragged, hide: the window disappears into it }.
+     A place = { key: the same key is the same place, r(): its rect, drop(): what letting go there does; it returns the elements that stand there from now on, if they are not the ones you dragged, hide: the window disappears into it, free: open canvas, the size the card has there }.
      drop() may return { els, home }: what stands there from now on.
-     o = { el, els: everything that moves along, dy: from the box's top to el's top, home(): the window's own rect (null: it is gone), mini(): makes a miniature to drag instead of a window (a message being pulled out: it grows out of home() and goes back into it), find(p, grab): the place at world point p (null: none; grab: from el's corner to the point it was taken by), start() } ---- */
+     o = { el, size: a card's own size (it may change on open canvas), free: it stands on open canvas now, els: everything that moves along, dy: from the box's top to el's top, home(): the window's own rect (null: it is gone), mini(): makes a miniature to drag instead of a window (a message being pulled out: it grows out of home() and goes back into it), find(p, grab): the place at world point p (null: none; grab: from el's corner to the point it was taken by), start() } ---- */
   const DSMALL = 0.55, DSETTLE = 70, DGLIDE = 220, DLAND = 260;   /* DSETTLE: ms a new place must hold before the box goes there, so passing over a window does not shake it */
   const vmark = document.createElement("i"); vmark.className = "vmark"; vmark.hidden = true; cam.appendChild(vmark); adopt(vmark);   /* the old landing bar, never shown: ux-check.js asserts that it stays hidden */
   const bmark = document.createElement("div"); bmark.className = "bmark"; cam.appendChild(bmark); adopt(bmark);
@@ -5323,29 +5415,33 @@
   const dMix = (a, b, e) => Object.fromEntries(Object.keys(a).map(k => [k, a[k] + (b[k] - a[k]) * e]));
   let dragEnd = null, bmarkT = 0;   /* dragEnd: ends the running drag or landing at once */
   const winDrag = (ev, o) => {
-    if (dragEnd) dragEnd(); let { el, home } = o; const HOME = { key: "home", r: () => home() }, id = ev.pointerId;
-    let x = ev.clientX, y = ev.clientY, on = false, s = 1, v = null, goal = HOME, want = HOME, since = 0, from = null, gt = 0, t0 = 0, land = null, raf = 0; const x0 = x, y0 = y;
+    if (dragEnd) dragEnd(); let { el, home } = o; const HOME = { key: "home", r: () => home(), free: o.free && o.size }, id = ev.pointerId, css = o.size && { width: el.style.width, height: el.style.height };
+    let x = ev.clientX, y = ev.clientY, on = false, s = 1, size = o.size, was = { s, size }, turn = 0, v = null, goal = HOME, want = HOME, since = 0, from = null, gt = 0, t0 = 0, land = null, raf = 0; const x0 = x, y0 = y;
     const world = () => { const r = play.getBoundingClientRect(); return { x: (x - r.left - panX) / zoom, y: (y - r.top - panY) / zoom }; };
     const org = e => { const f = e.parentNode === sec ? sec.style : null, n = q => parseFloat(q) || 0; return { x: n(e.style.left) + (f ? n(f.left) : 0), y: n(e.style.top) + (f ? n(f.top) : 0) }; };   /* where the layout has it now, without the drag */
     const p0 = world(), a0 = el && org(el), grab = el ? { x: p0.x - a0.x, y: p0.y - a0.y } : o.grab || { x: 90, y: 14 };   /* a miniature is held by its tab */
     const boxAt = now => { const k = reduced ? 1 : (now - gt) / DGLIDE, b = goal.r(); return k < 1 ? dMix(from, b, dEase(k)) : b; };   /* a place that moves with the pointer is followed without lag once the glide is over */
-    const aim = (pl, now) => { if (pl.key !== goal.key) { from = boxAt(now); gt = now; } goal = pl; };
+    const aim = (pl, now) => { if (pl.key !== goal.key) { from = goal.free ? pl.r() : boxAt(now); gt = now; if (!pl.free !== !goal.free) { was = { s, size }; turn = now; bmark.classList.toggle("on", !pl.free); } } goal = pl; };
+    const fit = z => { if (!size || z.w === size.w && z.h === size.h) return; size = z; el.style.width = z.w + "px"; el.style.height = z.h + "px"; };
+    const shape = now => { const e = reduced ? 1 : dEase((now - turn) / 160); s = was.s + ((goal.free ? 1 : DSMALL) - was.s) * e; if (size) fit(dMix(was.size, goal.free || o.size, e)); };
     const pose = () => { const a = org(el); o.els.forEach(e => { const b = org(e); e.style.translate = `${v.x - a.x + (b.x - a.x) * (s - 1)}px ${v.y - a.y + (b.y - a.y) * (s - 1)}px`; e.style.scale = s; }); };   /* v: el's corner on screen (world). translate and scale, not transform: the opening animations own that one */
     const frame = now => { raf = requestAnimationFrame(frame); if (!el.isConnected || !(land && land.hide) && !home()) { end(); return; }
-      if (land) { const k = reduced ? 1 : (now - land.t) / DLAND, e = dEase(k), g = goal.r(); s = land.s + ((land.back ? g.w / el.offsetWidth : land.hide ? 0.2 : 1) - land.s) * e; v = dMix(land.v, { x: g.x, y: g.y + (o.dy || 0) }, e); if (land.hide || land.back) el.style.opacity = land.back ? 1 - Math.max(0, k * 2 - 1) : 1 - e; pose(); bmarkPut(boxAt(now)); if (k >= 1 && !chatsHere().some(T => T.gliding())) end(); return; }
+      if (land) { const k = reduced ? 1 : (now - land.t) / DLAND, e = dEase(k), g = goal.r(); s = land.s + ((land.back ? g.w / el.offsetWidth : land.hide ? 0.2 : 1) - land.s) * e; v = dMix(land.v, { x: g.x, y: g.y + (o.dy || 0) }, e); if (land.hide || land.back) el.style.opacity = land.back ? 1 - Math.max(0, k * 2 - 1) : 1 - e; if (land.size) fit(dMix(land.from, land.size, e)); pose(); if (!goal.free) bmarkPut(boxAt(now)); if (k >= 1 && !chatsHere().some(T => T.gliding())) end(); return; }
       const p = world(), pl = o.find(p, grab) || HOME; if (pl.key !== want.key) since = now; want = pl; if (want.key === goal.key || now - since >= DSETTLE) aim(want, now);
-      s = 1 - (1 - DSMALL) * (reduced ? 1 : dEase((now - t0) / 160)); v = { x: p.x - grab.x * s, y: p.y - grab.y * s }; if (o.mini) grow(now, p); pose(); bmarkPut(boxAt(now)); };
-    const grow = (now, p) => { const h = home(), k = reduced ? 1 : dEase((now - t0) / 200), s1 = clampN(h.w / el.offsetWidth, 0.1, 1); s = s1 + (DSMALL - s1) * k; v = dMix({ x: h.x, y: h.y }, { x: p.x - grab.x * s, y: p.y - grab.y * s }, k); el.style.opacity = 0.25 + 0.65 * k; };   /* out of the message, into the hand */
+      shape(now); v = { x: p.x - grab.x * s, y: p.y - grab.y * s }; if (o.mini) grow(now, p); pose(); if (!goal.free) bmarkPut(boxAt(now)); };
+    const grow = (now, p) => { const h = home(), k = reduced ? 1 : dEase((now - t0) / 200), s1 = clampN(h.w / el.offsetWidth, 0.1, 1); s = s1 + (s - s1) * k; v = dMix({ x: h.x, y: h.y }, { x: p.x - grab.x * s, y: p.y - grab.y * s }, k); el.style.opacity = 0.25 + 0.65 * k; };   /* out of the message, into the hand */
     const bmarkPut = r => Object.assign(bmark.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
     const lift = up => o.els.forEach(e => { e.classList.toggle("held", up); e.classList.toggle("dragging", up); if (!up) e.style.translate = e.style.scale = e.style.opacity = ""; });
     const start = () => { on = true; chatsHere().forEach(T => T.glStop()); if (o.start) o.start(); if (o.mini) { el = o.mini(); o.els = [el]; } getSelection().removeAllRanges(); play.classList.add("tdrag"); sec.classList.toggle("vheld", el.parentNode === sec); lift(true);
-      clearTimeout(bmarkT); bmark.classList.remove("on"); bmark.style.display = "block"; bmarkPut(home()); void bmark.offsetWidth; bmark.classList.add("on"); t0 = performance.now(); frame(t0); };
+      clearTimeout(bmarkT); bmark.classList.remove("on"); bmark.style.display = "block"; bmarkPut(home()); void bmark.offsetWidth; bmark.classList.toggle("on", !HOME.free); t0 = turn = performance.now(); frame(t0); };
     const off = () => { ["pointermove", "pointerup", "pointercancel"].forEach(t => removeEventListener(t, ptr, true)); removeEventListener("blur", drop); removeEventListener("keydown", esc, true); };
-    const end = () => { off(); cancelAnimationFrame(raf); dragEnd = null; if (!on) return; play.classList.remove("tdrag"); sec.classList.remove("vheld"); lift(false); if (o.mini && el.dataset.mini) el.remove(); if (o.end) o.end();
+    const end = () => { off(); cancelAnimationFrame(raf); dragEnd = null; if (!on) return; if (css && !(land && land.done)) Object.assign(el.style, css); void el.offsetWidth; play.classList.remove("tdrag"); sec.classList.remove("vheld"); lift(false); if (o.mini && el.dataset.mini) el.remove(); if (o.end) o.end();
       bmark.classList.remove("on"); bmarkT = setTimeout(() => { bmark.style.display = "none"; }, reduced ? 0 : 180); };
     const letGo = keep => { off(); if (!on) { end(); return; } const now = performance.now(), to0 = keep && home() && o.find(world(), grab), to = to0 || HOME; cancelAnimationFrame(raf); play.classList.remove("tdrag");
-      aim(to, now); land = { t: now, s, v, hide: to.hide }; const got = to.drop && to.drop(), els = got && (got.els || got); if (got && got.home) home = got.home; if (els && els[0] !== el) become(els); else if (o.mini) { land.back = true; land.hide = false; if (keep && o.nowhere) o.nowhere(); aim(HOME, now); } goal = { key: "landed", r: to.hide && !land.back ? to.r : home }; frame(now); };   /* the place is the window's own from here; drawn in the same tick, so nothing flashes */
-    const become = els => { lift(false); if (o.mini) { land.s *= el.offsetWidth / els[0].offsetWidth; el.remove(); } el = els[0]; o.els = els; sec.classList.toggle("vheld", el.parentNode === sec); els.forEach(e => { e.style.clipPath = ""; }); lift(true); };   /* the drop made a new element: it goes on from the same spot and size */
+      aim(to, now); land = { t: now, s, v, hide: to.hide, done: !!to.drop, from: size, size: to.drop ? to.free : o.size }; const got = to.drop && to.drop(), els = got && (got.els || got); if (got && got.home) home = got.home; if (els && els[0] !== el) become(els); else if (o.mini) { land.back = true; land.hide = false; if (keep && o.nowhere) o.nowhere(); aim(HOME, now); } goal = { key: "landed", free: to.free, r: to.hide && !land.back ? to.r : home };
+      if (to.free && to.drop && s > 0.999 && (!size || Math.abs(size.w - to.free.w) + Math.abs(size.h - to.free.h) < 0.01)) end(); else frame(now); };   /* the place is the window's own from here; drawn in the same tick, so nothing flashes */
+    const become = els => { lift(false); if (o.mini) { land.s *= el.offsetWidth / els[0].offsetWidth; el.remove(); } el = els[0]; o.els = els; sec.classList.toggle("vheld", el.parentNode === sec); els.forEach(e => { e.style.clipPath = ""; }); lift(true);
+      els.forEach(e => [e, e.querySelector(".tp-body")].forEach(n => n && n.getAnimations().forEach(a => { if (a.effect.getComputedTiming().endTime < Infinity) a.finish(); }))); };   /* the drop made a new element: it goes on from the same spot and size, without the fade and the slide a new card opens with */
     const drop = () => letGo(false);
     const esc = e => { if (on && e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); drop(); } };   /* first in line: Esc ends the drag and closes nothing else */
     const ptr = e => { if (e.pointerId !== id) return; if (e.type === "pointercancel") { drop(); return; } x = e.clientX; y = e.clientY; if (e.type === "pointerup") letGo(true); else if (!on && Math.hypot(x - x0, y - y0) >= 5) start(); };   /* a press that does not move is a click */
@@ -5408,11 +5504,11 @@
   const NEWWIN = { vp: true };   /* stands for a window that is not there yet */
   C.cardHome = v => !vws.includes(v) ? null : v.loose ? vwRect(v) : C.sect && v.w && winOpen(v.w) && tFind(v.w.tree, v) ? cardAt(C.sect, v.w, v.w.tree, v) : null;
   const cardDrag = (v, ev) => { const r0 = vwRect(v), was = v.loose, W0 = !was && v.w;   /* tiled or loose. One undo step either way */
-    const floats = (pt, grab) => ({ x: pt.x - grab.x, y: pt.y - grab.y, w: was ? r0.w : Math.max(r0.w, FREE.w), h: was ? r0.h : Math.max(r0.h, FREE.h) });   /* a floating View has a comfortable size */
-    winDrag(ev, { el: v.el, els: [v.el], start: () => { vw = v; }, end: () => { if (W0 && W0.st && !(v.w && v.w.st === W0.st && !v.loose && winShown(v.w))) stShow(W0); },   /* a tab it opened on its way, and did not land in, goes back */
+    const free = was ? { w: r0.w, h: r0.h } : { w: Math.max(r0.w, FREE.w), h: Math.max(r0.h, FREE.h) }, floats = (pt, grab) => ({ x: pt.x - grab.x, y: pt.y - grab.y, ...free });   /* a floating View has a comfortable size */
+    winDrag(ev, { el: v.el, els: [v.el], size: { w: r0.w, h: r0.h }, free: was, start: () => { vw = v; }, end: () => { if (W0 && W0.st && !(v.w && v.w.st === W0.st && !v.loose && winShown(v.w))) stShow(W0); },   /* a tab it opened on its way, and did not land in, goes back */
       home: () => v.sec.cardHome(v),
       find: (p, grab) => { for (const T of [C, ...chatsHere().filter(T => T !== C)]) { const at = T.cardPlace(v, p); if (at !== undefined) return at; }   /* this section, then the others */
-        return { key: "free", r: () => floats(p, grab), drop: () => { const to = floats(p, grab); cardStep(`${was ? "move" : "pull"} View ${vwName(v)}${was ? "" : " out"}`, v, () => { if (!was) setLoose(v, true); vwPut(v, to); if (!was) glideTo(tileNow); vwLink(); });
+        return { key: "free", free, r: () => floats(p, grab), drop: () => { const to = floats(p, grab); cardStep(`${was ? "move" : "pull"} View ${vwName(v)}${was ? "" : " out"}`, v, () => { if (!was) setLoose(v, true); vwPut(v, to); if (!was) glideTo(tileNow); vwLink(); });
           if (!was) say(`View ${vwName(v)} pulled out of the section: it floats, unlinked. Drag it back onto a Views window to tile it again (u undoes)`); } }; } }); };
   cam.addEventListener("pointerdown", ev => { if (ev.button !== 0 || !ev.target.closest) return; const el = ev.target.closest(".tview"), v = el && vws.find(o => o.el === el); if (!v || v.min || ev.target.closest("button, .tp-body, .rs, .cpop")) return;
     if (el.classList.contains("insec")) { if (!ev.target.closest(".tf-head, .vhead")) return; ev.preventDefault(); ev.stopPropagation(); cardDrag(v, ev); }   /* capture phase: the old head drag (free tiles) never starts inside a section */
@@ -5426,19 +5522,19 @@
   const wRect = e => { const r = e.getBoundingClientRect(), q = play.getBoundingClientRect(); return { x: (r.left - q.left - panX) / zoom, y: (r.top - q.top - panY) / zoom, w: r.width / zoom, h: r.height / zoom }; };
   const miniOf = (el, w, h, at) => { el.dataset.mini = 1; el.setAttribute("aria-hidden", "true"); Object.assign(el.style, { left: at.x + "px", top: at.y + "px", width: w + "px", height: h + "px", pointerEvents: "none" }); cam.append(el); return el; };
   const noteMini = (text, at) => { const el = document.createElement("div"); el.className = "tfloat tview vcard"; el.innerHTML = vwHtml(); el.querySelector(".tf-tabs").innerHTML = `<div class="tf-t on">${CURVE}<span></span></div>`; el.querySelector(".tf-t span").textContent = noteName(text);
-    const b = el.querySelector(".tp-body"), ta = document.createElement("textarea"); b.dataset.kind = "note"; ta.className = "tv-note"; ta.value = text; ta.tabIndex = -1; b.append(ta); return miniOf(el, FREE.w, FREE.h, at); };
+    const b = el.querySelector(".tp-body"); b.dataset.kind = "md"; b.append(mdPage({ kind: "note" }, text)); return miniOf(el, FREE.w, FREE.h, at); };
   const chatMini = (o, m, at) => { const { el, msgs } = bwShell(""), S = C.sect, t = bText(m).trim(); el.classList.add("insec", "sel"); el.style.setProperty("--win-ui", win.style.getPropertyValue("--win-ui")); el.querySelector(".ctab b").textContent = o ? brLabel(o) : t.length > 32 ? t.slice(0, 31).trimEnd() + "\u2026" : t;
     if (o) msgs.replaceChildren(...(o.dock.on === o ? [bubOf(o.dock), ...restOf(bubOf(o.dock))] : [...o.msgs.children].filter(n => !n.matches(PARTS))).map(n => { const c = n.cloneNode(true); c.classList.remove("cdrag", "msel", "hasatt"); return c; })); else el.querySelector(".cinput").value = t;   /* a new branch: empty, the text in its box */
     const pm = paneOf(m).el.querySelector(".pmode"); if (pm) el.querySelector(".pmode").replaceWith(pm.cloneNode(true)); sameModel((o ? o.pane : paneOf(m)).el, el); miniOf(el, S.cwpx, S.h - S.head - TPAD, at); fitTab(el.querySelector(".ctab")); return el; };
   const replyOut = (P, m) => { const text = replyText(m), t = { kind: "note", by: P.br || P.ag || undefined, own: C, name: noteName(text), title: "note " + ++noteSeq, text }, N = { make: t, own: C, tabs: [t], cur: 0, on: () => hideReply(m), off: () => showReply(m) }, floats = (p, g) => ({ x: p.x - g.x, y: p.y - g.y, ...FREE });
-    return { mini: at => noteMini(text, at), find: (p, g) => { for (const T of [C, ...chatsHere().filter(T => T !== C)]) { const at = T.cardPlace(N, p); if (at !== undefined) return at; } return { key: "free", r: () => floats(p, g), drop: () => C.cardNew(N, floats(p, g)) }; } }; };
+    return { mini: at => noteMini(text, at), find: (p, g) => { for (const T of [C, ...chatsHere().filter(T => T !== C)]) { const at = T.cardPlace(N, p); if (at !== undefined) return at; } return { key: "free", free: FREE, r: () => floats(p, g), drop: () => C.cardNew(N, floats(p, g)) }; } }; };
   /* v3: a drawing pulled out of its reply, the same drag as a reply's: into a Views window, or loose on the canvas. The whole block is one card. It moves, no copy and no line stays behind */
   const figOut = (P, f, ev) => { const m = f.slot; ev.preventDefault(); ev.stopPropagation(); if (!f.ended) { say("once this drawing is finished"); return; }
     const t = { kind: "figure", by: P.br || P.ag || undefined, own: C, from: C, name: GENUI.nameOf(f), title: `drawing ${f.no}`, fig: f }, N = { make: t, own: C, tabs: [t], cur: 0, fig: f, on: () => {}, off: () => {} }, size = { w: Math.round(f.el.offsetWidth + 28), h: Math.round(Math.min(f.el.offsetHeight + 56, 760)) }, floats = (p, g) => ({ x: p.x - g.x, y: p.y - g.y, ...size });
     const home = () => { if (!m.isConnected || m.hidden) return null; const a = wRect(m), b = wRect(P.msgs), y = clampN(a.y, b.y, b.y + b.h - 24); return { x: a.x, y, w: a.w, h: Math.max(24, Math.min(a.y + a.h, b.y + b.h) - y) }; };
     const mini = () => { const el = document.createElement("div"); el.className = "tfloat tview vcard"; el.innerHTML = vwHtml(); el.querySelector(".tf-tabs").innerHTML = `<div class="tf-t on">${CURVE}<span></span></div>`; el.querySelector(".tf-t span").textContent = t.name; const b = el.querySelector(".tp-body"), g = f.el.cloneNode(true); b.dataset.kind = "figure"; b.append(g); return miniOf(el, size.w, size.h, home()); };
     winDrag(ev, { mini, home, start: () => { if (!C.sect && !box.before) C.tileSection(); m.classList.add("cdrag"); }, end: () => m.classList.remove("cdrag"),
-      find: (p, g) => { if (inBox(wRect(P.el), p)) return null; for (const T of [C, ...chatsHere().filter(T => T !== C)]) { const at = T.cardPlace(N, p); if (at !== undefined) return at; } return { key: "free", r: () => floats(p, g), drop: () => C.cardNew(N, floats(p, g)) }; } }); };
+      find: (p, g) => { if (inBox(wRect(P.el), p)) return null; for (const T of [C, ...chatsHere().filter(T => T !== C)]) { const at = T.cardPlace(N, p); if (at !== undefined) return at; } return { key: "free", free: size, r: () => floats(p, g), drop: () => C.cardNew(N, floats(p, g)) }; } }); };
   const chatOut = (m, F) => { const K = { home: C, no: "new" }, o = F && (F.on || F.brs[0]), shown = !!F && F.on === o, busy = () => shown && paneOf(m).working();   /* m: a message (a new branch), or F: the fork whose counter is dragged: the branch it shows; on the chat's own line, its first one. K: stands for the branch in the trees until it is there */
     return { mini: at => chatMini(o, m, at), nowhere: () => { if (busy()) say("once this answer finishes"); }, find: p => { const S = C.sect; if (!S || busy()) return null;
       const R = [...layTiles(S).R], on = R.some(([, r]) => inBox(r, p)), by = !on && inBox({ x: S.x - 160, y: S.y - 160, w: S.w + 320, h: S.h + 320 }, p), hit = dropSide(R, p.x, p.y, by); if (!hit) return null;   /* just outside a tile the nearest one counts, so a chat that is alone in its section has a place beside and under it */
@@ -6701,6 +6797,7 @@
   .play .tview:is(.insec, .vcard) .vhead { top: 8px; right: 8px; height: 30px; align-items: center; opacity: 1; pointer-events: auto; }
   .play .tview:is(.insec, .vcard) .vctl { padding: 0; gap: 2px; }
   .play .tview.insec .tv-add, .play .tview.insec .tv-x, .play .bwin .bw-del { display: none; }
+  .play .tview.md:is(.insec, .vcard) .tf-t.on { max-width: calc(100% - 108px); }
   .play .tview.vcard .tv-add, .play .tview.vcard .tv-min { display: none; }   /* a loose card: chain and close. No minimise: it is not in the Views list that would bring it back */
   .play .tview:is(.insec, .vcard) .tf-t.on { max-width: calc(100% - 80px); }   /* the tail ends 16px before the chain button */
   .play .tview:is(.insec, .vcard) .vbody { background: none; border: 0; }
