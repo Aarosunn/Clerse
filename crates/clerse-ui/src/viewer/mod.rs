@@ -145,6 +145,18 @@ fn uses_of<'a>(
     }
 }
 
+pub fn cut_output(model: &Model, v: &View) -> Option<(NodeId, String)> {
+    let made = matches!(v.item.kind, ViewKind::File | ViewKind::Output);
+    let (node, call) = (v.item.node_id?, v.item.tool_use_id.as_ref()?);
+    let uses = uses_of(model, &v.item, &v.calls).filter(|_| made)?;
+    let cut = uses.iter().any(|t| t.id == *call && t.has_more);
+    cut.then(|| (node, call.clone()))
+}
+
+fn whole_of<'a>(model: &'a Model, item: &ViewItem) -> Option<&'a std::sync::Arc<str>> {
+    model.whole_output(item.node_id?, item.tool_use_id.as_ref()?)
+}
+
 pub type Shown = (WinKind, Option<String>, Body);
 
 #[cfg(test)]
@@ -183,7 +195,8 @@ fn item_window_with(
         ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
             match uses_of(model, tab, calls) {
                 Some(uses) => {
-                    let w = attachment_window(0, &uses, ZERO);
+                    let whole = whole_of(model, tab).map(AsRef::as_ref);
+                    let w = attachment_window(0, &uses, whole, ZERO);
                     (w.kind, w.meta, w.body)
                 }
                 None => (

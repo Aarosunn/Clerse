@@ -33,6 +33,7 @@ mod keys_at;
 mod motion_off;
 mod new_canvas;
 mod notes;
+mod outputs;
 mod panels;
 mod partial;
 mod parts;

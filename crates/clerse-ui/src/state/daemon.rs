@@ -98,6 +98,7 @@ impl Model {
         self.agents.forget_asked();
         self.shells.forget_asked();
         self.agent_chats.forget_asked();
+        self.outputs.forget_asked();
         for lost in self.lost_answers.values_mut() {
             lost.agent_asked = false;
         }
@@ -1282,6 +1283,15 @@ impl Model {
                     true => self.shells_read(&[*shell_id]),
                     false => vec![],
                 }
+            }
+            Call::ToolOutput {
+                node_id,
+                tool_use_id,
+            } => {
+                if let Some(output) = parse(value) {
+                    self.output_answered(*node_id, tool_use_id, output);
+                }
+                vec![]
             }
             Call::ShellRunning {} => {
                 self.running_shells = parse(value).unwrap_or_default();
