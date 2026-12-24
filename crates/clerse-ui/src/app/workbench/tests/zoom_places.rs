@@ -38,7 +38,7 @@ const AT: Point<Pixels> = point(px(800.), px(500.));
 
 const MEAN_OF_ROUNDING_AT_REST: Point<f32> = point(0.125, 0.5);
 
-fn with_fonts(cx: &mut TestAppContext) {
+pub(super) fn with_fonts(cx: &mut TestAppContext) {
     cx.use_text_system(gpui::Application::headless().text_system());
     cx.update(clerse_theme::fonts::register);
 }
