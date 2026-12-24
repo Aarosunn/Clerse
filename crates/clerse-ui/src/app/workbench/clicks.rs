@@ -616,6 +616,7 @@ impl Workbench {
             WinEvent::Expand(id) => self.toggle_expand(id, window, cx),
             WinEvent::Composer(h) => {
                 self.leave_coming(cx);
+                self.refresh(cx);
                 self.composer_hit(h, window, cx);
             }
             WinEvent::Mode(id, by) => {

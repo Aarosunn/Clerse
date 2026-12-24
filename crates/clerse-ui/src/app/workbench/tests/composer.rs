@@ -351,12 +351,18 @@ fn a_box_that_is_left_names_what_was_picked_in_it(cx: &mut TestAppContext) {
     select(&wb, cx, 5);
     assert!(cx.debug_bounds("composer-effort").is_some());
     let picked = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.read_with(cx, |t, cx| t.windows[&1].read(cx).picked.clone())
+        wb.read_with(cx, |t, cx| {
+            t.windows[&1]
+                .read(cx)
+                .composer_ui
+                .clone()
+                .map(|v| (v.model, v.effort.unwrap_or_default()))
+        })
     };
     let names = ("Haiku 5.5".to_string(), "Low".to_string());
-    assert_eq!(picked(&wb, cx), Some(names));
+    assert_eq!(picked(&wb, cx), Some(names.clone()));
     select(&wb, cx, 1);
-    assert_eq!(picked(&wb, cx), None, "its own box says it");
+    assert_eq!(picked(&wb, cx), Some(names));
 }
 
 fn from_elsewhere(

@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::ui_state::{ComposerView, UiAction};
+use crate::app::ui_state::UiAction;
 use crate::canvas::section;
 use crate::chat::pane::WindowKind;
 use crate::chat::window::RowId;
@@ -577,41 +577,46 @@ impl Workbench {
                 let tip = l.daemon_window.get(&id).map_or(line as NodeId, |w| w.tip);
                 (self.controls).follow(line, tip, || l.model.inherited_options(tip));
             }
-            let mut composer_ui = match &v.win.body {
-                Body::Thread {
-                    composer:
-                        Composer::Full {
-                            model, model_id, ..
-                        },
-                    ..
-                } if full => Some(ComposerView {
-                    suggest: self.slash.view(),
-                    ..self
-                        .controls
-                        .composer(line, self.own(id, model, model_id.as_deref()))
-                }),
-                _ => None,
+            let left = self.drafts.get(&line).filter(|_| !has_box);
+            let chips = match full {
+                true => self.controls.chips.clone(),
+                false => left.map_or_default(|d| self.chips_of(&d.files)),
             };
             let mode = v.win.mode.map(|(mode, _)| mode);
             let modes = mode.and_then(|mode| self.pill_modes(id, mode));
-            if let (Some(view), Some((mode, of))) = (&mut composer_ui, mode.zip(modes))
-                && !self.controls.says_bypass_off(line)
-                && let Some(next) = of.next_differs(mode)
-            {
-                let cues = [Some(next), view.cue.take()].into_iter().flatten();
-                view.cue = Some(cues.collect::<Vec<_>>().join(" \u{b7} "));
-            }
-            let picked = match &v.win.body {
+            let next_mode = (mode.zip(modes))
+                .filter(|_| !self.controls.says_bypass_off(line))
+                .and_then(|(mode, of)| of.next_differs(mode));
+            let chosen = self.controls.chosen(line);
+            let shows = full
+                || chosen
+                || !chips.is_empty()
+                || next_mode.is_some()
+                || self.controls.has_cue(line);
+            let composer_ui = match &v.win.body {
                 Body::Thread {
                     composer:
                         Composer::Full {
-                            model, model_id, ..
+                            model,
+                            model_id,
+                            effort,
+                            ..
                         },
                     ..
-                } if !full && self.controls.chosen(line) => Some(
-                    self.controls
-                        .names(line, self.own(id, model, model_id.as_deref())),
-                ),
+                } if shows => {
+                    let own = self.own(id, model, model_id.as_deref());
+                    let mut view = self.controls.composer(line, own);
+                    view.chips = chips;
+                    if full {
+                        view.suggest = self.slash.view();
+                    } else if !chosen {
+                        (view.model, view.effort) = (model.clone(), Some(effort.clone()));
+                    }
+                    let cues = [next_mode, view.cue.take()].into_iter().flatten();
+                    let cues = cues.collect::<Vec<_>>().join(" \u{b7} ");
+                    view.cue = (!cues.is_empty()).then_some(cues);
+                    Some(view)
+                }
                 _ => None,
             };
             let can_close_chat = match v.win.is_chat() {
@@ -633,9 +638,7 @@ impl Workbench {
                 })
             });
             let turn_times = turn_times.remove(&id).unwrap_or_default();
-            let draft = (self.drafts.get(&line).filter(|_| !has_box))
-                .map(|d| d.text.as_str())
-                .filter(|t| !t.is_empty());
+            let draft = left.map(|d| d.text.as_str()).filter(|t| !t.is_empty());
             let draft = draft.map(|t| gpui::SharedString::from(t.to_string()));
             let draft = for_coming.clone().filter(|_| full).or(draft);
             let mut queue = self.live_ref().map_or_else(Vec::new, |l| {
@@ -716,6 +719,7 @@ impl Workbench {
                     t.nodes = nodes;
                     changed = true;
                 }
+                let had_box = t.input.is_some();
                 if t.input.as_ref().map(Entity::entity_id) != input.as_ref().map(Entity::entity_id)
                 {
                     t.input = input;
@@ -737,10 +741,6 @@ impl Workbench {
                     t.status = status;
                     changed = true;
                 }
-                if t.picked != picked {
-                    t.picked = picked;
-                    changed = true;
-                }
                 if t.composer_ui != composer_ui {
                     t.composer_ui = composer_ui;
                     changed = true;
@@ -750,6 +750,9 @@ impl Workbench {
                     changed = true;
                 }
                 if t.draft != draft {
+                    if !had_box {
+                        t.box_scroll.scroll_to_bottom();
+                    }
                     t.draft = draft;
                     changed = true;
                 }
