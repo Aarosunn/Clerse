@@ -110,6 +110,11 @@ An empty window at rest, `compare.sh`, medians of 3:
 | CPU, % of one core | 0.60 | 0.04 | 0.61 |
 
 CPU per frame varies much between runs of one build (idle, 0.2.2: 1.83 to 4.05). Why 0.3 rests so quietly was not looked into.
+**200 dragging runs in a row** (15:03 to 16:04, build 86fe316d, `drag`, the scenario of the hang): all ended well, no graphics error
+in the kernel log, app memory did not grow from run to run. The night's build hung once in about 58 runs; a build with that same rate
+would get through 200 with a chance of about 3 %. So the changes since (52b4f707, d5e6be42) probably removed the cause, or made it
+much rarer; which of them, and why, is not proven.
+
 Raw results: `~/.cache/cruise-night/quiet/` and `intel/` on the owner's laptop.
 
 ## On the NVIDIA chip, 25 Dec 2026, 10:55 to 11:15
