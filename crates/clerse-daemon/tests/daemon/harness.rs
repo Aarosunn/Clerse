@@ -99,26 +99,17 @@ impl Env {
     pub(crate) async fn start(&mut self) {
         guard_with(env!("CARGO_BIN_EXE_clerse-daemon").into());
         let d = self.dir.path();
-        for _ in 0..200 {
-            let agy = self.agy_bin.clone();
-            let config = Config {
-                socket: d.join("run/clerse.sock"),
-                db_path: d.join("data/clerse.db"),
-                claude_bin: d.join("claude.sh"),
-                codex_bin: self.codex_bin.clone(),
-                find_agy: Arc::new(move || agy.clone().filter(|bin| bin.is_file())),
-                transcripts_dir: d.join("transcripts"),
-                agent_tools: Some(env!("CARGO_BIN_EXE_clerse-daemon").into()),
-            };
-            match start(config).await {
-                Ok(h) => return self.daemon = Some(h),
-                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                Err(e) => panic!("daemon starts: {e}"),
-            }
-        }
-        panic!("daemon never got the socket lock");
+        let agy = self.agy_bin.clone();
+        let config = Config {
+            socket: d.join("run/clerse.sock"),
+            db_path: d.join("data/clerse.db"),
+            claude_bin: d.join("claude.sh"),
+            codex_bin: self.codex_bin.clone(),
+            find_agy: Arc::new(move || agy.clone().filter(|bin| bin.is_file())),
+            transcripts_dir: d.join("transcripts"),
+            agent_tools: Some(env!("CARGO_BIN_EXE_clerse-daemon").into()),
+        };
+        self.daemon = Some(start(config).await.expect("daemon starts"));
     }
 
     pub(crate) async fn restart(&mut self) {
