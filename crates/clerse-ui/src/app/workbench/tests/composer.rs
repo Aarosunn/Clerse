@@ -1084,7 +1084,10 @@ fn copied_files_are_pasted_as_chips(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(chip_names(&wb, cx), ["a.txt", "b c.txt"]);
     let status = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert_eq!(status, "src: not a file (and 1 more not attached)");
+    assert_eq!(
+        status,
+        "src: folders cannot be attached, type @ to name a file (and 1 more not attached)"
+    );
 }
 
 #[gpui::test]

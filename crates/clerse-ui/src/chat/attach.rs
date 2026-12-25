@@ -6,6 +6,7 @@ use clerse_protocol::{AttachmentInput, AttachmentKind};
 pub use clerse_protocol::{MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_BYTES};
 use clerse_theme::tokens::SENT_PICTURE;
 use image::imageops::FilterType;
+use std::borrow::Cow;
 use std::path::Path;
 
 fn is_image(path: &Path) -> bool {
@@ -15,12 +16,15 @@ fn is_image(path: &Path) -> bool {
 pub fn may_attach(path: &Path, images_only: bool, no_images: Option<&str>) -> Result<(), String> {
     match (is_image(path), no_images) {
         (true, Some(why)) => Err(why.into()),
-        (false, _) if images_only => {
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            Err(format!("{}: not an image", name.to_string_lossy()))
-        }
+        (false, _) if images_only => Err(format!("{}: not an image", name_of(path))),
         _ => Ok(()),
     }
+}
+
+fn name_of(path: &Path) -> Cow<'_, str> {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
 }
 
 fn image_type(path: &Path) -> Option<&'static str> {
@@ -45,11 +49,18 @@ pub fn image_input(name: &str, media_type: &str, bytes: &[u8]) -> Result<Attachm
     })
 }
 
+pub fn read_for_message(path: &Path) -> Result<AttachmentInput, String> {
+    if path.is_dir() {
+        return Err(format!(
+            "{}: folders cannot be attached, type @ to name a file",
+            name_of(path)
+        ));
+    }
+    read_file(path)
+}
+
 pub fn read_file(path: &Path) -> Result<AttachmentInput, String> {
-    let name = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |f| f.to_string_lossy().into(),
-    );
+    let name = name_of(path);
     let meta = std::fs::metadata(path).map_err(|e| format!("{name}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{name}: not a file"));
@@ -67,7 +78,7 @@ pub fn read_file(path: &Path) -> Result<AttachmentInput, String> {
         Some(mt) => image_input(&name, mt, &bytes),
         None => Ok(AttachmentInput {
             kind: AttachmentKind::File,
-            name: name.clone(),
+            name: name.to_string(),
             media_type: None,
             data: String::from_utf8(bytes)
                 .map_err(|_| format!("{name}: not text or a known image"))?,
