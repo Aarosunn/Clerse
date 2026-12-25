@@ -1733,7 +1733,11 @@ impl Model {
             }
             Event::AsideDeleted { aside_id } => self.asides.retain(|a| a.id != aside_id),
             Event::NodeDeleted { node_id } => self.drop_subtree(node_id),
-            Event::ViewUpdated { view } => self.upsert_view(view),
+            Event::ViewUpdated { view } => {
+                if !self.placed_since(&view) {
+                    self.upsert_view(view);
+                }
+            }
             Event::ViewDeleted { view_id } => self.views.retain(|v| v.id != view_id),
             Event::ChatCommandsUpdated {
                 node_id,

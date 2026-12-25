@@ -369,9 +369,7 @@ async fn failed(env: &Env, c: &mut Client, id: i64, earliest: i64) -> i64 {
     let key = json!({"scope": format!("node:{id}"), "key": "context_failed"});
     let since = Instant::now();
     loop {
-        if let Some(at) = c
-            .call("settings.get", key.clone())
-            .await
+        if let Some(at) = c.call("settings.get", key.clone()).await["at"]
             .as_i64()
             .filter(|at| *at >= earliest)
         {
@@ -391,20 +389,29 @@ async fn a_failed_resume_leaves_the_old_number_and_is_tried_again_only_later() {
     let mut c = all_gone(&mut env, c).await;
     three_looks_ask_nobody(&env, &mut c, id, &old).await;
 
-    const MINUTE: i64 = 60_000;
-    let ago = |minutes| json!({"scope": format!("node:{id}"), "key": "context_failed", "value": at - minutes * MINUTE});
-    c.call("settings.set", ago(58)).await;
-    three_looks_ask_nobody(&env, &mut c, id, &old).await;
-    c.call("settings.set", ago(60)).await;
+    let ago = |times, minutes: i64| {
+        json!({"scope": format!("node:{id}"), "key": "context_failed",
+            "value": {"at": at - minutes * 60_000, "times": times}})
+    };
+    c.call("settings.set", ago(1, 1)).await;
     says(&env, "context.json", "{");
     look_until(&env, &mut c, id, &old, 3).await;
     failed(&env, &mut c, id, at).await;
+    c.call("settings.set", ago(2, 3)).await;
     three_looks_ask_nobody(&env, &mut c, id, &old).await;
+    c.call("settings.set", ago(3, 58)).await;
+    three_looks_ask_nobody(&env, &mut c, id, &old).await;
+    c.call("settings.set", ago(3, 60)).await;
+    says_context(&env);
+    look_until(&env, &mut c, id, &old, 4).await;
+    c.wait_event(told(id)).await;
+    let failure = json!({"scope": format!("node:{id}"), "key": "context_failed"});
+    assert_eq!(c.call("settings.get", failure).await, Value::Null);
 
     std::fs::remove_file(env.dir.path().join("context.json")).unwrap();
     let next = c.turn(id, "two").await;
     let mut c = all_gone(&mut env, c).await;
-    look_until(&env, &mut c, next, &Value::Null, 5).await;
+    look_until(&env, &mut c, next, &Value::Null, 6).await;
 }
 
 #[cfg(target_os = "linux")]
