@@ -658,8 +658,8 @@ mod tests {
         assert!(calls.take(&count).await.is_err(), "the reply is over");
     }
 
-    async fn five_seconds_pass() {
-        for _ in 0..5 {
+    async fn pass(secs: u64) {
+        for _ in 0..secs {
             tokio::time::advance(Duration::from_secs(1)).await;
         }
     }
@@ -679,7 +679,7 @@ mod tests {
         let calls = Calls::default();
         calls.begin(7, &setup());
         let late = async {
-            five_seconds_pass().await;
+            pass(5).await;
             calls.made("a", &json!({"name": "n", "task": "count"}));
         };
         assert_eq!(taken_while(&calls, late).await, (Some("a".into()), 5));
@@ -687,9 +687,15 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_call_whose_line_never_comes_is_refused_after_30_seconds() {
-        let calls = Calls::default();
-        calls.begin(7, &setup());
-        assert_eq!(taken_while(&calls, async {}).await, (None, 30));
+        for begins_after in [0, 1] {
+            let calls = Calls::default();
+            let begins = async {
+                pass(begins_after).await;
+                calls.begin(7, &setup());
+            };
+            let taken = taken_while(&calls, begins).await;
+            assert_eq!(taken, (None, 30), "{begins_after}");
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -698,7 +704,7 @@ mod tests {
             let calls = Calls::default();
             calls.begin(7, &setup());
             let ends = async {
-                five_seconds_pass().await;
+                pass(5).await;
                 calls.over();
                 if next_begins {
                     calls.begin(8, &setup());
