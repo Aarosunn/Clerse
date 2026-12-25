@@ -35,7 +35,7 @@ gpu_guard() {
   if [ "$mode" = --cpu ]; then
     lvp=$(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' | head -n 1)
     [ -n "$lvp" ] || { gpu_refuse "no lavapipe (vulkan-swrast) to draw on the CPU"; return; }
-    gpu_box=(bwrap --die-with-parent --dev-bind / / --dev /dev env -u CLERSE_GPU -u WLR_RENDER_DRM_DEVICE WLR_RENDERER=pixman "VK_DRIVER_FILES=$lvp"
+    gpu_box=(bwrap --die-with-parent --dev-bind / / --dev /dev env -u CLERSE_GPU -u WLR_RENDER_DRM_DEVICE WLR_RENDERER=pixman "VK_DRIVER_FILES=$lvp" __EGL_VENDOR_LIBRARY_FILENAMES=/dev/null
       ${CLERSE_GPU_LAYERS:+"VK_ADD_LAYER_PATH=$CLERSE_GPU_LAYERS"})
     return
   fi
