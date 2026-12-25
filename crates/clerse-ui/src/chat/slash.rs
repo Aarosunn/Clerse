@@ -309,6 +309,7 @@ impl SlashMenu {
         match key {
             "down" => self.cursor = (self.cursor + 1) % n,
             "up" => self.cursor = (self.cursor + n - 1) % n,
+            "enter" if self.shown[self.cursor].label == text => return self.run(text, rows),
             "enter" | "tab" => return Some(self.pick(self.cursor, text, rows)),
             "escape" => self.close(),
             _ => return None,

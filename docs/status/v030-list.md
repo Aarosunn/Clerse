@@ -98,7 +98,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - The status line can show another chat's news. The agents' chip counts stopped agents as done.
     - With a folded branch shown through the `2/2` counter, the text box still names `main`, but the message goes to the branch (`crates/clerse-ui/src/derive/windows.rs`, where the box gets its name). Do this one first.
     - Ctrl+A does not select the text in the "Add a workspace" path field, so a typed path is added to the old one.
-    - `/compact` needs Enter twice, `/clear` once. `/btw …` typed into the box goes to Claude, which does not know it.
+    - `/btw …` typed into the box goes to Claude, which does not know it.
     - "A turn is running: stop it first" stays after the turn has ended.
     - After a finished `/compact` the next message starts a new `claude` process; the old one stays for up to an hour (about 185 MB). Cause not known.
 29. **The cost report counts a branch made at a chat's first message as a chat of its own.** `crates/clerse-daemon/src/data/store/cost.rs:214`. Job 44.
