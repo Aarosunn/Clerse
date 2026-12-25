@@ -4088,7 +4088,7 @@
   const sesText = s => window.__chats.list.some(c => c.session === s.id) ? "open" : ageText(s.at);
   let sugBar = null;
   const sugDraw = () => {
-    const at = sugEl.querySelector(".csug-list")?.scrollTop || 0; sugEl.classList.toggle("ses", sug.kind === "resume"); sugEl.style.setProperty("--room", comp.offsetTop - 51 + "px");   /* from the text box up to the window's first row (41), less the list's own padding (10) */
+    const at = sugEl.querySelector(".csug-list")?.scrollTop || 0; sugEl.classList.toggle("ses", sug.kind === "resume");
     if (!sugBar) { sugBar = floatBar(sugEl, () => { if (isShut(sugEl) || !sug.rows.length) return null; const r = sugEl.getBoundingClientRect(), p = play.getBoundingClientRect(); return { x: (r.left - p.left - panX) / zoom, y: (r.top - p.top - panY) / zoom, w: r.width / zoom, h: r.height / zoom }; }, () => sugEl.querySelector(".csug-list")); sugBar.classList.add("sug"); sugBar.addEventListener("mousedown", ev => ev.preventDefault()); own.push(sugBar.off); }
     if (!sug.rows.length) { sugEl.innerHTML = '<div class="csug-msg">No session matches</div>'; return; }
     sugEl.innerHTML = `<div class="csug-list">${sug.rows.map((r, i) => `<button type="button" role="option" data-i="${i}" class="${i === sug.i ? "on" : ""} ${r.k || ""}"><span></span><small></small></button>`).join("")}</div>`;
@@ -6754,10 +6754,11 @@
   @media (prefers-reduced-motion: reduce) { .cwin-ctl button.agchip.run i, .play .ag-mk.run::before { animation: none; } }
 
   /* ---- /resume: the sessions in the "/" list; /remote-control: its icon in the window's head, its panel, a message from the phone ---- */
-  .cpop.csug.ses { width: 480px; } .cpop.csug.ses .csug-list { max-height: max(168px, var(--room)); }   /* every session, as far as the window has room (--room: see sugDraw) */
+  .cpop.csug.ses { width: 480px; }
   .cpop.csug.ses button span { flex: 1; min-width: 0; font: 13px var(--win-ui, var(--ui)); }
   .cpop.csug.ses button small { flex: none; margin: 0; width: 74px; text-align: right; } .cpop.csug.ses button small + small { width: 76px; }
-  .play .cwsb.sug { z-index: 6; }
+  .play .cwsb.sug { z-index: 6; animation: sugUp .26s cubic-bezier(.2, .8, .3, 1) both; } .play .cwsb.sug i { opacity: 1; }   /* the bar of the "/" and /resume lists stays while there is more than fits, and comes up with its list */
+  @media (prefers-reduced-motion: reduce) { .play .cwsb.sug { animation: none; } }
   .cwin-ctl button.rcbtn { display: grid; place-items: center; align-self: center; box-sizing: border-box; width: 24px; height: 22px; padding: 0; border-radius: 11px; background: #262524; color: #A9A7A2; }
   .cwin-ctl button.rcbtn[hidden] { display: none; } .cwin-ctl button.rcbtn:hover { background: #38322F; color: var(--text); }
   .play .cwin .cwin-ctl button.rcbtn.on { background: var(--brick); color: var(--cream); } .play .cwin .cwin-ctl button.rcbtn.on:hover { background: #C6523F; }
