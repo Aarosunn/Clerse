@@ -1,3 +1,4 @@
+use crate::data::store::DbResult;
 use crate::errors::{bad_request, internal};
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
@@ -9,6 +10,7 @@ use clerse_protocol::{
     Author, Event, ItemState, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError,
     TurnOptions, preorder,
 };
+use rusqlite::OptionalExtension;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -110,7 +112,31 @@ pub(crate) fn update_chat(
     if changed {
         app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
     }
+    if node.content.state == ItemState::Archived {
+        app.live
+            .end_resting(|tip| is_put_away(app, tip) == Some(true));
+    }
     Ok(node)
+}
+
+pub(crate) fn is_put_away(app: &App, node: NodeId) -> Option<bool> {
+    let read = || -> DbResult<bool> {
+        if app.store.is_hidden(node)? {
+            return Ok(true);
+        }
+        let Some(chat) = app.store.agents_chat(node).optional()? else {
+            return Ok(false);
+        };
+        let chat = app.store.get_node(chat)?;
+        Ok(chat.is_some_and(|c| c.content.state == ItemState::Archived))
+    };
+    match read() {
+        Ok(put_away) => Some(put_away),
+        Err(e) => {
+            eprintln!("clerse-daemon: whether node {node} is deleted or archived is unread: {e}");
+            None
+        }
+    }
 }
 
 pub(crate) fn update_reply(

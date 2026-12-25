@@ -64,6 +64,9 @@ pub(crate) trait Session {
     fn report_due(&self) -> bool {
         false
     }
+    fn owes_turn(&self) -> bool {
+        false
+    }
     fn has_exited(&mut self) -> bool {
         false
     }
@@ -374,6 +377,10 @@ impl AnySession {
 
     pub(crate) fn report_due(&self) -> bool {
         each!(self, s => s.report_due())
+    }
+
+    pub(crate) fn owes_turn(&self) -> bool {
+        each!(self, s => s.owes_turn())
     }
 
     pub(crate) fn has_exited(&mut self) -> bool {
