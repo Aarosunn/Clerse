@@ -88,6 +88,23 @@ ends it. All work is saved first.
    build, or `build.rs` with `Unchecked`); graphics memory of both versions for an empty window, tiles-20 and zoom, against the
    160 MB of 0.2.2 (`drm-total-*` in `/proc/<pid>/fdinfo` on Intel, `nvidia-smi` on NVIDIA).
 
+## On the NVIDIA chip, 25 Dec 2026, 10:55 to 11:15
+
+Build 86fe316d. With checks: six scenarios once, about 4,000 frames, no fault. Without: each scenario three times and drag ten times
+more. No graphics error in the kernel log. The cause of the hang on Intel is still not proven, and 0.3 has not been on Intel since.
+
+Against 0.2.2 (cruise 592ac5d11) in the same box, as a run outside it starts slower and takes more memory. Medians of 3, 0.2.2 -> 0.3:
+
+| | idle | long-chat | tiles-20 | stream | drag | zoom |
+|---|---|---|---|---|---|---|
+| CPU ms per frame | 3.86 -> 3.21 | 2.42 -> 2.27 | 2.30 -> 2.33 | 2.62 -> 2.83 | 2.08 -> 2.32 | 2.95 -> 2.41 |
+| start-up, ms | 206 -> 157 | 194 -> 149 | 189 -> 146 | 191 -> 149 | 201 -> 152 | 204 -> 151 |
+| app memory (RSS), MB | 281 -> 197 | 288 -> 204 | 290 -> 204 | 287 -> 203 | 303 -> 220 | 300 -> 222 |
+
+Graphics memory by `nvidia-smi`: 131 -> 61 MB (0.2.2 with smaller blocks, f47fcea35: 81). RSS holds much of NVIDIA's driver here, so
+it says nothing about Intel. CPU per frame differs by up to 50 % between runs of one build: no difference is shown there.
+Raw results: `~/.cache/cruise-night/nvidia/` on the owner's laptop.
+
 ## The patches of 0.2.2, one by one
 
 "Ported": works as in 0.2.2, and the app's tests of it pass unless listed under "What fails".
