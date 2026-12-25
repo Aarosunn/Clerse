@@ -16,7 +16,7 @@ live_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 source "$live_root/dev/scripts/lib/sway.sh"
 source "$live_root/dev/scripts/lib/drive.sh"
 
-live_out= live_work= live_real= live_bin= live_frames_pid= live_sampler_pid= live_sway_pid= live_daemon_pid= live_ui_pid=
+live_out= live_work= live_real= live_bin= live_frames_pid= live_sampler_pid= live_daemon_pid= live_ui_pid=
 live_started_at=
 
 live_real_guard() {
@@ -95,8 +95,7 @@ live_stop_daemon() {
 }
 
 live_start() {
-  sway_start "$live_work" "${LIVE_W:-1600}" "${LIVE_H:-1000}" 1 live || return
-  live_sway_pid=$sway_pid
+  sway_start "$live_work" "${LIVE_W:-1600}" "${LIVE_H:-1000}" 1 live "$live_bin/clerse" || return
   live_start_daemon || return
   [ $# = 0 ] || "$@" || { echo "live: the seed failed: $*" >&2; return 1; }
   live_launch_ui || return
@@ -154,7 +153,7 @@ live_stop_ui() {
 
 live_stop() {
   [ -n "$live_work" ] || return 0
-  local rc=0 pid i
+  local rc=0 hung= pid i
   if [ -n "$live_sampler_pid" ]; then
     : >"$live_work/sampler.stop"
     wait "$live_sampler_pid" 2>/dev/null ||
@@ -171,7 +170,7 @@ live_stop() {
     sleep 0.2
   done
   while read -r pid _; do [ "$pid" = '?' ] || kill "$pid" 2>/dev/null || true; done <"$live_out/leftover.txt"
-  [ -z "$live_sway_pid" ] || { kill "$live_sway_pid" 2>/dev/null || true; wait "$live_sway_pid" 2>/dev/null || true; }
+  sway_stop || hung=1
   mkdir -p "$live_out/logs"
   cp "$live_work"/*.log "$live_out/logs/" 2>/dev/null || true
   live_soak
@@ -179,6 +178,7 @@ live_stop() {
   if [ -s "$live_out/leftover.txt" ]; then sed 's/^/live: left after the session: /' "$live_out/leftover.txt" >&2; rc=1; fi
   rm -rf "$live_work"
   live_work=
+  [ -z "$hung" ] || { trap - EXIT; exit 3; }
   return $rc
 }
 live_end() {

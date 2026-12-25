@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Headless screenshot of the Clerse window: dev/scripts/tools/shot.sh <fixture> <out.png>
-# A private headless sway (lib/sway.sh) and grim: nothing touches the real desktop. No animation (CLERSE_NO_MOTION=1).
+# Headless screenshot of the Clerse window: dev/scripts/tools/shot.sh [--cpu | --gpu-i-am-here] <fixture> <out.png>
+# A private headless sway (lib/sway.sh) and grim, no animation (CLERSE_NO_MOTION=1). The two options: tools/perf.sh.
 # Env: SHOT_SCALE (1; 2 matches the 2x mockups), SHOT_W / SHOT_H (1600 x 1000 logical px),
 #      SHOT_BIN (${CARGO_TARGET_DIR:-.target}/debug/clerse), SHOT_ARGS (instead of "--fixture <fixture>"; --home: the live app),
 #      SHOT_WAIT seconds before the input (3), SHOT_AFTER seconds between the last input and the capture (2),
@@ -11,6 +11,8 @@
 #      FAKE_CLAUDE_FIXTURE (what the fake replays). Other variables do not reach the app: sway starts it.
 # Exit 1 and no <out.png> when a step is wrong or the typing does not end in time.
 set -euo pipefail
+mode=
+case ${1:-} in --cpu | --gpu-i-am-here) mode=$1; shift ;; esac
 fixture=${1:?usage: shot.sh <fixture> <out.png>}
 out=${2:?usage: shot.sh <fixture> <out.png>}
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -24,17 +26,17 @@ args=${SHOT_ARGS:---fixture $fixture}
 rm -f "$out"
 
 work=$(mktemp -d)
-sway_pid=
 source "$root/dev/scripts/lib/sway.sh"
 cleanup() {
-  [ -z "$sway_pid" ] || kill "$sway_pid" 2>/dev/null || true
-  [ -z "$sway_pid" ] || wait "$sway_pid" 2>/dev/null || true
+  local rc=$?
+  sway_stop "$rc" || rc=$?
   stop_daemon_at "$work/clerse.sock"
   rm -rf "$work"
+  exit "$rc"
 }
 trap cleanup EXIT
 
-sway_start "$work" $((win_w * scale)) $((win_h * scale)) "$scale" shot.sh || exit 1
+sway_start "$work" $((win_w * scale)) $((win_h * scale)) "$scale" shot.sh "$bin" "$mode" || exit
 source "$root/dev/scripts/lib/drive.sh"
 drive_init "$work"
 

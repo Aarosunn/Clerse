@@ -47,8 +47,7 @@ play() {
   esac >"$live_work/play.sh"
 }
 start() {
-  sway_start "$live_work" 1600 1000 1 live || return
-  live_sway_pid=$sway_pid
+  sway_start "$live_work" 1600 1000 1 live "$live_bin/clerse" || return
   live_start_daemon || return
   q settings.set '{"scope":"global","key":"live_memory_mb","value":0}' >/dev/null
   python3 "$lib/cut.py" "$live_work" & cut_pid=$!

@@ -21,6 +21,7 @@ shift 2
 [ $# -gt 0 ] || set -- idle reply restart window same dev
 source "$root/dev/scripts/lib/live.sh"
 export CLERSE_AGY_BIN=none
+gpu_known "$new/clerse" || { gpu_refuse "$new/clerse draws with new code; put over the running build it would draw on that one's chip"; exit 3; }
 failed=0
 bad() { echo "FAIL $case: $*"; failed=1; return 1; }
 
@@ -32,8 +33,7 @@ version() { q daemon.version '{}' | jq -r .version; }
 version_is() { [ "$(version)" = "$1" ]; }
 daemons() { local p; for p in $(pgrep -u "$(id -u)" -x clerse-daemon); do tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -qx "CLERSE_SOCKET=$CLERSE_SOCKET" && echo "$p"; done; }
 start() {
-  sway_start "$live_work" 1600 1000 1 live || return
-  live_sway_pid=$sway_pid
+  sway_start "$live_work" 1600 1000 1 live "$live_bin/clerse" || return
   LIVE_ARGS=$live_work/project live_launch_ui || return
   live_frames & live_frames_pid=$!
   until_ok 10 live_canvas_ready || return
@@ -113,8 +113,7 @@ db.execute(f"INSERT INTO projects ({','.join(vals)}) VALUES ({','.join('?' * len
 db.commit(); db.close()
 PY
   local sum; sum=$(sqlite3 "$db" .dump | sha256sum)
-  sway_start "$live_work" 1600 1000 1 live || return
-  live_sway_pid=$sway_pid
+  sway_start "$live_work" 1600 1000 1 live "$live_bin/clerse" || return
   LIVE_ARGS=$live_work/project live_launch_ui || return
   live_frames & live_frames_pid=$!
   wait_for canvas-no-daemon 8 || bad "nothing is said" || return

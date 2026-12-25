@@ -90,7 +90,7 @@ a_session() {
   local g=$1 main_out=$live_out kv id
   pointer_live=
   unset POINTER POINTER_PID
-  live_sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid= live_frames_pid=
+  sway_pid= live_daemon_pid= live_ui_pid= live_sampler_pid= live_frames_pid=
   live_init "$main_out/sess-$g" || exit 1
   A_RESULTS_DIR=$main_out/a-results
   mkdir -p "$A_RESULTS_DIR"
