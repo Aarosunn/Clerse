@@ -29,6 +29,9 @@ const GATHER: &str = "
     CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS shown_plans(node_id INTEGER PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS shown_calls(node_id INTEGER, tool_call_id TEXT);
+    CREATE TEMP VIEW IF NOT EXISTS erased_chats(id) AS
+        SELECT CAST(substr(scope, length('node:') + 1) AS INTEGER) FROM settings
+        WHERE key = 'erased';
     DELETE FROM purge;
     DELETE FROM shown_plans;
     DELETE FROM shown_calls;";
@@ -122,7 +125,7 @@ const ERASE_AGENTS: &str = "UPDATE agents
 const FORGET_SESSIONS: &str = "WITH RECURSIVE loose(head, id) AS (
         SELECT head.id, attempt.id
         FROM nodes head JOIN nodes attempt ON COALESCE(attempt.resend_of, attempt.id) = head.id
-        WHERE head.made_from IN purge AND head.id NOT IN purge
+        WHERE head.made_from IN purge AND head.id NOT IN purge AND head.id NOT IN erased_chats
         UNION SELECT loose.head, n.id FROM loose JOIN nodes n ON n.parent_id = loose.id),
     goes_on_by_itself(head) AS (
         SELECT loose.head FROM loose JOIN nodes n ON n.id = loose.id
@@ -132,10 +135,8 @@ const FORGET_SESSIONS: &str = "WITH RECURSIVE loose(head, id) AS (
       AND id NOT IN (SELECT n.made_from FROM loose JOIN nodes n ON n.id = loose.head
                      WHERE loose.head NOT IN goes_on_by_itself)";
 
-const LET_GO_OF_WHERE_IT_CAME_FROM: &str = "UPDATE nodes SET made_from = NULL
-    WHERE id IN purge
-      AND NOT EXISTS (SELECT 1 FROM nodes loose
-                      WHERE loose.made_from IN purge AND loose.id NOT IN purge)";
+const MARK_ERASED: &str = "INSERT INTO settings (scope, key, value_json)
+    VALUES ('node:' || ?1, 'erased', 'true')";
 
 fn ids(tx: &Connection, sql: &str) -> DbResult<Vec<i64>> {
     tx.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
@@ -198,8 +199,13 @@ fn keep_shown_plans(tx: &Connection) -> DbResult<()> {
         JOIN nodes n ON n.id = COALESCE(v.item_json ->> '$.node_id', v.node_id)
         WHERE v.deleted_at IS NULL AND v.item_json ->> '$.kind' = 'progress' AND n.id NOT IN purge
           AND v.project_id IN (SELECT project_id FROM nodes WHERE id IN purge)";
+    let erased = ids(tx, "SELECT id FROM erased_chats")?;
     for card in ids(tx, progress_cards)? {
-        let chat = messages_of_chat(tx, chat_of(tx, card)?)?;
+        let head = chat_of(tx, card)?;
+        if erased.contains(&head) {
+            continue;
+        }
+        let chat = messages_of_chat(tx, head)?;
         for newest in newest_while_card_is_seen(&chat, card) {
             if let Some((owner, ..)) = plan_at(tx, newest, None)? {
                 tx.execute("INSERT OR IGNORE INTO shown_plans VALUES (?1)", [owner])?;
@@ -327,8 +333,8 @@ impl Store {
         let asides = erase_asides(&tx)?;
         tx.execute(ERASE_AGENTS, [])?;
         tx.execute(FORGET_SESSIONS, [])?;
-        tx.execute(LET_GO_OF_WHERE_IT_CAME_FROM, [])?;
         delete_beside_messages(&tx, None)?;
+        tx.execute(MARK_ERASED, [head])?;
         tx.commit()?;
         self.forget_unsaved(&nodes, &asides);
         empty_log(&db)?;
