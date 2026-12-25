@@ -230,8 +230,9 @@ Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
   second aside) frees the room its frames were made in (layout tree, the list of elements, the lists of the frame before), and tells the app.
 - `src/platform/blade/blade_renderer.rs` (`PathPictures`), `src/quiet.rs` (`wait_for_still`), `src/platform.rs`
   (`free_drawing_room`): the two intermediate pictures of paths, 20 bytes for each pixel of the window (32 MB at 1600 x 1000), are
-  made by the first frame with a path and go 5 to 10 s after the last frame. 0.2.2 keeps them as long as the window. The price:
-  the first frame after such a rest makes them anew. A window with a moving mark keeps them. Not on macOS and Windows.
+  made by the first frame with a path and go 2 s after the last frame. 0.2.2 keeps them as long as the window. The price:
+  the first frame after such a rest makes them anew (the canvas draws itself every 15 s for the ages of its chats). A window
+  with a moving mark keeps them. Not on macOS and Windows.
 - `src/window.rs` (`untouched_for`, `animate_after_input`), `src/layer.rs` (`live_waits`): a live painter can come to rest in a
   window that nobody touches, and is run again at the next input. The mark of an empty chat does, after a minute: until then it
   has the whole window presented in every frame, and the pictures above kept.
