@@ -1673,7 +1673,7 @@ impl Model {
                     self.status.clear();
                 }
             }
-            Event::ContextUsage { .. } => {}
+            Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
             }

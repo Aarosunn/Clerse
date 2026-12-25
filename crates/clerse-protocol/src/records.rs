@@ -30,6 +30,8 @@ pub type AgentId = i64;
 
 pub type ShellId = i64;
 
+pub type SavedPromptId = i64;
+
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
 pub const PROTOCOL: u32 = 3;
@@ -454,6 +456,20 @@ pub struct Attachment {
     #[serde(flatten)]
     pub attachment: AttachmentRef,
     pub data: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct SavedPrompt {
+    pub id: SavedPromptId,
+    pub node_id: NodeId,
+    pub position: u32,
+    /// Counts the edits of `text` and `attachments`: `inbox.update` names it.
+    pub version: u32,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRef>,
+    pub created_at: i64,
+    pub updated_at: i64,
 }
 
 /// A side question ("btw") and its answer (ADR 0007): no DAG node, never in `node.list`.

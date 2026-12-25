@@ -166,7 +166,8 @@ impl Model {
             | Event::ContextUsage { .. }
             | Event::UsageUpdated { .. }
             | Event::ProjectActivity { .. }
-            | Event::ChatCommandsUpdated { .. } => Some(vec![]),
+            | Event::ChatCommandsUpdated { .. }
+            | Event::SavedPromptsUpdated { .. } => Some(vec![]),
             Event::NodeDeleted { .. }
             | Event::ChatCleared { .. }
             | Event::ViewUpdated { .. }

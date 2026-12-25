@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::ops::RangeInclusive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::time::timeout;
 
 fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -629,13 +631,26 @@ async fn codex_asks_about_a_start_and_the_card_says_what_starts() {
         assert!(says.contains(part), "{says}");
     }
     let mut mcp = Mcp::serve(&agent_server(&chat.sent("thread/start")[0])).await;
-    let early = mcp.spawn(&input).await.unwrap_err();
-    assert!(early.contains("no running reply"), "{early}");
+    let mut call = std::pin::pin!(mcp.spawn(&input));
+    let early = timeout(Duration::from_secs(1), &mut call).await;
+    assert!(early.is_err(), "the user has not said yes: {early:?}");
     chat.answer(asked.request_id, "allow").await;
-    let command = chat.c.control_request().await;
-    let id = mcp.spawn(&input).await.unwrap();
-    assert_eq!(spawned::ended(&mut chat.c, id).await.account_id, Some(1));
-    chat.answer(command.request_id, "allow").await;
+    let id = call.await.unwrap();
+    let (mut command, mut agent) = (None, None);
+    while command.is_none() || agent.is_none() {
+        let either = |e: &Event| match e {
+            Event::ControlRequest(_) => true,
+            Event::AgentUpdated { agent } => agent.id == id && agent.status != AgentStatus::Running,
+            _ => false,
+        };
+        match chat.c.wait_event(either).await {
+            Event::ControlRequest(asked) => command = Some(asked.request_id),
+            Event::AgentUpdated { agent: ended } => agent = Some(ended),
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!(agent.unwrap().account_id, Some(1));
+    chat.answer(command.unwrap(), "allow").await;
     chat.c.finished(reply).await;
 }
 

@@ -315,6 +315,10 @@ impl Session for ClaudeSession {
         self.talk.report_due()
     }
 
+    fn owes_turn(&self) -> bool {
+        self.talk.owes_turn()
+    }
+
     fn has_exited(&mut self) -> bool {
         self.live.exited()
     }

@@ -8,7 +8,9 @@ use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
 use crate::drivers::script;
 use crate::execution::start::{own_place, start_own_turn};
 use crate::features::accounts::Cli;
+use crate::features::chat::{ChatPatch, update_chat};
 use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
+use clerse_protocol::{Author, ItemState};
 use clerse_protocol::{PermissionOutcome, ToolKind};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -1269,6 +1271,40 @@ async fn what_a_failed_turn_left_running_is_ended_or_stays_a_shell() {
 }
 
 #[tokio::test]
+async fn a_failed_turn_of_an_archived_chat_keeps_no_process() {
+    let (_dir, app, mut turn) = new_turn();
+    let archive = ChatPatch {
+        title: None,
+        tab_named: None,
+        description: None,
+        by: Author::Owner,
+        collection: None,
+        state: Some(ItemState::Archived),
+        off_canvas: None,
+    };
+    update_chat(&app, turn.chat_root, archive).unwrap();
+    let (session, script) = script::session(1);
+    let unknown = BackgroundLine::Told { task: "b1".into() };
+    let idle = Some(parked(&turn, session.leaving(unknown, false)));
+    let failed = End::Failed {
+        reason: EndReason::CliError,
+        api_status: None,
+        message: "no".into(),
+    };
+    script.says.send(ended(failed)).unwrap();
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(turn.node.status, NodeStatus::Error);
+    assert_eq!(app.live.list().len(), 0);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while script.open() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("its session is dropped");
+}
+
+#[tokio::test]
 async fn the_shell_of_a_subagent_shows_its_command() {
     let (_dir, app, mut turn) = new_turn();
     turn.handle(DriverEvent::ToolStart(ToolStart {
@@ -1373,7 +1409,7 @@ async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
     assert!(!asked(), "nothing was sent");
     let sent = app
         .store
-        .send_draft(draft.id, |n| n.status = NodeStatus::Done, text(), &[]);
+        .send_draft(draft.id, |n| n.status = NodeStatus::Done, text(), &[], &[]);
     assert!(sent.unwrap().is_some());
     assert!(asked(), "a draft");
     turn.handle(DriverEvent::Text("yes".into()));

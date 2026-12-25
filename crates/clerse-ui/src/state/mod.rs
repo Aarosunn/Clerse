@@ -943,7 +943,7 @@ mod notes;
 mod outputs;
 mod picked_mode;
 mod send;
-pub(crate) use send::inherited_options;
+pub(crate) use send::{Answered, inherited_options};
 pub mod shells;
 pub mod side_windows;
 mod start;

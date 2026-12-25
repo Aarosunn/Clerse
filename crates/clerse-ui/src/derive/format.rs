@@ -31,11 +31,7 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
     let Some(family) = rest.split('-').find(is_word) else {
         return raw.to_string();
     };
-    let digits: Vec<&str> = rest
-        .split('-')
-        .filter(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
-        .take(2)
-        .collect();
+    let digits = version_parts(rest);
     if digits.is_empty()
         && let Some(name) = listed(family)
     {
@@ -46,6 +42,20 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
         name = format!("{name} {}", digits.join("."));
     }
     name
+}
+
+fn version_parts(rest: &str) -> Vec<&str> {
+    rest.split('-')
+        .filter(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+        .take(2)
+        .collect()
+}
+
+pub fn claude_version(id: &str) -> Option<(u8, u8)> {
+    let rest = id.split('[').next()?.strip_prefix("claude-")?;
+    let mut parts = version_parts(rest).into_iter().map(str::parse);
+    let major = parts.next()?.ok()?;
+    Some((major, parts.next().unwrap_or(Ok(0)).ok()?))
 }
 
 pub fn with_account(accounts: &[Account], account: AccountId, name: String) -> String {
