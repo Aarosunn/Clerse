@@ -25,6 +25,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let names: Vec<&str> = module.entry_points.iter().map(|e| &*e.name).collect();
     let out = env::var("OUT_DIR")?;
     fs::write(Path::new(&out).join("shaders.spv"), bytes)?;
-    fs::write(Path::new(&out).join("entry_points.rs"), format!("&{names:?}"))?;
+    fs::write(
+        Path::new(&out).join("entry_points.rs"),
+        format!("&{names:?}"),
+    )?;
     Ok(())
 }

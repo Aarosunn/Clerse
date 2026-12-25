@@ -26,7 +26,9 @@ NUMBERS
 | Motion clock, `hold_motion`, marks, draw counters, test helpers | ported |
 | Scroll handle: ends, `exact_height_of_item`, `set_room_above`, whole device pixels | ported |
 | Keys before a keymap | ported; 0.3.0 still ends the app there |
-| The GPU opened on a thread, shaders compiled beside the first frame, window opaque from the start | not ported, see start-up |
+| The GPU opened on a thread | not ported: wgpu needs the window first, and all before it takes 3 ms |
+| Shaders compiled beside the first frame | differently: compiled to SPIR-V when the app is built, eight pipelines on threads |
+| Window opaque from the start | ported |
 | `Triangles`, `Path::of_triangles`, `path_pictures`, path vertices, path textures, `drawn_area` | gone: outlines are filled on the GPU, no triangles |
 | Pinch, files from the clipboard, `ExternalPaths`, file drag that leaves | 0.3.0 has it |
 | Ellipsis in a flex row, icu line ends | 0.3.0 cuts at the right width; our rule for line ends is put back |
@@ -37,10 +39,33 @@ NUMBERS
 
 ## New in this copy
 
-See "Only here" in the `CLERSE.md` of the copy: Vulkan tried alone, boxes not cut in five, line heights with their fraction.
+See "Only here" in the `CLERSE.md` of the copy: Vulkan tried alone, shaders compiled at build time, fewer command buffers in
+`wgpu-hal`, boxes not cut in five, line heights with their fraction, hover that follows the pointer only.
 In the app: grey letters (`main.rs`), because 0.3.0 takes the desktop's word and drew coloured edges.
 
-FAILS
+## What fails
+
+All tests of `clerse-theme` and `clerse-ui` on 616824f1: 2299 run, 2292 pass, 7 fail. Two of the seven are settled in 30f90a89
+(see "Changed tests"). The other five need a decision, none was skipped or loosened:
+
+- `clerse-theme mark::tests::the_triangles_of_a_moving_body_fill_it_and_the_idle_ones_last`: what it checks is gone, 0.3.0 has no
+  triangles. The body of the test is a panic that says so, since the code it called no longer exists.
+- `app::memory::tests::shaped_lines_are_forgotten`: watches cosmic-text's cache of words, which 0.3.0 leaves switched off.
+- `layers_tests::dropping_an_image_draws_the_window_again_from_its_layers`: wants a third draw. 0.3.0 keeps the picture until no
+  frame shows it, so none is needed.
+- `workbench::tests::unsent::a_window_that_would_lose_its_text_says_so_before_it_closes` and
+  `workbench::tests::notes::the_last_words_in_a_note_are_there_in_the_next_app`: the scheduler of 0.3.0's tests stops when another
+  thread wakes a task, and our `Keeper` writes on a thread. Only in tests. `cx.executor().allow_parking()` would allow it, but it
+  also allows tests to wait for real time.
+
+## Changed tests
+
+- `zoom_places.rs`: `MEAN_OF_ROUNDING_AT_REST` is gone. It took back that 0.2.2 rounds letters down at rest; 0.3.0 rounds to the
+  nearest pixel. The limits are the same.
+- `the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it`: looks for the label of the lone tab in its second round. 0.2.2 never
+  forgot the names of earlier frames, so the test found a tab that was no longer drawn.
+- `the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110`: the box has a parent, as in the app. 0.3.0 stretches the root of a
+  window to the window.
 
 ## Stand-ins
 

@@ -23,7 +23,8 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
   the system's fonts are read on a thread; `forget_shaped`.
 - `gpui_renderer_wgpu/src/shaders*.wgsl`: `pattern_dots`; letters scaled in a zoom (`sprite_shade`, `tile_sample_range`), marked by
   `SpriteAnimationId::LETTER`.
-- `gpui_platform_linux/src/linux/wayland/client.rs`: keys and modifiers before a keymap are ignored.
+- `gpui_platform_linux/src/linux/wayland/{client,window}.rs`: keys and modifiers before a keymap are ignored; a window begins
+  opaque with server decorations.
 
 ## Only here
 

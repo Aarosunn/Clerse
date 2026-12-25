@@ -591,7 +591,8 @@ impl WaylandWindowState {
                     width: DevicePixels(f32::from(bounds.size.width) as i32),
                     height: DevicePixels(f32::from(bounds.size.height) as i32),
                 },
-                transparent: true,
+                // `Window::new` asks for this right after; a change builds pipelines and swapchain again.
+                transparent: false,
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
                 preferred_present_mode: Some(wgpu::PresentMode::Mailbox),
             };
@@ -631,7 +632,7 @@ impl WaylandWindowState {
             bounds,
             scale: 1.0,
             input_handler: None,
-            decorations: WindowDecorations::Client,
+            decorations: WindowDecorations::Server,
             background_appearance: WindowBackgroundAppearance::Opaque,
             fullscreen: false,
             maximized: false,
