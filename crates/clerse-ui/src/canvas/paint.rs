@@ -803,9 +803,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     });
     let sections: Vec<_> = sections.collect();
     let (tiled, loose) = (wins(tiled), wins(loose));
-    let mark = mark
-        .filter(|(_, o)| *o > 0.)
-        .map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
+    let mark = mark.map(|(r, o)| at(r).opacity(o).child(ui::landing_box()));
     let hand = hand.map(|h| in_hand(h, camera.zoom, windows, &mut views));
     let world = div()
         .absolute()

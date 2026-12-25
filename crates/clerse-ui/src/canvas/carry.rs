@@ -324,12 +324,16 @@ impl Carry {
         }
     }
 
-    pub fn becomes(&mut self, wide: f32) {
-        if let Some(l) = &mut self.landing {
-            l.from.scale *= self.wide / wide.max(1.);
-            l.end = End::Stands;
+    pub fn becomes(&mut self, size: (f32, f32)) {
+        if self.mini {
+            if let Some(l) = &mut self.landing {
+                l.from.scale *= self.wide / size.0.max(1.);
+                l.from.size = size;
+                l.end = End::Stands;
+            }
+            self.mini = false;
         }
-        (self.mini, self.wide) = (false, wide);
+        self.wide = size.0;
     }
 
     pub fn pose(&self, now: f64) -> Pose {
@@ -493,6 +497,20 @@ mod tests {
 
     #[test]
     fn a_place_on_the_open_canvas_is_followed_without_lag_after_the_glide() {
+        let mut c = Carry::new(HOME, HOME.w, (100., 20.), true, false, false, 0.);
+        c.over((0., 0.), Place::Free, r(0., 0., 420., 300.), 100.);
+        c.step(170.);
+        assert!(c.box_opacity(200.) > 0.);
+        c.over((50., 0.), Place::Free, r(50., 0., 420., 300.), 200.);
+        c.step(200.);
+        assert!(c.box_at(200.).x > 50., "still on its way");
+        c.over((90., 0.), Place::Free, r(90., 0., 420., 300.), 600.);
+        c.step(600.);
+        assert_eq!(c.box_at(600.).x, 90.);
+    }
+
+    #[test]
+    fn a_moving_docking_place_is_followed_without_lag_after_the_glide() {
         let mut c = carry(false);
         c.over((0., 0.), A, r(0., 0., 420., 300.), 100.);
         c.step(170.);
@@ -670,9 +688,29 @@ mod tests {
         let a = r(605., 122., 1200., 900.);
         c.let_go(A, a, 300.);
         let was = c.pose(300.).scale * 600.;
-        c.becomes(1200.);
+        c.becomes((1200., 900.));
         assert!((c.pose(300.).scale * 1200. - was).abs() < 0.01);
+        assert_eq!(c.pose(300.).size, (1200., 900.));
+        assert_eq!(c.pose(430.).size, (1200., 900.));
         assert_eq!(c.pose(560.).scale, 1.);
+    }
+
+    #[test]
+    fn a_lifted_card_that_becomes_itself_keeps_its_scale_and_size() {
+        let tile = r(1000., 100., 300., 200.);
+        let mut c = Carry::new(tile, tile.w, (50., 20.), false, false, false, 0.);
+        let free = r(400., 500., 420., 300.);
+        c.over((450., 520.), Place::Free, free, 200.);
+        c.step(270.);
+        c.let_go(Place::Free, free, 350.);
+        let before = c.pose(350.);
+        assert!(before.scale > HELD_SCALE && before.scale < 1.);
+        assert!(before.size.0 > 300. && before.size.0 < 420.);
+        c.becomes((420., 300.));
+        let after = c.pose(350.);
+        assert_eq!((after.scale, after.size), (before.scale, before.size));
+        assert_eq!(c.pose(610.).size, (420., 300.));
+        assert_eq!(c.pose(610.).scale, 1.);
     }
 
     #[test]

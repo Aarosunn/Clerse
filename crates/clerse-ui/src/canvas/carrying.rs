@@ -548,17 +548,6 @@ impl Workbench {
         match place {
             Some((to, rect)) => {
                 let lifted = standing(&self.scene, c.chat, c.real()).map_or(rect, |(r, _)| r);
-                let lifted = match (c.held, c.carried.as_ref()) {
-                    (Held::Card(_), Some(on)) if c.small.is_none() => {
-                        let size = on.pose(now).size;
-                        Rect {
-                            w: size.0,
-                            h: size.1,
-                            ..lifted
-                        }
-                    }
-                    _ => lifted,
-                };
                 c.let_go_at = lifted;
                 if put_down(l, &self.scene, c, to, rect, &mut self.arriving) {
                     if let (Held::Card(v), Place::In(_, Target::Symbol(_))) = (c.held, to)
@@ -742,8 +731,12 @@ impl Workbench {
             && (c.carried.as_ref()).is_some_and(|on| on.goes_in() || s.lifted && on.goes_home())
             && let Some((r, _)) = &home
         {
-            c.carried.as_mut()?.becomes(r.w);
-            (c.small, c.let_go_at, c.drawn_scale) = (None, *r, 1.);
+            let was_mini = !s.lifted;
+            c.carried.as_mut()?.becomes((r.w, r.h));
+            (c.small, c.let_go_at) = (None, *r);
+            if was_mini {
+                c.drawn_scale = 1.;
+            }
         }
         if c.small.is_none() && home.is_none() {
             self.drop_carry(cx);
@@ -816,18 +809,21 @@ impl Workbench {
         let glide = section
             .and_then(|s| shown.eased.get(&s))
             .filter(|_| landing);
+        let card = matches!(c.held, Held::Card(_));
         let tile = match glide {
-            Some(&e) => lerp(c.let_go_at, rect, e),
-            None if matches!(c.held, Held::Card(_)) => Rect {
+            _ if card => Rect {
                 w: pose.size.0,
                 h: pose.size.1,
                 ..rect
             },
+            Some(&e) => lerp(c.let_go_at, rect, e),
             None => rect,
         };
         let windows = (wins.iter())
             .filter_map(|id| {
-                let shown = shown.rects.iter().find(|(w, _)| landing && w == id);
+                let shown = (!card)
+                    .then(|| shown.rects.iter().find(|(w, _)| landing && w == id))
+                    .flatten();
                 let end = self.scene.windows.iter().find(|w| w.id == *id)?.rect;
                 Some((*id, in_tile(shown.map(|(_, r)| *r), end, rect, tile)))
             })
@@ -1231,13 +1227,7 @@ fn float_card(l: &mut Live, view: ViewId, chat: NodeId, rect: Rect) -> bool {
     let calls = place::put(&mut l.model, view, Some(rect), chat, &label);
     let moved = !calls.is_empty();
     if moved {
-        if let Some(v) = l.model.views.iter_mut().find(|v| v.id == view) {
-            v.place = Some(place::place_of(rect));
-            if !loose {
-                v.linked_id = None;
-            }
-            l.model.views_rev += 1;
-        }
+        l.model.show_views(&calls);
         l.ui.card_max.take_if(|v| *v == view);
         if !loose {
             l.model.status = format!("View {name} pulled out of the section: it floats (u undoes)");
