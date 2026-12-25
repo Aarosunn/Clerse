@@ -373,6 +373,7 @@ impl Model {
                 self.first_mode_moves();
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
+            Call::ChatClear { node_id } => self.returned.push((*node_id, "/clear".into())),
             Call::FolderGet { project_id, driver } => self.drop_folder_ask(*project_id, *driver),
             Call::FolderAnswer {
                 project_id, driver, ..
@@ -766,8 +767,12 @@ impl Model {
                 }
                 return vec![];
             }
-            Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
-                self.clear_busy = true;
+            Err(e)
+                if e.code == ErrorCode::Busy
+                    && let Call::ChatClear { node_id } = call =>
+            {
+                self.clear_busy = Some(*node_id);
+                self.on_send_failed(call);
                 return vec![];
             }
             Err(e)

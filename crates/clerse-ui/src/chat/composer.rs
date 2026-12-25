@@ -6,7 +6,7 @@ use clerse_protocol::{
 use clerse_theme::components::ComposerHit;
 use futures::channel::mpsc;
 use futures::{SinkExt, StreamExt};
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{App, Context, KeyDownEvent, Window};
 
 use super::attach;
 use super::live::Live;
@@ -223,22 +223,20 @@ impl Workbench {
         (rev, rows)
     }
 
+    fn slash_sees_box(&mut self, cx: &App) {
+        let input = self.input.read(cx);
+        let (text, caret) = (input.text().to_string(), input.caret());
+        let (rev, rows) = self.ensure_slash_rows();
+        self.slash.update(&text, caret, &rows, rev);
+    }
+
     pub(crate) fn slash_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.slash.version();
-        let (focused, text, caret) = {
-            let input = self.input.read(cx);
-            let focused = input.focus.is_focused(window);
-            if !focused || self.composer_now().is_none() {
-                (false, String::new(), 0)
-            } else {
-                (true, input.text().to_string(), input.caret())
-            }
-        };
-        if !focused {
+        let focused = self.input.read(cx).focus.is_focused(window);
+        if !focused || self.composer_now().is_none() {
             self.slash.blur();
         } else {
-            let (rev, rows) = self.ensure_slash_rows();
-            self.slash.update(&text, caret, &rows, rev);
+            self.slash_sees_box(cx);
         }
         self.ask_files_soon(cx);
         if self.slash.kind() == Some(slash::Kind::Slash)
@@ -386,10 +384,16 @@ impl Workbench {
     }
 
     pub(crate) fn say_clear_refused(&mut self, cx: &mut Context<Self>) {
-        if self.live_mut().is_some_and(|l| l.model.take_clear_busy()) {
+        let Some(node) = self.live_mut().and_then(|l| l.model.take_clear_busy()) else {
+            return;
+        };
+        self.take_returned(cx);
+        let line = self.live_ref().and_then(|l| l.model.own_line(node));
+        if line.is_some_and(|l| self.composer_win == Some(l.head as WinId)) {
+            self.slash_sees_box(cx);
             self.slash.say(slash::CLEAR_BUSY.into());
-            self.sync(cx);
         }
+        self.sync(cx);
     }
 
     pub(crate) fn close_after_clear(&mut self, cx: &mut Context<Self>) {

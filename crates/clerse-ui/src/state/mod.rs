@@ -364,7 +364,7 @@ pub struct Model {
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
     pub(crate) set_aside: Vec<unsent::Unsent>,
     pub(crate) card_replaced: bool,
-    pub clear_busy: bool,
+    pub clear_busy: Option<NodeId>,
     cleared: Vec<NodeId>,
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<String>,
@@ -520,7 +520,7 @@ impl Model {
             lost_answers: HashMap::new(),
             set_aside: vec![],
             card_replaced: false,
-            clear_busy: false,
+            clear_busy: None,
             cleared: vec![],
             again: vec![],
             lost_clicks: vec![],
@@ -685,8 +685,8 @@ impl Model {
         std::mem::take(&mut self.cleared)
     }
 
-    pub fn take_clear_busy(&mut self) -> bool {
-        std::mem::take(&mut self.clear_busy)
+    pub fn take_clear_busy(&mut self) -> Option<NodeId> {
+        self.clear_busy.take()
     }
 
     fn remember_mode(
