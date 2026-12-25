@@ -244,7 +244,7 @@ async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alon
 pub(crate) async fn until(limit: Duration, what: &str, ready: impl Fn() -> bool) {
     tokio::time::timeout(limit, async {
         while !ready() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
         }
     })
     .await
