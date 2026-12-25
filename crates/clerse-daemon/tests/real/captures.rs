@@ -681,7 +681,7 @@ if [ -f "$state" ]; then
   step=$((step + 1))
 fi
 printf '%s\n' "$step" >"$state"
-IFS= read -r _ || true
+IFS= read -r _
 key=$(pwd | LC_ALL=C tr -c 'A-Za-z0-9\n' '-')
 tdir="$CLAUDE_CONFIG_DIR/projects/$key"
 mkdir -p "$tdir"
