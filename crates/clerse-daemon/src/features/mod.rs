@@ -17,6 +17,7 @@ pub(crate) mod models;
 pub(crate) mod plan;
 pub(crate) mod projects;
 pub(crate) mod reports;
+pub(crate) mod saved_prompts;
 pub(crate) mod shells;
 pub(crate) mod spawned;
 pub(crate) mod transcripts;

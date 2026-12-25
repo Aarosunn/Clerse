@@ -25,7 +25,9 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-const LINE_WAIT: Duration = Duration::from_secs(2);
+const REPLY_WAIT: Duration = Duration::from_secs(2);
+const LINE_WAIT: Duration = Duration::from_secs(30);
+const NOT_MADE: &str = "no running reply of this chat made this call: nothing was started";
 const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own settings.";
@@ -83,6 +85,7 @@ impl Calls {
             cards: HashMap::new(),
             told: HashSet::new(),
         });
+        self.changed.notify_waiters();
     }
 
     pub(crate) fn made(&self, id: &str, input: &Value) {
@@ -138,28 +141,36 @@ impl Calls {
 
     pub(crate) fn over(&self) {
         *self.now() = None;
+        self.changed.notify_waiters();
     }
 
     async fn take(&self, input: &Value) -> Result<Made, &'static str> {
+        let called = Instant::now();
+        let reply = self.seen_by(called + REPLY_WAIT, || self.reply()).await;
+        let reply = reply.ok_or(NOT_MADE)?;
+        let made = self.seen_by(called + LINE_WAIT, || self.find(reply, input));
+        made.await.unwrap_or(Err(NOT_MADE))
+    }
+
+    async fn seen_by<T>(&self, deadline: Instant, look: impl Fn() -> Option<T>) -> Option<T> {
         let found = async {
             loop {
                 let mut changed = std::pin::pin!(self.changed.notified());
                 changed.as_mut().enable();
-                if let Some(made) = self.find(input) {
-                    return made;
+                if let Some(found) = look() {
+                    return found;
                 }
                 changed.await;
             }
         };
-        let found = tokio::time::timeout(LINE_WAIT, found).await;
-        found.unwrap_or(Err(
-            "no running reply of this chat made this call: nothing was started",
-        ))
+        tokio::time::timeout_at(deadline, found).await.ok()
     }
 
-    fn find(&self, input: &Value) -> Option<Result<Made, &'static str>> {
+    fn find(&self, reply: NodeId, input: &Value) -> Option<Result<Made, &'static str>> {
         let mut now = self.now();
-        let now = now.as_mut()?;
+        let Some(now) = now.as_mut().filter(|now| now.reply == reply) else {
+            return Some(Err(NOT_MADE));
+        };
         let task = input["task"].as_str()?;
         let free = |(id, made): &(String, Value)| {
             let card = now.cards.get(id);
@@ -647,6 +658,63 @@ mod tests {
         calls.made("d", &input("fourth"));
         calls.over();
         assert!(calls.take(&count).await.is_err(), "the reply is over");
+    }
+
+    async fn pass(secs: u64) {
+        for _ in 0..secs {
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+    }
+
+    async fn taken_while(calls: &Calls, then: impl Future<Output = ()>) -> (Option<String>, u64) {
+        let count = json!({"task": "count"});
+        let since = Instant::now();
+        let take = async {
+            let made = calls.take(&count).await;
+            (made.ok().map(|made| made.call), since.elapsed().as_secs())
+        };
+        tokio::join!(take, then).0
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_waits_for_a_line_that_comes_late() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let late = async {
+            pass(5).await;
+            calls.made("a", &json!({"name": "n", "task": "count"}));
+        };
+        assert_eq!(taken_while(&calls, late).await, (Some("a".into()), 5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_whose_line_never_comes_is_refused_after_30_seconds() {
+        for begins_after in [0, 1] {
+            let calls = Calls::default();
+            let begins = async {
+                pass(begins_after).await;
+                calls.begin(7, &setup());
+            };
+            let taken = taken_while(&calls, begins).await;
+            assert_eq!(taken, (None, 30), "{begins_after}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_call_is_refused_when_its_reply_ends() {
+        for next_begins in [false, true] {
+            let calls = Calls::default();
+            calls.begin(7, &setup());
+            let ends = async {
+                pass(5).await;
+                calls.over();
+                if next_begins {
+                    calls.begin(8, &setup());
+                    calls.made("b", &json!({"name": "n", "task": "count"}));
+                }
+            };
+            assert_eq!(taken_while(&calls, ends).await, (None, 5), "{next_begins}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -758,7 +758,7 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 8] = [
+const STORED_ELSEWHERE: [(&str, &str); 9] = [
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
@@ -767,6 +767,7 @@ const STORED_ELSEWHERE: [(&str, &str); 8] = [
     ("", "input"),
     ("", "content"),
     ("", "files"),
+    ("", "prompts"),
 ];
 
 #[cfg(test)]

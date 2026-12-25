@@ -363,6 +363,12 @@ impl Model {
                 | Call::TurnCancel { .. }
                 | Call::EventsSubscribe { .. }
                 | Call::InboxList { .. }
+                | Call::InboxListSaved { .. }
+                | Call::InboxSave { .. }
+                | Call::InboxUpdate { .. }
+                | Call::InboxMove { .. }
+                | Call::InboxDelete { .. }
+                | Call::InboxRestore { .. }
                 | Call::AllowRuleList { .. }
                 | Call::AllowRuleDelete { .. }
                 | Call::AllowRuleRestore { .. }

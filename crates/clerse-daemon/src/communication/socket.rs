@@ -5,7 +5,7 @@ use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
     accounts, agents, chat, clear, collections, commands, context, describe, files, folder, mode,
-    projects, shells, usage,
+    projects, saved_prompts, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -288,6 +288,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::PlanGet { .. }
         | Call::EventsSubscribe { .. }
         | Call::InboxList { .. }
+        | Call::InboxListSaved { .. }
         | Call::AllowRuleList {}
         | Call::FolderGet { .. }
         | Call::FolderList {}
@@ -320,7 +321,12 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ViewCreate { .. }
         | Call::ViewUpdate { .. }
         | Call::ViewDelete { .. }
-        | Call::ViewRestore { .. } => true,
+        | Call::ViewRestore { .. }
+        | Call::InboxSave { .. }
+        | Call::InboxUpdate { .. }
+        | Call::InboxMove { .. }
+        | Call::InboxDelete { .. }
+        | Call::InboxRestore { .. } => true,
         Call::NodeDelete { .. }
         | Call::NodeRestore { .. }
         | Call::BranchCreate { .. }
@@ -1217,6 +1223,37 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             to_value(app.perms.pending())
         }
         Call::InboxList {} => to_value(permissions::inbox(app)),
+        Call::InboxListSaved { project_id } => {
+            project_exists(project_id)?;
+            to_value(saved_prompts::list(app, project_id)?)
+        }
+        Call::InboxSave {
+            node_id,
+            text,
+            attachments,
+        } => to_value(saved_prompts::save(app, node_id, &text, attachments)?),
+        Call::InboxUpdate {
+            saved_prompt_id,
+            version,
+            text,
+            attachments,
+        } => to_value(saved_prompts::update(
+            app,
+            saved_prompt_id,
+            version,
+            text,
+            attachments,
+        )?),
+        Call::InboxMove {
+            saved_prompt_id,
+            to,
+        } => to_value(saved_prompts::move_to(app, saved_prompt_id, to)?),
+        Call::InboxDelete { saved_prompt_id } => {
+            to_value(saved_prompts::delete(app, saved_prompt_id)?)
+        }
+        Call::InboxRestore { saved_prompt_id } => {
+            to_value(saved_prompts::restore(app, saved_prompt_id)?)
+        }
         Call::PermissionRespond {
             request_id,
             decision,

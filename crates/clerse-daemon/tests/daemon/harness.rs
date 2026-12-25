@@ -195,7 +195,28 @@ impl Client {
         self.next_id += 1;
         let req: Request =
             serde_json::from_value(json!({"id": id, "method": method, "params": params})).unwrap();
-        let r = self.raw(&encode(&req)).await;
+        self.answered(id, &encode(&req)).await
+    }
+
+    pub(crate) async fn try_ask(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, (String, String)> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let line = json!({"id": id, "method": method, "params": params});
+        self.answered(id, &format!("{line}\n")).await
+    }
+
+    pub(crate) async fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.try_ask(method, params)
+            .await
+            .unwrap_or_else(|e| panic!("{method} failed: {e:?}"))
+    }
+
+    async fn answered(&mut self, id: u64, line: &str) -> Result<Value, (String, String)> {
+        let r = self.raw(line).await;
         assert_eq!(r.id, id);
         match r.outcome {
             Outcome::Result(v) => Ok(v),

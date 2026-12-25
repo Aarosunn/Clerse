@@ -3,7 +3,7 @@ use crate::errors::{bad_request, internal};
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{mode, views};
+use crate::features::{mode, saved_prompts, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
@@ -238,11 +238,15 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
                 }
             }
             if running.is_empty() {
+                let prompts_went = saved_prompts::windows_among(app, node.project_id, &ids);
                 app.store.soft_delete_node(node_id).map_err(internal)?;
                 app.live.end_resting(|tip| ids.contains(&tip));
                 views::announce_calls(app, node.project_id, &ids);
                 for node_id in attempts {
                     app.emit(node.project_id, Event::NodeDeleted { node_id });
+                }
+                for head in prompts_went {
+                    saved_prompts::announce(app, node.project_id, head, vec![]);
                 }
                 return Ok(());
             }
@@ -264,13 +268,11 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
-    {
-        let _order = app.clear_changes();
-        if !app.store.restore_node(node_id).map_err(internal)? {
-            return Ok(vec![]);
-        }
-        app.windows_changed();
+    let _order = app.clear_changes();
+    if !app.store.restore_node(node_id).map_err(internal)? {
+        return Ok(vec![]);
     }
+    app.windows_changed();
     let attempts = app.store.attempts(node_id).map_err(internal)?;
     let under: HashSet<NodeId> = (nodes_under(app, &attempts)?.iter())
         .map(|n| n.id)
@@ -284,6 +286,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
         app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
     }
     views::announce_calls(app, node.project_id, &under);
+    saved_prompts::announce_restored(app, node.project_id, &under);
     Ok(back)
 }
 

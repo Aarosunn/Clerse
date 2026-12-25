@@ -467,6 +467,7 @@ impl Model {
             | Call::PlanGet { .. }
             | Call::EventsSubscribe { .. }
             | Call::InboxList { .. }
+            | Call::InboxListSaved { .. }
             | Call::AllowRuleList {}
             | Call::FolderGet { .. }
             | Call::FolderList {}
@@ -542,6 +543,11 @@ impl Model {
             Call::ViewUpdate { .. } => "change a View",
             Call::ViewDelete { .. } => "delete a View",
             Call::ViewRestore { .. } => "bring back a View",
+            Call::InboxSave { .. } => "save a prompt for later",
+            Call::InboxUpdate { .. } => "change a saved prompt",
+            Call::InboxMove { .. } => "move a saved prompt",
+            Call::InboxDelete { .. } => "remove a saved prompt",
+            Call::InboxRestore { .. } => "bring back a saved prompt",
             Call::ProjectAdd { .. } => "add a canvas",
             Call::CollectionMove { .. } => "move a collection",
             Call::CollectionDelete { .. } => "delete a collection",

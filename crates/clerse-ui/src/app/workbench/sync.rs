@@ -583,6 +583,19 @@ impl Workbench {
                 let tip = l.daemon_window.get(&id).map_or(line as NodeId, |w| w.tip);
                 (self.controls).follow(line, tip, || l.model.inherited_options(tip));
             }
+            if let Body::Thread { items, .. } = &v.win.body
+                && self.controls.has_unsent_pick(line)
+            {
+                if items.is_empty() {
+                    self.controls.set_cache_reset(line, false);
+                } else {
+                    let last = self.live_ref().and_then(|l| {
+                        let tip = l.daemon_window.get(&id).map_or(line as NodeId, |w| w.tip);
+                        l.model.answered_last(line as NodeId, tip)
+                    });
+                    self.controls.weigh_cache(line, last.as_ref());
+                }
+            }
             let left = self.drafts.get(&line).filter(|_| !has_box);
             let chips = match full {
                 true => self.controls.chips.clone(),

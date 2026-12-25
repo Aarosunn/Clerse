@@ -237,3 +237,53 @@ async fn archiving_ends_the_chats_process_and_none_of_a_chat_that_cannot_be_read
     assert_eq!(kept, [unread]);
     assert!(of_unread.open());
 }
+
+#[tokio::test]
+async fn nothing_changes_a_branch_before_its_restore_was_told_in_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/tmp/restore", "demo").unwrap().id;
+    let app = App::for_test(store);
+    let node = |parent, role, content| {
+        let n = (app.store).insert_node(project, parent, role, NodeStatus::Done, content);
+        n.unwrap().id
+    };
+    let chat = node(None, Role::User, NodeContent::default());
+    let reply = node(Some(chat), Role::Assistant, NodeContent::default());
+    let head = NodeContent {
+        branch_head: true,
+        ..Default::default()
+    };
+    let branch = node(Some(reply), Role::User, head);
+    mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+    let output = clerse_protocol::ViewItem {
+        kind: clerse_protocol::ViewKind::Output,
+        title: "ls".into(),
+        node_id: Some(branch),
+        tool_use_id: Some("toolu_1".into()),
+        path: None,
+        text: None,
+        media_type: None,
+        data: None,
+    };
+    let shown = clerse_protocol::ViewState::Open;
+    (app.store)
+        .insert_view(project, Some(branch), None, shown, output)
+        .unwrap();
+    delete_branch(&app, branch).await.unwrap();
+
+    let mut heard = app.events.subscribe();
+    let views = app.view_changes();
+    let other = app.clone();
+    let restore = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        runtime.unwrap().block_on(restore_branch(&other, branch))
+    });
+    let created =
+        async { while !matches!(&*heard.recv().await.unwrap().1, Event::NodeCreated { .. }) {} };
+    tokio::time::timeout(STOP_WAIT, created).await.unwrap();
+    let is_held = app.clear_changes.try_lock().is_err();
+    drop(views);
+    assert_eq!(restore.join().unwrap().unwrap().len(), 1);
+    assert!(is_held, "its Views and saved prompts were not told yet");
+}
