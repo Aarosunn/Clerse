@@ -60,6 +60,17 @@ impl Store {
         )?;
         tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
         tx.execute(
+            "DELETE FROM attachments WHERE id IN (
+                 SELECT s.attachment_id FROM saved_prompt_attachments s
+                 JOIN saved_prompts p ON p.id = s.saved_prompt_id
+                 WHERE p.deleted_at < ?1 OR p.window_head IN purge)",
+            [cutoff],
+        )?;
+        tx.execute(
+            "DELETE FROM saved_prompts WHERE deleted_at < ?1 OR window_head IN purge",
+            [cutoff],
+        )?;
+        tx.execute(
             "DELETE FROM deny_notes WHERE aside_id IN (
                  SELECT id FROM asides WHERE deleted_at < ?1 OR node_id IN purge)",
             [cutoff],

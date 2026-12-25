@@ -4,7 +4,8 @@ use crate::accounts::{Account, AccountUsage, Driver, first_account};
 use crate::records::{
     AccountId, Agent, AgentId, AllowRule, Aside, AsideId, Collection, Compaction, EndReason,
     FilePatch, FolderAnswered, Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest,
-    PlanTask, Project, ProjectId, Shell, SlashCommand, ToolCall, ToolKind, ToolStop, View, ViewId,
+    PlanTask, Project, ProjectId, SavedPrompt, Shell, SlashCommand, ToolCall, ToolKind, ToolStop,
+    View, ViewId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -183,6 +184,11 @@ pub enum Event {
     },
     ViewDeleted {
         view_id: ViewId,
+    },
+    SavedPromptsUpdated {
+        project_id: ProjectId,
+        node_id: NodeId,
+        prompts: Vec<SavedPrompt>,
     },
     /// The whole list of that account for the chat rooted at `node_id`; those of other accounts stay.
     ChatCommandsUpdated {
