@@ -301,6 +301,27 @@ mod tests {
     }
 
     #[test]
+    fn compact_warning_uses_the_reported_limit_within_the_window() {
+        for (limit, warn_at, shown) in [
+            (Some(367_000), 275_250, 28),
+            (Some(967_000), 725_250, 73),
+            (None, 750_000, 75),
+            (Some(1_200_000), 750_000, 75),
+        ] {
+            let mut s = snap(warn_at - 1, 1_000_000, vec![]);
+            s.auto_compact_threshold = limit;
+            for categories in [Some(vec![]), None] {
+                s.categories = categories;
+                let meter = |linked| context_data(Some(&s), None, linked, 200_000, "m");
+                assert!(!meter(0).warn, "warned early for {limit:?}");
+                let at = meter(1);
+                assert!(at.warn, "missing warning for {limit:?}");
+                assert_eq!(at.verdict, format!("auto-compact soon · {shown}% used"));
+            }
+        }
+    }
+
+    #[test]
     fn used_rows_run_biggest_first_with_linked_views_among_them_and_the_rest_dimmed() {
         let s = snap(
             20_000,
