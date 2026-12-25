@@ -88,7 +88,11 @@ impl Workbench {
         switcher::list(
             &rows,
             (self.switcher_keyed).then(|| cursor.min(rows.len().saturating_sub(1))),
-            (c.x, c.y + SWITCHER_TOP, c.w),
+            Rect {
+                y: c.y + SWITCHER_TOP,
+                h: c.h - 2. * SWITCHER_TOP,
+                ..c
+            },
             Rc::new(move |i, w, cx| {
                 a.update(cx, |t, cx| t.switcher_pick(i, w, cx)).ok();
             }),
