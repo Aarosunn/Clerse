@@ -30,10 +30,5 @@ jobs:
         with: { persist-credentials: false }
       - name: tools
         run: dev/scripts/ci/tools.sh
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: ". -> .target"
-          shared-key: ${{ matrix.part == 'lint' && 'lint' || 'test' }}
-          save-if: ${{ matrix.part == 'lint' || matrix.part == 'ui-1' }}
       - name: ${{ matrix.part }}
         run: dev/scripts/ci/part.sh "${{ matrix.part }}"
