@@ -74,8 +74,8 @@ impl Element for Live {
         window: &mut Window,
         cx: &mut App,
     ) {
-        style.paint(bounds, window, cx, |window, cx| {
-            (self.paint)(bounds, window, cx)
+        style.paint(bounds, window, cx, |window, _| {
+            window.paint_live(bounds, self.paint.clone())
         });
     }
 }

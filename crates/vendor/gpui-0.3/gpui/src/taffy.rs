@@ -658,6 +658,16 @@ impl TaffyLayoutEngine {
         self.absolute_layout_bounds.capacity()
     }
 
+    /// As [`Self::layout_bounds`], not rounded.
+    pub fn exact_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
+        self.layout_bounds(id, scale_factor);
+        Bounds {
+            origin: self.absolute_outer_origins[&id]
+                .map(|v| Pixels((v / scale_factor as f64) as f32)),
+            size: self.exact_size(id).map(|v| Pixels(v / scale_factor)),
+        }
+    }
+
     /// See [`Window::layout_fraction`]; in device pixels.
     pub fn layout_fraction(&mut self, id: LayoutId, scale_factor: f32) -> Point<f32> {
         self.layout_bounds(id, scale_factor);

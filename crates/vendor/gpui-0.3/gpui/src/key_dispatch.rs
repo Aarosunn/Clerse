@@ -90,28 +90,6 @@ pub(crate) struct DispatchNode {
     parent: Option<DispatchNodeId>,
 }
 
-pub(crate) struct ReusedSubtree {
-    old_range: Range<usize>,
-    new_range: Range<usize>,
-    contains_focus: bool,
-}
-
-impl ReusedSubtree {
-    pub fn refresh_node_id(&self, node_id: DispatchNodeId) -> DispatchNodeId {
-        debug_assert!(
-            self.old_range.contains(&node_id.0),
-            "node {} was not part of the reused subtree {:?}",
-            node_id.0,
-            self.old_range
-        );
-        DispatchNodeId((node_id.0 - self.old_range.start) + self.new_range.start)
-    }
-
-    pub fn contains_focus(&self) -> bool {
-        self.contains_focus
-    }
-}
-
 #[derive(Default, Debug)]
 pub(crate) struct Replay {
     pub(crate) keystroke: Keystroke,
@@ -125,6 +103,17 @@ pub(crate) struct DispatchResult {
     pub(crate) bindings: SmallVec<[KeyBinding; 1]>,
     pub(crate) to_replay: SmallVec<[Replay; 1]>,
     pub(crate) context_stack: Vec<KeyContext>,
+}
+
+impl DispatchNode {
+    fn is_empty(&self) -> bool {
+        self.key_listeners.is_empty()
+            && self.action_listeners.is_empty()
+            && self.modifiers_changed_listeners.is_empty()
+            && self.context.is_none()
+            && self.focus_id.is_none()
+            && self.view_id.is_none()
+    }
 }
 
 type KeyListener = Rc<dyn Fn(&dyn Any, DispatchPhase, &mut Window, &mut App)>;
@@ -261,50 +250,52 @@ impl DispatchTree {
         target.modifiers_changed_listeners = mem::take(&mut source.modifiers_changed_listeners);
     }
 
+    /// The nodes below the one of `view`.
+    pub fn nodes_in_view(&self, view: EntityId) -> Range<usize> {
+        let Some(top) = self.view_node_ids.get(&view) else {
+            return 0..0;
+        };
+        // A node comes after its parent and before what is not in it.
+        let start = top.0 + 1;
+        let inside = (self.nodes[start..].iter())
+            .take_while(|node| node.parent.is_some_and(|parent| parent.0 >= top.0));
+        start..start + inside.count()
+    }
+
+    /// Moves the nodes in `range` of `source` under the active node and returns whether one of them
+    /// has the focus. Every element makes a node, but most hold nothing: those are left out, so
+    /// they are only looked at the first time a subtree is used again.
     pub fn reuse_subtree(
         &mut self,
-        old_range: Range<usize>,
+        range: Range<usize>,
         source: &mut Self,
         focus: Option<FocusId>,
-    ) -> ReusedSubtree {
-        let new_range = self.nodes.len()..self.nodes.len() + old_range.len();
-
-        let mut contains_focus = false;
-        let mut source_stack = vec![];
-        for (source_node_id, source_node) in source
-            .nodes
-            .iter_mut()
-            .enumerate()
-            .skip(old_range.start)
-            .take(old_range.len())
-        {
-            let source_node_id = DispatchNodeId(source_node_id);
-            while let Some(source_ancestor) = source_stack.last() {
-                if source_node.parent == Some(*source_ancestor) {
-                    break;
-                } else {
-                    source_stack.pop();
+    ) -> bool {
+        let mut has_focus = false;
+        // The ancestors of the current node, each with whether it was moved.
+        let mut ancestors: SmallVec<[(DispatchNodeId, bool); 32]> = SmallVec::new();
+        for (ix, node) in (range.clone()).zip(&mut source.nodes[range]) {
+            while let Some((ancestor, moved)) = ancestors.last().copied()
+                && node.parent != Some(ancestor)
+            {
+                ancestors.pop();
+                if moved {
                     self.pop_node();
                 }
             }
-
-            source_stack.push(source_node_id);
-            if source_node.focus_id.is_some() && source_node.focus_id == focus {
-                contains_focus = true;
+            let move_it = !node.is_empty();
+            ancestors.push((DispatchNodeId(ix), move_it));
+            if move_it {
+                has_focus |= node.focus_id.is_some() && node.focus_id == focus;
+                self.move_node(node);
             }
-            self.move_node(source_node);
         }
-
-        while !source_stack.is_empty() {
-            source_stack.pop();
-            self.pop_node();
+        for (_, moved) in ancestors {
+            if moved {
+                self.pop_node();
+            }
         }
-
-        ReusedSubtree {
-            old_range,
-            new_range,
-            contains_focus,
-        }
+        has_focus
     }
 
     pub fn truncate(&mut self, index: usize) {
@@ -593,6 +584,31 @@ impl DispatchTree {
             |node_id| Some(self.node(node_id.parent?)),
         )
         .filter_map(|node| node.view_id)
+    }
+
+    pub fn view_path(&self, view_id: EntityId) -> SmallVec<[EntityId; 8]> {
+        let mut view_path: SmallVec<[EntityId; 8]> = SmallVec::new();
+        let mut current_node_id = self.view_node_ids.get(&view_id).copied();
+        while let Some(node_id) = current_node_id {
+            let node = self.node(node_id);
+            if let Some(view_id) = node.view_id {
+                view_path.push(view_id);
+            }
+            current_node_id = node.parent;
+        }
+        view_path.reverse(); // Reverse the path so it goes from the root to the view node.
+        view_path
+    }
+
+    /// The view that holds the element with this focus.
+    pub fn view_of_focus(&self, focus_id: FocusId) -> Option<EntityId> {
+        let mut node = self.node(self.focusable_node_id(focus_id)?);
+        loop {
+            if node.view_id.is_some() {
+                return node.view_id;
+            }
+            node = self.node(node.parent?);
+        }
     }
 
     pub fn node(&self, node_id: DispatchNodeId) -> &DispatchNode {

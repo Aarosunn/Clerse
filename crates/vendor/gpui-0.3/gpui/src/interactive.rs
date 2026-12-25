@@ -824,6 +824,40 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    /// Clerse: the same event with its positions as `place` gives them.
+    pub(crate) fn placed(&self, place: impl Fn(Point<Pixels>) -> Point<Pixels>) -> Self {
+        let mut event = self.clone();
+        match &mut event {
+            PlatformInput::MouseDown(event) => event.position = place(event.position),
+            PlatformInput::MouseUp(event) => event.position = place(event.position),
+            PlatformInput::MouseMove(event) => event.position = place(event.position),
+            PlatformInput::MousePressure(event) => event.position = place(event.position),
+            PlatformInput::MouseExited(event) => event.position = place(event.position),
+            PlatformInput::Scroll(event) => event.position = place(event.position),
+            PlatformInput::Pinch(event) => event.position = place(event.position),
+            PlatformInput::LongPress(event) => {
+                event.start_position = place(event.start_position);
+                event.position = place(event.position);
+            }
+            PlatformInput::TouchDrag(event) => {
+                event.start_position = place(event.start_position);
+                event.position = place(event.position);
+            }
+            PlatformInput::FileDrop(event) => match event {
+                FileDropEvent::Entered { position, .. }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position } => *position = place(*position),
+                FileDropEvent::Exited | FileDropEvent::Ended => {}
+            },
+            PlatformInput::BackGesture(_)
+            | PlatformInput::Touch(_)
+            | PlatformInput::KeyDown(_)
+            | PlatformInput::KeyUp(_)
+            | PlatformInput::ModifiersChanged(_) => {}
+        }
+        event
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

@@ -1,5 +1,5 @@
 use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
-use gpui_util::collections::FxHashMap;
+use gpui_util::collections::{self, FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use unicode_segmentation::GraphemeCursor;
 use std::{
@@ -7,14 +7,13 @@ use std::{
     cell::{Cell, RefCell},
     cmp,
     hash::{Hash, Hasher},
-    ops::Range,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
-use super::LineWrapper;
+use super::{LineWrapper, WindowTextSystem};
 
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
@@ -246,6 +245,23 @@ pub struct ShapedGlyph {
 }
 
 impl LineLayout {
+    /// This line at `font_size`, by a text system that scales with it.
+    fn scaled_to(&self, font_size: Pixels) -> Self {
+        let ratio = font_size / self.font_size;
+        let mut runs = self.runs.clone();
+        for position in runs.iter_mut().flat_map(|run| run.glyphs.positions_mut()) {
+            *position = position.map(|p| p * ratio);
+        }
+        Self {
+            font_size,
+            width: self.width * ratio,
+            ascent: self.ascent * ratio,
+            descent: self.descent * ratio,
+            runs,
+            len: self.len,
+        }
+    }
+
     /// The index for the character at the given x coordinate
     pub fn index_for_x(&self, x: Pixels) -> Option<usize> {
         if x >= self.width {
@@ -655,19 +671,6 @@ impl WrappedLineLayout {
     }
 }
 
-/// Moves the layouts in `unused` that are held outside the cache into `cache`, and drops
-/// the rest. The two never share a key, so only the smaller map's entries are moved.
-fn keep_held_layouts<V>(
-    cache: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
-    unused: &mut FxHashMap<Arc<CacheKey>, Arc<V>>,
-) {
-    unused.retain(|_, layout| Arc::strong_count(layout) > 1);
-    if unused.len() > cache.len() {
-        std::mem::swap(cache, unused);
-    }
-    cache.extend(unused.drain());
-}
-
 pub(crate) struct LineLayoutCache {
     state: RefCell<LineLayoutCacheState>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
@@ -677,6 +680,28 @@ pub(crate) struct LineLayoutCache {
     cached_font_generation: AtomicUsize,
     /// Lines shaped so far: the cache did not have them.
     shaped: Cell<u64>,
+    /// The lines painted since [`WindowTextSystem::note_lines`].
+    noted: RefCell<Option<Vec<Arc<WrappedLineLayout>>>>,
+    taken: RefCell<TakenLines>,
+}
+
+/// The lines that kept parts took with them, so that the same text elsewhere need not be shaped.
+/// They are the parts': when a part goes, so do they.
+#[derive(Default)]
+struct TakenLines {
+    lines: FxHashMap<Arc<CacheKey>, Weak<LineLayout>>,
+    /// How many there may be before those that are gone are cleared out.
+    room: usize,
+}
+
+impl TakenLines {
+    fn insert(&mut self, key: Arc<CacheKey>, line: &Arc<LineLayout>) {
+        if self.lines.len() >= self.room {
+            self.lines.retain(|_, line| line.strong_count() > 0);
+            self.room = (2 * self.lines.len()).max(64);
+        }
+        self.lines.insert(key, Arc::downgrade(line));
+    }
 }
 
 #[derive(Default)]
@@ -688,16 +713,170 @@ struct LineLayoutCacheState {
 #[derive(Default)]
 struct FrameCache {
     lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
-    wrapped_lines: FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>,
-    used_lines: Vec<Arc<CacheKey>>,
-    used_wrapped_lines: Vec<Arc<CacheKey>>,
+    /// Each at all the widths it is wrapped to; their keys have none.
+    wrapped_lines: FxHashMap<Arc<CacheKey>, SmallVec<[WrappedLine; 1]>>,
+    /// The font sizes of all these lines.
+    sizes: SmallVec<[Pixels; 8]>,
+    /// The lines by their text and fonts, of whatever size. Made in a frame that draws text at a
+    /// size the one before did not have (a zoom), which else would shape every line again.
+    any_size: Option<FxHashMap<u64, (Arc<CacheKey>, Arc<LineLayout>)>>,
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct LineLayoutIndex {
-    font_generation: usize,
-    lines_index: usize,
-    wrapped_lines_index: usize,
+#[derive(Clone)]
+struct WrappedLine {
+    max_lines: Option<usize>,
+    layout: Arc<WrappedLineLayout>,
+}
+
+impl FrameCache {
+    fn insert_line(&mut self, key: Arc<CacheKey>, layout: Arc<LineLayout>) {
+        self.add_size(key.font_size);
+        self.lines.insert(key, layout);
+    }
+
+    fn insert_wrapped(&mut self, key: Arc<CacheKey>, line: WrappedLine) {
+        self.add_size(key.font_size);
+        self.wrapped_lines.entry(key).or_default().push(line);
+    }
+
+    fn add_size(&mut self, size: Pixels) {
+        if !self.sizes.contains(&size) {
+            self.sizes.push(size);
+        }
+    }
+
+    /// Takes the lines of `unused` that are held elsewhere too, and drops the rest: text that kept
+    /// its measurement is not shaped again, so the layouts it holds must stay.
+    fn keep_held(&mut self, unused: &mut FrameCache) {
+        self.any_size = None;
+        // Wrapped lines go first, since they hold their unwrapped lines.
+        for (key, lines) in unused.wrapped_lines.drain() {
+            for line in lines {
+                if Arc::strong_count(&line.layout) > 1 {
+                    self.insert_wrapped(key.clone(), line);
+                }
+            }
+        }
+        for (key, line) in unused.lines.drain() {
+            if Arc::strong_count(&line) > 1 {
+                self.insert_line(key, line);
+            }
+        }
+        unused.sizes.clear();
+        unused.any_size = None;
+    }
+
+    /// This text in these fonts at a size other than `font_size`, if no line here has that size.
+    fn at_another_size(
+        &mut self,
+        text: &str,
+        font_size: Pixels,
+        runs: &[FontRun],
+    ) -> Option<Arc<LineLayout>> {
+        if self.sizes.is_empty() || self.sizes.contains(&font_size) {
+            return None;
+        }
+        let any_size = self.any_size.get_or_insert_with(|| {
+            let wrapped =
+                (self.wrapped_lines.iter()).map(|(k, l)| (k, &l[0].layout.unwrapped_layout));
+            (self.lines.iter().chain(wrapped))
+                // A forced width moved the glyphs.
+                .filter(|(key, line)| key.force_width.is_none() && line.font_size > px(0.))
+                .map(|(key, line)| {
+                    let by = text_hash(&key.text, &key.runs);
+                    (by, (key.clone(), line.clone()))
+                })
+                .collect()
+        });
+        (any_size.get(&text_hash(text, runs)))
+            .filter(|(key, _)| key.text.as_ref() == text && key.runs.as_slice() == runs)
+            .map(|(_, line)| line.clone())
+    }
+}
+
+fn text_hash(text: &str, runs: &[FontRun]) -> u64 {
+    let mut hasher = collections::FxHasher::default();
+    (text, runs).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The lines of one part of a window that is rendered on its own: those of its last render, to
+/// take over from, and those of the render under way.
+#[derive(Default)]
+pub(crate) struct LineLayouts(LineLayoutCacheState);
+
+impl LineLayouts {
+    pub fn for_next_render(self) -> Self {
+        LineLayouts(LineLayoutCacheState {
+            previous_frame: self.0.current_frame,
+            current_frame: FrameCache::default(),
+        })
+    }
+
+    /// Drops the lines the last render did not use again.
+    pub fn finish_render(&mut self) {
+        let LineLayoutCacheState {
+            previous_frame,
+            current_frame,
+        } = &mut self.0;
+        current_frame.keep_held(previous_frame);
+    }
+}
+
+/// A part that is laid out along with what is around it, but then kept by itself, takes its lines
+/// with it, and gives them back when it is laid out there again.
+impl WindowTextSystem {
+    /// Exchanges the lines in use with `layouts`.
+    pub(crate) fn swap_layouts(&self, layouts: &mut LineLayouts) {
+        std::mem::swap(
+            &mut *self.line_layout_cache.state.borrow_mut(),
+            &mut layouts.0,
+        );
+    }
+
+    /// From here on the lines that are painted are noted.
+    pub(crate) fn note_lines(&self) {
+        *self.line_layout_cache.noted.borrow_mut() = Some(Vec::new());
+    }
+
+    pub(super) fn note_painted(&self, line: &Arc<WrappedLineLayout>) {
+        if let Some(noted) = &mut *self.line_layout_cache.noted.borrow_mut() {
+            noted.push(line.clone());
+        }
+    }
+
+    /// Those of the noted lines that are in use here go to `layouts` too.
+    pub(crate) fn copy_noted_lines(&self, layouts: &mut LineLayouts) {
+        let noted = self.line_layout_cache.noted.borrow_mut().take();
+        let noted = noted.unwrap_or_default();
+        // A long block of code has thousands.
+        let noted: FxHashSet<_> = noted.iter().map(Arc::as_ptr).collect();
+        let state = self.line_layout_cache.state.borrow();
+        let mut taken = self.line_layout_cache.taken.borrow_mut();
+        for (key, lines) in &state.current_frame.wrapped_lines {
+            for line in lines {
+                if noted.contains(&Arc::as_ptr(&line.layout)) {
+                    (layouts.0.current_frame).insert_wrapped(key.clone(), line.clone());
+                    taken.insert(key.clone(), &line.layout.unwrapped_layout);
+                }
+            }
+        }
+    }
+
+    /// The lines in `layouts` are found here, as if the last frame had used them.
+    pub(crate) fn take_lines_from(&self, layouts: &mut LineLayouts) {
+        let from = std::mem::take(&mut layouts.0.current_frame);
+        let previous = &mut self.line_layout_cache.state.borrow_mut().previous_frame;
+        previous.any_size = None;
+        for (key, line) in from.lines {
+            previous.insert_line(key, line);
+        }
+        for (key, lines) in from.wrapped_lines {
+            for line in lines {
+                previous.insert_wrapped(key.clone(), line);
+            }
+        }
+    }
 }
 
 impl LineLayoutCache {
@@ -712,65 +891,13 @@ impl LineLayoutCache {
             font_generation,
             cached_font_generation: AtomicUsize::new(cached_font_generation),
             shaped: Cell::new(0),
+            noted: RefCell::default(),
+            taken: RefCell::default(),
         }
     }
 
     pub fn lines_shaped(&self) -> u64 {
         self.shaped.get()
-    }
-
-    pub fn layout_index(&self) -> LineLayoutIndex {
-        let font_generation = self.clear_if_font_generation_changed();
-        let state = self.state.borrow();
-        let frame = &state.current_frame;
-        LineLayoutIndex {
-            font_generation,
-            lines_index: frame.used_lines.len(),
-            wrapped_lines_index: frame.used_wrapped_lines.len(),
-        }
-    }
-
-    pub fn reuse_layouts(&self, range: Range<LineLayoutIndex>) {
-        let font_generation = self.clear_if_font_generation_changed();
-        if range.start.font_generation != font_generation
-            || range.end.font_generation != font_generation
-        {
-            return;
-        }
-        let mut state = self.state.borrow_mut();
-        let LineLayoutCacheState {
-            previous_frame,
-            current_frame,
-        } = &mut *state;
-
-        for key in &previous_frame.used_lines[range.start.lines_index..range.end.lines_index] {
-            if let Some((key, line)) = previous_frame.lines.remove_entry(key) {
-                current_frame.lines.insert(key, line);
-            }
-            current_frame.used_lines.push(key.clone());
-        }
-
-        for key in &previous_frame.used_wrapped_lines
-            [range.start.wrapped_lines_index..range.end.wrapped_lines_index]
-        {
-            if let Some((key, line)) = previous_frame.wrapped_lines.remove_entry(key) {
-                current_frame.wrapped_lines.insert(key, line);
-            }
-            current_frame.used_wrapped_lines.push(key.clone());
-        }
-    }
-
-    pub fn truncate_layouts(&self, index: LineLayoutIndex) {
-        let font_generation = self.clear_if_font_generation_changed();
-        if index.font_generation != font_generation {
-            return;
-        }
-        let mut state = self.state.borrow_mut();
-        let current_frame = &mut state.current_frame;
-        current_frame.used_lines.truncate(index.lines_index);
-        current_frame
-            .used_wrapped_lines
-            .truncate(index.wrapped_lines_index);
     }
 
     pub fn finish_frame(&self) {
@@ -780,20 +907,12 @@ impl LineLayoutCache {
             current_frame,
         } = &mut *self.state.borrow_mut();
         std::mem::swap(previous_frame, current_frame);
-        // Text that kept its measurement isn't shaped again, so the layouts it holds must
-        // stay cached. Wrapped lines go first, since they hold their unwrapped lines.
-        keep_held_layouts(
-            &mut previous_frame.wrapped_lines,
-            &mut current_frame.wrapped_lines,
-        );
-        keep_held_layouts(&mut previous_frame.lines, &mut current_frame.lines);
-        current_frame.used_lines.clear();
-        current_frame.used_wrapped_lines.clear();
+        previous_frame.keep_held(current_frame);
     }
 
     #[cfg(test)]
     pub(crate) fn last_frame_wrapped_line_count(&self) -> usize {
-        self.state.borrow().previous_frame.used_wrapped_lines.len()
+        self.state.borrow().previous_frame.wrapped_lines.len()
     }
 
     pub fn layout_wrapped_line<Text>(
@@ -813,58 +932,63 @@ impl LineLayoutCache {
             text: text.as_ref(),
             font_size,
             runs,
-            wrap_width,
-            max_lines,
             force_width: None,
         } as &dyn AsCacheKeyRef;
+        let as_wide = |lines: &[WrappedLine]| {
+            let line = (lines.iter())
+                .find(|l| l.layout.wrap_width == wrap_width && l.max_lines == max_lines)?;
+            Some(line.clone())
+        };
 
-        let state = self.state.borrow();
-        if let Some(layout) = state.current_frame.wrapped_lines.get(key) {
-            return layout.clone();
+        let mut at_another_width = None;
+        {
+            let state = &mut *self.state.borrow_mut();
+            if let Some(lines) = state.current_frame.wrapped_lines.get(key) {
+                if let Some(line) = as_wide(lines) {
+                    return line.layout;
+                }
+                at_another_width = Some(lines[0].layout.unwrapped_layout.clone());
+            }
+            if let Some((key, mut lines)) = state.previous_frame.wrapped_lines.remove_entry(key) {
+                if let Some(line) = as_wide(&lines) {
+                    let layout = line.layout.clone();
+                    lines.retain(|other| !Arc::ptr_eq(&other.layout, &layout));
+                    if !lines.is_empty() {
+                        (state.previous_frame.wrapped_lines).insert(key.clone(), lines);
+                    }
+                    state.current_frame.insert_wrapped(key, line);
+                    return layout;
+                }
+                at_another_width.get_or_insert_with(|| lines[0].layout.unwrapped_layout.clone());
+                state.previous_frame.wrapped_lines.insert(key, lines);
+            }
         }
-        drop(state);
 
-        let mut state = self.state.borrow_mut();
-        let previous_frame_entry = state.previous_frame.wrapped_lines.remove_entry(key);
-        if let Some((key, layout)) = previous_frame_entry {
-            state
-                .current_frame
-                .wrapped_lines
-                .insert(key.clone(), layout.clone());
-            state.current_frame.used_wrapped_lines.push(key);
-            layout
+        let text = SharedString::from(text);
+        let unwrapped_layout = at_another_width
+            .unwrap_or_else(|| self.layout_line::<&SharedString>(&text, font_size, runs, None));
+        let wrap_boundaries = if let Some(wrap_width) = wrap_width {
+            unwrapped_layout.compute_wrap_boundaries(text.as_ref(), wrap_width, max_lines)
         } else {
-            drop(state);
-            let text = SharedString::from(text);
-            let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(text.as_ref(), wrap_width, max_lines)
-            } else {
-                SmallVec::new()
-            };
-            let layout = Arc::new(WrappedLineLayout {
-                unwrapped_layout,
-                wrap_boundaries,
-                wrap_width,
-            });
-            let key = Arc::new(CacheKey {
-                text,
-                font_size,
-                runs: SmallVec::from(runs),
-                wrap_width,
-                max_lines,
-                force_width: None,
-            });
-
-            let mut state = self.state.borrow_mut();
-            state
-                .current_frame
-                .wrapped_lines
-                .insert(key.clone(), layout.clone());
-            state.current_frame.used_wrapped_lines.push(key);
-
-            layout
-        }
+            SmallVec::new()
+        };
+        let layout = Arc::new(WrappedLineLayout {
+            unwrapped_layout,
+            wrap_boundaries,
+            wrap_width,
+        });
+        let key = Arc::new(CacheKey {
+            text,
+            font_size,
+            runs: SmallVec::from(runs),
+            force_width: None,
+        });
+        let line = WrappedLine {
+            max_lines,
+            layout: layout.clone(),
+        };
+        (self.state.borrow_mut().current_frame).insert_wrapped(key, line);
+        layout
     }
 
     pub fn layout_line<Text>(
@@ -883,8 +1007,6 @@ impl LineLayoutCache {
             text: text.as_ref(),
             font_size,
             runs,
-            wrap_width: None,
-            max_lines: None,
             force_width,
         } as &dyn AsCacheKeyRef;
 
@@ -900,33 +1022,41 @@ impl LineLayoutCache {
             current_frame,
         } = &mut *state;
         if let Some((key, layout)) = previous_frame.lines.remove_entry(key) {
-            current_frame.lines.insert(key.clone(), layout.clone());
-            current_frame.used_lines.push(key);
-            layout
-        } else {
-            let text = SharedString::from(text);
-            self.shaped.set(self.shaped.get() + 1);
-            let mut layout = self
-                .platform_text_system
-                .layout_line(&text, font_size, runs);
-
-            if let Some(force_width) = force_width {
-                apply_force_width_to_layout(&mut layout, force_width);
-            }
-
-            let key = Arc::new(CacheKey {
-                text,
-                font_size,
-                runs: SmallVec::from(runs),
-                wrap_width: None,
-                max_lines: None,
-                force_width,
-            });
-            let layout = Arc::new(layout);
-            current_frame.lines.insert(key.clone(), layout.clone());
-            current_frame.used_lines.push(key);
-            layout
+            current_frame.insert_line(key, layout.clone());
+            return layout;
         }
+        let taken = (self.taken.borrow().lines.get_key_value(key))
+            .and_then(|(key, line)| Some((key.clone(), line.upgrade()?)));
+        if let Some((key, layout)) = taken {
+            current_frame.insert_line(key, layout.clone());
+            return layout;
+        }
+        let text = SharedString::from(text);
+        let known = (self.platform_text_system.scales_with_font_size())
+            .then(|| previous_frame.at_another_size(&text, font_size, runs))
+            .flatten();
+        let mut layout = match known {
+            Some(line) => line.scaled_to(font_size),
+            None => {
+                self.shaped.set(self.shaped.get() + 1);
+                self.platform_text_system
+                    .layout_line(&text, font_size, runs)
+            }
+        };
+
+        if let Some(force_width) = force_width {
+            apply_force_width_to_layout(&mut layout, force_width);
+        }
+
+        let key = Arc::new(CacheKey {
+            text,
+            font_size,
+            runs: SmallVec::from(runs),
+            force_width,
+        });
+        let layout = Arc::new(layout);
+        current_frame.insert_line(key, layout.clone());
+        layout
     }
 
     fn clear_if_font_generation_changed(&self) -> usize {
@@ -941,6 +1071,7 @@ impl LineLayoutCache {
         }
 
         *state = LineLayoutCacheState::default();
+        *self.taken.borrow_mut() = TakenLines::default();
         self.cached_font_generation
             .store(font_generation, Ordering::Release);
         font_generation
@@ -994,8 +1125,6 @@ struct CacheKey {
     text: SharedString,
     font_size: Pixels,
     runs: SmallVec<[FontRun; 1]>,
-    wrap_width: Option<Pixels>,
-    max_lines: Option<usize>,
     force_width: Option<Pixels>,
 }
 
@@ -1004,8 +1133,6 @@ struct CacheKeyRef<'a> {
     text: &'a str,
     font_size: Pixels,
     runs: &'a [FontRun],
-    wrap_width: Option<Pixels>,
-    max_lines: Option<usize>,
     force_width: Option<Pixels>,
 }
 
@@ -1029,8 +1156,6 @@ impl AsCacheKeyRef for CacheKey {
             text: &self.text,
             font_size: self.font_size,
             runs: self.runs.as_slice(),
-            wrap_width: self.wrap_width,
-            max_lines: self.max_lines,
             force_width: self.force_width,
         }
     }

@@ -160,10 +160,6 @@ impl TabStopMap {
         }
     }
 
-    pub fn paint_index(&self) -> usize {
-        self.insertion_history.len()
-    }
-
     pub(crate) fn tab_stop_count(&self) -> usize {
         self.by_id
             .values()

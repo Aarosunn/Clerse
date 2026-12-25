@@ -768,8 +768,51 @@ impl BoundsTree {
             }
             Some((max_key, _)) => max_key.ordering() + 1,
         };
-        let key = Key::new(ordering, kind);
+        self.store(new_bounds, Key::new(ordering, kind), max_intersecting);
+        ordering
+    }
 
+    /// Clerse: the greatest ordering in the tree, 0 if it is empty.
+    #[cfg(test)]
+    pub fn max_order(&self) -> u32 {
+        self.max_leaf.as_ref().map_or(0, |(_, key)| key.ordering())
+    }
+
+    /// Clerse: the greatest ordering of what intersects `bounds`, 0 if nothing does.
+    pub fn max_order_in(&mut self, bounds: &Bounds<ScaledPixels>) -> u32 {
+        self.find_max_key(&NodeBounds::from_bounds(bounds))
+            .map_or(0, |(key, _)| key.ordering())
+    }
+
+    /// Clerse: inserts something that takes `span` orderings in a row, which nothing drawn later
+    /// shares, and returns the first of them.
+    pub fn insert_span(&mut self, bounds: Bounds<ScaledPixels>, span: u32) -> u32 {
+        debug_assert!(span > 0);
+        let first = self.max_order_in(&bounds) + 1;
+        self.insert_at(bounds, first + span - 1);
+        first
+    }
+
+    /// Clerse: what overlaps `bounds` from now on is drawn later than `ordering`.
+    pub fn insert_at(&mut self, bounds: Bounds<ScaledPixels>, ordering: u32) {
+        if ordering == 0 {
+            return;
+        }
+        let bounds = NodeBounds::from_bounds(&bounds);
+        let max_intersecting = self.find_max_key(&bounds);
+        self.store(
+            bounds,
+            Key::new(ordering, PrimitiveKind::NativeView),
+            max_intersecting,
+        );
+    }
+
+    fn store(
+        &mut self,
+        new_bounds: NodeBounds,
+        key: Key,
+        max_intersecting: Option<(Key, WinnerLocation)>,
+    ) {
         // Any query intersecting the new bounds would also intersect the winner,
         // whose key is at least as great, so storing the new bounds changes nothing.
         // This holds later too: the winner is only overwritten by bounds that
@@ -778,7 +821,7 @@ impl BoundsTree {
             && key <= max_key
             && self.winner_contains(winner, &new_bounds)
         {
-            return ordering;
+            return;
         }
 
         let is_new_max = match &self.max_leaf {
@@ -795,8 +838,6 @@ impl BoundsTree {
         self.scene_bounds = Some(scene_bounds);
         let tier = Self::tier_for(&new_bounds, &scene_bounds);
         self.tiers[tier].insert(new_bounds, key, &mut self.insert_path);
-
-        ordering
     }
 
     fn tier_for(bounds: &NodeBounds, scene_bounds: &NodeBounds) -> usize {

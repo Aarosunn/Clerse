@@ -1703,6 +1703,11 @@ pub trait PlatformTextSystem: Send + Sync {
     fn glyph_dilation_for_color(&self, _color: Hsla) -> u8 {
         0
     }
+    /// Whether a line at another font size is the same line scaled (no hinting, no tracking by
+    /// size), so that it need not be shaped again when only the size changes.
+    fn scales_with_font_size(&self) -> bool {
+        false
+    }
     /// Forgets the texts it has shaped and the pictures it has made of glyphs. Both are asked for
     /// again only when they are in no frame and no atlas.
     fn forget_shaped(&self) {}
@@ -1780,6 +1785,10 @@ impl PlatformTextSystem for NoopTextSystem {
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
         Ok((raster_bounds.size, Vec::new()))
+    }
+
+    fn scales_with_font_size(&self) -> bool {
+        true
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, _runs: &[FontRun]) -> LineLayout {
@@ -2278,6 +2287,10 @@ pub struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
     focus_id: Option<crate::FocusId>,
+    /// The layer the handler was painted in, which wants it back for the next frame.
+    pub(crate) layer: Option<std::rc::Rc<crate::Layer>>,
+    /// How far that layer stands from the positions the handler knows.
+    place: crate::Placement,
 }
 
 #[expect(missing_docs)]
@@ -2294,7 +2307,13 @@ impl PlatformInputHandler {
             cx,
             handler,
             focus_id: None,
+            layer: None,
+            place: Default::default(),
         }
+    }
+
+    pub(crate) fn set_place(&mut self, place: crate::Placement) {
+        self.place = place;
     }
 
     pub(crate) fn with_focus(mut self, focus_id: crate::FocusId) -> Self {
@@ -2392,6 +2411,7 @@ impl PlatformInputHandler {
             .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
             .ok()
             .flatten()
+            .map(|bounds| self.place.bounds(bounds))
     }
 
     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
@@ -2401,6 +2421,9 @@ impl PlatformInputHandler {
                     .selection_bounds_for_range(range_utf16, window, cx)
             })
             .unwrap_or_default()
+            .into_iter()
+            .map(|bounds| self.place.bounds(bounds))
+            .collect()
     }
 
     #[allow(dead_code)]
@@ -2456,9 +2479,10 @@ impl PlatformInputHandler {
     pub fn selected_bounds(&mut self, window: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
         let marked_range = self.handler.marked_text_range(window, cx);
         let selection = self.handler.selected_text_range(true, window, cx)?;
-        Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
+        let bounds = Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
             self.handler.bounds_for_range(range, window, cx)
-        })
+        });
+        bounds.map(|bounds| self.place.bounds(bounds))
     }
 
     pub fn ime_candidate_bounds(&mut self) -> Option<Bounds<Pixels>> {
@@ -2471,6 +2495,7 @@ impl PlatformInputHandler {
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+        let point = self.place.undo(point);
         self.cx
             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
             .ok()
@@ -2493,6 +2518,7 @@ impl PlatformInputHandler {
             .update(|window, cx| self.handler.element_bounds(window, cx))
             .ok()
             .flatten()
+            .map(|bounds| self.place.bounds(bounds))
     }
 
     /// See [`InputHandler::text_length_utf16`].

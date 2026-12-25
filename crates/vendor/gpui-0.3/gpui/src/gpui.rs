@@ -139,7 +139,6 @@ pub use interactive::*;
 pub use keymap::*;
 pub use layer::*;
 pub use marks::*;
-#[expect(unused_imports)]
 pub(crate) use motion_clock::hold_motion;
 pub use motion_clock::{motion_held, motion_now};
 pub use path_builder::*;

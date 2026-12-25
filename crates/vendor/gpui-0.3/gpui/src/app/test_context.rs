@@ -1117,7 +1117,7 @@ impl VisualTestContext {
     /// Returns `None` in builds without `debug_assertions`, which don't record
     /// selectors; see [`crate::InteractiveElement::debug_selector`].
     pub fn debug_bounds(&mut self, selector: &'static str) -> Option<Bounds<Pixels>> {
-        self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
+        self.update(|window, _| window.rendered_frame.debug_bounds(selector))
     }
 
     /// Simulates a desktop scale of `scale_factor`; a test window begins with 2.
