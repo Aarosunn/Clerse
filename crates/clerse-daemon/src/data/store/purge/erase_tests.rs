@@ -751,6 +751,171 @@ fn an_erased_plan_stays_only_while_a_card_shows_it() {
     }
 }
 
+struct Family {
+    _dir: tempfile::TempDir,
+    s: Store,
+    project: i64,
+    head: NodeId,
+    branch: NodeId,
+    branch_reply: NodeId,
+}
+
+impl Family {
+    fn add(&self, parent: Option<NodeId>, role: Role, content: Value) -> NodeId {
+        let done = NodeStatus::Done;
+        (self.s)
+            .insert_node(self.project, parent, role, done, from_json(content))
+            .unwrap()
+            .id
+    }
+
+    fn turn(&self, parent: Option<NodeId>, content: Value) -> [NodeId; 2] {
+        let asks = self.add(parent, Role::User, content);
+        [asks, self.add(Some(asks), Role::Assistant, json!({}))]
+    }
+
+    fn plan(&self, node: NodeId, place: &str) {
+        let subject = format!("{MARK}{place} ");
+        let task = json!({"id": "1", "subject": subject, "status": "pending"});
+        let set = self.s.update_plan(node, |tasks, _| {
+            *tasks = vec![from_json(task)];
+            true
+        });
+        set.unwrap();
+    }
+
+    fn progress_card(&self, node: NodeId) {
+        let item = from_json(json!({"kind": "progress", "title": "p"}));
+        (self.s)
+            .insert_view(self.project, Some(node), None, ViewState::Open, item)
+            .unwrap();
+    }
+
+    fn cut_loose(&self, chat: NodeId, branch: NodeId) {
+        (self.s)
+            .clear_window(chat, 1, "/p", &[], &[branch], 1)
+            .unwrap();
+    }
+
+    fn wipe(&self, chat: NodeId) {
+        self.s.soft_delete_node(chat).unwrap();
+        assert!(self.s.erase_chat(chat).unwrap());
+    }
+
+    fn shows_the_old_plan(&self, node: NodeId) -> bool {
+        let plan = self.s.plan_at(node).unwrap();
+        plan.is_some_and(|(tasks, _)| tasks[0].subject == format!("{MARK}oldplan "))
+    }
+}
+
+fn chat_with_a_plan_and_a_loose_branch() -> Family {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("canvas.db")).unwrap();
+    let project = s.add_project("/p", "p").unwrap().id;
+    let mut f = Family {
+        _dir: dir,
+        s,
+        project,
+        head: 0,
+        branch: 0,
+        branch_reply: 0,
+    };
+    let [head, reply] = f.turn(None, json!({}));
+    f.plan(reply, "oldplan");
+    let mut old = f.s.get_node(reply).unwrap().unwrap();
+    old.claude_session_id = Some(format!("{MARK}oldsession"));
+    f.s.save_node(&old).unwrap();
+    let [branch, branch_reply] = f.turn(Some(reply), json!({"branch_head": true}));
+    f.cut_loose(head, branch);
+    (f.head, f.branch, f.branch_reply) = (head, branch, branch_reply);
+    f
+}
+
+#[test]
+fn an_erased_plan_stays_for_a_card_that_an_undo_brings_back() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card(f.branch);
+    f.s.soft_delete_node(f.branch).unwrap();
+    f.wipe(f.head);
+    f.s.restore_node(f.branch).unwrap();
+    assert!(f.shows_the_old_plan(f.branch_reply), "its chat was hidden");
+
+    let f = chat_with_a_plan_and_a_loose_branch();
+    let [inner, inner_reply] = f.turn(Some(f.branch_reply), json!({"branch_head": true}));
+    f.progress_card(inner);
+    f.s.soft_delete_node(inner).unwrap();
+    f.wipe(f.head);
+    f.s.restore_node(inner).unwrap();
+    assert!(f.shows_the_old_plan(inner_reply), "its branch was deleted");
+}
+
+#[test]
+fn an_erased_plan_stays_when_undoing_a_deleted_branch_shows_it_again() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card(f.branch);
+    let [_, goes_on] = f.turn(Some(f.branch_reply), json!({}));
+    f.plan(goes_on, "newplan");
+    let [deleted, newest] = f.turn(Some(f.branch_reply), json!({"branch_head": true}));
+    f.s.soft_delete_node(deleted).unwrap();
+    f.wipe(f.head);
+    f.s.restore_node(deleted).unwrap();
+    assert!(f.shows_the_old_plan(newest));
+}
+
+#[test]
+fn a_branch_made_at_a_deleted_one_does_not_hide_the_plan_a_card_shows() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card(f.branch);
+    let branch_at = |message: NodeId| json!({"branch_head": true, "branch_of": message});
+    let [deleted, _] = f.turn(None, branch_at(f.branch));
+    f.turn(None, branch_at(deleted));
+    f.s.soft_delete_node(deleted).unwrap();
+    f.wipe(f.head);
+    assert!(f.shows_the_old_plan(f.branch_reply));
+}
+
+#[test]
+fn an_erase_does_not_read_chats_that_have_nothing_to_do_with_it() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card(f.branch);
+    let [newer, _] = f.turn(None, json!({}));
+    let elsewhere = f.s.add_project("/other", "other").unwrap().id;
+    let far = Family {
+        project: elsewhere,
+        ..f
+    };
+    let [other, _] = far.turn(None, json!({}));
+    far.progress_card(other);
+    for id in [newer, other] {
+        let unreadable = "UPDATE nodes SET content_json = '1' WHERE id = ?1";
+        far.s.db().execute(unreadable, [id]).unwrap();
+        assert!(far.s.get_node(id).is_err());
+    }
+    far.wipe(far.head);
+    assert!(far.shows_the_old_plan(far.branch_reply));
+}
+
+#[test]
+fn an_erased_branch_holds_nothing_of_the_chat_it_came_from() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card(f.branch);
+    f.wipe(f.branch);
+    f.wipe(f.head);
+    assert_eq!(words_in_the_files(&f.s), BTreeSet::new());
+
+    let f = chat_with_a_plan_and_a_loose_branch();
+    let [inner, inner_reply] = f.turn(Some(f.branch_reply), json!({"branch_head": true}));
+    f.progress_card(inner);
+    f.cut_loose(f.branch, inner);
+    f.wipe(f.branch);
+    f.wipe(f.head);
+    assert!(f.shows_the_old_plan(inner_reply), "through the erased one");
+    for chat in [inner, f.branch, f.head] {
+        f.wipe(chat);
+    }
+    assert_eq!(words_in_the_files(&f.s), BTreeSet::new());
+}
+
 #[test]
 fn words_that_wait_in_memory_are_erased_too() {
     let c = hidden_chat();
