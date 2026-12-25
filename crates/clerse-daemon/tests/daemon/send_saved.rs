@@ -3,7 +3,7 @@ use crate::codex_chats::{SAYS_PINEAPPLE, START, codex_bin, script};
 use crate::folder::add_hook;
 use crate::harness::*;
 use crate::saved_prompts::{heard, save, saved, texts, was_heard};
-use clerse_protocol::{Node, NodeStatus, Role};
+use clerse_protocol::{Event, Node, NodeStatus, Role};
 use serde_json::{Value, json};
 
 fn which(prompt: &Value) -> Value {
@@ -309,4 +309,38 @@ async fn a_send_that_cannot_be_stored_leaves_the_prompt_and_no_message() {
 async fn forget_events(c: &mut Client) {
     c.call("project.list", json!({})).await;
     c.events.clear();
+}
+
+#[tokio::test]
+async fn a_saved_prompt_that_could_not_be_stored_leaves_the_chat_in_bypass() {
+    let env = Env::new("allow").await;
+    let bin = codex_bin(&env, &script(&[START, SAYS_PINEAPPLE]), "");
+    let mut c = env.client().await;
+    let account = json!({"driver": "codex", "name": "Codex", "bin": bin});
+    let codex = c.call("account.add", account).await["id"].clone();
+    let (_, root) = c.setup(&env.proj()).await;
+    c.turn(root, "first").await;
+    c.parked().await;
+    let bypass = json!({"node_id": root, "mode": "bypass"});
+    let bypass = c.call("chat.set_mode", bypass).await;
+    let prompt = save(&mut c, root, "later").await;
+    let to_codex = with(&prompt, json!({"account_id": codex}));
+    forget_events(&mut c).await;
+
+    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fails BEFORE INSERT ON nodes BEGIN SELECT RAISE(ABORT, 'no room'); END",
+    )
+    .unwrap();
+    let failed = c.try_ask("inbox.send", to_codex.clone()).await;
+    assert_eq!(failed.unwrap_err().0, "internal");
+    let mode = json!({"node_id": root});
+    assert_eq!(c.call("chat.get_mode", mode.clone()).await, bypass);
+    let told = |e: &Event| matches!(e, Event::ChatModeUpdated { .. });
+    assert!(!c.events.iter().any(told), "{:?}", c.events);
+
+    db.execute_batch("DROP TRIGGER fails").unwrap();
+    c.ask("inbox.send", to_codex).await;
+    assert_eq!(c.call("chat.get_mode", mode).await["mode"], "auto");
+    c.wait_event(told).await;
 }

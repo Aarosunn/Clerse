@@ -654,3 +654,27 @@ async fn a_saved_prompt_goes_to_no_other_line_when_its_own_went_on_meanwhile() {
     assert_eq!(store_after(&app, &asked, || {}), Err(ErrorCode::WentOn));
     assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
 }
+
+#[tokio::test]
+async fn a_saved_prompt_is_not_sent_in_a_line_that_became_another_window_meanwhile() {
+    let (_dir, app, [chat, .., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let add = |parent, role| {
+        let node = NodeContent::default();
+        let node = (app.store).insert_node(project, Some(parent), role, NodeStatus::Done, node);
+        node.unwrap().id
+    };
+    let old = add(answer, Role::User);
+    add(old, Role::Assistant);
+    app.store.soft_delete_node(old).unwrap();
+    let replacement = add(add(answer, Role::User), Role::Assistant);
+    let (asked, saved) = saved_in(&app, replacement);
+    assert_eq!(saved.node_id, chat);
+    let comes_back = || {
+        assert!(app.store.restore_node(old).unwrap());
+        assert_ne!(mode::window_head(&app.store, replacement).unwrap(), chat);
+    };
+    let refused = store_after(&app, &asked, comes_back);
+    assert_eq!(refused, Err(ErrorCode::WentOn));
+    assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
+}
