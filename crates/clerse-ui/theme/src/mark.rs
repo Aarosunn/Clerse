@@ -700,17 +700,6 @@ fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path> {
     })
 }
 
-#[cfg(test)]
-fn bulges(outline: &[Pt]) -> bool {
-    let n = outline.len();
-    let turns = (0..n).map(|i| {
-        let [a, b, c] = [0, 1, 2].map(|on| outline[(i + on) % n]);
-        (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
-    });
-    let (least, most) = turns.fold((0f32, 0f32), |(l, m), t| (l.min(t), m.max(t)));
-    least > -1e-6 || most < 1e-6
-}
-
 fn filled(outlines: &[&[Pt]], k: f32, c: Point<Pixels>) -> Option<Path> {
     let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
     let mut b = PathBuilder::fill();
@@ -872,27 +861,22 @@ mod tests {
     }
 
     #[test]
-    fn a_working_eye_is_filled_from_one_corner_and_a_wavy_one_is_not() {
+    fn a_working_eye_is_filled_to_its_outline_in_every_pose() {
         let end = work_end(9.3);
+        let c = point(px(310.5), px(42.));
         for t in (0..2000).map(|i| i as f32 * 0.01) {
             for p in [work_pose(t), back_pose(t.min(0.49), &end)] {
-                assert!(
-                    std::iter::once(&p.pane).chain(&p.panes).all(|o| bulges(o)),
-                    "at {t}"
-                );
+                for outline in std::iter::once(&p.pane).chain(&p.panes) {
+                    let path = filled(&[outline], 14., c).unwrap();
+                    let corners: Vec<_> = path.corners().collect();
+                    let near = |p: &Pt| {
+                        let at = c + point(px(p[0] * 14.), px(p[1] * 14.));
+                        (corners.iter()).any(|q| (*q - at).magnitude() < 0.01)
+                    };
+                    assert!(outline.iter().all(near), "at {t}");
+                }
             }
         }
-        let square = [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]];
-        let back: Vec<Pt> = square.iter().rev().copied().collect();
-        assert!(bulges(&square) && bulges(&back));
-        assert!(!bulges(&[
-            [-1., -1.],
-            [0., 0.],
-            [1., -1.],
-            [1., 1.],
-            [-1., 1.]
-        ]));
-        assert!(!bulges(&PANE) && !bulges(&BODY));
     }
 
     #[test]

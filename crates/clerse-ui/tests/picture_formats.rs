@@ -1,4 +1,4 @@
-//! gpui builds only the picture formats it can name (`crates/vendor/gpui/Cargo.toml`), not every
+//! gpui builds only the picture formats it can name (`crates/vendor/gpui-0.3/gpui/Cargo.toml`), not every
 //! format of the `image` crate: each of them still loads (SVG has its own renderer).
 
 use gpui::{Image, ImageFormat};

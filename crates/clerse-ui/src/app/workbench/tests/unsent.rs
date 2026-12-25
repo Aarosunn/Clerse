@@ -47,7 +47,7 @@ impl Heard {
     ) -> Heard {
         let (keeper, from) = Keeper::start(root.to_path_buf());
         let (to, said) = unbounded();
-        wb.update_in(cx, |t, w, cx| t.keep_with(keeper, said, w, cx));
+        wb.update_in(cx, |t, w, cx| t.keep_unsent_with((keeper, said), w, cx));
         Heard { from, to }
     }
 

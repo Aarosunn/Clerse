@@ -1,7 +1,6 @@
 //! ADR 0036: what is typed or queued and not sent is collected here, and what an earlier app left
 //! goes back.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use clerse_protocol::{AttachmentKind, Call, Node, NodeStatus, ProjectId, Role, TurnOptions};
@@ -51,15 +50,9 @@ struct Late {
 }
 
 impl Workbench {
-    pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, window: &Window, cx: &mut Context<Self>) {
-        let (keeper, said) = Keeper::start(dir);
-        self.keep_with(keeper, said, window, cx);
-    }
-
-    pub(crate) fn keep_with(
+    pub(crate) fn keep_unsent_with(
         &mut self,
-        keeper: Keeper,
-        mut said: UnboundedReceiver<Said>,
+        (keeper, mut said): (Keeper, UnboundedReceiver<Said>),
         window: &Window,
         cx: &mut Context<Self>,
     ) {

@@ -122,7 +122,7 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
 }
 
 /// The size of the glyph pictures over the `drawn` zoom's (`with_glyph_zoom`,
-/// `crates/vendor/gpui/CLERSE.md`). One scaled to under half loses parts of its strokes. `glide`:
+/// `crates/vendor/gpui-0.3/gpui/src/layer.rs`). One scaled to under half loses parts of its strokes. `glide`:
 /// its ends. At rest: 1.
 pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool) -> f32 {
     let pictures = match glide {

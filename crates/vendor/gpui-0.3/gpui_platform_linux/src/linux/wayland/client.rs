@@ -2060,6 +2060,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     state.compose_state = None;
                     state.modifiers = Modifiers::default();
                     state.capslock = Capslock::default();
+                    // The release of a key that is down now is not understood any more.
+                    state.repeat.current_keycode = None;
                     drop(state);
                     this.handle_keyboard_layout_change();
                     return;

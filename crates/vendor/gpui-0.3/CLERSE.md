@@ -12,7 +12,7 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 - `gpui/src/layer.rs`, `scene/layers.rs`, `elements/{kept,live}.rs`, `view.rs`, `window.rs`, `key_dispatch.rs`: cached views
   are layers, finished scenes that are placed again with a shift, a scale, an opacity and a clip. Element states live in the
   window. `reuse_prepaint`, `reuse_paint` and what 0.3.0 kept between frames for them are gone.
-- `gpui/src/bounds_tree.rs`: the flat tree over the painted boxes, with 0.3.0's order by kind of primitive.
+- `gpui/src/bounds_tree.rs`: 0.3.0's own tree, with `max_order_in`, `insert_span` and `insert_at` for the layers. Not our flat one.
 - `gpui/src/text_system/line_layout.rs`: lines per layer, a line of another size or width taken from the last one,
   `breaks_before`, `graphemes`. This replaces 0.3.0's own cache of lines.
 - `gpui/src/{marks,motion_clock,quiet,draw_counters}.rs`, `color.rs` (`pattern_dots`), `style.rs` (`border_room`,
@@ -30,12 +30,15 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 
 - `gpui_renderer_wgpu/src/wgpu_renderer.rs` (`create_context`): Vulkan is tried alone, OpenGL only when it fails. With both,
   NVIDIA's EGL, LLVM and Gallium were loaded: 80 MB. Where no driver has a device file (`chip_in`), Vulkan on the CPU is taken at
-  once; with a chip in the computer never before OpenGL was tried.
+  once; with a chip in the computer never before OpenGL was tried. Where the app picked one driver (`VK_LOADER_DRIVERS_SELECT`) its
+  failure is the window's error, and the app starts again with all of them (`clerse-ui/src/app/gpu.rs`).
 - `gpui_renderer_wgpu/src/checks.rs`: wgpu's messages reach the log, and `CLERSE_GPU_CHECKS=<file>` draws with every check there is.
+  `CLERSE_GPU_MEMORY=<file>` writes what the allocator holds after each frame that changed it, for `dev/scripts/tools/gpu-mem.sh`.
+- `gpui/src/arena.rs` (`force_clear`): an empty arena is left as it is. 0.3.0 made a new flag for it at the end of each update.
 - `gpui_renderer_wgpu/build.rs`: an index past the end of a buffer is cut to its last entry (naga's `Restrict`), which wgpu does and
   naga alone does not. `shaders_storage.wgsl`: `curve_count` ends at the end of the list.
 - `gpui_platform_linux/src/linux/wayland/client.rs`: a seat may say that it has no keymap; the old one, its modifiers and
-  its compose state go then. 0.3.0 logged an error and kept them.
+  its compose state go then, and a key that is held repeats no longer. 0.3.0 logged an error and kept them.
 - `gpui/src/window.rs` (`draw`): when the atlas lost its letters, layers are drawn again too, as they name them.
 - `gpui/src/text_system/line_layout.rs` (`breaks_before`): no line ends inside a Greek, Hebrew, Arabic or Hindi word.
 - `gpui_renderer_wgpu/build.rs`: the shaders are compiled to SPIR-V when the crate is built, and handed to Vulkan as they are.

@@ -6241,12 +6241,6 @@ impl Window {
         px(engine.exact_room(layout_id) / self.scale_factor())
     }
 
-    /// As [`Self::paint_quad`], but in one draw call with the quads under it, where nothing else is
-    /// between.
-    pub fn join_quads(&mut self, quad: PaintQuad) {
-        self.paint_quad(quad);
-    }
-
     /// This method should be called during `prepaint`. You can use
     /// the returned [Hitbox] during `paint` or in an event handler
     /// to determine whether the inserted hitbox was the topmost.
