@@ -756,6 +756,35 @@ fn a_file_dropped_twice_at_once_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_good_file_leaves_the_error_of_the_one_dropped_before_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    attach_unread(&wb, cx, &dir.path().join("gone.txt"));
+    attach_unread(&wb, cx, &a_file(&dir, "a.txt"));
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert!(says.contains("gone.txt"), "{says:?}");
+}
+
+#[gpui::test]
+fn a_file_that_arrives_leaves_the_error_of_another_chat(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    attach_unread(&wb, cx, &a_file(&dir, "a.txt"));
+    wb.update_in(cx, |t, w, cx| {
+        t.type_in(4, w, cx);
+        t.attach_note("chat 4 failed".into(), w, cx);
+    });
+    assert_eq!(attached_now(&wb, cx), [], "the file is not read yet");
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+    assert_eq!(files_of(&wb, cx, 4), [""; 0]);
+    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
+    assert_eq!(says, "chat 4 failed");
+}
+
+#[gpui::test]
 fn a_file_goes_to_its_own_box_when_the_user_went_on(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let file = a_file(&dir, "a.txt");
