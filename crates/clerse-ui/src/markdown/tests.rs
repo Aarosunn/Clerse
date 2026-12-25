@@ -567,6 +567,74 @@ fn shown_texts(source: &str) -> Vec<String> {
     texts(&blocks).iter().map(|runs| runs.concat()).collect()
 }
 
+fn levels(blocks: &[Block]) -> usize {
+    let of = |b: &Block| match b {
+        Block::Quote(inner) => 1 + levels(inner),
+        Block::List { items, .. } => {
+            1 + (items.iter().map(|i| levels(&i.blocks)).max()).unwrap_or(0)
+        }
+        _ => 0,
+    };
+    blocks.iter().map(of).max().unwrap_or(0)
+}
+
+#[test]
+fn whatever_nests_goes_only_so_deep_and_the_rest_stands_as_written() {
+    for mark in ["> ", "- ", "1. ", "> - "] {
+        let marks = |levels: usize| mark.repeat(levels / mark.matches(' ').count());
+        for streaming in [false, true] {
+            let deep = parse(&(marks(200) + "word"), streaming);
+            assert_eq!(levels(&deep), 10, "{mark:?}");
+            assert_eq!(text_of(&deep), marks(190) + "word");
+            let all = parse(&(marks(10) + "word"), streaming);
+            assert_eq!((levels(&all), &text_of(&all)[..]), (10, "word"));
+        }
+    }
+}
+
+#[test]
+fn a_list_below_the_last_level_keeps_its_numbers_boxes_and_order() {
+    let outer = "> ".repeat(10);
+    let lines = [
+        "before",
+        "",
+        "3. three",
+        "4. four",
+        "   - [x] done",
+        "",
+        "     ```",
+        "     code",
+        "     ```",
+        "   -",
+        "5. five",
+        "",
+        "after",
+    ];
+    let source: String = lines.iter().map(|l| format!("{outer}{l}\n")).collect();
+    let shown = shown_texts(&source);
+    let want = [
+        "before",
+        "3. three",
+        "4. four",
+        "- [x] done",
+        "code\n",
+        "- ",
+        "5. five",
+        "after",
+    ];
+    assert_eq!(shown, want);
+    let places = Places::read(&source);
+    for (text, shown) in shown.iter().enumerate() {
+        let word = shown.split_inclusive(' ').next_back().unwrap();
+        let at = shown.len() - word.len();
+        let byte = places.byte(Place { text, at });
+        assert!(
+            source[byte..].starts_with(word.trim_end()),
+            "{shown:?} at {byte}"
+        );
+    }
+}
+
 #[test]
 fn a_place_in_rendered_text_is_found_in_its_source() {
     let table = [
