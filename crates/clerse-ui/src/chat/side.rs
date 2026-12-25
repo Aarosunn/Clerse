@@ -196,8 +196,9 @@ pub fn badge(kind: SideKind, of: &[Entry]) -> Option<(String, bool)> {
 
 pub fn ran_for(secs: i64, going: bool) -> String {
     match secs.max(0) {
-        secs @ 0..60 if !going => format!("{secs}s"),
-        secs => format!("{}m", (secs / 60).max(1)),
+        0..60 if going => "<1m".into(),
+        secs @ 0..60 => format!("{secs}s"),
+        secs => format!("{}m", secs / 60),
     }
 }
 
@@ -303,6 +304,19 @@ mod tests {
     }
 
     #[test]
+    fn a_running_agent_shows_only_completed_minutes() {
+        for (secs, expected) in [
+            (0, "<1m"),
+            (25, "<1m"),
+            (59, "<1m"),
+            (60, "1m"),
+            (119, "1m"),
+        ] {
+            assert_eq!(ran_for(secs, true), expected, "{secs}s elapsed");
+        }
+    }
+
+    #[test]
     fn an_agent_that_ended_within_a_minute_says_its_seconds() {
         for (secs, going, says) in [
             (3, false, "3s"),
@@ -310,7 +324,7 @@ mod tests {
             (60, false, "1m"),
             (754, false, "12m"),
             (-5, false, "0s"),
-            (3, true, "1m"),
+            (3, true, "<1m"),
             (754, true, "12m"),
         ] {
             assert_eq!(ran_for(secs, going), says, "{secs} {going}");
