@@ -21,7 +21,7 @@ fn text_of(bs: &[Block]) -> String {
                 Block::CodeBlock { text, .. } => out.push_str(text),
                 Block::Quote(b) => go(b, out),
                 Block::Rule => {}
-                Block::Table { header, rows } => {
+                Block::Table { header, rows, .. } => {
                     header.iter().for_each(|c| inl(c, out));
                     rows.iter().flatten().for_each(|c| inl(c, out));
                 }
@@ -251,7 +251,7 @@ fn rule() {
 #[test]
 fn table() {
     let bs = parse("| a | b |\n|---|---|\n| **x** | y |\n| z | w |", false);
-    let Block::Table { header, rows } = &bs[0] else {
+    let Block::Table { header, rows, .. } = &bs[0] else {
         panic!("{bs:?}")
     };
     assert_eq!(header, &vec![vec![t("a")], vec![t("b")]]);

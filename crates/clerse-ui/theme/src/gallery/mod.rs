@@ -584,6 +584,7 @@ fn markdown_page() -> impl IntoElement {
         ]),
         Block::Rule,
         Block::Table {
+            align: vec![],
             header: vec![vec![t("Setting")], vec![t("Default")], vec![t("Notes")]],
             rows: vec![
                 vec![

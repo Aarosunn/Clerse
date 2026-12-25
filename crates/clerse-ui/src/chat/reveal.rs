@@ -114,7 +114,11 @@ fn take_block(b: &Block, left: &mut usize) -> Block {
         }
         Block::Quote(inner) => Block::Quote(take_blocks(inner, left)),
         Block::Rule => Block::Rule,
-        Block::Table { header, rows } => {
+        Block::Table {
+            align,
+            header,
+            rows,
+        } => {
             let mut cells =
                 |r: &Vec<Vec<Inline>>| r.iter().map(|c| take_inlines(c, left)).collect();
             let header = cells(header);
@@ -127,6 +131,7 @@ fn take_block(b: &Block, left: &mut usize) -> Block {
                 taken.push(r);
             }
             Block::Table {
+                align: align.clone(),
                 header,
                 rows: taken,
             }
@@ -233,7 +238,7 @@ impl Finder {
                 Block::CodeBlock { text, .. } => self.text(text),
                 Block::Quote(inner) => self.blocks(inner),
                 Block::Rule => {}
-                Block::Table { header, rows } => {
+                Block::Table { header, rows, .. } => {
                     for cell in header.iter().chain(rows.iter().flatten()) {
                         if inlines_bytes(cell) > 0 {
                             self.part();
@@ -492,10 +497,12 @@ mod tests {
     fn a_table_comes_cell_by_cell() {
         let row = |a: &str, b: &str| vec![vec![Inline::plain(a)], vec![Inline::plain(b)]];
         let table = Block::Table {
+            align: vec![],
             header: row("Key", "Does"),
             rows: vec![row("j", "down"), row("k", "up")],
         };
-        let Block::Table { header, rows } = &take_text(&shared(std::slice::from_ref(&table)), 8)[0]
+        let Block::Table { header, rows, .. } =
+            &take_text(&shared(std::slice::from_ref(&table)), 8)[0]
         else {
             panic!("a table")
         };

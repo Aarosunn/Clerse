@@ -57,6 +57,14 @@ pub struct ListItem {
     pub blocks: Vec<Block>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
     Paragraph(Vec<Inline>),
@@ -76,6 +84,7 @@ pub enum Block {
     Quote(Vec<Block>),
     Rule,
     Table {
+        align: Vec<Align>,
         header: Vec<Vec<Inline>>,
         rows: Vec<Vec<Vec<Inline>>>,
     },
@@ -116,7 +125,7 @@ pub fn block_bytes(b: &Block) -> usize {
         Block::CodeBlock { text, .. } => text.len(),
         Block::Quote(inner) => text_bytes(inner),
         Block::Rule => 0,
-        Block::Table { header, rows } => {
+        Block::Table { header, rows, .. } => {
             let cells = |r: &Vec<Vec<Inline>>| r.iter().map(|c| inlines_bytes(c)).sum::<usize>();
             cells(header) + rows.iter().map(cells).sum::<usize>()
         }
@@ -492,10 +501,14 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .pt(u(cx.size * 0.3))
             .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
             .into_any_element(),
-        Block::Table { header, rows } => {
+        Block::Table {
+            align,
+            header,
+            rows,
+        } => {
             let id = SharedString::from(format!("table{path}"));
             let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
-            md_table(id, header, rows, cx.size, cx.growing, prose).into_any_element()
+            md_table(id, align, header, rows, cx.size, cx.growing, prose).into_any_element()
         }
     }
 }

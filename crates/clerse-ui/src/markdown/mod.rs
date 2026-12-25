@@ -1,8 +1,8 @@
 use crate::terminal_text::shown;
-use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 
-pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
+pub use clerse_theme::components::{Align, Block, Blocks, Inline, ListItem};
 pub use places::{Place, Places, texts};
 
 mod containers;
@@ -100,7 +100,7 @@ fn fit(blocks: &mut Vec<Block>) {
             }
             Block::Quote(inner) => fit(inner),
             Block::CodeBlock { text, .. } => text.shrink_to_fit(),
-            Block::Table { header, rows } => {
+            Block::Table { header, rows, .. } => {
                 rows.shrink_to_fit();
                 for row in rows.iter_mut().chain([header]) {
                     row.shrink_to_fit();
@@ -127,7 +127,7 @@ fn without_codes(blocks: &mut [Block]) {
             }
             Block::Quote(inner) => without_codes(inner),
             Block::CodeBlock { text, .. } => clean(text),
-            Block::Table { header, rows } => {
+            Block::Table { header, rows, .. } => {
                 (rows.iter_mut().flatten().chain(header)).for_each(runs);
             }
             Block::Rule => {}
@@ -184,6 +184,7 @@ struct OpenCode {
 
 #[derive(Default)]
 struct OpenTable {
+    align: Vec<Align>,
     in_head: bool,
     header: Row,
     rows: Vec<Row>,
@@ -367,9 +368,17 @@ impl Builder {
                     text: String::new(),
                 });
             }
-            Tag::Table(_) => {
+            Tag::Table(align) => {
                 self.flush();
-                self.table = Some(OpenTable::default());
+                let align = align.into_iter().map(|a| match a {
+                    Alignment::None | Alignment::Left => Align::Left,
+                    Alignment::Center => Align::Center,
+                    Alignment::Right => Align::Right,
+                });
+                self.table = Some(OpenTable {
+                    align: align.collect(),
+                    ..Default::default()
+                });
             }
             Tag::TableHead => self.in_head(true),
             _ => {}
@@ -450,8 +459,18 @@ impl Builder {
                 }
             }
             TagEnd::Table => {
-                if let Some(OpenTable { header, rows, .. }) = self.table.take() {
-                    self.push_block(Block::Table { header, rows });
+                if let Some(OpenTable {
+                    align,
+                    header,
+                    rows,
+                    ..
+                }) = self.table.take()
+                {
+                    self.push_block(Block::Table {
+                        align,
+                        header,
+                        rows,
+                    });
                 }
             }
             _ => {}

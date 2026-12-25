@@ -94,7 +94,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - "Changed by commands" also names Python's cache files when a folder has no `.gitignore`; is missing when the daemon was killed during the reply; and with "Maybe" in front can name files of other chats (Codex test, F69 to F71).
     - `/compact` with words behind it on the same line goes to Codex as a message and compacts nothing. `/clear` during a reply is refused with a small line and is gone from the box.
     - The line from a card to another chat runs over that chat's text and strikes a line through.
-    - The row "Changed by commands" cannot be opened to see all files. A picture without text cannot be sent. Tables ignore how columns are aligned.
+    - The row "Changed by commands" cannot be opened to see all files. A picture without text cannot be sent.
     - The status line can show another chat's news. The agents' chip counts stopped agents as done.
     - With a folded branch shown through the `2/2` counter, the text box still names `main`, but the message goes to the branch (`crates/clerse-ui/src/derive/windows.rs`, where the box gets its name). Do this one first.
     - Ctrl+A does not select the text in the "Add a workspace" path field, so a typed path is added to the old one.
