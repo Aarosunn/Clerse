@@ -98,13 +98,19 @@ impl PathTiles {
     }
 }
 
-pub(crate) fn bin(curves: &[PathCurve], even_odd: bool, scale: f32) -> PathTiles {
+/// `scale`, then `shift`, take the curves to device pixels.
+pub(crate) fn bin(
+    curves: &[PathCurve],
+    even_odd: bool,
+    scale: f32,
+    shift: Point<f32>,
+) -> PathTiles {
     debug_assert!(scale > 0.0 && scale.is_finite(), "invalid scale {scale}");
     if curves.is_empty() {
         return PathTiles::default();
     }
     BINNER.with_borrow_mut(|binner| {
-        let (min, max, length) = binner.scale(curves, scale);
+        let (min, max, length) = binner.scale(curves, scale, shift);
         let Some(grid) = Grid::covering(min, max, curves.len(), length) else {
             log::warn!("path spanning {min:?} to {max:?} device pixels overflows; skipping");
             return PathTiles::default();
@@ -218,13 +224,18 @@ struct Span {
 }
 
 impl Binner {
-    fn scale(&mut self, curves: &[PathCurve], scale: f32) -> (Point<f32>, Point<f32>, f32) {
+    fn scale(
+        &mut self,
+        curves: &[PathCurve],
+        scale: f32,
+        shift: Point<f32>,
+    ) -> (Point<f32>, Point<f32>, f32) {
         let mut min = point(f32::INFINITY, f32::INFINITY);
         let mut max = point(f32::NEG_INFINITY, f32::NEG_INFINITY);
         let mut length = 0.0;
         self.input.clear();
         self.input.extend(curves.iter().map(|curve| {
-            let curve = curve.scaled(scale);
+            let curve = curve.placed(scale, shift);
             // The extents of a monotone curve can be computed from its endpoints.
             min.x = min.x.fast_min(curve.min_x());
             max.x = max.x.fast_max(curve.max_x());
@@ -623,11 +634,11 @@ impl Measure {
 }
 
 impl PathCurve {
-    fn scaled(&self, scale: f32) -> Self {
+    fn placed(&self, scale: f32, shift: Point<f32>) -> Self {
         let scale_point = |p: Point<f32>| point(p.x * scale, p.y * scale);
         Self {
-            p0: scale_point(self.p0),
-            p1: scale_point(self.p1),
+            p0: scale_point(self.p0) + shift,
+            p1: scale_point(self.p1) + shift,
             a: scale_point(self.a),
             b: scale_point(self.b),
             sign: self.sign,

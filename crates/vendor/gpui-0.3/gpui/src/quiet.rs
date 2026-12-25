@@ -1,0 +1,85 @@
+//! What happens once a window has stopped drawing, or draws no more than a tick now and then (a
+//! running turn's seconds): it lets go of the room its last frames were made in, and the app may do
+//! the same with its own ([`App::on_quiet`]). A frame that only runs live painters
+//! (`elements/live.rs`) does not count as drawing: a mark can move for hours.
+
+use crate::{App, Frame, Window, key_dispatch::DispatchTree, taffy::TaffyLayoutEngine};
+use std::{mem, rc::Rc, time::Duration};
+
+/// See [`App::on_quiet`].
+pub(crate) type OnQuiet = (Duration, Rc<dyn Fn(&mut App)>);
+
+/// More frames than this in a second are work, not ticks.
+const TICKS_PER_SECOND: f32 = 2.;
+
+/// A window's wait for the end of its work.
+#[derive(Default)]
+pub(crate) struct QuietWatch {
+    waiting: bool,
+    /// There was work since the room was last freed.
+    worked: bool,
+    /// Frames since the last look.
+    drawn: u32,
+}
+
+impl App {
+    /// Has `then` run each time a window has hardly been drawn for `after` following some work, once
+    /// its own room is freed.
+    pub fn on_quiet(&mut self, after: Duration, then: impl Fn(&mut App) + 'static) {
+        self.on_quiet = Some((after, Rc::new(then)));
+    }
+}
+
+impl Window {
+    /// The window was drawn: from now on it is looked at every so often, until it no longer is.
+    pub(crate) fn wait_for_quiet(&mut self, cx: &mut App) {
+        let Some((after, then)) = cx.on_quiet.clone() else {
+            return;
+        };
+        self.quiet.drawn += 1;
+        if mem::replace(&mut self.quiet.waiting, true) {
+            return;
+        }
+        self.quiet.worked = true;
+        self.spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor().timer(after).await;
+                let ended = cx.update(|window, cx| {
+                    let drawn = mem::take(&mut window.quiet.drawn);
+                    if drawn as f32 > TICKS_PER_SECOND * after.as_secs_f32() {
+                        window.quiet.worked = true;
+                    } else if mem::take(&mut window.quiet.worked) {
+                        window.free_frame_room();
+                        cx.element_arena.borrow_mut().free();
+                        then(cx);
+                    }
+                    window.quiet.waiting = drawn > 0;
+                    drawn == 0
+                });
+                if ended.unwrap_or(true) {
+                    return; // or the window is gone
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The lists a frame is made in keep the size of the largest one drawn, and the last frame's are
+    /// there beside those of the frame on screen. The next frame makes them again. Shaped texts that
+    /// no frame shows go too.
+    fn free_frame_room(&mut self) {
+        self.layout_engine = Some(TaffyLayoutEngine::new());
+        let tree = DispatchTree::new(
+            self.next_frame.dispatch_tree.keymap.clone(),
+            self.next_frame.dispatch_tree.action_registry.clone(),
+        );
+        self.next_frame = Frame::new(tree);
+        self.text_system().forget_shaped();
+    }
+
+    /// Elements the window has room to lay out, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn layout_room(&self) -> usize {
+        self.layout_engine.as_ref().map_or(0, |e| e.room())
+    }
+}

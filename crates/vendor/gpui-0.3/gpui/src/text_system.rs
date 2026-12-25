@@ -36,7 +36,7 @@ use std::{
     ops::{Deref, DerefMut, Range},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -236,6 +236,7 @@ pub struct TextSystem {
     font_ids_by_font: RwLock<FxHashMap<Font, CachedFont>>,
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
     raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
+    glyphs_pictured: AtomicU64,
     wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
     fallback_font_stack: SmallVec<[Font; 2]>,
     font_generation: Arc<AtomicUsize>,
@@ -259,6 +260,7 @@ impl TextSystem {
             platform_text_system,
             font_metrics: RwLock::default(),
             raster_bounds: RwLock::default(),
+            glyphs_pictured: AtomicU64::new(0),
             font_ids_by_font: RwLock::default(),
             wrapper_pool: Mutex::default(),
             fallback_font_stack: smallvec![
@@ -546,8 +548,13 @@ impl TextSystem {
             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
             let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
             raster_bounds.insert(params.clone(), bounds);
+            self.glyphs_pictured.fetch_add(1, Ordering::Relaxed);
             Ok(bounds)
         }
+    }
+
+    pub(crate) fn glyphs_pictured(&self) -> u64 {
+        self.glyphs_pictured.load(Ordering::Relaxed)
     }
 
     pub(crate) fn rasterize_glyph_with_bounds(
@@ -951,6 +958,16 @@ impl WindowTextSystem {
         self.font_runs_buffer.set(font_runs);
 
         Ok(lines)
+    }
+
+    /// Forgets every text that was shaped but is in no frame: the library that shapes keeps them
+    /// all, for as long as the app runs.
+    pub fn forget_shaped(&self) {
+        self.platform_text_system.forget_shaped();
+    }
+
+    pub(crate) fn lines_shaped(&self) -> u64 {
+        self.line_layout_cache.lines_shaped()
     }
 
     pub(crate) fn finish_frame(&self) {

@@ -240,7 +240,7 @@ struct AnimationState {
 impl AnimationState {
     /// Re-renders the current view at `instant`, unless a re-render is already due by then.
     fn render_at(&mut self, instant: Instant, window: &Window, cx: &App) {
-        let now = cx.background_executor().now();
+        let now = crate::motion_now();
         if let Some((due, _)) = &self.wake
             && now < *due
             && *due <= instant
@@ -293,7 +293,7 @@ impl<E: IntoElement + 'static> Element for SpringAnimationElement<E> {
         cx: &mut App,
     ) -> (crate::LayoutId, Self::RequestLayoutState) {
         window.with_element_state(global_id.unwrap(), |state, window| {
-            let now = cx.background_executor().now();
+            let now = crate::motion_now();
             let initial = self.initial.unwrap_or(self.target);
             let mut state = state.unwrap_or_else(|| SpringElementState {
                 spring: SpringState {
@@ -424,7 +424,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
         cx: &mut App,
     ) -> (crate::LayoutId, Self::RequestLayoutState) {
         window.with_element_state(global_id.unwrap(), |state, window| {
-            let now = cx.background_executor().now();
+            let now = crate::motion_now();
             let mut state = state.unwrap_or_else(|| AnimationState {
                 start: now,
                 animation_ix: 0,

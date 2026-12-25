@@ -110,6 +110,7 @@ pub fn run_test(
             let result = panic::catch_unwind(|| {
                 let dispatcher = TestDispatcher::new(seed);
                 let scheduler = dispatcher.scheduler().clone();
+                let _clock = crate::motion_clock::test_clock::follow(dispatcher.clone());
                 test_fn(dispatcher, seed);
                 scheduler.end_test();
             });

@@ -1008,6 +1008,7 @@ pub struct App {
     pub(crate) release_listeners: SubscriberSet<EntityId, ReleaseListener>,
     pub(crate) global_observers: SubscriberSet<TypeId, Handler>,
     pub(crate) quit_observers: SingleSubscriberSet<QuitHandler>,
+    pub(crate) on_quiet: Option<crate::quiet::OnQuiet>,
     pub(crate) restart_observers: SingleSubscriberSet<Handler>,
     pub(crate) window_closed_observers: SingleSubscriberSet<WindowClosedHandler>,
 
@@ -1162,6 +1163,7 @@ impl App {
                 memory_warning_observers: SingleSubscriberSet::new(),
                 global_observers: SubscriberSet::new(),
                 quit_observers: SingleSubscriberSet::new(),
+                on_quiet: None,
                 restart_observers: SingleSubscriberSet::new(),
                 restart_path: None,
                 restart_arguments: Vec::new(),
@@ -3386,14 +3388,19 @@ impl App {
     ///
     /// Views waiting for a pending load are notified, so they request the asset again.
     pub fn remove_asset<A: Asset>(&mut self, source: &A::Source) {
+        self.take_asset::<A>(source);
+    }
+
+    /// Removes an asset, loaded or not, and returns what was loaded.
+    pub(crate) fn take_asset<A: Asset>(
+        &mut self,
+        source: &A::Source,
+    ) -> Option<A::Output> {
         let asset_id = (TypeId::of::<A>(), hash(source));
-        let Some(entry) = self.loading_assets.remove(&asset_id) else {
-            return;
-        };
-        let views = entry
-            .downcast_ref::<CachedLoad<A::Output>>()
-            .map(CachedLoad::take_waiting_views)
-            .unwrap_or_default();
+        let entry = self.loading_assets.remove(&asset_id)?;
+        let load = entry.downcast_ref::<CachedLoad<A::Output>>()?;
+        let loaded = load.get();
+        let views = load.take_waiting_views();
         if !views.is_empty() {
             // Deferred, because a notification during a draw does not schedule a frame.
             self.defer(move |cx| {
@@ -3402,6 +3409,7 @@ impl App {
                 }
             });
         }
+        loaded
     }
 
     /// Check whether an asset is present in GPUI's cache (loading or loaded),

@@ -1,10 +1,10 @@
 use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
-use gpui_util::collections::{FxHashMap, FxHashSet};
-use itertools::Itertools;
+use gpui_util::collections::FxHashMap;
 use smallvec::SmallVec;
+use unicode_segmentation::GraphemeCursor;
 use std::{
     borrow::Borrow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     cmp,
     hash::{Hash, Hasher},
     ops::Range,
@@ -370,15 +370,36 @@ impl LineLayout {
         (left, right)
     }
 
+    /// The characters of `text`, which this is the layout of, as a reader counts them (graphemes: a
+    /// flag, a letter with its accent): the first glyph of each, its `char`, and where it starts. A
+    /// line breaks only between those.
+    pub fn graphemes<'a>(
+        &'a self,
+        text: &'a str,
+    ) -> impl Iterator<Item = (WrapBoundary, char, Pixels)> + 'a {
+        let mut before = None;
+        let glyphs = self.runs.iter().enumerate().flat_map(|(run_ix, run)| {
+            let glyphs = run.glyphs.iter().enumerate();
+            glyphs.map(move |(glyph_ix, glyph)| (WrapBoundary { run_ix, glyph_ix }, glyph))
+        });
+        glyphs
+            .filter(move |(_, glyph)| {
+                before.replace(glyph.index) != Some(glyph.index)
+                    && begins_grapheme(text, glyph.index)
+            })
+            .filter_map(|(at, glyph)| {
+                let ch = text[glyph.index..].chars().next()?;
+                Some((at, ch, glyph.position.x))
+            })
+    }
+
     fn compute_wrap_boundaries(
         &self,
         text: &str,
         wrap_width: Pixels,
         max_lines: Option<usize>,
-        scratch: &mut WrapScratch,
     ) -> SmallVec<[WrapBoundary; 1]> {
         let mut boundaries = SmallVec::new();
-        let mut current_segment: Option<Range<usize>> = None;
         let mut last_candidate_ix = None;
         let mut last_candidate_x = px(0.);
         let mut last_boundary = WrapBoundary {
@@ -386,72 +407,29 @@ impl LineLayout {
             glyph_ix: 0,
         };
         let mut last_boundary_x = px(0.);
-        // Shaping can combine characters across a line break opportunity, so we ignore those
-        // break opportunities that would separate them.
-        let WrapScratch {
-            glyph_indices,
-            break_indices,
-        } = scratch;
-        glyph_indices.clear();
-        glyph_indices.extend(
-            self.runs
-                .iter()
-                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index)),
-        );
-        break_indices.clear();
-        break_indices
-            .extend(LineWrapper::break_indices(text).filter(|index| glyph_indices.contains(index)));
-        let mut glyphs = self
-            .runs
-            .iter()
-            .enumerate()
-            .flat_map(move |(run_ix, run)| {
-                run.glyphs.iter().enumerate().map(move |(glyph_ix, glyph)| {
-                    (
-                        WrapBoundary { run_ix, glyph_ix },
-                        glyph.index,
-                        glyph.position.x,
-                    )
-                })
-            })
-            .dedup_by(|(_, previous_index, ..), (_, index, ..)| previous_index == index)
-            .peekable();
+        let mut prev_ch = '\0';
+        let mut glyphs = self.graphemes(text).peekable();
 
-        while let Some((boundary, index, x)) = glyphs.next() {
-            let byte = text.as_bytes()[index];
-            if byte == b'\n' {
+        while let Some((boundary, ch, x)) = glyphs.next() {
+            if ch == '\n' {
                 continue;
             }
 
-            if byte != b' '
-                && current_segment
-                    .as_ref()
-                    .is_none_or(|segment| !segment.contains(&index))
-            {
-                // Detect transitions between line-break segments rather than matching glyph
-                // indices directly, to accommodate RTL text. Workaround for the lack of complete
-                // UAX #9 support.
-                let segment = break_indices.partition_point(|break_index| *break_index <= index);
-                if current_segment.is_some() {
-                    last_candidate_ix = Some(boundary);
-                    last_candidate_x = x;
-                }
-                let start = segment
-                    .checked_sub(1)
-                    .and_then(|previous| break_indices.get(previous))
-                    .copied()
-                    .unwrap_or(0);
-                let end = break_indices.get(segment).copied().unwrap_or(text.len());
-                current_segment = Some(start..end);
+            if breaks_before(prev_ch, ch) {
+                last_candidate_ix = Some(boundary);
+                last_candidate_x = x;
             }
 
             let next_x = glyphs.peek().map_or(self.width, |(_, _, x)| *x);
             let width = next_x - last_boundary_x;
 
-            if width > wrap_width && boundary > last_boundary {
+            // The space after a word hangs over the edge: the word itself has room.
+            let hangs = ch == ' ' && prev_ch != ' ';
+
+            if width > wrap_width && boundary > last_boundary && !hangs {
                 // When used line_clamp, we should limit the number of lines.
                 if let Some(max_lines) = max_lines
-                    && boundaries.len() >= max_lines.saturating_sub(1)
+                    && boundaries.len() >= max_lines - 1
                 {
                     break;
                 }
@@ -465,9 +443,33 @@ impl LineLayout {
                 }
                 boundaries.push(last_boundary);
             }
+            prev_ch = ch;
         }
 
         boundaries
+    }
+}
+
+/// Whether a grapheme of `text` begins at byte `at`.
+fn begins_grapheme(text: &str, at: usize) -> bool {
+    let plain = |i: usize| matches!(text.as_bytes().get(i), Some(b' '..=b'~'));
+    at == 0
+        || plain(at - 1) && plain(at)
+        || GraphemeCursor::new(at, text.len(), true).is_boundary(text, 0) == Ok(true)
+}
+
+/// A line may break before `ch`, which follows `prev` (`'\0'`: it is the first): as in a browser
+/// after a space, the indent of a line too, and after a slash in a path; before what no space
+/// separates (`你`); not before the ASCII signs inside a word (`f(x)`, `a>b`), nor, but for one after a
+/// space, before a no-break space.
+pub fn breaks_before(prev: char, ch: char) -> bool {
+    match prev {
+        '\0' => false,
+        _ if ch == ' ' => false,
+        ' ' => true,
+        _ if matches!(ch, '\u{a0}' | '\u{202f}') => false,
+        '/' if ch.is_alphabetic() => true,
+        _ => !ch.is_ascii() && !LineWrapper::is_word_char(ch),
     }
 }
 
@@ -668,18 +670,13 @@ fn keep_held_layouts<V>(
 
 pub(crate) struct LineLayoutCache {
     state: RefCell<LineLayoutCacheState>,
-    wrap_scratch: RefCell<WrapScratch>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
     /// Advances when [`TextSystem::add_fonts`] successfully changes the font database.
     font_generation: Arc<AtomicUsize>,
     /// Records the generation represented by both frame caches.
     cached_font_generation: AtomicUsize,
-}
-
-#[derive(Default)]
-struct WrapScratch {
-    glyph_indices: FxHashSet<usize>,
-    break_indices: Vec<usize>,
+    /// Lines shaped so far: the cache did not have them.
+    shaped: Cell<u64>,
 }
 
 #[derive(Default)]
@@ -711,11 +708,15 @@ impl LineLayoutCache {
         let cached_font_generation = font_generation.load(Ordering::Acquire);
         Self {
             state: RefCell::default(),
-            wrap_scratch: RefCell::default(),
             platform_text_system,
             font_generation,
             cached_font_generation: AtomicUsize::new(cached_font_generation),
+            shaped: Cell::new(0),
         }
+    }
+
+    pub fn lines_shaped(&self) -> u64 {
+        self.shaped.get()
     }
 
     pub fn layout_index(&self) -> LineLayoutIndex {
@@ -837,12 +838,7 @@ impl LineLayoutCache {
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
             let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(
-                    text.as_ref(),
-                    wrap_width,
-                    max_lines,
-                    &mut self.wrap_scratch.borrow_mut(),
-                )
+                unwrapped_layout.compute_wrap_boundaries(text.as_ref(), wrap_width, max_lines)
             } else {
                 SmallVec::new()
             };
@@ -909,6 +905,7 @@ impl LineLayoutCache {
             layout
         } else {
             let text = SharedString::from(text);
+            self.shaped.set(self.shaped.get() + 1);
             let mut layout = self
                 .platform_text_system
                 .layout_line(&text, font_size, runs);

@@ -388,13 +388,42 @@ pub struct Path {
     /// Closed contours of monotone curves, in logical pixels.
     curves: Arc<[PathCurve]>,
     even_odd: bool,
+    /// Where it is painted: a point `p` of `curves` is at `p * scale + shift`.
+    scale: f32,
+    shift: Point<f32>,
 }
 
 impl Path {
+    /// The same path elsewhere. It shares its curves.
+    pub fn moved(&self, by: Point<Pixels>) -> Self {
+        Self {
+            shift: self.shift + by.map(|v| v.0),
+            ..self.clone()
+        }
+    }
+
+    /// The same path `times` as large, about the point (0, 0). It shares its curves.
+    pub fn resized(&self, times: f32) -> Self {
+        Self {
+            scale: self.scale * times,
+            shift: self.shift.map(|v| v * times),
+            ..self.clone()
+        }
+    }
+
+    /// The points its curves begin and end at, for tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn corners(&self) -> impl Iterator<Item = Point<Pixels>> + '_ {
+        let at = |p: Point<f32>| (p.map(|v| v * self.scale) + self.shift).map(px);
+        (self.curves.iter()).flat_map(move |curve| [at(curve.p0), at(curve.p1)])
+    }
+
     pub(crate) fn from_curves(curves: Vec<PathCurve>, fill_rule: FillRule) -> Self {
         Self {
             curves: curves.into(),
             even_odd: matches!(fill_rule, FillRule::EvenOdd),
+            scale: 1.,
+            shift: Point::default(),
         }
     }
 
@@ -405,7 +434,8 @@ impl Path {
     /// Bin the curves into tiles in device pixels, for painting at the given
     /// display scale.
     pub(crate) fn bin(&self, scale: f32) -> PathTiles {
-        crate::path_winding::bin(&self.curves, self.even_odd, scale)
+        let shift = self.shift.map(|v| v * scale);
+        crate::path_winding::bin(&self.curves, self.even_odd, self.scale * scale, shift)
     }
 }
 

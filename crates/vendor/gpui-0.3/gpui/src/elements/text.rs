@@ -1101,6 +1101,7 @@ pub struct InteractiveTextState {
     mouse_down_index: Rc<Cell<Option<usize>>>,
     hovered_index: Rc<Cell<Option<usize>>>,
     active_tooltip: Rc<RefCell<Option<ActiveTooltip>>>,
+    tooltip_source: Rc<Cell<Bounds<Pixels>>>,
     long_press_tooltip_active: Rc<Cell<bool>>,
 }
 
@@ -1205,8 +1206,12 @@ impl Element for InteractiveText {
 
                 if let Some(interactive_state) = interactive_state.as_mut() {
                     if self.tooltip_builder.is_some() {
-                        self.tooltip_id =
-                            set_tooltip_on_window(&interactive_state.active_tooltip, window);
+                        self.tooltip_id = set_tooltip_on_window(
+                            &interactive_state.active_tooltip,
+                            &interactive_state.tooltip_source,
+                            bounds,
+                            window,
+                        );
                     } else {
                         // If there is no longer a tooltip builder, remove the active tooltip.
                         interactive_state.long_press_tooltip_active.set(false);

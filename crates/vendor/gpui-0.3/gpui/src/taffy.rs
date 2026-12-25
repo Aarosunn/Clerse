@@ -671,6 +671,23 @@ impl TaffyLayoutEngine {
         self.absolute_layout_bounds.insert(id, bounds);
         bounds
     }
+
+    /// See [`Window::layout_fraction`]; in device pixels.
+    pub fn layout_fraction(&mut self, id: LayoutId, scale_factor: f32) -> Point<f32> {
+        self.layout_bounds(id, scale_factor);
+        self.absolute_outer_origins[&id].map(|v| v - v.floor())
+    }
+
+    /// See [`Window::exact_layout_room`]; in device pixels.
+    pub fn exact_room(&self, id: LayoutId) -> f32 {
+        let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
+        layout.size.height + layout.margin.top + layout.margin.bottom
+    }
+
+    /// See [`Window::exact_layout_size`]; in device pixels.
+    pub fn exact_size(&self, id: LayoutId) -> Size<f32> {
+        (self.taffy.layout(id.into()).expect(EXPECT_MESSAGE).size).into()
+    }
 }
 
 impl LayoutCache {

@@ -1065,6 +1065,7 @@ pub(crate) struct Frame {
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
     pub(crate) painted_images: Vec<RenderImageParams>,
+    pub(crate) marks: Vec<crate::Mark>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) debug_bounds: FxHashMap<String, Bounds<Pixels>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -1098,6 +1099,7 @@ pub(crate) struct PaintIndex {
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
     painted_images_index: usize,
+    marks_index: usize,
 }
 
 impl Frame {
@@ -1123,6 +1125,7 @@ impl Frame {
             tooltip_requests: Vec::new(),
             cursor_styles: Vec::new(),
             painted_images: Vec::new(),
+            marks: Vec::new(),
 
             #[cfg(any(test, feature = "test-support"))]
             debug_bounds: FxHashMap::default(),
@@ -1148,6 +1151,7 @@ impl Frame {
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
         self.painted_images.clear();
+        self.marks.clear();
         self.hitboxes.clear();
         self.window_control_hitboxes.clear();
         self.deferred_draws.clear();
@@ -1532,8 +1536,14 @@ pub struct Window {
     /// This is used by `with_rem_size` to allow rendering an element tree with
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
+    /// See [`Window::with_glyph_zoom`].
+    glyph_zoom: f32,
+    /// Named elements being painted around the current one ([`crate::Mark::depth`]).
+    mark_depth: usize,
+    pub(crate) counters: crate::DrawCounters,
+    pub(crate) quiet: crate::quiet::QuietWatch,
     pub(crate) viewport_size: Size<Pixels>,
-    layout_engine: Option<TaffyLayoutEngine>,
+    pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
@@ -2740,6 +2750,10 @@ impl Window {
             text_rendering_mode: cx.text_rendering_mode.clone(),
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
+            glyph_zoom: 1.,
+            mark_depth: 0,
+            counters: Default::default(),
+            quiet: Default::default(),
             viewport_size: content_size,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
@@ -3895,6 +3909,92 @@ impl Window {
         }
     }
 
+    /// Inside `f` glyphs are drawn from pictures `zoom` times as large, scaled to their size. For
+    /// the frames of a zoom under way, with the size it ends at: a picture per glyph is then made
+    /// once, not once per frame, and the last frame (`zoom` 1) has them all.
+    ///
+    /// This method must only be called as part of element drawing.
+    pub fn with_glyph_zoom<R>(&mut self, zoom: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        let outer = std::mem::replace(&mut self.glyph_zoom, zoom);
+        let result = f(self);
+        self.glyph_zoom = outer;
+        result
+    }
+
+    /// See [`Self::with_glyph_zoom`]; 1 outside of it.
+    pub fn glyph_zoom(&self) -> f32 {
+        self.glyph_zoom
+    }
+
+    /// Whether elements stand where the layout has them and not on whole pixels, as while a zoom
+    /// moves: rounded they would shake, each by itself, whenever they are laid out at a new size.
+    pub(crate) fn between_pixels(&self) -> bool {
+        self.glyph_zoom != 1.
+    }
+
+    /// What drawing this window has cost since it opened.
+    pub fn draw_counters(&self) -> crate::DrawCounters {
+        crate::DrawCounters {
+            shapes: self.text_system.lines_shaped(),
+            glyphs: self.text_system.glyphs_pictured(),
+            ..self.counters
+        }
+    }
+
+    /// Keep the element being painted as a [`crate::Mark`] when it has a name, someone listens and
+    /// it shows at all. True: the caller ends it with [`Self::pop_mark`].
+    pub(crate) fn push_mark(
+        &mut self,
+        name: Option<&str>,
+        bounds: Bounds<Pixels>,
+        opacity: Option<f32>,
+    ) -> bool {
+        let Some(name) = name.filter(|_| crate::marks_on()) else {
+            return false;
+        };
+        let opacity = self.element_opacity * opacity.unwrap_or(1.);
+        if opacity <= 0. {
+            return false;
+        }
+        self.next_frame.marks.push(crate::Mark {
+            name: name.to_owned(),
+            depth: self.mark_depth,
+            bounds,
+            visible: bounds.intersect(&self.content_mask().bounds),
+            opacity,
+        });
+        self.mark_depth += 1;
+        true
+    }
+
+    /// Name what `f` paints as [`crate::InteractiveElement::debug_selector`] names an element. The
+    /// name is not even made when nobody reads it.
+    pub fn with_mark<R>(
+        &mut self,
+        name: impl FnOnce() -> String,
+        bounds: Bounds<Pixels>,
+        opacity: f32,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        if !cfg!(any(test, feature = "test-support")) && !crate::marks_on() {
+            return f(self);
+        }
+        let name = name();
+        let marked = self.push_mark(Some(&name), bounds, Some(opacity));
+        #[cfg(any(test, feature = "test-support"))]
+        if !bounds.is_empty() {
+            self.next_frame.record_debug_bounds(name, bounds);
+        }
+        let result = f(self);
+        self.pop_mark(marked);
+        result
+    }
+
+    pub(crate) fn pop_mark(&mut self, pushed: bool) {
+        self.mark_depth -= usize::from(pushed);
+    }
+
     /// The line height associated with the current text style.
     pub fn line_height(&self) -> Pixels {
         self.text_style().line_height_in_pixels(self.rem_size())
@@ -4286,6 +4386,7 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        self.counters.count_frame(&self.next_frame.scene);
 
         self.invalidator.set_phase(DrawPhase::Focus);
         let previous_focus_path = self.rendered_frame.focus_path();
@@ -4348,6 +4449,8 @@ impl Window {
             self.refresh();
         }
         self.needs_present.set(true);
+        self.wait_for_quiet(cx);
+        crate::marks::tell(&self.rendered_frame.marks, self.viewport_size);
 
         #[cfg(feature = "profiler")]
         {
@@ -4860,6 +4963,7 @@ impl Window {
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
             painted_images_index: self.next_frame.painted_images.len(),
+            marks_index: self.next_frame.marks.len(),
         }
     }
 
@@ -4910,6 +5014,9 @@ impl Window {
         self.next_frame.painted_images.extend_from_slice(
             &self.rendered_frame.painted_images
                 [range.start.painted_images_index..range.end.painted_images_index],
+        );
+        self.next_frame.marks.extend_from_slice(
+            &self.rendered_frame.marks[range.start.marks_index..range.end.marks_index],
         );
     }
 
@@ -6274,6 +6381,38 @@ impl Window {
         let snapped_offset = self.pixel_snap_point(self.element_offset());
         bounds.origin += snapped_offset;
         bounds
+    }
+
+    /// How far past a device pixel the given LayoutId stands in its tree before it was rounded.
+    /// Sizes are rounded by where they stand, so an element that lays its content out as a tree of
+    /// its own starts it there to get the same sizes.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub fn layout_fraction(&mut self, layout_id: LayoutId) -> Point<Pixels> {
+        let scale_factor = self.scale_factor();
+        let engine = self.layout_engine.as_mut().unwrap();
+        (engine.layout_fraction(layout_id, scale_factor)).map(|v| px(v / scale_factor))
+    }
+
+    /// The size of the given LayoutId before it was rounded to device pixels.
+    ///
+    /// This method should only be called as part of element drawing, after the layout.
+    pub fn exact_layout_size(&self, layout_id: LayoutId) -> Size<Pixels> {
+        let scale_factor = self.scale_factor();
+        let engine = self.layout_engine.as_ref().unwrap();
+        (engine.exact_size(layout_id)).map(|v| px(v / scale_factor))
+    }
+
+    /// How tall the given LayoutId is, with its margins, before it was rounded to device pixels.
+    pub(crate) fn exact_layout_room(&self, layout_id: LayoutId) -> Pixels {
+        let engine = self.layout_engine.as_ref().unwrap();
+        px(engine.exact_room(layout_id) / self.scale_factor())
+    }
+
+    /// As [`Self::paint_quad`], but in one draw call with the quads under it, where nothing else is
+    /// between.
+    pub fn join_quads(&mut self, quad: PaintQuad) {
+        self.paint_quad(quad);
     }
 
     /// This method should be called during `prepaint`. You can use
