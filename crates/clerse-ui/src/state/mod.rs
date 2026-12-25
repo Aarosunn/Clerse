@@ -366,7 +366,7 @@ pub struct Model {
     pub(crate) card_replaced: bool,
     pub clear_busy: bool,
     cleared: Vec<NodeId>,
-    files_answer: Option<(String, Vec<String>)>,
+    files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<String>,
     pub desc_armed: Option<NodeId>,
     pub(crate) describing: BTreeSet<NodeId>,
@@ -677,7 +677,7 @@ impl Model {
         Some(call)
     }
 
-    pub fn take_files_answer(&mut self) -> Option<(String, Vec<String>)> {
+    pub fn take_files_answer(&mut self) -> Option<(String, clerse_protocol::ProjectFiles)> {
         self.files_answer.take()
     }
 

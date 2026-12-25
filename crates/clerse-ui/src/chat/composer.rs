@@ -292,7 +292,9 @@ impl Workbench {
         });
         cx.defer_in(window, move |t, w, cx| {
             t.slash_update(w, cx);
-            t.slash.offer_files("", files);
+            let truncated = false;
+            t.slash
+                .offer_files("", clerse_protocol::ProjectFiles { files, truncated });
             t.sync(cx);
         });
     }
@@ -306,8 +308,8 @@ impl Workbench {
                 self.slash.refresh(&rows, rev);
             }
         }
-        if let Some((q, files)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
-            self.slash.offer_files(&q, files);
+        if let Some((q, answer)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
+            self.slash.offer_files(&q, answer);
         }
     }
 

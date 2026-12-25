@@ -7,7 +7,8 @@ if [ -z "${GUARD_BOX:-}" ]; then
   box=$(mktemp -d)
   trap 'rm -rf "$box"' EXIT
   mkdir -p "$box"/{bin,home,run,layers,known,new,plain}
-  touch "$box/layers/VkLayer_khronos_validation.json"
+  echo '{"layer": {"library_path": "./layer.so"}}' >"$box/layers/VkLayer_khronos_validation.json"
+  echo x >"$box/layers/layer.so"
   GUARD_BOX=$box HOME=$box/home XDG_RUNTIME_DIR=$box/run PATH=$box/bin:$PATH bwrap --die-with-parent --dev-bind / / --dev /dev \
     --dev-bind /dev/null /dev/dri/renderD128 --dev-bind /dev/null /dev/dri/renderD129 --tmpfs /sys/class/drm \
     --tmpfs /usr/share/vulkan --ro-bind "$box/layers" /usr/share/vulkan/explicit_layer.d "$(realpath "$0")"
@@ -15,6 +16,7 @@ if [ -z "${GUARD_BOX:-}" ]; then
 fi
 
 box=$GUARD_BOX failed=0
+export VK_ADD_LAYER_PATH=$box/own
 unset WLR_RENDER_DRM_DEVICE WLR_RENDERER CLERSE_GPU PERF_RUNS PERF_BUILD
 card() {
   mkdir -p "/sys/class/drm/$1/device" "$box/drivers/$2"
@@ -80,12 +82,25 @@ is "perf --cpu: a run that fails" "$(perf new --cpu) $(quiet; run new) $(said 'h
 quiet
 is "perf --cpu: all" "$(perf new --cpu) $(cut -d' ' -f2 "$box/runs" | sort | uniq -c | xargs)" "0 6 --cpu 6 --cpu-checked"
 
-checks() { printf '0.0100 %s\n' "$@" >"$box/checks"; gpu_checks_ok "$box/checks" 2>/dev/null; echo $?; }
+cp /usr/bin/sleep "$box/libVkLayer_khronos_validation"
+"$box/libVkLayer_khronos_validation" 60 >/dev/null 2>&1 & loaded=$!
+sleep 0.2
+checks() { printf '0.0100 %s\n' "$@" >"$box/checks"; gpu_checks_ok "$box/checks" "${layer_pid:-$loaded}" 2>/dev/null; echo $?; }
 is "checks: a frame, and a warning that is not about drawing" "$(checks 'frame 1: 3 quads' 'WARN zbus: no bus')" 0
 is "checks: no frame" "$(checks 'WARN zbus: no bus')" 3
 is "checks: an error" "$(checks 'frame 1: 3 quads' 'ERROR wgpu_hal::vulkan::instance: VALIDATION')" 3
 is "checks: a warning about drawing" "$(checks 'frame 1: 3 quads' 'WARN wgpu_hal::vulkan::instance: VALIDATION')" 3
-is "checks: no file" "$(gpu_checks_ok "$box/none" 2>/dev/null; echo $?)" 3
+is "checks: no file" "$(gpu_checks_ok "$box/none" "$loaded" 2>/dev/null; echo $?)" 3
+is "checks: the layer was not loaded" "$(layer_pid=$$ checks 'frame 1: 3 quads')" 3
+kill "$loaded"
+layer() { mkdir -p "$box/own" && echo "{\"layer\": {\"library_path\": \"$1\"}}" >"$box/own/VkLayer_khronos_validation.json"; }
+layer ../layers/layer.so
+mv "$box/layers/VkLayer_khronos_validation.json" "$box/layers/away"
+is "layer: a copy of our own" "$(gpu_layer "$box/own" 2>/dev/null; echo $?)" 0
+layer ../layers/gone.so
+is "layer: its library is missing" "$(gpu_layer "$box/own" 2>/dev/null; echo $?) $(perf new --cpu)" "3 3"
+is "layer: none" "$(gpu_layer "$box/none" 2>/dev/null; echo $?)" 3
+mv "$box/layers/away" "$box/layers/VkLayer_khronos_validation.json"
 
 is "never on a chip: refused without a person" "$(run new) $(said gpu-i-am-here)" "3: 1"
 rm -r /sys/class/drm/renderD129
