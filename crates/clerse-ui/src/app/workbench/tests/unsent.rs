@@ -34,8 +34,6 @@ pub(super) fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Un
     serde_json::from_value(json!(all)).unwrap()
 }
 
-/// The keeper's words, handed to the app by the test's own thread: a task that another thread wakes
-/// ends the test ("not deterministic").
 pub(super) struct Heard {
     from: UnboundedReceiver<Said>,
     to: UnboundedSender<Said>,
