@@ -557,3 +557,18 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **What a CLI is sent has not changed:** history and linked Views are made from `result`.
 - **The protocol number stays 3:** an app that does not know `has_more` shows what it showed before, and a daemon that does not know it never sends it, so nobody asks it for `tool.output`.
 - **The way back:** v0.2.0 refuses a database with migration 3 and leaves it as it is; the copy made before the upgrade (`canvas.db.v2.bak`) is what it can open.
+
+## ADR 0039: Prompts saved for later live in the daemon
+2026-12-25 · accepted (the owner approved the design; he asked for the backend only, the look comes later)
+
+**Why.** The user wants to write prompts now and send the ones he wants when he wants. Until now only the app held unsent text, and only its own.
+
+- **Two kinds of unsent text.** The queue and what is typed and not sent stay in the app, as ADR 0036 says. A prompt that is put away on purpose lives in the daemon, and every window sees it.
+- **ADR 0036's two reasons against the database do not hold here.** Its text has to be written while no daemon answers; saving a prompt is one deliberate click, which can fail in plain sight. Its text needs an owner whose end nobody can miss; the owner of a saved prompt is the chat, not a running app.
+- **It belongs to a window** (a chat or a branch), by its head. `/clear` leaves it there. A deleted branch takes its saved prompts along and brings them back when it is restored. An agent's own chat takes none, and the agents' socket has no such call.
+- **Nothing is sent by it.** No saved prompt starts a reply, blocks the chat or changes it.
+- **Two windows with one prompt:** an edit names the version it was made on. Over a newer one it is a `conflict` and nothing is stored. The version is kept in the database, so that also holds over a restart. Moving is no edit, nor is one that changes nothing. An edit overwrites: the attachments it replaces are deleted with it, since nothing could bring them back.
+- **Nothing the user typed is lost at once:** removing is soft and can be undone, to the same place. A change of a saved prompt also asks for the sync of the log (ADR 0021), as a send does. The purge takes a removed prompt, or one of a purged chat, as late as other deleted things, with its attachments. Today no purge runs: soft-deleted things stay (SPEC §11).
+- **One event** has the whole list of the window (`saved_prompts_updated`) and goes to every connection, also when a deleted branch took them along (then it is empty). The event log keeps no texts of it.
+- **The database:** migration 4, two new tables. It also copies `attachments` into a table that never uses an id twice: an edit is the first thing that deletes attachments, and clients keep their data by id. No row changes, but the upgrade needs the room of all attachments once more. An older Clerse refuses the database after it, as with ADR 0038. The protocol number stays 3: these are additions.
+- **Not decided yet:** sending one at a set time, sending several at once, messages from agents in the same list. Nothing is prepared for them.

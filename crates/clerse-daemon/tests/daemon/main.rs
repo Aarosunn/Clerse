@@ -25,6 +25,7 @@ mod plan;
 mod projects;
 mod resend;
 mod rough;
+mod saved_prompts;
 mod sessions;
 mod shells;
 mod spawned;

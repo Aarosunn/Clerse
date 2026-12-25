@@ -634,3 +634,35 @@ async fn a_stop_behind_a_send_ends_the_agents_of_a_reply_that_is_over() {
         assert!(!script.open() && others.open(), "{settles}");
     }
 }
+
+#[tokio::test]
+async fn saving_a_prompt_and_editing_one_each_ask_once_for_the_disk() {
+    use crate::execution::turn::stop_pending;
+    use clerse_protocol::{NodeContent, NodeStatus, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/p", "p").unwrap().id;
+    let content = NodeContent::default();
+    let chat = store.insert_node(project, None, Role::User, NodeStatus::Done, content);
+    let chat = chat.unwrap().id;
+    let app = App::for_test(store);
+    let mut sub = Sub::default();
+    let (tx, _late) = tokio::sync::mpsc::unbounded_channel();
+    let mut ask = |method: &str, params: Value| {
+        let request = json!({"id": 1, "method": method, "params": params});
+        let request = serde_json::from_value(request).unwrap();
+        let line = answer(&app, request, &mut sub, &tx).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["result"].take()
+    };
+    let asked = || {
+        let once = stop_pending(app.store.to_disk());
+        assert!(!stop_pending(app.store.to_disk()));
+        once
+    };
+    let saved = ask("inbox.save", json!({"node_id": chat, "text": "later"}));
+    assert_eq!(saved["text"], "later");
+    assert!(asked(), "a saved prompt");
+    let edit = json!({"saved_prompt_id": saved["id"], "version": saved["version"], "text": "new"});
+    assert_eq!(ask("inbox.update", edit)["text"], "new");
+    assert!(asked(), "an edit");
+}
