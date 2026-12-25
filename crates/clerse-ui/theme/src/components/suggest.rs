@@ -18,7 +18,14 @@ pub struct SuggestRow {
     pub label: SharedString,
     pub matched: Range<usize>,
     pub note: Option<SharedString>,
-    pub dimmed: bool,
+    pub kind: SuggestKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuggestKind {
+    Choice,
+    Dimmed,
+    Note,
 }
 
 pub fn suggest_text_color(on: bool, dimmed: bool) -> u32 {
@@ -347,24 +354,8 @@ fn bulge(
 }
 
 fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHandler) -> AnyElement {
-    let label = r.label.as_ref();
-    let m = match_in(&r.matched, label.len());
-    let part = |range: Range<usize>, c: u32| {
-        label
-            .get(range)
-            .filter(|t| !t.is_empty())
-            .map(|t| mono(12.5, c).child(SharedString::from(t.to_string())))
-    };
-    let rest = suggest_text_color(on, r.dimmed);
-    let text_run = div()
-        .flex()
-        .min_w_0()
-        .overflow_hidden()
-        .children(part(0..m.start, rest))
-        .children(part(m.clone(), ACCENT_TEXT).map(|d| d.font_weight(WEIGHT_MEDIUM)))
-        .children(part(m.end..label.len(), rest));
     let (py, px_) = SUGGEST_ROW_PAD;
-    div()
+    let line = div()
         .id(ElementId::NamedInteger("suggest-row".into(), i as u64))
         .debug_selector(move || format!("suggest-row-{i}"))
         .h(u(row_h))
@@ -373,8 +364,32 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
         .items_center()
         .gap(u(14.))
         .py(u(py))
-        .px(u(px_))
-        .rounded(u(SUGGEST_ROW_RADIUS))
+        .px(u(px_));
+    if r.kind == SuggestKind::Note {
+        return line
+            .font_family(ui_font())
+            .text_size(u(SUGGEST_MSG_SIZE))
+            .text_color(color(TEXT_HINT))
+            .child(r.label.clone())
+            .into_any_element();
+    }
+    let label = r.label.as_ref();
+    let m = match_in(&r.matched, label.len());
+    let part = |range: Range<usize>, c: u32| {
+        label
+            .get(range)
+            .filter(|t| !t.is_empty())
+            .map(|t| mono(12.5, c).child(SharedString::from(t.to_string())))
+    };
+    let rest = suggest_text_color(on, r.kind == SuggestKind::Dimmed);
+    let text_run = div()
+        .flex()
+        .min_w_0()
+        .overflow_hidden()
+        .children(part(0..m.start, rest))
+        .children(part(m.clone(), ACCENT_TEXT).map(|d| d.font_weight(WEIGHT_MEDIUM)))
+        .children(part(m.end..label.len(), rest));
+    line.rounded(u(SUGGEST_ROW_RADIUS))
         .cursor_pointer()
         .when(on, |d| d.bg(color(SUGGEST_ROW_ON)))
         .hover(|st| st.bg(color(SUGGEST_ROW_ON)))
@@ -508,7 +523,7 @@ mod tests {
             label: label.to_string().into(),
             matched: 0..0,
             note: note.map(|n| n.to_string().into()),
-            dimmed: false,
+            kind: SuggestKind::Choice,
         };
         let rows = [row("/plan", Some("switches Plan mode")), row("/x", None)];
         let w = suggest_content_w(&rows);

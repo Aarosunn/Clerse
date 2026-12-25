@@ -392,7 +392,10 @@ fn suggest_demo(comp: R) -> Div {
             label: s(n),
             matched: 0..1,
             note: (!note.is_empty()).then(|| s(note)),
-            dimmed: *n == "/vim",
+            kind: match *n {
+                "/vim" => SuggestKind::Dimmed,
+                _ => SuggestKind::Choice,
+            },
         })
         .collect();
     let g = suggest_geom(c, 320., rows.len(), SUGGEST_ROW_H, SUGGEST_MAX_ROWS);
