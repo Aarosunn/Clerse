@@ -97,6 +97,7 @@ pub(super) struct Look {
 pub(crate) struct Known {
     files: Arc<Mutex<HashMap<(PathBuf, Kind), OneRead>>>,
     late: crate::in_time::Late,
+    slow: Arc<Mutex<HashSet<(PathBuf, Driver)>>>,
     #[cfg(test)]
     pub(super) reads_slowly: Arc<AtomicBool>,
 }
@@ -187,6 +188,9 @@ impl Look {
 }
 
 pub(super) fn now(known: &Known, folder: &Path, driver: Driver) -> Look {
+    if (known.slow()).contains(&(folder.to_owned(), driver)) {
+        return look(known, folder, driver);
+    }
     known.look_in_time(folder, move |known, stop, folder| {
         now_with(known, &Steps::new(stop), folder, driver)
     })
@@ -210,6 +214,11 @@ pub(super) fn look(known: &Known, folder: &Path, driver: Driver) -> Look {
     {
         true => Look::late(),
         false => look,
+    };
+    let key = (folder.to_owned(), driver);
+    match are_late(&look.prints) {
+        true => known.slow().insert(key),
+        false => known.slow().remove(&key),
     };
     look
 }
@@ -546,6 +555,10 @@ impl Known {
         assert!(same, "only the bytes may change");
         let key = (path.to_owned(), kind);
         self.files.lock().unwrap().insert(key, kept);
+    }
+
+    fn slow(&self) -> std::sync::MutexGuard<'_, HashSet<(PathBuf, Driver)>> {
+        (self.slow.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn look_in_time(

@@ -287,7 +287,7 @@ pub(crate) fn still_used(app: &App, folder: &Path, driver: Driver) -> bool {
     let Some(Ok(Some(project))) = project else {
         return false;
     };
-    decided_by(app, &project, driver, files::look) == Ok(Stands::Use)
+    decided_by(app, &project, driver, true) == Ok(Stands::Use)
 }
 
 pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
@@ -333,20 +333,25 @@ pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String
 }
 
 fn decided(app: &App, project: &Project, driver: Driver) -> Result<Stands, RpcError> {
-    decided_by(app, project, driver, files::now)
+    decided_by(app, project, driver, false)
 }
 
 fn decided_by(
     app: &App,
     project: &Project,
     driver: Driver,
-    look: fn(&Known, &Path, Driver) -> Look,
+    anew: bool,
 ) -> Result<Stands, RpcError> {
     if setting_key(driver).is_none() {
         return Ok(Stands::Use);
     }
     let answer = stored(app, project.id, driver)?;
     let folder = Path::new(&project.path);
+    let seen = answer.as_ref().and_then(|a| a.seen.as_ref());
+    let look = match anew || seen.is_some_and(files::are_late) {
+        true => files::look,
+        false => files::now,
+    };
     Ok(stands(answer.as_ref(), || {
         look(&app.folder_files, folder, driver)
     }))
