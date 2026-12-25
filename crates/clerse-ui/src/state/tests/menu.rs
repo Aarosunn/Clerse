@@ -358,33 +358,57 @@ fn a_refused_collection_change_is_the_hub_toast_and_a_refused_delete_rolls_back(
     assert_eq!(toast(&m).as_deref(), Some("not connected"));
 }
 
+fn open_from_the_hub(m: &mut Model, project: ProjectId) {
+    m.view = View::Menu;
+    m.perform(Action::Open {
+        project,
+        node: None,
+    });
+}
+
+fn loads_empty(m: &mut Model, project_id: ProjectId) {
+    m.on_response(&Call::NodeList { project_id }, Ok(json!([])));
+    let layout = clerse_protocol::CanvasLayout::default();
+    m.on_response(&Call::CanvasGet { project_id }, Ok(json!(layout)));
+}
+
 #[test]
 fn an_empty_canvas_opened_from_the_hub_takes_the_first_letters() {
     for already_loaded in [false, true] {
         let mut m = menu_model();
-        let empty = |m: &mut Model| {
-            m.on_response(&Call::NodeList { project_id: 7 }, Ok(json!([])));
-            let layout = clerse_protocol::CanvasLayout::default();
-            m.on_response(&Call::CanvasGet { project_id: 7 }, Ok(json!(layout)));
-        };
-        m.projects.push(Project {
-            id: 7,
-            ..Default::default()
-        });
+        m.projects.push(project(7, "empty"));
         if already_loaded {
             m.open_project(7);
-            empty(&mut m);
+            loads_empty(&mut m, 7);
         }
-        m.view = View::Menu;
-        m.perform(Action::Open {
-            project: 7,
-            node: None,
-        });
+        open_from_the_hub(&mut m, 7);
         if !already_loaded {
             assert_eq!(m.mode, Mode::Normal);
-            empty(&mut m);
+            loads_empty(&mut m, 7);
         }
         assert_eq!((m.view, m.mode), (View::Canvas, Mode::Insert));
+    }
+}
+
+#[test]
+fn keys_pressed_before_an_empty_canvas_has_loaded_stay_in_force() {
+    for (keys, mode) in [
+        (&["i", "escape"][..], Mode::Normal),
+        (&["escape"], Mode::Normal),
+        (&["i"], Mode::Insert),
+    ] {
+        let mut m = menu_model();
+        m.projects
+            .extend([project(7, "empty"), project(8, "empty too")]);
+        open_from_the_hub(&mut m, 7);
+        press(&mut m, keys);
+        loads_empty(&mut m, 7);
+        assert_eq!((m.view, m.mode), (View::Canvas, mode), "{keys:?}");
+
+        press(&mut m, &["escape"]);
+        open_from_the_hub(&mut m, 8);
+        loads_empty(&mut m, 8);
+        assert_eq!(m.mode, Mode::Insert, "the next one, after {keys:?}");
     }
 }
 
