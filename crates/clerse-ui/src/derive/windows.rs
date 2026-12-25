@@ -282,10 +282,20 @@ fn unsent_text(ctx: &Ctx, head: &Node) -> crate::canvas::scene::Blocks {
     markdown::written(text.unwrap_or_default()).into()
 }
 
-pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
+pub(super) fn branch_label(ctx: &Ctx, t: &Thread) -> String {
+    let head = ctx.index.get(&t.head).map(|&i| &ctx.model.nodes[i]);
+    if let Some(name) = head.and_then(tab_name) {
+        return name.clone();
+    }
     let visible = seen_of(ctx.model, ctx.index, t);
     let visible: Vec<&Node> = visible.iter().map(|&i| &ctx.model.nodes[i]).collect();
-    slug(first_message(&visible).as_deref().unwrap_or(""))
+    if let Some(msg) = first_message(&visible) {
+        return slug(&msg);
+    }
+    match head.filter(|n| n.is_chat()) {
+        Some(chat) => slug(chat.content.title.as_deref().unwrap_or("New chat")),
+        None => slug(""),
+    }
 }
 
 pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
@@ -523,6 +533,14 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 .unwrap_or(&title),
         )
     };
+    let writing_to = if kind == pane::WindowKind::Chat && on_line == id {
+        "main".to_string()
+    } else {
+        ctx.threads
+            .iter()
+            .find(|t| t.head == on_line as NodeId)
+            .map_or_else(|| branch.clone(), |t| branch_label(ctx, t))
+    };
     let composer = composer(
         ctx,
         id,
@@ -534,7 +552,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 .then(|| own.first().and_then(|n| n.parent_id))
                 .flatten(),
         },
-        &branch,
+        &writing_to,
         items.is_empty() && kind.look().asks_first,
     );
     let win = Win {
