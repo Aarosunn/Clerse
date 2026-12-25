@@ -277,7 +277,7 @@ fn the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110(cx: &mut TestAppCo
     struct Holder(Entity<NoteEditor>);
     impl Render for Holder {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().child(self.0.clone())
+            gpui::div().child(self.0.clone())
         }
     }
     let (holder, cx) = cx.add_window_view(|w, cx| {

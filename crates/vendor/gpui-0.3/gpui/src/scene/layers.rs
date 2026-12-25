@@ -794,21 +794,30 @@ mod tests {
         },
     };
 
-    /// A shadow is drawn beyond its bounds, so a layer may need its clip though all bounds in it
-    /// lie within that.
-    #[test]
-    fn the_blur_of_a_shadow_ends_at_the_clip() {
-        let mut scene = Scene::default();
-        scene.insert_primitive(Shadow {
+    /// As `Window::paint_drop_shadows` makes them, with a blur of 10.
+    fn shadow(shape: Bounds<ScaledPixels>) -> Shadow {
+        Shadow {
             order: 0,
             blur_radius: px(10.),
-            bounds: rect(5., 100., 50., 50.),
+            bounds: shape.dilate(px(30.)),
             corner_radii: Default::default(),
             content_mask: ContentMask {
                 bounds: rect(-1000., -1000., 4000., 4000.),
             },
             color: hsla(0., 0., 0., 1.),
-        });
+            shape_bounds: shape,
+            shape_corner_radii: Default::default(),
+            inset: false.into(),
+            pad: 0,
+        }
+    }
+
+    /// A shadow is drawn beyond its bounds, so a layer may need its clip though all bounds in it
+    /// lie within that.
+    #[test]
+    fn the_blur_of_a_shadow_ends_at_the_clip() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(shadow(rect(5., 100., 50., 50.)));
         scene.finish_layer();
         let scene = Rc::new(scene);
         // At the edge, and in the middle, where nothing has to be cut.
@@ -825,18 +834,8 @@ mod tests {
     /// before. The layers themselves keep one place in the order, so they share their draw calls.
     #[test]
     fn the_shadow_of_a_layer_falls_on_the_layer_beside_it() {
-        let mask = ContentMask {
-            bounds: rect(-1000., -1000., 4000., 4000.),
-        };
         let mut casts = Scene::default();
-        casts.insert_primitive(Shadow {
-            order: 0,
-            blur_radius: px(10.),
-            bounds: rect(0., 0., 10., 10.),
-            corner_radii: Default::default(),
-            content_mask: mask,
-            color: hsla(0., 0., 0., 1.),
-        });
+        casts.insert_primitive(shadow(rect(0., 0., 10., 10.)));
         casts.insert_primitive(quad(0., 0., 0.1));
         casts.insert_primitive(quad(0., 0., 0.2));
         casts.finish_layer();
@@ -874,18 +873,8 @@ mod tests {
     /// on more than it does itself.
     #[test]
     fn what_comes_later_is_above_the_shadow_beside_it() {
-        let mask = ContentMask {
-            bounds: rect(-1000., -1000., 4000., 4000.),
-        };
         let mut casts = Scene::default();
-        casts.insert_primitive(Shadow {
-            order: 0,
-            blur_radius: px(10.),
-            bounds: rect(0., 0., 10., 10.),
-            corner_radii: Default::default(),
-            content_mask: mask,
-            color: hsla(0., 0., 0., 1.),
-        });
+        casts.insert_primitive(shadow(rect(0., 0., 10., 10.)));
         casts.insert_primitive(quad(0., 0., 0.1));
         casts.finish_layer();
         let mut around = Scene::default();
@@ -1021,13 +1010,17 @@ mod tests {
     }
 
     #[test]
-    fn a_layer_that_moves_or_scales_copies_no_vertex() {
-        let mut path = crate::Path::new(point(crate::px(0.), crate::px(0.)));
+    fn a_layer_that_moves_or_scales_copies_no_curve() {
+        let mut path = crate::PathBuilder::fill();
+        path.move_to(point(crate::px(0.), crate::px(0.)));
         path.line_to(point(crate::px(10.), crate::px(0.)));
         path.line_to(point(crate::px(10.), crate::px(10.)));
+        let mask = ContentMask {
+            bounds: Bounds::new(Point::default(), crate::size(crate::px(500.), crate::px(500.))),
+        };
+        let color = hsla(0., 0., 0., 1.).into();
+        let path = PaintedPath::new(path.build().unwrap(), 1., mask, color);
         let mut layer = Scene::default();
-        let mut path = path.scale(1.);
-        path.content_mask = ContentMask { bounds: ALL };
         layer.insert_primitive(path);
         layer.finish_layer();
         let layer = Rc::new(layer);
@@ -1043,11 +1036,12 @@ mod tests {
             scene.insert_layer(layer.clone(), place, ALL, 1.);
             scene.finish();
             let path = &scene.paths[0];
-            let corner = path.placed_vertices().nth(2).unwrap();
-            assert_eq!(corner.xy_position, point(px(10. * scale + x), px(10. * scale)));
-            // What is copied from the picture of the paths is where they stand now.
-            assert_eq!(path.drawn_area().right(), px((10. * scale + x).ceil()));
-            path.vertices.as_ptr()
+            let (mut paints, mut curves, mut tiles) = (vec![], vec![], vec![]);
+            path.append_to(&mut paints, &mut curves, &mut tiles);
+            let ends = curves.iter().flat_map(|curve| [curve.p0, curve.p1]);
+            let corner = ends.reduce(|a, b| a.max(&b)).unwrap();
+            assert_eq!(corner, point(10. * scale + x, 10. * scale));
+            Rc::as_ptr(&path.tiles)
         };
         assert_eq!(frame(1., 1.), frame(2., 1.));
         assert_eq!(frame(1., 1.), frame(2.5, 0.75));

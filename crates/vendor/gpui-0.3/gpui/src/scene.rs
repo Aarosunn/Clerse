@@ -383,12 +383,12 @@ impl Scene {
         let Some(first) = primitives.first() else {
             return;
         };
-        let mut bounds = first.clipped_bounds();
+        let mut bounds = first.ordered_by();
         let mut max_kind = PrimitiveKind::Shadow;
         let mut max_shared_kind = PrimitiveKind::NativeView;
         for primitive in &primitives {
             let kind = primitive.kind();
-            bounds = bounds.join(&primitive.clipped_bounds());
+            bounds = bounds.join(&primitive.ordered_by());
             max_kind = max_kind.max(kind);
             max_shared_kind = max_shared_kind.min(kind.max_shared_kind());
         }
@@ -411,13 +411,8 @@ impl Scene {
             return false;
         }
 
-        match &primitive {
-            Primitive::Shadow(shadow) if !shadow.inset.as_bool() => {
-                let mask = &shadow.content_mask.bounds;
-                self.add_reach(shadow.shape_bounds.intersect(mask), clipped_bounds);
-            }
-            _ => self.add_reach(clipped_bounds, clipped_bounds),
-        }
+        let ordered_by = primitive.ordered_by();
+        self.add_reach(ordered_by, clipped_bounds);
         if let Primitive::NativeView(native_view) = &primitive {
             self.painted_native_views
                 .push((native_view.id, native_view.hitbox_id));
@@ -431,7 +426,7 @@ impl Scene {
         if let Some(&layer) = self.layer_stack.last()
             && let Some(layer) = self.layers.get_mut(layer)
         {
-            layer.bounds = layer.bounds.join(&clipped_bounds);
+            layer.bounds = layer.bounds.join(&ordered_by);
             layer.max_kind = layer.max_kind.max(kind);
             layer.max_shared_kind = layer.max_shared_kind.min(kind.max_shared_kind());
             layer.has_native_view |= kind == PrimitiveKind::NativeView;
@@ -444,7 +439,7 @@ impl Scene {
         } else {
             let order = self
                 .primitive_bounds
-                .insert(clipped_bounds, kind, kind.max_shared_kind());
+                .insert(ordered_by, kind, kind.max_shared_kind());
             self.push_primitive(primitive, order);
         }
         true
@@ -709,6 +704,21 @@ impl Primitive {
             Primitive::MonochromeSprite(sprite) => sprite.transformation,
             Primitive::SubpixelSprite(sprite) => sprite.transformation,
             _ => TransformationMatrix::unit(),
+        }
+    }
+
+    /// The box that decides what lies over what. The blur of a shadow is left out: the shadow of a window's
+    /// body reaches over the tab above it, and must not fall on it.
+    fn ordered_by(&self) -> Bounds<ScaledPixels> {
+        match self {
+            Primitive::Shadow(shadow) if !shadow.inset.as_bool() => {
+                let shape = shadow.shape_bounds.intersect(&shadow.content_mask.bounds);
+                match shape.is_empty() {
+                    true => self.clipped_bounds(),
+                    false => shape,
+                }
+            }
+            _ => self.clipped_bounds(),
         }
     }
 

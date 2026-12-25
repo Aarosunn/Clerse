@@ -42,7 +42,9 @@ impl DrawCounters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Bounds, ContentMask, Path, Quad, ScaledPixels, point, px, size};
+    use crate::{
+        Bounds, ContentMask, PaintedPath, PathBuilder, Quad, ScaledPixels, black, point, px, size,
+    };
 
     fn square(x: f32) -> Bounds<ScaledPixels> {
         Bounds::new(point(px(x), px(0.)), size(px(10.), px(10.))).scale(1.)
@@ -62,11 +64,12 @@ mod tests {
                 ..Quad::default()
             });
         }
-        let mut path = Path::new(point(px(2.), px(2.)));
+        let mut path = PathBuilder::fill();
+        path.move_to(point(px(2.), px(2.)));
         path.line_to(point(px(8.), px(2.)));
         path.line_to(point(px(8.), px(8.)));
-        path.content_mask = content_mask;
-        scene.insert_primitive(path.scale(1.));
+        let path = path.build().unwrap();
+        scene.insert_primitive(PaintedPath::new(path, 1., content_mask, black().into()));
         scene.finish();
         let mut counters = DrawCounters::default();
         counters.count_frame(&scene);
