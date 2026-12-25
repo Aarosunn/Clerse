@@ -49,6 +49,7 @@ mod sections;
 mod shells;
 mod side;
 mod start;
+mod status_line;
 mod still_box;
 mod stream;
 mod suggest;
