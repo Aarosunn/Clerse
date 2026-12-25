@@ -21,14 +21,16 @@ type DismissFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct ChatSwitcher {
     rows: Vec<SwitcherRow>,
     cursor: Option<usize>,
+    max_h: f32,
     on_pick: Option<PickFn>,
     on_dismiss: Option<DismissFn>,
 }
 
-pub fn chat_switcher(rows: Vec<SwitcherRow>, cursor: Option<usize>) -> ChatSwitcher {
+pub fn chat_switcher(rows: Vec<SwitcherRow>, cursor: Option<usize>, max_h: f32) -> ChatSwitcher {
     ChatSwitcher {
         rows,
         cursor,
+        max_h,
         on_pick: None,
         on_dismiss: None,
     }
@@ -48,6 +50,7 @@ impl ChatSwitcher {
 impl RenderOnce for ChatSwitcher {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let cursor = self.cursor;
+        let in_view = cursor.or_else(|| self.rows.iter().position(|r| r.current));
         let rows = self.rows.into_iter().enumerate().map(|(i, r)| {
             let (ink, weight) = if r.current {
                 (TEXT, WEIGHT_MEDIUM)
@@ -98,11 +101,20 @@ impl RenderOnce for ChatSwitcher {
                 None => row,
             }
         });
+        let list = div()
+            .id("switcher-list")
+            .flex()
+            .flex_col()
+            .gap(u(1.))
+            .min_h_0()
+            .overflow_y_scroll()
+            .children(rows);
         let panel = div()
             .id("chat-switcher")
             .debug_selector(|| "chat-switcher".to_string())
             .occlude()
             .min_w(u(SWITCHER_MIN_W))
+            .max_h(u(self.max_h))
             .p(u(6.))
             .flex()
             .flex_col()
@@ -118,13 +130,14 @@ impl RenderOnce for ChatSwitcher {
             }])
             .child(
                 text_w(11., TEXT_HINT, WEIGHT_MEDIUM)
+                    .flex_none()
                     .line_height(relative(1.))
                     .px(u(10.))
                     .pt(u(6.))
                     .pb(u(5.))
                     .child("CHATS"),
             )
-            .children(rows);
+            .child(scroll_list("switcher-thumb", div(), list).in_view(in_view));
         let backdrop = self
             .on_dismiss
             .map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));

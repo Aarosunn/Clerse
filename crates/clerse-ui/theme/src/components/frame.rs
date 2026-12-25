@@ -310,8 +310,7 @@ impl RenderOnce for Crumb {
         };
         let regular = font(ui_font(), gpui::FontWeight::NORMAL);
         let medium = font(ui_font(), WEIGHT_MEDIUM);
-        let fixed = width(&self.workspace, regular.clone(), TYPE_CRUMB)
-            + 2. * width(&"/".into(), regular, TYPE_CRUMB)
+        let fixed = 2. * width(&"/".into(), regular.clone(), TYPE_CRUMB)
             + width(
                 &self.branch,
                 font(mono_font(), gpui::FontWeight::NORMAL),
@@ -325,17 +324,27 @@ impl RenderOnce for Crumb {
         } else {
             0.
         };
-        let room = (self.max_w - fixed - caret).max(0.);
-        let thread = if width(&self.thread, medium.clone(), TYPE_CRUMB) > room {
-            let runs = [run(&self.thread, &medium)];
-            let room = px(room * k);
-            cx.text_system()
-                .line_wrapper(medium, px(TYPE_CRUMB * k))
-                .truncate_line(self.thread.clone(), room, "…", &runs, TruncateFrom::End)
-                .0
-        } else {
-            self.thread
+        let names = (self.max_w - fixed - caret).max(0.);
+        let workspace_w = width(&self.workspace, regular.clone(), TYPE_CRUMB);
+        let thread_w = width(&self.thread, medium.clone(), TYPE_CRUMB);
+        let thread_least = match self.field {
+            Some(_) => names / 2.,
+            None => thread_w.min(names / 2.),
         };
+        let workspace_room = names - thread_least;
+        let room = (names - workspace_w).max(thread_least);
+        let cut = |s: gpui::SharedString, f: gpui::Font, w: f32, room: f32| {
+            if w <= room {
+                return s;
+            }
+            let runs = [run(&s, &f)];
+            cx.text_system()
+                .line_wrapper(f, px(TYPE_CRUMB * k))
+                .truncate_line(s, px(room * k), "…", &runs, TruncateFrom::End)
+                .0
+        };
+        let workspace = cut(self.workspace, regular, workspace_w, workspace_room);
+        let thread = cut(self.thread, medium, thread_w, room);
         let turn = motion::glide(
             "crumb-caret-turn",
             if self.open { 0.5 } else { 0. },
@@ -345,10 +354,11 @@ impl RenderOnce for Crumb {
         );
         let open = self.open;
         let sep = || text(TYPE_CRUMB, TEXT_FAINT).child("/");
-        let ws = text(TYPE_CRUMB, TEXT_HINT).child(self.workspace);
+        let ws = text(TYPE_CRUMB, TEXT_HINT).child(workspace);
         let ws = match self.on_workspace {
             Some(f) => ws
                 .id("crumb-workspace")
+                .debug_selector(|| "crumb-workspace".into())
                 .cursor_pointer()
                 .hover(|s| s.text_color(color(TEXT_SECONDARY)))
                 .on_click(move |_, w, cx| f(w, cx))

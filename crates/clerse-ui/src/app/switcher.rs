@@ -4,7 +4,7 @@ use clerse_theme::components as ui;
 use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window};
 
 use crate::canvas::layout::MAIN;
-use crate::canvas::scene::{Dot, Scene, TabStatus, WinId, WinKind};
+use crate::canvas::scene::{Dot, Rect, Scene, TabStatus, WinId, WinKind};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -86,7 +86,7 @@ fn state_word(state: ui::SectionState) -> &'static str {
 pub fn list(
     rows: &[Row],
     cursor: Option<usize>,
-    (x, y, w): (f32, f32, f32),
+    at: Rect,
     on_pick: OnPick,
     on_dismiss: OnDismiss,
 ) -> AnyElement {
@@ -100,14 +100,14 @@ pub fn list(
             current: r.current,
         })
         .collect();
-    let panel = ui::chat_switcher(items, cursor)
+    let panel = ui::chat_switcher(items, cursor, at.h)
         .on_pick(move |i, w, cx| on_pick(i, w, cx))
         .on_dismiss(move |w, cx| on_dismiss(w, cx));
     gpui::div()
         .absolute()
-        .left(gpui::px(x))
-        .top(gpui::px(y))
-        .w(gpui::px(w))
+        .left(gpui::px(at.x))
+        .top(gpui::px(at.y))
+        .w(gpui::px(at.w))
         .flex()
         .justify_center()
         .child(panel)
