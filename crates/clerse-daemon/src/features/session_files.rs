@@ -1006,6 +1006,79 @@ mod tests {
     }
 
     #[test]
+    fn rows_the_cli_writes_itself_are_no_messages() {
+        let (_guard, root, pdir) = setup_dir();
+
+        write_jsonl(
+            &pdir,
+            UUID_1,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model</local-command-stdout>"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<ide_opened_file>lib.rs</ide_opened_file>"},{"type":"text","text":"Fix the parser"}]}}"#,
+                r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Started."}]}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}}"#,
+                r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The build is done."}]}}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<button> stays grey, why?"}}"#,
+                r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu_1","name":"Read"}]}}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#,
+            ],
+        );
+
+        let got = SessionFiles::new().list(&root, Path::new(PROJECT));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].messages, 4);
+        assert_eq!(got[0].title.as_deref(), Some("Fix the parser"));
+    }
+
+    #[test]
+    fn a_command_counts_once_and_is_the_title_only_when_nothing_else_was_typed() {
+        let (_guard, root, pdir) = setup_dir();
+        let reply = r#"{"type":"assistant","timestamp":"2026-12-25T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}"#;
+
+        write_jsonl(
+            &pdir,
+            UUID_1,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model</local-command-stdout>"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"Fix the parser"}}"#,
+                reply,
+            ],
+        );
+        write_jsonl(
+            &pdir,
+            UUID_2,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>src/lib.rs</command-args>"}}"#,
+                reply,
+            ],
+        );
+        write_jsonl(
+            &pdir,
+            UUID_3,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"<bash-input>git status</bash-input>"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"}}"#,
+                reply,
+            ],
+        );
+
+        let got = SessionFiles::new().list(&root, Path::new(PROJECT));
+        let seen: Vec<_> = (got.iter())
+            .map(|s| (s.id.as_str(), s.messages, s.title.as_deref()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (UUID_1, 3, Some("Fix the parser")),
+                (UUID_2, 2, Some("/review src/lib.rs")),
+                (UUID_3, 2, Some("! git status")),
+            ]
+        );
+    }
+
+    #[test]
     fn subagent_sidechain_rows_are_ignored() {
         let (_guard, root, pdir) = setup_dir();
 
