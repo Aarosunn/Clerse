@@ -1066,6 +1066,12 @@ fn a_card_over_free_space_keeps_its_size_and_has_no_box(cx: &mut TestAppContext)
     cx.simulate_mouse_up(open, MouseButton::Left, m);
     for i in 0..30 {
         step_ms(&wb, cx, &mut now, 16.);
+        let at = mark_of(&sel).expect("esc card drawn");
+        assert!(
+            (at.opacity - 1.).abs() < 1e-3,
+            "esc frame {i}: opacity {}",
+            at.opacity
+        );
         assert!(
             mark_of("landing-box").is_none(),
             "esc frame {i}: no landing-box blink"

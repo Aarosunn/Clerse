@@ -386,8 +386,7 @@ impl Carry {
                 scale: mix(l.from.scale, to, e),
                 size: mix_pt(l.from.size, to_size, e),
                 opacity: match l.end {
-                    End::Stands if l.free => mix(l.from.opacity, 1., e),
-                    End::Stands => mix(l.from.opacity, HELD_OPACITY, e),
+                    End::Stands => mix(l.from.opacity, 1., e),
                     End::Gone => mix(l.from.opacity, 0., e),
                     End::Back if self.motion_off => 0.,
                     End::Back => {
@@ -756,6 +755,7 @@ mod tests {
         c.let_go(Place::Home, tile, 600.);
         for t in [600., 680., 780., 860.] {
             assert_eq!(c.box_opacity(t), 0., "esc at {t}");
+            assert_eq!(c.pose(t).opacity, 1., "esc opacity at {t}");
         }
         assert!(c.fade_box(860.).is_none());
 
@@ -767,6 +767,7 @@ mod tests {
         c.let_go(A, dock, 600.);
         for t in [600., 680., 780., 860.] {
             assert_eq!(c.box_opacity(t), 0., "quick dock at {t}");
+            assert_eq!(c.pose(t).opacity, 1., "quick dock opacity at {t}");
         }
         assert!(c.fade_box(860.).is_none());
     }
