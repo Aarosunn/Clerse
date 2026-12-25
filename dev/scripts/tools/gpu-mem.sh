@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# The graphics memory of a running Clerse, and what it is for: dev/scripts/tools/gpu-mem.sh <pid of clerse> [<file>]
-# <file>: what the app was started with as CLERSE_GPU_MEMORY=<file>. In MB (1,000,000 bytes), by the kernel's counters
-# (/proc/<pid>/fdinfo; none when it draws on the CPU):
-#   driver     all the driver holds for the app
-#   blocks     of that, what the app's allocator holds: its pictures and buffers, and room between them
-#   asked      of that, what the pictures and buffers need
-#   the rest   driver less blocks: the window's own pictures (3 or 4, 4 bytes a pixel) and what the driver keeps for itself
 set -euo pipefail
-pid=${1:?usage: gpu-mem.sh <pid of clerse> [<CLERSE_GPU_MEMORY file>]}
+usage='gpu-mem.sh <pid of clerse> [<file>]: its graphics memory in MB; <file>: what it was started with as CLERSE_GPU_MEMORY'
+pid=${1:?$usage}
 file=${2:-}
 
 driver=$(cat "/proc/$pid/fdinfo/"* 2>/dev/null | awk '
@@ -18,13 +12,15 @@ driver=$(cat "/proc/$pid/fdinfo/"* 2>/dev/null | awk '
   }
   END { printf "%d", kib }')
 [ -z "$file" ] || line=$(grep 'Memory: ' "$file" | tail -n 1)
-awk -v driver="$driver" -v line="${line:-}" 'BEGIN {
-  mb = 1024 / 1e6
-  printf "driver     %6.1f\n", driver * mb
-  if (match(line, /[0-9]+ KiB asked/)) asked = substr(line, RSTART) + 0; else exit
-  match(line, /[0-9]+ KiB held/)
-  held = substr(line, RSTART) + 0
-  printf "blocks     %6.1f  %s\n", held * mb, substr(line, RSTART + RLENGTH + 1)
-  printf "asked      %6.1f\n", asked * mb
-  if (driver) printf "the rest   %6.1f\n", (driver - held) * mb
-}'
+awk -v driver="$driver" -v line="${line:-}" '
+  function row(kib, what) { printf "%8.1f  %s\n", kib * 1024 / 1e6, what }
+  BEGIN {
+    row(driver, "all the driver holds for it, by the kernel (0: it draws on the CPU, or the driver does not say)")
+    if (!match(line, /[0-9]+ KiB asked/)) exit
+    asked = substr(line, RSTART) + 0
+    match(line, /[0-9]+ KiB held/)
+    held = substr(line, RSTART) + 0
+    row(held, "of that, what its allocator holds, " substr(line, RSTART + RLENGTH + 1))
+    row(asked, "of that, what its pictures and buffers need")
+    if (driver) row(driver - held, "not its allocator: the pictures of the window itself, and what the driver keeps")
+  }'
