@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::ops::RangeInclusive;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tokio::time::timeout;
 
 fn recorded(name: &str, lines: RangeInclusive<usize>) -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -629,11 +631,12 @@ async fn codex_asks_about_a_start_and_the_card_says_what_starts() {
         assert!(says.contains(part), "{says}");
     }
     let mut mcp = Mcp::serve(&agent_server(&chat.sent("thread/start")[0])).await;
-    let early = mcp.spawn(&input).await.unwrap_err();
-    assert!(early.contains("no running reply"), "{early}");
+    let mut call = std::pin::pin!(mcp.spawn(&input));
+    let early = timeout(Duration::from_secs(1), &mut call).await;
+    assert!(early.is_err(), "the user has not said yes: {early:?}");
     chat.answer(asked.request_id, "allow").await;
     let command = chat.c.control_request().await;
-    let id = mcp.spawn(&input).await.unwrap();
+    let id = call.await.unwrap();
     assert_eq!(spawned::ended(&mut chat.c, id).await.account_id, Some(1));
     chat.answer(command.request_id, "allow").await;
     chat.c.finished(reply).await;
@@ -1095,7 +1098,7 @@ async fn a_look_brings_the_models_of_codex_without_a_chat() {
             break;
         }
         assert!(since.elapsed().as_secs() < 10, "{}", chat.log());
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
     chat.c.call("account.models", look).await;
     chat.c.call("account.list", json!({})).await;
@@ -1119,7 +1122,7 @@ async fn a_look_brings_the_models_of_codex_without_a_chat() {
     let since = std::time::Instant::now();
     while starts(&env) < 2 {
         assert!(since.elapsed().as_secs() < 10);
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
@@ -1438,7 +1441,7 @@ impl Chat {
             if !self.sent(method).is_empty() {
                 return;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("no {method} in {}", self.log());
     }
@@ -1525,7 +1528,7 @@ async fn a_command_that_a_codex_agent_left_running_ends_with_the_agent() {
         if !shells.is_empty() && shells[0].status != ShellStatus::Running {
             break;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
         shells = chat.shells().await;
     }
     let ended = chat.sent("thread/backgroundTerminals/terminate");

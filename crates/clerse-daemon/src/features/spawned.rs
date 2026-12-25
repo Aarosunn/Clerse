@@ -25,7 +25,9 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-const LINE_WAIT: Duration = Duration::from_secs(2);
+const REPLY_WAIT: Duration = Duration::from_secs(2);
+const LINE_WAIT: Duration = Duration::from_secs(30);
+const NOT_MADE: &str = "no running reply of this chat made this call: nothing was started";
 const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own settings.";
@@ -83,6 +85,7 @@ impl Calls {
             cards: HashMap::new(),
             told: HashSet::new(),
         });
+        self.changed.notify_waiters();
     }
 
     pub(crate) fn made(&self, id: &str, input: &Value) {
@@ -138,28 +141,34 @@ impl Calls {
 
     pub(crate) fn over(&self) {
         *self.now() = None;
+        self.changed.notify_waiters();
     }
 
     async fn take(&self, input: &Value) -> Result<Made, &'static str> {
+        let reply = (self.within(REPLY_WAIT, || self.reply()).await).ok_or(NOT_MADE)?;
+        let made = self.within(LINE_WAIT, || self.find(reply, input)).await;
+        made.unwrap_or(Err(NOT_MADE))
+    }
+
+    async fn within<T>(&self, limit: Duration, look: impl Fn() -> Option<T>) -> Option<T> {
         let found = async {
             loop {
                 let mut changed = std::pin::pin!(self.changed.notified());
                 changed.as_mut().enable();
-                if let Some(made) = self.find(input) {
-                    return made;
+                if let Some(found) = look() {
+                    return found;
                 }
                 changed.await;
             }
         };
-        let found = tokio::time::timeout(LINE_WAIT, found).await;
-        found.unwrap_or(Err(
-            "no running reply of this chat made this call: nothing was started",
-        ))
+        tokio::time::timeout(limit, found).await.ok()
     }
 
-    fn find(&self, input: &Value) -> Option<Result<Made, &'static str>> {
+    fn find(&self, reply: NodeId, input: &Value) -> Option<Result<Made, &'static str>> {
         let mut now = self.now();
-        let now = now.as_mut()?;
+        let Some(now) = now.as_mut().filter(|now| now.reply == reply) else {
+            return Some(Err(NOT_MADE));
+        };
         let task = input["task"].as_str()?;
         let free = |(id, made): &(String, Value)| {
             let card = now.cards.get(id);

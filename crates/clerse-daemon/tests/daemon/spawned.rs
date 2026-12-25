@@ -504,13 +504,17 @@ async fn a_call_no_reply_made_is_refused() {
     let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
-    calls(&mut c, root, "go", 1).await;
+    let reply = calls(&mut c, root, "go", 1).await;
     let mut mcp = Mcp::start(&env.argv(0)).await;
-    let other = json!({"name": "n", "task": "something else"});
-    let why = mcp.spawn(&other).await.unwrap_err();
-    assert!(why.contains("no running reply"), "{why}");
     let why = mcp.spawn(&input).await.unwrap_err();
     assert!(why.contains("no agent can run on account 9"), "{why}");
+    let other = json!({"name": "n", "task": "something else"});
+    let mut call = std::pin::pin!(mcp.spawn(&other));
+    let early = timeout(Duration::from_secs(1), &mut call).await;
+    assert!(early.is_err(), "its line can still come: {early:?}");
+    c.call("turn.cancel", json!({"node_id": reply})).await;
+    let why = call.await.unwrap_err();
+    assert!(why.contains("no running reply"), "{why}");
     assert!(agents(&mut c, root).await.is_empty());
     assert_eq!(spawns(&env), 1);
 }
