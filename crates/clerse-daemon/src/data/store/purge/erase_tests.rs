@@ -49,6 +49,13 @@ fn marked_words(bytes: &[u8]) -> BTreeSet<String> {
         .collect()
 }
 
+fn words_in_the_files(s: &Store) -> BTreeSet<String> {
+    [s.path.clone(), s.log_file()]
+        .iter()
+        .flat_map(|file| marked_words(&std::fs::read(file).unwrap()))
+        .collect()
+}
+
 fn from_json<T: serde::de::DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).unwrap()
 }
@@ -141,10 +148,7 @@ impl Chat {
     }
 
     fn words_in_the_files(&self) -> BTreeSet<String> {
-        [self.db.clone(), self.store().log_file()]
-            .iter()
-            .flat_map(|file| marked_words(&std::fs::read(file).unwrap()))
-            .collect()
+        words_in_the_files(self.store())
     }
 
     fn all_rows(&self) -> Vec<String> {
@@ -649,6 +653,102 @@ fn only_the_head_of_a_hidden_chat_can_be_erased() {
     let before = c.all_rows();
     assert!(!s.erase_chat(c.head).unwrap(), "restored");
     assert!(c.all_rows() == before, "a refused call changed something");
+}
+
+fn chat_with_branches_at_its_first_message() -> (tempfile::TempDir, Store, NodeId, NodeId) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("canvas.db")).unwrap();
+    let p = s.add_project("/p", "p").unwrap().id;
+    let turn = |place: &str, content: Value| {
+        let asks = NodeContent {
+            text: format!("{MARK}{place} "),
+            ..from_json(content)
+        };
+        let says = NodeContent {
+            text: format!("{MARK}{place}reply "),
+            ..Default::default()
+        };
+        let done = NodeStatus::Done;
+        let asks = s.insert_node(p, None, Role::User, done, asks).unwrap().id;
+        let says = s.insert_node(p, Some(asks), Role::Assistant, done, says);
+        let output = format!("{MARK}{place}output ");
+        s.keep_output(says.unwrap().id, "call", &output).unwrap();
+        asks
+    };
+    let branch_at = |message: NodeId| json!({"branch_head": true, "branch_of": message});
+    let head = turn("head", json!({}));
+    let deleted = turn("deleted", branch_at(head));
+    turn("retried", json!({"resend_of": deleted}));
+    let nested = turn("nested", branch_at(deleted));
+    turn("living", branch_at(head));
+    for id in [nested, deleted, head] {
+        assert!(s.soft_delete_node(id).unwrap());
+    }
+    (dir, s, head, deleted)
+}
+
+#[test]
+fn deleted_branches_at_the_first_message_are_erased_and_a_living_one_stays() {
+    let (_dir, s, head, _) = chat_with_branches_at_its_first_message();
+    assert_eq!(words_in_the_files(&s).len(), 5 * 3);
+    assert!(s.erase_chat(head).unwrap());
+    let left = ["living", "livingoutput", "livingreply"].map(str::to_owned);
+    assert_eq!(words_in_the_files(&s), left.into());
+}
+
+#[test]
+fn a_deleted_branch_at_the_first_message_is_no_chat_to_erase() {
+    let (_dir, s, _, deleted) = chat_with_branches_at_its_first_message();
+    let before = words_in_the_files(&s);
+    assert!(!s.erase_chat(deleted).unwrap());
+    assert_eq!(words_in_the_files(&s), before);
+}
+
+#[test]
+fn an_erased_plan_stays_only_while_a_card_shows_it() {
+    for (newer_plan_is_deleted, stays) in [(false, "newplan"), (true, "oldplan")] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("canvas.db")).unwrap();
+        let p = s.add_project("/p", "p").unwrap().id;
+        let add = |parent, role| {
+            let node = s.insert_node(p, parent, role, NodeStatus::Done, Default::default());
+            node.unwrap().id
+        };
+        let plan = |node: NodeId, place: &str| {
+            let task =
+                json!({"id": "1", "subject": format!("{MARK}{place} "), "status": "pending"});
+            s.update_plan(node, |tasks, _| {
+                *tasks = vec![from_json(task)];
+                true
+            })
+            .unwrap();
+        };
+        let head = add(None, Role::User);
+        let reply = add(Some(head), Role::Assistant);
+        plan(reply, "oldplan");
+        let branch = add(Some(reply), Role::User);
+        let first = add(Some(branch), Role::Assistant);
+        let asks = add(Some(first), Role::User);
+        let newest = add(Some(asks), Role::Assistant);
+        plan(newest, "newplan");
+        let progress = from_json(json!({"kind": "progress", "title": "p"}));
+        s.insert_view(p, Some(branch), None, ViewState::Open, progress)
+            .unwrap();
+        s.clear_window(head, 1, "/p", &[], &[branch], 1).unwrap();
+        if newer_plan_is_deleted {
+            s.soft_delete_node(asks).unwrap();
+        }
+        s.soft_delete_node(head).unwrap();
+
+        assert!(s.erase_chat(head).unwrap());
+        let shown = if newer_plan_is_deleted { first } else { newest };
+        let (tasks, _) = s.plan_at(shown).unwrap().unwrap();
+        assert_eq!(tasks[0].subject, format!("{MARK}{stays} "));
+        assert_eq!(
+            words_in_the_files(&s).contains("oldplan"),
+            stays == "oldplan"
+        );
+    }
 }
 
 #[test]
