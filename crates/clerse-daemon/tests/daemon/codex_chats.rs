@@ -635,10 +635,22 @@ async fn codex_asks_about_a_start_and_the_card_says_what_starts() {
     let early = timeout(Duration::from_secs(1), &mut call).await;
     assert!(early.is_err(), "the user has not said yes: {early:?}");
     chat.answer(asked.request_id, "allow").await;
-    let command = chat.c.control_request().await;
     let id = call.await.unwrap();
-    assert_eq!(spawned::ended(&mut chat.c, id).await.account_id, Some(1));
-    chat.answer(command.request_id, "allow").await;
+    let (mut command, mut agent) = (None, None);
+    while command.is_none() || agent.is_none() {
+        let either = |e: &Event| match e {
+            Event::ControlRequest(_) => true,
+            Event::AgentUpdated { agent } => agent.id == id && agent.status != AgentStatus::Running,
+            _ => false,
+        };
+        match chat.c.wait_event(either).await {
+            Event::ControlRequest(asked) => command = Some(asked.request_id),
+            Event::AgentUpdated { agent: ended } => agent = Some(ended),
+            _ => unreachable!(),
+        }
+    }
+    assert_eq!(agent.unwrap().account_id, Some(1));
+    chat.answer(command.unwrap(), "allow").await;
     chat.c.finished(reply).await;
 }
 

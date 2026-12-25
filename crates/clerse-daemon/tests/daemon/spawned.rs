@@ -501,10 +501,17 @@ async fn a_reply_gets_the_answers_of_its_present_chat_only() {
 #[tokio::test]
 async fn a_call_no_reply_made_is_refused() {
     let input = json!({"name": "n", "task": "asked for", "account": 9});
-    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut pending = input.clone();
+    pending["task"] = "asked for too".into();
+    let lines = [
+        init_line(),
+        spawn_line("t1", input.clone()),
+        spawn_line("t2", pending),
+    ];
+    let env = chat(&lines, HOLD).await;
     let mut c = env.client().await;
     let (_, root) = c.setup(&env.proj()).await;
-    let reply = calls(&mut c, root, "go", 1).await;
+    let reply = calls(&mut c, root, "go", 2).await;
     let mut mcp = Mcp::start(&env.argv(0)).await;
     let why = mcp.spawn(&input).await.unwrap_err();
     assert!(why.contains("no agent can run on account 9"), "{why}");
