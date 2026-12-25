@@ -437,9 +437,8 @@ impl WgpuContext {
     async fn create_device(
         adapter: &wgpu::Adapter,
     ) -> anyhow::Result<(wgpu::Device, wgpu::Queue, bool, TextureFormat)> {
-        let dual_source_blending = adapter
-            .features()
-            .contains(wgpu::Features::DUAL_SOURCE_BLENDING);
+        // Letters are grey, as in the versions before: no pipeline and no shaders for coloured edges.
+        let dual_source_blending = false;
 
         let mut required_features = wgpu::Features::empty();
         // Lets benchmarks measure frames on the GPU when the adapter supports it.
@@ -448,13 +447,9 @@ impl WgpuContext {
             required_features |= adapter.features()
                 & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::PIPELINE_STATISTICS_QUERY);
         }
-        if dual_source_blending {
-            required_features |= wgpu::Features::DUAL_SOURCE_BLENDING;
-        } else {
-            log::warn!(
-                "Dual-source blending not available on this GPU. \
-                Subpixel text antialiasing will be disabled."
-            );
+        // Only on Vulkan, for which `build.rs` has compiled the shaders.
+        if adapter.get_info().backend == wgpu::Backend::Vulkan {
+            required_features |= adapter.features() & wgpu::Features::PASSTHROUGH_SHADERS;
         }
 
         let color_atlas_texture_format = Self::select_color_texture_format(adapter)?;

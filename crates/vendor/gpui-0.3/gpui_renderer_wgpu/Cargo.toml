@@ -13,7 +13,7 @@
 edition = "2024"
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-build = false
+build = "build.rs"
 publish = true
 autolib = false
 autobins = false
@@ -143,6 +143,10 @@ features = [
     "webp",
 ]
 default-features = false
+
+[build-dependencies.naga]
+version = "31.0.1"
+features = ["spv-out", "wgsl-in"]
 
 [dev-dependencies.naga]
 version = "31.0.1"

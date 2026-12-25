@@ -78,3 +78,4 @@ ignore.opt-level = "s"
 gpui = { path = "crates/vendor/gpui-0.3/gpui" }
 gpui_platform_linux = { path = "crates/vendor/gpui-0.3/gpui_platform_linux" }
 gpui_renderer_wgpu = { path = "crates/vendor/gpui-0.3/gpui_renderer_wgpu" }
+wgpu-hal = { path = "crates/vendor/gpui-0.3/wgpu-hal" }

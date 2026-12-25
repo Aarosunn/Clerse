@@ -26,6 +26,9 @@ const STORAGE_BUFFER_SHADERS: &str = concat!(
     include_str!("shaders_storage.wgsl"),
 );
 
+/// The same for Vulkan, compiled by `build.rs`.
+const COMPILED_SHADERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.spv"));
+
 /// Shader variant for adapters without storage buffers (WebGL2 and some OpenGL ES drivers).
 const WEBGL_SHADERS: &str = concat!(
     include_str!("shaders.wgsl"),
@@ -736,10 +739,24 @@ impl WgpuRendererCore {
         } else {
             (STORAGE_BUFFER_SHADERS, SUBPIXEL_STORAGE_BUFFER_SHADERS)
         };
-        let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("gpui_shaders"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
-        });
+        let compiled = !uses_texture_instance_data
+            && (device.features()).contains(wgpu::Features::PASSTHROUGH_SHADERS);
+        let shader_module = if compiled {
+            let spirv = wgpu::util::make_spirv_raw(COMPILED_SHADERS);
+            let shaders = wgpu::ShaderModuleDescriptorPassthrough {
+                label: Some("gpui_shaders"),
+                spirv: Some(spirv),
+                ..Default::default()
+            };
+            // SAFETY: naga has checked these shaders and written them in `build.rs`. The bindings of
+            // each group count from 0 without a gap, as wgpu numbers those of the layouts below.
+            unsafe { device.create_shader_module_passthrough(shaders) }
+        } else {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("gpui_shaders"),
+                source: wgpu::ShaderSource::Wgsl(shader_source.into()),
+            })
+        };
 
         let subpixel_shader_module = if dual_source_blending {
             Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
