@@ -47,14 +47,8 @@ pub(crate) fn ensure_window_head(
 
 pub(crate) fn announce(app: &App, head: &Node, mode: PermissionMode) {
     if mode != PermissionMode::default() {
-        app.emit(
-            head.project_id,
-            Event::ChatModeUpdated {
-                node_id: head.id,
-                mode,
-                bypass_cli: bypass_cli(&app.store, head.id, mode),
-            },
-        );
+        let cli = bypass_cli(&app.store, head.id, mode);
+        tell(app, head.project_id, head.id, mode, cli);
     }
 }
 
@@ -107,17 +101,30 @@ fn driver_of(store: &Store, account: AccountId) -> Result<Driver, RpcError> {
     Ok(row.driver)
 }
 
-pub(crate) fn moves_to(
-    app: &Arc<App>,
-    project: ProjectId,
+type Idle = Vec<(u64, Purpose)>;
+
+pub(crate) struct BypassEnd {
+    pub(crate) head: NodeId,
+    idle: Idle,
+}
+
+pub(crate) fn bypass_end(
+    app: &App,
     head: NodeId,
     driver: Driver,
-) -> Result<(), RpcError> {
-    let _order = app.mode_changes();
-    if for_cli(&app.store, head, driver)? != get_for_head(&app.store, head)? {
-        put(app, project, head, PermissionMode::Auto, None)?;
+) -> Result<Option<BypassEnd>, RpcError> {
+    if for_cli(&app.store, head, driver)? == get_for_head(&app.store, head)? {
+        return Ok(None);
     }
-    Ok(())
+    let idle = idle_in(app, head)?;
+    Ok(Some(BypassEnd { head, idle }))
+}
+
+impl BypassEnd {
+    pub(crate) fn announce(&self, app: &App, project: ProjectId) {
+        expire_others(app, &self.idle, PermissionMode::Auto);
+        tell(app, project, self.head, PermissionMode::Auto, None);
+    }
 }
 
 pub(crate) fn has_continuation(store: &Store, parent_id: NodeId) -> Result<bool, RpcError> {
@@ -204,7 +211,7 @@ pub(crate) fn set_mode(
     })
 }
 
-pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Vec<(u64, Purpose)>, RpcError> {
+pub(crate) fn idle_in(app: &App, head: NodeId) -> Result<Idle, RpcError> {
     let mut there = vec![];
     for (id, tip, purpose) in app.live.list() {
         if app.store.window_head(tip).map_err(internal)? == Some(head) {
@@ -232,23 +239,34 @@ fn put(
         .set_setting(&scope(head), SETTING_KEY, &val)
         .map_err(internal)?;
 
-    for (id, purpose) in idle {
-        if purpose != (Purpose::Chat { mode }) {
-            app.live.expire(id);
-        }
-    }
-
+    expire_others(app, &idle, mode);
     if prev != (mode, cli) {
-        app.emit(
-            project,
-            Event::ChatModeUpdated {
-                node_id: head,
-                mode,
-                bypass_cli: cli,
-            },
-        );
+        tell(app, project, head, mode, cli);
     }
     Ok(())
+}
+
+fn expire_others(app: &App, idle: &Idle, mode: PermissionMode) {
+    for (id, purpose) in idle {
+        if *purpose != (Purpose::Chat { mode }) {
+            app.live.expire(*id);
+        }
+    }
+}
+
+fn tell(
+    app: &App,
+    project: ProjectId,
+    node_id: NodeId,
+    mode: PermissionMode,
+    bypass_cli: Option<Driver>,
+) {
+    let told = Event::ChatModeUpdated {
+        node_id,
+        mode,
+        bypass_cli,
+    };
+    app.emit(project, told);
 }
 
 #[cfg(test)]
@@ -386,9 +404,10 @@ mod tests {
             events.try_recv().expect("the other apps hear of it")
         );
         assert!(said.contains("Codex"), "{said}");
-        moves_to(&app, pid, r, Driver::Codex).unwrap();
+        assert!(bypass_end(&app, r, Driver::Codex).unwrap().is_none());
         assert_eq!(modes(), [Auto, Auto, Bypass]);
-        moves_to(&app, pid, r, Driver::Claude).unwrap();
+        let end = bypass_end(&app, r, Driver::Claude).unwrap().unwrap();
+        mark_window_head(&app.store, end.head, Auto).unwrap();
         assert_eq!(modes(), [Auto, Auto, Auto]);
         let now = get_mode(&app, a).unwrap();
         assert_eq!((now.mode, now.bypass_cli), (Auto, None));

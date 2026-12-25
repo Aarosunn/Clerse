@@ -1,9 +1,9 @@
-use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
+use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of, went_on};
 use crate::data::store::{Along, NewAttachment, NewBranch};
 use crate::errors::{bad_request, internal, not_found};
-use crate::features::attachments::base64_len;
+use crate::features::attachments::{base64_len, input_of};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, mode, reports};
+use crate::features::{clear, mode, reports, saved_prompts};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
@@ -24,8 +24,22 @@ pub(super) fn store(
     new: Vec<(AttachmentInput, u64)>,
     slot: &TurnSlot,
 ) -> Result<Stored, RpcError> {
-    let _clear_order = app.clear_changes();
     not_hidden(app, place.target.id)?;
+    let saved_left = match plan.saved {
+        Some(read) => {
+            let left = saved_prompts::left_without(app, read)?;
+            let line = app.store.window_line_ids(read.window).map_err(internal)?;
+            if line.last() != Some(&place.target.id) {
+                return Err(went_on());
+            }
+            Some((read.window, left))
+        }
+        None => None,
+    };
+    let bypass_end = match place.head {
+        Some(head) => mode::bypass_end(app, head, plan.setup.cli.driver)?,
+        None => None,
+    };
     let target = app.store.get_node(place.target.id).map_err(internal)?;
     place.target = target.ok_or_else(|| not_found("that message is gone"))?;
     place.root = root_of(app, place.target.id)?;
@@ -82,12 +96,23 @@ pub(super) fn store(
         ..Default::default()
     };
     let told: Vec<AgentId> = reports.iter().map(|r| r.agent).collect();
+    let along = Along {
+        starts: None,
+        reports: &told,
+        attach: &with.new,
+        sent: plan.saved.map(|read| read.id),
+        uses_up: plan.uses_up(),
+        ends_bypass: bypass_end.as_ref().map(|end| end.head),
+    };
     let stored = if place.is_draft {
-        send_draft(app, place, plan, &with, reply, &told)
+        send_draft(app, place, plan, &with.refs, reply, along)
     } else {
-        store_message(app, place, plan, &with, reply, &told)
+        store_message(app, place, plan, &with.refs, reply, along)
     };
     let (user, assistant) = stored?;
+    if let Some(end) = bypass_end {
+        end.announce(app, project);
+    }
     let plan_note = plan_note.map(|(at, n)| (user.content.attachments[at].id, n));
     slot.writes(assistant.id);
     if let Some((_, n)) = &plan_note {
@@ -104,6 +129,9 @@ pub(super) fn store(
             node: assistant.clone(),
         },
     );
+    if let Some((window, left)) = saved_left {
+        saved_prompts::announce(app, project, window, left);
+    }
     Ok(Stored {
         user,
         assistant,
@@ -123,12 +151,7 @@ impl Attached {
     pub(super) fn again(&mut self, app: &App, original: &Node) -> Result<(), RpcError> {
         for r in &original.content.attachments {
             if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
-                self.again.push(AttachmentInput {
-                    kind: a.attachment.kind,
-                    name: a.attachment.name,
-                    media_type: a.attachment.media_type,
-                    data: a.data,
-                });
+                self.again.push(input_of(a));
                 self.refs.push(r.clone());
             }
         }
@@ -165,9 +188,9 @@ fn send_draft(
     app: &App,
     place: &Place,
     plan: &Plan,
-    with: &Attached,
+    attached: &[AttachmentRef],
     reply: NodeContent,
-    reports: &[AgentId],
+    along: Along,
 ) -> Result<(Node, Node), RpcError> {
     let target = &place.target;
     if place.head == Some(target.id) && target.parent_id.is_some() {
@@ -175,7 +198,7 @@ fn send_draft(
     }
     let sent = |n: &mut Node| {
         n.content.text = plan.prompt.clone();
-        n.content.attachments = with.refs.clone();
+        n.content.attachments = attached.to_vec();
         n.content.model = plan.options.model.clone();
         n.content.effort = plan.options.effort.clone();
         n.account_id = plan.account;
@@ -185,7 +208,7 @@ fn send_draft(
         crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
     let (n, reply) = (app.store)
-        .send_draft(target.id, sent, reply, reports, &with.new)
+        .send_draft(target.id, sent, reply, along)
         .map_err(internal)?
         .ok_or_else(|| bad_request("that draft was sent already"))?;
     app.emit(place.project.id, Event::NodeUpdated { node: n.clone() });
@@ -196,16 +219,16 @@ fn store_message(
     app: &App,
     place: &Place,
     plan: &Plan,
-    with: &Attached,
+    attached: &[AttachmentRef],
     reply: NodeContent,
-    reports: &[AgentId],
+    along: Along,
 ) -> Result<(Node, Node), RpcError> {
     let project = place.project.id;
     let (parent, starts_window) = (place.after(), place.head.is_none());
     let mut content = NodeContent {
         text: plan.prompt.clone(),
         resend_of: place.resend.then_some(place.target.id),
-        attachments: with.refs.clone(),
+        attachments: attached.to_vec(),
         model: plan.options.model.clone(),
         effort: plan.options.effort.clone(),
         permission_mode: Some(plan.mode),
@@ -238,8 +261,7 @@ fn store_message(
             mode: plan.mode,
             aside: plan.aside,
         }),
-        reports,
-        attach: &with.new,
+        ..along
     };
     let (n, reply) = (app.store)
         .insert_turn(plan.account, project, parent, content, reply, along)

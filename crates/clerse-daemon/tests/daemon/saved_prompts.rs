@@ -1,30 +1,30 @@
 use crate::harness::{Client, Env, PNG_B64};
 use serde_json::{Value, json};
 
-async fn save(c: &mut Client, node: i64, text: &str) -> Value {
+pub(crate) async fn save(c: &mut Client, node: i64, text: &str) -> Value {
     c.ask("inbox.save", json!({"node_id": node, "text": text}))
         .await
 }
 
-async fn saved(c: &mut Client, pid: i64) -> Vec<Value> {
+pub(crate) async fn saved(c: &mut Client, pid: i64) -> Vec<Value> {
     let list = c.ask("inbox.list_saved", json!({"project_id": pid})).await;
     list.as_array().unwrap().clone()
 }
 
-fn texts(prompts: &[Value]) -> Vec<&str> {
+pub(crate) fn texts(prompts: &[Value]) -> Vec<&str> {
     (prompts.iter())
         .map(|p| p["text"].as_str().unwrap())
         .collect()
 }
 
-async fn heard(c: &mut Client) -> Value {
+pub(crate) async fn heard(c: &mut Client) -> Value {
     let is_ours = |e: &clerse_protocol::Event| {
         serde_json::to_value(e).unwrap()["event"] == "saved_prompts_updated"
     };
     serde_json::to_value(c.wait_event(is_ours).await).unwrap()
 }
 
-fn was_heard(c: &Client) -> bool {
+pub(crate) fn was_heard(c: &Client) -> bool {
     (c.events.iter()).any(|e| serde_json::to_value(e).unwrap()["event"] == "saved_prompts_updated")
 }
 

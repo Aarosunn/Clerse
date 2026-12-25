@@ -1146,6 +1146,11 @@ fn the_calls_and_the_event_of_saved_prompts_round_trip() {
         ("inbox.move", json!({"saved_prompt_id": 2, "to": 0})),
         ("inbox.delete", json!({"saved_prompt_id": 2})),
         ("inbox.restore", json!({"saved_prompt_id": 2})),
+        ("inbox.send", json!({"saved_prompt_id": 2})),
+        (
+            "inbox.send",
+            json!({"saved_prompt_id": 2, "account_id": 1, "model": "opus", "effort": "low"}),
+        ),
     ] {
         let v = json!({"id": 1, "method": method, "params": params});
         assert_eq!(serde_json::to_value(parse(v.clone())).unwrap(), v);

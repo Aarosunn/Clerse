@@ -159,9 +159,8 @@ mod tests {
         };
         let message = |parent, reports: &[AgentId]| {
             let along = Along {
-                starts: None,
                 reports,
-                attach: &[],
+                ..Default::default()
             };
             let none = NodeContent::default;
             (app.store).insert_turn(1, project, Some(parent), none(), none(), along)

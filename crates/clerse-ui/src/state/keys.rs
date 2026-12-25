@@ -369,6 +369,7 @@ impl Model {
                 | Call::InboxMove { .. }
                 | Call::InboxDelete { .. }
                 | Call::InboxRestore { .. }
+                | Call::InboxSend { .. }
                 | Call::AllowRuleList { .. }
                 | Call::AllowRuleDelete { .. }
                 | Call::AllowRuleRestore { .. }
