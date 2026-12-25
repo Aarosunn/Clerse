@@ -5,6 +5,7 @@ use ash::{
 use std::{mem, num::NonZeroU32, path::PathBuf, ptr, sync::Mutex};
 
 mod command;
+mod counted;
 mod descriptor;
 mod init;
 mod pipeline;
@@ -70,7 +71,9 @@ struct Device {
 
 struct MemoryManager {
     allocator: gpu_alloc::GpuAllocator<vk::DeviceMemory>,
-    slab: slab::Slab<gpu_alloc::MemoryBlock<vk::DeviceMemory>>,
+    /// Each block with the size that was asked for.
+    slab: slab::Slab<(gpu_alloc::MemoryBlock<vk::DeviceMemory>, u64)>,
+    usage: counted::Usage,
     valid_ash_memory_types: u32,
 }
 

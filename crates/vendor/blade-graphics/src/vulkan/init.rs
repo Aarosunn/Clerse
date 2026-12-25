@@ -24,6 +24,38 @@ const REQUIRED_DEVICE_EXTENSIONS: &[&ffi::CStr] = &[
     vk::KHR_DYNAMIC_RENDERING_NAME,
 ];
 
+/// Clerse: what the validation layer says goes to the log, as long as the program runs.
+unsafe fn hear_validation(instance: &ext::debug_utils::Instance) {
+    use vk::DebugUtilsMessageSeverityFlagsEXT as Severity;
+
+    unsafe extern "system" fn say(
+        severity: Severity,
+        _: vk::DebugUtilsMessageTypeFlagsEXT,
+        data: *const vk::DebugUtilsMessengerCallbackDataEXT<'_>,
+        _: *mut ffi::c_void,
+    ) -> vk::Bool32 {
+        let level = if severity.contains(Severity::ERROR) {
+            log::Level::Error
+        } else {
+            log::Level::Warn
+        };
+        let text = unsafe { ffi::CStr::from_ptr((*data).p_message) }.to_string_lossy();
+        log::log!(target: "vulkan", level, "{}", text.replace('\n', " "));
+        vk::FALSE
+    }
+
+    let desc = vk::DebugUtilsMessengerCreateInfoEXT::default()
+        .message_severity(Severity::ERROR | Severity::WARNING)
+        .message_type(
+            vk::DebugUtilsMessageTypeFlagsEXT::VALIDATION
+                | vk::DebugUtilsMessageTypeFlagsEXT::GENERAL,
+        )
+        .pfn_user_callback(Some(say));
+    if let Err(err) = instance.create_debug_utils_messenger(&desc, None) {
+        log::error!("The validation layer is not heard: {:?}", err);
+    }
+}
+
 fn is_promoted_instance_extension(name: &ffi::CStr, api_version: u32) -> bool {
     if api_version < vk::API_VERSION_1_1 {
         return false;
@@ -76,6 +108,15 @@ unsafe fn inspect_adapter(
     driver_api_version: u32,
     desc: &crate::ContextDesc,
 ) -> Option<AdapterCapabilities> {
+    let supported_extension_properties = instance
+        .core
+        .enumerate_device_extension_properties(phd)
+        .unwrap();
+    let supported_extensions = supported_extension_properties
+        .iter()
+        .map(|ext_prop| ffi::CStr::from_ptr(ext_prop.extension_name.as_ptr()))
+        .collect::<Vec<_>>();
+
     let mut inline_uniform_block_properties =
         vk::PhysicalDeviceInlineUniformBlockPropertiesEXT::default();
     let mut timeline_semaphore_properties =
@@ -93,8 +134,10 @@ unsafe fn inspect_adapter(
         .push_next(&mut timeline_semaphore_properties)
         .push_next(&mut descriptor_indexing_properties)
         .push_next(&mut acceleration_structure_properties)
-        .push_next(&mut portability_subset_properties)
         .push_next(&mut driver_properties);
+    if supported_extensions.contains(&vk::KHR_PORTABILITY_SUBSET_NAME) {
+        properties2_khr = properties2_khr.push_next(&mut portability_subset_properties);
+    }
     instance
         .get_physical_device_properties2
         .get_physical_device_properties2(phd, &mut properties2_khr);
@@ -114,14 +157,6 @@ unsafe fn inspect_adapter(
         return None;
     }
 
-    let supported_extension_properties = instance
-        .core
-        .enumerate_device_extension_properties(phd)
-        .unwrap();
-    let supported_extensions = supported_extension_properties
-        .iter()
-        .map(|ext_prop| ffi::CStr::from_ptr(ext_prop.extension_name.as_ptr()))
-        .collect::<Vec<_>>();
     for extension in REQUIRED_DEVICE_EXTENSIONS {
         if !supported_extensions.contains(extension) {
             log::warn!(
@@ -439,6 +474,9 @@ impl super::Context {
                 },
                 core: core_instance,
             };
+        if desc.validation {
+            hear_validation(&instance._debug_utils);
+        }
 
         let physical_devices = instance
             .core
@@ -708,6 +746,7 @@ impl super::Context {
             super::MemoryManager {
                 allocator: gpu_alloc::GpuAllocator::new(config, properties),
                 slab: slab::Slab::new(),
+                usage: Default::default(),
                 valid_ash_memory_types,
             }
         };

@@ -348,6 +348,12 @@ impl super::Context {
         }
 
         let images = unsafe { surface.device.get_swapchain_images(raw_swapchain).unwrap() };
+        log::info!(
+            "The window has {} pictures of {}x{}",
+            images.len(),
+            config.size.width,
+            config.size.height
+        );
         let target_size = [config.size.width as u16, config.size.height as u16];
         let subresource_range = vk::ImageSubresourceRange {
             aspect_mask: vk::ImageAspectFlags::COLOR,

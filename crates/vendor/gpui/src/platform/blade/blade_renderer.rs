@@ -1,7 +1,7 @@
 // Doing `if let` gives you nice scoping with passes/encoders
 #![allow(irrefutable_let_patterns)]
 
-use super::{BladeAtlas, BladeContext};
+use super::{BladeAtlas, BladeContext, checks};
 use crate::{
     Background, Bounds, DevicePixels, GpuSpecs, MonochromeSprite, Path, Point, PolychromeSprite,
     PrimitiveBatch, Quad, ScaledPixels, Scene, Shadow, Size, Underline,
@@ -420,6 +420,7 @@ pub struct BladeRenderer {
     path_intermediate_msaa_texture_view: Option<gpu::TextureView>,
     path_textures_new: bool,
     rendering_parameters: RenderingParameters,
+    frames_drawn: u64,
 }
 
 impl BladeRenderer {
@@ -509,6 +510,7 @@ impl BladeRenderer {
             path_intermediate_msaa_texture_view,
             path_textures_new: true,
             rendering_parameters,
+            frames_drawn: 0,
         })
     }
 
@@ -740,6 +742,8 @@ impl BladeRenderer {
     }
 
     pub fn draw(&mut self, scene: &Scene) {
+        self.frames_drawn += 1;
+        checks::frame(scene, self.frames_drawn);
         self.command_encoder.start();
         self.atlas.before_frame(&mut self.command_encoder);
 

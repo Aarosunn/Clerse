@@ -1,3 +1,4 @@
+use super::counted::Counted;
 use ash::vk;
 use gpu_alloc_ash::AshMemoryDevice;
 use std::{mem, ptr};
@@ -17,6 +18,7 @@ impl super::Context {
         memory: crate::Memory,
     ) -> Allocation {
         let mut manager = self.memory.lock().unwrap();
+        let manager = &mut *manager;
         let device_address_usage = if self.device.ray_tracing.is_some() {
             gpu_alloc::UsageFlags::DEVICE_ADDRESS
         } else {
@@ -114,7 +116,7 @@ impl super::Context {
                 manager
                     .allocator
                     .alloc(
-                        AshMemoryDevice::wrap(&self.device.core),
+                        &Counted::new(&self.device.core, &mut manager.usage),
                         gpu_alloc::Request {
                             size: requirements.size,
                             align_mask: requirements.alignment - 1,
@@ -142,23 +144,28 @@ impl super::Context {
                     .as_ptr()
             },
         };
+        let (raw, offset) = (*block.memory(), block.offset());
+        let handle = manager.slab.insert((block, requirements.size));
+        manager.usage.ask(handle, requirements.size, memory);
         Allocation {
-            memory: *block.memory(),
-            offset: block.offset(),
+            memory: raw,
+            offset,
             data,
-            handle: manager.slab.insert(block),
+            handle,
             memory_type: memory,
         }
     }
 
     fn free_memory(&self, handle: usize) {
         let mut manager = self.memory.lock().unwrap();
-        let block = manager.slab.remove(handle);
+        let manager = &mut *manager;
+        let (block, asked) = manager.slab.remove(handle);
         unsafe {
             manager
                 .allocator
-                .dealloc(AshMemoryDevice::wrap(&self.device.core), block);
+                .dealloc(&Counted::new(&self.device.core, &mut manager.usage), block);
         }
+        manager.usage.give_back(handle, asked);
     }
 
     //TODO: move these into `ResourceDevice` trait when ready

@@ -218,6 +218,12 @@ by `dev/scripts/tools/perf-gate.sh`):
   (`hold_motion`, `Window::drawn_at`), and what steps by frames asks `motion_held`. A glide went on in it, and
   the press hit what that brought under the pointer, which nobody had seen yet.
 
+Checks (`docs/DEVELOPING.md`, "Graphics chips"):
+
+- `src/platform/blade/checks.rs` (new), `blade_context.rs`, `blade_renderer.rs`: `CLERSE_GPU_CHECKS=<file>` draws with the Vulkan
+  validation layer and writes what it finds, and each frame; `CLERSE_GPU_MEMORY=<file>` writes each buffer and texture and
+  what blade's allocator holds of the driver by then.
+
 Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 
 - `src/quiet.rs` (new), `App::on_quiet`, `src/arena.rs` (`Arena::free`): a window that has stopped drawing (a tick a
