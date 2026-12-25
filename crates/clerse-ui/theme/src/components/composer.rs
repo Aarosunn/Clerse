@@ -205,8 +205,9 @@ impl Composer {
         self.on_hit = Some(Rc::new(f));
         self
     }
-    pub fn queue(mut self, paragraphs: Vec<SharedString>, stays: bool) -> Self {
-        (self.queue, self.queue_stays) = (paragraphs, stays);
+    pub fn queue<'a>(mut self, texts: impl IntoIterator<Item = &'a str>, stays: bool) -> Self {
+        self.queue = texts.into_iter().flat_map(paragraphs).collect();
+        self.queue_stays = stays;
         self
     }
     pub fn chips(mut self, chips: Vec<FileChip>) -> Self {
@@ -422,6 +423,12 @@ fn chip_row(chips: Vec<FileChip>, on: &Option<HitHandler>) -> Div {
 
 pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
 pub const QUEUE_REMOVE_TIP: &str = "Remove";
+
+fn paragraphs(text: &str) -> Vec<SharedString> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let paragraphs = lines.split(|l| l.is_empty()).filter(|p| !p.is_empty());
+    paragraphs.map(|p| p.join(" ").into()).collect()
+}
 
 fn queue_tray(lines: Vec<SharedString>, stays: bool, on: &Option<HitHandler>) -> AnyElement {
     let more = lines.len().saturating_sub(QUEUE_LINES);

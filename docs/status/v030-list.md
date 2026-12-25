@@ -81,7 +81,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 22. **Costs can stand on the wrong day,** an hour off, across a clock change. `crates/clerse-daemon/src/data/store/cost.rs:90`. Job 19.
 23. **Claude's transcripts of very long folder paths are never deleted.** `crates/clerse-daemon/src/features/transcripts.rs:37`. Fix: needs a recording of how Claude shortens such names.
 24. **From the notes, conversation:** a second message in a chat that does not exist yet stays in the text box; undo of a retry does not say that files stay as they are; the status line is wrong for a moment after clearing the queue and undoing it.
-25. **From the notes, windows:** an agent's window is gone after reopening Clerse; Waiting looks empty while the 5 seconds run; a folder question with several typed messages shows only the first; minimising some cards leaves no sign.
+25. **From the notes, windows:** an agent's window is gone after reopening Clerse; Waiting looks empty while the 5 seconds run; minimising some cards leaves no sign.
 26. **From the notes, seen once:** a message of 58 KB was drawn empty.
 27. **From the notes, not settled:** the cost of an empty Claude turn may count twice; an image from a linked View may be dropped for Antigravity when its session cannot be resumed; a slow call may hold up all windows.
 28. **Found on 23 December with the real Claude** (seen, not looked up further):
@@ -99,7 +99,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - With a folded branch shown through the `2/2` counter, the text box still names `main`, but the message goes to the branch (`crates/clerse-ui/src/derive/windows.rs`, where the box gets its name). Do this one first.
     - Ctrl+A does not select the text in the "Add a workspace" path field, so a typed path is added to the old one.
     - `/compact` needs Enter twice, `/clear` once. `/btw …` typed into the box goes to Claude, which does not know it.
-    - A queued message with a blank line in it shows only its first paragraph. "A turn is running: stop it first" stays after the turn has ended.
+    - "A turn is running: stop it first" stays after the turn has ended.
     - After a finished `/compact` the next message starts a new `claude` process; the old one stays for up to an hour (about 185 MB). Cause not known.
 29. **The cost report counts a branch made at a chat's first message as a chat of its own.** `crates/clerse-daemon/src/data/store/cost.rs:214`. Job 44.
 30. **From the notes, Views:** undo of a deleted chat does not bring back a card that stood open in it. In a very narrow section the round symbols can cover the title, and opening a diff can push the open file panel partly under the rail (both seen on 21 December, not checked again).
