@@ -1856,6 +1856,22 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn enter_sends_a_command_typed_in_full_at_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/compact");
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let [Call::TurnSend { prompt, .. }] = &calls[..] else {
+        panic!("one Enter sends it: {calls:?}, {:?}", box_text(&wb, cx))
+    };
+    assert_eq!(prompt, "/compact");
+    assert_eq!(box_text(&wb, cx), "");
+}
+
+#[gpui::test]
 fn only_the_last_keystrokes_pause_asks_for_files(cx: &mut TestAppContext) {
     use std::time::Duration;
     let (wb, cx) = open_live(cx);
