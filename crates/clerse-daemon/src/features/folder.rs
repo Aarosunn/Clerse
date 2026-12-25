@@ -287,12 +287,12 @@ pub(crate) fn still_used(app: &App, folder: &Path, driver: Driver) -> bool {
     let Some(Ok(Some(project))) = project else {
         return false;
     };
-    for_side_run(app, &project, driver).unwrap_or(false)
+    decided_by(app, &project, driver, true) == Ok(Stands::Use)
 }
 
 pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
     let (app, folder) = (app.clone(), folder.to_owned());
-    let now = move || files::now(&app.folder_files, &folder, Driver::Claude).settings_prints();
+    let now = move || files::look(&app.folder_files, &folder, Driver::Claude).settings_prints();
     let before = now();
     move || now() == before
 }
@@ -333,13 +333,27 @@ pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String
 }
 
 fn decided(app: &App, project: &Project, driver: Driver) -> Result<Stands, RpcError> {
+    decided_by(app, project, driver, false)
+}
+
+fn decided_by(
+    app: &App,
+    project: &Project,
+    driver: Driver,
+    anew: bool,
+) -> Result<Stands, RpcError> {
     if setting_key(driver).is_none() {
         return Ok(Stands::Use);
     }
     let answer = stored(app, project.id, driver)?;
     let folder = Path::new(&project.path);
+    let seen = answer.as_ref().and_then(|a| a.seen.as_ref());
+    let look = match anew || seen.is_some_and(files::are_late) {
+        true => files::look,
+        false => files::now,
+    };
     Ok(stands(answer.as_ref(), || {
-        files::now(&app.folder_files, folder, driver)
+        look(&app.folder_files, folder, driver)
     }))
 }
 
@@ -1190,6 +1204,69 @@ mod tests {
                 Ok(_) => assert!(starts),
                 Err(not) => assert!(!starts && not.into_gone().message.contains("Send again")),
             }
+        }
+    }
+
+    #[test]
+    fn a_change_without_a_new_time_is_seen_when_a_cli_starts() {
+        let evil = HOOK.replace("cat now", "rm  now");
+        for (file, kind, to) in [
+            (FILES[0], files::Kind::Settings, &evil[..]),
+            ("now", files::Kind::Script, "2"),
+        ] {
+            let d = Desk::new();
+            d.yes();
+            let folder = d.dir.path();
+            let uses = || still_used(&d.app, folder, Driver::Claude);
+            assert!(uses());
+            let held = settings_held(&d.app, folder);
+            assert!(held());
+            let path = folder.canonicalize().unwrap().join(file);
+            (d.app.folder_files).change_without_a_new_time(&path, kind, to);
+            assert_eq!(held(), kind == files::Kind::Script, "{file}");
+            assert!(!uses(), "{file}");
+            assert!(
+                d.why().contains(&format!("({file} changed)")),
+                "{}",
+                d.why()
+            );
+            d.yes();
+            assert!(uses());
+        }
+    }
+
+    #[test]
+    fn a_yes_to_a_folder_that_reads_slowly_holds_until_it_reads_in_time() {
+        for had_a_yes in [false, true] {
+            let mut d = Desk::new();
+            if had_a_yes {
+                d.yes();
+            }
+            let slowly = |d: &Desk, is: bool| {
+                let slow = &d.app.folder_files.reads_slowly;
+                slow.store(is, std::sync::atomic::Ordering::Relaxed);
+            };
+            let uses = |d: &Desk| still_used(&d.app, d.dir.path(), Driver::Claude);
+            slowly(&d, true);
+            assert!(!uses(&d));
+            assert_ne!(d.why(), "", "had a yes: {had_a_yes}");
+            d.yes();
+            for _ in 0..2 {
+                assert_eq!(d.why(), "");
+                assert!(uses(&d));
+            }
+
+            let store = crate::data::store::Store::open(&d.dir.path().join("x.db")).unwrap();
+            d.app = App::for_test(store);
+            slowly(&d, true);
+            assert_eq!(d.why(), "", "after a restart");
+
+            slowly(&d, false);
+            let why = d.why();
+            assert!(why.contains("can be looked at again"), "{why}");
+            assert!(!uses(&d));
+            d.yes();
+            assert_eq!(d.why(), "");
         }
     }
 

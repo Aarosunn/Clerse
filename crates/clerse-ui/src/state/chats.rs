@@ -981,6 +981,18 @@ impl Model {
             .collect()
     }
 
+    pub(super) fn placed_since(&self, told: &clerse_protocol::View) -> bool {
+        let held = self.views.iter().find(|v| v.id == told.id);
+        held.filter(|v| v.place.is_some() && told.place.is_none())
+            .is_some_and(|v| {
+                let unplaced = clerse_protocol::View {
+                    place: None,
+                    ..v.clone()
+                };
+                unplaced == *told
+            })
+    }
+
     pub(super) fn upsert_view(&mut self, v: clerse_protocol::View) {
         let v = self.with_ours(v);
         if Some(v.project_id) != self.project {

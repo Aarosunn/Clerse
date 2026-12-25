@@ -196,8 +196,7 @@ impl Workbench {
             let text = message.text.clone();
             let calls = l.model.submit_to(tip, message);
             l.send_all(calls);
-            let chat = crate::btw::root_of(&l.model, node) as WinId;
-            self.history.entry(chat).or_default().push(text);
+            self.sent_history(Some(node as WinId)).push(text);
             self.controls.sent(win);
         }
         self.keep_now(cx);

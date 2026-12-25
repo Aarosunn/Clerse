@@ -53,6 +53,10 @@ impl<'a> Places<'a> {
         for (ev, range) in Parser::new_ext(source, options()).into_offset_iter() {
             let from = range.start;
             let piece = &source[range.clone()];
+            let mark = b.mark_to_write(&ev);
+            if let Some(mark) = &mark {
+                written.extend(mark.chars().map(|_| from..from));
+            }
             match &ev {
                 Event::Start(Tag::BlockQuote(_)) => containers.push(Container::Quote),
                 Event::Start(Tag::Item) => containers.push(Container::item(source, range)),
@@ -88,7 +92,7 @@ impl<'a> Places<'a> {
                     let line_end = piece.find(['\r', '\n']).unwrap_or(0);
                     written.push(range.start + line_end..range.end);
                 }
-                Event::TaskListMarker(_) => {
+                Event::TaskListMarker(_) if mark.is_none() => {
                     checkboxes.extend(piece.find('[').map(|open| range.start + open + 1));
                 }
                 _ => {}

@@ -89,17 +89,34 @@ pub(crate) fn agent_name(driver: Driver) -> &'static str {
     }
 }
 
-pub(crate) fn plain_line(s: &str) -> String {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
+fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}'
                 | '\u{1680}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
                 | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}'
                 | '\u{2800}' | '\u{3000}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
-    };
+}
+
+fn mark(s: &str, is_marked: impl Fn(char) -> bool) -> String {
     s.chars()
-        .map(|c| if hidden(c) { '\u{fffd}' } else { c })
+        .map(|c| if is_marked(c) { '\u{fffd}' } else { c })
         .collect()
+}
+
+pub(crate) fn plain_line(s: &str) -> String {
+    mark(s, is_hidden)
+}
+
+pub(crate) fn plain_command(s: &str) -> String {
+    let joins = |c| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}');
+    let is_space = |c| {
+        matches!(
+            c,
+            '\n' | '\t' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+        )
+    };
+    mark(s, |c| is_hidden(c) && !joins(c) && !is_space(c))
 }
 
 pub(crate) fn plain_text(s: &str) -> String {
