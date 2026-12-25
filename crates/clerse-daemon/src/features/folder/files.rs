@@ -547,7 +547,7 @@ impl Known {
         found.unwrap_or_else(Look::late)
     }
 
-    fn read(&self, path: &Path, meta: &Metadata, kind: Kind, left: u64, with_text: bool) -> Got {
+    fn read(&self, path: &Path, meta: &Metadata, kind: Kind, left: u64, anew: bool) -> Got {
         let key = (path.to_owned(), kind);
         let now = SystemTime::now();
         let all = || {
@@ -555,9 +555,10 @@ impl Known {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        if let Some(known) = all().get(&key)
+        if !anew
+            && let Some(known) = all().get(&key)
             && known.stamp == Stamp::of(meta)
-            && !(known.fits(left) && (known.is_cut || with_text))
+            && !(known.is_cut && known.fits(left))
         {
             return (known.clone(), vec![]);
         }
@@ -2126,6 +2127,9 @@ mod tests {
             eprintln!("500 skills of 6 KB, {what}: {:?}", start.elapsed());
             std::thread::sleep(Duration::from_secs(if what == "new" { 3 } else { 0 }));
         }
+        let start = std::time::Instant::now();
+        look_now(&known, &steps(), &d, Driver::Claude);
+        eprintln!("500 skills of 6 KB, read anew: {:?}", start.elapsed());
     }
 
     /// 20 links, not the 40 there can be: when a file is renamed meanwhile, the kernel begins anew, goes on

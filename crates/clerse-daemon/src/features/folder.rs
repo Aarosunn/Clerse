@@ -287,12 +287,12 @@ pub(crate) fn still_used(app: &App, folder: &Path, driver: Driver) -> bool {
     let Some(Ok(Some(project))) = project else {
         return false;
     };
-    for_side_run(app, &project, driver).unwrap_or(false)
+    decided_by(app, &project, driver, files::look) == Ok(Stands::Use)
 }
 
 pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
     let (app, folder) = (app.clone(), folder.to_owned());
-    let now = move || files::now(&app.folder_files, &folder, Driver::Claude).settings_prints();
+    let now = move || files::look(&app.folder_files, &folder, Driver::Claude).settings_prints();
     let before = now();
     move || now() == before
 }
@@ -333,13 +333,22 @@ pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String
 }
 
 fn decided(app: &App, project: &Project, driver: Driver) -> Result<Stands, RpcError> {
+    decided_by(app, project, driver, files::now)
+}
+
+fn decided_by(
+    app: &App,
+    project: &Project,
+    driver: Driver,
+    look: fn(&Known, &Path, Driver) -> Look,
+) -> Result<Stands, RpcError> {
     if setting_key(driver).is_none() {
         return Ok(Stands::Use);
     }
     let answer = stored(app, project.id, driver)?;
     let folder = Path::new(&project.path);
     Ok(stands(answer.as_ref(), || {
-        files::now(&app.folder_files, folder, driver)
+        look(&app.folder_files, folder, driver)
     }))
 }
 
