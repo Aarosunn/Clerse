@@ -1,4 +1,6 @@
 use super::*;
+use crate::chat::side::side_win;
+use crate::state::side_windows::{SideKey, SideKind};
 use clerse_protocol::{CanvasLayout, ViewKind, ViewState};
 
 fn branch_5(docked: bool) -> clerse_protocol::Node {
@@ -394,6 +396,89 @@ fn the_text_box_names_the_docked_branch_it_writes_to(cx: &mut TestAppContext) {
         let l = t.live_ref().unwrap();
         assert_eq!(l.ui.view_owners[&9].branch.as_deref(), Some("new-chat"));
     });
+}
+
+fn path_end(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    draw(cx);
+    wb.read_with(cx, |t, _| t.scene.crumb.last().unwrap().text.clone())
+}
+
+#[gpui::test]
+fn a_branch_named_by_the_user_has_that_name_everywhere(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let item = clerse_protocol::ViewItem {
+        kind: ViewKind::Note,
+        title: "n".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some("note".into()),
+        media_type: None,
+        data: None,
+    };
+    let mut card = a_view(9, item);
+    card.node_id = Some(6);
+    view_answer(&wb, cx, card);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = Some("Table approach".into());
+        n.content.tab_named = true;
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    wb.update(cx, |t, cx| t.click_window(5, Some(0), cx));
+    assert_eq!(path_end(&wb, cx), "Table approach");
+    assert_eq!(box_branch(&wb, cx, 5), "Table approach");
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        let owner = l.ui.view_owners[&9].branch.as_deref();
+        assert_eq!(owner, Some("Table approach"));
+    });
+
+    wb.update(cx, |t, cx| {
+        let agent = super::side::agent(10, 6, "Reader");
+        let l = t.live_mut().unwrap();
+        l.model.apply(Event::AgentUpdated { agent });
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    let agents = SideKey {
+        kind: SideKind::Agents,
+        owner: 5,
+    };
+    wb.update(cx, |t, cx| t.open_side(agents, 10, cx));
+    let win = side_win(SideKind::Agents, 10);
+    assert_eq!(box_branch(&wb, cx, win), "via Table approach");
+}
+
+#[gpui::test]
+fn a_branch_keeps_its_name_while_a_docked_one_replaces_its_first_message(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let mut again = heads_branch(said(7, Some(2), Role::User, "Compare hash map"));
+        again.content.branch_of = Some(5);
+        again.content.docked = true;
+        l.model.nodes.push(again);
+        l.model
+            .nodes
+            .push(said(8, Some(7), Role::Assistant, "O(1)"));
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    let ask = wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        let mut of = l.node_of_item.iter();
+        of.find(|(k, v)| k.0 == 5 && **v == 5).expect("drawn").0.1
+    });
+    click_on(cx, sel(format!("att-5-{ask}-next")));
+    assert_eq!(box_branch(&wb, cx, 5), "compare-hash-map");
+    wb.update(cx, |t, cx| t.click_window(5, Some(0), cx));
+    assert_eq!(path_end(&wb, cx), "try-a-table");
 }
 
 #[gpui::test]
