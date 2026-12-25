@@ -116,8 +116,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   into the intermediate picture together, before the window's own pass begins. 0.2.2 leaves that pass for each batch, and
   clears and resolves a picture as large as the window. Not done for macOS and Windows.
 - `src/scene.rs`: a `PathVertex` has no mask of its own; no renderer read it.
-- `src/platform/blade/blade_renderer.rs` (`path_textures_new`): the intermediate pictures of paths are initialised when they are
-  made. 0.2.2 does it in every frame that has a path, a barrier each.
+- `src/platform/blade/blade_renderer.rs` (`draw_paths_to_intermediate`): the intermediate pictures of paths are initialised when
+  they are made. 0.2.2 does it in every frame that has a path, a barrier each.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
@@ -228,6 +228,10 @@ Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 
 - `src/quiet.rs` (new), `App::on_quiet`, `src/arena.rs` (`Arena::free`): a window that has stopped drawing (a tick a
   second aside) frees the room its frames were made in (layout tree, the list of elements, the lists of the frame before), and tells the app.
+- `src/platform/blade/blade_renderer.rs` (`PathPictures`), `src/quiet.rs` (`wait_for_still`), `src/platform.rs`
+  (`free_drawing_room`): the two intermediate pictures of paths, 20 bytes for each pixel of the window (32 MB at 1600 x 1000), are
+  made by the first frame with a path and go 5 to 10 s after the last frame. 0.2.2 keeps them as long as the window. The price:
+  the first frame after such a rest makes them anew. A window with a moving mark keeps them. Not on macOS and Windows.
 - `src/platform/linux/text_system.rs`: fonts that are part of the program are read where they are, not copied.
   `forget_shaped` (also `src/platform.rs`, `src/text_system.rs`): cosmic-text's cache of shaped texts has no end; it is
   emptied when the window has stopped drawing.

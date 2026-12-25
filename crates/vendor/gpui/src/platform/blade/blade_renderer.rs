@@ -414,11 +414,7 @@ pub struct BladeRenderer {
     atlas_sampler: gpu::Sampler,
     #[cfg(target_os = "macos")]
     core_video_texture_cache: CVMetalTextureCache,
-    path_intermediate_texture: gpu::Texture,
-    path_intermediate_texture_view: gpu::TextureView,
-    path_intermediate_msaa_texture: Option<gpu::Texture>,
-    path_intermediate_msaa_texture_view: Option<gpu::TextureView>,
-    path_textures_new: bool,
+    path_pictures: Option<PathPictures>,
     rendering_parameters: RenderingParameters,
     frames_drawn: u64,
 }
@@ -466,23 +462,6 @@ impl BladeRenderer {
             ..Default::default()
         });
 
-        let (path_intermediate_texture, path_intermediate_texture_view) =
-            create_path_intermediate_texture(
-                &context.gpu,
-                surface.info().format,
-                config.size.width,
-                config.size.height,
-            );
-        let (path_intermediate_msaa_texture, path_intermediate_msaa_texture_view) =
-            create_msaa_texture_if_needed(
-                &context.gpu,
-                surface.info().format,
-                config.size.width,
-                config.size.height,
-                rendering_parameters.path_sample_count,
-            )
-            .unzip();
-
         #[cfg(target_os = "macos")]
         let core_video_texture_cache = unsafe {
             CVMetalTextureCache::new(
@@ -504,11 +483,7 @@ impl BladeRenderer {
             atlas_sampler,
             #[cfg(target_os = "macos")]
             core_video_texture_cache,
-            path_intermediate_texture,
-            path_intermediate_texture_view,
-            path_intermediate_msaa_texture,
-            path_intermediate_msaa_texture_view,
-            path_textures_new: true,
+            path_pictures: None,
             rendering_parameters,
             frames_drawn: 0,
         })
@@ -563,36 +538,7 @@ impl BladeRenderer {
             self.surface_config.size = gpu_size;
             self.gpu
                 .reconfigure_surface(&mut self.surface, self.surface_config);
-            self.gpu.destroy_texture(self.path_intermediate_texture);
-            self.gpu
-                .destroy_texture_view(self.path_intermediate_texture_view);
-            if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
-                self.gpu.destroy_texture(msaa_texture);
-            }
-            if let Some(msaa_view) = self.path_intermediate_msaa_texture_view {
-                self.gpu.destroy_texture_view(msaa_view);
-            }
-            let (path_intermediate_texture, path_intermediate_texture_view) =
-                create_path_intermediate_texture(
-                    &self.gpu,
-                    self.surface.info().format,
-                    gpu_size.width,
-                    gpu_size.height,
-                );
-            self.path_intermediate_texture = path_intermediate_texture;
-            self.path_intermediate_texture_view = path_intermediate_texture_view;
-            let (path_intermediate_msaa_texture, path_intermediate_msaa_texture_view) =
-                create_msaa_texture_if_needed(
-                    &self.gpu,
-                    self.surface.info().format,
-                    gpu_size.width,
-                    gpu_size.height,
-                    self.rendering_parameters.path_sample_count,
-                )
-                .unzip();
-            self.path_intermediate_msaa_texture = path_intermediate_msaa_texture;
-            self.path_intermediate_msaa_texture_view = path_intermediate_msaa_texture_view;
-            self.path_textures_new = true;
+            self.free_path_pictures();
         }
     }
 
@@ -654,27 +600,35 @@ impl BladeRenderer {
         width: f32,
         height: f32,
     ) {
-        // A texture says once that nothing is in it.
-        if std::mem::take(&mut self.path_textures_new) {
-            self.command_encoder
-                .init_texture(self.path_intermediate_texture);
-            if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
-                self.command_encoder.init_texture(msaa_texture);
+        let pictures = match self.path_pictures {
+            Some(pictures) => pictures,
+            None => {
+                let new = PathPictures::new(
+                    &self.gpu,
+                    self.surface.info().format,
+                    self.surface_config.size,
+                    self.rendering_parameters.path_sample_count,
+                );
+                // A texture says once that nothing is in it.
+                self.command_encoder.init_texture(new.texture);
+                if let Some((texture, _)) = new.msaa {
+                    self.command_encoder.init_texture(texture);
+                }
+                *self.path_pictures.insert(new)
             }
-        }
+        };
 
-        let target = if let Some(msaa_view) = self.path_intermediate_msaa_texture_view {
-            gpu::RenderTarget {
-                view: msaa_view,
+        let target = match pictures.msaa {
+            Some((_, view)) => gpu::RenderTarget {
+                view,
                 init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
-                finish_op: gpu::FinishOp::ResolveTo(self.path_intermediate_texture_view),
-            }
-        } else {
-            gpu::RenderTarget {
-                view: self.path_intermediate_texture_view,
+                finish_op: gpu::FinishOp::ResolveTo(pictures.view),
+            },
+            None => gpu::RenderTarget {
+                view: pictures.view,
                 init_op: gpu::InitOp::Clear(gpu::TextureColor::TransparentBlack),
                 finish_op: gpu::FinishOp::Store,
-            }
+            },
         };
         if let mut pass = self.command_encoder.render(
             "rasterize paths",
@@ -730,14 +684,14 @@ impl BladeRenderer {
         self.gpu.destroy_command_encoder(&mut self.command_encoder);
         self.pipelines.destroy(&self.gpu);
         self.gpu.destroy_surface(&mut self.surface);
-        self.gpu.destroy_texture(self.path_intermediate_texture);
-        self.gpu
-            .destroy_texture_view(self.path_intermediate_texture_view);
-        if let Some(msaa_texture) = self.path_intermediate_msaa_texture {
-            self.gpu.destroy_texture(msaa_texture);
-        }
-        if let Some(msaa_view) = self.path_intermediate_msaa_texture_view {
-            self.gpu.destroy_texture_view(msaa_view);
+        self.free_path_pictures();
+    }
+
+    /// Lets go of what paths are painted into. The next frame with a path makes it anew.
+    pub fn free_path_pictures(&mut self) {
+        if let Some(pictures) = self.path_pictures.take() {
+            self.wait_for_gpu();
+            pictures.destroy(&self.gpu);
         }
     }
 
@@ -838,6 +792,7 @@ impl BladeRenderer {
                             },
                         );
                     }
+                    let painted = self.path_pictures.expect("paths were painted into it");
                     let mut encoder = pass.with(&self.pipelines.paths);
                     // When copying paths from the intermediate texture to the drawable,
                     // each pixel must only be copied once, in case of transparent paths.
@@ -850,7 +805,7 @@ impl BladeRenderer {
                         0,
                         &ShaderPathsData {
                             globals,
-                            t_sprite: self.path_intermediate_texture_view,
+                            t_sprite: painted.view,
                             s_sprite: self.atlas_sampler,
                             b_path_sprites: instance_buf,
                         },
@@ -1018,75 +973,70 @@ impl BladeRenderer {
     }
 }
 
-fn create_path_intermediate_texture(
-    gpu: &gpu::Context,
-    format: gpu::TextureFormat,
-    width: u32,
-    height: u32,
-) -> (gpu::Texture, gpu::TextureView) {
-    let texture = gpu.create_texture(gpu::TextureDesc {
-        name: "path intermediate",
-        format,
-        size: gpu::Extent {
-            width,
-            height,
-            depth: 1,
-        },
-        array_layer_count: 1,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: gpu::TextureDimension::D2,
-        usage: gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE | gpu::TextureUsage::TARGET,
-        external: None,
-    });
-    let texture_view = gpu.create_texture_view(
-        texture,
-        gpu::TextureViewDesc {
-            name: "path intermediate view",
-            format,
-            dimension: gpu::ViewDimension::D2,
-            subresources: &Default::default(),
-        },
-    );
-    (texture, texture_view)
+/// What paths are painted into before they are copied to the window, as large as the window: with
+/// several samples a pixel, and with one, in which the samples are put together.
+#[derive(Clone, Copy)]
+struct PathPictures {
+    texture: gpu::Texture,
+    view: gpu::TextureView,
+    msaa: Option<(gpu::Texture, gpu::TextureView)>,
 }
 
-fn create_msaa_texture_if_needed(
-    gpu: &gpu::Context,
-    format: gpu::TextureFormat,
-    width: u32,
-    height: u32,
-    sample_count: u32,
-) -> Option<(gpu::Texture, gpu::TextureView)> {
-    if sample_count <= 1 {
-        return None;
+impl PathPictures {
+    fn new(
+        gpu: &gpu::Context,
+        format: gpu::TextureFormat,
+        size: gpu::Extent,
+        sample_count: u32,
+    ) -> Self {
+        let picture = |name, sample_count, usage| {
+            let texture = gpu.create_texture(gpu::TextureDesc {
+                name,
+                format,
+                size,
+                array_layer_count: 1,
+                mip_level_count: 1,
+                sample_count,
+                dimension: gpu::TextureDimension::D2,
+                usage,
+                external: None,
+            });
+            let view = gpu.create_texture_view(
+                texture,
+                gpu::TextureViewDesc {
+                    name,
+                    format,
+                    dimension: gpu::ViewDimension::D2,
+                    subresources: &Default::default(),
+                },
+            );
+            (texture, view)
+        };
+        let (texture, view) = picture(
+            "path intermediate",
+            1,
+            gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE | gpu::TextureUsage::TARGET,
+        );
+        let msaa = (sample_count > 1).then(|| {
+            picture(
+                "path intermediate msaa",
+                sample_count,
+                gpu::TextureUsage::TARGET,
+            )
+        });
+        Self {
+            texture,
+            view,
+            msaa,
+        }
     }
-    let texture_msaa = gpu.create_texture(gpu::TextureDesc {
-        name: "path intermediate msaa",
-        format,
-        size: gpu::Extent {
-            width,
-            height,
-            depth: 1,
-        },
-        array_layer_count: 1,
-        mip_level_count: 1,
-        sample_count,
-        dimension: gpu::TextureDimension::D2,
-        usage: gpu::TextureUsage::TARGET,
-        external: None,
-    });
-    let texture_view_msaa = gpu.create_texture_view(
-        texture_msaa,
-        gpu::TextureViewDesc {
-            name: "path intermediate msaa view",
-            format,
-            dimension: gpu::ViewDimension::D2,
-            subresources: &Default::default(),
-        },
-    );
 
-    Some((texture_msaa, texture_view_msaa))
+    fn destroy(self, gpu: &gpu::Context) {
+        for (texture, view) in [(self.texture, self.view)].into_iter().chain(self.msaa) {
+            gpu.destroy_texture_view(view);
+            gpu.destroy_texture(texture);
+        }
+    }
 }
 
 /// A set of parameters that can be set using a corresponding environment variable.

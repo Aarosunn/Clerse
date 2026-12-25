@@ -1052,7 +1052,7 @@ impl Window {
                         handle
                             .update(&mut cx, |_, window, cx| {
                                 let arena_clear_needed = window.draw(cx);
-                                window.present();
+                                window.present(cx);
                                 // drop the arena elements after present to reduce latency
                                 arena_clear_needed.clear();
                             })
@@ -1062,7 +1062,7 @@ impl Window {
                     handle
                         .update(&mut cx, |_, window, cx| {
                             window.draw_live(cx);
-                            window.present();
+                            window.present(cx);
                         })
                         .log_err();
                 }
@@ -2139,8 +2139,9 @@ impl Window {
     }
 
     #[profiling::function]
-    fn present(&self) {
+    fn present(&mut self, cx: &mut App) {
         self.platform_window.draw(&self.rendered_frame.scene);
+        self.wait_for_still(cx);
         self.needs_present.set(false);
         profiling::finish_frame!();
     }

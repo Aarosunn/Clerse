@@ -12,6 +12,9 @@ pub(crate) type OnQuiet = (Duration, Rc<dyn Fn(&mut App)>);
 /// More frames than this in a second are work, not ticks.
 const TICKS_PER_SECOND: f32 = 2.;
 
+/// A window whose picture has not been painted for this long to twice as long is still.
+const STILL: Duration = Duration::from_secs(5);
+
 /// A window's wait for the end of its work.
 #[derive(Default)]
 pub(crate) struct QuietWatch {
@@ -20,6 +23,9 @@ pub(crate) struct QuietWatch {
     worked: bool,
     /// Frames since the last look.
     drawn: u32,
+    waiting_for_still: bool,
+    /// The picture was painted since the last look for that, by live painters or after an input too.
+    painted: bool,
 }
 
 impl App {
@@ -63,6 +69,32 @@ impl Window {
         .detach();
     }
 
+    /// The picture was painted: once it no longer is, not even by live painters, the platform frees
+    /// what it paints with.
+    pub(crate) fn wait_for_still(&mut self, cx: &mut App) {
+        self.quiet.painted = true;
+        if mem::replace(&mut self.quiet.waiting_for_still, true) {
+            return;
+        }
+        self.spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor().timer(STILL).await;
+                let ended = cx.update(|window, _| {
+                    let still = !mem::take(&mut window.quiet.painted);
+                    if still {
+                        window.quiet.waiting_for_still = false;
+                        window.platform_window.free_drawing_room();
+                    }
+                    still
+                });
+                if ended.unwrap_or(true) {
+                    return; // or the window is gone
+                }
+            }
+        })
+        .detach();
+    }
+
     /// The lists a frame is made in keep the size of the largest one drawn, and the last frame's are
     /// there beside those of the frame on screen. The next frame makes them again. Shaped texts that
     /// no frame shows go too.
@@ -81,5 +113,33 @@ impl Window {
     #[cfg(any(test, feature = "test-support"))]
     pub fn layout_room(&self) -> usize {
         self.layout_engine.as_ref().map_or(0, |e| e.room())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Empty, TestAppContext};
+
+    #[crate::test]
+    fn what_a_window_paints_with_goes_once_it_is_still(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Empty);
+        let window = cx.update(|window, _| window.window_handle());
+        let paint = |cx: &mut crate::VisualTestContext| {
+            cx.update(|window, cx| window.wait_for_still(cx));
+        };
+        let mut freed_after = |cx: &mut crate::VisualTestContext, time| {
+            cx.executor().advance_clock(time);
+            cx.run_until_parked();
+            cx.test_window(window).0.lock().rooms_freed
+        };
+        for _ in 0..10 {
+            paint(cx);
+            assert_eq!(freed_after(cx, STILL / 2), 0, "it is still painted");
+        }
+        assert_eq!(freed_after(cx, STILL * 2), 1);
+        assert_eq!(freed_after(cx, STILL * 9), 1, "nobody looks any more");
+        paint(cx);
+        assert_eq!(freed_after(cx, STILL * 2), 2, "and again");
     }
 }
