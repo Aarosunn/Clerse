@@ -383,6 +383,7 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
     };
     let rest = suggest_text_color(on, r.kind == SuggestKind::Dimmed);
     let text_run = div()
+        .debug_selector(move || format!("suggest-label-{i}"))
         .flex()
         .min_w_0()
         .overflow_hidden()
@@ -399,11 +400,12 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
         })
         .child(text_run)
         .child(div().flex_1())
-        .children(
-            r.note
-                .as_ref()
-                .map(|n| mono(11., TEXT_HINT).flex_none().child(n.clone())),
-        )
+        .children(r.note.as_ref().map(|n| {
+            mono(11., TEXT_HINT)
+                .debug_selector(move || format!("suggest-note-{i}"))
+                .flex_none()
+                .child(n.clone())
+        }))
         .into_any_element()
 }
 
