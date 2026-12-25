@@ -232,4 +232,40 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[test]
+    fn a_saved_prompt_is_purged_with_its_attachments_when_it_or_its_chat_was_deleted_long_ago() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("canvas.db")).unwrap();
+        s.db()
+            .execute_batch(
+                "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+                 INSERT INTO nodes (id, project_id, role, status, content_json, created_at,
+                                    updated_at, deleted_at, deleted_seq)
+                     VALUES (1, 1, 'user', 'done', '{}', 1, 1, NULL, NULL),
+                            (2, 1, 'user', 'done', '{}', 1, 1, 50, 2);
+                 INSERT INTO saved_prompts (id, window_head, sort_order, created_at, updated_at,
+                                            deleted_at, text)
+                     VALUES (1, 1, 0, 1, 1, NULL, 'kept'),
+                            (2, 1, 1, 1, 1, 50, 'removed long ago'),
+                            (3, 1, 2, 1, 1, 150, 'removed lately'),
+                            (4, 2, 0, 1, 1, NULL, 'of a deleted chat');
+                 INSERT INTO attachments (id, project_id, kind, name, size, data, created_at)
+                     VALUES (1, 1, 'file', 'f', 1, 'x', 1), (2, 1, 'file', 'f', 1, 'x', 1),
+                            (3, 1, 'file', 'f', 1, 'x', 1), (4, 1, 'file', 'f', 1, 'x', 1),
+                            (5, 1, 'file', 'of a message', 1, 'x', 1);
+                 INSERT INTO saved_prompt_attachments (attachment_id, saved_prompt_id)
+                     VALUES (1, 1), (2, 2), (3, 3), (4, 4);",
+            )
+            .unwrap();
+        s.purge_deleted(100).unwrap();
+        let ids = |table: &str| -> Vec<i64> {
+            let db = s.db();
+            let mut stmt = (db.prepare(&format!("SELECT id FROM {table} ORDER BY id"))).unwrap();
+            let ids = stmt.query_map([], |r| r.get(0)).unwrap();
+            ids.map(Result::unwrap).collect()
+        };
+        assert_eq!(ids("saved_prompts"), [1, 3]);
+        assert_eq!(ids("attachments"), [1, 3, 5]);
+    }
 }

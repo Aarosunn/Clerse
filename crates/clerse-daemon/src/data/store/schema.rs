@@ -260,4 +260,40 @@ mod tests {
         let old = conn.prepare("SELECT deny_note FROM asides");
         assert!(old.is_err(), "the old columns are gone");
     }
+
+    #[test]
+    fn a_database_from_before_saved_prompts_keeps_all_it_has_and_takes_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..3]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+             INSERT INTO nodes (id, project_id, role, status, content_json, created_at, updated_at)
+                 VALUES (5, 1, 'user', 'done', '{\"text\":\"hi\"}', 1, 1);
+             INSERT INTO attachments (id, project_id, kind, name, media_type, size, data,
+                                      created_at, view_id)
+                 VALUES (3, 1, 'file', 'f', NULL, 1, 'x', 11, NULL),
+                        (7, 1, 'image', 'i', 'image/png', 8, 'iVBORw0KGgo=', 12, 4);",
+        )
+        .unwrap();
+        let attachments = |db: &Connection| -> Vec<String> {
+            let all = "SELECT json_array(id, project_id, kind, name, media_type, size, data,
+                                         created_at, view_id) FROM attachments ORDER BY id";
+            let mut stmt = db.prepare(all).unwrap();
+            let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        let before = attachments(&conn);
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        assert_eq!(store.get_node(5).unwrap().unwrap().content.text, "hi");
+        assert_eq!(before.len(), 2);
+        assert_eq!(attachments(&store.db()), before);
+        let add =
+            "INSERT INTO saved_prompts (window_head, sort_order, created_at, updated_at, text)
+                   VALUES (5, 0, 1, 1, 'later')";
+        assert_eq!(store.db().execute(add, []).unwrap(), 1);
+    }
 }
