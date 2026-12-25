@@ -282,7 +282,7 @@ fn unsent_text(ctx: &Ctx, head: &Node) -> crate::canvas::scene::Blocks {
     markdown::written(text.unwrap_or_default()).into()
 }
 
-pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
+pub(super) fn branch_label(ctx: &Ctx, t: &Thread) -> String {
     if let Some(name) = ctx
         .index
         .get(&t.head)
@@ -530,10 +530,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 .unwrap_or(&title),
         )
     };
-    let writing_to = (on_line != id)
+    let writing_to = (on_line != id || is_branch)
         .then(|| ctx.threads.iter().find(|t| t.head == on_line as NodeId))
         .flatten()
-        .map(|t| folded_branch(ctx, t));
+        .map(|t| branch_label(ctx, t));
     let composer = composer(
         ctx,
         id,

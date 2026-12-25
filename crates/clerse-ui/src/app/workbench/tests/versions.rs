@@ -295,6 +295,22 @@ fn the_text_box_names_the_docked_branch_it_writes_to(cx: &mut TestAppContext) {
     assert_eq!(box_branch(&wb, cx, 1), "Table approach");
     assert_eq!(send_to(cx, 1), 6);
 
+    let long = "a".repeat(80);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = Some(long.clone());
+        n.content.tab_named = true;
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 1), long);
+    let label_w = f32::from(cx.debug_bounds("composer-branch").unwrap().size.width);
+    let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+    assert!(
+        label_w <= (clerse_theme::tokens::CRUMB_BRANCH_MAX_W + 1.) * zoom,
+        "branch head overflowed: {label_w} at zoom {zoom}"
+    );
+
     docked(&wb, cx, false);
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
@@ -317,6 +333,15 @@ fn the_text_box_names_the_docked_branch_it_writes_to(cx: &mut TestAppContext) {
     });
     assert_eq!(box_branch(&wb, cx, 5), "try-a-table");
     assert_eq!(send_to(cx, 5), 6);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = Some("Table approach".into());
+        n.content.tab_named = true;
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "Table approach");
+    assert_eq!(send_to(cx, 5), 6);
     click_on(cx, sel(format!("att-5-{ask5}-next")));
     assert_eq!(box_branch(&wb, cx, 5), "compare-hash-map");
     assert_eq!(send_to(cx, 5), 8);
@@ -330,7 +355,7 @@ fn the_text_box_names_the_docked_branch_it_writes_to(cx: &mut TestAppContext) {
     assert_eq!(box_branch(&wb, cx, 5), "Hash map");
     assert_eq!(send_to(cx, 5), 8);
     click_on(cx, sel(format!("att-5-{ask5}-prev")));
-    assert_eq!(box_branch(&wb, cx, 5), "try-a-table");
+    assert_eq!(box_branch(&wb, cx, 5), "Table approach");
     assert_eq!(send_to(cx, 5), 6);
 }
 

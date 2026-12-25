@@ -452,15 +452,9 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .filter_map(|s| Some((*chat_of.get(&s.0.owner)?, s)))
         .collect();
 
-    let folded_names = (threads.iter())
-        .filter(|t| owner_of.contains_key(&t.head))
-        .map(|t| (t.head as WinId, folded_branch(&ctx, t)));
-    let branch_name_of: HashMap<WinId, String> = (chat_w.iter().flat_map(|(_, b)| b))
-        .filter_map(|w| {
-            let named = node_at(w.id as NodeId).and_then(tab_name).cloned();
-            Some((w.id, named.or_else(|| w.branch.clone())?))
-        })
-        .chain(folded_names)
+    let branch_name_of: HashMap<WinId, String> = (threads.iter())
+        .filter(|t| t.head != section_of(chat_of[&t.head]))
+        .map(|t| (t.head as WinId, branch_label(&ctx, t)))
         .collect();
     let made_in = |d: &Derived, n: &NodeId| d.folded.get(n).or(d.win_of_node.get(n)).copied();
     let chat_name = |chat: NodeId| {
@@ -481,7 +475,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             None if standing.contains(&v.id) => (closed_threads.iter())
                 .find(|t| t.nodes.iter().any(|&i| model.nodes[i].id == shown_as(node)))
                 .filter(|t| t.head != chat)
-                .map(|t| folded_branch(&ctx, t)),
+                .map(|t| branch_label(&ctx, t)),
             None => continue,
         };
         let owner = ViewOwner {
