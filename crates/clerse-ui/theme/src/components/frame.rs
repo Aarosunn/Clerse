@@ -346,6 +346,7 @@ impl RenderOnce for Crumb {
         let ws = match self.on_workspace {
             Some(f) => ws
                 .id("crumb-workspace")
+                .debug_selector(|| "crumb-workspace".into())
                 .cursor_pointer()
                 .hover(|s| s.text_color(color(TEXT_SECONDARY)))
                 .on_click(move |_, w, cx| f(w, cx))
