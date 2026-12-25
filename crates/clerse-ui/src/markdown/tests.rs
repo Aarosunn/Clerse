@@ -491,6 +491,101 @@ fn a_plain_https_address_is_a_link_to_itself() {
 }
 
 #[test]
+fn bold_text_beside_an_address_stays_bold() {
+    let link = |address: &str| t(address).link(address);
+    let x = || link("https://a.b/x");
+    let table = [
+        (
+            "**https://a.b/x**\u{2014}**the docs**",
+            vec![x().bold(), t("\u{2014}"), t("the docs").bold()],
+        ),
+        (
+            "**https://a.b/x**/**https://c.d**",
+            vec![x().bold(), t("/"), link("https://c.d").bold()],
+        ),
+        (
+            "**https://a.b/x**(*beta*)",
+            vec![x().bold(), t("("), t("beta").italic(), t(")")],
+        ),
+        (
+            "https://a.b/x.**Note** it",
+            vec![x(), t("."), t("Note").bold(), t(" it")],
+        ),
+        (
+            "https://a.b/x**Note**, ~~old~~",
+            vec![x(), t("Note").bold(), t(", "), t("old").strike()],
+        ),
+        (
+            "https://a.b/x\u{2014}**not** it",
+            vec![x(), t("\u{2014}"), t("not").bold(), t(" it")],
+        ),
+        (
+            "https://a.b/x\u{3002}**\u{6ce8}\u{610f}**\u{ff1a}",
+            vec![
+                x(),
+                t("\u{3002}"),
+                t("\u{6ce8}\u{610f}").bold(),
+                t("\u{ff1a}"),
+            ],
+        ),
+        (
+            "**https://a.b/x**: https://a.b/x#y.__init__",
+            vec![x().bold(), t(": "), link("https://a.b/x#y.__init__")],
+        ),
+    ];
+    for streaming in [false, true] {
+        for (text, want) in &table {
+            assert_eq!(
+                parse(text, streaming),
+                vec![p(want.clone())],
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+    for on_its_way in ["**https://a.b/x**\u{2014}**the do", "https://a.b/x.**No"] {
+        let closed = format!("{on_its_way}**");
+        assert_eq!(parse(on_its_way, true), parse(&closed, false));
+    }
+}
+
+#[test]
+fn an_address_ends_at_punctuation_of_any_script_but_not_at_its_letters() {
+    let table = [
+        ("https://a.b/x\u{2014}see the rest", "https://a.b/x"),
+        ("https://a.b\u{2014}not c.d", "https://a.b"),
+        ("https://a.b/x\u{2026}and", "https://a.b/x"),
+        ("\u{201c}https://a.b/x\u{201d}and", "https://a.b/x"),
+        ("https://a.b\u{2019}s docs", "https://a.b"),
+        (
+            "\u{ff08}\u{89c1}https://a.b/x\u{ff09}\u{7136}",
+            "https://a.b/x",
+        ),
+        ("https://a.b/x\u{3002}\u{7136}", "https://a.b/x"),
+        ("https://a.b/x\u{ff0c}\u{7136}", "https://a.b/x"),
+        ("\u{300c}https://a.b/x\u{300d}\u{7136}", "https://a.b/x"),
+        (
+            "https://a.b/\u{4e2d}\u{6587}/\u{fc}.",
+            "https://a.b/\u{4e2d}\u{6587}/\u{fc}",
+        ),
+        (
+            "https://a.b/\u{30b8}\u{30fb}\u{30ec} x",
+            "https://a.b/\u{30b8}\u{30fb}\u{30ec}",
+        ),
+        ("https://a.b/\u{928}\u{94d} x", "https://a.b/\u{928}\u{94d}"),
+    ];
+    for streaming in [false, true] {
+        for (text, address) in table {
+            let want = vec![(address.to_string(), address.to_string())];
+            assert_eq!(
+                links_of(&parse(text, streaming)),
+                want,
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+}
+
+#[test]
 fn code_and_what_is_no_whole_address_get_no_link() {
     for text in [
         "`https://a.b`",
