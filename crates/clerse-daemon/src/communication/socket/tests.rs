@@ -635,6 +635,104 @@ async fn a_stop_behind_a_send_ends_the_agents_of_a_reply_that_is_over() {
     }
 }
 
+async fn report_begins(app: &App, script: &crate::drivers::script::Script) -> NodeId {
+    use crate::drivers::event::{DriverEvent, Woke};
+    script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let reply = app.replies().into_iter().max().expect("a report runs");
+    let message = app.store.get_node(reply).unwrap().unwrap().parent_id;
+    let message = app.store.get_node(message.unwrap()).unwrap().unwrap();
+    assert!(message.content.woken);
+    reply
+}
+
+async fn report_ends(app: &App, script: &crate::drivers::script::Script, report: NodeId) {
+    use crate::drivers::event::{DriverEvent, End, TurnEnd};
+    let end = TurnEnd {
+        end: End::Completed,
+        text: String::new(),
+        session_id: None,
+        usage: Value::Null,
+        denied: 0,
+        cost_turn: None,
+        cost_session: None,
+        context_follows: false,
+        unsent: false,
+    };
+    script.says.send(DriverEvent::TurnEnd(end)).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!app.replies().contains(&report) && script.open());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_the_report_that_began_meanwhile() {
+    for (one_before, all) in [(false, false), (true, false), (false, true), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, message, reply) = with_chat(&dir);
+        let (_, _, elsewhere) = chat_in(&app);
+        let started = [Started::Reply(reply), Started::Reply(elsewhere)];
+        let mut script = with_agent(&app, project, reply);
+        if one_before {
+            let first = report_begins(&app, &script).await;
+            report_ends(&app, &script, first).await;
+        }
+        report_begins(&app, &script).await;
+        let others = with_agent(&app, project, elsewhere);
+        let other_report = report_begins(&app, &others).await;
+
+        stop_started(&app, (!all).then_some(message), &started).unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let run_on = if all { vec![] } else { vec![other_report] };
+        assert_eq!(app.replies(), run_on, "{one_before} {all}");
+        assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+        assert_eq!(others.open(), !all);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_the_agents_that_work_on_after_a_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let mut script = with_agent(&app, project, reply);
+    let report = report_begins(&app, &script).await;
+    report_ends(&app, &script, report).await;
+
+    stop_started(&app, Some(message), &[Started::Reply(reply)]).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+    assert!(!script.open(), "no report of theirs can follow");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_a_report_on_a_branch_and_spares_a_later_message() {
+    use clerse_protocol::{NodeStatus, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let started = [Started::Reply(reply)];
+    let script = with_agent(&app, project, reply);
+    let after = |parent, role| {
+        let (done, content) = (NodeStatus::Done, Default::default());
+        let node = (app.store).insert_node(project, Some(parent), role, done, content);
+        node.unwrap().id
+    };
+    let later = after(after(reply, Role::User), Role::Assistant);
+    let slot = app.claim_turn(Some(message), 1).unwrap();
+    slot.writes(later);
+    report_begins(&app, &script).await;
+
+    stop_started(&app, Some(message), &started).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(app.replies(), [later]);
+    assert!(!is_stopped(&slot).await);
+
+    drop(slot);
+    let script = with_agent(&app, project, later);
+    let report = report_begins(&app, &script).await;
+    stop_started(&app, Some(message), &started).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(app.replies(), [report], "it reports on the later message");
+}
+
 #[tokio::test]
 async fn saving_a_prompt_and_editing_one_each_ask_once_for_the_disk() {
     use crate::execution::turn::stop_pending;
