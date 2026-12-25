@@ -348,17 +348,6 @@ mod tests {
         path
     }
 
-    #[cfg(unix)]
-    struct RestoreMode(PathBuf);
-
-    #[cfg(unix)]
-    impl Drop for RestoreMode {
-        fn drop(&mut self) {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o644));
-        }
-    }
-
     fn ts_ms(iso: &str) -> i64 {
         iso.parse::<jiff::Timestamp>().unwrap().as_millisecond()
     }
@@ -883,7 +872,6 @@ mod tests {
         );
 
         std::fs::set_permissions(&mid, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let _restore = RestoreMode(mid.clone());
         assert!(std::fs::File::open(&mid).is_err());
 
         let mut cache = SessionFiles::new();
@@ -913,7 +901,6 @@ mod tests {
         assert_eq!(first[0].messages, 2);
 
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let _restore = RestoreMode(file.clone());
         assert!(std::fs::File::open(&file).is_err());
 
         let second = cache.list(&root, Path::new(PROJECT)).unwrap();
