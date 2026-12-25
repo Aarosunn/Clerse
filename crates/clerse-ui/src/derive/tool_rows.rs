@@ -89,7 +89,13 @@ pub(super) fn said(t: &ToolCall) -> (String, String) {
     match t.kind {
         ToolKind::Command => (
             "$".to_string(),
-            shown(str_of(&t.input, "command").lines().next().unwrap_or("")).into_owned(),
+            shown(
+                str_of(&t.input, "command")
+                    .lines()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or(""),
+            )
+            .into_owned(),
         ),
         ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
         ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
