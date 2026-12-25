@@ -600,6 +600,10 @@ fn a_place_in_rendered_text_is_found_in_its_source() {
         ("> `a\n    >    >\n   > b`", 0, "> b", ">\n   > b`"),
         ("- > `a\n    >     >\n  > b`", 0, "> b", ">\n  > b`"),
         (">\t12.\t> `a\n> \t\t >     >\n b`", 0, ">  b", ">\n b`"),
+        (">\t12.\t`a\n>         b`", 0, "  b", "  b`"),
+        ("-  \u{c}\n  `a\n  b`", 0, "a", "a\n  b`"),
+        ("1.  \u{b}\n   `a\n   b\n   c`\n\nd", 1, "d", "d"),
+        ("-  \u{c}\n\t<b\n   x>", 0, "x", "x>"),
         ("> > `a\n> b`", 0, "b", "b`"),
         ("- > `a\n  >   b` c", 0, "  b", "  b` c"),
         ("> <b\n> id=c> d", 0, "id", "id=c> d"),
@@ -639,6 +643,10 @@ fn a_place_beside_the_text_is_the_end_of_the_nearest_piece() {
         ("a\n\n```rust\n```", 1, 0, "\n```"),
         ("a\n\n#\n\nb", 1, 0, "\n\nb"),
         ("- a\n  #\n\n#\n", 1, 0, "\n"),
+        ("|a|b|\n|-|-|\n|1|\n|2|3|", 3, 0, "\n|2|3|"),
+        ("> a|b\n> -|-\n> 1\r\n> 2|3", 3, 0, "\r\n> 2|3"),
+        ("# a &amp;\t \n", 0, 3, "\t \n"),
+        ("*a\\\n\u{b}\n", 0, 3, "\n\u{b}\n"),
         ("---", 0, 0, "---"),
         ("", 3, 3, ""),
     ];
@@ -707,7 +715,7 @@ fn is_written_at(c: char, source: &str, byte: usize) -> bool {
 fn written_pieces(more: &[&'static str]) -> impl Strategy<Value = String> + use<> {
     let entities = ENTITIES.map(|(written, _)| written);
     let new = [
-        "\\*", "\\|", "\\\n", "  \n", "|", "ü", "    >", ">\t", "-\t", "12.  ",
+        "\\*", "\\|", "\\\n", "  \n", "|", "ü", "    >", ">\t", "-\t", "12.  ", "\u{b}", "\u{c}",
     ];
     let all = [PIECES, &entities, &new, more].concat();
     prop::collection::vec(prop::sample::select(all), 1..40).prop_map(|p| p.concat())
