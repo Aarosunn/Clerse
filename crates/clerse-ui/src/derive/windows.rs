@@ -283,6 +283,13 @@ fn unsent_text(ctx: &Ctx, head: &Node) -> crate::canvas::scene::Blocks {
 }
 
 pub(super) fn folded_branch(ctx: &Ctx, t: &Thread) -> String {
+    if let Some(name) = ctx
+        .index
+        .get(&t.head)
+        .and_then(|&i| tab_name(&ctx.model.nodes[i]))
+    {
+        return name.clone();
+    }
     let visible = seen_of(ctx.model, ctx.index, t);
     let visible: Vec<&Node> = visible.iter().map(|&i| &ctx.model.nodes[i]).collect();
     slug(first_message(&visible).as_deref().unwrap_or(""))
@@ -523,6 +530,10 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 .unwrap_or(&title),
         )
     };
+    let writing_to = (on_line != id)
+        .then(|| ctx.threads.iter().find(|t| t.head == on_line as NodeId))
+        .flatten()
+        .map(|t| folded_branch(ctx, t));
     let composer = composer(
         ctx,
         id,
@@ -534,7 +545,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 .then(|| own.first().and_then(|n| n.parent_id))
                 .flatten(),
         },
-        &branch,
+        writing_to.as_deref().unwrap_or(&branch),
         items.is_empty() && kind.look().asks_first,
     );
     let win = Win {
