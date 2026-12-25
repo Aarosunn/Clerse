@@ -3,6 +3,9 @@ use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEn
 use std::borrow::Cow;
 
 pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
+pub use places::{Place, Places, texts};
+
+mod places;
 
 pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     if streaming {
