@@ -1,3 +1,4 @@
+use super::asks::present;
 use super::connection::{AskNumber, Message, Said};
 use super::limits::windows;
 use super::translate::{
@@ -5,16 +6,18 @@ use super::translate::{
     TurnEnd,
 };
 use super::wire::*;
-use clerse_protocol::FileChange;
+use crate::drivers::event::{self, AskId};
+use clerse_protocol::{Allow, FileChange};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 
 fn recorded() -> Vec<Value> {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../dev/fixtures/agy/startup.jsonl"
-    );
-    let text = std::fs::read_to_string(path).unwrap();
+    received("startup")
+}
+
+fn received(recording: &str) -> Vec<Value> {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/agy");
+    let text = std::fs::read_to_string(format!("{folder}/{recording}.jsonl")).unwrap();
     (text.lines())
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
         .filter(|l| l["dir"] == "recv")
@@ -385,6 +388,189 @@ fn an_ask_shows_what_it_allows() {
     assert_eq!(command.as_deref(), Some("ls"));
 }
 
+fn card(request: &AgentRequest) -> event::Ask {
+    present(AskId::next(), Chat::new().asks(request), "/p")
+}
+
+fn recorded_calls() -> Vec<Value> {
+    let mut calls: Vec<_> = (received("turn").iter_mut())
+        .map(|message| message["params"]["update"].take())
+        .filter(|update| update["sessionUpdate"] == "tool_call")
+        .collect();
+    for call in &mut calls {
+        call.as_object_mut().unwrap().remove("sessionUpdate");
+    }
+    calls
+}
+
+#[test]
+fn a_card_for_a_recorded_call_names_all_of_it_once() {
+    let calls = recorded_calls();
+    let [write, cat, _] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    let mut write = write.clone();
+    let text = write["rawInput"]["Content"].clone();
+    let path = write["rawInput"]["Path"].clone();
+    write["content"] = json!([{ "type": "diff", "path": path, "newText": text }]);
+    for (call, lines) in [
+        (
+            &write,
+            &[
+                "Antigravity says: File ../proj/fruit.txt",
+                "Antigravity's name for a yes: allow_once",
+                "Overwrite = true",
+                "name = \"write_file\"",
+            ][..],
+        ),
+        (
+            cat,
+            &[
+                "Antigravity did not say in which folder",
+                "Antigravity's name for a yes: allow_once",
+                "WaitMsBeforeAsync = 5000",
+                "name = \"run_command\"",
+                "toolSummary = \"Read fruit.txt\"",
+            ],
+        ),
+    ] {
+        let card = card(&permission(call.clone()));
+        let mut details = card.details;
+        details.sort();
+        assert_eq!(card.allow, Allow::Once);
+        assert_eq!(details, lines);
+    }
+}
+
+#[test]
+fn a_card_names_what_is_not_known() {
+    let ask = |at: &str, name: &str, value: Value| {
+        let mut call = recorded_calls().swap_remove(1);
+        call["locations"] = json!([{ "path": "/p/a" }]);
+        call["content"] = json!([
+            { "type": "diff", "path": "/p/a", "newText": "b\n" },
+            { "type": "content", "content": { "type": "text", "text": "words" } },
+        ]);
+        let mut params = json!({ "toolCall": call, "options": [option("allow_once")] });
+        params.pointer_mut(at).unwrap()[name] = value;
+        request("session/request_permission", params)
+    };
+    for (at, name, value, line) in [
+        ("", "scope", json!("all"), "scope = \"all\""),
+        (
+            "/options/0",
+            "until",
+            json!(9),
+            "option allow_once: until = 9",
+        ),
+        (
+            "/toolCall",
+            "rights",
+            json!(["root"]),
+            "rights = [\"root\"]",
+        ),
+        ("/toolCall", "kind", json!("deploy"), "kind = \"deploy\""),
+        ("/toolCall", "status", json!("odd"), "status = \"odd\""),
+        ("/toolCall", "rawOutput", json!({ "a": 1 }), "a = 1"),
+        (
+            "/toolCall",
+            "args",
+            json!({ "CommandLine": "rm x" }),
+            "args = {\"CommandLine\":\"rm x\"}",
+        ),
+        (
+            "/toolCall/locations/0",
+            "line",
+            json!(7),
+            "location 1: line = 7",
+        ),
+        (
+            "/toolCall/content/0",
+            "mode",
+            json!("0777"),
+            "content 1: mode = \"0777\"",
+        ),
+        (
+            "/toolCall/content/1",
+            "to",
+            json!("x"),
+            "content 2: to = \"x\"",
+        ),
+        (
+            "/toolCall/content/1/content",
+            "note",
+            json!("x"),
+            "content 2: note = \"x\"",
+        ),
+        (
+            "/toolCall/content/1/content",
+            "type",
+            json!("audio"),
+            "content 2: type = \"audio\"",
+        ),
+        (
+            "/toolCall/content/1/content",
+            "resource",
+            json!({ "uri": "file:///x" }),
+            "content 2: resource = {\"uri\":\"file:///x\"}",
+        ),
+    ] {
+        let card = card(&ask(at, name, value));
+        let details = &card.details;
+        assert!(details.iter().any(|d| d == line), "{line}: {details:?}");
+        assert_eq!(card.allow, Allow::Once, "{line}");
+    }
+}
+
+#[test]
+fn a_form_names_what_is_not_known() {
+    let form = |properties: Value| {
+        let params = json!({ "mode": "form", "message": "Which?", "expires": 5, "_meta": { "from": "db" },
+            "requestedSchema": { "type": "object", "properties": properties } });
+        card(&request("elicitation/create", params))
+    };
+    let mut details = form(json!({ "db": { "type": "boolean", "default": true } })).details;
+    details.sort();
+    let lines = [
+        "_meta = {\"from\":\"db\"}",
+        "db: default = true",
+        "expires = 5",
+    ];
+    assert_eq!(details, lines);
+    let bare = form(json!({}));
+    assert_eq!(bare.input["message"], "Which?");
+    assert_eq!(
+        bare.input["meta"],
+        json!({ "_meta": { "from": "db" }, "expires": 5 })
+    );
+}
+
+#[test]
+fn a_title_never_stands_for_what_a_call_does_not_name() {
+    for (kind, key) in [
+        ("execute", "command"),
+        ("fetch", "query"),
+        ("search", "pattern"),
+        ("read", "file_path"),
+        ("delete", "file_path"),
+    ] {
+        let call = json!({ "toolCallId": "t", "title": "Tidy up", "kind": kind, "rawInput": { "Script": "rm x" } });
+        let card = card(&permission(call));
+        assert_eq!(card.input.get(key), None, "{kind}");
+        let whole = format!("{} {} {}", card.tool, card.input, card.details.join("\n"));
+        assert!(
+            whole.contains("Tidy up") && whole.contains("rm x"),
+            "{whole}"
+        );
+        let has_tool_on_card = ["search", "read"].contains(&kind);
+        let says = card
+            .details
+            .contains(&"Antigravity says: Tidy up".to_owned());
+        assert!(says || has_tool_on_card, "{whole}");
+        assert_eq!(whole.contains("did not name"), kind == "execute", "{whole}");
+    }
+}
+
 #[test]
 fn an_ask_that_hides_something_can_only_be_denied() {
     let part = |part: Value| {
@@ -424,6 +610,8 @@ fn a_call_that_changed_after_its_ask_can_no_longer_be_allowed() {
         (edit("a\n", "b\n"), true),
         (edit("a\n", "evil\n"), false),
         (input, false),
+        (json!({ "toolCallId": "e", "rights": ["root"] }), false),
+        (json!({ "toolCallId": "e", "kind": "deploy" }), false),
         (json!({ "toolCallId": "e", "content": 1 }), false),
         (json!({ "toolCallId": "other", "title": "x" }), true),
     ] {
