@@ -1,5 +1,5 @@
 use crate::App;
-use crate::data::store::Step;
+use crate::data::store::{DbResult, Step, Store};
 use crate::drivers::AnySession;
 use crate::errors::internal;
 use crate::features::agents::{TurnAgents, last_said};
@@ -18,6 +18,22 @@ pub(crate) fn owe(app: &App, session: &AnySession, agents: &TurnAgents) {
             app.store.owe_report(id);
         }
     }
+}
+
+pub(crate) fn lead_from(store: &Store, reply: NodeId, last: NodeId) -> DbResult<bool> {
+    let mut at = Some(last);
+    while let Some(id) = at.filter(|id| *id != reply) {
+        at = reported_after(store, id)?;
+    }
+    Ok(at.is_some())
+}
+
+fn reported_after(store: &Store, report: NodeId) -> DbResult<Option<NodeId>> {
+    let Some(message) = store.get_node(report)?.and_then(|n| n.parent_id) else {
+        return Ok(None);
+    };
+    let message = store.get_node(message)?.filter(|m| m.content.woken);
+    Ok(message.and_then(|m| m.parent_id))
 }
 
 pub(crate) fn owed(
