@@ -85,6 +85,10 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod erase_tests;
+
+#[cfg(test)]
 mod tests {
     use super::super::now_ms;
     use super::*;
