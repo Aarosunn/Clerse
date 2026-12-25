@@ -129,10 +129,7 @@ impl KillTree {
     }
 
     fn known(&self) -> Vec<Proc> {
-        match self.root {
-            Some(root) if root.runs() => vec![root],
-            root => root.into_iter().chain(self.seen.iter().copied()).collect(),
-        }
+        known_procs(self.root, &self.seen, Proc::runs)
     }
 
     pub(crate) fn kill(&self) {
@@ -142,10 +139,9 @@ impl KillTree {
     }
 
     fn stop(&self) -> Vec<Proc> {
-        let mut tree = self.known();
-        if !tree.iter().any(Proc::runs) {
-            return tree;
-        }
+        let Some(mut tree) = to_stop(self.root, &self.seen, Proc::runs) else {
+            return vec![];
+        };
         let stop = |tree: &[Proc], new: &[Proc]| {
             if self.tell_guard(tree, true) {
                 new.iter().for_each(|p| p.signal(libc::SIGSTOP));
@@ -216,6 +212,26 @@ impl Proc {
             unsafe { libc::kill(self.pid, signal) };
         }
     }
+}
+
+fn known_procs(
+    root: Option<Proc>,
+    seen: &[Proc],
+    mut runs: impl FnMut(&Proc) -> bool,
+) -> Vec<Proc> {
+    match root {
+        Some(root) if runs(&root) => vec![root],
+        root => root.into_iter().chain(seen.iter().copied()).collect(),
+    }
+}
+
+fn to_stop(
+    root: Option<Proc>,
+    seen: &[Proc],
+    mut runs: impl FnMut(&Proc) -> bool,
+) -> Option<Vec<Proc>> {
+    let tree = known_procs(root, seen, &mut runs);
+    tree.iter().any(runs).then_some(tree)
 }
 
 fn descendants(tree: &[Proc], rows: &[Row]) -> Vec<Proc> {
