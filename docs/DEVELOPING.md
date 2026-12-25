@@ -43,7 +43,7 @@ These variables only reach a daemon that the window starts. If one is already ru
 
 On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the desktop with it. Since then `dev/scripts/lib/gpu-guard.sh` decides, for every script that starts the app in its own sway, where it may draw. A refusal is exit status 3 and one line that names the command to run.
 
-- **Known build:** its drawing library is `crates/vendor/gpui` (0.2.2, `gpu_known` looks for it in the binary). It draws on the chip the laptop booted on.
+- **Known build:** its drawing library is `crates/vendor/gpui` (0.2.2) over blade-graphics 0.7, the released one or our copy in `crates/vendor/blade-graphics` (`gpu_known` looks for both in the binary). It draws on the chip the laptop booted on.
 - **Any other build is new**, by the sha256 of `clerse`. In this order:
   1. `dev/scripts/tools/perf.sh --cpu <out.json>` has to pass: each scenario twice on lavapipe with no chip in reach, once with all checks on (`CLERSE_GPU_CHECKS` and the Vulkan validation layer: installed, in `.runs/vulkan-layers/`, or where `VK_ADD_LAYER_PATH` says), once with the shaders that would go to a chip.
   2. From then on only the NVIDIA chip is in its reach, because the desktop draws on the Intel one.
@@ -62,7 +62,7 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |
-| `crates/vendor/gpui`, `crates/vendor/taffy` | gpui 0.2.2 and its layout engine taffy 0.9.0 with a few patches, listed in the `CLERSE.md` of each. |
+| `crates/vendor/{gpui,taffy,blade-graphics}` | gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |
 | `dev/clerse-tape` | Record and replay of the daemon socket. The window links it only with `--features replay` (`just replay <tape>`). |
 | `dev/fixtures/` | Sanitised recordings of the real CLIs (`claude/`, `codex/`, `agy/`) and of the daemon socket (`tapes/`), used by the tests. |
 | `dev/scripts/` | `test/`, `tools/` (screenshots, measuring), `real/` (spends quota). Each script's header says how to run it. |

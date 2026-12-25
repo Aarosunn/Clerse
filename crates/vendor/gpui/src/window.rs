@@ -843,6 +843,8 @@ pub struct Window {
     pub(crate) painting_live: bool,
     /// One of them asked for the next frame.
     pub(crate) live_asks: Rc<Cell<bool>>,
+    /// See [`Window::animate_after_input`].
+    pub(crate) live_waits: Cell<bool>,
     /// When a layer last moved; `None` once the one under the pointer was rendered in place.
     pub(crate) layers_moved_at: Option<Instant>,
     next_hitbox_id: HitboxId,
@@ -1001,7 +1003,7 @@ impl Window {
         let needs_present = Rc::new(Cell::new(false));
         let live_asks = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
-        let last_input_timestamp = Rc::new(Cell::new(Instant::now()));
+        let last_input_timestamp = Rc::new(Cell::new(crate::motion_now()));
 
         platform_window
             .request_decorations(window_decorations.unwrap_or(WindowDecorations::Server));
@@ -1052,7 +1054,7 @@ impl Window {
                         handle
                             .update(&mut cx, |_, window, cx| {
                                 let arena_clear_needed = window.draw(cx);
-                                window.present();
+                                window.present(cx);
                                 // drop the arena elements after present to reduce latency
                                 arena_clear_needed.clear();
                             })
@@ -1062,7 +1064,7 @@ impl Window {
                     handle
                         .update(&mut cx, |_, window, cx| {
                             window.draw_live(cx);
-                            window.present();
+                            window.present(cx);
                         })
                         .log_err();
                 }
@@ -1247,6 +1249,7 @@ impl Window {
             in_layer: false,
             painting_live: false,
             live_asks,
+            live_waits: Cell::new(false),
             layers_moved_at: None,
             next_frame_callbacks,
             next_hitbox_id: HitboxId(0),
@@ -1708,6 +1711,16 @@ impl Window {
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
 
+    /// How long ago the window last got a key, a press or a move of the pointer.
+    pub fn untouched_for(&self) -> Duration {
+        crate::motion_now().saturating_duration_since(self.last_input_timestamp.get())
+    }
+
+    /// For a live painter (`elements/live.rs`) that has come to rest: it is run again at the next input.
+    pub fn animate_after_input(&self) {
+        self.live_waits.set(true);
+    }
+
     /// Spawn the future returned by the given closure on the application thread pool.
     /// The closure is provided a handle to the current window and an `AsyncWindowContext` for
     /// use within your future.
@@ -2139,8 +2152,9 @@ impl Window {
     }
 
     #[profiling::function]
-    fn present(&self) {
+    fn present(&mut self, cx: &mut App) {
         self.platform_window.draw(&self.rendered_frame.scene);
+        self.wait_for_still(cx);
         self.needs_present.set(false);
         profiling::finish_frame!();
     }
@@ -3721,7 +3735,10 @@ impl Window {
     /// Dispatch a mouse or keyboard event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
-        self.last_input_timestamp.set(Instant::now());
+        self.last_input_timestamp.set(crate::motion_now());
+        if self.live_waits.take() {
+            self.live_asks.set(true);
+        }
         // Handlers may set this to false by calling `stop_propagation`.
         cx.propagate_event = true;
         // Handlers may set this to true by calling `prevent_default`.

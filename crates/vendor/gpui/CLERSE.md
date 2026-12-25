@@ -116,8 +116,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   into the intermediate picture together, before the window's own pass begins. 0.2.2 leaves that pass for each batch, and
   clears and resolves a picture as large as the window. Not done for macOS and Windows.
 - `src/scene.rs`: a `PathVertex` has no mask of its own; no renderer read it.
-- `src/platform/blade/blade_renderer.rs` (`path_textures_new`): the intermediate pictures of paths are initialised when they are
-  made. 0.2.2 does it in every frame that has a path, a barrier each.
+- `src/platform/blade/blade_renderer.rs` (`draw_paths_to_intermediate`): the intermediate pictures of paths are initialised when
+  they are made. 0.2.2 does it in every frame that has a path, a barrier each.
 - `src/text_system.rs`, `src/text_system/line_layout.rs`: each layer keeps the line layouts of its
   last render (`LineLayouts`), so other frames need not carry them along.
 - `src/text_system/line_layout.rs` (`breaks_before`): a line breaks where a browser breaks it: after
@@ -218,10 +218,24 @@ by `dev/scripts/tools/perf-gate.sh`):
   (`hold_motion`, `Window::drawn_at`), and what steps by frames asks `motion_held`. A glide went on in it, and
   the press hit what that brought under the pointer, which nobody had seen yet.
 
+Checks (`docs/DEVELOPING.md`, "Graphics chips"):
+
+- `src/platform/blade/checks.rs` (new), `blade_context.rs`, `blade_renderer.rs`: `CLERSE_GPU_CHECKS=<file>` draws with the Vulkan
+  validation layer and writes what it finds, and each frame; `CLERSE_GPU_MEMORY=<file>` writes each buffer and texture and
+  what blade's allocator holds of the driver by then.
+
 Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
 
 - `src/quiet.rs` (new), `App::on_quiet`, `src/arena.rs` (`Arena::free`): a window that has stopped drawing (a tick a
   second aside) frees the room its frames were made in (layout tree, the list of elements, the lists of the frame before), and tells the app.
+- `src/platform/blade/blade_renderer.rs` (`PathPictures`), `src/quiet.rs` (`wait_for_still`), `src/platform.rs`
+  (`free_drawing_room`): the two intermediate pictures of paths, 20 bytes for each pixel of the window (32 MB at 1600 x 1000), are
+  made by the first frame with a path and go 2 s after the last frame. 0.2.2 keeps them as long as the window. The price:
+  the first frame after such a rest makes them anew (the canvas draws itself every 15 s for the ages of its chats). A window
+  with a moving mark keeps them. Not on macOS and Windows.
+- `src/window.rs` (`untouched_for`, `animate_after_input`), `src/layer.rs` (`live_waits`): a live painter can come to rest in a
+  window that nobody touches, and is run again at the next input. The mark of an empty chat does, after 15 s: until then it
+  has the whole window presented in every frame, and the pictures above kept.
 - `src/platform/linux/text_system.rs`: fonts that are part of the program are read where they are, not copied.
   `forget_shaped` (also `src/platform.rs`, `src/text_system.rs`): cosmic-text's cache of shaped texts has no end; it is
   emptied when the window has stopped drawing.

@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/../../.." && pwd)
 if [ -z "${GUARD_BOX:-}" ]; then
   box=$(mktemp -d)
   trap 'rm -rf "$box"' EXIT
-  mkdir -p "$box"/{bin,home,run,layers,known,new,plain}
+  mkdir -p "$box"/{bin,home,run,layers,known,new,plain,ours,ours-new}
   echo '{"layer": {"library_path": "./layer.so"}}' >"$box/layers/VkLayer_khronos_validation.json"
   echo x >"$box/layers/layer.so"
   GUARD_BOX=$box HOME=$box/home XDG_RUNTIME_DIR=$box/run PATH=$box/bin:$PATH bwrap --die-with-parent --dev-bind / / --dev /dev \
@@ -64,6 +64,11 @@ runs() { wc -l <"$box/runs" 2>/dev/null || echo 0; }
 
 quiet
 is "the known build: both chips in reach, as before, on the one of the desktop" "$(run known)" "0:renderD128 renderD129 /dev/dri/renderD128 "
+program ours 'crates/vendor/gpui/src/window.rs crates/vendor/blade-graphics/src/vulkan/init.rs'
+is "the known build with our copy of blade" "$(run ours)" "0:renderD128 renderD129 /dev/dri/renderD128 "
+program ours-new 'crates/vendor/gpui/src/window.rs crates/vendor/blade-graphics/src/vulkan/init.rs wgpu-core-31.0.1'
+is "our copy of blade beside wgpu is a new build" "$(run ours-new)" 3:
+
 is "a program that was not named" "$(sway_start "$box" 100 100 1 test 2>/dev/null; echo $?)" 3
 
 is "a new build" "$(run new)" 3:

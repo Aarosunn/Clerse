@@ -2,7 +2,7 @@
 members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
 resolver = "3"
 # Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
-exclude = ["crates/vendor/gpui", "crates/vendor/gpui-0.3", "crates/vendor/taffy"]
+exclude = ["crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/gpui-0.3", "crates/vendor/taffy"]
 
 [workspace.package]
 version = "0.2.1"

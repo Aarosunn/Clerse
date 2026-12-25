@@ -1,3 +1,4 @@
+use super::checks;
 use anyhow::Context as _;
 use blade_graphics as gpu;
 use std::sync::Arc;
@@ -26,7 +27,7 @@ impl BladeContext {
             unsafe {
                 gpu::Context::init(gpu::ContextDesc {
                     presentation: true,
-                    validation: false,
+                    validation: checks::start(),
                     device_id: device_id_forced.unwrap_or(0),
                     ..Default::default()
                 })
