@@ -1076,7 +1076,7 @@
   .play .cpop.csug.out { animation: sugDown .16s ease-in both; }
   @keyframes sugUp { from { clip-path: inset(100% -20px -20px -20px); } to { clip-path: inset(-20px -20px -20px -20px); } }
   @keyframes sugDown { from { clip-path: inset(-20px -20px -20px -20px); } to { clip-path: inset(100% -20px -20px -20px); } }
-  .cpop.csug .csug-list { max-height: 168px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; scrollbar-width: thin; }   /* 6 whole rows */
+  .cpop.csug .csug-list { max-height: 168px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }   /* 6 whole rows; its scrollbar is the floating one (sugBar) */
   .cpop.csug button { justify-content: flex-start; gap: 14px; text-align: left; padding: 5px 9px; }
   .cpop.csug button span { font-family: var(--mono); font-size: 12.5px; color: #C9C7C2; white-space: nowrap; overflow: clip; text-overflow: ellipsis; }   /* clip: hidden would take the wheel from the list */
   .cpop.csug button span b { font-weight: 500; color: #E0A08C; }
@@ -4076,7 +4076,7 @@
   const sesText = s => window.__chats.list.some(c => c.session === s.id) ? "open" : ageText(s.at);
   let sugBar = null;
   const sugDraw = () => {
-    const at = sugEl.querySelector(".csug-list")?.scrollTop || 0; sugEl.classList.toggle("ses", sug.kind === "resume");
+    const at = sugEl.querySelector(".csug-list")?.scrollTop || 0; sugEl.classList.toggle("ses", sug.kind === "resume"); sugEl.style.setProperty("--room", comp.offsetTop - 51 + "px");   /* from the text box up to the window's first row (41), less the list's own padding (10) */
     if (!sugBar) { sugBar = floatBar(sugEl, () => { if (isShut(sugEl) || !sug.rows.length) return null; const r = sugEl.getBoundingClientRect(), p = play.getBoundingClientRect(); return { x: (r.left - p.left - panX) / zoom, y: (r.top - p.top - panY) / zoom, w: r.width / zoom, h: r.height / zoom }; }, () => sugEl.querySelector(".csug-list")); sugBar.classList.add("sug"); sugBar.addEventListener("mousedown", ev => ev.preventDefault()); own.push(sugBar.off); }
     if (!sug.rows.length) { sugEl.innerHTML = '<div class="csug-msg">No session matches</div>'; return; }
     sugEl.innerHTML = `<div class="csug-list">${sug.rows.map((r, i) => `<button type="button" role="option" data-i="${i}" class="${i === sug.i ? "on" : ""} ${r.k || ""}"><span></span><small></small></button>`).join("")}</div>`;
@@ -6736,7 +6736,7 @@
   @media (prefers-reduced-motion: reduce) { .cwin-ctl button.agchip.run i, .play .ag-mk.run::before { animation: none; } }
 
   /* ---- /resume: the sessions in the "/" list; /remote-control: its icon in the window's head, its panel, a message from the phone ---- */
-  .cpop.csug.ses { width: 480px; }
+  .cpop.csug.ses { width: 480px; } .cpop.csug.ses .csug-list { max-height: max(168px, var(--room)); }   /* every session, as far as the window has room (--room: see sugDraw) */
   .cpop.csug.ses button span { flex: 1; min-width: 0; font: 13px var(--win-ui, var(--ui)); }
   .cpop.csug.ses button small { flex: none; margin: 0; width: 74px; text-align: right; } .cpop.csug.ses button small + small { width: 76px; }
   .play .cwsb.sug { z-index: 6; }
