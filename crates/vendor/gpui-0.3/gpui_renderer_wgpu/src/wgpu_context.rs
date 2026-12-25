@@ -58,6 +58,7 @@ impl DeviceErrorState {
     }
 
     fn record(&self, error: String) {
+        log::error!("wgpu: {error}");
         let mut last_error = self.last_error.lock();
         last_error.0 = last_error.0.wrapping_add(1);
         last_error.1 = Some(error);
@@ -448,7 +449,7 @@ impl WgpuContext {
                 & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::PIPELINE_STATISTICS_QUERY);
         }
         // Only on Vulkan, for which `build.rs` has compiled the shaders.
-        if adapter.get_info().backend == wgpu::Backend::Vulkan {
+        if adapter.get_info().backend == wgpu::Backend::Vulkan && !crate::checks::on() {
             required_features |= adapter.features() & wgpu::Features::PASSTHROUGH_SHADERS;
         }
 
@@ -490,7 +491,7 @@ impl WgpuContext {
     ) -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
-            flags: wgpu::InstanceFlags::default(),
+            flags: crate::checks::instance_flags(),
             backend_options: wgpu::BackendOptions::default(),
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
             display,

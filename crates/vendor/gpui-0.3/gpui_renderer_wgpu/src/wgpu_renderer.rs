@@ -274,6 +274,7 @@ pub struct WgpuRenderer {
     observed_error_generation: u64,
     last_surface_error: Option<String>,
     needs_redraw: bool,
+    checked_frames: u64,
 }
 
 impl WgpuRenderer {
@@ -504,6 +505,7 @@ impl WgpuRenderer {
             observed_error_generation: 0,
             last_surface_error: None,
             needs_redraw: false,
+            checked_frames: 0,
         })
     }
 }
@@ -1188,6 +1190,10 @@ impl WgpuRenderer {
         let frame_view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        if crate::checks::on() {
+            self.checked_frames += 1;
+            crate::checks::frame(scene, self.checked_frames);
+        }
         if let Err(error) =
             core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT, None)
         {
@@ -1196,6 +1202,12 @@ impl WgpuRenderer {
         }
 
         core.resources.queue.present(frame);
+        if crate::checks::on() {
+            let number = self.checked_frames;
+            (core.resources.queue).on_submitted_work_done(move || {
+                crate::checks::note(format_args!("done {number}"));
+            });
+        }
         #[cfg(not(target_family = "wasm"))]
         if core.atlas.take_dropped_textures() {
             core.atlas.schedule_reclaim_poll();
@@ -1929,6 +1941,9 @@ impl WgpuRendererCore {
         let mut tile_data = Vec::new();
         for path in &scene.paths {
             path.append_to(&mut paint_data, &mut curve_data, &mut tile_data);
+        }
+        if crate::checks::on() {
+            crate::checks::path_tiles(&paint_data, &curve_data, &tile_data)?;
         }
 
         // All three arrays are bound together, so they must not be split by a

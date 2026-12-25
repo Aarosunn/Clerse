@@ -1,3 +1,4 @@
+mod checks;
 mod cosmic_text_system;
 mod missing_glyphs;
 mod wgpu_atlas;
