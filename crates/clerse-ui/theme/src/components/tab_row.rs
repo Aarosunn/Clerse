@@ -220,13 +220,6 @@ struct Slot {
     laid: Option<TabLaidHandler>,
 }
 
-impl IntoElement for Slot {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui::Element for Slot {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -446,7 +439,9 @@ fn row_tab(
         });
     let slot = match shown {
         true => div().flex_none(),
-        false => div().flex_shrink().min_w(u(STACK_TAB_MIN + STACK_TAB_ROOM)),
+        false => div()
+            .flex_shrink_1()
+            .min_w(u(STACK_TAB_MIN + STACK_TAB_ROOM)),
     };
     slot.pr(u(tab_room(k)))
         .when(all.held == Some(id), |d| d.opacity(PULLED_OPACITY))
@@ -515,8 +510,8 @@ impl RenderOnce for TabRow {
             .gap(u(ROW_GAP))
             .overflow_x_scroll()
             .track_scroll(&handle)
-            .on_scroll_wheel(move |_, _, cx| {
-                if scrolls.max_offset().width > px(0.) {
+            .on_scroll(move |_, _, cx| {
+                if scrolls.max_offset().x > px(0.) {
                     cx.stop_propagation();
                 }
             })

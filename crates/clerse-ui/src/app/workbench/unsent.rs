@@ -711,7 +711,7 @@ impl Workbench {
             let keys = window.focused(cx);
             self.open_panel(win, BtwMode::Ask, window, cx);
             if let Some(keys) = keys {
-                window.focus(&keys);
+                window.focus(&keys, cx);
             }
         }
     }

@@ -54,7 +54,7 @@ impl Workbench {
     }
 
     pub(crate) fn leave_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         if let Some(l) = self.live_mut() {
             l.model.leave_box();
         }
@@ -539,7 +539,7 @@ impl Workbench {
             }
         }
         if selected || btw {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.adopt_focus(window, cx);
         }
     }
@@ -868,7 +868,7 @@ impl Workbench {
                 l.model.answer_in_words(&r.request_id, at, &text);
                 l.dirty = true;
             }
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         if !self.note_saves.is_empty() {
             self.flush_note_saves(cx);
@@ -1017,7 +1017,7 @@ impl Workbench {
             input,
             _sub,
         });
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.sync(cx);
     }
 
@@ -1119,7 +1119,7 @@ impl Workbench {
             l.send_all(calls);
             l.restart_guard();
         });
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         self.sync(cx);
     }
 
@@ -1154,7 +1154,7 @@ impl Workbench {
                 l.model.keep_words(&r.request_id, words);
             }
             if typing {
-                window.focus(&self.focus);
+                window.focus(&self.focus, cx);
             }
         } else if typing && on_screen {
             self.type_in(win, window, cx);
@@ -1168,7 +1168,7 @@ impl Workbench {
 
     pub(crate) fn cancel_perm_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.perm_reply.take().is_some() {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.sync(cx);
         }
     }

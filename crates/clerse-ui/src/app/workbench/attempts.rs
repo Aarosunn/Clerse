@@ -142,7 +142,7 @@ impl Workbench {
             NoteEvent::Edited => t.kept.changed = true,
         });
         if back.is_none() {
-            window.focus(&editor.read(cx).focus);
+            window.focus(&editor.read(cx).focus.clone(), cx);
         }
         self.msg_edit = Some(MsgEdit {
             win,

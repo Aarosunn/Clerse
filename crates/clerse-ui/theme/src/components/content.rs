@@ -650,8 +650,8 @@ pub fn tool_row_warned(
         )
         .child(
             div()
-                .flex_grow()
-                .flex_shrink()
+                .flex_grow_1()
+                .flex_shrink_1()
                 .min_w_0()
                 .flex()
                 .gap(u(9. * k))

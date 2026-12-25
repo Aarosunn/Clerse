@@ -646,7 +646,7 @@ fn controls(
     attach: Option<(Vec<PopoverRow>, Option<usize>)>,
     picker: Option<PickerView>,
 ) -> Div {
-    let gap = |w: f32| div().flex_basis(u(w)).flex_shrink().min_w_0();
+    let gap = |w: f32| div().flex_basis(u(w)).flex_shrink_1().min_w_0();
     let (off, on) = (st.off, st.on.clone());
     let plus = clickable(
         div()
@@ -910,6 +910,7 @@ impl RenderOnce for Composer {
                                     offset: gpui::point(gpui::px(0.), gpui::px(8.)),
                                     blur_radius: gpui::px(26.),
                                     spread_radius: gpui::px(0.),
+                                    inset: false,
                                 },
                             ])
                         } else {

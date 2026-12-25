@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement,
-    LayoutId, Pixels, SharedString, Style, TextAlign, TextRun, Window, WrappedLine, px, size,
+    App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels,
+    SharedString, Style, TextAlign, TextRun, Window, WrappedLine, px, size,
 };
 
 const DOTS: &str = "\u{2026}";
@@ -43,13 +43,6 @@ fn cut(
 ) -> Option<usize> {
     let mut starts = text.char_indices().map(|(i, _)| i).skip(1);
     starts.find(|&i| whole - at(i) + dots <= room)
-}
-
-impl IntoElement for PathText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for PathText {

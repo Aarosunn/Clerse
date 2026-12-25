@@ -228,7 +228,7 @@ impl Workbench {
             self.files_back(&c, words.files, cx);
             cx.notify();
         }
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     fn files_back(

@@ -57,7 +57,7 @@ fn comes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, r: PermissionReques
 fn select(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) {
     wb.update_in(cx, |t, w, cx| {
         t.click_window(win, None, cx);
-        w.focus(&t.focus.clone());
+        w.focus(&t.focus.clone(), cx);
     });
     draw(cx);
 }

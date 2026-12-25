@@ -39,16 +39,17 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
             let area = bounds.get();
             let scroll = scroll;
             let view = window.current_view();
-            window.on_mouse_event(move |e: &gpui::ScrollWheelEvent, phase, window, cx| {
+            window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, window, cx| {
                 if phase != gpui::DispatchPhase::Capture || !area.contains(&e.position) {
                     return;
                 }
                 let delta = e.delta.pixel_delta(window.line_height());
+                let most = scroll.max_offset();
                 if let Some(to) = shift_wheel_offset(
                     scroll.offset(),
                     delta,
                     e.modifiers.shift,
-                    scroll.max_offset(),
+                    gpui::size(most.x, most.y),
                 ) {
                     scroll.set_offset(to);
                     cx.notify(view);
@@ -274,7 +275,7 @@ impl ThreadWindow {
                             .line_height(gpui::relative(1.4))
                             .on_mouse_down(MouseButton::Left, move |_, w, cx| {
                                 cx.stop_propagation();
-                                w.focus(&focus);
+                                w.focus(&focus, cx);
                             })
                             .child(slot.input.clone())
                             .into_any_element()

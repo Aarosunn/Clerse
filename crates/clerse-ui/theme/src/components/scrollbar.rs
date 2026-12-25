@@ -220,7 +220,7 @@ impl RenderOnce for ScrollList {
             |_, _, _| {},
             move |bounds, _, window, cx| {
                 let offset = -f32::from(handle.offset().y);
-                let over = f32::from(handle.max_offset().height);
+                let over = f32::from(handle.max_offset().y);
                 let now = now_ms();
                 if !seen.update(cx, |s, _| s.observe(offset, now)) {
                     return;
@@ -256,9 +256,9 @@ impl RenderOnce for ScrollList {
             .flex()
             .flex_col()
             .min_h_0()
-            .on_scroll_wheel(move |_, _, cx| {
+            .on_scroll(move |_, _, cx| {
                 cx.notify(view);
-                if contain.max_offset().height > px(0.) {
+                if contain.max_offset().y > px(0.) {
                     cx.stop_propagation();
                 }
             })

@@ -704,7 +704,7 @@ fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppConte
         })
     };
     let wheel = |cx: &mut VisualTestContext, at| {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
             modifiers: Modifiers::default(),

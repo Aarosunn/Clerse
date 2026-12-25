@@ -255,7 +255,7 @@ fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext)
         "{grown:?} {foot:?}"
     );
     assert!(cx.debug_bounds("ctx-dim").unwrap().top() > grown.bottom());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: grown.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
         modifiers: Modifiers::default(),

@@ -211,7 +211,7 @@ fn esc_closes_what_is_open_and_answers_no_card(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("1");
     wb.update_in(cx, |t, w, cx| {
         t.open_btw_on(1, w, cx);
-        w.focus(&t.focus.clone());
+        w.focus(&t.focus.clone(), cx);
     });
     draw(cx);
     assert!(wb.read_with(cx, |t, _| t.btw.panel.is_some()));

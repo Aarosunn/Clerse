@@ -1,7 +1,7 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    App, Corner, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    Anchor, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
@@ -481,6 +481,7 @@ fn panel_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(gpui::px(0.), gpui::px(18.)),
         blur_radius: gpui::px(40.),
         spread_radius: gpui::px(0.),
+        inset: false,
     }]
 }
 
@@ -613,9 +614,9 @@ impl RenderOnce for ContextPopup {
         let placed = if measured > Pixels::ZERO {
             anchored()
                 .position(gpui::point(self.at.x, self.at.y - measured))
-                .anchor(Corner::TopRight)
+                .anchor(Anchor::TopRight)
         } else {
-            anchored().position(self.at).anchor(Corner::BottomRight)
+            anchored().position(self.at).anchor(Anchor::BottomRight)
         };
         let on_dismiss = self.on_close.filter(|_| self.open);
         let backdrop = on_dismiss.map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));

@@ -115,9 +115,15 @@ pub(super) fn fit_title(
         underline: None,
         strikethrough: None,
     };
-    let cut = (cx.text_system())
+    let (cut, _) = (cx.text_system())
         .line_wrapper(font.clone(), px(TYPE_SECTION * k))
-        .truncate_line(title.clone(), px(room * k), "…", &mut vec![run]);
+        .truncate_line(
+            title.clone(),
+            px(room * k),
+            "…",
+            &[run],
+            gpui::TruncateFrom::End,
+        );
     let w = measure(&cut);
     (cut, w)
 }

@@ -2,7 +2,6 @@ use crate::{
     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
     Point, Size, Style, Window, size,
     util::{
-        ceil_to_device_pixel, round_half_toward_zero, round_stroke_to_device_pixel,
         round_to_device_pixel,
     },
 };
@@ -141,7 +140,8 @@ pub struct TaffyLayoutEngine {
     cache: LayoutCache,
     absolute_layout_bounds: FxHashMap<LayoutId, Bounds<Pixels>>,
     /// Unrounded absolute border-box top-left per-node coordinate in device pixels.
-    absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
+    /// Not rounded, in device pixels: exact enough to be the same however it is added up.
+    absolute_outer_origins: FxHashMap<LayoutId, Point<f64>>,
     computed_layouts: FxHashSet<LayoutId>,
     layout_bounds_scratch_space: Vec<LayoutId>,
 }
@@ -553,7 +553,7 @@ impl TaffyLayoutEngine {
                                 window,
                                 cx,
                             );
-                            snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
+                            measured_size_to_device_pixels(measured_size, scale_factor).into()
                         },
                     )
                 },
@@ -582,19 +582,9 @@ impl TaffyLayoutEngine {
     // 1-logical-pixel line at 150% scale should render as 1 dp rather than
     // 2 dp.
     //
-    // Pixel snapping is done in two phases:
-    //
-    //  1. Pre-layout metric snapping. Before Taffy computes layout, all
-    //     authored absolute lengths are rounded in `to_taffy`. This
-    //     includes borders, padding, gaps, and explicit sizes.
-    //     Custom-measured leaf nodes have their measured sizes rounded up
-    //     to integer device-pixel lengths.
-    //
-    //  2. Post-layout edge snapping. After Taffy resolves the tree, layout
-    //     relationships such as flex shares, grid tracks, percentages, and
-    //     centering can produce new fractional edge positions. Boxes now
-    //     have edges in absolute coordinates, and snapping must decide
-    //     where those edges land on the device-pixel grid.
+    // Clerse: only edges are snapped, after the layout. Upstream rounds
+    // every length before it as well, and then a zoom moves things against
+    // each other: ten rounded gaps are not ten times the gap.
     //
     // Ideally, post-layout snapping would satisfy:
     //
@@ -623,18 +613,8 @@ impl TaffyLayoutEngine {
     //    their shared boundary from different sources, so closure is not
     //    guaranteed.
     //
-    // We apply absolute edge rounding for each element's outer box in
-    // post-layout rounding to preserve closure. Border and padding widths
-    // are not touched by post-layout rounding; they keep their pre-layout
-    // rounded value so that they remain stable under translation.
-    //
-    // This gives both closure and translation stability in the case that
-    // all local metrics are integer device-pixel lengths. Pre-layout
-    // rounding covers that in most cases. The exception is metrics
-    // resolved by layout relationships, such as percentages. Outer box
-    // edges will still close globally, and painted border widths are still
-    // snapped independently, but the raw content-box origin can carry a
-    // 1dp residual into descendants.
+    // We apply absolute edge rounding for each element's outer box, to
+    // preserve closure.
 
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
@@ -642,8 +622,8 @@ impl TaffyLayoutEngine {
         }
 
         let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
-        let layout_location = layout.location;
-        let layout_size = layout.size;
+        let location = Point::from(layout.location).map(|v: f32| v as f64);
+        let extent = Point::from(Size::<f32>::from(layout.size)).map(|v| v as f64);
         let parent = self.taffy.parent(id.0);
 
         let absolute_outer_origin = match parent {
@@ -654,17 +634,17 @@ impl TaffyLayoutEngine {
                     .absolute_outer_origins
                     .get(&parent_id)
                     .expect("parent absolute outer origin should be cached");
-                parent_origin + Point::from(layout_location)
+                parent_origin + location
             }
-            None => Point::from(layout_location),
+            None => location,
         };
         self.absolute_outer_origins
             .insert(id, absolute_outer_origin);
 
-        let absolute_far = absolute_outer_origin + Point::from(Size::from(layout_size));
+        let absolute_far = absolute_outer_origin + extent;
         let snapped_bounds = Bounds::from_corners(
-            absolute_outer_origin.map(round_half_toward_zero),
-            absolute_far.map(round_half_toward_zero),
+            absolute_outer_origin.map(round_edge),
+            absolute_far.map(round_edge),
         );
 
         let bounds = (snapped_bounds / scale_factor).map(Pixels);
@@ -675,7 +655,7 @@ impl TaffyLayoutEngine {
     /// See [`Window::layout_fraction`]; in device pixels.
     pub fn layout_fraction(&mut self, id: LayoutId, scale_factor: f32) -> Point<f32> {
         self.layout_bounds(id, scale_factor);
-        self.absolute_outer_origins[&id].map(|v| v - v.floor())
+        self.absolute_outer_origins[&id].map(|v| (v - v.floor()) as f32)
     }
 
     /// See [`Window::exact_layout_room`]; in device pixels.
@@ -754,8 +734,14 @@ impl From<LayoutId> for NodeId {
     }
 }
 
-fn snap_measured_size_to_device_pixels(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
-    size.map(|d| ceil_to_device_pixel(d.0.max(0.0), scale_factor))
+fn measured_size_to_device_pixels(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
+    size.map(|d| d.0.max(0.0) * scale_factor)
+}
+
+/// To whole device pixels. An edge that two nodes share is added up on two ways, which differ in the
+/// last bits; so the limit is a little under the half, where many edges lie.
+fn round_edge(edge: f64) -> f32 {
+    (edge + 0.5 + 1. / 64.).floor() as f32
 }
 
 fn border_widths_to_taffy(
@@ -763,17 +749,12 @@ fn border_widths_to_taffy(
     rem_size: Pixels,
     scale_factor: f32,
 ) -> TaffyRect<taffy::style::LengthPercentage> {
-    let snap = |w: &AbsoluteLength| {
-        taffy::style::LengthPercentage::length(round_stroke_to_device_pixel(
-            w.to_pixels(rem_size).0,
-            scale_factor,
-        ))
-    };
+    let room = |w: &AbsoluteLength| w.layout_room().to_taffy(rem_size, scale_factor);
     TaffyRect {
-        top: snap(&widths.top),
-        right: snap(&widths.right),
-        bottom: snap(&widths.bottom),
-        left: snap(&widths.left),
+        top: room(&widths.top),
+        right: room(&widths.right),
+        bottom: room(&widths.bottom),
+        left: room(&widths.left),
     }
 }
 
@@ -929,7 +910,7 @@ impl LayoutStyle {
 
 impl ToTaffy<f32> for AbsoluteLength {
     fn to_taffy(&self, rem_size: Pixels, scale_factor: f32) -> f32 {
-        round_to_device_pixel(self.to_pixels(rem_size).0, scale_factor)
+        self.to_pixels(rem_size).0 * scale_factor
     }
 }
 

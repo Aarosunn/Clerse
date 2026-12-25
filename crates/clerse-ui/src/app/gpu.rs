@@ -90,17 +90,22 @@ pub fn narrow_drivers() {
 /// gpui panics when no driver offers a GPU it can use ("Unable to init GPU context").
 pub fn with_fallback<T>(start: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(start)).unwrap_or_else(|why| {
-        if NARROWED.get().is_some()
-            && let Ok(exe) = std::env::current_exe()
-        {
-            eprintln!("clerse: the display GPU's driver did not start; trying every driver");
-            let mut again = Command::new(exe);
-            again.args(std::env::args_os().skip(1)).env(CHOICE, "any");
-            let e = own_environment(&mut again).exec();
-            eprintln!("clerse: can't start again: {e}");
-        }
+        try_every_driver();
         resume_unwind(why)
     })
+}
+
+/// Starts the app again on all drivers; does nothing if it had them.
+pub fn try_every_driver() {
+    if NARROWED.get().is_some()
+        && let Ok(exe) = std::env::current_exe()
+    {
+        eprintln!("clerse: the display GPU's driver did not start; trying every driver");
+        let mut again = Command::new(exe);
+        again.args(std::env::args_os().skip(1)).env(CHOICE, "any");
+        let e = own_environment(&mut again).exec();
+        eprintln!("clerse: can't start again: {e}");
+    }
 }
 
 pub fn own_environment(cmd: &mut Command) -> &mut Command {

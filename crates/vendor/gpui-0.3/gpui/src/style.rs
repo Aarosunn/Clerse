@@ -642,15 +642,6 @@ impl Style {
         }
     }
 
-    /// The room the borders take in the layout. A width in pixels is drawn as wide at every rem size,
-    /// but takes room in proportion to it, so that a zoom moves nothing against what is around it.
-    pub(crate) fn border_room(&self) -> Edges<AbsoluteLength> {
-        self.border_widths.map(|width| match width {
-            AbsoluteLength::Pixels(width) => rems(*width / DEFAULT_REM_SIZE).into(),
-            in_rems => *in_rems,
-        })
-    }
-
     /// Get the content mask for this element style, based on the given bounds.
     /// If the element does not hide its overflow, this will return `None`.
     pub fn overflow_mask(

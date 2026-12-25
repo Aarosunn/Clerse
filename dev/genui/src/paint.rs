@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use clerse_theme::fonts::{MONO_FAMILY, UI_FAMILY};
 use clerse_theme::tokens::color;
@@ -33,7 +33,7 @@ fn run(len: usize, f: Font, color: Hsla) -> TextRun {
 type Seen = HashMap<(String, u32, Weight, bool), f32>;
 
 pub struct Ruler {
-    text: Arc<WindowTextSystem>,
+    text: Rc<WindowTextSystem>,
     seen: RefCell<Seen>,
 }
 
@@ -320,5 +320,12 @@ fn words(
     } else {
         at.0
     };
-    let _ = line.paint(point(px(x), px(at.1)), px(h), window, cx);
+    let _ = line.paint(
+        point(px(x), px(at.1)),
+        px(h),
+        TextAlign::Left,
+        None,
+        window,
+        cx,
+    );
 }

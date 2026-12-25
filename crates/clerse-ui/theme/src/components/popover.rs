@@ -2,7 +2,7 @@ use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion::{MENU_IN, MENU_OUT};
 use gpui::{
-    AnyElement, App, Corner, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    Anchor, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
@@ -285,9 +285,9 @@ impl RenderOnce for Popover {
             .on_dismiss
             .map(|f| backdrop(move |w, cx| f(w, cx), window));
         let corner = if below {
-            Corner::TopLeft
+            Anchor::TopLeft
         } else {
-            Corner::BottomLeft
+            Anchor::BottomLeft
         };
         let marker = div().absolute().left_0().map(|d| {
             if below {

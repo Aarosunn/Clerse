@@ -73,7 +73,7 @@ mod tests {
     #[test]
     fn bundled_fonts_are_not_copied() {
         let font = include_bytes!("../../theme/assets/fonts/Geist-Regular.ttf");
-        let text = gpui::Application::headless().text_system();
+        let text = gpui_platform::headless().text_system();
         let (added, bytes) = held(|| text.add_fonts(vec![font.as_slice().into()]));
         added.unwrap();
         assert!(bytes < font.len() as isize / 4, "{bytes} of {}", font.len());
@@ -82,7 +82,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn shaped_lines_are_forgotten() {
-        let text = gpui::WindowTextSystem::new(gpui::Application::headless().text_system());
+        let text = gpui::WindowTextSystem::new(gpui_platform::headless().text_system());
         let font = include_bytes!("../../theme/assets/fonts/Geist-Regular.ttf");
         text.add_fonts(vec![font.as_slice().into()]).unwrap();
         let shape = |from: usize| {

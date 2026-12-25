@@ -3,7 +3,7 @@ use super::*;
 use crate::icons::{Icon, icon};
 use crate::motion;
 use gpui::{
-    AnyElement, App, Corner, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    Anchor, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
@@ -139,7 +139,7 @@ impl RenderOnce for ModelPicker {
         let marker = div().absolute().left_0().top(u(-ABOVE)).child(
             deferred(
                 anchored()
-                    .anchor(Corner::BottomLeft)
+                    .anchor(Anchor::BottomLeft)
                     .snap_to_window()
                     .child(panel),
             )

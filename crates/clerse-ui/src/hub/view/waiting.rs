@@ -841,6 +841,7 @@ pub fn sheet(
             offset: gpui::point(gpui::px(0.), gpui::px(24.)),
             blur_radius: gpui::px(60.),
             spread_radius: gpui::px(-12.),
+            inset: false,
         }])
         .overflow_hidden()
         .occlude()

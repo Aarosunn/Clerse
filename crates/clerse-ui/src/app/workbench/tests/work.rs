@@ -157,7 +157,7 @@ fn scroll(
     (id, at): (WinId, Point<Pixels>),
     by: f32,
 ) -> Pixels {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), px(by))),
         modifiers: Modifiers::default(),
@@ -179,9 +179,7 @@ fn large_ask(cx: &mut TestAppContext) {
     });
     offsets.dedup();
     assert_eq!(offsets.len(), FRAMES, "every turn scrolled");
-    let height = wb.read_with(cx, |t, cx| {
-        t.windows[&1].read(cx).scroll.max_offset().height
-    });
+    let height = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.max_offset().y);
     assert!(height > px(50_000.), "every row has its place: {height:?}");
 }
 
@@ -228,7 +226,7 @@ fn stream(cx: &mut TestAppContext) {
         wb.read_with(cx, |t, cx| {
             let nodes = &t.live_ref().unwrap().model.nodes;
             let reply = nodes.iter().find(|n| n.id == 4).unwrap();
-            let over = t.windows[&1].read(cx).scroll.max_offset().height;
+            let over = t.windows[&1].read(cx).scroll.max_offset().y;
             (reply.content.text.len(), over)
         })
     };
@@ -320,9 +318,7 @@ fn zoom(cx: &mut TestAppContext) {
     });
     zooms.dedup();
     assert_eq!(zooms.len(), FRAMES, "every step zoomed");
-    let height = wb.read_with(cx, |t, cx| {
-        t.windows[&1].read(cx).scroll.max_offset().height
-    });
+    let height = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).scroll.max_offset().y);
     assert!(height > px(10_000.), "both replies are there: {height:?}");
 }
 

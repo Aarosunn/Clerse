@@ -620,9 +620,9 @@ impl Workbench {
             });
         }
         if open && !was_open {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         } else if !open && was_open && self.refocus_input {
-            window.focus(&self.input.read(cx).focus.clone());
+            window.focus(&self.input.read(cx).focus.clone(), cx);
         }
         self.sync(cx);
         if let Some(row) = pick {

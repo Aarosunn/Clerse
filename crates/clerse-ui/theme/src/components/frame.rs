@@ -5,7 +5,8 @@ use crate::shapes::{self, Corner, Edge, Notch, Outline};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, point, px, size,
+    RenderOnce, Stateful, StatefulInteractiveElement, Styled, TextAlign, TruncateFrom, Window,
+    canvas, div, point, px, size,
 };
 use std::rc::Rc;
 
@@ -326,10 +327,12 @@ impl RenderOnce for Crumb {
         };
         let room = (self.max_w - fixed - caret).max(0.);
         let thread = if width(&self.thread, medium.clone(), TYPE_CRUMB) > room {
-            let mut runs = vec![run(&self.thread, &medium)];
+            let runs = [run(&self.thread, &medium)];
+            let room = px(room * k);
             cx.text_system()
                 .line_wrapper(medium, px(TYPE_CRUMB * k))
-                .truncate_line(self.thread.clone(), px(room * k), "…", &mut runs)
+                .truncate_line(self.thread.clone(), room, "…", &runs, TruncateFrom::End)
+                .0
         } else {
             self.thread
         };
@@ -495,7 +498,8 @@ fn percent_label(percent: &Percent, c: u32) -> gpui::Live {
         let device = window.scale_factor();
         let left = f32::from(b.left() + (b.size.width - line.width.ceil()) / 2.);
         let at = point(px((left * device).round() / device), b.top());
-        line.paint(at, b.size.height, window, cx).ok();
+        line.paint(at, b.size.height, TextAlign::Left, None, window, cx)
+            .ok();
     })
     .size_full()
 }

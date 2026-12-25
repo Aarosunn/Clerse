@@ -82,14 +82,14 @@ fn a_cut_read_is_asked_for_once_and_shown_whole_where_it_was_scrolled(cx: &mut T
     place(cx).set_offset(down);
     draw(cx);
     assert_eq!(place(cx).offset(), down);
-    let before = place(cx).max_offset().height;
+    let before = place(cx).max_offset().y;
     answer(&wb, cx, &ask(), &numbered());
     let (first, lines) = drawn(&wb, cx, 1);
     assert_eq!((first, lines.len()), (41, 90));
     assert_eq!(lines[0], "let value_41 = 41;");
     assert_eq!(lines[89], "let value_130 = 130;");
     assert_eq!(place(cx).offset(), down);
-    assert!(place(cx).max_offset().height > before + px(400.));
+    assert!(place(cx).max_offset().y > before + px(400.));
     change(&wb, cx, |_| {});
     assert_eq!(asked(&wb, cx), []);
 }

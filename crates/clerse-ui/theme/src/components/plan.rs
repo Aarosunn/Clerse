@@ -294,6 +294,7 @@ pub fn plan_float(id: impl Into<ElementId>, p: PlanFloat) -> AnyElement {
             offset: gpui::point(gpui::px(0.), gpui::px(8.)),
             blur_radius: gpui::px(22.),
             spread_radius: gpui::px(0.),
+            inset: false,
         }])
         .occlude()
         .child(head)

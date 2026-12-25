@@ -86,7 +86,7 @@ impl Workbench {
             cx.on_blur(&focus, window, super::Workbench::save_rename),
             cx.observe(&input, |t, _, _| t.kept.changed = true),
         ];
-        window.focus(&focus);
+        window.focus(&focus, cx);
         self.renaming = Some(RenameField {
             r,
             at: FieldAt::Window,
@@ -206,15 +206,18 @@ impl Workbench {
         self.sync(cx);
     }
 
-    pub(crate) fn restore_focus(&self, window: &mut Window, cx: &App) {
+    pub(crate) fn restore_focus(&self, window: &mut Window, cx: &mut App) {
         let insert = self
             .live_ref()
             .is_some_and(|l| l.model.mode == Mode::Insert);
-        window.focus(&if insert {
-            self.input.read(cx).focus.clone()
-        } else {
-            self.focus.clone()
-        });
+        window.focus(
+            &if insert {
+                self.input.read(cx).focus.clone()
+            } else {
+                self.focus.clone()
+            },
+            cx,
+        );
     }
 }
 

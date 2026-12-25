@@ -3,7 +3,7 @@ use crate::{
     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
-    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
+    WrappedLineLayout, DEFAULT_REM_SIZE, px, register_tooltip_mouse_handlers, set_tooltip_on_window,
 };
 use anyhow::Context as _;
 use gpui_util::ResultExt;
@@ -606,9 +606,18 @@ pub(crate) struct TextMeasure {
     text_style: TextStyle,
     font_size: Pixels,
     line_height: Pixels,
+    rem_size: Pixels,
     scale_factor: f32,
     font_generation: usize,
     element_state: TextLayout,
+}
+
+/// The least width that is whole at the default rem size and holds `wide`: a text then takes as much
+/// room at every rem size.
+fn whole_at_default_rem(wide: Pixels, rem_size: Pixels) -> Pixels {
+    let pixel = rem_size / DEFAULT_REM_SIZE;
+    let whole = px((wide.0 / pixel - 1. / 1024.).ceil() * pixel);
+    if whole >= wide { whole } else { wide + px(pixel / 64.) }
 }
 
 impl TextMeasure {
@@ -618,6 +627,7 @@ impl TextMeasure {
         if self.text != previous.text
             || self.font_size != previous.font_size
             || self.line_height != previous.line_height
+            || self.rem_size != previous.rem_size
             || self.scale_factor != previous.scale_factor
             || self.font_generation != previous.font_generation
             || self.runs != previous.runs
@@ -769,8 +779,9 @@ impl TextMeasure {
         for line in &lines {
             let line_size = line.size(line_height);
             size.height += line_size.height;
-            size.width = size.width.max(line_size.width).ceil();
+            size.width = size.width.max(line_size.width);
         }
+        size.width = whole_at_default_rem(size.width, self.rem_size);
         if final_layout || element_state.0.borrow().is_none() {
             element_state.0.borrow_mut().replace(TextLayoutInner {
                 lines,
@@ -849,6 +860,7 @@ impl TextLayout {
             text_style,
             font_size,
             line_height,
+            rem_size: window.rem_size(),
             scale_factor: window.scale_factor(),
             font_generation: window.text_system().font_generation(),
             element_state: self.clone(),

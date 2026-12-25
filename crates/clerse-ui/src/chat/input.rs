@@ -240,13 +240,6 @@ impl EntityInputHandler for TextInput {
 
 struct TextLine(Entity<TextInput>);
 
-impl IntoElement for TextLine {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for TextLine {
     type RequestLayoutState = ();
     type PrepaintState = (ShapedLine, Option<PaintQuad>, Pixels, Option<PaintQuad>);
@@ -344,7 +337,15 @@ impl Element for TextLine {
         }
         let origin = point(bounds.left() - *shift, bounds.top());
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            line.paint(origin, window.line_height(), window, cx).ok();
+            line.paint(
+                origin,
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .ok();
         });
         if focus.is_focused(window)
             && let Some(c) = cursor.take()

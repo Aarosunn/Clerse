@@ -198,7 +198,7 @@ impl ThreadWindow {
             })
             // gpui's scroll `div` does not stop propagation (`paint_scroll_listener`), and has
             // scrolled by now.
-            .on_scroll_wheel(cx.listener(|t, e, w, cx| {
+            .on_scroll(cx.listener(|t, e, w, cx| {
                 if t.carried {
                     return;
                 }

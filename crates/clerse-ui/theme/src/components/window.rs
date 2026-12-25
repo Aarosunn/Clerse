@@ -448,6 +448,7 @@ pub fn window_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(px(0.), px(8.)),
         blur_radius: px(20.),
         spread_radius: px(-2.),
+        inset: false,
     }]
 }
 
@@ -457,6 +458,7 @@ pub fn body_shadow(k: f32) -> Vec<gpui::BoxShadow> {
         offset: gpui::point(px(0.), px(BODY_SHADOW_Y * k)),
         blur_radius: px(BODY_SHADOW_BLUR * k),
         spread_radius: px(0.),
+        inset: false,
     }]
 }
 
@@ -466,6 +468,7 @@ fn fold_shadow(k: f32) -> Vec<gpui::BoxShadow> {
         offset: gpui::point(px(0.), px(FOLD_SHADOW_Y * k)),
         blur_radius: px(FOLD_SHADOW_BLUR * k),
         spread_radius: px(0.),
+        inset: false,
     }]
 }
 
@@ -475,6 +478,7 @@ pub fn expanded_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(px(0.), px(18.)),
         blur_radius: px(60.),
         spread_radius: px(0.),
+        inset: false,
     }]
 }
 

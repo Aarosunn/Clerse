@@ -9,8 +9,8 @@ use clerse_genui::paint::{Ruler, paint};
 use clerse_theme::motion::breath;
 use clerse_theme::tokens::*;
 use gpui::{
-    AnyElement, App, AppContext, Application, Bounds, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, ScrollWheelEvent, SharedString,
+    AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions,
     canvas, div, px, size,
 };
@@ -221,7 +221,7 @@ impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.ruler.is_none() {
             self.ruler = Some(Ruler::new(window));
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         let view = window.viewport_size();
         let (vw, vh) = (f32::from(view.width), f32::from(view.height));
@@ -400,7 +400,7 @@ impl Render for Player {
                 }
                 cx.notify();
             }))
-            .on_scroll_wheel(cx.listener(move |p, e: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(move |p, e: &ScrollEvent, _, cx| {
                 let dy = f32::from(e.delta.pixel_delta(px(40.)).y);
                 let most = (p.motion.size.1 - view_h).max(0.);
                 let to = (p.scroll.to - dy).clamp(0., most);
@@ -459,7 +459,7 @@ fn main() {
         eprintln!("genui: no samples to play");
         std::process::exit(2);
     }
-    Application::new()
+    gpui_platform::application()
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);

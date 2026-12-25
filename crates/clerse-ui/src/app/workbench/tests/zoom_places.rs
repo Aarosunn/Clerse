@@ -39,7 +39,7 @@ const AT: Point<Pixels> = point(px(800.), px(500.));
 const MEAN_OF_ROUNDING_AT_REST: Point<f32> = point(0.125, 0.5);
 
 pub(super) fn with_fonts(cx: &mut TestAppContext) {
-    cx.use_text_system(gpui::Application::headless().text_system());
+    cx.use_text_system(gpui_platform::headless().text_system());
     cx.update(clerse_theme::fonts::register);
 }
 
@@ -80,7 +80,7 @@ fn rest(cx: &mut VisualTestContext) {
 }
 
 fn wheel(cx: &mut VisualTestContext, by: f32) {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: AT,
         delta: ScrollDelta::Pixels(point(px(0.), px(by))),
         modifiers: Modifiers::control(),

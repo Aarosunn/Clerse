@@ -48,7 +48,7 @@ impl Workbench {
             NoteEvent::Cancelled => t.finish_about_edit(AboutEnd::Cancel, w, cx),
             NoteEvent::Edited => t.kept.changed = true,
         });
-        window.focus(&editor.read(cx).focus);
+        window.focus(&editor.read(cx).focus.clone(), cx);
         self.about_edit = Some(AboutEdit {
             win,
             was: text,

@@ -79,7 +79,7 @@ pub fn image_view(
         move |area: Bounds<Pixels>, (), window: &mut Window, _| {
             let Some(natural) = natural else { return };
             let rem = window.rem_size();
-            window.paint_shadows(
+            window.paint_drop_shadows(
                 picture_bounds(area, natural, f32::from(rem) / 16.),
                 Corners::all(u(4.).to_pixels(rem)),
                 &[picture_shadow(rem)],
@@ -152,6 +152,7 @@ fn picture_shadow(rem: Pixels) -> BoxShadow {
         offset: point(px(0.), u(4.).to_pixels(rem)),
         blur_radius: u(14.).to_pixels(rem),
         spread_radius: px(0.),
+        inset: false,
     }
 }
 

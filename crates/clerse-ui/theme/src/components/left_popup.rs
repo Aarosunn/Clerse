@@ -82,7 +82,7 @@ pub fn left_popup(
                 size(f32::from(b.size.width), f32::from(b.size.height) - 2. * j),
             );
             let r = px(LEFT_POPUP_RADIUS * k);
-            window.paint_shadows(
+            window.paint_drop_shadows(
                 Bounds::new(
                     point(px(popup.origin.x), px(popup.origin.y)),
                     size(px(popup.size.width), px(popup.size.height)),
@@ -121,7 +121,7 @@ pub fn left_popup(
         .relative()
         .flex()
         .flex_col()
-        .flex_shrink()
+        .flex_shrink_1()
         .min_h_0()
         .overflow_hidden()
         .gap(u(LEFT_POPUP_GAP))
@@ -188,6 +188,7 @@ pub fn popup_shadow(k: f32) -> [BoxShadow; 1] {
         offset: point(px(-10. * k), px(12. * k)),
         blur_radius: px(18. * k),
         spread_radius: px(0.),
+        inset: false,
     }]
 }
 

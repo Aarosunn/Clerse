@@ -531,7 +531,7 @@ impl NoteEditor {
     }
 
     fn mouse_down(&mut self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(w);
+        self.focus.focus(w, cx);
         self.selecting = true;
         self.mouse_to(e.position, e.modifiers.shift, cx);
         cx.stop_propagation();
@@ -694,7 +694,7 @@ impl Render for NoteEditor {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .when(self.field.is_none(), |d| {
                 let (x, y) = PAGE_PAD;
-                d.flex_grow().flex_shrink_0().px(u(x)).py(u(y))
+                d.flex_grow_1().flex_shrink_0().px(u(x)).py(u(y))
             })
             .cursor_text()
             .child(NoteText(cx.entity()));

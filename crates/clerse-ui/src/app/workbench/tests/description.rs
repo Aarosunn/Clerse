@@ -129,7 +129,7 @@ fn enter_on_the_focused_row_opens_the_field(cx: &mut TestAppContext) {
     let focus = wb.read_with(cx, |t, cx| {
         t.windows[&1].read(cx).about_focus().expect("a row")
     });
-    cx.update(|w, _| w.focus(&focus));
+    cx.update(|w, _| w.focus(&focus, cx));
     cx.simulate_keystrokes("enter");
     assert!(editing(&wb, cx));
 }

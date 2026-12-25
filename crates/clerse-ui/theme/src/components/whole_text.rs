@@ -1,21 +1,14 @@
 use super::tab::META_SHRINK;
 use super::*;
 use gpui::{
-    App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement,
-    LayoutId, Pixels, SharedString, Style, TextAlign, TextRun, Window, WrappedLine, px, size,
+    App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels,
+    SharedString, Style, TextAlign, TextRun, Window, WrappedLine, px, size,
 };
 
 pub(super) struct WholeText {
     pub text: SharedString,
     pub size: f32,
     pub ink: Hsla,
-}
-
-impl IntoElement for WholeText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for WholeText {

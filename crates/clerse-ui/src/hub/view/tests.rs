@@ -224,7 +224,7 @@ fn the_sidebar_has_the_previews_measures(cx: &mut TestAppContext) {
 }
 
 fn wheel(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, by: f32) {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: at,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-by))),
         ..Default::default()

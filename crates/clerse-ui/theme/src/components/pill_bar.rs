@@ -91,7 +91,8 @@ impl Scrolls {
 
     fn geom(&self, bounds: Bounds<Pixels>, k: f32) -> Option<ScrollbarGeom> {
         let of = |size| self.length(size) / k;
-        let (visible, over) = (of(self.scroll.bounds().size), of(self.scroll.max_offset()));
+        let visible = of(self.scroll.bounds().size);
+        let over = self.along(self.scroll.max_offset()) / k;
         ScrollbarGeom::compute(of(bounds.size), visible, visible + over, self.offset(k))
     }
 
@@ -459,9 +460,9 @@ impl RenderOnce for Sideways {
         self.frame
             .id(self.id)
             .relative()
-            .on_scroll_wheel(move |e, window, cx| {
+            .on_scroll(move |e, window, cx| {
                 let by = e.delta.pixel_delta(window.line_height());
-                if by.x.abs() > by.y.abs() && scroll.max_offset().width > px(0.) {
+                if by.x.abs() > by.y.abs() && scroll.max_offset().x > px(0.) {
                     pill.stop_glide();
                     cx.stop_propagation();
                 }

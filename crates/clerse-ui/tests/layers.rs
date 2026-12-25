@@ -4,7 +4,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
-    Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent,
     SharedString, StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity,
     Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative, rems, size,
 };
@@ -103,7 +103,7 @@ impl Render for Tile {
             .track_focus(&self.focus)
             .on_action(cx.listener(|t, _: &Poke, _, _| t.pokes += 1))
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, _| t.moves.push(e.position)))
-            .on_scroll_wheel(cx.listener(move |t, _, _, _| {
+            .on_scroll(cx.listener(move |t, _, _, _| {
                 let _held = &of_layer;
                 t.wheels += 1;
             }))
@@ -524,7 +524,7 @@ fn moves_and_wheels_reach_a_moved_view_without_rendering_it(cx: &mut TestAppCont
     let at = cx.debug_bounds("a-button").unwrap().center() + point(px(60.), px(0.));
     cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
     assert_eq!(tiles[0].read_with(cx, |t, _| t.moves.clone()), [at - by]);
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), px(5.))),
         ..Default::default()
@@ -561,7 +561,7 @@ fn keys_and_text_reach_the_focused_view_wherever_it_moves(cx: &mut TestAppContex
     let (board, tiles, cx) = open(cx);
     cx.update(|window, cx| {
         let focus = tiles[1].read(cx).focus.clone();
-        window.focus(&focus);
+        window.focus(&focus, cx);
     });
     cx.run_until_parked();
     for round in 1..=3 {
@@ -589,7 +589,7 @@ fn a_layer_goes_when_its_view_is_rendered_again(cx: &mut TestAppContext) {
     };
     cx.update(|window, cx| {
         let focus = tiles[1].read(cx).focus.clone();
-        window.focus(&focus);
+        window.focus(&focus, cx);
     });
     cx.run_until_parked();
     let typed = renders(&tiles, cx)[1];
@@ -1402,7 +1402,7 @@ fn a_list_in_a_kept_element_stays_scrolled(cx: &mut TestAppContext) {
         };
         let position = middle(cx, "in the list") - point(px(0.), px(40.));
         assert_eq!(place(cx), px(0.));
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(point(px(0.), px(-25.))),
             ..Default::default()
@@ -1559,7 +1559,7 @@ impl Render for Sheet {
                 .h(rems(h))
         };
         (div().size_full().overflow_hidden().bg(gpui::white()))
-            .on_scroll_wheel(cx.listener(|t, _, _, _| t.wheels += 1))
+            .on_scroll(cx.listener(|t, _, _, _| t.wheels += 1))
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, _| t.moves.push(e.position)))
             .child("Some words")
             .child(
@@ -1742,7 +1742,7 @@ fn the_pointer_reaches_a_scaled_view_where_it_is_drawn(cx: &mut TestAppContext) 
     cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
     let told = sheet.read_with(cx, |s, _| s.moves[0]);
     assert!((told - button.center()).magnitude() < 0.01, "{told:?}");
-    let wheel = |modifiers: Modifiers| ScrollWheelEvent {
+    let wheel = |modifiers: Modifiers| ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), px(5.))),
         modifiers,

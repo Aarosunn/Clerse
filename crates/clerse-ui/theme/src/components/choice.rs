@@ -1,7 +1,7 @@
 use super::*;
 use crate::icons::Icon;
 use gpui::{
-    AnyElement, App, Corner, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
+    Anchor, AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
     SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
@@ -80,6 +80,7 @@ fn choice_shadow() -> Vec<gpui::BoxShadow> {
         offset: gpui::point(gpui::px(0.), gpui::px(14.)),
         blur_radius: gpui::px(36.),
         spread_radius: gpui::px(0.),
+        inset: false,
     }]
 }
 
@@ -149,7 +150,7 @@ impl RenderOnce for Choice {
             marker.child(
                 deferred(
                     anchored()
-                        .anchor(Corner::TopRight)
+                        .anchor(Anchor::TopRight)
                         .snap_to_window()
                         .child(menu),
                 )

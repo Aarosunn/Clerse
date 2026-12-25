@@ -114,6 +114,7 @@ impl RenderOnce for ChatSwitcher {
                 offset: gpui::point(gpui::px(0.), gpui::px(10.)),
                 blur_radius: gpui::px(30.),
                 spread_radius: gpui::px(0.),
+                inset: false,
             }])
             .child(
                 text_w(11., TEXT_HINT, WEIGHT_MEDIUM)

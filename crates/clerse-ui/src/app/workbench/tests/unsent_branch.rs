@@ -120,7 +120,7 @@ fn keys_and_another_workspace_come_back_to_it(cx: &mut TestAppContext) {
     click_window(cx, 1, On::Head);
     is_in(&wb, cx, 1, "the chat");
     wb.update_in(cx, |t, w, cx| {
-        w.focus(&t.focus);
+        w.focus(&t.focus, cx);
         t.adopt_focus(w, cx);
     });
     let mut seen = vec![];
@@ -134,7 +134,7 @@ fn keys_and_another_workspace_come_back_to_it(cx: &mut TestAppContext) {
     assert!(seen.contains(&3) && seen.contains(&4), "{seen:?}");
     click_window(cx, 3, On::Head);
     wb.update_in(cx, |t, w, cx| {
-        w.focus(&t.focus);
+        w.focus(&t.focus, cx);
         t.adopt_focus(w, cx);
     });
     cx.simulate_keystrokes("tab");

@@ -675,7 +675,7 @@ fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestApp
     let hand = cx.debug_bounds("in-hand").expect("the miniature");
     assert!(hand.contains(&to), "it is under the pointer");
     let before = state(cx);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: to,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
         modifiers: Modifiers::default(),

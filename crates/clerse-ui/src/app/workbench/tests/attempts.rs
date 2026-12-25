@@ -424,7 +424,7 @@ fn a_reply_that_goes_on_leaves_the_keys_in_the_open_editor(cx: &mut TestAppConte
     for reply in [false, true] {
         wb.update_in(cx, |t, w, cx| {
             let f = t.input.read(cx).focus.clone();
-            w.focus(&f);
+            w.focus(&f, cx);
             t.with_live(w, cx, |_| {});
         });
         let (w, i) = at(&wb, cx, if reply { 2 } else { 1 });
@@ -454,7 +454,7 @@ fn an_event_takes_the_keys_from_no_other_field(cx: &mut TestAppContext) {
     for mode in [Mode::Insert, Mode::Normal, Mode::Modal] {
         let field = cx.update(|w, cx| {
             let field = cx.focus_handle();
-            w.focus(&field);
+            w.focus(&field, cx);
             field
         });
         wb.update(cx, |t, _| t.live_mut().unwrap().model.mode = mode);
@@ -525,7 +525,7 @@ fn a_click_into_another_windows_box_types_there(cx: &mut TestAppContext) {
             l.model.select(Some(2));
             l.model.mode = Mode::Normal;
         });
-        w.focus(&t.focus);
+        w.focus(&t.focus, cx);
     });
     draw(cx);
     let (main, _) = at(&wb, cx, 2);
@@ -559,7 +559,7 @@ fn a_click_on_a_boxs_free_room_types_there(cx: &mut TestAppContext) {
             l.model.select(Some(2));
             l.model.mode = Mode::Normal;
         });
-        w.focus(&t.focus);
+        w.focus(&t.focus, cx);
     });
     draw(cx);
     let (main, _) = at(&wb, cx, 2);
@@ -673,7 +673,7 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
     assert!(sent(&wb, cx).is_empty(), "no canvas key ran");
     cx.update(|w, cx| {
         let input = wb.read(cx).input.clone();
-        w.focus(&input.read(cx).focus);
+        w.focus(&input.read(cx).focus, cx);
     });
     // gpui tells of the lost focus when the next frame draws.
     draw(cx);
@@ -682,7 +682,7 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
     assert!(editing(&wb, cx));
     cx.update(|w, cx| {
         let e = wb.read(cx).msg_edit.as_ref().unwrap().editor.clone();
-        w.focus(&e.read(cx).focus);
+        w.focus(&e.read(cx).focus, cx);
     });
     cx.simulate_keystrokes("backspace backspace backspace");
     click_on(cx, "edit-save");

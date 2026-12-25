@@ -508,6 +508,14 @@ fn background_color(prepared: PreparedBackground, background: Background, bounds
             let y_index = floor(relative_position.y / cell_size);
             color.a *= saturate((x_index + y_index) % 2.0);
         }
+        case 4u: {
+            // Dots. The soft edge goes all the way round: a quad per dot would cut it off at its box.
+            let spacing = background.gradient_angle_or_pattern_height;
+            let radius = background.colors[0].percentage / 2.0;
+            let from_corner = position - bounds.origin;
+            let from_dot = from_corner - spacing * round(from_corner / spacing);
+            color.a *= saturate(0.5 - (length(from_dot) - radius));
+        }
         default: {}
     }
 

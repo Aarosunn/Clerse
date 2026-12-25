@@ -309,13 +309,6 @@ struct FromFoot {
     child: AnyElement,
 }
 
-impl IntoElement for FromFoot {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui::Element for FromFoot {
     type RequestLayoutState = ();
     type PrepaintState = ();

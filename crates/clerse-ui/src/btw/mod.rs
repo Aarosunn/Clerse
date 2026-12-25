@@ -329,7 +329,7 @@ impl Workbench {
             (Some(p), BtwMode::Ask) if p.asked.is_none() => p.input.read(cx).focus.clone(),
             _ => self.focus.clone(),
         };
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     pub(crate) fn toggle_btw_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -412,7 +412,7 @@ impl Workbench {
         }
         self.drop_btw_panel(cx);
         self.btw.fixture = None;
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -440,7 +440,7 @@ impl Workbench {
         if let Some(p) = &mut self.btw.panel {
             p.asked = Some((node, q));
         }
-        window.focus(&self.focus);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -667,7 +667,7 @@ impl Workbench {
                         .debug_selector(|| "btw-box".into())
                         .cursor_text()
                         .on_mouse_down(gpui::MouseButton::Left, move |_, w, cx| {
-                            w.focus(&focus);
+                            w.focus(&focus, cx);
                             cx.stop_propagation();
                         })
                         .min_h(u(3. * 21. + 22.))

@@ -53,7 +53,7 @@ impl Render for Row {
         }
         div()
             .size_full()
-            .on_scroll_wheel(cx.listener(|t, _, _, _| t.wheels += 1))
+            .on_scroll(cx.listener(|t, _, _, _| t.wheels += 1))
             .child(
                 div().w(px(self.width)).h(px(200.)).child(
                     window_frame(false, "Not drawn")
@@ -99,7 +99,7 @@ fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
 
 fn wheel(cx: &mut VisualTestContext, dy: f32) {
     let at = bounds(cx, "agent-tab-row").center();
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
         modifiers: Modifiers::default(),

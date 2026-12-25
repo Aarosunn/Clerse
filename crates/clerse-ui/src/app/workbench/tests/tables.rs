@@ -118,7 +118,7 @@ fn a_table_of_many_columns_scrolls_sideways(cx: &mut TestAppContext) {
     assert!(before.right() > px(677.), "{before:?}");
     assert!(before.size.width > px(60.), "still wide enough to read");
     let mut wheel = |x: f32, y: f32| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: point(px(300.), px(20.)),
             delta: gpui::ScrollDelta::Pixels(point(px(x), px(y))),
             ..Default::default()
@@ -238,7 +238,7 @@ fn a_long_table_that_stands_is_not_laid_out_again(cx: &mut TestAppContext) {
     let was = row_at(cx);
     let scrolled = work(cx, |cx| {
         for _ in 0..10 {
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: over,
                 delta: gpui::ScrollDelta::Pixels(point(px(0.), px(60.))),
                 ..Default::default()

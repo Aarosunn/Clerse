@@ -62,8 +62,7 @@ impl Workbench {
                     t.flash = None;
                     cx.notify();
                 }
-            })
-            .ok();
+            });
         })
         .detach();
     }

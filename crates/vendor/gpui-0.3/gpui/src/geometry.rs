@@ -3416,6 +3416,15 @@ pub enum AbsoluteLength {
 }
 
 impl AbsoluteLength {
+    /// The room a border this wide takes in the layout. A width in pixels is drawn as wide at every
+    /// rem size, but takes room in proportion to it, so that a zoom moves nothing around it.
+    pub(crate) fn layout_room(&self) -> AbsoluteLength {
+        match self {
+            AbsoluteLength::Pixels(width) => rems(*width / crate::DEFAULT_REM_SIZE).into(),
+            in_rems => *in_rems,
+        }
+    }
+
     /// Checks if the absolute length is zero.
     pub fn is_zero(&self) -> bool {
         match self {

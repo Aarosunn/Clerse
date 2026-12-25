@@ -82,7 +82,7 @@ impl Workbench {
         let btw_open = self.btw.panel.is_some();
         self.expand(id, chrome::canvas_rect(w, h), cx);
         if btw_open && self.btw.panel.is_none() {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
     }
 

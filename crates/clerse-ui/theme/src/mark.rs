@@ -3,7 +3,7 @@
 
 use gpui::{
     App, Bounds, Hsla, IntoElement, Live, Path, PathBuilder, Pixels, Point, Rems, RenderOnce,
-    Styled, Triangles, Window, canvas, live, point, px,
+    Styled, Window, canvas, live, point, px,
 };
 
 use std::cell::RefCell;
@@ -630,7 +630,7 @@ impl RenderOnce for Mark {
         let size = self.size;
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| self.paint(bounds, &mut None, window),
+            move |bounds, _, window, _| self.paint(bounds, window),
         )
         .size(size)
         .flex_none()
@@ -660,7 +660,7 @@ impl Piece {
 
 const CUT_AT: f32 = 64.;
 
-fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
+fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path> {
     RESTING.with_borrow_mut(|kept| {
         let cut = || Some((piece, filled(piece.outlines(), CUT_AT, Point::default())?));
         let path = kept.path(|of| *of == piece, cut)?;
@@ -668,6 +668,7 @@ fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
     })
 }
 
+#[cfg(test)]
 fn bulges(outline: &[Pt]) -> bool {
     let n = outline.len();
     let turns = (0..n).map(|i| {
@@ -678,38 +679,7 @@ fn bulges(outline: &[Pt]) -> bool {
     least > -1e-6 || most < 1e-6
 }
 
-fn body(
-    outline: &[Pt],
-    k: f32,
-    c: Point<Pixels>,
-    cut: &mut Option<Triangles>,
-) -> Option<Path<Pixels>> {
-    let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
-    let points: Vec<_> = outline.iter().map(at).collect();
-    if let Some(path) = cut.as_ref().and_then(|cut| cut.fill(&points)) {
-        return Some(path);
-    }
-    *cut = Triangles::of(&points);
-    match cut {
-        Some(cut) => cut.fill(&points),
-        None => filled(&[outline], k, c),
-    }
-}
-
-fn pane(outline: &[Pt], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
-    if !bulges(outline) {
-        return filled(&[outline], k, c);
-    }
-    let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
-    let (first, rest) = outline.split_first()?;
-    let mut path = Path::new(at(first));
-    for p in rest {
-        path.line_to(at(p));
-    }
-    Some(path)
-}
-
-fn filled(outlines: &[&[Pt]], k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
+fn filled(outlines: &[&[Pt]], k: f32, c: Point<Pixels>) -> Option<Path> {
     let at = |p: &Pt| c + point(px(p[0] * k), px(p[1] * k));
     let mut b = PathBuilder::fill();
     for outline in outlines {
@@ -727,10 +697,9 @@ impl Mark {
     pub fn moving(self, pose: impl Fn(f64) -> (Option<MarkPose>, bool) + 'static) -> Live {
         let size = self.size;
         let start = Instant::now();
-        let cut = RefCell::new(None);
         live(move |bounds, window, _| {
             let (pose, moves) = pose(start.elapsed().as_secs_f64());
-            (self.clone().pose(pose)).paint(bounds, &mut cut.borrow_mut(), window);
+            (self.clone().pose(pose)).paint(bounds, window);
             if moves {
                 window.request_animation_frame();
             }
@@ -739,7 +708,7 @@ impl Mark {
         .flex_none()
     }
 
-    fn paint(&self, bounds: Bounds<Pixels>, cut: &mut Option<Triangles>, window: &mut Window) {
+    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
         let c = bounds.center();
         let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
@@ -767,7 +736,7 @@ impl Mark {
                 let mut colour = self.body;
                 colour.a *= p.body_alpha;
                 if colour.a > 0.
-                    && let Some(path) = body(&p.body, k, c, cut)
+                    && let Some(path) = filled(&[&p.body], k, c)
                 {
                     window.paint_path(path, colour);
                 }
@@ -775,7 +744,7 @@ impl Mark {
                     halo(outline, p.glow, window);
                 }
                 for outline in std::iter::once(&p.pane).chain(&p.panes) {
-                    if let Some(path) = pane(outline, k, c) {
+                    if let Some(path) = filled(&[outline], k, c) {
                         window.paint_path(path, self.pane);
                     }
                 }
@@ -833,7 +802,7 @@ mod tests {
     #[test]
     fn the_resting_mark_is_cut_once_for_all_sizes() {
         // gpui shows a path's corners no other way than as text.
-        let corners = |p: Path<Pixels>| -> Vec<f32> {
+        let corners = |p: Path| -> Vec<f32> {
             (p.corners())
                 .flat_map(|p| [p.x.into(), p.y.into()])
                 .collect()
@@ -854,35 +823,9 @@ mod tests {
 
     #[test]
     fn the_triangles_of_a_moving_body_fill_it_and_the_idle_ones_last() {
-        let c = point(px(823.), px(386.));
-        let area = |path: Path<Pixels>| -> f32 {
-            let corners: Vec<_> = path.corners().collect();
-            let twice = |&[a, b, c]: &[Point<Pixels>; 3]| {
-                let ([ab, ac], f) = ([b - a, c - a], |v: Pixels| f32::from(v));
-                f(ab.x) * f(ac.y) - f(ab.y) * f(ac.x)
-            };
-            let areas = corners.as_chunks().0.iter().map(|t| twice(t).abs());
-            areas.sum::<f32>() / 2.
-        };
-        let back = |t| back_pose(t, &WorkEnd::rest());
-        let poses: [(&dyn Fn(f32) -> MarkPose, f32); 4] = [
-            (&idle_pose, 10.),
-            (&|t| launch_pose(t, t), NEXT_SPIN + SPIN),
-            (&work_pose, 2.),
-            (&back, BACK_SECS),
-        ];
-        let cuts = poses.map(|(pose, secs)| {
-            let (mut cut, mut cuts) = (None, 0);
-            for t in (0..(secs * 60.) as usize).map(|i| i as f32 / 60.) {
-                let (outline, last) = (pose(t).body, cut.clone());
-                let filled = area(filled(&[&outline], 23., c).unwrap());
-                let kept = area(body(&outline, 23., c, &mut cut).unwrap());
-                assert!((kept - filled).abs() < 0.1, "at {t}: {kept}, not {filled}");
-                cuts += usize::from(cut != last);
-            }
-            cuts
-        });
-        assert!(cuts[0] < 10, "cut {} times in 600 frames", cuts[0]);
+        panic!(
+            "gpui 0.3 fills outlines on the GPU and cuts no triangles; what this checked is gone"
+        );
     }
 
     #[test]

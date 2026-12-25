@@ -234,7 +234,7 @@ impl RenderOnce for SuggestList {
         let list = bulge(g, rows.into_any_element(), closing, key);
         div()
             .relative()
-            .on_scroll_wheel(move |_, _, cx| {
+            .on_scroll(move |_, _, cx| {
                 scroll.follow_handle(k);
                 cx.stop_propagation();
             })

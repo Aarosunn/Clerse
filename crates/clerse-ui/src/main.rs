@@ -1,9 +1,10 @@
 use clerse_ui::app::Workbench;
 use clerse_ui::args::{self, Asked};
 use gpui::{
-    App, AppContext, Application, Bounds, Context, TitlebarOptions, Window, WindowBounds,
+    App, AppContext, Bounds, Context, Task, TitlebarOptions, Window, WindowBounds, WindowHandle,
     WindowOptions, px, size,
 };
+use std::fmt::Display;
 
 #[cfg(feature = "replay")]
 fn start_replay(tape: &str, speed: f32) -> std::io::Result<()> {
@@ -122,7 +123,7 @@ fn main() {
     {
         wrong(&format!("can't replay {tape:?}: {e}"));
     }
-    clerse_ui::app::gpu::with_fallback(Application::new)
+    clerse_ui::app::gpu::with_fallback(gpui_platform::application)
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
@@ -147,24 +148,24 @@ fn main() {
                 )),
                 ..Default::default()
             };
-            let opened = match fixture {
+            match fixture {
                 _ if menu.is_some() => {
                     let scene = menu.take().expect("checked");
-                    cx.open_window(options, |_, cx| {
+                    let opened = cx.open_window(options, |_, cx| {
                         cx.new(|_| clerse_ui::hub::view::MenuView::new(scene))
-                    })
-                    .map(|_| ())
+                    });
+                    or_quit(opened, cx);
                 }
                 _ if gallery_page.is_some() => {
                     let page = gallery_page.unwrap_or(0);
-                    cx.open_window(options, |_, cx| {
+                    let opened = cx.open_window(options, move |_, cx| {
                         cx.new(|_| clerse_theme::gallery::Gallery::new(page))
-                    })
-                    .map(|_| ())
+                    });
+                    or_quit(opened, cx);
                 }
                 _ if sides.is_some() => {
                     clerse_ui::app::bind_keys(cx);
-                    cx.open_window(options, |window, cx| {
+                    let opened = cx.open_window(options, move |window, cx| {
                         cx.new(|cx| {
                             use clerse_ui::fixtures;
                             if sides
@@ -188,12 +189,12 @@ fn main() {
                             wb.show_sides(sides.is_some_and(|n| n.ends_with("-full")));
                             wb
                         })
-                    })
-                    .map(|_| ())
+                    });
+                    or_quit(opened, cx);
                 }
                 Some(scene) => {
                     clerse_ui::app::bind_keys(cx);
-                    cx.open_window(options, |window, cx| {
+                    let opened = cx.open_window(options, move |window, cx| {
                         cx.new(|cx| {
                             let mut wb = Workbench::new(scene, window, cx);
                             if let Some(open) = opens {
@@ -204,24 +205,20 @@ fn main() {
                             }
                             wb
                         })
-                    })
-                    .map(|_| ())
+                    });
+                    or_quit(opened, cx);
                 }
                 None => {
                     clerse_ui::app::bind_keys(cx);
-                    cx.open_window(options, |window, cx| {
-                        // gpui 0.2.2 leaves out the title of `TitlebarOptions` on Wayland.
+                    let opened = cx.open_window(options, move |window, cx| {
+                        // gpui leaves out the title of `TitlebarOptions` on Wayland.
                         window.set_window_title("Clerse");
                         cx.new(|cx| clerse_ui::app::Workbench::live(start, window, cx))
-                    })
-                    .map(|_| ())
+                    });
+                    or_quit(opened, cx);
                 }
-            };
-            if let Err(e) = opened {
-                eprintln!("clerse: can't open a window: {e}");
-                cx.quit();
             }
-            cx.on_window_closed(|cx| {
+            cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
                 }
@@ -229,4 +226,18 @@ fn main() {
             .detach();
             cx.activate(true);
         });
+}
+
+fn or_quit<V: 'static, E: Display + 'static>(
+    opened: Task<Result<WindowHandle<V>, E>>,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx| {
+        if let Err(e) = opened.await {
+            clerse_ui::app::gpu::try_every_driver();
+            eprintln!("clerse: can't open a window: {e}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
 }

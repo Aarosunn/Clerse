@@ -360,7 +360,7 @@ impl Workbench {
                     Some(k) if k == key => None,
                     _ => Some(key),
                 };
-                window.focus(&self.focus);
+                window.focus(&self.focus, cx);
                 self.adopt_focus(window, cx);
                 cx.notify();
             }

@@ -2,7 +2,7 @@ use super::popover::{cover, panel_box, under_popup};
 use super::*;
 use crate::motion::{self, MENU_IN};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Corner, Element, ElementId, Global, GlobalElementId,
+    Anchor, AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Global, GlobalElementId,
     InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton, ParentElement,
     Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Style, Styled, TextLayout,
     Window, anchored, deferred, div, point, size,
@@ -51,13 +51,6 @@ fn boxes(layout: &TextLayout, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
         (right > left).then(|| Bounds::new(point(left, top), size(right - left, line)))
     };
     (0..=last).filter_map(row).collect()
-}
-
-impl IntoElement for LinksAt {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for LinksAt {
@@ -185,12 +178,12 @@ impl RenderOnce for LinkCard {
                     press(w, cx);
                 }
             })
-            .on_scroll_wheel(move |_, w, cx| wheel(w, cx));
+            .on_scroll(move |_, w, cx| wheel(w, cx));
         let gap = u(CARD_GAP).to_pixels(window.rem_size());
         let (corner, y) = if self.at.y > window.viewport_size().height / 2. {
-            (Corner::BottomLeft, self.at.y - gap)
+            (Anchor::BottomLeft, self.at.y - gap)
         } else {
-            (Corner::TopLeft, self.at.y + gap)
+            (Anchor::TopLeft, self.at.y + gap)
         };
         let panel = motion::play(link_panel(self.panel), "link-in", MENU_IN, |d, t| {
             d.opacity(t)

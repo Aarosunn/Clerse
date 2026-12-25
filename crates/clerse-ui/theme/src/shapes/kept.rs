@@ -1,9 +1,9 @@
-use gpui::{Path, Pixels};
+use gpui::Path;
 
 const MOST: usize = 32;
 
 pub(crate) struct Kept<K> {
-    made: Vec<(K, Path<Pixels>)>,
+    made: Vec<(K, Path)>,
 }
 
 impl<K> Kept<K> {
@@ -19,8 +19,8 @@ impl<K> Kept<K> {
     pub(crate) fn path(
         &mut self,
         is: impl Fn(&K) -> bool,
-        make: impl FnOnce() -> Option<(K, Path<Pixels>)>,
-    ) -> Option<&Path<Pixels>> {
+        make: impl FnOnce() -> Option<(K, Path)>,
+    ) -> Option<&Path> {
         let i = match self.made.iter().position(|(k, _)| is(k)) {
             Some(i) => i,
             None => {
@@ -41,7 +41,7 @@ mod tests {
     use super::*;
     use gpui::{PathBuilder, point, px};
 
-    fn triangle(side: f32) -> Option<Path<Pixels>> {
+    fn triangle(side: f32) -> Option<Path> {
         let mut b = PathBuilder::fill();
         b.move_to(point(px(0.), px(0.)));
         b.line_to(point(px(side), px(0.)));
