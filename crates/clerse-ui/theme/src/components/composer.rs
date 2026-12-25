@@ -431,16 +431,24 @@ fn queue_tray(lines: Vec<SharedString>, stays: bool, on: &Option<HitHandler>) ->
         .flex()
         .flex_col()
         .gap(u(2.))
-        .children(lines.into_iter().take(QUEUE_LINES).map(|l| {
-            text(TYPE_BODY, TEXT_PROSE)
-                .line_height(gpui::relative(1.45))
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(l)
-        }))
+        .children(
+            lines
+                .into_iter()
+                .take(QUEUE_LINES)
+                .enumerate()
+                .map(|(i, l)| {
+                    text(TYPE_BODY, TEXT_PROSE)
+                        .debug_selector(move || format!("queue-row-{i}"))
+                        .line_height(gpui::relative(1.45))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(l)
+                }),
+        )
         .children((more > 0).then(|| {
             motion::play(
                 mono(TYPE_META, TEXT_PLACEHOLDER)
+                    .debug_selector(|| "queue-more".into())
                     .relative()
                     .child(format!("+{more} more")),
                 ("queue-more", more),
