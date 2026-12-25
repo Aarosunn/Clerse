@@ -41,6 +41,7 @@ fn events_with_whole_addresses<'a>(
     parser: Parser<'a>,
 ) -> impl Iterator<Item = (Event<'a>, Range<usize>)> {
     let mut starts_in_address = vec![];
+    let mut text_from = 0;
     parser.into_offset_iter().map(move |(ev, range)| {
         let mark_len = match ev {
             Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => 1,
@@ -48,21 +49,31 @@ fn events_with_whole_addresses<'a>(
             Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) => {
                 fence_len(&source[range.clone()], '~').min(2)
             }
-            _ => return (ev, range),
+            Event::Text(_) => return (ev, range),
+            Event::Start(_) => {
+                text_from = range.start;
+                return (ev, range);
+            }
+            _ => {
+                text_from = range.end;
+                return (ev, range);
+            }
         };
         let (is_text, mark) = if let Event::Start(_) = ev {
-            let word = source[..range.start].rsplit(char::is_whitespace).next();
-            let is_text = word.is_some_and(ends_in_address);
+            let mark = range.start..range.start + mark_len;
+            let c = char::from(source.as_bytes()[mark.start]);
+            let is_text = is_mark_in_address(&source[text_from..mark.start], c);
             starts_in_address.push(is_text);
-            (is_text, range.start..range.start + mark_len)
+            (is_text, mark)
         } else {
             let is_text = starts_in_address.pop() == Some(true);
             (is_text, range.end - mark_len..range.end)
         };
-        match is_text {
-            true => (Event::Text(source[mark.clone()].into()), mark),
-            false => (ev, range),
+        if is_text {
+            return (Event::Text(source[mark.clone()].into()), mark);
         }
+        text_from = mark.end;
+        (ev, range)
     })
 }
 
@@ -84,7 +95,7 @@ fn next_address_and_punctuation(text: &str) -> Option<Range<usize>> {
                 '{' => open.push('}'),
                 ')' | ']' | '}' => return open.pop() != Some(c),
                 '<' | '>' | '"' | '`' | '|' => return true,
-                _ => return c.is_whitespace() || c.is_control(),
+                _ => return c.is_whitespace() || c.is_control() || is_typographic(c),
             }
             false
         });
@@ -92,8 +103,23 @@ fn next_address_and_punctuation(text: &str) -> Option<Range<usize>> {
     })
 }
 
-fn ends_in_address(word: &str) -> bool {
-    let mut rest = word;
+fn is_typographic(c: char) -> bool {
+    let is_dash_or_quote = matches!(c, '\u{ab}' | '\u{bb}' | '\u{2010}'..='\u{2027}');
+    let is_east_asian = matches!(c,
+        '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}' | '\u{3014}'..='\u{301f}'
+        | '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}'
+        | '\u{ff5b}'..='\u{ff64}');
+    is_dash_or_quote || is_east_asian
+}
+
+fn is_mark_in_address(before: &str, mark: char) -> bool {
+    let is_in_a_name = mark == '_';
+    let begins_a_path_part = before.trim_end_matches(mark).ends_with('/');
+    (is_in_a_name || begins_a_path_part) && ends_in_address(before)
+}
+
+fn ends_in_address(text: &str) -> bool {
+    let mut rest = text;
     while let Some(address) = next_address_and_punctuation(rest) {
         rest = &rest[address.end..];
         if rest.is_empty() {
@@ -104,7 +130,7 @@ fn ends_in_address(word: &str) -> bool {
 }
 
 fn without_punctuation(address: &str) -> &str {
-    address.trim_end_matches(|c: char| !c.is_alphanumeric() && !"/#=&-_+%$@)]}".contains(c))
+    address.trim_end_matches(|c| ".,:;!?'*~^\\([{".contains(c))
 }
 
 fn link_addresses(runs: &mut Vec<Inline>) {
@@ -697,6 +723,7 @@ fn close_inline(p: &str) -> String {
     let mut stack: Vec<(char, usize)> = vec![];
     let mut code: Option<usize> = None;
     let mut cut = n;
+    let mut text_from = 0;
     let mut i = 0;
     while i < n {
         let c = cs[i];
@@ -751,17 +778,18 @@ fn close_inline(p: &str) -> String {
                     if stack.last() == Some(&(c, *w)) {
                         stack.pop();
                         closed_any = true;
+                        text_from = j;
                     }
                 }
             }
             if !closed_any {
-                let word = cs[..i].rsplit(|c| c.is_whitespace()).next();
                 let address_takes_next_closing_mark =
-                    can_open && ends_in_address(&String::from_iter(word.unwrap_or_default()));
+                    can_open && is_mark_in_address(&String::from_iter(&cs[text_from..i]), c);
                 if address_takes_next_closing_mark {
                     stack.retain(|s| s.0 != c);
                 } else if can_open {
                     stack.extend(widths.iter().map(|w| (c, *w)));
+                    text_from = j;
                 } else if at_end && (!can_close || stack.last().is_some_and(|s| s.0 == c)) {
                     cut = i;
                 }
