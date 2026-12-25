@@ -108,7 +108,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 Size S: up to two hours. Size M: one long sitting. Best value first. Before you start:
 - Check that the fault is still there: write the failing test first. If it does not fail, say so and drop the job.
 - Use only the fake CLIs. No real quota, no real login. Never loosen a test or raise a limit, also not the one on comment lines.
-- One branch for each job. The proof below comes on top of `just check`.
+- One branch for each job. Run its proof below, and clippy and fmt for the crates you changed. No `just check`: see "Testing" in `CLAUDE.md`.
 - Jobs marked *protocol* change what app and daemon say to each other: type, test, `docs/spec/PROTOCOL.md`, then the owner reads it before the merge. Run these one after another (17, 18, 19, 33).
 - "Apart from" names the jobs that touch the same files. Do not run them at the same time. No such line: the job stands alone.
 
