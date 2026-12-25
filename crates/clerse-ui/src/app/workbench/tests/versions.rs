@@ -680,6 +680,7 @@ fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestApp
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-60.))),
         modifiers: Modifiers::default(),
         touch_phase: gpui::TouchPhase::Moved,
+        source: Default::default(),
     });
     cx.run_until_parked();
     let after = state(cx);

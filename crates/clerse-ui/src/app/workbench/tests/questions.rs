@@ -24,14 +24,15 @@ fn given(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
     wb.read_with(cx, |t, _| t.live_ref().unwrap().model.question_index())
 }
 
-fn press_key(cx: &mut VisualTestContext, key: &str, held: bool) {
+fn press_key(cx: &mut VisualTestContext, key: &'static str, held: bool) {
     let mut keystroke = gpui::Keystroke::parse(key).unwrap();
     if key.len() == 1 {
-        keystroke.key_char = Some(key.into());
+        keystroke.key_char = Some(key.to_owned().into());
     }
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke,
         is_held: held,
+        prefer_character_input: false,
     });
     draw(cx);
 }

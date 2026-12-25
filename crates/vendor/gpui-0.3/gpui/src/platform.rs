@@ -1941,6 +1941,12 @@ pub trait PlatformAtlas {
     fn contains(&self, _key: &AtlasKey) -> bool {
         false
     }
+
+    /// The pictures of glyphs, each with what it was made for.
+    #[cfg(any(test, feature = "test-support"))]
+    fn glyphs(&self) -> FxHashMap<TileId, (RenderGlyphParams, AtlasTile)> {
+        FxHashMap::default()
+    }
 }
 
 #[doc(hidden)]
@@ -2161,6 +2167,16 @@ impl PlatformAtlas for HeadlessAtlas {
     fn contains(&self, key: &AtlasKey) -> bool {
         self.state.lock().contains(key)
     }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn glyphs(&self) -> FxHashMap<TileId, (RenderGlyphParams, AtlasTile)> {
+        let state = self.state.lock();
+        let glyphs = state.tiles_by_key.iter().filter_map(|(key, tile)| match key {
+            AtlasKey::Glyph(params) => Some((tile.tile_id, (params.clone(), *tile))),
+            _ => None,
+        });
+        glyphs.collect()
+    }
 }
 
 #[doc(hidden)]
@@ -2240,7 +2256,7 @@ pub enum AtlasTextureKind {
     Subpixel = 2,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(C)]
 #[expect(missing_docs)]
 pub struct TileId(pub u32);

@@ -709,6 +709,7 @@ fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppConte
             delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: Default::default(),
         });
         cx.run_until_parked();
     };

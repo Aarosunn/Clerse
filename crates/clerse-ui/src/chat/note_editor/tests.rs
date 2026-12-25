@@ -192,7 +192,7 @@ fn a_caret_move_mid_composition_commits_the_preedit(cx: &mut TestAppContext) {
 fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     let (e, cx) = drawn("hi", cx);
     cx.update(|w, _| w.activate_window());
-    e.update_in(cx, |e, w, _| e.focus.focus(w));
+    e.update_in(cx, |e, w, cx| e.focus.focus(w, cx));
     cx.run_until_parked();
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();
@@ -209,7 +209,7 @@ fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     e.update_in(cx, |e, w, cx| {
         e.replace_and_mark_text_in_range(None, "ka", None, w, cx);
     });
-    cx.update(|w, _| w.blur());
+    cx.update(|w, cx| w.blur(cx));
     cx.run_until_parked();
     assert_eq!(*events.borrow(), ["edited", "blurred"]);
     e.read_with(cx, |e, _| {
@@ -324,7 +324,7 @@ fn a_paste_keeps_newlines_and_without_text_asks_for_an_image(cx: &mut TestAppCon
         vec!["/w/a.txt".into()].into(),
     ))];
     entries.extend(name.clone().into_entries());
-    cx.write_to_clipboard(ClipboardItem::from(entries));
+    cx.write_to_clipboard(ClipboardItem { entries });
     let said = heard(&e, cx, |e, w, cx| e.paste(&Paste, w, cx));
     assert_eq!(said, ["files"]);
     e.read_with(cx, |e, _| assert_eq!(e.text(), "a\nb\nc"));
@@ -361,7 +361,7 @@ fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
     });
     cx.update(|w, _| w.activate_window());
     let e = page.read_with(cx, |p, _| p.editor.clone());
-    e.update_in(cx, |e, w, _| e.focus.focus(w));
+    e.update_in(cx, |e, w, cx| e.focus.focus(w, cx));
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
     e.update_in(cx, |e, w, cx| {

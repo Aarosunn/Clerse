@@ -1109,6 +1109,22 @@ impl Frame {
         self.debug_bounds_records.push((selector, bounds));
     }
 
+    /// What shows a pointing hand, with its debug selector if it has one, and where it can be pressed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pressables(&self) -> Vec<(String, Bounds<Pixels>)> {
+        (self.cursor_styles.iter())
+            .filter(|request| request.style == CursorStyle::PointingHand)
+            .filter_map(|request| {
+                let hitbox = (self.hitboxes.iter()).find(|h| Some(h.id) == request.hitbox_id)?;
+                let mut named = self.debug_bounds.iter();
+                let name = named.find(|(_, bounds)| **bounds == hitbox.bounds);
+                let name = name.map(|(name, _)| name.clone()).unwrap_or_default();
+                Some((name, hitbox.bounds.intersect(&hitbox.content_mask.bounds)))
+            })
+            .filter(|(_, at)| !at.is_empty())
+            .collect()
+    }
+
     pub(crate) fn new(dispatch_tree: DispatchTree) -> Self {
         Frame {
             focus: None,
@@ -1524,7 +1540,7 @@ pub struct Window {
     pub(crate) display_observers: SingleSubscriberSet<AnyObserver>,
     is_resizable: bool,
     is_minimizable: bool,
-    sprite_atlas: Arc<dyn PlatformAtlas>,
+    pub(crate) sprite_atlas: Arc<dyn PlatformAtlas>,
     image_atlas_cache: WindowImageAtlasCache,
     last_atlas_scale_factor: f32,
     text_system: Rc<WindowTextSystem>,
@@ -3931,6 +3947,20 @@ impl Window {
     /// moves: rounded they would shake, each by itself, whenever they are laid out at a new size.
     pub(crate) fn between_pixels(&self) -> bool {
         self.glyph_zoom != 1.
+    }
+
+    /// How many element states the window holds.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn element_states(&self) -> usize {
+        self.rendered_frame.element_states.len()
+    }
+
+    /// Runs what waits for the next frame.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn run_next_frame_callbacks(&mut self, cx: &mut App) {
+        for callback in self.next_frame_callbacks.take() {
+            callback(self, cx);
+        }
     }
 
     /// What drawing this window has cost since it opened.

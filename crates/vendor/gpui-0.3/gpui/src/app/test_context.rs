@@ -1,4 +1,5 @@
 use crate::{
+    FontId, GlyphId, MonochromeSprite, SUBPIXEL_VARIANTS_X, point,
     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
     BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, Decorations, DisplayId,
     DrawPhase, Drawable, Element, Empty, EntityId, EventEmitter, ForegroundExecutor, Global,
@@ -27,6 +28,54 @@ pub(crate) fn test_window(app: &AppCell, window: AnyWindowHandle) -> TestWindow 
         .as_test()
         .expect("window is not a TestWindow")
         .clone()
+}
+
+/// A glyph on screen, in device pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnGlyph {
+    /// Its font and its number there.
+    pub glyph: (FontId, GlyphId),
+    /// Where the line of text has it: on the baseline.
+    pub at: Point<f32>,
+    /// Its font size.
+    pub size: f32,
+    /// Nothing cuts it.
+    pub whole: bool,
+    /// How much of its picture reaches the screen: 1 as large as it was made, 0 if it falls between
+    /// the pixels.
+    pub seen: f32,
+}
+
+/// How much of the picture with these `shades` (rows of `size.width`) shows when it is drawn at `at`:
+/// what `vs_mono_sprite` and `sprite_shade` in `gpui_renderer_wgpu/src/shaders.wgsl` do, in Rust.
+fn seen_of(size: Size<usize>, shades: &[u8], at: Bounds<f32>) -> f32 {
+    let filled = Bounds::centered_at(at.center(), at.size.map(|v| v.max(1.)));
+    // For each pixel whose middle is in the picture: the rows or columns it takes, and how much of them.
+    let taken = |from: f32, long: f32, of: usize| {
+        let shrunk = of as f32 / long;
+        let half = shrunk.max(1.) / 2.;
+        let apart = (shrunk - 1.).max(0.) / 2.;
+        let middles = (from - 0.5).ceil() as i32..(from + long - 0.5).ceil() as i32;
+        middles.map(move |pixel| {
+            let v = (pixel as f32 + 0.5 - from) * shrunk;
+            let v = v.min(of as f32 - half).max(half) - 0.5;
+            [v - apart, v + apart].map(|v| {
+                let v = v.clamp(0., (of - 1) as f32);
+                (v as usize, (v as usize + 1).min(of - 1), v.fract())
+            })
+        })
+    };
+    let mut drawn = 0.;
+    for (top, bottom, down) in taken(filled.origin.y, filled.size.height, size.height).flatten() {
+        for (left, right, across) in taken(filled.origin.x, filled.size.width, size.width).flatten() {
+            let shade = |x: usize, y: usize| shades[y * size.width + x] as f32 / 4.;
+            let row = |y| shade(left, y) * (1. - across) + shade(right, y) * across;
+            drawn += row(top) * (1. - down) + row(bottom) * down;
+        }
+    }
+    let all: f32 = shades.iter().map(|shade| *shade as f32).sum();
+    let per_pixel = (size.width * size.height) as f32 / (filled.size.width * filled.size.height);
+    drawn * per_pixel / all.max(1.)
 }
 
 /// A TestAppContext is provided to tests created with `#[gpui::test]`, it provides
@@ -394,6 +443,13 @@ impl TestAppContext {
     /// returns the TextSystem
     pub fn text_system(&self) -> &Arc<TextSystem> {
         &self.text_system
+    }
+
+    /// Text is shaped and pictured by `text_system` in the windows opened from here on. A test has
+    /// one without pictures, in which all letters are as wide.
+    pub fn use_text_system(&mut self, text_system: Arc<TextSystem>) {
+        self.app.borrow_mut().text_system = text_system.clone();
+        self.text_system = text_system;
     }
 
     /// Simulates writing to the platform clipboard
@@ -1064,6 +1120,64 @@ impl VisualTestContext {
         self.update(|window, _| window.rendered_frame.debug_bounds.get(selector).copied())
     }
 
+    /// Simulates a desktop scale of `scale_factor`; a test window begins with 2.
+    pub fn simulate_scale(&self, scale_factor: f32) {
+        self.simulate_scale_factor_change(scale_factor)
+    }
+
+    /// What the platform does once per screen refresh: a sixtieth of a second later it runs what
+    /// waits for the next frame, and draws if that changed something.
+    pub fn next_frame(&mut self) {
+        self.background_executor
+            .advance_clock(Duration::from_micros(16_667));
+        self.frame_now();
+    }
+
+    /// [`Self::next_frame`] with no time gone by, so no timer ends and no animation moves on: for
+    /// tests that count what one frame costs.
+    pub fn frame_now(&mut self) {
+        self.update(|window, cx| window.run_next_frame_callbacks(cx));
+        self.background_executor.run_until_parked();
+    }
+
+    /// Everything on screen that shows a pointing hand: its debug selector, or "", and its bounds.
+    pub fn pressables(&mut self) -> Vec<(String, Bounds<Pixels>)> {
+        self.update(|window, _| window.rendered_frame.pressables())
+    }
+
+    /// Every primitive on screen in drawing order, one per line. Two windows that look the same
+    /// give the same list.
+    pub fn scene(&mut self) -> Vec<String> {
+        self.update(|window, _| window.rendered_frame.scene.describe())
+    }
+
+    /// Every glyph on screen, in no order.
+    pub fn glyphs(&mut self) -> Vec<DrawnGlyph> {
+        self.update(|window, _| {
+            let pictures = window.sprite_atlas.glyphs();
+            let sprites = &window.rendered_frame.scene.monochrome_sprites;
+            let glyph = |sprite: &MonochromeSprite| {
+                let (made_for, tile) = pictures.get(&sprite.tile.tile_id)?;
+                let picture = window.text_system().raster_bounds(made_for).ok()?;
+                let scale = sprite.bounds.size.height.0 / tile.bounds.size.height.0 as f32;
+                let past = made_for.subpixel_variant.x as f32 / SUBPIXEL_VARIANTS_X as f32;
+                let corner = picture.origin.map(|v| v.0 as f32) - point(past, 0.);
+                let at = sprite.bounds.origin.map(|v| v.0);
+                let shades = (window.text_system()).rasterize_glyph_with_bounds(made_for, picture);
+                let (size, shades) = shades.ok()?;
+                let size = size.map(|v| v.0 as usize);
+                Some(DrawnGlyph {
+                    glyph: (made_for.font_id, made_for.glyph_id),
+                    at: at - corner.map(|v| v * scale),
+                    size: made_for.font_size.0 * made_for.scale_factor * scale,
+                    whole: (sprite.bounds).is_contained_within(&sprite.content_mask.bounds),
+                    seen: seen_of(size, &shades, sprite.bounds.map(|v| v.0)),
+                })
+            };
+            sprites.iter().filter_map(glyph).collect()
+        })
+    }
+
     /// Simulates a screen reader connecting to this window.
     pub fn simulate_accessibility_activation(&mut self) {
         self.test_window(self.window)
@@ -1108,6 +1222,24 @@ impl VisualTestContext {
         self.test_window(self.window)
             .simulate_input(event.to_platform_input());
         self.background_executor.run_until_parked();
+    }
+
+    /// Events that all come before the next frame.
+    pub fn simulate_events<E: InputEvent>(&mut self, events: impl IntoIterator<Item = E>) {
+        self.update(|window, cx| {
+            for event in events {
+                window.dispatch_event(event.to_platform_input(), cx);
+            }
+        });
+        self.background_executor.run_until_parked();
+    }
+
+    /// The cursor the last frame shows where the pointer is.
+    pub fn cursor_style(&mut self) -> crate::CursorStyle {
+        self.update(|window, _| {
+            let style = window.rendered_frame.cursor_style(window);
+            style.unwrap_or_default()
+        })
     }
 
     /// Simulates the user blurring the window.

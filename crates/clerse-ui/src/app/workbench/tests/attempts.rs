@@ -673,7 +673,7 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
     assert!(sent(&wb, cx).is_empty(), "no canvas key ran");
     cx.update(|w, cx| {
         let input = wb.read(cx).input.clone();
-        w.focus(&input.read(cx).focus, cx);
+        w.focus(&input.read(cx).focus.clone(), cx);
     });
     // gpui tells of the lost focus when the next frame draws.
     draw(cx);
@@ -682,7 +682,7 @@ fn the_bubble_editor_keeps_its_keys_survives_a_blur_and_saves_only_a_change(
     assert!(editing(&wb, cx));
     cx.update(|w, cx| {
         let e = wb.read(cx).msg_edit.as_ref().unwrap().editor.clone();
-        w.focus(&e.read(cx).focus, cx);
+        w.focus(&e.read(cx).focus.clone(), cx);
     });
     cx.simulate_keystrokes("backspace backspace backspace");
     click_on(cx, "edit-save");

@@ -145,7 +145,7 @@ impl Render for Tile {
                         bounds.size.width *= dial.turn.get();
                         let hand = fill(bounds, gpui::black());
                         match dial.as_text.get() {
-                            true => window.paint_layer(bounds, |w| w.paint_quad(hand)),
+                            true => window.paint_layer(|w| w.paint_quad(hand)),
                             false => window.paint_quad(hand),
                         }
                         if dial.spins.get() {

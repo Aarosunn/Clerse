@@ -100,6 +100,66 @@ impl Scene {
         }
     }
 
+    /// Every primitive in drawing order, with positions rounded to a hundredth of a pixel.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn describe(&self) -> Vec<String> {
+        fn at(bounds: &Bounds<ScaledPixels>) -> String {
+            let round = |v: ScaledPixels| (v.0 * 100.).round() / 100. + 0.;
+            format!(
+                "{} {} {}x{}",
+                round(bounds.origin.x),
+                round(bounds.origin.y),
+                round(bounds.size.width),
+                round(bounds.size.height)
+            )
+        }
+        // The visible part tells two masks apart where it matters.
+        let line = |primitive: Primitive, look: String| {
+            let bounds = primitive.bounds();
+            let visible = bounds.intersect(&primitive.content_mask().bounds);
+            format!("{} seen {} {look}", at(bounds), at(&visible))
+        };
+        let mut lines = Vec::new();
+        for p in &self.shadows {
+            let look = format!("shadow {} {:?} {:?}", p.order, p.blur_radius, p.color);
+            lines.push((p.order, 0, line(p.clone().into(), look)));
+        }
+        for p in &self.quads {
+            let look = format!(
+                "quad {} {:?} {:?} {:?} {:?} {:?}",
+                p.order,
+                p.background,
+                p.border_color,
+                p.border_widths,
+                p.border_style,
+                p.corner_radii
+            );
+            lines.push((p.order, 1, line(p.clone().into(), look)));
+        }
+        for p in &self.paths {
+            let look = format!("path {} {:?} {:?}", p.order, p.paint.color, p.tiles);
+            lines.push((p.order, 2, line(p.clone().into(), look)));
+        }
+        for p in &self.underlines {
+            let look = format!("underline {} {:?} {:?}", p.order, p.color, p.thickness);
+            lines.push((p.order, 3, line(p.clone().into(), look)));
+        }
+        for p in &self.monochrome_sprites {
+            let look = format!("sprite {} {:?} {:?}", p.order, p.color, p.tile.tile_id);
+            lines.push((p.order, 4, line(p.clone().into(), look)));
+        }
+        for p in &self.subpixel_sprites {
+            let look = format!("sprite {} {:?} {:?}", p.order, p.color, p.tile.tile_id);
+            lines.push((p.order, 4, line((*p).into(), look)));
+        }
+        for p in &self.polychrome_sprites {
+            let look = format!("image {} {} {:?}", p.order, p.opacity, p.tile.tile_id);
+            lines.push((p.order, 5, line(p.clone().into(), look)));
+        }
+        lines.sort();
+        lines.into_iter().map(|(.., line)| line).collect()
+    }
+
     /// How long the window may wait between presents of this scene while only
     /// its animations need a frame: `None` when nothing in it animates, and
     /// zero when an animation wants every frame.

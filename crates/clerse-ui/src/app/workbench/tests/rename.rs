@@ -171,7 +171,7 @@ fn losing_focus_saves_the_name(cx: &mut TestAppContext) {
         wb.read_with(cx, |t, _| t.renaming.is_some()),
         "activating the window keeps the field"
     );
-    wb.update_in(cx, |t, w, _| w.focus(&t.focus, cx));
+    wb.update_in(cx, |t, w, cx| w.focus(&t.focus, cx));
     draw(cx);
     assert!(wb.read_with(cx, |t, _| t.renaming.is_none()));
     assert_eq!(saved_title(&wb, cx, id), "Blurred");

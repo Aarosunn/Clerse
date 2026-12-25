@@ -742,7 +742,7 @@ fn a_click_anywhere_in_the_btw_box_types_there(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("B");
     settle_popup(cx);
     for i in 0..3 {
-        wb.update_in(cx, |t, w, _| w.focus(&t.focus, cx));
+        wb.update_in(cx, |t, w, cx| w.focus(&t.focus, cx));
         redraw(cx);
         assert!(!wb.update_in(cx, |t, w, cx| t.btw_focused(w, cx)));
         let at = cx.debug_bounds("btw-box").expect("the box");

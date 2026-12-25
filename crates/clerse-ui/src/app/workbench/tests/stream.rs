@@ -353,7 +353,7 @@ fn a_window_that_is_behind_catches_up_in_a_few_derives(cx: &mut TestAppContext) 
         })
     });
     cx.run_until_parked();
-    assert!(cx.executor().block(pumped), "the window is still there");
+    assert!(cx.foreground_executor().block_test(pumped), "the window is still there");
     wb.read_with(cx, |t, _| {
         let derives = t.live_ref().unwrap().derives - before;
         assert!(derives <= 8, "{derives} derives for 1000 messages");

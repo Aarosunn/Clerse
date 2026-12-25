@@ -85,6 +85,7 @@ fn wheel(cx: &mut VisualTestContext, by: f32) {
         delta: ScrollDelta::Pixels(point(px(0.), px(by))),
         modifiers: Modifiers::control(),
         touch_phase: TouchPhase::Moved,
+        source: Default::default(),
     });
 }
 

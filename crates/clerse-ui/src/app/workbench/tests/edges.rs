@@ -123,7 +123,7 @@ fn sweep(
             t.windows[&id].update(cx, |w, cx| {
                 w.follow_tail = false;
                 let half = w.scroll.max_offset() / 2.;
-                let at = point(-half.width + px(by), -half.height + px(by));
+                let at = point(-half.x + px(by), -half.y + px(by));
                 w.scroll.set_offset(at);
                 cx.notify();
             });

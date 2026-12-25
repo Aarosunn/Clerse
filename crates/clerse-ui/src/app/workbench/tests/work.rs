@@ -162,6 +162,7 @@ fn scroll(
         delta: ScrollDelta::Pixels(point(px(0.), px(by))),
         modifiers: Modifiers::default(),
         touch_phase: TouchPhase::Moved,
+        source: Default::default(),
     });
     wb.read_with(cx, |t, cx| t.windows[&id].read(cx).scroll.offset().y)
 }

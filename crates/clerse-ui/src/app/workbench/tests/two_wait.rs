@@ -120,6 +120,7 @@ fn a_key_goes_to_the_oldest_card_and_only_the_next_one_answers_it(cx: &mut TestA
     let held = gpui::KeyDownEvent {
         keystroke: gpui::Keystroke::parse("y").unwrap(),
         is_held: true,
+        prefer_character_input: false,
     };
     cx.simulate_event(held);
     assert_eq!(responses(&sent(&wb, cx)), []);
