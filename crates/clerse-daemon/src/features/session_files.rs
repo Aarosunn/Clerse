@@ -194,9 +194,10 @@ impl Rows {
             Some("custom-title") => replace(&mut self.custom_title, &row["customTitle"]),
             Some("ai-title") => replace(&mut self.ai_title, &row["aiTitle"]),
             Some("user") if row["isMeta"] != true && row["isCompactSummary"] != true => {
-                if let Some(typed) = typed_message(&row["message"]["content"]) {
-                    self.add_typed(typed);
-                }
+                self.add_typed(&row["message"]["content"]);
+            }
+            Some("attachment") if is_typed_into_reply(&row["attachment"]) => {
+                self.add_typed(&row["attachment"]["prompt"]);
             }
             Some("assistant") if !self.in_reply => {
                 self.messages += 1;
@@ -206,7 +207,10 @@ impl Rows {
         }
     }
 
-    fn add_typed(&mut self, typed: Typed) {
+    fn add_typed(&mut self, content: &Value) {
+        let Some(typed) = typed_message(content) else {
+            return;
+        };
         self.messages += 1;
         self.in_reply = false;
         match typed {
@@ -243,6 +247,10 @@ fn replace(title: &mut Option<String>, new: &Value) {
 fn timestamp_ms(v: &Value) -> Option<i64> {
     let at: jiff::Timestamp = v.as_str()?.parse().ok()?;
     Some(at.as_millisecond())
+}
+
+fn is_typed_into_reply(attachment: &Value) -> bool {
+    attachment["type"] == "queued_command" && attachment["commandMode"] == "prompt"
 }
 
 enum Typed<'a> {
