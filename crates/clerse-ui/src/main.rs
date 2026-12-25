@@ -123,7 +123,7 @@ fn main() {
     {
         wrong(&format!("can't replay {tape:?}: {e}"));
     }
-    clerse_ui::app::gpu::with_fallback(gpui_platform::application)
+    gpui::Application::new_inaccessible(gpui_platform::current_platform(false))
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);

@@ -1,4 +1,4 @@
-//! gpui's layers (`crates/vendor/gpui/src/layer.rs`): a cached view that moves is not rendered
+//! gpui's layers (`crates/vendor/gpui-0.3/gpui/src/layer.rs`): a cached view that moves is not rendered
 //! again, and still looks, reacts and forgets exactly as if it were.
 
 use gpui::prelude::*;
@@ -377,6 +377,18 @@ fn a_view_that_moves_is_not_rendered_again(cx: &mut TestAppContext) {
         button + point(px(30.), px(20.))
     );
     checked_scene(cx);
+}
+
+#[gpui::test]
+fn a_screen_reader_costs_no_render_where_accessibility_is_off(cx: &mut TestAppContext) {
+    cx.disable_accessibility();
+    let (board, tiles, cx) = open(cx);
+    cx.simulate_accessibility_activation();
+    let before = renders(&tiles, cx);
+    for _ in 0..10 {
+        pan(&board, point(px(3.), px(2.)), cx);
+    }
+    assert_eq!(renders(&tiles, cx), before);
 }
 
 #[gpui::test]
