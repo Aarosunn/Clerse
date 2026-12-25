@@ -50,6 +50,9 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
   shadow of a window's body fell on the tab above.
 - `gpui/src/window.rs` (`is_hovered`), `elements/div.rs`: hover follows the pointer only. In 0.3.0 a key ends every hover until the
   pointer moves again, and draws the whole window for it.
+- `gpui/src/elements/div.rs` (`on_hover`): what moves under a pointer at rest is told so when it is painted, as in 0.3.0, but not while
+  a button is down in the window.
+- `gpui/src/text_system/line_layout.rs` (`copy_noted_lines`): a kept part takes the lines of text that kept its measurement, too.
 - `gpui/src/window.rs` (`untouched_for`, `animate_after_input`), `layer.rs` (`live_waits`): a live painter can come to rest in a window
   that nobody touches, and is run again at the next input. That input has to wake the platform, as a window at rest gets no frames
   in 0.3.0. Also in the copy of 0.2.2.

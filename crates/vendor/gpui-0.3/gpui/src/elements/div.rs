@@ -3291,8 +3291,19 @@ impl Interactivity {
                 };
                 let hover_listener_mode = self.hover_listener_mode;
 
-                // Only a move of the pointer counts, not a paint as in 0.3.0: a press that draws its view
-                // again would else end the hover of what it presses. A kept view is not painted anyway.
+                // With a button down anywhere in the window a paint tells nothing, unlike in 0.3.0: a press that
+                // draws its view again would else end the hover of what it presses, and lose the click.
+                if window.pressed_button.is_none() && has_mouse_down.borrow().is_none() {
+                    let is_hovered =
+                        !cx.has_active_drag() && hover_listener_mode.is_hovered(hitbox, window);
+                    if is_hovered != *was_hovered.borrow() {
+                        let update_hover = update_hover.clone();
+                        window.defer(cx, move |window, cx| {
+                            update_hover(is_hovered, window, cx);
+                        });
+                    }
+                }
+
                 window.on_mouse_event({
                     let update_hover = update_hover.clone();
                     let hitbox = hitbox.clone();
