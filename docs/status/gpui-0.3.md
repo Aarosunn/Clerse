@@ -3,7 +3,90 @@
 Branch `gpui-0.3`, from `cruise` at 57463af7. The copy is in `crates/vendor/gpui-0.3`; its `CLERSE.md` lists our changes.
 The old copy stays in `crates/vendor/gpui` to compare with. The app moves only if 0.3.0 is at least as fast and as light.
 
-NUMBERS
+**It may not move yet:** a run of it hung the Intel chip and with it the desktop (see "The hang"), and its graphics memory was
+never measured.
+
+## Numbers
+
+Night of 25 Dec 2026, Intel chip, `perf.sh`, full LTO builds, two runs for each scenario: 0.2.2 at 57463af7 against 0.3.0 at
+b6e001a4. The first of two turns; the second one ended in the hang. Other agents may have been at work, so small differences in
+time mean nothing. Today's branch is newer (index checks in the shaders, full frame rate) and was not measured on a chip.
+
+| | idle | long-chat | tiles-20 | stream | drag | zoom |
+|---|---|---|---|---|---|---|
+| Memory at the end, MB, 0.2.2 | 46.6 | 55.8 | 56.6 | 55.2 | 70.8 | 68.2 |
+| Memory at the end, MB, 0.3.0 | 51.4 | 57.6 | 59.8 | 57.5 | 73.4 | 75.7 |
+| Frame p50 / p95, ms, 0.2.2 | .09 / .15 | .07 / .14 | .14 / .20 | .11 / .17 | .12 / .26 | .10 / .20 |
+| Frame p50 / p95, ms, 0.3.0 | .14 / .22 | .09 / .15 | .15 / .21 | .07 / .15 | .09 / .23 | .10 / .25 |
+| CPU per frame, ms, 0.2.2 | 2.86 | 3.12 | 2.62 | 3.86 | 2.70 | 2.62 |
+| CPU per frame, ms, 0.3.0 | 4.62 | 3.84 | 2.94 | 2.66 | 2.38 | 2.84 |
+| Start to first frame, ms, 0.2.2 | 28 | 30 | 29 | 32 | 28 | 23 |
+| Start to first frame, ms, 0.3.0 | 22 | 28 | 29 | 33 | 26 | 24 |
+| Allocations per frame, 0.2.2 | 795 | 1822 | 717 | 1513 | 1038 | 1409 |
+| Allocations per frame, 0.3.0 | 605 | 1530 | 746 | 1454 | 935 | 1214 |
+
+0.3.0 holds 2 to 7 MB more, the binary is 37.5 MB against 28.5 MB, and time is about equal. In idle it drew 30 frames a second,
+as the window had no focus; changed in 547567a3. **Graphics memory of 0.3.0: not measured.** 0.2.2 holds 160 MB for an empty
+window.
+
+## The hang
+
+25 Dec 2026, i9-13900H (Intel graphics), kernel 7.4.0-2-cachyos, mesa 26.3.3. The command, second turn, scenario drag, run 2:
+
+    PERF_RUNS=2 PERF_NO_BUILD=1 CARGO_TARGET_DIR=.runs/target-gpui03-bins/030 .runs/wt-gpui03/dev/scripts/tools/perf.sh <out.json>
+
+- 04:14:24 the run starts.
+- about 04:14:39 a job of `clerse` stops moving: the kernel reports it at 04:14:49, and it does so after 10 s of waiting
+  (`CONFIG_DRM_I915_FENCE_TIMEOUT`).
+- 04:14:44 the chip answers nothing any more: render, gt and all video parts ("forcewake ack").
+- 04:20:49 the reset fails ("device wedged"), 04:21 the desktop is gone.
+
+So our frame was stuck first, and the chip went silent some 5 s later. Before it the same binary had drawn all six scenarios in the
+first turn, and builds of 0.3.0 some 57 runs that night. Five earlier boots show no such line. The laptop had slept four times
+since its start. Kernel logs: `~/.cache/clerse-gpu-hang/`.
+
+**The cause is not known.** That 0.3.0 set it off is likely: its job was the first to be stuck.
+
+- Proven, about the binary that hung (b6e001a4): its shaders had no index checks (since d5e6be42 they have), and wgpu's errors went
+  nowhere (since 8c86b917: the log). The one loop of a shader whose length comes from a buffer, `curve_count` in `fs_path_tile`, keeps
+  a GPU busy for more than a minute with a damaged count; since 52b4f707 it ends at the end of the list, with a test that failed first.
+- For that loop as the cause: a job that never ends is what the log shows first. Against it: the count is the length of a list the CPU has
+  just filled (`path_winding.rs`, `append_to`), in drag too, so a wrong one needs damaged memory or a read at a wrong place, and no
+  run with checks saw either. And the kernel can as a rule stop a job that is only endless; here the whole chip was lost.
+- Not found: a buffer or picture changed or freed while a submitted frame uses it. wgpu holds them until the frame is done.
+- A guess: the driver, the firmware or the power state of the chip, set off by what 0.3.0 does and 0.2.2 does not (a depth buffer,
+  other barriers, more submissions). The web shows no report that matches.
+- With validation on lavapipe, checks of memory order and GPU-assisted checks in turns: the binary that hung, 40 runs, 24 of them
+  drag, no error. The new build 86fe316d: 30 runs, 20 of them drag, no error in the shaders and draws that go to a chip; ten of
+  them also compared each draw and path tile with what was written, 2506 frames, all in range. 0.2.2: 4 drag runs, one harmless
+  error each at the start (a structure the driver does not know).
+- What these runs cannot show: a test made to read past a buffer on purpose crashed under the GPU-assisted check and was not
+  reported, so it is not shown that such a read would have been found.
+- A clean run on lavapipe does not clear the Intel driver: lavapipe has its own compiler, memory and no power states.
+
+What is not checked in a release build: wgpu does not read the compiled SPIR-V, and the Vulkan validation layer is off.
+`CLERSE_GPU_CHECKS=<file>` switches both on, and writes each frame before it is submitted and after the GPU has finished it. **With it
+other shaders are drawn with:** wgpu compiles them at the start, and the layer calls them invalid (VUID-StandaloneSpirv-None-10684, a
+known fault of wgpu, issue 7696, which wgpu-hal keeps out of the log). The compiled ones in the binary are valid, also those of the
+binary that hung. So a good run with the checks says nothing about the shaders without them.
+The layer: Arch package `vulkan-validation-layers` 1.4.370.0-1, sha256
+9601d0e3afed463c1bc5e2bfdc6868116eaaf7d7c9fb810e6dc26dd1e4b3288c, only unpacked in `.runs/vulkan-layers`, not installed.
+
+## The first run on a real chip
+
+One step at a time, and after each one `journalctl -k -b` is searched for "forcewake", "GPU HANG" and "Fence expiration". Any hit
+ends it. All work is saved first.
+
+1. `perf.sh --cpu` has passed for exactly this binary (the guard compares its sha256). Done for 86fe316d, full LTO, in
+   `.runs/target-gpui03-bins/86fe316d/release`, sha256 of `clerse` 5f8f23e2b2f43c5ddac90e95021dd7fcc16b19f66fbc6da23fdfe1203689711b.
+2. The NVIDIA chip, as the desktop does not draw on it: `perf.sh --gpu-i-am-here <out> idle` with `CLERSE_GPU_CHECKS=<file>`, then the
+   other scenarios one by one, drag and zoom last; then the same without checks.
+3. 0.2.2 the same way, as a control.
+4. Intel last, in the same order. The night's binary went through drag three times before it hung, so one good run proves little:
+   drag at least 20 times, for each version.
+5. Only then numbers, five runs each, in turns: the table above again; what the index checks cost (b6e001a4 against its next
+   build, or `build.rs` with `Unchecked`); graphics memory of both versions for an empty window, tiles-20 and zoom, against the
+   160 MB of 0.2.2 (`drm-total-*` in `/proc/<pid>/fdinfo` on Intel, `nvidia-smi` on NVIDIA).
 
 ## The patches of 0.2.2, one by one
 
@@ -47,20 +130,16 @@ mode; it would save power while a reply streams behind another window. The two `
 
 ## What fails
 
-All tests of `clerse-theme` and `clerse-ui` on 616824f1: 2299 run, 2292 pass, 7 fail. Two of the seven are settled in 30f90a89
-(see "Changed tests"). The other five need a decision, none was skipped or loosened:
+All tests of `clerse-theme` and `clerse-ui` on 86fe316d: 2306 run, 2305 pass, 1 fails; the run before had 2. Which ones fail
+changes from run to run, always among these three, all for one reason; none was skipped or loosened:
 
-- `clerse-theme mark::tests::the_triangles_of_a_moving_body_fill_it_and_the_idle_ones_last`: what it checks is gone, 0.3.0 has no
-  triangles. The body of the test is a panic that says so, since the code it called no longer exists.
-- `app::memory::tests::shaped_lines_are_forgotten`: watches cosmic-text's cache of words, which 0.3.0 leaves switched off.
-- `layers_tests::dropping_an_image_draws_the_window_again_from_its_layers`: wants a third draw. 0.3.0 keeps the picture until no
-  frame shows it, so none is needed.
-- `workbench::tests::unsent::a_window_that_would_lose_its_text_says_so_before_it_closes` and
+- `workbench::tests::unsent::a_closed_window_leaves_its_text_to_the_next_app`,
+  `workbench::tests::unsent::a_window_that_would_lose_its_text_says_so_before_it_closes` and
   `workbench::tests::notes::the_last_words_in_a_note_are_there_in_the_next_app`: the scheduler of 0.3.0's tests stops when another
   thread wakes a task, and our `Keeper` writes on a thread. Only in tests. `cx.executor().allow_parking()` would allow it, but it
-  also allows tests to wait for real time.
+  also allows tests to wait for real time. The owner decides.
 
-gpui's own tests in the copy: 567 run, 558 pass, 9 fail (`cargo test --lib --features test-support` in a copy of the folder with
+gpui's own tests in the copy: 569 run, 561 pass, 8 fail (`cargo test --lib --features test-support` in a copy of the folder with
 the four `[patch.crates-io]` lines; the crate on crates.io lacks two fonts and a picture that its tests read):
 
 - Because we do it otherwise on purpose: `default_hover_listener_ends_after_key_press`,
@@ -70,10 +149,17 @@ the four `[patch.crates-io]` lines; the crate on crates.io lacks two fonts and a
   rounded in the layout), `test_cached_reuse_keeps_entity_subscriptions` (a view with an open popup is rendered in each frame),
   `cached_view_follows_inherited_opacity` (we draw it once, the test wants twice).
 - `test_image_to_image_data_applies_exif_orientation`: its picture is not in the crate.
-- `test_wrap_right_to_left_text`: a real gap. Our rule for line ends breaks mixed right-to-left text in another place than 0.3.0.
 
 ## Changed tests
 
+For the owner to look at; what the first three checked does not exist in 0.3.0:
+
+- `the_triangles_of_a_moving_body_fill_it_and_the_idle_ones_last` (`mark.rs`) is gone: it added up triangles and counted kept cuts, and
+  0.3.0 fills outlines on the GPU, without either.
+- `shaped_lines_are_forgotten` (`memory.rs`) is `shaped_lines_are_kept_by_their_window_alone` now. It watched cosmic-text's cache of
+  words, which is off in 0.3.0. The new one checks that nothing at all stays when the window's lines go.
+- `dropping_an_image_draws_the_window_again_from_its_layers` (`layers.rs`) is `a_dropped_picture_stays_until_no_layer_shows_it` now. The
+  third draw was needed as 0.2.2 freed a picture that the last frame still named. 0.3.0 keeps it; that is what is checked.
 - `zoom_places.rs`: `MEAN_OF_ROUNDING_AT_REST` is gone. It took back that 0.2.2 rounds letters down at rest; 0.3.0 rounds to the
   nearest pixel. The limits are the same.
 - `the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it`: looks for the label of the lone tab in its second round. 0.2.2 never
@@ -96,6 +182,11 @@ None is left that draws without its cache: layers, `kept` and `live` are the rea
 
 ## Known gaps
 
+- In 0.2.2 too: our rule for line ends broke Greek, Hebrew, Arabic and Hindi words in the middle. Fixed here only.
+- A keyboard without a keymap that its keys could be read with (`no_keymap`) types nothing.
+- On a computer with no graphics chip the app draws on the CPU and nobody is told: the log takes warnings only, and the one that
+  was there ("no GPU with Vulkan, looking for one with OpenGL") spoke of a search that is not made there any more. A warning
+  "drawing on the CPU" would be right for a user, and would make the guard refuse every CPU run. The owner decides.
 - macOS and Windows: not looked at, not compiled. Their renderers do not know layers, dots or the shading of small letters.
 - After a panic the app also ends with a segfault, as wgpu's surface outlives the Wayland display.
 - `dev/scripts/test/gpui.sh` still tests the 0.2.2 copy.
