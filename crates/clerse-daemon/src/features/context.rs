@@ -28,6 +28,14 @@ const RESUMED: &str = "resumed";
 const FAILED_KEY: &str = "context_failed";
 const TRY_AGAIN_MS: i64 = 60 * 60_000;
 
+fn failed_again(_before: &Value, now: i64) -> Value {
+    now.into()
+}
+
+fn may_try(failed: &Value, now: i64) -> bool {
+    (failed.as_i64()).is_none_or(|at| !(0..TRY_AGAIN_MS).contains(&(now - at)))
+}
+
 pub(crate) fn setting_scope(node_id: NodeId) -> String {
     format!("node:{node_id}")
 }
@@ -219,13 +227,13 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)>
     if number.is_some_and(|s| s[RESUMED].is_null() || s[RESUMED] == resumed) {
         return None;
     }
-    let failed = known(FAILED_KEY)?.and_then(|at| at.as_i64());
-    if failed.is_some_and(|at| (0..TRY_AGAIN_MS).contains(&(now_ms() - at))) {
+    let failed = known(FAILED_KEY)?.unwrap_or_default();
+    if !may_try(&failed, now_ms()) {
         return None;
     }
     let asked = drivers::ask_once(app, &setup, &origin, Question::Context);
     let Some(now) = timeout(START_LIMIT, asked).await.ok().flatten() else {
-        let kept = (app.store).set_setting(&scope, FAILED_KEY, &now_ms().into());
+        let kept = (app.store).set_setting(&scope, FAILED_KEY, &failed_again(&failed, now_ms()));
         kept.unwrap_or_else(|e| eprintln!("clerse-daemon: node {}: {e}", node.id));
         return None;
     };
@@ -297,6 +305,19 @@ mod tests {
             .map(|c| c.tokens)
             .sum();
         assert_eq!(used, u.total_tokens);
+    }
+
+    #[test]
+    fn after_failures_in_a_row_it_waits_1_then_5_then_always_60_minutes() {
+        let (mut failed, mut now) = (Value::Null, 1_766_000_000_000);
+        assert!(may_try(&failed, now), "it never failed");
+        for minutes in [1, 5, 60, 60] {
+            failed = failed_again(&failed, now);
+            let over = now + minutes * 60_000;
+            assert!(!may_try(&failed, over - 1), "before {minutes} minutes");
+            assert!(may_try(&failed, over), "after {minutes} minutes");
+            now = over;
+        }
     }
 
     #[test]
