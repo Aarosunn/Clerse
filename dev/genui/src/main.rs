@@ -476,7 +476,7 @@ fn main() {
                 app_id: Some("clerse-genui".into()),
                 ..Default::default()
             };
-            let opened = cx.open_window(options, |_, cx| {
+            let opened = cx.open_window(options, move |_, cx| {
                 cx.new(|cx| {
                     let mut p = Player {
                         samples,
@@ -508,10 +508,13 @@ fn main() {
                     p
                 })
             });
-            if let Err(e) = opened {
-                eprintln!("genui: no window: {e}");
-                cx.quit();
-            }
-            cx.on_window_closed(|cx| cx.quit()).detach();
+            cx.spawn(async move |cx| {
+                if let Err(e) = opened.await {
+                    eprintln!("genui: no window: {e}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
         });
 }

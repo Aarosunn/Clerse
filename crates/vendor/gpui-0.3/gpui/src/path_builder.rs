@@ -411,8 +411,7 @@ impl Path {
         }
     }
 
-    /// The points its curves begin and end at, for tests.
-    #[cfg(any(test, feature = "test-support"))]
+    /// The points its curves begin and end at.
     pub fn corners(&self) -> impl Iterator<Item = Point<Pixels>> + '_ {
         let at = |p: Point<f32>| (p.map(|v| v * self.scale) + self.shift).map(px);
         (self.curves.iter()).flat_map(move |curve| [at(curve.p0), at(curve.p1)])

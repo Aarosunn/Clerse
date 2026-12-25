@@ -652,6 +652,12 @@ impl TaffyLayoutEngine {
         bounds
     }
 
+    /// How many elements have room, laid out or not.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn room(&self) -> usize {
+        self.absolute_layout_bounds.capacity()
+    }
+
     /// See [`Window::layout_fraction`]; in device pixels.
     pub fn layout_fraction(&mut self, id: LayoutId, scale_factor: f32) -> Point<f32> {
         self.layout_bounds(id, scale_factor);
