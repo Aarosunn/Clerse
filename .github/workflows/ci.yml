@@ -1,0 +1,58 @@
+# Tests on GitHub's machines. The loop pushes a job, merged with `cruise`, to `ci/queue`, and all of `cruise` to `ci/night`.
+# Only our own pushes start it; no secrets, no write rights. A failed step repeats the end of its output as an annotation,
+# which can be read without a login.
+name: ci
+on:
+  push:
+    branches: ["ci/**"]
+permissions:
+  contents: read
+env:
+  RUST: "1.101.0"
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+jobs:
+  what:
+    runs-on: ubuntu-24.04
+    outputs:
+      parts: ${{ steps.pick.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, filter: "blob:none", persist-credentials: false }
+      - id: pick
+        run: echo "parts=$(python3 dev/scripts/ci/parts.py "$GITHUB_REF_NAME")" | tee -a "$GITHUB_OUTPUT"
+  part:
+    needs: what
+    if: needs.what.outputs.parts != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.what.outputs.parts) }}
+    name: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: tools
+        run: dev/scripts/ci/tools.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> .target"
+          shared-key: ${{ matrix.part == 'lint' && 'lint' || 'test' }}
+          save-if: ${{ matrix.part == 'lint' || matrix.part == 'ui-1' }}
+      - name: ${{ matrix.part }}
+        run: dev/scripts/ci/part.sh "${{ matrix.part }}"
+      - name: disk
+        if: always()
+        run: df -h / | tail -1
+  # One name to wait for, also when a change needs no part at all.
+  verdict:
+    needs: [what, part]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.what.result }}" = success && { test "${{ needs.part.result }}" = success || test "${{ needs.part.result }}" = skipped; }
