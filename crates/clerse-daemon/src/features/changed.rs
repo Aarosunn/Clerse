@@ -248,6 +248,51 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    fn git_status_in(root: &Path) -> Option<PathBuf> {
+        let runs = |process: &PathBuf| {
+            let line = std::fs::read(process.join("cmdline")).unwrap_or_default();
+            let args: Vec<&[u8]> = line.split(|b| *b == 0).collect();
+            args.contains(&b"status".as_slice()) && args.contains(&root.as_os_str().as_bytes())
+        };
+        let all = std::fs::read_dir("/proc").unwrap().flatten();
+        all.map(|e| e.path()).find(runs)
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn while_the_clock_stands(what: &str, is: impl Fn() -> bool) {
+        let since = std::time::Instant::now();
+        while !is() {
+            assert!(since.elapsed() < Duration::from_secs(10), "{what}");
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(start_paused = true)]
+    async fn a_look_nobody_needs_ends_its_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        let made = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(&root)
+            .status();
+        assert!(made.unwrap().success());
+        let index = root.join(".git/index");
+        let index = std::ffi::CString::new(index.as_os_str().as_bytes()).unwrap();
+        // SAFETY: a C string that lives through the call.
+        assert_eq!(unsafe { libc::mkfifo(index.as_ptr(), 0o600) }, 0);
+        let app = App::for_test(crate::data::store::Store::open(&dir.path().join("m.db")).unwrap());
+
+        let watch = Watch::begin(&app, &root).unwrap();
+        while_the_clock_stands("git waits for its index", || git_status_in(&root).is_some()).await;
+        drop(watch);
+        while_the_clock_stands("git ended with the reply", || {
+            git_status_in(&root).is_none()
+        })
+        .await;
+    }
+
     #[test]
     fn edits_name_their_files_from_the_folder() {
         let edit = |input: serde_json::Value, files: &[&str]| ToolCall {
