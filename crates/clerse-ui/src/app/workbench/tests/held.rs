@@ -870,6 +870,57 @@ fn a_held_message_is_recalled_in_its_own_chat_only(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "held in A");
 }
 
+fn types_and_goes_up(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, _| t.sent_history(Some(1)).push("sent before"));
+    cx.simulate_input("queued");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(wb, cx), "sent before");
+}
+
+#[gpui::test]
+fn a_queued_message_that_goes_out_leaves_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    types_and_goes_up(&wb, cx);
+    turn_ends(&wb, cx, done());
+    assert_eq!(turns(&wb, cx).len(), 1);
+    assert_eq!(box_text(&wb, cx), "sent before");
+    cx.simulate_keystrokes("down");
+    assert_eq!(box_text(&wb, cx), "queued");
+    cx.simulate_keystrokes("down");
+    assert_eq!(box_text(&wb, cx), "abc");
+}
+
+#[gpui::test]
+fn a_look_at_another_chat_leaves_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    second_chat(&wb, cx);
+    super::unsent::select(&wb, cx, 2);
+    types_and_goes_up(&wb, cx);
+    super::unsent::select(&wb, cx, 11);
+    super::unsent::select(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "abc");
+}
+
+#[gpui::test]
+fn a_message_that_comes_back_leaves_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    types_and_goes_up(&wb, cx);
+    turn_ends(
+        &wb,
+        cx,
+        Event::Error {
+            node_id: Some(2),
+            message: "boom".into(),
+            reason: None,
+        },
+    );
+    assert_eq!(box_text(&wb, cx), "queued\n\nabc");
+    cx.simulate_keystrokes("down");
+    assert_eq!(box_text(&wb, cx), "queued\n\nabc");
+}
+
 #[gpui::test]
 fn a_refused_message_of_another_workspace_waits_for_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

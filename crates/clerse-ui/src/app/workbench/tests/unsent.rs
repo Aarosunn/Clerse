@@ -129,6 +129,16 @@ fn drafts_are_back_in_their_boxes_with_files_and_picks(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn what_was_typed_is_saved_while_an_older_line_is_in_the_box(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(&wb, cx), "a question");
+    assert_eq!(left(&wb, cx), [at(1, draft("abc"))]);
+}
+
+#[gpui::test]
 fn a_queue_whose_reply_still_runs_goes_on_waiting(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Streaming));
     select(&wb, cx, 2);
