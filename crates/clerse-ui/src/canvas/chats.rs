@@ -5,8 +5,8 @@ use crate::app::workbench::{FieldAt, Workbench};
 use crate::canvas::scene::WinId;
 
 impl Workbench {
-    pub(crate) fn history_key(&self) -> WinId {
-        let win = self.composer_win.unwrap_or(crate::derive::EMPTY_WIN);
+    pub(crate) fn history_key(&self, win: Option<WinId>) -> WinId {
+        let win = win.unwrap_or(crate::derive::EMPTY_WIN);
         let Some(l) = self.live_ref() else {
             return win;
         };

@@ -94,10 +94,8 @@ impl Workbench {
         for (win, text) in sent_wins {
             self.controls.sent(win);
             *self.queue_slide.entry(win).or_default() += 1;
-            self.history
-                .entry(self.history_key())
-                .or_default()
-                .push(text);
+            let chat = self.history_key(Some(win));
+            self.history.entry(chat).or_default().push(text);
         }
         for (win, message) in back {
             self.return_to_box(win, message, cx);
@@ -246,7 +244,7 @@ impl Workbench {
                 let message = Message { text, files };
                 self.queue.hold_until(win, project, waits, message);
             }
-            if let Some(h) = self.history.get_mut(&self.history_key()) {
+            if let Some(h) = self.history.get_mut(&self.history_key(self.composer_win)) {
                 h.reset();
             }
             self.redraw_queue(cx);
@@ -263,7 +261,7 @@ impl Workbench {
             sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
             l.send_all(calls);
         });
-        let key = self.history_key();
+        let key = self.history_key(self.composer_win);
         let history = self.history.entry(key).or_default();
         if sent {
             history.push(text.trim());
@@ -308,7 +306,7 @@ impl Workbench {
 
     pub(crate) fn recall(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.input.read(cx).text().to_string();
-        let key = self.history_key();
+        let key = self.history_key(self.composer_win);
         if step < 0
             && current.is_empty()
             && !self
