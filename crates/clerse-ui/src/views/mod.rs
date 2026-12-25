@@ -234,7 +234,7 @@ impl Workbench {
     fn files_back(
         &mut self,
         c: &crate::state::coming::Coming,
-        files: crate::chat::files::Files,
+        files: Vec<clerse_protocol::AttachmentInput>,
         cx: &mut Context<Self>,
     ) {
         let home = self.home_of(c);

@@ -1,7 +1,6 @@
 pub mod agents;
 pub mod attach;
 pub mod connection;
-pub mod files;
 pub mod input;
 pub mod items;
 pub mod live;

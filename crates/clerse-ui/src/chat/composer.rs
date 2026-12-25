@@ -1,11 +1,14 @@
 use std::time::Duration;
 
-use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode};
+use clerse_protocol::{
+    AccountId, AttachmentInput, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode,
+};
 use clerse_theme::components::ComposerHit;
+use futures::channel::mpsc;
+use futures::{SinkExt, StreamExt};
 use gpui::{Context, KeyDownEvent, Window};
 
 use super::attach;
-use super::files::{self, Reading};
 use super::live::Live;
 use super::mode::{Modes, Runs};
 use super::slash::{self, Native, Outcome};
@@ -711,30 +714,63 @@ impl Workbench {
             }
             None => self.no_images(to.line),
         };
-        let picked = (paths.iter())
+        let picked: Vec<_> = (paths.iter())
             .map(|p| attach::may_attach(p, images_only, no_images.as_deref()).map(|()| p.clone()))
             .collect();
-        let reading = Reading::default();
-        let Some(files) = self.files_at(to) else {
+        let (mut read, files) = mpsc::channel(0);
+        cx.background_executor()
+            .spawn(async move {
+                for path in picked {
+                    let file = path.and_then(|p| attach::read_file(&p));
+                    if read.send(file).await.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        let Some(reading) = self.read_begins(to, files) else {
             return;
         };
-        files.wait_for(reading.clone());
-        if let Some(l) = self.live_mut() {
-            l.model.status.clear();
-        }
-        let read = cx
-            .background_executor()
-            .spawn(async move { files::read_all(picked) });
         cx.spawn_in(window, async move |this, cx| {
-            let was_read = read.await;
-            this.update_in(cx, |t, w, cx| {
-                reading.is_over(was_read);
-                t.kept.changed = true;
-                t.with_live(w, cx, |_| {});
-            })
-            .ok();
+            while let Some(mut files) = reading.next_files() {
+                let mut refused = vec![];
+                while let Some(file) = files.next().await {
+                    let done =
+                        this.update_in(cx, |t, w, cx| t.attach_read(reading.to(), file, w, cx))?;
+                    refused.extend(done.err());
+                }
+                this.update_in(cx, |t, w, cx| t.say_refused(&refused, w, cx))?;
+            }
+            this.update(cx, |t, _| t.read_ends(&reading))
         })
         .detach();
+    }
+
+    fn attach_read(
+        &mut self,
+        to: BoxAt,
+        file: Result<AttachmentInput, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let file = file?;
+        let name = file.name.clone();
+        let Some(files) = self.files_at(to) else {
+            return Ok(());
+        };
+        let new = attach::push(files, file)?;
+        self.kept.changed = true;
+        self.with_live(window, cx, |l| l.model.say_attached(&name, new));
+        Ok(())
+    }
+
+    fn say_refused(&mut self, refused: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let why = match refused {
+            [] => return,
+            [why] => why.clone(),
+            [why, more @ ..] => format!("{why} (and {} more not attached)", more.len()),
+        };
+        self.attach_note(why, window, cx);
     }
 
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {

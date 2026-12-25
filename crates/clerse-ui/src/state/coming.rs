@@ -176,19 +176,6 @@ impl Model {
         true
     }
 
-    pub(crate) fn settle_coming_files(&mut self) -> Vec<(u64, Message, String)> {
-        let mut back = vec![];
-        for c in &mut self.coming.waits {
-            let reports = c.sent.iter_mut().map(|m| m.files.settle());
-            let refused: Vec<_> = reports.filter_map(|r| r?.refusal()).collect();
-            if let Some(why) = refused.into_iter().next() {
-                let words = Message::whole(std::mem::take(&mut c.sent));
-                back.push((c.line, words, why));
-            }
-        }
-        back
-    }
-
     pub(crate) fn say_words_back(&mut self, of: Option<ProjectId>) {
         let why = match self.status_is_error() {
             true => self.status.trim_end_matches('.').to_string(),

@@ -567,6 +567,7 @@ fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppCo
         cx.simulate_input(" now");
         let files = std::slice::from_ref(&file);
         wb.update_in(cx, |t, w, cx| t.attach_paths(files, false, w, cx));
+        draw(cx);
         cx.simulate_keystrokes("enter");
         if leave {
             click_on(cx, "box-1");
@@ -727,7 +728,7 @@ fn enter_while_a_file_is_read_leaves_the_message_in_its_box(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn files_are_attached_in_the_order_they_came_and_once_each(cx: &mut TestAppContext) {
+fn files_are_attached_in_the_order_they_came(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = open_both(cx);
     let (a, b, c) = (

@@ -11,60 +11,23 @@ impl Model {
     }
 
     pub fn attach(&mut self, a: AttachmentInput) {
-        if let Err(why) = self.add_chip(a) {
-            self.set_error(why);
+        let name = a.name.clone();
+        match crate::chat::attach::push(&mut self.attachments, a) {
+            Ok(new) => self.say_attached(&name, new),
+            Err(why) => self.set_error(why),
         }
     }
 
-    fn add_chip(&mut self, a: AttachmentInput) -> Result<(), String> {
-        let name = a.name.clone();
-        match crate::chat::attach::push(self.attachments.read_mut(), a)? {
+    pub(crate) fn say_attached(&mut self, name: &str, new: bool) {
+        match new {
             true => self.status.clear(),
             false => self.status = format!("{name} is already attached"),
         }
-        Ok(())
-    }
-
-    pub(crate) fn say_attached(&mut self, report: &Report) {
-        match (report.refusal(), &report.attached_twice) {
-            (Some(why), _) => self.set_error(why),
-            (None, Some(name)) => self.status = format!("{name} is already attached"),
-            (None, None) => {}
-        }
-    }
-
-    pub(crate) fn settle_first_message(&mut self) -> Vec<Call> {
-        let first = self.first_message.as_mut();
-        let Some(report) = first.and_then(|m| m.attachments.settle()) else {
-            return vec![];
-        };
-        let Some(why) = report.refusal() else {
-            return self.start_first_chat();
-        };
-        self.first_message_back();
-        self.notice(format!("not sent: {why}"));
-        vec![]
-    }
-
-    fn start_first_chat(&mut self) -> Vec<Call> {
-        let Some(m) = &self.first_message else {
-            return vec![];
-        };
-        if !m.attachments.all_read() {
-            self.status = "the message is sent when its files are read".into();
-            return vec![];
-        }
-        vec![Call::BranchCreate {
-            project_id: m.project,
-            parent_id: None,
-            message_id: None,
-            options: m.options.clone(),
-        }]
     }
 
     pub fn remove_attachment(&mut self, i: usize) {
         if i < self.attachments.len() {
-            self.attachments.read_mut().remove(i);
+            self.attachments.remove(i);
         }
     }
 
@@ -74,17 +37,16 @@ impl Model {
     }
 
     pub fn submit_to(&mut self, node: NodeId, message: impl Into<Message>) -> Vec<Call> {
-        let mut message = message.into();
-        let files = (self.connected).then(|| message.files.take_if_all_read());
-        let Some(attachments) = files.flatten() else {
+        let message = message.into();
+        if !self.connected {
             self.returned.push((node, message));
             return vec![];
-        };
+        }
         self.turn(Call::TurnSend {
             node_id: node,
             prompt: message.text,
             options: self.turn_options.clone(),
-            attachments,
+            attachments: message.files,
             goes_on: true,
         })
     }
@@ -134,16 +96,11 @@ impl Model {
         let prompt = self.prompt.take();
         match target.flatten() {
             Some(node_id) => {
-                let Some(attachments) = self.attachments.take_if_all_read() else {
-                    self.prompt.set(&prompt);
-                    self.status = "its files are still being read".into();
-                    return vec![];
-                };
                 let call = Call::TurnSend {
                     node_id,
                     prompt,
                     options: self.turn_options.clone(),
-                    attachments,
+                    attachments: std::mem::take(&mut self.attachments),
                     goes_on: true,
                 };
                 self.turn(call)
@@ -159,18 +116,24 @@ impl Model {
                     self.status = "the message before this one is still on its way".into();
                     return vec![];
                 }
+                let options = self.turn_options.clone();
                 self.first_message = Some(picked_mode::FirstMessage {
                     project: project_id,
                     prompt,
-                    options: self.turn_options.clone(),
+                    options: options.clone(),
                     attachments: std::mem::take(&mut self.attachments),
                 });
-                self.start_first_chat()
+                vec![Call::BranchCreate {
+                    project_id,
+                    parent_id: None,
+                    message_id: None,
+                    options,
+                }]
             }
         }
     }
 
-    pub(crate) fn send_target(&self, id: NodeId) -> Option<NodeId> {
+    pub(super) fn send_target(&self, id: NodeId) -> Option<NodeId> {
         let tip = self.line_of(id)?.tip;
         let node = &self.nodes[self.index_of(tip)?];
         (node.role == Role::Assistant || node.status == NodeStatus::Draft).then_some(tip)
@@ -209,7 +172,7 @@ impl Model {
         match held.until {
             _ if line.tip != held.node && replies => Next::Follow(line.tip),
             Until::SendIsAnswered => Next::GiveBack,
-            Until::ReplyEnds | Until::MoreIsHeard | Until::FilesAreRead => Next::Wait,
+            Until::ReplyEnds | Until::MoreIsHeard => Next::Wait,
         }
     }
 

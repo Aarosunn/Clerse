@@ -1,9 +1,9 @@
 use clerse_protocol::{
-    AccountId, Call, Driver, Node, NodeId, NodeStatus, PermissionMode, ProjectId, TurnOptions,
+    AccountId, AttachmentInput, Call, Driver, Node, NodeId, NodeStatus, PermissionMode, ProjectId,
+    TurnOptions,
 };
 
 use super::{Model, daemon::turn_from};
-use crate::chat::files::Files;
 use crate::chat::window::PillClick;
 
 #[derive(Debug, Clone)]
@@ -11,7 +11,7 @@ pub(super) struct FirstMessage {
     pub project: ProjectId,
     pub prompt: String,
     pub options: TurnOptions,
-    pub attachments: Files,
+    pub attachments: Vec<AttachmentInput>,
 }
 
 type Pick = (PermissionMode, Option<AccountId>);

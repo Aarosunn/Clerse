@@ -252,11 +252,13 @@ impl Workbench {
         let text = self.input.read(cx).text().to_string();
         let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
-        let files = (self.live_mut()).map_or_default(|l| std::mem::take(&mut l.model.attachments));
+        let mut files =
+            (self.live_mut()).map_or_default(|l| std::mem::take(&mut l.model.attachments));
         let restored = if let Some(from) = from {
             if text.is_empty() && files.is_empty() {
                 self.drafts.remove(&from);
             } else {
+                let files = std::mem::take(&mut files);
                 self.drafts.insert(from, Message { text, files });
             }
             to.and_then(|w| self.drafts.remove(&w)).unwrap_or_default()
@@ -268,7 +270,7 @@ impl Workbench {
                 return;
             };
             draft.text = Message::in_front(&draft.text, &text);
-            draft.files.append(files);
+            draft.files.append(&mut files);
             draft
         };
         if let Some(l) = self.live_mut() {
