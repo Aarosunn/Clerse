@@ -533,6 +533,30 @@ mod tests {
     }
 
     #[test]
+    fn a_message_typed_into_a_running_reply_counts_but_a_queued_notification_does_not() {
+        let (_guard, root, pdir) = setup_dir();
+        write_jsonl(
+            &pdir,
+            UUID_1,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"Fix the parser"}}"#,
+                r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu_1","name":"Read"}]}}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_1","content":"fn main() {}"}]}}"#,
+                r#"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"Are you able to run the tests?"}]}}"#,
+                r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Yes, they pass."}]}}"#,
+                r#"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","origin":{"kind":"task-notification"},"prompt":"The build is done"}}"#,
+                r#"{"type":"attachment","attachment":{"type":"date","prompt":"2026-12-26"}}"#,
+                r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The build is done too."}]}}"#,
+            ],
+        );
+
+        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].messages, 4);
+        assert_eq!(got[0].title.as_deref(), Some("Fix the parser"));
+    }
+
+    #[test]
     fn pasted_text_counts_as_typed_and_its_tags_stay_out_of_the_title() {
         let (_guard, root, pdir) = setup_dir();
         let reply = r#"{"type":"assistant","timestamp":"2026-12-25T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}"#;
