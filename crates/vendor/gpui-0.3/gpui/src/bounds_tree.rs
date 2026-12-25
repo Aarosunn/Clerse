@@ -926,6 +926,20 @@ mod tests {
     }
 
     #[test]
+    fn a_span_takes_orders_in_a_row() {
+        let (quad, shadow) = (PrimitiveKind::Quad, PrimitiveKind::Shadow);
+        let square = |x: f32| bounds(x, 0.0, 10.0, 10.0);
+        let mut tree = BoundsTree::default();
+        assert_eq!(tree.max_order(), 0);
+        assert_eq!(tree.insert_span(square(0.0), 4), 1);
+        assert_eq!(tree.max_order(), 4);
+        assert_eq!(tree.insert(square(5.0), quad, shadow), 5);
+        assert_eq!(tree.insert_span(square(30.0), 9), 1);
+        assert_eq!(tree.insert(square(32.0), quad, shadow), 10);
+        assert_eq!(tree.insert(square(12.0), quad, shadow), 6);
+    }
+
+    #[test]
     fn test_random_iterations() {
         let max_bounds = 100;
         for seed in 1..=1000 {

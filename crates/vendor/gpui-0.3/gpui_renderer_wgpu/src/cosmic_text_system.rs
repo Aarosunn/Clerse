@@ -1586,6 +1586,167 @@ mod tests {
         Ok(())
     }
 
+    fn window_text() -> Result<(Arc<CosmicTextSystem>, gpui::WindowTextSystem)> {
+        let platform = Arc::new(text_system()?);
+        let shared = Arc::new(gpui::TextSystem::new(platform.clone()));
+        Ok((platform, gpui::WindowTextSystem::new(shared)))
+    }
+
+    fn run_of(text: &str) -> gpui::TextRun {
+        gpui::TextRun {
+            len: text.len(),
+            font: gpui::font("IBM Plex Sans"),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_line_at_another_width_is_wrapped_not_shaped() -> Result<()> {
+        let (_, window) = window_text()?;
+        let text = gpui::SharedString::from("Token batch 792 updates, one more.");
+        let runs = [run_of(&text)];
+        for width in [90., 60., 200., 90.] {
+            window.finish_frame();
+            let wrapped = |width| -> Result<gpui::WrappedLine> {
+                let wrap = Some(gpui::px(width));
+                let mut lines =
+                    window.shape_text(text.clone(), gpui::px(14.), &runs, wrap, None)?;
+                Ok(lines.remove(0))
+            };
+            let (line, narrow) = (wrapped(width)?, wrapped(40.)?);
+            assert_eq!(line.wrap_width, Some(gpui::px(width)));
+            assert!(narrow.wrap_boundaries().len() > line.wrap_boundaries().len());
+            assert!(std::ptr::eq::<gpui::WrappedLineLayout>(
+                &**line,
+                &**wrapped(width)?
+            ));
+        }
+        assert_eq!(window.lines_shaped(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_at_another_size_is_scaled_not_shaped() -> Result<()> {
+        let (platform, window) = window_text()?;
+        let px = gpui::px;
+        let text = gpui::SharedString::from("Token batch 792 updates, AVA fi ffi.");
+        let runs = [run_of(&text)];
+        let font_runs = [FontRun {
+            len: text.len(),
+            font_id: platform.font_id(&runs[0].font)?,
+        }];
+        let wrapped = |size| -> Result<gpui::WrappedLine> {
+            let mut lines = window.shape_text(text.clone(), size, &runs, Some(px(90.)), None)?;
+            Ok(lines.remove(0))
+        };
+
+        wrapped(px(28.))?;
+        assert_eq!(window.lines_shaped(), 1);
+        for pct in (100..200).rev() {
+            window.finish_frame();
+            let size = px(14. * pct as f32 / 100.);
+            let line = wrapped(size)?;
+            let line = &line.unwrapped_layout;
+            let anew = platform.layout_line(&text, size, &font_runs);
+            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.01);
+            assert!(near(line.width, anew.width) && line.font_size == size);
+            assert!(near(line.ascent, anew.ascent) && near(line.descent, anew.descent));
+            assert_eq!(line.runs.len(), anew.runs.len());
+            for (a, b) in line.runs.iter().zip(&anew.runs) {
+                assert_eq!((a.font_id, a.glyphs.len()), (b.font_id, b.glyphs.len()));
+                for (a, b) in a.glyphs.iter().zip(b.glyphs.iter()) {
+                    assert_eq!((a.id, a.index), (b.id, b.index));
+                    assert!(near(a.position.x, b.position.x), "{pct}%: {a:?} {b:?}");
+                }
+            }
+        }
+        assert_eq!(window.lines_shaped(), 1, "no step shaped it again");
+
+        // Other text is shaped.
+        let other = |size| window.layout_line("other", px(size), &[run_of("other")], None);
+        window.finish_frame();
+        wrapped(px(14.))?;
+        other(20.);
+        assert_eq!(window.lines_shaped(), 2);
+
+        // So is a line at a size that the frame before has: that is no zoom, but text in two
+        // sizes on one screen.
+        window.finish_frame();
+        other(14.);
+        assert_eq!(window.lines_shaped(), 3);
+        // At a size it does not have, it is scaled.
+        other(15.);
+        assert_eq!(window.lines_shaped(), 3);
+        Ok(())
+    }
+
+    /// What the system has installed joins the app's own fonts when a character is not theirs, and
+    /// what was set before stays as it was.
+    #[test]
+    fn system_fonts_are_taken_when_a_character_needs_them() -> Result<()> {
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        system.add_fonts(vec![Cow::Borrowed(IBM_PLEX)])?;
+        let sans = system.font_id(&gpui::font("IBM Plex Sans"))?;
+        let line = |text: &str| {
+            let run = FontRun {
+                len: text.len(),
+                font_id: sans,
+            };
+            format!("{:?}", system.layout_line(text, gpui::px(13.), &[run]))
+        };
+        let before = line("Connecting to the daemon");
+        assert!(!system.has_system_fonts(), "not needed yet");
+        line("\u{2603}");
+        assert!(system.has_system_fonts());
+        assert_eq!(line("Connecting to the daemon"), before);
+        assert_eq!(system.font_id(&gpui::font("IBM Plex Sans"))?, sans);
+        Ok(())
+    }
+
+    /// A character that no font has, or one font in a thousand, is looked for once, and not again
+    /// for each word that has it. It is drawn as ever: as the box of the font it is in.
+    #[test]
+    fn a_character_no_font_has_is_looked_for_once() -> Result<()> {
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        system.add_fonts(vec![Cow::Borrowed(IBM_PLEX)])?;
+        let sans = system.font_id(&gpui::font("IBM Plex Sans"))?;
+        let searches = || system.0.read().missing_glyphs.searches;
+        let line = |text: &str| {
+            let run = FontRun {
+                len: text.len(),
+                font_id: sans,
+            };
+            system.layout_line(text, gpui::px(13.), &[run])
+        };
+        // The escape and the bell are in one block of characters, U+0378 and U+10FFFD in others.
+        let strange = ["\u{1b}", "\u{7}", "\u{378}", "\u{10fffd}"];
+        line("\u{378}"); // The fonts of the system are read.
+        for n in 0..50 {
+            for c in strange {
+                line(&format!("w{n}{c}[32mline{n}{c} \u{e9}{c}"));
+            }
+        }
+        assert_eq!(searches(), 3);
+
+        for c in strange {
+            let text = format!("a{c}\u{e9} {c}b{c}");
+            let got = line(&text);
+            let glyphs: Vec<_> = got.runs.iter().flat_map(|run| run.glyphs.iter()).collect();
+            let at: Vec<_> = glyphs.iter().map(|glyph| glyph.index).collect();
+            let chars: Vec<_> = text.char_indices().map(|(at, _)| at).collect();
+            assert_eq!(at, chars, "{c:?}");
+            for (glyph, c_there) in glyphs.iter().zip(text.chars()) {
+                assert_eq!(glyph.id.0 == 0, c.starts_with(c_there), "{c:?}");
+            }
+            assert_eq!((got.runs.len(), got.runs[0].font_id), (1, sans));
+            assert_eq!(got.len, text.len());
+        }
+        // The preset fonts have these: nothing to look for.
+        line("\u{4e2d}\u{6587}\u{3002} \u{2705} e\u{301} \u{26a0}\u{fe0f}");
+        assert_eq!(searches(), 3);
+        Ok(())
+    }
+
     fn layout_text(text_system: &CosmicTextSystem, text: &str) -> Result<LineLayout> {
         let font_id = text_system.font_id(&gpui::font("IBM Plex Sans"))?;
         let runs = [FontRun {

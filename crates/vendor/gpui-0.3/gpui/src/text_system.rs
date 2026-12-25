@@ -954,11 +954,13 @@ impl WindowTextSystem {
         self.platform_text_system.forget_shaped();
     }
 
-    pub(crate) fn lines_shaped(&self) -> u64 {
+    /// Lines shaped so far, for tests: those that no frame before had.
+    pub fn lines_shaped(&self) -> u64 {
         self.line_layout_cache.lines_shaped()
     }
 
-    pub(crate) fn finish_frame(&self) {
+    /// Ends a frame: its lines are at hand in the next one.
+    pub fn finish_frame(&self) {
         self.line_layout_cache.finish_frame()
     }
 
