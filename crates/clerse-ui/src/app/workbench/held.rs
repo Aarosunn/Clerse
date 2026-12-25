@@ -231,7 +231,7 @@ impl Workbench {
         if !resending && !text.trim().is_empty() && self.box_waits_for_files() {
             return self.with_live(window, cx, |l| {
                 l.model.prompt.set(&text);
-                l.model.status = "not sent: a file for it is still being read".into();
+                l.model.status = "not sent: a file was still being read, press Enter again".into();
             });
         }
         if !resending

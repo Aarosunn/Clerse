@@ -728,7 +728,9 @@ impl Workbench {
                 }
             })
             .detach();
-        let Some(reading) = self.read_begins(to, files) else {
+        let begun = self.read_begins(to, files);
+        self.with_live(window, cx, |l| l.model.status.clear());
+        let Some(reading) = begun else {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -760,7 +762,11 @@ impl Workbench {
         };
         let new = attach::push(files, file)?;
         self.kept.changed = true;
-        self.with_live(window, cx, |l| l.model.say_attached(&name, new));
+        self.with_live(window, cx, |l| {
+            if !new {
+                l.model.say_already_attached(&name);
+            }
+        });
         Ok(())
     }
 

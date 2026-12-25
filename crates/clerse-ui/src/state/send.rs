@@ -13,16 +13,14 @@ impl Model {
     pub fn attach(&mut self, a: AttachmentInput) {
         let name = a.name.clone();
         match crate::chat::attach::push(&mut self.attachments, a) {
-            Ok(new) => self.say_attached(&name, new),
+            Ok(true) => self.status.clear(),
+            Ok(false) => self.say_already_attached(&name),
             Err(why) => self.set_error(why),
         }
     }
 
-    pub(crate) fn say_attached(&mut self, name: &str, new: bool) {
-        match new {
-            true => self.status.clear(),
-            false => self.status = format!("{name} is already attached"),
-        }
+    pub(crate) fn say_already_attached(&mut self, name: &str) {
+        self.status = format!("{name} is already attached");
     }
 
     pub fn remove_attachment(&mut self, i: usize) {
