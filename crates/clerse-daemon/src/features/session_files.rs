@@ -491,6 +491,72 @@ mod tests {
     }
 
     #[test]
+    fn pasted_text_counts_as_typed_and_its_tags_stay_out_of_the_title() {
+        let (_guard, root, pdir) = setup_dir();
+        let reply = r#"{"type":"assistant","timestamp":"2026-12-25T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}"#;
+
+        write_jsonl(
+            &pdir,
+            UUID_1,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"\n\n<pasted_content id=\"2daa\">\nerror: cannot find value foo\n</pasted_content id=\"2daa\">\n"}}"#,
+                reply,
+                r#"{"type":"user","message":{"role":"user","content":"\n\n<pasted_content id=\"2daa\">\n<task-notification> in a log\n</pasted_content id=\"2daa\">\n"}}"#,
+                reply,
+            ],
+        );
+        write_jsonl(
+            &pdir,
+            UUID_2,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"Why does \n\n<pasted_content id=\"67e3\" path=\"a.log\">\nVec<u8> fail\n</pasted_content id=\"67e3\">\n\n here?"}}"#,
+                reply,
+            ],
+        );
+        write_jsonl(
+            &pdir,
+            UUID_3,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"<command-name>/review</command-name>\n<command-args>\n\n<pasted_content id=\"9c69\">\nsrc/lib.rs\n</pasted_content id=\"9c69\">\n</command-args>"}}"#,
+                reply,
+            ],
+        );
+
+        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        let seen: Vec<_> = (got.iter())
+            .map(|s| (s.id.as_str(), s.messages, s.title.as_deref()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (UUID_1, 4, Some("error: cannot find value foo")),
+                (UUID_2, 2, Some("Why does Vec<u8> fail here?")),
+                (UUID_3, 2, Some("/review src/lib.rs")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_typed_message_may_start_with_a_tag_of_its_own() {
+        let (_guard, root, pdir) = setup_dir();
+        write_jsonl(
+            &pdir,
+            UUID_1,
+            &[
+                r#"{"type":"user","message":{"role":"user","content":"<code_style>short</code_style> Fix the parser"}}"#,
+            ],
+        );
+
+        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].messages, 1);
+        assert_eq!(
+            got[0].title.as_deref(),
+            Some("<code_style>short</code_style> Fix the parser")
+        );
+    }
+
+    #[test]
     fn a_command_counts_once_and_is_the_title_only_when_nothing_else_was_typed() {
         let (_guard, root, pdir) = setup_dir();
         let reply = r#"{"type":"assistant","timestamp":"2026-12-25T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}"#;
