@@ -274,15 +274,13 @@ mod tests {
     async fn a_look_nobody_needs_ends_its_git() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("repo");
-        let made = std::process::Command::new("git")
-            .args(["init", "-q"])
-            .arg(&root)
-            .status();
-        assert!(made.unwrap().success());
         let index = root.join(".git/index");
-        let index = std::ffi::CString::new(index.as_os_str().as_bytes()).unwrap();
-        // SAFETY: a C string that lives through the call.
-        assert_eq!(unsafe { libc::mkfifo(index.as_ptr(), 0o600) }, 0);
+        let run = |program: &str, args: &[&str], path: &Path| {
+            let mut run = std::process::Command::new(program);
+            assert!(run.args(args).arg(path).status().unwrap().success());
+        };
+        run("git", &["init", "-q"], &root);
+        run("mkfifo", &[], &index);
         let app = App::for_test(crate::data::store::Store::open(&dir.path().join("m.db")).unwrap());
 
         let watch = Watch::begin(&app, &root).unwrap();
