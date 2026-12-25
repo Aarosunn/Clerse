@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::chat::SentHistory;
 use crate::chat::queue::{Held, Message, Until};
 use crate::undo::{Cleared, Local};
 
@@ -94,8 +95,7 @@ impl Workbench {
         for (win, text) in sent_wins {
             self.controls.sent(win);
             *self.queue_slide.entry(win).or_default() += 1;
-            let chat = self.history_key(Some(win));
-            self.history.entry(chat).or_default().push(text);
+            self.sent_history(Some(win)).push(text);
         }
         for (win, message) in back {
             self.return_to_box(win, message, cx);
@@ -261,47 +261,47 @@ impl Workbench {
             sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
             l.send_all(calls);
         });
-        let key = self.history_key(self.composer_win);
-        let history = self.history.entry(key).or_default();
         if sent {
-            history.push(text.trim());
+            self.sent_history(self.composer_win).push(text.trim());
             if let Some(win) = self.composer_win {
                 self.controls.sent(win);
             }
-        } else {
-            history.reset();
+        } else if let Some(h) = self.history.get_mut(&self.history_key(self.composer_win)) {
+            h.reset();
         }
         self.keep_now(cx);
     }
 
-    fn seed_history(&mut self, key: WinId) {
-        let needs = self
-            .history
-            .get(&key)
-            .is_none_or(crate::chat::SentHistory::is_empty);
-        if !needs {
-            return;
+    pub(crate) fn sent_history(&mut self, win: Option<WinId>) -> &mut SentHistory {
+        let chat = self.history_key(win);
+        let empty = self.history.get(&chat).is_none_or(SentHistory::is_empty);
+        let before = if empty { self.sent_in(chat) } else { vec![] };
+        let history = self.history.entry(chat).or_default();
+        for text in before {
+            history.push(text);
         }
+        history
+    }
+
+    fn sent_in(&self, chat: WinId) -> Vec<String> {
         let Some(l) = self.live_ref() else {
-            return;
+            return vec![];
         };
-        let mut msgs: Vec<(clerse_protocol::NodeId, String)> = l
-            .model
-            .nodes
-            .iter()
+        let mut chats = HashMap::new();
+        let mut in_chat = |win: WinId| {
+            let root = || crate::btw::root_of(&l.model, win as NodeId) as WinId;
+            *chats.entry(win).or_insert_with(root) == chat
+        };
+        let mut sent: Vec<_> = (l.model.nodes.iter())
             .filter(|n| {
                 crate::derive::written(n)
                     && n.status != clerse_protocol::NodeStatus::Draft
                     && !n.content.text.trim().is_empty()
-                    && l.win_of_node.get(&n.id) == Some(&key)
+                    && l.win_of_node.get(&n.id).is_some_and(|&win| in_chat(win))
             })
-            .map(|n| (n.id, n.content.text.clone()))
             .collect();
-        msgs.sort_by_key(|(id, _)| *id);
-        let h = self.history.entry(key).or_default();
-        for (_, text) in msgs {
-            h.push(text);
-        }
+        sent.sort_by_key(|n| n.id);
+        sent.into_iter().map(|n| n.content.text.clone()).collect()
     }
 
     pub(crate) fn recall(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
@@ -309,10 +309,7 @@ impl Workbench {
         let key = self.history_key(self.composer_win);
         if step < 0
             && current.is_empty()
-            && !self
-                .history
-                .get(&key)
-                .is_some_and(crate::chat::SentHistory::is_walking)
+            && !self.history.get(&key).is_some_and(SentHistory::is_walking)
             && let Some(win) = self.composer_win
         {
             if let Some(message) = self.queue.pop_last(win) {
@@ -324,8 +321,7 @@ impl Workbench {
                 return;
             }
         }
-        self.seed_history(key);
-        let history = self.history.entry(key).or_default();
+        let history = self.sent_history(self.composer_win);
         let next = if step < 0 {
             history.up(&current).map(str::to_string)
         } else {
