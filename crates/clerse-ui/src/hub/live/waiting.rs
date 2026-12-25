@@ -59,8 +59,15 @@ fn path_of(r: &PermissionRequest) -> String {
     }
 }
 
-fn pretty(v: &Value) -> String {
-    serde_json::to_string_pretty(v).unwrap_or_default()
+fn whole_input(r: &PermissionRequest) -> String {
+    plain_text(&serde_json::to_string_pretty(&r.input).unwrap_or_default())
+}
+
+fn other(r: &PermissionRequest) -> String {
+    match r.driver {
+        Driver::Claude => whole_input(r),
+        _ => other_ask(r),
+    }
 }
 
 fn paths(r: &PermissionRequest, home: Option<&str>) -> Vec<String> {
@@ -143,20 +150,24 @@ pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
 
 pub(super) fn copy_text(r: &PermissionRequest) -> String {
     let text = match kind(r) {
-        Kind::Cmd | Kind::Script => str_of(&r.input, "command"),
-        Kind::Path if !r.files.is_empty() => paths(r, None).join("\n"),
-        Kind::Path => path_of(r),
-        Kind::Url => str_of(&r.input, "url"),
-        Kind::Search => str_of(&r.input, "query"),
+        Kind::Cmd | Kind::Script => command(r),
+        Kind::Path if !r.files.is_empty() => {
+            let paths = paths(r, None);
+            let shown: Vec<_> = paths.iter().map(|p| plain_line(p)).collect();
+            shown.join("\n")
+        }
+        Kind::Path => plain_line(&path_of(r)),
+        Kind::Url => plain_line(&str_of(&r.input, "url")),
+        Kind::Search => plain_line(&str_of(&r.input, "query")),
         Kind::Question => questions(r)
             .iter()
-            .map(|q| q.question.clone())
+            .map(|q| plain_text(&q.question))
             .collect::<Vec<_>>()
             .join("\n"),
-        Kind::Other => pretty(&r.input),
+        Kind::Other => other(r),
     };
     if text.is_empty() && limited(r) {
-        pretty(&r.input)
+        whole_input(r)
     } else {
         text
     }
@@ -168,7 +179,7 @@ fn wait_text(live: &Live, w: Wait) -> String {
         Wait::Folder(first) => {
             let agents = (live.folder_waits.iter()).filter(|a| a.project_id == first.project_id);
             agents
-                .map(|a| a.description.as_str())
+                .map(|a| plain_line(&a.description))
                 .collect::<Vec<_>>()
                 .join("\n")
         }
@@ -230,11 +241,10 @@ pub(super) fn code(r: &PermissionRequest, home: Option<&str>, expanded: bool) ->
                 .collect(),
             false,
         ),
-        Kind::Other if r.driver != Driver::Claude => (plain(&other_ask(r)), false),
-        Kind::Other => (plain(&plain_text(&pretty(&r.input))), false),
+        Kind::Other => (plain(&other(r)), false),
     };
     let lines = if lines.is_empty() && limited(r) {
-        plain(&plain_text(&pretty(&r.input)))
+        plain(&whole_input(r))
     } else {
         lines
     };
