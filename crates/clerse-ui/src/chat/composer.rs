@@ -11,6 +11,7 @@ use gpui::{Context, KeyDownEvent, Window};
 use super::attach;
 use super::live::Live;
 use super::mode::{Modes, Runs};
+use super::queue::Message;
 use super::slash::{self, Native, Outcome};
 use crate::app::picker::Own;
 use crate::app::ui_state::{AttachRow, Hit, Menu, UiAction, popover_key};
@@ -61,6 +62,15 @@ impl SentHistory {
         self.cursor.is_some()
     }
 
+    pub fn typed(&self, shown: &str) -> String {
+        match self.cursor {
+            Some(_) if self.draft.trim().is_empty() => shown.to_string(),
+            Some(i) if self.sent[i] == shown => self.draft.clone(),
+            Some(_) => Message::in_front(&self.draft, shown),
+            None => shown.to_string(),
+        }
+    }
+
     pub fn reset(&mut self) {
         self.cursor = None;
         self.draft.clear();
@@ -77,10 +87,9 @@ impl SentHistory {
             if self.sent.len() > MAX_SENT_HISTORY {
                 let drop = self.sent.len() - MAX_SENT_HISTORY;
                 self.sent.drain(..drop);
+                self.cursor = self.cursor.map(|i| i.saturating_sub(drop));
             }
         }
-        self.cursor = None;
-        self.draft.clear();
     }
 
     pub fn up(&mut self, current: &str) -> Option<&str> {
@@ -833,6 +842,26 @@ mod history_tests {
         assert_eq!(h.down(), Some("second"));
         assert_eq!(h.down(), Some("draft"));
         assert_eq!(h.down(), None);
+    }
+
+    #[test]
+    fn what_is_typed_outlives_a_walk_through_the_history() {
+        let mut h = SentHistory::default();
+        assert_eq!(h.typed("abc"), "abc");
+        h.push("first");
+        h.up("");
+        assert_eq!(h.typed("first"), "first", "nothing else was typed");
+        h.reset();
+        h.up("abc");
+        assert_eq!(h.typed("first"), "abc");
+        assert_eq!(h.typed("first, changed"), "abc\n\nfirst, changed");
+        h.down();
+        assert_eq!(h.typed("abc, more"), "abc, more");
+        h.up("abc");
+        for i in 0..MAX_SENT_HISTORY {
+            h.push(format!("msg-{i}"));
+        }
+        assert_eq!(h.typed("msg-0"), "abc", "the walk goes on at the oldest");
     }
 
     #[test]

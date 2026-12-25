@@ -246,10 +246,8 @@ impl Workbench {
             let (project, line) = (self.workspace, to);
             self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
         }
-        if let Some(h) = self.history.get_mut(&self.history_key(self.composer_win)) {
-            h.reset();
-        }
-        let text = self.input.read(cx).text().to_string();
+        let text = self.typed(cx);
+        self.end_walk();
         let from = self.composer_win.filter(|&w| w != EMPTY_WIN);
         self.composer_win = to;
         let mut files =
