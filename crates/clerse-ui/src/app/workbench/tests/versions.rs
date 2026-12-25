@@ -240,6 +240,100 @@ fn a_docked_branch_shown_in_place_takes_what_is_typed(cx: &mut TestAppContext) {
     assert_eq!(boxed(cx), "for the branch");
 }
 
+fn box_branch(wb: &Entity<Workbench>, cx: &mut VisualTestContext, win: WinId) -> String {
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == win).unwrap();
+        match &w.body {
+            Body::Thread {
+                composer: Composer::Full { branch, .. },
+                ..
+            } => branch.clone(),
+            _ => panic!("no full composer on {win}"),
+        }
+    })
+}
+
+#[gpui::test]
+fn the_text_box_names_the_docked_branch_it_writes_to(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    docked(&wb, cx, true);
+    let ask = item_of(&wb, cx, 3);
+    let send_to = |cx: &mut VisualTestContext, win: WinId| {
+        wb.update(cx, |t, cx| t.click_window(win, Some(0), cx));
+        sent(&wb, cx);
+        wb.update_in(cx, |t, w, cx| t.on_submit("go".into(), w, cx));
+        match sent(&wb, cx).as_slice() {
+            [Call::TurnSend { node_id, .. }] => *node_id,
+            calls => panic!("expected TurnSend, got {calls:?}"),
+        }
+    };
+    assert_eq!(box_branch(&wb, cx, 1), "main");
+    assert_eq!(send_to(cx, 1), 4);
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    assert_eq!(pill_at(&wb, cx, ask), Some("2/2".into()));
+    assert_eq!(box_branch(&wb, cx, 1), "try-a-table");
+    assert_eq!(send_to(cx, 1), 6);
+    wb.read_with(cx, |t, _| {
+        let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
+        assert_eq!(w.title, "Make the timeout configurable");
+        assert_eq!(t.scene.crumb.last().unwrap().text, "main");
+    });
+    click_on(cx, sel(format!("att-1-{ask}-prev")));
+    assert_eq!(pill_at(&wb, cx, ask), Some("1/2".into()));
+    assert_eq!(box_branch(&wb, cx, 1), "main");
+    assert_eq!(send_to(cx, 1), 4);
+
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = Some("Table approach".into());
+        n.content.tab_named = true;
+        l.dirty = true;
+    });
+    click_on(cx, sel(format!("att-1-{ask}-next")));
+    assert_eq!(box_branch(&wb, cx, 1), "Table approach");
+    assert_eq!(send_to(cx, 1), 6);
+
+    docked(&wb, cx, false);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let mut child = heads_branch(said(7, Some(6), Role::User, "Compare hash map"));
+        child.content.docked = true;
+        l.model.nodes.push(child);
+        l.model
+            .nodes
+            .push(said(8, Some(7), Role::Assistant, "O(1)"));
+        l.dirty = true;
+    });
+    draw(cx);
+    let ask5 = wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        l.node_of_item
+            .iter()
+            .find(|(k, v)| k.0 == 5 && **v == 5)
+            .map(|(k, _)| k.1)
+            .expect("drawn")
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "try-a-table");
+    assert_eq!(send_to(cx, 5), 6);
+    click_on(cx, sel(format!("att-5-{ask5}-next")));
+    assert_eq!(box_branch(&wb, cx, 5), "compare-hash-map");
+    assert_eq!(send_to(cx, 5), 8);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 7).unwrap();
+        n.content.title = Some("Hash map".into());
+        n.content.tab_named = true;
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "Hash map");
+    assert_eq!(send_to(cx, 5), 8);
+    click_on(cx, sel(format!("att-5-{ask5}-prev")));
+    assert_eq!(box_branch(&wb, cx, 5), "try-a-table");
+    assert_eq!(send_to(cx, 5), 6);
+}
+
 #[gpui::test]
 fn going_to_a_message_behind_a_counter_flips_to_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
