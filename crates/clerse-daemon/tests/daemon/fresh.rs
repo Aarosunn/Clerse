@@ -48,8 +48,9 @@ fn says_context(env: &Env) {
     says(env, "context.json", &sample);
 }
 
-fn check_deadline(env: &Env, since: Instant, what: &str) {
+async fn pause(env: &Env, since: Instant, what: &str) {
     assert!(since.elapsed() < LIMIT, "no {what}:\n{}", env.log());
+    tokio::time::sleep(Duration::from_millis(5)).await;
 }
 
 pub(crate) fn percent(used: u32) -> Value {
@@ -190,12 +191,12 @@ async fn an_idle_chat_says_its_context_now() {
     let since = Instant::now();
     while times_asked(&env, "get_context_usage") < 2 {
         assert_eq!(c.call("context.refresh", node.clone()).await, Value::Null);
-        check_deadline(&env, since, "second question");
+        pause(&env, since, "second question").await;
     }
     says_context(&env);
     let since = Instant::now();
     while c.call("context.refresh", node.clone()).await == Value::Null {
-        check_deadline(&env, since, "answer");
+        pause(&env, since, "answer").await;
     }
     let told = c.wait_event(|e| matches!(e, Event::ContextUsage { .. }));
     let told = tokio::time::timeout(LIMIT, told).await;
@@ -376,7 +377,7 @@ async fn failed(env: &Env, c: &mut Client, id: i64, earliest: i64) -> i64 {
         {
             return at;
         }
-        check_deadline(env, since, "failure");
+        pause(env, since, "failure").await;
     }
 }
 

@@ -242,13 +242,9 @@ async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alon
 }
 
 pub(crate) async fn until(limit: Duration, what: &str, ready: impl Fn() -> bool) {
-    tokio::time::timeout(limit, async {
-        while !ready() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect(what);
+    tokio::time::timeout(limit, crate::spawned::until(what, ready))
+        .await
+        .expect(what);
 }
 
 pub(crate) fn fake_pids(env: &Env) -> Vec<u32> {
