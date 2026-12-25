@@ -21,8 +21,16 @@ steps() {
 (steps "$1") 2>&1 | tee "$log"
 code=${PIPESTATUS[0]}
 if [ "$code" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
-  text=$(grep -vE '^\s+(Compiling|Downloaded|PASS|SKIP) ' "$log" | tail -200 | tail -c 50000)
-  text=${text//'%'/%25} text=${text//$'\r'/} text=${text//$'\n'/%0A}
-  echo "::error title=$1 failed::$text"
+  python3 - "$1" "$log" <<'PY'
+import re, sys
+
+part, log = sys.argv[1:]
+quiet = re.compile(r"^\s*(Compiling|Downloaded|Downloading|PASS|SKIP|Adding|Locking) |^test .* \.\.\. ok$")
+lines = [line for line in open(log, errors="replace").read().splitlines() if not quiet.match(line)]
+text = "\n".join(lines).encode()[-31500:].decode(errors="ignore")
+pieces = [text[n : n + 3500] for n in range(0, len(text), 3500)]
+for n, piece in enumerate(pieces, 1):
+    print(f"::error title={part} failed {n}/{len(pieces)}::" + piece.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+PY
 fi
 exit "$code"
