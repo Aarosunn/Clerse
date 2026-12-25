@@ -2,12 +2,35 @@ use super::daemon::turn_from;
 use super::*;
 use crate::chat::queue::{Held, Next, Until};
 
+pub(crate) struct Answered {
+    pub account: AccountId,
+    pub model: String,
+    pub asked: TurnOptions,
+}
+
 impl Model {
     /// What the nearest user turn at or above `from` ran with (ADR 0006). The first account is the
     /// daemon's default and is not named. Never the permission mode: that is the chat's own
     /// (`chat.get_mode`).
     pub fn inherited_options(&self, from: NodeId) -> TurnOptions {
         inherited_options(from, |id| self.index_of(id).map(|i| &self.nodes[i]))
+    }
+
+    pub(crate) fn answered_last(&self, head: NodeId, tip: NodeId) -> Option<Answered> {
+        let node = |id| self.index_of(id).map(|i| &self.nodes[i]);
+        let (head, tip) = (node(head)?, node(tip)?);
+        let cleared_to = head.content.window_session_epoch.unwrap_or(0);
+        let session = cleared_to.max(tip.content.session_epoch);
+        std::iter::successors(Some(tip), |n| n.parent_id.and_then(node))
+            .take_while(|n| n.content.session_epoch >= session)
+            .find_map(|n| {
+                let model = (n.content.model.clone()).filter(|_| n.role == Role::Assistant)?;
+                Some(Answered {
+                    account: n.account_id,
+                    model,
+                    asked: self.inherited_options(n.id),
+                })
+            })
     }
 
     pub fn attach(&mut self, a: AttachmentInput) {
