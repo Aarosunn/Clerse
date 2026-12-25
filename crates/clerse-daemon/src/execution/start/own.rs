@@ -148,9 +148,7 @@ fn own_turn(
         whose.setup.cli.account,
         Along {
             starts: head.is_none().then_some(NewBranch { mode, aside: None }),
-            reports: &[],
-            attach: &[],
-            sent: None,
+            ..Default::default()
         },
     );
     let (message, reply) = (app.store)

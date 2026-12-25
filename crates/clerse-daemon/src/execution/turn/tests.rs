@@ -1375,9 +1375,7 @@ async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
         draft.id,
         |n| n.status = NodeStatus::Done,
         text(),
-        &[],
-        &[],
-        None,
+        Default::default(),
     );
     assert!(sent.unwrap().is_some());
     assert!(asked(), "a draft");

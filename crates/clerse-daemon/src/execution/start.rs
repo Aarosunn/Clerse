@@ -1,15 +1,13 @@
 use crate::data::store::{NewBranch, Step};
-use crate::drivers;
-use crate::drivers::Origin;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
 use crate::features::attachments::check_attachments;
 use crate::features::mode;
-use crate::features::saved_prompts::{self, ToSend};
+use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
     AttachmentInput, ErrorCode, Event, Node, NodeId, NodeStatus, PermissionMode, Project, Role,
-    RpcError, SavedPrompt, SavedPromptId, ShellId, TurnOptions, TurnStarted,
+    RpcError, SavedPromptId, ShellId, TurnOptions, TurnStarted,
 };
 use std::sync::Arc;
 
@@ -101,13 +99,14 @@ fn saved_message(
     send_id: u64,
 ) -> Result<Request, RpcError> {
     let ToSend {
-        prompt,
+        text,
+        read,
         attachments,
         after,
     } = saved_prompts::to_send(app, id)?;
     Ok(Request {
         node_id: after,
-        words: Words::Saved(prompt),
+        words: Words::Saved(text, read),
         new_window: None,
         shell: None,
         options,
@@ -238,7 +237,7 @@ fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
 
 enum Words {
     Send(String),
-    Saved(SavedPrompt),
+    Saved(String, ReadPrompt),
     Resend(Option<String>),
 }
 
@@ -257,17 +256,25 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?;
     let mut plan = plan(app, &place, epoch, &asked)?;
-    if let (Origin::Fork { .. }, Some(last)) = (&plan.origin, plan.last)
-        && !drivers::copies_sessions(plan.setup.cli.driver)
-        && !app.store.take_resume_point(last).map_err(internal)?
-    {
-        plan = self::plan(app, &place, epoch, &asked)?;
-    }
-    if let Some(head) = place.head {
-        mode::moves_to(app, place.project.id, head, plan.setup.cli.driver)?;
-    }
-    let stored = store(app, &mut place, &mut plan, asked.attachments, &slot)?;
+    let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
+}
+
+fn store_planned(
+    app: &App,
+    place: &mut Place,
+    plan: &mut Plan,
+    asked: Request,
+    slot: &TurnSlot,
+) -> Result<Stored, RpcError> {
+    let _mode_order = app.mode_changes();
+    let _clear_order = app.clear_changes();
+    if let Some(reply) = plan.uses_up()
+        && (app.store.resume_point(reply).map_err(internal)?).is_none()
+    {
+        *plan = self::plan(app, place, plan.epoch, &asked)?;
+    }
+    store(app, place, plan, asked.attachments, slot)
 }
 
 struct Place {
@@ -338,14 +345,11 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
     Ok((place, wrong))
 }
 
-fn refuse_followed(app: &App, id: NodeId) -> Result<(), RpcError> {
-    if is_followed(app, id)? {
-        return Err(RpcError::new(
-            ErrorCode::WentOn,
-            "the chat went on after that message: send from its last reply",
-        ));
-    }
-    Ok(())
+fn went_on() -> RpcError {
+    RpcError::new(
+        ErrorCode::WentOn,
+        "the chat went on after that message: send from its last reply",
+    )
 }
 
 fn is_followed(app: &App, id: NodeId) -> Result<bool, RpcError> {
@@ -364,8 +368,8 @@ fn claim(
 ) -> Result<(TurnSlot, u32), RpcError> {
     let (slot, epoch) = {
         let _clear_order = app.clear_changes();
-        if place.goes_on {
-            refuse_followed(app, place.target.id)?;
+        if place.goes_on && is_followed(app, place.target.id)? {
+            return Err(went_on());
         }
         if wrong.is_none()
             && !place.resend

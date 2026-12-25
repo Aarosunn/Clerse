@@ -6,11 +6,12 @@ use crate::execution::history::{Replay, Retry, Told, other_agents_last};
 use crate::execution::turn::{Reuse, has_begun};
 use crate::features::attachments::check_attachments;
 use crate::features::plan::PlanNote;
+use crate::features::saved_prompts::ReadPrompt;
 use crate::features::{accounts, agent_tools, clear, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
     AccountId, AsideId, AttachmentInput, AttachmentKind, EndReason, ErrorCode, NodeId, NodeStatus,
-    PermissionMode, RpcError, SavedPrompt, ShellId, TurnOptions, ViewId,
+    PermissionMode, RpcError, ShellId, TurnOptions, ViewId,
 };
 use std::path::{Path, PathBuf};
 
@@ -85,7 +86,7 @@ pub(super) struct Plan {
     pub(super) shell: Option<ShellId>,
     pub(super) aside: Option<AsideId>,
     pub(super) send_id: Option<u64>,
-    pub(super) saved: Option<SavedPrompt>,
+    pub(super) saved: Option<ReadPrompt>,
     pub(super) account: AccountId,
     pub(super) last: Option<NodeId>,
     pub(super) linked: Vec<(ViewId, AttachmentInput)>,
@@ -95,6 +96,14 @@ pub(super) struct Plan {
     pub(super) retry: Option<Retry>,
     pub(super) cost_base: Option<f64>,
     pub(super) reuse: Option<Reuse>,
+}
+
+impl Plan {
+    pub(super) fn uses_up(&self) -> Option<NodeId> {
+        let resumes = matches!(self.origin, Origin::Fork { .. });
+        let by_itself = resumes && !drivers::copies_sessions(self.setup.cli.driver);
+        self.last.filter(|_| by_itself)
+    }
 }
 
 pub(super) fn plan(
@@ -120,14 +129,14 @@ pub(super) fn plan(
             };
             (prompt, options)
         }
-        Words::Send(_) | Words::Saved(_) if target.status == NodeStatus::Streaming => {
+        Words::Send(_) | Words::Saved(..) if target.status == NodeStatus::Streaming => {
             return Err(RpcError::new(
                 ErrorCode::Busy,
                 "that reply is still being written",
             ));
         }
         Words::Send(prompt) => (prompt.clone(), asked.options.clone()),
-        Words::Saved(saved) => (saved.text.clone(), asked.options.clone()),
+        Words::Saved(text, _) => (text.clone(), asked.options.clone()),
     };
     if let Some(e) = &options.effort {
         check_effort(e)?;
@@ -258,7 +267,7 @@ pub(super) fn plan(
         account,
         send_id: asked.send_id,
         saved: match &asked.words {
-            Words::Saved(saved) => Some(saved.clone()),
+            Words::Saved(_, read) => Some(*read),
             Words::Send(_) | Words::Resend(_) => None,
         },
         aside: asked.new_window.and_then(|branch| branch.aside),

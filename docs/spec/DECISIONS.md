@@ -569,7 +569,7 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **Nothing is sent by itself.** Saving, editing or moving a prompt starts no reply, blocks no chat and changes none. Only `inbox.send` sends one.
 - **Sending one** (`inbox.send`) is a click of the user. It goes the way of `turn.send`, with the account, model and effort of that moment (ADR 0036), as the next message of the prompt's own window.
   - The prompt leaves the list in the transaction that stores the message, so after a crash it is in exactly one of the two places. Its row is deleted, not hidden: an undo would give the same prompt twice.
-  - A send that is refused for any reason leaves the list as it was, and answers with the error of `turn.send`. An edit or a removal that comes in between is kept, and the send is refused.
+  - A send that is refused for any reason leaves the list as it was, and answers with the error of `turn.send`. An edit or a removal that comes in between is kept, and the send is refused. The end of a Bypass picked for another CLI (ADR 0023) and the use of an Antigravity session (ADR 0035) are stored with the message too, for every send, so a refused one leaves both as they were.
   - Several sends of one prompt at once start one reply.
   - Only a client of the user can send one. The agents' socket has no such call.
 - **Two windows with one prompt:** an edit names the version it was made on. Over a newer one it is a `conflict` and nothing is stored. The version is kept in the database, so that also holds over a restart. Moving is no edit, nor is one that changes nothing. An edit overwrites: the attachments it replaces are deleted with it, since nothing could bring them back.

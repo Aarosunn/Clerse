@@ -1,5 +1,6 @@
 use super::*;
-use clerse_protocol::{Driver, ErrorCode, NodeContent};
+use crate::drivers::Origin;
+use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt};
 use serde_json::Value;
 
 fn chat() -> (tempfile::TempDir, Arc<App>, [NodeId; 4]) {
@@ -114,7 +115,7 @@ async fn a_draft_is_sent_once() {
     };
     let (_, theirs) = (app
         .store
-        .send_draft(draft, first, content(), &[], &[], None))
+        .send_draft(draft, first, content(), Default::default()))
     .unwrap()
     .unwrap();
     app.store
@@ -454,7 +455,7 @@ async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
     let sent = |n: &mut Node| n.status = NodeStatus::Done;
     let (_, answer) = (app
         .store
-        .send_draft(branch, sent, content(), &[], &[], None))
+        .send_draft(branch, sent, content(), Default::default()))
     .unwrap()
     .unwrap();
     let status = NodeStatus::Done;
@@ -613,12 +614,12 @@ fn saved_in(app: &App, node: NodeId) -> (Request, SavedPrompt) {
     (asked, saved)
 }
 
-fn store_after(app: &Arc<App>, asked: &Request, meanwhile: impl FnOnce()) -> Result<(), ErrorCode> {
-    let (mut place, wrong) = find(app, asked).unwrap();
+fn store_after(app: &Arc<App>, asked: Request, meanwhile: impl FnOnce()) -> Result<(), ErrorCode> {
+    let (mut place, wrong) = find(app, &asked).unwrap();
     let (slot, epoch) = claim(app, &mut place, wrong).map_err(|e| e.code)?;
-    let mut told = plan(app, &place, epoch, asked).unwrap();
+    let mut told = plan(app, &place, epoch, &asked).unwrap();
     meanwhile();
-    let stored = store(app, &mut place, &mut told, vec![], &slot);
+    let stored = store_planned(app, &mut place, &mut told, asked, &slot);
     stored.map(drop).map_err(|e| e.code)
 }
 
@@ -627,13 +628,13 @@ async fn a_saved_prompt_that_changed_while_it_was_sent_is_not_sent() {
     let (_dir, app, [chat, .., answer]) = chat();
     let (asked, saved) = saved_in(&app, answer);
     let edit = || drop(saved_prompts::update(&app, saved.id, 1, Some("new".into()), None).unwrap());
-    let refused = store_after(&app, &asked, edit);
+    let refused = store_after(&app, asked, edit);
     assert_eq!(refused, Err(ErrorCode::Conflict));
     assert_eq!(app.store.saved_prompts(chat).unwrap()[0].text, "new");
 
     let asked = saved_message(&app, saved.id, TurnOptions::default(), 1).unwrap();
     let remove = || saved_prompts::delete(&app, saved.id).unwrap();
-    let refused = store_after(&app, &asked, remove);
+    let refused = store_after(&app, asked, remove);
     assert_eq!(refused, Err(ErrorCode::NotFound));
     assert!(!is_followed(&app, answer).unwrap(), "no message was stored");
     saved_prompts::restore(&app, saved.id).unwrap();
@@ -648,10 +649,11 @@ async fn a_saved_prompt_goes_to_no_other_line_when_its_own_went_on_meanwhile() {
     let old = old.unwrap().id;
     app.store.soft_delete_node(old).unwrap();
     let (asked, saved) = saved_in(&app, answer);
+    let late = saved_message(&app, saved.id, TurnOptions::default(), 2).unwrap();
     let comes_back = || assert!(app.store.restore_node(old).unwrap());
-    let refused = store_after(&app, &asked, comes_back);
+    let refused = store_after(&app, asked, comes_back);
     assert_eq!(refused, Err(ErrorCode::WentOn));
-    assert_eq!(store_after(&app, &asked, || {}), Err(ErrorCode::WentOn));
+    assert_eq!(store_after(&app, late, || {}), Err(ErrorCode::WentOn));
     assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
 }
 
@@ -674,7 +676,48 @@ async fn a_saved_prompt_is_not_sent_in_a_line_that_became_another_window_meanwhi
         assert!(app.store.restore_node(old).unwrap());
         assert_ne!(mode::window_head(&app.store, replacement).unwrap(), chat);
     };
-    let refused = store_after(&app, &asked, comes_back);
+    let refused = store_after(&app, asked, comes_back);
     assert_eq!(refused, Err(ErrorCode::WentOn));
     assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
+}
+
+#[tokio::test]
+async fn of_two_messages_planned_for_one_agy_session_the_second_stored_takes_the_history() {
+    let (_dir, app, [.., answer]) = chat();
+    let account = (app.store)
+        .add_account(&crate::data::store::AccountRow {
+            id: 0,
+            driver: Driver::Antigravity,
+            name: "agy".into(),
+            bin: Some("/agy".into()),
+            config_dir: None,
+        })
+        .unwrap();
+    let mut reply = app.store.get_node(answer).unwrap().unwrap();
+    reply.account_id = account;
+    reply.claude_session_id = Some("s".into());
+    app.store.save_node(&reply).unwrap();
+    app.store.set_resume_point(answer, "m").unwrap();
+    let planned = || {
+        let asked = Request {
+            new_window: Some(NewBranch {
+                mode: PermissionMode::Auto,
+                aside: None,
+            }),
+            ..send_from(answer)
+        };
+        let (mut place, wrong) = find(&app, &asked).unwrap();
+        let (slot, epoch) = claim(&app, &mut place, wrong).unwrap();
+        let plan = plan(&app, &place, epoch, &asked).unwrap();
+        assert_eq!(plan.uses_up(), Some(answer));
+        (place, plan, asked, slot)
+    };
+    let both = [planned(), planned()];
+    let told = both.map(|(mut place, mut plan, asked, slot)| {
+        store_planned(&app, &mut place, &mut plan, asked, &slot).unwrap();
+        (plan.uses_up(), plan.told.text)
+    });
+    assert_eq!(told[0], (Some(answer), "mine".into()));
+    assert_eq!(told[1].0, None);
+    assert!(told[1].1.contains("hi"), "{}", told[1].1);
 }

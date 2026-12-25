@@ -53,7 +53,7 @@ pub(crate) fn update(
     let attachments = attachments.map(sized).transpose()?;
     let _order = app.clear_changes();
     let window = window_of(app, id)?;
-    let now = at_version(app, window.id, id, version)?;
+    let now = at_version(prompts(app, window.id)?, id, version)?;
     let text = text.filter(|text| *text != now.text);
     let attachments = match attachments {
         Some(given) if !are_attached(app, &given, &now.attachments)? => Some(given),
@@ -108,8 +108,16 @@ pub(crate) fn restore(app: &App, id: SavedPromptId) -> Result<SavedPrompt, RpcEr
     announce_change(app, window.project_id, window.id, prompts, id)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ReadPrompt {
+    pub(crate) id: SavedPromptId,
+    pub(crate) window: NodeId,
+    version: u32,
+}
+
 pub(crate) struct ToSend {
-    pub(crate) prompt: SavedPrompt,
+    pub(crate) text: String,
+    pub(crate) read: ReadPrompt,
     pub(crate) attachments: Vec<(AttachmentInput, u64)>,
     pub(crate) after: NodeId,
 }
@@ -127,26 +135,33 @@ pub(crate) fn to_send(app: &App, id: SavedPromptId) -> Result<ToSend, RpcError> 
     let line = app.store.window_line_ids(window.id).map_err(internal)?;
     let after = *(line.last()).ok_or_else(|| internal("a window without a message"))?;
     Ok(ToSend {
-        prompt,
+        text: prompt.text,
+        read: ReadPrompt {
+            id,
+            window: window.id,
+            version: prompt.version,
+        },
         attachments,
         after,
     })
 }
 
-pub(crate) fn check_unchanged(app: &App, read: &SavedPrompt) -> Result<(), RpcError> {
-    at_version(app, read.node_id, read.id, read.version).map(drop)
-}
-
-pub(crate) fn announce_window(app: &App, project_id: ProjectId, head: NodeId) {
-    match app.store.saved_prompts(head) {
-        Ok(prompts) => announce(app, project_id, head, prompts),
-        Err(e) => log_unreadable(project_id, &e),
+pub(crate) fn left_without(app: &App, read: ReadPrompt) -> Result<Vec<SavedPrompt>, RpcError> {
+    let all = prompts(app, read.window)?.into_iter();
+    let (sent, mut left): (Vec<_>, Vec<_>) = all.partition(|p| p.id == read.id);
+    at_version(sent, read.id, read.version)?;
+    for (position, prompt) in (0..).zip(&mut left) {
+        prompt.position = position;
     }
+    Ok(left)
 }
 
 pub(crate) fn announce_restored(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
     for head in windows_among(app, project_id, nodes) {
-        announce_window(app, project_id, head);
+        match app.store.saved_prompts(head) {
+            Ok(prompts) => announce(app, project_id, head, prompts),
+            Err(e) => log_unreadable(project_id, &e),
+        }
     }
 }
 
@@ -227,12 +242,11 @@ fn one(prompts: Vec<SavedPrompt>, id: SavedPromptId) -> Result<SavedPrompt, RpcE
 }
 
 fn at_version(
-    app: &App,
-    head: NodeId,
+    prompts: Vec<SavedPrompt>,
     id: SavedPromptId,
     version: u32,
 ) -> Result<SavedPrompt, RpcError> {
-    let now = one(prompts(app, head)?, id)?;
+    let now = one(prompts, id)?;
     if now.version != version {
         return Err(RpcError::new(
             ErrorCode::Conflict,
