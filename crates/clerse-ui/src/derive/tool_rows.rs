@@ -85,11 +85,19 @@ pub(super) fn from_folder(path: String, folder: &str) -> String {
     }
 }
 
+pub(super) fn first_command_line(command: &str) -> &str {
+    let lines = || command.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .find(|l| !matches!(*l, "{" | "("))
+        .or_else(|| lines().next())
+        .unwrap_or("")
+}
+
 pub(super) fn said(t: &ToolCall) -> (String, String) {
     match t.kind {
         ToolKind::Command => (
             "$".to_string(),
-            shown(str_of(&t.input, "command").lines().next().unwrap_or("")).into_owned(),
+            shown(first_command_line(&str_of(&t.input, "command"))).into_owned(),
         ),
         ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
         ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
