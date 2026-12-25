@@ -1101,6 +1101,14 @@ fn pull_reply_over_free_space(
     cx: &mut VisualTestContext,
     now: &mut f64,
 ) -> Point<Pixels> {
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.content.text = "Done".into();
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
     let f = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
     let open = super::sections::screen(wb, cx, (f.x + 120., f.y + f.h + 120.));
     let item = wb.read_with(cx, |t, _| {
