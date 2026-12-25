@@ -6,8 +6,9 @@ use crate::client::run_daemon;
 use crate::record::{self, Direct, DirectTurn, chat_args};
 use crate::run::{DEFAULT_MODEL, RealRun};
 use clerse_protocol::NodeStatus;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -224,13 +225,17 @@ async fn real_capture_permission_mode_plan() {
     assert_eq!(init.len(), 1);
 }
 
-fn transcripts_dir(proj: &Path) -> PathBuf {
+fn project_transcripts_dir(config_dir: &Path, proj: &Path) -> PathBuf {
     let key: String = proj
         .to_string_lossy()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let base = std::env::var_os("CLAUDE_CONFIG_DIR")
+    config_dir.join("projects").join(key)
+}
+
+fn claude_config_dir() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|s| !s.is_empty())
         .map_or_else(
             || {
@@ -238,12 +243,11 @@ fn transcripts_dir(proj: &Path) -> PathBuf {
                     .join(".claude")
             },
             PathBuf::from,
-        );
-    base.join("projects").join(key)
+        )
 }
 
-fn transcripts(proj: &Path) -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(transcripts_dir(proj))
+fn transcripts_in(config_dir: &Path, proj: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(project_transcripts_dir(config_dir, proj))
         .into_iter()
         .flatten()
         .flatten()
@@ -251,6 +255,10 @@ fn transcripts(proj: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+fn transcripts(proj: &Path) -> Vec<String> {
+    transcripts_in(&claude_config_dir(), proj)
 }
 
 #[derive(Debug, Default)]
@@ -267,12 +275,13 @@ struct TranscriptDelta {
 }
 
 fn inspect_transcript_delta(
+    config_dir: &Path,
     proj: &Path,
     session_id: &str,
     prev_lines: usize,
     prev_last_uuid: Option<&str>,
 ) -> TranscriptDelta {
-    let path = transcripts_dir(proj).join(format!("{session_id}.jsonl"));
+    let path = project_transcripts_dir(config_dir, proj).join(format!("{session_id}.jsonl"));
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return TranscriptDelta::default(),
@@ -458,32 +467,48 @@ async fn real_capture_fresh_session_and_clear() {
     );
 }
 
-#[tokio::test]
-#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
-async fn real_capture_resume_in_place() {
-    let Some(run) = RealRun::start_with("real_capture_resume_in_place", 4, DEFAULT_MODEL) else {
-        return;
-    };
+struct ResumeStepReport {
+    label: &'static str,
+    raw: String,
+    turn: DirectTurn,
+    files_before: Vec<String>,
+    files_after: Vec<String>,
+    delta: TranscriptDelta,
+}
+
+fn spawn_direct(run: &RealRun, proj: &Path, args: &[String], config_dir: Option<&Path>) -> Direct {
+    match config_dir {
+        Some(folder) => Direct::spawn_in(run, proj, args, folder),
+        None => Direct::spawn(run, proj, args),
+    }
+}
+
+async fn run_resume_in_place(
+    run: RealRun,
+    config_dir: Option<&Path>,
+    wait: Duration,
+) -> [ResumeStepReport; 4] {
+    let transcripts_base = config_dir.map_or_else(claude_config_dir, Path::to_path_buf);
     let proj = record::project(&run);
     let base_args = chat_args("auto", run.model());
 
-    let files_before_1 = transcripts(&proj);
+    let files_before_1 = transcripts_in(&transcripts_base, &proj);
     let mut step1_args = base_args.clone();
     step1_args.extend(["--name".into(), "First name".into()]);
-    let mut p1 = Direct::spawn(&run, &proj, &step1_args);
+    let mut p1 = spawn_direct(&run, &proj, &step1_args, config_dir);
     p1.send("Remember the code word PINEAPPLE. Reply with exactly OK.")
         .await;
-    let t1 = p1.turn(TURN).await;
+    let t1 = p1.turn(wait).await;
     p1.close().await;
-    let files_after_1 = transcripts(&proj);
+    let files_after_1 = transcripts_in(&transcripts_base, &proj);
     let id = session_of(&t1).expect("first turn must report a session id to resume");
     assert!(
         !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'),
         "first turn reported an invalid session id"
     );
-    let d1 = inspect_transcript_delta(&proj, &id, 0, None);
+    let d1 = inspect_transcript_delta(&transcripts_base, &proj, &id, 0, None);
 
-    let files_before_2 = transcripts(&proj);
+    let files_before_2 = transcripts_in(&transcripts_base, &proj);
     let mut step2_args = base_args.clone();
     step2_args.extend([
         "--resume".into(),
@@ -491,39 +516,45 @@ async fn real_capture_resume_in_place() {
         "--name".into(),
         "br-First name".into(),
     ]);
-    let mut p2 = Direct::spawn(&run, &proj, &step2_args);
+    let mut p2 = spawn_direct(&run, &proj, &step2_args, config_dir);
     p2.send("Also remember the code word BANANA. Reply with exactly OK.")
         .await;
-    let t2 = p2.turn(TURN).await;
+    let t2 = p2.turn(wait).await;
     p2.close().await;
-    let files_after_2 = transcripts(&proj);
-    let d2 = inspect_transcript_delta(&proj, &id, d1.total_lines, d1.last_uuid.as_deref());
+    let files_after_2 = transcripts_in(&transcripts_base, &proj);
+    let d2 = inspect_transcript_delta(
+        &transcripts_base,
+        &proj,
+        &id,
+        d1.total_lines,
+        d1.last_uuid.as_deref(),
+    );
 
-    let files_before_3 = transcripts(&proj);
+    let files_before_3 = transcripts_in(&transcripts_base, &proj);
     let step3_args = plain_resume_args(run.model(), &id);
-    let mut p3 = Direct::spawn(&run, &proj, &step3_args);
+    let mut p3 = spawn_direct(&run, &proj, &step3_args, config_dir);
     p3.send(
         "What two code words did I ask you to remember? Also remember the code word CHERRY. \
          Reply with just the two words and OK.",
     )
     .await;
-    let t3 = p3.turn(TURN).await;
+    let t3 = p3.turn(wait).await;
     p3.close().await;
-    let files_after_3 = transcripts(&proj);
+    let files_after_3 = transcripts_in(&transcripts_base, &proj);
     let prev_uuid_3 = d2.last_uuid.as_deref().or(d1.last_uuid.as_deref());
-    let d3 = inspect_transcript_delta(&proj, &id, d2.total_lines, prev_uuid_3);
+    let d3 = inspect_transcript_delta(&transcripts_base, &proj, &id, d2.total_lines, prev_uuid_3);
 
-    let files_before_4 = transcripts(&proj);
+    let files_before_4 = transcripts_in(&transcripts_base, &proj);
     let mut step4_args = base_args;
     step4_args.extend(["--resume".into(), id.clone()]);
-    let mut p4 = Direct::spawn(&run, &proj, &step4_args);
+    let mut p4 = spawn_direct(&run, &proj, &step4_args, config_dir);
     p4.send("What three code words did I ask you to remember? Reply with just the three words.")
         .await;
-    let t4 = p4.turn(TURN).await;
+    let t4 = p4.turn(wait).await;
     p4.close().await;
-    let files_after_4 = transcripts(&proj);
+    let files_after_4 = transcripts_in(&transcripts_base, &proj);
     let prev_uuid_4 = d3.last_uuid.as_deref().or(prev_uuid_3);
-    let d4 = inspect_transcript_delta(&proj, &id, d3.total_lines, prev_uuid_4);
+    let d4 = inspect_transcript_delta(&transcripts_base, &proj, &id, d3.total_lines, prev_uuid_4);
 
     let [f1, f2, f3, f4] = [1, 2, 3, 4].map(|step| {
         std::fs::read_to_string(run.dir().join(format!("claude-{step}.ndjson")))
@@ -531,56 +562,294 @@ async fn real_capture_resume_in_place() {
     });
     run.record();
 
-    let steps = [
-        ("step1", &f1, &t1, &files_before_1, &files_after_1, &d1),
-        ("step2", &f2, &t2, &files_before_2, &files_after_2, &d2),
-        ("step3", &f3, &t3, &files_before_3, &files_after_3, &d3),
-        ("step4", &f4, &t4, &files_before_4, &files_after_4, &d4),
-    ];
-    for (label, text, turn, before, after, delta) in steps {
-        let init_ids: Vec<Value> = inits(text)
+    [
+        ResumeStepReport {
+            label: "step1",
+            raw: f1,
+            turn: t1,
+            files_before: files_before_1,
+            files_after: files_after_1,
+            delta: d1,
+        },
+        ResumeStepReport {
+            label: "step2",
+            raw: f2,
+            turn: t2,
+            files_before: files_before_2,
+            files_after: files_after_2,
+            delta: d2,
+        },
+        ResumeStepReport {
+            label: "step3",
+            raw: f3,
+            turn: t3,
+            files_before: files_before_3,
+            files_after: files_after_3,
+            delta: d3,
+        },
+        ResumeStepReport {
+            label: "step4",
+            raw: f4,
+            turn: t4,
+            files_before: files_before_4,
+            files_after: files_after_4,
+            delta: d4,
+        },
+    ]
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_resume_in_place() {
+    let Some(run) = RealRun::start_with("real_capture_resume_in_place", 4, DEFAULT_MODEL) else {
+        return;
+    };
+    let steps = run_resume_in_place(run, None, TURN).await;
+    for step in &steps {
+        let init_ids: Vec<Value> = inits(&step.raw)
             .into_iter()
             .map(|i| i["session_id"].clone())
             .collect();
-        let cli_ver = inits(text)
+        let cli_ver = inits(&step.raw)
             .first()
             .map(|i| i["claude_code_version"].clone());
-        fact(&format!("{label}: cli_version"), cli_ver);
-        fact(&format!("{label}: init session_ids"), init_ids);
+        fact(&format!("{}: cli_version", step.label), cli_ver);
+        fact(&format!("{}: init session_ids", step.label), init_ids);
         fact(
-            &format!("{label}: answer, result session_id"),
-            (turn.result.as_ref().map(|r| &r["result"]), session_of(turn)),
+            &format!("{}: answer, result session_id", step.label),
+            (
+                step.turn.result.as_ref().map(|r| &r["result"]),
+                session_of(&step.turn),
+            ),
         );
         fact(
-            &format!("{label}: costs (total, since_last, modelUsage)"),
-            cost_summary(turn),
+            &format!("{}: costs (total, since_last, modelUsage)", step.label),
+            cost_summary(&step.turn),
         );
-        fact(&format!("{label}: files before -> after"), (before, after));
         fact(
-            &format!("{label}: transcript lines (total, new, row_types)"),
-            (delta.total_lines, delta.new_lines, &delta.row_types),
+            &format!("{}: files before -> after", step.label),
+            (&step.files_before, &step.files_after),
+        );
+        fact(
+            &format!("{}: transcript lines (total, new, row_types)", step.label),
+            (
+                step.delta.total_lines,
+                step.delta.new_lines,
+                &step.delta.row_types,
+            ),
         );
         fact(
             &format!(
-                "{label}: transcript chain (first_uuid, first_parent, matches_prev_last, last_uuid)"
+                "{}: transcript chain (first_uuid, first_parent, matches_prev_last, last_uuid)",
+                step.label
             ),
             (
-                &delta.first_new_uuid,
-                &delta.first_new_parent,
-                delta.parent_matches_prev_last,
-                &delta.last_uuid,
+                &step.delta.first_new_uuid,
+                &step.delta.first_new_parent,
+                step.delta.parent_matches_prev_last,
+                &step.delta.last_uuid,
             ),
         );
         fact(
-            &format!("{label}: transcript entrypoints"),
-            &delta.entrypoints,
+            &format!("{}: transcript entrypoints", step.label),
+            &step.delta.entrypoints,
         );
-        fact(&format!("{label}: transcript name_rows"), &delta.name_rows);
+        fact(
+            &format!("{}: transcript name_rows", step.label),
+            &step.delta.name_rows,
+        );
     }
-    assert!(
-        t1.ended && t2.ended && t3.ended && t4.ended,
-        "a turn did not end"
+    assert!(steps.iter().all(|s| s.turn.ended), "a turn did not end");
+}
+
+#[tokio::test]
+async fn resume_in_place_probe_runs_four_steps_and_inspects_transcripts() {
+    let scratch = tempfile::tempdir().unwrap();
+    let at = |name: &str| scratch.path().join(name);
+    let config = at("config");
+    std::fs::create_dir(&config).unwrap();
+    std::fs::write(at("ledger.csv"), "date,test,model,total_cost_usd\n").unwrap();
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+log='{}'
+state='{}'
+printf '%s\n' "$*" >>"$log"
+step=1
+if [ -f "$state" ]; then
+  step=$(cat "$state")
+  step=$((step + 1))
+fi
+printf '%s\n' "$step" >"$state"
+IFS= read -r _ || true
+key=$(pwd | LC_ALL=C tr -c 'A-Za-z0-9\n' '-')
+tdir="$CLAUDE_CONFIG_DIR/projects/$key"
+mkdir -p "$tdir"
+tfile="$tdir/sess-1.jsonl"
+case "$step" in
+  1)
+    printf '%s\n' \
+      '{{"type":"session-owner","accountId":"acct-secret","uuid":"owner-1","entrypoint":"secret-ep","customTitle":"hidden"}}' \
+      '{{"type":"custom-title","customTitle":"First name"}}' \
+      '{{"type":"agent-name","agentName":"First name"}}' \
+      '{{"type":"user","uuid":"u1","parentUuid":null,"entrypoint":"sdk-cli"}}' \
+      '{{"type":"assistant","uuid":"a1","parentUuid":"u1","entrypoint":"sdk-cli"}}' >>"$tfile"
+    total=0.004; turn=0.004; reply='OK'
+    ;;
+  2)
+    printf '%s\n' \
+      '{{"type":"custom-title","customTitle":"br-First name"}}' \
+      '{{"type":"agent-name","agentName":"br-First name"}}' \
+      '{{"type":"user","uuid":"u2","parentUuid":"a1","entrypoint":"sdk-cli"}}' \
+      '{{"type":"assistant","uuid":"a2","parentUuid":"u2","entrypoint":"sdk-cli"}}' >>"$tfile"
+    total=0.005; turn=0.001; reply='OK'
+    ;;
+  3)
+    printf '%s\n' \
+      '{{"type":"user","uuid":"u3","parentUuid":"a2","entrypoint":"sdk-cli"}}' \
+      '{{"type":"assistant","uuid":"a3","parentUuid":"u3","entrypoint":"sdk-cli"}}' >>"$tfile"
+    total=0.007; turn=0.002; reply='PINEAPPLE BANANA OK'
+    ;;
+  4)
+    printf '%s\n' \
+      '{{"type":"user","uuid":"u4","parentUuid":"a3","entrypoint":"sdk-cli"}}' \
+      '{{"type":"assistant","uuid":"a4","parentUuid":"u4","entrypoint":"sdk-cli"}}' >>"$tfile"
+    total=0.008; turn=0.001; reply='PINEAPPLE BANANA CHERRY'
+    ;;
+esac
+printf '{{"type":"system","subtype":"init","session_id":"sess-1","claude_code_version":"2.1.358"}}\n'
+printf '{{"type":"result","subtype":"success","session_id":"sess-1","result":"%s","total_cost_usd":%s,"model_usage_since_last_result":{{"claude-haiku-5-5":{{"costUSD":%s}}}},"modelUsage":{{"claude-haiku-5-5":{{"costUSD":%s}}}}}}\n' "$reply" "$total" "$turn" "$total"
+"#,
+        at("argv.log").display(),
+        at("step").display(),
     );
+    std::fs::write(at("claude"), script).unwrap();
+    std::fs::set_permissions(at("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run = RealRun::open(
+        "resume_in_place_probe",
+        4,
+        DEFAULT_MODEL,
+        &at("ledger.csv"),
+        &at("claude"),
+    )
+    .unwrap();
+    let steps = run_resume_in_place(run, Some(&config), Duration::from_secs(10)).await;
+
+    assert!(steps.iter().all(|s| s.turn.ended));
+    for step in &steps {
+        let init_lines = inits(&step.raw);
+        let ids: Vec<&str> = init_lines
+            .iter()
+            .filter_map(|i| i["session_id"].as_str())
+            .collect();
+        assert_eq!(ids, ["sess-1"], "{}", step.label);
+        assert_eq!(session_of(&step.turn).as_deref(), Some("sess-1"));
+        assert_eq!(
+            step.delta.entrypoints,
+            BTreeSet::from(["sdk-cli".to_owned()])
+        );
+    }
+
+    assert!(steps[0].files_before.is_empty());
+    assert_eq!(steps[0].files_after, ["sess-1.jsonl"]);
+    for step in &steps[1..] {
+        assert_eq!(step.files_before, ["sess-1.jsonl"]);
+        assert_eq!(step.files_after, ["sess-1.jsonl"]);
+    }
+
+    assert_eq!(
+        steps[0].delta.row_types,
+        [
+            "session-owner",
+            "custom-title",
+            "agent-name",
+            "user",
+            "assistant"
+        ]
+    );
+    assert_eq!(steps[0].delta.first_new_uuid.as_deref(), Some("u1"));
+    assert_eq!(steps[0].delta.first_new_parent, None);
+    assert!(!steps[0].delta.parent_matches_prev_last);
+    assert_eq!(steps[0].delta.last_uuid.as_deref(), Some("a1"));
+    assert_eq!(
+        steps[0].delta.name_rows,
+        [
+            (
+                "custom-title".into(),
+                vec!["customTitle".into()],
+                Some("First name".into())
+            ),
+            (
+                "agent-name".into(),
+                vec!["agentName".into()],
+                Some("First name".into())
+            ),
+        ]
+    );
+
+    assert!(steps[1].delta.parent_matches_prev_last);
+    assert_eq!(steps[1].delta.first_new_parent.as_deref(), Some("a1"));
+    assert_eq!(steps[1].delta.last_uuid.as_deref(), Some("a2"));
+    assert_eq!(
+        steps[1].delta.name_rows,
+        [
+            (
+                "custom-title".into(),
+                vec!["customTitle".into()],
+                Some("br-First name".into())
+            ),
+            (
+                "agent-name".into(),
+                vec!["agentName".into()],
+                Some("br-First name".into())
+            ),
+        ]
+    );
+
+    assert!(steps[2].delta.parent_matches_prev_last);
+    assert_eq!(steps[2].delta.first_new_parent.as_deref(), Some("a2"));
+    assert_eq!(steps[2].delta.last_uuid.as_deref(), Some("a3"));
+    assert!(steps[2].delta.name_rows.is_empty());
+
+    assert!(steps[3].delta.parent_matches_prev_last);
+    assert_eq!(steps[3].delta.first_new_parent.as_deref(), Some("a3"));
+    assert_eq!(steps[3].delta.last_uuid.as_deref(), Some("a4"));
+    assert!(steps[3].delta.name_rows.is_empty());
+
+    assert_eq!(
+        cost_summary(&steps[1].turn),
+        Some((
+            json!(0.005),
+            json!({"claude-haiku-5-5": 0.001}),
+            json!({"claude-haiku-5-5": 0.005}),
+        ))
+    );
+
+    let argv_log = std::fs::read_to_string(at("argv.log")).unwrap();
+    let argv: Vec<&str> = argv_log.lines().collect();
+    assert_eq!(argv.len(), 4);
+    for line in &argv {
+        assert!(!line.contains("--fork-session"), "{line}");
+        assert!(!line.contains("--resume-session-at"), "{line}");
+    }
+    assert!(argv[0].contains("--name First name") && !argv[0].contains("--resume"));
+    assert!(argv[1].contains("--resume sess-1") && argv[1].contains("--name br-First name"));
+    assert!(
+        argv[2].contains("--resume sess-1")
+            && argv[2].contains("--verbose")
+            && !argv[2].contains("--permission-mode")
+            && !argv[2].contains("--tools")
+            && !argv[2].contains("--name")
+    );
+    assert!(
+        argv[3].contains("--resume sess-1")
+            && argv[3].contains("--permission-mode auto")
+            && !argv[3].contains("--name")
+    );
+
+    let ledger = std::fs::read_to_string(at("ledger.csv")).unwrap();
+    assert!(ledger.ends_with(",resume_in_place_probe,haiku,0.024000\n"));
 }
 
 /// `/model` may answer without a model; if it gives no `result`, a turn follows. Not `/cost`: on 2.1.339 it
