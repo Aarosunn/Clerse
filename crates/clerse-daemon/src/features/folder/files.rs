@@ -97,6 +97,8 @@ pub(super) struct Look {
 pub(crate) struct Known {
     files: Arc<Mutex<HashMap<(PathBuf, Kind), OneRead>>>,
     late: crate::in_time::Late,
+    #[cfg(test)]
+    pub(super) reads_slowly: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -198,9 +200,18 @@ fn now_with(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look
 }
 
 pub(super) fn look(known: &Known, folder: &Path, driver: Driver) -> Look {
-    known.look_in_time(folder, move |known, stop, folder| {
+    let look = known.look_in_time(folder, move |known, stop, folder| {
         look_now(known, &Steps::new(stop), folder, driver)
-    })
+    });
+    #[cfg(test)]
+    let look = match known
+        .reads_slowly
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        true => Look::late(),
+        false => look,
+    };
+    look
 }
 
 fn look_now(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look {

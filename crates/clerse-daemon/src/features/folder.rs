@@ -1231,6 +1231,41 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_to_a_folder_that_reads_slowly_holds_until_it_reads_in_time() {
+        for had_a_yes in [false, true] {
+            let mut d = Desk::new();
+            if had_a_yes {
+                d.yes();
+            }
+            let slowly = |d: &Desk, is: bool| {
+                let slow = &d.app.folder_files.reads_slowly;
+                slow.store(is, std::sync::atomic::Ordering::Relaxed);
+            };
+            let uses = |d: &Desk| still_used(&d.app, d.dir.path(), Driver::Claude);
+            slowly(&d, true);
+            assert!(!uses(&d));
+            assert_ne!(d.why(), "", "had a yes: {had_a_yes}");
+            d.yes();
+            for _ in 0..2 {
+                assert_eq!(d.why(), "");
+                assert!(uses(&d));
+            }
+
+            let store = crate::data::store::Store::open(&d.dir.path().join("x.db")).unwrap();
+            d.app = App::for_test(store);
+            slowly(&d, true);
+            assert_eq!(d.why(), "", "after a restart");
+
+            slowly(&d, false);
+            let why = d.why();
+            assert!(why.contains("can be looked at again"), "{why}");
+            assert!(!uses(&d));
+            d.yes();
+            assert_eq!(d.why(), "");
+        }
+    }
+
+    #[test]
     fn an_answer_counts_for_what_was_seen() {
         let files = |all: &[(&str, &str)]| -> Prints {
             let owned = |(name, print): &(&str, &str)| (name.to_string(), print.to_string());
