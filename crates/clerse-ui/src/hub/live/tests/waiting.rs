@@ -266,6 +266,28 @@ fn c_copies_the_request_as_asked() {
 }
 
 #[test]
+fn a_copied_command_still_runs_as_it_was_asked() {
+    for (asked, copied) in [
+        ("all:\n\tmake -C x", None),
+        ("cat <<-EOF\n\ta\n\tEOF", None),
+        ("echo \u{26a0}\u{fe0f} \u{1f469}\u{200d}\u{1f4bb}", None),
+        ("echo a\u{3000}b\u{a0}c", None),
+        (
+            "a\r\n\tb\u{200f}\u{2066}\u{200b}c",
+            Some("a\u{fffd}\n\tb\u{fffd}\u{fffd}\u{fffd}c"),
+        ),
+    ] {
+        let l = Live {
+            pending: vec![req("r", 1, 2, "Bash", json!({ "command": asked }))],
+            ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+        };
+        let mut st = opened(&l);
+        let copied = Action::Copy(copied.unwrap_or(asked).to_owned());
+        assert_eq!(key(&mut st, &l, "c"), Some(copied), "{asked:?}");
+    }
+}
+
+#[test]
 fn c_copies_what_the_card_shows_in_place_of_hidden_characters() {
     let raw = "a\rb\u{202e}c\u{1b}[2Kd";
     let shown = "a\u{fffd}b\u{fffd}c\u{fffd}[2Kd".to_owned();
