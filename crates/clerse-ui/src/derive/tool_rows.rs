@@ -643,4 +643,33 @@ mod tests {
             Some("denied with a reply\nyou: \u{201c}use rg instead\u{201d}")
         );
     }
+
+    #[test]
+    fn a_command_row_skips_empty_lines_and_lone_opening_brackets() {
+        let cases = [
+            ("{\n  cargo test\n}", "cargo test", "cargo test"),
+            ("(\n  cd app && make\n)", "cd app && make", "cd app && make"),
+            ("{\n  (\n    ls\n  )\n}", "ls", "ls"),
+            ("\n   \n  echo hi", "echo hi", "echo hi"),
+            ("{", "{", "{"),
+            ("(", "(", "("),
+            ("", "", "Command"),
+            ("cargo test", "cargo test", "cargo test"),
+            ("  (cd app && make", "(cd app && make", "(cd app && make"),
+            ("# comment\ncargo test", "# comment", "# comment"),
+        ];
+        for (command, want_row, want_shell) in cases {
+            let call = ToolCall {
+                kind: ToolKind::Command,
+                input: serde_json::json!({ "command": command }),
+                ..Default::default()
+            };
+            assert_eq!(said(&call), ("$".into(), want_row.into()), "{command:?}");
+            let shell = clerse_protocol::Shell {
+                command: command.into(),
+                ..crate::chat::shells::tests::shell(1, clerse_protocol::ShellStatus::Running)
+            };
+            assert_eq!(command_line(&shell), want_shell, "{command:?}");
+        }
+    }
 }
