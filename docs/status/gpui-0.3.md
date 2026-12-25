@@ -3,8 +3,8 @@
 Branch `gpui-0.3`, from `cruise` at 57463af7. The copy is in `crates/vendor/gpui-0.3`; its `CLERSE.md` lists our changes.
 The old copy stays in `crates/vendor/gpui` to compare with. The app moves only if 0.3.0 is at least as fast and as light.
 
-**It may not move yet:** a run of it hung the Intel chip and with it the desktop (see "The hang"), and its graphics memory was
-never measured.
+**It may not move yet:** a run of it hung the Intel chip and with it the desktop, and the cause is not known (see "The hang"). Speed
+and memory are no longer in the way (see "On the Intel chip").
 
 ## Numbers
 
@@ -87,6 +87,30 @@ ends it. All work is saved first.
 5. Only then numbers, five runs each, in turns: the table above again; what the index checks cost (b6e001a4 against its next
    build, or `build.rs` with `Unchecked`); graphics memory of both versions for an empty window, tiles-20 and zoom, against the
    160 MB of 0.2.2 (`drm-total-*` in `/proc/<pid>/fdinfo` on Intel, `nvidia-smi` on NVIDIA).
+
+## On the Intel chip, 25 Dec 2026, 14:12 to 15:00
+
+Build 86fe316d, allowed by the owner for this once. No graphics error in 31 runs while the laptop was in use (six with checks, 21 of
+drag) and in 30 more on a quiet laptop. **That does not clear it:** some 57 runs of 0.3 went well in the night before the hang.
+
+Quiet, 0.2.2 (cruise 592ac5d11) and 0.3 in turns in the same box, medians of 5, 0.2.2 -> 0.3:
+
+| | idle | long-chat | tiles-20 | stream | zoom | drag |
+|---|---|---|---|---|---|---|
+| CPU ms per frame | 2.25 -> 1.70 | 2.86 -> 1.86 | 2.35 -> 1.84 | 2.50 -> 2.01 | 2.49 -> 2.41 | 2.00 -> 2.17 |
+| start-up, ms | 26 -> 18 | 23 -> 18 | 22 -> 17 | 24 -> 18 | 30 -> 18 | 25 -> 23 |
+| app memory (RSS), MB | 53.6 -> 55.7 | 62.0 -> 62.7 | 63.0 -> 64.2 | 61.4 -> 61.3 | 74.0 -> 78.8 | 76.5 -> 76.8 |
+
+An empty window at rest, `compare.sh`, medians of 3:
+
+| | 0.2.2 (92051e79c) | 0.3 | 0.2.2 with the memory work (b831bc4ba) |
+|---|---|---|---|
+| memory in all, MB | 215 | 151 | 137 (once 174) |
+| of that graphics | 160 | 91 | 77 (once 112) |
+| CPU, % of one core | 0.60 | 0.04 | 0.61 |
+
+CPU per frame varies much between runs of one build (idle, 0.2.2: 1.83 to 4.05). Why 0.3 rests so quietly was not looked into.
+Raw results: `~/.cache/cruise-night/quiet/` and `intel/` on the owner's laptop.
 
 ## On the NVIDIA chip, 25 Dec 2026, 10:55 to 11:15
 
