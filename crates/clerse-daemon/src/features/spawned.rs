@@ -145,12 +145,14 @@ impl Calls {
     }
 
     async fn take(&self, input: &Value) -> Result<Made, &'static str> {
-        let reply = (self.within(REPLY_WAIT, || self.reply()).await).ok_or(NOT_MADE)?;
-        let made = self.within(LINE_WAIT, || self.find(reply, input)).await;
-        made.unwrap_or(Err(NOT_MADE))
+        let called = Instant::now();
+        let reply = self.seen_by(called + REPLY_WAIT, || self.reply()).await;
+        let reply = reply.ok_or(NOT_MADE)?;
+        let made = self.seen_by(called + LINE_WAIT, || self.find(reply, input));
+        made.await.unwrap_or(Err(NOT_MADE))
     }
 
-    async fn within<T>(&self, limit: Duration, look: impl Fn() -> Option<T>) -> Option<T> {
+    async fn seen_by<T>(&self, deadline: Instant, look: impl Fn() -> Option<T>) -> Option<T> {
         let found = async {
             loop {
                 let mut changed = std::pin::pin!(self.changed.notified());
@@ -161,7 +163,7 @@ impl Calls {
                 changed.await;
             }
         };
-        tokio::time::timeout(limit, found).await.ok()
+        tokio::time::timeout_at(deadline, found).await.ok()
     }
 
     fn find(&self, reply: NodeId, input: &Value) -> Option<Result<Made, &'static str>> {
