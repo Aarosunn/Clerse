@@ -90,13 +90,12 @@ pub fn narrow_drivers() {
 /// gpui panics when no driver offers a GPU it can use ("Unable to init GPU context").
 pub fn with_fallback<T>(start: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(start)).unwrap_or_else(|why| {
-        try_every_driver();
+        start_again_on_every_driver();
         resume_unwind(why)
     })
 }
 
-/// Starts the app again on all drivers; does nothing if it had them.
-pub fn try_every_driver() {
+pub fn start_again_on_every_driver() {
     if NARROWED.get().is_some()
         && let Ok(exe) = std::env::current_exe()
     {

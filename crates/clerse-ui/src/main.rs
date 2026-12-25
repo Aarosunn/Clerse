@@ -237,7 +237,7 @@ fn or_quit<V: 'static, E: Display + 'static>(
 ) {
     cx.spawn(async move |cx| {
         if let Err(e) = opened.await {
-            clerse_ui::app::gpu::try_every_driver();
+            clerse_ui::app::gpu::start_again_on_every_driver();
             eprintln!("clerse: can't open a window: {e}");
             cx.update(|cx| cx.quit());
         }
