@@ -35,7 +35,8 @@ gpu_guard() {
   if [ "$mode" = --cpu ]; then
     lvp=$(compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' | head -n 1)
     [ -n "$lvp" ] || { gpu_refuse "no lavapipe (vulkan-swrast) to draw on the CPU"; return; }
-    gpu_box=(bwrap --die-with-parent --dev-bind / / --dev /dev env -u CLERSE_GPU -u WLR_RENDER_DRM_DEVICE WLR_RENDERER=pixman "VK_DRIVER_FILES=$lvp")
+    gpu_box=(bwrap --die-with-parent --dev-bind / / --dev /dev env -u CLERSE_GPU -u WLR_RENDER_DRM_DEVICE WLR_RENDERER=pixman "VK_DRIVER_FILES=$lvp"
+      ${CLERSE_GPU_LAYERS:+"VK_ADD_LAYER_PATH=$CLERSE_GPU_LAYERS"})
     return
   fi
   compgen -G '/dev/dri/renderD*' >/dev/null || compgen -G '/dev/nvidia[0-9]*' >/dev/null || return 0
@@ -80,11 +81,19 @@ gpu_used() {
 }
 
 gpu_layer() {
-  compgen -G '/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json' >/dev/null ||
-    gpu_refuse "a pass on the CPU needs the Vulkan validation layer. Run: sudo pacman -S vulkan-validation-layers"
+  local dir json lib
+  for dir in "$1" /usr/share/vulkan/explicit_layer.d; do
+    json=$dir/VkLayer_khronos_validation.json
+    lib=$(jq -r .layer.library_path "$json" 2>/dev/null) || continue
+    case $lib in /*) ;; */*) lib=$dir/$lib ;; *) lib=/usr/lib/$lib ;; esac
+    [ ! -s "$lib" ] || return 0
+  done
+  gpu_refuse "a pass on the CPU needs the Vulkan validation layer, and it is not in $1. Run: sudo pacman -S vulkan-validation-layers, or set VK_ADD_LAYER_PATH to a folder with its JSON"
 }
 
 gpu_checks_ok() {
+  grep -q libVkLayer_khronos_validation "/proc/$2/maps" ||
+    { gpu_refuse "the Vulkan validation layer was not loaded, so not everything was checked."; return; }
   grep -qE '^[0-9.]+ frame [0-9]+:' "$1" 2>/dev/null ||
     { gpu_refuse "this build does not know CLERSE_GPU_CHECKS (or drew nothing), so nothing was checked."; return; }
   ! grep -E '^[0-9.]+ (ERROR |WARN (wgpu|naga|gpui_renderer))' "$1" >&2 || gpu_refuse "the checks found the faults above."

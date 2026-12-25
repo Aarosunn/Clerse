@@ -12,7 +12,7 @@
 # counts_per_frame. Two tables on stdout.
 # Env: PERF_RUNS (3); PERF_NO_BUILD=1 uses the binaries there are (0 allocations unless they were built with --features
 # clerse-ui/perf-counters); PERF_BUILD=1 builds in any case; PERF_CAP_RUN, the wrapper to run through (.runs/bin/cap-run);
-# CARGO_TARGET_DIR (<repo>/.target); PERF_BIN_DIR, a folder with the three binaries, never built.
+# CARGO_TARGET_DIR (<repo>/.target); PERF_BIN_DIR, a folder with the three binaries, never built; VK_ADD_LAYER_PATH, for --cpu.
 set -euo pipefail
 
 mode=
@@ -46,12 +46,13 @@ bin_dir=${PERF_BIN_DIR:-${CARGO_TARGET_DIR:-$root/.target}/release}
 perf_run="$root/dev/scripts/lib/perf-run.sh"
 perf_py="$root/dev/scripts/lib/perf.py"
 source "$root/dev/scripts/lib/sway.sh"
+runs_dir=$(python3 "$root/dev/scripts/lib/realrun.py" runs-dir)
+runs_bin=$runs_dir/bin
 if [ "$mode" = --cpu ]; then
-  gpu_layer || exit
+  export CLERSE_GPU_LAYERS=${VK_ADD_LAYER_PATH:-$runs_dir/vulkan-layers/layer.d}
+  gpu_layer "$CLERSE_GPU_LAYERS" || exit
   runs=2
 fi
-
-runs_bin=$(python3 "$root/dev/scripts/lib/realrun.py" runs-dir)/bin
 cap_build=${PERF_CAP_BUILD:-}
 [ -n "$cap_build" ] || [ ! -x "$runs_bin/cap-build" ] || cap_build=$runs_bin/cap-build
 cap_run=${PERF_CAP_RUN:-}
