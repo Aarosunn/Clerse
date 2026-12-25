@@ -1,4 +1,5 @@
 use crate::App;
+use crate::drivers::process::AbortOnDrop;
 use crate::execution::reply;
 use clerse_protocol::{ChangedFiles, NodeId, ToolCall, ToolKind};
 use std::collections::{BTreeSet, HashMap};
@@ -65,7 +66,7 @@ impl Drop for Entry {
 pub(crate) struct Watch {
     entry: Entry,
     since: SystemTime,
-    start: JoinHandle<Option<Snapshot>>,
+    start: AbortOnDrop<Option<Snapshot>>,
 }
 
 pub(crate) type Found = JoinHandle<Option<ChangedFiles>>;
@@ -75,7 +76,7 @@ impl Watch {
         let root = cwd.ancestors().find(|d| d.join(".git").exists())?;
         let since = SystemTime::now();
         let entry = Entry::join(app, root.to_path_buf());
-        let start = tokio::spawn(snapshot(entry.root.clone(), vec![]));
+        let start = AbortOnDrop(tokio::spawn(snapshot(entry.root.clone(), vec![])));
         Some(Watch {
             entry,
             since,
@@ -87,13 +88,13 @@ impl Watch {
         let Watch {
             entry,
             since,
-            start,
+            mut start,
         } = self;
         let root = entry.root.clone();
         let shared = entry.shared.load(Ordering::Relaxed);
         drop(entry);
         tokio::spawn(async move {
-            let before = start.await.ok().flatten();
+            let before = (&mut start.0).await.ok().flatten();
             let also = before.iter().flat_map(|b| b.keys().cloned()).collect();
             let after = snapshot(root, also).await?;
             let paths = changed(before.as_ref(), &after, since, &edited);
