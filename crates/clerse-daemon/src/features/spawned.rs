@@ -658,6 +658,12 @@ mod tests {
         assert!(calls.take(&count).await.is_err(), "the reply is over");
     }
 
+    async fn five_seconds_pass() {
+        for _ in 0..5 {
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+    }
+
     async fn taken_while(calls: &Calls, then: impl Future<Output = ()>) -> (Option<String>, u64) {
         let count = json!({"task": "count"});
         let since = Instant::now();
@@ -673,7 +679,7 @@ mod tests {
         let calls = Calls::default();
         calls.begin(7, &setup());
         let late = async {
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            five_seconds_pass().await;
             calls.made("a", &json!({"name": "n", "task": "count"}));
         };
         assert_eq!(taken_while(&calls, late).await, (Some("a".into()), 5));
@@ -692,7 +698,7 @@ mod tests {
             let calls = Calls::default();
             calls.begin(7, &setup());
             let ends = async {
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                five_seconds_pass().await;
                 calls.over();
                 if next_begins {
                     calls.begin(8, &setup());

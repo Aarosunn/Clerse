@@ -1098,7 +1098,7 @@ async fn a_look_brings_the_models_of_codex_without_a_chat() {
             break;
         }
         assert!(since.elapsed().as_secs() < 10, "{}", chat.log());
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     chat.c.call("account.models", look).await;
     chat.c.call("account.list", json!({})).await;
@@ -1122,7 +1122,7 @@ async fn a_look_brings_the_models_of_codex_without_a_chat() {
     let since = std::time::Instant::now();
     while starts(&env) < 2 {
         assert!(since.elapsed().as_secs() < 10);
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
 }
 
@@ -1441,7 +1441,7 @@ impl Chat {
             if !self.sent(method).is_empty() {
                 return;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         panic!("no {method} in {}", self.log());
     }
@@ -1528,7 +1528,7 @@ async fn a_command_that_a_codex_agent_left_running_ends_with_the_agent() {
         if !shells.is_empty() && shells[0].status != ShellStatus::Running {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         shells = chat.shells().await;
     }
     let ended = chat.sent("thread/backgroundTerminals/terminate");
