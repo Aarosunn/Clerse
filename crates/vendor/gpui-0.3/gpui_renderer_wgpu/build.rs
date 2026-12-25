@@ -2,6 +2,7 @@
 //! 20 ms, and keeps the parsed module (1.2 MB) as long as a pipeline made from it.
 
 use naga::back::spv;
+use naga::proc::{BoundsCheckPolicies, BoundsCheckPolicy};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use std::{env, error::Error, fs, path::Path};
 
@@ -18,6 +19,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_err(|e| e.emit_to_string(&source))?;
     let options = spv::Options {
         flags: spv::WriterFlags::empty(),
+        bounds_check_policies: BoundsCheckPolicies {
+            index: BoundsCheckPolicy::Restrict,
+            buffer: BoundsCheckPolicy::Restrict,
+            image_load: BoundsCheckPolicy::Restrict,
+            binding_array: BoundsCheckPolicy::Unchecked,
+        },
         ..Default::default()
     };
     let words = spv::write_vec(&module, &info, &options, None)?;
