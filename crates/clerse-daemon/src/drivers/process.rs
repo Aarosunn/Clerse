@@ -231,7 +231,11 @@ fn to_stop(
     mut runs: impl FnMut(&Proc) -> bool,
 ) -> Option<Vec<Proc>> {
     let tree = known_procs(root, seen, &mut runs);
-    tree.iter().any(runs).then_some(tree)
+    if tree.iter().any(&mut runs) {
+        return Some(tree);
+    }
+    let tree = known_procs(root, seen, &mut runs);
+    tree.iter().any(&mut runs).then_some(tree)
 }
 
 fn descendants(tree: &[Proc], rows: &[Row]) -> Vec<Proc> {
