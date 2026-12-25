@@ -30,5 +30,6 @@ jobs:
         with: { persist-credentials: false }
       - name: tools
         run: dev/scripts/ci/tools.sh
+        timeout-minutes: 15
       - name: ${{ matrix.part }}
         run: dev/scripts/ci/part.sh "${{ matrix.part }}"
