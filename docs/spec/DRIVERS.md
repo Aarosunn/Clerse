@@ -234,16 +234,14 @@ Switching back later can resume the old native session, but it lacks the turns m
 
 **/compact.** *Today:* sent as text. *Codex:* `thread/compact/start`. *agy:* it lists a command of that name, but nobody has seen it work over ACP, so it is not offered and the daemon refuses it. *Change:* the driver decides.
 
-**Resuming without a copy (Claude CLI 2.1.358, 2026-12-25, Haiku).** In one `real_capture_resume_in_place` run, four processes ran in sequence in a single scratch project. `--resume <id>` without `--fork-session` kept the session id and appended to the same `<id>.jsonl` file. Each resumed turn linked to the preceding turn through `parentUuid`. `total_cost_usd` accumulated across processes and `model_usage_since_last_result` held each turn's cost. The run's cost guard counted $0.021576 across the four processes.
+**Resuming without a copy (Claude CLI 2.1.358, 2026-12-25, Haiku).** Tested with `real_capture_resume_in_place` (`dev/fixtures/claude/resume_in_place_{1..4}.ndjson`): four sequential processes in one project, each ended before the next started. `--resume <id>` without `--fork-session` keeps the session id, appends to the same `<id>.jsonl` file with `parentUuid` chained to the previous last uuid, keeps cumulative `total_cost_usd` while `model_usage_since_last_result` holds only that turn's cost, and remembers every turn across both sides. The recorder (`record::Direct`) does not set `CLAUDE_CODE_ENTRYPOINT`, so all four steps show `sdk-cli`; the daemon sets it to `clerse` (`finish_command` in `crates/clerse-daemon/src/drivers/claude/command.rs`), and what the rows of a chat started by the daemon hold was not tested. A terminal with a person at the keyboard was not tested (step 3 used `-p` stream-json with `--verbose`, `--model`, and `--resume`).
 
-All four direct invocations reported `sdk-cli` as their `entrypoint`. The daemon sets `CLAUDE_CODE_ENTRYPOINT=clerse` in `finish_command`. Transcript rows from a daemon-started chat and a terminal with a person at the keyboard were not tested.
-
-| Step | Args | `init` id | Project entries before → after | `parentUuid` = prev last | `total_cost_usd` / `since_last` | `entrypoint` | Name rows (`custom-title` / `agent-name`) | Answer |
+| Step | Args | `init` id | Files after | `parentUuid` = prev last | `total_cost_usd` / `since_last` | `entrypoint` | Name rows (`custom-title` / `agent-name`) | Answer |
 |---|---|---|---|---|---|---|---|---|
-| 1 | Clerse (`auto`) + `--name "First name"` | `<id>` | empty → `<id>.jsonl` (49 lines), `memory` | n/a (first) | 0.004436 / 0.004436 | `sdk-cli` | `First name` | OK |
-| 2 | Clerse + `--resume <id> --name "br-First name"` | same | same entries (+17 lines) | yes | 0.004674 / 0.000238 | `sdk-cli` | `br-First name` (changed) | OK |
-| 3 | Minimal (`-p`, stream-json, `--verbose`, model, `--resume <id>`) | same | same entries (+21 lines) | yes | 0.006051 / 0.001377 | `sdk-cli` | `br-First name` (kept) | BANANA PINEAPPLE OK |
-| 4 | Clerse + `--resume <id>` | same | same entries (+14 lines) | yes | 0.006415 / 0.000364 | `sdk-cli` | none added | PINEAPPLE BANANA CHERRY |
+| 1 | Clerse (`auto`) + `--name "First name"` | `<id>` | `<id>.jsonl` (49 lines), `memory` | n/a (first) | 0.004436 / 0.004436 | `sdk-cli` | `First name` | OK |
+| 2 | Clerse + `--resume <id> --name "br-First name"` | same | same (+17 lines) | yes | 0.004674 / 0.000238 | `sdk-cli` | `br-First name` (changed) | OK |
+| 3 | Minimal (`-p`, stream-json, `--verbose`, model, `--resume <id>`) | same | same (+21 lines) | yes | 0.006051 / 0.001377 | `sdk-cli` | `br-First name` (kept) | BANANA PINEAPPLE OK |
+| 4 | Clerse + `--resume <id>` | same | same (+14 lines) | yes | 0.006415 / 0.000364 | `sdk-cli` | none added | PINEAPPLE BANANA CHERRY |
 
 ### 4.6 Input: commands, skills, MCP, instructions, files
 
