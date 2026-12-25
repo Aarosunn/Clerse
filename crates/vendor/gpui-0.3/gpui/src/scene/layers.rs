@@ -292,7 +292,7 @@ impl Scene {
             scene,
             stands: Standing {
                 place,
-                clip: (!blurred.is_contained_within(&clip)).then_some(clip),
+                clip: (!within(&blurred, &clip)).then_some(clip),
                 opacity,
                 shadows_in: None,
                 animations: 0,
@@ -325,7 +325,7 @@ impl Scene {
         let Standing { place, opacity, .. } = layer.stands;
         // A pixel more than the box: the outline of a path is drawn up to there, and is the layer's.
         let around = visible.dilate(ScaledPixels(1.));
-        if drawn.is_contained_within(&around) {
+        if within(&drawn, &around) {
             return;
         }
         let (from, to) = (around.origin, around.bottom_right());
@@ -566,6 +566,11 @@ pub(super) trait Placed: Clone {
 
     /// Puts a copy of one in the layer where the layer stands; `false` if its clip hides it.
     fn place(&mut self, at: &Standing, order: DrawOrder) -> bool;
+}
+
+/// Edges may touch, which [`Bounds::is_contained_within`] does not take: a box is not within itself there.
+fn within(inner: &Bounds<ScaledPixels>, outer: &Bounds<ScaledPixels>) -> bool {
+    inner.intersect(outer) == *inner
 }
 
 impl Placed for Shadow {
@@ -848,11 +853,11 @@ mod tests {
             }
             around.finish();
             let orders: Vec<_> = around.quads.iter().map(|q| q.order).collect();
-            assert_eq!(orders, [2, 2, 3, 3], "{gap}: side by side");
+            assert_eq!(orders, [1; 4], "{gap}: side by side");
             let shadows = &around.shadows;
             assert_eq!(shadows.len(), pieces, "{gap}");
             // The piece of the right one's shadow over the left one is above that.
-            let over = |s: &&Shadow| s.order > 3;
+            let over = |s: &&Shadow| s.order > 1;
             let late: Vec<_> = shadows.iter().filter(over).collect();
             assert_eq!(late.len(), pieces - 2, "{gap}");
             for s in late {
@@ -890,7 +895,7 @@ mod tests {
             .unwrap();
         assert!(shadow.drawn_area().intersects(&beside.bounds));
         // Shadows are the first in an order, so the same one is above it.
-        assert_eq!((shadow.order, beside.order), (4, 4));
+        assert_eq!((shadow.order, beside.order), (2, 2));
     }
 
     fn at(q: &Quad) -> (f32, f32, u32) {
@@ -910,11 +915,11 @@ mod tests {
             [
                 (102., 102., 1),
                 (100., 100., 2),
-                (105., 105., 3),
-                (106., 106., 5)
+                (105., 105., 2),
+                (106., 106., 3)
             ]
         );
-        assert_eq!(scene.underlines[0].order, 4);
+        assert_eq!(scene.underlines[0].order, 2);
         assert_eq!(scene.underlines[0].bounds, rect(106., 107., 10., 2.));
         assert_eq!(scene.len(), 5);
     }
@@ -970,7 +975,7 @@ mod tests {
         scene.insert_layer(Rc::new(middle), point(px(30.), px(0.)), ALL, 1.);
         scene.finish();
         let quads: Vec<_> = scene.quads.iter().map(at).collect();
-        assert_eq!(quads, [(31., 1., 1), (32., 2., 2), (37., 7., 3)]);
+        assert_eq!(quads, [(31., 1., 1), (32., 2., 2), (37., 7., 2)]);
     }
 
     #[test]
@@ -1075,7 +1080,7 @@ mod tests {
             assert_eq!((drawn.top().0.fract(), drawn.bottom().0.fract()), (0., 0.));
             let inner = ScenePlace { snaps: false, ..place };
             assert_eq!(inner.snapped(loose), inner.bounds(loose));
-            assert!(upper.is_contained_within(&place.reach(rect(10., 10., 30., 21.))));
+            assert!(within(&upper, &place.reach(rect(10., 10., 30., 21.))));
         }
     }
 

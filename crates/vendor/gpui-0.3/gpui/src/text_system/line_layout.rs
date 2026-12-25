@@ -720,6 +720,9 @@ struct FrameCache {
     /// The lines by their text and fonts, of whatever size. Made in a frame that draws text at a
     /// size the one before did not have (a zoom), which else would shape every line again.
     any_size: Option<FxHashMap<u64, (Arc<CacheKey>, Arc<LineLayout>)>>,
+    /// How many times a wrapped line was asked for, new or not.
+    #[cfg(test)]
+    asked: usize,
 }
 
 #[derive(Clone)]
@@ -764,6 +767,10 @@ impl FrameCache {
         }
         unused.sizes.clear();
         unused.any_size = None;
+        #[cfg(test)]
+        {
+            unused.asked = 0;
+        }
     }
 
     /// This text in these fonts at a size other than `font_size`, if no line here has that size.
@@ -912,7 +919,7 @@ impl LineLayoutCache {
 
     #[cfg(test)]
     pub(crate) fn last_frame_wrapped_line_count(&self) -> usize {
-        self.state.borrow().previous_frame.wrapped_lines.len()
+        self.state.borrow().previous_frame.asked
     }
 
     pub fn layout_wrapped_line<Text>(
@@ -943,6 +950,10 @@ impl LineLayoutCache {
         let mut at_another_width = None;
         {
             let state = &mut *self.state.borrow_mut();
+            #[cfg(test)]
+            {
+                state.current_frame.asked += 1;
+            }
             if let Some(lines) = state.current_frame.wrapped_lines.get(key) {
                 if let Some(line) = as_wide(lines) {
                     return line.layout;
