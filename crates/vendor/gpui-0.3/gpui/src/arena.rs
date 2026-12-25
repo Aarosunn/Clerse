@@ -148,6 +148,10 @@ impl Arena {
     }
 
     fn force_clear(&mut self) {
+        // Each update of a window ends here, most of them without having drawn.
+        if self.elements.is_empty() {
+            return;
+        }
         self.valid.set(false);
         self.valid = Rc::new(Cell::new(true));
         self.elements.clear();
@@ -268,6 +272,19 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use super::*;
+
+    #[test]
+    fn clearing_an_empty_arena_makes_nothing() {
+        let mut arena = Arena::new(1024);
+        let valid = arena.valid.clone();
+        arena.clear();
+        assert!(Rc::ptr_eq(&valid, &arena.valid));
+
+        let value = arena.alloc(|| 1);
+        arena.clear();
+        assert!(!value.valid.get());
+        assert!(!Rc::ptr_eq(&valid, &arena.valid));
+    }
 
     #[test]
     fn test_arena() {
