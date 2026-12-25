@@ -145,6 +145,7 @@ struct WgpuPipelines {
 /// One frame allocation of instance data, ready to bind.
 struct InstanceBinding {
     bind_group: wgpu::BindGroup,
+    count: usize,
     /// Index of the allocation's first instance within the bound data. Always
     /// zero on the storage-buffer path, where the binding offset already
     /// positions the array; on the texture path the shader indexes the
@@ -1772,6 +1773,7 @@ impl WgpuRendererCore {
         if range.is_empty() {
             return;
         }
+        crate::checks::instances(&range, instances.count);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(1, &instances.bind_group, &[]);
         pass.draw(
@@ -1797,6 +1799,7 @@ impl WgpuRendererCore {
         let Some(texture) = resources.atlas_texture_bind_groups.get(&texture_id) else {
             return Ok(());
         };
+        crate::checks::instances(&range, sprite_instances.count);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(1, &sprite_instances.bind_group, &[]);
         pass.set_bind_group(2, &texture.bind_group, &[]);
@@ -1928,6 +1931,7 @@ impl WgpuRendererCore {
             });
         Ok(InstanceBinding {
             bind_group,
+            count: instances.len(),
             first_instance: allocation.first_instance,
         })
     }
@@ -2004,6 +2008,7 @@ impl WgpuRendererCore {
         Ok(PathTileBinding {
             tiles: InstanceBinding {
                 bind_group,
+                count: tile_data.len(),
                 first_instance: tiles.first_instance,
             },
             paint_base: paints.first_instance,
@@ -2881,10 +2886,18 @@ where
         let context = create(instance, &surface, config, compositor_gpu)?;
         anyhow::Ok((context, surface))
     };
-    on(wgpu::Backends::VULKAN, true).or_else(|error| {
+    // With no chip in reach OpenGL has nothing to find that Vulkan on the CPU does not do.
+    let software = !reject_software && !chip_in(std::path::Path::new("/dev"));
+    on(wgpu::Backends::VULKAN, !software).or_else(|error| {
         log::warn!("no GPU with Vulkan ({error:#}), looking for one with OpenGL");
         on(wgpu::Backends::VULKAN | wgpu::Backends::GL, reject_software)
     })
+}
+
+/// The device files of every driver that draws on a chip: DRM, NVIDIA's own, and WSL's.
+#[cfg(not(target_family = "wasm"))]
+fn chip_in(dev: &std::path::Path) -> bool {
+    ["dri", "nvidiactl", "dxg"].iter().any(|name| dev.join(name).exists())
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -2950,6 +2963,19 @@ mod tests {
     };
     #[cfg(target_os = "linux")]
     use gpui::{DevicePixels, PlatformHeadlessRenderer, Scene};
+
+    #[test]
+    fn a_chip_is_there_when_a_driver_has_its_device_file() {
+        let dev = std::env::temp_dir().join(format!("clerse-chip-in-{}", std::process::id()));
+        std::fs::create_dir_all(dev.join("pts")).unwrap();
+        assert!(!chip_in(&dev));
+        for name in ["dri", "nvidiactl", "dxg"] {
+            std::fs::create_dir(dev.join(name)).unwrap();
+            assert!(chip_in(&dev), "{name}");
+            std::fs::remove_dir(dev.join(name)).unwrap();
+        }
+        std::fs::remove_dir_all(&dev).unwrap();
+    }
 
     #[cfg(target_os = "linux")]
     fn device_size(width: i32, height: i32) -> Size<DevicePixels> {

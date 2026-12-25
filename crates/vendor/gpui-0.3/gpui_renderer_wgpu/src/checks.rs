@@ -5,7 +5,7 @@
 use gpui::{PathCurve, PathPaint, PathTile, Scene};
 use log::{LevelFilter, Log, Metadata, Record};
 use parking_lot::Mutex;
-use std::{env, fs::File, io::Write as _, sync::OnceLock, time::Instant};
+use std::{env, fs::File, io::Write as _, ops::Range, sync::OnceLock, time::Instant};
 
 struct Checks {
     file: Mutex<File>,
@@ -86,6 +86,12 @@ pub(crate) fn frame(scene: &Scene, number: u64) {
             scene.monochrome_sprites.len(),
             scene.polychrome_sprites.len(),
         ));
+    }
+}
+
+pub(crate) fn instances(drawn: &Range<u32>, there: usize) {
+    if on() && drawn.end as usize > there {
+        log::error!("draws {drawn:?} of {there} that are there");
     }
 }
 
