@@ -485,6 +485,11 @@ pub fn breaks_before(prev: char, ch: char) -> bool {
         ' ' => true,
         _ if matches!(ch, '\u{a0}' | '\u{202f}') => false,
         '/' if ch.is_alphabetic() => true,
+        // Scripts with spaces between their words: Greek, Hebrew, Arabic, Hindi and others, with
+        // the signs that join their letters.
+        _ if matches!(ch, '\u{370}'..='\u{dff}' | '\u{1e00}'..='\u{1fff}' | '\u{fb1d}'..='\u{fefc}') => {
+            false
+        }
         _ => !ch.is_ascii() && !LineWrapper::is_word_char(ch),
     }
 }
@@ -1378,6 +1383,20 @@ mod tests {
                     .collect::<SmallVec<[WrapBoundary; 1]>>(),
                 "{text:?}",
             );
+        }
+    }
+
+    #[test]
+    fn words_break_inside_only_where_no_spaces_part_them() {
+        let breaks = |word: &str| {
+            let chars: Vec<char> = word.chars().collect();
+            chars.windows(2).filter(|w| breaks_before(w[0], w[1])).count()
+        };
+        for word in ["Straße", "λόγος", "слово", "אבג", "مرحبا", "नमस्ते", "ἀρχή"] {
+            assert_eq!(breaks(word), 0, "{word}");
+        }
+        for word in ["你好", "こん", "한글", "ไทย"] {
+            assert_eq!(breaks(word), word.chars().count() - 1, "{word}");
         }
     }
 
