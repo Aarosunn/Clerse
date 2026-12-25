@@ -1,5 +1,6 @@
 use super::*;
 use crate::drivers::Origin;
+use crate::features::attachments::new_attachment;
 use clerse_protocol::{Driver, ErrorCode, NodeContent, SavedPrompt};
 use serde_json::Value;
 
@@ -385,7 +386,7 @@ async fn a_message_that_is_not_stored_leaves_no_attachment_behind() {
             data: "what it says".into(),
         };
         let asked = Request {
-            attachments: vec![(file, 12)],
+            attachments: vec![new_attachment(file, None)],
             ..send_from(node_id)
         };
         assert!(begin_turn(&app, asked).is_err());

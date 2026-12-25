@@ -5,7 +5,7 @@ use crate::data::store::{NewAttachment, now_ms};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{check_prompt, not_hidden};
 use crate::features::agents::refuse_agents_chat;
-use crate::features::attachments::{check_attachments, input_of};
+use crate::features::attachments::{checked, input_of, new_attachment};
 use crate::features::mode;
 use clerse_protocol::{
     AttachmentInput, AttachmentRef, ErrorCode, Event, Node, NodeId, ProjectId, RpcError,
@@ -30,7 +30,7 @@ pub(crate) fn save(
     attachments: Vec<AttachmentInput>,
 ) -> Result<SavedPrompt, RpcError> {
     check_prompt(text)?;
-    let attachments = sized(attachments)?;
+    let attachments = checked(attachments)?;
     let _order = app.clear_changes();
     let node = visible(app, node_id)?;
     refuse_agents_chat(&node)?;
@@ -50,7 +50,7 @@ pub(crate) fn update(
     if let Some(text) = &text {
         check_prompt(text)?;
     }
-    let attachments = attachments.map(sized).transpose()?;
+    let attachments = attachments.map(checked).transpose()?;
     let _order = app.clear_changes();
     let window = window_of(app, id)?;
     let now = at_version(prompts(app, window.id)?, id, version)?;
@@ -118,7 +118,7 @@ pub(crate) struct ReadPrompt {
 pub(crate) struct ToSend {
     pub(crate) text: String,
     pub(crate) read: ReadPrompt,
-    pub(crate) attachments: Vec<(AttachmentInput, u64)>,
+    pub(crate) attachments: Vec<NewAttachment>,
     pub(crate) after: NodeId,
 }
 
@@ -130,7 +130,7 @@ pub(crate) fn to_send(app: &App, id: SavedPromptId) -> Result<ToSend, RpcError> 
     for a in &prompt.attachments {
         let stored = app.store.get_attachment(a.id).map_err(internal)?;
         let stored = stored.ok_or_else(|| internal(format!("attachment {} is gone", a.id)))?;
-        attachments.push((input_of(stored), a.size));
+        attachments.push(new_attachment(input_of(stored), None));
     }
     let line = app.store.window_line_ids(window.id).map_err(internal)?;
     let after = *(line.last()).ok_or_else(|| internal("a window without a message"))?;
@@ -184,18 +184,6 @@ pub(crate) fn windows_among(
 
 fn log_unreadable(project_id: ProjectId, e: &rusqlite::Error) {
     eprintln!("clerse-daemon: could not read the saved prompts of workspace {project_id}: {e}");
-}
-
-fn sized(attachments: Vec<AttachmentInput>) -> Result<Vec<NewAttachment>, RpcError> {
-    let sizes = check_attachments(&attachments)?;
-    let new = attachments.into_iter().zip(sizes);
-    Ok(new
-        .map(|(input, size)| NewAttachment {
-            input,
-            size,
-            view: None,
-        })
-        .collect())
 }
 
 fn are_attached(

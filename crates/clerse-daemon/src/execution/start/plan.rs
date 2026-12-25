@@ -221,7 +221,7 @@ pub(super) fn plan(
         crate::features::views::linked_context(app, project.id, &windows, known)?
     };
     if !linked.is_empty() {
-        let own = asked.attachments.iter().map(|(a, _)| a);
+        let own = asked.attachments.iter().map(|a| &a.input);
         check_attachments(own.chain(linked.iter().map(|(_, a)| a))).map_err(|e| {
             bad_request(format!(
                 "with the linked Views added: {} (unlink or trim a linked View)",
@@ -231,7 +231,7 @@ pub(super) fn plan(
     }
 
     let can = drivers::capabilities(cli.driver);
-    let kinds = (asked.attachments.iter().map(|(a, _)| a.kind))
+    let kinds = (asked.attachments.iter().map(|a| a.input.kind))
         .chain(linked.iter().map(|(_, a)| a.kind))
         .chain((target.content.attachments.iter().filter(|_| place.resend)).map(|a| a.kind));
     if !can.images && kinds.into_iter().any(|k| k == AttachmentKind::Image) {
