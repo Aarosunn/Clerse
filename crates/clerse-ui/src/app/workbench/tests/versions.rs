@@ -357,6 +357,43 @@ fn the_text_box_names_the_docked_branch_it_writes_to(cx: &mut TestAppContext) {
     click_on(cx, sel(format!("att-5-{ask5}-prev")));
     assert_eq!(box_branch(&wb, cx, 5), "Table approach");
     assert_eq!(send_to(cx, 5), 6);
+
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.parent_id = None;
+        n.content.branch_head = false;
+        n.content.detached_from = Some(2);
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "Table approach");
+
+    let item = clerse_protocol::ViewItem {
+        kind: ViewKind::Note,
+        title: "n".into(),
+        node_id: None,
+        tool_use_id: None,
+        path: None,
+        text: Some("note".into()),
+        media_type: None,
+        data: None,
+    };
+    let mut card = a_view(9, item);
+    card.node_id = Some(6);
+    view_answer(&wb, cx, card);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 5).unwrap();
+        n.content.title = None;
+        n.content.tab_named = false;
+        n.content.window_session_epoch = Some(1);
+        l.dirty = true;
+    });
+    assert_eq!(box_branch(&wb, cx, 5), "new-chat");
+    wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        assert_eq!(l.ui.view_owners[&9].branch.as_deref(), Some("new-chat"));
+    });
 }
 
 #[gpui::test]
