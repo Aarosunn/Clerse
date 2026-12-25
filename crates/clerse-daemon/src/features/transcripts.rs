@@ -100,6 +100,147 @@ pub(crate) enum DeleteOutcome {
     Refused(&'static str),
 }
 
+pub(crate) enum ProjectDirError {
+    InvalidKey,
+    RootMissing,
+    RootStat(std::io::Error),
+    RootNotDir,
+    ParentMissing,
+    ParentStat(std::io::Error),
+    SymlinkedParent,
+    ParentNotDir,
+    CanonicalizeRoot(std::io::Error),
+    CanonicalizeParent(std::io::Error),
+    WrongParent { actual: PathBuf, expected: PathBuf },
+}
+
+pub(crate) fn validated_project_dir(root: &Path, key: &str) -> Result<PathBuf, ProjectDirError> {
+    if key.is_empty() || key.contains(['/', '\\', '\0']) {
+        return Err(ProjectDirError::InvalidKey);
+    }
+    let key_components: Vec<Component<'_>> = Path::new(key).components().collect();
+    if key_components.as_slice() != [Component::Normal(OsStr::new(key))] {
+        return Err(ProjectDirError::InvalidKey);
+    }
+
+    let root_meta = match std::fs::symlink_metadata(root) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(ProjectDirError::RootMissing),
+        Err(e) => return Err(ProjectDirError::RootStat(e)),
+    };
+    if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
+        return Err(ProjectDirError::RootNotDir);
+    }
+
+    let parent = root.join(key);
+    let parent_meta = match std::fs::symlink_metadata(&parent) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(ProjectDirError::ParentMissing),
+        Err(e) => return Err(ProjectDirError::ParentStat(e)),
+    };
+    if parent_meta.file_type().is_symlink() {
+        return Err(ProjectDirError::SymlinkedParent);
+    }
+    if !parent_meta.file_type().is_dir() {
+        return Err(ProjectDirError::ParentNotDir);
+    }
+
+    let canon_root = std::fs::canonicalize(root).map_err(ProjectDirError::CanonicalizeRoot)?;
+    let canon_parent =
+        std::fs::canonicalize(&parent).map_err(ProjectDirError::CanonicalizeParent)?;
+    let expected_parent = canon_root.join(key);
+    if canon_parent != expected_parent || canon_parent.parent() != Some(canon_root.as_path()) {
+        return Err(ProjectDirError::WrongParent {
+            actual: canon_parent,
+            expected: expected_parent,
+        });
+    }
+    Ok(canon_parent)
+}
+
+fn dir_error_to_delete_outcome(
+    root: &Path,
+    key: &str,
+    canonical_uuid: &str,
+    err: ProjectDirError,
+) -> DeleteOutcome {
+    let parent = root.join(key);
+    match err {
+        ProjectDirError::InvalidKey => {
+            eprintln!(
+                "clerse-daemon: transcript sweep refused key {key:?} for {canonical_uuid}: invalid cwd key; kept"
+            );
+            DeleteOutcome::Refused("invalid_cwd_key")
+        }
+        ProjectDirError::RootMissing => DeleteOutcome::AlreadyGone,
+        ProjectDirError::RootStat(e) => {
+            eprintln!(
+                "clerse-daemon: transcript sweep could not stat root {}: {e}; kept",
+                root.display()
+            );
+            DeleteOutcome::Refused("root_stat_failed")
+        }
+        ProjectDirError::RootNotDir => {
+            eprintln!(
+                "clerse-daemon: transcript sweep refused root {}: not a regular directory; kept",
+                root.display()
+            );
+            DeleteOutcome::Refused("root_not_dir")
+        }
+        ProjectDirError::ParentMissing => {
+            eprintln!(
+                "clerse-daemon: transcript sweep parent dir missing for {canonical_uuid}: {} \
+                 (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
+                parent.display()
+            );
+            DeleteOutcome::ParentMissing
+        }
+        ProjectDirError::ParentStat(e) => {
+            eprintln!(
+                "clerse-daemon: transcript sweep could not stat parent {}: {e}; kept",
+                parent.display()
+            );
+            DeleteOutcome::Refused("parent_stat_failed")
+        }
+        ProjectDirError::SymlinkedParent => {
+            eprintln!(
+                "clerse-daemon: transcript sweep refused symlinked parent dir {}; kept",
+                parent.display()
+            );
+            DeleteOutcome::Refused("symlinked_parent")
+        }
+        ProjectDirError::ParentNotDir => {
+            eprintln!(
+                "clerse-daemon: transcript sweep refused non-directory parent {}; kept",
+                parent.display()
+            );
+            DeleteOutcome::Refused("parent_not_dir")
+        }
+        ProjectDirError::CanonicalizeRoot(e) => {
+            eprintln!(
+                "clerse-daemon: transcript sweep could not canonicalize root {}: {e}; kept",
+                root.display()
+            );
+            DeleteOutcome::Refused("canonicalize_failed")
+        }
+        ProjectDirError::CanonicalizeParent(e) => {
+            eprintln!(
+                "clerse-daemon: transcript sweep could not canonicalize parent {}: {e}; kept",
+                parent.display()
+            );
+            DeleteOutcome::Refused("canonicalize_failed")
+        }
+        ProjectDirError::WrongParent { actual, expected } => {
+            eprintln!(
+                "clerse-daemon: transcript sweep refused mismatched canonical parent {} (expected {}); kept",
+                actual.display(),
+                expected.display()
+            );
+            DeleteOutcome::Refused("wrong_parent")
+        }
+    }
+}
+
 /// Only when every check of ADR 0015 holds; else the file stays.
 pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> DeleteOutcome {
     let Some(canonical_uuid) = parse_canonical_uuid(session_id) else {
@@ -110,102 +251,10 @@ pub(crate) fn delete_transcript_in(root: &Path, key: &str, session_id: &str) -> 
     };
     let expected_name = format!("{canonical_uuid}.jsonl");
 
-    if key.is_empty() || key.contains(['/', '\\', '\0']) {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused key {key:?} for {canonical_uuid}: invalid cwd key; kept"
-        );
-        return DeleteOutcome::Refused("invalid_cwd_key");
-    }
-    let key_components: Vec<Component<'_>> = Path::new(key).components().collect();
-    if key_components.as_slice() != [Component::Normal(OsStr::new(key))] {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused key {key:?} for {canonical_uuid}: non-normal cwd key; kept"
-        );
-        return DeleteOutcome::Refused("invalid_cwd_key");
-    }
-
-    let root_meta = match std::fs::symlink_metadata(root) {
-        Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => return DeleteOutcome::AlreadyGone,
-        Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not stat root {}: {e}; kept",
-                root.display()
-            );
-            return DeleteOutcome::Refused("root_stat_failed");
-        }
-    };
-    if root_meta.file_type().is_symlink() || !root_meta.file_type().is_dir() {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused root {}: not a regular directory; kept",
-            root.display()
-        );
-        return DeleteOutcome::Refused("root_not_dir");
-    }
-
-    let parent = root.join(key);
-    let parent_meta = match std::fs::symlink_metadata(&parent) {
-        Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            eprintln!(
-                "clerse-daemon: transcript sweep parent dir missing for {canonical_uuid}: {} \
-                 (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
-                parent.display()
-            );
-            return DeleteOutcome::ParentMissing;
-        }
-        Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not stat parent {}: {e}; kept",
-                parent.display()
-            );
-            return DeleteOutcome::Refused("parent_stat_failed");
-        }
-    };
-    if parent_meta.file_type().is_symlink() {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused symlinked parent dir {}; kept",
-            parent.display()
-        );
-        return DeleteOutcome::Refused("symlinked_parent");
-    }
-    if !parent_meta.file_type().is_dir() {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused non-directory parent {}; kept",
-            parent.display()
-        );
-        return DeleteOutcome::Refused("parent_not_dir");
-    }
-
-    let canon_root = match std::fs::canonicalize(root) {
+    let parent = match validated_project_dir(root, key) {
         Ok(p) => p,
-        Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not canonicalize root {}: {e}; kept",
-                root.display()
-            );
-            return DeleteOutcome::Refused("canonicalize_failed");
-        }
+        Err(err) => return dir_error_to_delete_outcome(root, key, &canonical_uuid, err),
     };
-    let canon_parent = match std::fs::canonicalize(&parent) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!(
-                "clerse-daemon: transcript sweep could not canonicalize parent {}: {e}; kept",
-                parent.display()
-            );
-            return DeleteOutcome::Refused("canonicalize_failed");
-        }
-    };
-    let expected_parent = canon_root.join(key);
-    if canon_parent != expected_parent || canon_parent.parent() != Some(canon_root.as_path()) {
-        eprintln!(
-            "clerse-daemon: transcript sweep refused mismatched canonical parent {} (expected {}); kept",
-            canon_parent.display(),
-            expected_parent.display()
-        );
-        return DeleteOutcome::Refused("wrong_parent");
-    }
 
     let candidate = parent.join(&expected_name);
     if candidate.file_name().and_then(OsStr::to_str) != Some(expected_name.as_str()) {

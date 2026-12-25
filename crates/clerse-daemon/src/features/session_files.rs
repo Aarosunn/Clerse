@@ -1,3 +1,820 @@
+use super::chat::MAX_TITLE;
+use super::transcripts;
+use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::fs::{File, Metadata, OpenOptions};
+use std::io::{self, BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+const READ_BUF_CAP: usize = 64 * 1024;
+const MAX_KEPT_LINE_BUF: usize = 512 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionFile {
+    pub id: String,
+    pub title: Option<String>,
+    pub last_used: i64,
+    pub messages: u32,
+    pub entrypoint: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    size: u64,
+    modified: SystemTime,
+}
+
+impl FileStamp {
+    fn from_meta(meta: &Metadata) -> Option<Self> {
+        Some(Self {
+            size: meta.len(),
+            modified: meta.modified().ok()?,
+        })
+    }
+}
+
+struct CachedFile {
+    stamp: FileStamp,
+    session: Option<SessionFile>,
+}
+
+#[derive(Default)]
+pub struct SessionFiles {
+    projects: HashMap<(PathBuf, String), HashMap<String, CachedFile>>,
+}
+
+impl SessionFiles {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn list(&mut self, transcripts_dir: &Path, project_dir: &Path) -> Vec<SessionFile> {
+        let Some(cwd) = project_dir.to_str() else {
+            return Vec::new();
+        };
+        let key = transcripts::cwd_key(cwd);
+        let cache_key = (transcripts_dir.to_path_buf(), key.clone());
+        let Ok(dir) = transcripts::validated_project_dir(transcripts_dir, &key) else {
+            self.projects.remove(&cache_key);
+            return Vec::new();
+        };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            self.projects.remove(&cache_key);
+            return Vec::new();
+        };
+
+        let project_cache = self.projects.entry(cache_key).or_default();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        let mut line_buf = Vec::new();
+
+        for entry in entries {
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let file_name = entry.file_name();
+            let Some(stem) = file_name.to_str().and_then(|n| n.strip_suffix(".jsonl")) else {
+                continue;
+            };
+            let Some(id) = transcripts::parse_canonical_uuid(stem) else {
+                continue;
+            };
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                continue;
+            }
+            let stamp = FileStamp::from_meta(&meta);
+            if let Some(s) = stamp
+                && let Some(cached) = project_cache.get(&id)
+                && cached.stamp == s
+            {
+                seen.insert(id);
+                if let Some(session) = &cached.session {
+                    out.push(session.clone());
+                }
+                continue;
+            }
+
+            if let Ok((read_stamp, parsed)) = read_session_file(&path, &id, &mut line_buf) {
+                if let Some(s) = read_stamp.or(stamp) {
+                    project_cache.insert(
+                        id.clone(),
+                        CachedFile {
+                            stamp: s,
+                            session: parsed.clone(),
+                        },
+                    );
+                    seen.insert(id);
+                }
+                if let Some(session) = parsed {
+                    out.push(session);
+                }
+            }
+            if line_buf.capacity() > MAX_KEPT_LINE_BUF {
+                line_buf = Vec::new();
+            }
+        }
+
+        project_cache.retain(|id, _| seen.contains(id));
+        out.sort_by(|a, b| b.last_used.cmp(&a.last_used).then_with(|| a.id.cmp(&b.id)));
+        out
+    }
+}
+
+fn open_regular(path: &Path) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    Ok(file)
+}
+
+fn read_session_file(
+    path: &Path,
+    id: &str,
+    line_buf: &mut Vec<u8>,
+) -> io::Result<(Option<FileStamp>, Option<SessionFile>)> {
+    let file = open_regular(path)?;
+    let meta = file.metadata()?;
+    let stamp = FileStamp::from_meta(&meta);
+    let fallback_ms = meta.modified().map_or(0, system_time_ms);
+    let mut reader = BufReader::with_capacity(READ_BUF_CAP, file);
+    let session = parse_session(&mut reader, line_buf, id, fallback_ms)?;
+    Ok((stamp, session))
+}
+
+fn parse_session<R: BufRead>(
+    reader: &mut R,
+    line_buf: &mut Vec<u8>,
+    id: &str,
+    fallback_ms: i64,
+) -> io::Result<Option<SessionFile>> {
+    let mut acc = SessionAcc::default();
+    loop {
+        line_buf.clear();
+        let n = reader.read_until(b'\n', line_buf)?;
+        if n == 0 {
+            break;
+        }
+        let line = line_buf.trim_ascii();
+        if line.is_empty() || line[0] != b'{' {
+            continue;
+        }
+        let seed = RowSeed {
+            need_first_title: acc.first_user_title.is_none(),
+            need_entrypoint: acc.entrypoint.is_none(),
+        };
+        let mut de = serde_json::Deserializer::from_slice(line);
+        let Ok(row) = seed.deserialize(&mut de) else {
+            continue;
+        };
+        if de.end().is_err() {
+            continue;
+        }
+        acc.apply(row);
+    }
+    Ok(acc.finish(id, fallback_ms))
+}
+
+#[derive(Default)]
+struct SessionAcc {
+    custom_title: Option<String>,
+    ai_title: Option<String>,
+    first_user_title: Option<String>,
+    last_used: Option<i64>,
+    messages: u32,
+    in_reply: bool,
+    entrypoint: Option<String>,
+}
+
+impl SessionAcc {
+    fn apply(&mut self, row: ParsedRow) {
+        if row.is_sidechain || matches!(row.kind, RowKind::SessionOwner) {
+            return;
+        }
+        if let Some(ts) = row.timestamp_ms {
+            self.last_used = Some(self.last_used.map_or(ts, |prev| prev.max(ts)));
+        }
+        if self.entrypoint.is_none()
+            && let Some(ep) = row.entrypoint
+        {
+            self.entrypoint = Some(ep);
+        }
+        match row.kind {
+            RowKind::CustomTitle => {
+                if let Some(title) = row.custom_title.or(row.title) {
+                    self.custom_title = Some(title);
+                }
+            }
+            RowKind::AiTitle => {
+                if let Some(title) = row.ai_title.or(row.title) {
+                    self.ai_title = Some(title);
+                }
+            }
+            RowKind::User => {
+                if row.is_meta || row.is_compact_summary {
+                    return;
+                }
+                if let UserContent::Typed(text) = row.content {
+                    self.messages = self.messages.saturating_add(1);
+                    self.in_reply = false;
+                    if self.first_user_title.is_none() {
+                        self.first_user_title = text;
+                    }
+                }
+            }
+            RowKind::Assistant => {
+                if !self.in_reply {
+                    self.messages = self.messages.saturating_add(1);
+                    self.in_reply = true;
+                }
+            }
+            RowKind::SessionOwner | RowKind::Other => {}
+        }
+    }
+
+    fn finish(self, id: &str, fallback_ms: i64) -> Option<SessionFile> {
+        if self.messages == 0 {
+            return None;
+        }
+        Some(SessionFile {
+            id: id.to_owned(),
+            title: self
+                .custom_title
+                .or(self.ai_title)
+                .or(self.first_user_title),
+            last_used: self.last_used.unwrap_or(fallback_ms),
+            messages: self.messages,
+            entrypoint: self.entrypoint,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum RowKind {
+    User,
+    Assistant,
+    CustomTitle,
+    AiTitle,
+    SessionOwner,
+    Other,
+}
+
+enum UserContent {
+    Empty,
+    ToolResult,
+    Typed(Option<String>),
+}
+
+struct ParsedRow {
+    kind: RowKind,
+    is_sidechain: bool,
+    is_meta: bool,
+    is_compact_summary: bool,
+    timestamp_ms: Option<i64>,
+    entrypoint: Option<String>,
+    custom_title: Option<String>,
+    ai_title: Option<String>,
+    title: Option<String>,
+    content: UserContent,
+}
+
+impl RowKind {
+    fn parse(v: &str) -> Self {
+        match v {
+            "user" => Self::User,
+            "assistant" => Self::Assistant,
+            "custom-title" => Self::CustomTitle,
+            "ai-title" => Self::AiTitle,
+            "session-owner" => Self::SessionOwner,
+            _ => Self::Other,
+        }
+    }
+}
+
+fn parse_timestamp(v: &str) -> Option<i64> {
+    v.parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
+}
+
+fn non_empty(v: &str) -> Option<String> {
+    let t = v.trim();
+    (!t.is_empty()).then(|| t.to_owned())
+}
+
+macro_rules! json_key_enum {
+    ($vis:vis enum $name:ident { $($variant:ident => $($lit:literal)|+),+ $(,)? }) => {
+        $vis enum $name {
+            $($variant,)+
+            Ignore,
+        }
+        impl<'de> de::Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = $name;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("a JSON object key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<$name, E> {
+                        Ok(match v {
+                            $($($lit)|+ => $name::$variant,)+
+                            _ => $name::Ignore,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+    };
+}
+
+json_key_enum! {
+    enum RowField {
+        Type => "type",
+        Timestamp => "timestamp",
+        Entrypoint => "entrypoint",
+        IsSidechain => "isSidechain",
+        IsMeta => "isMeta",
+        IsCompactSummary => "isCompactSummary",
+        CustomTitle => "customTitle" | "custom_title",
+        AiTitle => "aiTitle" | "ai_title",
+        Title => "title",
+        Message => "message",
+    }
+}
+
+struct RowSeed {
+    need_first_title: bool,
+    need_entrypoint: bool,
+}
+
+impl<'de> DeserializeSeed<'de> for RowSeed {
+    type Value = ParsedRow;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<ParsedRow, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for RowSeed {
+    type Value = ParsedRow;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ParsedRow, A::Error> {
+        let mut kind: Option<RowKind> = None;
+        let mut is_sidechain = false;
+        let mut is_meta = false;
+        let mut is_compact_summary = false;
+        let mut timestamp_ms = None;
+        let mut entrypoint = None;
+        let mut custom_title = None;
+        let mut ai_title = None;
+        let mut title = None;
+        let mut content = UserContent::Empty;
+
+        while let Some(field) = map.next_key::<RowField>()? {
+            match field {
+                RowField::Type => {
+                    kind = Some(map.next_value_seed(str_or(RowKind::Other, RowKind::parse))?);
+                }
+                RowField::Timestamp => {
+                    timestamp_ms = map.next_value_seed(str_or(None, parse_timestamp))?;
+                }
+                RowField::Entrypoint => {
+                    if self.need_entrypoint && entrypoint.is_none() {
+                        entrypoint = map.next_value_seed(str_or(None, non_empty))?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                RowField::IsSidechain => is_sidechain = map.next_value_seed(BoolSeed)?,
+                RowField::IsMeta => is_meta = map.next_value_seed(BoolSeed)?,
+                RowField::IsCompactSummary => is_compact_summary = map.next_value_seed(BoolSeed)?,
+                RowField::CustomTitle => {
+                    custom_title = map.next_value_seed(str_or(None, clean_title))?;
+                }
+                RowField::AiTitle => ai_title = map.next_value_seed(str_or(None, clean_title))?,
+                RowField::Title => title = map.next_value_seed(str_or(None, clean_title))?,
+                RowField::Message => {
+                    let skip = is_sidechain
+                        || is_meta
+                        || is_compact_summary
+                        || matches!(
+                            kind,
+                            Some(
+                                RowKind::Assistant
+                                    | RowKind::CustomTitle
+                                    | RowKind::AiTitle
+                                    | RowKind::SessionOwner
+                                    | RowKind::Other
+                            )
+                        );
+                    if skip {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    } else {
+                        content = map.next_value_seed(MessageSeed {
+                            capture_text: self.need_first_title,
+                        })?;
+                    }
+                }
+                RowField::Ignore => {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+
+        Ok(ParsedRow {
+            kind: kind.unwrap_or(RowKind::Other),
+            is_sidechain,
+            is_meta,
+            is_compact_summary,
+            timestamp_ms,
+            entrypoint,
+            custom_title,
+            ai_title,
+            title,
+            content,
+        })
+    }
+}
+
+fn drain_seq<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
+    while seq.next_element::<IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+fn drain_map<'de, A: MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
+    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+macro_rules! ignore_scalars {
+    ($out:expr) => {
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok($out)
+        }
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok($out)
+        }
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok($out)
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok($out)
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok($out)
+        }
+    };
+}
+
+struct StrOr<T, F> {
+    default: T,
+    parse: F,
+}
+
+fn str_or<T, F: FnOnce(&str) -> T>(default: T, parse: F) -> StrOr<T, F> {
+    StrOr { default, parse }
+}
+
+impl<'de, T, F: FnOnce(&str) -> T> DeserializeSeed<'de> for StrOr<T, F> {
+    type Value = T;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<T, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de, T, F: FnOnce(&str) -> T> Visitor<'de> for StrOr<T, F> {
+    type Value = T;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a string")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<T, E> {
+        Ok((self.parse)(v))
+    }
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<T, E> {
+        Ok(self.default)
+    }
+    fn visit_i64<E: de::Error>(self, _: i64) -> Result<T, E> {
+        Ok(self.default)
+    }
+    fn visit_u64<E: de::Error>(self, _: u64) -> Result<T, E> {
+        Ok(self.default)
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<T, E> {
+        Ok(self.default)
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<T, E> {
+        Ok(self.default)
+    }
+    fn visit_none<E: de::Error>(self) -> Result<T, E> {
+        Ok(self.default)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<T, A::Error> {
+        drain_seq(seq)?;
+        Ok(self.default)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+        drain_map(map)?;
+        Ok(self.default)
+    }
+}
+
+struct BoolSeed;
+impl<'de> DeserializeSeed<'de> for BoolSeed {
+    type Value = bool;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<bool, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+impl<'de> Visitor<'de> for BoolSeed {
+    type Value = bool;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a boolean")
+    }
+    fn visit_bool<E: de::Error>(self, v: bool) -> Result<bool, E> {
+        Ok(v)
+    }
+    ignore_scalars!(false);
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<bool, E> {
+        Ok(false)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<bool, A::Error> {
+        drain_seq(seq)?;
+        Ok(false)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<bool, A::Error> {
+        drain_map(map)?;
+        Ok(false)
+    }
+}
+
+json_key_enum! {
+    enum MessageKey {
+        Content => "content",
+    }
+}
+
+struct MessageSeed {
+    capture_text: bool,
+}
+impl<'de> DeserializeSeed<'de> for MessageSeed {
+    type Value = UserContent;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<UserContent, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+impl<'de> Visitor<'de> for MessageSeed {
+    type Value = UserContent;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a message object")
+    }
+    ignore_scalars!(UserContent::Empty);
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<UserContent, E> {
+        Ok(UserContent::Empty)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<UserContent, E> {
+        Ok(UserContent::Empty)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<UserContent, A::Error> {
+        drain_seq(seq)?;
+        Ok(UserContent::Empty)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<UserContent, A::Error> {
+        let mut out = UserContent::Empty;
+        while let Some(key) = map.next_key::<MessageKey>()? {
+            match key {
+                MessageKey::Content => {
+                    out = map.next_value_seed(ContentSeed {
+                        capture_text: self.capture_text,
+                    })?;
+                }
+                MessageKey::Ignore => {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+struct ContentSeed {
+    capture_text: bool,
+}
+impl<'de> DeserializeSeed<'de> for ContentSeed {
+    type Value = UserContent;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<UserContent, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+impl<'de> Visitor<'de> for ContentSeed {
+    type Value = UserContent;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("message content")
+    }
+    ignore_scalars!(UserContent::Empty);
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<UserContent, E> {
+        Ok(UserContent::Empty)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<UserContent, A::Error> {
+        drain_map(map)?;
+        Ok(UserContent::Empty)
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<UserContent, E> {
+        if v.trim().is_empty() {
+            return Ok(UserContent::Empty);
+        }
+        let text = self.capture_text.then(|| clean_title(v)).flatten();
+        Ok(UserContent::Typed(text))
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<UserContent, A::Error> {
+        let mut has_any = false;
+        let mut has_tool_result = false;
+        let mut first_text: Option<String> = None;
+        while let Some(block) = seq.next_element_seed(BlockSeed {
+            capture_text: self.capture_text && !has_tool_result && first_text.is_none(),
+        })? {
+            has_any = true;
+            match block {
+                BlockKind::ToolResult => has_tool_result = true,
+                BlockKind::Text(t) => {
+                    if first_text.is_none() {
+                        first_text = t;
+                    }
+                }
+                BlockKind::Other => {}
+            }
+        }
+        if !has_any {
+            Ok(UserContent::Empty)
+        } else if has_tool_result {
+            Ok(UserContent::ToolResult)
+        } else {
+            Ok(UserContent::Typed(first_text))
+        }
+    }
+}
+
+enum BlockKind {
+    ToolResult,
+    Text(Option<String>),
+    Other,
+}
+
+#[derive(Clone, Copy)]
+enum BlockType {
+    ToolResult,
+    Text,
+    Other,
+}
+
+impl BlockType {
+    fn parse(v: &str) -> Self {
+        match v {
+            "tool_result" => Self::ToolResult,
+            "text" => Self::Text,
+            _ => Self::Other,
+        }
+    }
+}
+
+json_key_enum! {
+    enum BlockKey {
+        Type => "type",
+        Text => "text",
+    }
+}
+
+struct BlockSeed {
+    capture_text: bool,
+}
+impl<'de> DeserializeSeed<'de> for BlockSeed {
+    type Value = BlockKind;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<BlockKind, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+impl<'de> Visitor<'de> for BlockSeed {
+    type Value = BlockKind;
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a content block")
+    }
+    ignore_scalars!(BlockKind::Other);
+    fn visit_bool<E: de::Error>(self, _: bool) -> Result<BlockKind, E> {
+        Ok(BlockKind::Other)
+    }
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<BlockKind, E> {
+        Ok(BlockKind::Other)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<BlockKind, A::Error> {
+        drain_seq(seq)?;
+        Ok(BlockKind::Other)
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<BlockKind, A::Error> {
+        let mut kind: Option<BlockType> = None;
+        let mut text = None;
+        while let Some(key) = map.next_key::<BlockKey>()? {
+            match key {
+                BlockKey::Type => {
+                    kind = Some(map.next_value_seed(str_or(BlockType::Other, BlockType::parse))?);
+                }
+                BlockKey::Text => {
+                    let want = self.capture_text
+                        && !matches!(kind, Some(BlockType::ToolResult | BlockType::Other));
+                    if want {
+                        text = map.next_value_seed(str_or(None, clean_title))?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                BlockKey::Ignore => {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(match kind {
+            Some(BlockType::ToolResult) => BlockKind::ToolResult,
+            Some(BlockType::Text) => BlockKind::Text(text),
+            Some(BlockType::Other) | None => BlockKind::Other,
+        })
+    }
+}
+
+fn clean_title(raw: &str) -> Option<String> {
+    let mut prefix = String::new();
+    let mut chars = 0usize;
+    let mut truncated = false;
+    for word in raw.split_whitespace() {
+        if !prefix.is_empty() {
+            if chars >= MAX_TITLE {
+                truncated = true;
+                break;
+            }
+            prefix.push(' ');
+            chars += 1;
+        }
+        for c in word.chars() {
+            if chars >= MAX_TITLE {
+                truncated = true;
+                break;
+            }
+            prefix.push(c);
+            chars += 1;
+        }
+        if truncated {
+            break;
+        }
+    }
+    if prefix.is_empty() {
+        return None;
+    }
+    if !truncated {
+        return Some(prefix);
+    }
+    let keep = MAX_TITLE - 1;
+    let cut: String = prefix.chars().take(keep).collect();
+    let at_word_end = prefix.chars().nth(keep) == Some(' ');
+    let slice = if at_word_end {
+        cut.as_str()
+    } else {
+        match cut.rfind(' ') {
+            Some(i) if cut[..i].chars().count() > MAX_TITLE * 6 / 10 => &cut[..i],
+            _ => cut.as_str(),
+        }
+    };
+    let trimmed = slice.trim_end_matches([',', ';', ':', '.', ' ']);
+    let base = if trimmed.is_empty() {
+        cut.as_str()
+    } else {
+        trimmed
+    };
+    Some(format!("{base}…"))
+}
+
+fn system_time_ms(t: SystemTime) -> i64 {
+    match t.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+        Err(e) => -i64::try_from(e.duration().as_millis()).unwrap_or(i64::MAX),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::features::transcripts::cwd_key;
