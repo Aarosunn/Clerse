@@ -511,9 +511,12 @@ mod tests {
             UUID_1,
             &[
                 r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model</local-command-stdout>"}}"#,
-                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<ide_opened_file>lib.rs</ide_opened_file>"},{"type":"text","text":"Fix the parser"}]}}"#,
+                r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<ide_opened_file>lib.rs</ide_opened_file>"},{"type":"text","text":"<terminal name=\"zsh\">npm ERR!</terminal>"},{"type":"text","text":"<browser tabGroupId=\"7\">docs</browser>"},{"type":"text","text":"<browser_instruction>Use the tab</browser_instruction>"},{"type":"text","text":"Fix the parser"}]}}"#,
                 r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Started."}]}}"#,
                 r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<mcp-polling-update type=\"tool\" server=\"ci\" tool=\"status\"></mcp-polling-update>"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<remote-review>No findings</remote-review>"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<fork-boilerplate>You are a fork</fork-boilerplate>"}}"#,
                 r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"The build is done."}]}}"#,
                 r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
                 r#"{"type":"user","message":{"role":"user","content":"<button> stays grey, why?"}}"#,
@@ -582,12 +585,14 @@ mod tests {
             UUID_1,
             &[
                 r#"{"type":"user","message":{"role":"user","content":"<code_style>short</code_style> Fix the parser"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<terminal> npm ERR! </terminal> What is this?"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<channel> has no title in my feed"}}"#,
             ],
         );
 
         let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].messages, 1);
+        assert_eq!(got[0].messages, 3);
         assert_eq!(
             got[0].title.as_deref(),
             Some("<code_style>short</code_style> Fix the parser")
