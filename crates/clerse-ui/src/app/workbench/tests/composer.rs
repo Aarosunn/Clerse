@@ -1856,6 +1856,52 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_refused_clear_stays_in_the_box_of_its_chat(cx: &mut TestAppContext) {
+    use clerse_protocol::{ErrorCode, RpcError};
+    for elsewhere in [false, true] {
+        let (wb, cx) = open_live(cx);
+        cx.update(|w, _| w.activate_window());
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            let e = Event::NodeCreated { node: n };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(e)));
+        }
+        let go_to = |cx: &mut VisualTestContext, reply| {
+            wb.update(cx, |t, cx| {
+                let l = t.live_mut().unwrap();
+                l.model.select(Some(reply));
+                l.dirty = true;
+                cx.notify();
+            });
+            draw(cx);
+        };
+        go_to(cx, 2);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("/cl");
+        cx.simulate_keystrokes("enter");
+        if elsewhere {
+            go_to(cx, 4);
+        }
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let busy = RpcError::new(ErrorCode::Busy, "busy");
+                l.model
+                    .on_response(&Call::ChatClear { node_id: 2 }, Err(busy));
+                l.dirty = true;
+            });
+        });
+        draw(cx);
+        let said = wb.read_with(cx, |t, _| t.slash.message.clone());
+        if elsewhere {
+            assert_eq!((box_text(&wb, cx).as_str(), said), ("", None));
+            go_to(cx, 2);
+        } else {
+            assert_eq!(said.as_deref(), Some(crate::chat::slash::CLEAR_BUSY));
+        }
+        assert_eq!(box_text(&wb, cx), "/clear");
+    }
+}
+
+#[gpui::test]
 fn enter_sends_a_command_typed_in_full_at_once(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.update(|w, _| w.activate_window());
