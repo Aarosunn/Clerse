@@ -292,3 +292,31 @@ fn a_line_of_very_many_marks_is_drawn(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 }
+
+#[gpui::test]
+fn a_column_stands_as_its_mark_says_and_so_do_its_links(cx: &mut TestAppContext) {
+    let press = ui::OnLinkPress(std::rc::Rc::new(|_, _| {}));
+    cx.update(|cx| cx.set_global(press));
+    let cx = cx.add_empty_window();
+    let (body, w) = (14., 300.);
+    let pad = 0.75 * body * 0.93;
+    let long = "a link of so many words that it needs more than one row in here";
+    for (mark, left, right) in [(":--", 1., 0.), (":-:", 1., 1.), ("--:", 0., 1.)] {
+        for (words, rows) in [("x", 1), (long, 2)] {
+            let table = format!("| Head |\n|{mark}|\n| [{words}](https://a.b) |\n");
+            let cell = cells_at(cx, &table, w, body)[1][0].1;
+            for row in 0..rows {
+                let link = cx.debug_bounds(sel(format!("md-link-0-{row}"))).unwrap();
+                let before = f32::from(link.left() - cell.left()) - pad;
+                let after = f32::from(cell.right() - link.right()) - pad;
+                let free = before + after;
+                assert!(free > 8., "{mark} {words}: no free room to see it by");
+                let want = free * right / (left + right);
+                assert!(
+                    (before - want).abs() < 2.,
+                    "{mark} {words}: {before} of {free}"
+                );
+            }
+        }
+    }
+}
