@@ -342,7 +342,7 @@ impl PermissionAsk {
         let mut unknown: Map<_, _> = with_place("", &self.rest).collect();
         for option in &self.options {
             unknown.extend(with_place(
-                &format!("option {}: ", option.name),
+                &format!("option {}: ", option.option_id),
                 &option.rest,
             ));
         }
@@ -367,8 +367,8 @@ pub(super) struct FormAsk {
     pub tool_call_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub message: String,
-    #[serde(default, rename = "requestedSchema", deserialize_with = "read_fields")]
-    pub fields: Shown<Vec<Field>>,
+    #[serde(default, rename = "requestedSchema", deserialize_with = "read_schema")]
+    pub schema: Schema,
     #[serde(default, rename = "_meta")]
     pub meta: Value,
     #[serde(default, rename = "mode")]
@@ -386,17 +386,6 @@ pub(super) struct Field {
     pub kind: FieldKind,
     rest: Map<String, Value>,
 }
-
-const READ_OF_A_FIELD: [&str; 8] = [
-    "type",
-    "title",
-    "description",
-    "enum",
-    "enumNames",
-    "oneOf",
-    "anyOf",
-    "items",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum FieldKind {
@@ -417,33 +406,56 @@ pub(super) struct FieldOption {
     pub label: String,
 }
 
-fn read_fields<'de, D: Deserializer<'de>>(d: D) -> Result<Shown<Vec<Field>>, D::Error> {
-    let schema = Value::deserialize(d)?;
-    let properties = match &schema {
-        Value::Null => return Ok(Shown::Absent),
-        Value::Object(schema) => match schema.get("properties") {
-            Some(Value::Object(properties)) => properties,
-            None if schema.keys().all(|k| k == "type" || k == "$schema") => {
-                return Ok(Shown::Absent);
-            }
-            _ => return Ok(Shown::Unreadable),
-        },
-        _ => return Ok(Shown::Unreadable),
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Schema {
+    pub fields: Shown<Vec<Field>>,
+    rest: Map<String, Value>,
+}
+
+fn read_schema<'de, D: Deserializer<'de>>(d: D) -> Result<Schema, D::Error> {
+    let mut rest = match Value::deserialize(d)? {
+        Value::Null => return Ok(Schema::default()),
+        Value::Object(schema) => schema,
+        other => Map::from_iter([("schema".to_owned(), other)]),
     };
-    let required: Vec<&str> = (schema["required"].as_array().into_iter().flatten())
+    let is_bare = rest.keys().all(|k| k == "type" || k == "$schema");
+    let fields = match rest.get("properties") {
+        Some(Value::Object(properties)) => {
+            let fields = read_fields(properties, rest.get("required"));
+            rest.remove("properties");
+            Shown::Is(fields)
+        }
+        None if is_bare => Shown::Absent,
+        _ => Shown::Unreadable,
+    };
+    let is_field = |key: &Value| match &fields {
+        Shown::Is(fields) => fields.iter().any(|f| *key == f.key),
+        _ => false,
+    };
+    rest.retain(|name, value| match name.as_str() {
+        "$schema" => false,
+        "type" => *value != "object",
+        "required" => !value.as_array().is_some_and(|all| all.iter().all(is_field)),
+        _ => true,
+    });
+    Ok(Schema { fields, rest })
+}
+
+fn read_fields(properties: &Map<String, Value>, required: Option<&Value>) -> Vec<Field> {
+    let required: Vec<&str> = (required.and_then(Value::as_array).into_iter().flatten())
         .filter_map(Value::as_str)
         .collect();
     let mut fields: Vec<Field> = (properties.iter())
-        .map(|(key, field)| Field {
-            key: key.clone(),
-            title: field["title"].as_str().unwrap_or(key).to_owned(),
-            description: field["description"].as_str().unwrap_or_default().to_owned(),
-            required: required.contains(&key.as_str()),
-            kind: FieldKind::read(field),
-            rest: (field.as_object().into_iter().flatten())
-                .filter(|(key, _)| !READ_OF_A_FIELD.contains(&key.as_str()))
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
+        .map(|(key, field)| {
+            let kind = FieldKind::read(field);
+            Field {
+                key: key.clone(),
+                title: field["title"].as_str().unwrap_or(key).to_owned(),
+                description: field["description"].as_str().unwrap_or_default().to_owned(),
+                required: required.contains(&key.as_str()),
+                rest: rest_of_field(field, &kind),
+                kind,
+            }
         })
         .collect();
     let place = |f: &Field| {
@@ -452,7 +464,56 @@ fn read_fields<'de, D: Deserializer<'de>>(d: D) -> Result<Shown<Vec<Field>>, D::
             .unwrap_or(usize::MAX)
     };
     fields.sort_by_key(place);
-    Ok(Shown::Is(fields))
+    fields
+}
+
+fn rest_of_field(field: &Value, kind: &FieldKind) -> Map<String, Value> {
+    let mut rest = match field {
+        Value::Object(field) => field.clone(),
+        other => Map::from_iter([("field".to_owned(), other.clone())]),
+    };
+    remove_texts(&mut rest, &["title", "description"]);
+    if *kind != FieldKind::Unknown {
+        rest.remove("type");
+    }
+    match (kind, rest.remove("items")) {
+        (FieldKind::Choice { multiple: true, .. }, Some(Value::Object(mut items))) => {
+            if items.get("type").is_some_and(|t| t == "string") {
+                items.remove("type");
+            }
+            remove_options(&mut items);
+            rest.extend(with_place("items: ", &items));
+        }
+        (kind, items) => {
+            rest.extend(items.map(|items| ("items".to_owned(), items)));
+            if matches!(kind, FieldKind::Choice { .. }) {
+                remove_options(&mut rest);
+            }
+        }
+    }
+    rest
+}
+
+fn remove_texts(from: &mut Map<String, Value>, names: &[&str]) {
+    from.retain(|name, value| !(value.is_string() && names.contains(&name.as_str())));
+}
+
+fn remove_options(from: &mut Map<String, Value>) {
+    if from.get("enum").is_some_and(Value::is_array) {
+        from.remove("enum");
+        from.remove("enumNames");
+        return;
+    }
+    let lists = ["oneOf", "anyOf"];
+    let read = (lists.into_iter()).find(|k| from.get(*k).is_some_and(Value::is_array));
+    let options = read.and_then(|list| from.remove(list)).unwrap_or_default();
+    for option in options.as_array().into_iter().flatten() {
+        let label = option["title"].as_str().or(option["const"].as_str());
+        let place = format!("option {}: ", label.unwrap_or_default());
+        let mut rest = option.as_object().cloned().unwrap_or_default();
+        remove_texts(&mut rest, &["title", "const"]);
+        from.extend(with_place(&place, &rest));
+    }
 }
 
 impl FieldKind {
@@ -544,9 +605,10 @@ pub(super) const NO: &str = "No";
 impl FormAsk {
     pub(super) fn beside(&self) -> Value {
         let mut unknown: Map<_, _> = with_place("", &self.rest).collect();
-        if let Shown::Is(fields) = &self.fields {
+        unknown.extend(with_place("form: ", &self.schema.rest));
+        if let Shown::Is(fields) = &self.schema.fields {
             for field in fields {
-                unknown.extend(with_place(&format!("{}: ", field.title), &field.rest));
+                unknown.extend(with_place(&format!("{}: ", field.key), &field.rest));
             }
         }
         if unknown.is_empty() {
@@ -559,7 +621,7 @@ impl FormAsk {
     }
 
     fn no_fields(&self) -> bool {
-        match &self.fields {
+        match &self.schema.fields {
             Shown::Absent => true,
             Shown::Is(fields) => fields.is_empty(),
             Shown::Unreadable => false,
@@ -567,7 +629,7 @@ impl FormAsk {
     }
 
     fn content(&self, choices: &BTreeMap<String, Vec<String>>) -> Option<Value> {
-        let Shown::Is(fields) = &self.fields else {
+        let Shown::Is(fields) = &self.schema.fields else {
             return None;
         };
         if choices

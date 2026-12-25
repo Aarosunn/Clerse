@@ -676,7 +676,7 @@ impl Tool {
 }
 
 fn form_ask(form: FormAsk, beside: Value) -> AskKind {
-    let fields = match form.fields {
+    let fields = match form.schema.fields {
         Shown::Is(fields) if !fields.is_empty() => fields,
         _ => {
             return AskKind::Server {
