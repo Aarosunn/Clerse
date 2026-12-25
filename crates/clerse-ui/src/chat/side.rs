@@ -196,8 +196,9 @@ pub fn badge(kind: SideKind, of: &[Entry]) -> Option<(String, bool)> {
 
 pub fn ran_for(secs: i64, going: bool) -> String {
     match secs.max(0) {
-        secs @ 0..60 if !going => format!("{secs}s"),
-        secs => format!("{}m", (secs / 60).max(1)),
+        0..60 if going => "<1m".into(),
+        secs @ 0..60 => format!("{secs}s"),
+        secs => format!("{}m", secs / 60),
     }
 }
 
@@ -323,7 +324,7 @@ mod tests {
             (60, false, "1m"),
             (754, false, "12m"),
             (-5, false, "0s"),
-            (3, true, "1m"),
+            (3, true, "<1m"),
             (754, true, "12m"),
         ] {
             assert_eq!(ran_for(secs, going), says, "{secs} {going}");
