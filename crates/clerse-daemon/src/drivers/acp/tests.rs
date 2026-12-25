@@ -546,6 +546,61 @@ fn a_form_names_what_is_not_known() {
 }
 
 #[test]
+fn a_form_names_what_its_schema_says_beside_the_fields() {
+    let form = |schema: Value| {
+        let params = json!({ "mode": "form", "message": "Which?", "requestedSchema": schema });
+        card(&request("elicitation/create", params))
+    };
+    let of_a_field =
+        |field: Value| form(json!({ "type": "object", "properties": { "db": field } }));
+    let choices =
+        json!([{ "const": "a", "title": "A", "description": "drops all" }, { "const": "b" }]);
+    for (field, line) in [
+        (
+            json!({ "type": "string", "oneOf": choices }),
+            "db: option A: description = \"drops all\"",
+        ),
+        (
+            json!({ "type": "array", "items": { "anyOf": choices, "note": 1 } }),
+            "db: items: option A: description = \"drops all\"",
+        ),
+        (
+            json!({ "type": "array", "items": { "anyOf": choices, "note": 1 } }),
+            "db: items: note = 1",
+        ),
+        (
+            json!({ "type": "string", "enum": ["a", "b"], "oneOf": choices }),
+            "db: oneOf = ",
+        ),
+        (json!({ "type": "number", "enum": [1] }), "db: enum = [1]"),
+        (json!({ "type": "file" }), "db: type = \"file\""),
+        (json!({ "type": "boolean", "title": 1 }), "db: title = 1"),
+    ] {
+        let details = of_a_field(field).details;
+        assert!(
+            details.iter().any(|d| d.starts_with(line)),
+            "{line}: {details:?}"
+        );
+    }
+    let plain = json!({ "type": "string", "title": "T", "description": "D", "enum": ["a", "b"], "enumNames": ["A", "B"] });
+    assert_eq!(of_a_field(plain).details, [""; 0]);
+
+    let schema = json!({ "$schema": "x", "type": "object", "title": "Sign in", "description": "It runs x",
+        "scope": "all", "required": ["db", "key"], "properties": { "db": { "type": "boolean" } } });
+    let mut details = form(schema).details;
+    details.sort();
+    let lines = [
+        "form: description = \"It runs x\"",
+        "form: required = [\"db\",\"key\"]",
+        "form: scope = \"all\"",
+        "form: title = \"Sign in\"",
+    ];
+    assert_eq!(details, lines);
+    let bare = form(json!({ "type": "object", "title": "Sign in", "properties": {} }));
+    assert_eq!(bare.input["meta"], json!({ "form: title": "Sign in" }));
+}
+
+#[test]
 fn a_title_never_stands_for_what_a_call_does_not_name() {
     for (kind, key) in [
         ("execute", "command"),
@@ -612,6 +667,11 @@ fn a_call_that_changed_after_its_ask_can_no_longer_be_allowed() {
         (input, false),
         (json!({ "toolCallId": "e", "rights": ["root"] }), false),
         (json!({ "toolCallId": "e", "kind": "deploy" }), false),
+        (json!({ "toolCallId": "e", "status": "odd" }), true),
+        (
+            json!({ "toolCallId": "e", "status": "odd", "state": "odd" }),
+            false,
+        ),
         (json!({ "toolCallId": "e", "content": 1 }), false),
         (json!({ "toolCallId": "other", "title": "x" }), true),
     ] {
