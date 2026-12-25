@@ -95,7 +95,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - `/compact` with words behind it on the same line goes to Codex as a message and compacts nothing.
     - The line from a card to another chat runs over that chat's text and strikes a line through.
     - The row "Changed by commands" cannot be opened to see all files. A picture without text cannot be sent.
-    - The status line can show another chat's news. The agents' chip counts stopped agents as done.
+    - The agents' chip counts stopped agents as done.
     - With a folded branch shown through the `2/2` counter, the text box still names `main`, but the message goes to the branch (`crates/clerse-ui/src/derive/windows.rs`, where the box gets its name). Do this one first.
     - Ctrl+A does not select the text in the "Add a workspace" path field, so a typed path is added to the old one.
     - `/btw …` typed into the box goes to Claude, which does not know it.

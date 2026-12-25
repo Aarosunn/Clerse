@@ -485,6 +485,7 @@ impl Model {
                 .is_some_and(|r| self.agents_of(r).iter().any(works)))
         {
             self.status = "cancelling turn…".into();
+            self.scope_status(Some(node_id));
         }
         vec![Call::TurnCancel {
             node_id: Some(node_id),
@@ -545,7 +546,7 @@ impl Model {
             }
             self.show_front();
             if let Some(shown) = self.selected.filter(|_| nobody) {
-                self.scope_status(shown);
+                self.scope_status(Some(shown));
             }
             return vec![];
         };

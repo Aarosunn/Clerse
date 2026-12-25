@@ -618,6 +618,8 @@ impl Model {
     fn refused(&mut self, call: &Call, e: &RpcError) {
         eprintln!("clerse: {}: {}", method_name(call), e.message);
         self.notice(sentence(&e.message));
+        let from = unsent::says_from(call).filter(|id| self.own_line(*id).is_some());
+        self.scope_status(from);
     }
 
     fn unread(&mut self, call: &Call) {
@@ -625,8 +627,15 @@ impl Model {
         self.notice("Clerse could not read the daemon's answer".into());
     }
 
-    fn scope_status(&mut self, node: NodeId) {
-        self.status_node = Some((node, self.status.clone()));
+    fn scope_status(&mut self, node: Option<NodeId>) {
+        self.status_node = node.map(|n| (n, self.status.clone()));
+    }
+
+    fn turn_ended(&mut self, node: NodeId) {
+        let under = self.status_scope().or(self.selected);
+        if under.is_none_or(|at| self.same_window(node, at)) {
+            self.status.clear();
+        }
     }
 
     pub fn status_scope(&self) -> Option<NodeId> {
@@ -663,7 +672,7 @@ impl Model {
         if self.remember_epoch(head, epoch) {
             self.cleared.push(head);
             self.status = "chat cleared: your next message starts a fresh session".into();
-            self.scope_status(head);
+            self.scope_status(Some(head));
         }
     }
 
