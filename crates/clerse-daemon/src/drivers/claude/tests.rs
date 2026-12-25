@@ -504,6 +504,44 @@ fn a_resumed_fork_remembers_and_a_fresh_session_does_not() {
 }
 
 #[test]
+fn resuming_in_place_keeps_the_session_id_and_remembers_across_turns() {
+    let names = [
+        "resume_in_place_1",
+        "resume_in_place_2",
+        "resume_in_place_3",
+        "resume_in_place_4",
+    ];
+    let first_id = inits(&raw(names[0]), "session_id")[0].clone();
+    for name in &names[1..] {
+        assert_eq!(inits(&raw(name), "session_id")[0], &first_id, "{name}");
+    }
+    assert_eq!(result_text(&fixture(names[0])), "OK");
+    assert_eq!(result_text(&fixture(names[1])), "OK");
+    let ev3 = fixture(names[2]);
+    let step3 = result_text(&ev3);
+    assert!(
+        step3.contains("PINEAPPLE") && step3.contains("BANANA"),
+        "{step3}"
+    );
+    let ev4 = fixture(names[3]);
+    let step4 = result_text(&ev4);
+    assert!(
+        step4.contains("PINEAPPLE") && step4.contains("BANANA") && step4.contains("CHERRY"),
+        "{step4}"
+    );
+    let totals: Vec<i64> = names
+        .iter()
+        .map(|n| micros(costs(&fixture(n))[0]))
+        .collect();
+    let turns: Vec<i64> = names
+        .iter()
+        .map(|n| micros(turn_costs(&fixture(n))[0].unwrap()))
+        .collect();
+    assert_eq!(totals, [4436, 4674, 6051, 6415]);
+    assert_eq!(turns, [4436, 238, 1377, 364]);
+}
+
+#[test]
 fn task_tools_are_never_asked_under_the_daemons_flags() {
     let chat = fixture("tasks_chat");
     assert_eq!(tool_uses(&chat), ["ToolSearch", "TaskCreate", "TaskUpdate"]);
@@ -770,7 +808,7 @@ fn in_short(evs: &[DriverEvent]) -> String {
     words.join(" ")
 }
 
-const TOLD: [(&str, &str); 45] = [
+const TOLD: [(&str, &str); 49] = [
     (
         "ask_rule",
         "opened model Bash ask done start text end completed opened model Bash ask done start text end \
@@ -882,6 +920,10 @@ const TOLD: [(&str, &str); 45] = [
          TaskUpdate done TaskUpdate done start text end completed",
     ),
     ("resume", "opened model start text end completed"),
+    ("resume_in_place_1", "opened model start text end completed"),
+    ("resume_in_place_2", "opened model start text end completed"),
+    ("resume_in_place_3", "opened model start text end completed"),
+    ("resume_in_place_4", "opened model start text end completed"),
     (
         "session_clear",
         "opened model start text end completed opened model completed \

@@ -7,7 +7,8 @@ use crate::record::{self, Direct, DirectTurn, chat_args};
 use crate::run::RealRun;
 use clerse_protocol::NodeStatus;
 use serde_json::Value;
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const LONG_TURN: Duration = Duration::from_secs(300);
@@ -223,16 +224,24 @@ async fn real_capture_permission_mode_plan() {
     assert_eq!(init.len(), 1);
 }
 
-fn transcripts(proj: &Path) -> Vec<String> {
+fn transcripts_dir(proj: &Path) -> PathBuf {
     let key: String = proj
         .to_string_lossy()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let dir = Path::new(&std::env::var("HOME").unwrap_or_default())
-        .join(".claude/projects")
-        .join(key);
-    let mut names: Vec<String> = std::fs::read_dir(dir)
+    let base = std::env::var("CLAUDE_CONFIG_DIR")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || Path::new(&std::env::var("HOME").unwrap_or_default()).join(".claude"),
+            PathBuf::from,
+        );
+    base.join("projects").join(key)
+}
+
+fn transcripts(proj: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(transcripts_dir(proj))
         .into_iter()
         .flatten()
         .flatten()
@@ -240,6 +249,117 @@ fn transcripts(proj: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+#[derive(Debug, Default)]
+struct TranscriptDelta {
+    total_lines: usize,
+    new_lines: usize,
+    row_types: Vec<String>,
+    first_new_uuid: Option<String>,
+    first_new_parent: Option<String>,
+    parent_matches_prev_last: bool,
+    last_uuid: Option<String>,
+    entrypoints: BTreeSet<String>,
+    name_rows: Vec<(String, Vec<String>, Option<String>)>,
+}
+
+fn inspect_transcript_delta(
+    proj: &Path,
+    session_id: &str,
+    prev_lines: usize,
+    prev_last_uuid: Option<&str>,
+) -> TranscriptDelta {
+    let path = transcripts_dir(proj).join(format!("{session_id}.jsonl"));
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return TranscriptDelta::default();
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = TranscriptDelta {
+        total_lines: lines.len(),
+        new_lines: lines.len().saturating_sub(prev_lines),
+        ..Default::default()
+    };
+    for line in lines.iter().skip(prev_lines) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let kind = v["type"].as_str().unwrap_or("?");
+        let label = match v["subtype"].as_str() {
+            Some(sub) => format!("{kind}:{sub}"),
+            None => kind.to_owned(),
+        };
+        out.row_types.push(label.clone());
+        if kind == "session-owner" {
+            continue;
+        }
+        if let Some(ep) = v["entrypoint"].as_str() {
+            out.entrypoints.insert(ep.to_owned());
+        }
+        if let Some(uuid) = v["uuid"].as_str() {
+            if out.first_new_uuid.is_none() {
+                out.first_new_uuid = Some(uuid.to_owned());
+                out.first_new_parent = v["parentUuid"].as_str().map(str::to_owned);
+                out.parent_matches_prev_last =
+                    prev_last_uuid.is_some() && out.first_new_parent.as_deref() == prev_last_uuid;
+            }
+            out.last_uuid = Some(uuid.to_owned());
+        }
+        if let Some(obj) = v.as_object() {
+            let mut matched_keys = Vec::new();
+            let mut matched_val = None;
+            for (k, val) in obj {
+                let s = val.as_str();
+                if matches!(s, Some("First name" | "br-First name")) {
+                    matched_keys.push(k.clone());
+                    matched_val = s.map(str::to_owned);
+                } else if k.to_ascii_lowercase().contains("title")
+                    || k.to_ascii_lowercase().contains("name")
+                {
+                    matched_keys.push(k.clone());
+                }
+            }
+            if !matched_keys.is_empty() || kind.contains("title") || kind.contains("name") {
+                matched_keys.sort();
+                out.name_rows.push((label, matched_keys, matched_val));
+            }
+        }
+    }
+    out
+}
+
+fn plain_resume_args(model: &str, session_id: &str) -> Vec<String> {
+    [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        model,
+        "--resume",
+        session_id,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+fn cost_summary(turn: &DirectTurn) -> Option<(Value, Value, Value)> {
+    let r = turn.result.as_ref()?;
+    let since: Value = r["model_usage_since_last_result"]
+        .as_object()
+        .map_or(Value::Null, |m| {
+            m.iter()
+                .map(|(k, v)| (k.clone(), v["costUSD"].clone()))
+                .collect()
+        });
+    let usage: Value = r["modelUsage"].as_object().map_or(Value::Null, |m| {
+        m.iter()
+            .map(|(k, v)| (k.clone(), v["costUSD"].clone()))
+            .collect()
+    });
+    Some((r["total_cost_usd"].clone(), since, usage))
 }
 
 fn session_of(turn: &DirectTurn) -> Option<String> {
@@ -331,6 +451,145 @@ async fn real_capture_fresh_session_and_clear() {
     }
     assert!(
         t1.ended && t3.ended && t4.ended && t5.ended,
+        "a turn did not end"
+    );
+}
+
+#[tokio::test]
+#[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
+async fn real_capture_resume_in_place() {
+    let Some(run) = RealRun::start("real_capture_resume_in_place", 4) else {
+        return;
+    };
+    let proj = record::project(&run);
+    let base_args = chat_args("auto", run.model());
+
+    let files_before_1 = transcripts(&proj);
+    let mut step1_args = base_args.clone();
+    step1_args.extend(["--name".into(), "First name".into()]);
+    let mut p1 = Direct::spawn(&run, &proj, &step1_args);
+    p1.send("Remember the code word PINEAPPLE. Reply with exactly OK.")
+        .await;
+    let t1 = p1.turn(TURN).await;
+    p1.close().await;
+    let files_after_1 = transcripts(&proj);
+    let s1 = session_of(&t1);
+    let d1 = s1
+        .as_deref()
+        .map_or_default(|id| inspect_transcript_delta(&proj, id, 0, None));
+
+    let files_before_2 = transcripts(&proj);
+    let mut step2_args = base_args.clone();
+    if let Some(id) = &s1 {
+        step2_args.extend([
+            "--resume".into(),
+            id.clone(),
+            "--name".into(),
+            "br-First name".into(),
+        ]);
+    }
+    let mut p2 = Direct::spawn(&run, &proj, &step2_args);
+    p2.send("Also remember the code word BANANA. Reply with exactly OK.")
+        .await;
+    let t2 = p2.turn(TURN).await;
+    p2.close().await;
+    let files_after_2 = transcripts(&proj);
+    let d2 = s1.as_deref().map_or_default(|id| {
+        inspect_transcript_delta(&proj, id, d1.total_lines, d1.last_uuid.as_deref())
+    });
+
+    let files_before_3 = transcripts(&proj);
+    let step3_args = s1.as_deref().map_or_else(
+        || base_args.clone(),
+        |id| plain_resume_args(run.model(), id),
+    );
+    let mut p3 = Direct::spawn(&run, &proj, &step3_args);
+    p3.send(
+        "What two code words did I ask you to remember? Also remember the code word CHERRY. \
+         Reply with just the two words and OK.",
+    )
+    .await;
+    let t3 = p3.turn(TURN).await;
+    p3.close().await;
+    let files_after_3 = transcripts(&proj);
+    let prev_uuid_3 = d2.last_uuid.as_deref().or(d1.last_uuid.as_deref());
+    let d3 = s1
+        .as_deref()
+        .map_or_default(|id| inspect_transcript_delta(&proj, id, d2.total_lines, prev_uuid_3));
+
+    let files_before_4 = transcripts(&proj);
+    let mut step4_args = base_args;
+    if let Some(id) = &s1 {
+        step4_args.extend(["--resume".into(), id.clone()]);
+    }
+    let mut p4 = Direct::spawn(&run, &proj, &step4_args);
+    p4.send("What three code words did I ask you to remember? Reply with just the three words.")
+        .await;
+    let t4 = p4.turn(TURN).await;
+    p4.close().await;
+    let files_after_4 = transcripts(&proj);
+    let prev_uuid_4 = d3.last_uuid.as_deref().or(prev_uuid_3);
+    let d4 = s1
+        .as_deref()
+        .map_or_default(|id| inspect_transcript_delta(&proj, id, d3.total_lines, prev_uuid_4));
+
+    let saved = [
+        record::save(&run, 1, "resume_in_place_1"),
+        record::save(&run, 2, "resume_in_place_2"),
+        record::save(&run, 3, "resume_in_place_3"),
+        record::save(&run, 4, "resume_in_place_4"),
+    ];
+    run.record();
+
+    let [f1, f2, f3, f4] = saved.map(|s| s.unwrap_or_else(|e| panic!("{e}")));
+    let steps = [
+        ("step1", &f1, &t1, &files_before_1, &files_after_1, &d1),
+        ("step2", &f2, &t2, &files_before_2, &files_after_2, &d2),
+        ("step3", &f3, &t3, &files_before_3, &files_after_3, &d3),
+        ("step4", &f4, &t4, &files_before_4, &files_after_4, &d4),
+    ];
+    for (label, text, turn, before, after, delta) in steps {
+        let init_ids: Vec<Value> = inits(text)
+            .into_iter()
+            .map(|i| i["session_id"].clone())
+            .collect();
+        let cli_ver = inits(text)
+            .first()
+            .map(|i| i["claude_code_version"].clone());
+        fact(&format!("{label}: cli_version"), cli_ver);
+        fact(&format!("{label}: init session_ids"), init_ids);
+        fact(
+            &format!("{label}: answer, result session_id"),
+            (turn.result.as_ref().map(|r| &r["result"]), session_of(turn)),
+        );
+        fact(
+            &format!("{label}: costs (total, since_last, modelUsage)"),
+            cost_summary(turn),
+        );
+        fact(&format!("{label}: files before -> after"), (before, after));
+        fact(
+            &format!("{label}: transcript lines (total, new, row_types)"),
+            (delta.total_lines, delta.new_lines, &delta.row_types),
+        );
+        fact(
+            &format!(
+                "{label}: transcript chain (first_uuid, first_parent, matches_prev_last, last_uuid)"
+            ),
+            (
+                &delta.first_new_uuid,
+                &delta.first_new_parent,
+                delta.parent_matches_prev_last,
+                &delta.last_uuid,
+            ),
+        );
+        fact(
+            &format!("{label}: transcript entrypoints"),
+            &delta.entrypoints,
+        );
+        fact(&format!("{label}: transcript name_rows"), &delta.name_rows);
+    }
+    assert!(
+        t1.ended && t2.ended && t3.ended && t4.ended,
         "a turn did not end"
     );
 }
