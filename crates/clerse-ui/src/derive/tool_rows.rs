@@ -381,6 +381,18 @@ mod tests {
     }
 
     #[test]
+    fn a_command_row_shows_the_first_line_that_is_not_blank() {
+        let t = ToolCall {
+            kind: ToolKind::Command,
+            input: serde_json::json!({ "command": "\necho first\necho second" }),
+            ..Default::default()
+        };
+        let n = reply(NodeStatus::Done, EndReason::Completed);
+        let row = tool_row(&n, 0, &t, &[], &Clock::at(0));
+        assert_eq!((&row.verb[..], &row.target[..]), ("$", "echo first"));
+    }
+
+    #[test]
     fn a_coloured_output_shows_without_its_codes() {
         let t = ToolCall {
             name: "Bash".into(),
