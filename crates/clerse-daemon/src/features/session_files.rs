@@ -8,6 +8,30 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// What the CLI wraps its own `user` rows in (strings in CLI 2.1.358). Any other tag is the person's:
+/// prompts often start with one, and a paste stands in `<pasted_content id="…">`.
+const CLI_TAGS: &[&str] = &[
+    "agent-message",
+    "bash-exit-code",
+    "bash-stderr",
+    "bash-stdout",
+    "channel",
+    "cross-session-message",
+    "ide_opened_file",
+    "ide_selection",
+    "local-command-caveat",
+    "local-command-stderr",
+    "local-command-stdout",
+    "mcp-resource-update",
+    "relay",
+    "system-note",
+    "system-reminder",
+    "task-notification",
+    "teammate-message",
+    "user-prompt-submit-hook",
+    "wake",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionFile {
     pub id: String,
@@ -178,10 +202,10 @@ impl Rows {
         self.in_reply = false;
         match typed {
             Typed::Text(text) if self.first_text.is_none() => {
-                self.first_text = auto_chat_initial_title(text);
+                self.first_text = auto_chat_initial_title(&without_paste_tags(text));
             }
             Typed::Command(command) if self.first_command.is_none() => {
-                self.first_command = auto_chat_initial_title(&command);
+                self.first_command = auto_chat_initial_title(&without_paste_tags(&command));
             }
             Typed::Text(_) | Typed::Command(_) | Typed::Attachment => {}
         }
@@ -244,7 +268,7 @@ fn typed_text(text: &str) -> Option<Typed<'_>> {
             Some(Typed::Command(format!("{name} {args}")))
         }
         Some("bash-input") => Some(Typed::Command(format!("! {}", inside(text, "bash-input")?))),
-        Some(tag) if is_cli_tag(tag) => None,
+        Some(tag) if CLI_TAGS.contains(&tag) => None,
         _ => Some(Typed::Text(text)),
     }
 }
@@ -254,11 +278,25 @@ fn leading_tag(text: &str) -> Option<&str> {
     Some(tag)
 }
 
-/// The CLI wraps what it writes itself in tags such as `<task-notification>` and `<ide_selection>`
-/// (strings in CLI 2.1.358). Plain HTML names have neither `-` nor `_`, so typed HTML stays text.
-fn is_cli_tag(tag: &str) -> bool {
-    tag.contains(['-', '_'])
-        && (tag.chars()).all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+fn without_paste_tags(text: &str) -> String {
+    let mut parts = text.split('<');
+    let mut kept = parts.next().unwrap_or("").to_owned();
+    for part in parts {
+        if let Some(after) = after_paste_tag(part) {
+            kept.push_str(after);
+        } else {
+            kept.push('<');
+            kept.push_str(part);
+        }
+    }
+    kept
+}
+
+fn after_paste_tag(part: &str) -> Option<&str> {
+    let (_, after) = (part.strip_prefix('/').unwrap_or(part))
+        .strip_prefix("pasted_content id=\"")?
+        .split_once("\">")?;
+    Some(after)
 }
 
 fn inside<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
