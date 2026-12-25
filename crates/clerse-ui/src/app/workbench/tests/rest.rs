@@ -156,3 +156,31 @@ fn the_mark_of_a_new_chat_rests_where_nobody_sees_it(cx: &mut TestAppContext) {
     wb.update(cx, |t, cx| t.pan_by(-9000., 0., cx));
     assert_eq!(draws(cx), 60);
 }
+
+#[gpui::test]
+fn the_mark_of_a_new_chat_rests_once_nobody_touches_the_window(cx: &mut TestAppContext) {
+    clerse_theme::motion::desktop_asks(false);
+    let (wb, cx) = super::sections::open_new_chat(cx);
+    wb.update(cx, |_, cx| cx.notify());
+    let frames = |n: u32, cx: &mut VisualTestContext| {
+        let was = cx.update(|w, _| w.draw_counters().draws);
+        for _ in 0..n {
+            cx.next_frame();
+        }
+        cx.update(|w, _| w.draw_counters().draws) - was
+    };
+    frames(180, cx);
+    assert_eq!(frames(60, cx), 60, "it moves");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    frames(180, cx);
+    let rests = cx.scene();
+    assert_eq!(frames(600, cx), 0, "it rests");
+    wb.update(cx, |_, cx| cx.notify());
+    frames(1, cx);
+    assert_eq!(cx.scene(), rests, "another draw does not move it");
+    cx.simulate_mouse_move(point(px(5.), px(5.)), None, gpui::Modifiers::default());
+    frames(180, cx);
+    assert_eq!(frames(60, cx), 60, "it moves again");
+    assert_ne!(cx.scene(), rests);
+}

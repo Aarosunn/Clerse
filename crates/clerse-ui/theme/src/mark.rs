@@ -6,10 +6,11 @@ use gpui::{
     Styled, Triangles, Window, canvas, live, point, px,
 };
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::f32::consts::PI;
+use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::mark_data::{BODY, PANE, RING};
 use crate::shapes::kept::Kept;
@@ -328,6 +329,37 @@ pub fn launch_pose(seconds: f32, hovering: f32) -> MarkPose {
 pub fn idle_pose(seconds: f32) -> MarkPose {
     let t = seconds.max(0.);
     posed(&frame(ONE_SPIN), t, eye_spin(t, EYE_PER), hover(t))
+}
+
+const IDLES_FOR: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Idle {
+    moved: f64,
+    at: Option<f64>,
+    rests: bool,
+}
+
+impl Idle {
+    fn step(self, now: f64, untouched: Duration) -> Idle {
+        let tired = untouched >= IDLES_FOR;
+        let passed = self.at.map_or(0., |at| (now - at).max(0.));
+        let mut next = Idle {
+            at: Some(now),
+            rests: self.rests && tired,
+            ..self
+        };
+        if self.rests {
+            return next;
+        }
+        next.moved += passed;
+        let turn = f64::from(HOVER_HALF);
+        let turned = (next.moved / turn).floor() * turn;
+        if tired && turned > self.moved {
+            (next.moved, next.rests) = (turned, true);
+        }
+        next
+    }
 }
 
 const W_STILL: f32 = 0.6;
@@ -739,6 +771,25 @@ impl Mark {
         .flex_none()
     }
 
+    pub fn idling(self, idle: Rc<Cell<Idle>>) -> Live {
+        let size = self.size;
+        let cut = RefCell::new(None);
+        live(move |bounds, window, _| {
+            let now = crate::motion::now_ms() / 1e3;
+            let step = idle.get().step(now, window.untouched_for());
+            idle.set(step);
+            let pose = idle_pose(step.moved as f32);
+            (self.clone().pose(Some(pose))).paint(bounds, &mut cut.borrow_mut(), window);
+            if step.rests {
+                window.animate_after_input();
+            } else {
+                window.request_animation_frame();
+            }
+        })
+        .size(size)
+        .flex_none()
+    }
+
     fn paint(&self, bounds: Bounds<Pixels>, cut: &mut Option<Triangles>, window: &mut Window) {
         let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
         let c = bounds.center();
@@ -1074,5 +1125,32 @@ mod tests {
         assert!(off(&idle_pose(0.).pane, &PANE) < 0.03);
         assert_ne!(idle_pose(0.), idle_pose(0.75));
         assert_ne!(idle_pose(100.), idle_pose(100.75));
+    }
+
+    #[test]
+    fn the_idle_mark_rests_at_a_turn_and_goes_on_from_there() {
+        let (frame, used) = (1. / 60., Duration::ZERO);
+        let mut idle = Idle::default();
+        let mut now = 7.;
+        let mut step = |untouched: Duration, passed: f64| {
+            now += passed;
+            let was = idle.moved;
+            idle = idle.step(now, untouched);
+            (idle, idle.moved - was)
+        };
+        for _ in 0..200 {
+            assert!(!step(used, frame).0.rests);
+        }
+        let mut frames = 0;
+        while !step(IDLES_FOR, frame).0.rests {
+            frames += 1;
+            assert!(frames < 90, "it rests at the next turn");
+        }
+        let (rests, _) = step(IDLES_FOR, 3600.);
+        assert_eq!(rests.moved, 4.5);
+        let (woken, moved) = step(used, 0.5);
+        assert_eq!((woken.rests, moved), (false, 0.), "no jump");
+        let (_, moved) = step(used, frame);
+        assert!((moved - frame).abs() < 1e-9, "{moved}");
     }
 }
