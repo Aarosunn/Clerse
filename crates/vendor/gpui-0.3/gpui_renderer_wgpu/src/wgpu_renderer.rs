@@ -2,8 +2,9 @@ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use gpui::{
-    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PrimitiveBatch, ScaledPixels,
-    Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
+    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PathCurve, PathPaint, PathTile,
+    PrimitiveBatch, ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth,
+    quad_depth_scale,
 };
 use gpui_util::collections::FxHashMap;
 use log::warn;
@@ -1945,17 +1946,26 @@ impl WgpuRendererCore {
         if crate::checks::on() {
             crate::checks::path_tiles(&paint_data, &curve_data, &tile_data)?;
         }
+        self.bind_path_tiles(instance_offset, &paint_data, &curve_data, &tile_data)
+    }
 
+    fn bind_path_tiles(
+        &mut self,
+        instance_offset: &mut u64,
+        paint_data: &[PathPaint],
+        curve_data: &[PathCurve],
+        tile_data: &[PathTile],
+    ) -> Result<PathTileBinding> {
         // All three arrays are bound together, so they must not be split by a
         // grow partway through.
-        let reserved = self.instance_allocation_bound(&paint_data)
-            + self.instance_allocation_bound(&curve_data)
-            + self.instance_allocation_bound(&tile_data);
+        let reserved = self.instance_allocation_bound(paint_data)
+            + self.instance_allocation_bound(curve_data)
+            + self.instance_allocation_bound(tile_data);
         self.reserve_instance_data(instance_offset, reserved)?;
 
-        let paints = self.write_instance_data(instance_offset, &paint_data)?;
-        let curves = self.write_instance_data(instance_offset, &curve_data)?;
-        let tiles = self.write_instance_data(instance_offset, &tile_data)?;
+        let paints = self.write_instance_data(instance_offset, paint_data)?;
+        let curves = self.write_instance_data(instance_offset, curve_data)?;
+        let tiles = self.write_instance_data(instance_offset, tile_data)?;
 
         let resources = self.resources();
         let bind_group = if self.uses_texture_instance_data {
@@ -2934,9 +2944,9 @@ impl RenderingParameters {
 mod tests {
     use super::*;
     use gpui::{
-        BorderStyle, ColorSpace, ContentMask, Corners, Edges, Hsla, MonochromeSprite, PathCurve,
-        PathPaint, PathTile, Point, PolychromeSprite, Quad, Shadow, Size, SubpixelSprite,
-        Underline, linear_color_stop, linear_gradient,
+        BorderStyle, ColorSpace, ContentMask, Corners, Edges, Hsla, MonochromeSprite, Point,
+        PolychromeSprite, Quad, Shadow, Size, SubpixelSprite, Underline, linear_color_stop,
+        linear_gradient,
     };
     #[cfg(target_os = "linux")]
     use gpui::{DevicePixels, PlatformHeadlessRenderer, Scene};
@@ -2993,6 +3003,90 @@ mod tests {
     const BLUE: [u8; 4] = [0, 0, 255, 255];
     #[cfg(target_os = "linux")]
     const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+    /// The picture of one tile that covers it all, with a curve list of one.
+    #[cfg(target_os = "linux")]
+    fn picture_of_tile(tile: PathTile) -> anyhow::Result<image::RgbaImage> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let size = device_size(8, 8);
+        renderer.render_scene(&Scene::default(), size)?;
+        let bounds = solid_quad(0., 0., 8., 8., gpui::red()).bounds;
+        let at = |x, y| Point { x, y };
+        let paint = PathPaint {
+            bounds,
+            content_mask: ContentMask { bounds },
+            color: gpui::red().into(),
+            even_odd: false.into(),
+            pad: 0,
+        };
+        let left_edge = PathCurve {
+            p0: at(0., 0.),
+            p1: at(0., 8.),
+            a: at(0., 0.),
+            b: at(0., 8.),
+            sign: 1.,
+            pad: 0,
+        };
+        let core = &mut renderer.core;
+        core.ensure_depth_texture(size);
+        let path_tiles = core.bind_path_tiles(&mut 0, &[paint], &[left_edge], &[tile])?;
+        let target = renderer.render_target.as_ref().expect("a target");
+        let core = &renderer.core;
+        let mut encoder = (core.resources.device).create_command_encoder(&Default::default());
+        {
+            let depth = &core.depth_texture.as_ref().expect("a depth texture").view;
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target.view,
+                    resolve_target: None,
+                    ops: wgpu::Operations::default(),
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_viewport(0., 0., 8., 8., 1., 1.);
+            pass.set_bind_group(0, &core.resources.globals_bind_group, &[]);
+            let pipeline = &core.resources.pipelines.path_tiles;
+            core.draw_instances(&path_tiles.tiles, pipeline, 0..1, &mut pass);
+        }
+        core.resources.queue.submit([encoder.finish()]);
+        renderer.read_image()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_damaged_curve_count_does_not_keep_the_gpu_busy() -> anyhow::Result<()> {
+        let at = |x, y| Point { x, y };
+        for backdrop in [-1, 0, 1] {
+            let tile = PathTile {
+                paint: 0,
+                curve_start: 0,
+                curve_count: 1,
+                backdrop,
+                top_left: at(0., 0.),
+                bottom_right: at(8., 8.),
+                reference: at(0., 0.),
+                curves_top_left: at(0., 0.),
+                curves_bottom_right: at(8., 8.),
+            };
+            let right = picture_of_tile(tile)?;
+            let broken = picture_of_tile(PathTile {
+                curve_count: u32::MAX,
+                ..tile
+            })?;
+            assert_pixel(&right, 4, 4, if backdrop == -1 { [0; 4] } else { RED });
+            assert_eq!(broken, right, "backdrop {backdrop}");
+        }
+        Ok(())
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

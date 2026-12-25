@@ -24,7 +24,10 @@ fn load_shadow(instance_id: u32) -> Shadow {
 @group(1) @binding(2) var<storage, read> b_path_paints: array<PathPaint>;
 
 fn load_path_tile(instance_id: u32) -> PathTile {
-    return b_path_tiles[instance_id];
+    var tile = b_path_tiles[instance_id];
+    // Clerse: the length of the loop in `fs_path_tile`. With a damaged count it kept the GPU busy for minutes.
+    tile.curve_count = min(tile.curve_count, arrayLength(&b_path_curves));
+    return tile;
 }
 
 fn load_path_curve(index: u32) -> PathCurve {
