@@ -150,7 +150,7 @@ pub(super) fn name(r: &PermissionRequest, home: Option<&str>) -> String {
 
 pub(super) fn copy_text(r: &PermissionRequest) -> String {
     let text = match kind(r) {
-        Kind::Cmd | Kind::Script => command(r),
+        Kind::Cmd | Kind::Script => plain_command(&str_of(&r.input, "command")),
         Kind::Path if !r.files.is_empty() => {
             let paths = paths(r, None);
             let shown: Vec<_> = paths.iter().map(|p| plain_line(p)).collect();
