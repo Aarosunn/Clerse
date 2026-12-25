@@ -1096,6 +1096,238 @@ fn a_card_over_free_space_keeps_its_size_and_has_no_box(cx: &mut TestAppContext)
     }));
 }
 
+fn pull_reply_over_free_space(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    now: &mut f64,
+) -> Point<Pixels> {
+    let f = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
+    let open = super::sections::screen(wb, cx, (f.x + 120., f.y + f.h + 120.));
+    let item = wb.read_with(cx, |t, _| {
+        let of_reply = |(k, n): (&(WinId, usize), &NodeId)| (k.0 == 1 && *n == 2).then_some(k.1);
+        let drawn = &t.live_ref().unwrap().node_of_item;
+        drawn.iter().find_map(of_reply).expect("the reply is drawn")
+    });
+    let grab = cx.debug_bounds(sel(format!("reply-1-{item}"))).unwrap();
+    let grab = grab.center();
+    let (ctrl, left) = (Modifiers::control(), Some(MouseButton::Left));
+    cx.simulate_mouse_move(grab, None, ctrl);
+    cx.simulate_mouse_down(grab, MouseButton::Left, ctrl);
+    cx.simulate_mouse_move(grab + point(px(8.), px(0.)), left, ctrl);
+    wb.update(cx, |t, _| t.play_held());
+    cx.simulate_mouse_move(open, left, ctrl);
+    for _ in 0..24 {
+        step_ms(wb, cx, now, 16.);
+    }
+    open
+}
+
+fn drawn_cards(note: WinId) -> Vec<gpui::Mark> {
+    let name = format!("win-{note}");
+    FRAME_MARKS.with_borrow(|marks| {
+        let card = |m: &&gpui::Mark| m.name == "in-hand" || m.name == name;
+        marks.iter().filter(card).cloned().collect()
+    })
+}
+
+fn the_note_call(calls: &[Call]) -> (Call, clerse_protocol::View) {
+    let is_note = |c: &&Call| matches!(c, Call::ViewCreate { .. });
+    let call = calls.iter().find(is_note).cloned().expect("a note is made");
+    let Call::ViewCreate { item, .. } = &call else {
+        unreachable!()
+    };
+    let view = a_view(9, item.clone());
+    (call, view)
+}
+
+#[gpui::test]
+fn a_reply_let_go_over_free_space_stands_still_until_its_note_is_there(cx: &mut TestAppContext) {
+    let (wb, cx, mut now) = open_free_drag(cx);
+    let open = pull_reply_over_free_space(&wb, cx, &mut now);
+    let note = view_win(9);
+    let held = drawn_cards(note);
+    assert_eq!(held.len(), 1, "one card in the hand: {held:?}");
+    let held = held[0].clone();
+    assert!((held.opacity - 1.).abs() < 1e-3, "in the hand: {held:?}");
+    let size = held.bounds.size;
+    assert!(
+        (f32::from(size.width) - 210.).abs() < 0.6 && (f32::from(size.height) - 150.).abs() < 0.6,
+        "420 x 300 at 50 % zoom: {held:?}"
+    );
+    assert!(mark_of("landing-box").is_none(), "no box in the hand");
+
+    cx.simulate_mouse_up(open, MouseButton::Left, Modifiers::control());
+    let (create, view) = the_note_call(&sent(&wb, cx));
+    let let_go = now;
+    let stands = |after: f64| {
+        let cards = drawn_cards(note);
+        assert_eq!(cards.len(), 1, "one card {after} ms after: {cards:?}");
+        let card = &cards[0];
+        assert!(
+            same_bounds(held.bounds, card.bounds, 0.6),
+            "{after} ms after: {held:?} vs {card:?}"
+        );
+        assert!(
+            (card.opacity - held.opacity).abs() < 1e-3,
+            "{after} ms after: {card:?}"
+        );
+        assert!(mark_of("landing-box").is_none(), "a box {after} ms after");
+    };
+    let mut frame = |cx: &mut VisualTestContext, dt: f64| {
+        step_ms(&wb, cx, &mut now, dt);
+        stands(now - let_go);
+        now - let_go
+    };
+    for _ in 0..19 {
+        frame(cx, 10.);
+    }
+    let answered = frame(cx, 10.);
+    view_made(&wb, cx, &create, view.clone());
+    stands(answered);
+    frame(cx, 0.);
+    for _ in 0..3 {
+        frame(cx, 10.);
+    }
+    let made = Event::ViewUpdated { view };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(made)));
+    for _ in 0..3 {
+        frame(cx, 10.);
+    }
+    let placed = sent(&wb, cx);
+    assert_eq!(super::windows::places(&placed).len(), 1, "{placed:?}");
+    super::windows::answer_updates(&wb, cx, &placed);
+    for _ in 0..40 {
+        frame(cx, 10.);
+    }
+    let real = mark_of(sel(format!("win-{note}"))).expect("the real card");
+    assert!(same_bounds(held.bounds, real.bounds, 0.6), "{real:?}");
+    assert!(mark_of("in-hand").is_none(), "nothing is held");
+}
+
+fn waits_let_go(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    now: &mut f64,
+) -> (Call, clerse_protocol::View, gpui::Mark) {
+    let open = pull_reply_over_free_space(wb, cx, now);
+    cx.simulate_mouse_up(open, MouseButton::Left, Modifiers::control());
+    let (create, view) = the_note_call(&sent(wb, cx));
+    for _ in 0..40 {
+        step_ms(wb, cx, now, 16.);
+    }
+    let waits = mark_of("in-hand").expect("it waits for the daemon");
+    (create, view, waits)
+}
+
+fn goes_back_into_its_message(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    now: &mut f64,
+    waits: &gpui::Mark,
+) {
+    let from = wb.read_with(cx, |t, _| t.pulled_from()).expect("pulled");
+    let mut last = waits.clone();
+    for _ in 0..15 {
+        step_ms(wb, cx, now, 16.);
+        assert!(mark_of("landing-box").is_none(), "no box on the way back");
+        last = mark_of("in-hand").expect("it is on its way back");
+    }
+    let to = super::sections::screen(wb, cx, (from.x, from.y));
+    let off = |m: &gpui::Mark| {
+        let d = m.bounds.origin - to;
+        f32::from(d.x).hypot(f32::from(d.y))
+    };
+    assert!(off(&last) < 3. && off(waits) > 50., "{last:?} vs {to:?}");
+    assert!(last.opacity < 0.2, "it fades into the message: {last:?}");
+    for _ in 0..3 {
+        step_ms(wb, cx, now, 16.);
+    }
+    assert!(mark_of("in-hand").is_none(), "it is gone");
+    assert!(wb.read_with(cx, |t, _| t.carrying.is_none()));
+}
+
+fn loses_connection(wb: &Entity<Workbench>, cx: &mut VisualTestContext, unanswered: &Call) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.on_lost(9, unanswered));
+    });
+    incoming(wb, cx, Incoming::Closed("socket closed".into()));
+}
+
+fn connects_again(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    made: Option<clerse_protocol::View>,
+) {
+    super::reconnect::back(wb, cx, &[]);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let layout = json!(l.model.layout);
+            let views: Vec<_> = l.model.views.iter().cloned().chain(made).collect();
+            let same = l
+                .model
+                .on_response(&Call::CanvasGet { project_id: 1 }, Ok(layout));
+            l.send_all(same);
+            let listed = l
+                .model
+                .on_response(&Call::ViewList { project_id: 1 }, Ok(json!(views)));
+            l.send_all(listed);
+            l.dirty = true;
+        });
+    });
+    draw(cx);
+}
+
+#[gpui::test]
+fn a_refused_reply_goes_back_into_its_message(cx: &mut TestAppContext) {
+    let (wb, cx, mut now) = open_free_drag(cx);
+    let (create, _, waits) = waits_let_go(&wb, cx, &mut now);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let no = clerse_protocol::ErrorCode::Internal;
+            let no = clerse_protocol::RpcError::new(no, "no");
+            l.model.on_response(&create, Err(no));
+        });
+    });
+    goes_back_into_its_message(&wb, cx, &mut now, &waits);
+}
+
+#[gpui::test]
+fn a_reply_goes_back_into_its_message_when_the_connection_is_lost(cx: &mut TestAppContext) {
+    let (wb, cx, mut now) = open_free_drag(cx);
+    let (create, _, waits) = waits_let_go(&wb, cx, &mut now);
+    loses_connection(&wb, cx, &create);
+    goes_back_into_its_message(&wb, cx, &mut now, &waits);
+    connects_again(&wb, cx, None);
+    for _ in 0..20 {
+        step_ms(&wb, cx, &mut now, 16.);
+        let cards = drawn_cards(view_win(9));
+        assert!(cards.is_empty(), "no note was made: {cards:?}");
+    }
+}
+
+#[gpui::test]
+fn a_note_made_before_the_connection_broke_stands_where_it_was_let_go(cx: &mut TestAppContext) {
+    let (wb, cx, mut now) = open_free_drag(cx);
+    let (create, view, waits) = waits_let_go(&wb, cx, &mut now);
+    loses_connection(&wb, cx, &create);
+    goes_back_into_its_message(&wb, cx, &mut now, &waits);
+    sent(&wb, cx);
+    connects_again(&wb, cx, Some(view));
+    let stored = super::windows::places(&sent(&wb, cx));
+    let note = rect_of(&wb, cx, view_win(9));
+    assert_eq!((note.w, note.h), crate::viewer::place::LOOSE_MIN);
+    assert_eq!(stored, [Some(crate::viewer::place::place_of(note))]);
+    for _ in 0..40 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    let cards = drawn_cards(view_win(9));
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert!(
+        same_bounds(waits.bounds, cards[0].bounds, 0.6),
+        "{waits:?} vs {cards:?}"
+    );
+}
+
 #[gpui::test]
 fn a_scrolled_card_keeps_its_first_line_when_moved_over_free_space(cx: &mut TestAppContext) {
     use super::sections::screen;
