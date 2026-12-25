@@ -81,7 +81,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 22. **Costs can stand on the wrong day,** an hour off, across a clock change. `crates/clerse-daemon/src/data/store/cost.rs:90`. Job 19.
 23. **Claude's transcripts of very long folder paths are never deleted.** `crates/clerse-daemon/src/features/transcripts.rs:37`. Fix: needs a recording of how Claude shortens such names.
 24. **From the notes, conversation:** a second message in a chat that does not exist yet stays in the text box; undo of a retry does not say that files stay as they are; the status line is wrong for a moment after clearing the queue and undoing it.
-25. **From the notes, windows:** an agent's window is gone after reopening Clerse; Waiting looks empty while the 5 seconds run; minimising some cards leaves no sign.
+25. **From the notes, windows:** an agent's window is gone after reopening Clerse; minimising some cards leaves no sign.
 26. **From the notes, seen once:** a message of 58 KB was drawn empty.
 27. **From the notes, not settled:** the cost of an empty Claude turn may count twice; an image from a linked View may be dropped for Antigravity when its session cannot be resumed; a slow call may hold up all windows.
 28. **Found on 23 December with the real Claude** (seen, not looked up further):
