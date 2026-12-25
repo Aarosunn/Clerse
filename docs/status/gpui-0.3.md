@@ -3,12 +3,12 @@
 Branch `gpui-0.3`, from `cruise` at 57463af7. The copy is in `crates/vendor/gpui-0.3`; its `CLERSE.md` lists our changes.
 The old copy stays in `crates/vendor/gpui` to compare with. The app moves only if 0.3.0 is at least as fast and as light.
 
-**It is meant to go into `cruise`** (the owner, 25 Dec 2026), on Linux, when he has seen "Changed tests" and "What fails". A run of an
+**It is meant to go into `cruise`** (the owner, 25 Dec 2026), on Linux, once "Changed tests" and "What fails" have been seen and agreed. A run of an
 older build hung the Intel chip, and the cause is not proven (see "The hang"); 200 dragging runs since then went well.
 
-**The way back.** The last commit of `cruise` without 0.3 is f38b43f66. In the repository, beside the newest version:
+**The way back.** The last commit of `cruise` without 0.3 is b45044ea0. In the repository, beside the newest version:
 
-    git worktree add ../clerse-gpui-0.2 f38b43f66 && cd ../clerse-gpui-0.2 && cargo build --release && target=.target/release/clerse && $target
+    git worktree add ../clerse-gpui-0.2 b45044ea0 && cd ../clerse-gpui-0.2 && cargo build --release && .target/release/clerse
 
 0.3 changes nothing in the database or the protocol, so both read the same data; run one at a time.
 
@@ -187,7 +187,7 @@ scheduler of 0.3.0 stops a test when another thread wakes a task, and our `Keepe
 what it says from their own thread (`Heard` in `tests/unsent.rs`); no assertion changed, no wait is longer, `allow_parking()` is not
 used. 50 runs of each under load: no failure.
 
-gpui's own tests (`dev/scripts/test/gpui.sh`, part `gpui` on GitHub, which stays red until the owner has decided): 565 pass, 5 fail.
+gpui's own tests (`dev/scripts/test/gpui.sh`, part `gpui` on GitHub, which stays red until the owner has decided): 566 pass, 5 fail.
 The untouched 0.3.0 passes them all, so each is ours. They want what we do otherwise on purpose:
 
 - `default_hover_listener_ends_after_key_press`: a key ends every hover until the pointer moves. Ours: only the pointer does. With
@@ -230,8 +230,8 @@ Pictures of all 129 fixtures and gallery pages of both versions, compared with a
 Against the baseline of 0.2.2, which is unchanged. **The gate fails with 9 counts; only the owner takes a new baseline.**
 
 - More: draw calls in drag (1764 -> 1824) and stream (1290 -> 1430), those of them for paths in drag (692 -> 738), long-chat (480 -> 600)
-  and stream (525 -> 595): 0.3.0 orders what overlaps by kind. Lines shaped in long-chat (103 -> 124) and zoom-tiles (358 -> 379),
-  one glyph picture in stream (11 -> 12): not looked into. Allocations in idle (0 -> 721 in 60 frames in which nothing changes).
+  and stream (525 -> 595): 0.3.0 orders what overlaps by kind. Lines shaped in long-chat (103 -> 124) and large-ask (348 -> 356),
+  one glyph picture in stream (11 -> 12): not looked into. Allocations in idle (0 -> 721 in 120 frames in which nothing changes).
 - Less: allocations everywhere else, by 8 to 38 %; draw calls in tiles-20, zoom, zoom-tiles, large-ask and large-views, by 9 to 27 %;
   lines shaped in zoom (124 -> 74).
 - Found by it and fixed: text whose measurement 0.3.0 hands on lost its lines and was shaped again in each render (stream 137 lines).
