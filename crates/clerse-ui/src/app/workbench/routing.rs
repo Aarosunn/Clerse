@@ -443,7 +443,9 @@ impl Workbench {
         {
             return self.close_btw(window, cx);
         }
-        if self.note_focused(window, cx) {
+        let focused = |w: &&Entity<ThreadWindow>| w.read(cx).note_focused(window, cx);
+        if let Some(note) = self.windows.values().find(focused).cloned() {
+            note.update(cx, ThreadWindow::read_note);
             return window.focus(&self.focus);
         }
         if self.on_canvas()

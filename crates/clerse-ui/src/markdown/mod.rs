@@ -2,8 +2,8 @@ use crate::terminal_text::shown;
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 
-pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
-pub use places::{Place, Places, texts};
+pub use clerse_theme::components::{Block, Blocks, Inline, ListItem, Place};
+pub use places::{Places, texts};
 
 mod containers;
 mod places;
