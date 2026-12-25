@@ -143,6 +143,8 @@ fn main() {
                     ..Default::default()
                 }),
                 app_id: Some("clerse".into()),
+                inactive_frame_interval: None,
+                low_power_frame_interval: None,
                 window_min_size: Some(size(
                     px(clerse_ui::canvas::fit::MIN_W),
                     px(clerse_ui::canvas::fit::MIN_H),

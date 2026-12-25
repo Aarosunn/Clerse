@@ -27,7 +27,7 @@ fn given(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
 fn press_key(cx: &mut VisualTestContext, key: &'static str, held: bool) {
     let mut keystroke = gpui::Keystroke::parse(key).unwrap();
     if key.len() == 1 {
-        keystroke.key_char = Some(key.to_owned().into());
+        keystroke.key_char = Some(key.to_owned());
     }
     cx.simulate_event(gpui::KeyDownEvent {
         keystroke,

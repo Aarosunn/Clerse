@@ -42,6 +42,8 @@ NUMBERS
 See "Only here" in the `CLERSE.md` of the copy: Vulkan tried alone, shaders compiled at build time, fewer command buffers in
 `wgpu-hal`, boxes not cut in five, line heights with their fraction, hover that follows the pointer only.
 In the app: grey letters (`main.rs`), because 0.3.0 takes the desktop's word and drew coloured edges.
+Also there: full frame rate always. 0.3.0 draws 30 frames a second in a window without the focus and in the desktop's power-saver
+mode; it would save power while a reply streams behind another window. The two `*_frame_interval: None` keep 0.2.2's way.
 
 ## What fails
 
@@ -58,6 +60,18 @@ All tests of `clerse-theme` and `clerse-ui` on 616824f1: 2299 run, 2292 pass, 7 
   thread wakes a task, and our `Keeper` writes on a thread. Only in tests. `cx.executor().allow_parking()` would allow it, but it
   also allows tests to wait for real time.
 
+gpui's own tests in the copy: 567 run, 558 pass, 9 fail (`cargo test --lib --features test-support` in a copy of the folder with
+the four `[patch.crates-io]` lines; the crate on crates.io lacks two fonts and a picture that its tests read):
+
+- Because we do it otherwise on purpose: `default_hover_listener_ends_after_key_press`,
+  `default_hover_listener_updates_when_layout_changes_under_stationary_mouse`,
+  `input_modality_independent_hover_listener_updates_after_key_press` (hover follows the pointer only),
+  `test_fractional_padding_does_not_make_a_fitting_container_scrollable`, `border_widths_to_taffy_use_stroke_snapping` (nothing is
+  rounded in the layout), `test_cached_reuse_keeps_entity_subscriptions` (a view with an open popup is rendered in each frame),
+  `cached_view_follows_inherited_opacity` (we draw it once, the test wants twice).
+- `test_image_to_image_data_applies_exif_orientation`: its picture is not in the crate.
+- `test_wrap_right_to_left_text`: a real gap. Our rule for line ends breaks mixed right-to-left text in another place than 0.3.0.
+
 ## Changed tests
 
 - `zoom_places.rs`: `MEAN_OF_ROUNDING_AT_REST` is gone. It took back that 0.2.2 rounds letters down at rest; 0.3.0 rounds to the
@@ -67,6 +81,15 @@ All tests of `clerse-theme` and `clerse-ui` on 616824f1: 2299 run, 2292 pass, 7 
 - `the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110`: the box has a parent, as in the app. 0.3.0 stretches the root of a
   window to the window.
 
+## What looks different
+
+Pictures of all 129 fixtures and gallery pages of both versions, compared with a pixel of play for each letter:
+
+- The tab of a window that has room shows its whole title and its age ("Survive a daemon restart 1 h ago"). 0.2.2 cuts the
+  title and leaves the age out, though there is room.
+- Letters stand up to a pixel lower: rounded to the nearest pixel, not down. `->` is a ligature in the text font.
+- "the..." where 0.2.2 leaves a space before the dots.
+
 ## Stand-ins
 
 None is left that draws without its cache: layers, `kept` and `live` are the real ones since 5b16d2ba.
@@ -75,6 +98,6 @@ None is left that draws without its cache: layers, `kept` and `live` are the rea
 
 - macOS and Windows: not looked at, not compiled. Their renderers do not know layers, dots or the shading of small letters.
 - After a panic the app also ends with a segfault, as wgpu's surface outlives the Wayland display.
-- gpui's own tests (`dev/scripts/test/gpui.sh`) still run on the 0.2.2 copy. In the new one those of `scene/layers.rs` and the
-  ones that read what we removed do not compile yet.
+- `dev/scripts/test/gpui.sh` still tests the 0.2.2 copy.
+- 0.3.0 connects to the desktop's accessibility bus (accesskit), which 0.2.2 does not know. Its cost was not measured alone.
 - X11: compiled, never started.

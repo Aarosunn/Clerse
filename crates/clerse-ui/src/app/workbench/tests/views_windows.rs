@@ -713,7 +713,6 @@ fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppConte
         });
         cx.run_until_parked();
     };
-    // In the second round window 1 is alone: no row of tabs, only its label.
     for (tab, scrolls) in [("views-tab-2", true), ("views-win-label", false)] {
         draw(cx);
         let tab = cx.debug_bounds(tab).expect("the tab").center();

@@ -209,7 +209,7 @@ fn a_blur_mid_composition_keeps_and_saves_the_preedit(cx: &mut TestAppContext) {
     e.update_in(cx, |e, w, cx| {
         e.replace_and_mark_text_in_range(None, "ka", None, w, cx);
     });
-    cx.update(|w, cx| w.blur(cx));
+    cx.update(gpui::Window::blur);
     cx.run_until_parked();
     assert_eq!(*events.borrow(), ["edited", "blurred"]);
     e.read_with(cx, |e, _| {
@@ -273,7 +273,6 @@ fn shift_enter_inserts_a_newline_and_sends_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110(cx: &mut TestAppContext) {
-    /// The box in a parent, as in the app: GPUI 0.3 stretches a window's root to the window.
     struct Holder(Entity<NoteEditor>);
     impl Render for Holder {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

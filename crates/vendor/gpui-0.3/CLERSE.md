@@ -38,6 +38,8 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 - `wgpu-hal/src/vulkan/command.rs`: command buffers are taken 2 at a time, not 16. The driver holds 9 KB for each: 3 MB.
 - `gpui/src/window.rs`: a rounded box is one primitive. 0.3.0 cuts it into its inside and four strips, and a scaled layer puts the
   edges of each on whole pixels by itself. `style.rs`: a border is painted in the four clipped parts of 0.2.2.
+- `gpui/src/scene.rs` (`Primitive::ordered_by`): the blur of a shadow does not count for what lies over what, as in 0.2.2. With it the
+  shadow of a window's body fell on the tab above.
 - `gpui/src/window.rs` (`is_hovered`), `elements/div.rs`: hover follows the pointer only. In 0.3.0 a key ends every hover until the
   pointer moves again, and draws the whole window for it.
 - Picture formats: bmp, gif, ico, jpeg, png, pnm, tiff, webp, which are the names in `ImageFormat`. 0.3.0 builds 15.
