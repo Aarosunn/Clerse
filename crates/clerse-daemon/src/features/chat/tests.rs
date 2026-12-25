@@ -1,5 +1,11 @@
 use super::*;
+use crate::control::permissions::Asks;
+use crate::drivers::{AnySession, Purpose, Setup, script};
+use crate::execution::pool::{Live, Parked, park};
 use crate::execution::start::restore_attempt;
+use crate::features::accounts::Cli;
+use crate::features::agents::TurnAgents;
+use crate::features::shells::Running;
 use clerse_protocol::NodeContent;
 
 #[tokio::test]
@@ -151,4 +157,83 @@ async fn a_deleted_branch_is_not_heard_of_again_by_its_rename() {
         assert!(gone);
     }
     assert_eq!(renames_after_delete, 0);
+}
+
+#[tokio::test]
+async fn archiving_ends_the_chats_process_and_none_of_a_chat_that_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("clerse.db");
+    let store = crate::data::store::Store::open(&db).unwrap();
+    let project = store.add_project("/tmp/unread", "demo").unwrap().id;
+    let app = App::for_test(store);
+    let parked = |pid| {
+        let root = (app.store)
+            .insert_node(
+                project,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap()
+            .id;
+        let (session, script) = script::session(pid);
+        let whose = Parked {
+            tip: root,
+            project_id: project,
+            chat_root: root,
+            setup: Setup {
+                cli: Cli {
+                    account: 1,
+                    driver: Default::default(),
+                    bin: "claude".into(),
+                    config_dir: None,
+                },
+                cwd: "/tmp/unread".into(),
+                model: None,
+                effort: None,
+                purpose: Purpose::Chat {
+                    mode: Default::default(),
+                },
+                chat_key: String::new(),
+                agent_tools: false,
+                own_settings: true,
+            },
+        };
+        let live = Live {
+            session: AnySession::Script(session),
+            running: Running::new(&app, project),
+            agents: TurnAgents::new(project, root),
+            asks: Asks::new(&app),
+            woken: None,
+        };
+        park(&app, whose, live);
+        (root, script)
+    };
+    let (archived, of_archived) = parked(1);
+    let (unread, of_unread) = parked(2);
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    let broken = "UPDATE nodes SET content_json = 'broken' WHERE id = ?1";
+    raw.execute(broken, [unread]).unwrap();
+
+    let archive = ChatPatch {
+        title: None,
+        tab_named: None,
+        description: None,
+        by: Author::Owner,
+        collection: None,
+        state: Some(ItemState::Archived),
+        off_canvas: None,
+    };
+    update_chat(&app, archived, archive).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while of_archived.open() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the archived chat's session is dropped");
+    let kept: Vec<_> = app.live.list().iter().map(|(_, tip, _)| *tip).collect();
+    assert_eq!(kept, [unread]);
+    assert!(of_unread.open());
 }
