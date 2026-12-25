@@ -2054,6 +2054,16 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 size,
                 ..
             } => {
+                // Clerse: legal, the seat has no keyboard (any more): the old keymap is not its own.
+                if format == wl_keyboard::KeymapFormat::NoKeymap {
+                    state.keymap_state = None;
+                    state.compose_state = None;
+                    state.modifiers = Modifiers::default();
+                    state.capslock = Capslock::default();
+                    drop(state);
+                    this.handle_keyboard_layout_change();
+                    return;
+                }
                 if format != wl_keyboard::KeymapFormat::XkbV1 {
                     log::error!("Received keymap format {:?}, expected XkbV1", format);
                     return;
