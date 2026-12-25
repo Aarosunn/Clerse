@@ -765,7 +765,10 @@
   .play .md-v code { padding: 1px 5px; border-radius: 5px; background: #2B2A29; font: 12.5px var(--mono); } .play .md-v a { color: #E0A08C; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
   .play .md-v pre { padding: 9px 12px; border-radius: 8px; background: #171514; font: 12px/1.6 var(--mono); color: #C9C7C2; overflow-x: auto; } .play .md-v pre span { white-space: pre; }
   .play .md-v blockquote { padding-left: 12px; border-left: 2px solid #4A4744; color: #A9A7A2; } .play .md-v hr { height: 0; border: 0; border-top: 1px solid var(--hairline); }
-  .play .md-v table { border-collapse: collapse; font-size: 13px; } .play .md-v :is(th, td) { padding: 5px 12px 5px 0; border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: top; } .play .md-v th { color: #A9A7A2; font-weight: 600; }
+  /* .md-t: a table, in a View or in a reply. Its columns never get narrower than their longest word: a table with too little room scrolls sideways in its own box */
+  .play .md-t { max-width: 100%; overflow-x: auto; overflow-wrap: normal; } .play .md-t table { border-collapse: collapse; font: 13px/1.5 var(--ui); white-space: normal; } .play .md-t :is(th, td) { padding: 6px 18px 6px 0; border-bottom: 1px solid var(--hairline); text-align: left; vertical-align: top; } .play .md-t :is(th, td):last-child { padding-right: 0; }
+  .play .md-t th { color: #A9A7A2; font-weight: 600; white-space: nowrap; } .play .md-t .c { text-align: center; } .play .md-t .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; } .play .md-t code { white-space: nowrap; } .play .md-t td.long { min-width: 180px; }
+  .play .prose.md-r .md-t { margin: 0; } .play .prose.md-r code { padding: 1px 5px; border-radius: 5px; background: #2B2A29; font: 12.5px var(--mono); } .play .prose.md-r strong { color: var(--text); font-weight: 600; }
   .play .md-v ul { padding: 0; list-style: none; } .play .md-v li { position: relative; padding-left: calc(24px + var(--d) * 22px); } .play .md-v li + li { margin-top: 4px; }
   .play .md-v li::before { content: attr(data-m); position: absolute; left: calc(var(--d) * 22px); width: 18px; text-align: center; color: #8D8A85; font-variant-numeric: tabular-nums; } .play .md-v li.off { color: #8D8A85; }
   .play .md-ck { all: unset; box-sizing: border-box; position: absolute; left: calc(var(--d) * 22px + 1px); top: 3px; width: 16px; height: 16px; display: grid; place-items: center; border: 1.5px solid #6A625C; border-radius: 5px; color: var(--cream); cursor: pointer; transition: background .12s, border-color .12s; }
@@ -1602,7 +1605,7 @@
           </ul></section>
           <section><h3>Edits and plans</h3><ul>
             <li><kbd>demo edit</kbd> &middot; <kbd>demo edit ask</kbd> &middot; <kbd>demo edit fail</kbd>: diffs; <kbd>[</kbd> <kbd>]</kbd> jump hunks.</li>
-            <li>A note or an <kbd>.md</kbd> file in a View is shown rendered; double-click the text to edit it there, <kbd>Esc</kbd> shows it rendered again. It is saved as you type. <kbd>demo live</kbd>: Claude changes a plan that is open.</li>
+            <li>A note or an <kbd>.md</kbd> file in a View is shown rendered; double-click the text to edit it there, <kbd>Esc</kbd> shows it rendered again. It is saved as you type. <kbd>demo live</kbd>: Claude changes a plan that is open; <kbd>demo table</kbd>: a table in a reply and in a note.</li>
             <li><kbd>demo plan</kbd>: task list at top right; pin copies it to a View.</li>
             <li><kbd>demo question</kbd> (a number, or Other for your own words) &middot; <kbd>demo question several</kbd> (tick, then <kbd>Enter</kbd>). They wait for you; Settings, Permissions can change that.</li>
             <li><kbd>demo error</kbd> &middot; <kbd>demo error limit</kbd> &middot; <kbd>demo error login</kbd> &middot; <kbd>demo status</kbd>.</li>
@@ -2593,6 +2596,12 @@
   };
   $("side-hist").addEventListener("click", () => { if (sideQ.dataset.hv) { hMode(false); (sIn.hidden ? sBody : sIn).focus?.(); } else hMode(true); });
 
+  /* "demo table": the reply's table, and the one in its note */
+  const DEMO_TABLE = ["| Tool | Default | Calls | What to know |", "|:-----|--------:|------:|:-------------|",
+    "| `Bash` | 30 s | 1,204 | **The slowest one.** Builds and long tests often need more, so Claude can ask for up to 10 minutes; past that the command goes on in the background |",
+    "| `Edit` | 120 s | 842 | Waits for you, not for the disk |", "| `Write` | 120 s | 97 | Same as `Edit` |", "| `WebFetch` | 45 s | 63 | See [the settings page](https://code.claude.com/docs/en/settings) |",
+    "| `Grep` | 20 s | 2,310 | Stops after the first 250 hits |", "| `Agent` | none | 18 | Each of its tools has its own limit |"].join("\n");
+
   // Mock-up: tool rows, played by trigger phrases. A message containing "demo read", "demo run",
   // "demo fail", "demo ask" or "demo turn" plays a scripted turn: short sentences with tool rows
   // between them. Reads and searches run live, then fold into one summary line; a command gets its own
@@ -3304,7 +3313,8 @@
       if ((m = /^(#{1,6})\s+/.exec(l))) { const h = Math.min(4, m[1].length); out += `<h${h} data-u>${mdIn(l.slice(m[0].length), at[i] + m[0].length)}</h${h}>`; i++; continue; }
       if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out += "<hr data-u>"; i++; continue; }
       if (/^\s*>/.test(l)) { out += "<blockquote data-u>"; for (; i < L.length && (m = /^\s*> ?/.exec(L[i])); i++) out += (i > from ? "<br>" : "") + mdIn(L[i].slice(m[0].length), at[i] + m[0].length); out += "</blockquote>"; continue; }
-      if (l.includes("|") && L[i + 1]?.includes("-") && MD_ROW.test(L[i + 1])) { out += "<table>"; for (; i < L.length && L[i].includes("|"); i++) { if (i === from + 1) continue; const c = i === from ? "th" : "td"; out += "<tr data-u>"; for (const q of L[i].matchAll(/[^|]+/g)) { const t = q[0].trim(); if (t || q.index && q.index + q[0].length < L[i].length) out += `<${c}>${mdIn(t, at[i] + q.index + q[0].indexOf(t))}</${c}>`; } out += "</tr>"; } out += "</table>"; continue; }
+      if (l.includes("|") && L[i + 1]?.includes("-") && MD_ROW.test(L[i + 1])) { const side = L[i + 1].match(/:?-+:?/g).map(s => s.at(-1) !== ":" ? "" : s[0] === ":" ? "c" : "r"); out += '<figure class="md-t"><table>';
+        for (; i < L.length && L[i].includes("|"); i++) { if (i === from + 1) continue; const c = i === from ? "th" : "td"; let k = 0; out += "<tr data-u>"; for (const q of L[i].matchAll(/[^|]+/g)) { const t = q[0].trim(); if (t || q.index && q.index + q[0].length < L[i].length) out += `<${c} class="${side[k++] || ""}${t.length > 40 ? " long" : ""}">${mdIn(t, at[i] + q.index + q[0].indexOf(t))}</${c}>`; } out += "</tr>"; } out += "</table></figure>"; continue; }
       if (MD_LI.test(l)) { out += "<ul>"; const deep = []; for (; i < L.length && (m = MD_LI.exec(L[i])) && !MD_CUT.test(L[i]);) { const w = m[1].replace(/\t/g, "    ").length, a = at[i]; while (deep.length && deep.at(-1) >= w) deep.pop(); deep.push(w);
           let e = i + 1; while (e < L.length && !MD_CUT.test(L[e]) && !MD_LI.test(L[e])) e++; const tx = L.slice(i, e).join("\n").slice(m[0].length), on = /x/i.test(m[3] || "");
           out += `<li data-u data-m="${m[3] ? "" : /\d/.test(m[2]) ? m[2] : "\u2022"}" style="--d:${deep.length - 1}"${on ? ' class="off"' : ""}>${m[3] ? `<button type="button" class="md-ck" role="checkbox" aria-checked="${on}" aria-label="${esc(tx).replace(/"/g, "&quot;")}" data-k="${a + m[0].indexOf("[") + 1}">${on ? ICON.done : ""}</button>` : ""}${mdIn(tx, a + m[0].length)}</li>`;
@@ -4583,6 +4593,11 @@
       await change(tick); await sayLine("The setting is in. Next, the timer."); await scriptWait(2500);
       await change(t => t.includes(found) ? t : t.replace(/\n*$/, "\n" + found)); await sayLine("One more thing to watch, so it is in the plan too."); await scriptWait(2500);
       await runCmd("run"); await change(tick); await sayLine("The timer works. Only the checks are left."); },
+    table: async () => {
+      await sayLine("These are the timeouts as they are now. The same table is in a note, so you can edit it there."); await scriptWait(250);
+      const p = newSay(); p.classList.add("md-r"); p.dataset.md = DEMO_TABLE; p.innerHTML = mdHtml(DEMO_TABLE); toEnd(); await scriptWait(400);
+      if (vws.filter(v => !v.loose && !v.min).length > 1) C.addView("view");   /* a Views window of its own, as in "demo live" */
+      vwNewNote(`## Timeouts by tool\n\n${DEMO_TABLE}\n\n### Before the next release\n\n- [x] Agree on the defaults\n- [ ] Try a **slow** build with \`Bash\`\n- [ ] Say in the docs what happens after 10 minutes`, W.br || undefined); cardShow(vw); flashEl(vw.el, 900); },
     read: async () => { await sayLine("Let me look at how the store keeps the tree."); await runReads(); await sayLine("Each message keeps its parent's id, so a branch is just a second child of the same reply. Nothing is copied."); },
     run: async () => { await sayLine("Running the daemon tests."); await runCmd("run"); await sayLine("All 12 pass."); },
     fail: async () => { await sayLine("Running the UI tests."); await runCmd("fail"); await sayLine("One test fails: it still expects the Continue/Branch switch we removed. I'll update the test rather than bring the switch back."); },
@@ -4849,6 +4864,7 @@
     if (/\bdemo status\b/i.test(text)) { runStatusDemo(); return; }
     if (/\bdemo folder\b/i.test(text)) { askFolder(b, text.trim()); return; }
     const err = text.match(/\bdemo error( limit| login| start)?\b/i); if (err && nx("fail")) { runError(b, (err[1] || "").trim().toLowerCase()); return; }
+    if (/^demo table$/i.test(text.trim())) { startTurnClock(); runScript("table", carry); return; }
     if (/^\/compact\b/.test(text.trim()) && cliNow() !== "antigravity") { startTurnClock(); runScript("compact", carry); return; }
     const trig = text.match(new RegExp(`\\bdemo (subagents? ask|subagents?${nx("shells") ? "|shells" : ""}|read|live|run|fail|quiet|link|changed|ask rule|ask|turn${nx("edits") ? "|edit ask|edit fail|edit" : ""}${nx("question") ? "|question several|question" : ""}${nx("progress") ? "|plan start|plan 1|plan 2|plan finish|plan add|plan remove|plan" : ""})\\b`, "i"));   // tool-row demos (no clash with quick / medium / long)
     startTurnClock();
@@ -5559,7 +5575,7 @@
     ract.style.top = p.offsetTop + p.offsetHeight + 2 + "px"; ract.style.left = p.offsetLeft - 4 + "px"; ract.classList.add("show"); };
   const hideRa = () => { clearTimeout(raHide); raHide = setTimeout(() => { ract.classList.remove("show"); raFor = null; }, 260); };
   cam.addEventListener("pointerover", ev => { if (!ev.target.closest) return; if (ev.target.closest(".ract")) { clearTimeout(raHide); return; } const p = ev.target.closest(".prose, .bp"); if (p && mineMsg(p)) showRa(p); else if (raFor) hideRa(); });
-  const replyText = p => { if (!p.querySelector(EXTRA)) return (p.innerText || p.textContent || "").trim(); const c = p.cloneNode(true); c.querySelectorAll(EXTRA).forEach(x => x.remove()); return (c.textContent || "").trim(); };
+  const replyText = p => { if (p.dataset.md) return p.dataset.md; if (!p.querySelector(EXTRA)) return (p.innerText || p.textContent || "").trim(); const c = p.cloneNode(true); c.querySelectorAll(EXTRA).forEach(x => x.remove()); return (c.textContent || "").trim(); };
   const hideReply = p => { if (p._fold) return; const f = document.createElement("button"); f.type = "button"; f.className = "rfold"; f.title = "Hidden reply: click to open"; f.setAttribute("aria-label", "Open this hidden reply");
     f.addEventListener("click", () => showReply(p)); p._fold = f; p.before(f); p.classList.add("rhid"); ract.classList.remove("show"); raFor = null; posBranches(); };   /* a bare line: no text of the reply stays on screen */
   const showReply = p => { if (!p._fold) return; p._fold.remove(); p._fold = null; p.classList.remove("rhid"); posBranches(); };

@@ -137,6 +137,13 @@ module.exports = async page => {
   add("Claude's change comes in while you edit: your words and your caret stay, its line is marked", p1.word === "timer" && Math.abs(p1.y - spot[1]) < 1.5 && p2.focus && p2.bands === 1 && /when the t\w*Q\w*r fires/.test(p2.text) && /QW/.test(p3.text) && p3.r === p0.r, [p1.word, p1.y, spot, p2, p3.r, p0.r]);
   await key("Escape"); const found = await until(async () => /Found on the way/.test((await cardOf(PLAN)).text)), p4 = await cardOf(PLAN); add("and at once in the rendered card, marked", found && /Found on the way/.test(p4.marked) && /QW/.test(p4.text) && p4.r === p0.r, p4); await idle(); await wait(200);
   { await click(".tedit .trow"); await wait(500); add("the edit's line in the chat still opens its diff", await page.evaluate(() => !!document.querySelector('.tview[aria-label="View: diff docs/plans/timeouts.md"] .dv-rows .add')), ""); }
+
+  /* "demo table": the same table in the reply and in a note */
+  await send(" Demo Table "); await page.waitForSelector(".tview .md-t", { timeout: 20000 }); await idle(); await wait(600);
+  const tables = await page.evaluate(() => { const v = document.querySelector(".tview .md-t").closest(".tview"), look = t => ({ text: t.innerText, align: [...t.rows[1].cells].map(c => getComputedStyle(c).textAlign).join() }), two = [[...window.__chats.cur.msgs.querySelectorAll(".prose .md-t table")].pop(), v.querySelector(".md-t table")].map(look), dx = v.querySelector(".md-t").getBoundingClientRect().x - v.querySelector("h2").getBoundingClientRect().x;
+    const w = v.style.width; v.style.width = "300px"; const b = v.querySelector(".md-t"), low = { box: b.clientWidth, table: b.scrollWidth, tool: b.querySelectorAll("code")[3].getClientRects().length }; v.style.width = w; return { two, dx, low, ticks: v.querySelectorAll(".md-ck").length }; });
+  add("demo table: a reply and a note with the same table, numbers to the right", tables.two[0].text === tables.two[1].text && /1,204/.test(tables.two[0].text) && tables.two.every(t => t.align === "left,right,right,left") && Math.abs(tables.dx) < 1 && tables.ticks === 3, tables);
+  add("in a narrow card a table scrolls in its own box, no word is split", tables.low.table > tables.low.box && tables.low.tool === 1, tables.low);
   }
   return out;
 };
