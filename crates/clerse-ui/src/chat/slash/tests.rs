@@ -1,5 +1,6 @@
 use super::*;
-use clerse_protocol::CLAUDE_TERMINAL_ONLY;
+use clerse_protocol::{CLAUDE_TERMINAL_ONLY, ProjectFiles};
+use clerse_theme::components::SuggestKind;
 
 fn slash_rows(commands: &[SlashCommand]) -> Vec<Row> {
     super::slash_rows(&as_the_daemon_sends(commands), Driver::Claude, "Claude")
@@ -252,7 +253,8 @@ fn the_rows_scroll_to_keep_the_lit_row_whole_and_the_view_draws_rows_or_the_mess
     };
     assert_eq!((cursor, scroll.at(), drawn.len()), (6, 41., rows.len()));
     assert_eq!(drawn[0].label.as_ref(), "/clear");
-    assert!(drawn.last().unwrap().dimmed && !drawn[0].dimmed);
+    assert_eq!(drawn.last().unwrap().kind, SuggestKind::Dimmed);
+    assert_eq!(drawn[0].kind, SuggestKind::Choice);
     m.key("down", "/", &rows);
     m.key("up", "/", &rows);
     m.key("up", "/", &rows);
@@ -300,8 +302,11 @@ fn paths(m: &SlashMenu) -> Vec<&str> {
     m.shown.iter().map(|s| s.label.as_str()).collect()
 }
 
-fn strs(v: &[&str]) -> Vec<String> {
-    v.iter().map(std::string::ToString::to_string).collect()
+fn strs(v: &[&str]) -> ProjectFiles {
+    ProjectFiles {
+        files: v.iter().map(std::string::ToString::to_string).collect(),
+        truncated: false,
+    }
 }
 
 #[test]
@@ -342,7 +347,10 @@ fn typing_an_at_word_wants_its_files_once_and_the_answer_opens_the_list_in_the_d
     else {
         panic!("{:?}", m.view())
     };
-    assert!(rows.iter().all(|r| r.note.is_none() && !r.dimmed));
+    assert!(
+        rows.iter()
+            .all(|r| r.note.is_none() && r.kind == SuggestKind::Choice)
+    );
     m.update("see @cra", 8, &[], 1);
     assert!(m.is_open());
     assert_eq!(m.wants_files(), Some("cra"));
@@ -391,7 +399,7 @@ fn the_lit_row_stays_clamped_on_a_new_answer_and_an_empty_answer_shuts_the_list(
     m.offer_files("sr", strs(&["a", "b"]));
     assert_eq!((m.cursor, m.opened), (1, 1), "clamped, the same opening");
     m.update("@srz", 4, &[], 1);
-    m.offer_files("srz", vec![]);
+    m.offer_files("srz", strs(&[]));
     assert!(!m.shows());
     m.update("@sr", 3, &[], 1);
     m.offer_files("sr", strs(&["a", "b"]));
