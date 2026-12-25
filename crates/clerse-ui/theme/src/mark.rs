@@ -822,13 +822,6 @@ mod tests {
     }
 
     #[test]
-    fn the_triangles_of_a_moving_body_fill_it_and_the_idle_ones_last() {
-        panic!(
-            "gpui 0.3 fills outlines on the GPU and cuts no triangles; what this checked is gone"
-        );
-    }
-
-    #[test]
     fn a_working_eye_is_filled_from_one_corner_and_a_wavy_one_is_not() {
         let end = work_end(9.3);
         for t in (0..2000).map(|i| i as f32 * 0.01) {

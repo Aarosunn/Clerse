@@ -4,15 +4,16 @@
 use gpui::prelude::*;
 use gpui::{
     AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
-    Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollEvent,
-    SharedString, StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity,
-    Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative, rems, size,
+    Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, RenderImage, ScrollDelta,
+    ScrollEvent, SharedString, StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext,
+    WeakEntity, Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative,
+    rems, size,
 };
 use std::{
     cell::{Cell, RefCell},
     ops::Range,
     rc::{Rc, Weak},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -916,17 +917,54 @@ fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
     }
 }
 
+struct Pictured(Option<Arc<RenderImage>>);
+
+impl Render for Pictured {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let picture = self.0.clone();
+        div()
+            .size_full()
+            .children(picture.map(|p| gpui::img(p).w(px(9.)).h(px(9.))))
+    }
+}
+
+struct Around(Entity<Pictured>);
+
+impl Render for Around {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let view = AnyView::from(self.0.clone());
+        div()
+            .size_full()
+            .child(view.cached(StyleRefinement::default().size_full()))
+    }
+}
+
 #[gpui::test]
-fn dropping_an_image_draws_the_window_again_from_its_layers(cx: &mut TestAppContext) {
-    let (_, _, cx) = open(cx);
-    let before = cx.update(|w, _| w.draw_counters());
+fn a_dropped_picture_stays_until_no_layer_shows_it(cx: &mut TestAppContext) {
     let pixel = image::Frame::new(image::RgbaImage::new(1, 1));
-    let picture = std::sync::Arc::new(gpui::RenderImage::new(vec![pixel]));
-    cx.cx.update(|cx| cx.drop_image(picture, None));
+    let picture = Arc::new(RenderImage::new(vec![pixel]));
+    let shown = picture.clone();
+    let (around, cx) = cx.add_window_view(|_, cx| Around(cx.new(|_| Pictured(Some(shown)))));
+    cx.run_until_parked();
+    let there = |cx: &mut VisualTestContext| cx.update(|w, _| w.has_image_atlas_entry(&picture));
+    assert!(there(cx));
+
+    cx.cx.update(|cx| cx.drop_image(picture.clone(), None));
+    assert!(there(cx), "the last frame shows it");
+    let before = cx.update(|w, _| w.draw_counters());
+    around.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
     let after = cx.update(|w, _| w.draw_counters());
-    assert_eq!(after.draws, before.draws + 1);
-    assert_eq!(after.views, before.views);
-    assert_eq!(after.reused_views, before.reused_views + 2);
+    assert_eq!(after.reused_views, before.reused_views + 1);
+    assert!(there(cx), "a layer that was not rendered again shows it");
+
+    let pictured = around.read_with(cx, |a, _| a.0.clone());
+    pictured.update(cx, |p, cx| {
+        p.0 = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!there(cx));
 }
 
 #[gpui::test]
