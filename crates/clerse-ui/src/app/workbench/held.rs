@@ -22,12 +22,47 @@ impl Workbench {
             .max()
     }
 
-    pub(super) fn next_waits_for(&self, win: WinId) -> Option<(NodeId, Until)> {
+    fn next_waits_for(&self, win: WinId) -> Option<(NodeId, Until)> {
         let queued = || self.queue.waits(win);
         let unheard = || self.live_ref()?.model.waits_for(win as NodeId);
         (self.running_reply(win).map(|node| (node, Until::ReplyEnds)))
             .or_else(queued)
             .or_else(unheard)
+    }
+
+    fn next_waits_for_files(&self) -> Option<(NodeId, Until)> {
+        let m = &self.live_ref()?.model;
+        let may_go = m.connected && m.coming.typing().is_none() && !m.attachments.all_read();
+        let tip = m.send_target(m.live_selected().filter(|_| may_go)?)?;
+        Some((tip, Until::FilesAreRead))
+    }
+
+    fn settle_files(&mut self, cx: &mut Context<Self>) {
+        let Source::Live(l) = &mut self.source else {
+            return;
+        };
+        let drafts = self.drafts.values_mut().map(|d| &mut d.files);
+        let new_chats = self.left.values_mut().map(|l| &mut l.new_chat.files);
+        let boxes = std::iter::once(&mut l.model.attachments).chain(drafts);
+        let reports: Vec<_> = (boxes.chain(new_chats))
+            .filter_map(crate::chat::files::Files::settle)
+            .collect();
+        for report in &reports {
+            l.model.say_attached(report);
+        }
+        if !reports.is_empty() {
+            self.drafts.retain(|_, d| !d.is_empty());
+        }
+        let calls = l.model.settle_first_message();
+        l.send_all(calls);
+        let mut back = l.model.settle_coming_files();
+        back.extend(self.queue.settle());
+        for (_, _, why) in &back {
+            l.model.notice(format!("not sent: {why}"));
+        }
+        for (win, message, _) in back {
+            self.return_to_box(win, message, cx);
+        }
     }
 
     pub(crate) fn turn_stopped(&mut self, node: clerse_protocol::NodeId, cx: &mut Context<Self>) {
@@ -60,6 +95,7 @@ impl Workbench {
     }
 
     pub(crate) fn pump_queue(&mut self, cx: &mut Context<Self>) {
+        self.settle_files(cx);
         self.queue_follows(cx);
         let Source::Live(l) = &mut self.source else {
             return;
@@ -94,10 +130,8 @@ impl Workbench {
         for (win, text) in sent_wins {
             self.controls.sent(win);
             *self.queue_slide.entry(win).or_default() += 1;
-            self.history
-                .entry(self.history_key())
-                .or_default()
-                .push(text);
+            let chat = self.history_key_of(win);
+            self.history.entry(chat).or_default().push(text);
         }
         for (win, message) in back {
             self.return_to_box(win, message, cx);
@@ -228,12 +262,12 @@ impl Workbench {
         let resending = self
             .live_ref()
             .is_some_and(|l| l.model.resend.is_some() || l.model.desc_armed.is_some());
-        if !resending && !text.trim().is_empty() && self.reads_files_for(self.box_now()) {
-            return self.send_after_reading(text, cx);
-        }
         if !resending
             && let Some(win) = self.composer_win
-            && let Some(waits) = self.next_waits_for(win)
+            && let Some(waits) = (self.next_waits_for(win)).or_else(|| {
+                self.next_waits_for_files()
+                    .filter(|_| !text.trim().is_empty())
+            })
         {
             if !text.trim().is_empty()
                 && let Source::Live(l) = &mut self.source

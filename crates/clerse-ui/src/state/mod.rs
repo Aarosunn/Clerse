@@ -16,6 +16,7 @@ use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use crate::chat::files::{Files, Report};
 use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
 use crate::derive::{Lack, lacks};
@@ -352,7 +353,7 @@ pub struct Model {
     files_asked: Option<String>,
     pub desc_armed: Option<NodeId>,
     pub(crate) describing: BTreeSet<NodeId>,
-    pub attachments: Vec<AttachmentInput>,
+    pub attachments: Files,
     pub(crate) fetched: Vec<(AttachmentId, Fetched)>,
     pub help: bool,
     pub connected: bool,
@@ -512,7 +513,7 @@ impl Model {
             files_asked: None,
             desc_armed: None,
             describing: BTreeSet::new(),
-            attachments: vec![],
+            attachments: Files::default(),
             fetched: vec![],
             turn_options: Default::default(),
             help: false,

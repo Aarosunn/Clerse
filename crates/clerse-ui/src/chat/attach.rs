@@ -12,6 +12,17 @@ fn is_image(path: &Path) -> bool {
     image_type(path).is_some()
 }
 
+pub fn may_attach(path: &Path, images_only: bool, no_images: Option<&str>) -> Result<(), String> {
+    match (is_image(path), no_images) {
+        (true, Some(why)) => Err(why.into()),
+        (false, _) if images_only => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            Err(format!("{}: not an image", name.to_string_lossy()))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn image_type(path: &Path) -> Option<&'static str> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
@@ -62,22 +73,6 @@ pub fn read_file(path: &Path) -> Result<AttachmentInput, String> {
                 .map_err(|_| format!("{name}: not text or a known image"))?,
         }),
     }
-}
-
-pub struct PickedFile {
-    pub is_image: bool,
-    pub file: Result<AttachmentInput, String>,
-}
-
-pub fn read_picked(path: &Path, images_only: bool) -> PickedFile {
-    let is_image = is_image(path);
-    let file = if images_only && !is_image {
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        Err(format!("{}: not an image", name.to_string_lossy()))
-    } else {
-        read_file(path)
-    };
-    PickedFile { is_image, file }
 }
 
 fn size(a: &AttachmentInput) -> usize {

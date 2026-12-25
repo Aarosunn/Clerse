@@ -116,7 +116,7 @@ fn drafts_are_back_in_their_boxes_with_files_and_picks(cx: &mut TestAppContext) 
     assert_eq!(box_text(&wb, cx), "for the chat");
     let (options, files) = wb.read_with(cx, |t, _| {
         let l = t.live_ref().unwrap();
-        (t.controls.options(1), l.model.attachments.clone())
+        (t.controls.options(1), l.model.attachments.to_vec())
     });
     assert_eq!((options, files), (picked(), vec![file()]));
     select(&wb, cx, 3);
@@ -1039,7 +1039,7 @@ fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
         if back {
             assert!(
                 matches!(&kept[0].what, What::Draft { message, .. }
-                    if message.text == "queued" && message.files == [file()]),
+                    if message.text == "queued" && message.files[..] == [file()]),
                 "{kept:?}"
             );
         }

@@ -1,22 +1,23 @@
 use std::collections::{HashMap, HashSet};
 
-use clerse_protocol::{AttachmentInput, NodeId, NodeStatus, ProjectId};
+use clerse_protocol::{NodeId, NodeStatus, ProjectId};
 use serde::{Deserialize, Serialize};
 
+use super::files::Files;
 use crate::canvas::scene::WinId;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub text: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<AttachmentInput>,
+    #[serde(default, skip_serializing_if = "Files::is_empty")]
+    pub files: Files,
 }
 
 impl From<String> for Message {
     fn from(text: String) -> Self {
         Self {
             text,
-            files: vec![],
+            files: Files::default(),
         }
     }
 }
@@ -25,7 +26,7 @@ impl From<&str> for Message {
     fn from(text: &str) -> Self {
         Message {
             text: text.into(),
-            files: vec![],
+            files: Files::default(),
         }
     }
 }
@@ -37,15 +38,17 @@ impl Message {
 
     pub fn whole(paragraphs: Vec<Message>) -> Message {
         let texts: Vec<&str> = paragraphs.iter().map(|m| m.text.as_str()).collect();
-        Message {
-            text: texts.join("\n\n"),
-            files: paragraphs.into_iter().flat_map(|m| m.files).collect(),
+        let text = texts.join("\n\n");
+        let mut files = Files::default();
+        for m in paragraphs {
+            files.append(m.files);
         }
+        Message { text, files }
     }
 
     pub fn push_front(&mut self, other: Message) {
         self.text = Message::in_front(&other.text, &self.text);
-        self.files.splice(0..0, other.files);
+        self.files.push_front(other.files);
     }
 
     pub fn in_front(text: &str, typed: &str) -> String {
@@ -77,6 +80,7 @@ pub enum Until {
     ReplyEnds,
     SendIsAnswered,
     MoreIsHeard,
+    FilesAreRead,
 }
 
 pub enum Next {
@@ -97,7 +101,30 @@ impl Held {
             Some(command) => command,
             None => self.paragraphs.len(),
         };
+        let all_read = self.paragraphs.iter().take_while(|m| m.files.all_read());
+        let until = until.min(all_read.count());
         self.paragraphs.drain(..until).collect()
+    }
+
+    fn is_over(&self, reply: Option<NodeStatus>, known: bool) -> bool {
+        match (self.until, reply) {
+            (Until::ReplyEnds | Until::FilesAreRead, None) => known,
+            (Until::ReplyEnds, Some(status)) => status != NodeStatus::Streaming,
+            (Until::FilesAreRead, Some(_)) => true,
+            (Until::SendIsAnswered | Until::MoreIsHeard, _) => false,
+        }
+    }
+
+    fn may_go(&self, reply: Option<NodeStatus>) -> bool {
+        match (self.until, reply) {
+            (_, None) => false,
+            (Until::FilesAreRead, _) | (_, Some(NodeStatus::Done)) => true,
+            (_, Some(_)) => self.after_stop,
+        }
+    }
+
+    fn next_is_read(&self) -> bool {
+        self.paragraphs.first().is_some_and(|m| m.files.all_read())
     }
 }
 
@@ -140,6 +167,18 @@ impl Queue {
 
     pub fn waits(&self, win: WinId) -> Option<(NodeId, Until)> {
         self.held.get(&win).map(|h| (h.node, h.until))
+    }
+
+    pub fn settle(&mut self) -> Vec<(WinId, Message, String)> {
+        let mut refused = vec![];
+        for (&win, held) in &mut self.held {
+            let reports = held.paragraphs.iter_mut().map(|m| m.files.settle());
+            let all: Vec<_> = reports.filter_map(|r| r?.refusal()).collect();
+            refused.extend(all.into_iter().next().map(|why| (win, why)));
+        }
+        (refused.into_iter())
+            .filter_map(|(win, why)| Some((win, self.take(win)?, why)))
+            .collect()
     }
 
     pub fn follow(&mut self, next: impl Fn(&Held) -> Next) -> Vec<(WinId, Message)> {
@@ -237,26 +276,17 @@ impl Queue {
         known: impl Fn(ProjectId) -> bool,
     ) -> Vec<(WinId, NodeId, Message, bool)> {
         let wins: Vec<WinId> = (self.held.iter())
-            .filter(|(_, h)| h.until == Until::ReplyEnds)
-            .filter(|(_, h)| match status(h.node) {
-                Some(s) => s != NodeStatus::Streaming,
-                None => known(h.project),
-            })
+            .filter(|(_, h)| h.is_over(status(h.node), known(h.project)))
+            .filter(|(_, h)| h.next_is_read() || !h.may_go(status(h.node)))
             .map(|(w, _)| *w)
             .collect();
         self.stopped
             .retain(|n| status(*n) == Some(NodeStatus::Streaming));
         wins.into_iter()
             .filter_map(|w| {
-                let Held {
-                    node, after_stop, ..
-                } = self.held[&w];
-                let send = match status(node) {
-                    Some(NodeStatus::Done) => true,
-                    Some(_) => after_stop,
-                    None => false,
-                };
                 let mut held = self.clear(w)?;
+                let node = held.node;
+                let send = held.may_go(status(node));
                 if !send {
                     return Some((w, node, held.whole(), send));
                 }

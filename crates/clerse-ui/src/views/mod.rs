@@ -4,7 +4,7 @@ pub(crate) mod window;
 use clerse_protocol::{Call, NodeId, ViewId, ViewState};
 use gpui::{Context, Window};
 
-use crate::app::workbench::{Source, Workbench};
+use crate::app::workbench::{BoxAt, Source, Workbench};
 use crate::canvas::scene::{Rect, WinId};
 use crate::chat::queue::Message;
 use crate::derive::attach_kind;
@@ -234,12 +234,18 @@ impl Workbench {
     fn files_back(
         &mut self,
         c: &crate::state::coming::Coming,
-        files: Vec<clerse_protocol::AttachmentInput>,
+        files: crate::chat::files::Files,
         cx: &mut Context<Self>,
     ) {
+        let home = self.home_of(c);
+        let now = BoxAt {
+            line: Some(home),
+            project: c.project,
+        };
+        self.box_becomes(c.line, c.project, now);
         if !files.is_empty() {
             let text = String::new();
-            self.return_to_box(self.home_of(c), Message { text, files }, cx);
+            self.return_to_box(home, Message { text, files }, cx);
         }
     }
 

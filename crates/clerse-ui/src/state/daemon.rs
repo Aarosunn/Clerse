@@ -328,7 +328,7 @@ impl Model {
                 *node_id,
                 Message {
                     text: prompt.clone(),
-                    files: attachments.clone(),
+                    files: attachments.clone().into(),
                 },
             )),
             Call::AsideAsk { node_id, prompt } => {
@@ -419,14 +419,14 @@ impl Model {
         }
     }
 
-    fn first_message_back(&mut self) {
+    pub(super) fn first_message_back(&mut self) {
         self.first_returned.extend(self.first_message.take());
         let here = |m: &mut picked_mode::FirstMessage| Some(m.project) == self.project;
         let back: Vec<_> = self.first_returned.extract_if(.., here).collect();
         for m in back {
             self.prompt
                 .set(&Message::in_front(&m.prompt, &self.prompt.text));
-            self.attachments.splice(0..0, m.attachments);
+            self.attachments.push_front(m.attachments);
         }
     }
 
@@ -779,7 +779,7 @@ impl Model {
                         ..
                     } = call =>
             {
-                let (text, files) = (text.clone(), files.clone());
+                let (text, files) = (text.clone(), files.clone().into());
                 self.went_on.push((*node_id, Message { text, files }));
                 return vec![];
             }
@@ -1141,18 +1141,21 @@ impl Model {
                 }
                 let id = node.id;
                 let go = self.new_is_there(call, id);
-                let first =
-                    (self.first_message).take_if(|m| go.is_none() && m.project == node.project_id);
-                let turn = first.map(|m| {
-                    self.first_mode_to(m.project, id);
-                    Call::TurnSend {
+                let first = self.first_message.as_mut();
+                let first = first.filter(|m| go.is_none() && m.project == node.project_id);
+                let turn = first.and_then(|m| {
+                    Some(Call::TurnSend {
                         node_id: id,
-                        prompt: m.prompt,
-                        options: m.options,
-                        attachments: m.attachments,
+                        attachments: m.attachments.take_if_all_read()?,
+                        prompt: std::mem::take(&mut m.prompt),
+                        options: m.options.clone(),
                         goes_on: true,
-                    }
+                    })
                 });
+                if turn.is_some() {
+                    self.first_message = None;
+                    self.first_mode_to(node.project_id, id);
+                }
                 if Some(node.project_id) != self.project {
                     return turn.map_or_else(Vec::new, |t| self.turn(t));
                 }

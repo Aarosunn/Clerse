@@ -40,7 +40,7 @@ impl Workbench {
             return;
         };
         let list: Vec<&AttachmentInput> = (l.model.attachments.iter())
-            .chain(self.drafts.values().flat_map(|d| &d.files))
+            .chain(self.drafts.values().flat_map(|d| d.files.iter()))
             .collect();
         for gone in self
             .thumbs

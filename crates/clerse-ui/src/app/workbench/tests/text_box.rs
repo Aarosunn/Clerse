@@ -786,6 +786,24 @@ fn a_message_that_waits_for_its_file_is_kept_when_the_daemon_goes(cx: &mut TestA
 }
 
 #[gpui::test]
+fn a_message_that_waits_for_its_file_is_not_sent_in_a_closed_chat(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    enter_while_a_file_is_read(&wb, cx, a_file(&dir, "a.txt"));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let root = l.model.nodes.iter_mut().find(|n| n.id == 1);
+            root.unwrap().content.off_canvas = true;
+            l.model.select(Some(5));
+        });
+    });
+    draw(cx);
+    assert_eq!(turns(&sent(&wb, cx)), []);
+    assert_eq!(draft_of(&wb, cx, 1), "look");
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+}
+
+#[gpui::test]
 fn a_file_read_while_a_note_opens_goes_to_the_chat_it_was_made_from(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = open_with_views(cx);

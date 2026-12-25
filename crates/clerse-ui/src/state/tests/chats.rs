@@ -17,7 +17,7 @@ fn chips_ride_the_next_send_and_come_back_when_it_fails() {
     m.on_send_failed(&calls[0]);
     let back = Message {
         text: "hi".into(),
-        files: vec![att("b.rs")],
+        files: vec![att("b.rs")].into(),
     };
     assert_eq!(m.returned, [(5, back)]);
 }

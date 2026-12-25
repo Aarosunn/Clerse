@@ -146,8 +146,10 @@ impl Unsent {
 
     pub fn files_mut(&mut self) -> Vec<&mut Vec<AttachmentInput>> {
         match &mut self.what {
-            What::Draft { message, .. } => vec![&mut message.files],
-            What::Held { messages, .. } => messages.iter_mut().map(|m| &mut m.files).collect(),
+            What::Draft { message, .. } => vec![message.files.read_mut()],
+            What::Held { messages, .. } => {
+                messages.iter_mut().map(|m| m.files.read_mut()).collect()
+            }
             What::Sent {
                 call: Call::TurnSend { attachments, .. },
                 ..
@@ -279,7 +281,7 @@ impl Model {
             node_id: *node_id,
             prompt: m.text.clone(),
             options: TurnOptions::default(),
-            attachments: m.files.clone(),
+            attachments: m.files.to_vec(),
             goes_on: true,
         });
         kept.chain(returned).collect()

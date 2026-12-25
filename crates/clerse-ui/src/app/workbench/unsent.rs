@@ -397,7 +397,10 @@ impl Workbench {
                     ..
                 } => {
                     let what = What::Draft {
-                        message: Message { text, files },
+                        message: Message {
+                            text,
+                            files: files.into(),
+                        },
                         options,
                         newest: None,
                     };
@@ -637,7 +640,7 @@ impl Workbench {
             if let Some(l) = self.live_mut()
                 && same(input.read(cx).text(), l.model.attachments.len())
             {
-                l.model.attachments.clear();
+                l.model.attachments = Default::default();
                 input.update(cx, |i, cx| {
                     i.fill(String::new());
                     cx.notify();
