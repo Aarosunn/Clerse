@@ -505,6 +505,117 @@ fn the_cache_cue_shows_after_a_change_and_not_after_the_same_pick(cx: &mut TestA
     assert!(cue(&wb, cx), "another account has no cache of this chat");
 }
 
+#[gpui::test]
+fn the_cache_cue_shows_only_where_the_pick_loses_the_cache(cx: &mut TestAppContext) {
+    use PickAt::{Level, Model};
+    const EFFORT: &[PickAt] = &[Level(0)];
+    let table: &[(i64, &str, &[PickAt], bool)] = &[
+        (1, "claude-opus-5-5", EFFORT, false),
+        (1, "claude-opus-5-6[1m]", EFFORT, false),
+        (1, "claude-sonnet-5-5", EFFORT, false),
+        (1, "claude-fable-5-1", EFFORT, false),
+        (1, "claude-fable-5-2", EFFORT, false),
+        (1, "claude-haiku-5-5", EFFORT, false),
+        (1, "claude-opus-4-6", EFFORT, true),
+        (1, "claude-opus-4-20250514", EFFORT, true),
+        (1, "claude-sonnet-4-6[1m]", EFFORT, true),
+        (1, "claude-fable-5", EFFORT, true),
+        (1, "claude-haiku-4-5-20251001", EFFORT, true),
+        (1, "claude-3-5-sonnet-20241022", EFFORT, true),
+        (1, "claude-mythos-preview", EFFORT, true),
+        (3, "claude-opus-5-5-high", EFFORT, true),
+        (1, "claude-opus-5-5", &[Model(0)], true),
+        (1, "claude-opus-5-5", &[Model(3)], true),
+        (1, "claude-opus-5-5", &[Model(0), Level(0)], true),
+        (1, "claude-opus-5-5", &[Model(0), Model(1)], false),
+        (1, "claude-opus-4-6", &[Model(0), Model(1)], true),
+    ];
+    let mut wrong = vec![];
+    for &(account, answered, picks, lost) in table {
+        let (wb, cx) = open_live(cx);
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            for n in &mut l.model.nodes {
+                n.account_id = account;
+            }
+            l.model.nodes[1].content.model = Some(answered.into());
+            l.dirty = true;
+        });
+        draw(cx);
+        for &at in picks {
+            pick_model(&wb, cx, account as usize - 1, at);
+        }
+        let cue = cue_of(&wb, cx);
+        if (cue == crate::chat::CACHE_RESET_CUE) != lost {
+            wrong.push((account, answered, picks, cue));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[gpui::test]
+fn the_cache_cue_follows_the_model_that_answered_after_the_pick(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    pick_model(&wb, cx, 0, PickAt::Level(0));
+    let answers = |wb: &Entity<Workbench>, cx: &mut VisualTestContext, id, parent, model: &str| {
+        let mut node = node(id, Some(parent), Role::Assistant);
+        node.content.model = Some(model.into());
+        let created = Event::NodeCreated { node };
+        incoming(wb, cx, Incoming::msg(ServerMsg::event(created)));
+        draw(cx);
+    };
+    answers(&wb, cx, 3, 2, "claude-opus-5-5");
+    assert_eq!(cue_of(&wb, cx), "");
+    answers(&wb, cx, 4, 3, "claude-sonnet-4-6");
+    assert_eq!(cue_of(&wb, cx), crate::chat::CACHE_RESET_CUE);
+}
+
+fn cleared_chat<'a>(
+    cx: &'a mut TestAppContext,
+    answered_before: &str,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[1].content.model = Some(answered_before.into());
+        l.dirty = true;
+    });
+    let cleared = Event::ChatCleared {
+        node_id: 1,
+        session_epoch: 1,
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(cleared)));
+    draw(cx);
+    (wb, cx)
+}
+
+fn said_since_clear(wb: &Entity<Workbench>, cx: &mut VisualTestContext, model: Option<&str>) {
+    let asks = node(3, Some(2), Role::User);
+    let mut answers = node(4, Some(3), Role::Assistant);
+    answers.content.model = model.map(Into::into);
+    for mut node in [asks, answers] {
+        node.content.session_epoch = 1;
+        let created = Event::NodeCreated { node };
+        incoming(wb, cx, Incoming::msg(ServerMsg::event(created)));
+    }
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_cache_cue_knows_only_the_session_since_the_last_clear(cx: &mut TestAppContext) {
+    let (wb, cx2) = cleared_chat(cx, "claude-opus-4-6");
+    pick_model(&wb, cx2, 0, PickAt::Level(0));
+    assert_eq!(cue_of(&wb, cx2), "", "a cleared chat has no cache");
+    said_since_clear(&wb, cx2, Some("claude-opus-5-5"));
+    pick_model(&wb, cx2, 0, PickAt::Level(1));
+    assert_eq!(cue_of(&wb, cx2), "");
+
+    let (wb, cx) = cleared_chat(cx, "claude-opus-5-5");
+    said_since_clear(&wb, cx, None);
+    pick_model(&wb, cx, 0, PickAt::Level(0));
+    assert_eq!(cue_of(&wb, cx), crate::chat::CACHE_RESET_CUE);
+}
+
 fn in_mode(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
