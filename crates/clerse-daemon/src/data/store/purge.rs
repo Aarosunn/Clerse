@@ -1,8 +1,8 @@
 use super::plans::plan_at;
 use super::views::calls_shown;
-use super::{DbResult, Store, chat_of, save_node_on, to_json};
+use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on, to_json};
 use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
@@ -37,9 +37,16 @@ fn gather(tx: &Connection, from: &str, value: i64) -> DbResult<()> {
     tx.execute_batch(GATHER)?;
     tx.execute(
         &format!(
-            "WITH RECURSIVE sub(id) AS (
+            "WITH RECURSIVE deleted_root_branches(id, made_at) AS MATERIALIZED (
+                 SELECT id, content_json ->> '$.branch_of' FROM nodes
+                 WHERE parent_id IS NULL AND deleted_at IS NOT NULL
+                   AND content_json ->> '$.branch_head'
+                   AND content_json ->> '$.detached_from' IS NULL),
+             sub(id) AS (
                  SELECT id FROM nodes WHERE {from}
                  UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
+                 UNION SELECT n.id FROM nodes n JOIN sub ON COALESCE(n.resend_of, n.id) = sub.id
+                 UNION SELECT b.id FROM deleted_root_branches b JOIN sub ON b.made_at = sub.id
                  UNION SELECT n.id FROM sub JOIN agents a ON a.parent_node_id = sub.id
                                         JOIN nodes n ON n.agent_id = a.id)
              INSERT INTO purge SELECT id FROM sub"
@@ -123,26 +130,36 @@ const FORGET_SESSIONS: &str = "WITH RECURSIVE loose(head, id) AS (
       AND id NOT IN (SELECT n.made_from FROM loose JOIN nodes n ON n.id = loose.head
                      WHERE loose.head NOT IN goes_on_by_itself)";
 
-fn is_hidden_chat(tx: &Connection, head: NodeId) -> DbResult<bool> {
-    tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM nodes
-                        WHERE id = ?1 AND deleted_at IS NOT NULL AND parent_id IS NULL
-                          AND resend_of IS NULL AND agent_id IS NULL)",
-        [head],
-        |r| r.get(0),
-    )
-}
-
 fn ids(tx: &Connection, sql: &str) -> DbResult<Vec<i64>> {
     tx.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
+}
+
+fn newest_message(tx: &Connection, chat: NodeId) -> DbResult<NodeId> {
+    let mut newest_first = tx.prepare(
+        "SELECT id FROM nodes
+         WHERE id > ?1 AND agent_id IS NULL AND id NOT IN purge
+           AND project_id = (SELECT project_id FROM nodes WHERE id = ?1)
+         ORDER BY id DESC",
+    )?;
+    for id in newest_first.query_map([chat], |r| r.get(0))? {
+        let id = id?;
+        if chat_of(tx, id)? == chat && !is_hidden_db(tx, id)? {
+            return Ok(id);
+        }
+    }
+    Ok(chat)
 }
 
 fn keep_shown_plans(tx: &Connection) -> DbResult<()> {
     let progress_cards = "SELECT n.id FROM views v
         JOIN nodes n ON n.id = COALESCE(v.item_json ->> '$.node_id', v.node_id)
         WHERE v.deleted_at IS NULL AND v.item_json ->> '$.kind' = 'progress' AND n.id NOT IN purge";
-    for node in ids(tx, progress_cards)? {
-        if let Some((owner, ..)) = plan_at(tx, chat_of(tx, node)?, None)? {
+    for card in ids(tx, progress_cards)? {
+        if is_hidden_db(tx, card)? {
+            continue;
+        }
+        let newest = newest_message(tx, chat_of(tx, card)?)?;
+        if let Some((owner, ..)) = plan_at(tx, newest, None)? {
             tx.execute("INSERT OR IGNORE INTO shown_plans VALUES (?1)", [owner])?;
         }
     }
@@ -243,10 +260,10 @@ impl Store {
         let mut db = self.db();
         self.save_late(&db);
         let tx = db.transaction()?;
-        if !is_hidden_chat(&tx, head)? {
+        if !self.is_hidden_chat(&tx, head)? {
             return Ok(false);
         }
-        gather(&tx, "COALESCE(resend_of, id) = ?1", head)?;
+        gather(&tx, "id = ?1", head)?;
         tx.execute(DELETE_EVENTS, [])?;
         tx.execute(DELETE_ATTACHMENTS, [])?;
         tx.execute(DELETE_DELETED_CARDS, [])?;
@@ -272,6 +289,14 @@ impl Store {
         self.forget_unsaved(&nodes, &asides);
         empty_log(&db)?;
         Ok(true)
+    }
+
+    fn is_hidden_chat(&self, tx: &Connection, id: NodeId) -> DbResult<bool> {
+        let node = self.node_on(tx, id).optional()?;
+        let heads_a_chat = node.is_some_and(|n| {
+            n.is_chat() && n.content.resend_of.is_none() && n.content.agent_id.is_none()
+        });
+        Ok(heads_a_chat && is_hidden_db(tx, id)?)
     }
 
     fn forget_unsaved(&self, nodes: &[NodeId], asides: &[AsideId]) {
