@@ -1,7 +1,7 @@
-use crate::data::store::{NewBranch, Step};
+use crate::data::store::{NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
-use crate::features::attachments::check_attachments;
+use crate::features::attachments::checked;
 use crate::features::mode;
 use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
@@ -66,14 +66,14 @@ pub(crate) fn start_turn(
     if let Some(m) = &options.model {
         check_model(m)?;
     }
-    let sizes = check_attachments(&attachments)?;
+    let attachments = checked(attachments)?;
     let asked = Request {
         node_id,
         words: Words::Send(prompt),
         new_window: None,
         shell: None,
         options,
-        attachments: attachments.into_iter().zip(sizes).collect(),
+        attachments,
         send_id: Some(send_id),
         goes_on,
     };
@@ -247,7 +247,7 @@ struct Request {
     new_window: Option<NewBranch>,
     shell: Option<ShellId>,
     options: TurnOptions,
-    attachments: Vec<(AttachmentInput, u64)>,
+    attachments: Vec<NewAttachment>,
     send_id: Option<u64>,
     goes_on: bool,
 }

@@ -1,7 +1,7 @@
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of, went_on};
 use crate::data::store::{Along, NewAttachment, NewBranch};
 use crate::errors::{bad_request, internal, not_found};
-use crate::features::attachments::{base64_len, input_of};
+use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
 use crate::features::{clear, mode, reports, saved_prompts};
 use crate::{App, TurnSlot};
@@ -21,7 +21,7 @@ pub(super) fn store(
     app: &App,
     place: &mut Place,
     plan: &mut Plan,
-    new: Vec<(AttachmentInput, u64)>,
+    new: Vec<NewAttachment>,
     slot: &TurnSlot,
 ) -> Result<Stored, RpcError> {
     not_hidden(app, place.target.id)?;
@@ -48,12 +48,8 @@ pub(super) fn store(
     if place.resend {
         with.again(app, &place.target)?;
     }
-    for (input, size) in new {
-        with.add(NewAttachment {
-            input,
-            size,
-            view: None,
-        });
+    for a in new {
+        with.add(a);
     }
     let (plan_note, deny_from) = match plan.last {
         Some(p) => {
@@ -79,15 +75,7 @@ pub(super) fn store(
         }
     }
     for (view_id, a) in std::mem::take(&mut plan.linked) {
-        let size = match a.kind {
-            AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
-            _ => a.data.len() as u64,
-        };
-        with.add(NewAttachment {
-            input: a,
-            size,
-            view: Some(view_id),
-        });
+        with.add(new_attachment(a, Some(view_id)));
     }
 
     let reply = NodeContent {
@@ -164,18 +152,13 @@ impl Attached {
     }
 
     fn note(&mut self, name: &str, data: String) -> usize {
-        let size = data.len() as u64;
         let input = AttachmentInput {
             kind: AttachmentKind::Note,
             name: name.into(),
             media_type: None,
             data,
         };
-        self.add(NewAttachment {
-            input,
-            size,
-            view: None,
-        })
+        self.add(new_attachment(input, None))
     }
 
     fn into_inputs(self) -> Vec<AttachmentInput> {

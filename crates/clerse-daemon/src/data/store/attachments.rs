@@ -50,13 +50,9 @@ impl Store {
     pub(crate) fn insert_attachment(
         &self,
         project_id: ProjectId,
-        a: &AttachmentInput,
-        size: u64,
-        view: Option<ViewId>,
+        new: NewAttachment,
     ) -> DbResult<AttachmentRef> {
-        let input = a.clone();
-        let new = [NewAttachment { input, size, view }];
-        Ok(insert_on(&self.db(), project_id, &new)?.remove(0))
+        Ok(insert_on(&self.db(), project_id, &[new])?.remove(0))
     }
 
     pub(crate) fn views_left_out(

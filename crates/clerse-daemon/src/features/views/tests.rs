@@ -16,6 +16,7 @@ fn steps(chain: &[Node]) -> Vec<Step> {
 
 use super::*;
 use crate::data::store::Store;
+use crate::features::attachments::new_attachment;
 use clerse_protocol::{NodeContent, PlanTask, TaskStatus, ToolCall};
 use serde_json::json;
 
@@ -57,7 +58,7 @@ impl Fixture {
             refs.push(
                 self.app
                     .store
-                    .insert_attachment(self.pid, a, a.data.len() as u64, Some(*view_id))
+                    .insert_attachment(self.pid, new_attachment(a.clone(), Some(*view_id)))
                     .unwrap(),
             );
         }
