@@ -1,5 +1,5 @@
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
-use crate::data::store::{Along, NewBranch};
+use crate::data::store::{Along, NewAttachment, NewBranch};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::base64_len;
 use crate::features::plan::PlanNote;
@@ -7,7 +7,7 @@ use crate::features::{clear, mode, reports};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
-    NodeContent, NodeStatus, ProjectId, RpcError, ViewId,
+    NodeContent, NodeStatus, RpcError,
 };
 
 pub(super) struct Stored {
@@ -34,8 +34,12 @@ pub(super) fn store(
     if place.resend {
         with.again(app, &place.target)?;
     }
-    for (a, size) in new {
-        with.add(app, project, a, size, None)?;
+    for (input, size) in new {
+        with.add(NewAttachment {
+            input,
+            size,
+            view: None,
+        });
     }
     let (plan_note, deny_from) = match plan.last {
         Some(p) => {
@@ -45,22 +49,19 @@ pub(super) fn store(
         }
         None => (None, None),
     };
-    let plan_note = match plan_note {
-        Some(n) => Some((
-            with.note(app, project, "Plan changes from a side question", n.text())?,
-            n,
-        )),
-        None => None,
-    };
+    let plan_note = plan_note.map(|n| {
+        let at = with.note("Plan changes from a side question", n.text());
+        (at, n)
+    });
     if deny_from.is_some() {
-        with.note(app, project, "Side-question denials", DENY_NOTE.to_owned())?;
+        with.note("Side-question denials", DENY_NOTE.to_owned());
     }
     let resent = place.resend.then_some(place.target.id);
     let line = clear::epoch_suffix(&place.chain, plan.epoch);
     let reports = reports::owed(app, line, resent)?;
     for report in &reports {
         if let Some((name, text)) = &report.note {
-            with.note(app, project, name, text.clone())?;
+            with.note(name, text.clone());
         }
     }
     for (view_id, a) in std::mem::take(&mut plan.linked) {
@@ -68,7 +69,11 @@ pub(super) fn store(
             AttachmentKind::Image => base64_len(&a.data).unwrap_or(0),
             _ => a.data.len() as u64,
         };
-        with.add(app, project, a, size, Some(view_id))?;
+        with.add(NewAttachment {
+            input: a,
+            size,
+            view: Some(view_id),
+        });
     }
 
     let reply = NodeContent {
@@ -78,11 +83,12 @@ pub(super) fn store(
     };
     let told: Vec<AgentId> = reports.iter().map(|r| r.agent).collect();
     let stored = if place.is_draft {
-        send_draft(app, place, plan, with.refs, reply, &told)
+        send_draft(app, place, plan, &with, reply, &told)
     } else {
-        store_message(app, place, plan, with.refs, reply, &told)
+        store_message(app, place, plan, &with, reply, &told)
     };
     let (user, assistant) = stored?;
+    let plan_note = plan_note.map(|(at, n)| (user.content.attachments[at].id, n));
     slot.writes(assistant.id);
     if let Some((_, n)) = &plan_note {
         crate::features::plan::take_note(app, n);
@@ -101,22 +107,23 @@ pub(super) fn store(
     Ok(Stored {
         user,
         assistant,
-        attachments: with.inputs,
+        attachments: with.into_inputs(),
         plan_note,
     })
 }
 
 #[derive(Default)]
 struct Attached {
-    inputs: Vec<AttachmentInput>,
+    again: Vec<AttachmentInput>,
     refs: Vec<AttachmentRef>,
+    new: Vec<NewAttachment>,
 }
 
 impl Attached {
     pub(super) fn again(&mut self, app: &App, original: &Node) -> Result<(), RpcError> {
         for r in &original.content.attachments {
             if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
-                self.inputs.push(AttachmentInput {
+                self.again.push(AttachmentInput {
                     kind: a.attachment.kind,
                     name: a.attachment.name,
                     media_type: a.attachment.media_type,
@@ -128,38 +135,29 @@ impl Attached {
         Ok(())
     }
 
-    fn add(
-        &mut self,
-        app: &App,
-        project: ProjectId,
-        a: AttachmentInput,
-        size: u64,
-        view: Option<ViewId>,
-    ) -> Result<AttachmentId, RpcError> {
-        let r = (app.store)
-            .insert_attachment(project, &a, size, view)
-            .map_err(internal)?;
-        let id = r.id;
-        self.refs.push(r);
-        self.inputs.push(a);
-        Ok(id)
+    fn add(&mut self, new: NewAttachment) -> usize {
+        self.new.push(new);
+        self.refs.len() + self.new.len() - 1
     }
 
-    fn note(
-        &mut self,
-        app: &App,
-        project: ProjectId,
-        name: &str,
-        data: String,
-    ) -> Result<AttachmentId, RpcError> {
-        let a = AttachmentInput {
+    fn note(&mut self, name: &str, data: String) -> usize {
+        let size = data.len() as u64;
+        let input = AttachmentInput {
             kind: AttachmentKind::Note,
             name: name.into(),
             media_type: None,
             data,
         };
-        let size = a.data.len() as u64;
-        self.add(app, project, a, size, None)
+        self.add(NewAttachment {
+            input,
+            size,
+            view: None,
+        })
+    }
+
+    fn into_inputs(self) -> Vec<AttachmentInput> {
+        let new = self.new.into_iter().map(|n| n.input);
+        self.again.into_iter().chain(new).collect()
     }
 }
 
@@ -167,7 +165,7 @@ fn send_draft(
     app: &App,
     place: &Place,
     plan: &Plan,
-    attachments: Vec<AttachmentRef>,
+    with: &Attached,
     reply: NodeContent,
     reports: &[AgentId],
 ) -> Result<(Node, Node), RpcError> {
@@ -177,7 +175,7 @@ fn send_draft(
     }
     let sent = |n: &mut Node| {
         n.content.text = plan.prompt.clone();
-        n.content.attachments = attachments;
+        n.content.attachments = with.refs.clone();
         n.content.model = plan.options.model.clone();
         n.content.effort = plan.options.effort.clone();
         n.account_id = plan.account;
@@ -186,7 +184,8 @@ fn send_draft(
         n.status = NodeStatus::Done;
         crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
-    let (n, reply) = (app.store.send_draft(target.id, sent, reply, reports))
+    let (n, reply) = (app.store)
+        .send_draft(target.id, sent, reply, reports, &with.new)
         .map_err(internal)?
         .ok_or_else(|| bad_request("that draft was sent already"))?;
     app.emit(place.project.id, Event::NodeUpdated { node: n.clone() });
@@ -197,7 +196,7 @@ fn store_message(
     app: &App,
     place: &Place,
     plan: &Plan,
-    attachments: Vec<AttachmentRef>,
+    with: &Attached,
     reply: NodeContent,
     reports: &[AgentId],
 ) -> Result<(Node, Node), RpcError> {
@@ -206,7 +205,7 @@ fn store_message(
     let mut content = NodeContent {
         text: plan.prompt.clone(),
         resend_of: place.resend.then_some(place.target.id),
-        attachments,
+        attachments: with.refs.clone(),
         model: plan.options.model.clone(),
         effort: plan.options.effort.clone(),
         permission_mode: Some(plan.mode),
@@ -240,6 +239,7 @@ fn store_message(
             aside: plan.aside,
         }),
         reports,
+        attach: &with.new,
     };
     let (n, reply) = (app.store)
         .insert_turn(plan.account, project, parent, content, reply, along)

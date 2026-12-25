@@ -1373,7 +1373,7 @@ async fn a_send_and_the_end_of_its_reply_each_ask_once_for_the_disk() {
     assert!(!asked(), "nothing was sent");
     let sent = app
         .store
-        .send_draft(draft.id, |n| n.status = NodeStatus::Done, text(), &[]);
+        .send_draft(draft.id, |n| n.status = NodeStatus::Done, text(), &[], &[]);
     assert!(sent.unwrap().is_some());
     assert!(asked(), "a draft");
     turn.handle(DriverEvent::Text("yes".into()));
