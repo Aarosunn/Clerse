@@ -3,7 +3,7 @@ use crate::events::Event;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
     CollectionId, Decision, FolderChoice, ItemState, Node, NodeId, PermissionMode, ProjectId,
-    ShellId, TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
+    SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -234,6 +234,35 @@ pub enum Call {
     /// → [`Inbox`](crate::Inbox): the requests of every project that wait for an answer.
     #[serde(rename = "inbox.list")]
     InboxList {},
+    /// → [`SavedPrompt`](crate::SavedPrompt)`[]` of the project, by window, then in their order.
+    #[serde(rename = "inbox.list_saved")]
+    InboxListSaved { project_id: ProjectId },
+    /// → [`SavedPrompt`](crate::SavedPrompt), as the calls below; `inbox.delete`: `null`.
+    #[serde(rename = "inbox.save")]
+    InboxSave {
+        node_id: NodeId,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentInput>,
+    },
+    #[serde(rename = "inbox.update")]
+    InboxUpdate {
+        saved_prompt_id: SavedPromptId,
+        version: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachments: Option<Vec<AttachmentInput>>,
+    },
+    #[serde(rename = "inbox.move")]
+    InboxMove {
+        saved_prompt_id: SavedPromptId,
+        to: u32,
+    },
+    #[serde(rename = "inbox.delete")]
+    InboxDelete { saved_prompt_id: SavedPromptId },
+    #[serde(rename = "inbox.restore")]
+    InboxRestore { saved_prompt_id: SavedPromptId },
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {
@@ -519,8 +548,7 @@ pub enum ErrorCode {
     /// start with them: nothing was started or stored. `folder.get` and `folder.answer` with the error's
     /// `driver`, then send again.
     FolderQuestion,
-    /// Another connection has stored that canvas since this one last read or stored it: nothing was
-    /// stored. `canvas.get`, then the change again on top of it.
+    /// What was changed is not the newest any more: nothing was stored. Read it again first.
     Conflict,
     WentOn,
     #[serde(other)]

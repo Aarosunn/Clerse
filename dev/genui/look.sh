@@ -4,10 +4,9 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 if [ "${1:-}" = --one ]; then
   out=$2 times=$3 f=$4 size=${LOOK_SIZE:-900x1000}
   work=$(mktemp -d)
-  sway_pid=
-  trap '[ -z "$sway_pid" ] || { kill "$sway_pid"; wait "$sway_pid"; } 2>/dev/null || true; rm -rf "$work"' EXIT
   source "$root/dev/scripts/lib/sway.sh"
-  sway_start "$work" "${size%x*}" "${size#*x}" 1 look.sh
+  trap 'rc=$?; sway_stop "$rc" || rc=$?; rm -rf "$work"; exit "$rc"' EXIT
+  sway_start "$work" "${size%x*}" "${size#*x}" 1 look.sh "$LOOK_BIN"
   source "$root/dev/scripts/lib/drive.sh"
   drive_init "$work"
   name=$(basename "$f" .json)

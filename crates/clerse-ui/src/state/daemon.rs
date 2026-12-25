@@ -1252,7 +1252,7 @@ impl Model {
                 project_id, query, ..
             } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(query) => {
                 if let Some(f) = parse::<clerse_protocol::ProjectFiles>(value) {
-                    self.files_answer = Some((query.clone(), f.files));
+                    self.files_answer = Some((query.clone(), f));
                 }
                 vec![]
             }
@@ -1673,7 +1673,7 @@ impl Model {
                     self.status.clear();
                 }
             }
-            Event::ContextUsage { .. } => {}
+            Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
             }

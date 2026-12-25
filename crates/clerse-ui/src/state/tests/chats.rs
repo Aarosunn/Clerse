@@ -1105,9 +1105,13 @@ fn project_files_are_asked_for_the_current_project_and_the_answer_is_taken_once_
         &ask,
         Ok(json!({"files": ["crates/a.rs", "docs/cr.md"], "truncated": true})),
     );
+    let answer = |files: &[&str], truncated| clerse_protocol::ProjectFiles {
+        files: files.iter().map(ToString::to_string).collect(),
+        truncated,
+    };
     assert_eq!(
         m.take_files_answer(),
-        Some(("cr".into(), vec!["crates/a.rs".into(), "docs/cr.md".into()]))
+        Some(("cr".into(), answer(&["crates/a.rs", "docs/cr.md"], true)))
     );
     assert_eq!(m.take_files_answer(), None, "once");
     let other = Call::ProjectFiles {
@@ -1127,10 +1131,11 @@ fn a_stale_project_files_answer_never_replaces_the_latest_querys() {
     let cr = m.files_request("cr").unwrap();
     m.on_response(&cr, Ok(json!({"files": ["crates/a.rs"]})));
     m.on_response(&c, Ok(json!({"files": ["Cargo.toml"]})));
-    assert_eq!(
-        m.take_files_answer(),
-        Some(("cr".into(), vec!["crates/a.rs".into()]))
-    );
+    let answer = clerse_protocol::ProjectFiles {
+        files: vec!["crates/a.rs".into()],
+        truncated: false,
+    };
+    assert_eq!(m.take_files_answer(), Some(("cr".into(), answer)));
 }
 
 #[test]

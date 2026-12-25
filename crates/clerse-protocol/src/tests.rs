@@ -1126,6 +1126,42 @@ fn inbox_list_and_its_result_round_trip() {
 }
 
 #[test]
+fn the_calls_and_the_event_of_saved_prompts_round_trip() {
+    let attachments = json!([{"kind": "file", "name": "a.rs", "data": "fn"}]);
+    for (method, params) in [
+        ("inbox.list_saved", json!({"project_id": 1})),
+        ("inbox.save", json!({"node_id": 3, "text": "later"})),
+        (
+            "inbox.save",
+            json!({"node_id": 3, "text": "later", "attachments": attachments}),
+        ),
+        (
+            "inbox.update",
+            json!({"saved_prompt_id": 2, "version": 1, "text": "now"}),
+        ),
+        (
+            "inbox.update",
+            json!({"saved_prompt_id": 2, "version": 1, "attachments": []}),
+        ),
+        ("inbox.move", json!({"saved_prompt_id": 2, "to": 0})),
+        ("inbox.delete", json!({"saved_prompt_id": 2})),
+        ("inbox.restore", json!({"saved_prompt_id": 2})),
+    ] {
+        let v = json!({"id": 1, "method": method, "params": params});
+        assert_eq!(serde_json::to_value(parse(v.clone())).unwrap(), v);
+    }
+    let v = json!({"event": "saved_prompts_updated", "project_id": 1, "node_id": 3, "prompts": [
+        {"id": 2, "node_id": 3, "position": 0, "version": 1, "text": "later",
+            "created_at": 5, "updated_at": 5},
+        {"id": 4, "node_id": 3, "position": 1, "version": 2, "text": "look",
+            "attachments": [{"id": 9, "kind": "file", "name": "a.rs", "size": 2}],
+            "created_at": 6, "updated_at": 7},
+    ]});
+    let event: Event = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(serde_json::to_value(event).unwrap(), v);
+}
+
+#[test]
 fn node_delete_restore_and_node_deleted_round_trip() {
     let r = parse(json!({"id": 1, "method": "node.delete", "params": {"node_id": 5}}));
     assert_eq!(r.call, Call::NodeDelete { node_id: 5 });

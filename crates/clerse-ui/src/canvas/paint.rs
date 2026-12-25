@@ -520,7 +520,7 @@ fn in_hand(
         h: whole.h * s,
     })
     .debug_selector(|| "in-hand".into())
-    .opacity(h.pose.opacity)
+    .when(h.pose.opacity < 1., |d| d.opacity(h.pose.opacity))
     .when(!h.small, |d| {
         d.on_scroll_wheel(|_, _, cx| cx.stop_propagation())
     })

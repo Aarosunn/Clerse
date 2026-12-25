@@ -2,10 +2,10 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 if [ "${1:-}" = --one ]; then
-  work=$(mktemp -d) sway_pid=
-  trap '[ -z "$sway_pid" ] || { kill "$sway_pid"; wait "$sway_pid"; } 2>/dev/null || true; rm -rf "$work"' EXIT
+  work=$(mktemp -d)
   source "$root/dev/scripts/lib/sway.sh"
-  sway_start "$work" 1200 1000 1 speed.sh
+  trap 'rc=$?; sway_stop "$rc" || rc=$?; rm -rf "$work"; exit "$rc"' EXIT
+  sway_start "$work" 1200 1000 1 speed.sh "$root/.target/release/genui"
   swaymsg -q exec "exec timeout 60 $root/.target/release/genui --no-wait --stats $work/s.json $2 >$work/ui.log 2>&1"
   for _ in $(seq 600); do [ -s "$work/s.json" ] && break; sleep 0.1; done
   jq -r '[.sample, .frame_gap_ms.n, .frame_gap_ms.p50, .frame_gap_ms.p99, .frame_gap_ms.max, .work_ms.p50, .work_ms.p99, .work_ms.max, .paint_ms.p99, .paint_ms.max] | map(if type == "number" then . * 100 | round / 100 else . end) | @tsv' "$work/s.json"

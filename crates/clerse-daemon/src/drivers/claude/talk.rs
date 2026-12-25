@@ -122,7 +122,7 @@ impl Talk {
 
     pub(super) fn wake_at(&self) -> Option<Instant> {
         let waits = self.waiting.is_some() && !self.translator.own_turn()
-            || self.translator.waits_for_report();
+            || self.translator.waits_for_own_turn();
         (self.own_ends_by).or_else(|| waits.then(|| self.last_end + DUE_LIMIT))
     }
 
@@ -132,8 +132,8 @@ impl Talk {
             return false;
         }
         self.send_waiting(now);
-        if self.translator.waits_for_report() && now >= self.last_end + DUE_LIMIT {
-            self.translator.report_is_late();
+        if self.translator.waits_for_own_turn() && now >= self.last_end + DUE_LIMIT {
+            self.translator.own_turn_is_late();
             self.events.push_back(DriverEvent::OwnTurn { cost: None });
         }
         true
@@ -150,6 +150,10 @@ impl Talk {
     pub(super) fn report_due(&self) -> bool {
         let woken = |e: &DriverEvent| matches!(e, DriverEvent::Woken(_));
         self.translator.report_comes() || self.events.iter().any(woken)
+    }
+
+    pub(super) fn owes_turn(&self) -> bool {
+        self.translator.own_turn() || self.translator.own_turn_due()
     }
 
     pub(super) fn untold(&self) -> Vec<String> {

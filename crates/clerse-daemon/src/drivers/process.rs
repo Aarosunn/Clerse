@@ -129,10 +129,7 @@ impl KillTree {
     }
 
     fn known(&self) -> Vec<Proc> {
-        match self.root {
-            Some(root) if root.runs() => vec![root],
-            root => root.into_iter().chain(self.seen.iter().copied()).collect(),
-        }
+        known_procs(self.root, &self.seen, Proc::runs)
     }
 
     pub(crate) fn kill(&self) {
@@ -142,10 +139,9 @@ impl KillTree {
     }
 
     fn stop(&self) -> Vec<Proc> {
-        let mut tree = self.known();
-        if !tree.iter().any(Proc::runs) {
-            return tree;
-        }
+        let Some(mut tree) = to_stop(self.root, &self.seen, Proc::runs) else {
+            return vec![];
+        };
         let stop = |tree: &[Proc], new: &[Proc]| {
             if self.tell_guard(tree, true) {
                 new.iter().for_each(|p| p.signal(libc::SIGSTOP));
@@ -216,6 +212,30 @@ impl Proc {
             unsafe { libc::kill(self.pid, signal) };
         }
     }
+}
+
+fn known_procs(
+    root: Option<Proc>,
+    seen: &[Proc],
+    mut runs: impl FnMut(&Proc) -> bool,
+) -> Vec<Proc> {
+    match root {
+        Some(root) if runs(&root) => vec![root],
+        root => root.into_iter().chain(seen.iter().copied()).collect(),
+    }
+}
+
+fn to_stop(
+    root: Option<Proc>,
+    seen: &[Proc],
+    mut runs: impl FnMut(&Proc) -> bool,
+) -> Option<Vec<Proc>> {
+    let tree = known_procs(root, seen, &mut runs);
+    if tree.iter().any(&mut runs) {
+        return Some(tree);
+    }
+    let tree = known_procs(root, seen, &mut runs);
+    tree.iter().any(&mut runs).then_some(tree)
 }
 
 fn descendants(tree: &[Proc], rows: &[Row]) -> Vec<Proc> {
@@ -435,6 +455,29 @@ mod tests {
     mod tree {
         use super::super::*;
         use std::time::Duration;
+
+        #[test]
+        fn stop_keeps_the_noted_command_when_the_cli_ends_between_looks() {
+            let cli = Proc {
+                pid: 10,
+                started: Some(1),
+            };
+            let command = Proc {
+                pid: 20,
+                started: Some(2),
+            };
+            let mut cli_alive = true;
+            let targets = to_stop(Some(cli), &[command], |p| {
+                if *p == cli {
+                    std::mem::take(&mut cli_alive)
+                } else {
+                    *p == command
+                }
+            });
+            assert_eq!(targets, Some(vec![cli, command]));
+            assert_eq!(to_stop(Some(cli), &[command], |_| true), Some(vec![cli]));
+            assert_eq!(to_stop(Some(cli), &[command], |_| false), None);
+        }
 
         async fn child(then: &str) -> (Child, Vec<Proc>) {
             use tokio::io::{AsyncBufReadExt, BufReader};

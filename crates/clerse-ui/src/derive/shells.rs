@@ -6,15 +6,7 @@ use crate::canvas::scene::{ToolRow, ToolState};
 use crate::state::side_windows::SideKind;
 
 pub fn command_line(s: &Shell) -> String {
-    let first = |t: &str| {
-        plain_line(
-            t.lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("")
-                .trim(),
-        )
-    };
-    match first(&s.command) {
+    match plain_line(tool_rows::first_command_line(&s.command)) {
         c if c.is_empty() => "Command".into(),
         c => c,
     }

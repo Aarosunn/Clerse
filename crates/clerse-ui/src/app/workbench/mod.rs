@@ -138,7 +138,7 @@ pub struct Workbench {
     pub(crate) switcher_opened_at: f64,
     pub(crate) carrying: Option<crate::canvas::carrying::Carrying>,
     pub(crate) tab_places: crate::views::window::TabPlaces,
-    pub(crate) box_fade: Option<(Rect, f64)>,
+    pub(crate) box_fade: Option<crate::canvas::carry::BoxFade>,
     pub(crate) arriving: Option<crate::canvas::carrying::Arriving>,
     pub(crate) mid_drag: Option<Point<Pixels>>,
     pub(crate) space_held: bool,

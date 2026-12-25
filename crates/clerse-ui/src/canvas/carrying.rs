@@ -403,8 +403,12 @@ impl Workbench {
             .map_or(0, |s| (s.tiled.as_ref()).map_or(0, |t| t.chat));
         self.start_carry(held, chat, Point::default(), None, cx);
         if let Some(c) = &mut self.carrying {
-            let mut on = Carry::new(c.let_go_at, c.let_go_at.w, TAB_GRAB, false, true, 0.);
-            on.over(at, Place::Free, mark, 0.);
+            let mut on = Carry::new(c.let_go_at, c.let_go_at.w, TAB_GRAB, false, false, true, 0.);
+            let to = Place::In(
+                chat,
+                Target::Beside(SectionTile::Chat, clerse_protocol::TileSide::Right),
+            );
+            on.over(at, to, mark, 0.);
             on.step(motion::BOX_SETTLE_MS as f64);
             c.carried = Some(on);
         }
@@ -456,8 +460,17 @@ impl Workbench {
                 Some(s) => (s.size.0, s.grab),
                 None => (home.w, (press.0 - home.x, press.1 - home.y)),
             };
+            let home_free = matches!(c.held, Held::Card(_)) && !c.tiled && c.small.is_none();
             let still = glide_ms(1) == 0.;
-            c.carried = Some(Carry::new(home, wide, grab, c.small.is_some(), still, now));
+            c.carried = Some(Carry::new(
+                home,
+                wide,
+                grab,
+                c.small.is_some(),
+                home_free,
+                still,
+                now,
+            ));
             if let Held::Card(v) = c.held
                 && tiled(&self.scene, v)
             {
@@ -649,8 +662,8 @@ impl Workbench {
         let Some(on) = &c.carried else {
             return;
         };
-        self.box_fade = Some((on.box_at(now), now));
-        if c.small.is_none() {
+        self.box_fade = on.fade_box(now);
+        if c.small.as_ref().is_none_or(|s| s.lifted) {
             let wins = standing(&self.scene, c.chat, c.real()).map_or(vec![], |(_, w)| w);
             self.rescale_held(&wins, c.drawn_scale, 1., cx);
         }
@@ -680,19 +693,18 @@ impl Workbench {
         if let Some(h) = hand {
             let mut mark = None;
             if let Some(on) = self.carrying.as_ref().and_then(|c| c.carried.as_ref()) {
-                mark = Some((on.box_at(now), on.box_opacity(now)));
+                let opacity = on.box_opacity(now);
+                if opacity > 0. {
+                    mark = Some((on.box_at(now), opacity));
+                }
                 if on.running(now) || waits {
                     window.request_animation_frame();
                 }
             }
             return (Some(h), mark);
         }
-        let fade = motion::BOX_FADE;
-        let gone = |t: f64| glide_ms(1) == 0. || now - t >= fade.ms as f64;
-        self.box_fade.take_if(|(_, t)| gone(*t));
-        let mark = self
-            .box_fade
-            .map(|(r, t)| (r, 1. - fade.at((now - t) as f32)));
+        self.box_fade.take_if(|f| f.opacity(now) <= 0.);
+        let mark = self.box_fade.map(|f| (f.rect, f.opacity(now)));
         if mark.is_some() {
             window.request_animation_frame();
         }
@@ -700,7 +712,8 @@ impl Workbench {
     }
 
     fn hand_frame(&mut self, shown: &Shown, now: f64, cx: &mut Context<Self>) -> Option<InHand> {
-        let p = self.drawn_camera().world(self.carrying.as_ref()?.pointer);
+        let cam = self.drawn_camera();
+        let p = cam.world(self.carrying.as_ref()?.pointer);
         let c = self.carrying.as_mut()?;
         c.carried.as_ref()?;
         let mut home = standing(&self.scene, c.chat, c.real());
@@ -710,8 +723,12 @@ impl Workbench {
             && (c.carried.as_ref()).is_some_and(|on| on.goes_in() || s.lifted && on.goes_home())
             && let Some((r, _)) = &home
         {
-            c.carried.as_mut()?.becomes(r.w);
-            (c.small, c.let_go_at, c.drawn_scale) = (None, *r, 1.);
+            let was_mini = !s.lifted;
+            c.carried.as_mut()?.becomes((r.w, r.h));
+            (c.small, c.let_go_at) = (None, *r);
+            if was_mini {
+                c.drawn_scale = 1.;
+            }
         }
         if c.small.is_none() && home.is_none() {
             self.drop_carry(cx);
@@ -739,16 +756,25 @@ impl Workbench {
         {
             on.lands_at(*r);
         }
-        if on.landed(now) && !shown.moving {
+        if on.landed(now) && (on.free_landed() || !shown.moving) {
             self.drop_carry(cx);
             return None;
         }
         let pose = on.pose(now);
         let was = std::mem::replace(&mut c.drawn_scale, pose.scale);
         if let Some(s) = &c.small {
+            if s.lifted
+                && let Mini::Window(w) = &s.draw
+            {
+                let ratio = nested_zoom(cam.zoom * pose.scale) / nested_zoom(cam.zoom * was);
+                if ratio != 1. {
+                    let scroll = &w.read(cx).scroll;
+                    scroll.set_offset(scroll.offset() * ratio);
+                }
+            }
             return Some(InHand {
                 pose,
-                size: s.size,
+                size: if s.lifted { pose.size } else { s.size },
                 windows: vec![],
                 views: match &s.draw {
                     Mini::Views(v) => Some(v.clone()),
@@ -775,10 +801,21 @@ impl Workbench {
         let glide = section
             .and_then(|s| shown.eased.get(&s))
             .filter(|_| landing);
-        let tile = glide.map_or(rect, |&e| lerp(c.let_go_at, rect, e));
+        let card = matches!(c.held, Held::Card(_));
+        let tile = match glide {
+            _ if card => Rect {
+                w: pose.size.0,
+                h: pose.size.1,
+                ..rect
+            },
+            Some(&e) => lerp(c.let_go_at, rect, e),
+            None => rect,
+        };
         let windows = (wins.iter())
             .filter_map(|id| {
-                let shown = shown.rects.iter().find(|(w, _)| landing && w == id);
+                let shown = (!card)
+                    .then(|| shown.rects.iter().find(|(w, _)| landing && w == id))
+                    .flatten();
                 let end = self.scene.windows.iter().find(|w| w.id == *id)?.rect;
                 Some((*id, in_tile(shown.map(|(_, r)| *r), end, rect, tile)))
             })
@@ -1182,6 +1219,7 @@ fn float_card(l: &mut Live, view: ViewId, chat: NodeId, rect: Rect) -> bool {
     let calls = place::put(&mut l.model, view, Some(rect), chat, &label);
     let moved = !calls.is_empty();
     if moved {
+        l.model.show_views(&calls);
         l.ui.card_max.take_if(|v| *v == view);
         if !loose {
             l.model.status = format!("View {name} pulled out of the section: it floats (u undoes)");

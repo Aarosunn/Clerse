@@ -27,6 +27,7 @@ mod projects;
 #[cfg(test)]
 mod purge;
 mod reports;
+mod saved_prompts;
 mod schema;
 mod settings;
 mod shape;

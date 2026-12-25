@@ -118,6 +118,78 @@ async fn the_process_of_a_deleted_branch_ends_and_after_an_undo_the_next_message
 }
 
 #[tokio::test]
+async fn archiving_a_chat_ends_its_idle_processes_and_after_a_restore_it_goes_on() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let branch = c
+        .call(
+            "branch.create",
+            json!({"project_id": pid, "message_id": root}),
+        )
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(branch, "one, another way").await;
+    let other = c.call("branch.create", json!({"project_id": pid})).await["id"]
+        .as_i64()
+        .unwrap();
+    c.turn(other, "elsewhere").await;
+    c.parked().await;
+    let [chats, branchs, others] = fake_pids(&env)[..] else {
+        panic!("log:\n{}", env.log())
+    };
+
+    c.call("chat.update", archive(root, "archived")).await;
+    until(
+        Duration::from_secs(10),
+        "the processes of the archived chat end",
+        || is_dead(chats) && is_dead(branchs),
+    )
+    .await;
+    assert!(!is_dead(others));
+
+    c.call("chat.update", archive(root, "active")).await;
+    let sid = sid_of(&c.nodes(pid).await, a1);
+    c.turn(a1, "two").await;
+    assert_eq!(spawns(&env), 4, "log:\n{}", env.log());
+    let argv = env.argv(3);
+    assert!(argv.contains(&format!("--resume {sid} ")), "{argv}");
+}
+
+#[tokio::test]
+async fn a_reply_of_an_archived_chat_runs_to_its_end_and_then_its_process_ends() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let started = c
+        .call("turn.send", json!({"node_id": root, "prompt": "write"}))
+        .await;
+    let reply = started["assistant_node"]["id"].as_i64().unwrap();
+    let ask = c.control_request().await;
+    let process = fake_pids(&env)[0];
+
+    c.call("chat.update", archive(root, "archived")).await;
+    assert!(!is_dead(process), "its reply still runs");
+    c.call(
+        "permission.respond",
+        json!({"request_id": ask.request_id, "decision": "deny"}),
+    )
+    .await;
+    let end = c.finished(reply).await;
+    assert!(matches!(end, Event::Result { .. }), "{end:?}");
+    until(Duration::from_secs(10), "its process ends", || {
+        is_dead(process)
+    })
+    .await;
+}
+
+fn archive(node_id: i64, state: &str) -> Value {
+    json!({"node_id": node_id, "by": "owner", "state": state})
+}
+
+#[tokio::test]
 async fn the_live_settings_are_checked() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
@@ -254,7 +326,7 @@ pub(crate) fn fake_pids(env: &Env) -> Vec<u32> {
         .collect()
 }
 
-fn is_dead(pid: u32) -> bool {
+pub(crate) fn is_dead(pid: u32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |s| s.contains(") Z "))
 }
 

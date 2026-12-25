@@ -1,5 +1,11 @@
 use super::*;
+use crate::control::permissions::Asks;
+use crate::drivers::{AnySession, Purpose, Setup, script};
+use crate::execution::pool::{Live, Parked, park};
 use crate::execution::start::restore_attempt;
+use crate::features::accounts::Cli;
+use crate::features::agents::TurnAgents;
+use crate::features::shells::Running;
 use clerse_protocol::NodeContent;
 
 #[tokio::test]
@@ -151,4 +157,133 @@ async fn a_deleted_branch_is_not_heard_of_again_by_its_rename() {
         assert!(gone);
     }
     assert_eq!(renames_after_delete, 0);
+}
+
+#[tokio::test]
+async fn archiving_ends_the_chats_process_and_none_of_a_chat_that_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("clerse.db");
+    let store = crate::data::store::Store::open(&db).unwrap();
+    let project = store.add_project("/tmp/unread", "demo").unwrap().id;
+    let app = App::for_test(store);
+    let parked = |pid| {
+        let root = (app.store)
+            .insert_node(
+                project,
+                None,
+                Role::User,
+                NodeStatus::Done,
+                Default::default(),
+            )
+            .unwrap()
+            .id;
+        let (session, script) = script::session(pid);
+        let whose = Parked {
+            tip: root,
+            project_id: project,
+            chat_root: root,
+            setup: Setup {
+                cli: Cli {
+                    account: 1,
+                    driver: Default::default(),
+                    bin: "claude".into(),
+                    config_dir: None,
+                },
+                cwd: "/tmp/unread".into(),
+                model: None,
+                effort: None,
+                purpose: Purpose::Chat {
+                    mode: Default::default(),
+                },
+                chat_key: String::new(),
+                agent_tools: false,
+                own_settings: true,
+            },
+        };
+        let live = Live {
+            session: AnySession::Script(session),
+            running: Running::new(&app, project),
+            agents: TurnAgents::new(project, root),
+            asks: Asks::new(&app),
+            woken: None,
+        };
+        park(&app, whose, live);
+        (root, script)
+    };
+    let (archived, of_archived) = parked(1);
+    let (unread, of_unread) = parked(2);
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    let broken = "UPDATE nodes SET content_json = 'broken' WHERE id = ?1";
+    raw.execute(broken, [unread]).unwrap();
+
+    let archive = ChatPatch {
+        title: None,
+        tab_named: None,
+        description: None,
+        by: Author::Owner,
+        collection: None,
+        state: Some(ItemState::Archived),
+        off_canvas: None,
+    };
+    update_chat(&app, archived, archive).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while of_archived.open() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the archived chat's session is dropped");
+    let kept: Vec<_> = app.live.list().iter().map(|(_, tip, _)| *tip).collect();
+    assert_eq!(kept, [unread]);
+    assert!(of_unread.open());
+}
+
+#[tokio::test]
+async fn nothing_changes_a_branch_before_its_restore_was_told_in_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
+    let project = store.add_project("/tmp/restore", "demo").unwrap().id;
+    let app = App::for_test(store);
+    let node = |parent, role, content| {
+        let n = (app.store).insert_node(project, parent, role, NodeStatus::Done, content);
+        n.unwrap().id
+    };
+    let chat = node(None, Role::User, NodeContent::default());
+    let reply = node(Some(chat), Role::Assistant, NodeContent::default());
+    let head = NodeContent {
+        branch_head: true,
+        ..Default::default()
+    };
+    let branch = node(Some(reply), Role::User, head);
+    mode::mark_window_head(&app.store, branch, Default::default()).unwrap();
+    let output = clerse_protocol::ViewItem {
+        kind: clerse_protocol::ViewKind::Output,
+        title: "ls".into(),
+        node_id: Some(branch),
+        tool_use_id: Some("toolu_1".into()),
+        path: None,
+        text: None,
+        media_type: None,
+        data: None,
+    };
+    let shown = clerse_protocol::ViewState::Open;
+    (app.store)
+        .insert_view(project, Some(branch), None, shown, output)
+        .unwrap();
+    delete_branch(&app, branch).await.unwrap();
+
+    let mut heard = app.events.subscribe();
+    let views = app.view_changes();
+    let other = app.clone();
+    let restore = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        runtime.unwrap().block_on(restore_branch(&other, branch))
+    });
+    let created =
+        async { while !matches!(&*heard.recv().await.unwrap().1, Event::NodeCreated { .. }) {} };
+    tokio::time::timeout(STOP_WAIT, created).await.unwrap();
+    let is_held = app.clear_changes.try_lock().is_err();
+    drop(views);
+    assert_eq!(restore.join().unwrap().unwrap().len(), 1);
+    assert!(is_held, "its Views and saved prompts were not told yet");
 }

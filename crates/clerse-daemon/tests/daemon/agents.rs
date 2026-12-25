@@ -184,6 +184,23 @@ async fn a_cleared_chats_agents_keep_their_chats() {
 }
 
 #[tokio::test]
+async fn an_agents_chat_takes_no_prompt_for_later() {
+    let env = Env::synthetic(&[started(), finished()].concat()).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "go").await;
+    let agent = agents(&mut c, reply).await.remove(0);
+    for node in chat_of(&mut c, agent.id).await {
+        let params = json!({"node_id": node.id, "text": "and now?"});
+        let (code, why) = c.try_ask("inbox.save", params).await.unwrap_err();
+        assert_eq!(code, "bad_request");
+        assert!(why.contains("belongs to an agent"), "{why}");
+    }
+    let saved = c.ask("inbox.list_saved", json!({"project_id": pid})).await;
+    assert_eq!(saved, json!([]));
+}
+
+#[tokio::test]
 async fn an_agents_chat_takes_no_orders() {
     let env = Env::synthetic(&[started(), finished()].concat()).await;
     let mut c = env.client().await;

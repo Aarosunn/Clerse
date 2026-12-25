@@ -85,17 +85,19 @@ pub(super) fn from_folder(path: String, folder: &str) -> String {
     }
 }
 
+pub(super) fn first_command_line(command: &str) -> &str {
+    let lines = || command.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines()
+        .find(|l| !matches!(*l, "{" | "("))
+        .or_else(|| lines().next())
+        .unwrap_or("")
+}
+
 pub(super) fn said(t: &ToolCall) -> (String, String) {
     match t.kind {
         ToolKind::Command => (
             "$".to_string(),
-            shown(
-                str_of(&t.input, "command")
-                    .lines()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or(""),
-            )
-            .into_owned(),
+            shown(first_command_line(&str_of(&t.input, "command"))).into_owned(),
         ),
         ToolKind::Edit if writes_whole_file(t) => ("Write".to_string(), edit_target(t)),
         ToolKind::Edit => ("Edit".to_string(), edit_target(t)),
@@ -660,5 +662,34 @@ mod tests {
             rejection_stat(&mk(PermissionOutcome::Denied, Some("use rg instead"))).as_deref(),
             Some("denied with a reply\nyou: \u{201c}use rg instead\u{201d}")
         );
+    }
+
+    #[test]
+    fn a_command_row_skips_empty_lines_and_lone_opening_brackets() {
+        let cases = [
+            ("{\n  cargo test\n}", "cargo test", "cargo test"),
+            ("(\n  cd app && make\n)", "cd app && make", "cd app && make"),
+            ("{\n  (\n    ls\n  )\n}", "ls", "ls"),
+            ("\n   \n  echo hi", "echo hi", "echo hi"),
+            ("{", "{", "{"),
+            ("(", "(", "("),
+            ("", "", "Command"),
+            ("cargo test", "cargo test", "cargo test"),
+            ("  (cd app && make", "(cd app && make", "(cd app && make"),
+            ("# comment\ncargo test", "# comment", "# comment"),
+        ];
+        for (command, want_row, want_shell) in cases {
+            let call = ToolCall {
+                kind: ToolKind::Command,
+                input: serde_json::json!({ "command": command }),
+                ..Default::default()
+            };
+            assert_eq!(said(&call), ("$".into(), want_row.into()), "{command:?}");
+            let shell = clerse_protocol::Shell {
+                command: command.into(),
+                ..crate::chat::shells::tests::shell(1, clerse_protocol::ShellStatus::Running)
+            };
+            assert_eq!(command_line(&shell), want_shell, "{command:?}");
+        }
     }
 }
