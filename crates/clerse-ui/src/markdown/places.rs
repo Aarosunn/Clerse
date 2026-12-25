@@ -1,9 +1,8 @@
+use super::containers::{Container, marks_len};
 use super::{Block, Builder, Inline, fence_len, options};
 use crate::terminal_text::each_shown;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::ops::Range;
-
-const PIPE_IN_A_TABLE: &str = "\\|";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
@@ -50,26 +49,40 @@ impl<'a> Places<'a> {
         let mut written = vec![];
         let mut empty_texts = vec![];
         let mut checkboxes = vec![];
-        let (mut quotes, mut text_began) = (0, 0);
+        let mut containers = vec![];
         for (ev, range) in Parser::new_ext(source, options()).into_offset_iter() {
+            let from = range.start;
             let piece = &source[range.clone()];
             match &ev {
-                Event::Start(Tag::BlockQuote(_)) => quotes += 1,
-                Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
-                Event::Start(Tag::Heading { .. } | Tag::CodeBlock(_) | Tag::TableCell) => {
-                    text_began = written.len();
+                Event::Start(Tag::BlockQuote(_)) => containers.push(Container::Quote),
+                Event::Start(Tag::Item) => containers.push(Container::item(source, range)),
+                Event::End(TagEnd::BlockQuote(_) | TagEnd::Item) => {
+                    containers.pop();
                 }
                 Event::End(TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::TableCell)
-                    if text_began == written.len() =>
+                    if b.open_text_is_empty() =>
                 {
                     let first_line = piece.find(['\r', '\n']).unwrap_or(piece.len());
-                    empty_texts.push(range.start + first_line);
+                    empty_texts.push(from + first_line);
                 }
-                Event::Text(t) | Event::Code(t) | Event::Html(t) | Event::InlineHtml(t) => {
-                    written.extend(match piece {
-                        "" => indentation_before(&source[..range.start], t.len()),
-                        _ => sources_of(t, piece, range.start, quotes),
-                    });
+                Event::Text(t) if piece.is_empty() => {
+                    written.extend(indentation_before(&source[..from], t.len()));
+                }
+                Event::Text(t) if **t != *piece => {
+                    written.extend(parts_of_entity(t.chars().count(), range));
+                }
+                Event::InlineHtml(t) if **t != *piece => {
+                    written.extend(chars_without_marks(piece, from, &containers));
+                }
+                Event::Text(_) | Event::Html(_) | Event::InlineHtml(_) => {
+                    written.extend(chars_without_marks(piece, from, &[]));
+                }
+                Event::Code(t) => {
+                    let mut code = chars_of_code(piece, from, &containers);
+                    if b.table.is_some() {
+                        code = without_escapes_of_pipes(source, code);
+                    }
+                    written.extend(without_lost_blanks(code, t.chars().count()));
                 }
                 Event::SoftBreak | Event::HardBreak => {
                     let line_end = piece.find(['\r', '\n']).unwrap_or(0);
@@ -169,80 +182,39 @@ fn letters(blocks: &[Block], written: &[Range<usize>], empty_texts: Vec<usize>) 
     letters
 }
 
-fn sources_of(shown: &str, piece: &str, from: usize, quotes: usize) -> Vec<Range<usize>> {
-    if shown == piece {
-        let chars = shown.char_indices();
-        return chars
-            .map(|(i, c)| from + i..from + i + c.len_utf8())
-            .collect();
+fn chars_without_marks(piece: &str, from: usize, containers: &[Container]) -> Vec<Range<usize>> {
+    let mut found = vec![];
+    let mut at = 0;
+    while let Some(c) = piece[at..].chars().next() {
+        let end = at + c.len_utf8();
+        found.push(from + at..from + end);
+        at = end;
+        if matches!(c, '\r' | '\n') {
+            at += marks_len(containers, &piece[at..]);
+        }
     }
+    found
+}
+
+fn chars_of_code(piece: &str, from: usize, containers: &[Container]) -> Vec<Range<usize>> {
     let ticks = fence_len(piece, '`');
     let without_tab_of_heading_end = piece.trim_end();
-    let end = without_tab_of_heading_end.len() - ticks;
-    let code = piece.get(ticks..end).unwrap_or_default();
-    let with_the_blank_code_loses_at_each_end = || {
-        let mut found = find_in_code(&format!(" {shown} "), code, from + ticks, quotes)?;
-        found.pop();
-        Some(found.split_off(1))
-    };
-    find_in_code(shown, code, from + ticks, quotes)
-        .or_else(with_the_blank_code_loses_at_each_end)
-        .unwrap_or_else(|| parts_of_entity(shown.chars().count(), piece, from))
+    let code = &piece[ticks..without_tab_of_heading_end.len() - ticks];
+    chars_without_marks(code, from + ticks, containers)
 }
 
-fn find_in_code(shown: &str, piece: &str, from: usize, quotes: usize) -> Option<Vec<Range<usize>>> {
-    let mut ways = vec![(vec![], shown)];
-    let mut line_start = 0;
-    for line in piece.split_inclusive(['\r', '\n']) {
-        let quotes = if line_start == 0 { 0 } else { quotes };
-        let line_end = line_start + line.len();
-        let mut longer: Vec<(Vec<_>, &str)> = vec![];
-        for (found, left) in &ways {
-            for quotes in (0..=quotes).rev() {
-                if let Some(line) = without_quote_marks(line, quotes, left)
-                    && let Some((more, rest)) =
-                        find_in_line(left, line, from + line_end - line.len())
-                    && longer.iter().all(|(_, other)| other.len() != rest.len())
-                {
-                    longer.push(([&found[..], &more].concat(), rest));
-                }
-            }
-        }
-        ways = longer;
-        line_start = line_end;
+fn without_escapes_of_pipes(source: &str, mut code: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    code.retain(|c| !source[c.start..].starts_with("\\|"));
+    code
+}
+
+fn without_lost_blanks(mut code: Vec<Range<usize>>, shown: usize) -> Vec<Range<usize>> {
+    let has_lost_one_at_each_end = code.len() == shown + 2;
+    if has_lost_one_at_each_end {
+        code.pop();
+        code.remove(0);
     }
-    let whole = ways.into_iter().find(|(_, left)| left.is_empty());
-    whole.map(|(found, _)| found)
-}
-
-fn without_quote_marks<'a>(line: &'a str, quotes: usize, shown: &str) -> Option<&'a str> {
-    const BLANKS: [char; 2] = [' ', '\t'];
-    let blanks = |s: &str| s.len() - s.trim_start_matches(BLANKS).len();
-    let line = (0..quotes).try_fold(line, |line, _| {
-        line.trim_start_matches(BLANKS).strip_prefix('>')
-    })?;
-    Some(&line[blanks(line).saturating_sub(blanks(shown))..])
-}
-
-fn find_in_line<'a>(
-    shown: &'a str,
-    line: &str,
-    from: usize,
-) -> Option<(Vec<Range<usize>>, &'a str)> {
-    let mut found = vec![];
-    let mut left = shown;
-    for (i, c) in line.char_indices() {
-        let next = left.chars().next()?;
-        if next == '|' && line[i..].starts_with(PIPE_IN_A_TABLE) {
-            continue;
-        }
-        if next != c && !(next == ' ' && matches!(c, '\r' | '\n')) {
-            return None;
-        }
-        found.push(from + i..from + i + c.len_utf8());
-        left = &left[next.len_utf8()..];
-    }
-    Some((found, left))
+    code
 }
 
 fn indentation_before(source: &str, count: usize) -> Vec<Range<usize>> {
@@ -258,9 +230,9 @@ fn indentation_before(source: &str, count: usize) -> Vec<Range<usize>> {
     found
 }
 
-fn parts_of_entity(count: usize, entity: &str, from: usize) -> Vec<Range<usize>> {
-    let end = from + entity.len();
-    (1..=count)
-        .map(|nth| (from + nth - 1).min(end - 1)..if nth == count { end } else { from + nth })
-        .collect()
+fn parts_of_entity(count: usize, entity: Range<usize>) -> impl Iterator<Item = Range<usize>> {
+    (1..=count).map(move |nth| {
+        let start = entity.start + nth - 1;
+        start..if nth == count { entity.end } else { start + 1 }
+    })
 }

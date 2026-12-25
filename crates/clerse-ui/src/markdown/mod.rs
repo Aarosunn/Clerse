@@ -5,6 +5,7 @@ use std::borrow::Cow;
 pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
 pub use places::{Place, Places, texts};
 
+mod containers;
 mod places;
 
 pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
@@ -230,6 +231,13 @@ impl Builder {
         match self.inl.last_mut() {
             Some(last) if last.same_style(&i) => last.text.push_str(&i.text),
             _ => self.inl.push(i),
+        }
+    }
+
+    fn open_text_is_empty(&self) -> bool {
+        match &self.code {
+            Some(code) => code.text.is_empty(),
+            None => self.inl.is_empty(),
         }
     }
 
