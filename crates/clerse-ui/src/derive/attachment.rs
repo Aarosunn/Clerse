@@ -122,7 +122,13 @@ pub(crate) fn attachment_window(
         ),
         WinKind::Terminal => {
             let cmd = shown(&str_of(&t.input, "command")).into_owned();
-            let mut out = vec![format!("$ {cmd}")];
+            let raw = str_of(&t.input, "raw");
+            let ran = if raw.is_empty() {
+                cmd.clone()
+            } else {
+                shown(&raw).into_owned()
+            };
+            let mut out = vec![format!("$ {ran}")];
             out.extend(result.map_or_default(lines));
             let footer = t
                 .result
