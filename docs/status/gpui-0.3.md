@@ -3,8 +3,14 @@
 Branch `gpui-0.3`, from `cruise` at 57463af7. The copy is in `crates/vendor/gpui-0.3`; its `CLERSE.md` lists our changes.
 The old copy stays in `crates/vendor/gpui` to compare with. The app moves only if 0.3.0 is at least as fast and as light.
 
-**It may not move yet:** a run of it hung the Intel chip and with it the desktop, and the cause is not known (see "The hang"). Speed
-and memory are no longer in the way (see "On the Intel chip").
+**It is meant to go into `cruise`** (the owner, 25 Dec 2026), on Linux, when he has seen "Changed tests" and "What fails". A run of an
+older build hung the Intel chip, and the cause is not proven (see "The hang"); 200 dragging runs since then went well.
+
+**The way back.** The last commit of `cruise` without 0.3 is f38b43f66. In the repository, beside the newest version:
+
+    git worktree add ../clerse-gpui-0.2 f38b43f66 && cd ../clerse-gpui-0.2 && cargo build --release && target=.target/release/clerse && $target
+
+0.3 changes nothing in the database or the protocol, so both read the same data; run one at a time.
 
 ## Numbers
 
@@ -176,25 +182,22 @@ mode; it would save power while a reply streams behind another window. The two `
 
 ## What fails
 
-All tests of `clerse-theme` and `clerse-ui` on 86fe316d: 2306 run, 2305 pass, 1 fails; the run before had 2. Which ones fail
-changes from run to run, always among these three, all for one reason; none was skipped or loosened:
+The app: nothing. The three tests of unsent text that failed by chance (6, 50 and 1 of 50 runs under load) did so because the test
+scheduler of 0.3.0 stops a test when another thread wakes a task, and our `Keeper` writes on its own thread. The tests now hand on
+what it says from their own thread (`Heard` in `tests/unsent.rs`); no assertion changed, no wait is longer, `allow_parking()` is not
+used. 50 runs of each under load: no failure.
 
-- `workbench::tests::unsent::a_closed_window_leaves_its_text_to_the_next_app`,
-  `workbench::tests::unsent::a_window_that_would_lose_its_text_says_so_before_it_closes` and
-  `workbench::tests::notes::the_last_words_in_a_note_are_there_in_the_next_app`: the scheduler of 0.3.0's tests stops when another
-  thread wakes a task, and our `Keeper` writes on a thread. Only in tests. `cx.executor().allow_parking()` would allow it, but it
-  also allows tests to wait for real time. The owner decides.
+gpui's own tests (`dev/scripts/test/gpui.sh`, part `gpui` on GitHub, which stays red until the owner has decided): 565 pass, 5 fail.
+The untouched 0.3.0 passes them all, so each is ours. They want what we do otherwise on purpose:
 
-gpui's own tests in the copy: 569 run, 561 pass, 8 fail (`cargo test --lib --features test-support` in a copy of the folder with
-the four `[patch.crates-io]` lines; the crate on crates.io lacks two fonts and a picture that its tests read):
-
-- Because we do it otherwise on purpose: `default_hover_listener_ends_after_key_press`,
-  `default_hover_listener_updates_when_layout_changes_under_stationary_mouse`,
-  `input_modality_independent_hover_listener_updates_after_key_press` (hover follows the pointer only),
-  `test_fractional_padding_does_not_make_a_fitting_container_scrollable`, `border_widths_to_taffy_use_stroke_snapping` (nothing is
-  rounded in the layout), `test_cached_reuse_keeps_entity_subscriptions` (a view with an open popup is rendered in each frame),
-  `cached_view_follows_inherited_opacity` (we draw it once, the test wants twice).
-- `test_image_to_image_data_applies_exif_orientation`: its picture is not in the crate.
+- `default_hover_listener_ends_after_key_press`: a key ends every hover until the pointer moves. Ours: only the pointer does. With
+  0.3.0's way a key drew the whole window, and the release of a held button was lost.
+- `test_fractional_padding_does_not_make_a_fitting_container_scrollable`, `border_widths_to_taffy_use_stroke_snapping`: sizes are
+  rounded to whole pixels in the layout. Ours: only where they are drawn, or text and boxes jump during a zoom.
+- `test_cached_reuse_keeps_entity_subscriptions`: a view with an open popup is taken over from the last frame. Ours: it is rendered in
+  each frame while the popup is open, as in 0.2.2 (`layer.rs`, "Not kept"). Costs work, shows nothing wrong.
+- `cached_view_follows_inherited_opacity`: a kept view is rendered again when what is around it fades. Ours: the finished picture is
+  drawn paler, without a render.
 
 ## Changed tests
 
@@ -222,6 +225,28 @@ Pictures of all 129 fixtures and gallery pages of both versions, compared with a
 - Letters stand up to a pixel lower: rounded to the nearest pixel, not down. `->` is a ligature in the text font.
 - "the..." where 0.2.2 leaves a space before the dots.
 
+## Work counted (`perf-gate.sh`)
+
+Against the baseline of 0.2.2, which is unchanged. **The gate fails with 9 counts; only the owner takes a new baseline.**
+
+- More: draw calls in drag (1764 -> 1824) and stream (1290 -> 1430), those of them for paths in drag (692 -> 738), long-chat (480 -> 600)
+  and stream (525 -> 595): 0.3.0 orders what overlaps by kind. Lines shaped in long-chat (103 -> 124) and zoom-tiles (358 -> 379),
+  one glyph picture in stream (11 -> 12): not looked into. Allocations in idle (0 -> 721 in 60 frames in which nothing changes).
+- Less: allocations everywhere else, by 8 to 38 %; draw calls in tiles-20, zoom, zoom-tiles, large-ask and large-views, by 9 to 27 %;
+  lines shaped in zoom (124 -> 74).
+- Found by it and fixed: text whose measurement 0.3.0 hands on lost its lines and was shaped again in each render (stream 137 lines).
+
+## Graphics memory: the fixes of 0.2.2 (branch `gpu-memory`) and 0.3
+
+| In 0.2.2 | In 0.3 |
+|---|---|
+| Memory taken in the sizes needed, not in blocks of 8 to 64 MiB (our blade) | has it: wgpu is told to spare memory (`MemoryHints::MemoryUsage`) |
+| The two pictures paths are painted into go 2 s after the last frame | there are none: outlines are filled where they are drawn |
+| The mark of an empty chat rests after 15 s | ported; the input that ends the rest also wakes the platform |
+| `CLERSE_GPU_MEMORY=<file>`, which `gpu-mem.sh <pid> <file>` reads | **missing.** `gpu-mem.sh <pid>` alone works |
+
+Only here, and never freed at rest: a depth picture of the window's size, 4 bytes for each pixel (6 MB at 1600 x 1000).
+
 ## Stand-ins
 
 None is left that draws without its cache: layers, `kept` and `live` are the real ones since 5b16d2ba.
@@ -235,6 +260,6 @@ None is left that draws without its cache: layers, `kept` and `live` are the rea
   "drawing on the CPU" would be right for a user, and would make the guard refuse every CPU run. The owner decides.
 - macOS and Windows: not looked at, not compiled. Their renderers do not know layers, dots or the shading of small letters.
 - After a panic the app also ends with a segfault, as wgpu's surface outlives the Wayland display.
-- `dev/scripts/test/gpui.sh` still tests the 0.2.2 copy.
+- The copy of 0.2.2, of its taffy and of blade are still in `crates/vendor`, used by nothing here.
 - 0.3.0 connects to the desktop's accessibility bus (accesskit), which 0.2.2 does not know. Its cost was not measured alone.
 - X11: compiled, never started.
