@@ -1,8 +1,8 @@
 # gpui 0.3.0, patched for Clerse
 
 Copies of three crates.io releases of version 0.3.0 (Apache-2.0, see each LICENSE-APACHE), used through
-`[patch.crates-io]` in the workspace `Cargo.toml`: `gpui`, `gpui_platform_linux`, `gpui_renderer_wgpu`. The other `gpui_*`
-crates come from crates.io as they are. taffy is not patched: 0.3.0 asks for 0.16.1.
+`[patch.crates-io]` in the workspace `Cargo.toml`: `gpui`, `gpui_platform_linux`, `gpui_renderer_wgpu`; and of `wgpu-hal`
+31.0.1 (MIT or Apache-2.0, without its examples). The other `gpui_*` crates come from crates.io as they are. taffy is not patched: 0.3.0 asks for 0.16.1.
 
 What each patch is for is told in `crates/vendor/gpui/CLERSE.md` (0.2.2); here is where it is now and what differs. How far
 the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
@@ -29,8 +29,17 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 
 - `gpui_renderer_wgpu/src/wgpu_renderer.rs` (`create_context`): Vulkan is tried alone, OpenGL only when it fails. With both,
   NVIDIA's EGL, LLVM and Gallium were loaded: 80 MB.
-- `gpui/src/window.rs` (`insert_quad`): a rounded box stays one while a zoom moves. 0.3.0 cuts it into its inside and four strips,
-  and a scaled layer puts the edges of each on whole pixels by itself.
+- `gpui_renderer_wgpu/build.rs`: the shaders are compiled to SPIR-V when the crate is built, and handed to Vulkan as they are.
+  wgpu parsed the WGSL at each start and kept the parsed module (1.2 MB). OpenGL still gets the WGSL. wgpu checks nothing
+  inside SPIR-V: an entry point it is not told of refuses the pipeline, and the window stays black.
+- `gpui_renderer_wgpu/src/wgpu_renderer.rs` (`create_pipelines`): one thread for each pipeline, so this copy does not run in a
+  browser. No pipeline for coloured letters, as the app draws grey ones.
+- `wgpu-hal/src/vulkan/command.rs`: command buffers are taken 2 at a time, not 16. The driver holds 9 KB for each: 3 MB.
+- `gpui/src/window.rs`: a rounded box is one primitive. 0.3.0 cuts it into its inside and four strips, and a scaled layer puts the
+  edges of each on whole pixels by itself. `style.rs`: a border is painted in the four clipped parts of 0.2.2.
+- `gpui/src/window.rs` (`is_hovered`), `elements/div.rs`: hover follows the pointer only. In 0.3.0 a key ends every hover until the
+  pointer moves again, and draws the whole window for it.
+- Picture formats: bmp, gif, ico, jpeg, png, pnm, tiff, webp, which are the names in `ImageFormat`. 0.3.0 builds 15.
 - `gpui/src/elements/text.rs`: the height of a line keeps its fraction. 0.3.0 rounds it to device pixels, so that text is
   not as high as the layout around it reckons (`long_rows` asked for a frame forever).
 

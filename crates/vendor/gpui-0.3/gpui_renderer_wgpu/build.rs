@@ -22,6 +22,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let words = spv::write_vec(&module, &info, &options, None)?;
     let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-    fs::write(Path::new(&env::var("OUT_DIR")?).join("shaders.spv"), bytes)?;
+    let names: Vec<&str> = module.entry_points.iter().map(|e| &*e.name).collect();
+    let out = env::var("OUT_DIR")?;
+    fs::write(Path::new(&out).join("shaders.spv"), bytes)?;
+    fs::write(Path::new(&out).join("entry_points.rs"), format!("&{names:?}"))?;
     Ok(())
 }

@@ -273,7 +273,17 @@ fn shift_enter_inserts_a_newline_and_sends_nothing(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110(cx: &mut TestAppContext) {
-    let (e, cx) = composer_drawn("", cx);
+    /// The box in a parent, as in the app: GPUI 0.3 stretches a window's root to the window.
+    struct Holder(Entity<NoteEditor>);
+    impl Render for Holder {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().child(self.0.clone())
+        }
+    }
+    let (holder, cx) = cx.add_window_view(|w, cx| {
+        Holder(cx.new(|cx| NoteEditor::composer("Ask", chat_box(), w, cx)))
+    });
+    let e = holder.read_with(cx, |holder, _| holder.0.clone());
     for (rows, want) in [(1, 21.), (3, 63.), (10, 110.)] {
         let text = vec!["x"; rows].join("\n");
         e.update(cx, |e, _| e.fill(text));
