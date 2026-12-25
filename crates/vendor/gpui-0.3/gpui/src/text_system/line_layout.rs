@@ -865,7 +865,9 @@ impl WindowTextSystem {
         let noted: FxHashSet<_> = noted.iter().map(Arc::as_ptr).collect();
         let state = self.line_layout_cache.state.borrow();
         let mut taken = self.line_layout_cache.taken.borrow_mut();
-        for (key, lines) in &state.current_frame.wrapped_lines {
+        // Text that kept its measurement asked for no line in this frame.
+        let frames = [&state.current_frame, &state.previous_frame];
+        for (key, lines) in frames.into_iter().flat_map(|frame| &frame.wrapped_lines) {
             for line in lines {
                 if noted.contains(&Arc::as_ptr(&line.layout)) {
                     (layouts.0.current_frame).insert_wrapped(key.clone(), line.clone());
