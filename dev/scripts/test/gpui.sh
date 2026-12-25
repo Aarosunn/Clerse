@@ -12,11 +12,11 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 target=$(realpath -m "${CARGO_TARGET_DIR:-$root/.target}")
 copy=$target/gpui-tests/crates/vendor/gpui
-mkdir -p "$copy" "$target/gpui-tests/crates/vendor/taffy"
+mkdir -p "$copy" "$target/gpui-tests/crates/vendor/"{taffy,blade-graphics}
 ln -sfn "$root/crates/clerse-ui" "$target/gpui-tests/crates/clerse-ui"
 rsync -rlpc --delete --exclude=/Cargo.toml --exclude=/Cargo.lock --exclude=/Cargo.lock.app "$root/crates/vendor/gpui/" "$copy/"
-rsync -rlpc --delete "$root/crates/vendor/taffy/" "$target/gpui-tests/crates/vendor/taffy/"
-manifest=$(cat "$root/crates/vendor/gpui/Cargo.toml" && printf '\n[workspace]\n\n[patch.crates-io]\ntaffy = { path = "../taffy" }\n')
+for lib in taffy blade-graphics; do rsync -rlpc --delete "$root/crates/vendor/$lib/" "$target/gpui-tests/crates/vendor/$lib/"; done
+manifest=$(cat "$root/crates/vendor/gpui/Cargo.toml" && printf '\n[workspace]\n\n[patch.crates-io]\ntaffy = { path = "../taffy" }\nblade-graphics = { path = "../blade-graphics" }\n')
 [ "$manifest" = "$(cat "$copy/Cargo.toml" 2>/dev/null)" ] || printf '%s\n' "$manifest" >"$copy/Cargo.toml"
 if ! cmp -s "$root/Cargo.lock" "$copy/Cargo.lock.app"; then
   cp "$root/Cargo.lock" "$copy/Cargo.lock"

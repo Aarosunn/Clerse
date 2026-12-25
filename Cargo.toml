@@ -2,7 +2,7 @@
 members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
 resolver = "3"
 # Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
-exclude = ["crates/vendor/gpui", "crates/vendor/taffy"]
+exclude = ["crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/taffy"]
 
 [workspace.package]
 version = "0.2.1"
@@ -79,3 +79,5 @@ ignore.opt-level = "s"
 gpui = { path = "crates/vendor/gpui" }
 # gpui's layout engine, without measurements nothing used (crates/vendor/taffy/CLERSE.md).
 taffy = { path = "crates/vendor/taffy" }
+# What gpui draws through (crates/vendor/blade-graphics/CLERSE.md).
+blade-graphics = { path = "crates/vendor/blade-graphics" }
