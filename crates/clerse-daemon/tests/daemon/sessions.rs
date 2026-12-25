@@ -185,6 +185,51 @@ async fn a_reply_of_an_archived_chat_runs_to_its_end_and_then_its_process_ends()
     .await;
 }
 
+#[tokio::test]
+async fn archiving_a_workspace_ends_its_idle_processes_and_a_message_there_goes_on() {
+    for (method, wrap) in [("project.update", false), ("project.update_many", true)] {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        let a1 = c.turn(root, "one").await;
+        let dir = env.dir.path().join("other");
+        std::fs::create_dir(&dir).unwrap();
+        let (_, elsewhere) = c.setup(&dir).await;
+        c.turn(elsewhere, "elsewhere").await;
+        c.parked().await;
+        let [here, there] = fake_pids(&env)[..] else {
+            panic!("log:\n{}", env.log())
+        };
+
+        let change = json!({"project_id": pid, "state": "archived"});
+        let change = if wrap {
+            json!({"updates": [change]})
+        } else {
+            change
+        };
+        c.call(method, change).await;
+        until(
+            Duration::from_secs(10),
+            "the process of the archived workspace ends",
+            || is_dead(here),
+        )
+        .await;
+        assert!(!is_dead(there), "{method}");
+
+        c.call("events.subscribe", json!({"project_id": pid})).await;
+        let sid = sid_of(&c.nodes(pid).await, a1);
+        c.turn(a1, "two").await;
+        c.parked().await;
+        let argv = env.argv(2);
+        assert!(argv.contains(&format!("--resume {sid} ")), "{argv}");
+        let restored = *fake_pids(&env).last().unwrap();
+        assert!(
+            !is_dead(restored),
+            "{method}: a message restores the workspace"
+        );
+    }
+}
+
 fn archive(node_id: i64, state: &str) -> Value {
     json!({"node_id": node_id, "by": "owner", "state": state})
 }

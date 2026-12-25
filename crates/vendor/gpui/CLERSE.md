@@ -193,6 +193,8 @@ by `dev/scripts/tools/perf-gate.sh`):
   Else text and kept layers, which snap to pixels, move against boxes, which do not.
   A wheel stops at the ends as it comes (`scroll_max`), not at the next draw: in 0.2.2 the notches past an end that came
   between two frames were taken from the next ones back.
+  `ScrollHandle::scroll_to_item` goes by the bounds of the frame being drawn. 0.2.2 took those of the last one, so in the
+  first frame of a list, which has none, it did nothing and was forgotten.
   `ScrollHandle::exact_height_of_item`: an item's height with its margins, not rounded, for a blank in its place.
   `ScrollHandle::set_room_above`: room above the items that the layout does not know of. Positions are added up in `f32`; under
   a blank a million px tall they were off by up to 1/16 px, otherwise for each height, so a chat jumped by a pixel while it

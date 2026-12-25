@@ -113,10 +113,14 @@ pub(crate) fn update_chat(
         app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
     }
     if node.content.state == ItemState::Archived {
-        app.live
-            .end_resting(|tip| is_put_away(app, tip) == Some(true));
+        end_put_away(app);
     }
     Ok(node)
+}
+
+pub(crate) fn end_put_away(app: &App) {
+    app.live
+        .end_resting(|tip| is_put_away(app, tip) == Some(true));
 }
 
 pub(crate) fn is_put_away(app: &App, node: NodeId) -> Option<bool> {
@@ -127,8 +131,14 @@ pub(crate) fn is_put_away(app: &App, node: NodeId) -> Option<bool> {
         let Some(chat) = app.store.agents_chat(node).optional()? else {
             return Ok(false);
         };
-        let chat = app.store.get_node(chat)?;
-        Ok(chat.is_some_and(|c| c.content.state == ItemState::Archived))
+        let Some(chat) = app.store.get_node(chat)? else {
+            return Ok(false);
+        };
+        if chat.content.state == ItemState::Archived {
+            return Ok(true);
+        }
+        let workspace = app.store.get_project(chat.project_id)?;
+        Ok(workspace.is_some_and(|w| w.state == ItemState::Archived))
     };
     match read() {
         Ok(put_away) => Some(put_away),
