@@ -331,7 +331,7 @@ pub fn idle_pose(seconds: f32) -> MarkPose {
     posed(&frame(ONE_SPIN), t, eye_spin(t, EYE_PER), hover(t))
 }
 
-const IDLES_FOR: Duration = Duration::from_secs(60);
+const IDLES_FOR: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Idle {

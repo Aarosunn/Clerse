@@ -234,7 +234,7 @@ Memory (`dev/scripts/tools/perf.sh`, `ui_rss_kb`):
   the first frame after such a rest makes them anew (the canvas draws itself every 15 s for the ages of its chats). A window
   with a moving mark keeps them. Not on macOS and Windows.
 - `src/window.rs` (`untouched_for`, `animate_after_input`), `src/layer.rs` (`live_waits`): a live painter can come to rest in a
-  window that nobody touches, and is run again at the next input. The mark of an empty chat does, after a minute: until then it
+  window that nobody touches, and is run again at the next input. The mark of an empty chat does, after 15 s: until then it
   has the whole window presented in every frame, and the pictures above kept.
 - `src/platform/linux/text_system.rs`: fonts that are part of the program are read where they are, not copied.
   `forget_shaped` (also `src/platform.rs`, `src/text_system.rs`): cosmic-text's cache of shaped texts has no end; it is
