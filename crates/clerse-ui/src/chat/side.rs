@@ -303,6 +303,19 @@ mod tests {
     }
 
     #[test]
+    fn a_running_agent_shows_only_completed_minutes() {
+        for (secs, expected) in [
+            (0, "<1m"),
+            (25, "<1m"),
+            (59, "<1m"),
+            (60, "1m"),
+            (119, "1m"),
+        ] {
+            assert_eq!(ran_for(secs, true), expected, "{secs}s elapsed");
+        }
+    }
+
+    #[test]
     fn an_agent_that_ended_within_a_minute_says_its_seconds() {
         for (secs, going, says) in [
             (3, false, "3s"),
