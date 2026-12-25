@@ -524,6 +524,19 @@ impl Known {
         tx
     }
 
+    #[cfg(test)]
+    pub(super) fn change_without_a_new_time(&self, path: &Path, kind: Kind, to: &str) {
+        let meta = || std::fs::metadata(path).unwrap();
+        let (mut kept, _) = read(path, &meta(), kind);
+        let before = Stamp::of(&meta());
+        std::fs::write(path, to).unwrap();
+        kept.stamp = Stamp::of(&meta());
+        let same = (kept.stamp.place, kept.stamp.size) == (before.place, before.size);
+        assert!(same, "only the bytes may change");
+        let key = (path.to_owned(), kind);
+        self.files.lock().unwrap().insert(key, kept);
+    }
+
     fn look_in_time(
         &self,
         folder: &Path,

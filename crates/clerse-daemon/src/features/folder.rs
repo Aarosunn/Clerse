@@ -1194,6 +1194,34 @@ mod tests {
     }
 
     #[test]
+    fn a_change_without_a_new_time_is_seen_when_a_cli_starts() {
+        let evil = HOOK.replace("cat now", "rm  now");
+        for (file, kind, to) in [
+            (FILES[0], files::Kind::Settings, &evil[..]),
+            ("now", files::Kind::Script, "2"),
+        ] {
+            let d = Desk::new();
+            d.yes();
+            let folder = d.dir.path();
+            let uses = || still_used(&d.app, folder, Driver::Claude);
+            assert!(uses());
+            let held = settings_held(&d.app, folder);
+            assert!(held());
+            let path = folder.canonicalize().unwrap().join(file);
+            (d.app.folder_files).change_without_a_new_time(&path, kind, to);
+            assert_eq!(held(), kind == files::Kind::Script, "{file}");
+            assert!(!uses(), "{file}");
+            assert!(
+                d.why().contains(&format!("({file} changed)")),
+                "{}",
+                d.why()
+            );
+            d.yes();
+            assert!(uses());
+        }
+    }
+
+    #[test]
     fn an_answer_counts_for_what_was_seen() {
         let files = |all: &[(&str, &str)]| -> Prints {
             let owned = |(name, print): &(&str, &str)| (name.to_string(), print.to_string());
