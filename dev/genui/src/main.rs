@@ -9,10 +9,9 @@ use clerse_genui::paint::{Ruler, paint};
 use clerse_theme::motion::breath;
 use clerse_theme::tokens::*;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    canvas, div, px, size,
+    AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, ScrollEvent, SharedString, StatefulInteractiveElement,
+    Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, px, size,
 };
 
 const COLUMN: f32 = 760.;

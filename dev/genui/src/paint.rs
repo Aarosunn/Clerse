@@ -6,7 +6,8 @@ use clerse_theme::fonts::{MONO_FAMILY, UI_FAMILY};
 use clerse_theme::tokens::color;
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, FontWeight, Hsla, PathBuilder, Pixels, Point,
-    SharedString, TextAlign, TextRun, Window, WindowTextSystem, point, px, quad, size, transparent_black,
+    SharedString, TextAlign, TextRun, Window, WindowTextSystem, point, px, quad, size,
+    transparent_black,
 };
 
 use crate::lang::num;

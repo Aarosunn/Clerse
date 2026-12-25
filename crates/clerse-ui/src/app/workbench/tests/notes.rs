@@ -1,3 +1,4 @@
+use super::unsent::Heard;
 use super::*;
 use clerse_protocol::{ViewItem, ViewKind};
 
@@ -282,14 +283,14 @@ fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = focused_note(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let _heard = Heard::keeping(&wb, cx, &root);
     cx.simulate_input("last words");
     drop(wb);
     cx.update(|w, _| w.remove_window());
     cx.run_until_parked();
 
     let (wb, cx) = open_live(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let mut heard = Heard::keeping(&wb, cx, &root);
     list_views(&wb, cx, vec![a_view(3, note_item(""))]);
     let text = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -300,6 +301,7 @@ fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while text(cx).is_empty() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
+        heard.pass_on(cx);
         draw(cx);
     }
     assert_eq!(text(cx), "last words");
@@ -314,7 +316,7 @@ fn a_saved_note_is_in_the_kept_file_at_once(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = focused_note(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let _heard = Heard::keeping(&wb, cx, &root);
     cx.simulate_input("abcd");
     wb.update(cx, |t, _| t.frozen_ms = Some(1600.));
     cx.executor()

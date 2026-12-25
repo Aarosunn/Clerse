@@ -112,8 +112,7 @@ fn shot(wb: &Entity<Workbench>, cx: &mut VisualTestContext, scale: f32) -> Shot 
     let mut letters: HashMap<_, Vec<_>> = HashMap::new();
     for g in cx.glyphs() {
         letters.entry(g.glyph).or_default().push(Letter {
-            on_canvas: (g.at.map(|v| v / scale) - cam.pan)
-                .map(|v| v / cam.zoom),
+            on_canvas: (g.at.map(|v| v / scale) - cam.pan).map(|v| v / cam.zoom),
             size: g.size / scale / cam.zoom,
             whole: g.whole,
         });

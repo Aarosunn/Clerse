@@ -7,6 +7,7 @@ use std::time::Duration;
 use clerse_protocol::{AttachmentKind, Call, Node, NodeStatus, ProjectId, Role, TurnOptions};
 use clerse_theme::components::EditMode;
 use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
 
 use super::rename::save_typed;
 use super::*;
@@ -51,7 +52,17 @@ struct Late {
 
 impl Workbench {
     pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, window: &Window, cx: &mut Context<Self>) {
-        let (keeper, mut said) = Keeper::start(dir);
+        let (keeper, said) = Keeper::start(dir);
+        self.keep_with(keeper, said, window, cx);
+    }
+
+    pub(crate) fn keep_with(
+        &mut self,
+        keeper: Keeper,
+        mut said: UnboundedReceiver<Said>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.kept.keeper = Some(keeper);
         let task = cx.spawn(async move |this, cx| {
             while let Some(said) = said.next().await {

@@ -1,7 +1,9 @@
 use super::*;
+use crate::app::unsent::{Keeper, Said};
 use crate::state::unsent::{Made, Unsent, What};
 use clerse_protocol::{Aside, AttachmentInput, AttachmentKind, NodeStatus, TurnOptions};
 use clerse_theme::components::EditMode;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 pub(super) type App<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
@@ -30,6 +32,33 @@ pub(super) fn chat(reply: NodeStatus) -> Vec<clerse_protocol::Node> {
 pub(super) fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Unsent> {
     let all = wb.update(cx, |t, cx| t.unsent(cx));
     serde_json::from_value(json!(all)).unwrap()
+}
+
+/// The keeper's words, handed to the app by the test's own thread: a task that another thread wakes
+/// ends the test ("not deterministic").
+pub(super) struct Heard {
+    from: UnboundedReceiver<Said>,
+    to: UnboundedSender<Said>,
+}
+
+impl Heard {
+    pub(super) fn keeping(
+        wb: &Entity<Workbench>,
+        cx: &mut VisualTestContext,
+        root: &std::path::Path,
+    ) -> Heard {
+        let (keeper, from) = Keeper::start(root.to_path_buf());
+        let (to, said) = unbounded();
+        wb.update_in(cx, |t, w, cx| t.keep_with(keeper, said, w, cx));
+        Heard { from, to }
+    }
+
+    pub(super) fn pass_on(&mut self, cx: &mut VisualTestContext) {
+        while let Ok(said) = self.from.try_recv() {
+            self.to.unbounded_send(said).ok();
+        }
+        cx.run_until_parked();
+    }
 }
 
 fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
@@ -367,11 +396,8 @@ fn the_texts_of_two_apps_are_both_there_and_the_same_one_only_once(cx: &mut Test
 fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
-    let keeps = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
-        wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
-    };
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    keeps(&wb, cx);
+    let _heard = Heard::keeping(&wb, cx, &root);
     select(&wb, cx, 2);
     cx.simulate_keystrokes("enter");
     cx.simulate_input("half a thou");
@@ -380,11 +406,12 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    keeps(&wb, cx);
+    let mut heard = Heard::keeping(&wb, cx, &root);
     select(&wb, cx, 2);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while box_text(&wb, cx).is_empty() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
+        heard.pass_on(cx);
         draw(cx);
     }
     assert_eq!(box_text(&wb, cx), "half a thou");
@@ -394,9 +421,7 @@ fn a_closed_window_leaves_its_text_to_the_next_app(cx: &mut TestAppContext) {
 fn a_camera_that_rests_is_saved_when_the_window_closes(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    wb.update_in(cx, |t, w, cx| {
-        t.keep_unsent_in(dir.path().join("unsent"), w, cx);
-    });
+    let _heard = Heard::keeping(&wb, cx, &dir.path().join("unsent"));
     camera_saved(&wb, cx);
     wb.update(cx, |t, cx| {
         t.glide = None;
@@ -427,7 +452,7 @@ fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppCo
     let root = dir.path().join("unsent");
     std::fs::write(&root, "in the way").unwrap();
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let mut heard = Heard::keeping(&wb, cx, &root);
     select(&wb, cx, 2);
     cx.simulate_keystrokes("enter");
     cx.simulate_input("half a thou");
@@ -438,7 +463,7 @@ fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppCo
             (m.status.clone(), m.status_is_error())
         })
     };
-    cx.run_until_parked();
+    heard.pass_on(cx);
     let (said, error) = status(cx);
     assert!(
         error && said.contains("close Clerse again to lose it"),
@@ -453,7 +478,6 @@ fn a_window_that_would_lose_its_text_says_so_before_it_closes(cx: &mut TestAppCo
 
 #[gpui::test]
 fn what_cannot_be_read_back_is_said_in_the_app(cx: &mut TestAppContext) {
-    use crate::app::unsent::Said;
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let why = "notes.txt is no longer attached";
     wb.update(cx, |t, cx| t.keeper_said(Said::NotRead(why.into()), cx));
