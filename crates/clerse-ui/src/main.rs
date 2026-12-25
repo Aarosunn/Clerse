@@ -127,6 +127,7 @@ fn main() {
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
+            cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
             clerse_theme::motion::follow_desktop(cx);
             clerse_ui::app::memory::give_back(cx);
             clerse_ui::app::signals::quit_when_told(cx);

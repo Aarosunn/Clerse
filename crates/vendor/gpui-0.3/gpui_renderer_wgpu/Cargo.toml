@@ -127,6 +127,9 @@ version = "0.3.18"
 features = ["hardcoded-data"]
 default-features = false
 
+[dependencies.unicode-script]
+version = "0.5"
+
 [dependencies.unicode-segmentation]
 version = "1.10"
 

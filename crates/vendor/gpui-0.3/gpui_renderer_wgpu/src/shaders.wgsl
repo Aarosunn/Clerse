@@ -195,6 +195,15 @@ fn to_tile_position(unit_vertex: vec2<f32>, tile: AtlasTile) -> vec2<f32> {
   return (vec2<f32>(tile.bounds.origin) + unit_vertex * vec2<f32>(tile.bounds.size)) / atlas_size;
 }
 
+// Clerse: where a sprite may sample its tile, from the middle of its first pixel to the middle of
+// its last. Outside of that a scaled sprite mixes in the tile beside it.
+fn tile_sample_range(tile: AtlasTile) -> vec4<f32> {
+  let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+  let first = vec2<f32>(tile.bounds.origin) + 0.5;
+  let last = max(first, vec2<f32>(tile.bounds.origin) + vec2<f32>(tile.bounds.size) - 0.5);
+  return vec4<f32>(first, last) / atlas_size.xyxy;
+}
+
 fn distance_from_clip_rect_impl(position: vec2<f32>, clip_bounds: Bounds) -> vec4<f32> {
     let tl = position - clip_bounds.origin;
     let br = clip_bounds.origin + clip_bounds.size - position;
@@ -1374,7 +1383,7 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
 
 struct MonochromeSprite {
     order: u32,
-    pad: u32,
+    animation: u32,
     tile: AtlasTile,
     bounds: Bounds,
     content_mask: Bounds,
@@ -1382,12 +1391,17 @@ struct MonochromeSprite {
     transformation: TransformationMatrix,
 }
 
+// SpriteAnimationId::LETTER: a glyph, which is not animated.
+const LETTER: u32 = 0xFFFFFFFEu;
 
 struct MonoSpriteVarying {
     @builtin(position) position: vec4<f32>,
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) @interpolate(flat) tile_range: vec4<f32>,
     @location(3) clip_distances: vec4<f32>,
+    // How many pixels of the tile a pixel of the screen spans; 1 for icons, whose tiles are always larger.
+    @location(4) @interpolate(flat) tile_shrunk: vec2<f32>,
 }
 
 @vertex
@@ -1395,18 +1409,49 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let sprite = load_mono_sprite(instance_id);
 
+    // A tile drawn under a pixel high or wide could fall between the middles of two pixels and not
+    // show. It gets a whole one, around its middle, and is as much paler.
+    let exact = sprite.bounds.size;
+    let size = max(exact, vec2<f32>(1.0));
+    let bounds = Bounds(sprite.bounds.origin + (exact - size) * 0.5, size);
+    let paler = (exact.x * exact.y) / (size.x * size.y);
+
     var out = MonoSpriteVarying();
-    out.position = to_device_position_transformed(unit_vertex, sprite.bounds, sprite.transformation);
+    out.position = to_device_position_transformed(unit_vertex, bounds, sprite.transformation);
 
     out.tile_position = to_tile_position(unit_vertex, sprite.tile);
-    out.color = hsla_to_rgba(sprite.color);
-    out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
+    out.tile_range = tile_sample_range(sprite.tile);
+    out.tile_shrunk = select(vec2<f32>(1.0), vec2<f32>(sprite.tile.bounds.size) / size, sprite.animation == LETTER);
+    out.color = hsla_to_rgba(sprite.color) * vec4<f32>(1.0, 1.0, 1.0, paler);
+    out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, bounds, sprite.content_mask, sprite.transformation);
     return out;
+}
+
+fn tile_shade(position: vec2<f32>, range: vec4<f32>) -> vec3<f32> {
+    return textureSampleLevel(t_sprite, s_sprite, clamp(position, range.xy, range.zw), 0.0).rgb;
+}
+
+// What a pixel shows of a tile that is drawn smaller than it is: the mean of the up to two by two
+// of the tile's pixels that are there. A single sample goes past the dots of a colon.
+fn sprite_shade(input: MonoSpriteVarying) -> vec3<f32> {
+    let shrunk = input.tile_shrunk;
+    if (all(shrunk <= vec2<f32>(1.0))) {
+        return tile_shade(input.tile_position, input.tile_range);
+    }
+    let atlas_size = vec2<f32>(textureDimensions(t_sprite, 0));
+    let inset = max(shrunk - 1.0, vec2<f32>(0.0)) * 0.5 / atlas_size;
+    let first = input.tile_range.xy + inset;
+    let last = max(first, input.tile_range.zw - inset);
+    let middle = clamp(input.tile_position, first, last);
+    return 0.25 * (tile_shade(middle + inset, input.tile_range)
+        + tile_shade(middle - inset, input.tile_range)
+        + tile_shade(middle + vec2<f32>(inset.x, -inset.y), input.tile_range)
+        + tile_shade(middle + vec2<f32>(-inset.x, inset.y), input.tile_range));
 }
 
 @fragment
 fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
-    let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
+    let sample = sprite_shade(input).r;
     let alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
 
     // Alpha clip after using the derivatives.
@@ -1436,6 +1481,7 @@ struct PolySpriteVarying {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) sprite_id: u32,
     @location(2) @interpolate(flat) opacity: f32,
+    @location(3) @interpolate(flat) tile_range: vec4<f32>,
 }
 
 @vertex
@@ -1450,12 +1496,13 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let simple = !has_rounded_corners(sprite.corner_radii) && sprite.grayscale == 0u;
     out.sprite_id = instance_id | select(0u, SIMPLE_PRIMITIVE_FLAG, simple);
     out.opacity = sprite.opacity;
+    out.tile_range = tile_sample_range(sprite.tile);
     return out;
 }
 
 @fragment
 fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
-    var color = textureSample(t_sprite, s_sprite, input.tile_position);
+    var color = textureSample(t_sprite, s_sprite, clamp(input.tile_position, input.tile_range.xy, input.tile_range.zw));
     if ((input.sprite_id & SIMPLE_PRIMITIVE_FLAG) != 0u) {
         return blend_color(color, input.opacity);
     }
