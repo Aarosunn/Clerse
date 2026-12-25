@@ -193,12 +193,12 @@ impl Translator {
         self.own_turn_begun() || self.owed.iter().any(|o| o.report_due() && !o.seen)
     }
 
-    pub(crate) fn waits_for_report(&self) -> bool {
-        matches!(self.turn, Turn::Idle) && self.report_comes()
+    pub(crate) fn waits_for_own_turn(&self) -> bool {
+        matches!(self.turn, Turn::Idle) && self.own_turn_due()
     }
 
-    pub(crate) fn report_is_late(&mut self) {
-        self.owed.iter_mut().for_each(|o| o.seen |= o.agent);
+    pub(crate) fn own_turn_is_late(&mut self) {
+        self.owed.iter_mut().for_each(|o| o.seen = true);
     }
 
     pub(crate) fn stopped(&mut self, interrupted: bool) {

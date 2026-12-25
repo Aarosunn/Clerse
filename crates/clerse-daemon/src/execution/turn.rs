@@ -11,7 +11,7 @@ use crate::features::attachments::check_attachments;
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{changed, folder, reports, views};
+use crate::features::{changed, chat, folder, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
@@ -488,9 +488,7 @@ impl Turn {
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);
             }
-            if self.app.store.is_hidden(self.node.id).unwrap_or(true) {
-                self.app.live.end_resting(|tip| tip == self.node.id);
-            }
+            self.end_if_put_away();
         } else {
             for line in session.end_left().await {
                 let tools = self.node.content.tools.iter().chain(self.agents.tools());
@@ -498,6 +496,7 @@ impl Turn {
             }
             if session.leaves() {
                 self.park(session, None);
+                self.end_if_put_away();
             } else {
                 let mut live = self.live(session);
                 if !stopped {
@@ -512,6 +511,12 @@ impl Turn {
             }
         }
         self.settling = None;
+    }
+
+    fn end_if_put_away(&self) {
+        if chat::is_put_away(&self.app, self.node.id) != Some(false) {
+            self.app.live.end_resting(|tip| tip == self.node.id);
+        }
     }
 
     fn held_back(&mut self, end: TurnEnd, session: &AnySession) -> Option<TurnEnd> {
