@@ -15,21 +15,30 @@ const CLI_TAGS: &[&str] = &[
     "bash-exit-code",
     "bash-stderr",
     "bash-stdout",
-    "channel",
+    "browser_instruction",
     "cross-session-message",
+    "fork-boilerplate",
     "ide_opened_file",
     "ide_selection",
     "local-command-caveat",
     "local-command-stderr",
     "local-command-stdout",
+    "mcp-polling-update",
     "mcp-resource-update",
     "relay",
+    "remote-review",
     "system-note",
     "system-reminder",
     "task-notification",
     "teammate-message",
     "user-prompt-submit-hook",
     "wake",
+];
+
+const CLI_TAGS_WITH_ATTRIBUTE: &[&str] = &[
+    "<browser tabGroupId=\"",
+    "<channel source=\"",
+    "<terminal name=\"",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,7 +267,10 @@ fn typed_message(content: &Value) -> Option<Typed<'_>> {
 
 fn typed_text(text: &str) -> Option<Typed<'_>> {
     let text = text.trim();
-    if text.is_empty() || text.starts_with("[Request interrupted by user") {
+    if text.is_empty()
+        || text.starts_with("[Request interrupted by user")
+        || (CLI_TAGS_WITH_ATTRIBUTE.iter()).any(|opening| text.starts_with(opening))
+    {
         return None;
     }
     match leading_tag(text) {
