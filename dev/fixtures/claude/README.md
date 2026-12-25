@@ -92,19 +92,6 @@ lines are kept as they are. Rules:
 
 Cost is the CLI's own `total_cost_usd` (cumulative per session) from the file's `result` lines.
 
-### CLI 2.1.358 (2026-12-25, Haiku)
-
-Made by `real_capture_resume_in_place` (`Direct`, four sequential processes in one scratch project,
-each ended before the next started): `--resume <id>` without `--fork-session` and without
-`--resume-session-at`.
-
-| fixture | cost | shows |
-|---|---|---|
-| `resume_in_place_1` | 0.004436 | Clerse args (`auto`) + `--name "First name"`: creates `<id>.jsonl`, remembers PINEAPPLE, writes `custom-title` (`customTitle`) and `agent-name` (`agentName`) rows |
-| `resume_in_place_2` | 0.004674 (0.000238 its turn) | Clerse args + `--resume <id> --name "br-First name"`: same `session_id`, appends to `<id>.jsonl` with `parentUuid` = step 1's last uuid, updates name rows to `br-First name`, remembers BANANA |
-| `resume_in_place_3` | 0.006051 (0.001377 its turn) | minimal args (`-p`, stream-json, `--verbose`, `--model haiku`, `--resume <id>`): same `session_id`, appends to `<id>.jsonl` chained to step 2's last uuid, recalls PINEAPPLE and BANANA, remembers CHERRY, keeps `br-First name` |
-| `resume_in_place_4` | 0.006415 (0.000364 its turn) | Clerse args + `--resume <id>`: same `session_id`, appends to `<id>.jsonl` chained to step 3's last uuid, recalls PINEAPPLE, BANANA and CHERRY |
-
 ### CLI 2.1.356 (2026-12-23, Haiku)
 
 Recorded by a probe of the v0.2.0 run with the daemon's flags (`--permission-mode auto`), five messages in

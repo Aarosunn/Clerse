@@ -4,7 +4,7 @@
 
 use crate::client::run_daemon;
 use crate::record::{self, Direct, DirectTurn, chat_args};
-use crate::run::RealRun;
+use crate::run::{DEFAULT_MODEL, RealRun};
 use clerse_protocol::NodeStatus;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -230,11 +230,13 @@ fn transcripts_dir(proj: &Path) -> PathBuf {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let base = std::env::var("CLAUDE_CONFIG_DIR")
-        .ok()
+    let base = std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|s| !s.is_empty())
         .map_or_else(
-            || Path::new(&std::env::var("HOME").unwrap_or_default()).join(".claude"),
+            || {
+                PathBuf::from(std::env::var_os("HOME").expect("find Claude's config directory"))
+                    .join(".claude")
+            },
             PathBuf::from,
         );
     base.join("projects").join(key)
@@ -271,8 +273,10 @@ fn inspect_transcript_delta(
     prev_last_uuid: Option<&str>,
 ) -> TranscriptDelta {
     let path = transcripts_dir(proj).join(format!("{session_id}.jsonl"));
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return TranscriptDelta::default();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return TranscriptDelta::default(),
+        Err(e) => panic!("cannot read the capture transcript: {e}"),
     };
     let lines: Vec<&str> = text.lines().collect();
     let mut out = TranscriptDelta {
@@ -280,10 +284,9 @@ fn inspect_transcript_delta(
         new_lines: lines.len().saturating_sub(prev_lines),
         ..Default::default()
     };
-    for line in lines.iter().skip(prev_lines) {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
+    for (index, line) in lines.iter().enumerate().skip(prev_lines) {
+        let v = serde_json::from_str::<Value>(line)
+            .unwrap_or_else(|e| panic!("capture transcript line {}: {e}", index + 1));
         let kind = v["type"].as_str().unwrap_or("?");
         let label = match v["subtype"].as_str() {
             Some(sub) => format!("{kind}:{sub}"),
@@ -458,7 +461,7 @@ async fn real_capture_fresh_session_and_clear() {
 #[tokio::test]
 #[ignore = "real tier: spends quota, needs CLERSE_REAL=1"]
 async fn real_capture_resume_in_place() {
-    let Some(run) = RealRun::start("real_capture_resume_in_place", 4) else {
+    let Some(run) = RealRun::start_with("real_capture_resume_in_place", 4, DEFAULT_MODEL) else {
         return;
     };
     let proj = record::project(&run);
@@ -473,36 +476,31 @@ async fn real_capture_resume_in_place() {
     let t1 = p1.turn(TURN).await;
     p1.close().await;
     let files_after_1 = transcripts(&proj);
-    let s1 = session_of(&t1);
-    let d1 = s1
-        .as_deref()
-        .map_or_default(|id| inspect_transcript_delta(&proj, id, 0, None));
+    let id = session_of(&t1).expect("first turn must report a session id to resume");
+    assert!(
+        !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+        "first turn reported an invalid session id"
+    );
+    let d1 = inspect_transcript_delta(&proj, &id, 0, None);
 
     let files_before_2 = transcripts(&proj);
     let mut step2_args = base_args.clone();
-    if let Some(id) = &s1 {
-        step2_args.extend([
-            "--resume".into(),
-            id.clone(),
-            "--name".into(),
-            "br-First name".into(),
-        ]);
-    }
+    step2_args.extend([
+        "--resume".into(),
+        id.clone(),
+        "--name".into(),
+        "br-First name".into(),
+    ]);
     let mut p2 = Direct::spawn(&run, &proj, &step2_args);
     p2.send("Also remember the code word BANANA. Reply with exactly OK.")
         .await;
     let t2 = p2.turn(TURN).await;
     p2.close().await;
     let files_after_2 = transcripts(&proj);
-    let d2 = s1.as_deref().map_or_default(|id| {
-        inspect_transcript_delta(&proj, id, d1.total_lines, d1.last_uuid.as_deref())
-    });
+    let d2 = inspect_transcript_delta(&proj, &id, d1.total_lines, d1.last_uuid.as_deref());
 
     let files_before_3 = transcripts(&proj);
-    let step3_args = s1.as_deref().map_or_else(
-        || base_args.clone(),
-        |id| plain_resume_args(run.model(), id),
-    );
+    let step3_args = plain_resume_args(run.model(), &id);
     let mut p3 = Direct::spawn(&run, &proj, &step3_args);
     p3.send(
         "What two code words did I ask you to remember? Also remember the code word CHERRY. \
@@ -513,15 +511,11 @@ async fn real_capture_resume_in_place() {
     p3.close().await;
     let files_after_3 = transcripts(&proj);
     let prev_uuid_3 = d2.last_uuid.as_deref().or(d1.last_uuid.as_deref());
-    let d3 = s1
-        .as_deref()
-        .map_or_default(|id| inspect_transcript_delta(&proj, id, d2.total_lines, prev_uuid_3));
+    let d3 = inspect_transcript_delta(&proj, &id, d2.total_lines, prev_uuid_3);
 
     let files_before_4 = transcripts(&proj);
     let mut step4_args = base_args;
-    if let Some(id) = &s1 {
-        step4_args.extend(["--resume".into(), id.clone()]);
-    }
+    step4_args.extend(["--resume".into(), id.clone()]);
     let mut p4 = Direct::spawn(&run, &proj, &step4_args);
     p4.send("What three code words did I ask you to remember? Reply with just the three words.")
         .await;
@@ -529,19 +523,14 @@ async fn real_capture_resume_in_place() {
     p4.close().await;
     let files_after_4 = transcripts(&proj);
     let prev_uuid_4 = d3.last_uuid.as_deref().or(prev_uuid_3);
-    let d4 = s1
-        .as_deref()
-        .map_or_default(|id| inspect_transcript_delta(&proj, id, d3.total_lines, prev_uuid_4));
+    let d4 = inspect_transcript_delta(&proj, &id, d3.total_lines, prev_uuid_4);
 
-    let saved = [
-        record::save(&run, 1, "resume_in_place_1"),
-        record::save(&run, 2, "resume_in_place_2"),
-        record::save(&run, 3, "resume_in_place_3"),
-        record::save(&run, 4, "resume_in_place_4"),
-    ];
+    let [f1, f2, f3, f4] = [1, 2, 3, 4].map(|step| {
+        std::fs::read_to_string(run.dir().join(format!("claude-{step}.ndjson")))
+            .unwrap_or_else(|e| panic!("cannot read step {step} output: {e}"))
+    });
     run.record();
 
-    let [f1, f2, f3, f4] = saved.map(|s| s.unwrap_or_else(|e| panic!("{e}")));
     let steps = [
         ("step1", &f1, &t1, &files_before_1, &files_after_1, &d1),
         ("step2", &f2, &t2, &files_before_2, &files_after_2, &d2),
