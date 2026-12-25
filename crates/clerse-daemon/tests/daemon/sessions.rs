@@ -1,5 +1,6 @@
 use crate::harness::{
-    Client, Env, command_gone, give_command, last_stdin, setting, sid_of, spawns, wire_code,
+    Client, Env, command_gone, give_command, init_line, last_stdin, setting, sid_of, spawns,
+    tool_use_line, wire_code,
 };
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
@@ -77,13 +78,12 @@ async fn an_idle_process_is_killed_after_the_idle_timeout() {
     setting(&mut c, "live_idle_secs", json!(1)).await;
     let a1 = c.turn(root, "one").await;
     let first = fake_pids(&env)[0];
-    let killed = async {
-        while !is_dead(first) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    let killed = tokio::time::timeout(Duration::from_secs(10), killed).await;
-    killed.expect("the idle process is killed");
+    until(
+        Duration::from_secs(10),
+        "the idle process is killed",
+        || is_dead(first),
+    )
+    .await;
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
     assert!(env.argv(1).contains("--resume "));
@@ -100,13 +100,12 @@ async fn the_process_of_a_deleted_branch_ends_and_after_an_undo_the_next_message
     let [chats, branchs] = fake_pids(&env)[..] else {
         panic!("log:\n{}", env.log())
     };
-    let ended = async {
-        while !is_dead(branchs) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    let ended = tokio::time::timeout(Duration::from_secs(10), ended).await;
-    ended.expect("the process of the branch ends");
+    until(
+        Duration::from_secs(10),
+        "the process of the branch ends",
+        || is_dead(branchs),
+    )
+    .await;
     assert!(!is_dead(chats));
 
     c.call("node.restore", json!({"node_id": branch})).await;
@@ -165,16 +164,12 @@ async fn an_idle_process_that_uses_more_than_the_budget_ends() {
     c.turn(root, "one").await;
     let process = fake_pids(&env)[0];
     let within = Duration::from_secs(10);
-    let wait = async |what: &dyn Fn() -> bool| {
-        while !what() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    (tokio::time::timeout(within, wait(&|| ready.exists())).await).expect("it holds its memory");
+    until(within, "it holds its memory", || ready.exists()).await;
+    c.parked().await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!is_dead(process), "4 GB are enough");
     setting(&mut c, "live_memory_mb", json!(2)).await;
-    (tokio::time::timeout(within, wait(&|| is_dead(process))).await).expect("it ends");
+    until(within, "it ends", || is_dead(process)).await;
 }
 
 #[tokio::test]
@@ -227,12 +222,12 @@ async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alon
     let node = |nodes: Vec<Node>| nodes.into_iter().find(|n| n.id == a1).unwrap();
     let before = node(c.nodes(pid).await);
     assert_eq!(before.status, NodeStatus::Done);
-    let interrupted = tokio::time::timeout(Duration::from_secs(10), async {
-        while !env.log().contains(r#""subtype":"interrupt""#) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
-    interrupted.await.expect("the CLI's turn is interrupted");
+    until(
+        Duration::from_secs(10),
+        "the CLI's turn is interrupted",
+        || env.log().contains(r#""subtype":"interrupt""#),
+    )
+    .await;
 
     let mut after = node(c.nodes(pid).await);
     after.content.cost_usd = before.content.cost_usd;
@@ -244,6 +239,12 @@ async fn a_turn_the_cli_starts_before_it_is_parked_leaves_the_finished_node_alon
     assert_eq!(inbox["pending"], json!([]), "no card for nobody's ask");
     c.turn(a1, "second").await;
     assert_eq!(spawns(&env), 1, "the process goes on: {}", env.log());
+}
+
+pub(crate) async fn until(limit: Duration, what: &str, ready: impl Fn() -> bool) {
+    tokio::time::timeout(limit, crate::spawned::until(what, ready))
+        .await
+        .expect(what);
 }
 
 pub(crate) fn fake_pids(env: &Env) -> Vec<u32> {
@@ -270,7 +271,13 @@ async fn a_parked_process_that_died_is_replaced_by_a_fork_at_the_saved_cut() {
         .status()
         .unwrap();
     assert!(st.success());
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let process = std::path::Path::new("/proc").join(victim.to_string());
+    until(
+        Duration::from_secs(10),
+        "the killed process is reaped",
+        || !process.exists(),
+    )
+    .await;
     let a2 = c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
     assert!(
@@ -321,6 +328,18 @@ async fn a_continued_process_still_asks_through_the_permission_bridge() {
     assert_eq!(outcome, PermissionOutcome::Denied);
 }
 
+async fn held_turn(extra: &str) -> Env {
+    let later = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../dev/fixtures/claude/allow.ndjson"
+    );
+    let options = format!(
+        "{} FAKE_CLAUDE_LATER_FIXTURE='{later}' {extra}",
+        crate::spawned::HOLD
+    );
+    crate::spawned::chat(&[init_line(), tool_use_line("tool")], &options).await
+}
+
 async fn stopped(c: &mut Client, pid: i64, id: i64) -> Node {
     c.call("turn.cancel", json!({"node_id": id})).await;
     let ev = c.finished(id).await;
@@ -337,7 +356,7 @@ async fn stopped(c: &mut Client, pid: i64, id: i64) -> Node {
 
 #[tokio::test]
 async fn a_stop_is_the_clis_own_interrupt() {
-    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='50'").await;
+    let env = held_turn("").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "one").await.unwrap();
@@ -361,22 +380,12 @@ async fn a_stop_is_the_clis_own_interrupt() {
 
 #[tokio::test]
 async fn a_cli_that_ignores_the_interrupt_is_killed() {
-    let extra = "FAKE_CLAUDE_DEAF=1 FAKE_CLAUDE_DELAY_MS='400'";
-    let env = Env::with_aside("allow", "aside_A", extra).await;
+    let env = held_turn("FAKE_CLAUDE_DEAF=1").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let started = c.start(root, "one").await.unwrap();
     let id = started["assistant_node"]["id"].as_i64().unwrap();
-    while c
-        .nodes(pid)
-        .await
-        .last()
-        .unwrap()
-        .claude_session_id
-        .is_none()
-    {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    c.wait_event(|e| matches!(e, Event::ToolUse { .. })).await;
     let node = stopped(&mut c, pid, id).await;
     assert_eq!(node.content.cost_usd, None, "nobody said what it cost");
     assert!(env.log().contains(r#""subtype":"interrupt""#));
@@ -409,11 +418,11 @@ async fn a_stop_with_an_open_request_gives_no_answer_and_keeps_the_process() {
 async fn a_process_that_is_killed_takes_its_commands_along() {
     for when in ["no reaction to Stop", "evicted", "idle", "shutdown"] {
         let deaf = when == "no reaction to Stop";
-        let extra = match deaf {
-            true => "FAKE_CLAUDE_DEAF=1 FAKE_CLAUDE_DELAY_MS=400",
-            false => "",
+        let mut env = if deaf {
+            held_turn("FAKE_CLAUDE_DEAF=1").await
+        } else {
+            Env::new("allow").await
         };
-        let mut env = Env::with_aside("allow", "aside_A", extra).await;
         let cli = env.dir.path().join("claude.sh");
         give_command(&cli);
         let mut c = env.client().await;
@@ -448,13 +457,12 @@ async fn shutdown_kills_a_parked_process() {
     let victim = fake_pids(&env)[0];
     assert!(!is_dead(victim));
     env.daemon.take().unwrap().shutdown().await;
-    for _ in 0..50 {
-        if is_dead(victim) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(40)).await;
-    }
-    panic!("pid {victim} survived the shutdown");
+    until(
+        Duration::from_secs(2),
+        &format!("pid {victim} survived the shutdown"),
+        || is_dead(victim),
+    )
+    .await;
 }
 
 #[tokio::test]
