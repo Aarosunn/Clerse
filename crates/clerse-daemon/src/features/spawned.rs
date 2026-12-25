@@ -649,6 +649,51 @@ mod tests {
         assert!(calls.take(&count).await.is_err(), "the reply is over");
     }
 
+    async fn taken_while(calls: &Calls, then: impl Future<Output = ()>) -> (Option<String>, u64) {
+        let count = json!({"task": "count"});
+        let since = Instant::now();
+        let take = async {
+            let made = calls.take(&count).await;
+            (made.ok().map(|made| made.call), since.elapsed().as_secs())
+        };
+        tokio::join!(take, then).0
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_waits_for_a_line_that_comes_late() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        let late = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            calls.made("a", &json!({"name": "n", "task": "count"}));
+        };
+        assert_eq!(taken_while(&calls, late).await, (Some("a".into()), 5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_whose_line_never_comes_is_refused_after_30_seconds() {
+        let calls = Calls::default();
+        calls.begin(7, &setup());
+        assert_eq!(taken_while(&calls, async {}).await, (None, 30));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_call_is_refused_when_its_reply_ends() {
+        for next_begins in [false, true] {
+            let calls = Calls::default();
+            calls.begin(7, &setup());
+            let ends = async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                calls.over();
+                if next_begins {
+                    calls.begin(8, &setup());
+                    calls.made("b", &json!({"name": "n", "task": "count"}));
+                }
+            };
+            assert_eq!(taken_while(&calls, ends).await, (None, 5), "{next_begins}");
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_call_starts_only_what_the_user_said_yes_to() {
         let calls = Calls::default();
