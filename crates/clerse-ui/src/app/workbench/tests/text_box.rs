@@ -513,6 +513,7 @@ fn picked_files_are_for_the_chat_that_asked(cx: &mut TestAppContext) {
             project: Some(1),
         };
         wb.update_in(cx, |t, w, cx| t.attach_for(to, &paths, images_only, w, cx));
+        draw(cx);
     };
     picked(cx, &["a.txt"], false);
     wb.update_in(cx, |t, w, cx| t.type_in(4, w, cx));
@@ -698,11 +699,14 @@ fn a_message_whose_file_cannot_be_read_stays_in_the_box(cx: &mut TestAppContext)
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = open_both(cx);
     enter_while_a_file_is_read(&wb, cx, dir.path().join("gone.txt"));
+    let more = [a_file(&dir, "b.txt")];
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&more, false, w, cx));
     draw(cx);
     assert_eq!(turns(&sent(&wb, cx)), []);
     assert_eq!(boxed(&wb, cx).1, "look");
+    assert_eq!(files_of(&wb, cx, 1), ["b.txt"]);
     let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert!(says.contains("gone.txt: "), "{says}");
+    assert!(says.contains("not sent: gone.txt: "), "{says}");
 }
 
 #[gpui::test]

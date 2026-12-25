@@ -1,12 +1,28 @@
 //! ADR 0004, "Who owns input": which line has the one text box, and how words get to the line they
 //! are for.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use super::*;
+use crate::chat::attach::PickedFile;
 use crate::chat::queue::Message;
 use crate::state::MODAL_GRACE_MS;
 use crate::state::coming::Coming;
+
+pub(crate) struct Reading {
+    to: Cell<BoxAt>,
+    files: RefCell<Option<Vec<PickedFile>>>,
+}
+
+pub(super) struct SendAfterReading {
+    to: BoxAt,
+    what: Asked,
+}
+
+enum Asked {
+    Send(String),
+    NotSent { why: String },
+}
 
 impl Workbench {
     pub(crate) fn type_in(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
@@ -77,19 +93,157 @@ impl Workbench {
         to.get()
     }
 
+    pub(crate) fn read_begins(&mut self, to: BoxAt) -> Rc<Reading> {
+        let reading = Rc::new(Reading {
+            to: Cell::new(to),
+            files: RefCell::new(None),
+        });
+        self.files_in_reading.push(reading.clone());
+        reading
+    }
+
+    pub(crate) fn read_ends(
+        &mut self,
+        reading: &Reading,
+        files: Vec<PickedFile>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        reading.files.replace(Some(files));
+        while let Some((to, files)) = self.next_read_in_picked_order() {
+            if let Err(why) = self.attach_read(to, files, window, cx) {
+                self.do_not_send(to, &why);
+            }
+        }
+        let asked = std::mem::take(&mut self.sends_after_reading).into_iter();
+        let (wait, ready): (Vec<_>, Vec<_>) = asked.partition(|s| self.reads_files_for(s.to));
+        self.sends_after_reading = wait;
+        for asked in ready {
+            self.send_asked(asked, cx);
+        }
+    }
+
+    fn next_read_in_picked_order(&mut self) -> Option<(BoxAt, Vec<PickedFile>)> {
+        let all = &self.files_in_reading;
+        let first_of_its_box = |i: usize| !all[..i].iter().any(|r| r.to.get() == all[i].to.get());
+        let next = (0..all.len()).find(|&i| all[i].files.borrow().is_some() && first_of_its_box(i));
+        let read = self.files_in_reading.remove(next?);
+        Some((read.to.get(), read.files.take()?))
+    }
+
+    pub(super) fn reads_files_for(&self, to: BoxAt) -> bool {
+        self.files_in_reading.iter().any(|r| r.to.get() == to)
+    }
+
+    pub(super) fn send_after_reading(&mut self, text: String, cx: &mut Context<Self>) {
+        let to = self.box_now();
+        self.input.update(cx, |i, cx| {
+            i.fill(text.clone());
+            cx.notify();
+        });
+        self.sends_after_reading.retain(|s| s.to != to);
+        let what = Asked::Send(text);
+        self.sends_after_reading.push(SendAfterReading { to, what });
+        if let Some(l) = self.live_mut() {
+            l.model.status = "the message is sent when its files are read".into();
+        }
+        self.redraw_queue(cx);
+    }
+
+    fn do_not_send(&mut self, to: BoxAt, why: &str) {
+        for s in self.sends_after_reading.iter_mut().filter(|s| s.to == to) {
+            s.what = Asked::NotSent { why: why.into() };
+        }
+    }
+
+    fn send_asked(&mut self, asked: SendAfterReading, cx: &mut Context<Self>) {
+        let to = asked.to;
+        let in_box = to == self.box_now();
+        let why = match asked.what {
+            Asked::NotSent { why } => why,
+            Asked::Send(text) if in_box && self.input.read(cx).text() == text => {
+                return (self.input).update(cx, crate::chat::note_editor::NoteEditor::submit_now);
+            }
+            Asked::Send(text) if !in_box && self.send_draft(to, &text) => {
+                self.redraw_queue(cx);
+                return self.keep_now(cx);
+            }
+            Asked::Send(_) => "the message was changed or left while its files were read".into(),
+        };
+        if let Some(l) = self.live_mut() {
+            l.model.notice(format!("not sent: {why}"));
+        }
+        self.redraw_queue(cx);
+    }
+
+    fn send_draft(&mut self, from: BoxAt, text: &str) -> bool {
+        let win = from.line.filter(|_| from.project == self.workspace);
+        let win = win.filter(|w| self.drafts.get(w).is_some_and(|d| d.text == text));
+        let Some((win, project)) = win.zip(from.project) else {
+            return false;
+        };
+        let waits = self.next_waits_for(win);
+        let tip = self.live_ref().and_then(|l| {
+            let tip = l.model.own_line(win as NodeId)?.tip;
+            let open = l.model.takes_a_message(tip) && !l.model.is_off_canvas(tip);
+            open.then_some(tip)
+        });
+        if let Some(waits) = waits
+            && let Some(message) = self.drafts.remove(&win)
+        {
+            self.queue.hold_until(win, project, waits, message);
+            return true;
+        }
+        if let Some(tip) = tip
+            && let Some(message) = self.drafts.remove(&win)
+        {
+            self.send_to(win, tip, message);
+            return true;
+        }
+        false
+    }
+
+    fn send_to(&mut self, win: WinId, tip: NodeId, message: Message) {
+        let options = self.controls.options(win);
+        let Some(l) = self.live_mut() else { return };
+        l.model.turn_options = options;
+        let text = message.text.clone();
+        let calls = l.model.submit_to(tip, message);
+        l.send_all(calls);
+        let chat = crate::btw::root_of(&l.model, tip) as WinId;
+        self.history.entry(chat).or_default().push(text);
+        self.controls.sent(win);
+    }
+
+    pub(super) fn words_go_to_another_chat(
+        &mut self,
+        line: WinId,
+        project: Option<clerse_protocol::ProjectId>,
+        now: BoxAt,
+    ) {
+        let was = BoxAt {
+            line: Some(line),
+            project,
+        };
+        self.do_not_send(was, "the message was left while its files were read");
+        self.box_becomes(line, project, now);
+    }
+
     pub(super) fn box_becomes(
-        &self,
+        &mut self,
         line: WinId,
         project: Option<clerse_protocol::ProjectId>,
         now: BoxAt,
     ) {
         let line = Some(line);
-        for p in self
-            .open_file_pickers
-            .iter()
-            .filter(|p| p.get() == BoxAt { line, project })
-        {
-            p.set(now);
+        let was = BoxAt { line, project };
+        for s in self.sends_after_reading.iter_mut().filter(|s| s.to == was) {
+            s.to = now;
+        }
+        let picking = self.open_file_pickers.iter().map(|p| &**p);
+        let reading = self.files_in_reading.iter().map(|r| &r.to);
+        for ticket in picking.chain(reading).filter(|t| t.get() == was) {
+            ticket.set(now);
         }
     }
 
@@ -129,20 +283,13 @@ impl Workbench {
         if message.is_empty() {
             return;
         }
-        let options = self.controls.options(win);
-        let Some(l) = self.live_mut() else { return };
+        let Some(l) = self.live_ref() else { return };
         let runs = (l.model.index_of(tip)).map(|i| &l.model.nodes[i]);
         let runs = runs.filter(|n| n.status == clerse_protocol::NodeStatus::Streaming);
         if let Some(project) = runs.map(|n| n.project_id) {
             self.queue.hold(win, project, tip, message);
         } else {
-            l.model.turn_options = options;
-            let text = message.text.clone();
-            let calls = l.model.submit_to(tip, message);
-            l.send_all(calls);
-            let chat = crate::btw::root_of(&l.model, node) as WinId;
-            self.history.entry(chat).or_default().push(text);
-            self.controls.sent(win);
+            self.send_to(win, tip, message);
         }
         self.keep_now(cx);
         cx.notify();
@@ -154,7 +301,7 @@ impl Workbench {
             line: Some(home),
             project: c.project,
         };
-        self.box_becomes(c.line, c.project, now);
+        self.words_go_to_another_chat(c.line, c.project, now);
         let typing = self.composer_win == Some(c.line);
         let caret = self.input.read(cx).caret();
         let mut words = self.take_words(&c, Some(home), cx);

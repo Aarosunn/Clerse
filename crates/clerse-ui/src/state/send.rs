@@ -16,21 +16,13 @@ impl Model {
         }
     }
 
-    fn add_chip(&mut self, a: AttachmentInput) -> Result<(), String> {
+    pub(crate) fn add_chip(&mut self, a: AttachmentInput) -> Result<(), String> {
         let name = a.name.clone();
         match crate::chat::attach::push(&mut self.attachments, a)? {
             true => self.status.clear(),
             false => self.status = format!("{name} is already attached"),
         }
         Ok(())
-    }
-
-    pub fn attach_path(&mut self, path: &std::path::Path, images_only: bool) -> Result<(), String> {
-        if images_only && !crate::chat::attach::is_image(path) {
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            return Err(format!("{}: not an image", name.to_string_lossy()));
-        }
-        self.add_chip(crate::chat::attach::read_file(path)?)
     }
 
     pub fn remove_attachment(&mut self, i: usize) {
@@ -143,8 +135,12 @@ impl Model {
 
     pub(super) fn send_target(&self, id: NodeId) -> Option<NodeId> {
         let tip = self.line_of(id)?.tip;
-        let node = &self.nodes[self.index_of(tip)?];
-        (node.role == Role::Assistant || node.status == NodeStatus::Draft).then_some(tip)
+        self.takes_a_message(tip).then_some(tip)
+    }
+
+    pub(crate) fn takes_a_message(&self, tip: NodeId) -> bool {
+        (self.message(tip))
+            .is_some_and(|n| n.role == Role::Assistant || n.status == NodeStatus::Draft)
     }
 
     pub(crate) fn waits_for(&self, at: NodeId) -> Option<(NodeId, Until)> {

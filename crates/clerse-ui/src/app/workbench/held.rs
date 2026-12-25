@@ -22,7 +22,7 @@ impl Workbench {
             .max()
     }
 
-    fn next_waits_for(&self, win: WinId) -> Option<(NodeId, Until)> {
+    pub(super) fn next_waits_for(&self, win: WinId) -> Option<(NodeId, Until)> {
         let queued = || self.queue.waits(win);
         let unheard = || self.live_ref()?.model.waits_for(win as NodeId);
         (self.running_reply(win).map(|node| (node, Until::ReplyEnds)))
@@ -228,6 +228,9 @@ impl Workbench {
         let resending = self
             .live_ref()
             .is_some_and(|l| l.model.resend.is_some() || l.model.desc_armed.is_some());
+        if !resending && !text.trim().is_empty() && self.reads_files_for(self.box_now()) {
+            return self.send_after_reading(text, cx);
+        }
         if !resending
             && let Some(win) = self.composer_win
             && let Some(waits) = self.next_waits_for(win)

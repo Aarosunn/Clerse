@@ -244,7 +244,7 @@ impl Workbench {
         }
         if to.is_some_and(|win| win != EMPTY_WIN) {
             let (project, line) = (self.workspace, to);
-            self.box_becomes(EMPTY_WIN, project, BoxAt { line, project });
+            self.words_go_to_another_chat(EMPTY_WIN, project, BoxAt { line, project });
         }
         if let Some(h) = self.history.get_mut(&self.history_key()) {
             h.reset();
