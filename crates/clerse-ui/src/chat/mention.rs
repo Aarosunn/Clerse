@@ -14,7 +14,7 @@ pub fn query(text: &str, caret: usize) -> Option<(usize, &str)> {
 }
 
 pub fn matched(path: &str, q: &str) -> Range<usize> {
-    match path.to_ascii_lowercase().find(&q.to_ascii_lowercase()) {
+    match path.to_ascii_lowercase().rfind(&q.to_ascii_lowercase()) {
         Some(at) if !q.is_empty() => at..at + q.len(),
         _ => 0..0,
     }
