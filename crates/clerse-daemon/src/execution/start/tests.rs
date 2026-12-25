@@ -362,6 +362,35 @@ async fn a_message_that_gets_no_reply_is_not_stored() {
 }
 
 #[tokio::test]
+async fn a_message_that_is_not_stored_leaves_no_attachment_behind() {
+    let (_dir, app, [_, reply, _, answer]) = chat();
+    let project = app.store.get_node(reply).unwrap().unwrap().project_id;
+    let draft = (app.store).insert_draft(
+        None,
+        project,
+        Some(reply),
+        Default::default(),
+        Some(PermissionMode::Auto),
+    );
+    let draft = draft.unwrap();
+    app.store.refuse_replies();
+    for node_id in [answer, draft.id] {
+        let file = AttachmentInput {
+            kind: clerse_protocol::AttachmentKind::File,
+            name: "a.txt".into(),
+            media_type: None,
+            data: "what it says".into(),
+        };
+        let asked = Request {
+            attachments: vec![(file, 12)],
+            ..send_from(node_id)
+        };
+        assert!(begin_turn(&app, asked).is_err());
+        assert!(app.store.get_attachment(1).unwrap().is_none());
+    }
+}
+
+#[tokio::test]
 async fn a_message_that_is_not_stored_leaves_the_plan_note_for_the_next() {
     let (_dir, app, [.., answer]) = chat();
     (app.store)
