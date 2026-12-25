@@ -1606,7 +1606,7 @@
           </ul></section>
           <section><h3>Edits and plans</h3><ul>
             <li><kbd>demo edit</kbd> &middot; <kbd>demo edit ask</kbd> &middot; <kbd>demo edit fail</kbd>: diffs; <kbd>[</kbd> <kbd>]</kbd> jump hunks.</li>
-            <li>A note or an <kbd>.md</kbd> file in a View is shown rendered; double-click the text to edit it there, <kbd>Esc</kbd> shows it rendered again. It is saved as you type. <kbd>demo live</kbd>: Claude changes a plan that is open; <kbd>demo table</kbd>: a table in a reply and in a note.</li>
+            <li>A note or an <kbd>.md</kbd> file in a View is shown rendered; double-click the text to edit it there, <kbd>Esc</kbd> shows it rendered again. It is saved as you type. <kbd>demo live</kbd>: click the plan's line to open it, then watch Claude change it. <kbd>demo table</kbd>: a table in a reply (<kbd>Ctrl</kbd> + drag it out) and in a file (click its line). No demo opens a View by itself.</li>
             <li><kbd>demo plan</kbd>: task list at top right; pin copies it to a View.</li>
             <li><kbd>demo question</kbd> (a number, or Other for your own words) &middot; <kbd>demo question several</kbd> (tick, then <kbd>Enter</kbd>). They wait for you; Settings, Permissions can change that.</li>
             <li><kbd>demo error</kbd> &middot; <kbd>demo error limit</kbd> &middot; <kbd>demo error login</kbd> &middot; <kbd>demo status</kbd>.</li>
@@ -2597,7 +2597,7 @@
   };
   $("side-hist").addEventListener("click", () => { if (sideQ.dataset.hv) { hMode(false); (sIn.hidden ? sBody : sIn).focus?.(); } else hMode(true); });
 
-  /* "demo table": the reply's table, and the one in its note */
+  /* "demo table": the reply's table, and the one in docs/tool-timeouts.md */
   const DEMO_TABLE = ["| Tool | Default | Calls | What to know |", "|:-----|--------:|------:|:-------------|",
     "| `Bash` | 30 s | 1,204 | **The slowest one.** Builds and long tests often need more, so Claude can ask for up to 10 minutes; past that the command goes on in the background |",
     "| `Edit` | 120 s | 842 | Waits for you, not for the disk |", "| `Write` | 120 s | 97 | Same as `Edit` |", "| `WebFetch` | 45 s | 63 | See [the settings page](https://code.claude.com/docs/en/settings) |",
@@ -2615,6 +2615,7 @@
     "crates/clerse-daemon/src/store.rs": ["use rusqlite::{params, Connection};", "", "/// One message in the DAG. `parent_id` is None only for a thread's first message.", "pub struct Message {", "    pub id: i64,", "    pub parent_id: Option<i64>,", "    pub role: Role,", "    pub created_ms: i64,", "}", "", "impl Store {", "    pub fn children(&self, id: i64) -> Result<Vec<Message>> {", "        let mut q = self.db.prepare(\"SELECT * FROM messages WHERE parent_id = ?1\")?;", "        q.query_map(params![id], Message::from_row)?.collect()", "    }", "}"],
     "crates/clerse-protocol/src/lib.rs": ["//! Every IPC message. No I/O here.", "", "#[derive(Serialize, Deserialize)]", "pub struct Branch {", "    pub from: i64,     // the reply the new branch grows from", "    pub prompt: String,", "}", "", "pub fn preorder(nodes: &[Node]) -> Vec<i64> { /* ... */ }"],
     "docs/spec/SPEC.md": ["## 5. The conversation DAG", "", "Every message has at most one parent. A branch is a second", "child of the same reply; nothing is copied.", "", "Our SQLite DAG is the source of truth. Claude's JSONL", "transcripts are a disposable resume cache."],
+    "docs/tool-timeouts.md": ["## Timeouts by tool", "", ...DEMO_TABLE.split("\n"), "", "### Before the next release", "", "- [x] Agree on the defaults", "- [ ] Try a **slow** build with `Bash`", "- [ ] Say in the docs what happens after 10 minutes"],
     "docs/plans/timeouts.md": ["# Permission timeouts", "", "A request that nobody answers is **denied**, not left waiting. The limit is a setting, `timeout_secs`, from 5 to 600.", "", "## Steps", "", "- [x] Read how a pending request waits", "- [ ] Add the setting, clamped on load", "- [ ] Deny the request when the timer fires", "- [ ] Run the checks", "", "## Open", "", "- Should Bash get a shorter limit than Edit?", "- A late click on Allow: *ignored*, or said in the chat?"],
     /* what the sample subagents read */
     "crates/clerse-daemon/src/control/permissions.rs": ["use std::time::Duration;", "use tokio::time::timeout;", "", "const MIN: Duration = Duration::from_secs(5);", "const MAX: Duration = Duration::from_secs(600);", "", "impl Bridge {", "    /// Waits for your answer; no answer in time counts as a deny.", "    pub async fn wait(&self, req: Request, set: &PermissionSettings) -> Answer {", "        let rx = self.pending.insert(req.id);", "        let answer = timeout(set.timeout(), rx);", "        let limit = set.timeout().clamp(MIN, MAX);", "        match answer.await {", "            Ok(Ok(a)) => a,", "            _ => self.on_timeout(req.id, limit),", "        }", "    }", "", "    fn on_timeout(&self, id: RequestId, after: Duration) -> Answer {", "        self.log.expired(id, after);", "        self.deny(id)   // deny() logs the request too", "    }", "}"],
@@ -4583,23 +4584,22 @@
       plan.items = plan.items.filter(it => !gone.includes(it)); planRender();
       await sayLine(`Turns out ${gone.length > 1 ? "those aren't" : "that isn't"} needed, so I've dropped ${gone.length > 1 ? "them" : "it"} from the plan.`); planNote(`dropped ${gone.length} step${gone.length > 1 ? "s" : ""}`);
     },
-    live: async () => {   /* Claude works on a file that is open in a View. Each change is made to the text as it is then, so what you typed meanwhile stays */
+    live: async () => {   /* Claude works on a file you can open in a View. Each change is made to the text as it is then, so what you typed meanwhile stays */
       const path = "docs/plans/timeouts.md", now = () => FILE_TEXT[path].join("\n"), lines = n => `${n} line${n === 1 ? "" : "s"}`;
       const change = async go => { const a = now().split("\n"), b = go(now()).split("\n"); let i = 0, j = 0; while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++; while (j < Math.min(a.length, b.length) - i && a.at(-1 - j) === b.at(-1 - j)) j++; if (i + j >= Math.max(a.length, b.length)) return;
         const k = Math.max(0, i - 2), row = (x, m) => x.map(l => m + l); await runOneEdit(path, { edit: { path, kind: "edit", hunks: [{ o: k + 1, n: k + 1, lines: [...row(a.slice(k, i), " "), ...row(a.slice(i, a.length - j), "-"), ...row(b.slice(i, b.length - j), "+"), ...row(a.slice(a.length - j, a.length - j + 2), " ")] }] } });
         mdPut({ kind: "file", title: path }, go(now()), null, true); };
       await sayLine("The plan is in docs/plans/timeouts.md. I'll keep it up to date while I work."); await runReads([["Read", path, 420, lines(FILE_TEXT[path].length)]]);
-      if (vwHas(t => t.title === path && t.by === (W.br || undefined)) < 0 && vws.filter(v => !v.loose && !v.min).length > 1) C.addView("view");   /* a Views window of its own: beside four other cards it would be too small to read */
-      vwOwn({ kind: "file", by: W.br || undefined, name: "timeouts.md", title: path, lines: FILE_TEXT[path].slice(), lang: "md" }, true); cardShow(vw); flashEl(vw.el, 900); await scriptWait(3500);
+      const isOpen = () => vwHas(t => t.title === path) >= 0;
+      if (!isOpen()) { await sayLine("Click \u201cRead 1 file\u201d above to open it, and you can watch it change."); for (const t0 = performance.now(); !isOpen() && !demo.fast && performance.now() - t0 < 60000;) await scriptWait(250); if (isOpen()) await scriptWait(3500); }   /* owner 2026-12-25: a demo opens no View. Left closed, the changes are lines in the chat */
       const tick = t => t.replace("- [ ]", "- [x]"), found = "- Found on the way: a process that waits for you must not be stopped as idle.";
       await change(tick); await sayLine("The setting is in. Next, the timer."); await scriptWait(2500);
       await change(t => t.includes(found) ? t : t.replace(/\n*$/, "\n" + found)); await sayLine("One more thing to watch, so it is in the plan too."); await scriptWait(2500);
       await runCmd("run"); await change(tick); await sayLine("The timer works. Only the checks are left."); },
     table: async () => {
-      await sayLine("These are the timeouts as they are now. The same table is in a note, so you can edit it there."); await scriptWait(250);
-      const p = newSay(); p.classList.add("md-r"); p.dataset.md = DEMO_TABLE; p.innerHTML = mdHtml(DEMO_TABLE); toEnd(); await scriptWait(400);
-      if (vws.filter(v => !v.loose && !v.min).length > 1) C.addView("view");   /* a Views window of its own, as in "demo live" */
-      vwNewNote(`## Timeouts by tool\n\n${DEMO_TABLE}\n\n### Before the next release\n\n- [x] Agree on the defaults\n- [ ] Try a **slow** build with \`Bash\`\n- [ ] Say in the docs what happens after 10 minutes`, W.br || undefined); cardShow(vw); flashEl(vw.el, 900); },
+      const path = "docs/tool-timeouts.md"; await runReads([["Read", path, 420, `${FILE_TEXT[path].length} lines`]]);
+      await sayLine("These are the timeouts as they are now. Click \u201cRead 1 file\u201d above to open them: there you can edit the table and tick the list."); await scriptWait(250);
+      const p = newSay(); p.classList.add("md-r"); p.dataset.md = DEMO_TABLE; p.innerHTML = mdHtml(DEMO_TABLE); toEnd(); },
     read: async () => { await sayLine("Let me look at how the store keeps the tree."); await runReads(); await sayLine("Each message keeps its parent's id, so a branch is just a second child of the same reply. Nothing is copied."); },
     run: async () => { await sayLine("Running the daemon tests."); await runCmd("run"); await sayLine("All 12 pass."); },
     fail: async () => { await sayLine("Running the UI tests."); await runCmd("fail"); await sayLine("One test fails: it still expects the Continue/Branch switch we removed. I'll update the test rather than bring the switch back."); },
