@@ -8,8 +8,19 @@ use clerse_theme::tokens::SENT_PICTURE;
 use image::imageops::FilterType;
 use std::path::Path;
 
-pub fn is_image(path: &Path) -> bool {
+fn is_image(path: &Path) -> bool {
     image_type(path).is_some()
+}
+
+pub fn may_attach(path: &Path, images_only: bool, no_images: Option<&str>) -> Result<(), String> {
+    match (is_image(path), no_images) {
+        (true, Some(why)) => Err(why.into()),
+        (false, _) if images_only => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            Err(format!("{}: not an image", name.to_string_lossy()))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn image_type(path: &Path) -> Option<&'static str> {

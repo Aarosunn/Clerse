@@ -228,6 +228,12 @@ impl Workbench {
         let resending = self
             .live_ref()
             .is_some_and(|l| l.model.resend.is_some() || l.model.desc_armed.is_some());
+        if !resending && !text.trim().is_empty() && self.box_waits_for_files() {
+            return self.with_live(window, cx, |l| {
+                l.model.prompt.set(&text);
+                l.model.status = "not sent: a file was still being read, press Enter again".into();
+            });
+        }
         if !resending
             && let Some(win) = self.composer_win
             && let Some(waits) = self.next_waits_for(win)
