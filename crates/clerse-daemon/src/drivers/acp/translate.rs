@@ -629,7 +629,9 @@ impl Tool {
     fn asked_about(&self) -> (AskKind, [String; 2], [Value; 3], Vec<String>) {
         let (what, _) = self.asked();
         let words = [self.title.clone(), self.text.clone()];
-        let unknown = Value::Object(self.unknown());
+        let mut unknown = self.unknown();
+        unknown.remove("status");
+        let unknown = Value::Object(unknown);
         let values = [self.input.clone(), self.meta.clone(), unknown];
         (what, words, values, self.paths().cloned().collect())
     }
