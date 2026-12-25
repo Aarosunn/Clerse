@@ -691,7 +691,14 @@ impl super::Context {
             let memory_types =
                 &mem_properties.memory_types[..mem_properties.memory_type_count as usize];
             let limits = &capabilities.properties.limits;
-            let config = gpu_alloc::Config::i_am_prototyping(); //TODO?
+            // Clerse: what needs this much or more gets memory of its own, of just its size. The rest shares
+            // blocks of one to two times this.
+            const BLOCK: u64 = 1 << 20;
+            let config = gpu_alloc::Config {
+                dedicated_threshold: BLOCK,
+                initial_buddy_dedicated_size: BLOCK,
+                ..gpu_alloc::Config::i_am_prototyping()
+            };
 
             let properties = gpu_alloc::DeviceProperties {
                 max_memory_allocation_count: limits.max_memory_allocation_count,
