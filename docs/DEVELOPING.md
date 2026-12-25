@@ -43,7 +43,7 @@ These variables only reach a daemon that the window starts. If one is already ru
 
 On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the desktop with it. Since then `dev/scripts/lib/gpu-guard.sh` decides, for every script that starts the app in its own sway, where it may draw. A refusal is exit status 3 and one line that names the command to run.
 
-- **Known build:** its drawing library is `crates/vendor/gpui` (0.2.2, `gpu_known` looks for it in the binary). It draws on the chip the laptop booted on.
+- **Known build:** its drawing library is `crates/vendor/gpui` (0.2.2) over blade-graphics 0.7, the released one or our copy in `crates/vendor/blade-graphics` (`gpu_known` looks for both in the binary). It draws on the chip the laptop booted on.
 - **Any other build is new**, by the sha256 of `clerse`. In this order:
   1. `dev/scripts/tools/perf.sh --cpu <out.json>` has to pass: each scenario twice on lavapipe with no chip in reach, once with all checks on (`CLERSE_GPU_CHECKS` and the Vulkan validation layer: installed, in `.runs/vulkan-layers/`, or where `VK_ADD_LAYER_PATH` says), once with the shaders that would go to a chip.
   2. From then on only the NVIDIA chip is in its reach, because the desktop draws on the Intel one.

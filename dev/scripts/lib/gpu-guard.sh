@@ -7,7 +7,7 @@ gpu_box=() gpu_node= gpu_new= gpu_watched=
 gpu_refuse() { echo "GPU GUARD: $*" >&2; return 3; }
 
 gpu_known() {
-  grep -aq 'crates/vendor/gpui/src/' "$1" && grep -aq 'blade-graphics-0\.7\.' "$1" &&
+  grep -aq 'crates/vendor/gpui/src/' "$1" && grep -aqE 'blade-graphics-0\.7\.|crates/vendor/blade-graphics/src/' "$1" &&
     ! grep -aqE 'wgpu-(core|hal)|gpui_renderer_wgpu|vendor/gpui-' "$1"
 }
 
