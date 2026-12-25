@@ -605,10 +605,6 @@ fn press(cx: &mut VisualTestContext, keys: &str) {
     }
 }
 
-fn attached_now(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> usize {
-    wb.read_with(cx, |t, _| t.live_ref().unwrap().model.attachments.len())
-}
-
 fn typed_now(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
     wb.read_with(cx, |t, cx| t.input.read(cx).text().to_string())
 }
@@ -630,6 +626,16 @@ fn sent_with_files(calls: &[Call]) -> Vec<(NodeId, &str, Vec<&str>)> {
         .collect()
 }
 
+fn attach_held_back(wb: &Entity<Workbench>, cx: &mut VisualTestContext, path: std::path::PathBuf) {
+    wb.update_in(cx, |t, w, cx| {
+        t.attach_paths(std::slice::from_ref(&path), false, w, cx);
+    });
+    while cx.dispatcher.tick(true) {}
+    if path.exists() {
+        std::fs::remove_file(&path).unwrap();
+    }
+}
+
 fn enter_while_a_file_is_read(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
@@ -638,28 +644,26 @@ fn enter_while_a_file_is_read(
     cx.simulate_keystrokes("enter");
     draw(cx);
     sent(wb, cx);
-    wb.update_in(cx, |t, w, cx| t.attach_paths(&[file], false, w, cx));
+    attach_held_back(wb, cx, file);
     press(cx, "l o o k");
     assert_eq!(typed_now(wb, cx), "look");
-    assert_eq!(attached_now(wb, cx), 0, "the reader is held back");
     press(cx, "enter");
     assert_eq!(turns(&sent(wb, cx)), [], "not without its file");
-    assert_eq!(typed_now(wb, cx), "look");
+    assert_eq!(typed_now(wb, cx), "", "the box is free for the next one");
 }
 
 #[gpui::test]
-fn a_message_sent_while_its_file_is_read_goes_with_the_file(cx: &mut TestAppContext) {
+fn a_message_sent_while_its_file_is_read_goes_with_that_file_only(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = open_both(cx);
     enter_while_a_file_is_read(&wb, cx, a_file(&dir, "a.txt"));
-    let more = [a_file(&dir, "b.txt")];
-    wb.update_in(cx, |t, w, cx| t.attach_paths(&more, false, w, cx));
+    attach_held_back(&wb, cx, a_file(&dir, "b.txt"));
+    press(cx, "n e x t");
     draw(cx);
     let calls = sent(&wb, cx);
-    let both = vec!["a.txt", "b.txt"];
-    assert_eq!(sent_with_files(&calls), [(2, "look", both)]);
-    assert_eq!(boxed(&wb, cx).1, "");
-    assert_eq!(attached_now(&wb, cx), 0);
+    assert_eq!(sent_with_files(&calls), [(2, "look", vec!["a.txt"])]);
+    assert_eq!(boxed(&wb, cx), (Some(1), "next".into(), 4));
+    assert_eq!(files_of(&wb, cx, 1), ["b.txt"]);
 }
 
 #[gpui::test]
@@ -678,29 +682,11 @@ fn a_message_that_waits_for_its_file_is_sent_in_its_own_chat(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn a_message_changed_while_its_file_is_read_stays_in_the_box(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let (wb, cx) = open_both(cx);
-    enter_while_a_file_is_read(&wb, cx, a_file(&dir, "a.txt"));
-    press(cx, "s");
-    draw(cx);
-    assert_eq!(turns(&sent(&wb, cx)), []);
-    assert_eq!(boxed(&wb, cx).1, "looks");
-    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
-    let says = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
-    assert!(says.contains("not sent"), "{says}");
-    cx.simulate_keystrokes("enter");
-    let calls = sent(&wb, cx);
-    assert_eq!(sent_with_files(&calls), [(2, "looks", vec!["a.txt"])]);
-}
-
-#[gpui::test]
-fn a_message_whose_file_cannot_be_read_stays_in_the_box(cx: &mut TestAppContext) {
+fn a_message_whose_file_cannot_be_read_comes_back(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = open_both(cx);
     enter_while_a_file_is_read(&wb, cx, dir.path().join("gone.txt"));
-    let more = [a_file(&dir, "b.txt")];
-    wb.update_in(cx, |t, w, cx| t.attach_paths(&more, false, w, cx));
+    attach_held_back(&wb, cx, a_file(&dir, "b.txt"));
     draw(cx);
     assert_eq!(turns(&sent(&wb, cx)), []);
     assert_eq!(boxed(&wb, cx).1, "look");
@@ -710,7 +696,7 @@ fn a_message_whose_file_cannot_be_read_stays_in_the_box(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_first_message_that_waits_for_its_file_is_not_sent_in_another_chat(cx: &mut TestAppContext) {
+fn a_first_message_that_waits_for_its_file_starts_its_own_chat(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let (wb, cx) = super::unsent::app(cx, vec![]);
     enter_while_a_file_is_read(&wb, cx, a_file(&dir, "a.txt"));
@@ -724,10 +710,112 @@ fn a_first_message_that_waits_for_its_file_is_not_sent_in_another_chat(cx: &mut 
     });
     draw(cx);
     draw(cx);
-    let calls = sent(&wb, cx);
+    let mut calls = sent(&wb, cx);
     assert_eq!(turns(&calls), []);
+    calls.retain(|c| matches!(c, Call::BranchCreate { .. }));
+    let [made] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(boxed(&wb, cx).1, "");
+    answer(&wb, cx, made, Ok(json!(new_line(9, None))));
+    let calls = sent(&wb, cx);
+    assert_eq!(sent_with_files(&calls), [(9, "look", vec!["a.txt"])]);
+    assert_eq!(files_of(&wb, cx, 4), [""; 0]);
+}
+
+#[gpui::test]
+fn a_message_for_a_branch_on_its_way_waits_for_its_file_too(cx: &mut TestAppContext) {
+    for (read_first, leaves) in [(true, true), (true, false), (false, true), (false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (wb, cx) = open_said(cx);
+        let made = branch_asked(&wb, cx);
+        attach_held_back(&wb, cx, a_file(&dir, "a.txt"));
+        press(cx, "enter");
+        assert_eq!(typed_now(&wb, cx), "");
+        if leaves {
+            wb.update_in(cx, |t, w, cx| t.type_in(1, w, cx));
+        }
+        if read_first {
+            draw(cx);
+        }
+        assert_eq!(turns(&sent(&wb, cx)), []);
+        answer(&wb, cx, &made, Ok(json!(new_line(5, Some(1)))));
+        draw(cx);
+        let calls = sent(&wb, cx);
+        assert_eq!(sent_with_files(&calls), [(5, ASKED, vec!["a.txt"])]);
+        assert_eq!(draft_of(&wb, cx, 5), "");
+    }
+}
+
+#[gpui::test]
+fn a_reply_that_fails_gives_back_the_message_that_waits_for_its_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    let runs = Event::AssistantDelta {
+        node_id: 2,
+        text: "wor".into(),
+        offset: None,
+    };
+    incoming(&wb, cx, Incoming::msg(ServerMsg::event(runs)));
+    enter_while_a_file_is_read(&wb, cx, a_file(&dir, "a.txt"));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let reply = l.model.nodes.iter_mut().find(|n| n.id == 2);
+            reply.unwrap().status = NodeStatus::Error;
+        });
+    });
+    draw(cx);
+    assert_eq!(turns(&sent(&wb, cx)), []);
     assert_eq!(boxed(&wb, cx).1, "look");
-    assert_eq!(files_of(&wb, cx, 4), ["a.txt"]);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+}
+
+#[gpui::test]
+fn a_message_that_waits_for_its_file_is_kept_when_the_daemon_goes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_both(cx);
+    enter_while_a_file_is_read(&wb, cx, a_file(&dir, "a.txt"));
+    wb.update_in(cx, |t, w, cx| {
+        t.type_in(4, w, cx);
+        t.with_live(w, cx, |l| l.model.on_disconnected("gone"));
+    });
+    draw(cx);
+    assert_eq!(turns(&sent(&wb, cx)), []);
+    assert_eq!(draft_of(&wb, cx, 1), "look");
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
+}
+
+#[gpui::test]
+fn a_file_read_while_a_note_opens_goes_to_the_chat_it_was_made_from(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    click_on(cx, "views-win-add");
+    sent(&wb, cx);
+    let menu = wb.read_with(cx, |t, _| t.views_menu).unwrap();
+    wb.update_in(cx, |t, w, cx| t.views_menu_pick(menu, 0, w, cx));
+    draw(cx);
+    let calls = sent(&wb, cx);
+    let [made @ Call::ViewCreate { item, .. }] = &calls[..] else {
+        panic!("{calls:?}")
+    };
+    attach_held_back(&wb, cx, a_file(&dir, "a.txt"));
+    let there = json!(a_view(9, item.clone()));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let next = l.model.on_response(made, Ok(there));
+            l.send_all(next);
+        });
+    });
+    for _ in 0..3 {
+        cx.update(|w, _| w.refresh());
+    }
+    let waits = wb.read_with(cx, |t, _| {
+        t.live_ref().unwrap().model.coming.typing().is_some()
+    });
+    assert!(!waits, "the note is open before the file is read");
+    draw(cx);
+    assert_eq!(files_of(&wb, cx, 1), ["a.txt"]);
 }
 
 #[gpui::test]

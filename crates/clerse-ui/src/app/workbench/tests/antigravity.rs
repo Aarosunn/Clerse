@@ -188,6 +188,23 @@ fn a_side_question_and_an_image_say_why_not_and_send_nothing(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn an_image_is_refused_by_the_chat_it_was_dropped_on_in_another_workspace_too(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("a.png");
+    std::fs::write(&image, "x").unwrap();
+    let (wb, cx) = open_on_it(cx);
+    wb.update_in(cx, |t, w, cx| t.attach_paths(&[image], false, w, cx));
+    open_workspace(&wb, cx, 2, &[]);
+    let kept = wb.read_with(cx, |t, _| {
+        t.drafts.values().map(|d| d.files.len()).sum::<usize>()
+    });
+    assert_eq!(kept, 0);
+    assert_eq!(status(&wb, cx), "Antigravity takes no images here");
+}
+
+#[gpui::test]
 fn compact_is_not_offered_and_typed_it_says_why_and_sends_nothing(cx: &mut TestAppContext) {
     let (wb, cx) = open_on_it(cx);
     cx.update(|w, _| w.activate_window());
