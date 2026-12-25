@@ -106,6 +106,7 @@ impl Store {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kept);
             return Ok(store);
         }
+        conn.pragma_update(None, "secure_delete", "ON")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // A crash of the daemon loses no commit, a power cut those since the last sync of the log
         // ([`Store::to_disk`]); the file stays whole. FULL waits for the disk at each: 8 ms, and a send
