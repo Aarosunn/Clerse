@@ -6,9 +6,9 @@ The old copy stays in `crates/vendor/gpui` to compare with. The app moves only i
 **It is meant to go into `cruise`** (the owner, 25 Dec 2026), on Linux, once "Changed tests" and "What fails" have been seen and agreed. A run of an
 older build hung the Intel chip, and the cause is not proven (see "The hang"); 200 dragging runs since then went well.
 
-**The way back.** The last commit of `cruise` without 0.3 is b45044ea0. In the repository, beside the newest version:
+**The way back.** The last commit of `cruise` without 0.3 is 156253ec9. In the repository, beside the newest version:
 
-    git worktree add ../clerse-gpui-0.2 b45044ea0 && cd ../clerse-gpui-0.2 && cargo build --release && .target/release/clerse
+    git worktree add ../clerse-gpui-0.2 156253ec9 && cd ../clerse-gpui-0.2 && cargo build --release && .target/release/clerse
 
 0.3 changes nothing in the database or the protocol, so both read the same data; run one at a time.
 
@@ -148,8 +148,9 @@ Raw results: `~/.cache/cruise-night/nvidia/` on the owner's laptop.
 |---|---|
 | Layers: cached views placed again, scaled in a zoom, faded, clipped (`layer.rs`, `scene/layers.rs`) | ported |
 | `kept` and `live` elements, element states in the window, lines taken with a kept part | ported |
-| Flat bounds tree, orders of a layer, shadows under what comes later | ported, with 0.3.0's order by kind |
-| `join_quads` | ported; 0.3.0 lets boxes share an order anyway |
+| Flat bounds tree | not ported: 0.3.0's own tree in three tiers, with our `max_order_in`, `insert_span` and `insert_at`. Its speed for a thousand lines painted downwards, which the flat one was made for, was not measured |
+| Orders of a layer, shadows under what comes later | ported, with 0.3.0's order by kind |
+| `join_quads` | gone: 0.3.0 puts boxes in one draw call by its order by kind |
 | Line cache by text at any size and width, `breaks_before`, `graphemes` | ported, in place of 0.3.0's line cache |
 | Nothing rounded in the layout, edges where they are drawn; `border_room`, `line_height_in_pixels`, `whole_at_default_rem`, `layout_fraction`, `exact_*` | ported |
 | Glyph pictures of one size in a zoom, thin letters, `tile_sample_range` | ported to the wgpu shaders |
@@ -160,7 +161,7 @@ Raw results: `~/.cache/cruise-night/nvidia/` on the owner's laptop.
 | `on_quiet`, room of frames freed at rest | ported |
 | Motion clock, `hold_motion`, marks, draw counters, test helpers | ported |
 | Scroll handle: ends, `exact_height_of_item`, `set_room_above`, whole device pixels | ported |
-| Keys before a keymap | ported; 0.3.0 still ends the app there |
+| Keys before a keymap | ported; 0.3.0 still ends the app there. A key held while the keymap goes no longer repeats on (read, not tested) |
 | The GPU opened on a thread | not ported: wgpu needs the window first, and all before it takes 3 ms |
 | Shaders compiled beside the first frame | differently: compiled to SPIR-V when the app is built, eight pipelines on threads |
 | Window opaque from the start | ported |
@@ -171,6 +172,23 @@ Raw results: `~/.cache/cruise-night/nvidia/` on the owner's laptop.
 | cosmic-text's `shape-run-cache` and its trimming | not needed: our line cache holds the lines, and there is no cache to trim |
 | Six picture formats | the eight `ImageFormat` names now, 0.3.0 builds 15 |
 | taffy: two measurements less, a cache that forgets | 0.16.1 has the first two; the third was not compared line by line |
+
+## When the driver of the display's chip does not start
+
+As in 0.2.2: the app starts again with every Vulkan driver, so it ends on the other chip's, and says so. Until 25 Dec this copy tried OpenGL and
+drawing on the CPU before that. Those come last, in the second start, after a warning.
+
+## What the guard refuses once this is the normal build
+
+`dev/scripts/lib/gpu-guard.sh` is not changed. For it a build over wgpu is never known, so on the laptop each new build of `clerse`, by
+its sum, needs a run of `perf.sh --cpu`, and then a person who starts it on the NVIDIA chip once with `--gpu-i-am-here`:
+
+- `perf.sh`, `shot.sh`: take `--cpu` at any time. Without it they refuse a new build until both steps are done.
+- `e2e.sh`, `rows.sh`, `full.sh`, `soak.sh`, `crowd.sh`, `break.sh`, `cut.sh`, `two.sh` and the real tests with a window (all through `lib/live.sh` or `shot.sh`)
+  have no switch of their own: refused until both steps are done, then on the NVIDIA chip only.
+- `update.sh`: refused always, on the server too. It asks for a known build before it looks for a chip, as the app is replaced
+  while it runs. Nothing else tests an update under a running app.
+- Not touched: `checks.sh`, which opens no window, the server and GitHub, where no chip is in reach (but for `update.sh`), `gpui.sh`, `observe.sh`, `just run`, and the app started by hand.
 
 ## New in this copy
 
@@ -187,8 +205,9 @@ scheduler of 0.3.0 stops a test when another thread wakes a task, and our `Keepe
 what it says from their own thread (`Heard` in `tests/unsent.rs`); no assertion changed, no wait is longer, `allow_parking()` is not
 used. 50 runs of each under load: no failure.
 
-gpui's own tests (`dev/scripts/test/gpui.sh`, part `gpui` on GitHub, which stays red until the owner has decided): 566 pass, 5 fail.
-The untouched 0.3.0 passes them all, so each is ours. They want what we do otherwise on purpose:
+The tests of gpui, its Linux part and its renderer (`dev/scripts/test/gpui.sh`, part `gpui` on GitHub, which stays red until the owner
+has decided): gpui 568 pass and 5 fail, the Linux part 64 pass, the renderer 62. The renderer's and the Linux part's were run by nothing before 25 Dec; they run where no chip is in reach.
+The untouched 0.3.0 passes the five, so each is ours. They want what we do otherwise on purpose:
 
 - `default_hover_listener_ends_after_key_press`: a key ends every hover until the pointer moves. Ours: only the pointer does. With
   0.3.0's way a key drew the whole window, and the release of a held button was lost.
@@ -201,7 +220,11 @@ The untouched 0.3.0 passes them all, so each is ours. They want what we do other
 
 ## Changed tests
 
-For the owner to look at; what the first three checked does not exist in 0.3.0:
+For the owner to look at.
+
+### Of the app
+
+What the first three checked does not exist in 0.3.0:
 
 - `the_triangles_of_a_moving_body_fill_it_and_the_idle_ones_last` (`mark.rs`) is gone: it added up triangles and counted kept cuts, and
   0.3.0 fills outlines on the GPU, without either.
@@ -215,6 +238,38 @@ For the owner to look at; what the first three checked does not exist in 0.3.0:
   forgot the names of earlier frames, so the test found a tab that was no longer drawn.
 - `the_box_is_21_px_for_one_row_63_for_three_and_stops_at_110`: the box has a parent, as in the app. 0.3.0 stretches the root of a
   window to the window.
+- Five tests of unsent text hear the keeper through `Heard`, see "What fails"; assertions and waits are the same:
+  `a_closed_window_leaves_its_text_to_the_next_app`, `a_camera_that_rests_is_saved_when_the_window_closes`,
+  `a_window_that_would_lose_its_text_says_so_before_it_closes` (`unsent.rs`), `the_last_words_in_a_note_are_there_in_the_next_app`,
+  `a_saved_note_is_in_the_kept_file_at_once` (`notes.rs`). For it `keep_unsent_in(dir)` became `keep_unsent_with((keeper, said))`: app and tests
+  use the same one, and the app starts the keeper in the same line.
+- `a_working_eye_is_filled_from_one_corner_and_a_wavy_one_is_not` (`mark.rs`) is `a_working_eye_is_filled_to_its_outline_in_every_pose`:
+  0.2.2 chose between two ways to fill, 0.3.0 has one. The new one fills the same 4,000 poses with the code that draws them.
+- Two tests that came with `cruise` have 0.3.0's names (`max_offset().y`, a key as `&'static str`), nothing else.
+- Four tests that came with `cruise` in the evening of 25 Dec (`a_reply_let_go_over_free_space_stands_still_until_its_note_is_there`,
+  `a_refused_reply_goes_back_into_its_message`, `a_reply_goes_back_into_its_message_when_the_connection_is_lost`,
+  `a_note_made_before_the_connection_broke_stands_where_it_was_let_go`) pull a reply that now has a text. It had none, so its row was
+  0 px high, and only 0.2.2 counts the lower edge of a box as inside it. The assertions are the same.
+- New: `a_screen_reader_costs_no_render_where_accessibility_is_off` (`layers.rs`).
+
+### Of our patches, in gpui's copy
+
+Every test that the copy of 0.2.2 has and this one has not. Thirteen more were 0.2.2's own: eight are for macOS and Windows, four for
+code that 0.3.0 has rewritten (`line_wrapper.rs`), one in `tests/`, which crates.io leaves out.
+
+| Test | Now |
+|---|---|
+| `system_fonts_are_taken_when_a_character_needs_them`, `a_character_no_font_has_is_looked_for_once`, `a_line_at_another_size_is_scaled_not_shaped`, `a_line_at_another_width_is_wrapped_not_shaped` | ported on 25 Dec, in the renderer (`cosmic_text_system.rs`), with IBM Plex in place of Geist |
+| `a_span_takes_orders_in_a_row` | ported on 25 Dec (`bounds_tree.rs`) |
+| `a_line_of_known_words_is_as_if_shaped_anew` | gone with cosmic-text's cache of words, which is off |
+| `orders_are_those_of_a_comparison_with_all`, `sorted_boxes_make_no_chain` | gone with the flat tree; 0.3.0 checks its own against a comparison with all |
+| `a_quad_joins_the_quads_under_it_and_nothing_else` | gone with `join_quads` |
+| `what_overlaps_is_drawn_as_it_was_painted` | 0.3.0's `test_random_iterations` checks the order by kind the same way |
+| `the_place_of_a_removed_picture_is_used_again` | 0.3.0's `remove_deallocates_tile_space_for_reuse`, run since 25 Dec |
+| `what_a_window_paints_with_goes_once_it_is_still`, `after_a_single_frame_it_goes_as_soon` | gone with the pictures that paths were painted into |
+| `the_triangles_of_an_outline_fill_it_until_one_turns_over`, `a_path_shares_its_triangles_wherever_it_is_painted`, `a_path_reaches_to_whole_pixels_but_not_over_its_mask`, `no_pixel_is_copied_twice`, `batches_of_paths_share_a_picture_unless_they_share_a_pixel`, `a_layer_that_moves_or_scales_copies_no_vertex` | gone with triangles, vertices and those pictures |
+
+In `scene/layers.rs` the expected orders are lower (2, 2, 3, 3 is 1, 1, 1, 1): boxes that overlap share a place by 0.3.0's order by kind.
 
 ## What looks different
 
@@ -227,11 +282,18 @@ Pictures of all 129 fixtures and gallery pages of both versions, compared with a
 
 ## Work counted (`perf-gate.sh`)
 
-Against the baseline of 0.2.2, which is unchanged. **The gate fails with 9 counts; only the owner takes a new baseline.**
+Against the baseline of 0.2.2, which is unchanged. **The gate fails with 8 counts; only the owner takes a new baseline.**
 
-- More: draw calls in drag (1764 -> 1824) and stream (1290 -> 1430), those of them for paths in drag (692 -> 738), long-chat (480 -> 600)
-  and stream (525 -> 595): 0.3.0 orders what overlaps by kind. Lines shaped in long-chat (103 -> 124) and large-ask (348 -> 356),
-  one glyph picture in stream (11 -> 12): not looked into. Allocations in idle (0 -> 721 in 120 frames in which nothing changes).
+- **Draw calls:** drag 1764 -> 1824 and stream 1290 -> 1430, those of them for paths in drag 692 -> 738, long-chat 480 -> 600 and
+  stream 525 -> 595. 0.3.0 gives what overlaps the same place in the order if its kind may stand there, so paths that had one
+  place in 0.2.2 have several. To join them again takes a second pass over the finished scene, which puts a primitive into an
+  earlier batch of its kind if nothing between the two touches it: a comparison of areas for each batch in each frame. Not built.
+- **Lines shaped:** long-chat 103 -> 124, large-ask 348 -> 356. In 0.2.2 some lines of the window's first drawing were never let go, not even after
+  they had scrolled away twice; so they did not count when they came back (traced line by line). 0.3 frees them and shapes them once when they come into sight, as every
+  other line in both versions.
+- **Glyph pictures:** stream 11 -> 12. A letter has up to four pictures, by the quarter of a pixel it stands on. 0.3.0 rounds to the
+  nearest quarter, so all four of the smallest size come up; in 0.2.2 one did not. Four is the end.
+- Allocations in idle were 0 -> 721: 0.3.0 made a new flag for its empty arena at the end of each update. Fixed (`arena.rs`).
 - Less: allocations everywhere else, by 8 to 38 %; draw calls in tiles-20, zoom, zoom-tiles, large-ask and large-views, by 9 to 27 %;
   lines shaped in zoom (124 -> 74).
 - Found by it and fixed: text whose measurement 0.3.0 hands on lost its lines and was shaped again in each render (stream 137 lines).
@@ -243,7 +305,7 @@ Against the baseline of 0.2.2, which is unchanged. **The gate fails with 9 count
 | Memory taken in the sizes needed, not in blocks of 8 to 64 MiB (our blade) | has it: wgpu is told to spare memory (`MemoryHints::MemoryUsage`) |
 | The two pictures paths are painted into go 2 s after the last frame | there are none: outlines are filled where they are drawn |
 | The mark of an empty chat rests after 15 s | ported; the input that ends the rest also wakes the platform |
-| `CLERSE_GPU_MEMORY=<file>`, which `gpu-mem.sh <pid> <file>` reads | **missing.** `gpu-mem.sh <pid>` alone works |
+| `CLERSE_GPU_MEMORY=<file>`, which `gpu-mem.sh <pid> <file>` reads | ported, in the same words, from wgpu's report of its allocator. A line comes after a frame, so what is freed at rest shows with the next one |
 
 Only here, and never freed at rest: a depth picture of the window's size, 4 bytes for each pixel (6 MB at 1600 x 1000).
 
@@ -261,5 +323,6 @@ None is left that draws without its cache: layers, `kept` and `live` are the rea
 - macOS and Windows: not looked at, not compiled. Their renderers do not know layers, dots or the shading of small letters.
 - After a panic the app also ends with a segfault, as wgpu's surface outlives the Wayland display.
 - The copy of 0.2.2, of its taffy and of blade are still in `crates/vendor`, used by nothing here.
-- 0.3.0 connects to the desktop's accessibility bus (accesskit), which 0.2.2 does not know. Its cost was not measured alone.
+- **Accessibility is off** (`main.rs`), as 0.2.2 had none: a screen reader gets nothing from Clerse. With it on, 0.3.0 would hand it an empty
+  tree, as we name no element, and each cached view would be rendered in each frame while one runs. The owner decides if it comes one day.
 - X11: compiled, never started.
