@@ -561,3 +561,191 @@ fn a_message_of_yours_stands_as_written() {
     assert_eq!(written(ends), vec![p(vec![t("  a\n    b")])]);
     assert_eq!(written(" \n"), vec![]);
 }
+
+fn shown_texts(source: &str) -> Vec<String> {
+    let blocks = parse(source, false);
+    texts(&blocks).iter().map(|runs| runs.concat()).collect()
+}
+
+#[test]
+fn a_place_in_rendered_text_is_found_in_its_source() {
+    let table = [
+        ("# One\n\n## Zwei *ü* x", 0, "One", "One\n\n## Zwei *ü* x"),
+        ("# One\n\n## Zwei *ü* x", 1, "ü", "ü* x"),
+        ("# a `b`\t \n", 0, "b", "b`\t \n"),
+        ("a\nb\n===", 0, " b", "\nb\n==="),
+        (
+            "see [the **docs**](http://x.y) ok",
+            0,
+            "docs",
+            "docs**](http://x.y) ok",
+        ),
+        ("see [the **docs**](http://x.y) ok", 0, " ok", " ok"),
+        ("one\r\ntwo", 0, "\n", "\r\ntwo"),
+        ("one  \ntwo", 0, "\n", "\ntwo"),
+        ("one\\\ntwo", 0, "\n", "\ntwo"),
+        ("a \\* b", 0, "*", "* b"),
+        ("a &amp; b", 0, "&", "&amp; b"),
+        ("a &amp; b", 0, " b", " b"),
+        ("grün 🦀 `ß` 🦀.", 0, "ß", "ß` 🦀."),
+        ("grün 🦀 `ß` 🦀.", 0, " 🦀.", " 🦀."),
+        ("x `` a`b `` y", 0, "`b", "`b `` y"),
+        ("> x `a\n> b` y", 0, " b", "\n> b` y"),
+        ("> x `a\n> b` y", 0, "b", "b` y"),
+        ("> `a\n>     > c`", 0, "> c", "> c`"),
+        ("> `a\n     > c`", 0, "> c", "> c`"),
+        ("> `a\n    > `", 0, "> ", "> `"),
+        ("> `a\n    >    >\n x`", 0, "x", "x`"),
+        ("> > `a\n> b`", 0, "b", "b`"),
+        ("- > `a\n  >   b` c", 0, "  b", "  b` c"),
+        ("> <b\n> id=c> d", 0, "id", "id=c> d"),
+        ("```rust\nfn a() {}\nlet b;\n```\n", 0, "b;", "b;\n```\n"),
+        ("```\r\na\r\nb\r\n```", 0, "b", "b\r\n```"),
+        ("a\n\n  <b>\n", 1, " <", " <b>\n"),
+        ("    a\n    b", 0, "b", "b"),
+        ("- a\n  - [ ] b\n    - [x] c d\n- e", 2, "d", "d\n- e"),
+        ("- a\n  - [ ] b\n    - [x] c d\n- e", 3, "e", "e"),
+        ("> one\n> two\n>\n> - three", 0, "two", "two\n>\n> - three"),
+        ("> one\n> two\n>\n> - three", 1, "ree", "ree"),
+        ("|a|b|\n|-|-|\n|`x\\|y`|ü z|", 2, "|y", "|y`|ü z|"),
+        ("|a|b|\n|-|-|\n|`x\\|y`|ü z|", 3, "z", "z|"),
+        ("a\u{1b}[31mm\u{1b}[0m b", 0, "m", "m\u{1b}[0m b"),
+        ("a\u{1b}[31mm\u{1b}[0m b", 0, "b", "b"),
+        ("abc\u{1b}[2Dx", 0, "x", "x"),
+        ("abc\u{1b}[2Dx", 0, "c", "c\u{1b}[2Dx"),
+    ];
+    for (source, text, part, from) in table {
+        let shown = &shown_texts(source)[text];
+        let at = shown.rfind(part).unwrap_or_else(|| panic!("{shown:?}"));
+        let place = Place { text, at };
+        let places = Places::read(source);
+        let byte = places.byte(place);
+        assert_eq!(&source[byte..], from, "{part:?} in {source:?}");
+        assert_eq!(places.place(byte), Some(place), "{part:?} in {source:?}");
+    }
+}
+
+#[test]
+fn a_place_beside_the_text_is_the_end_of_the_nearest_piece() {
+    let table = [
+        ("# One **two** \n\nx", 0, 99, "** \n\nx"),
+        ("# One\n\nx y\n", 7, 0, "\n"),
+        ("|a||\n|-|-|\n||b|", 1, 0, "|\n|-|-|\n||b|"),
+        ("|a||\n|-|-|\n||b|", 2, 5, "|b|"),
+        ("a\n\n```rust\n```", 1, 0, "\n```"),
+        ("a\n\n#\n\nb", 1, 0, "\n\nb"),
+        ("---", 0, 0, "---"),
+        ("", 3, 3, ""),
+    ];
+    for (source, text, at, from) in table {
+        let byte = Places::read(source).byte(Place { text, at });
+        assert_eq!(&source[byte..], from, "{text}, {at} in {source:?}");
+    }
+}
+
+#[test]
+fn a_byte_beside_the_text_is_the_nearest_place_and_its_own_line_is_nearer() {
+    let source = "one\n\n## **Two**\n- [ ] é\n\n***\n";
+    let table = [
+        ("\n\n##", 0, 3),
+        ("## ", 1, 0),
+        ("**Two", 1, 0),
+        ("**\n-", 1, 3),
+        ("- [", 2, 0),
+        ("] é", 2, 0),
+        ("***", 2, 2),
+    ];
+    let places = Places::read(source);
+    for (from, text, at) in table {
+        let byte = source.find(from).unwrap();
+        assert_eq!(places.place(byte), Some(Place { text, at }), "{from:?}");
+    }
+    assert_eq!(places.place(999), Some(Place { text: 2, at: 2 }));
+    let second_byte_of_e = source.find('é').unwrap() + 1;
+    let e = Place { text: 2, at: 0 };
+    assert_eq!(places.place(second_byte_of_e), Some(e));
+    assert_eq!(Places::read("---").place(1), None);
+}
+
+#[test]
+fn each_checkbox_is_found_in_its_source() {
+    let source = "- [ ] a [ ]\n  1. [x] ü\n\n     [x] no\n> * [X]   b\n> * c\n\n-   [ ] d";
+    let places = Places::read(source);
+    let found = places.checkboxes().iter().map(|at| &source[at - 1..]);
+    let boxes = ["[ ] a", "[x] ü", "[X]   b", "[ ] d"];
+    assert_eq!(found.clone().count(), boxes.len());
+    for (from, written) in found.zip(boxes) {
+        assert!(from.starts_with(written), "{from:?} for {written:?}");
+    }
+}
+
+const ENTITIES: [(&str, &str); 4] = [
+    ("&amp;", "&"),
+    ("&uuml;", "ü"),
+    ("&#x1F980;", "🦀"),
+    ("&nvlt;", "<\u{20d2}"),
+];
+
+fn is_written_at(c: char, source: &str, byte: usize) -> bool {
+    let here = source[byte..].chars().next();
+    here == Some(c)
+        || matches!(
+            (c, here),
+            ('\n' | ' ', Some('\n' | '\r')) | (' ', Some('\t'))
+        )
+        || ENTITIES.iter().any(|(written, shown)| {
+            let mut found = source.match_indices(written);
+            shown.contains(c) && found.any(|(at, _)| (at..at + written.len()).contains(&byte))
+        })
+}
+
+fn written_pieces(more: &[&'static str]) -> impl Strategy<Value = String> + use<> {
+    let entities = ENTITIES.map(|(written, _)| written);
+    let new = ["\\*", "\\|", "\\\n", "  \n", "|", "ü"];
+    let all = [PIECES, &entities, &new, more].concat();
+    prop::collection::vec(prop::sample::select(all), 1..40).prop_map(|p| p.concat())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 2000, failure_persistence: None, ..Default::default() })]
+
+    #[test]
+    fn each_rendered_character_is_found_in_its_source_and_back(source in written_pieces(&[])) {
+        let places = Places::read(&source);
+        let mut last = None;
+        for (text, shown) in shown_texts(&source).iter().enumerate() {
+            for (at, c) in shown.char_indices() {
+                let place = Place { text, at };
+                let byte = places.byte(place);
+                prop_assert!(is_written_at(c, &source, byte), "{:?} at {} in {:?}", c, byte, source);
+                let of_a_tab = c == ' ' && source[byte..].starts_with('\t');
+                prop_assert!(last < Some(byte) || of_a_tab, "{:?} in {:?}", place, source);
+                last = Some(byte);
+                if !of_a_tab {
+                    prop_assert_eq!(places.place(byte), Some(place), "{:?}", source);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn any_place_and_any_byte_have_an_answer(
+        source in written_pieces(&["\r", "\u{1b}[31m", "\u{1b}[2D", "\u{1b}[9C", "\u{1b}[1K", "\u{8}", "\u{1b}]0;", "\u{7}"]),
+    ) {
+        let places = Places::read(&source);
+        let shown = shown_texts(&source);
+        for text in 0..shown.len() + 2 {
+            for at in 0..shown.get(text).map_or(0, String::len) + 2 {
+                let byte = places.byte(Place { text, at });
+                prop_assert!(source.is_char_boundary(byte), "{} of {:?}", byte, source);
+            }
+        }
+        for byte in 0..source.len() + 2 {
+            let place = places.place(byte);
+            prop_assert_eq!(place.is_none(), shown.is_empty());
+            if let Some(Place { text, at }) = place {
+                prop_assert!(shown[text].is_char_boundary(at), "{} in {:?}", byte, source);
+            }
+        }
+    }
+}
