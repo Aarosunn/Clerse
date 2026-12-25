@@ -705,7 +705,7 @@ impl Workbench {
         cx.background_executor()
             .spawn(async move {
                 for path in picked {
-                    let file = path.and_then(|p| attach::read_file(&p));
+                    let file = path.and_then(|p| attach::read_for_message(&p));
                     if read.send(file).await.is_err() {
                         return;
                     }
