@@ -1204,6 +1204,7 @@ impl WgpuRenderer {
         }
 
         core.resources.queue.present(frame);
+        crate::checks::memory(&core.resources.device);
         if crate::checks::on() {
             let number = self.checked_frames;
             (core.resources.queue).on_submitted_work_done(move || {
@@ -2887,11 +2888,22 @@ where
         anyhow::Ok((context, surface))
     };
     // With no chip in reach OpenGL has nothing to find that Vulkan on the CPU does not do.
-    let software = !reject_software && !chip_in(std::path::Path::new("/dev"));
+    let chip = chip_in(std::path::Path::new("/dev"));
+    let software = !reject_software && !chip;
     on(wgpu::Backends::VULKAN, !software).or_else(|error| {
+        if others_have_vulkan(chip, std::env::var_os("VK_LOADER_DRIVERS_SELECT")) {
+            return Err(error);
+        }
         log::warn!("no GPU with Vulkan ({error:#}), looking for one with OpenGL");
         on(wgpu::Backends::VULKAN | wgpu::Backends::GL, reject_software)
     })
+}
+
+/// Whether the driver that failed is only one of those installed. The app picked it, and starts again with
+/// all of them when it hears of the error: another chip's Vulkan comes before OpenGL.
+#[cfg(not(target_family = "wasm"))]
+fn others_have_vulkan(chip: bool, drivers_picked: Option<std::ffi::OsString>) -> bool {
+    chip && drivers_picked.is_some_and(|names| !names.is_empty())
 }
 
 /// The device files of every driver that draws on a chip: DRM, NVIDIA's own, and WSL's.
@@ -2956,6 +2968,15 @@ impl RenderingParameters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opengl_waits_until_every_vulkan_driver_was_tried() {
+        assert!(others_have_vulkan(true, Some("intel_icd*".into())));
+        assert!(!others_have_vulkan(true, None), "all of them were");
+        assert!(!others_have_vulkan(true, Some("".into())));
+        assert!(!others_have_vulkan(false, Some("intel_icd*".into())));
+    }
+
     use gpui::{
         BorderStyle, ColorSpace, ContentMask, Corners, Edges, Hsla, MonochromeSprite, Point,
         PolychromeSprite, Quad, Shadow, Size, SubpixelSprite, Underline, linear_color_stop,

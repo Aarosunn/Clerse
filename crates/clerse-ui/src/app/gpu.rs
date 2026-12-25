@@ -4,7 +4,6 @@
 //! `CLERSE_GPU`: `any` keeps them all; `intel`, `amd`, `nvidia` or `nouveau` picks one.
 
 use std::os::unix::process::CommandExt;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
@@ -85,14 +84,6 @@ pub fn narrow_drivers() {
         unsafe { std::env::set_var(SELECT, select) };
         let _ = NARROWED.set(());
     }
-}
-
-/// gpui panics when no driver offers a GPU it can use ("Unable to init GPU context").
-pub fn with_fallback<T>(start: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(start)).unwrap_or_else(|why| {
-        start_again_on_every_driver();
-        resume_unwind(why)
-    })
 }
 
 pub fn start_again_on_every_driver() {

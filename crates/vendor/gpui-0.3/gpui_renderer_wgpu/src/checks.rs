@@ -1,6 +1,7 @@
 //! Clerse: what wgpu warns of goes to stderr. `CLERSE_GPU_CHECKS=<file>` draws with every check there is and writes what they say, and each
 //! frame, to the file: the Vulkan validation layer (if installed), WGSL compiled and checked by wgpu
-//! in place of the shaders of `build.rs`, and the ranges that the shaders read.
+//! in place of the shaders of `build.rs`, and the ranges that the shaders read. `CLERSE_GPU_MEMORY=<file>` writes what the
+//! allocator holds of the driver, for `dev/scripts/tools/gpu-mem.sh`.
 
 use gpui::{PathCurve, PathPaint, PathTile, Scene};
 use log::{LevelFilter, Log, Metadata, Record};
@@ -15,6 +16,17 @@ struct Checks {
 struct Messages;
 
 impl Checks {
+    /// Into the file that the variable names, if it is set.
+    fn into_file_of(variable: &str) -> Option<Self> {
+        let path = env::var_os(variable)?;
+        let file = File::create(&path)
+            .unwrap_or_else(|e| panic!("{variable}: {}: {e}", path.display()));
+        Some(Checks {
+            file: Mutex::new(file),
+            start: Instant::now(),
+        })
+    }
+
     fn write(&self, line: std::fmt::Arguments) {
         let at = self.start.elapsed().as_secs_f64();
         writeln!(self.file.lock(), "{at:.4} {line}").ok();
@@ -31,7 +43,10 @@ impl Log for Messages {
             let (level, target) = (record.level(), record.target());
             match checks() {
                 Some(checks) => checks.write(format_args!("{level} {target}: {}", record.args())),
-                None => eprintln!("{level} {target}: {}", record.args()),
+                // Not `eprintln!`, which panics when nobody reads stderr any more.
+                None => {
+                    writeln!(std::io::stderr(), "{level} {target}: {}", record.args()).ok();
+                }
             }
         }
     }
@@ -42,15 +57,7 @@ impl Log for Messages {
 fn checks() -> Option<&'static Checks> {
     static CHECKS: OnceLock<Option<Checks>> = OnceLock::new();
     CHECKS
-        .get_or_init(|| {
-            let path = env::var_os("CLERSE_GPU_CHECKS")?;
-            let file = File::create(&path)
-                .unwrap_or_else(|e| panic!("CLERSE_GPU_CHECKS: {}: {e}", path.display()));
-            Some(Checks {
-                file: Mutex::new(file),
-                start: Instant::now(),
-            })
-        })
+        .get_or_init(|| Checks::into_file_of("CLERSE_GPU_CHECKS"))
         .as_ref()
 }
 
@@ -86,6 +93,33 @@ pub(crate) fn frame(scene: &Scene, number: u64) {
             scene.monochrome_sprites.len(),
             scene.polychrome_sprites.len(),
         ));
+    }
+}
+
+/// Called after each frame. Writes a line, in the words of our blade, when something has changed.
+pub(crate) fn memory(device: &wgpu::Device) {
+    static MEMORY: OnceLock<Option<(Checks, Mutex<String>)>> = OnceLock::new();
+    let memory = MEMORY.get_or_init(|| {
+        let file = Checks::into_file_of("CLERSE_GPU_MEMORY")?;
+        Some((file, Mutex::default()))
+    });
+    let Some((file, last)) = memory else {
+        return;
+    };
+    let Some(report) = device.generate_allocator_report() else {
+        return;
+    };
+    let line = format!(
+        "Memory: {} buffers and textures; {} KiB asked, {} KiB held in {} objects",
+        report.allocations.len(),
+        report.total_allocated_bytes / 1024,
+        report.total_reserved_bytes / 1024,
+        report.blocks.len(),
+    );
+    let mut last = last.lock();
+    if *last != line {
+        file.write(format_args!("{line}"));
+        *last = line;
     }
 }
 
