@@ -373,23 +373,17 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
             .child(r.label.clone())
             .into_any_element();
     }
-    let label = r.label.as_ref();
-    let m = match_in(&r.matched, label.len());
-    let part = |range: Range<usize>, c: u32| {
-        label
-            .get(range)
-            .filter(|t| !t.is_empty())
-            .map(|t| mono(12.5, c).child(SharedString::from(t.to_string())))
-    };
-    let rest = suggest_text_color(on, r.kind == SuggestKind::Dimmed);
-    let text_run = div()
+    let label = div()
         .debug_selector(move || format!("suggest-label-{i}"))
         .flex()
         .min_w_0()
-        .overflow_hidden()
-        .children(part(0..m.start, rest))
-        .children(part(m.clone(), ACCENT_TEXT).map(|d| d.font_weight(WEIGHT_MEDIUM)))
-        .children(part(m.end..label.len(), rest));
+        .child(super::path_text::PathText {
+            text: r.label.clone(),
+            size: 12.5,
+            ink: color(suggest_text_color(on, r.kind == SuggestKind::Dimmed)),
+            lit: match_in(&r.matched, r.label.len()),
+            lit_ink: color(ACCENT_TEXT),
+        });
     line.rounded(u(SUGGEST_ROW_RADIUS))
         .cursor_pointer()
         .when(on, |d| d.bg(color(SUGGEST_ROW_ON)))
@@ -398,12 +392,14 @@ fn suggest_row(i: usize, r: &SuggestRow, on: bool, row_h: f32, on_pick: PickHand
             cx.stop_propagation();
             on_pick(i, w, cx);
         })
-        .child(text_run)
-        .child(div().flex_1())
+        .child(label)
         .children(r.note.as_ref().map(|n| {
             mono(11., TEXT_HINT)
                 .debug_selector(move || format!("suggest-note-{i}"))
-                .flex_none()
+                .flex_1()
+                .min_w_0()
+                .text_right()
+                .truncate()
                 .child(n.clone())
         }))
         .into_any_element()
