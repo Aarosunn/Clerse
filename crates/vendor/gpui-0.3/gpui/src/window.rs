@@ -5525,7 +5525,8 @@ impl Window {
 
         let is_rectangle =
             quad.border_widths == Edges::default() && quad.corner_radii == Corners::default();
-        if has_background && is_rectangle {
+        // Clerse: a layer that is scaled snaps every box by itself, so the pieces would come apart.
+        if (has_background && is_rectangle) || self.between_pixels() {
             self.next_frame.scene.insert_primitive(quad);
             return;
         }
