@@ -135,6 +135,7 @@ pub fn tool_view(
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
+            .whitespace_normal()
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
         Item::Tool(r) => one(r, Some(TEXT_HINT)),

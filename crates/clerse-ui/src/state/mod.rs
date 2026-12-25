@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
-use crate::derive::{Lack, lacks};
+use crate::derive::{Lack, lacks, plain_line, short};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
 
@@ -161,13 +161,19 @@ pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
             continue;
         }
         let said = said.join(", ");
-        let heading = q.map(|q| q.header.trim()).filter(|h| !h.is_empty());
+        let header = q.map(|q| &q.header).filter(|h| !h.trim().is_empty());
         all.push(match headed {
-            true => format!("{}: {said}", heading.unwrap_or(question)),
+            true => format!("{}: {said}", heading(header.unwrap_or(question))),
             false => said,
         });
     }
     all.join(if headed { " \u{b7} " } else { ", " })
+}
+
+const HEADING_CHARS: usize = 40;
+
+fn heading(text: &str) -> String {
+    plain_line(&short(text, HEADING_CHARS))
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
