@@ -4,7 +4,7 @@ use clerse_protocol::*;
 use serde_json::{Value, json};
 use std::path::Path;
 
-fn add_hook(folder: &Path) {
+pub(crate) fn add_hook(folder: &Path) {
     std::fs::create_dir_all(folder.join(".claude")).unwrap();
     let hook = json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "make x"}]}]}});
     std::fs::write(folder.join(".claude/settings.json"), hook.to_string()).unwrap();

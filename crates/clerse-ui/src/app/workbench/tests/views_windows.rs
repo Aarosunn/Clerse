@@ -805,3 +805,381 @@ fn a_chat_chosen_in_the_list_is_seen_from_its_left_edge(cx: &mut TestAppContext)
     let left = pan.x + win.x * zoom;
     assert!(left >= 0. && left < canvas.w / 2., "{left}");
 }
+
+thread_local! {
+    static FRAME_MARKS: std::cell::RefCell<Vec<gpui::Mark>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+fn mark_of(name: &str) -> Option<gpui::Mark> {
+    FRAME_MARKS.with_borrow(|marks| marks.iter().rev().find(|m| m.name == name).cloned())
+}
+
+fn step_ms(wb: &Entity<Workbench>, cx: &mut VisualTestContext, now: &mut f64, dt: f64) {
+    *now += dt;
+    clerse_theme::motion::hold_clock(*now);
+    wb.update(cx, |t, cx| {
+        t.frozen_ms = Some(*now);
+        cx.notify();
+    });
+    draw(cx);
+}
+
+fn same_bounds(a: gpui::Bounds<Pixels>, b: gpui::Bounds<Pixels>, tol: f32) -> bool {
+    (f32::from(a.origin.x) - f32::from(b.origin.x)).abs() < tol
+        && (f32::from(a.origin.y) - f32::from(b.origin.y)).abs() < tol
+        && (f32::from(a.size.width) - f32::from(b.size.width)).abs() < tol
+        && (f32::from(a.size.height) - f32::from(b.size.height)).abs() < tol
+}
+
+fn open_free_drag(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext, f64) {
+    gpui::on_marks(|marks, _| FRAME_MARKS.set(marks.to_vec()));
+    let (wb, cx) = open_with_views(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let mut now = 1000.;
+    clerse_theme::motion::hold_clock(now);
+    wb.update(cx, |t, _| {
+        t.frozen_ms = Some(now);
+        let l = t.live_mut().unwrap();
+        let mut s = l.sections[0].layout.clone();
+        s.w = 820.;
+        s.h = 460.;
+        let calls = l.model.arrange(&[], &[s], None);
+        l.send_all(calls);
+        l.dirty = true;
+    });
+    draw(cx);
+    let f = wb.read_with(cx, |t, _| {
+        t.scene
+            .sections
+            .iter()
+            .find(|s| s.tiled.is_some())
+            .unwrap()
+            .rect
+    });
+    wb.update(cx, |t, cx| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.camera.zoom = 0.5;
+        t.camera.pan = point(100. - f.x * 0.5, 60. - f.y * 0.5);
+        for w in t.windows.values() {
+            w.update(cx, |w, _| w.stand());
+        }
+    });
+    step_ms(&wb, cx, &mut now, 16.);
+    sent(&wb, cx);
+    (wb, cx, now)
+}
+
+#[gpui::test]
+fn a_card_over_free_space_keeps_its_size_and_has_no_box(cx: &mut TestAppContext) {
+    use super::sections::screen;
+    use super::windows::{answer_updates, head_of};
+    let (wb, cx, mut now) = open_free_drag(cx);
+    let card = view_win(2);
+    let sel = format!("win-{card}");
+    let f = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
+    let tile_world = rect_of(&wb, cx, card);
+    assert!(tile_world.w < 420. || tile_world.h < 300., "{tile_world:?}");
+    let open = screen(&wb, cx, (f.x + 120., f.y + f.h + 120.));
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+
+    let grab = head_of(cx, card).center();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(8.), px(0.)), left, m);
+    wb.update(cx, |t, _| t.play_held());
+    cx.simulate_mouse_move(open, left, m);
+    for _ in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    assert!(mark_of("landing-box").is_none(), "no box over free space");
+    let before = mark_of(&sel).expect("card drawn");
+    assert!(
+        (before.opacity - 1.).abs() < 1e-3,
+        "full opacity in hand: {before:?}"
+    );
+    assert!(
+        f32::from(before.bounds.size.width) >= 420. * 0.5 - 1.
+            && f32::from(before.bounds.size.height) >= 300. * 0.5 - 1.,
+        "final size in hand: {before:?}"
+    );
+    cx.simulate_mouse_up(open, MouseButton::Left, m);
+    let calls = sent(&wb, cx);
+    assert!(!calls.is_empty());
+    let mut answered = false;
+    for i in 0..45 {
+        step_ms(&wb, cx, &mut now, 16.);
+        if i == 2 && !answered {
+            answer_updates(&wb, cx, &calls);
+            answered = true;
+            step_ms(&wb, cx, &mut now, 0.);
+        }
+        let at = mark_of(&sel).expect("card stays drawn");
+        assert!(
+            same_bounds(before.bounds, at.bounds, 0.6),
+            "tiled pull frame {i}: {:?} vs {:?}",
+            before.bounds,
+            at.bounds
+        );
+        assert!(
+            (at.opacity - 1.).abs() < 1e-3,
+            "tiled pull frame {i}: opacity {}",
+            at.opacity
+        );
+        assert!(
+            mark_of("landing-box").is_none(),
+            "tiled pull frame {i}: no landing-box"
+        );
+        assert!(
+            wb.read_with(cx, |t, _| t.box_fade.is_none()),
+            "tiled pull frame {i}: no box fade"
+        );
+    }
+
+    let wide = f32::from(mark_of(&sel).unwrap().bounds.size.width);
+    let open2 = open + point(px(80.), px(30.));
+    let grab = head_of(cx, card).center();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(8.), px(0.)), left, m);
+    wb.update(cx, |t, _| t.play_held());
+    cx.simulate_mouse_move(open2, left, m);
+    for i in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+        assert!(
+            mark_of("landing-box").is_none(),
+            "loose drag frame {i}: no box at old place or free space"
+        );
+        assert!(
+            wb.read_with(cx, |t, _| t.box_fade.is_none()),
+            "loose drag frame {i}: no box fade"
+        );
+    }
+    let before2 = mark_of(&sel).expect("loose card drawn");
+    assert!(
+        (before2.opacity - 1.).abs() < 1e-3,
+        "loose opacity: {before2:?}"
+    );
+    cx.simulate_mouse_up(open2, MouseButton::Left, m);
+    let calls = sent(&wb, cx);
+    assert!(!calls.is_empty());
+    let mut answered = false;
+    for i in 0..45 {
+        step_ms(&wb, cx, &mut now, 16.);
+        if i == 2 && !answered {
+            answer_updates(&wb, cx, &calls);
+            answered = true;
+            step_ms(&wb, cx, &mut now, 0.);
+        }
+        let at = mark_of(&sel).expect("loose card stays drawn");
+        assert!(
+            same_bounds(before2.bounds, at.bounds, 0.6),
+            "loose move frame {i}: {:?} vs {:?}",
+            before2.bounds,
+            at.bounds
+        );
+        assert!(
+            (at.opacity - 1.).abs() < 1e-3,
+            "loose move frame {i}: opacity {}",
+            at.opacity
+        );
+        assert!(
+            mark_of("landing-box").is_none(),
+            "loose move frame {i}: no landing-box"
+        );
+        assert!(
+            wb.read_with(cx, |t, _| t.box_fade.is_none()),
+            "loose move frame {i}: no box fade"
+        );
+    }
+
+    let c1 = rect_of(&wb, cx, view_win(1));
+    let dock = screen(&wb, cx, (c1.x + c1.w / 2., c1.y + c1.h * 0.85));
+    let grab = head_of(cx, card).center();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(8.), px(0.)), left, m);
+    wb.update(cx, |t, _| t.play_held());
+    cx.simulate_mouse_move(dock, left, m);
+    for _ in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    assert!(
+        mark_of("landing-box").is_some(),
+        "docking place shows the box"
+    );
+    let small = f32::from(mark_of(&sel).unwrap().bounds.size.width);
+    assert!(small < wide * 0.6, "small over dock: {small} vs {wide}");
+    cx.simulate_mouse_move(open, left, m);
+    for _ in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    assert!(mark_of("landing-box").is_none(), "moved away: box is gone");
+    let back_w = f32::from(mark_of(&sel).unwrap().bounds.size.width);
+    assert!(
+        (back_w - wide).abs() < 1.,
+        "moved away: full width again {back_w} vs {wide}"
+    );
+    cx.simulate_mouse_move(dock, left, m);
+    for _ in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    cx.simulate_mouse_up(dock, MouseButton::Left, m);
+    let calls = sent(&wb, cx);
+    answer_updates(&wb, cx, &calls);
+    let mut saw_dock_fade = false;
+    for _ in 0..35 {
+        step_ms(&wb, cx, &mut now, 16.);
+        if wb.read_with(cx, |t, _| t.carrying.is_none() && t.box_fade.is_some()) {
+            assert!(mark_of("landing-box").is_some());
+            saw_dock_fade = true;
+        }
+    }
+    assert!(saw_dock_fade, "docking fades the box out after landing");
+    assert!(mark_of("landing-box").is_none());
+    assert!(wb.read_with(cx, |t, _| {
+        t.carrying.is_none()
+            && t.box_fade.is_none()
+            && t.scene
+                .windows
+                .iter()
+                .any(|w| w.id == card && w.section.is_some())
+    }));
+
+    let t0 = mark_of(&sel).expect("tiled again").bounds;
+    let grab = head_of(cx, card).center();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(8.), px(0.)), left, m);
+    wb.update(cx, |t, _| t.play_held());
+    cx.simulate_mouse_move(open, left, m);
+    for _ in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    let grown = mark_of(&sel).unwrap().bounds;
+    assert!(
+        f32::from(grown.size.width) > f32::from(t0.size.width) + 5.
+            || f32::from(grown.size.height) > f32::from(t0.size.height) + 5.,
+        "grew over free space: {t0:?} -> {grown:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.simulate_mouse_up(open, MouseButton::Left, m);
+    for i in 0..30 {
+        step_ms(&wb, cx, &mut now, 16.);
+        let at = mark_of(&sel).expect("esc card drawn");
+        assert!(
+            (at.opacity - 1.).abs() < 1e-3,
+            "esc frame {i}: opacity {}",
+            at.opacity
+        );
+        assert!(
+            mark_of("landing-box").is_none(),
+            "esc frame {i}: no landing-box blink"
+        );
+        assert!(
+            wb.read_with(cx, |t, _| t.box_fade.is_none()),
+            "esc frame {i}: no box fade"
+        );
+    }
+    assert!(wb.read_with(cx, |t, _| t.carrying.is_none()));
+    let t1 = mark_of(&sel).expect("back in tile").bounds;
+    assert!(
+        same_bounds(t0, t1, 0.6),
+        "Esc back to old size: {t0:?} vs {t1:?}"
+    );
+    assert!(wb.read_with(cx, |t, _| {
+        t.scene
+            .windows
+            .iter()
+            .any(|w| w.id == card && w.section.is_some())
+    }));
+}
+
+#[gpui::test]
+fn a_scrolled_card_keeps_its_first_line_when_moved_over_free_space(cx: &mut TestAppContext) {
+    use super::sections::screen;
+    use super::windows::{answer_updates, head_of};
+    let (wb, cx, mut now) = open_free_drag(cx);
+    let text = (0..200)
+        .map(|i| format!("line {i:03}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let item = clerse_protocol::ViewItem {
+        kind: clerse_protocol::ViewKind::Note,
+        text: Some(text),
+        ..tool_item(&wb, cx, 1)
+    };
+    view_answer(&wb, cx, a_view(2, item));
+    step_ms(&wb, cx, &mut now, 16.);
+    let card = view_win(2);
+    let scroll = |wb: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, cx| t.windows[&card].read(cx).scroll.clone())
+    };
+    let scroll_y =
+        |wb: &Entity<Workbench>, cx: &mut VisualTestContext| f32::from(scroll(wb, cx).offset().y);
+    let max_y = f32::from(scroll(&wb, cx).max_offset().height);
+    assert!(max_y > 200., "card is scrollable: {max_y}");
+    let mid = -(max_y / 2.).round();
+    scroll(&wb, cx).set_offset(point(px(0.), px(mid)));
+    step_ms(&wb, cx, &mut now, 16.);
+    let before = scroll_y(&wb, cx);
+    assert!((before - mid).abs() < 1., "{before} vs {mid}");
+
+    let f = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
+    let open = screen(&wb, cx, (f.x + 120., f.y + f.h + 120.));
+    let c1 = rect_of(&wb, cx, view_win(1));
+    let dock = screen(&wb, cx, (c1.x + c1.w / 2., c1.y + c1.h * 0.85));
+    let (m, left) = (Modifiers::default(), Some(MouseButton::Left));
+    sent(&wb, cx);
+
+    let grab = head_of(cx, card).center();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(8.), px(0.)), left, m);
+    wb.update(cx, |t, _| t.play_held());
+    cx.simulate_mouse_move(open, left, m);
+    for _ in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    assert!(
+        (scroll_y(&wb, cx) - before).abs() < 0.6,
+        "held over free space: {} vs {before}",
+        scroll_y(&wb, cx)
+    );
+    cx.simulate_mouse_up(open, MouseButton::Left, m);
+    let calls = sent(&wb, cx);
+    answer_updates(&wb, cx, &calls);
+    for _ in 0..30 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    assert!(
+        (scroll_y(&wb, cx) - before).abs() < 0.6,
+        "after pulling out: {} vs {before}",
+        scroll_y(&wb, cx)
+    );
+
+    let grab = head_of(cx, card).center();
+    cx.simulate_mouse_move(grab, None, m);
+    cx.simulate_mouse_down(grab, MouseButton::Left, m);
+    cx.simulate_mouse_move(grab + point(px(8.), px(0.)), left, m);
+    wb.update(cx, |t, _| t.play_held());
+    cx.simulate_mouse_move(dock, left, m);
+    for _ in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    cx.simulate_mouse_move(open + point(px(60.), px(20.)), left, m);
+    for _ in 0..24 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    cx.simulate_mouse_up(open + point(px(60.), px(20.)), MouseButton::Left, m);
+    let calls = sent(&wb, cx);
+    answer_updates(&wb, cx, &calls);
+    for _ in 0..30 {
+        step_ms(&wb, cx, &mut now, 16.);
+    }
+    assert!(
+        (scroll_y(&wb, cx) - before).abs() < 0.6,
+        "after dock-and-away move: {} vs {before}",
+        scroll_y(&wb, cx)
+    );
+}

@@ -117,7 +117,7 @@ fn started(user: NodeId, reply: NodeId, from: NodeId) -> serde_json::Value {
     })
 }
 
-fn done_at(node_id: NodeId) -> Event {
+pub(super) fn done_at(node_id: NodeId) -> Event {
     Event::Result {
         node_id,
         text: "ok".into(),

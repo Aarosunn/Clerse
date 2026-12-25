@@ -45,10 +45,11 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 - **Known build:** its drawing library is `crates/vendor/gpui` (0.2.2, `gpu_known` looks for it in the binary). It draws on the chip the laptop booted on.
 - **Any other build is new**, by the sha256 of `clerse`. In this order:
-  1. `dev/scripts/tools/perf.sh --cpu <out.json>` has to pass: each scenario twice on lavapipe with no chip in reach, once with all checks on (`CLERSE_GPU_CHECKS` and the Vulkan validation layer), once with the shaders that would go to a chip.
+  1. `dev/scripts/tools/perf.sh --cpu <out.json>` has to pass: each scenario twice on lavapipe with no chip in reach, once with all checks on (`CLERSE_GPU_CHECKS` and the Vulkan validation layer: installed, in `.runs/vulkan-layers/`, or where `VK_ADD_LAYER_PATH` says), once with the shaders that would go to a chip.
   2. From then on only the NVIDIA chip is in its reach, because the desktop draws on the Intel one.
   3. Its first run there needs `--gpu-i-am-here` (`perf.sh`, `shot.sh`): a person at the laptop, never a script or an agent.
 - **A hung chip stops everything:** before and after each run the kernel log of this boot is searched. After a hit nothing starts until the laptop is restarted; the log is kept in `~/.cache/clerse-gpu-guard/`. A log that cannot be read stops it too.
+- **The guards are the owner's: only he loosens them.** A change that lets more through (`gpu_known`, the refusals, the list of kernel messages, who may pass `--gpu-i-am-here`) needs his yes first, and the commit message says so in its first line.
 - `sway_start ... none` is for finished apps of others: only the kernel log is watched.
 
 `dev/scripts/test/gpu-guard.sh` checks all this without a chip. Not guarded: `tools/observe.sh` and `just run`, which open the app on your own desktop.

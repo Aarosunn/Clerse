@@ -1,9 +1,14 @@
 use std::time::Duration;
 
-use clerse_protocol::{AccountId, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode};
+use clerse_protocol::{
+    AccountId, AttachmentInput, Call, Driver, FIRST_ACCOUNT, NodeId, PermissionMode,
+};
 use clerse_theme::components::ComposerHit;
+use futures::channel::mpsc;
+use futures::{SinkExt, StreamExt};
 use gpui::{Context, KeyDownEvent, Window};
 
+use super::attach;
 use super::live::Live;
 use super::mode::{Modes, Runs};
 use super::slash::{self, Native, Outcome};
@@ -292,7 +297,9 @@ impl Workbench {
         });
         cx.defer_in(window, move |t, w, cx| {
             t.slash_update(w, cx);
-            t.slash.offer_files("", files);
+            let truncated = false;
+            t.slash
+                .offer_files("", clerse_protocol::ProjectFiles { files, truncated });
             t.sync(cx);
         });
     }
@@ -306,8 +313,8 @@ impl Workbench {
                 self.slash.refresh(&rows, rev);
             }
         }
-        if let Some((q, files)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
-            self.slash.offer_files(&q, files);
+        if let Some((q, answer)) = self.live_mut().and_then(|l| l.model.take_files_answer()) {
+            self.slash.offer_files(&q, answer);
         }
     }
 
@@ -682,52 +689,78 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let away = to.line.filter(|_| to != self.box_now());
-        let new_chat = to.project.filter(|_| away == Some(EMPTY_WIN));
-        let no_images = match new_chat.filter(|_| to.project != self.workspace) {
-            Some(project) => {
-                let picks = self.left.get(&project).map(|l| l.picks.options(EMPTY_WIN));
+        let elsewhere = to.project.filter(|_| to.project != self.workspace);
+        let no_images = match to.line.zip(elsewhere) {
+            Some((line, project)) => {
+                let picks = self.left.get(&project).map(|l| l.picks.options(line));
                 let account = picks.and_then(|o| o.account_id).unwrap_or(FIRST_ACCOUNT);
                 (self.live_ref()).and_then(|l| lacks(&l.model.accounts, account, Lack::Images))
             }
             None => self.no_images(to.line),
         };
-        let mut draft = away.map(|w| match new_chat {
-            Some(project) => std::mem::take(&mut self.left.entry(project).or_default().new_chat),
-            None => self.drafts.remove(&w).unwrap_or_default(),
-        });
+        let picked: Vec<_> = (paths.iter())
+            .map(|p| attach::may_attach(p, images_only, no_images.as_deref()).map(|()| p.clone()))
+            .collect();
+        let (mut read, files) = mpsc::channel(0);
+        cx.background_executor()
+            .spawn(async move {
+                for path in picked {
+                    let file = path.and_then(|p| attach::read_for_message(&p));
+                    if read.send(file).await.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
+        let begun = self.read_begins(to, files);
+        self.with_live(window, cx, |l| l.model.status.clear());
+        let Some(reading) = begun else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(mut files) = reading.next_files() {
+                let mut refused = vec![];
+                while let Some(file) = files.next().await {
+                    let done =
+                        this.update_in(cx, |t, w, cx| t.attach_read(reading.to(), file, w, cx))?;
+                    refused.extend(done.err());
+                }
+                this.update_in(cx, |t, w, cx| t.say_refused(&refused, w, cx))?;
+            }
+            this.update(cx, |t, _| t.read_ends(&reading))
+        })
+        .detach();
+    }
+
+    fn attach_read(
+        &mut self,
+        to: BoxAt,
+        file: Result<AttachmentInput, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let file = file?;
+        let name = file.name.clone();
+        let Some(files) = self.files_at(to) else {
+            return Ok(());
+        };
+        let new = attach::push(files, file)?;
+        self.kept.changed = true;
         self.with_live(window, cx, |l| {
-            let mut swap = |l: &mut Live| {
-                if let Some(d) = &mut draft {
-                    std::mem::swap(&mut d.files, &mut l.model.attachments);
-                }
-            };
-            swap(l);
-            let mut refused = vec![];
-            for p in paths {
-                let done = match &no_images {
-                    Some(why) if crate::chat::attach::is_image(p) => Err(why.clone()),
-                    _ => l.model.attach_path(p, images_only),
-                };
-                refused.extend(done.err());
-            }
-            swap(l);
-            match &refused[..] {
-                [] => {}
-                [why] => l.model.set_error(why.clone()),
-                [why, more @ ..] => {
-                    (l.model).set_error(format!("{why} (and {} more not attached)", more.len()));
-                }
+            if !new {
+                l.model.say_already_attached(&name);
             }
         });
-        if let Some((line, draft)) = away.zip(draft).filter(|(_, d)| !d.is_empty()) {
-            match new_chat {
-                Some(project) => (self.left.entry(project).or_default().new_chat).push_front(draft),
-                None => self.return_to_box(line, draft, cx),
-            }
-            self.kept.changed = true;
-            cx.notify();
-        }
+        Ok(())
+    }
+
+    fn say_refused(&mut self, refused: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let why = match refused {
+            [] => return,
+            [why] => why.clone(),
+            [why, more @ ..] => format!("{why} (and {} more not attached)", more.len()),
+        };
+        self.attach_note(why, window, cx);
     }
 
     pub(crate) fn paste_attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -758,7 +791,7 @@ impl Workbench {
             }
         };
         let name = format!("pasted.{ext}");
-        match crate::chat::attach::image_input(&name, mt, &img.bytes) {
+        match attach::image_input(&name, mt, &img.bytes) {
             Ok(a) => self.with_live(window, cx, |l| l.model.attach(a)),
             Err(e) => self.attach_note(e, window, cx),
         }

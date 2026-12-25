@@ -1,5 +1,6 @@
 use super::*;
 use crate::execution::pool;
+use clerse_protocol::EndReason;
 use std::time::Duration;
 
 #[test]
@@ -633,6 +634,141 @@ async fn a_stop_behind_a_send_ends_the_agents_of_a_reply_that_is_over() {
         assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
         assert!(!script.open() && others.open(), "{settles}");
     }
+}
+
+async fn report_begins(app: &App, script: &crate::drivers::script::Script) -> NodeId {
+    use crate::drivers::event::{DriverEvent, Woke};
+    let mut events = app.events.subscribe();
+    script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
+    let begun = async {
+        let mut told = false;
+        loop {
+            if let Event::NodeCreated { node } = &*events.recv().await.unwrap().1 {
+                if told {
+                    return node.id;
+                }
+                told = node.content.woken;
+            }
+        }
+    };
+    let begun = tokio::time::timeout(LONG, begun).await;
+    begun.expect("a report begins")
+}
+
+fn end_of(app: &App, report: NodeId) -> impl Future<Output = Option<EndReason>> + use<> {
+    let mut events = app.events.subscribe();
+    let end = async move {
+        loop {
+            match &*events.recv().await.unwrap().1 {
+                Event::Result {
+                    node_id, reason, ..
+                } if *node_id == report => return *reason,
+                Event::Error {
+                    node_id, reason, ..
+                } if *node_id == Some(report) => return *reason,
+                _ => {}
+            }
+        }
+    };
+    async { tokio::time::timeout(LONG, end).await.expect("it ends") }
+}
+
+fn completes(script: &crate::drivers::script::Script) {
+    use crate::drivers::event::{DriverEvent, End, TurnEnd};
+    let end = TurnEnd {
+        end: End::Completed,
+        text: String::new(),
+        session_id: None,
+        usage: Value::Null,
+        denied: 0,
+        cost_turn: None,
+        cost_session: None,
+        context_follows: true,
+        unsent: false,
+    };
+    script.says.send(DriverEvent::TurnEnd(end)).unwrap();
+}
+
+async fn report_is_over(app: &App, script: &crate::drivers::script::Script) {
+    let end = end_of(app, report_begins(app, script).await);
+    completes(script);
+    assert_eq!(end.await, Some(EndReason::Completed));
+    app.live.settled().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_the_report_that_began_meanwhile() {
+    for (one_before, all) in [(false, false), (true, false), (false, true), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, project, message, reply) = with_chat(&dir);
+        let (_, _, elsewhere) = chat_in(&app);
+        let started = [Started::Reply(reply), Started::Reply(elsewhere)];
+        let mut script = with_agent(&app, project, reply);
+        if one_before {
+            report_is_over(&app, &script).await;
+        }
+        let ours = end_of(&app, report_begins(&app, &script).await);
+        let mut others = with_agent(&app, project, elsewhere);
+        let theirs = end_of(&app, report_begins(&app, &others).await);
+
+        stop_started(&app, (!all).then_some(message), &started).unwrap();
+        assert_eq!(ours.await, Some(EndReason::Cancelled), "{one_before} {all}");
+        assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+        if !all {
+            completes(&others);
+        }
+        let end = match all {
+            true => EndReason::Cancelled,
+            false => EndReason::Completed,
+        };
+        assert_eq!(theirs.await, Some(end), "{one_before} {all}");
+        assert_eq!(others.stdin.try_recv().is_ok(), all);
+        assert!(app.replies().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_the_agents_that_work_on_after_a_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let mut script = with_agent(&app, project, reply);
+    report_is_over(&app, &script).await;
+
+    stop_started(&app, Some(message), &[Started::Reply(reply)]).unwrap();
+    let ended = tokio::time::timeout(LONG, script.says.closed()).await;
+    ended.expect("no report of theirs can follow");
+    assert_eq!(script.stdin.try_recv().as_deref(), Ok("interrupt"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_behind_a_send_ends_a_report_on_a_branch_and_spares_a_later_message() {
+    use clerse_protocol::{NodeStatus, Role};
+    let dir = tempfile::tempdir().unwrap();
+    let (app, project, message, reply) = with_chat(&dir);
+    let started = [Started::Reply(reply)];
+    let script = with_agent(&app, project, reply);
+    let after = |parent, role| {
+        let (done, content) = (NodeStatus::Done, Default::default());
+        let node = (app.store).insert_node(project, Some(parent), role, done, content);
+        node.unwrap().id
+    };
+    let later = after(after(reply, Role::User), Role::Assistant);
+    let slot = app.claim_turn(Some(message), 1).unwrap();
+    slot.writes(later);
+    let end = end_of(&app, report_begins(&app, &script).await);
+
+    stop_started(&app, Some(message), &started).unwrap();
+    assert_eq!(end.await, Some(EndReason::Cancelled));
+    assert_eq!(app.replies(), [later]);
+    assert!(!is_stopped(&slot).await);
+
+    drop(slot);
+    let mut script = with_agent(&app, project, later);
+    let end = end_of(&app, report_begins(&app, &script).await);
+    stop_started(&app, Some(message), &started).unwrap();
+    completes(&script);
+    assert_eq!(end.await, Some(EndReason::Completed));
+    assert!(script.stdin.try_recv().is_err(), "it is no report of ours");
 }
 
 #[tokio::test]

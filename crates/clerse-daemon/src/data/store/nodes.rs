@@ -147,12 +147,6 @@ impl Store {
             .flatten())
     }
 
-    pub(crate) fn take_resume_point(&self, id: NodeId) -> DbResult<bool> {
-        let sql = "UPDATE nodes SET last_message_uuid = NULL
-                   WHERE id = ?1 AND last_message_uuid IS NOT NULL";
-        Ok(self.db().execute(sql, [id])? == 1)
-    }
-
     /// The CLI's `total_cost_usd` is the session's, and a fork takes it over (ADR 0009).
     pub(crate) fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
         self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))

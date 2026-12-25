@@ -1086,3 +1086,26 @@ async fn a_folder_with_files_for_agy_is_asked_about_before_its_first_session() {
     assert_eq!(code, "folder_question");
     assert!(why.contains(".agents/rules/b.md is new"), "{why}");
 }
+
+#[tokio::test]
+async fn a_saved_prompt_that_could_not_be_stored_leaves_the_session_for_the_next_send() {
+    let (mut chat, first) = answered_once("").await;
+    let save = json!({ "node_id": first, "text": "Bananas" });
+    let prompt = chat.c.ask("inbox.save", save).await;
+    let send = json!({ "saved_prompt_id": prompt["id"] });
+    let db = rusqlite::Connection::open(chat.env.dir.path().join("data/clerse.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fails BEFORE INSERT ON nodes BEGIN SELECT RAISE(ABORT, 'no room'); END",
+    )
+    .unwrap();
+    let failed = chat.c.try_ask("inbox.send", send.clone()).await;
+    assert_eq!(failed.unwrap_err().0, "internal");
+    db.execute_batch("DROP TRIGGER fails").unwrap();
+
+    chat.c.ask("inbox.send", send).await;
+    chat.c
+        .wait_event(|e| matches!(e, Event::AssistantDelta { .. }))
+        .await;
+    assert_eq!(chat.sent("session/resume").len(), 1);
+    assert_eq!(chat.prompts().last().unwrap(), "Bananas", "no history");
+}

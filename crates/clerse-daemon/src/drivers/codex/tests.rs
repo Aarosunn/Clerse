@@ -678,7 +678,7 @@ fn a_command_left_running_is_told_until_it_ends() {
 
 #[test]
 fn inputs_keep_the_kinds_promise() {
-    let raw = "/usr/bin/zsh -lc 'x'";
+    let raw = "/usr/bin/zsh -lc 'x y'";
     let run = |actions: Value| json!({ "type": "commandExecution", "command": raw, "cwd": "/p", "commandActions": actions });
     let read =
         |path: &str| json!({ "type": "read", "command": "cat a", "name": "a", "path": path });
@@ -700,12 +700,12 @@ fn inputs_keep_the_kinds_promise() {
         (
             run(json!([])),
             Command,
-            json!({ "command": raw, "raw": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([other, list])),
             Command,
-            json!({ "command": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([read("/a")])),
@@ -715,7 +715,7 @@ fn inputs_keep_the_kinds_promise() {
         (
             run(json!([read("/a"), read("/b")])),
             Command,
-            json!({ "command": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([read("")])),
@@ -773,6 +773,157 @@ fn inputs_keep_the_kinds_promise() {
         for (field, value) in promised.as_object().unwrap() {
             assert_eq!(&start.input[field], value, "{field} of {item}");
         }
+    }
+}
+
+#[test]
+fn shell_wrapper_is_taken_off_every_recorded_command() {
+    let mut commands = 0;
+    let mut requests = 0;
+    for file in std::fs::read_dir(fixtures()).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+            continue;
+        }
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        for msg in received(name) {
+            let method = msg["method"].as_str().unwrap_or("");
+            if method == "item/started"
+                && msg["params"]["item"]["type"] == "commandExecution"
+                && let Some([action]) = msg["params"]["item"]["commandActions"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                && let Some(expected) = action["command"].as_str().filter(|s| !s.is_empty())
+            {
+                let mut item = msg["params"]["item"].clone();
+                let raw = item["command"].as_str().unwrap().to_owned();
+                item["commandActions"] = json!([]);
+                let events = feed(
+                    &mut Translator::new("t"),
+                    &[("item/started", json!({ "item": item }))],
+                );
+                let start = starts(&events)[0];
+                assert_eq!(start.input["command"], expected, "{name}: {raw}");
+                assert_eq!(start.input["raw"], raw, "{name}: {raw}");
+                commands += 1;
+            } else if method == "item/commandExecution/requestApproval" {
+                let params = msg["params"].clone();
+                let raw = params["command"].as_str().unwrap().to_owned();
+                let events = feed(&mut Translator::new("t"), &[(method, params)]);
+                let AskKind::Command { command, .. } = &asks(&events)[0].what else {
+                    panic!("{name}: expected command ask");
+                };
+                assert_eq!(command.as_deref(), Some(raw.as_str()), "{name}: {raw}");
+                requests += 1;
+            }
+        }
+    }
+    assert!(commands >= 10, "only checked {commands} recorded commands");
+    assert!(requests >= 2, "only checked {requests} recorded asks");
+}
+
+#[test]
+fn shell_wrapper_stays_when_in_doubt_and_raw_stays_on_the_call() {
+    let run = |raw: &str, actions: Value| {
+        let item = json!({
+            "type": "commandExecution",
+            "id": "i",
+            "command": raw,
+            "cwd": "/p",
+            "commandActions": actions,
+        });
+        let events = feed(
+            &mut Translator::new("t"),
+            &[("item/started", json!({ "item": item }))],
+        );
+        let start = starts(&events)[0];
+        (
+            start.input["command"].as_str().unwrap().to_owned(),
+            start.input["raw"].as_str().unwrap().to_owned(),
+        )
+    };
+    let mixed = r#"printf '%s\n' "hi" $HOME `pwd` ! ^"#;
+    let mixed_raw = r#"/usr/bin/zsh -lc "printf '%s\\n' \"hi\" "'$HOME `pwd` ! ''^'"#;
+    for (raw, expected) in [
+        ("/usr/bin/zsh -lc 'cat a && cat b'", "cat a && cat b"),
+        ("/bin/bash -c 'cargo test'", "cargo test"),
+        ("/bin/sh -lc 'make all'", "make all"),
+        ("zsh -lc 'git status'", "git status"),
+        ("/usr/bin/zsh -lc ls", "ls"),
+        (
+            r#"/usr/bin/zsh -lc "printf '%s\\n' Blue > colour.txt""#,
+            r"printf '%s\n' Blue > colour.txt",
+        ),
+        (mixed_raw, mixed),
+        ("/usr/bin/zsh -lc 'echo a\necho b'", "echo a\necho b"),
+        (
+            "/usr/bin/zsh -lc '\necho first\necho second'",
+            "\necho first\necho second",
+        ),
+        (
+            "/usr/bin/zsh -lc '  \n\t\necho first'",
+            "  \n\t\necho first",
+        ),
+        ("/usr/bin/zsh -lc \"bash -c 'inner'\"", "bash -c 'inner'"),
+    ] {
+        let (shown, kept) = run(raw, json!([]));
+        assert_eq!(shown, expected, "{raw}");
+        assert_eq!(kept, raw, "{raw}");
+    }
+    let raw = "/usr/bin/zsh -lc 'cat a && cat b'";
+    let (shown, kept) = run(raw, json!([{ "type": "unknown", "command": raw }]));
+    assert_eq!(shown, "cat a && cat b");
+    assert_eq!(kept, raw);
+
+    let nested = "/usr/bin/zsh -lc \"bash -c 'inner'\"";
+    let (shown, kept) = run(
+        nested,
+        json!([{ "type": "unknown", "command": "bash -c 'inner'" }]),
+    );
+    assert_eq!(shown, "bash -c 'inner'");
+    assert_eq!(kept, nested);
+
+    for raw in [
+        "make",
+        "./sh -c 'echo hi'",
+        "/usr/bin/rbash -c 'echo hi'",
+        "/usr/bin/fish -lc 'ls -la'",
+        "/bin/dash -c 'ls'",
+        "/bin/sh -cl 'make all'",
+        "/opt/homebrew/bin/zsh -l -c 'git status'",
+        "bash --login -c 'echo hi'",
+        "/bin/bash -lc -- 'echo hi'",
+        "/bin/bash -ec 'echo hi'",
+        "/bin/sh -xc 'echo hi'",
+        "/bin/bash -o pipefail -c 'echo hi'",
+        "/bin/sh -c 'echo \"$1\"' _ arg",
+        "/bin/sh -c 'echo \"$0\"' ''",
+        "/usr/bin/zsh -lc 'echo a' && echo b",
+        "/usr/bin/zsh -lc 'echo a' | cat",
+        "/usr/bin/zsh -lc 'echo a' > out",
+        "/usr/bin/zsh -lc 'echo a'; ls",
+        "/usr/bin/zsh -lc 'echo a' # comment",
+        "FOO=1 /usr/bin/zsh -lc 'echo $FOO'",
+        "/usr/bin/zsh -lc \"echo $HOME\"",
+        "/usr/bin/zsh -lc \"echo `id`\"",
+        r#"/usr/bin/zsh -lc "printf '%s\n' hi""#,
+        "/usr/bin/zsh -lc $CMD",
+        "/usr/bin/zsh -lc $'echo hi'",
+        "/usr/bin/zsh -lc 'unclosed",
+        "/usr/bin/zsh -lc \"unclosed",
+        "/usr/bin/zsh -lc \"trailing\\",
+        "/usr/bin/zsh -lc trailing\\",
+        "/usr/bin/zsh -lc ''",
+        "/usr/bin/zsh -lc '   '",
+        "/usr/bin/zsh -lc '\n  \n'",
+        "/usr/bin/zsh -lc",
+        "/usr/bin/zsh -lc -e",
+        "/usr/bin/zsh -lc --version",
+        "/usr/bin/zsh -lc 'echo a'\necho b",
+    ] {
+        let (shown, kept) = run(raw, json!([]));
+        assert_eq!(shown, raw, "should stay raw: {raw}");
+        assert_eq!(kept, raw, "{raw}");
     }
 }
 

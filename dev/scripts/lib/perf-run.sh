@@ -253,7 +253,7 @@ if [ -n "${daemon_pid:-}" ] && [ -r "/proc/$daemon_pid/status" ]; then
 fi
 
 gpu=$(gpu_used "$ui_pid")
-[ -z "$checks" ] || gpu_checks_ok "$checks" || exit
+[ -z "$checks" ] || gpu_checks_ok "$checks" "$ui_pid" || exit
 
 t1=$(date +%s.%N)
 elapsed=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')

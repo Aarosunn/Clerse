@@ -878,6 +878,23 @@ async fn a_stop_while_a_report_is_stored_is_not_forgotten_when_that_fails() {
     assert!(nodes.iter().all(|n| !n.content.woken));
 }
 
+#[test]
+fn a_stop_reaches_a_report_that_has_its_place_but_no_reply_yet() {
+    let (_dir, app) = app(&[]);
+    let (message, tip) = chat(&app);
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: message,
+        setup: setup(PermissionMode::Auto),
+    };
+    let place = own_place(&app, &whose, false).ok().unwrap();
+    Pool::stop_what_follows(&app, message).unwrap();
+    assert!(!stop_pending(&place.slot.cancel), "it follows another node");
+    Pool::stop_what_follows(&app, tip).unwrap();
+    assert!(stop_pending(&place.slot.cancel));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_process_whose_report_waits_still_takes_a_stop_and_an_answer() {
     let (_dir, app) = app(&[]);

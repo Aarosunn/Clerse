@@ -1,12 +1,19 @@
 use super::scroll::{bar_shows, chat_offset, notch, says};
 use super::*;
+use crate::chat::slash::SuggestBody;
 use clerse_theme::tokens::{SUGGEST_LIST_MAX_H, SUGGEST_PAD, SUGGEST_ROW_GAP, SUGGEST_ROW_H};
 use gpui::Bounds;
+use serde_json::Value;
 
 const STRIDE: f32 = SUGGEST_ROW_H + SUGGEST_ROW_GAP;
 const FILES: usize = 30;
 
 fn answers(wb: &Entity<Workbench>, cx: &mut VisualTestContext, q: &str, n: usize) {
+    let files: Vec<_> = (0..n).map(|i| format!("src/file_{i}.rs")).collect();
+    answered(wb, cx, q, json!({ "files": files }));
+}
+
+fn answered(wb: &Entity<Workbench>, cx: &mut VisualTestContext, q: &str, answer: Value) {
     let ask = Call::ProjectFiles {
         project_id: 1,
         query: q.into(),
@@ -15,10 +22,9 @@ fn answers(wb: &Entity<Workbench>, cx: &mut VisualTestContext, q: &str, n: usize
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(100));
     cx.run_until_parked();
-    let files: Vec<_> = (0..n).map(|i| format!("src/file_{i}.rs")).collect();
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
-            l.model.on_response(&ask, Ok(json!({ "files": files })));
+            l.model.on_response(&ask, Ok(answer));
             l.dirty = true;
         });
     });
@@ -209,4 +215,79 @@ fn commands_that_come_while_one_scrolls_do_not_move_the_list(cx: &mut TestAppCon
     let label = |t: &Workbench| t.slash.shown.iter().any(|s| s.label == "/own-3");
     assert!(wb.read_with(cx, |t, _| label(t)), "they are listed");
     assert_eq!(scrolled(&wb, cx), was);
+}
+
+const SAYS: &str = "Not all files are listed";
+
+fn labels(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    wb.read_with(cx, |t, _| match t.slash.view().map(|v| v.body) {
+        Some(SuggestBody::Rows { rows, .. }) => rows.iter().map(|r| r.label.to_string()).collect(),
+        _ => Vec::new(),
+    })
+}
+
+#[gpui::test]
+fn a_cut_off_file_list_ends_in_a_row_that_says_so_and_cannot_be_picked(cx: &mut TestAppContext) {
+    let (wb, cx) = lists("@", 1., cx);
+    assert_eq!(labels(&wb, cx).len(), FILES);
+    assert!(!labels(&wb, cx).iter().any(|l| l == SAYS), "a whole list");
+
+    cx.simulate_input("s");
+    answered(
+        &wb,
+        cx,
+        "s",
+        json!({ "files": ["src/s.rs"], "truncated": true }),
+    );
+    assert_eq!(labels(&wb, cx), ["src/s.rs", SAYS]);
+
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    click_on(cx, "suggest-row-1");
+    assert_eq!(box_text(&wb, cx), "@s", "the last row is no file");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(box_text(&wb, cx), "@src/s.rs ");
+}
+
+#[gpui::test]
+fn the_arrows_reach_the_cut_off_note_with_the_last_file(cx: &mut TestAppContext) {
+    let (wb, cx) = lists("@", 1., cx);
+    cx.simulate_input("s");
+    let files: Vec<_> = (0..FILES).map(|i| format!("src/s_{i}.rs")).collect();
+    answered(&wb, cx, "s", json!({ "files": files, "truncated": true }));
+    let end = (FILES + 1) as f32 * STRIDE - SUGGEST_ROW_GAP - SUGGEST_LIST_MAX_H;
+
+    cx.simulate_keystrokes("up");
+    draw(cx);
+    assert_eq!(scrolled(&wb, cx), end, "up from the first file");
+
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(scrolled(&wb, cx), 0.);
+    for _ in 1..FILES {
+        cx.simulate_keystrokes("down");
+    }
+    draw(cx);
+    assert_eq!(scrolled(&wb, cx), end, "down to the last file");
+}
+
+#[gpui::test]
+fn a_cut_off_search_without_a_match_says_so_and_takes_no_keys(cx: &mut TestAppContext) {
+    let (wb, cx) = lists("@", 1., cx);
+    cx.simulate_input("zz");
+    let none = json!({ "files": [], "truncated": true });
+    answered(&wb, cx, "zz", none);
+    advance_chats(cx, 1.);
+    assert_eq!(labels(&wb, cx), [SAYS]);
+
+    cx.simulate_keystrokes("down");
+    click_on(cx, "suggest-row-0");
+    assert_eq!(box_text(&wb, cx), "@zz");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(labels(&wb, cx), Vec::<String>::new(), "escape closes it");
+
+    cx.simulate_input("z");
+    answered(&wb, cx, "zzz", json!({ "files": [], "truncated": true }));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(box_text(&wb, cx), "", "enter sends the text");
 }

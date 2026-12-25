@@ -83,9 +83,7 @@ impl Store {
                 params![id, text, now_ms()],
             )?;
             if let Some(attach) = attach {
-                for old in attached(db, id)? {
-                    db.execute("DELETE FROM attachments WHERE id = ?1", [old.id])?;
-                }
+                detach_on(db, id)?;
                 attach_on(db, id, attach)?;
             }
             Ok(())
@@ -165,6 +163,19 @@ fn attach_on(db: &Connection, id: SavedPromptId, new: &[NewAttachment]) -> DbRes
             [stored.id, id],
         )?;
     }
+    Ok(())
+}
+
+fn detach_on(db: &Connection, id: SavedPromptId) -> DbResult<()> {
+    for old in attached(db, id)? {
+        db.execute("DELETE FROM attachments WHERE id = ?1", [old.id])?;
+    }
+    Ok(())
+}
+
+pub(super) fn delete_on(db: &Connection, id: SavedPromptId) -> DbResult<()> {
+    detach_on(db, id)?;
+    db.execute("DELETE FROM saved_prompts WHERE id = ?1", [id])?;
     Ok(())
 }
 
