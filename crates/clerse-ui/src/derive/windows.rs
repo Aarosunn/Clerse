@@ -509,38 +509,24 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         Some(n) => n.content.title.clone(),
         None => named.cloned(),
     };
-    let unnamed = if is_branch {
-        slug("")
-    } else {
-        "New chat".to_string()
-    };
     let own = line.first().into_iter().flat_map(|s| &s.nodes);
     let own: Vec<&Node> = own.map(|&i| &model.nodes[i]).collect();
-    let first_msg = first_message(&own);
     let title = stored.unwrap_or_else(|| {
         if is_branch {
             "Branch".to_string()
         } else {
-            first_msg.clone().unwrap_or(unnamed)
+            first_message(&own).unwrap_or_else(|| "New chat".to_string())
         }
     });
-    let branch = if kind == pane::WindowKind::Chat {
-        "main".to_string()
-    } else {
-        slug(
-            (named.map(String::as_str))
-                .or(first_msg.as_deref())
-                .unwrap_or(&title),
-        )
+    let name_of = |line: WinId| {
+        if kind == pane::WindowKind::Chat && line == id {
+            return "main".to_string();
+        }
+        let thread = ctx.threads.iter().find(|t| t.head == line as NodeId);
+        branch_label(ctx, thread.expect("every line is a thread"))
     };
-    let writing_to = if kind == pane::WindowKind::Chat && on_line == id {
-        "main".to_string()
-    } else {
-        ctx.threads
-            .iter()
-            .find(|t| t.head == on_line as NodeId)
-            .map_or_else(|| branch.clone(), |t| branch_label(ctx, t))
-    };
+    let branch = name_of(id);
+    let writing_to = name_of(on_line);
     let composer = composer(
         ctx,
         id,

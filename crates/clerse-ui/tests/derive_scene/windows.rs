@@ -572,7 +572,7 @@ fn a_renamed_branch_shows_everywhere_and_a_root_chat_renames_through_the_daemon(
     assert_eq!(w.title, "Per tool");
     assert_eq!(
         w.branch.as_deref(),
-        Some("per-tool"),
+        Some("Per tool"),
         "the composer tab follows"
     );
     let mut keys: Vec<_> = d.title_key.keys().copied().collect();
