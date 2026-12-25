@@ -1514,6 +1514,9 @@ pub struct Window {
     pub(crate) painting_live: bool,
     /// One of them asked for the next frame.
     pub(crate) live_asks: Rc<Cell<bool>>,
+    /// See [`Window::animate_after_input`].
+    pub(crate) live_waits: Cell<bool>,
+    last_input_at: Instant,
     /// When a layer last moved; `None` once the one under the pointer was rendered in place.
     pub(crate) layers_moved_at: Option<Instant>,
     /// The mouse button that is held down, as far as this window saw.
@@ -2748,6 +2751,8 @@ impl Window {
             scaled_after: false,
             painting_live: false,
             live_asks,
+            live_waits: Cell::new(false),
+            last_input_at: crate::motion_now(),
             layers_moved_at: None,
             pressed_button: None,
             mark_depth: 0,
@@ -3425,6 +3430,16 @@ impl Window {
         }
         let entity = self.current_view();
         self.on_next_frame(move |_, cx| cx.notify(entity));
+    }
+
+    /// How long ago the window last got a key, a press or a move of the pointer.
+    pub fn untouched_for(&self) -> Duration {
+        crate::motion_now().saturating_duration_since(self.last_input_at)
+    }
+
+    /// For a live painter ([`crate::live`]) that has come to rest: it is run again at the next input.
+    pub fn animate_after_input(&self) {
+        self.live_waits.set(true);
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
@@ -6559,6 +6574,12 @@ impl Window {
     /// Dispatch a mouse, keyboard, or touch event on the window.
     #[profiling::function]
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
+        self.last_input_at = crate::motion_now();
+        if self.live_waits.take() {
+            self.live_asks.set(true);
+            self.platform_window.schedule_frame();
+            self.invalidator.wake_platform();
+        }
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let update_count_before = self.invalidator.update_count();
@@ -10052,6 +10073,44 @@ mod tests {
             test_window.frame_wake_count() > baseline,
             "scheduling a next-frame callback in an idle window must wake the frame source"
         );
+    }
+
+    /// Clerse: a live painter at rest runs again at the next input, in a window that gets no frames.
+    #[gpui::test]
+    fn a_resting_painter_is_woken_by_an_input(cx: &mut TestAppContext) {
+        struct Rests(Rc<Cell<usize>>);
+        impl Render for Rests {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let runs = self.0.clone();
+                crate::live(move |_, window, _| {
+                    runs.set(runs.get() + 1);
+                    window.animate_after_input();
+                })
+                .size(px(10.))
+            }
+        }
+        let runs = Rc::new(Cell::new(0));
+        let window = cx.add_window(|_, _| Rests(runs.clone()));
+        let test_window = cx.test_window(window.into());
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+        let (ran, woken) = (runs.get(), test_window.frame_wake_count());
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+        assert_eq!((runs.get(), test_window.frame_wake_count()), (ran, woken));
+
+        let moved = PlatformInput::MouseMove(crate::MouseMoveEvent {
+            position: point(px(500.), px(500.)),
+            pressed_button: None,
+            modifiers: crate::Modifiers::default(),
+        });
+        window
+            .update(cx, |_, window, cx| window.dispatch_event(moved, cx))
+            .unwrap();
+        assert!(test_window.frame_wake_count() > woken);
+        test_window.simulate_frame_request(RequestFrameOptions {
+            require_presentation: true,
+            ..Default::default()
+        });
+        assert_eq!(runs.get(), ran + 1);
     }
 
     /// A frame request that arrives while next-frame callbacks are pending

@@ -286,6 +286,7 @@ pub struct ThreadWindow {
     revealed: HashMap<RowId, crate::chat::reveal::Shown>,
     born: std::time::Instant,
     work: crate::chat::work::Work,
+    idle: Rc<std::cell::Cell<clerse_theme::mark::Idle>>,
     now: f64,
 }
 
@@ -502,6 +503,7 @@ impl ThreadWindow {
             revealed: HashMap::new(),
             born: clerse_theme::motion::now(),
             work: crate::chat::work::Work::Still,
+            idle: Default::default(),
             now: 0.,
         }
     }
@@ -625,9 +627,7 @@ impl ThreadWindow {
         if clerse_theme::motion::disabled() {
             return mark.into_any_element();
         }
-        let now = self.now;
-        mark.moving(move |t| (Some(clerse_theme::mark::idle_pose((now + t) as f32)), true))
-            .into_any_element()
+        mark.idling(self.idle.clone()).into_any_element()
     }
 
     pub(super) fn sync_new_chat_box(&self, cx: &mut Context<Self>) {

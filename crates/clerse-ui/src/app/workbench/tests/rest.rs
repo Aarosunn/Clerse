@@ -136,6 +136,7 @@ fn the_mark_of_a_new_chat_rests_where_nobody_sees_it(cx: &mut TestAppContext) {
     clerse_theme::motion::desktop_asks(false);
     let (wb, cx) = super::sections::open_new_chat(cx);
     let draws = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(point(px(5.), px(5.)), None, gpui::Modifiers::default());
         wb.update(cx, |_, cx| cx.notify());
         for _ in 0..180 {
             cx.next_frame();
@@ -155,4 +156,39 @@ fn the_mark_of_a_new_chat_rests_where_nobody_sees_it(cx: &mut TestAppContext) {
     assert_eq!(draws(cx), 0, "it is off the screen");
     wb.update(cx, |t, cx| t.pan_by(-9000., 0., cx));
     assert_eq!(draws(cx), 60);
+}
+
+#[gpui::test]
+fn the_mark_of_a_new_chat_rests_once_nobody_touches_the_window(cx: &mut TestAppContext) {
+    clerse_theme::motion::desktop_asks(false);
+    let (wb, cx) = super::sections::open_new_chat(cx);
+    wb.update(cx, |_, cx| cx.notify());
+    let frames = |n: u32, cx: &mut VisualTestContext| {
+        let was = cx.update(|w, _| w.draw_counters().draws);
+        for _ in 0..n {
+            cx.next_frame();
+        }
+        cx.update(|w, _| w.draw_counters().draws) - was
+    };
+    frames(180, cx);
+    assert_eq!(frames(60, cx), 60, "it moves");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(10));
+    frames(600, cx);
+    let rests = cx.scene();
+    assert_eq!(frames(600, cx), 0, "it rests");
+    for _ in 0..8 {
+        let was = cx.update(|w, _| w.draw_counters().draws);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(15));
+        wb.update(cx, |_, cx| cx.notify());
+        frames(60, cx);
+        let drawn = cx.update(|w, _| w.draw_counters().draws) - was;
+        assert_eq!(drawn, 1, "a repaint for the ages is one frame");
+        assert_eq!(cx.scene(), rests, "and does not move it");
+    }
+    cx.simulate_mouse_move(point(px(5.), px(5.)), None, gpui::Modifiers::default());
+    frames(180, cx);
+    assert_eq!(frames(60, cx), 60, "it moves again");
+    assert_ne!(cx.scene(), rests);
 }

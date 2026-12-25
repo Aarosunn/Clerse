@@ -50,6 +50,9 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
   shadow of a window's body fell on the tab above.
 - `gpui/src/window.rs` (`is_hovered`), `elements/div.rs`: hover follows the pointer only. In 0.3.0 a key ends every hover until the
   pointer moves again, and draws the whole window for it.
+- `gpui/src/window.rs` (`untouched_for`, `animate_after_input`), `layer.rs` (`live_waits`): a live painter can come to rest in a window
+  that nobody touches, and is run again at the next input. That input has to wake the platform, as a window at rest gets no frames
+  in 0.3.0. Also in the copy of 0.2.2, on the branch `gpu-memory`.
 - Picture formats: bmp, gif, ico, jpeg, png, pnm, tiff, webp, which are the names in `ImageFormat`. 0.3.0 builds 15.
 - `gpui/src/elements/text.rs`: the height of a line keeps its fraction. 0.3.0 rounds it to device pixels, so that text is
   not as high as the layout around it reckons (`long_rows` asked for a frame forever).
