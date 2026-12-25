@@ -601,6 +601,25 @@ fn a_form_names_what_its_schema_says_beside_the_fields() {
 }
 
 #[test]
+fn two_of_one_name_are_both_on_the_card() {
+    let mut options = ["allow_once", "reject_once"].map(option);
+    for (n, option) in options.iter_mut().enumerate() {
+        option["name"] = json!("OK");
+        option["scope"] = json!(n);
+    }
+    let params = json!({ "toolCall": edit("a\n", "b\n"), "options": options });
+    let ask = card(&request("session/request_permission", params)).details;
+    let field = |n: i64| json!({ "type": "boolean", "title": "Sure?", "scope": n });
+    let params = json!({ "message": "m", "requestedSchema": { "properties": { "a": field(0), "b": field(1) } } });
+    let form = card(&request("elicitation/create", params)).details;
+    for details in [ask, form] {
+        for scope in ["scope = 0", "scope = 1"] {
+            assert!(details.iter().any(|d| d.ends_with(scope)), "{details:?}");
+        }
+    }
+}
+
+#[test]
 fn a_title_never_stands_for_what_a_call_does_not_name() {
     for (kind, key) in [
         ("execute", "command"),
