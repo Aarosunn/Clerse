@@ -452,6 +452,29 @@ mod tests {
         use super::super::*;
         use std::time::Duration;
 
+        #[test]
+        fn stop_keeps_the_noted_command_when_the_cli_ends_between_looks() {
+            let cli = Proc {
+                pid: 10,
+                started: Some(1),
+            };
+            let command = Proc {
+                pid: 20,
+                started: Some(2),
+            };
+            let mut cli_alive = true;
+            let targets = to_stop(Some(cli), &[command], |p| {
+                if *p == cli {
+                    std::mem::take(&mut cli_alive)
+                } else {
+                    *p == command
+                }
+            });
+            assert_eq!(targets, Some(vec![cli, command]));
+            assert_eq!(to_stop(Some(cli), &[command], |_| true), Some(vec![cli]));
+            assert_eq!(to_stop(Some(cli), &[command], |_| false), None);
+        }
+
         async fn child(then: &str) -> (Child, Vec<Proc>) {
             use tokio::io::{AsyncBufReadExt, BufReader};
             let script = format!(
