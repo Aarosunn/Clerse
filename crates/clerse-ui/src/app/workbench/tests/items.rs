@@ -628,39 +628,82 @@ fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
     }
 }
 
+fn chosen_height(
+    cx: &mut TestAppContext,
+    questions: serde_json::Value,
+    answers: Option<serde_json::Value>,
+    next_message: Option<&str>,
+) -> Pixels {
+    let mut m = live_model();
+    let mut input = json!({ "questions": questions });
+    if let Some(answers) = answers {
+        input["answers"] = answers;
+    }
+    m.nodes[1].content.tools = vec![clerse_protocol::ToolCall {
+        id: "q".into(),
+        name: "AskUserQuestion".into(),
+        kind: clerse_protocol::ToolKind::Question,
+        input,
+        result: Some(String::new()),
+        ..Default::default()
+    }];
+    if let Some(text) = next_message {
+        let mut next = node(3, Some(2), Role::User);
+        next.content.text = text.into();
+        m.nodes.push(next);
+    }
+    cx.update(crate::app::bind_keys);
+    let (wb, cx) = cx.add_window_view(|w, cx| Workbench::with_model(m, w, cx));
+    cx.run_until_parked();
+    let row = wb.read_with(cx, |t, _| {
+        let threads = t.scene.windows.iter().filter_map(|w| match &w.body {
+            Body::Thread { items, .. } => Some(items.iter()),
+            _ => None,
+        });
+        let chose = |i: &&Item| matches!(i, Item::Tool(r) if r.verb == "You chose:");
+        threads.flatten().find(chose).expect("a row").clone()
+    });
+    cx.draw(
+        gpui::point(px(0.), px(0.)),
+        gpui::size(px(400.), px(400.)),
+        |_, _| {
+            let row = crate::chat::items::tool_view(&row, 14., "0", None, false, false);
+            let chat = gpui::div().flex().flex_col().w(px(400.)).child(row);
+            gpui::div()
+                .flex()
+                .items_start()
+                .child(chat.debug_selector(|| "answers".into()))
+        },
+    );
+    cx.debug_bounds("answers").unwrap().size.height
+}
+
+fn asks(question: &str, label: &str) -> serde_json::Value {
+    json!({"question": question, "header": question, "options": [{"label": label}]})
+}
+
 #[gpui::test]
 fn long_answers_wrap_inside_the_chat(cx: &mut TestAppContext) {
-    use crate::canvas::scene::{Item, ToolRow, ToolState};
-    let (_wb, cx) = open_live(cx);
-    let mut height = |answers: &str| {
-        let row = Item::Tool(ToolRow {
-            verb: "You chose:".into(),
-            target: answers.into(),
-            stat: None,
-            time: None,
-            state: ToolState::Done,
-            index: 0,
-            opens: false,
-            also: None,
-            background: None,
-        });
-        cx.draw(
-            gpui::point(px(0.), px(0.)),
-            gpui::size(px(400.), px(400.)),
-            |_, _| {
-                let row = crate::chat::items::tool_view(&row, 14., "0", None, false, false);
-                let chat = gpui::div().flex().flex_col().w(px(400.)).child(row);
-                gpui::div()
-                    .flex()
-                    .items_start()
-                    .child(chat.debug_selector(|| "answers".into()))
-            },
-        );
-        cx.debug_bounds("answers").unwrap().size.height
-    };
-    let one_line = height("Base: A \u{b7} Sauce: B");
-    let long = height(&"Base: Tomato \u{b7} ".repeat(12));
+    let two = json!([asks("Base", "Tomato"), asks("Sauce", "Pesto")]);
+    let short = json!({"Base": "Tomato", "Sauce": "Pesto"});
+    let one_line = chosen_height(cx, two.clone(), Some(short), None);
+    let long = json!({"Base": "Tomato", "Sauce": "not too much of it ".repeat(9)});
+    let long = chosen_height(cx, two, Some(long), None);
     assert!(long >= one_line * 2., "{long:?} {one_line:?}");
+}
+
+#[gpui::test]
+fn one_answer_and_answers_in_the_next_message_stay_on_one_line(cx: &mut TestAppContext) {
+    let words = "not too much of it ".repeat(9);
+    let words = words.trim();
+    let one = json!([asks("Sauce", "Pesto")]);
+    let short = json!({"Sauce": "Pesto"});
+    let one_line = chosen_height(cx, one.clone(), Some(short), None);
+    let long = json!({ "Sauce": words });
+    assert_eq!(chosen_height(cx, one, Some(long), None), one_line);
+    let two = json!([asks("Base", "Tomato"), asks("Sauce", words)]);
+    let next = format!("Base: Tomato\nSauce: {words}");
+    assert_eq!(chosen_height(cx, two, None, Some(&next)), one_line);
 }
 
 #[gpui::test]
