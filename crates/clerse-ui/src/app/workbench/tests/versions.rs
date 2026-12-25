@@ -802,6 +802,38 @@ fn a_new_branch_in_the_hand_looks_as_it_lands(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_reply_in_the_hand_has_the_colour_of_its_note(cx: &mut TestAppContext) {
+    let (wb, cx) = open_versions(cx);
+    let what = crate::canvas::carrying::Pulled {
+        win: 1,
+        item: item_of(&wb, cx, 4),
+        what: crate::canvas::carrying::Pull::Reply {
+            node: 4,
+            text: "Done".into(),
+        },
+    };
+    let (mini, made) = wb.update(cx, |t, cx| {
+        t.click_window(1, Some(what.item), cx);
+        let mini = t.pulled_window(&what, crate::viewer::place::LOOSE_MIN);
+        let made = crate::viewer::reply_note(&t.live_ref().unwrap().model, 4, "Done");
+        (mini.expect("a note"), made.unwrap().remove(0))
+    });
+    let Call::ViewCreate { item, .. } = made else {
+        panic!("a note is made")
+    };
+    let view = clerse_protocol::View {
+        node_id: Some(4),
+        ..a_view(9, item)
+    };
+    view_answer(&wb, cx, view);
+    let id = crate::viewer::view_win(9);
+    let own = wb.read_with(cx, |t, _| {
+        t.scene.windows.iter().find(|w| w.id == id).unwrap().own
+    });
+    assert_eq!((mini.win.own, own), (true, true));
+}
+
+#[gpui::test]
 fn the_wheel_goes_through_a_pulled_message_to_the_chat_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_versions(cx);
     let long = said(4, Some(3), Role::Assistant, &"a line\n\n".repeat(300));

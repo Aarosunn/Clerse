@@ -529,15 +529,38 @@ mod tests {
     #[test]
     fn a_place_on_the_open_canvas_is_followed_without_lag_after_the_glide() {
         let mut c = Carry::new(HOME, HOME.w, (100., 20.), true, false, false, 0.);
-        c.over((0., 0.), Place::Free, r(0., 0., 420., 300.), 100.);
+        c.over((100., 20.), Place::Free, r(0., 0., 420., 300.), 100.);
         c.step(170.);
-        assert!(c.box_opacity(200.) > 0.);
-        c.over((50., 0.), Place::Free, r(50., 0., 420., 300.), 200.);
+        assert!(c.box_opacity(200.) > 0., "the box still fades");
+        c.over((150., 20.), Place::Free, r(50., 0., 420., 300.), 200.);
         c.step(200.);
-        assert!(c.box_at(200.).x > 50., "still on its way");
-        c.over((90., 0.), Place::Free, r(90., 0., 420., 300.), 600.);
+        assert!(c.pose(200.).corner.0 > 50., "still on its way");
+        c.over((190., 20.), Place::Free, r(90., 0., 420., 300.), 600.);
         c.step(600.);
-        assert_eq!(c.box_at(600.).x, 90.);
+        assert_eq!(c.pose(600.).corner, (90., 0.));
+        assert_eq!(c.box_opacity(600.), 0., "the card follows, not a box");
+    }
+
+    #[test]
+    fn a_miniature_over_free_space_is_whole_follows_the_hand_and_has_no_box() {
+        let msg = r(900., 400., 300., 44.);
+        let mut c = Carry::new(msg, 420., (90., 14.), true, false, false, 0.);
+        assert_eq!(c.pose(200.).scale, HELD_SCALE);
+        let at = |x: f32| ((x + 90., 14.), Place::Free, r(x, 0., 420., 300.));
+        for (x, now) in [(0., 200.), (0., 270.), (50., 400.), (90., 600.)] {
+            let (hand, place, rect) = at(x);
+            c.over(hand, place, rect, now);
+            c.step(now);
+        }
+        let p = c.pose(600.);
+        assert_eq!(
+            (p.corner, p.scale, p.size, p.opacity),
+            ((90., 0.), 1., (420., 300.), 1.)
+        );
+        assert_eq!(c.box_opacity(600.), 0.);
+        assert!(!c.running(600.), "it rests in the hand: no more frames");
+        c.let_go(Place::Free, r(90., 0., 420., 300.), 600.);
+        assert_eq!(c.pose(700.), p, "it stands where it was let go");
     }
 
     #[test]
