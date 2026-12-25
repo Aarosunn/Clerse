@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::chat::queue::Message;
 use crate::chat::text_pos::{ceil_boundary, next_boundary, prev_boundary};
-use crate::derive::{Lack, lacks};
+use crate::derive::{Lack, lacks, plain_line, short};
 use crate::hub::live::{self as menu_live, Action, Editing, Layer, MenuState};
 use crate::undo::{Entry, Listed, Placements, Surface, Token, Undo};
 
@@ -142,6 +142,7 @@ pub struct Ticks {
 }
 
 pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
+    let headed = qs.len() > 1;
     let mut all = vec![];
     for (question, said) in answers {
         let q = qs.iter().find(|q| q.question == *question);
@@ -150,12 +151,29 @@ pub fn chosen(answers: &Map<String, Value>, qs: &[Question]) -> String {
             Value::Array(several) => &several[..],
             one => std::slice::from_ref(one),
         };
-        all.extend(said.iter().filter_map(Value::as_str).map(|s| match own(s) {
-            true => format!("\u{201c}{s}\u{201d}"),
-            false => s.to_string(),
-        }));
+        let said: Vec<_> = (said.iter().filter_map(Value::as_str))
+            .map(|s| match own(s) {
+                true => format!("\u{201c}{s}\u{201d}"),
+                false => s.to_string(),
+            })
+            .collect();
+        if said.is_empty() {
+            continue;
+        }
+        let said = said.join(", ");
+        let header = q.map(|q| &q.header).filter(|h| !h.trim().is_empty());
+        all.push(match headed {
+            true => format!("{}: {said}", heading(header.unwrap_or(question))),
+            false => said,
+        });
     }
-    all.join(", ")
+    all.join(if headed { " \u{b7} " } else { ", " })
+}
+
+const HEADING_CHARS: usize = 40;
+
+fn heading(text: &str) -> String {
+    plain_line(&short(text, HEADING_CHARS))
 }
 
 const LEAVE_EMPTY: &str = "leave it empty";
