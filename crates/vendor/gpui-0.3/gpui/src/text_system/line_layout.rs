@@ -744,7 +744,11 @@ impl FrameCache {
 
     fn insert_wrapped(&mut self, key: Arc<CacheKey>, line: WrappedLine) {
         self.add_size(key.font_size);
-        self.wrapped_lines.entry(key).or_default().push(line);
+        let lines = self.wrapped_lines.entry(key).or_default();
+        // A kept part hands on the lines it took from here before.
+        if !(lines.iter()).any(|other| Arc::ptr_eq(&other.layout, &line.layout)) {
+            lines.push(line);
+        }
     }
 
     fn add_size(&mut self, size: Pixels) {
@@ -1251,6 +1255,32 @@ mod tests {
 
         assert!(Arc::ptr_eq(&shape("held"), &held));
         assert!(dropped.upgrade().is_none());
+    }
+
+    #[test]
+    fn a_kept_part_drawn_again_and_again_holds_its_line_once() {
+        let text_system =
+            WindowTextSystem::new(Arc::new(TextSystem::new(Arc::new(NoopTextSystem::new()))));
+        let runs = [TextRun {
+            len: 4,
+            font: font(".ZedMono"),
+            ..Default::default()
+        }];
+        let held = text_system
+            .shape_text("kept".into(), px(14.), &runs, Some(px(100.)), None)
+            .unwrap()
+            .remove(0)
+            .layout;
+        let mut layouts = LineLayouts::default();
+        for _ in 0..8 {
+            text_system.finish_frame();
+            text_system.take_lines_from(&mut layouts);
+            text_system.note_lines();
+            text_system.note_painted(&held);
+            text_system.copy_noted_lines(&mut layouts);
+            let lines = layouts.0.current_frame.wrapped_lines.values();
+            assert_eq!(lines.map(|lines| lines.len()).sum::<usize>(), 1);
+        }
     }
 
     fn glyph_at(x: f32, index: usize) -> ShapedGlyph {
