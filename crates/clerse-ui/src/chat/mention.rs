@@ -63,5 +63,10 @@ mod tests {
             "a looser match lights nothing"
         );
         assert_eq!(matched("src/main.rs", "src"), 0..3);
+        assert_eq!(
+            matched("nesting/of/many/Nesting_one.rs", "nesting"),
+            16..23,
+            "in the name, not in a folder"
+        );
     }
 }
