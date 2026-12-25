@@ -4402,6 +4402,8 @@ impl Window {
                 self.last_atlas_scale_factor = scale_factor;
             } else if self.sprite_atlas.take_glyphs_invalidated() {
                 self.glyph_cache.clear();
+                // Clerse: kept layers name the letters that are gone.
+                self.refreshing = true;
             }
             self.draw_roots(cx);
             #[cfg(feature = "profiler")]
@@ -12153,6 +12155,50 @@ mod tests {
                     element.child(child.cached(crate::StyleRefinement::default().size(px(32.))))
                 })
         }
+    }
+
+    #[gpui::test]
+    fn a_cached_view_draws_its_letters_again_after_the_atlas_lost_them(cx: &mut TestAppContext) {
+        let render_count = Rc::new(Cell::new(0));
+        let count = render_count.clone();
+        let window = cx.add_window(|_, cx| AtlasTestView {
+            image: None,
+            frame_index: Rc::default(),
+            cached_child: Some(cx.new(|_| CachedImageChild {
+                image: None,
+                render_count: count,
+            })),
+        });
+        cx.run_until_parked();
+        let draw_again = |cx: &mut TestAppContext| {
+            let before = render_count.get();
+            window.update(cx, |_, _, cx| cx.notify()).unwrap();
+            cx.run_until_parked();
+            render_count.get() - before
+        };
+        assert_eq!(draw_again(cx), 0);
+        window
+            .update(cx, |_, window, _| {
+                let letter = AtlasKey::Glyph(crate::RenderGlyphParams {
+                    font_id: crate::FontId(1),
+                    glyph_id: crate::GlyphId(42),
+                    font_size: px(14.),
+                    subpixel_variant: Point::default(),
+                    scale_factor: 2.0,
+                    is_emoji: false,
+                    subpixel_rendering: false,
+                    dilation: 0,
+                });
+                let pixel = size(DevicePixels(1), DevicePixels(1));
+                let atlas = &window.sprite_atlas;
+                atlas
+                    .get_or_insert_with(letter, &mut || Ok(Some((pixel, Cow::Borrowed(&[0])))))
+                    .unwrap();
+                atlas.remove_where(&mut |_| true);
+            })
+            .unwrap();
+        assert_eq!(draw_again(cx), 1);
+        assert_eq!(draw_again(cx), 0);
     }
 
     struct CachedImageChild {
