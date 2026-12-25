@@ -916,6 +916,46 @@ fn an_erased_branch_holds_nothing_of_the_chat_it_came_from() {
     assert_eq!(words_in_the_files(&f.s), BTreeSet::new());
 }
 
+fn wiped_between_an_older_chat_and_a_living_branch(order: &[&str]) -> (Family, NodeId) {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card(f.branch);
+    let [living, reply] = f.turn(Some(f.branch_reply), json!({"branch_head": true}));
+    let mut own = f.s.get_node(reply).unwrap().unwrap();
+    own.claude_session_id = Some("own".into());
+    f.s.save_node(&own).unwrap();
+    f.cut_loose(f.branch, living);
+    for chat in order {
+        f.wipe(if *chat == "older" { f.head } else { f.branch });
+    }
+    (f, reply)
+}
+
+const ORDERS: [&[&str]; 3] = [
+    &["branch", "older"],
+    &["branch", "older", "older"],
+    &["older", "branch", "older"],
+];
+
+#[test]
+fn a_card_of_an_erased_branch_keeps_no_plan_while_a_branch_of_it_lives() {
+    for order in ORDERS {
+        let (f, living) = wiped_between_an_older_chat_and_a_living_branch(order);
+        let left = words_in_the_files(&f.s);
+        assert!(!left.contains("oldplan"), "{order:?}: {left:?}");
+        let goes_on_from = f.s.context(living).unwrap()[0].id;
+        assert_eq!(goes_on_from, f.head, "its task list is named after it");
+    }
+}
+
+#[test]
+fn an_erased_branch_keeps_no_session_while_a_branch_of_it_lives() {
+    for order in ORDERS {
+        let (f, _) = wiped_between_an_older_chat_and_a_living_branch(order);
+        let left = words_in_the_files(&f.s);
+        assert!(!left.contains("oldsession"), "{order:?}: {left:?}");
+    }
+}
+
 #[test]
 fn words_that_wait_in_memory_are_erased_too() {
     let c = hidden_chat();
