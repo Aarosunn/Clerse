@@ -119,7 +119,6 @@ pub(crate) fn update_chat(
     Ok(node)
 }
 
-/// Deleted, or in a chat that is in the archive: no process is kept for it. `None`: unreadable.
 pub(crate) fn is_put_away(app: &App, node: NodeId) -> Option<bool> {
     let read = || -> DbResult<bool> {
         if app.store.is_hidden(node)? {
