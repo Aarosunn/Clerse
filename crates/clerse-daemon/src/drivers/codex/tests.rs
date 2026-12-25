@@ -678,7 +678,7 @@ fn a_command_left_running_is_told_until_it_ends() {
 
 #[test]
 fn inputs_keep_the_kinds_promise() {
-    let raw = "/usr/bin/zsh -lc 'x'";
+    let raw = "/usr/bin/zsh -lc 'x y'";
     let run = |actions: Value| json!({ "type": "commandExecution", "command": raw, "cwd": "/p", "commandActions": actions });
     let read =
         |path: &str| json!({ "type": "read", "command": "cat a", "name": "a", "path": path });
@@ -700,12 +700,12 @@ fn inputs_keep_the_kinds_promise() {
         (
             run(json!([])),
             Command,
-            json!({ "command": raw, "raw": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([other, list])),
             Command,
-            json!({ "command": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([read("/a")])),
@@ -715,7 +715,7 @@ fn inputs_keep_the_kinds_promise() {
         (
             run(json!([read("/a"), read("/b")])),
             Command,
-            json!({ "command": raw }),
+            json!({ "command": "x y", "raw": raw }),
         ),
         (
             run(json!([read("")])),

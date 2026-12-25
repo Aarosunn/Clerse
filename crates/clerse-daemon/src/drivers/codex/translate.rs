@@ -750,12 +750,11 @@ fn open_tool(id: &str, changes: &[FileChange]) -> OpenTool {
 }
 
 fn command_input(raw: &str, cwd: &str, actions: &[CommandAction]) -> (ToolKind, Value) {
-    let mut input = json!({ "command": raw, "raw": raw, "cwd": cwd });
-    if let [action] = actions
-        && !action.command.is_empty()
-    {
-        input["command"] = json!(action.command);
-    }
+    let command = match actions {
+        [action] if !action.command.is_empty() && action.command != raw => action.command.clone(),
+        _ => unwrap_shell(raw).unwrap_or_else(|| raw.to_owned()),
+    };
+    let mut input = json!({ "command": command, "raw": raw, "cwd": cwd });
     let given = |text: &Option<String>| text.clone().filter(|t| !t.is_empty());
     if let [action] = actions
         && action.kind == "read"
@@ -773,6 +772,32 @@ fn command_input(raw: &str, cwd: &str, actions: &[CommandAction]) -> (ToolKind, 
         return (ToolKind::Search, input);
     }
     (ToolKind::Command, input)
+}
+
+fn unwrap_shell(raw: &str) -> Option<String> {
+    let words = shlex::split(raw)?;
+    let [shell, flag, script] = words.as_slice() else {
+        return None;
+    };
+    if !is_shell(shell) || !matches!(flag.as_str(), "-c" | "-lc") {
+        return None;
+    }
+    let Ok(joined) = shlex::try_join([shell.as_str(), flag.as_str(), script.as_str()]) else {
+        return None;
+    };
+    if joined != raw || script.starts_with(['-', '+']) || script.trim().is_empty() {
+        return None;
+    }
+    Some(script.clone())
+}
+
+fn is_shell(word: &str) -> bool {
+    let name = match word.rsplit_once('/') {
+        Some(_) if !word.starts_with('/') => return false,
+        Some((_, name)) => name,
+        None => word,
+    };
+    matches!(name, "sh" | "bash" | "zsh")
 }
 
 fn tool_end(open: OpenTool, item: Item, kind: ToolKind) -> ToolEnd {
