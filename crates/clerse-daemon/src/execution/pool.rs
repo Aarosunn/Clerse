@@ -58,8 +58,9 @@ struct Idle {
 
 impl Idle {
     fn rests(&self) -> bool {
-        let works = self.agents.load(Ordering::Relaxed) || self.owes_turn.load(Ordering::Relaxed);
-        !self.busy.is() && !works
+        !self.busy.is()
+            && !self.agents.load(Ordering::Relaxed)
+            && !self.owes_turn.load(Ordering::Relaxed)
     }
 }
 
@@ -605,6 +606,7 @@ async fn watch(
             said = session.next() => {
                 let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                 running.report_due(wakes || session.report_due());
+                owes_turn.store(session.owes_turn(), Ordering::Relaxed);
                 match said {
                 Ok(DriverEvent::SelfTurn) => {
                     self_turn(session);
