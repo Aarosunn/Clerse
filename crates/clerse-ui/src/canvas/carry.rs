@@ -91,7 +91,7 @@ pub struct Carry {
     at: Pt,
     grab: Pt,
     wide: f32,
-    mini: bool,
+    grows_since: Option<f64>,
     home_free: bool,
     home: Rect,
     shape_from: Shape,
@@ -127,23 +127,20 @@ impl Carry {
         still: bool,
         now: f64,
     ) -> Self {
-        let start_free = !mini && home_free;
-        let opacity = if start_free { 1. } else { HELD_OPACITY };
-        let shape_from = Shape {
-            scale: 1.,
-            size: (home.w, home.h),
-            opacity,
-        };
         let shape_to = Shape {
-            scale: if start_free { 1. } else { HELD_SCALE },
+            scale: if home_free { 1. } else { HELD_SCALE },
             size: (home.w, home.h),
-            opacity,
+            opacity: if home_free { 1. } else { HELD_OPACITY },
+        };
+        let shape_from = Shape {
+            scale: if mini { shape_to.scale } else { 1. },
+            ..shape_to
         };
         Carry {
             at: (home.x + grab.0, home.y + grab.1),
             grab,
             wide,
-            mini,
+            grows_since: mini.then_some(now),
             home_free,
             home,
             shape_from,
@@ -153,7 +150,7 @@ impl Carry {
             box_from: home,
             box_to: home,
             glide_since: now,
-            box_on: !start_free,
+            box_on: !home_free,
             box_from_opacity: 0.,
             under_pointer: (Place::Home, home),
             under_pointer_since: now,
@@ -168,12 +165,11 @@ impl Carry {
     }
 
     fn is_free(&self, place: Place) -> bool {
-        !self.mini
-            && match place {
-                Place::Free => true,
-                Place::Home => self.home_free,
-                Place::In(_, _) => false,
-            }
+        match place {
+            Place::Free => true,
+            Place::Home => self.home_free,
+            Place::In(_, _) => false,
+        }
     }
 
     fn k(&self, m: motion::Motion, since: f64, now: f64) -> f32 {
@@ -329,7 +325,7 @@ impl Carry {
         let end = match place {
             Place::In(_, Target::Symbol(_)) => End::Gone,
             Place::In(_, Target::Row(_)) => End::Back,
-            Place::Home if self.mini => End::Back,
+            Place::Home if self.grows_since.is_some() => End::Back,
             _ => End::Stands,
         };
         let immediate = free
@@ -357,13 +353,12 @@ impl Carry {
     }
 
     pub fn becomes(&mut self, size: (f32, f32)) {
-        if self.mini {
-            if let Some(l) = &mut self.landing {
-                l.from.scale *= self.wide / size.0.max(1.);
-                l.from.size = size;
-                l.end = End::Stands;
-            }
-            self.mini = false;
+        if self.grows_since.take().is_some()
+            && let Some(l) = &mut self.landing
+        {
+            l.from.scale *= self.wide / size.0.max(1.);
+            l.from.size = size;
+            l.end = End::Stands;
         }
         self.wide = size.0;
     }
@@ -397,17 +392,17 @@ impl Carry {
             };
         }
         let hand = |s: f32| (self.at.0 - self.grab.0 * s, self.at.1 - self.grab.1 * s);
-        if self.mini {
-            let k = self.k(motion::MESSAGE_PULL, self.turn, now);
-            let scale = mix((self.home.w / self.wide).clamp(LEAST, 1.), HELD_SCALE, k);
+        let shape = self.shape(now);
+        if let Some(since) = self.grows_since {
+            let k = self.k(motion::MESSAGE_PULL, since, now);
+            let scale = mix((self.home.w / self.wide).clamp(LEAST, 1.), shape.scale, k);
             return Pose {
                 corner: mix_pt((self.home.x, self.home.y), hand(scale), k),
                 scale,
-                opacity: mix(PULL_OPACITY, HELD_OPACITY, k),
-                size: (self.home.w, self.home.h),
+                opacity: mix(PULL_OPACITY, shape.opacity, k),
+                size: shape.size,
             };
         }
-        let shape = self.shape(now);
         Pose {
             corner: hand(shape.scale),
             scale: shape.scale,
@@ -433,10 +428,8 @@ impl Carry {
         }
         let box_target = if self.box_on { 1. } else { 0. };
         self.under_pointer.0 != self.gliding_to.0
-            || (self.mini && runs(motion::MESSAGE_PULL, self.turn))
-            || (!self.mini
-                && self.shape_from != self.shape_to
-                && runs(motion::HELD_SHRINK, self.turn))
+            || (self.grows_since).is_some_and(|since| runs(motion::MESSAGE_PULL, since))
+            || (self.shape_from != self.shape_to && runs(motion::HELD_SHRINK, self.turn))
             || (self.box_from_opacity != box_target && runs(motion::BOX_FADE, self.turn))
             || (self.box_from != self.box_to && runs(motion::BOX_GLIDE, self.glide_since))
     }
@@ -529,15 +522,38 @@ mod tests {
     #[test]
     fn a_place_on_the_open_canvas_is_followed_without_lag_after_the_glide() {
         let mut c = Carry::new(HOME, HOME.w, (100., 20.), true, false, false, 0.);
-        c.over((0., 0.), Place::Free, r(0., 0., 420., 300.), 100.);
+        c.over((100., 20.), Place::Free, r(0., 0., 420., 300.), 100.);
         c.step(170.);
-        assert!(c.box_opacity(200.) > 0.);
-        c.over((50., 0.), Place::Free, r(50., 0., 420., 300.), 200.);
+        assert!(c.box_opacity(200.) > 0., "the box still fades");
+        c.over((150., 20.), Place::Free, r(50., 0., 420., 300.), 200.);
         c.step(200.);
-        assert!(c.box_at(200.).x > 50., "still on its way");
-        c.over((90., 0.), Place::Free, r(90., 0., 420., 300.), 600.);
+        assert!(c.pose(200.).corner.0 > 50., "still on its way");
+        c.over((190., 20.), Place::Free, r(90., 0., 420., 300.), 600.);
         c.step(600.);
-        assert_eq!(c.box_at(600.).x, 90.);
+        assert_eq!(c.pose(600.).corner, (90., 0.));
+        assert_eq!(c.box_opacity(600.), 0., "the card follows, not a box");
+    }
+
+    #[test]
+    fn a_miniature_over_free_space_is_whole_follows_the_hand_and_has_no_box() {
+        let msg = r(900., 400., 300., 44.);
+        let mut c = Carry::new(msg, 420., (90., 14.), true, false, false, 0.);
+        assert_eq!(c.pose(200.).scale, HELD_SCALE);
+        let at = |x: f32| ((x + 90., 14.), Place::Free, r(x, 0., 420., 300.));
+        for (x, now) in [(0., 200.), (0., 270.), (50., 400.), (90., 600.)] {
+            let (hand, place, rect) = at(x);
+            c.over(hand, place, rect, now);
+            c.step(now);
+        }
+        let p = c.pose(600.);
+        assert_eq!(
+            (p.corner, p.scale, p.size, p.opacity),
+            ((90., 0.), 1., (420., 300.), 1.)
+        );
+        assert_eq!(c.box_opacity(600.), 0.);
+        assert!(!c.running(600.), "it rests in the hand: no more frames");
+        c.let_go(Place::Free, r(90., 0., 420., 300.), 600.);
+        assert_eq!(c.pose(700.), p, "it stands where it was let go");
     }
 
     #[test]

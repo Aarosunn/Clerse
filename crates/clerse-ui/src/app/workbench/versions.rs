@@ -190,6 +190,7 @@ impl Workbench {
                 branch: None,
                 status: TabStatus::None,
                 turn_time: None,
+                own: true,
                 body: Body::Note { text: text.clone() },
                 ..plain
             },
