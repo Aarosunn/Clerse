@@ -1027,11 +1027,19 @@ fn a_card_over_free_space_keeps_its_size_and_has_no_box(cx: &mut TestAppContext)
     cx.simulate_mouse_up(dock, MouseButton::Left, m);
     let calls = sent(&wb, cx);
     answer_updates(&wb, cx, &calls);
-    for _ in 0..30 {
+    let mut saw_dock_fade = false;
+    for _ in 0..35 {
         step_ms(&wb, cx, &mut now, 16.);
+        if wb.read_with(cx, |t, _| t.carrying.is_none() && t.box_fade.is_some()) {
+            assert!(mark_of("landing-box").is_some());
+            saw_dock_fade = true;
+        }
     }
+    assert!(saw_dock_fade, "docking fades the box out after landing");
+    assert!(mark_of("landing-box").is_none());
     assert!(wb.read_with(cx, |t, _| {
         t.carrying.is_none()
+            && t.box_fade.is_none()
             && t.scene
                 .windows
                 .iter()
@@ -1056,8 +1064,16 @@ fn a_card_over_free_space_keeps_its_size_and_has_no_box(cx: &mut TestAppContext)
     );
     cx.simulate_keystrokes("escape");
     cx.simulate_mouse_up(open, MouseButton::Left, m);
-    for _ in 0..30 {
+    for i in 0..30 {
         step_ms(&wb, cx, &mut now, 16.);
+        assert!(
+            mark_of("landing-box").is_none(),
+            "esc frame {i}: no landing-box blink"
+        );
+        assert!(
+            wb.read_with(cx, |t, _| t.box_fade.is_none()),
+            "esc frame {i}: no box fade"
+        );
     }
     assert!(wb.read_with(cx, |t, _| t.carrying.is_none()));
     let t1 = mark_of(&sel).expect("back in tile").bounds;

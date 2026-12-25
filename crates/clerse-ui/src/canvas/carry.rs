@@ -73,6 +73,19 @@ impl<T: Copy + PartialEq> Peek<T> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxFade {
+    pub rect: Rect,
+    pub from: f32,
+    pub since: f64,
+}
+
+impl BoxFade {
+    pub fn opacity(&self, now: f64) -> f32 {
+        self.from * (1. - motion::BOX_FADE.at((now - self.since) as f32))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Carry {
     at: Pt,
@@ -80,7 +93,6 @@ pub struct Carry {
     wide: f32,
     mini: bool,
     home_free: bool,
-    t0: f64,
     home: Rect,
     shape_from: Shape,
     shape_to: Shape,
@@ -91,7 +103,6 @@ pub struct Carry {
     glide_since: f64,
     box_on: bool,
     box_from_opacity: f32,
-    box_since: f64,
     under_pointer: (Place, Rect),
     under_pointer_since: f64,
     landing: Option<Landing>,
@@ -134,7 +145,6 @@ impl Carry {
             wide,
             mini,
             home_free,
-            t0: now,
             home,
             shape_from,
             shape_to,
@@ -145,7 +155,6 @@ impl Carry {
             glide_since: now,
             box_on: !start_free,
             box_from_opacity: 0.,
-            box_since: now,
             under_pointer: (Place::Home, home),
             under_pointer_since: now,
             landing: None,
@@ -238,10 +247,9 @@ impl Carry {
                         opacity: HELD_OPACITY,
                     }
                 };
-                self.turn = now;
                 self.box_from_opacity = self.box_opacity(now);
                 self.box_on = !now_free;
-                self.box_since = now;
+                self.turn = now;
             }
             if now_free {
                 self.box_from = self.box_at(now);
@@ -274,8 +282,17 @@ impl Carry {
         mix(
             self.box_from_opacity,
             to,
-            self.k(motion::BOX_FADE, self.box_since, now),
+            self.k(motion::BOX_FADE, self.turn, now),
         )
+    }
+
+    pub fn fade_box(&self, now: f64) -> Option<BoxFade> {
+        let from = self.box_opacity(now);
+        (!self.motion_off && from > 0.).then(|| BoxFade {
+            rect: self.box_at(now),
+            from,
+            since: now,
+        })
     }
 
     pub fn home(&self) -> Rect {
@@ -292,8 +309,23 @@ impl Carry {
 
     pub fn let_go(&mut self, place: Place, rect: Rect, now: f64) {
         let from = self.pose(now);
-        self.head_for((place, rect), now);
         let free = self.is_free(place);
+        if self.box_on {
+            if free {
+                self.box_from_opacity = self.box_opacity(now);
+                self.box_on = false;
+                self.turn = now;
+                self.box_from = self.box_at(now);
+                self.box_to = self.box_from;
+            } else if place != self.gliding_to.0 {
+                self.box_from = self.box_at(now);
+                self.box_to = rect;
+                self.glide_since = now;
+            } else {
+                self.box_to = rect;
+            }
+        }
+        self.gliding_to = (place, rect);
         let end = match place {
             Place::In(_, Target::Symbol(_)) => End::Gone,
             Place::In(_, Target::Row(_)) => End::Back,
@@ -319,7 +351,7 @@ impl Carry {
 
     pub fn lands_at(&mut self, rect: Rect) {
         self.gliding_to.1 = rect;
-        if !self.is_free(self.gliding_to.0) {
+        if self.box_on {
             self.box_to = rect;
         }
     }
@@ -367,7 +399,7 @@ impl Carry {
         }
         let hand = |s: f32| (self.at.0 - self.grab.0 * s, self.at.1 - self.grab.1 * s);
         if self.mini {
-            let k = self.k(motion::MESSAGE_PULL, self.t0, now);
+            let k = self.k(motion::MESSAGE_PULL, self.turn, now);
             let scale = mix((self.home.w / self.wide).clamp(LEAST, 1.), HELD_SCALE, k);
             return Pose {
                 corner: mix_pt((self.home.x, self.home.y), hand(scale), k),
@@ -402,11 +434,11 @@ impl Carry {
         }
         let box_target = if self.box_on { 1. } else { 0. };
         self.under_pointer.0 != self.gliding_to.0
-            || (self.mini && runs(motion::MESSAGE_PULL, self.t0))
+            || (self.mini && runs(motion::MESSAGE_PULL, self.turn))
             || (!self.mini
                 && self.shape_from != self.shape_to
                 && runs(motion::HELD_SHRINK, self.turn))
-            || (self.box_from_opacity != box_target && runs(motion::BOX_FADE, self.box_since))
+            || (self.box_from_opacity != box_target && runs(motion::BOX_FADE, self.turn))
             || (self.box_from != self.box_to && runs(motion::BOX_GLIDE, self.glide_since))
     }
 }
@@ -711,6 +743,48 @@ mod tests {
         assert_eq!((after.scale, after.size), (before.scale, before.size));
         assert_eq!(c.pose(610.).size, (420., 300.));
         assert_eq!(c.pose(610.).scale, 1.);
+    }
+
+    #[test]
+    fn letting_go_from_free_space_never_relights_the_box() {
+        let tile = r(1000., 100., 300., 200.);
+        let mut c = Carry::new(tile, tile.w, (50., 20.), false, false, false, 0.);
+        let free = r(400., 500., 420., 300.);
+        c.over((450., 520.), Place::Free, free, 300.);
+        c.step(370.);
+        assert_eq!(c.box_opacity(560.), 0.);
+        c.let_go(Place::Home, tile, 600.);
+        for t in [600., 680., 780., 860.] {
+            assert_eq!(c.box_opacity(t), 0., "esc at {t}");
+        }
+        assert!(c.fade_box(860.).is_none());
+
+        let mut c = Carry::new(tile, tile.w, (50., 20.), false, false, false, 0.);
+        c.over((450., 520.), Place::Free, free, 300.);
+        c.step(370.);
+        let dock = r(600., 120., 300., 200.);
+        c.over((650., 140.), A, dock, 580.);
+        c.let_go(A, dock, 600.);
+        for t in [600., 680., 780., 860.] {
+            assert_eq!(c.box_opacity(t), 0., "quick dock at {t}");
+        }
+        assert!(c.fade_box(860.).is_none());
+    }
+
+    #[test]
+    fn box_fade_continues_from_the_current_opacity_without_jumping() {
+        let tile = r(1000., 100., 300., 200.);
+        let mut c = Carry::new(tile, tile.w, (50., 20.), false, false, false, 0.);
+        let free = r(400., 500., 420., 300.);
+        c.over((450., 520.), Place::Free, free, 300.);
+        c.step(370.);
+        let at = 420.;
+        let o = c.box_opacity(at);
+        assert!(o > 0.1 && o < 0.9, "{o}");
+        let fade = c.fade_box(at).expect("half faded");
+        assert!((fade.opacity(at) - o).abs() < 1e-5);
+        assert!(fade.opacity(at + 90.) < o && fade.opacity(at + 90.) > 0.);
+        assert_eq!(fade.opacity(at + 180.), 0.);
     }
 
     #[test]

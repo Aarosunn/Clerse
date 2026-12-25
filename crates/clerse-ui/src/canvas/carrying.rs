@@ -662,11 +662,7 @@ impl Workbench {
         let Some(on) = &c.carried else {
             return;
         };
-        let o = on.box_opacity(now);
-        if o > 0. {
-            let past = (1. - o) * motion::BOX_FADE.ms as f32;
-            self.box_fade = Some((on.box_at(now), now - past as f64));
-        }
+        self.box_fade = on.fade_box(now);
         if c.small.as_ref().is_none_or(|s| s.lifted) {
             let wins = standing(&self.scene, c.chat, c.real()).map_or(vec![], |(_, w)| w);
             self.rescale_held(&wins, c.drawn_scale, 1., cx);
@@ -707,12 +703,8 @@ impl Workbench {
             }
             return (Some(h), mark);
         }
-        let fade = motion::BOX_FADE;
-        let gone = |t: f64| glide_ms(1) == 0. || now - t >= fade.ms as f64;
-        self.box_fade.take_if(|(_, t)| gone(*t));
-        let mark = self
-            .box_fade
-            .map(|(r, t)| (r, 1. - fade.at((now - t) as f32)));
+        self.box_fade.take_if(|f| f.opacity(now) <= 0.);
+        let mark = self.box_fade.map(|f| (f.rect, f.opacity(now)));
         if mark.is_some() {
             window.request_animation_frame();
         }
