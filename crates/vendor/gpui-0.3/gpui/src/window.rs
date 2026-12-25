@@ -813,9 +813,6 @@ impl HitboxId {
         if window.captured_hitbox == Some(self) {
             return true;
         }
-        if window.last_input_was_keyboard() {
-            return false;
-        }
         self.hit_test(window)
     }
 
@@ -1511,6 +1508,8 @@ pub struct Window {
     pub(crate) drawn_at: Option<Instant>,
     /// What is painted now goes into a layer.
     pub(crate) in_layer: bool,
+    /// A live painter runs whose picture is scaled into its view's place afterwards.
+    pub(crate) scaled_after: bool,
     /// The live painters run ([`crate::live`]).
     pub(crate) painting_live: bool,
     /// One of them asked for the next frame.
@@ -2746,6 +2745,7 @@ impl Window {
             layers_moved: false,
             drawn_at: None,
             in_layer: false,
+            scaled_after: false,
             painting_live: false,
             live_asks,
             layers_moved_at: None,
@@ -3952,7 +3952,7 @@ impl Window {
     /// Whether elements stand where the layout has them and not on whole pixels, as while a zoom
     /// moves: rounded they would shake, each by itself, whenever they are laid out at a new size.
     pub(crate) fn between_pixels(&self) -> bool {
-        self.glyph_zoom != 1.
+        self.glyph_zoom != 1. || self.scaled_after
     }
 
     /// How many element states the window holds.
@@ -4176,7 +4176,7 @@ impl Window {
         let scale_factor = self.scale_factor();
         let place = ScenePlace {
             hairline: px(1.).scale(scale_factor),
-            snaps: !self.in_layer,
+            snaps: !self.in_layer && !self.scaled_after,
             ..Point::default().into()
         };
         place.snapped(bounds.scale(scale_factor))
@@ -5445,48 +5445,6 @@ impl Window {
         }
     }
 
-    fn largest_border_interior(quad: &Quad) -> Bounds<ScaledPixels> {
-        let size = quad.bounds.size;
-        let diagonal = (size.width.0 * size.width.0 + size.height.0 * size.height.0).sqrt();
-        if diagonal == 0. {
-            return Bounds::default();
-        }
-        // The interior's corners sit on the corner arcs. Taking the angle along
-        // the arc whose tangent is the quad's aspect ratio stays within 1% of
-        // the largest interior.
-        let cos = size.height.0 / diagonal;
-        let sin = size.width.0 / diagonal;
-
-        // A corner's inner border edge is a quarter ellipse around the
-        // corner's center, with the border widths taken off its radius.
-        let corner_inset = |radius: ScaledPixels, width_x: ScaledPixels, width_y: ScaledPixels| {
-            point(
-                width_x.max(radius - (radius - width_x) * cos),
-                width_y.max(radius - (radius - width_y) * sin),
-            )
-        };
-
-        let radii = &quad.corner_radii;
-        let widths = &quad.border_widths;
-        let top_left = corner_inset(radii.top_left, widths.left, widths.top);
-        let top_right = corner_inset(radii.top_right, widths.right, widths.top);
-        let bottom_right = corner_inset(radii.bottom_right, widths.right, widths.bottom);
-        let bottom_left = corner_inset(radii.bottom_left, widths.left, widths.bottom);
-
-        let antialias_inset = point(ScaledPixels(1.0), ScaledPixels(1.0));
-        Bounds::from_corners(
-            quad.bounds.origin
-                + point(top_left.x.max(bottom_left.x), top_left.y.max(top_right.y))
-                + antialias_inset,
-            quad.bounds.bottom_right()
-                - point(
-                    top_right.x.max(bottom_right.x),
-                    bottom_left.y.max(bottom_right.y),
-                )
-                - antialias_inset,
-        )
-    }
-
     /// Paint one or more quads into the scene for the next frame at the current stacking context.
     /// Quads are colored rectangular regions with an optional background, border, and corner radius.
     /// see [`fill`], [`outline`], and [`quad`] to construct this type.
@@ -5512,98 +5470,9 @@ impl Window {
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
         };
-        self.insert_quad(quad);
-    }
-
-    fn insert_quad(&mut self, quad: Quad) {
-        let has_background = !quad.background.is_transparent();
-        let has_border =
-            quad.border_widths != Edges::default() && !quad.border_color.is_transparent();
-        if !has_background && !has_border {
-            return;
-        }
-
-        let is_rectangle =
-            quad.border_widths == Edges::default() && quad.corner_radii == Corners::default();
-        // Clerse: a layer that is scaled snaps every box by itself, so the pieces would come apart.
-        if (has_background && is_rectangle) || self.between_pixels() {
-            self.next_frame.scene.insert_primitive(quad);
-            return;
-        }
-
-        let plain_border = quad.corner_radii == Corners::default()
-            && quad.border_style == BorderStyle::Solid
-            && (!has_background || quad.border_color.is_opaque());
-
-        // Splitting off the interior leaves only the strips around it for the
-        // border and corner shading.
-        let outer_bounds = quad.bounds;
-        let inner_bounds = if plain_border {
-            quad.bounds.extend(quad.border_widths.map(|width| -*width))
-        } else {
-            Self::largest_border_interior(&quad)
-        };
-
-        // A plain border's strips can be plain rectangles of the border color.
-        // Otherwise, each strip is the whole quad masked to the strip, so the
-        // border, corners and gradients are still shaded relative to the full quad.
-        let strip_quad = if plain_border {
-            Quad {
-                background: quad.border_color.into(),
-                border_widths: Edges::default(),
-                ..quad
-            }
-        } else {
-            quad
-        };
-
-        if inner_bounds.is_empty() {
-            self.next_frame.scene.insert_primitive(strip_quad);
-            return;
-        }
-
-        if has_background {
-            self.next_frame.scene.insert_primitive(Quad {
-                content_mask: ContentMask {
-                    bounds: quad.content_mask.bounds.intersect(&inner_bounds),
-                },
-                border_widths: Edges::default(),
-                corner_radii: Corners::default(),
-                ..quad
-            });
-        }
-
-        let strips = [
-            // Top
-            Bounds::from_corners(
-                outer_bounds.origin,
-                point(outer_bounds.right(), inner_bounds.top()),
-            ),
-            // Bottom
-            Bounds::from_corners(
-                point(outer_bounds.left(), inner_bounds.bottom()),
-                outer_bounds.bottom_right(),
-            ),
-            // Left
-            Bounds::from_corners(
-                point(outer_bounds.left(), inner_bounds.top()),
-                inner_bounds.bottom_left(),
-            ),
-            // Right
-            Bounds::from_corners(
-                inner_bounds.top_right(),
-                point(outer_bounds.right(), inner_bounds.bottom()),
-            ),
-        ];
-
-        for strip in strips {
-            self.next_frame.scene.insert_primitive(Quad {
-                content_mask: ContentMask {
-                    bounds: quad.content_mask.bounds.intersect(&strip),
-                },
-                ..strip_quad
-            });
-        }
+        // One box as asked, not 0.3.0's inside and four strips: a scaled layer snaps each by itself, and
+        // most of ours are too small to win by it. `Style::paint` cuts borders.
+        self.next_frame.scene.insert_primitive(quad);
     }
 
     /// Paint the given `Path` into the scene for the next frame at the current z-index.
@@ -6144,6 +6013,7 @@ impl Window {
         cx: &mut App,
     ) -> LayoutId {
         self.invalidator.debug_assert_prepaint();
+        self.counters.layouts += 1;
 
         cx.layout_id_buffer.clear();
         cx.layout_id_buffer.extend(children);
@@ -6237,6 +6107,7 @@ impl Window {
             + 'static,
     {
         self.invalidator.debug_assert_prepaint();
+        self.counters.layouts += 1;
 
         let rem_size = self.rem_size();
         let scale_factor = self.scale_factor();
@@ -6689,19 +6560,14 @@ impl Window {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
         let update_count_before = self.invalidator.update_count();
-        // Track input modality for focus-visible styling and hover suppression.
-        // Hover is suppressed during keyboard modality so that keyboard navigation
-        // doesn't show hover highlights on the item under the mouse cursor.
-        let old_modality = self.last_input_modality;
+        // Track input modality for focus-visible styling. Unlike 0.3.0, a key neither ends what the
+        // pointer hovers, which lost the release of a held button, nor redraws every view.
         self.last_input_modality = match &event {
             PlatformInput::KeyDown(_) => InputModality::Keyboard,
             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
             PlatformInput::Touch(_) => InputModality::Touch,
             _ => self.last_input_modality,
         };
-        if self.last_input_modality != old_modality {
-            self.refresh();
-        }
 
         // Handlers may set this to false by calling `stop_propagation`.
         cx.propagate_event = true;

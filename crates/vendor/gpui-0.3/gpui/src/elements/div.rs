@@ -2548,14 +2548,7 @@ impl Interactivity {
         }
 
         let rem_size = window.rem_size();
-        // Taffy lays the box out with the padding snapped to the device pixel
-        // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
-        // rem size, it exceeds `bounds` and leaves the box scrollable by the
-        // sub-pixel difference.
-        let padding = style
-            .padding
-            .to_pixels(bounds.size.into(), rem_size)
-            .map(|edge| window.pixel_snap(*edge));
+        let padding = style.padding.to_pixels(bounds.size.into(), rem_size);
         let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
         // The floating point values produced by Taffy and ours often vary
         // slightly after ~5 decimal places. This can lead to cases where after
@@ -3298,17 +3291,8 @@ impl Interactivity {
                 };
                 let hover_listener_mode = self.hover_listener_mode;
 
-                if has_mouse_down.borrow().is_none() {
-                    let is_hovered =
-                        !cx.has_active_drag() && hover_listener_mode.is_hovered(hitbox, window);
-                    if is_hovered != *was_hovered.borrow() {
-                        let update_hover = update_hover.clone();
-                        window.defer(cx, move |window, cx| {
-                            update_hover(is_hovered, window, cx);
-                        });
-                    }
-                }
-
+                // Only a move of the pointer counts, not a paint as in 0.3.0: a press that draws its view
+                // again would else end the hover of what it presses. A kept view is not painted anyway.
                 window.on_mouse_event({
                     let update_hover = update_hover.clone();
                     let hitbox = hitbox.clone();
@@ -3355,8 +3339,7 @@ impl Interactivity {
                     let pending_mouse_down = pending_mouse_down.clone();
                     let source_bounds = element_state.tooltip_source_bounds.clone();
                     move |window: &Window| {
-                        !window.last_input_was_keyboard()
-                            && pending_mouse_down.borrow().is_none()
+                        pending_mouse_down.borrow().is_none()
                             && source_bounds.as_ref().is_some_and(|bounds| {
                                 bounds.get().contains(&window.mouse_position())
                             })

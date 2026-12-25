@@ -36,8 +36,6 @@ A last paragraph under the table, long enough to need a second line in a window 
 
 const AT: Point<Pixels> = point(px(800.), px(500.));
 
-const MEAN_OF_ROUNDING_AT_REST: Point<f32> = point(0.125, 0.5);
-
 pub(super) fn with_fonts(cx: &mut TestAppContext) {
     cx.use_text_system(gpui_platform::headless().text_system());
     cx.update(clerse_theme::fonts::register);
@@ -114,7 +112,7 @@ fn shot(wb: &Entity<Workbench>, cx: &mut VisualTestContext, scale: f32) -> Shot 
     let mut letters: HashMap<_, Vec<_>> = HashMap::new();
     for g in cx.glyphs() {
         letters.entry(g.glyph).or_default().push(Letter {
-            on_canvas: ((g.at + MEAN_OF_ROUNDING_AT_REST).map(|v| v / scale) - cam.pan)
+            on_canvas: (g.at.map(|v| v / scale) - cam.pan)
                 .map(|v| v / cam.zoom),
             size: g.size / scale / cam.zoom,
             whole: g.whole,

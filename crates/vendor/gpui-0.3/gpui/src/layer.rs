@@ -713,7 +713,9 @@ impl Window {
             self.content_mask_stack.push(mask);
             let around = mem::replace(&mut self.element_opacity, painter.opacity);
             self.live_asks.set(false);
+            self.scaled_after = zooms;
             (painter.paint)(bounds, self, cx);
+            self.scaled_after = false;
             painter.asks = self.live_asks.get();
             asks |= painter.asks;
             self.element_opacity = around;
