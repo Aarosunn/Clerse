@@ -1592,6 +1592,7 @@
             <li><kbd>Enter</kbd> queues the message; it sends when the answer ends. <kbd>&uarr;</kbd> edits it, the x removes all that wait (<kbd>u</kbd> or <kbd>ctrl</kbd> <kbd>z</kbd> brings them back).</li>
             <li>What you typed or queued is still there after a reload.</li>
             <li><kbd>demo quiet</kbd>: nothing comes for minutes &middot; <kbd>/compact</kbd>: the chat is summarised.</li>
+            <li><kbd>/clear</kbd>: a fresh session in the same window &middot; <kbd>/wipe</kbd>: the same, and the old one is gone from <kbd>/resume</kbd> too.</li>
             <li><kbd>/resume</kbd>: go on with a Claude Code session of this folder &middot; <kbd>/remote-control</kbd>: this chat on your phone.</li>
             <li>Header pill shows the state; afterwards the time ages.</li>
           </ul></section>
@@ -2809,8 +2810,8 @@
     const back = () => { gone.map((o, k) => [at[k], o]).sort((x, y) => x[0] - y[0]).forEach(([i, o]) => { branches.splice(Math.min(i, branches.length), 0, o); cam.appendChild(o.el); bLinks.append(o.path); (o.rings || []).forEach(r => { cam.append(r.zone, r.ring); rings.push(r); }); (o.shared || []).forEach(n => { n.style.display = ""; }); }); posBranches(); };
     return { rm, back, n: gone.length };
   };
-  const clearB = b => {   /* /clear in a branch: the same window, a fresh session (nothing inherited); its own branches stay, detached, as with the chat */
-    const P = b.pane, end = () => { P.halt(); agClear(P); shClear(P); forksHome(b.msgs); b.msgs.replaceChildren(P.dBox, P.mact); b.base = 0; detachBranches(b); syncCtx(b); say("branch cleared: your next message starts a fresh session"); };
+  const clearB = (b, how = "cleared") => {   /* /clear in a branch (how "wiped": /wipe): the same window, a fresh session (nothing inherited); its own branches stay, detached, as with the chat */
+    const P = b.pane, end = () => { P.halt(); agClear(P); shClear(P); forksHome(b.msgs); b.msgs.replaceChildren(P.dBox, P.mact); b.base = 0; detachBranches(b, how); syncCtx(b); say(`branch ${how}: your next message starts a fresh session`); };
     if (reduced) { end(); return; }
     Promise.all([...b.msgs.children].filter(e => e !== P.dBox && e !== P.mact).map(e => e.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-10px)" }], { duration: 260, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards" }).finished)).then(end); };
   const foldB = b => {   /* fold to the tab on a thin strip, like a chat; posBranches each frame keeps the lines on it while the height glides */
@@ -3030,9 +3031,9 @@
   };
   const clearBranches = () => { bfLeave(); forks.clear(); branches.splice(0).forEach(b => { agClear(b.pane); shClear(b.pane); b.pane.destroy(); b.el.remove(); b.path.remove(); }); selMsg(null); bHandle.classList.remove("show"); C.selB = null; if (C === cur) play.dataset.sel = "main"; };
   hookNx(() => { if (!nx("branch")) clearBranches(); });
-  const detachBranches = (from = null) => {   /* /clear (owner 2026-12-05): a branch has its own session (--fork-session), so it stays where it is as its own chat; only its line to the cleared message goes */
+  const detachBranches = (from, how) => {   /* /clear (owner 2026-12-05): a branch has its own session (--fork-session), so it stays where it is as its own chat; only its line to the cleared message goes */
     bfLeave(); branches.filter(b => b.parent === from && !b.at).forEach(b => { if (b.docked) undock(b); b.loose = true; b.hidden = false; b.pos = b.pos || { x: parseFloat(b.el.style.left) || 0, y: parseFloat(b.el.style.top) || 0 }; b.path.setAttribute("d", "");
-      const t = b.el.querySelector(".bw-turn"); if (t) { t.textContent = from ? "forked from a cleared branch" : "forked from a cleared chat"; t.disabled = true; t.title = "The message this branch forked from was cleared. The branch keeps its own session."; } });
+      const t = b.el.querySelector(".bw-turn"); if (t) { t.textContent = `forked from a ${how} ${from ? "branch" : "chat"}`; t.disabled = true; t.title = `The message this branch forked from was ${how}. The branch keeps its own session.`; } });
     selMsg(null); bHandle.classList.remove("show"); selWin(from);   /* the cleared window stays the selected one */
     posBranches();
   };
@@ -4057,6 +4058,7 @@
     "crates/clerse-daemon/src/store.rs", "crates/clerse-daemon/src/permissions.rs", "crates/clerse-daemon/tests/timeouts.rs", "crates/clerse-protocol/src/lib.rs", "docs/spec/SPEC.md"];
   const SLASH_NATIVE = {
     clear: [`clears this ${W.br ? "branch" : "chat"}, fresh session`, () => W.br ? clearB(W.br) : clearSoft()],
+    wipe: [`moves this ${W.br ? "branch" : "chat"} to the trash, fresh session`, () => W.br ? clearB(W.br, "wiped") : clearSoft("wiped")],
     model: ["opens the model picker", () => openModels()],
     effort: ["opens the effort picker", () => { openModels(); Object.assign(pick, { col: 1, row: EFFORT_ROW }); fillModels(); }],
     context: ["opens context", () => ctxOpen(true)],
@@ -4067,7 +4069,7 @@
   const SLASH_PASS = ["compact", "simplify", "debug", "verify", "security-review", "deep-research", "batch", "loop", "recap", "dataviz"];   /* from the fixture init list; /cost too is sent as typed (no cost page yet) */
   const SLASH_NA = ["login", "logout", "memory", "config", "doctor", "mcp", "permissions", "hooks", "ide", "terminal-setup", "vim", "exit"];   /* terminal-only */
   const nat = n => ({ n, d: SLASH_NATIVE[n][0], k: "native" }), pass = n => ({ n, d: "sent to Claude", k: "pass" });
-  const SLASH_ROWS = [nat("clear"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "context", "usage", "resume", "remote-control"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
+  const SLASH_ROWS = [nat("clear"), nat("wipe"), pass("compact"), ...SLASH_PASS.slice(1).map(pass), ...["model", "effort", "context", "usage", "resume", "remote-control"].map(nat), ...SLASH_NA.map(n => ({ n, d: "not supported in Clerse", k: "na" }))];   /* owner's order */
   const sugEl = document.createElement("div"); sugEl.className = "cpop csug"; sugEl.hidden = true; sugEl.setAttribute("role", "listbox"); dInput.parentNode.appendChild(sugEl);
   const sug = { kind: null, from: 0, q: "", rows: [], i: 0 };
   const sugClose = () => { sug.kind = null; hidePop(sugEl); };
@@ -4096,7 +4098,7 @@
   const sugUpdate = () => {
     const q = sugQuery(); if (!q) { sugClose(); return; }
     const lq = q.q.toLowerCase(), rank = s => s.toLowerCase().startsWith(lq) ? 0 : s.toLowerCase().includes(lq) ? 1 : 2;
-    const rows = q.kind === "resume" ? SESSIONS.filter(s => s.t.toLowerCase().includes(lq)).map(s => ({ t: s.t, d: `${s.n} messages`, s })) : (q.kind === "/" ? SLASH_ROWS.map(r => ({ ...r, key: r.n, t: "/" + r.n })) : SUG_FILES.map(f => ({ key: f, t: f, d: "", k: "" })))
+    const rows = q.kind === "resume" ? SESSIONS.filter(s => !s.wiped && s.t.toLowerCase().includes(lq)).map(s => ({ t: s.t, d: `${s.n} messages`, s })) : (q.kind === "/" ? SLASH_ROWS.map(r => ({ ...r, key: r.n, t: "/" + r.n })) : SUG_FILES.map(f => ({ key: f, t: f, d: "", k: "" })))
       .filter(r => rank(r.key) < 2).sort((a, b) => rank(a.key) - rank(b.key));   /* stable sort: prefix matches first, list order kept */
     if (!rows.length && q.kind !== "resume") { sugClose(); return; }
     const was = sug.kind; Object.assign(sug, { kind: q.kind, from: q.from, q: q.q, rows, i: was === q.kind ? Math.max(0, Math.min(sug.i, rows.length - 1)) : 0 }); sugDraw();
@@ -4979,22 +4981,22 @@
   const main = mkPane({ el: win, msgs: dMsgs, status: dMeta, br: null });   /* the chat's own window; its parts keep their plain names here */
   const { SCRIPTS, attached, closePops, dBox, dChips, dHello, demo, dm, drawChips, finishTool, grow,
     mact, pCard, plan, planEnsure, planFill, planIcon, planOpen, planRender, planSet, planStep, runCmd, runEdits, runGroup, runOneEdit, runReads, runScript, sayLine, scriptWait, send, setMode, setStatus, ticker, toEnd } = main;
-  const demoReset = keep => {   /* keep: /clear, the same window empties in place (no move, no resize); its Views stay */
-    agClear(main); shClear(main);
+  const demoReset = keep => {   /* keep: "cleared" (/clear) or "wiped" (/wipe), the same window empties in place (no move, no resize); its Views stay. A wiped session is not in /resume's list any more */
+    if (keep === "wiped") SESSIONS.filter(s => s.id === C.session).forEach(s => { s.wiped = true; }); agClear(main); shClear(main);
     main.halt(); closePanel(true);
-    if (keep) { forksHome(dMsgs); detachBranches(); } else clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; C.session = null; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?"; grow();
+    if (keep) { forksHome(dMsgs); detachBranches(null, keep); } else clearBranches(); closeLib(); dMsgs.replaceChildren(dBox, dHello, mact); sideQ.hidden = true; C.session = null; win.classList.add("empty"); dTitle.textContent = "New chat"; delete dTitle.closest(".ctab").dataset.name; dInput.placeholder = "How can I help you today?"; grow();
     if (!keep) { vws.slice().forEach(vwDrop); vwGone.slice().forEach(vwDrop); vw = null; side.saved = []; }   // every View, closed ones too
-    if (keep) { place(); say("chat cleared: your next message starts a fresh session"); } else { home(); if (cur === C) startAt(C); say("ready: everything reset"); }
+    if (keep) { place(); say(`chat ${keep}: your next message starts a fresh session`); } else { home(); if (cur === C) startAt(C); say("ready: everything reset"); }
   };
-  const clearSoft = () => {   /* /clear: messages fade and lift away and each branch line pulls back into its branch (the branches stay, detached), then the empty chat fades in; Views stay */
-    if (reduced) { demoReset(true); return; }
+  const clearSoft = (how = "cleared") => {   /* /clear, and /wipe (how "wiped"): messages fade and lift away and each branch line pulls back into its branch (the branches stay, detached), then the empty chat fades in; Views stay */
+    if (reduced) { demoReset(how); return; }
     const out = [...dMsgs.children].filter(e => e !== dBox && e !== dHello && e !== mact), tops = branches.filter(b => !b.parent && !b.at && b.path.getAttribute("d"));
     const heads = [dTitle, win.querySelector(".cdesc"), C === cur ? document.querySelector(".pcrumb .tt") : null].filter(Boolean);   /* title, description and the top crumb fade out with the messages and back in with the new text */
     const ease = "cubic-bezier(.4,0,.2,1)", anims = [...heads.map(e => e.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: ease, fill: "forwards" })), ...out.map((e, i) => e.animate([{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-10px)" }], { duration: 260, delay: Math.min(i, 8) * 18, easing: ease, fill: "forwards" })), ...tops.flatMap(b => {   /* the line pulls back into the branch (its dash slides off toward the branch end) and "from turn N" fades out */
       const L = b.path.getTotalLength(), t = b.el.querySelector(".bw-turn"); b.path.style.strokeDasharray = `${L} ${L}`;
       return [b.path.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: -L }], { duration: 700, easing: ease, fill: "forwards" }), ...(t ? [t.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, delay: 480, easing: ease, fill: "forwards" })] : [])]; })];
     Promise.all(anims.map(a => a.finished)).then(() => {
-      const cmp = dInput.closest(".ccomposer"), B = cmp.getBoundingClientRect(), bRad = getComputedStyle(cmp).borderRadius, tab = dTitle.closest(".ctab"), tW = tab && tab.offsetWidth; demoReset(true); anims.forEach(a => a.cancel());
+      const cmp = dInput.closest(".ccomposer"), B = cmp.getBoundingClientRect(), bRad = getComputedStyle(cmp).borderRadius, tab = dTitle.closest(".ctab"), tW = tab && tab.offsetWidth; demoReset(how); anims.forEach(a => a.cancel());
       heads.forEach(e => e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: 120, easing: ease, fill: "backwards" }));
       tops.forEach(b => { b.path.style.strokeDasharray = ""; b.el.querySelector(".bw-turn")?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: ease }); });   /* the new label fades in */
       /* FLIP: the box glides from where it was to the empty-state spot. The empty box is centred, so it moves by its CENTRE (a left-edge
@@ -6259,7 +6261,7 @@
   const resumeSession = s => { const C = [...chats, ...closed].find(c => c.session === s.id); if (!C) newChat().resume(s); else if (closed.includes(C)) reopenChat(C); else { select(C); fitChat(C, true); C.input.focus({ preventScroll: true }); } };   /* a session that has a chat already is not opened twice */
   window.addEventListener("clersemenu:home", () => [...chats, ...closed].forEach(c => c.rcOff()));
   const resetAll = () => {
-    gen++; UNDO.clear(); cancelAnimationFrame(zoomAnim); zoom = ZOOM_HOME; panX = panY = 0; applyCam(); play.classList.remove("focus-stage");
+    gen++; UNDO.clear(); SESSIONS.forEach(s => { s.wiped = false; }); cancelAnimationFrame(zoomAnim); zoom = ZOOM_HOME; panX = panY = 0; applyCam(); play.classList.remove("focus-stage");
     chats.splice(0).forEach(c => c.destroy()); closed.splice(0).forEach(c => c.destroy()); syncOff(); cur = null; window.__wsBranches = []; parked.length = 0;
     const C = addChat(); select(C); C.home(); startAt(C); play.toggleAttribute("data-multi", false); sayG("ready: everything reset");
     window.dispatchEvent(new Event("clerse:asks"));
