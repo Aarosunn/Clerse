@@ -303,7 +303,7 @@ impl AnySession {
             Driver::Claude => {
                 let tools = agent_tools::give(app, setup);
                 let mut now = setup.clone();
-                let held = folder::settings_held(app, &now.cwd);
+                let held = (now.own_settings).then(|| folder::settings_held(app, &now.cwd));
                 if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(NotOpen::Failed(Gone {
@@ -317,7 +317,8 @@ impl AnySession {
                     );
                     now.own_settings = false;
                 }
-                let held = now.own_settings.then(|| Box::new(held) as claude::Held);
+                let held = held.filter(|_| now.own_settings);
+                let held = held.map(|held| Box::new(held) as claude::Held);
                 claude::ClaudeSession::open(&now, origin, tools, held)
                     .map(|s| AnySession::Claude(Box::new(s)))
                     .map_err(NotOpen::Failed)

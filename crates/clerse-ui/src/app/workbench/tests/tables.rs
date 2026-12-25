@@ -260,3 +260,35 @@ fn a_long_table_that_stands_is_not_laid_out_again(cx: &mut TestAppContext) {
         assert!(shapes < 60, "{shapes}");
     }
 }
+
+#[gpui::test]
+fn a_line_of_very_many_marks_is_drawn(cx: &mut TestAppContext) {
+    const ALONE: &str = "CLERSE_TEST_DRAWS_MANY_MARKS";
+    if std::env::var_os(ALONE).is_none() {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("{module}::a_line_of_very_many_marks_is_drawn"),
+            ])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let said = [run.stdout, run.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        assert!(
+            run.status.success() && said.contains("1 passed"),
+            "{}: {said}",
+            run.status
+        );
+        return;
+    }
+    let cx = cx.add_empty_window();
+    for mark in ["> ", "- ", "1. "] {
+        let blocks = crate::markdown::parse(&(mark.repeat(20_000) + "word"), false);
+        let (w, body) = (330., 14.);
+        let page = Page { blocks, w, body };
+        cx.update(|window, cx| window.replace_root(cx, |_, _| page));
+        cx.run_until_parked();
+    }
+}

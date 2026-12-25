@@ -4,7 +4,7 @@
 
 use crate::drivers::rpc::link::Error;
 use crate::drivers::rpc::message::{self, Line, lenient, text_at};
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -85,8 +85,8 @@ pub(super) fn is_signed_out(error: &Error) -> bool {
 pub(super) enum Update {
     Text(Chunk),
     Thought(Chunk),
-    ToolCall(ToolChange),
-    ToolChanged(ToolChange),
+    ToolCall(Box<ToolChange>),
+    ToolChanged(Box<ToolChange>),
     Plan(Vec<PlanStep>),
     Commands(Vec<SlashCommand>),
     Mode(String),
@@ -110,11 +110,11 @@ fn update(mut params: Value) -> Option<Incoming> {
     // https://docs.rs/serde_json/1/serde_json/enum.Value.html#impl-IndexMut%3CI%3E-for-Value
     let session_id = params["sessionId"].as_str()?.to_owned();
     let mut u = params.get_mut("update")?.take();
-    let kind = u["sessionUpdate"].as_str()?;
-    let read_tool = |u: Value| serde_json::from_value::<ToolChange>(u).ok();
-    let update = match kind {
-        "agent_message_chunk" => Update::Text(chunk(&u)),
-        "agent_thought_chunk" => Update::Thought(chunk(&u)),
+    let kind = u.get_mut("sessionUpdate")?.take();
+    let read_tool = |u: Value| serde_json::from_value::<Box<ToolChange>>(u).ok();
+    let update = match kind.as_str()? {
+        "agent_message_chunk" => Update::Text(chunk(u)),
+        "agent_thought_chunk" => Update::Thought(chunk(u)),
         "tool_call" => Update::ToolCall(read_tool(u)?),
         "tool_call_update" => Update::ToolChanged(read_tool(u)?),
         "plan" => {
@@ -156,22 +156,35 @@ fn entries<T: DeserializeOwned>(list: Value) -> impl Iterator<Item = T> {
     (list.into_iter()).filter_map(|entry| serde_json::from_value(entry).ok())
 }
 
-fn chunk(update: &Value) -> Chunk {
+fn chunk(mut update: Value) -> Chunk {
     Chunk {
         message_id: update["messageId"].as_str().map(str::to_owned),
-        text: block_text(&update["content"]),
+        text: read_block(update["content"].take()).0,
     }
 }
 
-fn block_text(block: &Value) -> String {
-    let text = |v: &Value| v.as_str().map(str::to_owned);
-    text(&block["text"])
-        .or_else(|| text(&block["resource"]["text"]))
-        .or_else(|| text(&block["uri"]))
-        .unwrap_or_else(|| match block["type"].as_str() {
-            None | Some("text") => String::new(),
-            Some(kind) => format!("[{kind}]"),
-        })
+fn read_block(block: Value) -> (String, Map<String, Value>) {
+    fn take_text(from: &mut Map<String, Value>, name: &str) -> Option<String> {
+        let text = from.get(name)?.as_str()?.to_owned();
+        from.remove(name);
+        Some(text)
+    }
+    let mut rest = match block {
+        Value::Object(fields) => fields,
+        Value::Null => Map::new(),
+        other => Map::from_iter([("content".to_owned(), other)]),
+    };
+    let text = take_text(&mut rest, "text")
+        .or_else(|| take_text(rest.get_mut("resource")?.as_object_mut()?, "text"))
+        .or_else(|| take_text(&mut rest, "uri"));
+    if rest.get("type").is_some_and(|kind| kind == "text") {
+        rest.remove("type");
+    }
+    let text = text.unwrap_or_else(|| match rest.get("type").and_then(Value::as_str) {
+        None => String::new(),
+        Some(kind) => format!("[{kind}]"),
+    });
+    (text, rest)
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -183,8 +196,8 @@ pub(super) struct ToolChange {
     pub title: Shown<String>,
     #[serde(default)]
     pub kind: Shown<Kind>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub status: Option<Status>,
+    #[serde(default)]
+    status: Value,
     #[serde(default)]
     pub content: Shown<Vec<ToolContent>>,
     #[serde(default)]
@@ -195,9 +208,16 @@ pub(super) struct ToolChange {
     pub raw_output: Value,
     #[serde(default, rename = "_meta")]
     pub meta: Value,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 impl ToolChange {
+    pub(super) fn status(&self) -> Option<Result<Status, &Value>> {
+        let status = Some(&self.status).filter(|status| !status.is_null())?;
+        Some(Status::deserialize(status).map_err(|_| status))
+    }
+
     pub(super) fn readable(&self) -> bool {
         self.title.readable()
             && self.kind.readable()
@@ -210,7 +230,7 @@ impl ToolChange {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Kind {
     Read,
@@ -223,18 +243,24 @@ pub(super) enum Kind {
     Fetch,
     SwitchMode,
     #[default]
-    #[serde(other)]
     Other,
+    #[serde(untagged)]
+    Unknown(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(super) struct Location {
     pub path: String,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ToolContent {
-    Text(String),
+    Text {
+        text: String,
+        rest: Map<String, Value>,
+    },
     Diff(Diff),
     Unknown,
 }
@@ -246,14 +272,26 @@ pub(super) struct Diff {
     #[serde(default)]
     pub old_text: Option<String>,
     pub new_text: String,
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
 }
 
 impl<'de> Deserialize<'de> for ToolContent {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let content = Value::deserialize(d)?;
-        Ok(match content["type"].as_str() {
-            Some("content") => Self::Text(block_text(&content["content"])),
-            Some("diff") => serde_json::from_value(content).map_or(Self::Unknown, Self::Diff),
+        let Value::Object(mut content) = Value::deserialize(d)? else {
+            return Ok(Self::Unknown);
+        };
+        let kind = content.remove("type");
+        Ok(match kind.as_ref().and_then(Value::as_str) {
+            Some("content") => {
+                let block = content.remove("content").unwrap_or_default();
+                let (text, mut rest) = read_block(block);
+                rest.extend(content);
+                Self::Text { text, rest }
+            }
+            Some("diff") => {
+                serde_json::from_value(content.into()).map_or(Self::Unknown, Self::Diff)
+            }
             _ => Self::Unknown,
         })
     }
@@ -262,7 +300,7 @@ impl<'de> Deserialize<'de> for ToolContent {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum AgentRequest {
     Permission(Box<PermissionAsk>),
-    Form(FormAsk),
+    Form(Box<FormAsk>),
     Unsupported { method: String },
 }
 
@@ -275,6 +313,8 @@ pub(super) struct PermissionAsk {
     options: Vec<PermissionOption>,
     #[serde(default, rename = "_meta")]
     pub meta: Value,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -285,9 +325,30 @@ struct PermissionOption {
     name: String,
     #[serde(default, deserialize_with = "lenient")]
     kind: String,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+pub(super) fn with_place<'a>(
+    place: &'a str,
+    rest: &'a Map<String, Value>,
+) -> impl Iterator<Item = (String, Value)> + 'a {
+    let known = rest.iter().filter(|(_, value)| !value.is_null());
+    known.map(move |(key, value)| (format!("{place}{key}"), value.clone()))
 }
 
 impl PermissionAsk {
+    pub(super) fn unknown(&self) -> Map<String, Value> {
+        let mut unknown: Map<_, _> = with_place("", &self.rest).collect();
+        for option in &self.options {
+            unknown.extend(with_place(
+                &format!("option {}: ", option.option_id),
+                &option.rest,
+            ));
+        }
+        unknown
+    }
+
     fn only(&self, kind: &str) -> Option<&PermissionOption> {
         let mut of_kind = self.options.iter().filter(|o| o.kind == kind);
         of_kind.next().filter(|_| of_kind.next().is_none())
@@ -306,10 +367,14 @@ pub(super) struct FormAsk {
     pub tool_call_id: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub message: String,
-    #[serde(default, rename = "requestedSchema", deserialize_with = "read_fields")]
-    pub fields: Shown<Vec<Field>>,
+    #[serde(default, rename = "requestedSchema", deserialize_with = "read_schema")]
+    pub schema: Schema,
     #[serde(default, rename = "_meta")]
     pub meta: Value,
+    #[serde(default, rename = "mode")]
+    _mode: IgnoredAny,
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,6 +384,7 @@ pub(super) struct Field {
     pub description: String,
     pub required: bool,
     pub kind: FieldKind,
+    rest: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,29 +406,56 @@ pub(super) struct FieldOption {
     pub label: String,
 }
 
-fn read_fields<'de, D: Deserializer<'de>>(d: D) -> Result<Shown<Vec<Field>>, D::Error> {
-    let schema = Value::deserialize(d)?;
-    let properties = match &schema {
-        Value::Null => return Ok(Shown::Absent),
-        Value::Object(schema) => match schema.get("properties") {
-            Some(Value::Object(properties)) => properties,
-            None if schema.keys().all(|k| k == "type" || k == "$schema") => {
-                return Ok(Shown::Absent);
-            }
-            _ => return Ok(Shown::Unreadable),
-        },
-        _ => return Ok(Shown::Unreadable),
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(super) struct Schema {
+    pub fields: Shown<Vec<Field>>,
+    rest: Map<String, Value>,
+}
+
+fn read_schema<'de, D: Deserializer<'de>>(d: D) -> Result<Schema, D::Error> {
+    let mut rest = match Value::deserialize(d)? {
+        Value::Null => return Ok(Schema::default()),
+        Value::Object(schema) => schema,
+        other => Map::from_iter([("schema".to_owned(), other)]),
     };
-    let required: Vec<&str> = (schema["required"].as_array().into_iter().flatten())
+    let is_bare = rest.keys().all(|k| k == "type" || k == "$schema");
+    let fields = match rest.get("properties") {
+        Some(Value::Object(properties)) => {
+            let fields = read_fields(properties, rest.get("required"));
+            rest.remove("properties");
+            Shown::Is(fields)
+        }
+        None if is_bare => Shown::Absent,
+        _ => Shown::Unreadable,
+    };
+    let is_field = |key: &Value| match &fields {
+        Shown::Is(fields) => fields.iter().any(|f| *key == f.key),
+        _ => false,
+    };
+    rest.retain(|name, value| match name.as_str() {
+        "$schema" => false,
+        "type" => *value != "object",
+        "required" => !value.as_array().is_some_and(|all| all.iter().all(is_field)),
+        _ => true,
+    });
+    Ok(Schema { fields, rest })
+}
+
+fn read_fields(properties: &Map<String, Value>, required: Option<&Value>) -> Vec<Field> {
+    let required: Vec<&str> = (required.and_then(Value::as_array).into_iter().flatten())
         .filter_map(Value::as_str)
         .collect();
     let mut fields: Vec<Field> = (properties.iter())
-        .map(|(key, field)| Field {
-            key: key.clone(),
-            title: field["title"].as_str().unwrap_or(key).to_owned(),
-            description: field["description"].as_str().unwrap_or_default().to_owned(),
-            required: required.contains(&key.as_str()),
-            kind: FieldKind::read(field),
+        .map(|(key, field)| {
+            let kind = FieldKind::read(field);
+            Field {
+                key: key.clone(),
+                title: field["title"].as_str().unwrap_or(key).to_owned(),
+                description: field["description"].as_str().unwrap_or_default().to_owned(),
+                required: required.contains(&key.as_str()),
+                rest: rest_of_field(field, &kind),
+                kind,
+            }
         })
         .collect();
     let place = |f: &Field| {
@@ -371,7 +464,56 @@ fn read_fields<'de, D: Deserializer<'de>>(d: D) -> Result<Shown<Vec<Field>>, D::
             .unwrap_or(usize::MAX)
     };
     fields.sort_by_key(place);
-    Ok(Shown::Is(fields))
+    fields
+}
+
+fn rest_of_field(field: &Value, kind: &FieldKind) -> Map<String, Value> {
+    let mut rest = match field {
+        Value::Object(field) => field.clone(),
+        other => Map::from_iter([("field".to_owned(), other.clone())]),
+    };
+    remove_texts(&mut rest, &["title", "description"]);
+    if *kind != FieldKind::Unknown {
+        rest.remove("type");
+    }
+    match (kind, rest.remove("items")) {
+        (FieldKind::Choice { multiple: true, .. }, Some(Value::Object(mut items))) => {
+            if items.get("type").is_some_and(|t| t == "string") {
+                items.remove("type");
+            }
+            remove_options(&mut items);
+            rest.extend(with_place("items: ", &items));
+        }
+        (kind, items) => {
+            rest.extend(items.map(|items| ("items".to_owned(), items)));
+            if matches!(kind, FieldKind::Choice { .. }) {
+                remove_options(&mut rest);
+            }
+        }
+    }
+    rest
+}
+
+fn remove_texts(from: &mut Map<String, Value>, names: &[&str]) {
+    from.retain(|name, value| !(value.is_string() && names.contains(&name.as_str())));
+}
+
+fn remove_options(from: &mut Map<String, Value>) {
+    if from.get("enum").is_some_and(Value::is_array) {
+        from.remove("enum");
+        from.remove("enumNames");
+        return;
+    }
+    let lists = ["oneOf", "anyOf"];
+    let read = (lists.into_iter()).find(|k| from.get(*k).is_some_and(Value::is_array));
+    let options = read.and_then(|list| from.remove(list)).unwrap_or_default();
+    for option in options.as_array().into_iter().flatten() {
+        let label = option["title"].as_str().or(option["const"].as_str());
+        let place = format!("option {}: ", label.unwrap_or_default());
+        let mut rest = option.as_object().cloned().unwrap_or_default();
+        remove_texts(&mut rest, &["title", "const"]);
+        from.extend(with_place(&place, &rest));
+    }
 }
 
 impl FieldKind {
@@ -461,8 +603,25 @@ pub(super) const YES: &str = "Yes";
 pub(super) const NO: &str = "No";
 
 impl FormAsk {
+    pub(super) fn beside(&self) -> Value {
+        let mut unknown: Map<_, _> = with_place("", &self.rest).collect();
+        unknown.extend(with_place("form: ", &self.schema.rest));
+        if let Shown::Is(fields) = &self.schema.fields {
+            for field in fields {
+                unknown.extend(with_place(&format!("{}: ", field.key), &field.rest));
+            }
+        }
+        if unknown.is_empty() {
+            return self.meta.clone();
+        }
+        if !self.meta.is_null() {
+            unknown.insert("_meta".into(), self.meta.clone());
+        }
+        Value::Object(unknown)
+    }
+
     fn no_fields(&self) -> bool {
-        match &self.fields {
+        match &self.schema.fields {
             Shown::Absent => true,
             Shown::Is(fields) => fields.is_empty(),
             Shown::Unreadable => false,
@@ -470,7 +629,7 @@ impl FormAsk {
     }
 
     fn content(&self, choices: &BTreeMap<String, Vec<String>>) -> Option<Value> {
-        let Shown::Is(fields) = &self.fields else {
+        let Shown::Is(fields) = &self.schema.fields else {
             return None;
         };
         if choices

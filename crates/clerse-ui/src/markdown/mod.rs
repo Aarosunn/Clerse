@@ -190,8 +190,12 @@ struct OpenTable {
     row: Row,
 }
 
+const DEEPEST_LEVEL: usize = 10;
+
 #[derive(Default)]
 struct Builder {
+    depth: usize,
+    ends_in_marks: bool,
     cols: Vec<Vec<Block>>,
     lists: Vec<OpenList>,
     tasks: Vec<Option<bool>>,
@@ -215,10 +219,38 @@ impl Builder {
         }
     }
 
+    fn mark_to_write(&self, ev: &Event) -> Option<String> {
+        let is_full = self.depth >= DEEPEST_LEVEL;
+        match ev {
+            Event::Start(Tag::BlockQuote(_)) if is_full => Some("> ".into()),
+            Event::Start(Tag::Item) if is_full => match self.lists.last() {
+                Some(list) if list.ordered => Some(format!("{}. ", list.start)),
+                _ => Some("- ".into()),
+            },
+            Event::TaskListMarker(done) if self.depth > DEEPEST_LEVEL => {
+                Some(if *done { "[x] " } else { "[ ] " }.into())
+            }
+            _ => None,
+        }
+    }
+
+    fn write_mark(&mut self, mark: &str) {
+        self.flush_before_marks();
+        self.push_text(mark, false);
+        self.ends_in_marks = true;
+    }
+
+    fn flush_before_marks(&mut self) {
+        if !self.ends_in_marks {
+            self.flush();
+        }
+    }
+
     fn push_text(&mut self, text: &str, code: bool) {
         if text.is_empty() {
             return;
         }
+        self.ends_in_marks = false;
         let i = Inline {
             text: text.to_string(),
             bold: self.bold > 0,
@@ -260,6 +292,9 @@ impl Builder {
             }
             return;
         }
+        if let Some(mark) = self.mark_to_write(&ev) {
+            self.write_mark(&mark);
+        }
         match ev {
             Event::Start(tag) => self.start(tag),
             Event::End(tag) => self.end(tag),
@@ -271,7 +306,7 @@ impl Builder {
                 self.flush();
                 self.push_block(Block::Rule);
             }
-            Event::TaskListMarker(done) => {
+            Event::TaskListMarker(done) if self.depth <= DEEPEST_LEVEL => {
                 if let Some(t) = self.tasks.last_mut() {
                     *t = Some(done);
                 }
@@ -293,11 +328,14 @@ impl Builder {
             } => self.link.push(format!("mailto:{dest_url}")),
             Tag::Link { dest_url, .. } => self.link.push(dest_url.to_string()),
             Tag::BlockQuote(_) => {
-                self.flush();
-                self.cols.push(vec![]);
+                self.depth += 1;
+                if self.depth <= DEEPEST_LEVEL {
+                    self.flush();
+                    self.cols.push(vec![]);
+                }
             }
             Tag::List(start) => {
-                self.flush();
+                self.flush_before_marks();
                 self.lists.push(OpenList {
                     ordered: start.is_some(),
                     start: start.unwrap_or(1),
@@ -305,9 +343,14 @@ impl Builder {
                 });
             }
             Tag::Item => {
-                self.flush();
-                self.cols.push(vec![]);
-                self.tasks.push(None);
+                self.depth += 1;
+                if self.depth <= DEEPEST_LEVEL {
+                    self.flush();
+                    self.cols.push(vec![]);
+                    self.tasks.push(None);
+                } else if let Some(list) = self.lists.last_mut() {
+                    list.start = list.start.saturating_add(1);
+                }
             }
             Tag::CodeBlock(kind) => {
                 self.flush();
@@ -356,19 +399,28 @@ impl Builder {
                     inlines,
                 });
             }
+            TagEnd::BlockQuote(_) | TagEnd::Item if self.depth > DEEPEST_LEVEL => {
+                self.flush();
+                self.depth -= 1;
+            }
             TagEnd::BlockQuote(_) => {
                 self.flush();
+                self.depth -= 1;
                 if let Some(inner) = self.cols.pop() {
                     self.push_block(Block::Quote(inner));
                 }
             }
             TagEnd::Item => {
                 self.flush();
+                self.depth -= 1;
                 let blocks = self.cols.pop().unwrap_or_default();
                 let task = self.tasks.pop().flatten();
                 if let Some(l) = self.lists.last_mut() {
                     l.items.push(ListItem { task, blocks });
                 }
+            }
+            TagEnd::List(_) if self.depth >= DEEPEST_LEVEL => {
+                self.lists.pop();
             }
             TagEnd::List(_) => {
                 if let Some(OpenList {
