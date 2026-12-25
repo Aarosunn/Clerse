@@ -1,6 +1,7 @@
 use crate::terminal_text::shown;
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
+use std::ops::Range;
 
 pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
 pub use places::{Place, Places, texts};
@@ -13,7 +14,7 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
         return read(text).0;
     }
     let mut b = Builder::default();
-    for ev in Parser::new_ext(text, options()) {
+    for (ev, _) in events_with_whole_addresses(text, Parser::new_ext(text, options())) {
         b.event(ev);
     }
     let mut blocks = b.finish();
@@ -33,6 +34,107 @@ pub fn written(text: &str) -> Vec<Block> {
 
 fn options() -> Options {
     Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS
+}
+
+fn events_with_whole_addresses<'a>(
+    source: &'a str,
+    parser: Parser<'a>,
+) -> impl Iterator<Item = (Event<'a>, Range<usize>)> {
+    let mut starts_in_address = vec![];
+    parser.into_offset_iter().map(move |(ev, range)| {
+        let mark_len = match ev {
+            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => 1,
+            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => 2,
+            Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) => {
+                fence_len(&source[range.clone()], '~').min(2)
+            }
+            _ => return (ev, range),
+        };
+        let (is_text, mark) = if let Event::Start(_) = ev {
+            let word = source[..range.start].rsplit(char::is_whitespace).next();
+            let is_text = word.is_some_and(ends_in_address);
+            starts_in_address.push(is_text);
+            (is_text, range.start..range.start + mark_len)
+        } else {
+            let is_text = starts_in_address.pop() == Some(true);
+            (is_text, range.end - mark_len..range.end)
+        };
+        match is_text {
+            true => (Event::Text(source[mark.clone()].into()), mark),
+            false => (ev, range),
+        }
+    })
+}
+
+const SCHEME: &str = "https://";
+
+fn next_address_and_punctuation(text: &str) -> Option<Range<usize>> {
+    text.match_indices(SCHEME).find_map(|(from, _)| {
+        let before = text[..from].chars().next_back();
+        let host = &text[from + SCHEME.len()..];
+        let is_other_scheme = before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '+');
+        if is_other_scheme || !host.starts_with(char::is_alphanumeric) {
+            return None;
+        }
+        let mut open = vec![];
+        let end = host.find(|c: char| {
+            match c {
+                '(' => open.push(')'),
+                '[' => open.push(']'),
+                '{' => open.push('}'),
+                ')' | ']' | '}' => return open.pop() != Some(c),
+                '<' | '>' | '"' | '`' | '|' => return true,
+                _ => return c.is_whitespace() || c.is_control(),
+            }
+            false
+        });
+        Some(from..end.map_or(text.len(), |end| from + SCHEME.len() + end))
+    })
+}
+
+fn ends_in_address(word: &str) -> bool {
+    let mut rest = word;
+    while let Some(address) = next_address_and_punctuation(rest) {
+        rest = &rest[address.end..];
+        if rest.is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
+fn without_punctuation(address: &str) -> &str {
+    address.trim_end_matches(|c: char| !c.is_alphanumeric() && !"/#=&-_+%$@)]}".contains(c))
+}
+
+fn link_addresses(runs: &mut Vec<Inline>) {
+    for mut style in std::mem::take(runs) {
+        let text = std::mem::take(&mut style.text);
+        let mut rest = text.as_str();
+        if !style.code && style.link.is_none() {
+            while let Some(found) = next_address_and_punctuation(rest) {
+                let address = without_punctuation(&rest[found.clone()]);
+                let mut before = style.clone();
+                before.text = rest[..found.start].into();
+                add_run(runs, before);
+                let mut link = style.clone().link(address);
+                link.text = address.into();
+                add_run(runs, link);
+                rest = &rest[found.start + address.len()..];
+            }
+        }
+        style.text = rest.into();
+        style.link = style.link.filter(|address| !address.is_empty());
+        add_run(runs, style);
+    }
+}
+
+fn add_run(runs: &mut Vec<Inline>, run: Inline) {
+    match runs.last_mut() {
+        _ if run.text.is_empty() => {}
+        Some(last) if last.same_style(&run) => last.text.push_str(&run.text),
+        _ => runs.push(run),
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -65,7 +167,7 @@ fn read(text: &str) -> (Vec<Block>, Cut, bool) {
     let mut cut = Cut::default();
     // CommonMark: the next line can still make this one part of the block above it.
     let whole = text.rfind('\n').unwrap_or(0);
-    for (ev, range) in parser.into_offset_iter() {
+    for (ev, range) in events_with_whole_addresses(&closed, parser) {
         if depth == 0 && matches!(ev, Event::Start(_) | Event::Rule) {
             let at = closed[..range.start].rfind('\n').map_or(0, |i| i + 1);
             if at < whole && !defines && fresh.binary_search(&at).is_ok() {
@@ -112,20 +214,23 @@ fn fit(blocks: &mut Vec<Block>) {
     }
 }
 
-fn without_codes(blocks: &mut [Block]) {
+fn clean_and_link(blocks: &mut [Block]) {
     fn clean(text: &mut String) {
         if let Cow::Owned(shown) = shown(text) {
             *text = shown;
         }
     }
-    let runs = |v: &mut Vec<Inline>| v.iter_mut().for_each(|i| clean(&mut i.text));
+    let runs = |v: &mut Vec<Inline>| {
+        v.iter_mut().for_each(|i| clean(&mut i.text));
+        link_addresses(v);
+    };
     for b in blocks {
         match b {
             Block::Paragraph(v) | Block::Heading { inlines: v, .. } => runs(v),
             Block::List { items, .. } => {
-                items.iter_mut().for_each(|i| without_codes(&mut i.blocks));
+                items.iter_mut().for_each(|i| clean_and_link(&mut i.blocks));
             }
-            Block::Quote(inner) => without_codes(inner),
+            Block::Quote(inner) => clean_and_link(inner),
             Block::CodeBlock { text, .. } => clean(text),
             Block::Table { header, rows } => {
                 (rows.iter_mut().flatten().chain(header)).for_each(runs);
@@ -216,21 +321,15 @@ impl Builder {
     }
 
     fn push_text(&mut self, text: &str, code: bool) {
-        if text.is_empty() {
-            return;
-        }
-        let i = Inline {
+        let run = Inline {
             text: text.to_string(),
             bold: self.bold > 0,
             italic: self.italic > 0,
             strike: self.strike > 0,
             code,
-            link: self.link.last().filter(|l| !l.is_empty()).cloned(),
+            link: self.link.last().cloned(),
         };
-        match self.inl.last_mut() {
-            Some(last) if last.same_style(&i) => last.text.push_str(&i.text),
-            _ => self.inl.push(i),
-        }
+        add_run(&mut self.inl, run);
     }
 
     fn open_text_is_empty(&self) -> bool {
@@ -408,7 +507,7 @@ impl Builder {
 
     fn finish(self) -> Vec<Block> {
         let mut blocks = self.close();
-        without_codes(&mut blocks);
+        clean_and_link(&mut blocks);
         blocks
     }
 
@@ -656,7 +755,12 @@ fn close_inline(p: &str) -> String {
                 }
             }
             if !closed_any {
-                if can_open {
+                let word = cs[..i].rsplit(|c| c.is_whitespace()).next();
+                let address_takes_next_closing_mark =
+                    can_open && ends_in_address(&String::from_iter(word.unwrap_or_default()));
+                if address_takes_next_closing_mark {
+                    stack.retain(|s| s.0 != c);
+                } else if can_open {
                     stack.extend(widths.iter().map(|w| (c, *w)));
                 } else if at_end && (!can_close || stack.last().is_some_and(|s| s.0 == c)) {
                     cut = i;

@@ -469,6 +469,7 @@ fn a_plain_https_address_is_a_link_to_itself() {
         ),
         ("<p>https://a.b</p>", &["https://a.b"]),
         ("https://a.b/https://c.d", &["https://a.b/https://c.d"]),
+        ("\u{8bf7}\u{770b}https://a.b/x", &["https://a.b/x"]),
         (
             "caf\u{e9} https://\u{e9}.b/\u{e9}.",
             &["https://\u{e9}.b/\u{e9}"],
@@ -487,6 +488,33 @@ fn a_plain_https_address_is_a_link_to_itself() {
             );
         }
     }
+}
+
+#[test]
+fn code_and_what_is_no_whole_address_get_no_link() {
+    for text in [
+        "`https://a.b`",
+        "`` git clone https://a.b/x ``",
+        "```\nhttps://a.b\n```",
+        "    https://a.b",
+        "https://",
+        "https://...",
+        "https://<host>/x",
+        "git+https://a.b",
+        "xhttps://a.b",
+        "[https://a.b]()",
+    ] {
+        for streaming in [false, true] {
+            assert_eq!(
+                links_of(&parse(text, streaming)),
+                [],
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+    let to = |text: &str, address: &str| vec![(text.to_string(), address.to_string())];
+    let written = parse("[https://a.b](https://c.d/x)", false);
+    assert_eq!(links_of(&written), to("https://a.b", "https://c.d/x"));
 }
 
 #[test]
@@ -516,6 +544,18 @@ fn a_plain_address_on_its_way_is_never_more_than_what_was_written() {
             assert_eq!(text_of(&drawn).matches("https://").count(), 1);
         }
     }
+}
+
+#[test]
+fn the_text_of_a_link_on_its_way_is_not_taken_for_its_address() {
+    let whole = "[https://good.example](https://evil.example/x) now";
+    let from = whole.find("](").unwrap() + 2;
+    let end = whole.find(" now").unwrap();
+    for at in from..end {
+        assert_eq!(links_of(&parse(&whole[..at], true)), [], "{}", &whole[..at]);
+    }
+    let links = links_of(&parse(&whole[..end], true));
+    assert_eq!(links[0].1, "https://evil.example/x");
 }
 
 struct Lcg(u64);
