@@ -629,6 +629,41 @@ fn a_long_status_ends_in_an_ellipsis(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn long_answers_wrap_inside_the_chat(cx: &mut TestAppContext) {
+    use crate::canvas::scene::{Item, ToolRow, ToolState};
+    let (_wb, cx) = open_live(cx);
+    let mut height = |answers: &str| {
+        let row = Item::Tool(ToolRow {
+            verb: "You chose:".into(),
+            target: answers.into(),
+            stat: None,
+            time: None,
+            state: ToolState::Done,
+            index: 0,
+            opens: false,
+            also: None,
+            background: None,
+        });
+        cx.draw(
+            gpui::point(px(0.), px(0.)),
+            gpui::size(px(400.), px(400.)),
+            |_, _| {
+                let row = crate::chat::items::tool_view(&row, 14., "0", None, false, false);
+                let chat = gpui::div().flex().flex_col().w(px(400.)).child(row);
+                gpui::div()
+                    .flex()
+                    .items_start()
+                    .child(chat.debug_selector(|| "answers".into()))
+            },
+        );
+        cx.debug_bounds("answers").unwrap().size.height
+    };
+    let one_line = height("Base: A \u{b7} Sauce: B");
+    let long = height(&"Base: Tomato \u{b7} ".repeat(12));
+    assert!(long >= one_line * 2., "{long:?} {one_line:?}");
+}
+
+#[gpui::test]
 fn a_diffs_head_keeps_its_gaps_and_ends_at_the_right(cx: &mut TestAppContext) {
     let (_wb, cx) = open_live(cx);
     for w in [230., 290., 700.] {

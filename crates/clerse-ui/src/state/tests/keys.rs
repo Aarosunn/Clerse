@@ -1220,6 +1220,22 @@ fn each_of_several_answers_stands_with_its_question() {
         press(m, &["1", "2"]);
     });
     assert_eq!(no_heading, "Base?: A \u{b7} Sauce: B");
+    let heading_of = |header: &str, question: &str| {
+        let first = json!({"question": question, "header": header, "options": [{"label": "A"}]});
+        let both = summary(json!([first, ask("Base", "Base")]), &|m| {
+            press(m, &["1", "1"]);
+        });
+        let heading = both.strip_suffix(": A \u{b7} Base: A");
+        heading.unwrap_or_else(|| panic!("{both}")).to_string()
+    };
+    assert_eq!(heading_of("Tomato\n  base ", "Which?"), "Tomato base");
+    assert_eq!(heading_of(" \n", " Which\nbase? "), "Which base?");
+    assert_eq!(heading_of("\u{202e}Base", "Which?"), "\u{fffd}Base");
+    assert_eq!(heading_of("", "\u{202e}Which?"), "\u{fffd}Which?");
+    let long = "Which of the many bases do you want ".repeat(9);
+    for cut in [heading_of("", &long), heading_of(&long, "Which?")] {
+        assert_eq!(cut, "Which of the many bases do you want\u{2026}");
+    }
 }
 
 #[derive(Debug, Clone)]
