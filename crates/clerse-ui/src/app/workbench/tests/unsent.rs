@@ -1047,6 +1047,32 @@ fn a_queue_is_back_when_only_its_words_were_sent(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_on_its_way_stays_when_the_old_draft_turns_out_sent(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "one").unwrap();
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.truncate(2);
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, vec![at(1, draft("already sent"))]);
+    assert_eq!(box_text(&wb, cx), "already sent");
+    let node = said(4, Some(2), Role::User, "already sent");
+    wb.update_in(cx, |t, w, cx| {
+        t.attach_paths(&[file], false, w, cx);
+        t.hear(
+            w,
+            cx,
+            [Incoming::msg(ServerMsg::event(Event::NodeCreated { node }))],
+        );
+    });
+    cx.update(|w, _| w.refresh());
+    assert_eq!(box_text(&wb, cx), "");
+    draw(cx);
+    let files = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.attachments.len());
+    assert_eq!(files, 1);
+}
+
+#[gpui::test]
 fn a_name_on_its_way_is_sent_by_the_next_app(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let ((conn, _said), _daemon) = crate::app::client::pair();

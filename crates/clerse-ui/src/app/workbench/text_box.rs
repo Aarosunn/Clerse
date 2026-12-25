@@ -1,12 +1,33 @@
 //! ADR 0004, "Who owns input": which line has the one text box, and how words get to the line they
 //! are for.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+
+use clerse_protocol::AttachmentInput;
+use futures::channel::mpsc::Receiver;
 
 use super::*;
 use crate::chat::queue::Message;
 use crate::state::MODAL_GRACE_MS;
 use crate::state::coming::Coming;
+
+type FilesRead = Receiver<Result<AttachmentInput, String>>;
+
+pub(crate) struct Reading {
+    to: Cell<BoxAt>,
+    files: RefCell<VecDeque<FilesRead>>,
+}
+
+impl Reading {
+    pub(crate) fn to(&self) -> BoxAt {
+        self.to.get()
+    }
+
+    pub(crate) fn next_files(&self) -> Option<FilesRead> {
+        self.files.borrow_mut().pop_front()
+    }
+}
 
 impl Workbench {
     pub(crate) fn type_in(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
@@ -77,19 +98,54 @@ impl Workbench {
         to.get()
     }
 
-    pub(super) fn box_becomes(
+    pub(crate) fn read_begins(&mut self, to: BoxAt, files: FilesRead) -> Option<Rc<Reading>> {
+        if let Some(reading) = self.files_in_reading.iter().find(|r| r.to() == to) {
+            reading.files.borrow_mut().push_back(files);
+            return None;
+        }
+        let reading = Rc::new(Reading {
+            to: Cell::new(to),
+            files: RefCell::new([files].into()),
+        });
+        self.files_in_reading.push(reading.clone());
+        Some(reading)
+    }
+
+    pub(crate) fn read_ends(&mut self, reading: &Rc<Reading>) {
+        self.files_in_reading.retain(|r| !Rc::ptr_eq(r, reading));
+    }
+
+    fn away_from_box(&self, to: BoxAt) -> Option<WinId> {
+        to.line.filter(|_| to != self.box_now())
+    }
+
+    pub(super) fn box_waits_for_files(&self) -> bool {
+        (self.files_in_reading.iter()).any(|r| self.away_from_box(r.to()).is_none())
+    }
+
+    pub(crate) fn files_at(&mut self, to: BoxAt) -> Option<&mut Vec<AttachmentInput>> {
+        match (self.away_from_box(to), to.project) {
+            (None, _) => self.live_mut().map(|l| &mut l.model.attachments),
+            (Some(EMPTY_WIN), Some(project)) => {
+                Some(&mut self.left.entry(project).or_default().new_chat.files)
+            }
+            (Some(line), _) => Some(&mut self.drafts.entry(line).or_default().files),
+        }
+    }
+
+    pub(crate) fn box_becomes(
         &self,
         line: WinId,
         project: Option<clerse_protocol::ProjectId>,
         now: BoxAt,
     ) {
         let line = Some(line);
-        for p in self
-            .open_file_pickers
-            .iter()
-            .filter(|p| p.get() == BoxAt { line, project })
-        {
-            p.set(now);
+        let picking = self.open_file_pickers.iter().map(|p| &**p);
+        let reading = self.files_in_reading.iter().map(|r| &r.to);
+        for to in picking.chain(reading) {
+            if to.get() == (BoxAt { line, project }) {
+                to.set(now);
+            }
         }
     }
 

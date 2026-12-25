@@ -688,7 +688,7 @@ impl Model {
         }
     }
 
-    fn show_views(&mut self, calls: &[Call]) {
+    pub(crate) fn show_views(&mut self, calls: &[Call]) {
         for c in calls {
             let Call::ViewUpdate {
                 view_id,

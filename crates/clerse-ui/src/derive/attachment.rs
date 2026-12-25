@@ -122,7 +122,13 @@ pub(crate) fn attachment_window(
         ),
         WinKind::Terminal => {
             let cmd = shown(&str_of(&t.input, "command")).into_owned();
-            let mut out = vec![format!("$ {cmd}")];
+            let raw = str_of(&t.input, "raw");
+            let ran = if raw.is_empty() {
+                cmd.clone()
+            } else {
+                shown(&raw).into_owned()
+            };
+            let mut out = vec![format!("$ {ran}")];
             out.extend(result.map_or_default(lines));
             let footer = t
                 .result
@@ -337,5 +343,40 @@ mod tests {
             read_lines(plain),
             (1, vec!["File is empty".into(), "1\tx".into()])
         );
+    }
+
+    #[test]
+    fn a_command_card_shows_the_raw_invocation_when_given() {
+        let wrapped = ToolCall {
+            name: "shell".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({
+                "command": "cat a && cat b",
+                "raw": "/usr/bin/zsh -lc 'cat a && cat b'",
+                "cwd": "/p",
+            }),
+            result: Some("hello\n".into()),
+            ..Default::default()
+        };
+        let win = attachment_window(0, &[&wrapped], None, ZERO);
+        assert_eq!(win.title, "cat a && cat b");
+        let Body::Terminal { lines, .. } = win.body else {
+            panic!("{:?}", win.body);
+        };
+        assert_eq!(lines[..], ["$ /usr/bin/zsh -lc 'cat a && cat b'", "hello"]);
+
+        let plain = ToolCall {
+            name: "Bash".into(),
+            kind: ToolKind::Command,
+            input: serde_json::json!({ "command": "ls" }),
+            result: Some("a\n".into()),
+            ..Default::default()
+        };
+        let win = attachment_window(0, &[&plain], None, ZERO);
+        assert_eq!(win.title, "ls");
+        let Body::Terminal { lines, .. } = win.body else {
+            panic!("{:?}", win.body);
+        };
+        assert_eq!(lines[..], ["$ ls", "a"]);
     }
 }

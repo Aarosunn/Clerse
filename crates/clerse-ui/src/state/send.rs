@@ -34,26 +34,16 @@ impl Model {
     }
 
     pub fn attach(&mut self, a: AttachmentInput) {
-        if let Err(why) = self.add_chip(a) {
-            self.set_error(why);
-        }
-    }
-
-    fn add_chip(&mut self, a: AttachmentInput) -> Result<(), String> {
         let name = a.name.clone();
-        match crate::chat::attach::push(&mut self.attachments, a)? {
-            true => self.status.clear(),
-            false => self.status = format!("{name} is already attached"),
+        match crate::chat::attach::push(&mut self.attachments, a) {
+            Ok(true) => self.status.clear(),
+            Ok(false) => self.say_already_attached(&name),
+            Err(why) => self.set_error(why),
         }
-        Ok(())
     }
 
-    pub fn attach_path(&mut self, path: &std::path::Path, images_only: bool) -> Result<(), String> {
-        if images_only && !crate::chat::attach::is_image(path) {
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            return Err(format!("{}: not an image", name.to_string_lossy()));
-        }
-        self.add_chip(crate::chat::attach::read_file(path)?)
+    pub(crate) fn say_already_attached(&mut self, name: &str) {
+        self.status = format!("{name} is already attached");
     }
 
     pub fn remove_attachment(&mut self, i: usize) {

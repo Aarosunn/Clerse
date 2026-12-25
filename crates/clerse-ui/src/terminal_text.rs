@@ -1,6 +1,8 @@
 use std::borrow::Cow;
-use std::iter::Peekable;
+use std::iter::{Enumerate, Peekable};
 use std::str::Chars;
+
+type Written<'a> = Peekable<Enumerate<Chars<'a>>>;
 
 const FURTHEST: usize = 1000;
 
@@ -10,43 +12,55 @@ pub fn shown(text: &str) -> Cow<'_, str> {
         return text.into();
     }
     let mut out = String::with_capacity(text.len());
+    each_shown(text, |_, c| out.push(c));
+    out.into()
+}
+
+pub fn each_shown(text: &str, mut show_nth_of_text: impl FnMut(usize, char)) {
     let mut line = Line::default();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut chars = text.chars().enumerate().peekable();
+    while let Some((nth, c)) = chars.next() {
         match c {
             '\n' => {
-                out.extend(line.chars.drain(..));
-                out.push('\n');
+                line.chars
+                    .drain(..)
+                    .for_each(|(nth, c)| show_nth_of_text(nth, c));
+                show_nth_of_text(nth, '\n');
                 line.at = 0;
             }
             '\r' => line.at = 0,
             '\u{8}' => line.at = line.at.saturating_sub(1),
-            '\u{1b}' => match chars.next_if(|c| !c.is_control()) {
+            '\u{1b}' => match next_if(&mut chars, |c| !c.is_control()) {
                 Some('[') => line.control(&mut chars),
                 Some(']' | 'P' | 'X' | '^' | '_') => skip_string(&mut chars),
                 Some(' '..='/') => {
-                    while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
-                    chars.next_if(|c| !c.is_control());
+                    while next_if(&mut chars, |c| (' '..='/').contains(&c)).is_some() {}
+                    next_if(&mut chars, |c| !c.is_control());
                 }
                 _ => {}
             },
             '\u{9b}' => line.control(&mut chars),
             '\u{90}' | '\u{98}' | '\u{9d}'..='\u{9f}' => skip_string(&mut chars),
             c if c.is_control() && c != '\t' => {}
-            c => line.put(c),
+            c => line.put(nth, c),
         }
     }
-    out.extend(line.chars);
-    out.into()
+    line.chars
+        .into_iter()
+        .for_each(|(nth, c)| show_nth_of_text(nth, c));
 }
 
-fn skip_string(chars: &mut Peekable<Chars>) {
-    while let Some(c) = chars.next_if(|c| *c != '\n') {
+fn next_if(chars: &mut Written, is: impl Fn(char) -> bool) -> Option<char> {
+    chars.next_if(|(_, c)| is(*c)).map(|(_, c)| c)
+}
+
+fn skip_string(chars: &mut Written) {
+    while let Some(c) = next_if(chars, |c| c != '\n') {
         if matches!(c, '\u{7}' | '\u{9c}') {
             return;
         }
         if c == '\u{1b}' {
-            chars.next_if_eq(&'\\');
+            next_if(chars, |c| c == '\\');
             return;
         }
     }
@@ -54,24 +68,24 @@ fn skip_string(chars: &mut Peekable<Chars>) {
 
 #[derive(Default)]
 struct Line {
-    chars: Vec<char>,
+    chars: Vec<(usize, char)>,
     at: usize,
 }
 
 impl Line {
-    fn put(&mut self, c: char) {
+    fn put(&mut self, nth: usize, c: char) {
         if self.at < self.chars.len() {
-            self.chars[self.at] = c;
+            self.chars[self.at] = (nth, c);
         } else {
-            self.chars.resize(self.at, ' ');
-            self.chars.push(c);
+            self.chars.resize(self.at, (nth, ' '));
+            self.chars.push((nth, c));
         }
         self.at += 1;
     }
 
-    fn control(&mut self, chars: &mut Peekable<Chars>) {
+    fn control(&mut self, chars: &mut Written) {
         let mut numbers = String::new();
-        while let Some(c) = chars.next_if(|c| !c.is_control()) {
+        while let Some(c) = next_if(chars, |c| !c.is_control()) {
             match c {
                 '0'..='?' => numbers.push(c),
                 ' '..='/' => {}
@@ -87,7 +101,7 @@ impl Line {
             ('K' | 'J', 0) => self.chars.truncate(self.at),
             ('K', 1) => {
                 let end = (self.at + 1).min(self.chars.len());
-                self.chars[..end].fill(' ');
+                self.chars[..end].iter_mut().for_each(|(_, c)| *c = ' ');
             }
             ('K', 2) => self.chars.clear(),
             ('C', _) => self.at = self.at.saturating_add(by).min(furthest),

@@ -548,6 +548,7 @@ impl Model {
             Call::InboxMove { .. } => "move a saved prompt",
             Call::InboxDelete { .. } => "remove a saved prompt",
             Call::InboxRestore { .. } => "bring back a saved prompt",
+            Call::InboxSend { .. } => "send a saved prompt",
             Call::ProjectAdd { .. } => "add a canvas",
             Call::CollectionMove { .. } => "move a collection",
             Call::CollectionDelete { .. } => "delete a collection",

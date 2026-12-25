@@ -6,6 +6,7 @@ use crate::execution::history::{Replay, Retry, Told, other_agents_last};
 use crate::execution::turn::{Reuse, has_begun};
 use crate::features::attachments::check_attachments;
 use crate::features::plan::PlanNote;
+use crate::features::saved_prompts::ReadPrompt;
 use crate::features::{accounts, agent_tools, clear, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
@@ -85,6 +86,7 @@ pub(super) struct Plan {
     pub(super) shell: Option<ShellId>,
     pub(super) aside: Option<AsideId>,
     pub(super) send_id: Option<u64>,
+    pub(super) saved: Option<ReadPrompt>,
     pub(super) account: AccountId,
     pub(super) last: Option<NodeId>,
     pub(super) linked: Vec<(ViewId, AttachmentInput)>,
@@ -94,6 +96,14 @@ pub(super) struct Plan {
     pub(super) retry: Option<Retry>,
     pub(super) cost_base: Option<f64>,
     pub(super) reuse: Option<Reuse>,
+}
+
+impl Plan {
+    pub(super) fn uses_up(&self) -> Option<NodeId> {
+        let resumes = matches!(self.origin, Origin::Fork { .. });
+        let by_itself = resumes && !drivers::copies_sessions(self.setup.cli.driver);
+        self.last.filter(|_| by_itself)
+    }
 }
 
 pub(super) fn plan(
@@ -119,13 +129,14 @@ pub(super) fn plan(
             };
             (prompt, options)
         }
-        Words::Send(_) if target.status == NodeStatus::Streaming => {
+        Words::Send(_) | Words::Saved(..) if target.status == NodeStatus::Streaming => {
             return Err(RpcError::new(
                 ErrorCode::Busy,
                 "that reply is still being written",
             ));
         }
         Words::Send(prompt) => (prompt.clone(), asked.options.clone()),
+        Words::Saved(text, _) => (text.clone(), asked.options.clone()),
     };
     if let Some(e) = &options.effort {
         check_effort(e)?;
@@ -210,7 +221,7 @@ pub(super) fn plan(
         crate::features::views::linked_context(app, project.id, &windows, known)?
     };
     if !linked.is_empty() {
-        let own = asked.attachments.iter().map(|(a, _)| a);
+        let own = asked.attachments.iter().map(|a| &a.input);
         check_attachments(own.chain(linked.iter().map(|(_, a)| a))).map_err(|e| {
             bad_request(format!(
                 "with the linked Views added: {} (unlink or trim a linked View)",
@@ -220,7 +231,7 @@ pub(super) fn plan(
     }
 
     let can = drivers::capabilities(cli.driver);
-    let kinds = (asked.attachments.iter().map(|(a, _)| a.kind))
+    let kinds = (asked.attachments.iter().map(|a| a.input.kind))
         .chain(linked.iter().map(|(_, a)| a.kind))
         .chain((target.content.attachments.iter().filter(|_| place.resend)).map(|a| a.kind));
     if !can.images && kinds.into_iter().any(|k| k == AttachmentKind::Image) {
@@ -255,6 +266,10 @@ pub(super) fn plan(
         options,
         account,
         send_id: asked.send_id,
+        saved: match &asked.words {
+            Words::Saved(_, read) => Some(*read),
+            Words::Send(_) | Words::Resend(_) => None,
+        },
         aside: asked.new_window.and_then(|branch| branch.aside),
         shell: if place.resend {
             target.content.shell_id
