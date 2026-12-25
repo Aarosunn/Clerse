@@ -29,7 +29,15 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 ## Only here
 
 - `gpui_renderer_wgpu/src/wgpu_renderer.rs` (`create_context`): Vulkan is tried alone, OpenGL only when it fails. With both,
-  NVIDIA's EGL, LLVM and Gallium were loaded: 80 MB.
+  NVIDIA's EGL, LLVM and Gallium were loaded: 80 MB. Where no driver has a device file (`chip_in`), Vulkan on the CPU is taken at
+  once; with a chip in the computer never before OpenGL was tried.
+- `gpui_renderer_wgpu/src/checks.rs`: wgpu's messages reach the log, and `CLERSE_GPU_CHECKS=<file>` draws with every check there is.
+- `gpui_renderer_wgpu/build.rs`: an index past the end of a buffer is cut to its last entry (naga's `Restrict`), which wgpu does and
+  naga alone does not. `shaders_storage.wgsl`: `curve_count` ends at the end of the list.
+- `gpui_platform_linux/src/linux/wayland/client.rs`: a seat may say that it has no keymap; the old one, its modifiers and
+  its compose state go then. 0.3.0 logged an error and kept them.
+- `gpui/src/window.rs` (`draw`): when the atlas lost its letters, layers are drawn again too, as they name them.
+- `gpui/src/text_system/line_layout.rs` (`breaks_before`): no line ends inside a Greek, Hebrew, Arabic or Hindi word.
 - `gpui_renderer_wgpu/build.rs`: the shaders are compiled to SPIR-V when the crate is built, and handed to Vulkan as they are.
   wgpu parsed the WGSL at each start and kept the parsed module (1.2 MB). OpenGL still gets the WGSL. wgpu checks nothing
   inside SPIR-V: an entry point it is not told of refuses the pipeline, and the window stays black.
