@@ -416,3 +416,9 @@ fn words_typed_before_another_windows_text_is_shown_keep_that_text_too(cx: &mut 
         "{calls:?}"
     );
 }
+
+#[gpui::test]
+fn ctrl_home_and_ctrl_end_go_to_the_ends_of_a_note(cx: &mut TestAppContext) {
+    let (wb, cx) = focused_note(cx);
+    to_the_ends_of_the_text(cx, |cx| note_shows(&wb, cx));
+}
