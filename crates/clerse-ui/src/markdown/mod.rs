@@ -44,8 +44,7 @@ pub struct Cut {
 pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
     let (known, from) = before.map_or_else(Default::default, |(b, cut)| (b.clone(), cut));
     let (mut done, cut, defines) = read(&text[from.at..]);
-    // CommonMark: a link definition holds for the whole text, also for what is above it. No cut
-    // then.
+    // CommonMark: a link definition holds for the whole text, also above it, so there is no cut.
     if defines && from.at > 0 {
         return parse_on(text, None);
     }

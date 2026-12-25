@@ -10,8 +10,9 @@ impl Container {
         let bytes = source.as_bytes();
         let count =
             |from: usize, is: fn(&u8) -> bool| bytes[from..].iter().take_while(|b| is(b)).count();
-        let before_marker = count(range.start, |b| b" \t\r\n>".contains(b));
-        let marker = range.start + before_marker;
+        // pulldown_cmark, firstpass.rs: `start: container_start - outer_indent`, bytes less columns.
+        let outer_indent = count(range.start, |b| b" \t\r\n>".contains(b));
+        let marker = range.start + outer_indent;
         let marker_len = count(marker, u8::is_ascii_digit) + 1;
 
         let line_start = (bytes[..marker].iter())
@@ -21,13 +22,13 @@ impl Container {
         line.go_to(marker + marker_len - line_start);
         let blanks = line.take_blanks(5);
         let starts_with_code = blanks == 5;
-        let blanks_of_marker = if starts_with_code || line.is_at_end() {
+        let blanks_of_marker = if starts_with_code || line.is_blank_from_here() {
             1
         } else {
             blanks
         };
         Container::Item {
-            indent: before_marker + marker_len + blanks_of_marker,
+            indent: outer_indent + marker_len + blanks_of_marker,
         }
     }
 }
@@ -75,6 +76,12 @@ impl<'a> Line<'a> {
 
     fn is_at_end(&self) -> bool {
         matches!(self.bytes.get(self.at), None | Some(b'\r' | b'\n'))
+    }
+
+    fn is_blank_from_here(&self) -> bool {
+        let mut rest = self.bytes[self.at..].iter();
+        let after = rest.find(|b| !b" \t\x0b\x0c".contains(b));
+        matches!(after, None | Some(b'\r' | b'\n'))
     }
 
     fn take_quote_mark(&mut self) -> bool {

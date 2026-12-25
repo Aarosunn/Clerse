@@ -62,14 +62,14 @@ impl<'a> Places<'a> {
                 Event::End(TagEnd::Heading(_) | TagEnd::CodeBlock | TagEnd::TableCell)
                     if b.open_text_is_empty() =>
                 {
-                    let first_line = piece.find(['\r', '\n']).unwrap_or(piece.len());
-                    empty_texts.push(from + first_line);
+                    empty_texts.push(end_of_own_line(source, range));
                 }
                 Event::Text(t) if piece.is_empty() => {
                     written.extend(indentation_before(&source[..from], t.len()));
                 }
                 Event::Text(t) if **t != *piece => {
-                    written.extend(parts_of_entity(t.chars().count(), range));
+                    let entity = from..from + piece.trim_end().len();
+                    written.extend(parts_of_entity(t.chars().count(), entity));
                 }
                 Event::InlineHtml(t) if **t != *piece => {
                     written.extend(chars_without_marks(piece, from, &containers));
@@ -180,6 +180,16 @@ fn letters(blocks: &[Block], written: &[Range<usize>], empty_texts: Vec<usize>) 
         }
     }
     letters
+}
+
+fn end_of_own_line(source: &str, empty_text: Range<usize>) -> usize {
+    const LINE_END: [char; 2] = ['\r', '\n'];
+    let is_cell_missing_in_its_row = empty_text.is_empty();
+    if is_cell_missing_in_its_row {
+        return source[..empty_text.start].trim_end_matches(LINE_END).len();
+    }
+    let piece = &source[empty_text.clone()];
+    empty_text.start + piece.find(LINE_END).unwrap_or(piece.len())
 }
 
 fn chars_without_marks(piece: &str, from: usize, containers: &[Container]) -> Vec<Range<usize>> {
