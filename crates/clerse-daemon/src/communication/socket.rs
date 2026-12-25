@@ -1008,11 +1008,10 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
         if let Some(reply) = reply
             && (head.is_none() || head == Some(window(reply)?))
         {
-            if app.cancel_turn_of(reply) {
-                agents = agents.and(Pool::stop_agents(app, reply));
-            } else {
-                app.live.stop_agents_after(reply);
-            }
+            agents = agents.and(match app.cancel_turn_of(reply) {
+                true => Pool::stop_agents(app, reply),
+                false => Pool::stop_what_follows(app, reply),
+            });
         }
     }
     agents

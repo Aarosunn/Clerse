@@ -109,6 +109,7 @@ struct ActiveTurn {
     reply: Option<NodeId>,
     cancel: Arc<Notify>,
     parent: Option<NodeId>,
+    reports_after: Option<NodeId>,
     starts_agents: bool,
     closed: bool,
 }
@@ -144,6 +145,13 @@ impl TurnSlot {
         let mut turns = self.app.turns();
         if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
             t.starts_agents = true;
+        }
+    }
+
+    pub(crate) fn reports_after(&self, reply: NodeId) {
+        let mut turns = self.app.turns();
+        if let Some(t) = turns.iter_mut().find(|t| self.is(t)) {
+            t.reports_after = Some(reply);
         }
     }
 
@@ -329,6 +337,7 @@ impl App {
             reply: None,
             cancel: cancel.clone(),
             parent,
+            reports_after: None,
             starts_agents: false,
             closed: false,
         });
@@ -420,6 +429,10 @@ impl App {
 
     pub(crate) fn cancel_turn_of(&self, id: NodeId) -> bool {
         self.cancel(|t| t.reply == Some(id) || t.window_head == Some(id))
+    }
+
+    pub(crate) fn cancel_reports(&self, after: impl Fn(NodeId) -> bool) {
+        self.cancel(|t| t.reports_after.is_some_and(&after));
     }
 
     fn cancel(&self, which: impl Fn(&ActiveTurn) -> bool) -> bool {

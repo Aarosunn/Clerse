@@ -86,6 +86,7 @@ pub(in crate::execution) fn own_place(
         Some(Err(e)) => never(e),
         _ => NoPlace::Never,
     })?;
+    slot.reports_after(whose.tip);
     Ok(OwnPlace { slot, head, epoch })
 }
 

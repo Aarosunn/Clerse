@@ -4,6 +4,7 @@
 use crate::App;
 use crate::control::paths;
 use crate::control::permissions::{self, Asks, Decided};
+use crate::data::store::DbResult;
 use crate::drivers::event::{AgentLine, DriverEvent, Woke};
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
@@ -165,23 +166,17 @@ impl Pool {
     }
 
     pub(crate) fn stop_agents(app: &App, node: NodeId) -> Result<(), RpcError> {
-        let unread = Cell::new(None);
         let head = |id| app.store.window_head(id);
-        let here = |tip| match head(node).and_then(|of_node| Ok(of_node == head(tip)?)) {
-            Ok(here) => here,
-            Err(e) => {
-                let why =
-                    format!("agents may still run in this chat, its messages cannot be read: {e}");
-                unread.set(Some(internal(why)));
-                false
-            }
-        };
-        app.live.stop_in(here);
-        unread.into_inner().map_or(Ok(()), Err)
+        let here = |tip| Ok(head(node)? == head(tip)?);
+        or_unread(here, |here| app.live.stop_in(here))
     }
 
-    pub(crate) fn stop_agents_after(&self, reply: NodeId) {
-        self.stop_in(|tip| tip == reply);
+    pub(crate) fn stop_what_follows(app: &App, reply: NodeId) -> Result<(), RpcError> {
+        let follows = |tip| reports::lead_from(&app.store, reply, tip);
+        or_unread(follows, |follows| {
+            app.cancel_reports(follows);
+            app.live.stop_in(follows);
+        })
     }
 
     fn stop_in(&self, here: impl Fn(NodeId) -> bool) {
@@ -284,6 +279,22 @@ impl Pool {
     fn any_busy(&self) -> bool {
         self.rest().idle.iter().any(|p| p.busy.is())
     }
+}
+
+fn or_unread(
+    which: impl Fn(NodeId) -> DbResult<bool>,
+    stop: impl FnOnce(&dyn Fn(NodeId) -> bool),
+) -> Result<(), RpcError> {
+    let unread = Cell::new(None);
+    stop(&|tip| {
+        which(tip).unwrap_or_else(|e| {
+            let why =
+                format!("agents may still run in this chat, its messages cannot be read: {e}");
+            unread.set(Some(internal(why)));
+            false
+        })
+    });
+    unread.into_inner().map_or(Ok(()), Err)
 }
 
 struct IdleProcess {
