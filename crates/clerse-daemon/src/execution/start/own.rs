@@ -150,6 +150,7 @@ fn own_turn(
             starts: head.is_none().then_some(NewBranch { mode, aside: None }),
             reports: &[],
             attach: &[],
+            sent: None,
         },
     );
     let (message, reply) = (app.store)

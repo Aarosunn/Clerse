@@ -10,7 +10,7 @@ use crate::features::{accounts, agent_tools, clear, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
     AccountId, AsideId, AttachmentInput, AttachmentKind, EndReason, ErrorCode, NodeId, NodeStatus,
-    PermissionMode, RpcError, ShellId, TurnOptions, ViewId,
+    PermissionMode, RpcError, SavedPrompt, ShellId, TurnOptions, ViewId,
 };
 use std::path::{Path, PathBuf};
 
@@ -85,6 +85,7 @@ pub(super) struct Plan {
     pub(super) shell: Option<ShellId>,
     pub(super) aside: Option<AsideId>,
     pub(super) send_id: Option<u64>,
+    pub(super) saved: Option<SavedPrompt>,
     pub(super) account: AccountId,
     pub(super) last: Option<NodeId>,
     pub(super) linked: Vec<(ViewId, AttachmentInput)>,
@@ -119,13 +120,14 @@ pub(super) fn plan(
             };
             (prompt, options)
         }
-        Words::Send(_) if target.status == NodeStatus::Streaming => {
+        Words::Send(_) | Words::Saved(_) if target.status == NodeStatus::Streaming => {
             return Err(RpcError::new(
                 ErrorCode::Busy,
                 "that reply is still being written",
             ));
         }
         Words::Send(prompt) => (prompt.clone(), asked.options.clone()),
+        Words::Saved(saved) => (saved.text.clone(), asked.options.clone()),
     };
     if let Some(e) = &options.effort {
         check_effort(e)?;
@@ -255,6 +257,10 @@ pub(super) fn plan(
         options,
         account,
         send_id: asked.send_id,
+        saved: match &asked.words {
+            Words::Saved(saved) => Some(saved.clone()),
+            Words::Send(_) | Words::Resend(_) => None,
+        },
         aside: asked.new_window.and_then(|branch| branch.aside),
         shell: if place.resend {
             target.content.shell_id

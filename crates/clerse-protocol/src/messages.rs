@@ -237,7 +237,7 @@ pub enum Call {
     /// → [`SavedPrompt`](crate::SavedPrompt)`[]` of the project, by window, then in their order.
     #[serde(rename = "inbox.list_saved")]
     InboxListSaved { project_id: ProjectId },
-    /// → [`SavedPrompt`](crate::SavedPrompt), as the calls below; `inbox.delete`: `null`.
+    /// → `SavedPrompt`, as the calls below; `inbox.delete`: `null`; `inbox.send`: [`TurnStarted`].
     #[serde(rename = "inbox.save")]
     InboxSave {
         node_id: NodeId,
@@ -263,6 +263,12 @@ pub enum Call {
     InboxDelete { saved_prompt_id: SavedPromptId },
     #[serde(rename = "inbox.restore")]
     InboxRestore { saved_prompt_id: SavedPromptId },
+    #[serde(rename = "inbox.send")]
+    InboxSend {
+        saved_prompt_id: SavedPromptId,
+        #[serde(flatten)]
+        options: TurnOptions,
+    },
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {

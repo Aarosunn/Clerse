@@ -112,9 +112,11 @@ async fn a_draft_is_sent_once() {
         n.content.text = "theirs".into();
         n.status = done;
     };
-    let (_, theirs) = (app.store.send_draft(draft, first, content(), &[], &[]))
-        .unwrap()
-        .unwrap();
+    let (_, theirs) = (app
+        .store
+        .send_draft(draft, first, content(), &[], &[], None))
+    .unwrap()
+    .unwrap();
     app.store
         .save_node(&Node {
             status: done,
@@ -450,9 +452,11 @@ async fn a_retry_goes_with_the_branch_that_a_clear_cut_loose() {
     );
     let branch = draft.unwrap().id;
     let sent = |n: &mut Node| n.status = NodeStatus::Done;
-    let (_, answer) = (app.store.send_draft(branch, sent, content(), &[], &[]))
-        .unwrap()
-        .unwrap();
+    let (_, answer) = (app
+        .store
+        .send_draft(branch, sent, content(), &[], &[], None))
+    .unwrap()
+    .unwrap();
     let status = NodeStatus::Done;
     app.store.save_node(&Node { status, ..answer }).unwrap();
 
@@ -601,4 +605,52 @@ async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
     let failed = tokio::time::timeout(std::time::Duration::from_secs(5), failed).await;
     failed.expect("it is told as failed");
     assert_eq!(read().content.coming, None);
+}
+
+fn saved_in(app: &App, node: NodeId) -> (Request, SavedPrompt) {
+    let saved = saved_prompts::save(app, node, "mine", vec![]).unwrap();
+    let asked = saved_message(app, saved.id, TurnOptions::default(), 1).unwrap();
+    (asked, saved)
+}
+
+fn store_after(app: &Arc<App>, asked: &Request, meanwhile: impl FnOnce()) -> Result<(), ErrorCode> {
+    let (mut place, wrong) = find(app, asked).unwrap();
+    let (slot, epoch) = claim(app, &mut place, wrong).map_err(|e| e.code)?;
+    let mut told = plan(app, &place, epoch, asked).unwrap();
+    meanwhile();
+    let stored = store(app, &mut place, &mut told, vec![], &slot);
+    stored.map(drop).map_err(|e| e.code)
+}
+
+#[tokio::test]
+async fn a_saved_prompt_that_changed_while_it_was_sent_is_not_sent() {
+    let (_dir, app, [chat, .., answer]) = chat();
+    let (asked, saved) = saved_in(&app, answer);
+    let edit = || drop(saved_prompts::update(&app, saved.id, 1, Some("new".into()), None).unwrap());
+    let refused = store_after(&app, &asked, edit);
+    assert_eq!(refused, Err(ErrorCode::Conflict));
+    assert_eq!(app.store.saved_prompts(chat).unwrap()[0].text, "new");
+
+    let asked = saved_message(&app, saved.id, TurnOptions::default(), 1).unwrap();
+    let remove = || saved_prompts::delete(&app, saved.id).unwrap();
+    let refused = store_after(&app, &asked, remove);
+    assert_eq!(refused, Err(ErrorCode::NotFound));
+    assert!(!is_followed(&app, answer).unwrap(), "no message was stored");
+    saved_prompts::restore(&app, saved.id).unwrap();
+}
+
+#[tokio::test]
+async fn a_saved_prompt_goes_to_no_other_line_when_its_own_went_on_meanwhile() {
+    let (_dir, app, [chat, .., answer]) = chat();
+    let project = app.store.get_node(answer).unwrap().unwrap().project_id;
+    let (user, done) = (Role::User, NodeStatus::Done);
+    let old = (app.store).insert_node(project, Some(answer), user, done, NodeContent::default());
+    let old = old.unwrap().id;
+    app.store.soft_delete_node(old).unwrap();
+    let (asked, saved) = saved_in(&app, answer);
+    let comes_back = || assert!(app.store.restore_node(old).unwrap());
+    let refused = store_after(&app, &asked, comes_back);
+    assert_eq!(refused, Err(ErrorCode::WentOn));
+    assert_eq!(store_after(&app, &asked, || {}), Err(ErrorCode::WentOn));
+    assert_eq!(app.store.saved_prompts(chat).unwrap(), [saved]);
 }

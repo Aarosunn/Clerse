@@ -5,7 +5,7 @@ use crate::data::store::{NewAttachment, now_ms};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{check_prompt, not_hidden};
 use crate::features::agents::refuse_agents_chat;
-use crate::features::attachments::check_attachments;
+use crate::features::attachments::{check_attachments, input_of};
 use crate::features::mode;
 use clerse_protocol::{
     AttachmentInput, AttachmentRef, ErrorCode, Event, Node, NodeId, ProjectId, RpcError,
@@ -53,13 +53,7 @@ pub(crate) fn update(
     let attachments = attachments.map(sized).transpose()?;
     let _order = app.clear_changes();
     let window = window_of(app, id)?;
-    let now = one(prompts(app, window.id)?, id)?;
-    if now.version != version {
-        return Err(RpcError::new(
-            ErrorCode::Conflict,
-            "this saved prompt was changed since: read it again",
-        ));
-    }
+    let now = at_version(app, window.id, id, version)?;
     let text = text.filter(|text| *text != now.text);
     let attachments = match attachments {
         Some(given) if !are_attached(app, &given, &now.attachments)? => Some(given),
@@ -114,12 +108,45 @@ pub(crate) fn restore(app: &App, id: SavedPromptId) -> Result<SavedPrompt, RpcEr
     announce_change(app, window.project_id, window.id, prompts, id)
 }
 
+pub(crate) struct ToSend {
+    pub(crate) prompt: SavedPrompt,
+    pub(crate) attachments: Vec<(AttachmentInput, u64)>,
+    pub(crate) after: NodeId,
+}
+
+pub(crate) fn to_send(app: &App, id: SavedPromptId) -> Result<ToSend, RpcError> {
+    let _order = app.clear_changes();
+    let window = window_of(app, id)?;
+    let prompt = one(prompts(app, window.id)?, id)?;
+    let mut attachments = vec![];
+    for a in &prompt.attachments {
+        let stored = app.store.get_attachment(a.id).map_err(internal)?;
+        let stored = stored.ok_or_else(|| internal(format!("attachment {} is gone", a.id)))?;
+        attachments.push((input_of(stored), a.size));
+    }
+    let line = app.store.window_line_ids(window.id).map_err(internal)?;
+    let after = *(line.last()).ok_or_else(|| internal("a window without a message"))?;
+    Ok(ToSend {
+        prompt,
+        attachments,
+        after,
+    })
+}
+
+pub(crate) fn check_unchanged(app: &App, read: &SavedPrompt) -> Result<(), RpcError> {
+    at_version(app, read.node_id, read.id, read.version).map(drop)
+}
+
+pub(crate) fn announce_window(app: &App, project_id: ProjectId, head: NodeId) {
+    match app.store.saved_prompts(head) {
+        Ok(prompts) => announce(app, project_id, head, prompts),
+        Err(e) => log_unreadable(project_id, &e),
+    }
+}
+
 pub(crate) fn announce_restored(app: &App, project_id: ProjectId, nodes: &HashSet<NodeId>) {
     for head in windows_among(app, project_id, nodes) {
-        match app.store.saved_prompts(head) {
-            Ok(prompts) => announce(app, project_id, head, prompts),
-            Err(e) => log_unreadable(project_id, &e),
-        }
+        announce_window(app, project_id, head);
     }
 }
 
@@ -197,6 +224,22 @@ fn prompts(app: &App, head: NodeId) -> Result<Vec<SavedPrompt>, RpcError> {
 fn one(prompts: Vec<SavedPrompt>, id: SavedPromptId) -> Result<SavedPrompt, RpcError> {
     let found = prompts.into_iter().find(|p| p.id == id);
     found.ok_or_else(|| no_prompt(id))
+}
+
+fn at_version(
+    app: &App,
+    head: NodeId,
+    id: SavedPromptId,
+    version: u32,
+) -> Result<SavedPrompt, RpcError> {
+    let now = one(prompts(app, head)?, id)?;
+    if now.version != version {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "this saved prompt was changed since: read it again",
+        ));
+    }
+    Ok(now)
 }
 
 fn no_prompt(id: SavedPromptId) -> RpcError {

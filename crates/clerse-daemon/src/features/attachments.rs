@@ -1,8 +1,8 @@
 use crate::errors::bad_request;
 pub(crate) use clerse_protocol::MAX_TEXT_BYTES;
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, IMAGE_TYPES, MAX_ATTACHMENT_NAME_CHARS, MAX_ATTACHMENT_TOTAL,
-    MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_TOTAL, RpcError,
+    Attachment, AttachmentInput, AttachmentKind, IMAGE_TYPES, MAX_ATTACHMENT_NAME_CHARS,
+    MAX_ATTACHMENT_TOTAL, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_TOTAL, RpcError,
 };
 use std::collections::HashSet;
 
@@ -34,6 +34,15 @@ fn free_tag(within: &[&str]) -> String {
         tag = format!("attachment-{n}");
     }
     tag
+}
+
+pub(crate) fn input_of(stored: Attachment) -> AttachmentInput {
+    AttachmentInput {
+        kind: stored.attachment.kind,
+        name: stored.attachment.name,
+        media_type: stored.attachment.media_type,
+        data: stored.data,
+    }
 }
 
 pub(crate) fn base64_len(s: &str) -> Option<u64> {

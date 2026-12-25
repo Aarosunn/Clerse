@@ -2,11 +2,11 @@
 
 use super::{
     DbResult, NewAttachment, Store, asides, attachments, insert_node_on, mark_head_on, now_ms,
-    reports, save_node_on, shells,
+    reports, save_node_on, saved_prompts, shells,
 };
 use clerse_protocol::{
     AccountId, AgentId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId,
-    Role,
+    Role, SavedPromptId,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -44,6 +44,7 @@ pub(crate) struct Along<'a> {
     pub starts: Option<NewBranch>,
     pub reports: &'a [AgentId],
     pub attach: &'a [NewAttachment],
+    pub sent: Option<SavedPromptId>,
 }
 
 #[derive(Clone, Copy)]
@@ -104,6 +105,9 @@ impl Store {
             shells::told_on(&tx, shell)?;
         }
         reports::told_on(&tx, along.reports, message.id)?;
+        if let Some(sent) = along.sent {
+            saved_prompts::delete_on(&tx, sent)?;
+        }
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
         self.to_disk.notify_one();
@@ -117,6 +121,7 @@ impl Store {
         reply: NodeContent,
         reports: &[AgentId],
         attach: &[NewAttachment],
+        sent: Option<SavedPromptId>,
     ) -> DbResult<Option<(Node, Node)>> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -129,6 +134,9 @@ impl Store {
         message.content.attachments.extend(new);
         save_node_on(&tx, &message)?;
         reports::told_on(&tx, reports, id)?;
+        if let Some(sent) = sent {
+            saved_prompts::delete_on(&tx, sent)?;
+        }
         let reply = reply_on(&tx, &message, reply)?;
         tx.commit()?;
         self.to_disk.notify_one();

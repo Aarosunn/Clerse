@@ -31,9 +31,9 @@ Error `code`s (clients branch on `code`, never on `message`, which is display te
 | `internal` | daemon failure |
 | `inbox_locked` | the Inbox collection cannot be deleted or moved, and nothing moves before it |
 | `already_exists` | another collection has that name, or another account that folder |
-| `conflict` | `canvas.set`: another connection has stored that canvas since this one last read or stored it. Nothing was stored: `canvas.get`, then the change again on top of it. `view.update` with `item`: as that, for the View's `item` (`view.list`, then the text again on top of the other one). `inbox.update`: the saved prompt was edited since the `version` it names (`inbox.list_saved`, then the change again) |
-| `folder_question` | `turn.send`, `turn.resend`, `shell.tell`, `aside.branch` (when it asks again): the workspace's folder has files that the turn's CLI takes settings from (Claude, Antigravity), and the user has not said whether to start with them, or not of the files as they are now (`message` names those that changed). Nothing was started or stored: the error's `driver` names that CLI: `folder.get` and `folder.answer` with it, then the same call again |
-| `went_on` | `turn.send` with `goes_on`: the chat went on after `node_id`. Nothing was stored. What follows is stored and told by events (or `node.list`): send again from the last reply of that line once it has ended |
+| `conflict` | `canvas.set`: another connection has stored that canvas since this one last read or stored it. Nothing was stored: `canvas.get`, then the change again on top of it. `view.update` with `item`: as that, for the View's `item` (`view.list`, then the text again on top of the other one). `inbox.update`: the saved prompt was edited since the `version` it names (`inbox.list_saved`, then the change again). `inbox.send`: it was edited while it was being sent; nothing was sent |
+| `folder_question` | `turn.send`, `turn.resend`, `inbox.send`, `shell.tell`, `aside.branch` (when it asks again): the workspace's folder has files that the turn's CLI takes settings from (Claude, Antigravity), and the user has not said whether to start with them, or not of the files as they are now (`message` names those that changed). Nothing was started or stored: the error's `driver` names that CLI: `folder.get` and `folder.answer` with it, then the same call again |
+| `went_on` | `turn.send` with `goes_on`: the chat went on after `node_id`. Nothing was stored. What follows is stored and told by events (or `node.list`): send again from the last reply of that line once it has ended. `inbox.send`: something else was sent in its window at the same moment; the prompt is still saved, unless it was that |
 | `unknown` | a code the client does not know: still a failure; show `message` |
 
 An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_request` with `id: 0`.
@@ -133,7 +133,7 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 
 ### Prompts saved for later
 
-Prompts the user put away on purpose (ADR 0039). They belong to a window: `/clear` leaves them there, `node.delete` takes them along and `node.restore` brings them back. Nothing here starts a reply or waits for one. To send one: `turn.send`, then `inbox.delete`. The queue and unsent text are the client's own (ADR 0036).
+Prompts the user put away on purpose (ADR 0039). They belong to a window: `/clear` leaves them there, `node.delete` takes them along and `node.restore` brings them back. Only `inbox.send` starts a reply, and nothing here waits for one. The agents' socket has none of these calls. The queue and unsent text are the client's own (ADR 0036).
 
 | Method | Params | Result and rules |
 |---|---|---|
@@ -142,7 +142,8 @@ Prompts the user put away on purpose (ADR 0039). They belong to a window: `/clea
 | `inbox.update` | `{saved_prompt_id, version, text?, attachments?}` | `SavedPrompt`. Sets what is given; `attachments` replaces all of them (`[]`: none); the replaced ones are deleted, unless they are the same as before. Their ids are never used again. `version` is that of the `SavedPrompt` the edit was made on. `conflict`: it was edited since, by whomever; nothing is stored. Emits `saved_prompts_updated` when changed. Other errors as `inbox.save`; `not_found`: unknown, removed or in a deleted branch |
 | `inbox.move` | `{saved_prompt_id, to}` | `SavedPrompt` at index `to` of its window; those between shift by one. No new `version`. Emits `saved_prompts_updated` when changed. `bad_request`: `to` past the end. `not_found` as `inbox.update` |
 | `inbox.delete` | `{saved_prompt_id}` | `null`. Soft. Emits `saved_prompts_updated`. `not_found` as `inbox.update` |
-| `inbox.restore` | `{saved_prompt_id}` | `SavedPrompt`, back between the ones it stood between. Emits `saved_prompts_updated` (none when not removed). `not_found`: unknown or in a deleted branch |
+| `inbox.restore` | `{saved_prompt_id}` | `SavedPrompt`, back between the ones it stood between. Emits `saved_prompts_updated` (none when not removed). `not_found`: unknown, sent, or in a deleted branch |
+| `inbox.send` | `{saved_prompt_id, account_id?, model?, effort?}` | `TurnStarted`. Sends the prompt as the next message of its window's line: from its last reply, or as its draft when nothing was sent there. `account_id`, `model` and `effort`, the events and the errors are those of `turn.send` with `goes_on`. The prompt leaves the list in the transaction that stores the message, so it is always in exactly one of the two, and `inbox.restore` does not bring it back. Its attachments are stored with the message under new ids. Emits `saved_prompts_updated` after the message's `node_created` or `node_updated`. After any error the prompt is in the list as it was, and nothing was sent. Of several sends of one prompt at once one starts a reply, the others get `busy`, `went_on` or `not_found`. `conflict`: it was edited while it was being sent. `not_found` also as `inbox.update` |
 
 ### Accounts
 
@@ -208,7 +209,7 @@ Delivery: a connection gets events of the project it subscribed to (`events.subs
 | `plan_updated` | `node_id, tasks` | the plan stored at `node_id` changed (a `TaskCreate`/`TaskUpdate` of that turn succeeded, or a btw of the chat changed a task's status: then sent for the chat's newest reply); `tasks` = whole `PlanTask[]` as `plan.get` returns it |
 | `view_updated` | `view` | a View was created, changed or restored; whole `View` |
 | `view_deleted` | `view_id` | `view.delete`; drop it |
-| `saved_prompts_updated` | `project_id, node_id, prompts` | `inbox.save/update/move/delete/restore` changed the saved prompts of a window, or `node.restore` brought it back with some, or `node.delete` hid it with some (then empty); `node_id` = window head, `prompts` = its whole `SavedPrompt[]` in order (replace yours; empty: none left) |
+| `saved_prompts_updated` | `project_id, node_id, prompts` | `inbox.save/update/move/delete/restore/send` changed the saved prompts of a window, or `node.restore` brought it back with some, or `node.delete` hid it with some (then empty); `node_id` = window head, `prompts` = its whole `SavedPrompt[]` in order (replace yours; empty: none left) |
 | `chat_commands_updated` | `node_id, account_id, commands` | the slash commands of `account_id` in the chat changed; `node_id` = chat root, `commands` = whole `SlashCommand[]`; other accounts' lists stay |
 | `chat_mode_updated` | `node_id, mode, bypass_cli?` | `chat.set_mode` changed a window's mode or the CLI its `bypass` is for (`bypass_cli`), a turn on another CLI ended its `bypass`, or a new branch started in another mode than `auto` (sent after its `node_created`); `node_id` = window head |
 | `chat_cleared` | `node_id, session_epoch` | `chat.clear` incremented the epoch; `node_id` = window head |

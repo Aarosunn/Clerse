@@ -1,9 +1,9 @@
-use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of};
+use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, refuse_followed, root_of};
 use crate::data::store::{Along, NewAttachment, NewBranch};
 use crate::errors::{bad_request, internal, not_found};
-use crate::features::attachments::base64_len;
+use crate::features::attachments::{base64_len, input_of};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, mode, reports};
+use crate::features::{clear, mode, reports, saved_prompts};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
@@ -26,6 +26,10 @@ pub(super) fn store(
 ) -> Result<Stored, RpcError> {
     let _clear_order = app.clear_changes();
     not_hidden(app, place.target.id)?;
+    if let Some(saved) = &plan.saved {
+        saved_prompts::check_unchanged(app, saved)?;
+        refuse_followed(app, place.target.id)?;
+    }
     let target = app.store.get_node(place.target.id).map_err(internal)?;
     place.target = target.ok_or_else(|| not_found("that message is gone"))?;
     place.root = root_of(app, place.target.id)?;
@@ -104,6 +108,9 @@ pub(super) fn store(
             node: assistant.clone(),
         },
     );
+    if let Some(saved) = &plan.saved {
+        saved_prompts::announce_window(app, project, saved.node_id);
+    }
     Ok(Stored {
         user,
         assistant,
@@ -123,12 +130,7 @@ impl Attached {
     pub(super) fn again(&mut self, app: &App, original: &Node) -> Result<(), RpcError> {
         for r in &original.content.attachments {
             if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
-                self.again.push(AttachmentInput {
-                    kind: a.attachment.kind,
-                    name: a.attachment.name,
-                    media_type: a.attachment.media_type,
-                    data: a.data,
-                });
+                self.again.push(input_of(a));
                 self.refs.push(r.clone());
             }
         }
@@ -184,8 +186,9 @@ fn send_draft(
         n.status = NodeStatus::Done;
         crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
+    let saved = plan.saved.as_ref().map(|p| p.id);
     let (n, reply) = (app.store)
-        .send_draft(target.id, sent, reply, reports, &with.new)
+        .send_draft(target.id, sent, reply, reports, &with.new, saved)
         .map_err(internal)?
         .ok_or_else(|| bad_request("that draft was sent already"))?;
     app.emit(place.project.id, Event::NodeUpdated { node: n.clone() });
@@ -240,6 +243,7 @@ fn store_message(
         }),
         reports,
         attach: &with.new,
+        sent: plan.saved.as_ref().map(|p| p.id),
     };
     let (n, reply) = (app.store)
         .insert_turn(plan.account, project, parent, content, reply, along)

@@ -331,6 +331,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::NodeRestore { .. }
         | Call::BranchCreate { .. }
         | Call::TurnSend { .. }
+        | Call::InboxSend { .. }
         | Call::TurnResend { .. }
         | Call::TurnRestore { .. }
         | Call::TurnCancel { .. }
@@ -1253,6 +1254,14 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::InboxRestore { saved_prompt_id } => {
             to_value(saved_prompts::restore(app, saved_prompt_id)?)
+        }
+        Call::InboxSend {
+            saved_prompt_id,
+            options,
+        } => {
+            let turn = start::start_saved_turn(app, saved_prompt_id, options, id)?;
+            sub.started.push(Started::Reply(turn.assistant_node.id));
+            to_value(turn)
         }
         Call::PermissionRespond {
             request_id,

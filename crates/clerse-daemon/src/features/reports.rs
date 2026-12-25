@@ -162,6 +162,7 @@ mod tests {
                 starts: None,
                 reports,
                 attach: &[],
+                sent: None,
             };
             let none = NodeContent::default;
             (app.store).insert_turn(1, project, Some(parent), none(), none(), along)

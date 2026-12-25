@@ -5,10 +5,11 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
 use crate::features::attachments::check_attachments;
 use crate::features::mode;
+use crate::features::saved_prompts::{self, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
 use clerse_protocol::{
     AttachmentInput, ErrorCode, Event, Node, NodeId, NodeStatus, PermissionMode, Project, Role,
-    RpcError, ShellId, TurnOptions, TurnStarted,
+    RpcError, SavedPrompt, SavedPromptId, ShellId, TurnOptions, TurnStarted,
 };
 use std::sync::Arc;
 
@@ -79,6 +80,41 @@ pub(crate) fn start_turn(
         goes_on,
     };
     begin_turn(app, asked)
+}
+
+pub(crate) fn start_saved_turn(
+    app: &Arc<App>,
+    id: SavedPromptId,
+    options: TurnOptions,
+    send_id: u64,
+) -> Result<TurnStarted, RpcError> {
+    if let Some(m) = &options.model {
+        check_model(m)?;
+    }
+    begin_turn(app, saved_message(app, id, options, send_id)?)
+}
+
+fn saved_message(
+    app: &App,
+    id: SavedPromptId,
+    options: TurnOptions,
+    send_id: u64,
+) -> Result<Request, RpcError> {
+    let ToSend {
+        prompt,
+        attachments,
+        after,
+    } = saved_prompts::to_send(app, id)?;
+    Ok(Request {
+        node_id: after,
+        words: Words::Saved(prompt),
+        new_window: None,
+        shell: None,
+        options,
+        attachments,
+        send_id: Some(send_id),
+        goes_on: true,
+    })
 }
 
 pub(crate) fn start_branch_turn(
@@ -202,6 +238,7 @@ fn wrong_target(target: &Node, resend: bool) -> Option<RpcError> {
 
 enum Words {
     Send(String),
+    Saved(SavedPrompt),
     Resend(Option<String>),
 }
 
@@ -301,6 +338,16 @@ fn find(app: &Arc<App>, asked: &Request) -> Result<(Place, Option<RpcError>), Rp
     Ok((place, wrong))
 }
 
+fn refuse_followed(app: &App, id: NodeId) -> Result<(), RpcError> {
+    if is_followed(app, id)? {
+        return Err(RpcError::new(
+            ErrorCode::WentOn,
+            "the chat went on after that message: send from its last reply",
+        ));
+    }
+    Ok(())
+}
+
 fn is_followed(app: &App, id: NodeId) -> Result<bool, RpcError> {
     let now = app.store.get_node(id).map_err(internal)?;
     let sent = now.is_some_and(|n| n.role == Role::User && n.status != NodeStatus::Draft);
@@ -317,11 +364,8 @@ fn claim(
 ) -> Result<(TurnSlot, u32), RpcError> {
     let (slot, epoch) = {
         let _clear_order = app.clear_changes();
-        if place.goes_on && is_followed(app, place.target.id)? {
-            return Err(RpcError::new(
-                ErrorCode::WentOn,
-                "the chat went on after that message: send from its last reply",
-            ));
+        if place.goes_on {
+            refuse_followed(app, place.target.id)?;
         }
         if wrong.is_none()
             && !place.resend
