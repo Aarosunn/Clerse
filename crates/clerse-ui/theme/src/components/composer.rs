@@ -596,7 +596,13 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
         .plain()
         .pad_left(10.)
         .pad_right(28.)
-        .child(mono(TYPE_META, TEXT).child(shows.branch.clone()));
+        .child(
+            mono(TYPE_META, TEXT)
+                .debug_selector(|| "composer-branch".into())
+                .max_w(u(CRUMB_BRANCH_MAX_W))
+                .truncate()
+                .child(shows.branch.clone()),
+        );
     let status = shows.status.as_ref();
     div()
         .flex()

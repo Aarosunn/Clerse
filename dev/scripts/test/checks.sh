@@ -158,9 +158,10 @@ is "fixture: what a shell says" "$(cat "$top/tasks/b2.output")" "said by b2"
 perf() { python3 "$root/dev/scripts/lib/perf.py" "$@"; }
 jq -n '{frames: 2, counts: ({draws: {total: 2}} + ([("views", "layouts", "shapes", "glyphs", "primitives", "allocs") | {(.): {total: 6}}] | add))}' \
   >"$top/stats.json"
-perf pack-run "$top/run.json" "$top/stats.json" 1 2 none none 1.5 && perf aggregate "$top/perf.json" "idle:$top/run.json" >/dev/null
+perf pack-run "$top/run.json" "$top/stats.json" 1 2 none none 1.5 i915 && perf aggregate "$top/perf.json" "idle:$top/run.json" >/dev/null
 is "perf: counts per frame" "$(jq -c '.scenarios.idle.counts_per_frame' "$top/perf.json")" \
   '{"views":3.0,"layouts":3.0,"shapes":3.0,"glyphs":3.0,"primitives":3.0,"allocs":3.0}'
+is "perf: the chip" "$(jq -r '.scenarios.idle.gpu' "$top/perf.json")" i915
 picture=$top/ocr.png
 magick -size 400x120 xc:'#1c1c1c' -font "$root/crates/clerse-ui/theme/assets/fonts/Geist-Bold.ttf" -fill '#e8e8e8' \
   -pointsize 28 -annotate +12+50 'Views 2 done' -annotate +12+95 'Read 2 files' "$picture"

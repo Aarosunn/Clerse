@@ -46,8 +46,7 @@ on() {
 }
 live_stop_other() { [ -z "$pid_b" ] || kill "$pid_b" 2>/dev/null || true; live_ui_pid=$pid_a; }
 start() {
-  sway_start "$live_work" 3200 1000 1 live || return
-  live_sway_pid=$sway_pid
+  sway_start "$live_work" 3200 1000 1 live "$live_bin/clerse" || return
   live_start_daemon || return
   q settings.set '{"scope":"global","key":"live_memory_mb","value":0}' >/dev/null
   LIVE_ARGS=$live_work/project live_launch_ui || return

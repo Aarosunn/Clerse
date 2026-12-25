@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Single-run executor for dev/scripts/tools/perf.sh (invoked through cap-run).
-# Usage: bash dev/scripts/lib/perf-run.sh <scenario> <bin_dir> <out_run_json>
-#
+# Usage: bash dev/scripts/lib/perf-run.sh <scenario> <bin_dir> <out_run_json> [--cpu-checked | --cpu | --gpu-i-am-here]
 # Runs one scenario in a private headless sway (1600x1000, scale 1) with private CLERSE_SOCKET,
 # CLERSE_DATA_DIR, CLERSE_TRANSCRIPTS_DIR, fake claude only, and motion ON (CLERSE_NO_MOTION unset).
 set -euo pipefail
@@ -9,6 +8,7 @@ set -euo pipefail
 scenario=${1:?usage: perf-run.sh <scenario> <bin_dir> <out_run_json>}
 bin_dir=${2:?usage: perf-run.sh <scenario> <bin_dir> <out_run_json>}
 out_json=${3:?usage: perf-run.sh <scenario> <bin_dir> <out_run_json>}
+mode=${4:-}
 
 root=$(cd "$(dirname "$0")/../../.." && pwd)
 perf_py="$root/dev/scripts/lib/perf.py"
@@ -28,27 +28,30 @@ export CLERSE_CODEX_BIN=none
 export CLERSE_AGY_BIN=none
 unset CLERSE_NO_MOTION || true
 
+checks=
+if [ "$mode" = --cpu-checked ]; then
+  mode=--cpu checks=$work/gpu-checks.log
+  export CLERSE_GPU_CHECKS=$checks
+fi
+
 daemon_pid=
-sway_pid=
 
 source "$root/dev/scripts/lib/sway.sh"
 cleanup() {
-  if [ -n "${sway_pid:-}" ]; then
-    kill "$sway_pid" 2>/dev/null || true
-    wait "$sway_pid" 2>/dev/null || true
-  fi
+  local rc=$?
+  sway_stop "$rc" || rc=$?
   if [ -n "${daemon_pid:-}" ]; then
     kill "$daemon_pid" 2>/dev/null || true
     wait "$daemon_pid" 2>/dev/null || true
   fi
   stop_daemon_at "$work/clerse.sock"
   rm -rf "$work"
+  exit "$rc"
 }
 trap cleanup EXIT
 
-sway_start "$work" 1600 1000 1 perf-run || exit 1
+sway_start "$work" 1600 1000 1 perf-run "$clerse_bin" "$mode" || exit
 
-# shellcheck source=dev/scripts/lib/drive.sh
 source "$root/dev/scripts/lib/drive.sh"
 drive_init "$work"
 
@@ -249,7 +252,10 @@ if [ -n "${daemon_pid:-}" ] && [ -r "/proc/$daemon_pid/status" ]; then
   daemon_hwm=$(read_proc_mem "$daemon_pid" VmHWM)
 fi
 
+gpu=$(gpu_used "$ui_pid")
+[ -z "$checks" ] || gpu_checks_ok "$checks" || exit
+
 t1=$(date +%s.%N)
 elapsed=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 
-python3 "$perf_py" pack-run "$out_json" "$work/stats.json" "$ui_rss" "$ui_hwm" "$daemon_rss" "$daemon_hwm" "$elapsed"
+python3 "$perf_py" pack-run "$out_json" "$work/stats.json" "$ui_rss" "$ui_hwm" "$daemon_rss" "$daemon_hwm" "$elapsed" "$gpu"

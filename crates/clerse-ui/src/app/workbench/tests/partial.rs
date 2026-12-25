@@ -213,7 +213,7 @@ fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event 
 const CHATS: i64 = 4;
 const AGENT: i64 = 10;
 const INNER: i64 = 900;
-const KINDS: usize = 33;
+const KINDS: usize = 34;
 
 fn chats() -> Live {
     let mut nodes = vec![];
@@ -503,6 +503,11 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 after_tokens: (k > 5).then_some(2000),
                 ..Default::default()
             },
+        },
+        32 => Event::SavedPromptsUpdated {
+            project_id: 1,
+            node_id: c * 100 + 1,
+            prompts: vec![],
         },
         _ => Event::Error {
             node_id: (k > 2).then_some(reply),

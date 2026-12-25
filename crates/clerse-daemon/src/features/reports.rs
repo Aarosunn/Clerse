@@ -161,6 +161,7 @@ mod tests {
             let along = Along {
                 starts: None,
                 reports,
+                attach: &[],
             };
             let none = NodeContent::default;
             (app.store).insert_turn(1, project, Some(parent), none(), none(), along)

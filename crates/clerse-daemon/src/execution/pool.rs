@@ -13,7 +13,7 @@ use crate::execution::turn::{add_own_turn, stop_pending};
 use crate::features::accounts::Cli;
 use crate::features::agents::TurnAgents;
 use crate::features::shells::{Busy, Running};
-use crate::features::{commands, mode, reports, usage};
+use crate::features::{chat, commands, mode, reports, usage};
 use clerse_protocol::{
     AgentStatus, EndReason, ErrorCode, Event, NodeId, PermissionMode, ProjectId, RpcError,
 };
@@ -48,6 +48,7 @@ struct Idle {
     users: Option<Users>,
     busy: Busy,
     agents: Arc<AtomicBool>,
+    owes_turn: Arc<AtomicBool>,
     retired: bool,
     give_back: oneshot::Sender<oneshot::Sender<Live>>,
     questions: mpsc::UnboundedSender<Question>,
@@ -57,7 +58,9 @@ struct Idle {
 
 impl Idle {
     fn rests(&self) -> bool {
-        !self.busy.is() && !self.agents.load(Ordering::Relaxed)
+        !self.busy.is()
+            && !self.agents.load(Ordering::Relaxed)
+            && !self.owes_turn.load(Ordering::Relaxed)
     }
 }
 
@@ -402,6 +405,7 @@ pub(super) fn park_until(
     let (give_back, asked) = oneshot::channel();
     let (questions, to_ask) = mpsc::unbounded_channel();
     let agents = Arc::new(AtomicBool::new(agents_need(&live)));
+    let owes_turn = Arc::new(AtomicBool::new(live.session.owes_turn()));
     let stop = Arc::new(Notify::new());
     {
         let mut rest = app.live.rest();
@@ -419,6 +423,7 @@ pub(super) fn park_until(
             users: live.session.users(),
             busy: live.running.busy().clone(),
             agents: agents.clone(),
+            owes_turn: owes_turn.clone(),
             retired: false,
             give_back,
             questions,
@@ -431,7 +436,7 @@ pub(super) fn park_until(
             whose,
             live,
             (asked, to_ask, stop),
-            (agents, stopping),
+            (agents, owes_turn, stopping),
             store_at,
         ));
         if !std::mem::replace(&mut rest.kept, true) {
@@ -467,7 +472,7 @@ async fn watch(
         mpsc::UnboundedReceiver<Question>,
         Arc<Notify>,
     ),
-    (has_agents, stopping): (Arc<AtomicBool>, Arc<AtomicBool>),
+    (has_agents, owes_turn, stopping): (Arc<AtomicBool>, Arc<AtomicBool>, Arc<AtomicBool>),
     store_at: Option<Instant>,
 ) {
     let mut limit = app.live.idle_for.subscribe();
@@ -515,9 +520,11 @@ async fn watch(
         if !agents_need(&live) && ends_by.is_none() {
             stopping.store(false, Ordering::Relaxed);
         }
-        let works = busy.is() || has_agents.load(Ordering::Relaxed);
+        owes_turn.store(live.session.owes_turn(), Ordering::Relaxed);
+        let works =
+            busy.is() || has_agents.load(Ordering::Relaxed) || owes_turn.load(Ordering::Relaxed);
         if worked && !works {
-            if app.live.is_retired(id) {
+            if app.live.is_retired(id) || chat::is_put_away(&app, whose.tip) == Some(true) {
                 break;
             }
             idle_since = Instant::now();
@@ -599,6 +606,7 @@ async fn watch(
             said = session.next() => {
                 let wakes = matches!(said, Ok(DriverEvent::Woken(_)));
                 running.report_due(wakes || session.report_due());
+                owes_turn.store(session.owes_turn(), Ordering::Relaxed);
                 match said {
                 Ok(DriverEvent::SelfTurn) => {
                     self_turn(session);

@@ -508,7 +508,7 @@ impl Workbench {
                 self.controls.follow(win, tip, || chat);
             }
             self.controls.pick_again(win, options);
-            return self.pick_for_next(win, newest);
+            return self.controls.picked(win, newest);
         }
         let Some(node) = node else {
             let (

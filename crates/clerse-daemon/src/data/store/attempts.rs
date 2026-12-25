@@ -1,7 +1,8 @@
 //! Attempts at one message: ADR 0024.
 
 use super::{
-    DbResult, Store, asides, insert_node_on, mark_head_on, now_ms, reports, save_node_on, shells,
+    DbResult, NewAttachment, Store, asides, attachments, insert_node_on, mark_head_on, now_ms,
+    reports, save_node_on, shells,
 };
 use clerse_protocol::{
     AccountId, AgentId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId,
@@ -42,6 +43,7 @@ fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<N
 pub(crate) struct Along<'a> {
     pub starts: Option<NewBranch>,
     pub reports: &'a [AgentId],
+    pub attach: &'a [NewAttachment],
 }
 
 #[derive(Clone, Copy)]
@@ -74,13 +76,15 @@ impl Store {
         account: AccountId,
         project_id: ProjectId,
         parent_id: Option<NodeId>,
-        message: NodeContent,
+        mut message: NodeContent,
         reply: NodeContent,
         along: Along,
     ) -> DbResult<(Node, Node)> {
         let mut db = self.db();
         let tx = db.transaction()?;
         let (user, done) = (Role::User, NodeStatus::Done);
+        let new = attachments::insert_on(&tx, project_id, along.attach)?;
+        message.attachments.extend(new);
         let message = insert_node_on(
             &tx,
             Some(account),
@@ -112,6 +116,7 @@ impl Store {
         f: impl FnOnce(&mut Node),
         reply: NodeContent,
         reports: &[AgentId],
+        attach: &[NewAttachment],
     ) -> DbResult<Option<(Node, Node)>> {
         let mut db = self.db();
         let tx = db.transaction()?;
@@ -120,6 +125,8 @@ impl Store {
             return Ok(None);
         };
         f(&mut message);
+        let new = attachments::insert_on(&tx, message.project_id, attach)?;
+        message.content.attachments.extend(new);
         save_node_on(&tx, &message)?;
         reports::told_on(&tx, reports, id)?;
         let reply = reply_on(&tx, &message, reply)?;

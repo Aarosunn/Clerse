@@ -1,14 +1,16 @@
+use crate::data::store::DbResult;
 use crate::errors::{bad_request, internal};
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{mode, views};
+use crate::features::{mode, saved_prompts, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
     Author, Event, ItemState, Node, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError,
     TurnOptions, preorder,
 };
+use rusqlite::OptionalExtension;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -110,7 +112,31 @@ pub(crate) fn update_chat(
     if changed {
         app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
     }
+    if node.content.state == ItemState::Archived {
+        app.live
+            .end_resting(|tip| is_put_away(app, tip) == Some(true));
+    }
     Ok(node)
+}
+
+pub(crate) fn is_put_away(app: &App, node: NodeId) -> Option<bool> {
+    let read = || -> DbResult<bool> {
+        if app.store.is_hidden(node)? {
+            return Ok(true);
+        }
+        let Some(chat) = app.store.agents_chat(node).optional()? else {
+            return Ok(false);
+        };
+        let chat = app.store.get_node(chat)?;
+        Ok(chat.is_some_and(|c| c.content.state == ItemState::Archived))
+    };
+    match read() {
+        Ok(put_away) => Some(put_away),
+        Err(e) => {
+            eprintln!("clerse-daemon: whether node {node} is deleted or archived is unread: {e}");
+            None
+        }
+    }
 }
 
 pub(crate) fn update_reply(
@@ -212,11 +238,15 @@ pub(crate) async fn delete_branch(app: &App, node_id: NodeId) -> Result<(), RpcE
                 }
             }
             if running.is_empty() {
+                let prompts_went = saved_prompts::windows_among(app, node.project_id, &ids);
                 app.store.soft_delete_node(node_id).map_err(internal)?;
                 app.live.end_resting(|tip| ids.contains(&tip));
                 views::announce_calls(app, node.project_id, &ids);
                 for node_id in attempts {
                     app.emit(node.project_id, Event::NodeDeleted { node_id });
+                }
+                for head in prompts_went {
+                    saved_prompts::announce(app, node.project_id, head, vec![]);
                 }
                 return Ok(());
             }
@@ -238,13 +268,11 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     let _in_turn = app.undo_order.lock().await;
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
-    {
-        let _order = app.clear_changes();
-        if !app.store.restore_node(node_id).map_err(internal)? {
-            return Ok(vec![]);
-        }
-        app.windows_changed();
+    let _order = app.clear_changes();
+    if !app.store.restore_node(node_id).map_err(internal)? {
+        return Ok(vec![]);
     }
+    app.windows_changed();
     let attempts = app.store.attempts(node_id).map_err(internal)?;
     let under: HashSet<NodeId> = (nodes_under(app, &attempts)?.iter())
         .map(|n| n.id)
@@ -258,6 +286,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
         app.emit(node.project_id, Event::NodeCreated { node: n.clone() });
     }
     views::announce_calls(app, node.project_id, &under);
+    saved_prompts::announce_restored(app, node.project_id, &under);
     Ok(back)
 }
 

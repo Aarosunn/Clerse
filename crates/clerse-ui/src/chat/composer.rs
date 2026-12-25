@@ -529,17 +529,6 @@ impl Workbench {
         }
     }
 
-    fn window_is_empty(&self, win: WinId) -> bool {
-        let win = self.live_ref().map_or(win, |l| l.win_of_line(win));
-        match self.scene.windows.iter().find(|w| w.id == win) {
-            Some(w) => match &w.body {
-                Body::Thread { items, .. } => items.is_empty(),
-                _ => true,
-            },
-            None => true,
-        }
-    }
-
     pub(crate) fn composer_now(&self) -> Option<(WinId, Own)> {
         let win = self.composer_win?;
         let at = self.live_ref().map_or(win, |l| l.win_of_line(win));
@@ -578,13 +567,6 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn pick_for_next(&mut self, win: WinId, newest: Option<NodeId>) {
-        self.controls.picked(win, newest);
-        if !self.window_is_empty(win) {
-            self.controls.set_cache_reset(win, true);
-        }
-    }
-
     pub fn ui_action(&mut self, a: UiAction, window: &mut Window, cx: &mut Context<Self>) {
         let pick = self.controls.attach_pick(&a);
         let a = if pick.is_some() { UiAction::Close } else { a };
@@ -605,7 +587,7 @@ impl Workbench {
             let now = self.controls.now(w, &own);
             if now != before {
                 let newest = (self.live_ref()).and_then(|l| l.model.newest_before(w as NodeId));
-                self.pick_for_next(w, newest);
+                self.controls.picked(w, newest);
                 self.keep_now(cx);
             }
             if now.account != before.account {
