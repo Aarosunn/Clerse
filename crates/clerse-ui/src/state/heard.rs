@@ -59,13 +59,13 @@ impl Model {
     }
 
     pub fn hear(&mut self, msg: &EventMsg, now_ms: i64) {
+        let open = self.project;
+        let here = |project| Some(project) == open;
         let who = match &msg.event {
-            Event::NodeCreated { node } | Event::NodeUpdated { node } => {
+            Event::NodeCreated { node } | Event::NodeUpdated { node } if here(node.project_id) => {
                 if node.status != NodeStatus::Streaming {
                     self.heard.running.remove(&node.id);
-                } else if Some(node.project_id) == self.project
-                    && (node.content.agent_id).is_none_or(|a| self.agent_chats.keeps(a))
-                {
+                } else if (node.content.agent_id).is_none_or(|a| self.agent_chats.keeps(a)) {
                     self.heard.running.insert(node.id, now_ms);
                 }
                 Speaker::of(msg.from_agent, node.id)
@@ -83,14 +83,16 @@ impl Model {
             | Event::ToolResult { node_id, .. }
             | Event::ToolOutput { node_id, .. }
             | Event::PlanUpdated { node_id, .. } => Speaker::of(msg.from_agent, *node_id),
-            Event::AgentUpdated { agent } => Speaker::Agent(agent.id),
-            Event::ShellUpdated { shell } => Speaker::of(msg.from_agent, shell.parent_node_id),
-            Event::ControlRequest(req) => Speaker::asks(req),
+            Event::AgentUpdated { agent } if here(agent.project_id) => Speaker::Agent(agent.id),
+            Event::ShellUpdated { shell } if here(shell.project_id) => {
+                Speaker::of(msg.from_agent, shell.parent_node_id)
+            }
+            Event::ControlRequest(req) if here(req.project_id) => Speaker::asks(req),
             Event::PermissionResolved { request_id, .. } => {
                 let mut asked = self.permissions.iter().chain(&self.answered);
                 match asked.find(|r| r.request_id == *request_id) {
-                    Some(req) => Speaker::asks(req),
-                    None => return,
+                    Some(req) if here(req.project_id) => Speaker::asks(req),
+                    _ => return,
                 }
             }
             _ => return,
