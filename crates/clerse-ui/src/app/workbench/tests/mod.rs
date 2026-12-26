@@ -359,6 +359,10 @@ fn tool_ran(
     input: serde_json::Value,
 ) {
     tool_runs(wb, cx, id, name, input);
+    tool_ends(wb, cx, id);
+}
+
+fn tool_ends(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: &str) {
     let result = Event::ToolResult {
         files: vec![],
         node_id: 2,

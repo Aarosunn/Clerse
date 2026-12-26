@@ -72,7 +72,6 @@ impl ThreadWindow {
                 metas: &self.reply_meta,
                 times: &self.turn_times,
                 anchored: &self.anchored,
-                closed: &self.closed,
             },
         );
         self.rows = rows;

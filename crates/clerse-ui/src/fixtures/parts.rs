@@ -107,12 +107,8 @@ pub(crate) fn say(text: &str) -> Item {
     asst(vec![s(text)], vec![])
 }
 
-pub(crate) fn att(kind: WinKind, opens: Option<WinId>, active: bool) -> Attachment {
-    Attachment {
-        kind,
-        opens,
-        active,
-    }
+pub(crate) fn att(opens: Option<WinId>) -> Attachment {
+    Attachment { opens }
 }
 
 pub(crate) fn compact(p: &str) -> Composer {
@@ -318,20 +314,12 @@ pub(crate) fn main_items(turn2: Vec<Attachment>, tail: bool) -> Vec<Item> {
                     c("permission.timeout"),
                     s(" to settings, clamped to 10–120 s. I'd like to run clippy before finishing."),
                 ],
-                vec![att(WinKind::Diff, None, false)],
+                vec![att(None)],
             ),
             perm_card(),
         ]);
     }
     v
-}
-
-pub(crate) fn closed_icons() -> Vec<Attachment> {
-    vec![
-        att(WinKind::File, None, false),
-        att(WinKind::Diff, None, false),
-        att(WinKind::Terminal, None, false),
-    ]
 }
 
 pub(crate) struct Place {
@@ -491,6 +479,7 @@ pub(crate) fn branch(from_win: WinId, from_item: usize, to_win: WinId) -> Link {
         from_win,
         from_item,
         from_attachment: None,
+        from_call: None,
         to_win,
     }
 }
@@ -506,6 +495,7 @@ pub(crate) fn attach(
         from_win,
         from_item,
         from_attachment,
+        from_call: None,
         to_win,
     }
 }

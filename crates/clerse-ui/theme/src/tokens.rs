@@ -220,8 +220,6 @@ pub const ATTEMPTS_ROOM: f32 = 118.0;
 pub const RMARK_ON: u32 = 0xC9A27E;
 pub const RMARK_ON_FILL: u32 = 0x2A2624;
 pub const RMARK_HOVER: u32 = 0x35302E;
-pub const ATTACH_SIZE: f32 = 26.0;
-pub const ATTACH_GAP: f32 = 4.0;
 
 pub const TYPE_CRUMB: f32 = 15.0;
 pub const TYPE_WINDOW_TITLE: f32 = 18.5;

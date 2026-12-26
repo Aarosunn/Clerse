@@ -71,10 +71,8 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
         at.map(|(k, _)| *k).min_by_key(|k| k.1).unwrap()
     });
     sent(&wb, cx);
-    click_on(
-        cx,
-        Box::leak(format!("attach-{win}-{reply}-1").into_boxed_str()),
-    );
+    click_on(cx, sel(format!("tools-{win}-{}", reply + 1)));
+    click_on(cx, "tools-row-1");
     let calls = sent(&wb, cx);
     assert!(
         matches!(&calls[..], [Call::ViewCreate { item, .. }] if item.tool_use_id.as_deref() == Some("t1")),
@@ -664,7 +662,8 @@ fn chosen_height(
         threads.flatten().find(chose).expect("a row").clone()
     });
     height_in_chat(cx, || {
-        crate::chat::items::tool_view(&row, 14., "0", None, false, false)
+        let none = None::<fn(usize) -> Vec<gpui::AnyElement>>;
+        crate::chat::items::tool_view(&row, 14., "0", None, false, false, none)
     })
 }
 
@@ -990,4 +989,293 @@ fn retry_without_a_pick_runs_on_the_chats_own_account(cx: &mut TestAppContext) {
     let (wb, cx) = failed_on_codex(cx, on_claude);
     click_on(cx, "retry");
     assert_eq!(resent_on(&wb, cx).account_id, Some(1));
+}
+
+fn card_outside(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tool: usize) {
+    let mut card = a_view(1, tool_item(wb, cx, tool));
+    card.linked_id = Some(2);
+    card.place = Some(clerse_protocol::ViewPlace {
+        x: 2000.,
+        y: 0.,
+        w: 420.,
+        h: 300.,
+    });
+    view_answer(wb, cx, card);
+}
+
+fn fold_ends(cx: &mut VisualTestContext) {
+    let folds = std::time::Duration::from_millis(clerse_theme::motion::TOOL_FOLD.ms + 20);
+    cx.executor().advance_clock(folds);
+}
+
+fn line_painted_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Pixels {
+    wb.update(cx, |t, cx| {
+        t.last.borrow_mut().clear();
+        cx.notify();
+    });
+    draw(cx);
+    let chat = drawn(cx, "win-1".into()).expect("the chat");
+    wb.read_with(cx, |t, _| {
+        let last = t.last.borrow();
+        let [from_top] = last.values().copied().collect::<Vec<_>>()[..] else {
+            panic!("one line: {last:?}")
+        };
+        chat.top() + px(from_top * t.camera.zoom)
+    })
+}
+
+#[gpui::test]
+fn the_line_of_a_linked_card_starts_at_the_row_that_made_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    for (id, command) in [("t0", "ls"), ("t1", "pwd")] {
+        tool_ran(&wb, cx, id, "Bash", json!({ "command": command }));
+    }
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        let reply = nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.status = clerse_protocol::NodeStatus::Done;
+        reply.content.text = "Both ran.".into();
+    });
+    card_outside(&wb, cx, 1);
+    let starts_at = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, _| {
+            let drawn = t.scene.links.iter().filter(|l| t.scene.line_drawn(l));
+            let [line] = &drawn.collect::<Vec<_>>()[..] else {
+                panic!("one line: {:?}", t.scene.links)
+            };
+            t.anchors.borrow()[&Anchor::Line(line.from_win, line.to_win)].center()
+        })
+    };
+    let at = starts_at(cx);
+    let row = drawn(cx, "tool-1-2-1".into()).expect("the second row");
+    assert!(row.contains(&at), "{at:?} in {row:?}");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.tools_min = true;
+        l.dirty = true;
+    });
+    draw(cx);
+    fold_ends(cx);
+    let at = starts_at(cx);
+    let reply = drawn(cx, "reply-1-0".into()).expect("the reply");
+    assert!(reply.contains(&at), "{at:?} in {reply:?}");
+}
+
+#[gpui::test]
+fn the_text_of_a_narrow_chat_has_the_same_room_on_both_sides(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    tool_ran(&wb, cx, "t0", "Bash", json!({"command": "ls"}));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.status = clerse_protocol::NodeStatus::Done;
+        l.ui.win_size.insert(1, (480., 900.));
+        l.dirty = true;
+    });
+    draw(cx);
+    let chat = drawn(cx, "win-1".into()).expect("the chat");
+    let text = drawn(cx, "reply-1-0".into()).expect("the reply");
+    let (left, right) = (text.left() - chat.left(), chat.right() - text.right());
+    assert!((left - right).abs() < px(1.), "{left} left, {right} right");
+}
+
+fn rows_open_what_their_calls_made(full: bool, cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2400.), px(1300.)));
+    let made = |of: NodeId| {
+        let input = json!({"file_path": "/w/a.rs", "old_string": "a", "new_string": "b"});
+        json!([
+            {"id": format!("b{of}"), "name": "Bash", "kind": "command", "input": {"command": "ls"}, "result": "a.rs"},
+            {"id": format!("e{of}"), "name": "Edit", "kind": "edit", "input": input, "result": "ok"},
+            {"id": format!("r{of}"), "name": "Read", "kind": "read", "input": {"file_path": "/w/b.rs"}, "result": "x"},
+        ])
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        branch_3_made(&mut l.model);
+        let node = said(4, Some(3), Role::Assistant, "Done.");
+        l.model.apply(Event::NodeCreated { node });
+        for n in l.model.nodes.iter_mut().filter(|n| [2, 4].contains(&n.id)) {
+            n.content.text = "Done.".into();
+            n.content.tools = serde_json::from_value(made(n.id)).unwrap();
+        }
+        l.dirty = true;
+    });
+    super::sections::settle(&wb, cx);
+    let folds = std::time::Duration::from_millis(clerse_theme::motion::TOOL_UNFOLD.ms + 100);
+    for (win, reply) in [(1, 2), (3, 4)] {
+        if full {
+            wb.update_in(cx, |t, w, cx| t.toggle_expand(win, w, cx));
+            super::sections::settle(&wb, cx);
+        }
+        for folded in [false, true] {
+            if folded {
+                wb.update(cx, |t, _| {
+                    let l = t.live_mut().unwrap();
+                    l.ui.tools_min = true;
+                    l.dirty = true;
+                });
+                draw(cx);
+                cx.executor().advance_clock(folds);
+                click_on(cx, sel(format!("tools-unfold-{win}-0")));
+                cx.executor().advance_clock(folds);
+                draw(cx);
+            }
+            for (i, call) in ["b", "e", "r"].into_iter().enumerate() {
+                sent(&wb, cx);
+                click_on(cx, sel(format!("tool-{win}-{}-{i}", i + 1)));
+                let calls = sent(&wb, cx);
+                let id = format!("{call}{reply}");
+                let opens = |c: &Call| matches!(c, Call::ViewCreate { item, .. } if item.tool_use_id.as_ref() == Some(&id));
+                assert!(
+                    calls.iter().any(opens),
+                    "{id} in {win}, folded first {folded}: {calls:?}"
+                );
+            }
+        }
+        if full {
+            wb.update_in(cx, |t, w, cx| t.toggle_expand(win, w, cx));
+            super::sections::settle(&wb, cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_row_opens_what_its_call_made_in_a_tiled_chat_and_its_branch(cx: &mut TestAppContext) {
+    rows_open_what_their_calls_made(false, cx);
+}
+
+#[gpui::test]
+fn a_row_opens_what_its_call_made_in_full_screen(cx: &mut TestAppContext) {
+    rows_open_what_their_calls_made(true, cx);
+}
+
+#[gpui::test]
+fn the_line_of_a_folded_call_starts_at_the_words_below_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    for (id, command) in [("t0", "ls"), ("t1", "pwd")] {
+        tool_ran(&wb, cx, id, "Bash", json!({ "command": command }));
+    }
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.tools_min = true;
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.status = clerse_protocol::NodeStatus::Done;
+        reply.content.text = "Both ran.".into();
+        for t in &mut reply.content.tools {
+            t.text_offset = Some(0);
+        }
+    });
+    card_outside(&wb, cx, 1);
+    draw(cx);
+    fold_ends(cx);
+    let y = line_painted_at(&wb, cx);
+    let words = drawn(cx, "reply-1-1".into()).expect("the words under the wrenches");
+    assert!(words.top() < y && y < words.bottom(), "{y:?} in {words:?}");
+}
+
+#[gpui::test]
+fn the_line_of_a_card_stays_at_its_own_row_while_the_rows_fold(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_live(cx);
+    for (id, command) in [("t0", "ls"), ("t1", "pwd")] {
+        tool_ran(&wb, cx, id, "Bash", json!({ "command": command }));
+    }
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        let reply = nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.status = clerse_protocol::NodeStatus::Done;
+        reply.content.text = "Both ran.".into();
+        for t in &mut reply.content.tools {
+            t.text_offset = Some(0);
+        }
+    });
+    for (view, tool, y) in [(1, 0, 0.), (2, 1, 400.)] {
+        let mut card = a_view(view, tool_item(&wb, cx, tool));
+        card.linked_id = Some(2);
+        card.place = Some(clerse_protocol::ViewPlace {
+            x: 2000.,
+            y,
+            w: 420.,
+            h: 300.,
+        });
+        view_answer(&wb, cx, card);
+    }
+    super::clear::later(cx, 1000);
+    let lines = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            t.last.borrow_mut().clear();
+            cx.notify();
+        });
+        draw(cx);
+        let chat = drawn(cx, "win-1".into()).expect("the chat");
+        let mut lines = wb.read_with(cx, |t, _| {
+            let at = |y: &f32| chat.top() + px(y * t.camera.zoom);
+            t.last.borrow().values().map(at).collect::<Vec<_>>()
+        });
+        lines.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        lines
+    };
+    let own_rows = |when: &str, cx: &mut VisualTestContext| {
+        let lines = lines(cx);
+        let rows = ["tool-1-0-0", "tool-1-1-1"].map(|r| drawn(cx, r.into()).expect(r));
+        assert_eq!(lines.len(), 2, "{when}: {lines:?}");
+        for (y, row) in lines.iter().zip(rows) {
+            assert!(row.top() < *y && *y < row.bottom(), "{when}: {y:?} {row:?}");
+        }
+    };
+    own_rows("before", cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.ui.tools_min = true;
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    let folds =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).in_hold());
+    assert!(folds(cx), "the fold plays");
+    own_rows("while they fold", cx);
+    super::clear::later(cx, 300);
+    assert!(!folds(cx), "the fold is over");
+    let ys = lines(cx);
+    let words = drawn(cx, "reply-1-1".into()).expect("the words");
+    let inside = |y: &Pixels| words.top() < *y && *y < words.bottom();
+    assert!(!ys.is_empty() && ys.iter().all(inside), "{ys:?} {words:?}");
+}
+
+#[gpui::test]
+fn the_line_of_a_call_in_an_open_group_starts_at_its_own_row(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        nodes.iter_mut().find(|n| n.id == 2).unwrap().status =
+            clerse_protocol::NodeStatus::Streaming;
+    });
+    tool_runs(&wb, cx, "t0", "Read", json!({"file_path": "a.rs"}));
+    tool_ran(&wb, cx, "t1", "Read", json!({"file_path": "b.rs"}));
+    card_outside(&wb, cx, 1);
+    let y = line_painted_at(&wb, cx);
+    let row = drawn(cx, "tool-1-1-1".into()).expect("the row of b.rs");
+    assert!(row.top() < y && y < row.bottom(), "{y:?} in {row:?}");
+}
+
+#[gpui::test]
+fn a_chat_with_a_small_text_box_has_the_same_room_on_both_sides(cx: &mut TestAppContext) {
+    let (_wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let chat = drawn(cx, "win-3".into()).expect("a chat that is not selected");
+    let text = drawn(cx, "reply-3-0".into()).expect("its reply");
+    let (left, right) = (text.left() - chat.left(), chat.right() - text.right());
+    assert!((left - right).abs() < px(1.), "{left} left, {right} right");
+}
+
+#[gpui::test]
+fn the_row_of_an_edit_hides_and_shows_its_card_in_the_demo(cx: &mut TestAppContext) {
+    let (_wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    for shown in [true, false, true] {
+        assert_eq!(drawn(cx, "win-7".into()).is_some(), shown, "the diff");
+        click_on(cx, "tool-1-6-0");
+        draw(cx);
+    }
 }

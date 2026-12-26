@@ -67,8 +67,7 @@ pub(super) struct Beside<'a> {
     pub nodes: &'a [Option<clerse_protocol::NodeId>],
     pub metas: &'a [ReplyMeta],
     pub times: &'a [TurnTime],
-    pub anchored: &'a [usize],
-    pub closed: &'a [WinId],
+    pub anchored: &'a [LineStart],
 }
 
 struct Source {
@@ -76,8 +75,7 @@ struct Source {
     nodes: Vec<Option<clerse_protocol::NodeId>>,
     metas: Vec<ReplyMeta>,
     times: Vec<TurnTime>,
-    anchored: Vec<usize>,
-    closed: Vec<WinId>,
+    anchored: Vec<LineStart>,
 }
 
 impl Source {
@@ -87,7 +85,6 @@ impl Source {
             metas: &self.metas,
             times: &self.times,
             anchored: &self.anchored,
-            closed: &self.closed,
         }
     }
 
@@ -97,7 +94,6 @@ impl Source {
             && self.metas == b.metas
             && self.times == b.times
             && self.anchored == b.anchored
-            && self.closed == b.closed
     }
 }
 
@@ -105,29 +101,21 @@ impl Source {
 struct Content<'a> {
     item: &'a Item,
     before: Option<std::mem::Discriminant<Item>>,
-    last: bool,
     meta: ReplyMeta,
     time: Option<&'a TurnTime>,
-    anchored: bool,
-    closed: Vec<WinId>,
+    lines: Vec<(Option<usize>, WinId)>,
 }
 
 fn content<'a>(items: &'a [Item], i: usize, b: Beside<'a>) -> Content<'a> {
     let item = &items[i];
-    let closed = match item {
-        Item::Assistant { attachments, .. } if !b.closed.is_empty() => (attachments.iter())
-            .filter_map(|a| a.opens.filter(|t| b.closed.contains(t)))
-            .collect(),
-        _ => vec![],
-    };
     Content {
         item,
         before: i.checked_sub(1).map(|p| std::mem::discriminant(&items[p])),
-        last: i + 1 == items.len(),
         meta: b.metas.get(i).copied().unwrap_or_default(),
         time: time_of(b.times, i),
-        anchored: b.anchored.contains(&i),
-        closed,
+        lines: (b.anchored.iter().filter(|l| l.item == i))
+            .map(|l| (l.call, l.to))
+            .collect(),
     }
 }
 
@@ -190,7 +178,6 @@ impl RowList {
             metas: b.metas.to_vec(),
             times: b.times.to_vec(),
             anchored: b.anchored.to_vec(),
-            closed: b.closed.to_vec(),
         });
         true
     }
@@ -230,7 +217,6 @@ mod tests {
         metas: &[],
         times: &[],
         anchored: &[],
-        closed: &[],
     };
 
     #[test]
@@ -332,7 +318,11 @@ mod tests {
         l.update(&w, b);
         only_the_reply(&l, "its turn time");
         let b = Beside {
-            anchored: &[1],
+            anchored: &[LineStart {
+                item: 1,
+                call: None,
+                to: 2,
+            }],
             ..b
         };
         l.update(&w, b);
@@ -343,6 +333,6 @@ mod tests {
             Item::Stopped(None),
         ]);
         l.update(&more, b);
-        only_the_reply(&l, "no longer last");
+        assert_eq!(l.versions()[..2], was, "a row after it changes nothing");
     }
 }
