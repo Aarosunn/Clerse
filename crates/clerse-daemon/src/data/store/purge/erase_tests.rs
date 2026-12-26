@@ -1,4 +1,4 @@
-use super::super::{NewAttachment, Store};
+use super::super::{AskedFigure, NewAttachment, Store};
 use crate::App;
 use clerse_protocol::{
     Agent, Attachment, CostReport, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
@@ -429,6 +429,18 @@ fn hidden_chat() -> Chat {
         .unwrap();
 
     let note = |place| json!({"kind": "note", "title": "n", "text": c.word(place)});
+    let figure = |text, older| json!({"kind": "figure", "title": "f", "node_id": last.id, "text": text, "versions": [older]});
+    let figure = c.card(None, figure(c.stays("figure"), c.word("olderfigure")));
+    let asked = AskedFigure {
+        view_id: figure.id,
+        told: c.word("toldofthefigure"),
+    };
+    for on in [Some(last.id), None] {
+        (c.store())
+            .insert_aside_as(None, project, on, None, "bluer", Some(&asked))
+            .unwrap();
+    }
+    c.emit(json!({"event": "view_updated", "view": figure}));
     let deleted = c.card(Some(last.id), note("deletedcard"));
     let deleted_far = json!({
         "kind": "output", "title": c.word("deletedfarcard"),
@@ -1065,6 +1077,38 @@ fn words_that_wait_in_memory_are_erased_too() {
         (reply.content.text, reply.content.coming),
         ("".into(), None)
     );
+}
+
+#[test]
+fn a_side_question_that_ends_after_the_erase_brings_no_word_back() {
+    let c = hidden_chat();
+    let s = c.store();
+    let figure = json!({"kind": "figure", "title": "f", "text": "the figure"});
+    let figure = c.card(Some(c.last_reply), figure);
+    let asked = AskedFigure {
+        view_id: figure.id,
+        told: c.word("told"),
+    };
+    let on = Some(c.last_reply);
+    let btw = s.insert_aside_as(None, c.project, on, None, "bluer", Some(&asked));
+    let mut btw = btw.unwrap();
+    assert!(s.erase_chat(c.head).unwrap());
+    let answer = NodeContent {
+        text: c.word("lateanswer"),
+        ..Default::default()
+    };
+    btw.content = paid(answer, 0.5, "small");
+    btw.status = NodeStatus::Done;
+    s.set_aside_session(btw.id, &c.word("latesession")).unwrap();
+    s.append_live_aside(btw.id, &btw.content.text, &btw.content.text);
+    s.save_live_text().unwrap();
+    s.save_aside(&btw).unwrap();
+    s.flush_live_text().unwrap();
+    assert_eq!(c.words_in_the_files(), *c.shown.borrow());
+    let ended = s.get_aside(btw.id).unwrap().unwrap();
+    assert_eq!(ended.status, NodeStatus::Done);
+    assert_eq!(ended.content.cost_usd, Some(0.5));
+    assert_eq!(s.get_view(figure.id).unwrap().unwrap().item, figure.item);
 }
 
 #[test]

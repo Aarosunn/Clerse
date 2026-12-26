@@ -397,6 +397,7 @@ fn item_of_kind(kind: ViewKind, text: Option<&str>, data: Option<&str>) -> ViewI
         text: text.map(Into::into),
         media_type: data.map(|_| "image/png".into()),
         data: data.map(Into::into),
+        versions: vec![],
     }
 }
 
@@ -788,6 +789,7 @@ fn progress_item() -> ViewItem {
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     }
 }
 

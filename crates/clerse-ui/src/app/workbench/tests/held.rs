@@ -364,6 +364,7 @@ fn a_new_view_is_shown_with_its_chats_section(cx: &mut TestAppContext) {
         text: Some("x".into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let view = clerse_protocol::View {
         id: 5,

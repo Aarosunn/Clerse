@@ -2,7 +2,8 @@
 //! finished one. It lives in the `asides` table and takes no turn slot.
 
 use crate::App;
-use crate::data::store::{NewBranch, Step, now_ms};
+use crate::data::store::{AskedFigure, NewAttachment, NewBranch, Step, now_ms};
+use crate::drivers::claude::truncate;
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
@@ -11,10 +12,12 @@ use crate::execution::history::{Replay, Retry};
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
+use crate::features::attachments::{MAX_TEXT_BYTES, new_attachment};
 use crate::features::{accounts, agent_tools, folder, mode, usage};
 use clerse_protocol::{
-    AccountId, Aside, AsideId, Driver, EndReason, ErrorCode, Event, FIRST_ACCOUNT, NodeContent,
-    NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions, TurnUsage,
+    AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
+    Event, FIRST_ACCOUNT, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall,
+    TurnOptions, TurnUsage, ViewId, ViewKind,
 };
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -38,7 +41,31 @@ pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
 pub(crate) const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
 
-pub(crate) fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, RpcError> {
+fn asked_figure(app: &App, project: ProjectId, view_id: ViewId) -> Result<AskedFigure, RpcError> {
+    let view = app.store.get_view(view_id).map_err(internal)?;
+    let view = view
+        .filter(|v| v.project_id == project)
+        .ok_or_else(|| not_found(format!("no view {view_id} in project {project}")))?;
+    let (ViewKind::Figure, Some(text)) = (view.item.kind, view.item.text) else {
+        return Err(bad_request(format!("view {view_id} is not a figure")));
+    };
+    let inside = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(3.max(inside + 1));
+    let told = format!(
+        "[The question is about one figure of this chat, which the user has on a card. Its source \
+         now:]\n{fence}ui\n{text}\n{fence}\n[If the user asks for a change to it, answer with one \
+         `ui` block that holds the whole figure with the change, and at most one sentence beside \
+         it. Otherwise answer in words.]"
+    );
+    Ok(AskedFigure { view_id, told })
+}
+
+pub(crate) fn ask(
+    app: &Arc<App>,
+    node_id: NodeId,
+    prompt: String,
+    view_id: Option<ViewId>,
+) -> Result<Aside, RpcError> {
     check_prompt(&prompt)?;
     let node = app
         .store
@@ -60,7 +87,13 @@ pub(crate) fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Asi
     let cli = accounts::cli(app, fork.account)?;
     check_driver(cli.driver)?;
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
-    let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
+    let figure = view_id
+        .map(|v| asked_figure(app, project.id, v))
+        .transpose()?;
+    let mut ask_prompt = match &figure {
+        Some(AskedFigure { told, .. }) => format!("{FRAMING}\n\n{told}\n\n{prompt}"),
+        None => format!("{FRAMING}\n\n{prompt}"),
+    };
     if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
@@ -93,6 +126,7 @@ pub(crate) fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Asi
             Some(node.id),
             under,
             &prompt,
+            figure.as_ref(),
         )
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
@@ -269,6 +303,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             user
         }
         None => {
+            let told = app.store.aside_told(id).map_err(internal)?;
             let branch = NewBranch {
                 mode: kept,
                 aside: Some(id),
@@ -278,6 +313,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 chain[fork].id,
                 a.question.clone(),
                 options,
+                told.map(about_the_figure).into_iter().collect(),
                 branch,
             )?
             .user_node
@@ -289,6 +325,16 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     };
     app.emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     Ok(a)
+}
+
+fn about_the_figure(told: String) -> NewAttachment {
+    let note = AttachmentInput {
+        kind: AttachmentKind::Note,
+        name: "The figure".into(),
+        media_type: None,
+        data: truncate(told, MAX_TEXT_BYTES as usize),
+    };
+    new_attachment(note, None)
 }
 
 pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
@@ -856,6 +902,10 @@ impl Run {
             save_running(&self.app, a);
         }
         self.app.store.to_disk().notify_one();
+        let stored = self.app.store.get_aside(a.id).ok().flatten();
+        if let Some(erased) = stored.filter(|s| s.question.is_empty()) {
+            *a = erased;
+        }
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     }
@@ -866,6 +916,60 @@ mod tests {
     use super::*;
     use crate::execution::turn::stop_pending;
 
+    fn run_of(app: &Arc<App>, aside: Aside) -> Run {
+        let cli = accounts::Cli {
+            account: FIRST_ACCOUNT,
+            driver: Driver::Claude,
+            bin: "claude".into(),
+            config_dir: None,
+        };
+        let setup = Setup {
+            cli,
+            cwd: "/tmp/btw".into(),
+            model: None,
+            effort: None,
+            purpose: Purpose::Aside,
+            chat_key: String::new(),
+            agent_tools: false,
+            own_settings: true,
+        };
+        Run {
+            app: app.clone(),
+            aside,
+            setup,
+            cost_base: None,
+            forked: None,
+            cancel: Arc::default(),
+            retry: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_a_wiped_chat_is_told_to_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let head = (app.store)
+            .insert_node(p, None, user, done, NodeContent::default())
+            .unwrap()
+            .id;
+        let aside = app.store.insert_aside(p, Some(head), None, "why?").unwrap();
+        let mut run = run_of(&app, aside);
+        app.store.soft_delete_node(head).unwrap();
+        assert!(app.store.erase_chat(head).unwrap());
+        let mut events = app.events.subscribe();
+        run.aside.content.text = "the answer".into();
+        run.finish(EndReason::Completed, None);
+        let (_, told) = events.try_recv().unwrap();
+        let Event::AsideUpdated { aside } = &*told else {
+            panic!("{told:?}")
+        };
+        assert_eq!((&*aside.question, &*aside.content.text), ("", ""));
+        assert_eq!(aside.status, NodeStatus::Done);
+    }
+
     #[tokio::test]
     async fn the_end_of_a_side_question_asks_for_the_disk() {
         for end in [EndReason::Completed, EndReason::Cancelled] {
@@ -874,31 +978,7 @@ mod tests {
             let app = App::for_test(store);
             let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
             let aside = app.store.insert_aside(p, None, None, "why?").unwrap();
-            let cli = accounts::Cli {
-                account: FIRST_ACCOUNT,
-                driver: Driver::Claude,
-                bin: "claude".into(),
-                config_dir: None,
-            };
-            let setup = Setup {
-                cli,
-                cwd: "/tmp/btw".into(),
-                model: None,
-                effort: None,
-                purpose: Purpose::Aside,
-                chat_key: String::new(),
-                agent_tools: false,
-                own_settings: true,
-            };
-            let mut run = Run {
-                app: app.clone(),
-                aside,
-                setup,
-                cost_base: None,
-                forked: None,
-                cancel: Arc::default(),
-                retry: None,
-            };
+            let mut run = run_of(&app, aside);
             let asked = || stop_pending(app.store.to_disk());
             assert!(!asked());
             run.finish(end, None);
@@ -1095,7 +1175,14 @@ read -r more
                 let (reply, runs) = (Role::Assistant, NodeStatus::Streaming);
                 let runs = node(FIRST_ACCOUNT, Some(next.id), reply, runs).id;
                 let account = Some(FIRST_ACCOUNT);
-                let a = (app.store).insert_aside_as(account, p, Some(runs), Some(under.id), "why?");
+                let a = (app.store).insert_aside_as(
+                    account,
+                    p,
+                    Some(runs),
+                    Some(under.id),
+                    "why?",
+                    None,
+                );
                 let a = Aside {
                     status,
                     ..a.unwrap()

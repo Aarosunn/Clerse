@@ -6,8 +6,9 @@ use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, Node, NodeId, NodeStatus,
-    ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
+    AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, MAX_FIGURE_VERSIONS, Node,
+    NodeId, NodeStatus, ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind,
+    ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -32,7 +33,7 @@ fn check_state(s: ViewState) -> Result<(), RpcError> {
 fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcError> {
     if t.kind == ViewKind::Unknown {
         return Err(bad_request(
-            "kind must be diff, file, output, note, image, progress or list",
+            "kind must be diff, file, output, note, image, progress, list or figure",
         ));
     }
     if t.title.chars().count() > MAX_TITLE || t.title.chars().any(char::is_control) {
@@ -49,6 +50,12 @@ fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcErro
             t.title
         )));
     }
+    if t.kind == ViewKind::Figure && t.text.as_ref().is_none_or(|x| x.trim().is_empty()) {
+        return Err(bad_request(format!("{}: a figure needs its text", t.title)));
+    }
+    if t.kind != ViewKind::Figure && !t.versions.is_empty() {
+        return Err(bad_request("only a figure has versions"));
+    }
     if let Some(d) = &t.data {
         check_image_data(&t.title, t.media_type.as_deref(), d)?;
     }
@@ -56,6 +63,17 @@ fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcErro
         check_node(app, project, n)?;
     }
     Ok(())
+}
+
+fn drop_oldest_versions(t: &mut ViewItem) {
+    let mut room = MAX_TEXT_BYTES as usize - t.text.as_ref().map_or(0, String::len);
+    let newest = t.versions.iter().rev().take(MAX_FIGURE_VERSIONS);
+    let kept = newest.map_while(|v| {
+        room = room.checked_sub(v.len())?;
+        Some(())
+    });
+    let dropped = t.versions.len() - kept.count();
+    t.versions.drain(..dropped);
 }
 
 fn check_place(p: ViewPlace) -> Result<(), RpcError> {
@@ -108,7 +126,7 @@ pub(crate) fn create(
     node_id: Option<NodeId>,
     linked_id: Option<NodeId>,
     state: ViewState,
-    item: ViewItem,
+    mut item: ViewItem,
 ) -> Result<View, RpcError> {
     if app
         .store
@@ -123,6 +141,7 @@ pub(crate) fn create(
         check_node(app, project_id, *n)?;
     }
     check_item(app, project_id, &item)?;
+    drop_oldest_versions(&mut item);
     let _order = app.view_changes();
     if let Some(mut v) = holder(app, project_id, node_id, &item)? {
         let newer = item.kind != ViewKind::Progress && v.item != item;
@@ -186,8 +205,9 @@ pub(crate) fn update(
         check_state(s)?;
         v.state = s;
     }
-    if let Some(t) = patch.item {
+    if let Some(mut t) = patch.item {
         check_item(app, v.project_id, &t)?;
+        drop_oldest_versions(&mut t);
         v.item = t;
     }
     if let Some(n) = patch.linked_id {
@@ -418,7 +438,7 @@ fn render(
     };
     Ok(match t.kind {
         ViewKind::Unknown => None,
-        ViewKind::Note | ViewKind::List => {
+        ViewKind::Note | ViewKind::List | ViewKind::Figure => {
             t.text.clone().filter(|x| !x.trim().is_empty()).map(note)
         }
         ViewKind::Progress => progress_text(app, v)?.map(note),

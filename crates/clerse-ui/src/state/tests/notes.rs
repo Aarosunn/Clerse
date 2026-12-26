@@ -18,6 +18,7 @@ fn card(id: i64, kind: ViewKind, title: &str, text: &str) -> View {
             text: Some(text.into()),
             media_type: None,
             data: None,
+            versions: vec![],
         },
         place: None,
         calls: vec![],

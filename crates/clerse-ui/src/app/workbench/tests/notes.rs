@@ -11,6 +11,7 @@ pub(super) fn note_item(text: &str) -> ViewItem {
         text: Some(text.into()),
         media_type: None,
         data: None,
+        versions: vec![],
     }
 }
 

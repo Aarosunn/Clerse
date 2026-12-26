@@ -423,6 +423,7 @@ pub struct AttachmentInput {
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
+pub const MAX_FIGURE_VERSIONS: usize = 50;
 pub const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 pub const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 pub const MAX_ATTACHMENT_NAME_CHARS: usize = 200;
@@ -489,6 +490,8 @@ pub struct Aside {
     /// `aside.branch` made this btw a branch: the user node of that branch's first turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_node_id: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<ViewId>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
