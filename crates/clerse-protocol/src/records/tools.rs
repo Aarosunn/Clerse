@@ -39,7 +39,7 @@ pub struct ToolCall {
     /// Tool output, cut by the daemon ([`CUT_MARK`]). `None` while running.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
-    /// `tool.output` gives more of the output than `result` has.
+    /// `tool.output` gives more than `result` or `files` has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_more: bool,
     #[serde(default)]
@@ -68,6 +68,8 @@ pub struct ToolCall {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ToolOutput {
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FilePatch>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,9 +87,56 @@ pub struct FilePatch {
     pub path: String,
     #[serde(default, skip_serializing_if = "FileChange::is_edited")]
     pub change: FileChange,
-    /// Empty when the CLI gives none (Claude: a new file) or they are too large to keep.
+    /// Empty when the CLI gives none (Claude: a new file).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hunks: Vec<PatchHunk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<PatchCut>,
+}
+
+impl FilePatch {
+    pub fn whole_size(&self) -> PatchSize {
+        if let Some(PatchCut::FirstPart { size, .. }) = self.cut {
+            return size;
+        }
+        let count = |sign| {
+            let lines = self.hunks.iter().flat_map(|h| &h.lines);
+            lines.filter(|l| l.starts_with(sign)).count()
+        };
+        PatchSize {
+            added: count('+'),
+            removed: count('-'),
+            places: self.hunks.len(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PatchCut {
+    FirstPart {
+        size: PatchSize,
+        kept: bool,
+    },
+    #[serde(other)]
+    Unreadable,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PatchSize {
+    pub added: usize,
+    pub removed: usize,
+    pub places: usize,
+}
+
+impl std::iter::Sum for PatchSize {
+    fn sum<I: Iterator<Item = Self>>(sizes: I) -> Self {
+        sizes.fold(Self::default(), |a, b| PatchSize {
+            added: a.added + b.added,
+            removed: a.removed + b.removed,
+            places: a.places + b.places,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]

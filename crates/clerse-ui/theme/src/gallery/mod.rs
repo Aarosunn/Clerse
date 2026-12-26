@@ -178,8 +178,8 @@ fn selected_body() -> Div {
                 diff_preview(
                     "gallery-diff",
                     vec![
-                        diff_line(1, "pub timeout: u64,", DiffKind::Removed),
-                        diff_line(1, "/// Seconds before denying.", DiffKind::Added),
+                        diff_line(Some(1), "pub timeout: u64,", DiffKind::Removed),
+                        diff_line(Some(1), "/// Seconds before denying.", DiffKind::Added),
                     ],
                     Some(diff_more("gallery-diff-more", 4, |_, _, _| {}).into_any_element()),
                 )
@@ -381,10 +381,10 @@ fn canvas_page() -> impl IntoElement {
     let diff = diff_stacked(
         "gallery-stack-diff",
         vec![
-            diff_line(13, "    pub enabled: bool,", DiffKind::Context),
-            diff_line(14, "    pub retries: u8,", DiffKind::Removed),
-            diff_line(14, "    /// Seconds before denying.", DiffKind::Added),
-            diff_line(15, "    pub timeout: u64,", DiffKind::Added),
+            diff_line(Some(13), "    pub enabled: bool,", DiffKind::Context),
+            diff_line(Some(14), "    pub retries: u8,", DiffKind::Removed),
+            diff_line(Some(14), "    /// Seconds before denying.", DiffKind::Added),
+            diff_line(Some(15), "    pub timeout: u64,", DiffKind::Added),
         ],
     );
     let changes = sec(
@@ -583,7 +583,8 @@ fn markdown_page() -> impl IntoElement {
             },
         ]),
         Block::Rule,
-        Block::Table {
+        Block::Table(Box::new(Table {
+            align: vec![],
             header: vec![vec![t("Setting")], vec![t("Default")], vec![t("Notes")]],
             rows: vec![
                 vec![
@@ -593,7 +594,7 @@ fn markdown_page() -> impl IntoElement {
                 ],
                 vec![vec![t("on expiry").code()], vec![t("deny")], vec![t("or allow once")]],
             ],
-        },
+        })),
         Block::Heading {
             level: 4,
             inlines: vec![t("Fourth level reads as bold body text")],

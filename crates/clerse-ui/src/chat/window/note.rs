@@ -1,4 +1,6 @@
 use clerse_theme::components::{self as ui, TextShown};
+use std::{collections::HashMap, rc::Rc};
+
 use gpui::{
     AnyElement, AvailableSpace, Context, Entity, IntoElement, MouseButton, Pixels, Point,
     Subscription, Window, div, point, prelude::*, px,
@@ -7,37 +9,50 @@ use gpui::{
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
 use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
-use crate::markdown::{Places, parse};
+use crate::markdown::{Places, parse_with_checkboxes};
 
 pub(super) struct NoteSlot {
     editor: Entity<NoteEditor>,
     agreed: String,
-    shows: Shows,
+    shows: TextShown,
+    rendered: Rendered,
     stays: Option<Line>,
     _sub: Subscription,
-}
-
-enum Shows {
-    Rendered(Rendered),
-    Editor,
 }
 
 #[derive(Default)]
 struct Rendered {
     source: String,
     blocks: ui::Blocks,
+    bytes_of_checkboxes: Vec<usize>,
+    marks_before_a_click: HashMap<usize, String>,
     texts: ui::DrawnTexts,
+    edition: usize,
 }
 
 impl Rendered {
     fn follow(&mut self, source: &str) {
         if self.source != source {
             *self = Rendered {
-                source: source.into(),
-                blocks: parse(source, false).into(),
-                texts: ui::DrawnTexts::default(),
+                edition: self.edition + 1,
+                ..Rendered::default()
             };
+            self.read(source);
         }
+    }
+
+    fn read(&mut self, source: &str) {
+        let (blocks, bytes_of_checkboxes) = parse_with_checkboxes(source);
+        self.source = source.into();
+        self.blocks = blocks.into();
+        self.bytes_of_checkboxes = bytes_of_checkboxes;
+    }
+
+    fn mark_after_a_click(&mut self, byte: usize) -> String {
+        let mark = &self.source[byte..=byte];
+        let opposite = if matches!(mark, "x" | "X") { " " } else { "x" };
+        let before = self.marks_before_a_click.insert(byte, mark.into());
+        before.unwrap_or_else(|| opposite.into())
     }
 
     fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
@@ -53,18 +68,18 @@ struct Line {
 
 impl NoteSlot {
     fn middle_of_line(&self, byte: usize, cx: &gpui::App) -> Option<Pixels> {
-        match &self.shows {
-            Shows::Rendered(r) => r.middle_of_line(byte),
-            Shows::Editor => self.editor.read(cx).middle_of_line(byte),
+        match self.shows {
+            TextShown::Rendered => self.rendered.middle_of_line(byte),
+            TextShown::Source => self.editor.read(cx).middle_of_line(byte),
         }
     }
 
-    fn show(&mut self, to: Shows, cx: &mut gpui::App) {
+    fn show(&mut self, to: TextShown, cx: &mut gpui::App) {
         self.shows = to;
         self.editor.update(cx, |e, _| e.room = Room::default());
     }
 
-    fn turn(&mut self, to: Shows, byte: usize, card_top: Pixels, cx: &mut gpui::App) {
+    fn turn(&mut self, to: TextShown, byte: usize, card_top: Pixels, cx: &mut gpui::App) {
         let middle = self.middle_of_line(byte, cx);
         self.stays = middle.map(|y| Line {
             byte,
@@ -93,7 +108,7 @@ impl ThreadWindow {
             return;
         }
         if shown.is_empty() {
-            s.show(Shows::Rendered(Rendered::default()), cx);
+            s.show(TextShown::Rendered, cx);
         }
         s.agreed = text.into();
         s.editor.update(cx, |e, cx| e.set_text(text, cx));
@@ -130,7 +145,7 @@ impl ThreadWindow {
         cx: &gpui::App,
     ) -> bool {
         (self.note.as_ref())
-            .filter(|s| matches!(s.shows, Shows::Editor))
+            .filter(|s| s.shows == TextShown::Source)
             .is_some_and(|s| s.editor.read(cx).on_screen(window).contains(&p))
     }
 
@@ -160,9 +175,10 @@ impl ThreadWindow {
             NoteSlot {
                 editor,
                 shows: match text.is_empty() {
-                    true => Shows::Editor,
-                    false => Shows::Rendered(Rendered::default()),
+                    true => TextShown::Source,
+                    false => TextShown::Rendered,
                 },
+                rendered: Rendered::default(),
                 agreed: text,
                 stays: None,
                 _sub,
@@ -171,10 +187,7 @@ impl ThreadWindow {
     }
 
     pub(super) fn note_shown(&self) -> Option<TextShown> {
-        Some(match self.note.as_ref()?.shows {
-            Shows::Rendered(_) => TextShown::Rendered,
-            Shows::Editor => TextShown::Source,
-        })
+        Some(self.note.as_ref()?.shows)
     }
 
     pub(crate) fn turn_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -192,7 +205,7 @@ impl ThreadWindow {
         let top = self.scroll.bounds().top();
         if let Some(s) = &mut self.note {
             let caret = s.editor.read(cx).caret();
-            s.turn(Shows::Rendered(Rendered::default()), caret, top, cx);
+            s.turn(TextShown::Rendered, caret, top, cx);
             cx.notify();
         }
     }
@@ -202,13 +215,32 @@ impl ThreadWindow {
         let Some(s) = &mut self.note else {
             return;
         };
-        let Shows::Rendered(r) = &s.shows else {
+        if s.shows == TextShown::Source {
             return;
-        };
+        }
+        let r = &s.rendered;
         let byte = (r.texts.nearest(at)).map_or(0, |p| Places::read(&r.source).byte(p));
-        s.turn(Shows::Editor, byte, top, cx);
+        s.turn(TextShown::Source, byte, top, cx);
         s.editor.update(cx, |e, cx| e.put_caret(byte, cx));
         window.focus(&s.editor.read(cx).focus);
+        cx.notify();
+    }
+
+    pub(crate) fn tick_note(&mut self, nth: usize, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.note else {
+            return;
+        };
+        let (editor, r) = (&s.editor, &mut s.rendered);
+        let is_outdated = r.source != editor.read(cx).text();
+        if is_outdated || s.shows == TextShown::Source {
+            return;
+        }
+        let Some(&at) = r.bytes_of_checkboxes.get(nth) else {
+            return;
+        };
+        let mark = r.mark_after_a_click(at);
+        editor.update(cx, |e, cx| e.replace(at..at + 1, &mark, cx));
+        r.read(editor.read(cx).text());
         cx.notify();
     }
 
@@ -216,11 +248,11 @@ impl ThreadWindow {
         let Some(s) = &mut self.note else {
             return;
         };
-        if s.editor.read(cx).focus.is_focused(window) && !matches!(s.shows, Shows::Editor) {
-            s.show(Shows::Editor, cx);
+        if s.editor.read(cx).focus.is_focused(window) && s.shows == TextShown::Rendered {
+            s.show(TextShown::Source, cx);
         }
-        if let Shows::Rendered(r) = &mut s.shows {
-            r.follow(s.editor.read(cx).text());
+        if s.shows == TextShown::Rendered {
+            s.rendered.follow(s.editor.read(cx).text());
         }
         if let Some(line) = s.stays.take() {
             self.keep_line(&line, window, cx);
@@ -245,7 +277,7 @@ impl ThreadWindow {
         };
         let lower = middle - card.top() - line.under_top;
         let scrolled = lower.max(px(0.));
-        if matches!(s.shows, Shows::Editor) {
+        if s.shows == TextShown::Source {
             let k = scale_of(window);
             s.editor.update(cx, |e, _| {
                 e.room = Room {
@@ -259,12 +291,18 @@ impl ThreadWindow {
 
     fn note_page(&self) -> Option<AnyElement> {
         let s = self.note.as_ref()?;
-        let r = match &s.shows {
-            Shows::Rendered(r) => r,
-            Shows::Editor => return Some(s.editor.clone().into_any_element()),
-        };
+        if s.shows == TextShown::Source {
+            return Some(s.editor.clone().into_any_element());
+        }
+        let r = &s.rendered;
         let (me, texts) = (self.me.clone(), r.texts.clone());
-        let page = ui::note_page(&r.blocks, &r.texts);
+        let note = self.me.clone();
+        let on_tick = Rc::new(move |nth, _: &mut Window, cx: &mut gpui::App| {
+            if let Some(note) = note.as_ref().and_then(gpui::WeakEntity::upgrade) {
+                note.update(cx, |t, cx| t.tick_note(nth, cx));
+            }
+        });
+        let page = ui::note_page(&r.blocks, &r.texts, r.edition, on_tick);
         let page = page.on_mouse_down(MouseButton::Left, move |e, window, cx| {
             if e.click_count == 2
                 && !texts.is_link(e.position)

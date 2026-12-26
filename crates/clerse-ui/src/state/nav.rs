@@ -113,6 +113,7 @@ impl Model {
     }
 
     pub(super) fn disarm(&mut self) {
+        self.writes_when_loaded = None;
         self.coming.leave();
         self.resend = None;
         if self.desc_armed.take().is_some() {

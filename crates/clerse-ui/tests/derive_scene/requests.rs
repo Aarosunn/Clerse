@@ -216,6 +216,7 @@ fn edits(
     clerse_protocol::FilePatch {
         path: path.into(),
         change,
+        cut: None,
         hunks: vec![clerse_protocol::PatchHunk {
             old_start: 1,
             new_start: 1,

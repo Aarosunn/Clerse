@@ -182,7 +182,7 @@ impl<'a> Ctx<'a> {
 
     pub(super) fn pending(&self) -> Vec<Wait<'a>> {
         let folders = folders_asked(&self.live.folder_waits).map(Wait::Folder);
-        let requests = waiting(self.live, self.s).map(Wait::Request);
+        let requests = waiting(&self.live.pending, self.s).map(Wait::Request);
         let mut v: Vec<Wait> = requests.chain(folders).collect();
         v.sort_by_cached_key(|w| {
             let (asked, deadline) = w.times();
@@ -193,7 +193,7 @@ impl<'a> Ctx<'a> {
 
     pub(super) fn exact(&self) -> Option<&'a PermissionRequest> {
         let id = self.s.request.as_ref()?;
-        waiting(self.live, self.s).find(|r| &r.request_id == id)
+        waiting(&self.live.pending, self.s).find(|r| &r.request_id == id)
     }
 
     pub(super) fn request(&self) -> Option<Wait<'a>> {

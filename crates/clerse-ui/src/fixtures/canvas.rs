@@ -79,17 +79,14 @@ pub(super) fn canvas_1() -> Scene {
             WinKind::Diff,
             "settings.rs",
             r(960.0, 624.0, 583.0, 171.0),
-            Body::Unified {
-                path: "crates/clerse-daemon/src/settings.rs".into(),
-                rows: crate::derive::unified(
+            parts::diff(
+                "crates/clerse-daemon/src/settings.rs",
+                crate::derive::unified(
                     "pub struct PermissionSettings {\n    pub enabled: bool,\n}",
                     "pub struct PermissionSettings {\n    pub enabled: bool,\n    /// Seconds before denying.\n    pub timeout: u64,\n}",
-                )
-                .into(),
-                banner: None,
-                new_file: false,
-                hunks: 1,
-            },
+                ),
+                1,
+            ),
         )
     };
 

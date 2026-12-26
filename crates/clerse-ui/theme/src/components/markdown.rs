@@ -2,9 +2,11 @@ use super::md_table::md_table;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, StyledText, Window, div,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText, TextAlign,
+    Window, div,
 };
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -57,6 +59,14 @@ pub struct ListItem {
     pub blocks: Vec<Block>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
     Paragraph(Vec<Inline>),
@@ -75,10 +85,14 @@ pub enum Block {
     },
     Quote(Vec<Block>),
     Rule,
-    Table {
-        header: Vec<Vec<Inline>>,
-        rows: Vec<Vec<Vec<Inline>>>,
-    },
+    Table(Box<Table>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Table {
+    pub align: Vec<Align>,
+    pub header: Vec<Vec<Inline>>,
+    pub rows: Vec<Vec<Vec<Inline>>>,
 }
 
 pub fn text_bytes<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
@@ -98,8 +112,8 @@ pub fn block_text(b: &Block) -> String {
         Block::CodeBlock { text, .. } => text.clone(),
         Block::Quote(inner) => first(inner),
         Block::Rule => String::new(),
-        Block::Table { header, .. } => {
-            let cells: Vec<String> = header.iter().map(|c| words(c)).collect();
+        Block::Table(t) => {
+            let cells: Vec<String> = t.header.iter().map(|c| words(c)).collect();
             cells.join(" ")
         }
     }
@@ -116,9 +130,9 @@ pub fn block_bytes(b: &Block) -> usize {
         Block::CodeBlock { text, .. } => text.len(),
         Block::Quote(inner) => text_bytes(inner),
         Block::Rule => 0,
-        Block::Table { header, rows } => {
+        Block::Table(t) => {
             let cells = |r: &Vec<Vec<Inline>>| r.iter().map(|c| inlines_bytes(c)).sum::<usize>();
-            cells(header) + rows.iter().map(cells).sum::<usize>()
+            cells(&t.header) + t.rows.iter().map(cells).sum::<usize>()
         }
     }
 }
@@ -175,7 +189,50 @@ pub const NOTE_LINE: f32 = 1.6;
 pub const NOTE_PAD: (f32, f32) = (16., 14.);
 pub const NOTE_HINT: &str = "Write a note";
 
-pub fn note_page(blocks: &Blocks, texts: &DrawnTexts) -> Div {
+struct NoteParts {
+    texts: DrawnTexts,
+    checkboxes: Cell<usize>,
+    edition: usize,
+    on_tick: ItemHandler,
+}
+
+const LEAST_TARGET: Pixels = gpui::px(16.);
+
+impl NoteParts {
+    fn checkbox(&self, drawn: Div, row_height: f32) -> Div {
+        let nth = self.checkboxes.get();
+        self.checkboxes.set(nth + 1);
+        let on = self.on_tick.clone();
+        let target = div()
+            .id(SharedString::from(format!(
+                "md-checkbox-{}-{nth}",
+                self.edition
+            )))
+            .flex_none()
+            .size(LEAST_TARGET)
+            .min_w_full()
+            .min_h_full()
+            .max_w(u(row_height))
+            .max_h(u(row_height))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |e, _, cx| {
+                if e.click_count == 2 {
+                    cx.stop_propagation();
+                }
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                on(nth, window, cx);
+            });
+        let around = (div().absolute().inset_0().flex())
+            .items_center()
+            .justify_center()
+            .child(target);
+        div().relative().flex_none().child(drawn).child(around)
+    }
+}
+
+pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, edition: usize, on_tick: ItemHandler) -> Div {
     let (x, y) = NOTE_PAD;
     let page = (div().flex_grow().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
     if blocks.is_empty() {
@@ -184,18 +241,37 @@ pub fn note_page(blocks: &Blocks, texts: &DrawnTexts) -> Div {
     }
     let mut words = markdown_shared(blocks.clone(), TYPE_BODY).line(NOTE_LINE);
     words.cx.measures = &NOTE;
-    words.texts = Some(texts.clone());
+    words.note = Some(NoteParts {
+        texts: texts.clone(),
+        checkboxes: Cell::new(0),
+        edition,
+        on_tick,
+    });
     page.child(words)
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 struct Ctx<'a> {
     size: f32,
     color: u32,
     line: f32,
     growing: bool,
     measures: &'static Measures,
-    texts: Option<&'a DrawnTexts>,
+    note: Option<&'a NoteParts>,
+}
+
+impl Ctx<'static> {
+    fn look(self) -> impl PartialEq {
+        let Ctx {
+            size,
+            color,
+            line,
+            growing,
+            measures,
+            note: _,
+        } = self;
+        (size, color, line, growing, measures)
+    }
 }
 
 impl Ctx<'_> {
@@ -221,7 +297,7 @@ pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 pub struct Markdown {
     blocks: Blocks,
     cx: Ctx<'static>,
-    texts: Option<DrawnTexts>,
+    note: Option<NoteParts>,
     fade: Option<Fade>,
     id: ElementId,
     span: Option<BlockSpan>,
@@ -245,7 +321,7 @@ struct BlockShows {
 
 impl PartialEq for BlockShows {
     fn eq(&self, other: &Self) -> bool {
-        (self.i, self.cx, &self.path) == (other.i, other.cx, &other.path)
+        (self.i, self.cx.look(), &self.path) == (other.i, other.cx.look(), &other.path)
             && same_block(&self.blocks[self.i], &other.blocks[self.i])
     }
 }
@@ -263,9 +339,9 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
             line: PROSE_LINE,
             growing: false,
             measures: &REPLY,
-            texts: None,
+            note: None,
         },
-        texts: None,
+        note: None,
         fade: None,
         id: "md".into(),
         span: None,
@@ -341,11 +417,11 @@ impl RenderOnce for Markdown {
         };
         let cx = Ctx {
             growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
-            texts: self.texts.as_ref(),
+            note: self.note.as_ref(),
             ..self.cx
         };
-        if let Some(texts) = &self.texts {
-            texts.clear();
+        if let Some(note) = &self.note {
+            note.texts.clear();
         }
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
@@ -478,7 +554,7 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .line(cx.line)
         .flush()
         .inlines(inlines)
-        .noted(cx.texts.map(DrawnTexts::next))
+        .noted(cx.note.map(|note| note.texts.next()))
 }
 
 fn block(
@@ -565,10 +641,10 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .pt(u(cx.size * 0.3))
             .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
             .into_any_element(),
-        Block::Table { header, rows } => {
+        Block::Table(t) => {
             let id = SharedString::from(format!("table{path}"));
             let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
-            md_table(id, header, rows, cx.size, cx.growing, prose).into_any_element()
+            md_table(id, t, cx.size, cx.growing, prose).into_any_element()
         }
     }
 }
@@ -607,7 +683,16 @@ fn list(
                     .justify_end()
             };
             let mark = match (it.task, ordered) {
-                (Some(done), _) => mark().child(task_box(done, cx.size * cx.measures.checkbox)),
+                (Some(done), _) => {
+                    let drawn = task_box(done, cx.size * cx.measures.checkbox);
+                    mark().child(match cx.note {
+                        Some(note) => {
+                            let row_height = lh + cx.size * cx.measures.item_gap;
+                            note.checkbox(drawn, row_height).into_any_element()
+                        }
+                        None => drawn.into_any_element(),
+                    })
+                }
                 (None, true) => mark()
                     .text_size(u(cx.size))
                     .text_color(color(TEXT_SECONDARY))
@@ -665,8 +750,9 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
             .child(SharedString::from(l.to_string()))
     });
     let code = StyledText::new(text.trim_end_matches('\n').to_string());
-    if let Some(texts) = cx.texts {
-        texts.next().fill(code.layout(), vec![], vec![]);
+    if let Some(note) = cx.note {
+        let slot = note.texts.next();
+        slot.fill(code.layout(), TextAlign::Left, vec![], vec![]);
     }
     let body = mono(cx.size * cx.measures.code, TEXT_PROSE)
         .line_height(gpui::relative(cx.measures.code_line))

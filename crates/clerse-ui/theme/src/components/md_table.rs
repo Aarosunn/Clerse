@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
-    div,
+    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    TextAlign, Window, div,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -66,18 +66,23 @@ struct Cell {
 pub(super) struct MdTable {
     id: SharedString,
     size: f32,
+    align: Vec<Align>,
     rows: Vec<Vec<Cell>>,
     growing: bool,
 }
 
 pub(super) fn md_table(
     id: SharedString,
-    header: &[Vec<Inline>],
-    rows: &[Vec<Vec<Inline>>],
+    table: &Table,
     body_size: f32,
     growing: bool,
     prose: impl Fn(&[Inline], f32) -> Prose,
 ) -> MdTable {
+    let Table {
+        align,
+        header,
+        rows,
+    } = table;
     let size = body_size * TEXT_SIZE;
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let columns = columns.max(header.len());
@@ -100,6 +105,7 @@ pub(super) fn md_table(
     MdTable {
         id,
         size,
+        align: align.clone(),
         rows: std::iter::once(row(header, true))
             .chain(rows.iter().map(|r| row(r, false)))
             .collect(),
@@ -139,6 +145,11 @@ impl RenderOnce for MdTable {
                     .min_w(em(at.least + 2. * PAD_X))
                     .px(em(PAD_X))
                     .py(em(PAD_Y))
+                    .text_align(match self.align.get(c) {
+                        None | Some(Align::Left) => TextAlign::Left,
+                        Some(Align::Center) => TextAlign::Center,
+                        Some(Align::Right) => TextAlign::Right,
+                    })
                     .child(cell.prose);
                 el.style().flex_grow = Some(at.grow);
                 el

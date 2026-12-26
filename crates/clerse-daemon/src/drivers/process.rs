@@ -214,6 +214,16 @@ impl Proc {
     }
 }
 
+pub(crate) fn runs_since(pid: u32, started: u64) -> bool {
+    let (pid, started) = (pid as i32, Some(started));
+    Proc { pid, started }.runs()
+}
+
+pub(crate) fn pid_namespace() -> Option<String> {
+    let name = std::fs::read_link("/proc/self/ns/pid").ok()?;
+    name.into_os_string().into_string().ok()
+}
+
 fn known_procs(
     root: Option<Proc>,
     seen: &[Proc],

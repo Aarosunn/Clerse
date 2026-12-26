@@ -7,6 +7,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0002_deny_notes.sql"),
     include_str!("../../../migrations/0003_tool_outputs.sql"),
     include_str!("../../../migrations/0004_saved_prompts.sql"),
+    include_str!("../../../migrations/0005_whole_edits.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;

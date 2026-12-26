@@ -5,7 +5,7 @@ use std::sync::Arc;
 struct Output {
     node: NodeId,
     call: String,
-    text: Option<Arc<str>>,
+    whole: Option<Arc<ToolOutput>>,
 }
 
 #[derive(Default)]
@@ -13,7 +13,7 @@ pub(super) struct Outputs(Vec<Output>);
 
 impl Outputs {
     pub(super) fn forget_asked(&mut self) {
-        self.0.retain(|o| o.text.is_some());
+        self.0.retain(|o| o.whole.is_some());
     }
 
     fn at(&self, node: NodeId, call: &str) -> Option<usize> {
@@ -22,14 +22,14 @@ impl Outputs {
 }
 
 impl Model {
-    pub fn whole_output(&self, node: NodeId, call: &str) -> Option<&Arc<str>> {
-        self.outputs.0[self.outputs.at(node, call)?].text.as_ref()
+    pub fn whole_output(&self, node: NodeId, call: &str) -> Option<&Arc<ToolOutput>> {
+        self.outputs.0[self.outputs.at(node, call)?].whole.as_ref()
     }
 
     pub fn outputs_shown(&mut self, cards: &[ViewId]) -> Vec<Call> {
         let views = self.views.iter().filter(|v| cards.contains(&v.id));
         let shown: Vec<(NodeId, String)> = views
-            .filter_map(|v| crate::viewer::cut_output(self, v))
+            .flat_map(|v| crate::viewer::cut_outputs(self, v))
             .collect();
         (self.outputs.0).retain(|o| shown.iter().any(|(n, c)| (*n, c) == (o.node, &o.call)));
         let mut calls = vec![];
@@ -39,8 +39,8 @@ impl Model {
                     node_id: node,
                     tool_use_id: call.clone(),
                 });
-                let text = None;
-                self.outputs.0.push(Output { node, call, text });
+                let whole = None;
+                self.outputs.0.push(Output { node, call, whole });
             }
         }
         calls
@@ -48,7 +48,7 @@ impl Model {
 
     pub(super) fn output_answered(&mut self, node: NodeId, call: &str, output: ToolOutput) {
         if let Some(at) = self.outputs.at(node, call) {
-            self.outputs.0[at].text = Some(output.text.into());
+            self.outputs.0[at].whole = Some(output.into());
         }
     }
 }

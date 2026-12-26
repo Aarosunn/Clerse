@@ -26,5 +26,6 @@ libc = "0.2"
 
 [dev-dependencies]
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+rustix = { version = "1", features = ["fs"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

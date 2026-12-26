@@ -1,5 +1,13 @@
 use super::*;
 use clerse_protocol::{EndReason, ItemState, NodeContent, NodeStatus, Role, TurnUsage};
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
+
+const DAY_MS: i64 = 86_400_000;
+
+fn at(ms: i64, zone: TimeZone) -> Zoned {
+    Timestamp::from_millisecond(ms).unwrap().to_zoned(zone)
+}
 
 fn open_store() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
@@ -60,18 +68,25 @@ fn insert_turn(store: &Store, project_id: ProjectId, spec: TurnSpec<'_>) -> i64 
 
 #[test]
 fn civil_date_handles_epoch_leap_days_and_year_rollover() {
-    assert_eq!(format_epoch_day(0), "1970-01-01");
-    assert_eq!(format_epoch_day(11_016), "2000-02-29");
-    assert_eq!(format_epoch_day(19_782), "2024-02-29");
-    assert_eq!(format_epoch_day(19_783), "2024-03-01");
-    assert_eq!(format_epoch_day(20_795), "2026-12-08");
+    let (_dir, store) = open_store();
+    for (days, date) in [
+        (0, "1970-01-01"),
+        (11_016, "2000-02-29"),
+        (19_782, "2024-02-29"),
+        (19_783, "2024-03-01"),
+        (20_795, "2026-12-08"),
+    ] {
+        let now = at(days * DAY_MS, TimeZone::UTC);
+        let report = store.cost_report(1, &now).unwrap();
+        assert_eq!(report.days[0].day, date);
+    }
 }
 
 #[test]
 fn empty_store_returns_zeroed_day_buckets_and_no_tokens() {
     let (_dir, store) = open_store();
     let now = 20_795 * DAY_MS + 15 * 3_600_000;
-    let r = store.cost_report(30, 0, now).unwrap();
+    let r = store.cost_report(30, &at(now, TimeZone::UTC)).unwrap();
     assert_eq!(r.total_usd, 0.0);
     assert_eq!(r.days.len(), 30);
     assert_eq!(r.days[0].day, "2026-11-09");
@@ -120,7 +135,7 @@ fn turns_whose_cost_is_unknown_are_counted_and_never_priced() {
     };
     odd(NodeStatus::Error, Some(EndReason::SpawnFailed));
     odd(NodeStatus::Streaming, None);
-    let r = store.cost_report(1, 0, now).unwrap();
+    let r = store.cost_report(1, &at(now, TimeZone::UTC)).unwrap();
     assert_eq!((r.turns_without_cost, r.total_usd), (2, 1.0));
 }
 
@@ -167,7 +182,7 @@ fn turns_without_a_price_bring_their_tokens() {
     };
     insert_aside_with_cost(&store, both, aside);
 
-    let r = store.cost_report(1, 0, now).unwrap();
+    let r = store.cost_report(1, &at(now, TimeZone::UTC)).unwrap();
     assert_eq!((r.total_usd, r.turns_without_cost), (0.5, 3));
     let t = r.tokens.unwrap();
     assert_eq!(
@@ -298,7 +313,9 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
         },
     );
 
-    let r = store.cost_report(3, -300, now).unwrap();
+    let r = store
+        .cost_report(3, &at(now, TimeZone::fixed(Offset::constant(-5))))
+        .unwrap();
     assert!((r.total_usd - 7.0).abs() < 1e-9, "total: {}", r.total_usd);
     assert_eq!(r.days.len(), 3);
     assert_eq!(r.days[0].day, "2026-12-05");
@@ -363,7 +380,7 @@ fn turns_without_any_usage_return_none_tokens_everywhere() {
             created_at: now - 1_000,
         },
     );
-    let r = store.cost_report(7, 0, now).unwrap();
+    let r = store.cost_report(7, &at(now, TimeZone::UTC)).unwrap();
     assert!((r.total_usd - 4.25).abs() < 1e-9);
     assert!(r.tokens.is_none());
     assert_eq!(r.by_canvas[0].tokens, None);
@@ -402,6 +419,59 @@ fn insert_aside_with_cost(store: &Store, project_id: ProjectId, spec: AsideSpec<
         )
         .unwrap();
     a.id
+}
+
+#[test]
+fn a_day_of_the_cost_report_is_as_long_as_its_clock_makes_it() {
+    let changes = [
+        (
+            "2025-03-10T12:00[America/New_York]",
+            [
+                ("2025-03-08", "2025-03-08T23:59:59-05:00"),
+                ("2025-03-09", "2025-03-09T00:00:00-05:00"),
+                ("2025-03-10", "2025-03-10T00:00:00-04:00"),
+            ],
+        ),
+        (
+            "2025-11-03T12:00[America/New_York]",
+            [
+                ("2025-11-01", "2025-11-01T00:00:00-04:00"),
+                ("2025-11-02", "2025-11-02T00:00:00-04:00"),
+                ("2025-11-03", "2025-11-03T00:00:00-05:00"),
+            ],
+        ),
+        (
+            "2025-09-08T12:00[America/Santiago]",
+            [
+                ("2025-09-06", "2025-09-06T23:59:59-04:00"),
+                ("2025-09-07", "2025-09-07T01:00:00-03:00"),
+                ("2025-09-08", "2025-09-08T00:00:00-03:00"),
+            ],
+        ),
+    ];
+    for (now, turns) in changes {
+        let (_dir, store) = open_store();
+        let project_id = store.add_project("/p", "p").unwrap().id;
+        for (usd, (_, sent)) in [1.0, 2.0, 4.0].into_iter().zip(turns) {
+            let turn = TurnSpec {
+                parent: None,
+                prompt: "hi",
+                title: None,
+                cost_usd: Some(usd),
+                session_cost_usd: None,
+                model: None,
+                usage: None,
+                created_at: sent.parse::<Timestamp>().unwrap().as_millisecond(),
+            };
+            insert_turn(&store, project_id, turn);
+        }
+        let report = store.cost_report(3, &now.parse().unwrap()).unwrap();
+        let days: Vec<_> = (report.days.iter())
+            .map(|d| (d.day.as_str(), d.usd))
+            .collect();
+        let [a, b, c] = turns.map(|(day, _)| day);
+        assert_eq!(days, [(a, 1.0), (b, 2.0), (c, 4.0)], "{now}");
+    }
 }
 
 #[test]
@@ -509,7 +579,7 @@ fn cost_report_includes_btw_asides_in_every_total() {
         },
     );
 
-    let r = store.cost_report(2, 0, now).unwrap();
+    let r = store.cost_report(2, &at(now, TimeZone::UTC)).unwrap();
     assert!((r.total_usd - 2.5).abs() < 1e-9, "total: {}", r.total_usd);
     assert!((r.days[0].usd - 1.0).abs() < 1e-9);
     assert!((r.days[1].usd - 1.5).abs() < 1e-9);
@@ -623,7 +693,7 @@ fn cost_report_merges_resent_root_chain_into_one_section() {
         },
     );
 
-    let r = store.cost_report(7, 0, now).unwrap();
+    let r = store.cost_report(7, &at(now, TimeZone::UTC)).unwrap();
     assert!((r.total_usd - 3.75).abs() < 1e-9);
     assert_eq!(
         r.by_chat.len(),
@@ -694,7 +764,7 @@ fn internal_aside_cost_is_counted_and_hidden_from_aside_history() {
     assert!(store.get_aside(internal_id).unwrap().is_none());
     assert!(!store.soft_delete_aside(internal_id).unwrap());
 
-    let r = store.cost_report(7, 0, super::super::now_ms()).unwrap();
+    let r = store.cost_report(7, &Zoned::now()).unwrap();
     assert!((r.total_usd - 0.65).abs() < 1e-9, "{r:?}");
     assert_eq!(r.by_chat.len(), 1);
     assert_eq!(r.by_chat[0].root_node, u.id);
@@ -727,4 +797,137 @@ fn the_read_of_a_cost_report_holds_up_no_save() {
             "the report reads the store as it was when it began"
         );
     });
+}
+
+#[test]
+fn a_branch_at_the_first_message_counts_to_its_chat_until_a_clear_cuts_it_loose() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let turn = |text: &str, cost_usd, of: NodeContent| {
+        let asked = NodeContent {
+            text: text.into(),
+            ..of
+        };
+        let head = store
+            .insert_node(p, None, Role::User, NodeStatus::Done, asked)
+            .unwrap()
+            .id;
+        let answer = NodeContent {
+            cost_usd: Some(cost_usd),
+            ..Default::default()
+        };
+        store
+            .insert_node(p, Some(head), Role::Assistant, NodeStatus::Done, answer)
+            .unwrap();
+        head
+    };
+    let beside = |message| NodeContent {
+        branch_head: true,
+        branch_of: Some(message),
+        ..Default::default()
+    };
+    let chat = turn("chat", 1.0, NodeContent::default());
+    let branch = turn("branch", 2.0, beside(chat));
+    let again = NodeContent {
+        resend_of: Some(branch),
+        ..beside(chat)
+    };
+    turn("branch again", 4.0, again);
+    turn("branch of the branch", 8.0, beside(branch));
+
+    let report = || {
+        let r = store.cost_report(1, &Zoned::now()).unwrap();
+        let chats: Vec<_> = (r.by_chat.into_iter())
+            .map(|c| (c.root_node, c.name, c.branches, c.usd))
+            .collect();
+        let canvas = &r.by_canvas[0];
+        (chats, canvas.chats, canvas.branches, canvas.usd)
+    };
+    assert_eq!(report(), (vec![(chat, "chat".into(), 2, 15.0)], 1, 2, 15.0));
+    store.clear_window(chat, 1, "", &[], &[branch], 0).unwrap();
+    let chats = vec![
+        (branch, "branch".into(), 1, 14.0),
+        (chat, "chat".into(), 0, 1.0),
+    ];
+    assert_eq!(report(), (chats, 2, 1, 15.0));
+}
+
+#[test]
+fn a_branch_whose_message_was_purged_keeps_its_cost() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let node = |parent, role, content| {
+        (store.insert_node(p, parent, role, NodeStatus::Done, content))
+            .unwrap()
+            .id
+    };
+    let chat = node(None, Role::User, NodeContent::default());
+    let made = NodeContent {
+        branch_head: true,
+        branch_of: Some(chat),
+        ..Default::default()
+    };
+    let branch = node(None, Role::User, made);
+    let answer = NodeContent {
+        cost_usd: Some(2.0),
+        ..Default::default()
+    };
+    node(Some(branch), Role::Assistant, answer);
+    assert!(store.soft_delete_node(chat).unwrap());
+    store.purge_deleted(i64::MAX).unwrap();
+
+    let r = store.cost_report(1, &Zoned::now()).unwrap();
+    assert_eq!((r.by_chat.len(), r.by_chat[0].root_node), (1, branch));
+    assert_eq!((r.by_chat[0].usd, r.by_canvas[0].usd), (2.0, 2.0));
+}
+
+#[test]
+fn the_cost_report_and_a_node_go_the_same_way_toward_the_chat() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let node = |parent, content| {
+        store
+            .insert_node(p, parent, Role::User, NodeStatus::Done, content)
+            .unwrap()
+    };
+    let plain = NodeContent::default;
+    let retry = |of| NodeContent {
+        resend_of: Some(of),
+        ..plain()
+    };
+    let branch = |of| NodeContent {
+        branch_head: true,
+        branch_of: Some(of),
+        ..plain()
+    };
+    let chat = node(None, plain()).id;
+    let reply = node(Some(chat), plain()).id;
+    let beside = node(None, branch(chat)).id;
+    let detached = NodeContent {
+        detached_from: Some(chat),
+        ..branch(chat)
+    };
+    let no_head = NodeContent {
+        branch_head: false,
+        ..branch(chat)
+    };
+    let again = NodeContent {
+        resend_of: Some(beside),
+        ..branch(chat)
+    };
+    let sql = format!("SELECT {TOWARD_CHAT} FROM nodes n WHERE id = ?1");
+    for (what, n, up) in [
+        ("message", node(None, plain()), None),
+        ("reply", node(Some(chat), plain()), Some(chat)),
+        ("retry", node(None, retry(chat)), Some(chat)),
+        ("retry below", node(Some(chat), retry(reply)), Some(chat)),
+        ("branch", node(None, branch(chat)), Some(chat)),
+        ("branch below", node(Some(reply), branch(chat)), Some(reply)),
+        ("retry of a branch", node(None, again), Some(beside)),
+        ("detached branch", node(None, detached), None),
+        ("no branch head", node(None, no_head), None),
+    ] {
+        let in_sql: Option<i64> = (store.db()).query_row(&sql, [n.id], |r| r.get(0)).unwrap();
+        assert_eq!((in_sql, n.toward_chat()), (up, up), "{what}");
+    }
 }

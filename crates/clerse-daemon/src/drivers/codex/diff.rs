@@ -1,11 +1,17 @@
 use super::wire::{ChangeKind, FileChange, Shown};
-use crate::drivers::rpc::event::{AskedPatch, MAX_PATCH_BYTES};
-use clerse_protocol::{self as protocol, FilePatch, PatchHunk};
+use crate::drivers::rpc::event::AskedPatch;
+use clerse_protocol::{self as protocol, FilePatch, PatchCut, PatchHunk};
 
 pub(super) fn file_patches(changes: &[FileChange]) -> Vec<FilePatch> {
-    (patches_within(MAX_PATCH_BYTES, changes).into_iter())
-        .map(file_patch)
-        .collect()
+    let patch = |change: &FileChange| {
+        let asked = asked_patch(change);
+        let unread = asked.hunks.is_none() && !matches!(change.diff, Shown::Absent);
+        FilePatch {
+            cut: unread.then_some(PatchCut::Unreadable),
+            ..file_patch(asked)
+        }
+    };
+    changes.iter().map(patch).collect()
 }
 
 pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
@@ -18,31 +24,20 @@ pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
             ChangeKind::Unknown => protocol::FileChange::Unknown,
         },
         hunks: patch.hunks.unwrap_or_default(),
+        cut: None,
     }
 }
 
 pub(super) fn asked_patches(changes: &[FileChange]) -> Vec<AskedPatch> {
-    patches_within(usize::MAX, changes)
+    changes.iter().map(asked_patch).collect()
 }
 
-fn patches_within(mut left: usize, changes: &[FileChange]) -> Vec<AskedPatch> {
-    (changes.iter())
-        .map(|change| {
-            let size = match &change.diff {
-                Shown::Is(diff) => diff.len(),
-                Shown::Absent | Shown::Unreadable => 0,
-            };
-            let fits = size <= left;
-            if fits {
-                left -= size;
-            }
-            AskedPatch {
-                path: change.path.clone(),
-                kind: change.kind.clone(),
-                hunks: fits.then(|| hunks(change)).flatten(),
-            }
-        })
-        .collect()
+fn asked_patch(change: &FileChange) -> AskedPatch {
+    AskedPatch {
+        path: change.path.clone(),
+        kind: change.kind.clone(),
+        hunks: hunks(change),
+    }
 }
 
 fn hunks(change: &FileChange) -> Option<Vec<PatchHunk>> {
@@ -125,6 +120,7 @@ fn header(line: &str) -> Option<(Range, Range)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execution::first_part::{MAX_SENT_BYTES, first_part};
 
     fn change(kind: ChangeKind, diff: &str) -> FileChange {
         FileChange {
@@ -193,11 +189,24 @@ mod tests {
 
     #[test]
     fn a_large_file_does_not_hide_the_small_ones() {
-        let big = change(ChangeKind::Add, &"x".repeat(MAX_PATCH_BYTES + 1));
+        let big = change(ChangeKind::Add, &"x".repeat(MAX_SENT_BYTES + 1));
         let small = change(UPDATE, "@@ -1 +1 @@\n-a\n+b\n");
-        let patches = file_patches(&[big, small]);
+        let edit = first_part(file_patches(&[big, small]));
+        let patches = edit.sent;
         assert_eq!(patches[0].hunks, []);
         assert_eq!(patches[0].change, protocol::FileChange::Added);
         assert_eq!(patches[1].hunks.len(), 1);
+        assert_eq!(patches[1].cut, None);
+        let line = &edit.whole.unwrap()[0].hunks[0].lines[0];
+        assert_eq!(line.len(), "+".len() + MAX_SENT_BYTES + 1);
+    }
+
+    #[test]
+    fn an_unread_diff_says_so_and_an_absent_one_says_nothing() {
+        let odd = change(UPDATE, "text");
+        let mut none = change(UPDATE, "");
+        none.diff = Shown::Absent;
+        let cuts: Vec<_> = file_patches(&[odd, none]).iter().map(|p| p.cut).collect();
+        assert_eq!(cuts, [Some(PatchCut::Unreadable), None]);
     }
 }

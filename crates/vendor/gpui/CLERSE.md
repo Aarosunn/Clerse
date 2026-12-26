@@ -25,6 +25,9 @@ Input and text:
   asked for). Drop with a release that ellipsizes in flex rows.
   The line it was measured with is used again if that is the whole one, else a kept part shaped it twice.
   The width is that of the box before it is rounded to pixels, so a label that just fits is not cut when a zoom rests.
+- `src/text_system/line.rs`: backgrounds, underlines and strikes stand under the words in centred and right-aligned text
+  too, in each of its rows. 0.2.2 ends a background where it would in left-aligned text, and begins all three at the left
+  edge after a wrap.
 - `src/marks.rs` (new), `src/elements/div.rs`, `src/window.rs`: `debug_selector` names elements in every
   build once `on_marks` has set a listener, which gets each drawn frame's names, boxes and opacities (0.2.2 keeps
   them in test builds only). `CLERSE_UI_MAP` uses it so scripts find buttons by name. Without a

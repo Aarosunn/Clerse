@@ -1,38 +1,66 @@
+use super::format::grouped;
 use super::*;
+use crate::canvas::scene::Hunks;
+use clerse_protocol::{FilePatch, PatchCut, PatchHunk, PatchSize, ToolOutput};
 
-pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
-    let rows = |s: &str, kind| {
-        s.lines()
-            .enumerate()
-            .map(|(i, l)| DiffLine {
-                new_number: None,
-                number: i as u32 + 1,
-                text: l.to_string(),
-                kind,
-            })
-            .collect::<Vec<_>>()
-    };
-    let mut v = rows(old, DiffKind::Removed);
-    v.extend(rows(new, DiffKind::Added));
-    v
+fn unnumbered(text: &str, kind: DiffKind) -> impl Iterator<Item = DiffLine> {
+    text.lines().map(move |l| DiffLine {
+        number: None,
+        new_number: None,
+        text: l.to_string(),
+        kind,
+    })
 }
 
-pub(super) fn patch_rows(
-    patch: &[clerse_protocol::PatchHunk],
-    next: &mut Option<u32>,
-) -> Vec<DiffLine> {
+pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
+    unnumbered(old, DiffKind::Removed)
+        .chain(unnumbered(new, DiffKind::Added))
+        .collect()
+}
+
+fn whole_file(text: &str) -> Vec<DiffLine> {
+    let mut rows: Vec<_> = unnumbered(text, DiffKind::Added).collect();
+    for (row, n) in rows.iter_mut().zip(1..) {
+        row.number = Some(n);
+    }
+    rows
+}
+
+pub(super) fn patch_rows(patch: &[PatchHunk], next: &mut Option<u32>) -> Vec<DiffLine> {
     let mut rows = vec![];
+    add_patch(patch, next, &mut rows, &mut vec![]);
+    rows
+}
+
+fn gap(says: &str) -> DiffLine {
+    DiffLine {
+        number: None,
+        new_number: None,
+        text: format!("\u{22ef} {says}"),
+        kind: DiffKind::Gap,
+    }
+}
+
+fn add_place(lines: Vec<DiffLine>, rows: &mut Vec<DiffLine>, places: &mut Vec<usize>) {
+    if !lines.is_empty() {
+        places.push(rows.len());
+        rows.extend(lines);
+    }
+}
+
+fn add_patch(
+    patch: &[PatchHunk],
+    next: &mut Option<u32>,
+    rows: &mut Vec<DiffLine>,
+    places: &mut Vec<usize>,
+) {
     for (i, h) in patch.iter().enumerate() {
-        let gap = next.map_or(0, |n| h.old_start.saturating_sub(n));
-        if gap > 0 {
-            let s = if gap > 1 { "s" } else { "" };
-            rows.push(DiffLine {
-                number: 0,
-                new_number: None,
-                text: format!("\u{22ef} {gap} unchanged line{s}"),
-                kind: DiffKind::Gap,
-            });
+        let unchanged = next.map_or(0, |n| h.old_start.saturating_sub(n));
+        if unchanged > 0 {
+            let s = if unchanged > 1 { "s" } else { "" };
+            rows.push(gap(&format!("{unchanged} unchanged line{s}")));
         }
+        let mut lines = Vec::with_capacity(h.lines.len());
         let (mut old, mut new) = (h.old_start, h.new_start);
         for line in &h.lines {
             let mut chars = line.chars();
@@ -46,39 +74,85 @@ pub(super) fn patch_rows(
             };
             old += u32::from(kind != DiffKind::Added);
             new += u32::from(kind != DiffKind::Removed);
-            rows.push(DiffLine {
-                number,
+            lines.push(DiffLine {
+                number: Some(number),
                 new_number,
                 text,
                 kind,
             });
         }
+        add_place(lines, rows, places);
         *next = Some(if i + 1 < patch.len() { old } else { new });
     }
-    rows
 }
 
-fn diff_body(edits: &[&ToolCall]) -> Body {
+fn rest(f: &FilePatch) -> Option<DiffLine> {
+    let (size, kept) = match f.cut? {
+        PatchCut::FirstPart { size, kept } => (size, kept),
+        PatchCut::Unreadable => return Some(gap("the change of this file could not be read")),
+    };
+    let lines = f.hunks.iter().flat_map(|h| &h.lines);
+    let shown = lines.filter(|l| l.starts_with(['+', '-'])).count();
+    let more = (size.added + size.removed).saturating_sub(shown);
+    let (s, were) = if more == 1 {
+        ("", "was")
+    } else {
+        ("s", "were")
+    };
+    let lost = if kept {
+        String::new()
+    } else {
+        format!(" {were} not kept")
+    };
+    let says = format!("{} more changed line{s}{lost}", grouped(more));
+    (more > 0).then(|| gap(&says))
+}
+
+fn diff_body<'a>(
+    edits: &[&'a ToolCall],
+    whole: impl Fn(&ToolCall) -> Option<&'a ToolOutput>,
+) -> Body {
     let first = edits[0];
     let mut next = Some(1);
-    let rows = |t: &&ToolCall| {
+    let (mut rows, mut places) = (vec![], vec![]);
+    for t in edits {
         if patched(t) == 0 {
             next = None;
             let (old, new) = edit_strings(t);
-            return unified(&old, &new);
+            let lines = match writes_whole_file(t) {
+                true => whole_file(&new),
+                false => unified(&old, &new),
+            };
+            add_place(lines, &mut rows, &mut places);
+            continue;
         }
-        let mut rows = vec![];
-        for f in &t.files {
-            if t.files.len() > 1 {
+        let whole = whole(t).filter(|w| !w.files.is_empty());
+        let files = whole.map_or(&t.files, |w| &w.files);
+        for f in files {
+            if files.len() > 1 {
                 next = Some(1);
             }
-            rows.extend(patch_rows(&f.hunks, &mut next));
+            add_patch(&f.hunks, &mut next, &mut rows, &mut places);
+            if let Some(rest) = rest(f) {
+                rows.push(rest);
+                next = None;
+            }
         }
-        rows
-    };
-    let hunks = |t: &&ToolCall| match patched(t) {
+    }
+    let count = |t: &&ToolCall| match patched(t) {
         0 => (t.input.get("edits").and_then(Value::as_array)).map_or(1, |e| e.len().max(1)),
         n => n,
+    };
+    let count = edits.iter().map(count).sum();
+    let (added, removed) = counts_of(edits);
+    let rest_is_coming =
+        |t: &&ToolCall| size_of_big(t).is_some_and(|(_, kept)| kept) && whole(t).is_none();
+    let is_big = |t: &&ToolCall| size_of_big(t).is_some();
+    let is_whole = !edits.iter().any(rest_is_coming);
+    let hunks = if is_whole && edits.iter().any(is_big) && !places.is_empty() {
+        Hunks::Jumps(places.into())
+    } else {
+        Hunks::Count(count)
     };
     let banner = if rejected(first) {
         Some(DiffBanner {
@@ -93,32 +167,43 @@ fn diff_body(edits: &[&ToolCall]) -> Body {
             ),
             failed: true,
         })
+    } else if (edits.iter()).any(|t| patched(t) == 0 && t.files.iter().any(is_unread)) {
+        let asked = match rows.is_empty() {
+            true => "",
+            false => " This is what was asked for.",
+        };
+        Some(DiffBanner {
+            text: format!("This change could not be read.{asked}"),
+            failed: false,
+        })
     } else {
         None
     };
     Body::Unified {
         path: edit_path(first),
-        rows: edits.iter().flat_map(rows).collect(),
+        rows: rows.into(),
+        added,
+        removed,
         new_file: patched(first) == 0 && writes_whole_file(first),
-        hunks: edits.iter().map(hunks).sum(),
+        hunks,
         banner,
     }
 }
 
-pub(crate) fn attachment_window(
+pub(crate) fn attachment_window<'a>(
     id: WinId,
-    uses: &[&ToolCall],
-    whole: Option<&str>,
+    uses: &[&'a ToolCall],
+    whole: impl Fn(&ToolCall) -> Option<&'a ToolOutput>,
     rect: Rect,
 ) -> Win {
     let t = uses[0];
-    let result = whole.or(t.result.as_deref());
+    let result = whole(t).map(|w| w.text.as_str()).or(t.result.as_deref());
     let kind = attach_kind(t.kind).unwrap_or(WinKind::File);
     let lines = |s: &str| shown(s).lines().map(str::to_string).collect::<Vec<_>>();
     let (title, body) = match kind {
         WinKind::Diff => (
             edit_target_of(&file_name(&edit_path(t)), t.files.len()),
-            diff_body(uses),
+            diff_body(uses, whole),
         ),
         WinKind::Terminal => {
             let cmd = shown(&str_of(&t.input, "command")).into_owned();
@@ -199,7 +284,24 @@ pub(crate) fn str_of(v: &Value, key: &str) -> String {
 }
 
 pub(super) fn patched(t: &ToolCall) -> usize {
-    t.files.iter().map(|f| f.hunks.len()).sum()
+    patch_size(t).places
+}
+
+pub(super) fn patch_size(t: &ToolCall) -> PatchSize {
+    t.files.iter().map(FilePatch::whole_size).sum()
+}
+
+pub(super) fn size_of_big(t: &ToolCall) -> Option<(PatchSize, bool)> {
+    let kept = |f: &FilePatch| match f.cut {
+        Some(PatchCut::FirstPart { kept, .. }) => Some(kept),
+        _ => None,
+    };
+    let kept = t.files.iter().filter_map(kept).reduce(|a, b| a && b)?;
+    Some((patch_size(t), kept))
+}
+
+pub(super) fn is_unread(f: &FilePatch) -> bool {
+    f.cut == Some(PatchCut::Unreadable)
 }
 
 pub(crate) fn edit_strings(t: &ToolCall) -> (String, String) {
@@ -275,13 +377,13 @@ mod tests {
         assert_eq!(
             got,
             [
-                (0, None, Gap, "\u{22ef} 1 unchanged line"),
-                (2, Some(2), Context, "a"),
-                (3, None, Removed, "b"),
-                (3, None, Added, "c"),
-                (4, None, Added, "d"),
-                (0, None, Gap, "\u{22ef} 16 unchanged lines"),
-                (20, None, Removed, "e"),
+                (None, None, Gap, "\u{22ef} 1 unchanged line"),
+                (Some(2), Some(2), Context, "a"),
+                (Some(3), None, Removed, "b"),
+                (Some(3), None, Added, "c"),
+                (Some(4), None, Added, "d"),
+                (None, None, Gap, "\u{22ef} 16 unchanged lines"),
+                (Some(20), None, Removed, "e"),
             ]
         );
         assert_eq!(next, Some(21), "the next edit counts in the new file");
@@ -306,7 +408,7 @@ mod tests {
             ..Default::default()
         };
         let edits = [edit(1, 1, &["-a", "+b", "+c"]), edit(5, 5, &["-d", "+e"])];
-        let w = attachment_window(0, &edits.each_ref(), None, ZERO);
+        let w = attachment_window(0, &edits.each_ref(), |_| None, ZERO);
         assert_eq!(w.meta.as_deref(), Some("+3 \u{2212}2"));
         let Body::Unified { rows, hunks, .. } = w.body else {
             panic!("a diff")
@@ -315,15 +417,59 @@ mod tests {
         assert_eq!(
             text,
             [
-                (1, "a"),
-                (1, "b"),
-                (2, "c"),
-                (0, "\u{22ef} 2 unchanged lines"),
-                (5, "d"),
-                (5, "e"),
+                (Some(1), "a"),
+                (Some(1), "b"),
+                (Some(2), "c"),
+                (None, "\u{22ef} 2 unchanged lines"),
+                (Some(5), "d"),
+                (Some(5), "e"),
             ]
         );
-        assert_eq!(hunks, 2);
+        assert_eq!(hunks, Hunks::Count(2));
+    }
+
+    #[test]
+    fn only_lines_whose_place_in_the_file_is_known_have_a_number() {
+        let edit = |input: Value, hunks| ToolCall {
+            name: "Edit".into(),
+            kind: ToolKind::Edit,
+            input,
+            files: vec![clerse_protocol::FilePatch {
+                path: "/w/a.rs".into(),
+                hunks,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let replaced = serde_json::json!({"old_string": "a", "new_string": "b\nc"});
+        let cell = serde_json::json!({"notebook_path": "/w/a.ipynb", "new_source": "b"});
+        let whole = serde_json::json!({"file_path": "/w/a.rs", "content": "a\nb"});
+        let hunk = clerse_protocol::PatchHunk {
+            old_start: 1,
+            new_start: 1,
+            lines: vec!["-a".into(), "+b".into()],
+        };
+        let numbers = |edits: &[&ToolCall]| -> Vec<Option<u32>> {
+            let Body::Unified { rows, .. } = attachment_window(0, edits, |_| None, ZERO).body
+            else {
+                panic!("a diff")
+            };
+            rows.iter().map(|r| r.number).collect()
+        };
+        let known = edit(replaced.clone(), vec![hunk]);
+        let unknown = edit(replaced, vec![]);
+        assert_eq!(numbers(&[&known]), [Some(1), Some(1)]);
+        assert_eq!(numbers(&[&unknown]), [None; 3]);
+        assert_eq!(
+            numbers(&[&known, &unknown]),
+            [Some(1), Some(1), None, None, None]
+        );
+        assert_eq!(numbers(&[&edit(cell, vec![])]), [None]);
+        assert_eq!(
+            numbers(&[&edit(whole, vec![])]),
+            [Some(1), Some(2)],
+            "the text of a whole file starts at its first line"
+        );
     }
 
     #[test]
@@ -358,7 +504,7 @@ mod tests {
             result: Some("hello\n".into()),
             ..Default::default()
         };
-        let win = attachment_window(0, &[&wrapped], None, ZERO);
+        let win = attachment_window(0, &[&wrapped], |_| None, ZERO);
         assert_eq!(win.title, "cat a && cat b");
         let Body::Terminal { lines, .. } = win.body else {
             panic!("{:?}", win.body);
@@ -372,7 +518,7 @@ mod tests {
             result: Some("a\n".into()),
             ..Default::default()
         };
-        let win = attachment_window(0, &[&plain], None, ZERO);
+        let win = attachment_window(0, &[&plain], |_| None, ZERO);
         assert_eq!(win.title, "ls");
         let Body::Terminal { lines, .. } = win.body else {
             panic!("{:?}", win.body);

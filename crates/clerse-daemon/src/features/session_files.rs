@@ -139,7 +139,7 @@ fn stamp(meta: &std::fs::Metadata) -> io::Result<FileStamp> {
     })
 }
 
-fn open_regular(path: &Path) -> io::Result<File> {
+pub(super) fn open_regular(path: &Path) -> io::Result<File> {
     let mut opts = OpenOptions::new();
     opts.read(true);
     #[cfg(unix)]

@@ -153,13 +153,7 @@ impl ThreadWindow {
             composer
         };
         let composer = if typable { composer } else { composer.off() };
-        let composer = composer.queue(
-            self.queue
-                .iter()
-                .map(|l| SharedString::from(l.clone()))
-                .collect(),
-            self.queue_stays,
-        );
+        let composer = composer.queue(self.queue.iter().map(String::as_str), self.queue_stays);
         let el = div()
             .flex()
             .justify_center()

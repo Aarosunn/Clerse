@@ -155,7 +155,7 @@ pub(crate) fn folded(
     }
 }
 
-pub(crate) fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
+pub(crate) fn dl(number: Option<u32>, text: &str, kind: DiffKind) -> DiffLine {
     DiffLine {
         new_number: None,
         number,
@@ -365,6 +365,19 @@ pub(crate) fn thread(items: Vec<Item>, composer: Composer) -> Body {
     }
 }
 
+pub(crate) fn diff(path: &str, rows: Vec<DiffLine>, hunks: usize) -> Body {
+    let count = |kind| rows.iter().filter(|r| r.kind == kind).count();
+    Body::Unified {
+        path: path.into(),
+        added: count(DiffKind::Added),
+        removed: count(DiffKind::Removed),
+        rows: rows.into(),
+        banner: None,
+        new_file: false,
+        hunks: Hunks::Count(hunks),
+    }
+}
+
 pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
     Item::Tool(tool_row(verb, target, stat))
 }
@@ -384,9 +397,17 @@ pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow 
     }
 }
 
+pub(crate) fn ran(index: usize, ms: i64) -> RowTime {
+    let from = index as i64 * 60_000;
+    RowTime::Ran {
+        from,
+        to: from + ms,
+    }
+}
+
 pub(crate) fn tool_group() -> Item {
     let row = |verb: &str, target: &str, index| ToolRow {
-        time: Some("0.2s".into()),
+        time: Some(ran(index, 200)),
         index,
         ..tool_row(verb, target, None)
     };

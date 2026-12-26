@@ -21,9 +21,9 @@ fn text_of(bs: &[Block]) -> String {
                 Block::CodeBlock { text, .. } => out.push_str(text),
                 Block::Quote(b) => go(b, out),
                 Block::Rule => {}
-                Block::Table { header, rows } => {
-                    header.iter().for_each(|c| inl(c, out));
-                    rows.iter().flatten().for_each(|c| inl(c, out));
+                Block::Table(t) => {
+                    t.header.iter().for_each(|c| inl(c, out));
+                    t.rows.iter().flatten().for_each(|c| inl(c, out));
                 }
             }
         }
@@ -251,9 +251,10 @@ fn rule() {
 #[test]
 fn table() {
     let bs = parse("| a | b |\n|---|---|\n| **x** | y |\n| z | w |", false);
-    let Block::Table { header, rows } = &bs[0] else {
+    let Block::Table(table) = &bs[0] else {
         panic!("{bs:?}")
     };
+    let (header, rows) = (&table.header, &table.rows);
     assert_eq!(header, &vec![vec![t("a")], vec![t("b")]]);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0][0], vec![t("x").bold()]);
@@ -777,12 +778,27 @@ fn a_byte_beside_the_text_is_the_nearest_place_and_its_own_line_is_nearer() {
 #[test]
 fn each_checkbox_is_found_in_its_source() {
     let source = "- [ ] a [ ]\n  1. [x] ü\n\n     [x] no\n> * [X]   b\n> * c\n\n-   [ ] d";
-    let places = Places::read(source);
-    let found = places.checkboxes().iter().map(|at| &source[at - 1..]);
+    let (_, bytes) = parse_with_checkboxes(source);
+    let found = bytes.iter().map(|at| &source[at - 1..]);
     let boxes = ["[ ] a", "[x] ü", "[X]   b", "[ ] d"];
     assert_eq!(found.clone().count(), boxes.len());
     for (from, written) in found.zip(boxes) {
         assert!(from.starts_with(written), "{from:?} for {written:?}");
+    }
+}
+
+fn boxes_drawn(blocks: &[Block], out: &mut Vec<bool>) {
+    for b in blocks {
+        match b {
+            Block::List { items, .. } => {
+                for i in items {
+                    out.extend(i.task);
+                    boxes_drawn(&i.blocks, out);
+                }
+            }
+            Block::Quote(inner) => boxes_drawn(inner, out),
+            _ => {}
+        }
     }
 }
 
@@ -835,6 +851,19 @@ proptest! {
                 }
             }
         }
+    }
+
+    #[test]
+    fn each_drawn_checkbox_has_its_character_in_the_source(
+        source in written_pieces(&["- [ ] ", "1. [x] ", "\n  - [X] ", "\n> * [ ] ", "[\t] "]),
+    ) {
+        let mut drawn = vec![];
+        let (blocks, bytes) = parse_with_checkboxes(&source);
+        boxes_drawn(&blocks, &mut drawn);
+        let written = bytes.iter().map(|at| &source[*at..*at + 1]);
+        let written: Vec<_> = written.map(|mark| mark.eq_ignore_ascii_case("x")).collect();
+        prop_assert_eq!(drawn, written, "{:?}", source);
+        prop_assert_eq!(blocks, parse(&source, false));
     }
 
     #[test]

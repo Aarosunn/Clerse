@@ -2,8 +2,8 @@ use crate::state::IdMap;
 use std::collections::HashMap;
 
 use clerse_protocol::{
-    AttachmentRef, Call, Node, NodeId, NodeStatus, ToolCall, View, ViewId, ViewItem, ViewKind,
-    ViewState,
+    AttachmentRef, Call, FilePatch, Node, NodeId, NodeStatus, PatchCut, ToolCall, ToolOutput, View,
+    ViewId, ViewItem, ViewKind, ViewState,
 };
 
 mod bodies;
@@ -145,16 +145,32 @@ fn uses_of<'a>(
     }
 }
 
-pub fn cut_output(model: &Model, v: &View) -> Option<(NodeId, String)> {
-    let made = matches!(v.item.kind, ViewKind::File | ViewKind::Output);
-    let (node, call) = (v.item.node_id?, v.item.tool_use_id.as_ref()?);
-    let uses = uses_of(model, &v.item, &v.calls).filter(|_| made)?;
-    let cut = uses.iter().any(|t| t.id == *call && t.has_more);
-    cut.then(|| (node, call.clone()))
+pub fn cut_outputs(model: &Model, v: &View) -> Vec<(NodeId, String)> {
+    let Some(node) = v.item.node_id else {
+        return vec![];
+    };
+    let cut = |t: &&ToolCall| match v.item.kind {
+        ViewKind::File | ViewKind::Output => {
+            t.has_more && v.item.tool_use_id.as_ref() == Some(&t.id)
+        }
+        ViewKind::Diff => t.files.iter().any(rest_is_kept),
+        _ => false,
+    };
+    let uses = uses_of(model, &v.item, &v.calls).unwrap_or_default();
+    let cut = uses.into_iter().filter(cut);
+    cut.map(|t| (node, t.id.clone())).collect()
 }
 
-fn whole_of<'a>(model: &'a Model, item: &ViewItem) -> Option<&'a std::sync::Arc<str>> {
-    model.whole_output(item.node_id?, item.tool_use_id.as_ref()?)
+fn rest_is_kept(f: &FilePatch) -> bool {
+    matches!(f.cut, Some(PatchCut::FirstPart { kept: true, .. }))
+}
+
+fn whole_of<'a>(
+    model: &'a Model,
+    item: &ViewItem,
+    t: &ToolCall,
+) -> Option<&'a std::sync::Arc<ToolOutput>> {
+    model.whole_output(item.node_id?, &t.id)
 }
 
 pub type Shown = (WinKind, Option<String>, Body);
@@ -195,7 +211,7 @@ fn item_window_with(
         ViewKind::Diff | ViewKind::File | ViewKind::Output if tab.tool_use_id.is_some() => {
             match uses_of(model, tab, calls) {
                 Some(uses) => {
-                    let whole = whole_of(model, tab).map(AsRef::as_ref);
+                    let whole = |t: &ToolCall| whole_of(model, tab, t).map(AsRef::as_ref);
                     let w = attachment_window(0, &uses, whole, ZERO);
                     (w.kind, w.meta, w.body)
                 }

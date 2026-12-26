@@ -109,6 +109,12 @@ impl NoteBuffer {
             .map_or(self.text.len(), |i| self.cursor + i);
         self.move_to(to, select);
     }
+    pub fn text_start(&mut self, select: bool) {
+        self.move_to(0, select);
+    }
+    pub fn text_end(&mut self, select: bool) {
+        self.move_to(self.text.len(), select);
+    }
 
     pub fn replace(&mut self, range: Option<Range<usize>>, text: &str) {
         let composed = self.composing.take().map(|c| c.before);

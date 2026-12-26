@@ -349,15 +349,15 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     d.docks = docks.clone();
 
     let section_of = |chat: NodeId| section_of(model, &index, chat);
-    let mut chats: Vec<ChatRow> = vec![];
-    for (ti, t) in threads.iter().enumerate() {
-        if owner_of.contains_key(&t.head) {
-            continue;
-        }
-        let chat = section_of(chat_of[&t.head]);
-        if t.head == chat {
-            chats.push((chat, Some(ti), vec![]));
-        } else if let Some(c) = chats.iter_mut().find(|c| c.0 == chat) {
+    let (heads, others): (Vec<_>, Vec<_>) = (threads.iter().enumerate())
+        .filter(|(_, t)| !owner_of.contains_key(&t.head))
+        .map(|(ti, t)| (ti, t.head, section_of(chat_of[&t.head])))
+        .partition(|(_, head, chat)| head == chat);
+    let mut chats: Vec<ChatRow> = (heads.into_iter())
+        .map(|(ti, chat, _)| (chat, Some(ti), vec![]))
+        .collect();
+    for (ti, _, chat) in others {
+        if let Some(c) = chats.iter_mut().find(|c| c.0 == chat) {
             c.2.push(ti);
         }
     }

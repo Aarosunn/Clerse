@@ -212,6 +212,28 @@ async fn rate_limit_event_updates_the_accounts_limits_and_notifies_every_client(
 }
 
 #[tokio::test]
+async fn the_cost_days_are_those_of_the_named_zone_and_of_the_offset_for_an_unknown_name() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (west, east) = (("Pacific/Pago_Pago", -660), ("Pacific/Kiritimati", 840));
+    let pairs = ["Mars/Olympus", "Etc/Unknown"].map(|unknown| {
+        [
+            ((west.0, east.1), (unknown, east.1)),
+            ((unknown, west.1), (east.0, west.1)),
+        ]
+    });
+    for (earlier, later) in pairs.into_iter().flatten() {
+        let mut last_day = async |(tz, tz_offset_min)| {
+            let of = json!({"days": 1, "tz": tz, "tz_offset_min": tz_offset_min});
+            let report = c.call("usage.cost", of).await;
+            report["days"][0]["day"].as_str().unwrap().to_owned()
+        };
+        let (a, b) = (last_day(earlier).await, last_day(later).await);
+        assert!(a < b, "{earlier:?}: {a}, {later:?}: {b}");
+    }
+}
+
+#[tokio::test]
 async fn usage_cost_reports_persisted_turn_cost_and_tokens() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;

@@ -989,8 +989,9 @@ fn a_clear_moves_the_window_epoch_once_and_a_busy_refusal_changes_nothing() {
         None
     );
     m.on_response(&clear, Err(RpcError::new(ErrorCode::Busy, "busy")));
-    assert!(m.take_clear_busy());
-    assert!(!m.take_clear_busy(), "told once");
+    assert_eq!(m.returned, [(1, "/clear".into())]);
+    assert_eq!(m.take_clear_busy(), Some(1));
+    assert_eq!(m.take_clear_busy(), None, "told once");
     assert_eq!((epoch(&m), m.status.as_str()), (Some(1), ""));
 }
 

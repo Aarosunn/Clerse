@@ -408,15 +408,12 @@ fn ending(t: &ToolCall, reply: NodeStatus) -> String {
 }
 
 fn change(f: &FilePatch) -> String {
-    let count = |sign: char| {
-        let lines = f.hunks.iter().flat_map(|h| &h.lines);
-        lines.filter(|l| l.starts_with(sign)).count()
-    };
+    let size = f.whole_size();
     match f.change {
         FileChange::Added => " (new)".into(),
         FileChange::Deleted => " (deleted)".into(),
-        _ if f.hunks.is_empty() => String::new(),
-        _ => format!(" (+{} -{})", count('+'), count('-')),
+        _ if size.places == 0 => String::new(),
+        _ => format!(" (+{} -{})", size.added, size.removed),
     }
 }
 

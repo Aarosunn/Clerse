@@ -157,7 +157,7 @@ impl Unsent {
     }
 }
 
-fn says_from(call: &Call) -> Option<NodeId> {
+pub(super) fn says_from(call: &Call) -> Option<NodeId> {
     match call {
         Call::AsideAsk { node_id, .. }
         | Call::TurnSend { node_id, .. }

@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::{NodeContent, PatchHunk, Thinking, ToolPermission};
+use clerse_protocol::{NodeContent, PatchCut, PatchHunk, PatchSize, Thinking, ToolPermission};
 use proptest::prelude::*;
 use serde_json::json;
 
@@ -95,6 +95,7 @@ fn patch(path: &str, change: FileChange, lines: &[&str]) -> FilePatch {
     FilePatch {
         path: path.into(),
         change,
+        cut: None,
         hunks: if lines.is_empty() { vec![] } else { vec![hunk] },
     }
 }
@@ -164,6 +165,14 @@ fn an_edit_names_its_files_and_counts_what_does_not_fit() {
         line(&t),
         "[tool] edited a.rs (+2 -1), b.rs (new), c.rs (deleted)"
     );
+    let size = PatchSize {
+        added: 3000,
+        removed: 200,
+        places: 14,
+    };
+    t.files.truncate(1);
+    t.files[0].cut = Some(PatchCut::FirstPart { size, kept: false });
+    assert_eq!(line(&t), "[tool] edited a.rs (+3000 -200)");
     t.files = (0..300)
         .map(|i| patch(&format!("folder/file{i}.rs"), FileChange::Edited, &[]))
         .collect();
