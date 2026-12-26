@@ -97,8 +97,11 @@ fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) 
 
 const GATHER_FIGURES: &str = "INSERT INTO figures SELECT id FROM views
     WHERE item_json ->> '$.kind' = 'figure'
-      AND coalesce((SELECT id FROM nodes WHERE id = item_json ->> '$.node_id'),
-                   node_id, linked_id) IN purge";
+      AND coalesce(item_json ->> '$.node_id', node_id, linked_id) IN purge";
+
+const FORGET_REPLIES_OF_FIGURES: &str =
+    "UPDATE views SET item_json = json_remove(item_json, '$.node_id')
+    WHERE item_json ->> '$.kind' = 'figure' AND item_json ->> '$.node_id' IN purge RETURNING id";
 
 const FORGET_VERSIONS: &str =
     "UPDATE views SET item_json = json_remove(item_json, '$.versions') WHERE id IN figures";
@@ -398,6 +401,7 @@ impl Store {
     }
 
     pub(crate) fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
+        let mut view_changes = self.view_changes();
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute_batch(MARK_FORKED_OFF_HEADS)?;
@@ -415,6 +419,7 @@ impl Store {
              UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;",
         )?;
         tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
+        let figures: Vec<ViewId> = ids(&tx, FORGET_REPLIES_OF_FIGURES)?;
         tx.execute(
             "DELETE FROM deny_notes WHERE aside_id IN (
                  SELECT id FROM asides WHERE deleted_at < ?1 OR node_id IN purge)",
@@ -426,6 +431,9 @@ impl Store {
         )?;
         let nodes = tx.execute("DELETE FROM nodes WHERE id IN purge", [])?;
         tx.commit()?;
+        for id in figures {
+            *view_changes.entry(id).or_default() += 1;
+        }
         Ok(nodes + asides)
     }
 }
