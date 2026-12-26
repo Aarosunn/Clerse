@@ -1176,6 +1176,76 @@ fn the_line_of_a_folded_call_starts_at_the_words_below_it(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn the_line_of_a_card_stays_at_its_own_row_while_the_rows_fold(cx: &mut TestAppContext) {
+    clerse_theme::motion::force_on();
+    let (wb, cx) = open_live(cx);
+    for (id, command) in [("t0", "ls"), ("t1", "pwd")] {
+        tool_ran(&wb, cx, id, "Bash", json!({ "command": command }));
+    }
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        let reply = nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.status = clerse_protocol::NodeStatus::Done;
+        reply.content.text = "Both ran.".into();
+        for t in &mut reply.content.tools {
+            t.text_offset = Some(0);
+        }
+    });
+    for (view, tool, y) in [(1, 0, 0.), (2, 1, 400.)] {
+        let mut card = a_view(view, tool_item(&wb, cx, tool));
+        card.linked_id = Some(2);
+        card.place = Some(clerse_protocol::ViewPlace {
+            x: 2000.,
+            y,
+            w: 420.,
+            h: 300.,
+        });
+        view_answer(&wb, cx, card);
+    }
+    super::clear::later(cx, 1000);
+    let lines = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, cx| {
+            t.last.borrow_mut().clear();
+            cx.notify();
+        });
+        draw(cx);
+        let chat = drawn(cx, "win-1".into()).expect("the chat");
+        let mut lines = wb.read_with(cx, |t, _| {
+            let at = |y: &f32| chat.top() + px(y * t.camera.zoom);
+            t.last.borrow().values().map(at).collect::<Vec<_>>()
+        });
+        lines.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        lines
+    };
+    let own_rows = |when: &str, cx: &mut VisualTestContext| {
+        let lines = lines(cx);
+        let rows = ["tool-1-0-0", "tool-1-1-1"].map(|r| drawn(cx, r.into()).expect(r));
+        assert_eq!(lines.len(), 2, "{when}: {lines:?}");
+        for (y, row) in lines.iter().zip(rows) {
+            assert!(row.top() < *y && *y < row.bottom(), "{when}: {y:?} {row:?}");
+        }
+    };
+    own_rows("before", cx);
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.ui.tools_min = true;
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    let folds =
+        |cx: &mut VisualTestContext| wb.read_with(cx, |t, cx| t.windows[&1].read(cx).in_hold());
+    assert!(folds(cx), "the fold plays");
+    own_rows("while they fold", cx);
+    super::clear::later(cx, 300);
+    assert!(!folds(cx), "the fold is over");
+    let ys = lines(cx);
+    let words = drawn(cx, "reply-1-1".into()).expect("the words");
+    let inside = |y: &Pixels| words.top() < *y && *y < words.bottom();
+    assert!(!ys.is_empty() && ys.iter().all(inside), "{ys:?} {words:?}");
+}
+
+#[gpui::test]
 fn the_line_of_a_call_in_an_open_group_starts_at_its_own_row(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {
@@ -1198,4 +1268,14 @@ fn a_chat_with_a_small_text_box_has_the_same_room_on_both_sides(cx: &mut TestApp
     let text = drawn(cx, "reply-3-0".into()).expect("its reply");
     let (left, right) = (text.left() - chat.left(), chat.right() - text.right());
     assert!((left - right).abs() < px(1.), "{left} left, {right} right");
+}
+
+#[gpui::test]
+fn the_row_of_an_edit_hides_and_shows_its_card_in_the_demo(cx: &mut TestAppContext) {
+    let (_wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    for shown in [true, false, true] {
+        assert_eq!(drawn(cx, "win-7".into()).is_some(), shown, "the diff");
+        click_on(cx, "tool-1-6-0");
+        draw(cx);
+    }
 }

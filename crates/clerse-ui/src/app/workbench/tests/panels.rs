@@ -172,6 +172,34 @@ fn a_press_on_a_list_that_moved_opens_no_other_call(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_press_on_a_file_counts_when_an_earlier_edit_of_it_ends(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    reply_runs(&wb, cx);
+    let edit = json!({"file_path": "a.rs", "old_string": "a", "new_string": "b"});
+    for id in ["t0", "t1", "t2"] {
+        tool_runs(&wb, cx, id, "Edit", edit.clone());
+    }
+    tool_ends(&wb, cx, "t2");
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    super::opened(cx);
+    for ends in ["t1", "t0"] {
+        let at = cx.debug_bounds("tools-row-0").expect("a.rs").center();
+        camera_saved(&wb, cx);
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        tool_ends(&wb, cx, ends);
+        draw(cx);
+        assert_eq!(listed(&wb, cx), ["a.rs"], "one row all the time");
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        let calls = sent(&wb, cx);
+        assert!(opened(&calls).contains(&Some(ends)), "{ends}: {calls:?}");
+    }
+}
+
+#[gpui::test]
 fn an_open_list_goes_with_its_group(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     reply_runs(&wb, cx);
