@@ -851,6 +851,16 @@ fn aside_calls_and_events_round_trip() {
             Call::AsideAsk {
                 node_id: 3,
                 prompt: "why?".into(),
+                view_id: None,
+            },
+        ),
+        (
+            json!({"id": 1, "method": "aside.ask",
+                "params": {"node_id": 3, "prompt": "blue", "view_id": 8}}),
+            Call::AsideAsk {
+                node_id: 3,
+                prompt: "blue".into(),
+                view_id: Some(8),
             },
         ),
         (
@@ -889,6 +899,7 @@ fn aside_calls_and_events_round_trip() {
         created_at: 7,
         account_id: 1,
         branch_node_id: Some(9),
+        view_id: None,
     };
     let v = serde_json::to_value(&aside).unwrap();
     assert_eq!(v["branch_node_id"], 9);
@@ -896,7 +907,15 @@ fn aside_calls_and_events_round_trip() {
     let old: Aside = serde_json::from_value(json!({"id": 1, "project_id": 1,
         "question": "q", "status": "done", "content": {}, "created_at": 1}))
     .unwrap();
-    assert_eq!(old.branch_node_id, None);
+    assert_eq!((old.branch_node_id, old.view_id), (None, None));
+    assert!(serde_json::to_value(&old).unwrap().get("view_id").is_none());
+    let of_a_figure = Aside {
+        view_id: Some(8),
+        ..old
+    };
+    let v = serde_json::to_value(&of_a_figure).unwrap();
+    assert_eq!(v["view_id"], 8);
+    assert_eq!(serde_json::from_value::<Aside>(v).unwrap(), of_a_figure);
     for ev in [
         Event::AsideDelta {
             aside_id: 4,
@@ -913,6 +932,19 @@ fn aside_calls_and_events_round_trip() {
 }
 
 #[test]
+fn a_figure_carries_its_older_texts_and_other_items_say_nothing_of_them() {
+    let written = json!({"kind": "figure", "title": "f", "node_id": 3, "text": "c",
+        "versions": ["a", "b"]});
+    let figure: ViewItem = serde_json::from_value(written.clone()).unwrap();
+    assert_eq!(figure.kind, ViewKind::Figure);
+    assert_eq!(figure.versions, ["a", "b"]);
+    assert_eq!(serde_json::to_value(&figure).unwrap(), written);
+    let from_an_older_client = json!({"kind": "note", "title": "n", "text": "t"});
+    let note: ViewItem = serde_json::from_value(from_an_older_client.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&note).unwrap(), from_an_older_client);
+}
+
+#[test]
 fn view_calls_records_and_events_round_trip() {
     let item = ViewItem {
         kind: ViewKind::Note,
@@ -923,6 +955,7 @@ fn view_calls_records_and_events_round_trip() {
         text: Some("try x".into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     for (v, want) in [
         (
@@ -2051,7 +2084,10 @@ fn which_chats_stand_on_a_canvas_round_trips() {
     let Event::CanvasChatsUpdated { canvas } = &event else {
         panic!("{event:?}")
     };
-    assert_eq!((canvas.chats[0].folder_id, canvas.chats[1].pinned), (3, false));
+    assert_eq!(
+        (canvas.chats[0].folder_id, canvas.chats[1].pinned),
+        (3, false)
+    );
     assert_eq!(serde_json::to_value(&event).unwrap(), wire);
     let full = CanvasFull {
         looked_at: 1,

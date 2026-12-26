@@ -3,9 +3,9 @@ use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
-    AgentStatus, AllowRule, Aside, CanvasChats, Compaction, EndReason, FolderAnswered, FolderChoice, Node,
-    NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolCall,
-    ToolKind,
+    AgentStatus, AllowRule, Aside, CanvasChats, Compaction, EndReason, FolderAnswered,
+    FolderChoice, Node, NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus,
+    TaskStatus, ToolCall, ToolKind,
 };
 use proptest::prelude::*;
 
@@ -401,6 +401,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 content: Default::default(),
                 created_at: now,
                 branch_node_id: None,
+                view_id: None,
             },
         },
         13 => Event::ProjectUpdated {

@@ -1,9 +1,9 @@
 use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
-    AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull, CanvasLayout,
-    CollectionId, Decision, FolderChoice, ItemState, Node, NodeId, PermissionMode, ProjectId,
-    SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
+    AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
+    CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, Node, NodeId, PermissionMode,
+    ProjectId, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -138,7 +138,12 @@ pub enum Call {
     },
     /// → [`Aside`](crate::Aside), `streaming`.
     #[serde(rename = "aside.ask")]
-    AsideAsk { node_id: NodeId, prompt: String },
+    AsideAsk {
+        node_id: NodeId,
+        prompt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_id: Option<ViewId>,
+    },
     /// → `Aside[]` of the project, newest first.
     #[serde(rename = "aside.list")]
     AsideList { project_id: ProjectId },

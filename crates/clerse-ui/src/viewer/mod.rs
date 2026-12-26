@@ -435,6 +435,7 @@ pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     })
 }
 
@@ -750,6 +751,7 @@ pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>)
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     (vec![create_call(project_id, node, None, item)], None)
 }
@@ -794,6 +796,7 @@ pub fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     };
     if a.kind == clerse_protocol::AttachmentKind::Image {
         item.kind = ViewKind::Image;
@@ -959,6 +962,7 @@ pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>,
         text,
         media_type: None,
         data: None,
+        versions: vec![],
     };
     Ok(vec![create_call(project_id, node, Some(chat), item)])
 }
@@ -992,6 +996,7 @@ fn empty_note(
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     Ok(vec![create_call(project_id, node, linked_id, item)])
 }
@@ -1017,6 +1022,7 @@ pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>,
         text: Some(text.to_string()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     Ok(vec![create_call(project_id, reply, None, item)])
 }

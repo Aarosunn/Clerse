@@ -35,6 +35,7 @@ mod shape;
 mod shells;
 mod views;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
+pub(crate) use asides::AskedFigure;
 use asides::save_aside_on;
 pub(crate) use attachments::NewAttachment;
 pub(crate) use attempts::{Along, NewBranch};

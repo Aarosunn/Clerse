@@ -5,8 +5,8 @@ use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
-    accounts, actions, canvas_chats, agents, chat, clear, collections, commands, context, describe, files,
-    folder, mode, projects, saved_prompts, shells, usage,
+    accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
+    files, folder, mode, projects, saved_prompts, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -1147,9 +1147,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Reply(turn.assistant_node.id));
             to_value(turn)
         }
-        Call::AsideAsk { node_id, prompt } => {
-            to_value(crate::features::btw::ask(app, node_id, prompt)?)
-        }
+        Call::AsideAsk {
+            node_id,
+            prompt,
+            view_id,
+        } => to_value(crate::features::btw::ask(app, node_id, prompt, view_id)?),
         Call::AsideList { project_id } => {
             project_exists(project_id)?;
             to_value(store.list_asides(project_id).map_err(internal)?)

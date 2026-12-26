@@ -4,14 +4,22 @@ use super::{
 };
 use clerse_protocol::{
     AccountId, Aside, AsideId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
-    PermissionMode, ProjectId, Role,
+    PermissionMode, ProjectId, Role, ViewId,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
+const ERASED: &str = "question = ''";
+const NOT_ERASED: &str = "question <> ''";
+
 const DENY_NOTE_OWED: &str = "aside_id IN (
     SELECT a.id FROM asides a WHERE a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1))
     AND NOT EXISTS (SELECT 1 FROM nodes t WHERE t.id = taken_by AND t.deleted_at IS NULL)";
+
+pub(crate) struct AskedFigure {
+    pub view_id: ViewId,
+    pub told: String,
+}
 
 impl Store {
     pub(crate) fn record_internal_aside_cost(
@@ -40,7 +48,7 @@ impl Store {
         fork_node_id: Option<NodeId>,
         question: &str,
     ) -> DbResult<Aside> {
-        self.insert_aside_as(None, project_id, node_id, fork_node_id, question)
+        self.insert_aside_as(None, project_id, node_id, fork_node_id, question, None)
     }
 
     pub(crate) fn insert_aside_as(
@@ -50,6 +58,7 @@ impl Store {
         node_id: Option<NodeId>,
         fork_node_id: Option<NodeId>,
         question: &str,
+        figure: Option<&AskedFigure>,
     ) -> DbResult<Aside> {
         let now = now_ms();
         let content = NodeContent::default();
@@ -60,9 +69,19 @@ impl Store {
             (None, None) => FIRST_ACCOUNT,
         };
         db.execute(
-            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id)
-             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6, ?7)",
-            params![project_id, node_id, fork_node_id, question, to_json(&content), now, account_id],
+            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id, view_id, told)
+             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
+            params![
+                project_id,
+                node_id,
+                fork_node_id,
+                question,
+                to_json(&content),
+                now,
+                account_id,
+                figure.map(|f| f.view_id),
+                figure.map(|f| &f.told),
+            ],
         )?;
         Ok(Aside {
             id: db.last_insert_rowid(),
@@ -74,6 +93,7 @@ impl Store {
             content,
             created_at: now,
             branch_node_id: None,
+            view_id: figure.map(|f| f.view_id),
         })
     }
 
@@ -124,7 +144,7 @@ impl Store {
 
     pub(crate) fn set_aside_session(&self, id: AsideId, sid: &str) -> DbResult<()> {
         self.db().execute(
-            "UPDATE asides SET claude_session_id = ?2 WHERE id = ?1",
+            "UPDATE asides SET claude_session_id = ?2 WHERE id = ?1 AND question <> ''",
             params![id, sid],
         )?;
         Ok(())
@@ -168,6 +188,12 @@ impl Store {
             )
             .optional()?
             .flatten())
+    }
+
+    pub(crate) fn aside_told(&self, id: AsideId) -> DbResult<Option<String>> {
+        let told = "SELECT told FROM asides WHERE id = ?1";
+        let db = self.db();
+        Ok(db.query_row(told, [id], |r| r.get(0)).optional()?.flatten())
     }
 
     pub(crate) fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
@@ -271,7 +297,7 @@ impl Store {
 
 pub(super) const ASIDE_SELECT: &str =
     "SELECT id, project_id, node_id, status, question, content_json,
-    created_at, branch_node_id, account_id FROM asides";
+    created_at, branch_node_id, account_id, view_id FROM asides";
 
 pub(super) fn aside_from_row(r: &Row) -> DbResult<Aside> {
     let bad = |i: usize, e: serde_json::Error| {
@@ -289,14 +315,40 @@ pub(super) fn aside_from_row(r: &Row) -> DbResult<Aside> {
         content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
         created_at: r.get(6)?,
         branch_node_id: r.get(7)?,
+        view_id: r.get(9)?,
     })
 }
 
+pub(super) fn without_words(content: &NodeContent) -> NodeContent {
+    NodeContent {
+        context_tokens: content.context_tokens,
+        cost_usd: content.cost_usd,
+        session_cost_usd: content.session_cost_usd,
+        usage: content.usage,
+        model: content.model.clone(),
+        finished_at: content.finished_at,
+        end: content.end,
+        api_status: content.api_status,
+        branch_head: content.branch_head,
+        branch_of: content.branch_of,
+        detached_from: content.detached_from,
+        ..NodeContent::default()
+    }
+}
+
 pub(super) fn save_aside_on(db: &Connection, a: &Aside) -> DbResult<()> {
-    db.execute(
-        "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4 WHERE id = ?1",
-        params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
-    )?;
+    let save = |content: &NodeContent, only: &str| {
+        db.execute(
+            &format!(
+                "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4
+                 WHERE id = ?1 AND {only}"
+            ),
+            params![a.id, enum_str(&a.status), to_json(content), now_ms()],
+        )
+    };
+    if save(&a.content, NOT_ERASED)? == 0 {
+        save(&without_words(&a.content), ERASED)?;
+    }
     Ok(())
 }
 

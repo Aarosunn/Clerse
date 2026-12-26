@@ -67,7 +67,9 @@ fn chat_at(app: &App, id: NodeId) -> Result<Node, RpcError> {
     let node = node.ok_or_else(|| not_found(format!("no chat {id}")))?;
     refuse_agents_chat(&node)?;
     if !node.is_chat() {
-        return Err(bad_request("a canvas holds chats: name a chat's first message"));
+        return Err(bad_request(
+            "a canvas holds chats: name a chat's first message",
+        ));
     }
     if node.content.state == ItemState::Archived {
         return Err(bad_request("this chat is archived: restore it first"));

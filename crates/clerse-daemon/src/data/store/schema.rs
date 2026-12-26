@@ -8,6 +8,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0003_tool_outputs.sql"),
     include_str!("../../../migrations/0004_saved_prompts.sql"),
     include_str!("../../../migrations/0005_whole_edits.sql"),
+    include_str!("../../../migrations/0006_figure_asides.sql"),
     include_str!("../../../migrations/0007_canvas_chats.sql"),
 ];
 
@@ -98,7 +99,7 @@ pub(super) fn migrate(conn: &Connection, migrations: &[&str]) -> DbResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Store;
+    use super::super::{AskedFigure, Store};
     use super::*;
     use clerse_protocol::{NodeContent, NodeStatus, Role};
 
@@ -265,6 +266,41 @@ mod tests {
     }
 
     #[test]
+    fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..5]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+             INSERT INTO asides (id, project_id, status, question, content_json, created_at,
+                                 updated_at)
+                 VALUES (3, 1, 'done', 'why?', '{\"text\":\"so\"}', 1, 1);
+             INSERT INTO views (id, project_id, state, item_json, created_at, updated_at)
+                 VALUES (4, 1, 'open', '{\"kind\":\"note\",\"title\":\"n\",\"text\":\"t\"}', 1, 1);",
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let old = store.get_aside(3).unwrap().unwrap();
+        assert_eq!((old.question.as_str(), old.view_id), ("why?", None));
+        assert_eq!(old.content.text, "so");
+        let card = store.get_view(4).unwrap().unwrap();
+        assert_eq!(card.item.text.as_deref(), Some("t"));
+        assert!(card.item.versions.is_empty());
+        let about = AskedFigure {
+            view_id: 4,
+            told: "about it".into(),
+        };
+        let new = store.insert_aside_as(None, 1, None, None, "bluer", Some(&about));
+        let new = new.unwrap();
+        assert_eq!(store.get_aside(new.id).unwrap().unwrap(), new);
+        let told = store.aside_told(new.id).unwrap();
+        assert_eq!(told.as_deref(), Some("about it"));
+    }
+
+    #[test]
     fn a_database_from_before_saved_prompts_keeps_all_it_has_and_takes_them() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
@@ -305,7 +341,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
         let conn = Connection::open(&path).unwrap();
-        migrate(&conn, &MIGRATIONS[..5]).unwrap();
+        migrate(&conn, &MIGRATIONS[..6]).unwrap();
         conn.execute_batch(
             r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
              INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,
