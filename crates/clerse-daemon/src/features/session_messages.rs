@@ -356,7 +356,7 @@ mod tests {
         read_session_messages,
     };
     use clerse_protocol::{
-        AttachmentInput, AttachmentKind, Compaction, EndReason, ToolKind, TurnUsage,
+        AttachmentInput, AttachmentKind, Compaction, EndReason, ToolKind, ToolStop, TurnUsage,
     };
     use proptest::prelude::*;
     use serde_json::{Value, json};
@@ -818,7 +818,7 @@ mod tests {
                 Some("u1"),
                 "<local-command-stdout>ok</local-command-stdout>",
             ),
-            typed("u2", Some("o1"), "<command-name>/model</command-name>"),
+            typed("u2", Some("o1"), "<command-name>/model</command-name>\n"),
             typed("u3", Some("u2"), paste),
         ]);
         assert_eq!(
@@ -826,7 +826,7 @@ mod tests {
             [
                 ("u1", "> /review src/lib.rs".into()),
                 ("u2", "> /model".into()),
-                ("u3", "> Why?\n\n\nerror: no foo".into()),
+                ("u3", "> Why?\n\nerror: no foo\n".into()),
             ]
         );
     }
@@ -1107,9 +1107,215 @@ mod tests {
 
     #[test]
     fn half_an_emoji_does_not_cost_the_message() {
-        let row = lines(&[typed("u1", None, "Cut @@ here")]).replace("@@", "\\ud83d");
-        let read = Session::of_bytes(row.as_bytes()).read_whole();
-        assert_eq!(shown(&read), [("u1", "> Cut \u{fffd} here".into())]);
+        let row = lines(&[typed("u1", None, "Cut @@ here")]);
+        let half = row.replace("@@", "\\ud83d").into_bytes();
+        let foreign = row.replace("@@", "\u{1}").into_bytes();
+        let foreign = foreign.into_iter().map(|b| if b == 1 { 0xff } else { b });
+        for bytes in [half, foreign.collect()] {
+            let read = Session::of_bytes(&bytes).read();
+            assert_eq!(shown(&read.new), [("u1", "> Cut \u{fffd} here".into())]);
+            assert!(read.something_missing, "a letter of the prompt is lost");
+        }
+
+        let rows = [
+            typed("u1", None, "Hi"),
+            typed("u2", Some("u1"), "Gone @@"),
+            typed("u3", Some("u1"), "Right"),
+        ];
+        let gone = lines(&rows).replace("@@", "\\ud83d");
+        assert_eq!(Session::of_bytes(gone.as_bytes()).read_whole().len(), 2);
+    }
+
+    #[test]
+    fn a_late_result_does_not_hide_what_was_typed_before_it() {
+        let rows = [
+            typed("u1", None, "Fix it"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            calls("a2", "a1", "m1", "c2", "Bash"),
+            calls("a3", "a2", "m1", "c3", "Bash"),
+            gives("r1", "a1", "c1", "one"),
+            queued("q1", "r1", "prompt", "And test it"),
+            gives("r2", "a2", "c2", "two"),
+            calls("b1", "q1", "m2", "d1", "Bash"),
+            calls("b2", "b1", "m2", "d2", "Bash"),
+            gives("s1", "b1", "d1", "four"),
+            queued("q2", "s1", "prompt", "And push it"),
+            gives("s2", "b2", "d2", "five"),
+            gives("r3", "a3", "c3", "three"),
+        ];
+        let first = Session::of(&rows[..7]);
+        assert_eq!(
+            shown(&first.read_whole()),
+            [
+                ("u1", "> Fix it".into()),
+                ("r2", String::new()),
+                ("q1", "> And test it".into()),
+            ]
+        );
+        assert_ne!(first.after("q1"), SessionRead::AfterNotInChat);
+
+        let read = Session::of(&rows).read_whole();
+        assert_eq!(read.len(), 5);
+        assert_eq!(shown(&read)[4], ("q2", "> And push it".into()));
+        let one = [
+            ("c1", Some("one")),
+            ("c2", Some("two")),
+            ("c3", Some("three")),
+        ];
+        assert_eq!(results(reply(&read[1])), one);
+        let two = [("d1", Some("four")), ("d2", Some("five"))];
+        assert_eq!(results(reply(&read[3])), two);
+    }
+
+    #[test]
+    fn a_cut_row_still_says_what_it_hangs_from() {
+        let first_field = |row: &Value| {
+            let parent = &row["parentUuid"];
+            format!("{{\"parentUuid\":{parent},\"isSidechain\":false,\"message\":{{\"ro\n")
+        };
+        let rows = [
+            typed("u1", None, "Start"),
+            says("a1", "u1", "m1", "Started"),
+            typed("u2", Some("a1"), "The wrong way"),
+            says("a2", "u2", "m2", "Went wrong"),
+            typed("u3", Some("a1"), "The right way"),
+            says("a3", "u3", "m3", "Went right"),
+        ];
+        let read = |cut: &Value| {
+            let bytes = [lines(&rows[..4]), first_field(cut), lines(&rows[5..])].concat();
+            let read = Session::of_bytes(bytes.as_bytes()).read();
+            assert!(read.something_missing);
+            let texts = shown(&read.new).into_iter().map(|(_, text)| text);
+            texts.collect::<Vec<_>>()
+        };
+        assert_eq!(read(&rows[4]), ["> Start", "Started", "Went right"]);
+        let first_again = typed("u3", None, "Start again");
+        assert_eq!(read(&first_again), ["Went right"]);
+    }
+
+    #[test]
+    fn the_files_of_a_row_belong_to_the_edit_that_changed_them() {
+        let edit = |uuid, parent, call, path: &str| {
+            let input = json!({"file_path": path});
+            let block = json!({"type": "tool_use", "id": call, "name": "Edit", "input": input});
+            answer(uuid, parent, "m1", block)
+        };
+        let mut both = gives("r1", "a3", "c1", "text");
+        let result = |call| gives("r1", "a3", call, "ok")["message"]["content"][0].clone();
+        let blocks = both["message"]["content"].as_array_mut().unwrap();
+        blocks.extend([result("c2"), result("c3")]);
+        both["toolUseResult"] = json!({"filePath": "/p/a.rs", "structuredPatch": [
+            {"oldStart": 1, "newStart": 1, "lines": ["-a", "+b"]}
+        ]});
+        let session = Session::of(&[
+            typed("u1", None, "Go"),
+            calls("a1", "u1", "m1", "c1", "Read"),
+            edit("a2", "a1", "c2", "/p/a.rs"),
+            edit("a3", "a2", "c3", "/p/b.rs"),
+            both,
+        ]);
+        let read = session.read_whole();
+        let changed: Vec<_> = (reply(&read[1]).content.tools.iter())
+            .map(|call| (call.id.as_str(), call.files.len()))
+            .collect();
+        assert_eq!(changed, [("c1", 0), ("c2", 1), ("c3", 0)]);
+    }
+
+    #[test]
+    fn a_prompt_keeps_its_spaces() {
+        let text = "    let a = 1;\n    let b = 2;\n\n";
+        let session = Session::of(&[
+            typed("u1", None, text),
+            typed("u2", Some("u1"), json!([{"type": "text", "text": text}])),
+        ]);
+        let read = session.read_whole();
+        let shown = shown(&read);
+        assert_eq!(shown[0].1, format!("> {text}"));
+        assert_eq!(shown[1].1, format!("> {text}"));
+    }
+
+    #[test]
+    fn a_tool_that_the_person_stopped_is_no_failed_tool() {
+        let refused = "The user doesn't want to proceed with this tool use. The tool use was \
+            rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
+        let running = format!(
+            "{refused} Correction to the text above: this call was stopped while running, not \
+             refused before it ran."
+        );
+        let rejects = |uuid, parent, call, text: &str| {
+            let mut row = gives(uuid, parent, call, text);
+            row["message"]["content"][0]["is_error"] = json!(true);
+            row["toolUseResult"] = json!("User rejected tool use");
+            row
+        };
+        let marker = "[Request interrupted by user for tool use]";
+        let rows = [
+            typed("u1", None, "Go"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            rejects("r1", "a1", "c1", refused),
+            calls("a2", "r1", "m2", "c2", "Bash"),
+            calls("a3", "a2", "m2", "c3", "Bash"),
+            calls("a4", "a3", "m2", "c4", "Bash"),
+            rejects("r2", "a2", "c2", &running),
+            rejects("r3", "a3", "c3", refused),
+            rejects("r4", "a4", "c4", "exit code 1"),
+            typed("i1", Some("r4"), json!([{"type": "text", "text": marker}])),
+            typed("u2", Some("i1"), "Go on"),
+        ];
+        let read = Session::of(&rows).read_whole();
+        assert_eq!((read.len(), read[1].uuid.as_deref()), (3, Some("r4")));
+        let content = &reply(&read[1]).content;
+        let seen: Vec<_> = (content.tools.iter())
+            .map(|call| (call.is_error, call.stopped, call.result.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (true, None, refused),
+                (true, Some(ToolStop::DuringRun), ""),
+                (true, Some(ToolStop::BeforeRun), ""),
+                (true, None, "exit code 1"),
+            ]
+        );
+        assert_eq!(content.end, Some(EndReason::Cancelled));
+        assert_eq!(content.error.as_deref(), Some("cancelled"));
+
+        let SessionRead::Messages(read) = Session::of(&rows).after("r4") else {
+            panic!("r4 is in the chat");
+        };
+        assert_eq!((read.grown.len(), read.new.len()), (1, 1));
+
+        let unanswered = [
+            rows[0].clone(),
+            typed("i1", Some("u1"), "[Request interrupted by user]"),
+        ];
+        assert_eq!(Session::of(&unanswered).read_whole().len(), 1);
+    }
+
+    #[test]
+    fn a_row_that_says_nothing_can_be_the_known_row_when_it_is_the_last() {
+        let [boundary, summary] = compacted("b1", "a1");
+        let mut rows = vec![
+            typed("u1", None, "Hi"),
+            says("a1", "u1", "m1", "Hello"),
+            typed("u2", Some("a1"), "Gone"),
+            row(
+                "system",
+                "x1",
+                Some("u2"),
+                json!({"subtype": "turn_duration"}),
+            ),
+            boundary,
+            summary,
+        ];
+        let after = |rows: &[Value], uuid: &str| match Session::of(rows).after(uuid) {
+            SessionRead::Messages(read) => Some((read.grown.len(), read.new.len())),
+            SessionRead::AfterNotInChat => None,
+        };
+        assert_eq!(after(&rows, "b1-summary"), Some((0, 0)));
+        assert_eq!(after(&rows, "x1"), None);
+        rows.push(says("a2", "b1-summary", "m2", "Done"));
+        assert_eq!(after(&rows, "b1-summary"), Some((1, 0)));
     }
 
     #[test]
