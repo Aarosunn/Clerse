@@ -2,6 +2,7 @@ use super::{DbResult, Store};
 use clerse_protocol::{
     CostCanvas, CostChat, CostDay, CostModel, CostReport, CostTokens, ProjectId,
 };
+use jiff::Zoned;
 use rusqlite::params;
 use std::collections::HashMap;
 
@@ -84,14 +85,10 @@ fn format_epoch_day(days: i64) -> String {
 }
 
 impl Store {
-    pub(crate) fn cost_report(
-        &self,
-        days: u32,
-        tz_offset_min: i32,
-        now_ms: i64,
-    ) -> DbResult<CostReport> {
+    pub(crate) fn cost_report(&self, days: u32, now: &Zoned) -> DbResult<CostReport> {
         let days = days.clamp(1, 365);
-        let tz_ms = i64::from(tz_offset_min) * 60_000;
+        let now_ms = now.timestamp().as_millisecond();
+        let tz_ms = i64::from(now.offset().seconds()) * 1_000;
         let today_day = (now_ms + tz_ms).div_euclid(DAY_MS);
         let start_day = today_day - i64::from(days) + 1;
         let start_ms = start_day * DAY_MS - tz_ms;

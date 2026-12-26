@@ -1,5 +1,11 @@
 use super::*;
 use clerse_protocol::{EndReason, ItemState, NodeContent, NodeStatus, Role, TurnUsage};
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
+
+fn at(ms: i64, zone: TimeZone) -> Zoned {
+    Timestamp::from_millisecond(ms).unwrap().to_zoned(zone)
+}
 
 fn open_store() -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
@@ -71,7 +77,7 @@ fn civil_date_handles_epoch_leap_days_and_year_rollover() {
 fn empty_store_returns_zeroed_day_buckets_and_no_tokens() {
     let (_dir, store) = open_store();
     let now = 20_795 * DAY_MS + 15 * 3_600_000;
-    let r = store.cost_report(30, 0, now).unwrap();
+    let r = store.cost_report(30, &at(now, TimeZone::UTC)).unwrap();
     assert_eq!(r.total_usd, 0.0);
     assert_eq!(r.days.len(), 30);
     assert_eq!(r.days[0].day, "2026-11-09");
@@ -120,7 +126,7 @@ fn turns_whose_cost_is_unknown_are_counted_and_never_priced() {
     };
     odd(NodeStatus::Error, Some(EndReason::SpawnFailed));
     odd(NodeStatus::Streaming, None);
-    let r = store.cost_report(1, 0, now).unwrap();
+    let r = store.cost_report(1, &at(now, TimeZone::UTC)).unwrap();
     assert_eq!((r.turns_without_cost, r.total_usd), (2, 1.0));
 }
 
@@ -167,7 +173,7 @@ fn turns_without_a_price_bring_their_tokens() {
     };
     insert_aside_with_cost(&store, both, aside);
 
-    let r = store.cost_report(1, 0, now).unwrap();
+    let r = store.cost_report(1, &at(now, TimeZone::UTC)).unwrap();
     assert_eq!((r.total_usd, r.turns_without_cost), (0.5, 3));
     let t = r.tokens.unwrap();
     assert_eq!(
@@ -298,7 +304,9 @@ fn cost_report_aggregates_per_turn_cost_tz_buckets_archived_canvases_and_tokens(
         },
     );
 
-    let r = store.cost_report(3, -300, now).unwrap();
+    let r = store
+        .cost_report(3, &at(now, TimeZone::fixed(Offset::constant(-5))))
+        .unwrap();
     assert!((r.total_usd - 7.0).abs() < 1e-9, "total: {}", r.total_usd);
     assert_eq!(r.days.len(), 3);
     assert_eq!(r.days[0].day, "2026-12-05");
@@ -363,7 +371,7 @@ fn turns_without_any_usage_return_none_tokens_everywhere() {
             created_at: now - 1_000,
         },
     );
-    let r = store.cost_report(7, 0, now).unwrap();
+    let r = store.cost_report(7, &at(now, TimeZone::UTC)).unwrap();
     assert!((r.total_usd - 4.25).abs() < 1e-9);
     assert!(r.tokens.is_none());
     assert_eq!(r.by_canvas[0].tokens, None);
@@ -402,6 +410,59 @@ fn insert_aside_with_cost(store: &Store, project_id: ProjectId, spec: AsideSpec<
         )
         .unwrap();
     a.id
+}
+
+#[test]
+fn a_day_of_the_cost_report_is_as_long_as_its_clock_makes_it() {
+    let changes = [
+        (
+            "2025-03-10T12:00[America/New_York]",
+            [
+                ("2025-03-08", "2025-03-08T23:59:59-05:00"),
+                ("2025-03-09", "2025-03-09T00:00:00-05:00"),
+                ("2025-03-10", "2025-03-10T00:00:00-04:00"),
+            ],
+        ),
+        (
+            "2025-11-03T12:00[America/New_York]",
+            [
+                ("2025-11-01", "2025-11-01T00:00:00-04:00"),
+                ("2025-11-02", "2025-11-02T00:00:00-04:00"),
+                ("2025-11-03", "2025-11-03T00:00:00-05:00"),
+            ],
+        ),
+        (
+            "2025-09-08T12:00[America/Santiago]",
+            [
+                ("2025-09-06", "2025-09-06T23:59:59-04:00"),
+                ("2025-09-07", "2025-09-07T01:00:00-03:00"),
+                ("2025-09-08", "2025-09-08T00:00:00-03:00"),
+            ],
+        ),
+    ];
+    for (now, turns) in changes {
+        let (_dir, store) = open_store();
+        let project_id = store.add_project("/p", "p").unwrap().id;
+        for (usd, (_, sent)) in [1.0, 2.0, 4.0].into_iter().zip(turns) {
+            let turn = TurnSpec {
+                parent: None,
+                prompt: "hi",
+                title: None,
+                cost_usd: Some(usd),
+                session_cost_usd: None,
+                model: None,
+                usage: None,
+                created_at: sent.parse::<Timestamp>().unwrap().as_millisecond(),
+            };
+            insert_turn(&store, project_id, turn);
+        }
+        let report = store.cost_report(3, &now.parse().unwrap()).unwrap();
+        let days: Vec<_> = (report.days.iter())
+            .map(|d| (d.day.as_str(), d.usd))
+            .collect();
+        let [a, b, c] = turns.map(|(day, _)| day);
+        assert_eq!(days, [(a, 1.0), (b, 2.0), (c, 4.0)], "{now}");
+    }
 }
 
 #[test]
@@ -509,7 +570,7 @@ fn cost_report_includes_btw_asides_in_every_total() {
         },
     );
 
-    let r = store.cost_report(2, 0, now).unwrap();
+    let r = store.cost_report(2, &at(now, TimeZone::UTC)).unwrap();
     assert!((r.total_usd - 2.5).abs() < 1e-9, "total: {}", r.total_usd);
     assert!((r.days[0].usd - 1.0).abs() < 1e-9);
     assert!((r.days[1].usd - 1.5).abs() < 1e-9);
@@ -623,7 +684,7 @@ fn cost_report_merges_resent_root_chain_into_one_section() {
         },
     );
 
-    let r = store.cost_report(7, 0, now).unwrap();
+    let r = store.cost_report(7, &at(now, TimeZone::UTC)).unwrap();
     assert!((r.total_usd - 3.75).abs() < 1e-9);
     assert_eq!(
         r.by_chat.len(),
@@ -694,7 +755,7 @@ fn internal_aside_cost_is_counted_and_hidden_from_aside_history() {
     assert!(store.get_aside(internal_id).unwrap().is_none());
     assert!(!store.soft_delete_aside(internal_id).unwrap());
 
-    let r = store.cost_report(7, 0, super::super::now_ms()).unwrap();
+    let r = store.cost_report(7, &Zoned::now()).unwrap();
     assert!((r.total_usd - 0.65).abs() < 1e-9, "{r:?}");
     assert_eq!(r.by_chat.len(), 1);
     assert_eq!(r.by_chat[0].root_node, u.id);
