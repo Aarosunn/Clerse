@@ -351,8 +351,8 @@ impl Render for Page {
     }
 }
 
-#[gpui::test]
-fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
+fn long_text_in_a_page(cx: &mut TestAppContext) -> (Entity<Page>, &mut gpui::VisualTestContext) {
+    cx.update(crate::app::bind_keys);
     let scroll = gpui::ScrollHandle::new();
     let handle = scroll.clone();
     let (page, cx) = cx.add_window_view(|w, cx| Page {
@@ -368,14 +368,43 @@ fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
         e.replace_text_in_range(None, &"line\n".repeat(12), w, cx);
     });
     cx.run_until_parked();
-    let (caret, lh) = e.read_with(cx, |e, _| {
+    (page, cx)
+}
+
+fn assert_caret_in_sight(page: &Entity<Page>, cx: &mut gpui::VisualTestContext, at: usize) {
+    let (caret, lh, cursor, view) = page.read_with(cx, |p, cx| {
+        let e = p.editor.read(cx);
         let l = e.layout.as_ref().unwrap();
-        (l.point_of(e.buf.cursor()), l.line_height)
+        let cursor = e.buf.cursor();
+        (l.point_of(cursor), l.line_height, cursor, p.scroll.bounds())
     });
-    let view = page.read_with(cx, |p, _| p.scroll.bounds());
+    assert_eq!(cursor, at);
     assert!(
         caret.y >= view.top() && caret.y + lh <= view.bottom(),
         "caret at {:?} is outside the box {view:?}",
         caret.y
     );
+}
+
+#[gpui::test]
+fn typing_past_the_bottom_scrolls_the_caret_into_view(cx: &mut TestAppContext) {
+    let (page, cx) = long_text_in_a_page(cx);
+    assert_caret_in_sight(&page, cx, 60);
+}
+
+#[gpui::test]
+fn the_ends_of_a_long_text_scroll_into_view(cx: &mut TestAppContext) {
+    let (page, cx) = long_text_in_a_page(cx);
+    for (keys, at, selected) in [
+        ("ctrl-home", 0, 0..0),
+        ("ctrl-end", 60, 60..60),
+        ("ctrl-shift-home", 0, 0..60),
+        ("ctrl-shift-end", 60, 60..60),
+        ("ctrl-home ctrl-shift-end", 60, 0..60),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_caret_in_sight(&page, cx, at);
+        let sel = page.read_with(cx, |p, cx| p.editor.read(cx).buf.selection());
+        assert_eq!(sel, selected, "{keys}");
+    }
 }

@@ -410,7 +410,7 @@ mod tests {
             .map(|n| n.id)
             .collect();
         assert_eq!(listed, [chat, parent]);
-        let report = s.cost_report(1, 0, crate::data::store::now_ms()).unwrap();
+        let report = s.cost_report(1, &jiff::Zoned::now()).unwrap();
         let by_chat: Vec<_> = report
             .by_chat
             .iter()
@@ -459,7 +459,7 @@ mod tests {
         }
         let other = s.save_agent(&agent(0, first, "other"), None).unwrap().id;
 
-        let report = s.cost_report(1, 0, crate::data::store::now_ms()).unwrap();
+        let report = s.cost_report(1, &jiff::Zoned::now()).unwrap();
         let by_chat: Vec<_> = (report.by_chat.iter())
             .map(|c| (c.root_node, c.usd))
             .collect();

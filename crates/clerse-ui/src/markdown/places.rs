@@ -1,14 +1,8 @@
 use super::containers::{Container, marks_len};
-use super::{Block, Builder, Inline, fence_len, options};
+use super::{Block, Builder, Inline, Place, fence_len, options};
 use crate::terminal_text::each_shown;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::ops::Range;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Place {
-    pub text: usize,
-    pub at: usize,
-}
 
 pub fn texts(blocks: &[Block]) -> Vec<Vec<&str>> {
     fn walk<'a>(blocks: &'a [Block], out: &mut Vec<Vec<&'a str>>) {
@@ -98,6 +92,10 @@ impl<'a> Places<'a> {
                 _ => {}
             }
             b.event(ev);
+        }
+        if let Some(shown) = b.show_source_if_blank(source) {
+            written = chars_without_marks(&source[shown.clone()], shown.start, &[]);
+            empty_texts.clear();
         }
         Places {
             source,

@@ -74,7 +74,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 16. **Two-finger scrolling may do nothing** after a mouse wheel was used, on compositors that do not name the source. Found by reading. `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1783`. Job 35.
 17. **Answers to several questions stand in one line** without their questions. `crates/clerse-ui/src/state/mod.rs:144`. Job 9.
 18. **A web address without link marks cannot be clicked.** `crates/clerse-ui/src/markdown/mod.rs:31`. Job 12.
-19. **Times that are not true:** a new agent reads "1m" at once (job 11); tools that ran side by side have their times added up (job 14).
+19. **Times that are not true:** a new agent reads "1m" at once (job 11).
 20. **"also edited in ..." can hold a whole first message** as the name. `crates/clerse-ui/src/derive/items.rs:684`. Fix: use the short window title; needs a look.
 21. **Only the first of several files dropped on a View card is used.** The app says so. `crates/clerse-ui/src/app/workbench/clicks.rs:163`. Fix: one card for each file.
 22. **Costs can stand on the wrong day,** an hour off, across a clock change. `crates/clerse-daemon/src/data/store/cost.rs:90`. Job 19.
@@ -122,9 +122,6 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
 10. **Say when the `@` list is not complete** (S). The daemon's answer has a `truncated` field that the app never reads. `crates/clerse-ui/src/state/daemon.rs:1247`. Add a quiet last row, "Not all files are listed". Proof: app test with the field set and not set. Apart from 33.
 11. **An agent's time says "<1m" in its first minute** (S). `crates/clerse-ui/src/chat/side.rs:198`. Proof: table test at 0, 25, 59, 60 and 119 seconds.
 12. **Plain `https://` addresses become links** (M). `crates/clerse-ui/src/markdown/mod.rs`. Not inside code; leave a closing bracket or full stop out. The click still shows the address first. Proof: table test, also while a reply is still being written.
-13. **Ctrl+Home and Ctrl+End** in the text box and in notes (S). `crates/clerse-ui/src/app/mod.rs:93-103`. With Shift they select in notes. Proof: app tests with text of several lines.
-14. **Tools that ran side by side show the time that passed** (M). `crates/clerse-ui/src/chat/items.rs:324` and `:350` add up. Carry start and end in the row, and count overlaps once. Proof: tests for overlap, gap and a missing end. Apart from 8.
-15. **No made-up line numbers** (S). An edit whose place in the file is unknown is numbered from 1, in agents' windows too. `crates/clerse-ui/src/derive/attachment.rs:3`, drawn in `theme/src/components/diff.rs:387`. Leave the number empty. Proof: tests with and without known places. Apart from 17.
 16. **Ask for the context size again sooner** (S). `crates/clerse-daemon/src/features/context.rs:29`. After a failure wait 1, 5, then 60 minutes. Proof: unit test of the waits.
 17. **An edit that cannot be shown says so** (M, *protocol*). `crates/clerse-daemon/src/drivers/claude/parser.rs:994`, a field in `FilePatch`, and a line in the app (`derive/attachment.rs`). Proof: an edit just under and just over the limit, and an unreadable one. Apart from 15, 30.
 18. **Events name their agent** (M, *protocol*). So that `crates/clerse-ui/src/state/heard.rs:60-98` counts an event only for the right chat. Proof: two chats wait for agents, one is silent: only that one says so.
@@ -154,7 +151,6 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
 38. **A kept note text survives a restart** (M). Two windows changed one note; this window promised to keep the other text in a note of its own, but the connection broke before that and the app closed. After the restart it writes over the other text. `crates/clerse-ui/src/state/notes.rs` (`other_texts`), `app/workbench/unsent.rs`. Store the copy that is still to be made beside the unsaved note. Proof: a test that restarts between the two steps.
 39. **"Not now" gives back the whole queue** (S). A queued command meets the folder question, another window meanwhile sends in the same chat, then "Not now": the command comes back but the question behind it goes out. `crates/clerse-ui/src/chat/queue.rs` (`next_of`), `state/send.rs`. Give the rest back before following another reply.
 40. **Two equal queued commands after a restart** (M). The app closes between sending the first and hearing about it; after the restart the second is taken for the first and dropped. `crates/clerse-ui/src/app/workbench/unsent.rs` (`place_held`). Store what the held text waits for.
-41. **Escape counts while an empty canvas loads** (S). `i`, then Escape before the canvas is loaded: the text box takes the keys again. `crates/clerse-ui/src/state/start.rs` (`writes_when_loaded`). Forget the wish as soon as the user chooses for themselves.
 42. **The first look at git ends with a quick reply** (S). A reply without tools leaves the git scan of its start running until its time limit. `crates/clerse-daemon/src/features/changed.rs` (`Watch`). Stop it when the watch is dropped.
 
 38 to 42 are from Codex's review of the last fixes (23 December, by reading the code, none seen in use).
