@@ -1052,7 +1052,7 @@ fn the_oldest_versions_of_a_figure_go_and_the_edit_is_never_refused() {
     let open = ViewState::Open;
     let id = super::create(&f.app, f.pid, None, None, open, figure("now", &["before"]));
     let id = id.unwrap().id;
-    let mut seen = Seen::new();
+    let mut seen = Seen::from([(id, 0)]);
     let mut edit = |item| {
         let patch = Patch {
             item: Some(item),
@@ -1121,7 +1121,7 @@ fn a_linked_figure_goes_with_the_message_as_its_newest_text() {
 fn a_figure_of_the_session_goes_along_once_its_text_was_changed() {
     let f = Fixture::new();
     let content = NodeContent {
-        text: "Here:\n```ui\nfirst\n```".into(),
+        text: "Here:\n```ui\nfirst\n```\nor\n```ui\nsecond\n```".into(),
         ..Default::default()
     };
     let head = f.node(None, Role::User, NodeContent::default());
@@ -1174,4 +1174,30 @@ fn an_edit_from_before_an_erase_is_refused() {
     let kept = views.iter().find(|v| v.id == card.id).unwrap();
     assert!(kept.item.versions.is_empty());
     update(&f.app, card.id, set_item(kept.item.clone()), &mut now).unwrap();
+
+    let restarted = &mut Seen::new();
+    f.app.view_changes().clear();
+    let stale = update(&f.app, card.id, set_item(card.item), restarted);
+    assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+}
+
+#[test]
+fn a_figure_can_be_changed_when_its_reply_is_deleted() {
+    let f = Fixture::new();
+    let head = f.node(None, Role::User, NodeContent::default());
+    let reply = f.node(Some(head.id), Role::Assistant, NodeContent::default());
+    let of = |text: &str, reply: &Node| ViewItem {
+        node_id: Some(reply.id),
+        ..figure(text, &[])
+    };
+    let open = ViewState::Open;
+    let card = super::create(&f.app, f.pid, None, None, open, of("a", &reply)).unwrap();
+    f.app.store.soft_delete_node(head.id).unwrap();
+    let mut seen = Seen::from([(card.id, 0)]);
+    let changed = update(&f.app, card.id, set_item(of("b", &reply)), &mut seen).unwrap();
+    assert_eq!(changed.item.text.as_deref(), Some("b"));
+    let other = f.node(None, Role::User, NodeContent::default());
+    f.app.store.soft_delete_node(other.id).unwrap();
+    let moved = update(&f.app, card.id, set_item(of("b", &other)), &mut seen);
+    assert_eq!(moved.unwrap_err().code, ErrorCode::NotFound);
 }

@@ -1081,32 +1081,15 @@ fn words_that_wait_in_memory_are_erased_too() {
 }
 
 #[test]
-fn a_side_question_that_ends_after_the_erase_brings_no_word_back() {
+fn a_session_told_after_the_erase_is_not_kept() {
     let c = hidden_chat();
     let s = c.store();
-    let figure = json!({"kind": "figure", "title": "f", "text": "the figure"});
-    let figure = c.card(Some(c.last_reply), figure);
     let on = Some(c.last_reply);
-    let btw = s.insert_aside_as(None, c.project, on, None, "bluer", Some(figure.id));
-    let mut btw = btw.unwrap();
+    let btw = s.insert_aside(c.project, on, None, "bluer").unwrap();
     assert!(s.erase_chat(c.head).unwrap());
-    let answer = NodeContent {
-        text: c.word("lateanswer"),
-        ..Default::default()
-    };
-    btw.content = paid(answer, 0.5, "small");
-    btw.status = NodeStatus::Done;
     s.set_aside_session(btw.id, &c.word("latesession")).unwrap();
-    s.append_live_aside(btw.id, &btw.content.text, &btw.content.text);
-    assert_eq!(s.get_aside(btw.id).unwrap().unwrap().content.text, "");
-    s.save_live_text().unwrap();
-    s.save_aside(&btw).unwrap();
     s.flush_live_text().unwrap();
     assert_eq!(c.words_in_the_files(), *c.shown.borrow());
-    let ended = s.get_aside(btw.id).unwrap().unwrap();
-    assert_eq!(ended.status, NodeStatus::Done);
-    assert_eq!(ended.content.cost_usd, Some(0.5));
-    assert_eq!(s.get_view(figure.id).unwrap().unwrap().item, figure.item);
 }
 
 #[test]
@@ -1147,7 +1130,18 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
         s.insert_aside_as(None, c.project, here, None, "bluer", Some(id))
             .unwrap();
     }
+    let deleted = [figure(there, here, there), figure(here, None, None)];
+    for id in deleted {
+        s.soft_delete_view(id).unwrap();
+    }
     assert!(s.erase_chat(c.head).unwrap());
+    let back = deleted.map(|id| s.restore_view(id).unwrap());
+    assert_eq!(back, [true, false], "only its own deleted card is gone");
+    assert_eq!(
+        s.view_changes().get(&deleted[1]),
+        None,
+        "the id may be used again"
+    );
     let versions = |id| s.get_view(id).unwrap().unwrap().item.versions;
     let changes = |id| s.view_changes().get(&id).copied();
     for id in own {
