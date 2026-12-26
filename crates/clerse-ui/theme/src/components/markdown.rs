@@ -3,7 +3,7 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, StyledText, Window, div,
+    SharedString, Styled, StyledText, TextAlign, Window, div,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -678,7 +678,9 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
     });
     let code = StyledText::new(text.trim_end_matches('\n').to_string());
     if let Some(texts) = cx.texts {
-        texts.next().fill(code.layout(), vec![], vec![]);
+        texts
+            .next()
+            .fill(code.layout(), TextAlign::Left, vec![], vec![]);
     }
     let body = mono(cx.size * cx.measures.code, TEXT_PROSE)
         .line_height(gpui::relative(cx.measures.code_line))

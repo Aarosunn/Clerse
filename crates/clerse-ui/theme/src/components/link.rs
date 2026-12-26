@@ -28,6 +28,22 @@ pub(super) struct LinksAt {
     pub drawn: Vec<AnyElement>,
 }
 
+pub(super) fn end_and_shift(
+    layout: &TextLayout,
+    align: TextAlign,
+    y: Pixels,
+) -> Option<(Pixels, Pixels)> {
+    let (Ok(end) | Err(end)) = layout.index_for_position(point(Pixels::MAX, y));
+    let end = layout.position_for_index(end)?.x;
+    let free = layout.bounds().right() - end;
+    let shift = match align {
+        TextAlign::Left => px(0.),
+        TextAlign::Center => free / 2.,
+        TextAlign::Right => free,
+    };
+    Some((end, shift))
+}
+
 fn boxes(layout: &TextLayout, align: TextAlign, range: &Range<usize>) -> Vec<Bounds<Pixels>> {
     let ends = (
         layout.position_for_index(range.start),
@@ -41,16 +57,9 @@ fn boxes(layout: &TextLayout, align: TextAlign, range: &Range<usize>) -> Vec<Bou
     let row = |i: usize| {
         let top = from.y + line * i as f32;
         let left = if i == 0 { from.x } else { whole.left() };
-        let past = point(Pixels::MAX, top + line / 2.);
-        let (Ok(end) | Err(end)) = layout.index_for_position(past);
-        let end = layout.position_for_index(end)?.x;
+        let (end, shift) = end_and_shift(layout, align, top + line / 2.)?;
         let right = if i == last { to.x } else { end };
-        let before = match align {
-            TextAlign::Left => px(0.),
-            TextAlign::Center => (whole.right() - end) / 2.,
-            TextAlign::Right => whole.right() - end,
-        };
-        let at = point(left + before, top);
+        let at = point(left + shift, top);
         (right > left).then(|| Bounds::new(at, size(right - left, line)))
     };
     (0..=last).filter_map(row).collect()
