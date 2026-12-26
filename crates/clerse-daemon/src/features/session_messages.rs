@@ -1,16 +1,18 @@
 use super::session_files::{
-    Message, Thread, Typed, is_compaction, is_of_no_chat, open_session, timestamp_ms, typed_parts,
-    without_paste_tags,
+    Message, Thread, Typed, each_row, is_compaction, is_interruption, open_session, timestamp_ms,
+    typed_parts, without_paste_tags,
 };
-use crate::drivers::claude::{CliEvent, classify, kept_and_whole, session_events, session_row};
+use crate::drivers::claude::{
+    CliEvent, SessionRow, classify, kept_and_whole, session_events, stopped_by_words,
+};
 use crate::execution::first_part::first_part;
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, Compaction, IMAGE_TYPES, NodeContent, Thinking, ToolCall,
-    ToolKind, ToolOutput, TurnUsage,
+    AttachmentInput, AttachmentKind, Compaction, EndReason, FilePatch, IMAGE_TYPES, NodeContent,
+    Thinking, ToolCall, ToolKind, ToolOutput, TurnUsage,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufReader};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,15 +58,7 @@ pub fn read_session_messages(
 ) -> io::Result<SessionRead> {
     let file = open_session(transcripts_dir, project_dir, id)?;
     let mut thread = Thread::default();
-    for line in BufReader::new(file).split(b'\n') {
-        let line = line?;
-        match session_row(&line) {
-            Some(row) if is_of_no_chat(&row) => {}
-            Some(row) => thread.add(row, KeptRow::of),
-            None if line.trim_ascii().is_empty() => {}
-            None => thread.add_unreadable(),
-        }
-    }
+    each_row(BufReader::new(file), |row| thread.add(row, KeptRow::of))?;
 
     let chat = thread.into_chat();
     let known = after.and_then(|uuid| chat.places.get(uuid).copied());
@@ -104,41 +98,45 @@ enum Kept {
         text: String,
     },
     Compacted(Compaction),
+    Interrupted,
     Results(Vec<CliEvent>),
 }
 
 impl KeptRow {
-    fn of(row: Value) -> Self {
+    fn of(row: SessionRow) -> Self {
         Self {
-            uuid: row["uuid"].as_str().map(str::to_owned),
-            at: timestamp_ms(&row["timestamp"]),
-            said: Kept::of(row),
+            uuid: row.uuid.as_str().map(str::to_owned),
+            at: timestamp_ms(&row.timestamp),
+            said: Kept::of(&row),
         }
     }
 }
 
 impl Kept {
-    fn of(row: Value) -> Self {
-        let typed = typed_parts(&row);
+    fn of(row: &SessionRow) -> Self {
+        let typed = typed_parts(row);
         if !typed.is_empty() {
             return Self::typed(typed);
         }
-        if is_compaction(&row) {
-            return Self::Compacted(compaction(&row));
+        if is_compaction(row) {
+            return Self::Compacted(compaction(row));
         }
-        if row["isApiErrorMessage"] == true {
+        if is_interruption(row) {
+            return Self::Interrupted;
+        }
+        if row.is_api_error_message == true {
             return Self::ApiError {
-                status: (row["apiErrorStatus"].as_u64()).and_then(|n| u16::try_from(n).ok()),
+                status: (row.api_error_status.as_u64()).and_then(|n| u16::try_from(n).ok()),
                 text: spoken(session_events(row)),
             };
         }
-        if row["type"] != "assistant" {
+        if row.kind != "assistant" {
             return Self::Results(session_events(row));
         }
         Self::Answer {
-            message: row["message"]["id"].as_str().map(str::to_owned),
-            usage: TurnUsage::from_cli_usage(&row["message"]["usage"]),
-            thought_ms: millis(&row["thinkingDurationMs"]),
+            message: row.message["id"].as_str().map(str::to_owned),
+            usage: TurnUsage::from_cli_usage(&row.message["usage"]),
+            thought_ms: millis(&row.thinking_duration_ms),
             events: session_events(row),
         }
     }
@@ -148,8 +146,8 @@ impl Kept {
         let mut attachments = vec![];
         for part in parts {
             match part {
-                Typed::Text(text) => texts.push(without_paste_tags(text).trim().to_owned()),
-                Typed::Command(text) => texts.push(without_paste_tags(&text).trim().to_owned()),
+                Typed::Text(text) => texts.push(without_paste_tags(text)),
+                Typed::Command(text) => texts.push(without_paste_tags(&text)),
                 Typed::Attachment(block) => match picture(block, attachments.len() + 1) {
                     Some(picture) => attachments.push(picture),
                     None => {
@@ -166,9 +164,9 @@ impl Kept {
     }
 }
 
-fn compaction(row: &Value) -> Compaction {
-    let about = &row["compactMetadata"];
-    let finished_at = timestamp_ms(&row["timestamp"]).unwrap_or(0);
+fn compaction(row: &SessionRow) -> Compaction {
+    let about = &row.compact_metadata;
+    let finished_at = timestamp_ms(&row.timestamp).unwrap_or(0);
     Compaction {
         started_at: finished_at.saturating_sub(millis(&about["durationMs"])),
         finished_at: Some(finished_at),
@@ -205,7 +203,7 @@ fn picture(block: &Value, number: usize) -> Option<AttachmentInput> {
 
 impl SessionMessage {
     fn of(message: Message<KeptRow>) -> Self {
-        let is_said = |row: &&KeptRow| !matches!(row.said, Kept::Compacted(_));
+        let is_said = |row: &&KeptRow| !matches!(row.said, Kept::Compacted(_) | Kept::Interrupted);
         let said = || message.rows.iter().filter(is_said);
         Self {
             uuid: said().next_back().and_then(|row| row.uuid.clone()),
@@ -219,6 +217,7 @@ impl SessionSaid {
     fn of(rows: Vec<KeptRow>) -> Self {
         let mut reply = SessionReply::default();
         let mut usage = HashMap::new();
+        let mut last_results = vec![];
         for KeptRow { at, said, .. } in rows {
             let now = at.max(reply.content.finished_at);
             match said {
@@ -232,6 +231,7 @@ impl SessionSaid {
                     usage.extend(used.map(|used| (message, used)));
                     let content = &mut reply.content;
                     (content.end, content.api_status, content.error) = (None, None, None);
+                    last_results.clear();
                     for event in events {
                         reply.add(event, now, thought_ms);
                     }
@@ -245,10 +245,13 @@ impl SessionSaid {
                     reply.compact(compaction);
                     continue;
                 }
+                Kept::Interrupted => {
+                    reply.interrupt(&last_results);
+                    continue;
+                }
                 Kept::Results(events) => {
-                    for event in events {
-                        reply.add(event, now, 0);
-                    }
+                    last_results.extend(events.iter().filter_map(call_of).map(str::to_owned));
+                    reply.add_results(events, now);
                 }
             }
             reply.content.finished_at = now;
@@ -272,7 +275,66 @@ fn sum(a: TurnUsage, b: TurnUsage) -> TurnUsage {
     }
 }
 
+fn call_of(result: &CliEvent) -> Option<&str> {
+    match result {
+        CliEvent::ToolResult { tool_use_id, .. } => Some(tool_use_id),
+        _ => None,
+    }
+}
+
 impl SessionReply {
+    fn add_results(&mut self, results: Vec<CliEvent>, now: Option<i64>) {
+        let edit = self.edit_of(&results).map(str::to_owned);
+        for mut result in results {
+            if let CliEvent::ToolResult {
+                tool_use_id, files, ..
+            } = &mut result
+                && edit.as_ref() != Some(tool_use_id)
+            {
+                files.clear();
+            }
+            self.add(result, now, 0);
+        }
+    }
+
+    fn edit_of<'a>(&self, results: &'a [CliEvent]) -> Option<&'a str> {
+        if let [only] = results {
+            return call_of(only);
+        }
+        let mut edits = results.iter().filter(|result| match result {
+            CliEvent::ToolResult {
+                tool_use_id,
+                is_error: false,
+                files,
+                ..
+            } => self.is_edit_of(tool_use_id, files),
+            _ => false,
+        });
+        match (edits.next(), edits.next()) {
+            (Some(edit), None) => call_of(edit),
+            _ => None,
+        }
+    }
+
+    fn is_edit_of(&self, call: &str, files: &[FilePatch]) -> bool {
+        let call = self.content.tools.iter().rfind(|tool| tool.id == call);
+        call.zip(files.first())
+            .is_some_and(|(call, file)| call.input["file_path"] == *file.path)
+    }
+
+    fn interrupt(&mut self, last_results: &[String]) {
+        let content = &mut self.content;
+        content.end = Some(EndReason::Cancelled);
+        content.error = Some("cancelled".into());
+        for call in (content.tools.iter_mut()).filter(|call| last_results.contains(&call.id)) {
+            let result = call.result.as_deref().filter(|_| call.is_error);
+            if let Some(stopped) = result.and_then(stopped_by_words) {
+                call.stopped = Some(stopped);
+                call.result = Some(String::new());
+            }
+        }
+    }
+
     fn compact(&mut self, compaction: Compaction) {
         let content = &mut self.content;
         content.context_tokens = None;
@@ -1188,7 +1250,7 @@ mod tests {
             let texts = shown(&read.new).into_iter().map(|(_, text)| text);
             texts.collect::<Vec<_>>()
         };
-        assert_eq!(read(&rows[4]), ["> Start", "Started", "Went right"]);
+        assert_eq!(read(&rows[4]), ["> Start", "Started\n\nWent right"]);
         let first_again = typed("u3", None, "Start again");
         assert_eq!(read(&first_again), ["Went right"]);
     }

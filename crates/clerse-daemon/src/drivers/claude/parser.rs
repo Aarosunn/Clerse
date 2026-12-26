@@ -11,7 +11,7 @@ use clerse_protocol::{
     CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchCut, PatchHunk, RuleSource,
     ShellStatus, ToolKind, ToolStop, UsageWindow,
 };
-use serde::{Deserialize, de::IgnoredAny};
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -296,23 +296,99 @@ pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
     }
 }
 
-pub(crate) fn session_row(line: &[u8]) -> Option<Value> {
-    (serde_json::from_slice(line).ok()).or_else(|| serde_json::from_str(&json::mend(line)?).ok())
+#[derive(Default, PartialEq)]
+pub(crate) enum RowRead {
+    #[default]
+    Whole,
+    Mended,
+    Broken,
 }
 
-pub(crate) fn session_events(mut row: Value) -> Vec<CliEvent> {
-    if let Some(fields) = row.as_object_mut()
-        && let Some(result) = fields.remove("toolUseResult")
-    {
-        fields.insert("tool_use_result".into(), result);
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct SessionRow {
+    #[serde(skip)]
+    pub read: RowRead,
+    #[serde(rename = "type")]
+    pub kind: Value,
+    pub subtype: Value,
+    pub uuid: Value,
+    #[serde(deserialize_with = "even_null")]
+    pub parent_uuid: Option<Value>,
+    pub logical_parent_uuid: Value,
+    pub timestamp: Value,
+    pub entrypoint: Value,
+    pub is_sidechain: Value,
+    pub is_meta: Value,
+    pub is_compact_summary: Value,
+    pub is_api_error_message: Value,
+    pub api_error_status: Value,
+    pub thinking_duration_ms: Value,
+    pub custom_title: Value,
+    pub ai_title: Value,
+    pub compact_metadata: Value,
+    pub message: Value,
+    pub attachment: Value,
+    pub tool_use_result: Value,
+}
+
+fn even_null<'de, D: Deserializer<'de>>(field: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(field).map(Some)
+}
+
+impl SessionRow {
+    fn of_broken(line: &[u8]) -> Self {
+        let text = |key| text_at(line, &[key]);
+        let is_first = || {
+            line.starts_with(br#"{"parentUuid":null"#)
+                .then_some(Value::Null)
+        };
+        Self {
+            read: RowRead::Broken,
+            uuid: text("uuid").into(),
+            parent_uuid: text("parentUuid").map(Value::from).or_else(is_first),
+            logical_parent_uuid: text("logicalParentUuid").into(),
+            ..Default::default()
+        }
     }
-    let mut events = match row["type"].as_str() {
-        Some("assistant") => assistant_line(&row),
-        Some("user") => user_line(&row),
+}
+
+pub(crate) fn session_row(line: &[u8]) -> Option<SessionRow> {
+    if line.trim_ascii().is_empty() {
+        return None;
+    }
+    let mended = || {
+        let row = serde_json::from_str(&json::mend(line)?).ok()?;
+        Some(SessionRow {
+            read: RowRead::Mended,
+            ..row
+        })
+    };
+    (serde_json::from_slice(line).ok())
+        .or_else(mended)
+        .or_else(|| Some(SessionRow::of_broken(line)))
+}
+
+pub(crate) fn session_events(row: &SessionRow) -> Vec<CliEvent> {
+    let mut events = match row.kind.as_str() {
+        Some("assistant") => assistant_line(&row.message),
+        Some("user") => tool_results(&row.message, &row.tool_use_result, &Value::Null),
         _ => vec![],
     };
     events.shrink_to_fit();
     events
+}
+
+pub(crate) fn stopped_by_words(result: &str) -> Option<ToolStop> {
+    if !result.starts_with(REFUSED) {
+        return None;
+    }
+    Some(
+        match result.contains("this call was stopped while running") {
+            true => ToolStop::DuringRun,
+            false => ToolStop::BeforeRun,
+        },
+    )
 }
 
 fn parse_broken(line: &str) -> Vec<CliEvent> {
@@ -374,7 +450,11 @@ fn parse_tree(v: Value) -> Vec<CliEvent> {
     match ty {
         "system" => system_line(&v),
         "stream_event" => stream_event(&v["event"]),
-        "assistant" => assistant_line(&v),
+        "assistant" => {
+            let mut events = assistant_line(&v["message"]);
+            events.extend(s(&v["uuid"]).map(CliEvent::MessageUuid));
+            events
+        }
         "user" => user_line(&v),
         "control_request" => vec![control_request(&v)],
         "control_cancel_request" => vec![CliEvent::AskGone {
@@ -466,7 +546,7 @@ fn subagent_line(v: &Value, ty: &str) -> Vec<CliEvent> {
                 if block["type"] == "text" {
                     out.extend(said(s(&block["text"])).map(|t| say(Said::Prompt(t))));
                 } else if block["type"] == "tool_result" {
-                    let stopped = stopped(v, &block["tool_use_id"]);
+                    let stopped = stopped(&v["tool_result_meta"], &block["tool_use_id"]);
                     let text = own_words(result_text(&block["content"]), stopped);
                     let (content, whole) = kept_and_whole(text, false);
                     out.push(CliEvent::SubagentToolResult(SubagentToolResultLine {
@@ -654,10 +734,10 @@ fn stream_event(ev: &Value) -> Vec<CliEvent> {
     }
 }
 
-fn assistant_line(v: &Value) -> Vec<CliEvent> {
+fn assistant_line(message: &Value) -> Vec<CliEvent> {
     let mut out = Vec::new();
-    out.extend(real_model(&v["message"]["model"]).map(CliEvent::AssistantModel));
-    for block in v["message"]["content"].as_array().into_iter().flatten() {
+    out.extend(real_model(&message["model"]).map(CliEvent::AssistantModel));
+    for block in message["content"].as_array().into_iter().flatten() {
         match block["type"].as_str() {
             Some("text") => out.extend(s(&block["text"]).map(CliEvent::AssistantText)),
             Some("thinking") => {
@@ -676,31 +756,35 @@ fn assistant_line(v: &Value) -> Vec<CliEvent> {
             _ => {}
         }
     }
-    out.extend(filled(&v["message"]["usage"]));
-    out.extend(s(&v["uuid"]).map(CliEvent::MessageUuid));
+    out.extend(filled(&message["usage"]));
     out
 }
 
-fn user_line(v: &Value) -> Vec<CliEvent> {
-    let mut out = Vec::new();
-    let mut first_tool_use_id = None;
-    for block in v["message"]["content"].as_array().into_iter().flatten() {
-        if block["type"] == "tool_result" {
-            let tool_use_id = s(&block["tool_use_id"]).unwrap_or_default();
-            if first_tool_use_id.is_none() && !tool_use_id.is_empty() {
-                first_tool_use_id = Some(tool_use_id.clone());
-            }
-            let stopped = stopped(v, &block["tool_use_id"]);
-            out.push(CliEvent::ToolResult {
-                tool_use_id,
+fn tool_results(message: &Value, result: &Value, meta: &Value) -> Vec<CliEvent> {
+    (message["content"].as_array().into_iter().flatten())
+        .filter(|block| block["type"] == "tool_result")
+        .map(|block| {
+            let stopped = stopped(meta, &block["tool_use_id"]);
+            CliEvent::ToolResult {
+                tool_use_id: s(&block["tool_use_id"]).unwrap_or_default(),
                 content: own_words(result_text(&block["content"]), stopped),
                 is_error: block["is_error"].as_bool().unwrap_or(false),
                 stopped,
-                files: file_patch(&v["tool_use_result"]).into_iter().collect(),
-            });
-        }
-    }
+                files: file_patch(result).into_iter().collect(),
+            }
+        })
+        .collect()
+}
+
+fn user_line(v: &Value) -> Vec<CliEvent> {
     let result = &v["tool_use_result"];
+    let mut out = tool_results(&v["message"], result, &v["tool_result_meta"]);
+    let first_tool_use_id = out.iter().find_map(|event| match event {
+        CliEvent::ToolResult { tool_use_id, .. } if !tool_use_id.is_empty() => {
+            Some(tool_use_id.clone())
+        }
+        _ => None,
+    });
     if let Some(task) = s(&result["backgroundTaskId"])
         && let Some(path) = output_path(&result["backgroundOutputPath"], &task)
     {
@@ -1074,9 +1158,8 @@ fn cut_middle(mut s: String, max: usize, mark: &str) -> String {
 
 /// A Stop ended `call` (recorded: `interrupt_tool`, `interrupt_ask`; of an agent's call only
 /// `stop_kind`: `interrupt_agents`).
-fn stopped(v: &Value, call: &Value) -> Option<ToolStop> {
-    let meta = v["tool_result_meta"].as_array()?;
-    let meta = meta.iter().find(|m| m["id"] == *call)?;
+fn stopped(meta: &Value, call: &Value) -> Option<ToolStop> {
+    let meta = (meta.as_array()?.iter()).find(|m| m["id"] == *call)?;
     match meta["call_ended"].as_str() {
         Some("stopped_before_run") => Some(ToolStop::BeforeRun),
         Some("stopped_during_run") => Some(ToolStop::DuringRun),
@@ -1084,9 +1167,11 @@ fn stopped(v: &Value, call: &Value) -> Option<ToolStop> {
     }
 }
 
+const REFUSED: &str = "The user doesn't want to proceed";
+
 fn own_words(result: String, stopped: Option<ToolStop>) -> String {
     match stopped {
-        Some(_) if result.starts_with("The user doesn't want to proceed") => String::new(),
+        Some(_) if result.starts_with(REFUSED) => String::new(),
         _ => result,
     }
 }
