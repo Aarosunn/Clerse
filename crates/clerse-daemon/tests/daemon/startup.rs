@@ -482,6 +482,8 @@ async fn project_files_rpc_returns_matching_files_over_the_socket() {
     let env = Env::new("allow").await;
     let proj_dir = env.dir.path().join("proj");
     std::fs::create_dir_all(proj_dir.join("src")).unwrap();
+    std::fs::create_dir_all(proj_dir.join(".git/info")).unwrap();
+    std::fs::write(proj_dir.join(".git/info/exclude"), "!*\n").unwrap();
     std::fs::write(proj_dir.join("README.md"), "# hi\n").unwrap();
     std::fs::write(proj_dir.join("src/main.rs"), "fn main() {}\n").unwrap();
 

@@ -1564,6 +1564,8 @@ async fn a_codex_shell_ends_with_its_process_and_with_the_daemon() {
 }
 
 fn git_init(dir: &Path) {
+    std::fs::create_dir_all(dir.join(".git/info")).unwrap();
+    std::fs::write(dir.join(".git/info/exclude"), "!*\n").unwrap();
     let made = std::process::Command::new("git")
         .args(["init", "-q"])
         .arg(dir)
