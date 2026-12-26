@@ -2,6 +2,7 @@
 //! chat prints the call; the test is that CLI's MCP client: it starts the relay from the chat's own
 //! command line, as Claude does.
 
+use crate::agents::told_of_agents;
 use crate::harness::*;
 use crate::own_turns::{agent_says, call, end, end_as, started};
 use crate::rough::ended as process_ended;
@@ -190,6 +191,38 @@ pub(crate) fn bash_line() -> String {
         "model": "claude-opus-5-5",
         "content": [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "ls"}}]}})
     .to_string()
+}
+
+#[tokio::test]
+async fn every_event_of_an_agent_the_daemon_runs_names_the_agent() {
+    let input = count_files(2);
+    let env = chat(&[init_line(), spawn_line("t1", input.clone())], HOLD).await;
+    let mut c = env.client().await;
+    let child = [
+        init_line(),
+        assistant_text_line("Let me look."),
+        bash_line(),
+        started("s1", "b", "local_bash"),
+        tool_result_line("b"),
+        cost_line("Three files.", 0.25),
+    ];
+    second_account(&env, &mut c, &child, "").await;
+    let (_, root) = c.setup(&env.proj()).await;
+    calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let id = mcp.spawn(&input).await.unwrap();
+    let told = told_of_agents(&mut c).await;
+    let kinds: Vec<_> = told[&id].iter().map(String::as_str).collect();
+    let want = [
+        "assistant_delta",
+        "node_created",
+        "node_updated",
+        "result",
+        "shell_updated",
+        "tool_result",
+        "tool_use",
+    ];
+    assert_eq!((told.len(), &kinds[..]), (1, &want[..]));
 }
 
 #[tokio::test]
