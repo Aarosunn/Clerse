@@ -1514,6 +1514,194 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_written_again_after_its_answer_stands_before_it() {
+        let cut = r#"{"parentUuid":"a1","uuid":"u2","message":{"ro"#;
+        let first = lines(&[typed("u1", None, "One"), says("a1", "u1", "m1", "First")]);
+        let answer = lines(&[says("a3", "u2", "m3", "Second")]);
+        let again = lines(&[typed("u2", Some("a1"), "Two")]);
+        let more = lines(&[says("a4", "a3", "m3", "More")]);
+        for (more, last) in [("", "Second"), (&more, "Second\n\nMore")] {
+            let bytes = [&first, cut, "\n", &answer, cut, "\n", &again, more].concat();
+            let session = Session::of_bytes(bytes.as_bytes());
+            let read = session.read_whole();
+            let texts: Vec<String> = shown(&read).into_iter().map(|(_, text)| text).collect();
+            assert_eq!(texts, ["> One", "First", "> Two", last]);
+            session.read_to_its_mark();
+            assert_eq!(session.after("a3"), SessionRead::AfterNotInChat);
+            let SessionRead::Messages(read) = session.after("a1") else {
+                panic!("nothing before a1 has changed");
+            };
+            assert_eq!((read.grown.len(), read.new.len()), (0, 2));
+        }
+    }
+
+    #[test]
+    fn a_call_written_again_after_its_result_has_it() {
+        let call = calls("a1", "u1", "m1", "c1", "Bash");
+        let cut = r#"{"parentUuid":"u1","uuid":"a1","message":{"ro"#;
+        let first = lines(&[typed("u1", None, "One")]);
+        let last = lines(&[
+            gives("r1", "a1", "c1", "one"),
+            call,
+            says("a2", "r1", "m2", "Done"),
+        ]);
+        let read = Session::of_bytes([&first, cut, "\n", &last].concat().as_bytes()).read_whole();
+        assert_eq!(read.len(), 2);
+        assert_eq!(results(reply(&read[1])), [("c1", Some("one"))]);
+    }
+
+    #[test]
+    fn what_is_typed_in_the_row_of_a_result_is_a_message() {
+        let source = json!({"type": "base64", "media_type": "image/png", "data": "QUJD"});
+        let marker = stop("i1", "a1")["message"]["content"][0].clone();
+        let words = json!({"type": "text", "text": "Go on"});
+        for (more, text, pictures) in [
+            (vec![marker, words], "Go on", 0),
+            (vec![json!({"type": "image", "source": source})], "", 1),
+        ] {
+            let is_stopped = more.len() == 2;
+            let mut row = rejects("r1", "a1", "c1", REFUSED);
+            row["message"]["content"]
+                .as_array_mut()
+                .unwrap()
+                .extend(more);
+            let read = Session::of(&[
+                typed("u1", None, "One"),
+                calls("a1", "u1", "m1", "c1", "Bash"),
+                row,
+            ])
+            .read_whole();
+            assert_eq!(read.len(), 3);
+            let tool = &reply(&read[1]).content.tools[0];
+            assert_eq!(tool.stopped.is_some(), is_stopped);
+            assert!(tool.is_error);
+            let SessionSaid::Person {
+                text: typed,
+                attachments,
+            } = &read[2].said
+            else {
+                panic!("{:?}", read[2]);
+            };
+            assert_eq!((typed.as_str(), attachments.len()), (text, pictures));
+        }
+    }
+
+    fn two_replies_with_open_calls() -> [Value; 4] {
+        [
+            typed("u1", None, "One"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            queued("q1", "a1", "prompt", "Two"),
+            calls("b1", "q1", "m2", "c2", "Bash"),
+        ]
+    }
+
+    #[test]
+    fn the_row_of_a_result_for_two_lines_is_in_the_chat() {
+        let result = |call| gives("r1", "b1", call, "ok")["message"]["content"][0].clone();
+        for order in [["c1", "c2"], ["c2", "c1"]] {
+            let shared = typed("r1", Some("b1"), &order.map(result)[..]);
+            let then = [shared, typed("u3", Some("a1"), "Another way")];
+            let session = Session::of(&[&two_replies_with_open_calls()[..], &then].concat());
+            let read = session.read_whole();
+            assert_eq!(read.len(), 3);
+            assert_eq!(results(reply(&read[1])), [("c1", Some("ok"))]);
+            assert_eq!(read[1].uuid.as_deref(), Some("r1"));
+            assert_ne!(session.after("r1"), SessionRead::AfterNotInChat);
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_the_replies_whose_calls_were_refused() {
+        let ok = |call| gives("r1", "b1", call, "ok")["message"]["content"][0].clone();
+        let no = |call| rejects("r1", "b1", call, REFUSED)["message"]["content"][0].clone();
+        let marker = || stop("i1", "r1")["message"]["content"][0].clone();
+        let row = |blocks: &[Value]| typed("r1", Some("b1"), blocks);
+        let alone = |uuid, parent, block| typed(uuid, Some(parent), json!([block]));
+        for (rows, stopped) in [
+            (vec![row(&[no("c1"), ok("c2"), marker()])], [true, false]),
+            (vec![row(&[ok("c2"), no("c1"), marker()])], [true, false]),
+            (vec![row(&[ok("c1"), no("c2"), marker()])], [false, true]),
+            (vec![row(&[no("c1"), no("c2"), marker()])], [true, true]),
+            (
+                vec![row(&[no("c1"), ok("c2")]), stop("i1", "r1")],
+                [true, false],
+            ),
+            (
+                vec![row(&[ok("c2"), no("c1")]), stop("i1", "r1")],
+                [true, false],
+            ),
+            (
+                vec![
+                    alone("r1", "b1", no("c1")),
+                    alone("r2", "r1", ok("c2")),
+                    stop("i1", "r2"),
+                ],
+                [true, false],
+            ),
+            (vec![row(&[ok("c1"), ok("c2"), marker()])], [false, true]),
+            (vec![row(&[ok("c2"), ok("c1"), marker()])], [false, true]),
+        ] {
+            let all = [&two_replies_with_open_calls()[..], &rows].concat();
+            let read = Session::of(&all).read_whole();
+            let replies = [reply(&read[1]), reply(&read[3])];
+            let ends = replies.map(|r| r.content.end == Some(EndReason::Cancelled));
+            assert_eq!(ends, stopped, "{rows:?}");
+            for (reply, is_stopped) in replies.into_iter().zip(ends) {
+                let tool = &reply.content.tools[0];
+                assert_eq!(tool.stopped.is_some(), is_stopped && tool.is_error);
+            }
+        }
+    }
+
+    #[test]
+    fn after_the_uuid_of_the_last_reply_nothing_is_told_again() {
+        let reply = [typed("u1", None, "One"), says("a1", "u1", "m1", "First")];
+        for end in [vec![stop("i1", "a1")], compacted("b1", "a1").to_vec()] {
+            let session = Session::of(&[&reply[..], &end].concat());
+            let uuid = session.read_whole()[1].uuid.clone().unwrap();
+            let SessionRead::Messages(read) = session.after(&uuid) else {
+                panic!("{uuid} is in the chat");
+            };
+            assert_eq!((read.grown, read.new), (vec![], vec![]));
+        }
+    }
+
+    #[test]
+    fn a_row_with_spaces_behind_a_cut_one_is_read() {
+        let first = lines(&[typed("u1", None, "One"), says("a1", "u1", "m1", "First")]);
+        let cut = r#"{"parentUuid":"a1","message":{"content":"Lost wo"#;
+        let whole = typed("u2", Some("a1"), "Two").to_string();
+        for space in [" ", "\t", "  \r"] {
+            let whole = whole.replacen('{', &format!("{{{space}"), 1);
+            let read = Session::of_bytes([&first, cut, &whole].concat().as_bytes()).read();
+            assert_eq!(shown(&read.new).last(), Some(&("u2", "> Two".into())));
+            assert!(read.something_missing);
+        }
+    }
+
+    #[test]
+    fn a_notebook_gets_its_files_beside_another_result() {
+        let opens = |uuid, parent, call, name: &str, field: &str| {
+            let input = json!({field: "/p/a.ipynb"});
+            let block = json!({"type": "tool_use", "id": call, "name": name, "input": input});
+            answer(uuid, parent, "m1", block)
+        };
+        let result = |call| gives("r1", "a2", call, "ok")["message"]["content"][0].clone();
+        let mut both = typed("r1", Some("a2"), &[result("c1"), result("c2")][..]);
+        both["toolUseResult"] = json!({"filePath": "/p/a.ipynb", "structuredPatch": []});
+        let read = Session::of(&[
+            typed("u1", None, "Go"),
+            opens("a1", "u1", "c1", "Read", "file_path"),
+            opens("a2", "a1", "c2", "NotebookEdit", "notebook_path"),
+            both,
+        ])
+        .read_whole();
+        let tools = &reply(&read[1]).content.tools;
+        let files: Vec<_> = tools.iter().map(|call| call.files.len()).collect();
+        assert_eq!(files, [0, 1]);
+    }
+
+    #[test]
     fn a_lost_parent_beside_the_line_is_told() {
         let read = Session::of(&[
             typed("u1", None, "Go"),
@@ -1541,10 +1729,6 @@ mod tests {
             let texts: Vec<String> = shown(&read).into_iter().map(|(_, text)| text).collect();
             assert_eq!(texts, ["> One", "First", "> Two", "Second"]);
         }
-        let hangs_from_the_cut =
-            [&first, cut, "\n", &last, &again].concat() + &lines(&[says("a4", "a3", "m3", "More")]);
-        let read = Session::of_bytes(hangs_from_the_cut.as_bytes()).read();
-        assert!(read.something_missing);
     }
 
     #[test]
@@ -1883,11 +2067,21 @@ mod tests {
 
         #[test]
         fn cut_and_mixed_rows_never_panic_and_count_as_in_the_list(
-            order in prop::collection::vec(0usize..8, 0..24),
+            order in prop::collection::vec(0usize..13, 0..24),
             cut in any::<prop::sample::Index>(),
             noise in prop::collection::vec(any::<u8>(), 0..64),
         ) {
+            let nameless = |mut row: Value| {
+                row.as_object_mut().unwrap().remove("uuid");
+                row
+            };
+            let [boundary, summary] = compacted("b1", "a3");
             let rows = [
+                nameless(stop("i2", "a3")),
+                nameless(boundary.clone()),
+                boundary,
+                summary,
+                stop("i1", "a3"),
                 typed("u1", None, "One"),
                 calls("a1", "u1", "m1", "c1", "Bash"),
                 calls("a2", "a1", "m1", "c2", "Bash"),
