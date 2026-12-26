@@ -55,6 +55,8 @@ impl Editor {
                     parse_typed(&els(&text), None).row
                 };
                 let path = e.now.cursor.path.clone();
+                let structures = row.iter().filter(|node| node.is_structure());
+                e.pasted.extend(structures.cloned());
                 e.now.cursor.at += row.len();
                 e.replace(&path, at..at, row);
             }

@@ -133,6 +133,7 @@ fn a_click_on_the_dots_during_unfinished_input_is_safe() {
 #[test]
 fn a_dollar_in_an_empty_power_makes_it_text_again() {
     assert_eq!(typed("x^$ a").text(), "x^$ a");
+    assert_eq!(typed("x^2_$ a").text(), "\\(x^2\\)_$ a");
     assert_eq!(typed("so y^2 = x^$ a").text(), "so \\(y^2\\) = x^$ a");
 }
 

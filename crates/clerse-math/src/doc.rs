@@ -386,12 +386,16 @@ impl Doc {
     }
 
     pub(crate) fn is_marked_at(&self, at: usize) -> bool {
-        let start = self.line_of(at).start;
+        let is_break = |i: &usize| self.cells[*i].text_char() == Some('\n');
+        let is_end =
+            |i: &usize| is_break(i) && is_line_blank(self.cells[i + 1..].iter().map(char_of));
+        let start = (0..at).rev().find(is_end).map_or(0, |end| end + 1);
         let mut depth: Option<usize> = None;
         let mut before = None;
         for cell in &self.cells[start..at] {
             let c = cell.text_char();
             depth = match (before, c) {
+                (_, Some('`')) => None,
                 (Some('\\'), Some('(')) => Some(0),
                 (_, Some('(')) => depth.map(|open| open + 1),
                 (_, Some(')')) => depth.and_then(|open| open.checked_sub(1)),

@@ -2,6 +2,7 @@ mod hand;
 
 use clerse_math::cursor::Cursor;
 use clerse_math::edit::{Editor, Go};
+use clerse_math::node::Node;
 use hand::typed;
 
 fn all_typed_to(cases: &[(&str, &str)]) {
@@ -191,7 +192,11 @@ fn a_formula_typed_with_its_marks_is_the_one_that_is_pasted() {
 fn a_mark_that_is_none_ends_at_its_bracket() {
     all_typed_to(&[
         ("C:\\(x86) and x^2", "C:\\(x86) and \\(x^2\\)"),
-        ("\\(a\nx^2", "\\(a\n\\(x^2\\)"),
+        ("\\(a\nx^2", "\\(a\nx^2"),
+        ("\\(a\n\nx^2", "\\(a\n\n\\(x^2\\)"),
+        ("\\(a\n \nx^2", "\\(a\n \n\\(x^2\\)"),
+        ("\\(a) or\nx^2", "\\(a) or\n\\(x^2\\)"),
+        ("a\n\\(b ` c\nx^2", "a\n\\(b ` c\n\\(x^2\\)"),
         ("\\(a +\nx^2\\)", "\\(a +\nx^2\\)"),
         ("\\(\\) and x^2", "\\(\\) and \\(x^2\\)"),
         ("\\(a\\) and x^2", "\\(a\\) and \\(x^2\\)"),
@@ -227,6 +232,11 @@ fn a_bracket_around_powers_closes_beside_them() {
         ("e^|x| + 1", "\\(e^{|x|} + 1\\)"),
         ("x^2 = 1/|y| + 1", "\\(x^2 = \\frac{1}{|y|} + 1\\)"),
         ("E_1(X)", "\\(E_1(X)\\)"),
+        ("x^2(see it) ok", "\\(x^2\\)(see it) ok"),
+        ("x^2 - (y^2(see it)", "\\(x^2\\) - (\\(y^2\\)(see it)"),
+        ("e^(number of", "e^(number of"),
+        ("x^3_(see it", "\\(x^3\\)_(see it"),
+        ("x_1^(see it", "\\(x_1\\)^(see it"),
         ("E_1[X]", "\\(E_1[X]\\)"),
         ("x_1[0]", "\\(x_1[0]\\)"),
     ]);
@@ -286,4 +296,194 @@ fn words_typed_ahead_of_other_signs_take_nothing_away() {
     };
     assert_eq!(after("y^2 = (a/b", 2), "\\(y^2\\) = (area/b ");
     assert_eq!(after("y^2 = ((a) + b", 3), "\\(y^2 = ((area ) + b\\)");
+}
+
+#[test]
+fn a_closed_bracket_keeps_its_end_when_words_are_typed_in_it() {
+    let after = |keys: &str, lefts: usize, more: &str| {
+        let mut editor = typed(keys);
+        (0..lefts).for_each(|_| editor.go(Go::Left, false));
+        editor.type_text(more);
+        editor.type_char('!');
+        editor.text()
+    };
+    for (keys, lefts, more, saved) in [
+        (
+            "y^2 = (x + 1)",
+            1,
+            " for all x",
+            "\\(y^2\\) = (x + 1 for all x!)",
+        ),
+        ("x^2 + (a)", 1, "rea ", "\\(x^2\\) + (area !)"),
+        ("y^2 = (a) + b", 3, "rea ", "\\(y^2\\) = (area !) + b"),
+        ("y^2 = [a]", 1, "rea ", "\\(y^2\\) = [area !]"),
+        ("y^2 = ([a])", 2, "rea ", "\\(y^2\\) = ([area !])"),
+        ("y^2 = ((a))", 2, "rea ", "\\(y^2\\) = ((area !))"),
+        ("y^2 = sqrt(a)", 1, "rea ", "\\(y^2\\) = sqrt(area !)"),
+        ("y^2 = sqrt((a))", 2, "rea ", "\\(y^2\\) = sqrt((area !))"),
+        ("y^2 = e^sqrt(a", 0, "rea ", "\\(y^2\\) = e^sqrt(area !"),
+        (
+            "y^2 = sqrt(a)",
+            1,
+            " + e^sqrt(1) area ",
+            "\\(y^2\\) = sqrt(\\(a + e^{\\sqrt{1}}\\) area !)",
+        ),
+        ("y^2 = (sqrt(a", 0, "rea ", "\\(y^2\\) = (sqrt(area !"),
+        (
+            "y^2 = (sqrt(1) + a",
+            0,
+            "rea ",
+            "\\(y^2\\) = (\\(\\sqrt{1}\\) + area !",
+        ),
+    ] {
+        assert_eq!(after(keys, lefts, more), saved, "{keys}");
+    }
+}
+
+#[test]
+fn a_bracket_beside_the_words_keeps_its_end_too() {
+    let mut editor = typed("x^2 = (a + y_1(b))");
+    let end = editor.cursor().clone();
+    let is_behind = |editor: &Editor, letter: char| {
+        let Cursor { path, at } = editor.cursor();
+        *at > 0 && editor.doc().node_at(path, at - 1) == Some(&Node::Char(letter))
+    };
+    while !is_behind(&editor, 'a') {
+        editor.go(Go::Left, false);
+    }
+    editor.type_text("rea");
+    editor.place(end, false);
+    while !is_behind(&editor, 'b') {
+        editor.go(Go::Left, false);
+    }
+    editor.type_text(" +");
+    assert_eq!(editor.text(), "\\(x^2\\) = (area + \\(y_1(b +)\\))");
+}
+
+#[test]
+fn a_root_one_has_left_is_whole() {
+    let mut editor = typed("y^2 = sqrt(a");
+    editor.go(Go::End, false);
+    editor.go(Go::Left, false);
+    editor.type_text("rea ");
+    assert_eq!(editor.text(), "\\(y^2\\) = sqrt(area )");
+}
+
+#[test]
+fn words_in_a_bracket_leave_the_formulas_before_them_alone() {
+    all_typed_to(&[
+        (
+            "x^2 = (y^{2}/3 is the area)",
+            "\\(x^2\\) = (\\(\\frac{y^2}{3}\\) is the area)",
+        ),
+        (
+            "x^2 = (y^(2)/3 is the area)",
+            "\\(x^2\\) = (\\(\\frac{y^2}{3}\\) is the area)",
+        ),
+        ("x^2 = (y^{2}b is it)", "\\(x^2\\) = (\\(y^2b\\) is it)"),
+        ("x^2 = (x_total is it)", "\\(x^2\\) = (x_total is it)"),
+        (
+            "x^2 - (c^2^{2}1/2(y is it",
+            "\\(x^2\\) - (\\(c^{\\frac{2^21}{2}}\\)(y is it",
+        ),
+        (
+            "x^2 - (c/3^{2}1/2(y is it",
+            "\\(x^2\\) - (c/\\(\\frac{3^21}{2}\\)(y is it",
+        ),
+        (
+            "x^2 - (c/3^{2}b^{2}(y is it",
+            "\\(x^2\\) - (\\(\\frac{c}{3^2b^2}\\)(y is it",
+        ),
+        ("x^2 = (y^{2}(a) is it)", "\\(x^2\\) = (\\(y^2(a)\\) is it)"),
+        (
+            "x^2 = (x_(-1) is the start)",
+            "\\(x^2\\) = (x_(-1) is the start)",
+        ),
+        (
+            "x^2 = (x_(n+1) is next)",
+            "\\(x^2\\) = (\\(x_{n+1}\\) is next)",
+        ),
+        (
+            "x^2 = (x_1^2 and y^{a+b} are)",
+            "\\(x^2\\) = (\\(x_1^2\\) and \\(y^{a+b}\\) are)",
+        ),
+    ]);
+    let mut editor = typed("x^2 = (y^2 = 5/number");
+    editor.go(Go::Right, false);
+    editor.type_text(" + area ");
+    assert_eq!(editor.text(), "\\(x^2\\) = (\\(y^2\\) = 5/number + area ");
+    let mut editor = Editor::load("\\(\\frac{a}{b}^2\\)");
+    editor.select_all();
+    editor.toggle();
+    assert_eq!(editor.text(), "(a/b)^2");
+    let mut editor = typed("x^2 = (y^2");
+    editor.go(Go::Right, false);
+    editor.type_text("/3 is the area)");
+    assert_eq!(
+        editor.text(),
+        "\\(x^2\\) = (\\(\\frac{y^2}{3}\\) is the area)"
+    );
+    let mut editor = typed("x^2 = (");
+    editor.paste("\\(\\frac{1}{2}\\)");
+    editor.type_text(" and more, (1/2) or 1/2 too)");
+    assert_eq!(
+        editor.text(),
+        "\\(x^2\\) = (\\(\\frac{1}{2}\\) and more, \\(\\frac{1}{2}\\) or 1/2 too)"
+    );
+}
+
+#[test]
+fn signs_of_prose_end_a_power_as_when_the_text_is_turned() {
+    all_typed_to(&[
+        ("x^2's graph", "\\(x^2\\)'s graph"),
+        ("x_1's value", "\\(x_1\\)'s value"),
+        ("x^2\u{2014}which is", "\\(x^2\\)\u{2014}which is"),
+        ("x^2\u{2013}y", "\\(x^2\\)\u{2013}y"),
+        ("x^2\u{2026} ok", "\\(x^2\\)\u{2026} ok"),
+        ("x^2 & y", "\\(x^2\\) & y"),
+        ("x^2&y", "\\(x^2\\)&y"),
+        ("x^2#y", "\\(x^2\\)#y"),
+        ("x^2\u{ff0c}y", "\\(x^2\\)\u{ff0c}y"),
+        ("x^2 = 1/2\u{ff0c}y", "\\(x^2 = \\frac{1}{2}\\)\u{ff0c}y"),
+        ("x^2 = 1/b' + c", "\\(x^2 = \\frac{1}{b'} + c\\)"),
+        ("x^2` is", "\\(x^2\\)` is"),
+        ("x^2\u{b5}", "\\(x^{2\u{b5}}\\)"),
+        ("x^か\u{3099}", "\\(x^{か\u{3099}}\\)"),
+    ]);
+    for sign in "'\u{2014}\u{2026}&#\u{ff0c},;?\"".chars() {
+        for (text, saved) in [("x^2", "x^2"), ("1/2.5", "\\frac{1}{2.5}"), ("a_1", "a_1")] {
+            let mut editor = Editor::typed(&format!("{text}{sign}"));
+            editor.select_all();
+            editor.toggle();
+            let text = editor.text();
+            let is_apart = text.starts_with(&format!("\\({saved}"));
+            assert!(
+                is_apart || (saved.contains("frac") && sign == '\''),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn words_below_a_line_make_it_text_with_or_without_a_bracket() {
+    all_typed_to(&[
+        ("x^2 = 5/number of items", "\\(x^2\\) = 5/number of items"),
+        (
+            "x^2 = y^2/number of items",
+            "\\(x^2 = y^2\\)/number of items",
+        ),
+        ("x^2 = (5/number of", "\\(x^2\\) = (5/number of"),
+        ("x^2 = (a+b)/number of", "\\(x^2 = (a+b)\\)/number of"),
+        ("x^2 = 5/pi r", "\\(x^2 = \\frac{5}{\\pi}\\) r"),
+        ("x^2 = dy/dx + 1", "\\(x^2 = \\frac{dy}{dx} + 1\\)"),
+    ]);
+}
+
+#[test]
+fn latex_typed_over_lines_is_the_one_that_is_pasted() {
+    for text in ["\\(y =\n2^{\\frac{1}{2}}\\)", "\\(\ny^{2}\n\\) and"] {
+        assert_eq!(typed(text).text(), text);
+        assert_eq!(typed(text).doc().runs(), Editor::load(text).doc().runs());
+    }
 }

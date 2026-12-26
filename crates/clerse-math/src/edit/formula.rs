@@ -4,9 +4,9 @@ use crate::doc::Hold;
 use crate::node::{
     Fence, Node, Row, Slot, base_of, char_of, pair, push_letter, typed_sym, without_group,
 };
+use crate::typed::ends_term;
 
-const LEAVES_SCRIPT: &str = "+-=<>*~";
-const LEAVES_TERM: &str = ".,;:?\"$\\}";
+const LEAVES_SCRIPT: &str = "+-=<>*~'`";
 
 impl Editor {
     pub(super) fn decimal_goes_on(&mut self) -> bool {
@@ -166,6 +166,7 @@ impl Editor {
             }
             let Some(step) = path.pop() else { return false };
             if step.slot == Slot::Root {
+                self.open_roots = self.open_roots.saturating_sub(1);
                 self.now.cursor = Cursor {
                     path,
                     at: step.node + 1,
@@ -244,7 +245,7 @@ impl Editor {
                 self.leave_while(Slot::is_term);
                 self.key(c);
             }
-            c if slot.is_term() && is_done && LEAVES_TERM.contains(c) => {
+            c if slot.is_term() && is_done && ends_term(c) => {
                 self.leave_while(Slot::is_term);
                 self.key(c);
             }
@@ -275,6 +276,7 @@ impl Editor {
                 self.replace(path, at - 4..at, vec![Node::Root(vec![])]);
                 self.now.cursor.at = at - 4;
                 self.now.cursor = self.now.cursor.enter(at - 4, Slot::Root, 0);
+                self.open_roots += 1;
             }
             '(' | '[' => self.open(c),
             ')' | ']' if self.close(c) => {}
@@ -398,17 +400,27 @@ impl Editor {
         }
     }
 
-    fn script_to_sign(&mut self) -> bool {
-        let [Step { node, .. }] = self.now.cursor.path[..] else {
+    pub(super) fn script_to_sign(&mut self) -> bool {
+        let mut path = self.now.cursor.path.clone();
+        let is_empty = self.now.doc.row(&path).is_some_and(Vec::is_empty);
+        let Some(Step { node, slot }) = path.pop().filter(|s| is_empty && s.slot.is_script())
+        else {
             return false;
         };
-        let sign = match self.now.doc.cells[node].node {
-            Node::Script { sup: None, .. } => '_',
-            Node::Script { sub: None, .. } => '^',
-            _ => return false,
-        };
-        self.now.doc.cells.remove(node);
-        self.now.cursor = Cursor::top(node);
+        let sign = if slot == Slot::Sub { '_' } else { '^' };
+        let is_only = self
+            .now
+            .doc
+            .node_at(&path, node)
+            .is_some_and(|n| n.slots().len() == 1);
+        if is_only {
+            self.replace(&path, node..node + 1, vec![]);
+        } else if let Some(Node::Script { sub, sup }) = self.now.doc.node_mut(&path, node) {
+            *(if slot == Slot::Sub { sub } else { sup }) = None;
+        }
+        let is_removed = is_only && path.is_empty();
+        let top = self.now.cursor.top_index();
+        self.now.cursor = Cursor::top(top + usize::from(!is_removed));
         self.insert_text(sign, Hold::Free);
         self.regrow_here();
         true

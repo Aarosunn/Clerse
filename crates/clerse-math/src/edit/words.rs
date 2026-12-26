@@ -1,11 +1,10 @@
 use std::ops::Range;
 
-use super::{Editor, State, shown};
+use super::Editor;
 use crate::cursor::{Cursor, Step};
 use crate::doc::{Cell, Hold};
 use crate::node::{Node, Slot, char_of};
 use crate::rules;
-use crate::typed::{El, els, script, term, to_typed};
 
 impl Editor {
     pub(super) fn words_to_text(&mut self, next: char) {
@@ -17,14 +16,7 @@ impl Editor {
         if cell.hold != Hold::Free || !self.is_at_every_end() {
             return;
         }
-        let is_bracket = |step: &Step| matches!(step.slot, Slot::Fence | Slot::Root);
-        if let Some(depth) = path.iter().position(is_bracket)
-            && path[..depth]
-                .last()
-                .is_none_or(|step| step.slot == Slot::Den)
-            && let Some(node) = self.now.doc.node_at(&path[..depth], path[depth].node)
-            && rules::has_words(std::slice::from_ref(node))
-        {
+        if let Some(depth) = self.level_with_words(path) {
             let deep = path.len();
             self.type_anew(top, depth);
             if self.now.cursor.path.len() < deep {
@@ -45,6 +37,18 @@ impl Editor {
         }
     }
 
+    fn level_with_words(&self, path: &[Step]) -> Option<usize> {
+        let has_words = |level: &usize| {
+            let row = self.now.doc.row(&path[..=*level]);
+            !path[*level].slot.is_script() && row.is_some_and(|row| rules::has_words(row))
+        };
+        let words = (0..path.len()).rev().find(has_words)?;
+        let is_bracket = |step: &Step| matches!(step.slot, Slot::Fence | Slot::Root);
+        let level = path[..=words].iter().position(is_bracket).unwrap_or(words);
+        let is_below = level > 0 && path[level - 1].slot == Slot::Den && path[level].node == 0;
+        Some(level - usize::from(is_below))
+    }
+
     fn is_at_every_end(&self) -> bool {
         let Cursor { path, at } = &self.now.cursor;
         let is_last = |depth: usize| {
@@ -52,78 +56,6 @@ impl Editor {
                 && (depth == 0 || path[depth].node + 1 == self.now.doc.len_of(&path[..depth]))
         };
         *at == self.now.doc.len_of(path) && (0..path.len()).all(is_last)
-    }
-
-    fn type_anew(&mut self, top: usize, depth: usize) {
-        let run = self.now.doc.run_of(top);
-        let is_base = |at: &usize| self.now.doc.cells[*at].node.is_operand();
-        let is_script = self.now.cursor.path[0].slot.is_script();
-        let base = (run.start..top).rev().take_while(is_base).count();
-        let from = if is_script { top - base } else { top };
-        let mut ahead = typed_els(&self.now.doc.nodes(from..top));
-        ahead.extend(self.typed_down(0..depth));
-        ahead.extend(self.typed_row(depth));
-        let mut open = self.typed_opening(depth);
-        if ahead.last() == Some(&El::Ch('/')) {
-            open.insert(0, El::Ch('/'));
-            ahead.pop();
-        }
-        let inside = self.typed_down(depth + 1..self.now.cursor.path.len() + 1);
-        let mut fresh = Self::default();
-        ahead.into_iter().for_each(|el| fresh.type_el(el));
-        fresh.now.cursor = Cursor::top(fresh.now.doc.cells.len());
-        for el in open {
-            if let El::Ch(c) = el {
-                fresh.insert_text(c, Hold::Free);
-            }
-        }
-        inside.into_iter().for_each(|el| fresh.type_el(el));
-        let State { mut doc, cursor } = fresh.now;
-        self.now.doc.adopt(&mut doc.cells);
-        self.now.cursor = cursor;
-        match self.now.cursor.path.first_mut() {
-            Some(step) => step.node += from,
-            None => self.now.cursor.at += from,
-        }
-        self.now.doc.cells.splice(from..=top, doc.cells);
-        self.regrow_at(from);
-    }
-
-    fn type_el(&mut self, el: El) {
-        match el {
-            El::Ch(c) => self.type_char(c),
-            El::Node(node) => {
-                self.insert_node(node);
-                self.now.cursor.at += 1;
-                self.settle();
-            }
-        }
-    }
-
-    fn typed_down(&self, levels: Range<usize>) -> Vec<El> {
-        let row = |level| [self.typed_row(level), self.typed_opening(level)].concat();
-        levels.flat_map(row).collect()
-    }
-
-    fn typed_row(&self, level: usize) -> Vec<El> {
-        let Cursor { path, at } = &self.now.cursor;
-        let row = self.now.doc.row(&path[..level]);
-        let end = path.get(level).map_or(*at, |step| step.node);
-        row.map_or_else(Vec::new, |row| typed_els(&row[..end]))
-    }
-
-    fn typed_opening(&self, level: usize) -> Vec<El> {
-        let path = &self.now.cursor.path;
-        let node = |step: &Step| self.now.doc.node_at(&path[..level], step.node);
-        let opening = |step: &Step| match (node(step)?, step.slot) {
-            (Node::Frac(num, _), Slot::Den) => Some(term(num) + "/"),
-            (Node::Fence(fence), _) => Some(fence.open.into()),
-            (Node::Root(_), _) => Some("sqrt(".into()),
-            (Node::Script { sup, .. }, Slot::Sub) => Some(script("^", sup.as_ref()) + "_"),
-            (Node::Script { sub, .. }, _) => Some(script("_", sub.as_ref()) + "^"),
-            _ => None,
-        };
-        els(&path.get(level).and_then(opening).unwrap_or_default())
     }
 
     fn is_guessed_index(&self, node: usize, mut run: Range<usize>) -> bool {
@@ -197,13 +129,4 @@ impl Editor {
             }
         }
     }
-}
-
-fn typed_els(row: &[Node]) -> Vec<El> {
-    let parts = row.chunk_by(|a, b| a.can_be_typed() && b.can_be_typed());
-    let typed = |part: &[Node]| match part {
-        [node] if !node.can_be_typed() => vec![El::Node(shown(node.clone()))],
-        part => els(&to_typed(part)),
-    };
-    parts.flat_map(typed).collect()
 }

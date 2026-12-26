@@ -50,6 +50,7 @@ impl Editor {
         self.before_change = None;
         self.typing_word = false;
         self.after_marks = false;
+        self.open_roots = 0;
         self.anchor = if select {
             Some(self.anchor.take().unwrap_or(from))
         } else {

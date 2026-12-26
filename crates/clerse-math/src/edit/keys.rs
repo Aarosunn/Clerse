@@ -52,7 +52,7 @@ impl Editor {
         if !c.is_alphanumeric() {
             self.words_to_text(c);
         }
-        if c == '@' {
+        if matches!(c, '@' | '#') {
             self.address_to_text();
         }
         if c == '\n' {
@@ -106,6 +106,7 @@ impl Editor {
                 e.now.cursor.at = at - 4;
                 e.insert_node(Node::Root(vec![]));
                 e.now.cursor = e.now.cursor.enter(at - 4, Slot::Root, 0);
+                e.open_roots += 1;
                 e.regrow_new();
             }),
             ')' | ']' if self.close(c) => {}

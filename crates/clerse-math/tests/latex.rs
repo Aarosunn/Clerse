@@ -138,3 +138,19 @@ fn a_very_long_formula_is_written_and_read() {
     let code = "a".repeat(200_000);
     assert_eq!(with_one_more(&code), format!("\\({code} + 1\\)"));
 }
+
+#[test]
+fn a_group_behind_an_unknown_command_is_not_taken_into_it() {
+    for (raw, next) in [
+        ("\\foo", "{a+b}^2"),
+        ("\\overline{x}", "{a+b}^2"),
+        ("\\foo", "[a]"),
+    ] {
+        let [first, second] = [raw, next].map(|code| parse_latex(code).unwrap());
+        let row = [first, second].concat();
+        assert_eq!(
+            parse_latex(&to_latex(&row)).unwrap(),
+            [&row[..1], &[Node::Char(' ')], &row[1..]].concat()
+        );
+    }
+}
