@@ -34,12 +34,10 @@ fn tool<'a>(node: &'a Node, id: &str) -> &'a ToolCall {
 }
 
 fn rows(env: &Env) -> Vec<(i64, String)> {
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let mut stmt = db
-        .prepare("SELECT node_id, tool_call_id FROM tool_outputs ORDER BY rowid")
-        .unwrap();
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
-    rows.collect::<Result<_, _>>().unwrap()
+    env.db().rows(
+        "SELECT node_id, tool_call_id FROM tool_outputs ORDER BY rowid",
+        [],
+    )
 }
 
 #[tokio::test]

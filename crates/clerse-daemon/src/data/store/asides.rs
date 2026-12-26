@@ -52,12 +52,16 @@ impl Store {
         node_id: Option<NodeId>,
         fork_node_id: Option<NodeId>,
         question: &str,
-        view_id: Option<ViewId>,
+        figure: Option<(ViewId, &[NewAttachment])>,
     ) -> DbResult<Aside> {
         let now = now_ms();
-        let content = NodeContent::default();
-        let mut wiped = self.wiped_asides();
-        let db = self.db();
+        let (view_id, told) = figure.unzip();
+        let mut db = self.db();
+        let db = db.transaction()?;
+        let content = NodeContent {
+            attachments: attachments::insert_on(&db, project_id, told.unwrap_or_default())?,
+            ..Default::default()
+        };
         let account_id = match (account, fork_node_id.or(node_id)) {
             (Some(a), _) => a,
             (None, Some(n)) => account_of(&db, n)?,
@@ -78,7 +82,7 @@ impl Store {
             ],
         )?;
         let id = db.last_insert_rowid();
-        wiped.remove(&id);
+        db.commit()?;
         Ok(Aside {
             id,
             project_id,
