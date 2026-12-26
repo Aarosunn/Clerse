@@ -85,6 +85,11 @@ pub enum What {
         text: String,
         known: Vec<u64>,
     },
+    OtherText {
+        node: Option<Made>,
+        linked: Option<Made>,
+        item: clerse_protocol::ViewItem,
+    },
     Step {
         view: Made,
         text: String,
@@ -136,6 +141,7 @@ impl Unsent {
         matches!(
             self.what,
             What::Note { .. }
+                | What::OtherText { .. }
                 | What::Step { .. }
                 | What::Name {
                     of: Card { .. } | Step { .. },

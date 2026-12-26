@@ -202,6 +202,10 @@ impl Model {
     pub(super) fn list_views(&mut self, views: Vec<View>) {
         self.views = views.into_iter().map(|v| self.with_ours(v)).collect();
         self.views_rev += 1;
+        self.make_other_texts();
+    }
+
+    fn make_other_texts(&mut self) {
         let (views, open) = (&self.views, self.project);
         let calls = &mut self.view_calls;
         self.other_texts.retain_mut(|(call, out)| {
@@ -251,6 +255,50 @@ impl Model {
             };
             (u.project, what)
         })
+    }
+
+    pub(crate) fn other_texts_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
+        self.other_texts.iter().filter_map(|(call, _)| {
+            let Call::ViewCreate {
+                project_id,
+                node_id,
+                linked_id,
+                item,
+                ..
+            } = call
+            else {
+                return None;
+            };
+            let made = |id: Option<NodeId>| Some(self.made(id?)?.1);
+            let what = What::OtherText {
+                node: made(*node_id),
+                linked: made(*linked_id),
+                item: item.clone(),
+            };
+            Some((*project_id, what))
+        })
+    }
+
+    pub(crate) fn other_text_again(
+        &mut self,
+        node: Option<Made>,
+        linked: Option<Made>,
+        item: ViewItem,
+    ) -> Vec<Call> {
+        let Some(project_id) = self.project else {
+            return vec![];
+        };
+        let here = |made: Option<Made>| made.filter(|m| self.has(*m)).map(|m| m.id);
+        let call = Call::ViewCreate {
+            project_id,
+            node_id: here(node),
+            linked_id: here(linked),
+            state: ViewState::Open,
+            item,
+        };
+        self.other_texts.push((call, false));
+        self.make_other_texts();
+        std::mem::take(&mut self.view_calls)
     }
 
     pub(crate) fn note_again(&mut self, view: Made, text: String, known: Vec<u64>) -> Vec<Call> {
