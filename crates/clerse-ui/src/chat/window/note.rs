@@ -32,8 +32,11 @@ struct Rendered {
 impl Rendered {
     fn follow(&mut self, source: &str) {
         if self.source != source {
-            self.source = source.into();
-            self.blocks = parse(source, false).into();
+            *self = Rendered {
+                source: source.into(),
+                blocks: parse(source, false).into(),
+                texts: ui::DrawnTexts::default(),
+            };
         }
     }
 
