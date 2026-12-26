@@ -798,3 +798,56 @@ fn the_read_of_a_cost_report_holds_up_no_save() {
         );
     });
 }
+
+#[test]
+fn a_branch_at_the_first_message_counts_to_its_chat_until_a_clear_cuts_it_loose() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let turn = |text: &str, cost_usd, of: NodeContent| {
+        let asked = NodeContent {
+            text: text.into(),
+            ..of
+        };
+        let head = store
+            .insert_node(p, None, Role::User, NodeStatus::Done, asked)
+            .unwrap()
+            .id;
+        let answer = NodeContent {
+            cost_usd: Some(cost_usd),
+            ..Default::default()
+        };
+        store
+            .insert_node(p, Some(head), Role::Assistant, NodeStatus::Done, answer)
+            .unwrap();
+        head
+    };
+    let beside = |message| NodeContent {
+        branch_head: true,
+        branch_of: Some(message),
+        ..Default::default()
+    };
+    let chat = turn("chat", 1.0, NodeContent::default());
+    let branch = turn("branch", 2.0, beside(chat));
+    let again = NodeContent {
+        resend_of: Some(branch),
+        ..beside(chat)
+    };
+    turn("branch again", 4.0, again);
+    turn("branch of the branch", 8.0, beside(branch));
+
+    let report = || {
+        let r = store.cost_report(1, &Zoned::now()).unwrap();
+        let chats: Vec<_> = (r.by_chat.into_iter())
+            .map(|c| (c.root_node, c.name, c.branches, c.usd))
+            .collect();
+        let canvas = &r.by_canvas[0];
+        (chats, canvas.chats, canvas.branches, canvas.usd)
+    };
+    assert_eq!(report(), (vec![(chat, "chat".into(), 2, 15.0)], 1, 2, 15.0));
+    store.clear_window(chat, 1, "", &[], &[branch], 0).unwrap();
+    let chats = vec![
+        (branch, "branch".into(), 1, 14.0),
+        (chat, "chat".into(), 0, 1.0),
+    ];
+    assert_eq!(report(), (chats, 2, 1, 15.0));
+}
