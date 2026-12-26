@@ -275,6 +275,7 @@ impl Workbench {
             asks.extend(l.model.shells_request(win));
         }
         asks.extend(l.model.folder_request(l.now_ms()));
+        asks.extend(l.model.canvas_requests());
         let tabs: Vec<_> = (l.ui.sides.iter())
             .filter(|(k, _)| k.kind == SideKind::Agents)
             .flat_map(|(_, w)| w.tabs.iter().copied())

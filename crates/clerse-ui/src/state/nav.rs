@@ -44,9 +44,13 @@ impl Model {
     }
 
     pub(super) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
+        let from = self.live_selected();
         self.select_named(id);
         match self.root_of(id) {
-            Some(root) if self.is_off_canvas(id) => self.reopen_chat(root),
+            Some(root) if self.is_off_canvas(id) => {
+                self.opens(root, from);
+                self.reopen_chat(root)
+            }
             _ => vec![],
         }
     }

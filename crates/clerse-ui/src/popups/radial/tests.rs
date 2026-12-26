@@ -292,7 +292,7 @@ fn a_zone_under_the_rail_opens_no_fan(cx: &mut TestAppContext) {
     assert_eq!(shown(&wb, cx), None, "no fan opened under the rail");
 }
 
-fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+pub(crate) fn open_left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     rest_in_zone(wb, cx);
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(FAN_OPEN_DELAY_MS + 10));

@@ -177,7 +177,11 @@ impl Model {
     }
 
     pub(crate) fn say_words_back(&mut self, of: Option<ProjectId>) {
-        let why = match self.status_is_error() {
+        let no_room = self.says_no_room();
+        if no_room && of == self.project {
+            return;
+        }
+        let why = match no_room || self.status_is_error() {
             true => self.status.trim_end_matches('.').to_string(),
             false => "it could not be made".into(),
         };

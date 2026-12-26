@@ -96,6 +96,7 @@ impl Model {
         self.describing.clear();
         self.menu_list_pending = false;
         self.modes_asked.clear();
+        self.canvas.forget_asked();
         self.commands_asked.clear();
         self.agents.forget_asked();
         self.shells.forget_asked();
@@ -482,6 +483,7 @@ impl Model {
             self.heard.clear();
             self.modes_asked.clear();
         }
+        self.canvas.forget_asked();
         self.select_after_load = None;
         self.opened_at_chat = false;
         self.project = Some(id);
@@ -805,6 +807,11 @@ impl Model {
                 self.new_refused(call);
                 return calls;
             }
+            Err(e) if e.code == ErrorCode::CanvasFull => {
+                self.canvas_full(call, &e.message);
+                return vec![];
+            }
+            Err(_) if matches!(call, Call::CanvasShow { .. }) => return vec![],
             Err(e) => {
                 if let Call::CanvasGet { project_id } = call {
                     self.start_loaded(*project_id);
@@ -1049,6 +1056,12 @@ impl Model {
                     if Some(a.project_id) == self.project {
                         self.upsert_aside(a);
                     }
+                }
+                vec![]
+            }
+            Call::CanvasChats { .. } => {
+                if let Some(canvas) = parse(value) {
+                    self.canvas_read(canvas);
                 }
                 vec![]
             }
@@ -1688,9 +1701,8 @@ impl Model {
                     self.turn_ended(node_id);
                 }
             }
-            Event::ContextUsage { .. }
-            | Event::SavedPromptsUpdated { .. }
-            | Event::CanvasChatsUpdated { .. } => {}
+            Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
+            Event::CanvasChatsUpdated { canvas } => self.canvas_is(canvas),
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
             }

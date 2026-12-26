@@ -182,7 +182,10 @@ impl Model {
             {
                 match off_canvas {
                     true => self.leave_chat(*node_id),
-                    false => self.select_chat(*node_id),
+                    false => {
+                        self.opens(*node_id, self.live_selected());
+                        self.select_chat(*node_id);
+                    }
                 }
             }
         }

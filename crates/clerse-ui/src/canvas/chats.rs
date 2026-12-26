@@ -13,6 +13,13 @@ impl Workbench {
         crate::btw::root_of(&l.model, win as NodeId) as WinId
     }
 
+    pub(crate) fn toggle_pin(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        self.with_live(window, cx, |l| {
+            let calls = l.model.toggle_pin(id as NodeId);
+            l.send_all(calls);
+        });
+    }
+
     pub(crate) fn close_window(&mut self, id: WinId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
             let node = id as NodeId;

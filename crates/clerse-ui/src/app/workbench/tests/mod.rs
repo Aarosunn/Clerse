@@ -14,6 +14,7 @@ mod agent_mark;
 mod antigravity;
 mod attempts;
 mod bystanders;
+mod canvas_full;
 mod canvas_input;
 mod cards;
 mod changing;
@@ -256,6 +257,8 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
                 | Call::ShellList { .. }
                 | Call::UsageRefresh { .. }
                 | Call::AccountModels { .. }
+                | Call::CanvasChats { .. }
+                | Call::CanvasShow { .. }
         )
     });
     calls

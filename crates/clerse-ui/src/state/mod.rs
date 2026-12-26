@@ -388,6 +388,7 @@ pub struct Model {
     lost_sends: Vec<(TurnOut, Call)>,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
+    pub(crate) canvas: canvas::Canvas,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
     cwd: String,
@@ -557,6 +558,7 @@ impl Model {
             lost_sends: Vec::new(),
             keys_to_box: false,
             coming: Default::default(),
+            canvas: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
             menu: MenuState::default(),
@@ -936,6 +938,7 @@ mod about;
 mod agents;
 mod answer;
 pub use about::DESCRIPTION_MAX;
+pub(crate) mod canvas;
 mod chats;
 pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
