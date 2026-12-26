@@ -467,7 +467,7 @@ fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
                         weight: gpui::FontWeight(weight),
                         ..gpui::font(family.clone())
                     },
-                    color: gpui::black(),
+                    color: gpui::Hsla::default(),
                     background_color: None,
                     underline: None,
                     strikethrough: None,
