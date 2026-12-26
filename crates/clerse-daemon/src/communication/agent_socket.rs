@@ -79,7 +79,7 @@ pub(crate) struct Key {
 
 impl Keys {
     pub(crate) fn make(self: &Arc<Self>, caller: Caller) -> io::Result<Key> {
-        let secret = super::door::secret()?;
+        let secret = clerse_protocol::new_key()?;
         let (_alive, alive) = watch::channel(());
         let entry = Entry {
             caller: Arc::new(caller),

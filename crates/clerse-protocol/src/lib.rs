@@ -4,6 +4,7 @@
 mod accounts;
 mod edits;
 mod events;
+mod key;
 mod messages;
 mod paths;
 mod records;
@@ -11,6 +12,7 @@ mod records;
 pub use accounts::*;
 pub use edits::*;
 pub use events::*;
+pub use key::*;
 pub use messages::*;
 pub use paths::*;
 pub use records::*;
