@@ -113,7 +113,7 @@ fn hello(params: &Value) -> Value {
 
 async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)> {
     let name = params["name"].as_str().unwrap_or_default();
-    if Action::of(name).is_none() {
+    if Action::of(name).is_none() && name != RESULT {
         return Err((BAD_PARAMS, format!("no tool {name:?}")));
     }
     let text = |text: String| json!([{"type": "text", "text": text}]);
@@ -135,7 +135,7 @@ pub(crate) fn offered(app: &App) -> Result<Option<Vec<Action>>, RpcError> {
         return Ok(None);
     }
     let starts_none = max_agents(app)? == 0;
-    let mut actions = Action::all_allowed(app)?;
+    let mut actions = Action::all_allowed(app);
     actions.retain(|a| *a != Action::Start || !starts_none);
     let nothing = starts_none && actions.is_empty();
     Ok((!nothing).then_some(actions))
@@ -206,16 +206,20 @@ impl Tools for Offer {
     async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
         let calls = match &*self.caller {
             Caller::Refused(who) => {
-                let what = Action::of(tool).map_or("do that", Action::words);
+                let what = Action::of(tool).unwrap_or(Action::Start).words();
                 return Err(format!("{who} cannot {what}"));
             }
             Caller::Chat(calls) => calls,
         };
-        match tool {
-            SPAWN => spawned::start(&self.app, calls, input).await,
-            SEND => send_message::send(&self.app, calls, input).await,
-            RESULT => spawned::wait(&self.app, calls, input).await,
-            _ => Err(format!("no tool {tool:?}")),
+        if tool == RESULT {
+            return spawned::wait(&self.app, calls, input).await;
+        }
+        let action = Action::of(tool).ok_or_else(|| format!("no tool {tool:?}"))?;
+        let made = calls.take(tool, input).await?;
+        action.check(&self.app)?;
+        match action {
+            Action::Start => spawned::start(&self.app, &made),
+            Action::Write => send_message::send(&self.app, &made),
         }
     }
 }

@@ -135,7 +135,7 @@ pub fn tool_view(
     };
     match it {
         Item::Tool(r) if r.verb == "You chose:" => ui::text(size, TEXT_SECONDARY)
-            .when(r.wraps, Styled::whitespace_normal)
+            .whitespace_normal()
             .child(SharedString::from(format!("{} {}", r.verb, r.target)))
             .into_any_element(),
         Item::Tool(r) => one(r, Some(TEXT_HINT)),
@@ -796,7 +796,6 @@ mod turn_time_tests {
             opens: true,
             also: None,
             background: None,
-            wraps: false,
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         assert_eq!(
@@ -847,7 +846,6 @@ mod turn_time_tests {
             opens: true,
             also: None,
             background: None,
-            wraps: false,
         };
         let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
         assert_eq!(edit(says("running 3s"), T::Running).note(), "running 3s");

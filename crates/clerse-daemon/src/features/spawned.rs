@@ -7,8 +7,7 @@ use crate::drivers::Setup;
 use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
-use crate::features::actions::Action;
-use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, SEND, SPAWN, check_choice};
+use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, SEND, check_choice};
 use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
@@ -238,10 +237,8 @@ fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
     }
 }
 
-pub(crate) async fn start(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
-    let made = calls.take(SPAWN, input).await?;
-    Action::Start.check(app)?;
-    let asked = asked(app, &made)?;
+pub(crate) fn start(app: &Arc<App>, made: &Made) -> Result<Value, String> {
+    let asked = asked(app, made)?;
     let agent = start_agent_turn(app, asked).map_err(|e| e.message)?;
     Ok(json!({"agent": agent.id, "status": agent.status}))
 }
@@ -587,6 +584,7 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 pub(crate) mod tests {
     use super::*;
     use crate::drivers::Purpose;
+    use crate::features::agent_tools::{Caller, Offer, SPAWN, Tools};
 
     pub(crate) fn setup() -> Setup {
         Setup {
@@ -641,9 +639,14 @@ pub(crate) mod tests {
     async fn what_is_switched_off_while_the_user_is_asked_starts_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
-        let (app, calls) = (App::for_test(store), Calls::default());
+        let (app, calls) = (App::for_test(store), Arc::<Calls>::default());
         calls.begin(7, &setup());
         let input = json!({"name": "n", "task": "count"});
+        let caller = Arc::new(Caller::Chat(calls.clone()));
+        let offer = Offer {
+            app: app.clone(),
+            caller,
+        };
         let user = async {
             let off = app
                 .store
@@ -651,7 +654,7 @@ pub(crate) mod tests {
             off.unwrap();
             calls.made("t1", SPAWN, &input);
         };
-        let (said, ()) = tokio::join!(start(&app, &calls, &input), user);
+        let (said, ()) = tokio::join!(offer.call(SPAWN, &input), user);
         assert!(said.unwrap_err().contains("switched this off"));
     }
 

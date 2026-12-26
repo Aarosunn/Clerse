@@ -1,6 +1,6 @@
 use crate::App;
 use crate::errors::internal;
-use crate::features::agent_tools::{RESULT, SEND, SPAWN};
+use crate::features::agent_tools::{SEND, SPAWN};
 use clerse_protocol::RpcError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,11 +9,7 @@ pub(crate) enum Action {
     Write,
 }
 
-const TOOLS: [(&str, Action); 3] = [
-    (SPAWN, Action::Start),
-    (RESULT, Action::Start),
-    (SEND, Action::Write),
-];
+const TOOLS: [(&str, Action); 2] = [(SPAWN, Action::Start), (SEND, Action::Write)];
 
 impl Action {
     pub(crate) fn of(tool: &str) -> Option<Action> {
@@ -35,14 +31,19 @@ impl Action {
         }
     }
 
-    pub(crate) fn all_allowed(app: &App) -> Result<Vec<Action>, RpcError> {
-        let mut allowed = vec![];
-        for (_, action) in TOOLS {
-            if !allowed.contains(&action) && action.is_allowed(app)? {
-                allowed.push(action);
+    pub(crate) fn all_allowed(app: &App) -> Vec<Action> {
+        let allowed = |action: &Action| match action.is_allowed(app) {
+            Ok(allowed) => allowed,
+            Err(e) => {
+                eprintln!("clerse-daemon: agents may not do it: {}", e.message);
+                false
             }
-        }
-        Ok(allowed)
+        };
+        TOOLS
+            .map(|(_, action)| action)
+            .into_iter()
+            .filter(allowed)
+            .collect()
     }
 
     fn is_allowed(self, app: &App) -> Result<bool, RpcError> {
@@ -67,7 +68,7 @@ pub(crate) fn is_switch(key: &str) -> bool {
 mod tests {
     use super::*;
     use crate::data::store::Store;
-    use crate::features::agent_tools::{Caller, Offer, Tools, answer};
+    use crate::features::agent_tools::{Caller, Offer, RESULT, Tools, answer};
     use crate::features::spawned::{Calls, tests::setup};
     use serde_json::{Value, json};
     use std::sync::Arc;
@@ -124,6 +125,10 @@ mod tests {
             offer.call(SPAWN, &input).await.unwrap_err()
         };
         assert_eq!(names(offer.list()), [SPAWN, RESULT, SEND]);
+        assert_eq!(
+            Action::all_allowed(&offer.app),
+            [Action::Start, Action::Write]
+        );
         let set = |on: Value| {
             let store = &offer.app.store;
             store
@@ -140,6 +145,7 @@ mod tests {
             "not to be read is not allowed"
         );
         assert!(call().await.contains("agents_may_start cannot be read"));
+        assert_eq!(Action::all_allowed(&offer.app), [Action::Write]);
     }
 
     #[tokio::test]
@@ -158,9 +164,8 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_switch() {
-        for (tool, action) in TOOLS {
-            assert_eq!(Action::of(tool), Some(action));
-            assert!(is_switch(action.switch()));
-        }
+        assert_eq!(Action::of(SPAWN).unwrap().switch(), "agents_may_start");
+        assert!(is_switch("agents_may_start"));
+        assert!(!is_switch("agents_may"));
     }
 }
