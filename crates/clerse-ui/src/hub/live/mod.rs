@@ -58,31 +58,45 @@ pub const TIMEOUT_STEP: u64 = 5;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Live<'a> {
-    pub projects: Vec<Project>,
-    pub collections: Vec<Collection>,
-    pub nodes: HashMap<ProjectId, Cow<'a, [Node]>>,
-    pub pending: Vec<PermissionRequest>,
-    pub folder_waits: Vec<Agent>,
+    pub projects: Cow<'a, [Project]>,
+    pub collections: Cow<'a, [Collection]>,
+    pub nodes: Nodes<'a>,
+    pub pending: Cow<'a, [PermissionRequest]>,
+    pub folder_waits: Cow<'a, [Agent]>,
     pub timeout_secs: Option<u64>,
-    pub model: Option<String>,
     pub connected: bool,
-    pub unreachable: Option<crate::state::NoDaemon>,
+    pub unreachable: Option<Cow<'a, crate::state::NoDaemon>>,
     pub now_ms: i64,
-    pub home: Option<String>,
+    pub home: Option<Cow<'a, str>>,
     pub canvas: Option<ProjectId>,
     pub tz: when::Tz,
-    pub activity: HashMap<ProjectId, Option<i64>>,
-    pub socket: String,
-    pub data_dir: String,
-    pub allow_rules: Vec<AllowRule>,
-    pub folders: Vec<clerse_protocol::FolderAnswered>,
+    pub activity: Cow<'a, HashMap<ProjectId, Option<i64>>>,
+    pub socket: Cow<'a, str>,
+    pub data_dir: Cow<'a, str>,
+    pub allow_rules: Cow<'a, [AllowRule]>,
+    pub folders: Cow<'a, [clerse_protocol::FolderAnswered]>,
     pub questions_wait: Option<bool>,
-    pub on_timeout: Option<String>,
-    pub accounts: Vec<Account>,
-    pub usage: Vec<AccountUsage>,
-    pub agents: HashMap<ProjectId, Vec<Driver>>,
-    pub cost_report: Option<CostReport>,
-    pub shells: Vec<clerse_protocol::Shell>,
+    pub on_timeout: Option<Cow<'a, str>>,
+    pub accounts: Cow<'a, [Account]>,
+    pub usage: Cow<'a, [AccountUsage]>,
+    pub agents: Cow<'a, HashMap<ProjectId, Vec<Driver>>>,
+    pub cost_report: Option<Cow<'a, CostReport>>,
+    pub shells: Cow<'a, [clerse_protocol::Shell]>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Nodes<'a> {
+    pub on_canvas: Option<(ProjectId, &'a [Node])>,
+    pub elsewhere: Cow<'a, HashMap<ProjectId, Vec<Node>>>,
+}
+
+impl Nodes<'_> {
+    pub fn of(&self, project: ProjectId) -> Option<&[Node]> {
+        match self.on_canvas {
+            Some((open, nodes)) if open == project => Some(nodes),
+            _ => self.elsewhere.get(&project).map(Vec::as_slice),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

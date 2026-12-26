@@ -23,15 +23,15 @@ fn a_project_with_no_nodes_has_zero_threads_its_add_time_and_its_collection() {
     );
     assert_eq!(r.collection, "Inbox");
     assert!(r.cursor);
-    l.collections.push(Collection {
+    l.collections.to_mut().push(Collection {
         id: 7,
         name: "Work".into(),
         position: 1,
     });
-    l.projects[0].collection_id = 7;
+    l.projects.to_mut()[0].collection_id = 7;
     let h = home_of(&l, &MenuState::default());
     assert_eq!(h.table.rows().next().unwrap().collection, "Work");
-    l.collections.clear();
+    l.collections.to_mut().clear();
     let h = home_of(&l, &MenuState::default());
     assert_eq!(h.table.rows().next().unwrap().collection, "—");
 }
@@ -44,20 +44,21 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
         (project(3, "mid", 0), turn(5, None, "c", NOW - 20 * MIN)),
         (project(4, "both", 0), turn(7, None, "d", NOW - 30 * MIN)),
     ]);
-    let mid = l.nodes.get_mut(&3).unwrap().to_mut();
+    let mid = l.nodes.elsewhere.to_mut().get_mut(&3).unwrap();
     mid[1].status = NodeStatus::Streaming;
     let mut other = mid[1].clone();
     (other.id, other.parent_id, other.created_at) = (100, None, NOW - 30 * MIN);
     mid.push(other);
     let mut later = req("r2", 1, 2, "Bash", json!({"command": "pwd"}));
     later.deadline_ms = Some(NOW + 90_000);
-    l.pending.push(later);
+    l.pending.to_mut().push(later);
     l.pending
+        .to_mut()
         .push(req("r1", 1, 2, "Bash", json!({"command": "ls"})));
-    l.nodes.get_mut(&4).unwrap().to_mut()[1].status = NodeStatus::Streaming;
+    l.nodes.elsewhere.to_mut().get_mut(&4).unwrap()[1].status = NodeStatus::Streaming;
     let mut soon = req("r3", 4, 8, "Bash", json!({"command": "make"}));
     soon.deadline_ms = Some(NOW + 5_500);
-    l.pending.push(soon);
+    l.pending.to_mut().push(soon);
     let pills = |l: &Live| -> Vec<(String, Option<(Dot, String)>)> {
         home_of(l, &MenuState::default())
             .table
@@ -87,8 +88,8 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
         ]
     );
     let mut waits = l.clone();
-    waits.pending.retain(|r| r.request_id == "r3");
-    waits.pending[0].deadline_ms = None;
+    waits.pending.to_mut().retain(|r| r.request_id == "r3");
+    waits.pending.to_mut()[0].deadline_ms = None;
     assert_eq!(pills(&waits)[2], p("both", Some((Dot::Waiting, "waiting"))));
     l.now_ms = NOW + 10_000;
     assert_eq!(pills(&l)[2], p("both", Some((Dot::Waiting, "waiting 0 s"))));
@@ -101,10 +102,10 @@ fn a_canvas_runs_as_its_last_activity_says_else_as_its_snapshot() {
         (project(2, "started", 0), turn(3, None, "b", NOW - 5 * MIN)),
         (project(3, "snap", 0), turn(5, None, "c", NOW - 20 * MIN)),
     ]);
-    l.nodes.get_mut(&1).unwrap().to_mut()[1].status = NodeStatus::Streaming;
-    l.nodes.get_mut(&3).unwrap().to_mut()[1].status = NodeStatus::Streaming;
-    l.activity.insert(1, None);
-    l.activity.insert(2, Some(NOW - 65_000));
+    l.nodes.elsewhere.to_mut().get_mut(&1).unwrap()[1].status = NodeStatus::Streaming;
+    l.nodes.elsewhere.to_mut().get_mut(&3).unwrap()[1].status = NodeStatus::Streaming;
+    l.activity.to_mut().insert(1, None);
+    l.activity.to_mut().insert(2, Some(NOW - 65_000));
     let pills: Vec<Option<String>> = home_of(&l, &MenuState::default())
         .table
         .rows()
@@ -157,16 +158,16 @@ fn recent_groups_rows_by_day_and_other_lists_do_not() {
     );
     keys(&mut st, &l, &["escape"]);
     assert_eq!(groups(&l, &st), recent);
-    l.collections.push(Collection {
+    l.collections.to_mut().push(Collection {
         id: 7,
         name: "Work".into(),
         position: 1,
     });
-    l.projects[0].collection_id = 7;
-    l.projects[2].collection_id = 7;
+    l.projects.to_mut()[0].collection_id = 7;
+    l.projects.to_mut()[2].collection_id = 7;
     st.home_view = HomeView::Collection(7);
     assert_eq!(groups(&l, &st), [g(None, &["today", "earlier"])]);
-    l.projects[1].state = ItemState::Archived;
+    l.projects.to_mut()[1].state = ItemState::Archived;
     st.home_view = HomeView::Archive;
     assert_eq!(groups(&l, &st), [g(None, &["this-week"])]);
 }
@@ -174,13 +175,13 @@ fn recent_groups_rows_by_day_and_other_lists_do_not() {
 #[test]
 fn each_location_heads_its_list_and_a_collection_drops_its_column() {
     let mut l = three();
-    l.collections.push(Collection {
+    l.collections.to_mut().push(Collection {
         id: 7,
         name: "Work".into(),
         position: 1,
     });
-    l.projects[0].collection_id = 7;
-    l.projects[1].state = ItemState::Archived;
+    l.projects.to_mut()[0].collection_id = 7;
+    l.projects.to_mut()[1].state = ItemState::Archived;
     let mut st = MenuState::default();
     for (view, title, head, n, folder, column) in [
         (HomeView::Recent, "Recent", "All canvases", 2, false, true),
@@ -213,7 +214,7 @@ fn each_location_heads_its_list_and_a_collection_drops_its_column() {
 #[test]
 fn an_empty_list_without_a_daemon_gives_the_reason() {
     let mut l = live(vec![]);
-    l.unreachable = Some(NoDaemon::Down("newer data".into()));
+    l.unreachable = Some(Cow::Owned(NoDaemon::Down("newer data".into())));
     for home_view in HomeView::NAV {
         let st = MenuState {
             home_view,
@@ -224,13 +225,13 @@ fn an_empty_list_without_a_daemon_gives_the_reason() {
         assert_eq!(e.sub.as_deref(), Some("newer data"));
         assert_eq!((e.new_canvas, e.restart), (None, Some(Press::TryAgain)));
     }
-    l.unreachable = Some(NoDaemon::Old {
+    l.unreachable = Some(Cow::Owned(NoDaemon::Old {
         work: clerse_protocol::Work {
             turns: 2,
             ..Default::default()
         },
         restarting: false,
-    });
+    }));
     let e = home_of(&l, &MenuState::default()).empty.unwrap();
     assert_eq!(e.restart, Some(Press::RestartNow));
     assert_eq!(
@@ -247,7 +248,7 @@ fn an_empty_list_without_a_daemon_gives_the_reason() {
 fn a_list_with_rows_gives_the_reason_above_them() {
     let mut l = live(vec![(project(1, "a", NOW), vec![])]);
     assert_eq!(home_of(&l, &MenuState::default()).notice, None);
-    l.unreachable = Some(NoDaemon::Newer { replaced: true });
+    l.unreachable = Some(Cow::Owned(NoDaemon::Newer { replaced: true }));
     let h = home_of(&l, &MenuState::default());
     assert_eq!((h.empty, h.table.rows().count()), (None, 1));
     let notice = h.notice.unwrap();
@@ -284,17 +285,17 @@ fn an_empty_list_says_why() {
         ..MenuState::default()
     };
     assert_eq!(empty_of(&l, &st), says("Nothing archived", None, None));
-    l.projects[0].state = ItemState::Archived;
+    l.projects.to_mut()[0].state = ItemState::Archived;
     assert_eq!(
         empty_of(&l, &MenuState::default()),
         says("No recent canvases", None, None)
     );
-    l.collections.push(Collection {
+    l.collections.to_mut().push(Collection {
         id: 7,
         name: "Work".into(),
         position: 1,
     });
-    l.projects[0].collection_id = 7;
+    l.projects.to_mut()[0].collection_id = 7;
     st.home_view = HomeView::Collection(7);
     assert_eq!(
         empty_of(&l, &st),
@@ -304,7 +305,7 @@ fn an_empty_list_says_why() {
             None
         )
     );
-    l.projects[0].state = ItemState::Active;
+    l.projects.to_mut()[0].state = ItemState::Active;
     keys(&mut st, &l, &["/", "z"]);
     assert_eq!(empty_of(&l, &st), says("No canvases match", None, None));
     keys(&mut st, &l, &["escape"]);
@@ -324,18 +325,25 @@ fn a_branch_is_a_thread_but_no_chat() {
         (workspaces(l)[0].threads.len(), row)
     };
     assert_eq!(counts(&l), (1, 1));
-    let draft = l.nodes.get_mut(&1).unwrap().to_mut().last_mut().unwrap();
+    let draft = l
+        .nodes
+        .elsewhere
+        .to_mut()
+        .get_mut(&1)
+        .unwrap()
+        .last_mut()
+        .unwrap();
     draft.content.branch_head = true;
     assert_eq!(counts(&l), (2, 1));
     let mut side = user(6, Some(2), "side", NOW);
     side.project_id = 1;
-    l.nodes.get_mut(&1).unwrap().to_mut().push(side);
+    l.nodes.elsewhere.to_mut().get_mut(&1).unwrap().push(side);
     assert_eq!(counts(&l), (3, 1));
     let mut beside = user(7, None, "beside", NOW);
     beside.project_id = 1;
     beside.content.branch_head = true;
     beside.content.branch_of = Some(1);
-    l.nodes.get_mut(&1).unwrap().to_mut().push(beside);
+    l.nodes.elsewhere.to_mut().get_mut(&1).unwrap().push(beside);
     assert_eq!(counts(&l), (4, 1));
 }
 
@@ -347,7 +355,7 @@ fn unicode_titles_truncate_by_char_and_filter() {
         (project(2, "other", 0), turn(3, None, "x", NOW - MIN)),
     ]);
     let mut l = l;
-    l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "ls"}))];
+    l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "ls"}))].into();
     let mut st = MenuState::default();
     click(&mut st, &l, Click::Waiting);
     let w = waiting_of(&l, &st);
@@ -428,12 +436,11 @@ fn a_rows_main_agent_is_its_newest_replys_and_the_others_follow_once() {
     }
 
     let mut l = three();
-    l.accounts = accounts;
-    l.agents = [
+    l.accounts = accounts.into();
+    l.agents = Cow::Owned(HashMap::from([
         (1, vec![Driver::Unknown, Driver::Claude]),
         (2, vec![Driver::Claude]),
-    ]
-    .into();
+    ]));
     let marks = |l: &Live| -> Vec<(String, Driver, Vec<Driver>)> {
         home_of(l, &MenuState::default())
             .table
@@ -449,6 +456,6 @@ fn a_rows_main_agent_is_its_newest_replys_and_the_others_follow_once() {
             ("alpha".into(), Driver::Unknown, vec![Driver::Claude]),
         ]
     );
-    l.accounts[0].driver = Driver::Unknown;
+    l.accounts.to_mut()[0].driver = Driver::Unknown;
     assert_eq!(marks(&l)[0].1, Driver::Unknown);
 }

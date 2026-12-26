@@ -63,14 +63,14 @@ fn the_menu_sees_every_project_and_the_pending_requests() {
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     let live = m.menu_live(0);
     assert_eq!(live.projects.len(), 2);
-    assert_eq!(live.nodes[&1].len(), 4);
-    assert_eq!(live.nodes[&2].len(), 2);
+    assert_eq!(live.nodes.of(1).unwrap().len(), 4);
+    assert_eq!(live.nodes.of(2).unwrap().len(), 2);
     assert_eq!(live.pending.len(), 1);
     assert_eq!(live.timeout_secs, Some(90));
     m.apply(Event::NodeCreated {
         node: node(5, Some(4), Role::Assistant),
     });
-    assert_eq!(m.menu_live(0).nodes[&1].len(), 5);
+    assert_eq!(m.menu_live(0).nodes.of(1).unwrap().len(), 5);
 }
 
 #[test]
@@ -637,7 +637,7 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     m.on_response(&get, Ok(json!("stop")));
     let l = m.menu_live(0);
     assert_eq!(
-        (l.allow_rules, l.on_timeout.as_deref()),
+        (l.allow_rules.into_owned(), l.on_timeout.as_deref()),
         (vec![rule.clone()], Some("stop"))
     );
     m.on_response(&Call::AllowRuleList {}, Ok(json!({"not": "a list"})));
@@ -757,19 +757,19 @@ fn the_hub_loads_every_accounts_usage_and_an_update_changes_only_its_own() {
         refresh_failed: false,
     };
     m.on_response(&get, Ok(json!([report(1, 10)])));
-    assert_eq!(m.menu_live(0).usage, [report(1, 10)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 10)]);
     for at in [20, 30] {
         m.apply(Event::UsageUpdated {
             usage: report(2, at),
         });
-        assert_eq!(m.menu_live(0).usage, [report(1, 10), report(2, at)]);
+        assert_eq!(*m.menu_live(0).usage, [report(1, 10), report(2, at)]);
     }
     let again = Call::UsageRefresh { account_id: None };
     m.on_response(&again, Ok(json!([report(1, 40), report(2, 20)])));
-    assert_eq!(m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
     let no = RpcError::new(ErrorCode::Internal, "no");
     m.on_response(&again, Err(no));
-    assert_eq!(m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
     assert!(m.error_status.is_none(), "nothing the user has to know");
     for nothing in [json!([]), Value::Null] {
         m.on_response(&get, Ok(nothing));
@@ -871,7 +871,7 @@ fn the_hub_loads_cost_report_with_local_tz_offset() {
         ..Default::default()
     };
     m.on_response(&call, Ok(json!(report)));
-    assert_eq!(m.menu_live(0).cost_report.as_ref(), Some(&report));
+    assert_eq!(m.menu_live(0).cost_report.as_deref(), Some(&report));
 }
 
 #[test]
@@ -1192,7 +1192,7 @@ fn the_menu_carries_the_daemon_paths_resolved_at_start() {
     );
     let l = m.menu_live(0);
     assert_eq!(
-        (l.socket.as_str(), l.data_dir.as_str()),
+        (&*l.socket, &*l.data_dir),
         ("/run/user/1/clerse.sock", "~/.local/share/clerse")
     );
 }

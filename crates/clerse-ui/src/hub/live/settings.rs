@@ -306,8 +306,8 @@ fn daemon_page(cx: &Ctx) -> Daemon {
     let rows = [
         ("Status", s(daemon_state(live).1)),
         ("Canvases and chats", daemon_counts(cx)),
-        ("Socket", live.socket.clone()),
-        ("Data", live.data_dir.clone()),
+        ("Socket", live.socket.to_string()),
+        ("Data", live.data_dir.to_string()),
     ]
     .map(|(l, v)| (s(l), v))
     .into();
@@ -317,7 +317,7 @@ fn daemon_page(cx: &Ctx) -> Daemon {
 fn shell_place(live: &Live, shell: &clerse_protocol::Shell) -> String {
     let project = live.projects.iter().find(|p| p.id == shell.project_id);
     let canvas = project.map_or("a deleted canvas", |p| p.name.as_str());
-    let Some(nodes) = live.nodes.get(&shell.project_id) else {
+    let Some(nodes) = live.nodes.of(shell.project_id) else {
         return canvas.into();
     };
     let has = |id| nodes.iter().find(|n| n.id == id);
@@ -655,7 +655,7 @@ fn cost_section(live: &Live, st: &MenuState) -> (String, Cost) {
         rows: vec![],
     };
 
-    let Some(rep) = &live.cost_report else {
+    let Some(rep) = live.cost_report.as_deref() else {
         return (default_date_range(live.now_ms, &live.tz.0), empty_cost());
     };
     let parsed_dates: Vec<Option<jiff::civil::Date>> = rep

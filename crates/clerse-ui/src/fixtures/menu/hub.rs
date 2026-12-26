@@ -7,6 +7,8 @@ use clerse_protocol::{
     ItemState, Node, NodeContent, NodeStatus, PermissionRequest, Project, Role, UsageWindow,
 };
 use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::collections::HashMap;
 
 pub(super) fn load(name: &str) -> Option<MenuScene> {
     if name.starts_with("hub-list") {
@@ -17,21 +19,23 @@ pub(super) fn load(name: &str) -> Option<MenuScene> {
     }
     let mut l = data();
     if name == "hub-settings-norules" {
-        l.allow_rules.clear();
+        l.allow_rules.to_mut().clear();
     }
     if name == "hub-settings-usage-empty" {
-        l.usage.clear();
+        l.usage.to_mut().clear();
     }
     if matches!(
         name,
         "hub-settings-usage-accounts" | "hub-settings-add-account" | "hub-settings-rename-account"
     ) {
-        l.accounts.push(crate::fixtures::account(2, "Claude 2"));
-        l.accounts.push(Account {
+        l.accounts
+            .to_mut()
+            .push(crate::fixtures::account(2, "Claude 2"));
+        l.accounts.to_mut().push(Account {
             driver: Driver::Unknown,
             ..crate::fixtures::account(3, "Another CLI")
         });
-        l.usage.push(AccountUsage {
+        l.usage.to_mut().push(AccountUsage {
             account_id: 2,
             windows: vec![
                 usage_window("five_hour", "Current session", 0.72, 2 * HOUR + 20 * MIN),
@@ -47,6 +51,7 @@ pub(super) fn load(name: &str) -> Option<MenuScene> {
     if name == "hub-settings-cost-tokens"
         && let Some(r) = &mut l.cost_report
     {
+        let r = r.to_mut();
         (r.total_usd, r.turns_without_cost) = (0., 41);
         r.days.iter_mut().for_each(|d| d.usd = 0.);
         r.by_canvas.iter_mut().for_each(|c| c.usd = 0.);
@@ -139,7 +144,7 @@ fn list(name: &str) -> Option<MenuScene> {
         n => match no_daemon(n) {
             Some(no) if n.ends_with("-rows") => Live {
                 connected: false,
-                unreachable: Some(no),
+                unreachable: Some(Cow::Owned(no)),
                 ..list_data()
             },
             Some(no) => without_daemon(no),
@@ -154,12 +159,11 @@ fn list(name: &str) -> Option<MenuScene> {
         "hub-list" | "hub-list-empty" => {}
         n if no_daemon(n).is_some() => {}
         "hub-list-agents" => {
-            l.agents = [
+            l.agents = Cow::Owned(HashMap::from([
                 (1, vec![Driver::Claude, Driver::Unknown]),
                 (2, vec![Driver::Claude, Driver::Unknown]),
                 (3, vec![Driver::Unknown]),
-            ]
-            .into();
+            ]));
         }
         "hub-list-collection" => {
             live::click(&mut st, &l, Click::Collection(1));
@@ -240,12 +244,12 @@ fn list(name: &str) -> Option<MenuScene> {
                         created_at: LIST_NOW,
                         ..Default::default()
                     };
-                    l.projects.push(p.clone());
+                    l.projects.to_mut().push(p.clone());
                     p
                 }
                 "hub-list-existing" => l.projects[0].clone(),
                 _ => {
-                    let p = (l.projects.iter_mut())
+                    let p = (l.projects.to_mut().iter_mut())
                         .find(|p| p.name == "old-experiments")
                         .unwrap();
                     p.state = ItemState::Active;
@@ -268,7 +272,12 @@ fn answer(l: &mut Live, actions: &[Action]) {
                 continue;
             };
             for u in updates {
-                let Some(p) = l.projects.iter_mut().find(|p| p.id == u.project_id) else {
+                let Some(p) = l
+                    .projects
+                    .to_mut()
+                    .iter_mut()
+                    .find(|p| p.id == u.project_id)
+                else {
                     continue;
                 };
                 p.collection_id = u.collection_id.unwrap_or(p.collection_id);
@@ -326,8 +335,8 @@ fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
 
 fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state: ItemState) {
     let id = l.projects.len() as i64 + 1;
-    let first = l.nodes.values().map(|own| own.len()).sum::<usize>() as i64 + 1;
-    l.projects.push(Project {
+    let first = l.nodes.elsewhere.values().map(Vec::len).sum::<usize>() as i64 + 1;
+    l.projects.to_mut().push(Project {
         id,
         path: format!("/home/me/Dev/{name}"),
         name: name.into(),
@@ -342,7 +351,7 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
             chat_node(first + k, id, &text, at - k * MIN)
         })
         .collect();
-    l.nodes.insert(id, nodes);
+    l.nodes.elsewhere.to_mut().insert(id, nodes);
 }
 
 fn list_data() -> Live<'static> {
@@ -353,7 +362,7 @@ fn list_data() -> Live<'static> {
         ..Live::default()
     };
     for (i, name) in LIST_COLLECTIONS.iter().enumerate() {
-        l.collections.push(Collection {
+        l.collections.to_mut().push(Collection {
             id: i as CollectionId + 1,
             name: (*name).into(),
             position: i as u32,
@@ -370,7 +379,7 @@ fn list_data() -> Live<'static> {
         }
     }
     for p in [2, 3] {
-        let ns = l.nodes.get_mut(&p).unwrap().to_mut();
+        let ns = l.nodes.elsewhere.to_mut().get_mut(&p).unwrap();
         let newest = ns[0].clone();
         ns.push(Node {
             id: 1000 + p,
@@ -414,7 +423,8 @@ fn empty() -> Live<'static> {
             id: INBOX,
             name: "Inbox".into(),
             position: 0,
-        }],
+        }]
+        .into(),
         ..Live::default()
     }
 }
@@ -502,7 +512,7 @@ fn no_daemon(name: &str) -> Option<NoDaemon> {
 fn without_daemon(no: NoDaemon) -> Live<'static> {
     Live {
         now_ms: LIST_NOW,
-        unreachable: Some(no),
+        unreachable: Some(Cow::Owned(no)),
         ..Live::default()
     }
 }
@@ -522,7 +532,7 @@ fn data() -> Live<'static> {
     };
     for (i, (coll, canvases)) in FILED.iter().enumerate() {
         let c = i as CollectionId + 1;
-        l.collections.push(Collection {
+        l.collections.to_mut().push(Collection {
             id: c,
             name: (*coll).into(),
             position: i as u32,
@@ -579,14 +589,16 @@ fn data() -> Live<'static> {
     l.folders = vec![
         folder("clerse", FolderChoice::Yes),
         folder("dotfiles", FolderChoice::No),
-    ];
+    ]
+    .into();
     l.allow_rules = vec![
         rule(3, "clerse", "Bash", 20 * MIN),
         rule(2, "clerse", "Edit", 3 * HOUR),
         rule(1, "dotfiles", "WebFetch", 48 * HOUR),
-    ];
+    ]
+    .into();
     let project_id = id_of("clerse");
-    if let Some(chat) = l.nodes.get(&project_id).and_then(|n| n.first()) {
+    if let Some(chat) = l.nodes.of(project_id).and_then(|n| n.first()) {
         let shell = |id, command: &str, parent_node_id, ago| clerse_protocol::Shell {
             id,
             project_id,
@@ -605,9 +617,10 @@ fn data() -> Live<'static> {
         l.shells = vec![
             shell(1, "npm run dev", chat.id, 12 * MIN),
             shell(2, "npx vitest --watch", 0, 3 * HOUR),
-        ];
+        ]
+        .into();
     }
-    l.accounts = vec![crate::fixtures::account(1, "Claude Code")];
+    l.accounts = vec![crate::fixtures::account(1, "Claude Code")].into();
     l.usage = vec![AccountUsage {
         account_id: 1,
         windows: vec![
@@ -617,8 +630,9 @@ fn data() -> Live<'static> {
         ],
         received_at: NOW - 2 * MIN,
         refresh_failed: false,
-    }];
-    l.cost_report = Some(cost_fixture(&l));
+    }]
+    .into();
+    l.cost_report = Some(Cow::Owned(cost_fixture(&l)));
     l
 }
 
@@ -851,14 +865,19 @@ fn waiting_data() -> Live<'static> {
             300,
         ),
     ];
-    l.pending.clear();
+    l.pending.to_mut().clear();
     for (i, (canvas, chat, tool, input, why, left, of)) in asks.into_iter().enumerate() {
         let project_id = l.projects.iter().find(|p| p.name == canvas).unwrap().id;
         let node_id = 1_000 + i as i64;
         let mut node = chat_node(node_id, project_id, chat, NOW - 40 * 24 * HOUR);
         node.content.title = Some(chat.into());
-        l.nodes.entry(project_id).or_default().to_mut().push(node);
-        l.pending.push(PermissionRequest {
+        l.nodes
+            .elsewhere
+            .to_mut()
+            .entry(project_id)
+            .or_default()
+            .push(node);
+        l.pending.to_mut().push(PermissionRequest {
             driver: clerse_protocol::Driver::Claude,
             request_id: format!("w{i}"),
             project_id,
@@ -903,10 +922,10 @@ fn long_script() -> String {
 fn waiting(name: &str) -> Option<MenuScene> {
     let mut l = waiting_data();
     if name == "hub-waiting-empty" {
-        l.pending.clear();
+        l.pending.to_mut().clear();
     }
     if matches!(name, "hub-waiting-files" | "hub-waiting-change") {
-        let first = &mut l.pending[0];
+        let first = &mut l.pending.to_mut()[0];
         *first = PermissionRequest {
             project_id: first.project_id,
             ..crate::fixtures::sections::several_files_ask(first.node_id, NOW)
@@ -920,13 +939,13 @@ fn waiting(name: &str) -> Option<MenuScene> {
                 "status": "running", "asks_folder": true, "started_at": NOW - 300_000}))
             .expect("an agent")
         };
-        l.folder_waits = vec![agent(1, "Check the links"), agent(2, "Read the notes")];
+        l.folder_waits = vec![agent(1, "Check the links"), agent(2, "Read the notes")].into();
     }
     if name.starts_with("hub-waiting-long") {
-        l.pending[0].input = json!({"command": long_script()});
+        l.pending.to_mut()[0].input = json!({"command": long_script()});
     }
     if name == "hub-waiting-question" {
-        let asks = l.pending.iter_mut();
+        let asks = l.pending.to_mut().iter_mut();
         for ask in asks.filter(|r| r.kind == clerse_protocol::ToolKind::Question) {
             ask.deadline_ms = None;
         }

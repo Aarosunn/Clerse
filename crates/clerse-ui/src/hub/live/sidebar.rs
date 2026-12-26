@@ -199,7 +199,7 @@ pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
 }
 
 pub(super) fn daemon_state(live: &Live) -> (&'static str, &'static str) {
-    match &live.unreachable {
+    match live.unreachable.as_deref() {
         _ if live.connected => ("Daemon running", "Running"),
         None | Some(NoDaemon::Down(_)) => ("Daemon stopped", "Stopped"),
         Some(NoDaemon::Starting(_)) => ("Daemon starting", "Starting"),

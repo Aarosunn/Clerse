@@ -3,8 +3,9 @@ use clerse_protocol::ProjectPatch;
 
 fn busy_five() -> Live<'static> {
     let mut l = five();
-    l.activity.insert(2, Some(NOW - MIN));
+    l.activity.to_mut().insert(2, Some(NOW - MIN));
     l.pending
+        .to_mut()
         .push(req("r1", 3, 5, "Bash", json!({"command": "cargo test"})));
     l
 }
@@ -201,7 +202,7 @@ fn after_dd_on_a_range_the_cursor_skips_the_archived_rows() {
             &[state(4, ItemState::Active), state(5, ItemState::Active)][..]
         )
     );
-    for p in &mut l.projects[3..] {
+    for p in &mut l.projects.to_mut()[3..] {
         p.state = ItemState::Archived;
     }
     assert_eq!(cursor(&l, &st), "c");
@@ -210,8 +211,8 @@ fn after_dd_on_a_range_the_cursor_skips_the_archived_rows() {
 #[test]
 fn archive_takes_no_marks_cut_paste_or_archive() {
     let mut l = busy_five();
-    l.projects[3].state = ItemState::Archived;
-    l.projects[4].state = ItemState::Archived;
+    l.projects.to_mut()[3].state = ItemState::Archived;
+    l.projects.to_mut()[4].state = ItemState::Archived;
     let mut st = MenuState::default();
     keys(&mut st, &l, &[" "]);
     click(&mut st, &l, Click::Nav(1));

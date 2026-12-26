@@ -118,38 +118,34 @@ impl Model {
     }
 
     pub fn menu_live(&self, now_ms: i64) -> menu_live::Live<'_> {
-        let mut nodes: HashMap<ProjectId, Cow<'_, [Node]>> = (self.menu_nodes.iter())
-            .map(|(p, nodes)| (*p, nodes.into()))
-            .collect();
-        if let Some(p) = self.project {
-            nodes.insert(p, (&self.nodes).into());
-        }
         menu_live::Live {
-            projects: self.projects.clone(),
-            collections: self.collections.clone(),
-            nodes,
-            pending: self.permissions.clone(),
-            folder_waits: self.folder_waits.clone(),
+            projects: (&self.projects).into(),
+            collections: (&self.collections).into(),
+            nodes: menu_live::Nodes {
+                on_canvas: self.project.map(|p| (p, &self.nodes[..])),
+                elsewhere: Cow::Borrowed(&self.menu_nodes),
+            },
+            pending: (&self.permissions).into(),
+            folder_waits: (&self.folder_waits).into(),
             timeout_secs: self.timeout_secs,
-            model: self.model_name.clone(),
             connected: !self.is_away(),
-            unreachable: self.unreachable.clone(),
+            unreachable: self.unreachable.as_ref().map(Cow::Borrowed),
             now_ms,
-            home: self.home.clone(),
+            home: self.home.as_deref().map(Cow::Borrowed),
             canvas: self.project,
             tz: self.tz.clone(),
-            activity: self.activity.clone(),
-            socket: self.daemon_paths.0.clone(),
-            data_dir: self.daemon_paths.1.clone(),
-            allow_rules: self.allow_rules.clone(),
-            folders: self.folders.clone(),
+            activity: Cow::Borrowed(&self.activity),
+            socket: (&self.daemon_paths.0).into(),
+            data_dir: (&self.daemon_paths.1).into(),
+            allow_rules: (&self.allow_rules).into(),
+            folders: (&self.folders).into(),
             questions_wait: self.questions_wait,
-            on_timeout: self.on_timeout.clone(),
-            accounts: self.accounts.clone(),
-            usage: self.usage.clone(),
-            agents: self.menu_agents.clone(),
-            cost_report: self.cost_report.clone(),
-            shells: self.running_shells.clone(),
+            on_timeout: self.on_timeout.as_deref().map(Cow::Borrowed),
+            accounts: (&self.accounts).into(),
+            usage: (&self.usage).into(),
+            agents: Cow::Borrowed(&self.menu_agents),
+            cost_report: self.cost_report.as_ref().map(Cow::Borrowed),
+            shells: (&self.running_shells).into(),
         }
     }
 

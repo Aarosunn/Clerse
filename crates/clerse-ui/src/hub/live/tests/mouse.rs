@@ -19,6 +19,7 @@ fn a_click_on_a_row_moves_the_cursor_and_a_second_opens() {
 fn a_decision_click_holds_the_same_answer_as_its_key_and_only_in_waiting() {
     let mut l = three();
     l.pending
+        .to_mut()
         .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
     for (k, b) in [
         ("y", KeyBtn::Allow),
@@ -84,6 +85,7 @@ fn sidebar_rows_route_home_waiting_and_canvas() {
     let mut l = three();
     l.canvas = Some(1);
     l.pending
+        .to_mut()
         .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));
     let mut st = MenuState::default();
     let sb = scene(&l, &st).screen.unwrap().shell.sidebar;
@@ -165,7 +167,7 @@ fn dd_archives_in_recent_and_archive_opens_without_restoring() {
     assert!(matches!(&a[0], Action::Do { label, .. } if label == "archive 1 canvas"));
     assert_eq!(st.toast_text(), Some("Archived 1 canvas"));
     assert_eq!(undo_of(&a[0]), [set_state(1, ItemState::Active)]);
-    l.projects[0].state = ItemState::Archived;
+    l.projects.to_mut()[0].state = ItemState::Archived;
     assert_eq!(names(&home_of(&l, &st)), ["beta"]);
     click(&mut st, &l, Click::Nav(1));
     assert_eq!(names(&home_of(&l, &st)), ["alpha"]);
@@ -187,8 +189,8 @@ fn recent_lists_active_workspaces_and_archive_the_archived_with_its_count() {
         (project(2, "b", 0), turn(3, None, "b", NOW - MIN)),
         (project(3, "c", 0), turn(5, None, "c", NOW - 2 * MIN)),
     ]);
-    l.projects[1].state = ItemState::Archived;
-    l.projects[2].state = ItemState::Archived;
+    l.projects.to_mut()[1].state = ItemState::Archived;
+    l.projects.to_mut()[2].state = ItemState::Archived;
     let mut st = MenuState::default();
     let sc = screen_of(&l, &st);
     let nav: Vec<_> = sc
@@ -208,8 +210,8 @@ fn recent_lists_active_workspaces_and_archive_the_archived_with_its_count() {
     assert!(sc.shell.sidebar.nav[1].current);
     assert_eq!(names(&home_of(&l, &st)), ["b", "c"]);
     assert_eq!(home_of(&l, &st).title, "Archive");
-    l.projects[1].state = ItemState::Active;
-    l.projects[2].state = ItemState::Active;
+    l.projects.to_mut()[1].state = ItemState::Active;
+    l.projects.to_mut()[2].state = ItemState::Active;
     let sc = screen_of(&l, &MenuState::default());
     assert_eq!(sc.shell.sidebar.nav[1].count, None);
 }
@@ -220,7 +222,7 @@ fn an_unknown_workspace_state_lists_under_recent_like_active() {
         (project(1, "a", 0), turn(1, None, "a", NOW)),
         (project(2, "b", 0), turn(3, None, "b", NOW - MIN)),
     ]);
-    l.projects[1].state = ItemState::Unknown;
+    l.projects.to_mut()[1].state = ItemState::Unknown;
     let mut st = MenuState::default();
     assert_eq!(names(&home_of(&l, &st)), ["a", "b"]);
     assert_eq!(
@@ -271,7 +273,7 @@ fn clicks_under_the_lists_keys_sheet_do_nothing() {
 #[test]
 fn hub_actions_carry_their_undo_and_u_ctrl_r_ask_the_stack() {
     let mut l = live(vec![(project(1, "alpha", 0), turn(1, None, "a", NOW))]);
-    l.projects[0].collection_id = 7;
+    l.projects.to_mut()[0].collection_id = 7;
     let mut st = MenuState::default();
     let a = keys(&mut st, &l, &["d", "d"]);
     assert_eq!(undo_of(&a[0]), [set_state(1, ItemState::Active)]);
@@ -331,7 +333,7 @@ fn a_waiting_answer_waits_five_ticks_and_u_takes_it_back() {
     let mut l = live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))]);
     let mut late = req("r2", 1, 2, "Bash", json!({"command": "b"}));
     late.deadline_ms = Some(NOW + 60_000);
-    l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "a"})), late];
+    l.pending = vec![req("r1", 1, 2, "Bash", json!({"command": "a"})), late].into();
     let mut st = MenuState::default();
     click(&mut st, &l, Click::Waiting);
     key(&mut st, &l, "y");
@@ -416,7 +418,12 @@ fn after_dd_the_cursor_goes_to_the_next_row_not_the_first() {
     keys(&mut st, &l, &["j"]);
     let next = cursor(&l, &st);
     keys(&mut st, &l, &["k", "d", "d"]);
-    let p = l.projects.iter_mut().find(|p| p.name == middle).unwrap();
+    let p = l
+        .projects
+        .to_mut()
+        .iter_mut()
+        .find(|p| p.name == middle)
+        .unwrap();
     p.state = ItemState::Archived;
     assert_eq!(cursor(&l, &st), next);
 }

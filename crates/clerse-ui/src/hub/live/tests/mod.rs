@@ -78,20 +78,21 @@ fn live(ps: Vec<(Project, Vec<Node>)>) -> Live<'static> {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
-        accounts: vec![crate::fixtures::account(1, "Claude Code")],
+        accounts: vec![crate::fixtures::account(1, "Claude Code")].into(),
         collections: vec![Collection {
             id: INBOX,
             name: "Inbox".into(),
             position: 0,
-        }],
+        }]
+        .into(),
         ..Live::default()
     };
     for (p, mut ns) in ps {
         for n in &mut ns {
             n.project_id = p.id;
         }
-        l.nodes.insert(p.id, ns.into());
-        l.projects.push(p);
+        l.nodes.elsewhere.to_mut().insert(p.id, ns);
+        l.projects.to_mut().push(p);
     }
     l
 }
@@ -161,13 +162,13 @@ fn five() -> Live<'static> {
             })
             .collect(),
     );
-    l.collections.push(Collection {
+    l.collections.to_mut().push(Collection {
         id: WORK,
         name: "Work".into(),
         position: 1,
     });
-    l.projects[2].collection_id = WORK;
-    l.projects[4].collection_id = WORK;
+    l.projects.to_mut()[2].collection_id = WORK;
+    l.projects.to_mut()[4].collection_id = WORK;
     l
 }
 

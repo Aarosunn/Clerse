@@ -2,15 +2,15 @@ use super::*;
 
 fn filed() -> Live<'static> {
     let mut l = three();
-    l.collections.push(Collection {
+    l.collections.to_mut().push(Collection {
         id: 2,
         name: "Work".into(),
         position: 1,
     });
-    l.projects[0].collection_id = 2;
+    l.projects.to_mut()[0].collection_id = 2;
     let mut delta = project(4, "delta", 0);
     delta.state = ItemState::Archived;
-    l.projects.push(delta);
+    l.projects.to_mut().push(delta);
     l
 }
 
@@ -19,7 +19,7 @@ fn fresh(l: &mut Live, collection_id: CollectionId) -> Project {
         collection_id,
         ..project(9, "fresh", NOW)
     };
-    l.projects.push(p.clone());
+    l.projects.to_mut().push(p.clone());
     p
 }
 
@@ -114,8 +114,8 @@ fn an_archived_canvas_says_it_was_restored() {
     let mut st = MenuState::default();
     click_on(&mut st, &l, Click::Nav(1));
     let (_, before) = begin(&mut st, &l);
-    l.projects[3].state = ItemState::Active;
-    l.projects[3].restored_at = Some(NOW);
+    l.projects.to_mut()[3].state = ItemState::Active;
+    l.projects.to_mut()[3].restored_at = Some(NOW);
     let p = l.projects[3].clone();
     added(&mut st, &l, &p, before);
     assert_eq!(st.home_view, HomeView::Recent);
@@ -311,7 +311,7 @@ fn adds_in_flight_are_matched_by_their_call() {
     let mut l = filed();
     let mut st = MenuState::default();
     let first = begin_add(&mut st, &l, "/a".into());
-    l.projects[3].state = ItemState::Active;
+    l.projects.to_mut()[3].state = ItemState::Active;
     let second = begin_add(&mut st, &l, "/b".into());
     let other = Call::ProjectAdd {
         path: "/c".into(),

@@ -21,11 +21,11 @@ fn filed() -> Live<'static> {
         (project(3, "gamma", 0), turn(7, None, "c", NOW - 3 * MIN)),
         (project(4, "delta", 0), vec![]),
     ]);
-    l.collections = collections(&["Inbox", "Clerse", "Desktop", "School"]);
-    l.projects[0].collection_id = 2;
-    l.projects[1].collection_id = 2;
-    l.projects[1].state = ItemState::Archived;
-    l.projects[3].collection_id = 3;
+    l.collections = collections(&["Inbox", "Clerse", "Desktop", "School"]).into();
+    l.projects.to_mut()[0].collection_id = 2;
+    l.projects.to_mut()[1].collection_id = 2;
+    l.projects.to_mut()[1].state = ItemState::Archived;
+    l.projects.to_mut()[3].collection_id = 3;
     l.canvas = Some(1);
     l
 }
@@ -95,6 +95,7 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     assert_eq!(sb.daemon, "Daemon running");
     assert_eq!(sb.daemon_detail, "3 canvases, 4 chats");
     l.pending
+        .to_mut()
         .push(req("r1", 3, 7, "Bash", json!({"command": "ls"})));
     l.canvas = None;
     l.connected = false;
@@ -102,9 +103,9 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
     assert!(sb.canvas_off);
     assert_eq!(sb.daemon, "Daemon stopped");
-    l.unreachable = Some(NoDaemon::Newer { replaced: true });
+    l.unreachable = Some(Cow::Owned(NoDaemon::Newer { replaced: true }));
     assert_eq!(sidebar_of(&l, &st).daemon, "Other version runs");
-    l.unreachable = Some(NoDaemon::Starting(None));
+    l.unreachable = Some(Cow::Owned(NoDaemon::Starting(None)));
     assert_eq!(sidebar_of(&l, &st).daemon, "Daemon starting");
     l.unreachable = None;
     let mut over = MenuState::default();
@@ -144,7 +145,7 @@ fn a_collection_row_is_a_location_for_the_list_the_title_the_status_and_the_sear
     click(&mut st, &l, Click::List);
     let a = keys(&mut st, &l, &["d", "d"]);
     assert!(matches!(&a[..], [Action::Do { label, .. }] if label == "archive 1 canvas"));
-    l.collections.remove(1);
+    l.collections.to_mut().remove(1);
     let sc = screen_of(&l, &st);
     assert_eq!(sc.shell.status.location, "Recent");
     assert!(sc.shell.sidebar.nav[0].current);
@@ -406,8 +407,8 @@ fn double_angle_brackets_move_the_focused_collection_and_the_inbox_stays_first()
         assert_eq!(st.toast, None, "{item:?} {k}");
     }
     let mut st = focused(&l, SideItem::Collection(2));
-    let desktop = l.collections.remove(2);
-    l.collections.insert(1, desktop);
+    let desktop = l.collections.to_mut().remove(2);
+    l.collections.to_mut().insert(1, desktop);
     assert_eq!(focus(&l, &st), Some(SideItem::Collection(1)));
     assert_eq!(key(&mut st, &l, "j"), None);
     assert_eq!(focus(&l, &st), Some(SideItem::Collection(2)), "now Clerse");
@@ -597,7 +598,7 @@ fn the_cursor_stays_on_its_canvas_when_another_becomes_the_newest() {
     };
     click(&mut st, &l, Click::List);
     let first = open(&mut st, &l);
-    let other = (l.projects.iter_mut())
+    let other = (l.projects.to_mut().iter_mut())
         .find(|p| p.id != first && p.state == clerse_protocol::ItemState::Active)
         .unwrap();
     other.restored_at = Some(i64::MAX);

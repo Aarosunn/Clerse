@@ -27,7 +27,7 @@ impl Ws<'_> {
 }
 
 pub(super) fn ws_of<'a>(live: &'a Live<'_>, p: &'a Project) -> Ws<'a> {
-    let nodes = live.nodes.get(&p.id).map_or(&[][..], |own| &own[..]);
+    let nodes = live.nodes.of(p.id).unwrap_or(&[]);
     let mut out: Vec<Th> = vec![];
     for t in threads(nodes) {
         let chain: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
