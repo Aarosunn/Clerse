@@ -154,3 +154,25 @@ fn a_branch_cut_loose_has_its_own_section_while_the_old_chat_is_closed() {
     assert_eq!(at, [Some(5), Some(5)]);
     assert_eq!(win(&d, 5).pane, Some(WindowKind::Chat));
 }
+
+#[test]
+fn branches_stand_in_the_section_of_a_chat_newer_than_they_are() {
+    let cut = |id| {
+        let mut n = b(id, None);
+        n.content.detached_from = Some(13);
+        n
+    };
+    let mut nodes = chain();
+    nodes.extend([cut(5), a(6, 5), b(7, Some(6)), a(8, 7)]);
+    nodes.extend([cut(9), a(10, 9), cut(11), a(12, 11), u(13, None)]);
+    let mut m = model(nodes);
+    note_at(&mut m, 10);
+    let d = run(&m, &UiState::default());
+    let roots: Vec<_> = d.sections.iter().map(|s| s.layout.root).collect();
+    assert_eq!(roots, [1, 13]);
+    assert_eq!(threads(&d), [1, 13, 5, 7, 9, 11]);
+    assert_eq!(d.sections[1].open.branches, [5, 7, 9, 11]);
+    for id in [13, 5, 7, 9, 11, view1()] {
+        assert_eq!(section_chat_of(&d, id), Some(13), "window {id}");
+    }
+}
