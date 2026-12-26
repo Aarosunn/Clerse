@@ -1651,6 +1651,7 @@ fn usage_cost_and_turn_usage_round_trip() {
         def.call,
         Call::UsageCost {
             days: 30,
+            tz: None,
             tz_offset_min: 0
         }
     );
@@ -1658,6 +1659,7 @@ fn usage_cost_and_turn_usage_round_trip() {
         id: 2,
         call: Call::UsageCost {
             days: 14,
+            tz: None,
             tz_offset_min: -300,
         },
     };
@@ -1667,6 +1669,10 @@ fn usage_cost_and_turn_usage_round_trip() {
         json!({"id": 2, "method": "usage.cost", "params": {"days": 14, "tz_offset_min": -300}})
     );
     assert_eq!(parse(v), req);
+    let named = json!({"id": 3, "method": "usage.cost",
+        "params": {"days": 14, "tz": "America/New_York", "tz_offset_min": -300}});
+    let kept: Value = serde_json::from_str(&encode(&parse(named.clone()))).unwrap();
+    assert_eq!(kept, named);
 
     assert_eq!(TurnUsage::from_cli_usage(&json!(null)), None);
     assert_eq!(

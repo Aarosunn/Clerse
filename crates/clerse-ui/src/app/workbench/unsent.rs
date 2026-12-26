@@ -213,7 +213,7 @@ impl Workbench {
         };
 
         let mut typed = Message {
-            text: self.input.read(cx).text().to_string(),
+            text: self.typed(cx),
             files: m.attachments.clone(),
         };
         let text = &mut typed.text;

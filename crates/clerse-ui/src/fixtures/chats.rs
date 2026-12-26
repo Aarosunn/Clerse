@@ -192,8 +192,8 @@ pub(super) fn canvas_look() -> Scene {
 }
 
 pub(super) fn canvas_look_full() -> Scene {
-    let row = |verb: &str, target: &str, time: &str, index| ToolRow {
-        time: Some(time.into()),
+    let row = |verb: &str, target: &str, ms, index| ToolRow {
+        time: Some(ran(index, ms)),
         index,
         opens: true,
         ..tool_row(verb, target, None)
@@ -219,10 +219,10 @@ pub(super) fn canvas_look_full() -> Scene {
         "\u{b7} 1 search",
         None,
         vec![
-            row("Read", permissions, "0.9s", 0),
-            row("Read", settings, "0.6s", 1),
-            row("Search", "pending", "1.0s", 2),
-            row("Read", turn, "0.6s", 3),
+            row("Read", permissions, 900, 0),
+            row("Read", settings, 600, 1),
+            row("Search", "pending", 1000, 2),
+            row("Read", turn, 600, 3),
         ],
     );
     let edits = group(
@@ -230,14 +230,9 @@ pub(super) fn canvas_look_full() -> Scene {
         "",
         Some("+21 \u{2212}8"),
         vec![
-            row("Edit", settings, "2.1s", 0),
-            row("Edit", permissions, "2.2s", 1),
-            row(
-                "Edit",
-                "crates/clerse-daemon/tests/permissions.rs",
-                "1.1s",
-                2,
-            ),
+            row("Edit", settings, 2100, 0),
+            row("Edit", permissions, 2200, 1),
+            row("Edit", "crates/clerse-daemon/tests/permissions.rs", 1100, 2),
         ],
     );
     let say_with = |text: &str, plan, tools| {
@@ -277,9 +272,9 @@ pub(super) fn canvas_look_full() -> Scene {
         Item::Tool(ToolRow {
             time: None,
             state: ToolState::Running,
-            ..row("$", "cargo test -p clerse-daemon", "", 4)
+            ..row("$", "cargo test -p clerse-daemon", 0, 4)
         }),
-        Item::ToolsFolded(vec![Item::Tool(row("Read", turn, "0.4s", 5))]),
+        Item::ToolsFolded(vec![Item::Tool(row("Read", turn, 400, 5))]),
         edit_card(),
     ];
     as_live(chat_of(items, false))

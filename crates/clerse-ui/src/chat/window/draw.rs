@@ -130,6 +130,7 @@ impl ThreadWindow {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         self.ensure_note(window, cx);
+        self.settle_note(window, cx);
         self.ensure_about(cx);
         self.hold_picture(cx);
         self.step_mark();
@@ -338,6 +339,9 @@ impl ThreadWindow {
                     cx.stop_propagation();
                     on(WinEvent::Grab(id, e.position, e.click_count), w, cx);
                 });
+            if let Some(shown) = self.note_shown() {
+                frame = frame.on_edit(shown, self.emit_click(WinEvent::TurnNote(id)));
+            }
             if !tiled {
                 frame = frame.on_close(Icon::X, self.emit_click(WinEvent::Close(id)));
             }

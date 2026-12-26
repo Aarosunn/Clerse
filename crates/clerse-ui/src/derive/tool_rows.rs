@@ -20,9 +20,9 @@ pub(super) fn tool_row(
     let (verb, target) = said(t);
     let stop = t.stop(n.status != NodeStatus::Streaming);
     let time = if let Some(stop) = stop {
-        Some(stop_word(stop).into())
+        Some(RowTime::Says(stop_word(stop).into()))
     } else if waits && t.result.is_none() {
-        Some("waiting".into())
+        Some(RowTime::Says("waiting".into()))
     } else if rejected(t) {
         None
     } else {
@@ -124,7 +124,10 @@ pub(super) fn show_agent(row: &mut ToolRow, t: &ToolCall, a: &Agent) {
     if t.result.is_none() || t.is_error || !(running || a.ended_at.is_some_and(goes_on)) {
         return;
     }
-    let ran = (a.ended_at).map(|end| shells::run_time((end - a.started_at) / 1000));
+    let ran = (a.ended_at).map(|to| RowTime::Ran {
+        from: a.started_at,
+        to,
+    });
     row.background = Some(SideKind::Agents);
     (row.state, row.stat, row.time) = match a.status {
         AgentStatus::Running => (ToolState::Running, Some(shells::IN_BACKGROUND.into()), None),
@@ -182,15 +185,18 @@ pub(super) fn reason(t: &ToolCall) -> String {
     }
 }
 
-pub(super) fn tool_time(t: &ToolCall, running: bool, clock: &Clock) -> Option<String> {
+pub(super) fn tool_time(t: &ToolCall, running: bool, clock: &Clock) -> Option<RowTime> {
     let start = t
         .permission
         .as_ref()
         .and_then(|p| p.resolved_at)
         .or(t.started_at)?;
     match t.finished_at {
-        Some(end) => Some(format!("{:.1}s", (end - start).max(0) as f64 / 1000.)),
-        None if running => Some(format!("running {}", clock.ran(start))),
+        Some(end) => Some(RowTime::Ran {
+            from: start,
+            to: end.max(start),
+        }),
+        None if running => Some(RowTime::Says(format!("running {}", clock.ran(start)))),
         None => None,
     }
 }
@@ -541,7 +547,7 @@ mod tests {
                 let row = tool_row(&n, 0, &t, &[], &Clock::at(500));
                 let case = format!("{name} {result:?} {stopped:?} {asked:?}");
                 assert_eq!(row.state, ToolState::Stopped, "{case}");
-                assert_eq!(row.time.as_deref(), Some(says), "{case}");
+                assert_eq!(row.time_text().as_deref(), Some(says), "{case}");
                 assert_eq!(row.stat, stat(&[&t]), "{case}: no reason of a failure");
             }
         }
@@ -561,7 +567,8 @@ mod tests {
                 ..Default::default()
             };
             let row = tool_row(&n, 0, &t, &[], &Clock::at(2000));
-            (row.stat, row.time.unwrap())
+            let time = row.time_text().unwrap();
+            (row.stat, time)
         };
         let said = |stat: &str, time: &str| (Some(stat.to_string()), time.to_string());
         assert_eq!(row(None, false), (None, "running 2s".into()));

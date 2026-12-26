@@ -99,6 +99,45 @@ pub(super) fn canvas_note() -> Scene {
     scene
 }
 
+const READ: &str = "\
+# Retry idea
+
+Back off **200 ms**, then double it up to `5 s`.
+The [protocol](https://example.org/protocol) stays as it is.
+
+## What is left
+
+- [x] Read the permission bridge
+- [ ] Try it with a slow disk
+- A plain point, long enough to need a second line in a card of this width
+  - and one below it
+
+### The wait
+
+```rust
+fn wait(n: u32) -> u64 {
+    (200 << n).min(5_000)
+}
+```
+
+| Try | Wait |
+|---|---|
+| 1 | 200 ms |
+| 2 | 400 ms |
+";
+
+pub(super) fn canvas_note_read() -> Scene {
+    let mut scene = canvas_note();
+    scene.windows.retain(|w| w.kind == WinKind::Note);
+    scene.sections.clear();
+    scene.links.clear();
+    for w in &mut scene.windows {
+        w.rect = r(100., 80., 460., 700.);
+        w.body = Body::Note { text: READ.into() };
+    }
+    scene
+}
+
 pub(super) fn canvas_resized() -> Scene {
     let mut scene = canvas_1();
     let w = main_chat(&mut scene);
