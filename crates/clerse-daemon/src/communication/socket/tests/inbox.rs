@@ -14,7 +14,7 @@ async fn a_stop_behind_a_message_pauses_its_inbox_and_no_other() {
         }
         let slot = app.claim_turn(Some(message), 1).unwrap();
         slot.writes(reply);
-        let mut client = Client::of(&app);
+        let mut client = Client::of(&app).await;
         let held = hold(&app);
         let slow = json!({"project_id": project, "state": "active"});
         client.ask(1, "project.update", slow).await;

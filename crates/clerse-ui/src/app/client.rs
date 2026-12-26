@@ -173,7 +173,9 @@ impl Finder {
             let Some(mut link) = self.open(socket, &start)? else {
                 continue;
             };
-            let age = link.age().inspect_err(|_| self.may_start = true);
+            let age = link.age().inspect_err(|e| {
+                self.may_start |= matches!(e, NoDaemon::Locked(_));
+            });
             let age = match age? {
                 Age::Replaced { .. } if self.connected => Age::Same,
                 Age::Replaced { work } => Age::Older { work },

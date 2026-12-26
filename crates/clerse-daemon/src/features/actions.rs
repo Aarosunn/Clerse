@@ -11,12 +11,6 @@ pub(crate) enum Action {
     Branch,
 }
 
-const SWITCHES: [(&str, Action); 4] = [
-    ("agents_may_start", Action::Start),
-    ("agents_may_write", Action::Write),
-    ("agents_may_open", Action::Open),
-    ("agents_may_branch", Action::Branch),
-];
 const TOOLS: [(&str, Action); 5] = [
     (SPAWN, Action::Start),
     (RESULT, Action::Start),
@@ -41,14 +35,18 @@ impl Action {
     }
 
     fn switch(self) -> &'static str {
-        let of = |(key, action): &(&'static str, Action)| (*action == self).then_some(*key);
-        SWITCHES.iter().find_map(of).expect("a switch per action")
+        match self {
+            Action::Start => "agents_may_start",
+            Action::Write => "agents_may_write",
+            Action::Open => "agents_may_open",
+            Action::Branch => "agents_may_branch",
+        }
     }
 
     pub(crate) fn all_allowed(app: &App) -> Result<Vec<Action>, RpcError> {
         let mut allowed = vec![];
-        for (_, action) in SWITCHES {
-            if action.is_allowed(app)? {
+        for (_, action) in TOOLS {
+            if !allowed.contains(&action) && action.is_allowed(app)? {
                 allowed.push(action);
             }
         }
@@ -70,7 +68,7 @@ impl Action {
 }
 
 pub(crate) fn is_switch(key: &str) -> bool {
-    SWITCHES.iter().any(|(switch, _)| *switch == key)
+    TOOLS.iter().any(|(_, action)| action.switch() == key)
 }
 
 #[cfg(test)]
@@ -78,21 +76,22 @@ mod tests {
     use super::*;
     use crate::data::store::Store;
     use crate::features::agent_tools::{Caller, Offer, Tools, answer};
-    use crate::features::spawned::Calls;
+    use crate::features::spawned::{Calls, tests::setup};
     use serde_json::{Value, json};
     use std::sync::Arc;
 
-    fn chat() -> (tempfile::TempDir, Offer) {
+    fn chat() -> (tempfile::TempDir, Offer, Arc<Calls>) {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("a.db")).unwrap();
         let app = App::for_test(store);
-        let caller = Arc::new(Caller::Chat(Arc::<Calls>::default()));
-        (dir, Offer { app, caller })
+        let calls = Arc::<Calls>::default();
+        let caller = Arc::new(Caller::Chat(calls.clone()));
+        (dir, Offer { app, caller }, calls)
     }
 
     #[tokio::test]
     async fn an_agent_finds_no_approval_mode_or_setting_to_ask_for() {
-        let (_dir, offer) = chat();
+        let (_dir, offer, _) = chat();
         let mut methods = vec![
             "permission.respond",
             "permission_respond",
@@ -121,12 +120,17 @@ mod tests {
 
     #[tokio::test]
     async fn with_starting_switched_off_only_the_results_are_left() {
-        let (_dir, offer) = chat();
+        let (_dir, offer, calls) = chat();
+        calls.begin(7, &setup());
         let names = |tools: Value| -> Vec<Value> {
             let tools = tools.as_array().unwrap().iter();
             tools.map(|tool| tool["name"].clone()).collect()
         };
-        let call = async || offer.call(SPAWN, &json!({"name": "n", "task": "t"})).await;
+        let call = async || {
+            let input = json!({"name": "n", "task": "t"});
+            calls.made("t1", SPAWN, &input);
+            offer.call(SPAWN, &input).await.unwrap_err()
+        };
         assert_eq!(names(offer.list()), [SPAWN, RESULT, SEND, OPEN, BRANCH]);
         let set = |on: Value| {
             let store = &offer.app.store;
@@ -136,14 +140,14 @@ mod tests {
         };
         set(json!(false));
         assert_eq!(names(offer.list()), [RESULT, SEND, OPEN, BRANCH]);
-        assert!(call().await.unwrap_err().contains("switched this off"));
+        assert!(call().await.contains("switched this off"));
         set(json!("broken"));
         assert_eq!(
             names(offer.list()),
             [RESULT, SEND, OPEN, BRANCH],
             "not to be read is not allowed"
         );
-        assert!(call().await.is_err());
+        assert!(call().await.contains("agents_may_start cannot be read"));
     }
 
     #[tokio::test]
@@ -153,7 +157,8 @@ mod tests {
             ("agents_may_open", OPEN),
             ("agents_may_branch", BRANCH),
         ] {
-            let (_dir, offer) = chat();
+            let (_dir, offer, calls) = chat();
+            calls.begin(7, &setup());
             let all = offer.list().as_array().unwrap().len();
             (offer.app.store.set_setting("global", key, &json!(false))).unwrap();
             let tools = offer.list();
@@ -162,7 +167,9 @@ mod tests {
                 "{tools}"
             );
             assert_eq!(tools.as_array().unwrap().len(), all - 1);
-            let sent = offer.call(tool, &json!({"to": 1, "text": "t"})).await;
+            let input = json!({"to": 1, "text": "t"});
+            calls.made("t1", tool, &input);
+            let sent = offer.call(tool, &input).await;
             assert!(sent.unwrap_err().contains("switched this off"), "{tool}");
         }
     }
