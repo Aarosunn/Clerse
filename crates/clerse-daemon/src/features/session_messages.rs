@@ -568,11 +568,19 @@ mod tests {
     }
 
     #[test]
-    fn a_row_that_stands_twice_is_read_once() {
+    fn an_old_row_that_stands_again_at_the_end_is_read_once_where_it_was_first() {
         let hello = says("a1", "u1", "m1", "Hello");
-        let session = Session::of(&[typed("u1", None, "Hi"), hello.clone(), hello]);
-        let hi = ("u1", "> Hi".to_owned());
-        assert_eq!(shown(&session.read_whole()), [hi, ("a1", "Hello".into())]);
+        let session = Session::of(&[
+            typed("u1", None, "Hi"),
+            hello.clone(),
+            typed("u2", Some("a1"), "And now?"),
+            hello,
+        ]);
+        let said = [("u1", "> Hi"), ("a1", "Hello"), ("u2", "> And now?")];
+        assert_eq!(
+            shown(&session.read_whole()),
+            said.map(|(uuid, text)| (uuid, text.to_owned()))
+        );
     }
 
     #[test]
