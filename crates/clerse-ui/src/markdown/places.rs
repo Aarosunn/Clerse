@@ -89,6 +89,12 @@ impl<'a> Places<'a> {
             }
             b.event(ev);
         }
+        let shown = b.show_source_if_empty(source);
+        written.extend(chars_without_marks(
+            &source[shown.clone()],
+            shown.start,
+            &[],
+        ));
         Places {
             source,
             letters: letters(&b.close(), &written, empty_texts),

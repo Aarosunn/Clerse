@@ -1,6 +1,7 @@
 use crate::terminal_text::shown;
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
+use std::ops::Range;
 
 pub use clerse_theme::components::{Block, Blocks, Inline, ListItem, Place};
 pub use places::{Places, texts};
@@ -16,6 +17,7 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     for ev in Parser::new_ext(text, options()) {
         b.event(ev);
     }
+    b.show_source_if_empty(text);
     let mut blocks = b.finish();
     fit(&mut blocks);
     blocks
@@ -238,6 +240,14 @@ impl Builder {
             Some(code) => code.text.is_empty(),
             None => self.inl.is_empty(),
         }
+    }
+
+    fn show_source_if_empty(&mut self, source: &str) -> Range<usize> {
+        let is_empty = self.inl.is_empty() && self.cols.iter().all(Vec::is_empty);
+        let text = if is_empty { source.trim() } else { "" };
+        self.push_text(text, false);
+        let from = source.len() - source.trim_start().len();
+        from..from + text.len()
     }
 
     fn flush(&mut self) {
