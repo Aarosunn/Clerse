@@ -333,19 +333,19 @@ mod tests {
             names,
             [
                 "spawn_agent",
-                "agent_result",
                 "send_message",
                 "open_chat",
-                "branch_chat"
+                "branch_chat",
+                "agent_result"
             ]
         );
         let starts = "a stranger cannot start agents";
         let says = [
             starts,
-            starts,
             "a stranger cannot write to other chats",
             "a stranger cannot open chats",
             "a stranger cannot branch a chat",
+            starts,
         ];
         for (name, says) in names.into_iter().zip(says) {
             let call = serde_json::json!({"id": 2, "method": "tools/call", "params":

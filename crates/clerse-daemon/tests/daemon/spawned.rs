@@ -854,7 +854,7 @@ async fn where_no_agent_may_run_a_chat_can_still_write() {
     let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["agent_result", "send_message", "open_chat", "branch_chat"]
+        ["send_message", "open_chat", "branch_chat", "agent_result"]
     );
 }
 

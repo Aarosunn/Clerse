@@ -135,7 +135,7 @@ mod tests {
             calls.made("t1", SPAWN, &input);
             offer.call(SPAWN, &input).await.unwrap_err()
         };
-        assert_eq!(names(offer.list()), [SPAWN, RESULT, SEND, OPEN, BRANCH]);
+        assert_eq!(names(offer.list()), [SPAWN, SEND, OPEN, BRANCH, RESULT]);
         assert_eq!(
             Action::all_allowed(&offer.app),
             [Action::Start, Action::Write, Action::Open, Action::Branch]
@@ -147,12 +147,12 @@ mod tests {
                 .unwrap();
         };
         set(json!(false));
-        assert_eq!(names(offer.list()), [RESULT, SEND, OPEN, BRANCH]);
+        assert_eq!(names(offer.list()), [SEND, OPEN, BRANCH, RESULT]);
         assert!(call().await.contains("switched this off"));
         set(json!("broken"));
         assert_eq!(
             names(offer.list()),
-            [RESULT, SEND, OPEN, BRANCH],
+            [SEND, OPEN, BRANCH, RESULT],
             "not to be read is not allowed"
         );
         assert!(call().await.contains("agents_may_start cannot be read"));
