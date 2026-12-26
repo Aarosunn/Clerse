@@ -105,6 +105,18 @@ fn note_item(title: &str, text: Option<&str>) -> ViewItem {
     }
 }
 
+fn create(
+    app: &App,
+    project_id: ProjectId,
+    node_id: Option<NodeId>,
+    linked_id: Option<NodeId>,
+    state: ViewState,
+    item: ViewItem,
+) -> Result<View, RpcError> {
+    let seen = &mut Seen::new();
+    super::create(app, project_id, node_id, linked_id, state, item, seen)
+}
+
 #[test]
 fn self_made_tab_is_skipped_on_own_chain_sent_on_other_chat_and_after_clear() {
     let f = Fixture::new();
@@ -938,7 +950,7 @@ fn a_view_of_an_agents_call_brings_the_call() {
             ..serde_json::from_value(json!({"kind": "note", "title": "card"})).unwrap()
         };
         let (at, open) = (Some(starts.id), ViewState::Open);
-        super::create(&f.app, f.pid, at, None, open, item).unwrap()
+        create(&f.app, f.pid, at, None, open, item).unwrap()
     };
     let chats = f.node(Some(starts.id), Role::Assistant, call(None));
     assert_eq!(view(&chats).calls, [], "it is in `node.list`");
@@ -1035,7 +1047,7 @@ fn a_diff_of_an_agents_edits_brings_all_of_them() {
         ..serde_json::from_value(json!({"kind": "note", "title": "a.rs"})).unwrap()
     };
     let (at, open) = (Some(starts.id), ViewState::Open);
-    let made = super::create(&f.app, f.pid, at, None, open, item).unwrap();
+    let made = create(&f.app, f.pid, at, None, open, item).unwrap();
     assert_eq!(made.calls, said.content.tools);
 }
 
@@ -1050,9 +1062,10 @@ fn figure(text: &str, versions: &[&str]) -> ViewItem {
 fn the_oldest_versions_of_a_figure_go_and_the_edit_is_never_refused() {
     let f = Fixture::new();
     let open = ViewState::Open;
-    let id = super::create(&f.app, f.pid, None, None, open, figure("now", &["before"]));
+    let mut seen = Seen::new();
+    let first = figure("now", &["before"]);
+    let id = super::create(&f.app, f.pid, None, None, open, first, &mut seen);
     let id = id.unwrap().id;
-    let mut seen = Seen::from([(id, 0)]);
     let mut edit = |item| {
         let patch = Patch {
             item: Some(item),
@@ -1085,7 +1098,7 @@ fn the_oldest_versions_of_a_figure_go_and_the_edit_is_never_refused() {
 fn a_figure_needs_its_text_and_nothing_else_has_versions() {
     let f = Fixture::new();
     let refused = |item| {
-        let made = super::create(&f.app, f.pid, None, None, ViewState::Open, item);
+        let made = create(&f.app, f.pid, None, None, ViewState::Open, item);
         made.unwrap_err().code
     };
     assert_eq!(refused(figure(" ", &[])), ErrorCode::BadRequest);
@@ -1106,7 +1119,7 @@ fn a_linked_figure_goes_with_the_message_as_its_newest_text() {
     let f = Fixture::new();
     let head = f.node(None, Role::User, NodeContent::default());
     let (link, open) = (Some(head.id), ViewState::Open);
-    let of = || super::create(&f.app, f.pid, None, link, open, figure("same", &["old"]));
+    let of = || create(&f.app, f.pid, None, link, open, figure("same", &["old"]));
     let two = [of().unwrap().id, of().unwrap().id];
     assert_ne!(two[0], two[1], "each block is a card of its own");
     let (linked, ..) = f.send_turn(&[head], &[]);
@@ -1132,7 +1145,7 @@ fn a_figure_of_the_session_goes_along_once_its_text_was_changed() {
         ..figure(text, versions)
     };
     let (link, open) = (Some(head.id), ViewState::Open);
-    let card = super::create(&f.app, f.pid, None, link, open, of("first", &[]));
+    let card = create(&f.app, f.pid, None, link, open, of("first", &[]));
     let id = card.unwrap().id;
     let mut chain = vec![head, reply];
     let mut say = |text: &str, versions: &[&str]| {
@@ -1155,11 +1168,99 @@ fn a_figure_of_the_session_goes_along_once_its_text_was_changed() {
 }
 
 #[test]
+fn a_window_that_never_read_a_figure_cannot_write_over_it() {
+    let f = Fixture::new();
+    let made = |item| create(&f.app, f.pid, None, None, ViewState::Open, item).unwrap();
+    let note = |text: &str| ViewItem {
+        kind: ViewKind::Note,
+        ..figure(text, &[])
+    };
+    let write = |id, item| update(&f.app, id, set_item(item), &mut Seen::new());
+    let kept = made(figure("now", &["before"]));
+    for item in [figure("stale", &[]), note("stale")] {
+        assert_eq!(write(kept.id, item).unwrap_err().code, ErrorCode::Conflict);
+    }
+    let stored = f.app.store.get_view(kept.id).unwrap().unwrap();
+    assert_eq!(stored.item, kept.item);
+    let deleted = made(figure("gone", &[]));
+    delete(&f.app, deleted.id).unwrap();
+    for id in [deleted.id, 999] {
+        let gone = write(id, figure("x", &[])).unwrap_err();
+        assert_eq!(gone.code, ErrorCode::NotFound);
+    }
+    write(made(note("a")).id, note("b")).unwrap();
+}
+
+#[test]
+fn a_restored_figure_can_be_changed_by_the_window_that_restored_it() {
+    let f = Fixture::new();
+    let open = ViewState::Open;
+    let card = create(&f.app, f.pid, None, None, open, figure("a", &[])).unwrap();
+    delete(&f.app, card.id).unwrap();
+    let mut seen = Seen::new();
+    restore(&f.app, card.id, &mut seen).unwrap();
+    update(&f.app, card.id, set_item(figure("b", &["a"])), &mut seen).unwrap();
+}
+
+#[test]
+fn a_card_with_the_id_of_a_purged_one_is_known_only_to_its_maker() {
+    let f = Fixture::new();
+    let (open, mut old) = (ViewState::Open, Seen::new());
+    for changes in [0, 2] {
+        let first = super::create(
+            &f.app,
+            f.pid,
+            None,
+            None,
+            open,
+            figure("old", &[]),
+            &mut old,
+        );
+        let id = first.unwrap().id;
+        for _ in 0..changes {
+            update(&f.app, id, set_item(figure("older", &[])), &mut old).unwrap();
+        }
+        delete(&f.app, id).unwrap();
+        f.app.store.purge_deleted(i64::MAX).unwrap();
+        let mut maker = Seen::new();
+        let item = figure("new", &[]);
+        let new = super::create(&f.app, f.pid, None, None, open, item, &mut maker).unwrap();
+        assert_eq!(new.id, id, "the id is used again");
+        let stale = update(&f.app, id, set_item(figure("older", &[])), &mut old);
+        assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+        update(&f.app, id, set_item(figure("newer", &[])), &mut maker).unwrap();
+        delete(&f.app, id).unwrap();
+        f.app.store.purge_deleted(i64::MAX).unwrap();
+    }
+}
+
+#[test]
+fn a_card_made_again_counts_as_changed_only_with_another_item() {
+    let f = Fixture::new();
+    let output = |text: &str| ViewItem {
+        kind: ViewKind::Output,
+        ..figure(text, &[])
+    };
+    let made = |text: &str, seen: &mut Seen| {
+        let open = ViewState::Open;
+        super::create(&f.app, f.pid, None, None, open, output(text), seen).unwrap()
+    };
+    let (mut a, mut b) = (Seen::new(), Seen::new());
+    let id = made("one", &mut a).id;
+    assert_eq!(made("one", &mut b).id, id);
+    update(&f.app, id, set_item(output("two")), &mut a).unwrap();
+    assert_eq!(made("three", &mut b).id, id);
+    let stale = update(&f.app, id, set_item(output("four")), &mut a);
+    assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+    update(&f.app, id, set_item(output("five")), &mut b).unwrap();
+}
+
+#[test]
 fn an_edit_from_before_an_erase_is_refused() {
     let f = Fixture::new();
     let head = f.node(None, Role::User, NodeContent::default());
     let (on, open) = (Some(head.id), ViewState::Open);
-    let card = super::create(&f.app, f.pid, on, None, open, figure("new", &["old"]));
+    let card = create(&f.app, f.pid, on, None, open, figure("new", &["old"]));
     let card = card.unwrap();
     let mut listed = Seen::new();
     list(&f.app, f.pid, &mut listed).unwrap();
@@ -1191,9 +1292,10 @@ fn a_figure_can_be_changed_when_its_reply_is_deleted() {
         ..figure(text, &[])
     };
     let open = ViewState::Open;
-    let card = super::create(&f.app, f.pid, None, None, open, of("a", &reply)).unwrap();
+    let mut seen = Seen::new();
+    let first = of("a", &reply);
+    let card = super::create(&f.app, f.pid, None, None, open, first, &mut seen).unwrap();
     f.app.store.soft_delete_node(head.id).unwrap();
-    let mut seen = Seen::from([(card.id, 0)]);
     let changed = update(&f.app, card.id, set_item(of("b", &reply)), &mut seen).unwrap();
     assert_eq!(changed.item.text.as_deref(), Some("b"));
     let other = f.node(None, Role::User, NodeContent::default());
