@@ -178,6 +178,7 @@ mod tests {
                 work,
                 put_aside: None,
                 replaced: false,
+                locked: false,
             }))
             .unwrap()
         };

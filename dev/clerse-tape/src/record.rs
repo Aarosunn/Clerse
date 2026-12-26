@@ -1,6 +1,7 @@
-//! Transparent proxy that records what a client and the daemon say.
+//! Records what a client and the daemon say. Not beside agents: MESSAGES.md, "The recorder".
 
 use crate::{Dir, Entry};
+use clerse_protocol::key_path;
 use serde_json::Value;
 use std::{
     fs::File,
@@ -29,6 +30,9 @@ impl Log {
 
 pub fn record(daemon: &Path, listen: &Path, out: &Path) -> io::Result<()> {
     let _ = std::fs::remove_file(listen);
+    let ours = key_path(listen);
+    let _ = std::fs::remove_file(&ours);
+    std::fs::copy(key_path(daemon), ours)?;
     let listener = UnixListener::bind(listen)?;
     let log = Arc::new(Mutex::new(Log {
         file: File::create(out)?,
@@ -55,6 +59,9 @@ fn proxy(client: UnixStream, server: UnixStream, log: &Arc<Mutex<Log>>) -> io::R
 }
 
 fn leave_out_values(msg: &mut Value) {
+    if msg["method"] == "daemon.version" {
+        msg["params"] = Value::Object(Default::default());
+    }
     let found = msg
         .pointer_mut("/result/found")
         .and_then(Value::as_array_mut);
@@ -113,7 +120,8 @@ mod tests {
         let found = [item("env"), item("server"), item("whole")];
         let card = json!({"id": 1, "result": {"files": ["a"], "found": found}});
         let other = json!({"id": 2, "result": {"text": "kept"}});
-        let sent = format!("{card}\n{other}\n");
+        let opens = json!({"id": 3, "method": "daemon.version", "params": {"key": "s3cret"}});
+        let sent = format!("{card}\n{other}\n{opens}\n");
 
         let (mut daemon, from) = UnixStream::pair().unwrap();
         let (to, client) = UnixStream::pair().unwrap();

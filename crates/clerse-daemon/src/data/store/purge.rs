@@ -1,10 +1,11 @@
+use super::asides::without_words;
 use super::attempts::stand_on;
 use super::clear::line_tip;
 use super::nodes::restore_on;
 use super::plans::plan_at;
 use super::views::calls_shown;
 use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on, to_json};
-use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall};
+use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall, ViewId};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::{BTreeSet, HashMap};
 
@@ -32,12 +33,14 @@ const GATHER: &str = "
     CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS shown_plans(node_id INTEGER PRIMARY KEY);
     CREATE TEMP TABLE IF NOT EXISTS shown_calls(node_id INTEGER, tool_call_id TEXT);
+    CREATE TEMP TABLE IF NOT EXISTS figures(id INTEGER PRIMARY KEY);
     CREATE TEMP VIEW IF NOT EXISTS erased_chats(id) AS
         SELECT CAST(substr(scope, length('node:') + 1) AS INTEGER) FROM settings
         WHERE key = 'erased';
     DELETE FROM purge;
     DELETE FROM shown_plans;
-    DELETE FROM shown_calls;";
+    DELETE FROM shown_calls;
+    DELETE FROM figures;";
 
 const ROOT_BRANCHES: &str = "root_branches(id, made_at, deleted_at, replaced) AS MATERIALIZED (
     SELECT id, content_json ->> '$.branch_of', deleted_at, replaced FROM nodes
@@ -91,6 +94,13 @@ fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) 
     )?;
     Ok(())
 }
+
+const GATHER_FIGURES: &str = "INSERT INTO figures SELECT id FROM views
+    WHERE item_json ->> '$.kind' = 'figure'
+      AND coalesce(item_json ->> '$.node_id', node_id, linked_id) IN purge";
+
+const FORGET_VERSIONS: &str =
+    "UPDATE views SET item_json = json_remove(item_json, '$.versions') WHERE id IN figures";
 
 const DELETE_EVENTS: &str = "DELETE FROM events
     WHERE node_id IN purge
@@ -281,29 +291,11 @@ fn only_shown(tools: Vec<ToolCall>, diffs: &[Vec<usize>]) -> Vec<ToolCall> {
     kept
 }
 
-fn without_words(content: NodeContent, diffs: &[Vec<usize>]) -> NodeContent {
-    NodeContent {
-        tools: only_shown(content.tools, diffs),
-        context_tokens: content.context_tokens,
-        cost_usd: content.cost_usd,
-        session_cost_usd: content.session_cost_usd,
-        usage: content.usage,
-        model: content.model,
-        finished_at: content.finished_at,
-        end: content.end,
-        api_status: content.api_status,
-        branch_head: content.branch_head,
-        branch_of: content.branch_of,
-        detached_from: content.detached_from,
-        ..NodeContent::default()
-    }
-}
-
 fn erase_asides(tx: &Connection) -> DbResult<Vec<AsideId>> {
     let asides = ids(tx, "SELECT id FROM asides WHERE node_id IN purge")?;
     for id in &asides {
         let content = "SELECT content_json FROM asides WHERE id = ?1";
-        let content = tx.query_row(content, [id], |r| {
+        let content: NodeContent = tx.query_row(content, [id], |r| {
             serde_json::from_str(r.get_ref(0)?.as_str()?).map_err(|e| {
                 rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
             })
@@ -311,7 +303,7 @@ fn erase_asides(tx: &Connection) -> DbResult<Vec<AsideId>> {
         tx.execute(
             "UPDATE asides SET question = '', content_json = ?2, claude_session_id = NULL
              WHERE id = ?1",
-            params![id, to_json(&without_words(content, &[]))],
+            params![id, to_json(&without_words(&content))],
         )?;
     }
     Ok(asides)
@@ -334,6 +326,8 @@ fn empty_log(db: &Connection) -> DbResult<()> {
 
 impl Store {
     pub(crate) fn erase_chat(&self, head: NodeId) -> DbResult<bool> {
+        let mut view_changes = self.view_changes();
+        let mut wiped = self.wiped_asides();
         let mut db = self.db();
         self.save_late(&db);
         let mut tx = db.transaction()?;
@@ -341,7 +335,10 @@ impl Store {
             return Ok(false);
         }
         gather(&tx, "id = ?1", head)?;
+        tx.execute(GATHER_FIGURES, [])?;
         tx.execute(DELETE_EVENTS, [])?;
+        tx.execute(FORGET_VERSIONS, [])?;
+        let figures: Vec<ViewId> = ids(&tx, "SELECT id FROM figures")?;
         tx.execute(DELETE_ATTACHMENTS, [])?;
         tx.execute(DELETE_DELETED_CARDS, [])?;
         keep_plans_of_cards(&mut tx)?;
@@ -355,7 +352,10 @@ impl Store {
                 let call = &node.content.tools[shown].id;
                 tx.execute("INSERT INTO shown_calls VALUES (?1, ?2)", params![id, call])?;
             }
-            node.content = without_words(node.content, &diffs);
+            node.content = NodeContent {
+                tools: only_shown(std::mem::take(&mut node.content.tools), &diffs),
+                ..without_words(&node.content)
+            };
             save_node_on(&tx, &node)?;
         }
         let asides = erase_asides(&tx)?;
@@ -365,6 +365,10 @@ impl Store {
         tx.execute(MARK_ERASED, [head])?;
         tx.commit()?;
         self.forget_unsaved(&nodes, &asides);
+        for id in figures {
+            *view_changes.entry(id).or_default() += 1;
+        }
+        wiped.extend(asides);
         empty_log(&db)?;
         Ok(true)
     }
@@ -442,6 +446,7 @@ mod tests {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         }
     }
 
@@ -509,6 +514,30 @@ mod tests {
         assert_eq!((v.node_id, v.linked_id), (None, None));
         assert!(!s.restore_view(old_view.id).unwrap());
         assert!(s.get_view(old_view.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_side_question_outlives_the_figure_it_was_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("t.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap().id;
+        let card = || {
+            s.insert_view(p, None, None, ViewState::Open, note_item())
+                .unwrap()
+                .id
+        };
+        let ask = |view_id| {
+            s.insert_aside_as(None, p, None, None, "q", Some(view_id))
+                .unwrap()
+        };
+        let (gone, stays) = (card(), card());
+        let (about_gone, about_stays) = (ask(gone), ask(stays));
+        assert_eq!(about_gone.view_id, Some(gone));
+        s.soft_delete_view(gone).unwrap();
+        s.purge_deleted(now_ms() + 1).unwrap();
+        let about = |id| s.get_aside(id).unwrap().unwrap().view_id;
+        assert_eq!(about(about_gone.id), None);
+        assert_eq!(about(about_stays.id), Some(stays));
     }
 
     #[test]
@@ -584,6 +613,27 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_purged_chat_stands_on_no_canvas() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("canvas.db")).unwrap();
+        let project = s.add_project("/a", "a").unwrap().id;
+        let chats = [(); 2].map(|()| {
+            let (role, status) = (Role::User, NodeStatus::Done);
+            (s.insert_node(project, None, role, status, Default::default()))
+                .unwrap()
+                .id
+        });
+        for chat in chats {
+            s.use_on_canvas(chat, project).unwrap();
+        }
+        s.soft_delete_node(chats[1]).unwrap();
+        s.purge_deleted(now_ms() + 1).unwrap();
+        let left = "SELECT group_concat(chat_id) FROM canvas_chats";
+        let left: String = s.db().query_row(left, [], |r| r.get(0)).unwrap();
+        assert_eq!(left, chats[0].to_string());
     }
 
     #[test]

@@ -2,6 +2,7 @@ use crate::data::store::{NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
 use crate::features::attachments::checked;
+use crate::features::canvas_chats;
 use crate::features::mode;
 use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
@@ -121,6 +122,7 @@ pub(crate) fn start_branch_turn(
     parent_id: NodeId,
     prompt: String,
     options: TurnOptions,
+    attachments: Vec<NewAttachment>,
     branch: NewBranch,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
@@ -133,7 +135,7 @@ pub(crate) fn start_branch_turn(
         new_window: Some(branch),
         shell: None,
         options,
-        attachments: vec![],
+        attachments,
         send_id: None,
         goes_on: false,
     };
@@ -256,6 +258,7 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?;
     let mut plan = plan(app, &place, epoch, &asked)?;
+    canvas_chats::turn_starts(app, place.root, asked.shell.is_some())?;
     let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }

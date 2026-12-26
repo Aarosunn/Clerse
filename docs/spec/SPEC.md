@@ -27,7 +27,7 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 **4.5 GPUI from day one.** gpui 0.2.2 with our small patches (`crates/vendor/gpui/CLERSE.md`) and our own canvas layer, no canvas library (ADR 0002); custom canvas maths stays in the pure `layout` and `route` modules and the zoom element.
 
-**4.6 CLI-only, single-user, local-only.** No auth, cloud sync or server; each user runs their own daemon, CLI and login. If released, keep this; never a credential middleman. The daemon has two doors, each with a key: one for the window, one with a few actions for agents (ADR 0040, designed; until it is built any process of the same user can call the socket, ADR 0003). They are no sandbox against a hostile program of the same user.
+**4.6 CLI-only, single-user, local-only.** No auth, cloud sync or server; each user runs their own daemon, CLI and login. If released, keep this; never a credential middleman. The daemon has two doors, each with a key: one for the window, one with a few actions for agents (ADR 0040). They are no sandbox against a hostile program of the same user.
 
 **4.7 No Code Mode, no memory pager** (§9). **Chats can work together, within limits** (`MESSAGES.md`, ADR 0041, 0042; designed): any chat can write to any other through one inbox per chat; it approves nothing, and after 10 messages without the user it pauses and asks him. Built today: a chat can start agents on any account (not with Antigravity, ADR 0035), at most 3 at once in the whole daemon; each gets one task and gives one answer (ADR 0031). Agents start no agents. The `--tools` allowlist leaves out the CLI's own agent-bus, scheduling and worktree tools (ADR 0010).
 

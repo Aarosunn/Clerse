@@ -192,6 +192,7 @@ pub(crate) fn pin_item(a: &Aside) -> ViewItem {
         text: Some(format!("{}\n\n{}", a.question, a.content.text)),
         media_type: None,
         data: None,
+        versions: vec![],
     }
 }
 
@@ -435,6 +436,7 @@ impl Workbench {
             l.send_all(vec![Call::AsideAsk {
                 node_id: node,
                 prompt,
+                view_id: None,
             }]);
         });
         if let Some(p) = &mut self.btw.panel {
@@ -822,6 +824,7 @@ mod tests {
             created_at: 0,
             account_id: 1,
             branch_node_id: None,
+            view_id: None,
         }
     }
 

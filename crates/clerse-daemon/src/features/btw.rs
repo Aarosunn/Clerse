@@ -2,7 +2,7 @@
 //! finished one. It lives in the `asides` table and takes no turn slot.
 
 use crate::App;
-use crate::data::store::{NewBranch, Step, now_ms};
+use crate::data::store::{NewAttachment, NewBranch, Step, now_ms, without_words};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
@@ -11,13 +11,17 @@ use crate::execution::history::{Replay, Retry};
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
+use crate::features::attachments::new_attachment;
 use crate::features::{accounts, agent_tools, folder, mode, usage};
+use crate::in_time::InOrder;
 use clerse_protocol::{
-    AccountId, Aside, AsideId, Driver, EndReason, ErrorCode, Event, FIRST_ACCOUNT, NodeContent,
-    NodeId, NodeStatus, Role, RpcError, ToolCall, TurnOptions, TurnUsage,
+    AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
+    Event, FIRST_ACCOUNT, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall,
+    TurnOptions, TurnUsage, ViewId, ViewKind,
 };
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -38,7 +42,30 @@ pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
 pub(crate) const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
 
-pub(crate) fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Aside, RpcError> {
+fn of_the_figure(app: &App, project: ProjectId, view_id: ViewId) -> Result<String, RpcError> {
+    let view = app.store.get_view(view_id).map_err(internal)?;
+    let view = view
+        .filter(|v| v.project_id == project)
+        .ok_or_else(|| not_found(format!("no view {view_id} in project {project}")))?;
+    let (ViewKind::Figure, Some(text)) = (view.item.kind, view.item.text) else {
+        return Err(bad_request(format!("view {view_id} is not a figure")));
+    };
+    let inside = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(3.max(inside + 1));
+    Ok(format!(
+        "[The question is about one figure of this chat, which the user has on a card. Its source \
+         now:]\n{fence}ui\n{text}\n{fence}\n[If the user asks for a change to it, answer with one \
+         `ui` block that holds the whole figure with the change, and at most one sentence beside \
+         it. Otherwise answer in words.]"
+    ))
+}
+
+pub(crate) fn ask(
+    app: &Arc<App>,
+    node_id: NodeId,
+    prompt: String,
+    view_id: Option<ViewId>,
+) -> Result<Aside, RpcError> {
     check_prompt(&prompt)?;
     let node = app
         .store
@@ -60,7 +87,13 @@ pub(crate) fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Asi
     let cli = accounts::cli(app, fork.account)?;
     check_driver(cli.driver)?;
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
-    let mut ask_prompt = format!("{FRAMING}\n\n{prompt}");
+    let figure = view_id
+        .map(|v| of_the_figure(app, project.id, v))
+        .transpose()?;
+    let mut ask_prompt = match &figure {
+        Some(figure) => format!("{FRAMING}\n\n{figure}\n\n{prompt}"),
+        None => format!("{FRAMING}\n\n{prompt}"),
+    };
     if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
         ask_prompt.push_str(crate::features::plan::BTW_HINT);
     }
@@ -93,6 +126,7 @@ pub(crate) fn ask(app: &Arc<App>, node_id: NodeId, prompt: String) -> Result<Asi
             Some(node.id),
             under,
             &prompt,
+            view_id,
         )
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
@@ -232,6 +266,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         NodeStatus::Done => app.store.aside_session(id).map_err(internal)?,
         _ => None,
     };
+    let figure = figure_note(app, &a)?;
     let user = match session {
         Some(sid) => {
             let (title, about) = (
@@ -261,7 +296,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 ..a.content.clone()
             };
             let (user, reply) = (app.store)
-                .insert_aside_branch(&a, chain[fork].id, message, reply, sid, kept)
+                .insert_aside_branch(&a, chain[fork].id, (message, &figure), reply, sid, kept)
                 .map_err(internal)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
             mode::announce(app, &user, kept);
@@ -278,6 +313,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 chain[fork].id,
                 a.question.clone(),
                 options,
+                figure,
                 branch,
             )?
             .user_node
@@ -289,6 +325,22 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     };
     app.emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     Ok(a)
+}
+
+fn figure_note(app: &App, a: &Aside) -> Result<Vec<NewAttachment>, RpcError> {
+    let figure = match a.view_id.map(|v| of_the_figure(app, a.project_id, v)) {
+        Some(Err(e)) if matches!(e.code, ErrorCode::NotFound | ErrorCode::BadRequest) => None,
+        figure => figure.transpose()?,
+    };
+    let note = |data| AttachmentInput {
+        kind: AttachmentKind::Note,
+        name: "The figure".into(),
+        media_type: None,
+        data,
+    };
+    Ok((figure.map(|f| new_attachment(note(f), None)))
+        .into_iter()
+        .collect())
 }
 
 pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
@@ -688,7 +740,7 @@ struct Run {
 impl Drop for Run {
     fn drop(&mut self) {
         if self.aside.status == NodeStatus::Streaming {
-            save_running(&self.app, &self.aside);
+            save_running(&self.app, &mut self.aside);
         }
     }
 }
@@ -700,12 +752,28 @@ struct BtwSink<'a> {
 }
 
 impl BtwSink<'_> {
-    fn save(&self) {
+    fn save(&mut self) {
         save_running(self.app, self.aside);
     }
 }
 
-fn save_running(app: &App, a: &Aside) {
+type NoWipe<'a> = InOrder<MutexGuard<'a, HashSet<AsideId>>>;
+
+fn forget_if_wiped<'a>(app: &'a App, a: &mut Aside) -> NoWipe<'a> {
+    let wiped = app.store.wiped_asides();
+    if wiped.contains(&a.id) {
+        a.question.clear();
+        a.content = without_words(&a.content);
+    }
+    wiped
+}
+
+fn save_running(app: &App, a: &mut Aside) {
+    let _no_wipe = forget_if_wiped(app, a);
+    save(app, a);
+}
+
+fn save(app: &App, a: &Aside) {
     if let Err(e) = app.store.save_aside(a) {
         eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
     }
@@ -735,6 +803,10 @@ impl AsideSink for BtwSink<'_> {
     }
 
     fn on_text(&mut self, text: String) {
+        let wiped = forget_if_wiped(self.app, self.aside);
+        if wiped.contains(&self.aside.id) {
+            return;
+        }
         let whole = &mut self.aside.content.text;
         let offset = u32::try_from(whole.len()).ok();
         whole.push_str(&text);
@@ -848,12 +920,13 @@ impl Run {
         if a.status == NodeStatus::Error {
             a.content.error = Some(error.unwrap_or_else(|| "side question failed".into()));
         }
+        let _no_wipe = forget_if_wiped(&self.app, a);
         if let Err(e) = self.app.store.save_aside(a) {
             eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
             a.status = NodeStatus::Error;
             a.content.end = Some(EndReason::NotSaved);
             a.content.error = Some(self.app.store.why_unsaved(&e));
-            save_running(&self.app, a);
+            save(&self.app, a);
         }
         self.app.store.to_disk().notify_one();
         self.app
@@ -866,6 +939,78 @@ mod tests {
     use super::*;
     use crate::execution::turn::stop_pending;
 
+    fn run_of(app: &Arc<App>, aside: Aside) -> Run {
+        let cli = accounts::Cli {
+            account: FIRST_ACCOUNT,
+            driver: Driver::Claude,
+            bin: "claude".into(),
+            config_dir: None,
+        };
+        let setup = Setup {
+            cli,
+            cwd: "/tmp/btw".into(),
+            model: None,
+            effort: None,
+            purpose: Purpose::Aside,
+            chat_key: String::new(),
+            agent_tools: false,
+            own_settings: true,
+        };
+        Run {
+            app: app.clone(),
+            aside,
+            setup,
+            cost_base: None,
+            forked: None,
+            cancel: Arc::default(),
+            retry: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_a_wiped_chat_is_told_to_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let (user, done) = (Role::User, NodeStatus::Done);
+        let head = (app.store)
+            .insert_node(p, None, user, done, NodeContent::default())
+            .unwrap()
+            .id;
+        let aside = app.store.insert_aside(p, Some(head), None, "why?").unwrap();
+        let mut run = run_of(&app, aside);
+        app.store.soft_delete_node(head).unwrap();
+        let mut events = app.events.subscribe();
+        let say = |run: &mut Run, text: &str| {
+            BtwSink {
+                app: &app,
+                aside: &mut run.aside,
+                forked: None,
+            }
+            .on_text(text.into());
+        };
+        say(&mut run, "the ");
+        let (_, told) = events.try_recv().unwrap();
+        assert!(matches!(&*told, Event::AsideDelta { text, .. } if text == "the "));
+        assert!(app.store.erase_chat(head).unwrap());
+        say(&mut run, "answer");
+        assert!(events.try_recv().is_err());
+        let read = || app.store.get_aside(run.aside.id).unwrap().unwrap();
+        assert_eq!((&*read().question, &*read().content.text), ("", ""));
+        run.aside.content.text = "the answer".into();
+        run.finish(EndReason::CliError, Some("could not say the answer".into()));
+        let (_, told) = events.try_recv().unwrap();
+        let Event::AsideUpdated { aside } = &*told else {
+            panic!("{told:?}")
+        };
+        assert_eq!((&*aside.question, &*aside.content.text), ("", ""));
+        assert_eq!(
+            (aside.status, &aside.content.error),
+            (NodeStatus::Error, &None)
+        );
+    }
+
     #[tokio::test]
     async fn the_end_of_a_side_question_asks_for_the_disk() {
         for end in [EndReason::Completed, EndReason::Cancelled] {
@@ -874,31 +1019,7 @@ mod tests {
             let app = App::for_test(store);
             let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
             let aside = app.store.insert_aside(p, None, None, "why?").unwrap();
-            let cli = accounts::Cli {
-                account: FIRST_ACCOUNT,
-                driver: Driver::Claude,
-                bin: "claude".into(),
-                config_dir: None,
-            };
-            let setup = Setup {
-                cli,
-                cwd: "/tmp/btw".into(),
-                model: None,
-                effort: None,
-                purpose: Purpose::Aside,
-                chat_key: String::new(),
-                agent_tools: false,
-                own_settings: true,
-            };
-            let mut run = Run {
-                app: app.clone(),
-                aside,
-                setup,
-                cost_base: None,
-                forked: None,
-                cancel: Arc::default(),
-                retry: None,
-            };
+            let mut run = run_of(&app, aside);
             let asked = || stop_pending(app.store.to_disk());
             assert!(!asked());
             run.finish(end, None);
@@ -1095,7 +1216,14 @@ read -r more
                 let (reply, runs) = (Role::Assistant, NodeStatus::Streaming);
                 let runs = node(FIRST_ACCOUNT, Some(next.id), reply, runs).id;
                 let account = Some(FIRST_ACCOUNT);
-                let a = (app.store).insert_aside_as(account, p, Some(runs), Some(under.id), "why?");
+                let a = (app.store).insert_aside_as(
+                    account,
+                    p,
+                    Some(runs),
+                    Some(under.id),
+                    "why?",
+                    None,
+                );
                 let a = Aside {
                     status,
                     ..a.unwrap()

@@ -460,6 +460,7 @@ impl Model {
             | Call::NodeList { .. }
             | Call::AsideList { .. }
             | Call::CanvasGet { .. }
+            | Call::CanvasChats { .. }
             | Call::ViewList { .. }
             | Call::AttachmentGet { .. }
             | Call::ContextUsage { .. }
@@ -478,7 +479,7 @@ impl Model {
             | Call::UsageRefresh { .. }
             | Call::UsageCost { .. }
             | Call::ChatCommands { .. }
-            | Call::DaemonVersion {}
+            | Call::DaemonVersion { .. }
             | Call::AgentList { .. }
             | Call::AgentNodes { .. }
             | Call::AgentWaiting {}
@@ -517,6 +518,8 @@ impl Model {
             Call::ChatUpdate { .. } => "rename a chat",
             Call::ChatCanvas { .. } => "close or open a chat",
             Call::BranchDock { .. } => "minimise or open a branch",
+            Call::CanvasShow { .. } => "put a chat on a canvas",
+            Call::CanvasPin { .. } => "pin a chat",
             Call::ProjectUpdate { .. } | Call::ProjectUpdateMany { .. } => "change a canvas",
             Call::CollectionAdd { .. } => "new collection",
             Call::AccountUpdate { .. } => "change an account",

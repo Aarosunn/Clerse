@@ -279,7 +279,12 @@ impl Model {
 
     pub(super) fn settle_lost_asks(&mut self) {
         for (out, call) in std::mem::take(&mut self.lost_sends) {
-            let Call::AsideAsk { node_id, prompt } = &call else {
+            let Call::AsideAsk {
+                node_id,
+                prompt,
+                view_id,
+            } = &call
+            else {
                 self.lost_sends.push((out, call));
                 continue;
             };
@@ -290,6 +295,7 @@ impl Model {
             let there = self.asides.iter().any(|a| {
                 a.id > out.newest
                     && a.node_id == Some(*node_id)
+                    && a.view_id == *view_id
                     && a.question.trim() == prompt.trim()
             });
             if !there {
@@ -333,7 +339,9 @@ impl Model {
                     files: attachments.clone(),
                 },
             )),
-            Call::AsideAsk { node_id, prompt } => {
+            Call::AsideAsk {
+                node_id, prompt, ..
+            } => {
                 self.refused_asks.push((*node_id, prompt.clone()));
             }
             Call::TurnResend {
@@ -1680,7 +1688,9 @@ impl Model {
                     self.turn_ended(node_id);
                 }
             }
-            Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
+            Event::ContextUsage { .. }
+            | Event::SavedPromptsUpdated { .. }
+            | Event::CanvasChatsUpdated { .. } => {}
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
             }

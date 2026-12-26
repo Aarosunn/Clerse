@@ -38,6 +38,8 @@ class Client:
         self.events = []
         self.n = 0
         self.failed = 0
+        with open(f"{path}.key") as key:
+            self.call("daemon.version", key=key.read())
 
     def line(self):
         while b"\n" not in self.rest:

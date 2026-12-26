@@ -17,8 +17,13 @@ fn served(dir: &tempfile::TempDir) -> (Arc<App>, UnixStream, tokio::task::JoinHa
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
     let app = App::for_test(store);
     let (client, server) = UnixStream::pair().unwrap();
-    let serving = tokio::spawn(serve(app.clone(), server));
+    let serving = tokio::spawn(serve_opened(app.clone(), server));
     (app, client, serving)
+}
+
+async fn serve_opened(app: Arc<App>, stream: UnixStream) {
+    let (rd, wr) = stream.into_split();
+    serve_open(app, BufReader::new(rd), wr, None).await;
 }
 
 fn piece(text: String) -> Event {
@@ -258,7 +263,7 @@ struct Client {
 impl Client {
     fn of(app: &Arc<App>) -> Self {
         let (client, server) = UnixStream::pair().unwrap();
-        app.spawn(serve(app.clone(), server));
+        app.spawn(serve_opened(app.clone(), server));
         let (rd, wr) = client.into_split();
         let lines = BufReader::new(rd).lines();
         Self { lines, wr }
