@@ -316,7 +316,9 @@ mod tests {
     #[tokio::test]
     async fn a_refused_caller_sees_the_tools_and_can_call_none() {
         let (_dir, app) = app();
-        let key = (app.agent_keys).make(Caller::Refused("not here")).unwrap();
+        let key = (app.agent_keys)
+            .make(Caller::Refused("a stranger"))
+            .unwrap();
         let mut c = connect(&app, &format!("{}\n", key.secret())).await;
         let mut ask = async |line: &str| {
             c.get_mut().write_all(line.as_bytes()).await.unwrap();
@@ -327,13 +329,15 @@ mod tests {
         let tools = ask("{\"id\": 1, \"method\": \"tools/list\"}\n").await;
         let tools = tools["result"]["tools"].as_array().unwrap().clone();
         let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["spawn_agent", "agent_result"]);
-        for name in names {
+        assert_eq!(names, ["spawn_agent", "agent_result", "send_message"]);
+        let starts = "a stranger cannot start agents";
+        let says = [starts, starts, "a stranger cannot write to other chats"];
+        for (name, says) in names.into_iter().zip(says) {
             let call = serde_json::json!({"id": 2, "method": "tools/call", "params":
                 {"name": name, "arguments": {"name": "n", "task": "t"}}});
             let said = ask(&format!("{call}\n")).await;
             assert_eq!(said["result"]["isError"], true);
-            assert_eq!(said["result"]["content"][0]["text"], "not here");
+            assert_eq!(said["result"]["content"][0]["text"], says);
         }
     }
 

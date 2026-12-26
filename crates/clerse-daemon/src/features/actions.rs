@@ -1,20 +1,35 @@
 use crate::App;
 use crate::errors::internal;
-use crate::features::agent_tools::{RESULT, SPAWN};
+use crate::features::agent_tools::{RESULT, SEND, SPAWN};
 use clerse_protocol::RpcError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
     Start,
+    Write,
 }
 
-const SWITCHES: [(&str, Action); 1] = [("agents_may_start", Action::Start)];
-const TOOLS: [(&str, Action); 2] = [(SPAWN, Action::Start), (RESULT, Action::Start)];
+const SWITCHES: [(&str, Action); 2] = [
+    ("agents_may_start", Action::Start),
+    ("agents_may_write", Action::Write),
+];
+const TOOLS: [(&str, Action); 3] = [
+    (SPAWN, Action::Start),
+    (RESULT, Action::Start),
+    (SEND, Action::Write),
+];
 
 impl Action {
     pub(crate) fn of(tool: &str) -> Option<Action> {
         let of = |(name, action): &(&str, Action)| (*name == tool).then_some(*action);
         TOOLS.iter().find_map(of)
+    }
+
+    pub(crate) fn words(self) -> &'static str {
+        match self {
+            Action::Start => "start agents",
+            Action::Write => "write to other chats",
+        }
     }
 
     fn switch(self) -> &'static str {
@@ -104,7 +119,7 @@ mod tests {
             tools.map(|tool| tool["name"].clone()).collect()
         };
         let call = async || offer.call(SPAWN, &json!({"name": "n", "task": "t"})).await;
-        assert_eq!(names(offer.list()), [SPAWN, RESULT]);
+        assert_eq!(names(offer.list()), [SPAWN, RESULT, SEND]);
         let set = |on: Value| {
             let store = &offer.app.store;
             store
@@ -112,15 +127,26 @@ mod tests {
                 .unwrap();
         };
         set(json!(false));
-        assert_eq!(names(offer.list()), [RESULT]);
+        assert_eq!(names(offer.list()), [RESULT, SEND]);
         assert!(call().await.unwrap_err().contains("switched this off"));
         set(json!("broken"));
         assert_eq!(
             names(offer.list()),
-            [RESULT],
+            [RESULT, SEND],
             "not to be read is not allowed"
         );
         assert!(call().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn with_writing_switched_off_nothing_can_be_sent() {
+        let (_dir, offer) = chat();
+        let store = &offer.app.store;
+        (store.set_setting("global", "agents_may_write", &json!(false))).unwrap();
+        let tools = offer.list();
+        assert!(!tools.to_string().contains(SEND), "{tools}");
+        let sent = offer.call(SEND, &json!({"to": 1, "text": "t"})).await;
+        assert!(sent.unwrap_err().contains("switched this off"));
     }
 
     #[test]

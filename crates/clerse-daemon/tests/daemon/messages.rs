@@ -13,12 +13,12 @@ async fn post(c: &mut Client, node: i64, text: &str) -> ChatMessage {
     serde_json::from_value(said).unwrap()
 }
 
-async fn inbox(c: &mut Client, node: i64) -> ChatInbox {
+pub(crate) async fn inbox(c: &mut Client, node: i64) -> ChatInbox {
     let said = c.ask("message.inbox", json!({"node_id": node})).await;
     serde_json::from_value(said).unwrap()
 }
 
-async fn heard(c: &mut Client, is: impl Fn(&ChatInbox) -> bool) -> ChatInbox {
+pub(crate) async fn heard(c: &mut Client, is: impl Fn(&ChatInbox) -> bool) -> ChatInbox {
     let ours = |e: &Event| matches!(e, Event::ChatInboxUpdated { inbox } if is(inbox));
     match c.wait_event(ours).await {
         Event::ChatInboxUpdated { inbox } => inbox,
@@ -26,7 +26,7 @@ async fn heard(c: &mut Client, is: impl Fn(&ChatInbox) -> bool) -> ChatInbox {
     }
 }
 
-async fn sent_as(c: &mut Client, text: &str) -> Node {
+pub(crate) async fn sent_as(c: &mut Client, text: &str) -> Node {
     let is = |n: &Node| n.role == Role::User && n.content.text == text;
     let made = |e: &Event| match e {
         Event::NodeCreated { node } | Event::NodeUpdated { node } => {
@@ -40,7 +40,7 @@ async fn sent_as(c: &mut Client, text: &str) -> Node {
     }
 }
 
-async fn reply_to(c: &mut Client, message: i64) -> i64 {
+pub(crate) async fn reply_to(c: &mut Client, message: i64) -> i64 {
     let is = |n: &Node| n.parent_id == Some(message) && n.role == Role::Assistant;
     let e = (c.wait_event(|e| matches!(e, Event::NodeCreated { node } if is(node)))).await;
     let Event::NodeCreated { node } = e else {

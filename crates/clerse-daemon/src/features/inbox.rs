@@ -69,6 +69,56 @@ pub(crate) fn post(
     message(app, id)
 }
 
+pub(crate) fn write(
+    app: &App,
+    from: NodeId,
+    to: NodeId,
+    text: &str,
+) -> Result<ChatMessage, RpcError> {
+    check_prompt(text)?;
+    let _order = app.clear_changes();
+    let writer = window(app, from)?.id;
+    let head = window(app, to)?.id;
+    if writer == head {
+        return Err(bad_request("a chat cannot write to itself"));
+    }
+    let most = most_in_row(app)?;
+    if app.store.chat_inbox(writer).map_err(internal)?.in_row >= most {
+        return Err(bad_request(format!(
+            "{most} messages in a row without a word of the user: this chat writes no more until \
+             the user has said something here. End your turn and say what you wanted to send"
+        )));
+    }
+    if !app.store.chat_inbox(head).map_err(internal)?.receives {
+        return Err(bad_request(
+            "that chat takes no messages of other chats: the user has switched it off there",
+        ));
+    }
+    let new = NewMessage {
+        head,
+        by: WrittenBy {
+            writer: Writer::Chat,
+            chat: Some(writer),
+            reply: Some(from),
+        },
+        text,
+        goes_along: false,
+        options: &TurnOptions::default(),
+        attach: &[],
+    };
+    let id = app.store.add_message(&new).map_err(internal)?;
+    announce(app, writer)?;
+    announce(app, head)?;
+    app.inbox_changed.notify_waiters();
+    message(app, id)
+}
+
+pub(crate) fn title(app: &App, node: NodeId) -> Result<String, RpcError> {
+    let head = window(app, node)?;
+    let title = head.content.title;
+    Ok(title.unwrap_or_else(|| format!("number {}", head.id)))
+}
+
 pub(crate) fn delete(app: &App, id: MessageId) -> Result<(), RpcError> {
     let _order = app.clear_changes();
     let head = message(app, id)?.node_id;
