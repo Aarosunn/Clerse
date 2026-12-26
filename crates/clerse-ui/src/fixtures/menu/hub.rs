@@ -1,3 +1,4 @@
+use super::open_canvas;
 use crate::hub::live::{self, Action, Click, Live, MenuState};
 use crate::hub::model::MenuScene;
 use crate::state::NoDaemon;
@@ -18,6 +19,7 @@ pub(super) fn load(name: &str) -> Option<MenuScene> {
         return waiting(name);
     }
     let mut l = data();
+    open_canvas(&mut l, 1);
     if name == "hub-settings-norules" {
         l.allow_rules.to_mut().clear();
     }
@@ -358,7 +360,6 @@ fn list_data() -> Live<'static> {
     let mut l = Live {
         connected: true,
         now_ms: LIST_NOW,
-        canvas: Some(1),
         ..Live::default()
     };
     for (i, name) in LIST_COLLECTIONS.iter().enumerate() {
@@ -412,6 +413,7 @@ fn list_data() -> Live<'static> {
             mode: Default::default(),
         })
         .collect();
+    open_canvas(&mut l, 1);
     l
 }
 
@@ -521,7 +523,6 @@ fn data() -> Live<'static> {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
-        canvas: Some(1),
         socket: "/run/user/1000/clerse/clerse.sock".into(),
         data_dir: "~/.local/share/clerse".into(),
         ..Live::default()
@@ -899,6 +900,7 @@ fn waiting_data() -> Live<'static> {
             mode: Default::default(),
         });
     }
+    open_canvas(&mut l, 1);
     l
 }
 

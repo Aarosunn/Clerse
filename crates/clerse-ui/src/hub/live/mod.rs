@@ -68,7 +68,6 @@ pub struct Live<'a> {
     pub unreachable: Option<Cow<'a, crate::state::NoDaemon>>,
     pub now_ms: i64,
     pub home: Option<Cow<'a, str>>,
-    pub canvas: Option<ProjectId>,
     pub tz: when::Tz,
     pub activity: Cow<'a, HashMap<ProjectId, Option<i64>>>,
     pub socket: Cow<'a, str>,
@@ -86,14 +85,14 @@ pub struct Live<'a> {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Nodes<'a> {
-    pub on_canvas: Option<(ProjectId, &'a [Node])>,
+    pub on_canvas: Option<(ProjectId, Cow<'a, [Node]>)>,
     pub elsewhere: Cow<'a, HashMap<ProjectId, Vec<Node>>>,
 }
 
 impl Nodes<'_> {
     pub fn of(&self, project: ProjectId) -> Option<&[Node]> {
-        match self.on_canvas {
-            Some((open, nodes)) if open == project => Some(nodes),
+        match &self.on_canvas {
+            Some((open, nodes)) if *open == project => Some(nodes),
             _ => self.elsewhere.get(&project).map(Vec::as_slice),
         }
     }

@@ -155,7 +155,7 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             None
         }
         SideFocus::Canvas => {
-            if live.canvas.is_none() {
+            if live.nodes.on_canvas.is_none() {
                 st.say("No canvas yet: + New adds one");
                 return None;
             }
@@ -348,7 +348,7 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
             )
         },
         canvas_label: s("Canvas"),
-        canvas_off: live.canvas.is_none(),
+        canvas_off: live.nodes.on_canvas.is_none(),
         collapsed: st.sidebar_collapsed,
         wide_anyway: st.wide_anyway,
         focus: focus_item(live, st),

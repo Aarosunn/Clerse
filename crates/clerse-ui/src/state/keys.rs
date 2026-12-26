@@ -122,7 +122,7 @@ impl Model {
             projects: (&self.projects).into(),
             collections: (&self.collections).into(),
             nodes: menu_live::Nodes {
-                on_canvas: self.project.map(|p| (p, &self.nodes[..])),
+                on_canvas: self.project.map(|p| (p, (&self.nodes).into())),
                 elsewhere: Cow::Borrowed(&self.menu_nodes),
             },
             pending: (&self.permissions).into(),
@@ -132,7 +132,6 @@ impl Model {
             unreachable: self.unreachable.as_ref().map(Cow::Borrowed),
             now_ms,
             home: self.home.as_deref().map(Cow::Borrowed),
-            canvas: self.project,
             tz: self.tz.clone(),
             activity: Cow::Borrowed(&self.activity),
             socket: (&self.daemon_paths.0).into(),

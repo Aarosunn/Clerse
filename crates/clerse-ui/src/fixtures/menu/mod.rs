@@ -1,4 +1,6 @@
+use crate::hub::live::Live;
 use crate::hub::model::*;
+use clerse_protocol::ProjectId;
 
 mod hub;
 
@@ -9,6 +11,13 @@ pub fn load(name: &str) -> Option<MenuScene> {
         return Some(sc);
     }
     hub::load(name)
+}
+
+pub(crate) fn open_canvas(l: &mut Live, project: ProjectId) {
+    let nodes = (l.nodes.elsewhere.to_mut())
+        .remove(&project)
+        .expect("a canvas to open");
+    l.nodes.on_canvas = Some((project, nodes.into()));
 }
 
 #[cfg(test)]

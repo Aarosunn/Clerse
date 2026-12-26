@@ -83,7 +83,7 @@ fn slider_and_sheet_state() {
 #[test]
 fn sidebar_rows_route_home_waiting_and_canvas() {
     let mut l = three();
-    l.canvas = Some(1);
+    crate::fixtures::menu::open_canvas(&mut l, 1);
     l.pending
         .to_mut()
         .push(req("r1", 2, 3, "Bash", json!({"command": "ls"})));

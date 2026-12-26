@@ -26,7 +26,7 @@ fn filed() -> Live<'static> {
     l.projects.to_mut()[1].collection_id = 2;
     l.projects.to_mut()[1].state = ItemState::Archived;
     l.projects.to_mut()[3].collection_id = 3;
-    l.canvas = Some(1);
+    crate::fixtures::menu::open_canvas(&mut l, 1);
     l
 }
 
@@ -97,7 +97,7 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     l.pending
         .to_mut()
         .push(req("r1", 3, 7, "Bash", json!({"command": "ls"})));
-    l.canvas = None;
+    l.nodes.on_canvas = None;
     l.connected = false;
     let sb = sidebar_of(&l, &st);
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
@@ -367,7 +367,7 @@ fn the_canvas_row_goes_back_or_says_there_is_no_canvas() {
     let mut l = filed();
     let mut st = MenuState::default();
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
-    l.canvas = None;
+    l.nodes.on_canvas = None;
     assert_eq!(click(&mut st, &l, Click::Canvas), None);
     assert_eq!(st.toast_text(), Some("No canvas yet: + New adds one"));
 }
