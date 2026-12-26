@@ -1589,10 +1589,11 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         ErrorCode::FolderQuestion,
         ErrorCode::Conflict,
         ErrorCode::WentOn,
+        ErrorCode::NotAllowed,
     ];
     assert_eq!(
         serde_json::to_value(codes).unwrap(),
-        json!(["folder_question", "conflict", "went_on"])
+        json!(["folder_question", "conflict", "went_on", "not_allowed"])
     );
     let asks = RpcError::folder_question(Driver::Antigravity, "ask");
     let wire = json!({"code": "folder_question", "message": "ask", "driver": "antigravity"});
@@ -1984,7 +1985,11 @@ fn a_node_with_values_this_build_does_not_know_still_reads() {
 #[test]
 fn daemon_version_and_stop_round_trip() {
     let req = parse(json!({"id": 1, "method": "daemon.version", "params": {}}));
-    assert_eq!(req.call, Call::DaemonVersion {});
+    assert_eq!(req.call, Call::DaemonVersion { key: None });
+    assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+    let req = parse(json!({"id": 1, "method": "daemon.version", "params": {"key": "k"}}));
+    let key = Some("k".to_owned());
+    assert_eq!(req.call, Call::DaemonVersion { key });
     assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
     for (params, force) in [(json!({}), false), (json!({"force": true}), true)] {
         let req = parse(json!({"id": 2, "method": "daemon.stop", "params": params}));
@@ -2002,7 +2007,7 @@ fn daemon_version_and_stop_round_trip() {
     assert_eq!((read.work.turns, read.work.agents), (1, 2));
     assert!(read.work.any());
     assert_eq!(serde_json::to_value(&read).unwrap(), v);
-    assert!(!read.replaced, "an older one does not say");
+    assert!(!read.replaced && !read.locked, "an older one does not say");
     let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1,
         "put_aside": "/data/canvas.db.old", "replaced": true,
         "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0});
@@ -2010,6 +2015,12 @@ fn daemon_version_and_stop_round_trip() {
     assert_eq!(read.put_aside.as_deref(), Some("/data/canvas.db.old"));
     assert!(read.replaced);
     assert_eq!(serde_json::to_value(read).unwrap(), v);
+}
+
+#[test]
+fn the_key_lies_beside_its_socket() {
+    let key = crate::key_path(std::path::Path::new("/run/a b/my.sock"));
+    assert_eq!(key, std::path::Path::new("/run/a b/my.sock.key"));
 }
 
 #[test]

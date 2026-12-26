@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub fn socket_path() -> PathBuf {
     if let Some(p) = std::env::var_os("CLERSE_SOCKET") {
@@ -8,6 +8,12 @@ pub fn socket_path() -> PathBuf {
     dirs.runtime_dir()
         .unwrap_or_else(|| dirs.data_local_dir())
         .join("clerse.sock")
+}
+
+pub fn key_path(socket: &Path) -> PathBuf {
+    let mut path = socket.as_os_str().to_owned();
+    path.push(".key");
+    path.into()
 }
 
 pub fn data_dir() -> PathBuf {

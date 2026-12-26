@@ -1,11 +1,12 @@
+use super::door;
 use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
-    accounts, agents, chat, clear, collections, commands, context, describe, files, folder, mode,
-    projects, saved_prompts, shells, usage,
+    accounts, actions, agents, chat, clear, collections, commands, context, describe, files,
+    folder, mode, projects, saved_prompts, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -95,15 +96,30 @@ pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     }
 }
 
-/// Its events wait while one of its requests is carried out: a client sees an answer, then what it
-/// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
 pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
+    let below = door::is_below_us(&stream);
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
+    if let Some(first) = door::enter(&app, below, &mut rd, &mut wr).await {
+        serve_open(app, rd, wr, Some(first)).await;
+    }
+}
+
+/// Its events wait while one of its requests is carried out: a client sees an answer, then what it
+/// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
+async fn serve_open(
+    app: Arc<App>,
+    mut rd: BufReader<OwnedReadHalf>,
+    mut wr: OwnedWriteHalf,
+    first: Option<String>,
+) {
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
     let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
     let mut calls = Calls::new(app.clone(), late_tx);
+    if let Some(line) = first {
+        calls.take(&line);
+    }
     let mut end = None;
     loop {
         let (idle, project) = (calls.is_idle(), calls.project());
@@ -297,7 +313,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::AccountList {}
         | Call::UsageLimits {}
         | Call::UsageCost { .. }
-        | Call::DaemonVersion {}
+        | Call::DaemonVersion { .. }
         | Call::AgentList { .. }
         | Call::AgentNodes { .. }
         | Call::AgentWaiting {}
@@ -679,7 +695,7 @@ impl Drop for Answer {
     }
 }
 
-fn no_request(line: &str, e: &serde_json::Error) -> Response {
+pub(super) fn no_request(line: &str, e: &serde_json::Error) -> Response {
     let id = serde_json::from_str::<Value>(line)
         .ok()
         .and_then(|v| v["id"].as_u64())
@@ -1372,6 +1388,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 ("global", permissions::QUESTIONS_WAIT_KEY | "context_by_resume") => {
                     Some(("true, false", value.is_boolean()))
                 }
+                ("global", key) if actions::is_switch(key) => {
+                    Some(("true, false", value.is_boolean()))
+                }
                 ("global", "claude_bin") => Some(("a string", value.is_string())),
                 _ => None,
             };
@@ -1436,13 +1455,14 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
-        Call::DaemonVersion {} => to_value(DaemonVersion {
+        Call::DaemonVersion { .. } => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
             started_at: app.started_at,
             work: app.work(),
             put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
             replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
+            locked: false,
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;

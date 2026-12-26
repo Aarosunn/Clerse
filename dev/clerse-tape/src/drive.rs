@@ -127,6 +127,8 @@ pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<(
         next_id: 0,
         backlog: VecDeque::new(),
     };
+    let key = std::fs::read_to_string(clerse_protocol::key_path(socket))?;
+    c.call("daemon.version", json!({"key": key}))?;
     let project = c.call("project.add", json!({"path": project_path}))?;
     let pid = project["id"].clone();
     c.call("events.subscribe", json!({"project_id": pid}))?;

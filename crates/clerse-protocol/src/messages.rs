@@ -375,7 +375,10 @@ pub enum Call {
     },
     /// → [`DaemonVersion`](crate::DaemonVersion).
     #[serde(rename = "daemon.version")]
-    DaemonVersion {},
+    DaemonVersion {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
     /// → `null`, then the daemon stops.
     #[serde(rename = "daemon.stop")]
     DaemonStop {
@@ -559,6 +562,7 @@ pub enum ErrorCode {
     /// What was changed is not the newest any more: nothing was stored. Read it again first.
     Conflict,
     WentOn,
+    NotAllowed,
     #[serde(other)]
     Unknown,
 }

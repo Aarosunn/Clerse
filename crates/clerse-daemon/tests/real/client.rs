@@ -67,12 +67,16 @@ impl Client {
             .await
             .expect("connect to the daemon")
             .into_split();
-        Client {
+        let mut c = Client {
             lines: BufReader::new(rd).lines(),
             wr,
             next_id: 1,
             events: VecDeque::new(),
-        }
+        };
+        let key = std::fs::read_to_string(clerse_protocol::key_path(socket));
+        let key = key.expect("the key of the daemon");
+        c.call("daemon.version", json!({"key": key})).await;
+        c
     }
 
     async fn next(&mut self) -> Option<ServerMsg> {

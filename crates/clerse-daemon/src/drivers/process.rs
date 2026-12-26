@@ -219,6 +219,20 @@ pub(crate) fn runs_since(pid: u32, started: u64) -> bool {
     Proc { pid, started }.runs()
 }
 
+pub(crate) fn descends_from(pid: i32, above: i32) -> Option<bool> {
+    let mut at = pid;
+    loop {
+        at = match row(at) {
+            Some(row) => row.parent,
+            None if cfg!(target_os = "linux") => return None,
+            None => return Some(false),
+        };
+        if at == above || at <= 1 {
+            return Some(at == above);
+        }
+    }
+}
+
 pub(crate) fn pid_namespace() -> Option<String> {
     let name = std::fs::read_link("/proc/self/ns/pid").ok()?;
     name.into_os_string().into_string().ok()

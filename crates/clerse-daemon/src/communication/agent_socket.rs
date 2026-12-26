@@ -6,7 +6,7 @@ use super::socket::{Line, listen, read_line};
 use crate::App;
 use crate::features::agent_tools::{Caller, Offer, answer};
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -79,9 +79,7 @@ pub(crate) struct Key {
 
 impl Keys {
     pub(crate) fn make(self: &Arc<Self>, caller: Caller) -> io::Result<Key> {
-        let mut bytes = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let secret = super::door::secret()?;
         let (_alive, alive) = watch::channel(());
         let entry = Entry {
             caller: Arc::new(caller),

@@ -94,6 +94,7 @@ pub(crate) struct App {
     pub(crate) contexts_asked: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) agent_server: Option<communication::agent_socket::Server>,
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
+    pub(crate) window_key: Option<String>,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
     pub(crate) find_agy: FindBin,
@@ -574,6 +575,7 @@ impl App {
             contexts_asked: Default::default(),
             agent_server: None,
             agent_keys: Default::default(),
+            window_key: None,
             claude_bin: PathBuf::new(),
             codex_bin: None,
             find_agy: Arc::new(|| None),
@@ -597,7 +599,7 @@ impl App {
 pub struct Handle {
     app: Arc<App>,
     accept: Vec<tokio::task::JoinHandle<()>>,
-    sockets: Vec<PathBuf>,
+    files: Vec<PathBuf>,
     _lock: std::fs::File,
 }
 
@@ -622,8 +624,8 @@ impl Handle {
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
-        for socket in &self.sockets {
-            let _ = std::fs::remove_file(socket);
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
         }
     }
 }
@@ -651,11 +653,13 @@ pub async fn start(config: Config) -> io::Result<Handle> {
             .ok()
     });
     let (agent_server, agent_listener) = agents.unzip();
+    let (key_file, window_key) = communication::door::make_key(&config.socket)?;
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
         _data_lock: Some(data_lock),
         program: program::Program::this(),
         agent_server,
+        window_key: Some(window_key),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         find_agy: config.find_agy,
@@ -673,14 +677,14 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     features::accounts::add_found(&app);
     features::accounts::tell_news(&app);
     use communication::{agent_socket, socket};
-    let mut sockets = vec![config.socket];
+    let mut files = vec![config.socket, key_file];
     let mut accept = vec![tokio::spawn(socket::accept_loop(
         app.clone(),
         listener,
         socket::serve,
     ))];
     if let (Some(server), Some(listener)) = (&app.agent_server, agent_listener) {
-        sockets.push(server.socket.clone().into());
+        files.push(server.socket.clone().into());
         let serve = agent_socket::serve;
         accept.push(tokio::spawn(socket::accept_loop(
             app.clone(),
@@ -691,7 +695,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     Ok(Handle {
         app,
         accept,
-        sockets,
+        files,
         _lock: lock,
     })
 }

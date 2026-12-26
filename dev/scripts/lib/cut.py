@@ -72,6 +72,7 @@ class Link:
         self.close()
 
 
+os.symlink(f"{work}/clerse.sock.key", f"{work}/cut.sock.key")
 server = socket.socket(socket.AF_UNIX)
 server.bind(f"{work}/cut.sock")
 server.listen()

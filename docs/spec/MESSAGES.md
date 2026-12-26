@@ -28,7 +28,7 @@ Clerse itself (helper silent, command done, schedule due) ──────┘
 | | The window's door | The agents' door |
 |---|---|---|
 | Socket | `clerse.sock` | `clerse-agents.sock` |
-| Key | made at each start of the daemon, in `clerse.sock.key` (0600), shown in `daemon.version` | made for one CLI session, given to the relay that its CLI starts |
+| Key | made at each start of the daemon, in `clerse.sock.key` (0600), given with `daemon.version` | made for one CLI session, given to the relay that its CLI starts |
 | Can do | everything in PROTOCOL.md | the actions below, as that one chat |
 | Without the key | the daemon's version and protocol number, so that another release can say "too old"; nothing else, no events | closed without an answer |
 | Refused also | a process that descends from the daemon, right key or not: that is an agent's shell | a second connection with a key that is in use, a key whose session ended |
@@ -153,6 +153,7 @@ All `global`, `null` = default, checked by `settings.set`.
 
 | Part | State |
 |---|---|
-| Everything on this page but `spawn_agent` and `agent_result` | designed |
+| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start` | built |
+| Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

@@ -71,7 +71,8 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
   payload_json from events order by id desc limit 20'`.
 - Drive it by hand: `CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
   CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`, then
-  `socat - UNIX-CONNECT:/tmp/c.sock` and type `{"id":1,"method":"project.list","params":{}}`.
+  `socat - UNIX-CONNECT:/tmp/c.sock`, type `{"id":1,"method":"daemon.version","params":{"key":"…"}}`
+  with the text of `/tmp/c.sock.key`, then `{"id":2,"method":"project.list","params":{}}`.
 - Transcript retention root override: `CLERSE_TRANSCRIPTS_DIR` (defaults to `<home>/.claude/projects`
   via `directories::BaseDirs`; every `/clear` and sweep test sets it to a temp dir).
 - Fake CLI env: `FAKE_CLAUDE_FIXTURE`, `FAKE_CLAUDE_DELAY_MS`, `FAKE_CLAUDE_LOG` (argv + stdin).

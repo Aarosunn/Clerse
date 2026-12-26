@@ -6,6 +6,7 @@ use crate::communication::agent_socket::{KEY_ENV, Key, RELAY_ARG, SOCKET_ENV, Se
 use crate::drivers::{self, Purpose, Setup};
 use crate::execution::start::{AGENT_MODE, MAX_AGENTS, max_agents};
 use crate::features::accounts;
+use crate::features::actions::Action;
 use crate::features::spawned::{self, Calls};
 use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
 use serde_json::{Value, json};
@@ -97,7 +98,7 @@ fn hello(params: &Value) -> Value {
 
 async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)> {
     let name = params["name"].as_str().unwrap_or_default();
-    if ![SPAWN, RESULT].contains(&name) {
+    if Action::of(name).is_none() {
         return Err((BAD_PARAMS, format!("no tool {name:?}")));
     }
     let text = |text: String| json!([{"type": "text", "text": text}]);
@@ -115,7 +116,7 @@ pub(crate) enum Caller {
 }
 
 pub(crate) fn offered(app: &App) -> Result<bool, RpcError> {
-    Ok(app.agent_server.is_some() && max_agents(app)? > 0)
+    Ok(app.agent_server.is_some() && max_agents(app)? > 0 && Action::Start.is_allowed(app)?)
 }
 
 pub(crate) struct Given {
@@ -158,6 +159,9 @@ pub(crate) struct Offer {
 
 impl Tools for Offer {
     fn list(&self) -> Value {
+        if Action::Start.check(&self.app).is_err() {
+            return json!([]);
+        }
         let accounts = accounts::list(&self.app).unwrap_or_else(|e| {
             eprintln!(
                 "clerse-daemon: no accounts for the agent tools: {}",
@@ -174,7 +178,10 @@ impl Tools for Offer {
             Caller::Chat(calls) => calls,
         };
         match tool {
-            SPAWN => spawned::start(&self.app, calls, input).await,
+            SPAWN => {
+                Action::Start.check(&self.app)?;
+                spawned::start(&self.app, calls, input).await
+            }
             _ => spawned::wait(&self.app, calls, input).await,
         }
     }

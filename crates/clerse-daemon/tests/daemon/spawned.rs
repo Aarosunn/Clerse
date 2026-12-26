@@ -783,9 +783,13 @@ async fn with_no_agents_allowed_no_chat_has_the_tools() {
     let first = c.turn(root, "one").await;
     assert!(env.argv(0).contains("--mcp-config"));
     setting(&mut c, "max_agents", json!(0)).await;
-    c.turn(first, "two").await;
+    let second = c.turn(first, "two").await;
     assert_eq!(spawns(&env), 2, "the process that has them is not used");
     assert!(!env.argv(1).contains("--mcp-config"));
+    setting(&mut c, "max_agents", Value::Null).await;
+    setting(&mut c, "agents_may_start", json!(false)).await;
+    c.turn(second, "three").await;
+    assert!(!env.argv(2).contains("--mcp-config"));
 }
 
 const LATER: &str = "I've started a subagent and report when it is done.";
