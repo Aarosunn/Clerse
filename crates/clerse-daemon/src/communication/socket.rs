@@ -1,3 +1,4 @@
+use self::reach::Reach;
 use super::door;
 use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
@@ -27,6 +28,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
+
+mod reach;
 
 pub(crate) async fn claim(path: &Path) -> io::Result<File> {
     if let Some(dir) = path.parent() {
@@ -118,8 +121,12 @@ async fn serve_open(
         calls.take(&line);
     }
     let mut end = None;
+    let mut reach = Reach::default();
     loop {
-        let (idle, project) = (calls.is_idle(), calls.project());
+        let idle = calls.is_idle();
+        if idle {
+            reach.listen(&app, calls.project());
+        }
         let out = tokio::select! {
             biased;
             done = calls.done() => match done {
@@ -127,7 +134,7 @@ async fn serve_open(
                 Ok(None) => continue,
                 Err(_) => break,
             },
-            ev = next_event(&mut rx, project), if idle => match ev {
+            ev = next_event(&app, &mut rx, &mut reach), if idle => match ev {
                 Next::Event(ev) => encode(&*ev),
                 Next::Missed(n) => {
                     say_missed(n);
@@ -572,14 +579,17 @@ enum Next {
     Closed,
 }
 
-async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next {
+async fn next_event(app: &App, rx: &mut Option<Events>, reach: &mut Reach) -> Next {
     let Some(rx) = rx else {
         return std::future::pending().await;
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if forwards(project, pid, &ev) => return Next::Event(ev),
-            Ok(_) => continue,
+            Ok((from, ev)) => {
+                if reach.forwards(app, from, &ev) {
+                    return Next::Event(ev);
+                }
+            }
             Err(broadcast::error::RecvError::Lagged(n)) => return Next::Missed(n),
             Err(broadcast::error::RecvError::Closed) => return Next::Closed,
         }

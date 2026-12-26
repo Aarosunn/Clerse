@@ -631,6 +631,35 @@ mod tests {
         assert_eq!(kept.status, AgentStatus::Done);
     }
 
+    #[tokio::test]
+    async fn chats_on_one_canvas_get_no_answers_of_each_others_agents() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let content = clerse_protocol::NodeContent::default;
+        let folders = ["/a", "/b"].map(|path| store.add_project(path, path).unwrap().id);
+        let replies = folders.map(|folder| {
+            let node = |parent, role| {
+                let made = store.insert_node(folder, parent, role, NodeStatus::Done, content());
+                made.unwrap().id
+            };
+            let chat = node(None, Role::User);
+            store.use_on_canvas(chat, folders[0]).unwrap();
+            node(Some(chat), Role::Assistant)
+        });
+        let agent = Agent {
+            account_id: Some(1),
+            ..Agent::started(folders[1], replies[1], "a", 1)
+        };
+        let ids = [(store.insert_agent(&agent, content(), content()).unwrap().0).id];
+        let app = App::for_test(store);
+        let on_a = app.store.canvas_chats(folders[0]).unwrap();
+        assert_eq!(on_a.chats.len(), 2);
+        let asks = |reply, wanted| asked_about(&app, &Calls::default(), reply, wanted);
+        assert_eq!(asks(replies[1], Some(&ids[..])).unwrap()[0].id, ids[0]);
+        assert!(asks(replies[0], Some(&ids[..])).is_err());
+        assert!(asks(replies[0], None).is_err());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn what_is_switched_off_while_the_user_is_asked_starts_nothing() {
         let dir = tempfile::tempdir().unwrap();

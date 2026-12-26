@@ -51,6 +51,19 @@ impl Store {
         Ok(view)
     }
 
+    pub(crate) fn views_at(
+        &self,
+        project_id: ProjectId,
+    ) -> DbResult<Vec<(ViewId, [Option<NodeId>; 2])>> {
+        self.db()
+            .prepare_cached(
+                "SELECT id, node_id, linked_id FROM views
+                 WHERE project_id = ?1 AND deleted_at IS NULL",
+            )?
+            .query_map([project_id], |r| Ok((r.get(0)?, [r.get(1)?, r.get(2)?])))?
+            .collect()
+    }
+
     pub(crate) fn list_views(&self, project_id: ProjectId) -> DbResult<Vec<View>> {
         let db = self.snapshot()?.db;
         let mut stmt = db.prepare(&format!(
