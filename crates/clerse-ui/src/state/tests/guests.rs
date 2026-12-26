@@ -89,6 +89,8 @@ fn a_guest_is_read_once_from_its_folder_and_brings_nothing_else_along() {
     assert!(calls.contains(&Call::ContextUsage { node_id: 21 }));
     assert!(calls.contains(&Call::ViewList { project_id: 2 }));
     assert!(calls.contains(&Call::AsideList { project_id: 2 }));
+    let again = listed(&mut m);
+    assert!(!again.contains(&Call::ContextUsage { node_id: 21 }));
 
     let m = with_guest();
     assert_eq!(m.views.iter().map(|v| v.id).collect::<Vec<_>>(), [5]);
@@ -302,6 +304,8 @@ fn the_hub_counts_a_guest_in_its_own_folder_as_it_is_now() {
     m.open_project(2);
     assert!(m.nodes.is_empty());
     assert_eq!(m.menu_nodes[&1].len(), 4);
+    let kept = m.menu_nodes[&2].iter().find(|n| n.id == 20);
+    assert_eq!(kept.unwrap().content.title.as_deref(), Some("new name"));
 }
 
 #[test]

@@ -364,6 +364,41 @@ fn a_text_goes_to_no_other_chat_or_workspace(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_text_for_a_chat_of_another_folder_is_back_when_the_chat_stands_here(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let mut guest = said(20, None, Role::User, "of beta");
+    guest.project_id = 2;
+    let mut words = at(20, draft("for the guest"));
+    words.project = Some(Made { id: 2, at: 0 });
+    words.node = Some(Made {
+        id: 20,
+        at: guest.created_at,
+    });
+    finds(&wb, cx, vec![words]);
+    assert_eq!(draft_of(&wb, cx, 20), None);
+    let canvas = serde_json::from_value(json!({"project_id": 1, "chats": [
+        {"chat_id": 1, "folder_id": 1, "used_at": 0},
+        {"chat_id": 20, "folder_id": 2, "used_at": 0},
+    ]}));
+    let canvas = canvas.unwrap();
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.projects.push(Project {
+                id: 2,
+                ..l.model.projects[0].clone()
+            });
+            l.model.projects[1].created_at = 0;
+            l.model.apply(Event::CanvasChatsUpdated { canvas });
+            let list = Call::NodeList { project_id: 2 };
+            l.model.on_response(&list, Ok(json!([guest])));
+            l.dirty = true;
+        });
+    });
+    draw(cx);
+    assert_eq!(draft_of(&wb, cx, 20).as_deref(), Some("for the guest"));
+}
+
+#[gpui::test]
 fn the_texts_of_two_apps_are_both_there_and_the_same_one_only_once(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     select(&wb, cx, 2);
