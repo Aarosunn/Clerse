@@ -358,6 +358,7 @@ pub const SWITCHER_TOP: f32 = 46.;
 pub const POPOUT_BG: u32 = 0x221E1D;
 pub const POPOUT_LINE: u32 = 0x3B3634;
 pub const POPOUT_LINE_FOCUS: u32 = 0x5C5652;
+pub const FIGURE_LINE_HOVER: u32 = POPOUT_LINE_FOCUS;
 pub const POPOUT_LINE_W: f32 = 2.;
 pub const RADIAL_BADGE: u32 = 0x3A3533;
 pub const RADIAL_BADGE_TEXT: u32 = 0xCCC6BE;

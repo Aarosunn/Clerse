@@ -164,6 +164,7 @@ pub enum RowHit {
     Attempt(usize, clerse_theme::components::AttemptsHit),
     VersionGrab(usize, gpui::Point<gpui::Pixels>),
     Grab(gpui::Point<gpui::Pixels>),
+    Figure(crate::figures::FigureGrab),
     Tool(ToolClick),
 }
 
@@ -332,6 +333,19 @@ impl ThreadWindow {
 
     pub fn rect(&self) -> crate::canvas::scene::Rect {
         self.expanded.unwrap_or(self.win.rect)
+    }
+
+    pub(super) fn gives_figures(&self) {
+        let (id, on) = (self.win.id, &self.on_event);
+        let gives = self.look().is_some_and(|l| l.gives_messages);
+        let on_grab = gives.then(|| {
+            let on = on.clone();
+            Rc::new(move |row, grab, w: &mut Window, cx: &mut App| {
+                on(WinEvent::Row(id, row, RowHit::Press), w, cx);
+                on(WinEvent::Row(id, row, RowHit::Figure(grab)), w, cx);
+            }) as crate::figures::OnGrab
+        });
+        self.figures.borrow_mut().set_on_grab(on_grab);
     }
 
     fn emit_click(&self, ev: WinEvent) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
@@ -770,6 +784,7 @@ fn kind_icon(k: WinKind) -> Option<Icon> {
         WinKind::File => Some(Icon::FolderTree),
         WinKind::Pdf => Some(Icon::File),
         WinKind::Note => Some(Icon::StickyNote),
+        WinKind::Figure => Some(Icon::Image),
     }
 }
 

@@ -277,6 +277,13 @@ fn item_window_with(
                 },
             ),
         },
+        ViewKind::Figure => (
+            WinKind::Figure,
+            None,
+            Body::Figure {
+                source: tab.text.clone().unwrap_or_default(),
+            },
+        ),
         ViewKind::Progress | ViewKind::List => (WinKind::Note, None, Body::Empty),
         _ => text(WinKind::File, None),
     }
@@ -451,7 +458,7 @@ pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
 
 /// The daemon refuses control characters and a title over 200 characters (PROTOCOL.md,
 /// `view.create`).
-fn cut(s: &str, max: usize) -> String {
+pub(crate) fn cut(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
 

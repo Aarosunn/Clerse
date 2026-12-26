@@ -88,6 +88,40 @@ impl Workbench {
         self.pull(win, item, Pull::Reply { node, text }, at, cx);
     }
 
+    pub(crate) fn grab_figure(
+        &mut self,
+        win: WinId,
+        item: usize,
+        grab: crate::figures::FigureGrab,
+        cx: &mut Context<Self>,
+    ) {
+        let node = self
+            .live_ref()
+            .and_then(|l| l.node_of_item.get(&(win, item)).copied());
+        let Some(node) = node else {
+            return;
+        };
+        if !grab.ended {
+            if let Some(l) = self.live_mut() {
+                l.model.status = "once this drawing is finished".into();
+            }
+            cx.notify();
+            return;
+        }
+        let zoom = self.drawn_camera().zoom;
+        let source = self.live_ref().map_or(String::new(), |l| {
+            (l.model.figure_text(node, &grab.place, &grab.source)).to_string()
+        });
+        let size = crate::figures::card_size((grab.size.0 / zoom, grab.size.1 / zoom));
+        let from = self.world_rect(grab.seen);
+        let what = Pull::Figure {
+            node,
+            place: grab.place,
+            source,
+        };
+        self.pull_from(win, item, what, grab.at, (from, Some(size)), cx);
+    }
+
     pub(crate) fn grab_count(
         &mut self,
         win: WinId,
@@ -109,8 +143,21 @@ impl Workbench {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let from = self.message_rect(win, item, cx);
-        let (Some(from), Some(l)) = (from, self.live_ref()) else {
+        if let Some(from) = self.message_rect(win, item, cx) {
+            self.pull_from(win, item, what, at, (from, None), cx);
+        }
+    }
+
+    fn pull_from(
+        &mut self,
+        win: WinId,
+        item: usize,
+        what: Pull,
+        at: Point<Pixels>,
+        (from, size): (Rect, Option<(f32, f32)>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(l) = self.live_ref() else {
             return;
         };
         let Some(&node) = l.node_of_item.get(&(win, item)) else {
@@ -124,6 +171,7 @@ impl Workbench {
             return;
         };
         let size = match (&what, own) {
+            _ if size.is_some() => size.unwrap_or_default(),
             (Pull::Reply { .. }, _) => crate::viewer::place::LOOSE_MIN,
             (_, Some(d)) => {
                 let s = section::solve(&d.layout);
@@ -142,14 +190,18 @@ impl Workbench {
     pub(super) fn message_rect(&self, win: WinId, item: usize, cx: &Context<Self>) -> Option<Rect> {
         let row = *self.rows_of(win).get(item)?;
         let b = self.windows.get(&win)?.read(cx).message_bounds(row)?;
+        Some(self.world_rect(b))
+    }
+
+    fn world_rect(&self, b: gpui::Bounds<Pixels>) -> Rect {
         let cam = self.drawn_camera();
         let (x, y) = cam.world(b.origin);
-        Some(Rect {
+        Rect {
             x,
             y,
             w: f32::from(b.size.width) / cam.zoom,
             h: (f32::from(b.size.height) / cam.zoom).max(MESSAGE_LEAST),
-        })
+        }
     }
 
     pub(crate) fn pulled_window(&self, p: &Pulled, size: (f32, f32)) -> Option<ThreadWindow> {
@@ -181,19 +233,31 @@ impl Workbench {
             },
             ..plain.clone()
         };
+        let card = |kind, title, body| Win {
+            kind,
+            title,
+            pane: None,
+            mode: None,
+            branch: None,
+            status: TabStatus::None,
+            turn_time: None,
+            own: true,
+            body,
+            ..plain.clone()
+        };
         let win = match &p.what {
-            Pull::Reply { text, .. } => Win {
-                kind: WinKind::Note,
-                title: crate::viewer::note_title(text),
-                pane: None,
-                mode: None,
-                branch: None,
-                status: TabStatus::None,
-                turn_time: None,
-                own: true,
-                body: Body::Note { text: text.clone() },
-                ..plain
-            },
+            Pull::Reply { text, .. } => card(
+                WinKind::Note,
+                crate::viewer::note_title(text),
+                Body::Note { text: text.clone() },
+            ),
+            Pull::Figure { source, .. } => card(
+                WinKind::Figure,
+                crate::figures::title(source),
+                Body::Figure {
+                    source: source.clone(),
+                },
+            ),
             Pull::Branch { text, .. } => Win {
                 status: TabStatus::None,
                 turn_time: None,
@@ -227,7 +291,7 @@ impl Workbench {
                 let node = nodes.iter().find(|n| n.id == *head);
                 mini.named = node.and_then(crate::derive::tab_name).is_some();
             }
-            Pull::Reply { .. } | Pull::Stays(_) => {}
+            Pull::Reply { .. } | Pull::Figure { .. } | Pull::Stays(_) => {}
         }
         mini.pictures = Some(self.pictures.clone());
         Some(mini)

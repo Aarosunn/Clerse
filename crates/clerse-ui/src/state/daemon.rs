@@ -1077,6 +1077,7 @@ impl Model {
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
+                        self.figure_made(&v);
                         self.empty_view_made(item, &v);
                         self.views_made.push(v.id);
                         self.coming.note_is_there(call, v.id);
