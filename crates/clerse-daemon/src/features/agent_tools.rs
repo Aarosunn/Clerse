@@ -162,19 +162,25 @@ pub(crate) struct Offer {
     pub caller: Arc<Caller>,
 }
 
-impl Tools for Offer {
-    fn list(&self) -> Value {
-        if Action::Start.check(&self.app).is_err() {
-            return json!([result_tool()]);
-        }
-        let accounts = accounts::list(&self.app).unwrap_or_else(|e| {
+impl Offer {
+    fn accounts(&self) -> Vec<Account> {
+        accounts::list(&self.app).unwrap_or_else(|e| {
             eprintln!(
                 "clerse-daemon: no accounts for the agent tools: {}",
                 e.message
             );
             vec![]
+        })
+    }
+}
+
+impl Tools for Offer {
+    fn list(&self) -> Value {
+        let allowed = Action::all_allowed(&self.app).into_iter();
+        let described = allowed.map(|action| match action {
+            Action::Start => spawn_tool(&self.accounts()),
         });
-        list_for(&accounts)
+        described.chain([result_tool()]).collect()
     }
 
     async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
@@ -194,7 +200,7 @@ impl Tools for Offer {
     }
 }
 
-fn list_for(accounts: &[Account]) -> Value {
+fn spawn_tool(accounts: &[Account]) -> Value {
     let spawn = format!(
         "Starts an agent: a second chat that does one task in this folder and gives one answer. \
          Returns at once; collect the answer with {RESULT}. At most {MAX_AGENTS} run at once, over \
@@ -209,7 +215,7 @@ fn list_for(accounts: &[Account]) -> Value {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    json!([
+    json!(
         {
             "name": SPAWN,
             "description": spawn,
@@ -241,9 +247,8 @@ fn list_for(accounts: &[Account]) -> Value {
                 "required": ["name", "task"],
                 "additionalProperties": false,
             },
-        },
-        result_tool(),
-    ])
+        }
+    )
 }
 
 fn result_tool() -> Value {
@@ -494,14 +499,14 @@ mod tests {
 
     #[test]
     fn the_description_lists_accounts_models_and_levels() {
-        let tools = list_for(&accounts());
-        let said = tools[0]["description"].as_str().unwrap();
+        let tool = spawn_tool(&accounts());
+        let said = tool["description"].as_str().unwrap();
         let (_, list) = said.split_once("Accounts:\n").unwrap();
         assert_eq!(
             list,
             "1: Claude, Claude Code. Models: opus (effort: low, high); haiku\n\
              2: Codex, Codex. Models: not known yet, so leave model and effort out"
         );
-        assert!(!tools.to_string().contains("secret"));
+        assert!(!tool.to_string().contains("secret"));
     }
 }
