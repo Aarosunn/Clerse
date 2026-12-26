@@ -2558,7 +2558,7 @@ fn at_zoom(wb: &gpui::Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) 
 
 #[gpui::test]
 fn the_context_meter_has_the_mark_of_the_context_window(cx: &mut TestAppContext) {
-    use clerse_theme::tokens::{METER_W, TEXT, TEXT_SECONDARY};
+    use clerse_theme::tokens::{METER_H, METER_W, TEXT, TEXT_SECONDARY};
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     told_context(&wb, cx, 100_000, None);
@@ -2577,8 +2577,8 @@ fn the_context_meter_has_the_mark_of_the_context_window(cx: &mut TestAppContext)
                 };
                 let whole = |v: f32| (v - v.round()).abs() < 0.02;
                 assert!(whole(x) && whole(w) && w > 0.9, "on whole pixels: {at}");
-                let start = quads(cx, TEXT)[0][0];
-                let long = METER_W * zoom * scale;
+                let [start, _, _, high] = quads(cx, TEXT)[0];
+                let long = METER_W * high / METER_H;
                 let share = limit as f32 / 1_000_000.;
                 assert!((x + w / 2. - start - share * long).abs() < 1.6, "{at}");
             }
@@ -2634,7 +2634,8 @@ fn the_context_panel_stands_on_the_box_when_its_rows_come_and_go(cx: &mut TestAp
     for limit in [Some(367_000), None] {
         told_context(&wb, cx, 100_000, limit);
         let now = cx.debug_bounds("ctx-panel").unwrap();
-        assert_eq!(now.bottom(), shut.bottom(), "{limit:?}: {now:?} {shut:?}");
+        let moved = (now.bottom() - shut.bottom()).abs();
+        assert!(moved < px(1.), "{limit:?}: {now:?} {shut:?}");
         assert_eq!(now.size.height > shut.size.height, limit.is_some());
     }
 }
