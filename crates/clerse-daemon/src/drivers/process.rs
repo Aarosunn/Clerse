@@ -1,4 +1,5 @@
 pub(crate) mod guard;
+pub(crate) mod peer;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};

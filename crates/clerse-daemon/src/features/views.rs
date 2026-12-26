@@ -6,8 +6,9 @@ use crate::drivers::claude::truncate;
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{MAX_TEXT_BYTES, check_image_data};
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, Node, NodeId, NodeStatus,
-    ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind, ViewPlace, ViewState,
+    AttachmentInput, AttachmentKind, ErrorCode, Event, LeftOutView, MAX_FIGURE_VERSIONS, Node,
+    NodeId, NodeStatus, ProjectId, Role, RpcError, TaskStatus, View, ViewId, ViewItem, ViewKind,
+    ViewPlace, ViewState,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -32,7 +33,7 @@ fn check_state(s: ViewState) -> Result<(), RpcError> {
 fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcError> {
     if t.kind == ViewKind::Unknown {
         return Err(bad_request(
-            "kind must be diff, file, output, note, image, progress or list",
+            "kind must be diff, file, output, note, image, progress, list or figure",
         ));
     }
     if t.title.chars().count() > MAX_TITLE || t.title.chars().any(char::is_control) {
@@ -49,6 +50,12 @@ fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcErro
             t.title
         )));
     }
+    if t.kind == ViewKind::Figure && t.text.as_ref().is_none_or(|x| x.trim().is_empty()) {
+        return Err(bad_request(format!("{}: a figure needs its text", t.title)));
+    }
+    if t.kind != ViewKind::Figure && !t.versions.is_empty() {
+        return Err(bad_request("only a figure has versions"));
+    }
     if let Some(d) = &t.data {
         check_image_data(&t.title, t.media_type.as_deref(), d)?;
     }
@@ -56,6 +63,17 @@ fn check_item(app: &App, project: ProjectId, t: &ViewItem) -> Result<(), RpcErro
         check_node(app, project, n)?;
     }
     Ok(())
+}
+
+fn drop_oldest_versions(t: &mut ViewItem) {
+    let mut room = MAX_TEXT_BYTES as usize - t.text.as_ref().map_or(0, String::len);
+    let newest = t.versions.iter().rev().take(MAX_FIGURE_VERSIONS);
+    let kept = newest.map_while(|v| {
+        room = room.checked_sub(v.len())?;
+        Some(())
+    });
+    let dropped = t.versions.len() - kept.count();
+    t.versions.drain(..dropped);
 }
 
 fn check_place(p: ViewPlace) -> Result<(), RpcError> {
@@ -108,7 +126,7 @@ pub(crate) fn create(
     node_id: Option<NodeId>,
     linked_id: Option<NodeId>,
     state: ViewState,
-    item: ViewItem,
+    mut item: ViewItem,
 ) -> Result<View, RpcError> {
     if app
         .store
@@ -123,6 +141,7 @@ pub(crate) fn create(
         check_node(app, project_id, *n)?;
     }
     check_item(app, project_id, &item)?;
+    drop_oldest_versions(&mut item);
     let _order = app.view_changes();
     if let Some(mut v) = holder(app, project_id, node_id, &item)? {
         let newer = item.kind != ViewKind::Progress && v.item != item;
@@ -171,7 +190,11 @@ pub(crate) fn update(
     let mut written = app.view_changes();
     let times = written.get(&id).copied().unwrap_or(0);
     let item_changed = patch.item.is_some();
-    if item_changed && seen.get(&id).is_some_and(|s| *s != times) {
+    let is_stale = |item: &ViewItem| match seen.get(&id) {
+        Some(read) => *read != times,
+        None => item.kind == ViewKind::Figure && times > 0,
+    };
+    if patch.item.as_ref().is_some_and(is_stale) {
         return Err(RpcError::new(
             ErrorCode::Conflict,
             "another window changed this View: read it again",
@@ -186,8 +209,9 @@ pub(crate) fn update(
         check_state(s)?;
         v.state = s;
     }
-    if let Some(t) = patch.item {
+    if let Some(mut t) = patch.item {
         check_item(app, v.project_id, &t)?;
+        drop_oldest_versions(&mut t);
         v.item = t;
     }
     if let Some(n) = patch.linked_id {
@@ -327,8 +351,12 @@ pub(crate) fn linked_context(
     };
     let mut out = vec![];
     for v in views {
+        let last = sent.get(&v.id).and_then(Option::as_ref);
+        if last.is_none() && is_as_written(app, &v, chain)? {
+            continue;
+        }
         if let Some(a) = render(app, &v, chain, recv_window)?
-            && sent.get(&v.id).and_then(Option::as_ref) != Some(&a)
+            && last != Some(&a)
         {
             out.push((v.id, a));
         }
@@ -391,6 +419,15 @@ fn name_of(v: &View) -> String {
     }
 }
 
+fn is_as_written(app: &App, v: &View, chain: &[Step]) -> Result<bool, RpcError> {
+    let made_at = (v.item.node_id).filter(|n| chain.iter().any(|step| step.id == *n));
+    let (ViewKind::Figure, Some(made_at), Some(text)) = (v.item.kind, made_at, &v.item.text) else {
+        return Ok(false);
+    };
+    let reply = app.store.get_node(made_at).map_err(internal)?;
+    Ok(reply.is_some_and(|r| r.content.text.contains(text.trim())))
+}
+
 fn render(
     app: &App,
     v: &View,
@@ -399,7 +436,7 @@ fn render(
 ) -> Result<Option<AttachmentInput>, RpcError> {
     let t = &v.item;
     let in_chain = |n: NodeId| chain.iter().any(|c| c.id == n);
-    if t.node_id.is_some_and(in_chain) {
+    if t.kind != ViewKind::Figure && t.node_id.is_some_and(in_chain) {
         return Ok(None);
     }
     if t.kind == ViewKind::Progress
@@ -418,7 +455,7 @@ fn render(
     };
     Ok(match t.kind {
         ViewKind::Unknown => None,
-        ViewKind::Note | ViewKind::List => {
+        ViewKind::Note | ViewKind::List | ViewKind::Figure => {
             t.text.clone().filter(|x| !x.trim().is_empty()).map(note)
         }
         ViewKind::Progress => progress_text(app, v)?.map(note),

@@ -3,10 +3,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod canvas;
+mod canvas_chats;
 mod permissions;
 mod tools;
 mod usage;
 pub use canvas::*;
+pub use canvas_chats::*;
 use permissions::some_mode;
 pub use permissions::*;
 pub use tools::*;
@@ -34,7 +36,7 @@ pub type SavedPromptId = i64;
 
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
@@ -53,6 +55,8 @@ pub struct DaemonVersion {
     /// Its program file is another one by now: Clerse was installed again (ADR 0027).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 /// What a stop would cut off, in every workspace. While there is any, `daemon.stop` is `busy`.
@@ -423,6 +427,7 @@ pub struct AttachmentInput {
 pub const MAX_ATTACHMENTS: usize = 20;
 pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: u64 = 256 * 1024;
+pub const MAX_FIGURE_VERSIONS: usize = 50;
 pub const MAX_TEXT_TOTAL: u64 = 1024 * 1024;
 pub const MAX_ATTACHMENT_TOTAL: u64 = 20 * 1024 * 1024;
 pub const MAX_ATTACHMENT_NAME_CHARS: usize = 200;
@@ -489,6 +494,8 @@ pub struct Aside {
     /// `aside.branch` made this btw a branch: the user node of that branch's first turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_node_id: Option<NodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view_id: Option<ViewId>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]

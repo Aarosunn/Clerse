@@ -209,6 +209,7 @@ pub(crate) fn merge_item(now: &ViewItem, from: &ViewItem, to: &ViewItem) -> View
         text: pick(&now.text, &from.text, &to.text),
         media_type: pick(&now.media_type, &from.media_type, &to.media_type),
         data: pick(&now.data, &from.data, &to.data),
+        versions: pick(&now.versions, &from.versions, &to.versions),
     }
 }
 

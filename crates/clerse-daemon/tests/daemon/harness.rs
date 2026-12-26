@@ -117,7 +117,18 @@ impl Env {
         self.start().await;
     }
 
+    pub(crate) fn key(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("run/clerse.sock.key")).unwrap()
+    }
+
     pub(crate) async fn client(&self) -> Client {
+        let mut c = self.stranger().await;
+        let key = json!({"key": self.key()});
+        c.first = Some(c.ask("daemon.version", key).await);
+        c
+    }
+
+    pub(crate) async fn stranger(&self) -> Client {
         let s = UnixStream::connect(self.dir.path().join("run/clerse.sock"))
             .await
             .unwrap();
@@ -127,6 +138,7 @@ impl Env {
             wr,
             next_id: 1,
             events: VecDeque::new(),
+            first: None,
         }
     }
 
@@ -164,6 +176,7 @@ pub(crate) struct Client {
     pub wr: OwnedWriteHalf,
     pub next_id: u64,
     pub events: VecDeque<Event>,
+    pub first: Option<Value>,
 }
 
 impl Client {

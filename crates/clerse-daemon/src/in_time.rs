@@ -40,6 +40,7 @@ pub(crate) enum LockOrder {
     Workspaces,
     Views,
     Turns,
+    Asides,
     Store,
 }
 

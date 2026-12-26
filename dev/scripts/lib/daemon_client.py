@@ -81,6 +81,7 @@ class DaemonClient:
         self.buf = b""
         self.next_id = 1
         self.events: list[dict[str, Any]] = []
+        self.call("daemon.version", {"key": Path(f"{sock_path}.key").read_text()})
 
     def close(self) -> None:
         try:

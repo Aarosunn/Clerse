@@ -397,6 +397,7 @@ fn item_of_kind(kind: ViewKind, text: Option<&str>, data: Option<&str>) -> ViewI
         text: text.map(Into::into),
         media_type: data.map(|_| "image/png".into()),
         data: data.map(Into::into),
+        versions: vec![],
     }
 }
 
@@ -788,6 +789,7 @@ fn progress_item() -> ViewItem {
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     }
 }
 
@@ -1227,6 +1229,20 @@ fn a_linked_view_counts_until_the_chat_has_it_as_it_is() {
     m.nodes[0].content.attachments[0].view_id = Some(6);
     m.nodes[0].content.attachments[0].size = 100;
     assert_eq!(meter(&m, 1, 2), 0, "a picture that was sent");
+}
+
+#[test]
+fn a_linked_figure_counts_once_its_text_is_no_more_what_the_reply_says() {
+    let mut m = model();
+    m.nodes[1].content.text = "Here:\n```ui\nabcdefgh\n```".into();
+    let figure = item_of_kind(ViewKind::Figure, Some("abcdefgh"), None);
+    let mut v = view(5, ViewState::Open, figure);
+    (v.linked_id, v.item.node_id) = (Some(1), Some(2));
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 0, "the reply holds it");
+    v.item.text = Some("abcdefghi".into());
+    m.apply(Event::ViewUpdated { view: v });
+    assert_eq!(meter(&m, 1, 2), 15);
 }
 
 #[test]
