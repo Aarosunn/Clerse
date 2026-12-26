@@ -678,6 +678,111 @@ fn italic_text_around_an_address_stays_italic_while_it_is_written() {
 }
 
 #[test]
+fn italic_text_ends_behind_an_address_and_not_inside_it() {
+    let link = |address: &str| t(address).link(address);
+    let table = [
+        (
+            "_Source: https://a.b/_next/data.js_",
+            vec![
+                t("Source: ").italic(),
+                link("https://a.b/_next/data.js").italic(),
+            ],
+        ),
+        (
+            "_Source: https://a.b/_index.md_.",
+            vec![
+                t("Source: ").italic(),
+                link("https://a.b/_index.md").italic(),
+                t("."),
+            ],
+        ),
+        (
+            "_See https://a.b/_next/x for more_",
+            vec![
+                t("See ").italic(),
+                link("https://a.b/_next/x").italic(),
+                t(" for more").italic(),
+            ],
+        ),
+        (
+            "_Source: https://a.b/Rust_(language)_",
+            vec![
+                t("Source: ").italic(),
+                link("https://a.b/Rust_(language)").italic(),
+            ],
+        ),
+        (
+            "_See https://a.b/_x_ now_",
+            vec![
+                t("See ").italic(),
+                link("https://a.b/_x_").italic(),
+                t(" now").italic(),
+            ],
+        ),
+        (
+            "_See https://a.b/__init___",
+            vec![t("See ").italic(), link("https://a.b/__init__").italic()],
+        ),
+        (
+            "*See https://a.b/*x*",
+            vec![t("See ").italic(), link("https://a.b/*x").italic()],
+        ),
+        (
+            "_https://a.b/_x_, _https://c.d/_y_",
+            vec![
+                link("https://a.b/_x").italic(),
+                t(", "),
+                link("https://c.d/_y").italic(),
+            ],
+        ),
+        (
+            "https://a.b/_x_ and _b_",
+            vec![link("https://a.b/_x_"), t(" and "), t("b").italic()],
+        ),
+        (
+            "[https://a.b/_x_](https://c.d/_y_)",
+            vec![t("https://a.b/_x_").link("https://c.d/_y_")],
+        ),
+        ("<https://a.b/_x_>", vec![link("https://a.b/_x_")]),
+        ("`https://a.b/_x_`", vec![t("https://a.b/_x_").code()]),
+    ];
+    for streaming in [false, true] {
+        for (text, want) in &table {
+            assert_eq!(
+                parse(text, streaming),
+                vec![p(want.clone())],
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+    assert_eq!(
+        parse("`https://a.b/_x", true),
+        parse("`https://a.b/_x`", false)
+    );
+}
+
+#[test]
+fn stars_and_tildes_in_an_address_change_nothing_behind_it() {
+    for address in [
+        "https://a.b/*x*/y",
+        "https://a.b/~~x~~/y",
+        "https://a.b/_x_/y",
+    ] {
+        for behind in ["foo*", "a*b", "x~~gone", "x~~", "*b", "_b", "**b*", "b_"] {
+            let rest = |address: &str| {
+                let drawn = parse(&format!("See {address} and {behind}"), true);
+                let [Block::Paragraph(runs)] = &drawn[..] else {
+                    panic!("{drawn:?}")
+                };
+                assert_eq!(runs[1], t(address).link(address), "{behind:?}");
+                runs[2..].to_vec()
+            };
+            assert_eq!(rest(address), rest("https://a.b/y"), "{address} {behind:?}");
+        }
+    }
+}
+
+#[test]
 fn more_addresses_cost_only_their_own_share_of_searching() {
     let searched = |text: &str, streaming| {
         let count = || crate::derive::WORK.get().searched_for_address;
