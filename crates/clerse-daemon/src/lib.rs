@@ -42,6 +42,9 @@ pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
 pub use features::open_sessions::others_with_session_open;
 pub use features::session_files::{SessionFile, SessionFiles};
+pub use features::session_messages::{
+    SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid, read_session_messages,
+};
 pub use features::transcripts::transcripts_dir;
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;

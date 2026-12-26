@@ -742,6 +742,23 @@ fn a_restore_before_any_message_after_clear_resumes_the_cleared_session_and_keep
 }
 
 #[test]
+fn nobody_takes_a_session_up_while_it_is_looked_at_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+    let held = store.while_current_sessions_stay(|_| {
+        matches!(
+            store.conn.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    });
+    assert!(
+        held.unwrap(),
+        "the database is free while files are deleted"
+    );
+    assert!(store.conn.try_lock().is_ok());
+}
+
+#[test]
 fn a_failed_streaming_or_resent_last_message_keeps_the_lines_epoch() {
     for status in [NodeStatus::Error, NodeStatus::Streaming] {
         let dir = tempfile::tempdir().unwrap();
