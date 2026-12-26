@@ -30,6 +30,11 @@ fn filed() -> Live<'static> {
     l
 }
 
+fn close_canvas(l: &mut Live) {
+    let (project, nodes) = l.nodes.on_canvas.take().expect("an open canvas");
+    (l.nodes.snapshots.to_mut()).insert(project, nodes.into_owned());
+}
+
 fn sidebar_of(l: &Live, st: &MenuState) -> Sidebar {
     scene(l, st).screen.unwrap().shell.sidebar
 }
@@ -97,7 +102,7 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     l.pending
         .to_mut()
         .push(req("r1", 3, 7, "Bash", json!({"command": "ls"})));
-    l.nodes.on_canvas = None;
+    close_canvas(&mut l);
     l.connected = false;
     let sb = sidebar_of(&l, &st);
     assert_eq!((sb.waiting.count, sb.waiting.alert), (Some(1), true));
@@ -367,7 +372,7 @@ fn the_canvas_row_goes_back_or_says_there_is_no_canvas() {
     let mut l = filed();
     let mut st = MenuState::default();
     assert_eq!(click(&mut st, &l, Click::Canvas), Some(Action::Close));
-    l.nodes.on_canvas = None;
+    close_canvas(&mut l);
     assert_eq!(click(&mut st, &l, Click::Canvas), None);
     assert_eq!(st.toast_text(), Some("No canvas yet: + New adds one"));
 }

@@ -158,6 +158,9 @@ fn the_hubs_view_copies_nothing_of_the_model() {
         copies, 0,
         "allocations of the Hub's view: borrow, copy nothing"
     );
+    drop(live);
+    let ((), copies) = crate::app::allocs::made_here(|| m.with_menu(|_, _| ()));
+    assert_eq!(copies, 0, "allocations of every key and click in the Hub");
 }
 
 #[test]
