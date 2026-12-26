@@ -147,18 +147,10 @@ fn diff_body<'a>(
     let (added, removed) = counts_of(edits);
     let rest_is_coming =
         |t: &&ToolCall| size_of_big(t).is_some_and(|(_, kept)| kept) && whole(t).is_none();
-    let hunks = if edits.iter().any(rest_is_coming) {
-        Hunks::RestIsComing {
-            count,
-            added,
-            removed,
-        }
-    } else if edits.iter().any(|t| size_of_big(t).is_some()) && !places.is_empty() {
-        Hunks::Jumps {
-            places: places.into(),
-            added,
-            removed,
-        }
+    let is_big = |t: &&ToolCall| size_of_big(t).is_some();
+    let is_whole = !edits.iter().any(rest_is_coming);
+    let hunks = if is_whole && edits.iter().any(is_big) && !places.is_empty() {
+        Hunks::Jumps(places.into())
     } else {
         Hunks::Count(count)
     };
@@ -190,6 +182,8 @@ fn diff_body<'a>(
     Body::Unified {
         path: edit_path(first),
         rows: rows.into(),
+        added,
+        removed,
         new_file: patched(first) == 0 && writes_whole_file(first),
         hunks,
         banner,

@@ -588,9 +588,7 @@ fn a_card_keeps_its_lines_until_its_content_changes() {
             Body::Terminal { lines, .. } | Body::Code { lines, .. } => {
                 (Arc::as_ptr(lines).addr(), lines.last().unwrap().clone())
             }
-            Body::Unified { rows, .. } => {
-                (Arc::as_ptr(rows).addr(), rows.last().unwrap().text.clone())
-            }
+            Body::Unified { rows, .. } => (rows.as_ptr().addr(), rows.last().unwrap().text.clone()),
             b => panic!("{b:?}"),
         }
     };

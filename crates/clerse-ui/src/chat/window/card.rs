@@ -1,5 +1,5 @@
 use super::*;
-use crate::canvas::scene::{CodeLang, Hunks};
+use crate::canvas::scene::{CodeLang, DiffRows, Hunks};
 use crate::viewer::highlight;
 use std::sync::Arc;
 
@@ -64,7 +64,7 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
 }
 
 struct EditRows {
-    rows: Arc<[crate::canvas::scene::DiffLine]>,
+    rows: DiffRows,
     places: Option<Arc<[usize]>>,
     lang: CodeLang,
 }
@@ -147,35 +147,17 @@ impl ThreadWindow {
             Body::Unified {
                 path,
                 rows,
+                added,
+                removed,
                 banner,
                 new_file,
                 hunks,
             } => {
-                let count = |k| rows.iter().filter(|r| r.kind == k).count();
-                let (places, added, removed, nav) = match hunks {
-                    Hunks::Count(n) => (
-                        None,
-                        count(DiffKind::Added),
-                        count(DiffKind::Removed),
-                        (*n).into(),
-                    ),
-                    Hunks::RestIsComing {
-                        count,
-                        added,
-                        removed,
-                    } => (None, *added, *removed, (*count).into()),
-                    Hunks::Jumps {
-                        places,
-                        added,
-                        removed,
-                    } => (
-                        Some(places.clone()),
-                        *added,
-                        *removed,
-                        self.jumps_among(places.len()),
-                    ),
+                let (places, nav) = match hunks {
+                    Hunks::Count(n) => (None, (*n).into()),
+                    Hunks::Jumps(places) => (Some(places.clone()), self.jumps_among(places.len())),
                 };
-                let head = ui::diff_head(path, self.win.rect.w, *new_file, added, removed, nav);
+                let head = ui::diff_head(path, self.win.rect.w, *new_file, *added, *removed, nav);
                 let mut v: Vec<AnyElement> = banner
                     .iter()
                     .map(|b| ui::diff_banner(&b.text, b.failed).into_any_element())
@@ -368,10 +350,8 @@ impl ThreadWindow {
     }
 }
 
-fn diff_stacked(width: f32, rows: &[crate::canvas::scene::DiffLine]) -> bool {
-    let no = |kind| rows.iter().all(|r| r.kind != kind);
-    let one_side = no(DiffKind::Context) && (no(DiffKind::Removed) || no(DiffKind::Added));
-    width < VIEW_DIFF_STACK_W || one_side
+fn diff_stacked(width: f32, rows: &DiffRows) -> bool {
+    width < VIEW_DIFF_STACK_W || rows.one_sided()
 }
 
 #[cfg(test)]
@@ -380,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_diff_card_is_side_by_side_from_480_px() {
-        let change = crate::derive::unified("a", "b");
+        let change = crate::derive::unified("a", "b").into();
         assert!(diff_stacked(479., &change));
         assert!(!diff_stacked(480., &change));
     }

@@ -365,6 +365,19 @@ pub(crate) fn thread(items: Vec<Item>, composer: Composer) -> Body {
     }
 }
 
+pub(crate) fn diff(path: &str, rows: Vec<DiffLine>, hunks: usize) -> Body {
+    let count = |kind| rows.iter().filter(|r| r.kind == kind).count();
+    Body::Unified {
+        path: path.into(),
+        added: count(DiffKind::Added),
+        removed: count(DiffKind::Removed),
+        rows: rows.into(),
+        banner: None,
+        new_file: false,
+        hunks: Hunks::Count(hunks),
+    }
+}
+
 pub(crate) fn tool(verb: &str, target: &str, stat: Option<&str>) -> Item {
     Item::Tool(tool_row(verb, target, stat))
 }

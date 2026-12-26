@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::app::ui_state::ComposerView;
 use crate::canvas::paint::{ZoomScope, scale_of};
-use crate::canvas::scene::{Body, Composer, DiffKind, Item, TabStatus, Want, Win, WinId, WinKind};
+use crate::canvas::scene::{Body, Composer, Item, TabStatus, Want, Win, WinId, WinKind};
 use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;

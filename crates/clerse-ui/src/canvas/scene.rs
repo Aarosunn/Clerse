@@ -340,16 +340,36 @@ impl<'a> IntoIterator for &'a Rows {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hunks {
     Count(usize),
-    RestIsComing {
-        count: usize,
-        added: usize,
-        removed: usize,
-    },
-    Jumps {
-        places: std::sync::Arc<[usize]>,
-        added: usize,
-        removed: usize,
-    },
+    Jumps(std::sync::Arc<[usize]>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffRows {
+    rows: std::sync::Arc<[DiffLine]>,
+    one_sided: bool,
+}
+
+impl DiffRows {
+    pub fn one_sided(&self) -> bool {
+        self.one_sided
+    }
+}
+
+impl From<Vec<DiffLine>> for DiffRows {
+    fn from(rows: Vec<DiffLine>) -> Self {
+        let no = |kind| rows.iter().all(|r| r.kind != kind);
+        DiffRows {
+            one_sided: no(DiffKind::Context) && (no(DiffKind::Removed) || no(DiffKind::Added)),
+            rows: rows.into(),
+        }
+    }
+}
+
+impl std::ops::Deref for DiffRows {
+    type Target = [DiffLine];
+    fn deref(&self) -> &[DiffLine] {
+        &self.rows
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -360,7 +380,9 @@ pub enum Body {
     },
     Unified {
         path: String,
-        rows: std::sync::Arc<[DiffLine]>,
+        rows: DiffRows,
+        added: usize,
+        removed: usize,
         banner: Option<DiffBanner>,
         new_file: bool,
         hunks: Hunks,

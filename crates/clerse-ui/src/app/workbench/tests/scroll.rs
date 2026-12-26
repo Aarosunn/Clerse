@@ -261,12 +261,6 @@ fn bodies() -> Vec<Body> {
             lines: lines.into(),
             footer: None,
         },
-        Body::Unified {
-            path: "a.rs".into(),
-            rows: crate::derive::unified(&text(1), &text(2)).into(),
-            banner: None,
-            new_file: false,
-            hunks: crate::canvas::scene::Hunks::Count(0),
-        },
+        fixtures::diff("a.rs", crate::derive::unified(&text(1), &text(2)), 0),
     ]
 }
