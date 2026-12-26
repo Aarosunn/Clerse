@@ -170,6 +170,8 @@ fn changes(old: &[&str], new: &[&str]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execution::first_part::{MAX_SENT_BYTES, first_part};
+    use clerse_protocol::PatchCut;
 
     fn diff(path: &str, old: Option<&str>, new: &str) -> Diff {
         Diff {
@@ -288,17 +290,29 @@ mod tests {
     }
 
     #[test]
-    fn several_diffs_of_a_file_are_one_patch_and_a_large_one_is_whole() {
-        const LINES: usize = 100_000;
-        let big = "x\n".repeat(LINES);
+    fn several_diffs_of_a_file_are_one_patch_and_a_large_one_hides_only_itself() {
+        let big = "x\n".repeat(MAX_SENT_BYTES);
         let diffs = [
             diff("/a", Some("1\n"), "2\n"),
             diff("/b", None, &big),
             diff("/a", Some("3\n"), "4\n"),
         ];
-        let patches = file_patches(&diffs);
+        let edit = first_part(file_patches(&diffs));
+        let patches = edit.sent;
         assert_eq!(patches.len(), 2);
-        assert_eq!(patches[0].hunks.len(), 2);
-        assert_eq!(patches[1].hunks[0].lines.len(), LINES);
+        assert_eq!((patches[0].hunks.len(), patches[0].cut), (2, None));
+        let left = MAX_SENT_BYTES - "-1+2-3+4".len();
+        assert_eq!(patches[1].hunks[0].lines.len(), left / "+x".len());
+        assert!(matches!(
+            patches[1].cut,
+            Some(PatchCut::FirstPart { kept: true, .. })
+        ));
+        let whole = &edit.whole.unwrap()[1].hunks[0];
+        assert_eq!(whole.lines.len(), MAX_SENT_BYTES);
+        let asked = asked_patches(&diffs);
+        assert_eq!(
+            asked[1].hunks.as_ref().unwrap()[0].lines.len(),
+            MAX_SENT_BYTES
+        );
     }
 }

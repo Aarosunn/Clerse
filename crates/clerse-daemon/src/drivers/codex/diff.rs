@@ -120,6 +120,7 @@ fn header(line: &str) -> Option<(Range, Range)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execution::first_part::{MAX_SENT_BYTES, first_part};
 
     fn change(kind: ChangeKind, diff: &str) -> FileChange {
         FileChange {
@@ -187,17 +188,25 @@ mod tests {
     }
 
     #[test]
-    fn a_large_file_is_handed_over_whole_and_an_unread_one_says_so() {
-        let big = change(ChangeKind::Add, &"x\n".repeat(100_000));
+    fn a_large_file_does_not_hide_the_small_ones() {
+        let big = change(ChangeKind::Add, &"x".repeat(MAX_SENT_BYTES + 1));
         let small = change(UPDATE, "@@ -1 +1 @@\n-a\n+b\n");
+        let edit = first_part(file_patches(&[big, small]));
+        let patches = edit.sent;
+        assert_eq!(patches[0].hunks, []);
+        assert_eq!(patches[0].change, protocol::FileChange::Added);
+        assert_eq!(patches[1].hunks.len(), 1);
+        assert_eq!(patches[1].cut, None);
+        let line = &edit.whole.unwrap()[0].hunks[0].lines[0];
+        assert_eq!(line.len(), "+".len() + MAX_SENT_BYTES + 1);
+    }
+
+    #[test]
+    fn an_unread_diff_says_so_and_an_absent_one_says_nothing() {
         let odd = change(UPDATE, "text");
         let mut none = change(UPDATE, "");
         none.diff = Shown::Absent;
-        let patches = file_patches(&[big, small, odd, none]);
-        assert_eq!(patches[0].hunks[0].lines.len(), 100_000);
-        assert_eq!(patches[0].change, protocol::FileChange::Added);
-        assert_eq!(patches[1].hunks.len(), 1);
-        let cuts: Vec<_> = patches.iter().map(|p| p.cut).collect();
-        assert_eq!(cuts, [None, None, Some(PatchCut::Unreadable), None]);
+        let cuts: Vec<_> = file_patches(&[odd, none]).iter().map(|p| p.cut).collect();
+        assert_eq!(cuts, [Some(PatchCut::Unreadable), None]);
     }
 }

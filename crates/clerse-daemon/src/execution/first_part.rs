@@ -1,14 +1,14 @@
 use clerse_protocol::{FilePatch, PatchCut, PatchHunk};
 
-const MAX_SENT_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_SENT_BYTES: usize = 64 * 1024;
 const MAX_KEPT_BYTES: usize = 8 * 1024 * 1024;
 
-pub(super) struct Edit {
+pub(crate) struct Edit {
     pub sent: Vec<FilePatch>,
     pub whole: Option<Vec<FilePatch>>,
 }
 
-pub(super) fn first_part(files: Vec<FilePatch>) -> Edit {
+pub(crate) fn first_part(files: Vec<FilePatch>) -> Edit {
     let sizes: Vec<usize> = files.iter().map(bytes).collect();
     let mut left = MAX_SENT_BYTES;
     let mut fits = |size: &usize| {

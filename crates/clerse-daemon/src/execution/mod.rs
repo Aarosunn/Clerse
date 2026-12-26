@@ -1,4 +1,4 @@
-mod first_part;
+pub(crate) mod first_part;
 pub(crate) mod held;
 pub(crate) mod history;
 pub(crate) mod pool;
