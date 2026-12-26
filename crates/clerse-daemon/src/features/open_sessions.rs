@@ -1,3 +1,58 @@
+use crate::drivers::process;
+use serde::Deserialize;
+use std::collections::BTreeSet;
+use std::fs::DirEntry;
+use std::path::Path;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunningClaude {
+    pid: u32,
+    session_id: String,
+    proc_start: String,
+    pid_domain: String,
+}
+
+pub fn others_with_session_open(
+    login_folder: &Path,
+    session_id: &str,
+    our_pids: &[u32],
+) -> BTreeSet<u32> {
+    let Some(namespace) = process::pid_namespace() else {
+        return BTreeSet::new();
+    };
+    let Ok(files) = std::fs::read_dir(login_folder.join("sessions")) else {
+        return BTreeSet::new();
+    };
+    (files.flatten())
+        .filter_map(|file| read(&file))
+        .filter(|claude| {
+            claude.session_id == session_id
+                && !our_pids.contains(&claude.pid)
+                && claude.pid_domain.ends_with(&namespace)
+                && claude.runs()
+        })
+        .map(|claude| claude.pid)
+        .collect()
+}
+
+fn read(file: &DirEntry) -> Option<RunningClaude> {
+    let name = file.file_name();
+    let is_pid = (name.to_str()?.strip_suffix(".json")?)
+        .parse::<u32>()
+        .is_ok();
+    if !is_pid || !file.file_type().ok()?.is_file() {
+        return None;
+    }
+    serde_json::from_slice(&std::fs::read(file.path()).ok()?).ok()
+}
+
+impl RunningClaude {
+    fn runs(&self) -> bool {
+        (self.proc_start.parse()).is_ok_and(|started| process::runs_since(self.pid, started))
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use crate::others_with_session_open;
