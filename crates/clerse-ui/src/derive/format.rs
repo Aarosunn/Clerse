@@ -1,4 +1,5 @@
 use super::*;
+use clerse_math::doc::as_typed;
 use clerse_protocol::{Account, AccountId, Driver};
 use clerse_theme::components::AgentLook;
 
@@ -141,6 +142,7 @@ pub fn working_on(messages: &[&str]) -> Option<String> {
 }
 
 pub(super) fn is_first_message(stored: &str, first: &str) -> bool {
+    let first = as_typed(first);
     let first = first.split_whitespace().collect::<Vec<_>>().join(" ");
     match stored.strip_suffix('\u{2026}') {
         Some(cut) => !cut.is_empty() && first.starts_with(cut),
@@ -224,6 +226,14 @@ pub(super) fn crumb(text: &str, mono: bool, current: bool) -> Crumb {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_formula_in_a_name_shows_as_it_was_typed() {
+        let said = "so \\(x^2\\) is\nmore";
+        assert_eq!(title_of(said), "so x^2 is");
+        assert!(is_first_message("so x^2 is more", said));
+        assert!(is_first_message("so x^2\u{2026}", said));
+    }
 
     #[test]
     fn a_model_shows_the_pages_display_name_not_its_id() {

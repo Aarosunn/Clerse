@@ -14,6 +14,7 @@ pub fn about_field() -> Field {
         max_h: Some(ui::about_field_max_h()),
         enter: Enter::Save,
         caret: TEXT,
+        math: false,
     }
 }
 

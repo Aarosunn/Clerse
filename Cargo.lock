@@ -760,6 +760,7 @@ name = "clerse-daemon"
 version = "0.2.1"
 dependencies = [
  "base64",
+ "clerse-math",
  "clerse-protocol",
  "directories",
  "ignore",
@@ -786,6 +787,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerse-math"
+version = "0.2.1"
+dependencies = [
+ "proptest",
+ "ttf-parser 0.25.1",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "clerse-protocol"
 version = "0.2.1"
 dependencies = [
@@ -808,6 +818,7 @@ name = "clerse-theme"
 version = "0.2.1"
 dependencies = [
  "ashpd 0.11.1",
+ "clerse-math",
  "futures",
  "gpui",
 ]
@@ -819,6 +830,7 @@ dependencies = [
  "async-signal",
  "base64",
  "clerse-daemon",
+ "clerse-math",
  "clerse-protocol",
  "clerse-tape",
  "clerse-theme",
