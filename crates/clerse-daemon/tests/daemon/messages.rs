@@ -55,11 +55,9 @@ fn from_another_chat(env: &Env, to: i64, text: &str) {
 }
 
 fn not_from_the_user(env: &Env, to: i64, writer: &str, text: &str) {
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     let add = "INSERT INTO messages (window_head, writer, from_chat, text, created_at, changed_at)
                VALUES (?1, ?2, 99, ?3, 1, 1)";
-    db.execute(add, rusqlite::params![to, writer, text])
-        .unwrap();
+    env.db().insert(add, (to, writer, text));
 }
 
 #[tokio::test]
