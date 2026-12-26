@@ -1,11 +1,15 @@
 use crate::harness::{Client, Env, last_stdin};
-use clerse_protocol::Event;
+use clerse_protocol::{Event, NodeStatus};
 use serde_json::{Value, json};
 
 const FIGURE: &str = "root = Stat(\"Build time\", \"42 s\")";
 
 async fn figure_card(c: &mut Client, project: i64, reply: i64) -> Value {
-    let item = json!({"kind": "figure", "title": "Build time", "node_id": reply, "text": FIGURE});
+    card_of(c, project, reply, FIGURE).await
+}
+
+async fn card_of(c: &mut Client, project: i64, reply: i64, text: &str) -> Value {
+    let item = json!({"kind": "figure", "title": "Build time", "node_id": reply, "text": text});
     let card = json!({"project_id": project, "node_id": reply, "item": item});
     c.call("view.create", card).await
 }
@@ -43,7 +47,12 @@ async fn only_a_figure_of_the_workspace_can_be_asked_about() {
     let deleted = figure_card(&mut c, pid, reply).await;
     c.call("view.delete", json!({"view_id": deleted["id"]}))
         .await;
+    let elsewhere = env.dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let (other, its_root) = c.setup(&elsewhere).await;
+    let foreign = figure_card(&mut c, other, its_root).await;
     for (view, code) in [
+        (&foreign["id"], "not_found"),
         (&note["id"], "bad_request"),
         (&deleted["id"], "not_found"),
         (&json!(999), "not_found"),
@@ -58,7 +67,19 @@ async fn only_a_figure_of_the_workspace_can_be_asked_about() {
 
 #[tokio::test]
 async fn a_figure_deleted_while_the_question_runs_stays_deleted_and_as_it_was() {
-    let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='500'").await;
+    let dir = tempfile::tempdir().unwrap();
+    let real = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude/");
+    let btw = std::fs::read_to_string(format!("{real}aside_A.ndjson")).unwrap();
+    let answer = "```ui\nroot = Stat(\"Build time\", \"9 s\")\n```";
+    let as_text = serde_json::to_string(answer).unwrap();
+    let btw = btw.replace("Your first message was:", as_text.trim_matches('"'));
+    let own = dir.path().join("figure.ndjson");
+    std::fs::write(&own, btw).unwrap();
+    let extra = format!(
+        "FAKE_CLAUDE_ASIDE_FIXTURE='{}' FAKE_CLAUDE_DELAY_MS='500'",
+        own.display()
+    );
+    let env = Env::build(dir, &format!("{real}allow.ndjson"), &extra).await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let card = figure_card(&mut c, pid, root).await;
@@ -66,8 +87,16 @@ async fn a_figure_deleted_while_the_question_runs_stays_deleted_and_as_it_was() 
     let a = c.call("aside.ask", ask).await;
     assert_eq!(a["status"], "streaming");
     c.call("view.delete", json!({"view_id": card["id"]})).await;
-    let done = c.aside_done(a["id"].as_i64().unwrap()).await;
-    assert_eq!(done["status"], "done", "{done}");
+    c.events.clear();
+    let done = loop {
+        match c.wait_event(|_| true).await {
+            Event::ViewUpdated { view } => panic!("{view:?}"),
+            Event::AsideUpdated { aside } if aside.status != NodeStatus::Streaming => break aside,
+            _ => {}
+        }
+    };
+    assert_eq!(done.status, NodeStatus::Done);
+    assert!(done.content.text.contains(answer), "{done:?}");
     let views = c.call("view.list", json!({"project_id": pid})).await;
     assert_eq!(views, json!([]));
     let told_again = |e: &&Event| matches!(e, Event::ViewUpdated { .. });
@@ -77,14 +106,18 @@ async fn a_figure_deleted_while_the_question_runs_stays_deleted_and_as_it_was() 
 }
 
 #[tokio::test]
-async fn a_branch_that_asks_again_takes_the_figure_with_it() {
+async fn a_branch_that_asks_again_takes_the_whole_figure_as_it_is_now() {
     let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_DELAY_MS='500'").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let reply = c.turn(root, "hi").await;
-    let card = figure_card(&mut c, pid, reply).await;
+    let mut card = figure_card(&mut c, pid, reply).await;
     let ask = json!({"node_id": reply, "prompt": "make it blue", "view_id": card["id"]});
     let a = c.call("aside.ask", ask).await;
+    let longest = format!("{}LAST", "x".repeat(256 * 1024 - 4));
+    card["item"]["text"] = json!(longest);
+    let edit = json!({"view_id": card["id"], "item": card["item"]});
+    c.call("view.update", edit).await;
     c.call("aside.cancel", json!({"aside_id": a["id"]})).await;
     c.aside_done(a["id"].as_i64().unwrap()).await;
     let branched = c.call("aside.branch", json!({"aside_id": a["id"]})).await;
@@ -92,8 +125,49 @@ async fn a_branch_that_asks_again_takes_the_figure_with_it() {
     let nodes = c.nodes(pid).await;
     let asked = nodes.iter().find(|n| n.id == asked).unwrap();
     assert_eq!(asked.content.text, "make it blue");
-    let names: Vec<_> = (asked.content.attachments.iter())
-        .map(|a| a.name.as_str())
-        .collect();
-    assert_eq!(names, ["The figure"]);
+    let asked_with = asked.content.attachments.clone();
+    assert_eq!(asked_with.len(), 1);
+    let id = asked_with[0].id;
+    let note = c.call("attachment.get", json!({"id": id})).await;
+    let note = note["data"].as_str().unwrap();
+    assert!(note.contains("LAST\n```\n["), "the fence is closed");
+    assert!(note.ends_with("Otherwise answer in words.]"));
+}
+
+#[tokio::test]
+async fn a_retry_in_the_branch_of_an_answered_question_still_knows_the_figure() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let card = figure_card(&mut c, pid, reply).await;
+    let ask = json!({"node_id": reply, "prompt": "make it blue", "view_id": card["id"]});
+    let a = c.call("aside.ask", ask).await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    let branched = c.call("aside.branch", json!({"aside_id": a["id"]})).await;
+    let again = json!({"node_id": branched["branch_node_id"]});
+    let again = c.call("turn.resend", again).await;
+    let again = again["assistant_node"]["id"].as_i64().unwrap();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == again))
+        .await;
+    let sent = last_stdin(&env);
+    let figure = serde_json::to_string(FIGURE).unwrap();
+    assert!(sent.contains(figure.trim_matches('"')), "{sent}");
+    assert!(sent.contains("the whole figure"), "{sent}");
+}
+
+#[tokio::test]
+async fn backticks_in_a_figure_do_not_end_its_block() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    let text = "a ``` b ```` c";
+    let card = card_of(&mut c, pid, reply, text).await;
+    let ask = json!({"node_id": reply, "prompt": "q", "view_id": card["id"]});
+    let a = c.call("aside.ask", ask).await;
+    c.aside_done(a["id"].as_i64().unwrap()).await;
+    let block = format!("`````ui\n{text}\n`````\n").replace('\n', "\\n");
+    let sent = last_stdin(&env);
+    assert!(sent.contains(&block), "{sent}");
 }

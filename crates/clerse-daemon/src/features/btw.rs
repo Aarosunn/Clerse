@@ -2,8 +2,7 @@
 //! finished one. It lives in the `asides` table and takes no turn slot.
 
 use crate::App;
-use crate::data::store::{AskedFigure, NewAttachment, NewBranch, Step, now_ms};
-use crate::drivers::claude::truncate;
+use crate::data::store::{NewAttachment, NewBranch, Step, now_ms, without_words};
 use crate::drivers::event::{DriverEvent, End, ToolEnd, ToolStart, TurnEnd};
 use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
@@ -12,15 +11,17 @@ use crate::execution::history::{Replay, Retry};
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::attachments::{MAX_TEXT_BYTES, new_attachment};
+use crate::features::attachments::new_attachment;
 use crate::features::{accounts, agent_tools, folder, mode, usage};
+use crate::in_time::InOrder;
 use clerse_protocol::{
     AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
     Event, FIRST_ACCOUNT, NodeContent, NodeId, NodeStatus, ProjectId, Role, RpcError, ToolCall,
     TurnOptions, TurnUsage, ViewId, ViewKind,
 };
+use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -41,7 +42,7 @@ pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
 pub(crate) const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
 
-fn asked_figure(app: &App, project: ProjectId, view_id: ViewId) -> Result<AskedFigure, RpcError> {
+fn of_the_figure(app: &App, project: ProjectId, view_id: ViewId) -> Result<String, RpcError> {
     let view = app.store.get_view(view_id).map_err(internal)?;
     let view = view
         .filter(|v| v.project_id == project)
@@ -51,13 +52,12 @@ fn asked_figure(app: &App, project: ProjectId, view_id: ViewId) -> Result<AskedF
     };
     let inside = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(3.max(inside + 1));
-    let told = format!(
+    Ok(format!(
         "[The question is about one figure of this chat, which the user has on a card. Its source \
          now:]\n{fence}ui\n{text}\n{fence}\n[If the user asks for a change to it, answer with one \
          `ui` block that holds the whole figure with the change, and at most one sentence beside \
          it. Otherwise answer in words.]"
-    );
-    Ok(AskedFigure { view_id, told })
+    ))
 }
 
 pub(crate) fn ask(
@@ -88,10 +88,10 @@ pub(crate) fn ask(
     check_driver(cli.driver)?;
     let own_settings = folder::for_side_run(app, &project, cli.driver)?;
     let figure = view_id
-        .map(|v| asked_figure(app, project.id, v))
+        .map(|v| of_the_figure(app, project.id, v))
         .transpose()?;
     let mut ask_prompt = match &figure {
-        Some(AskedFigure { told, .. }) => format!("{FRAMING}\n\n{told}\n\n{prompt}"),
+        Some(figure) => format!("{FRAMING}\n\n{figure}\n\n{prompt}"),
         None => format!("{FRAMING}\n\n{prompt}"),
     };
     if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
@@ -126,7 +126,7 @@ pub(crate) fn ask(
             Some(node.id),
             under,
             &prompt,
-            figure.as_ref(),
+            view_id,
         )
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
@@ -266,6 +266,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         NodeStatus::Done => app.store.aside_session(id).map_err(internal)?,
         _ => None,
     };
+    let figure = figure_note(app, &a)?;
     let user = match session {
         Some(sid) => {
             let (title, about) = (
@@ -295,7 +296,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 ..a.content.clone()
             };
             let (user, reply) = (app.store)
-                .insert_aside_branch(&a, chain[fork].id, message, reply, sid, kept)
+                .insert_aside_branch(&a, chain[fork].id, (message, &figure), reply, sid, kept)
                 .map_err(internal)?;
             app.emit(a.project_id, Event::NodeCreated { node: user.clone() });
             mode::announce(app, &user, kept);
@@ -303,7 +304,6 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
             user
         }
         None => {
-            let told = app.store.aside_told(id).map_err(internal)?;
             let branch = NewBranch {
                 mode: kept,
                 aside: Some(id),
@@ -313,7 +313,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 chain[fork].id,
                 a.question.clone(),
                 options,
-                told.map(about_the_figure).into_iter().collect(),
+                figure,
                 branch,
             )?
             .user_node
@@ -327,14 +327,20 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-fn about_the_figure(told: String) -> NewAttachment {
-    let note = AttachmentInput {
+fn figure_note(app: &App, a: &Aside) -> Result<Vec<NewAttachment>, RpcError> {
+    let figure = match a.view_id.map(|v| of_the_figure(app, a.project_id, v)) {
+        Some(Err(e)) if matches!(e.code, ErrorCode::NotFound | ErrorCode::BadRequest) => None,
+        figure => figure.transpose()?,
+    };
+    let note = |data| AttachmentInput {
         kind: AttachmentKind::Note,
         name: "The figure".into(),
         media_type: None,
-        data: truncate(told, MAX_TEXT_BYTES as usize),
+        data,
     };
-    new_attachment(note, None)
+    Ok((figure.map(|f| new_attachment(note(f), None)))
+        .into_iter()
+        .collect())
 }
 
 pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
@@ -734,7 +740,7 @@ struct Run {
 impl Drop for Run {
     fn drop(&mut self) {
         if self.aside.status == NodeStatus::Streaming {
-            save_running(&self.app, &self.aside);
+            save_running(&self.app, &mut self.aside);
         }
     }
 }
@@ -746,12 +752,29 @@ struct BtwSink<'a> {
 }
 
 impl BtwSink<'_> {
-    fn save(&self) {
+    fn save(&mut self) {
         save_running(self.app, self.aside);
     }
 }
 
-fn save_running(app: &App, a: &Aside) {
+type Telling<'a> = InOrder<MutexGuard<'a, HashSet<AsideId>>>;
+
+/// While this is held the chat of `a` cannot be wiped. If it is already, `a` loses its words.
+fn telling<'a>(app: &'a App, a: &mut Aside) -> Telling<'a> {
+    let wiped = app.store.wiped_asides();
+    if wiped.contains(&a.id) {
+        a.question.clear();
+        a.content = without_words(&a.content);
+    }
+    wiped
+}
+
+fn save_running(app: &App, a: &mut Aside) {
+    let _telling = telling(app, a);
+    save(app, a);
+}
+
+fn save(app: &App, a: &Aside) {
     if let Err(e) = app.store.save_aside(a) {
         eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
     }
@@ -781,6 +804,10 @@ impl AsideSink for BtwSink<'_> {
     }
 
     fn on_text(&mut self, text: String) {
+        let wiped = telling(self.app, self.aside);
+        if wiped.contains(&self.aside.id) {
+            return;
+        }
         let whole = &mut self.aside.content.text;
         let offset = u32::try_from(whole.len()).ok();
         whole.push_str(&text);
@@ -894,18 +921,15 @@ impl Run {
         if a.status == NodeStatus::Error {
             a.content.error = Some(error.unwrap_or_else(|| "side question failed".into()));
         }
+        let _telling = telling(&self.app, a);
         if let Err(e) = self.app.store.save_aside(a) {
             eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
             a.status = NodeStatus::Error;
             a.content.end = Some(EndReason::NotSaved);
             a.content.error = Some(self.app.store.why_unsaved(&e));
-            save_running(&self.app, a);
+            save(&self.app, a);
         }
         self.app.store.to_disk().notify_one();
-        let stored = self.app.store.get_aside(a.id).ok().flatten();
-        if let Some(erased) = stored.filter(|s| s.question.is_empty()) {
-            *a = erased;
-        }
         self.app
             .emit(a.project_id, Event::AsideUpdated { aside: a.clone() });
     }
@@ -958,16 +982,34 @@ mod tests {
         let aside = app.store.insert_aside(p, Some(head), None, "why?").unwrap();
         let mut run = run_of(&app, aside);
         app.store.soft_delete_node(head).unwrap();
-        assert!(app.store.erase_chat(head).unwrap());
         let mut events = app.events.subscribe();
+        let say = |run: &mut Run, text: &str| {
+            BtwSink {
+                app: &app,
+                aside: &mut run.aside,
+                forked: None,
+            }
+            .on_text(text.into());
+        };
+        say(&mut run, "the ");
+        let (_, told) = events.try_recv().unwrap();
+        assert!(matches!(&*told, Event::AsideDelta { text, .. } if text == "the "));
+        assert!(app.store.erase_chat(head).unwrap());
+        say(&mut run, "answer");
+        assert!(events.try_recv().is_err());
+        let read = || app.store.get_aside(run.aside.id).unwrap().unwrap();
+        assert_eq!((&*read().question, &*read().content.text), ("", ""));
         run.aside.content.text = "the answer".into();
-        run.finish(EndReason::Completed, None);
+        run.finish(EndReason::CliError, Some("could not say the answer".into()));
         let (_, told) = events.try_recv().unwrap();
         let Event::AsideUpdated { aside } = &*told else {
             panic!("{told:?}")
         };
         assert_eq!((&*aside.question, &*aside.content.text), ("", ""));
-        assert_eq!(aside.status, NodeStatus::Done);
+        assert_eq!(
+            (aside.status, &aside.content.error),
+            (NodeStatus::Error, &None)
+        );
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 use super::{
-    DbResult, Store, account_of, enum_str, insert_node_on, mark_head_on, now_ms, save_node_on,
-    to_json,
+    DbResult, NewAttachment, Store, account_of, attachments, enum_str, insert_node_on,
+    mark_head_on, now_ms, save_node_on, to_json,
 };
 use clerse_protocol::{
     AccountId, Aside, AsideId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
@@ -15,11 +15,6 @@ const NOT_ERASED: &str = "question <> ''";
 const DENY_NOTE_OWED: &str = "aside_id IN (
     SELECT a.id FROM asides a WHERE a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1))
     AND NOT EXISTS (SELECT 1 FROM nodes t WHERE t.id = taken_by AND t.deleted_at IS NULL)";
-
-pub(crate) struct AskedFigure {
-    pub view_id: ViewId,
-    pub told: String,
-}
 
 impl Store {
     pub(crate) fn record_internal_aside_cost(
@@ -58,7 +53,7 @@ impl Store {
         node_id: Option<NodeId>,
         fork_node_id: Option<NodeId>,
         question: &str,
-        figure: Option<&AskedFigure>,
+        view_id: Option<ViewId>,
     ) -> DbResult<Aside> {
         let now = now_ms();
         let content = NodeContent::default();
@@ -69,8 +64,8 @@ impl Store {
             (None, None) => FIRST_ACCOUNT,
         };
         db.execute(
-            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id, view_id, told)
-             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
+            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id, view_id)
+             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6, ?7, ?8)",
             params![
                 project_id,
                 node_id,
@@ -79,8 +74,7 @@ impl Store {
                 to_json(&content),
                 now,
                 account_id,
-                figure.map(|f| f.view_id),
-                figure.map(|f| &f.told),
+                view_id,
             ],
         )?;
         Ok(Aside {
@@ -93,7 +87,7 @@ impl Store {
             content,
             created_at: now,
             branch_node_id: None,
-            view_id: figure.map(|f| f.view_id),
+            view_id,
         })
     }
 
@@ -108,13 +102,14 @@ impl Store {
         &self,
         a: &Aside,
         parent: NodeId,
-        message: NodeContent,
+        (mut message, attachments): (NodeContent, &[NewAttachment]),
         reply: NodeContent,
         session: String,
         mode: PermissionMode,
     ) -> DbResult<(Node, Node)> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        message.attachments = attachments::insert_on(&tx, a.project_id, attachments)?;
         let insert = |parent, role, content| {
             let done = NodeStatus::Done;
             let account = Some(a.account_id);
@@ -144,7 +139,7 @@ impl Store {
 
     pub(crate) fn set_aside_session(&self, id: AsideId, sid: &str) -> DbResult<()> {
         self.db().execute(
-            "UPDATE asides SET claude_session_id = ?2 WHERE id = ?1 AND question <> ''",
+            &format!("UPDATE asides SET claude_session_id = ?2 WHERE id = ?1 AND {NOT_ERASED}"),
             params![id, sid],
         )?;
         Ok(())
@@ -190,12 +185,6 @@ impl Store {
             .flatten())
     }
 
-    pub(crate) fn aside_told(&self, id: AsideId) -> DbResult<Option<String>> {
-        let told = "SELECT told FROM asides WHERE id = ?1";
-        let db = self.db();
-        Ok(db.query_row(told, [id], |r| r.get(0)).optional()?.flatten())
-    }
-
     pub(crate) fn aside_fork(&self, id: AsideId) -> DbResult<Option<NodeId>> {
         Ok(self
             .db()
@@ -232,6 +221,9 @@ impl Store {
     }
 
     fn overlay_aside(&self, mut a: Aside) -> Aside {
+        if a.question.is_empty() {
+            return a;
+        }
         if let Some(late) = self.late().asides.get(&a.id) {
             a.status = late.status;
             a.content.clone_from(&late.content);
@@ -319,7 +311,7 @@ pub(super) fn aside_from_row(r: &Row) -> DbResult<Aside> {
     })
 }
 
-pub(super) fn without_words(content: &NodeContent) -> NodeContent {
+pub(crate) fn without_words(content: &NodeContent) -> NodeContent {
     NodeContent {
         context_tokens: content.context_tokens,
         cost_usd: content.cost_usd,
