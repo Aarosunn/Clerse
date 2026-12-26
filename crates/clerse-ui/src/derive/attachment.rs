@@ -327,6 +327,49 @@ mod tests {
     }
 
     #[test]
+    fn only_lines_whose_place_in_the_file_is_known_have_a_number() {
+        let edit = |input: Value, hunks| ToolCall {
+            name: "Edit".into(),
+            kind: ToolKind::Edit,
+            input,
+            files: vec![clerse_protocol::FilePatch {
+                path: "/w/a.rs".into(),
+                hunks,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let replaced = serde_json::json!({"old_string": "a", "new_string": "b\nc"});
+        let cell = serde_json::json!({"notebook_path": "/w/a.ipynb", "new_source": "b"});
+        let whole = serde_json::json!({"file_path": "/w/a.rs", "content": "a\nb"});
+        let hunk = clerse_protocol::PatchHunk {
+            old_start: 1,
+            new_start: 1,
+            lines: vec!["-a".into(), "+b".into()],
+        };
+        let numbers = |edits: &[&ToolCall]| -> Vec<Option<u32>> {
+            let Body::Unified { rows, .. } = attachment_window(0, edits, None, ZERO).body else {
+                panic!("a diff")
+            };
+            rows.iter().map(|r| r.number.into()).collect()
+        };
+        let known = edit(replaced.clone(), vec![hunk]);
+        let unknown = edit(replaced, vec![]);
+        assert_eq!(numbers(&[&known]), [Some(1), Some(1)]);
+        assert_eq!(numbers(&[&unknown]), [None; 3]);
+        assert_eq!(
+            numbers(&[&known, &unknown]),
+            [Some(1), Some(1), None, None, None]
+        );
+        assert_eq!(numbers(&[&edit(cell, vec![])]), [None]);
+        assert_eq!(
+            numbers(&[&edit(whole, vec![])]),
+            [Some(1), Some(2)],
+            "the text of a whole file starts at its first line"
+        );
+    }
+
+    #[test]
     fn a_long_read_cut_by_the_daemon_keeps_its_line_numbers() {
         let cut = format!(
             "     7\tfn a() {{\n     8\t\n     9\t}}\n{}",
