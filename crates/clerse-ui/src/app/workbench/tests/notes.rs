@@ -417,6 +417,328 @@ fn words_typed_before_another_windows_text_is_shown_keep_that_text_too(cx: &mut 
     );
 }
 
+const NOTE: &str = "win-1152921504606846979";
+const TURN: &str = "win-edit-frame-1152921504606846979";
+
+fn note_with<'a>(
+    text: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    view_answer(&wb, cx, a_view(3, note_item(text)));
+    let id = crate::viewer::view_win(3);
+    assert_eq!(NOTE, format!("win-{id}"));
+    super::windows::stand_free(&wb, cx, id, 1100., 124.);
+    let r = rect_of(&wb, cx, id);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera_auto = false;
+        t.frozen_ms = Some(1000.);
+        t.camera.zoom = 1.;
+        t.camera.pan = point(500. - r.x, 300. - r.y);
+    });
+    cx.update(|w, _| w.activate_window());
+    draw(cx);
+    sent(&wb, cx);
+    (wb, cx)
+}
+
+struct Letter {
+    at: Point<Pixels>,
+    size: f32,
+}
+
+fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
+    use clerse_theme::tokens::{mono_font, ui_font};
+    draw(cx);
+    let mut body = cx.debug_bounds(NOTE).expect("the note is drawn");
+    let head = px(clerse_theme::tokens::VIEW_CARD_TAB_H);
+    body.origin.y += head;
+    body.size.height -= head;
+    let (scale, known) = cx.update(|w, _| {
+        let mut known = vec![];
+        for family in [ui_font(), mono_font()] {
+            for weight in [400., 500., 600.] {
+                let run = gpui::TextRun {
+                    len: letter.len_utf8(),
+                    font: gpui::Font {
+                        weight: gpui::FontWeight(weight),
+                        ..gpui::font(family.clone())
+                    },
+                    color: gpui::Hsla::default(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let text = gpui::SharedString::from(letter.to_string());
+                let system = w.text_system();
+                let shaped = system.shape_text(text, px(14.), &[run], None, None);
+                let run = &shaped.unwrap()[0].unwrapped_layout.runs[0];
+                known.push((run.font_id, run.glyphs[0].id));
+            }
+        }
+        (w.scale_factor(), known)
+    });
+    let mut found: Vec<_> = (cx.glyphs().iter())
+        .filter(|g| known.contains(&g.glyph))
+        .map(|g| Letter {
+            at: g.at.map(|v| px(v / scale)),
+            size: g.size / scale,
+        })
+        .filter(|l| body.contains(&l.at))
+        .collect();
+    found.sort_by_key(|l| (l.at.y, l.at.x));
+    found
+}
+
+fn shows_marks(cx: &mut VisualTestContext) -> bool {
+    !letters(cx, '*').is_empty()
+}
+
+fn inside_the_word(cx: &mut VisualTestContext, first_letter: char) -> Point<Pixels> {
+    let l = &letters(cx, first_letter)[0];
+    l.at + point(px(l.size * 0.75), px(-4.))
+}
+
+fn double_click_in(cx: &mut VisualTestContext, first_letter: char) {
+    let at = inside_the_word(cx, first_letter);
+    double_click(cx, at);
+}
+
+#[gpui::test]
+fn a_note_shows_its_markdown_rendered(cx: &mut TestAppContext) {
+    let (_wb, cx) = note_with("a **Quick** word", cx);
+    assert_eq!(letters(cx, 'Q').len(), 1);
+    assert!(!shows_marks(cx));
+}
+
+#[gpui::test]
+fn a_rendered_note_has_the_sizes_of_its_design_and_keeps_its_line_breaks(cx: &mut TestAppContext) {
+    let (_wb, cx) = note_with("# Heading\n\n## Judge\n\n### Kind\n\nQuiet\nQuiet", cx);
+    let sizes = ['H', 'J', 'K', 'Q'].map(|c| letters(cx, c)[0].size.round());
+    assert_eq!(sizes, [19., 16., 14., 14.]);
+    let quiet = letters(cx, 'Q');
+    let line = f32::from(quiet[1].at.y - quiet[0].at.y);
+    assert!((line - 22.4).abs() < 0.6, "{line}");
+}
+
+#[gpui::test]
+fn a_double_click_edits_a_note_at_that_place_and_its_line_stays(cx: &mut TestAppContext) {
+    let long = |of: &str| format!("Some {of} words\n\n").repeat(30);
+    let table = [
+        ("a **Quick** word".to_string(), 0.),
+        ("one\n\ntwo\n\nthree\n\na **Quick** word\n\nlast".into(), 0.),
+        (
+            "- a\n- b\n- c\n- d\n- e\n- f\n- g **Quick** word".into(),
+            0.,
+        ),
+        ("`code` and `more` then **Quick** word".into(), 0.),
+        ("one\ntwo\n\n> three\n> **Quick** word".into(), 0.),
+        ("| A | B |\n|---|---|\n| x | **Quick** word |".into(), 0.),
+        (
+            format!("{}a **Quick** word\n\n{}", long("first"), long("last")),
+            -800.,
+        ),
+    ];
+    for (text, wheel) in table {
+        let (wb, cx) = note_with(&text, cx);
+        let middle = cx.debug_bounds(NOTE).unwrap().center();
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: middle,
+            delta: ScrollDelta::Pixels(point(px(0.), px(wheel))),
+            ..Default::default()
+        });
+        assert!(!shows_marks(cx), "{text}: rendered at first");
+        let at = inside_the_word(cx, 'Q');
+        click(cx, at);
+        assert!(!shows_marks(cx), "{text}: one click does not edit");
+        let before = letters(cx, 'Q')[0].at.y;
+        double_click_in(cx, 'Q');
+        assert!(shows_marks(cx), "{text}: edited");
+        let moved = f32::from(letters(cx, 'Q')[0].at.y - before);
+        assert!(moved.abs() < 1., "{text}: moved by {moved}");
+
+        cx.simulate_input("Z");
+        let typed = note_shows(&wb, cx);
+        assert_eq!(typed.replace('Z', ""), text);
+        assert!(typed.contains("QZuick"), "{typed}");
+    }
+}
+
+#[gpui::test]
+fn escape_and_the_eye_show_a_note_rendered_and_the_pen_edits_it(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("a **Quick** word", cx);
+    assert!(!shows_marks(cx));
+    double_click_in(cx, 'Q');
+    cx.simulate_input("Z");
+    cx.simulate_keystrokes("escape");
+    assert!(!shows_marks(cx));
+    assert_eq!(letters(cx, 'Z').len(), 1, "what was typed is rendered");
+    let saved = |cx: &mut VisualTestContext| {
+        let mut saved = saved_text(&sent(&wb, cx));
+        saved.pop().and_then(|(text, _)| text)
+    };
+    assert_eq!(saved(cx).as_deref(), Some("a **QZuick** word"));
+
+    click_on(cx, TURN);
+    assert!(shows_marks(cx));
+    assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
+    cx.simulate_input("Y");
+    click_on(cx, TURN);
+    assert!(!shows_marks(cx));
+    assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
+    let text = saved(cx).expect("saved on leaving");
+    assert_eq!(text.replace('Y', ""), "a **QZuick** word");
+}
+
+#[gpui::test]
+fn a_line_stays_when_a_note_is_shown_rendered_again(cx: &mut TestAppContext) {
+    let some = "Some words\n\n".repeat(40);
+    let text = format!("**Top**\n\n{some}a **Quick** word\n\n{some}");
+    let (_wb, cx) = note_with(&text, cx);
+    assert!(!shows_marks(cx));
+    let middle = cx.debug_bounds(NOTE).unwrap().center();
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: middle,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-1050.))),
+        ..Default::default()
+    });
+    double_click_in(cx, 'Q');
+    cx.simulate_keystrokes("right");
+    let before = letters(cx, 'Q')[0].at.y;
+    cx.simulate_keystrokes("escape");
+    assert!(!shows_marks(cx));
+    let moved = f32::from(letters(cx, 'Q')[0].at.y - before);
+    assert!(moved.abs() < 1., "moved by {moved}");
+}
+
+#[gpui::test]
+fn a_rendered_note_shows_what_another_window_wrote(cx: &mut TestAppContext) {
+    for had in ["a **Quick** word", ""] {
+        let (wb, cx) = note_with(had, cx);
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| told(l, "**Zebra**"));
+        });
+        cx.run_until_parked();
+        assert_eq!((letters(cx, 'Q').len(), letters(cx, 'Z').len()), (0, 1));
+        assert!(!shows_marks(cx), "{had:?}");
+    }
+}
+
+#[gpui::test]
+fn an_empty_note_that_is_left_still_says_write_a_note(cx: &mut TestAppContext) {
+    let (_wb, cx) = note_with("", cx);
+    let hint = |cx: &mut VisualTestContext| letters(cx, 'W').len();
+    assert_eq!(hint(cx), 1);
+    click_on(cx, TURN);
+    assert_eq!(hint(cx), 1);
+    double_click_in(cx, 'W');
+    cx.simulate_input("**Zebra**");
+    cx.simulate_keystrokes("escape");
+    assert_eq!((hint(cx), letters(cx, 'Z').len()), (0, 1));
+    assert!(!shows_marks(cx));
+}
+
+#[gpui::test]
+fn a_double_click_on_a_link_in_a_note_does_not_edit(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("see [**Quick**](https://a.b) there", cx);
+    double_click_in(cx, 'Q');
+    assert!(!shows_marks(cx));
+    assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
+}
+
+#[gpui::test]
+fn escape_shows_a_note_rendered_and_leaves_what_else_is_open(cx: &mut TestAppContext) {
+    let side_question = |cx: &mut TestAppContext| {
+        let (wb, cx) = note_with("a **Quick** word", cx);
+        wb.update_in(cx, |t, w, cx| t.open_btw_on(1, w, cx));
+        let open = |t: &Workbench| t.btw.panel.is_some();
+        escape_in_the_note(&wb, cx, open);
+    };
+    let words_for_a_request = |cx: &mut TestAppContext| {
+        let (wb, cx) = note_with("a **Quick** word", cx);
+        incoming(&wb, cx, request("r1", 1));
+        wb.update_in(cx, |t, w, cx| t.start_perm_reply(Some(1), w, cx));
+        let open = |t: &Workbench| t.perm_reply.is_some();
+        escape_in_the_note(&wb, cx, open);
+    };
+    side_question(cx);
+    words_for_a_request(cx);
+}
+
+fn escape_in_the_note(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    open: fn(&Workbench) -> bool,
+) {
+    cx.run_until_parked();
+    double_click_in(cx, 'Q');
+    assert!(shows_marks(cx));
+    assert!(wb.read_with(cx, |t, _| open(t)), "open beside the note");
+    cx.simulate_keystrokes("escape");
+    assert!(!shows_marks(cx), "one Esc shows the note rendered");
+    assert!(wb.read_with(cx, |t, _| open(t)), "it was not meant");
+    cx.simulate_keystrokes("escape");
+    assert!(!wb.read_with(cx, |t, _| open(t)), "the next Esc closes it");
+}
+
+#[gpui::test]
+fn a_note_that_renders_to_nothing_shows_its_text(cx: &mut TestAppContext) {
+    let texts = [
+        "[Quick]: https://a.b/spec",
+        "![](https://a.b/Quick.png)",
+        "\n[one]: https://a.b/1\r\n[Quick]: https://a.b/2\n",
+    ];
+    for text in texts {
+        let (wb, cx) = note_with(text, cx);
+        let drawn = ['Q', 'W'].map(|c| letters(cx, c).len());
+        assert_eq!(drawn, [1, 0], "{text}: its text and not the hint");
+        let before = letters(cx, 'Q')[0].at.y;
+        double_click_in(cx, 'Q');
+        let moved = f32::from(letters(cx, 'Q')[0].at.y - before);
+        assert!(moved.abs() < 1., "{text}: moved by {moved}");
+        cx.simulate_input("Z");
+        assert!(note_shows(&wb, cx).contains("QZuick"), "{text}");
+    }
+}
+
+fn another_window_writes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let mut view = l.model.views[0].clone();
+            view.item = note_item(text);
+            l.model.apply(Event::ViewUpdated { view });
+        });
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_note_emptied_by_another_window_is_edited_where_its_link_was(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("[Write a note](https://a.b)", cx);
+    another_window_writes(&wb, cx, "");
+    double_click_in(cx, 'W');
+    assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
+}
+
+#[gpui::test]
+fn the_editor_of_an_emptied_note_begins_where_the_page_does(cx: &mut TestAppContext) {
+    let long = "long/".repeat(80);
+    let (wb, cx) = note_with(&format!("[a](https://a.b/{long})\n\n**Quick**"), cx);
+    click_on(cx, TURN);
+    cx.simulate_keystrokes(&["down"; 20].join(" "));
+    cx.simulate_keystrokes("escape");
+    assert!(!shows_marks(cx));
+    another_window_writes(&wb, cx, "");
+    let page = letters(cx, 'W')[0].at.y;
+    click_on(cx, TURN);
+    assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
+    let moved = f32::from(letters(cx, 'W')[0].at.y - page);
+    assert!(moved.abs() < 1., "blank room of {moved} is left above");
+}
+
 #[gpui::test]
 fn ctrl_home_and_ctrl_end_go_to_the_ends_of_a_note(cx: &mut TestAppContext) {
     let (wb, cx) = focused_note(cx);
