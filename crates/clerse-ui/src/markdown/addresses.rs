@@ -42,10 +42,10 @@ pub(super) fn hide_address_marks(text: &str, written_len: usize, in_code: InCode
                 return is_hidden.then_some(own);
             };
             if is_last {
-                if around.closes(text, &run, block) {
+                if around.take_open_mark(text, &run, block) {
                     return None;
                 }
-                around.closes(text, &(own.end..run.end), block);
+                around.take_open_mark(text, &(own.end..run.end), block);
             }
             Some(own)
         },
@@ -87,7 +87,7 @@ fn add_marks_of_address(
         if before == Some('\\') {
             continue;
         }
-        let rest = text[next..].trim_start_matches(['.', ',', ':', ';', '!', '?', '\'']);
+        let rest = text[next..].trim_start_matches(is_punctuation_at_an_end);
         let is_last = rest.is_empty() || rest.starts_with(['*', '~']);
         let begins_a_part = match c {
             '_' => text[next..].starts_with(char::is_alphanumeric),
@@ -189,13 +189,13 @@ impl AroundAddresses {
         last.is_some_and(|code| code.contains(&byte))
     }
 
-    fn closes(&mut self, text: &str, mark: &Range<usize>, block: usize) -> bool {
+    fn take_open_mark(&mut self, text: &str, like: &Range<usize>, block: usize) -> bool {
         let opens = |open: &Range<usize>| {
-            text[open.clone()] == text[mark.clone()]
+            text[open.clone()] == text[like.clone()]
                 && !text[..open.start].ends_with(char::is_alphanumeric)
                 && !text[open.end..].starts_with(char::is_whitespace)
         };
-        let after = (self.unpaired_marks).partition_point(|t| t.at.start < mark.start);
+        let after = (self.unpaired_marks).partition_point(|t| t.at.start < like.start);
         let partner = (0..after)
             .rev()
             .take_while(|i| self.unpaired_marks[*i].block == block)
@@ -266,7 +266,7 @@ fn next_address_and_punctuation(text: &str) -> Option<Range<usize>> {
 }
 
 fn is_typographic(c: char) -> bool {
-    let is_dash_or_quote = matches!(c, '\u{ab}' | '\u{bb}' | '\u{2010}'..='\u{2027}');
+    let is_dash_or_quote = matches!(c, '\u{ab}' | '\u{bb}' | '\u{2014}'..='\u{2027}');
     let is_east_asian = matches!(c,
         '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}' | '\u{3014}'..='\u{301f}'
         | '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}'
@@ -275,7 +275,25 @@ fn is_typographic(c: char) -> bool {
 }
 
 fn without_punctuation(address: &str) -> &str {
-    address.trim_end_matches(|c| ".,:;!?'*~^\\([{".contains(c))
+    address.trim_end_matches(|c| is_punctuation_at_an_end(c) || "*~^\\([{".contains(c))
+}
+
+fn is_punctuation_at_an_end(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ',' | ':' | ';' | '!' | '?' | '\'' | '\u{2010}'..='\u{2013}'
+    )
+}
+
+pub(super) fn ends_in_address(text: &str) -> bool {
+    let mut rest = text.rsplit(char::is_whitespace).next().unwrap_or(text);
+    while let Some(found) = next_address_and_punctuation(rest) {
+        rest = &rest[found.end..];
+        if rest.is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) fn link_addresses(runs: &mut Vec<Inline>) {

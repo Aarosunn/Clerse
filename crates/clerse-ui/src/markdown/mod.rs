@@ -6,7 +6,9 @@ use std::ops::Range;
 pub use clerse_theme::components::{Align, Block, Blocks, Inline, ListItem, Place, Table};
 pub use places::{Places, texts};
 
-use addresses::{InCode, events_with_address_marks, hide_address_marks, link_addresses};
+use addresses::{
+    InCode, ends_in_address, events_with_address_marks, hide_address_marks, link_addresses,
+};
 
 mod addresses;
 mod containers;
@@ -594,7 +596,7 @@ fn close(text: &str) -> Closed {
     let para = without_open_link(para);
     let mut text = format!("{head}{para}");
     let hidden = hide_address_marks(&text, text.len(), InCode::Hide);
-    let (kept, closing) = close_inline(&hidden[head.len()..]);
+    let (kept, closing) = close_inline(&hidden[head.len()..], ends_in_address(&text));
     let written_len = head.len() + kept;
     text.truncate(written_len);
     text.push_str(&closing);
@@ -730,7 +732,7 @@ fn open_fence(line: &str) -> Option<(char, usize)> {
     (n >= 3 && !(c == '`' && t[n..].contains('`'))).then_some((c, n))
 }
 
-fn close_inline(p: &str) -> (usize, String) {
+fn close_inline(p: &str, ends_in_address: bool) -> (usize, String) {
     let cs: Vec<char> = p.chars().collect();
     let n = cs.len();
     let mut stack: Vec<(char, usize)> = vec![];
@@ -793,10 +795,14 @@ fn close_inline(p: &str) -> (usize, String) {
                     }
                 }
             }
+            let is_open = || match ends_in_address {
+                true => stack.iter().any(|s| s.0 == c),
+                false => stack.last().is_some_and(|s| s.0 == c),
+            };
             if !closed_any {
                 if can_open {
                     stack.extend(widths.iter().map(|w| (c, *w)));
-                } else if at_end && (!can_close || stack.iter().any(|s| s.0 == c)) {
+                } else if at_end && (!can_close || is_open()) {
                     cut = i;
                 }
             }
