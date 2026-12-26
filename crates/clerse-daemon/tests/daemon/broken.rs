@@ -4,7 +4,8 @@ use crate::codex_chats::{
 use crate::harness::*;
 use clerse_protocol::{EndReason, Event, Node, NodeContent, NodeStatus, ServerMsg};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_millis(300);
@@ -54,6 +55,17 @@ fn breaks(cli: Cli, cases: &[Vec<Case>]) {
             });
         }
     });
+}
+
+async fn unless_silent(read: impl Future<Output = ServerMsg>, fault: &Path) -> Option<ServerMsg> {
+    let mut read = pin!(read);
+    loop {
+        match tokio::time::timeout(PATIENCE, read.as_mut()).await {
+            Ok(msg) => return Some(msg),
+            Err(_) if fault.exists() => {}
+            Err(_) => return None,
+        }
+    }
 }
 
 impl Broken {
@@ -109,6 +121,7 @@ impl Broken {
         }
         let started = self.c.call("turn.send", send).await;
         let id = started["assistant_node"]["id"].as_i64().unwrap();
+        let fault = self.break_file();
         let mut stops = silent;
         loop {
             let event = match self.c.events.pop_front() {
@@ -116,15 +129,14 @@ impl Broken {
                 None => {
                     let read = self.c.read();
                     let read = if stops {
-                        tokio::time::timeout(PATIENCE, read).await
+                        unless_silent(read, &fault).await
                     } else {
-                        Ok(read.await)
+                        Some(read.await)
                     };
                     match read {
-                        Ok(ServerMsg::Event(msg)) => msg.event,
-                        Ok(ServerMsg::Response(r)) => panic!("{r:?}"),
-                        Err(_) if self.break_file().exists() => continue,
-                        Err(_) => {
+                        Some(ServerMsg::Event(msg)) => msg.event,
+                        Some(ServerMsg::Response(r)) => panic!("{r:?}"),
+                        None => {
                             stops = false;
                             self.c.call("turn.cancel", json!({ "node_id": id })).await;
                             continue;
