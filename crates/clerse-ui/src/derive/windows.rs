@@ -558,9 +558,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             || (model.first_mode(), Driver::Claude),
             |w| (model.permission_mode(w.head), model.driver_of(w.tip)),
         )),
-        unsent: daemon
-            .and_then(|w| model.message(w.tip))
-            .is_some_and(|n| n.status == NodeStatus::Draft),
+        unsent: (visible_nodes.last()).is_none_or(|n| n.status == NodeStatus::Draft),
         scroll_end: true,
         branch: Some(branch),
         pane: Some(kind),
