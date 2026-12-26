@@ -83,13 +83,13 @@ The layer: Arch package `vulkan-validation-layers` 1.4.370.0-1, sha256
 One step at a time, and after each one `journalctl -k -b` is searched for "forcewake", "GPU HANG" and "Fence expiration". Any hit
 ends it. All work is saved first.
 
-1. `perf.sh --cpu` has passed for exactly this binary (the guard compares its sha256). Done for b342dedbc, full LTO, sha256 of `clerse`
-   f145e6c79fb42dd7e064dedba9d8ee488e78e8ee7c3643b4dfcffd689785d8bd. **The first run, for the owner at the laptop:**
+1. `perf.sh --cpu` has passed for exactly this binary (the guard compares its sha256). Done on 26 Dec for ecf9e2eeb, full LTO, sha256
+   of `clerse` eba19096c1ea2d211d3f07e822f802e4715f628d7554f24b505166ff717d99ef. **The first run, for the owner at the laptop,** in
+   the worktree of this branch:
 
-       cd /home/aaron/Dev/Projects/Clerse/.runs/wt-gpui03 && PERF_BIN_DIR=/home/aaron/Dev/Projects/Clerse/.runs/target-gpui03-bins/b342dedbc/release dev/scripts/tools/perf.sh --gpu-i-am-here /tmp/first.json idle
+       PERF_BIN_DIR=../target-gpui03-bins/ecf9e2eeb/release dev/scripts/tools/perf.sh --gpu-i-am-here /tmp/first.json idle
 
-   The branch is newer than that build: by comments and texts, and by what came from `cruise` at 2923a3a0e, which is daemon code only
-   (the list of a folder's Claude Code session files). Nothing that draws differs. A newer binary needs a CPU pass of its own.
+   A newer binary needs a CPU pass of its own.
 2. The NVIDIA chip, as the desktop does not draw on it: `perf.sh --gpu-i-am-here <out> idle` with `CLERSE_GPU_CHECKS=<file>`, then the
    other scenarios one by one, drag and zoom last; then the same without checks.
 3. 0.2.2 the same way, as a control.
