@@ -1153,14 +1153,19 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
 }
 
 #[test]
-fn an_erase_finds_a_figure_whose_own_reply_was_purged_before() {
+fn a_purged_reply_leaves_its_figures_to_the_chats_they_are_linked_to() {
     let c = hidden_chat();
     let s = c.store();
     let node = |role| {
         let made = s.insert_node(c.project, None, role, NodeStatus::Done, Default::default());
         made.unwrap().id
     };
-    let [gone, other, _last] = [Role::Assistant, Role::User, Role::User].map(node);
+    let delete = |id: NodeId| {
+        s.db()
+            .execute("UPDATE nodes SET deleted_at = 1 WHERE id = ?1", [id])
+            .unwrap();
+    };
+    let [other, gone] = [Role::User, Role::Assistant].map(node);
     let figure = |linked| {
         let item = json!({"kind": "figure", "title": "f", "text": "new", "versions": ["old"],
             "node_id": gone});
@@ -1168,16 +1173,20 @@ fn an_erase_finds_a_figure_whose_own_reply_was_purged_before() {
         made.unwrap().id
     };
     let [here, there] = [figure(Some(c.last_reply)), figure(Some(other))];
-    s.db()
-        .execute("UPDATE nodes SET deleted_at = 1 WHERE id = ?1", [gone])
-        .unwrap();
+    let item = |id| s.get_view(id).unwrap().unwrap().item;
+    let changes = |id| s.view_changes().get(&id).copied();
+    delete(gone);
     s.purge_deleted(2).unwrap();
-    assert!(s.get_node(gone).unwrap().is_none());
+    assert_eq!([here, there].map(|id| item(id).node_id), [None, None]);
+    assert_eq!([here, there].map(changes), [Some(1), Some(1)]);
+
+    let stranger = node(Role::User);
+    assert_eq!(stranger, gone, "the id is used again");
+    delete(stranger);
+    assert!(s.erase_chat(stranger).unwrap());
+    assert_eq!([here, there].map(|id| item(id).versions.len()), [1, 1]);
     assert!(s.erase_chat(c.head).unwrap());
-    let versions = |id| s.get_view(id).unwrap().unwrap().item.versions;
-    assert_eq!(versions(here), Vec::<String>::new());
-    assert_eq!(versions(there), ["old"], "it stands in another chat");
-    assert_eq!(s.view_changes().get(&here), Some(&1));
+    assert_eq!([here, there].map(|id| item(id).versions.len()), [0, 1]);
 }
 
 #[test]
