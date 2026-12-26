@@ -2,6 +2,7 @@ use crate::state::IdMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use clerse_math::doc::as_typed;
 use clerse_protocol::{
     Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewItem, ViewKind, ViewState,
 };
@@ -153,7 +154,7 @@ fn first_line(s: &str, max: usize) -> String {
 }
 
 pub(crate) fn pinned_name(question: &str) -> String {
-    first_line(question, 40)
+    first_line(&as_typed(question), 40)
 }
 
 fn answer_blocks(text: &str, plain: bool, streaming: bool) -> Vec<Block> {
@@ -713,7 +714,10 @@ impl Workbench {
                             ui::text(14., TEXT)
                                 .font_weight(WEIGHT_SEMIBOLD)
                                 .whitespace_normal()
-                                .child(q.clone()),
+                                .child(match ui::FormulaText::of("btw-question", q) {
+                                    Some(formulas) => formulas.into_any_element(),
+                                    None => q.clone().into_any_element(),
+                                }),
                         )
                         .child(answer),
                 ));
@@ -742,7 +746,7 @@ fn history_el(
         .iter()
         .map(|r| ui::BtwRow {
             id: r.id,
-            question: r.question.clone().into(),
+            question: as_typed(&r.question).into_owned().into(),
             answer: answer_line(r).into(),
             full: if open == Some(r.id) {
                 answer_blocks(&r.answer, r.failed, !r.done)
