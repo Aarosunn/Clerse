@@ -1,7 +1,8 @@
 use super::describe::auto_chat_initial_title;
 use super::transcripts::{self, NoProjectDir};
+use crate::drivers::claude::session_row;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader};
@@ -76,13 +77,8 @@ impl SessionFiles {
         transcripts_dir: &Path,
         project_dir: &Path,
     ) -> io::Result<Vec<SessionFile>> {
-        let cwd = (project_dir.to_str())
-            .ok_or_else(|| io::Error::other("the project folder's name is not UTF-8"))?;
-        let key = transcripts::cwd_key(cwd);
-        let dir = match transcripts::validated_project_dir(transcripts_dir, &key) {
-            Ok(dir) => dir,
-            Err(NoProjectDir::RootMissing | NoProjectDir::ParentMissing) => return Ok(Vec::new()),
-            Err(NoProjectDir::Refused { why, .. }) => return Err(io::Error::other(why)),
+        let Some(dir) = sessions_dir(transcripts_dir, project_dir)? else {
+            return Ok(Vec::new());
         };
 
         let cache = self.projects.entry(dir.clone()).or_default();
@@ -105,6 +101,34 @@ impl SessionFiles {
         sessions.sort_by(|a, b| (b.last_used.cmp(&a.last_used)).then_with(|| a.id.cmp(&b.id)));
         Ok(sessions)
     }
+}
+
+fn sessions_dir(transcripts_dir: &Path, project_dir: &Path) -> io::Result<Option<PathBuf>> {
+    let cwd = (project_dir.to_str())
+        .ok_or_else(|| io::Error::other("the project folder's name is not UTF-8"))?;
+    let key = transcripts::cwd_key(cwd);
+    match transcripts::validated_project_dir(transcripts_dir, &key) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(NoProjectDir::RootMissing | NoProjectDir::ParentMissing) => Ok(None),
+        Err(NoProjectDir::Refused { why, .. }) => Err(io::Error::other(why)),
+    }
+}
+
+pub(super) fn open_session(
+    transcripts_dir: &Path,
+    project_dir: &Path,
+    id: &str,
+) -> io::Result<File> {
+    let not_found = |what| io::Error::new(io::ErrorKind::NotFound, what);
+    let id = transcripts::parse_canonical_uuid(id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not the id of a session"))?;
+    let dir = sessions_dir(transcripts_dir, project_dir)?
+        .ok_or_else(|| not_found("the project has no sessions"))?;
+    let path = dir.join(format!("{id}.jsonl"));
+    if !std::fs::symlink_metadata(&path)?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    open_regular(&path)
 }
 
 fn session_id(file_name: &OsStr) -> Option<String> {
@@ -161,8 +185,8 @@ fn parse_session(
 ) -> io::Result<Option<SessionFile>> {
     let mut rows = Rows::default();
     for line in reader.split(b'\n') {
-        if let Ok(row) = serde_json::from_slice(&line?) {
-            rows.add(&row);
+        if let Some(row) = session_row(&line?) {
+            rows.add(row);
         }
     }
     Ok(rows.finish(id, modified))
@@ -175,64 +199,46 @@ struct Rows {
     first_text: Option<String>,
     first_command: Option<String>,
     last_used: Option<i64>,
-    messages: u32,
-    in_reply: bool,
+    thread: Thread<()>,
     entrypoint: Option<String>,
 }
 
 impl Rows {
-    fn add(&mut self, row: &Value) {
-        let kind = row["type"].as_str();
-        if row["isSidechain"] == true || kind == Some("session-owner") {
+    fn add(&mut self, row: Value) {
+        if is_of_no_chat(&row) {
             return;
         }
         self.last_used = self.last_used.max(timestamp_ms(&row["timestamp"]));
         if self.entrypoint.is_none() {
             self.entrypoint = row["entrypoint"].as_str().map(str::to_owned);
         }
-        match kind {
+        match row["type"].as_str() {
             Some("custom-title") => replace(&mut self.custom_title, &row["customTitle"]),
             Some("ai-title") => replace(&mut self.ai_title, &row["aiTitle"]),
-            Some("user") if row["isMeta"] != true && row["isCompactSummary"] != true => {
-                self.add_typed(&row["message"]["content"]);
+            _ => {}
+        }
+        match typed_message(&row) {
+            Some(Typed::Text(text)) if self.first_text.is_none() => {
+                self.first_text = auto_chat_initial_title(&without_paste_tags(text));
             }
-            Some("attachment") if is_typed_into_reply(&row["attachment"]) => {
-                self.add_typed(&row["attachment"]["prompt"]);
-            }
-            Some("assistant") if !self.in_reply => {
-                self.messages += 1;
-                self.in_reply = true;
+            Some(Typed::Command(command)) if self.first_command.is_none() => {
+                self.first_command = auto_chat_initial_title(&without_paste_tags(&command));
             }
             _ => {}
         }
-    }
-
-    fn add_typed(&mut self, content: &Value) {
-        let Some(typed) = typed_message(content) else {
-            return;
-        };
-        self.messages += 1;
-        self.in_reply = false;
-        match typed {
-            Typed::Text(text) if self.first_text.is_none() => {
-                self.first_text = auto_chat_initial_title(&without_paste_tags(text));
-            }
-            Typed::Command(command) if self.first_command.is_none() => {
-                self.first_command = auto_chat_initial_title(&without_paste_tags(&command));
-            }
-            Typed::Text(_) | Typed::Command(_) | Typed::Attachment => {}
-        }
+        self.thread.add(row, |_| ());
     }
 
     fn finish(self, id: &str, modified: SystemTime) -> Option<SessionFile> {
-        (self.messages > 0).then(|| SessionFile {
+        let messages = u32::try_from(self.thread.into_chat().messages.len()).unwrap_or(u32::MAX);
+        (messages > 0).then(|| SessionFile {
             id: id.to_owned(),
             title: (self.custom_title)
                 .or(self.ai_title)
                 .or(self.first_text)
                 .or(self.first_command),
             last_used: self.last_used.unwrap_or_else(|| system_time_ms(modified)),
-            messages: self.messages,
+            messages,
             entrypoint: self.entrypoint,
         })
     }
@@ -244,33 +250,55 @@ fn replace(title: &mut Option<String>, new: &Value) {
     }
 }
 
-fn timestamp_ms(v: &Value) -> Option<i64> {
+pub(super) fn timestamp_ms(v: &Value) -> Option<i64> {
     let at: jiff::Timestamp = v.as_str()?.parse().ok()?;
     Some(at.as_millisecond())
+}
+
+pub(super) fn is_of_no_chat(row: &Value) -> bool {
+    row["isSidechain"] == true || row["type"] == "session-owner"
 }
 
 fn is_typed_into_reply(attachment: &Value) -> bool {
     attachment["type"] == "queued_command" && attachment["commandMode"] == "prompt"
 }
 
-enum Typed<'a> {
+pub(super) enum Typed<'a> {
     Text(&'a str),
     Command(String),
-    Attachment,
+    Attachment(&'a Value),
 }
 
-fn typed_message(content: &Value) -> Option<Typed<'_>> {
+fn typed_message(row: &Value) -> Option<Typed<'_>> {
+    let words_first = |part: &Typed| matches!(part, Typed::Attachment(_));
+    typed_parts(row).into_iter().min_by_key(words_first)
+}
+
+pub(super) fn typed_parts(row: &Value) -> Vec<Typed<'_>> {
+    let content = match row["type"].as_str() {
+        Some("user") if row["isMeta"] != true && row["isCompactSummary"] != true => {
+            &row["message"]["content"]
+        }
+        Some("attachment") if is_typed_into_reply(&row["attachment"]) => {
+            &row["attachment"]["prompt"]
+        }
+        _ => return vec![],
+    };
     if let Some(text) = content.as_str() {
-        return typed_text(text);
+        return typed_text(text).into_iter().collect();
     }
-    let blocks = content.as_array()?;
+    let blocks = content.as_array().map_or(&[][..], Vec::as_slice);
     if blocks.iter().any(|b| b["type"] == "tool_result") {
-        return None;
+        return vec![];
     }
-    (blocks.iter())
-        .filter_map(|b| b["text"].as_str())
-        .find_map(typed_text)
-        .or_else(|| (blocks.iter().any(|b| b["type"] != "text")).then_some(Typed::Attachment))
+    blocks.iter().filter_map(typed_block).collect()
+}
+
+fn typed_block(block: &Value) -> Option<Typed<'_>> {
+    match block["text"].as_str() {
+        Some(text) => typed_text(text),
+        None => (block["type"] != "text").then_some(Typed::Attachment(block)),
+    }
 }
 
 fn typed_text(text: &str) -> Option<Typed<'_>> {
@@ -298,7 +326,7 @@ fn leading_tag(text: &str) -> Option<&str> {
     Some(tag)
 }
 
-fn without_paste_tags(text: &str) -> String {
+pub(super) fn without_paste_tags(text: &str) -> String {
     let mut parts = text.split('<');
     let mut kept = parts.next().unwrap_or("").to_owned();
     for part in parts {
@@ -329,6 +357,220 @@ fn system_time_ms(t: SystemTime) -> i64 {
     match t.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
         Err(e) => -i64::try_from(e.duration().as_millis()).unwrap_or(i64::MAX),
+    }
+}
+
+enum Parent {
+    None,
+    RowBefore,
+    Row(String),
+}
+
+impl Parent {
+    fn of(row: &Value) -> Self {
+        let named = |key: &str| row[key].as_str().map(|uuid| Self::Row(uuid.to_owned()));
+        (named("parentUuid"))
+            .or_else(|| named("logicalParentUuid"))
+            .unwrap_or(match row.get("parentUuid") {
+                Some(_) => Self::None,
+                None => Self::RowBefore,
+            })
+    }
+}
+
+enum Says {
+    Nothing,
+    Person,
+    Reply {
+        message: Option<String>,
+        calls: Vec<String>,
+    },
+    Results {
+        calls: Vec<String>,
+    },
+}
+
+impl Says {
+    fn of(row: &Value) -> Self {
+        let content = &row["message"]["content"];
+        let ids = |kind: &str, key: &str| -> Vec<String> {
+            (content.as_array().into_iter().flatten())
+                .filter(|block| block["type"] == kind)
+                .filter_map(|block| block[key].as_str().map(str::to_owned))
+                .collect()
+        };
+        match row["type"].as_str() {
+            Some("assistant") => Self::Reply {
+                message: row["message"]["id"].as_str().map(str::to_owned),
+                calls: ids("tool_use", "id"),
+            },
+            Some("user" | "attachment") if !typed_parts(row).is_empty() => Self::Person,
+            Some("user") => match ids("tool_result", "tool_use_id") {
+                calls if calls.is_empty() => Self::Nothing,
+                calls => Self::Results { calls },
+            },
+            _ => Self::Nothing,
+        }
+    }
+}
+
+struct ThreadRow<T> {
+    parent: Parent,
+    says: Says,
+    kept: T,
+}
+
+pub(super) struct Thread<T> {
+    rows: Vec<ThreadRow<T>>,
+    places: HashMap<String, usize>,
+    gaps: Vec<usize>,
+}
+
+impl<T> Default for Thread<T> {
+    fn default() -> Self {
+        Self {
+            rows: vec![],
+            places: HashMap::new(),
+            gaps: vec![],
+        }
+    }
+}
+
+pub(super) struct Message<T> {
+    pub first: usize,
+    pub last: usize,
+    pub rows: Vec<T>,
+}
+
+pub(super) struct Chat<T> {
+    pub messages: Vec<Message<T>>,
+    pub places: HashMap<String, usize>,
+    pub gaps: Vec<usize>,
+}
+
+impl<T> Thread<T> {
+    pub(super) fn add(&mut self, row: Value, keep: impl FnOnce(Value) -> T) {
+        let says = Says::of(&row);
+        match row["uuid"].as_str() {
+            Some(uuid) if self.places.contains_key(uuid) => return,
+            Some(uuid) => {
+                self.places.insert(uuid.to_owned(), self.rows.len());
+            }
+            None if matches!(says, Says::Nothing) => return,
+            None => {}
+        }
+        self.rows.push(ThreadRow {
+            parent: Parent::of(&row),
+            says,
+            kept: keep(row),
+        });
+    }
+
+    pub(super) fn add_unreadable(&mut self) {
+        self.gaps.push(self.rows.len());
+    }
+
+    pub(super) fn into_chat(mut self) -> Chat<T> {
+        let mut in_chat = self.newest_line();
+        self.add_side_by_side(&mut in_chat);
+        self.places.retain(|_, at| in_chat[*at]);
+        let message_of = self.messages_of(&in_chat);
+        let mut messages: Vec<Message<T>> = vec![];
+        for (at, (row, message)) in self.rows.into_iter().zip(message_of).enumerate() {
+            let Some(message) = message else { continue };
+            if message == messages.len() {
+                messages.push(Message {
+                    first: at,
+                    last: at,
+                    rows: vec![],
+                });
+            }
+            messages[message].last = at;
+            messages[message].rows.push(row.kept);
+        }
+        Chat {
+            messages,
+            places: self.places,
+            gaps: self.gaps,
+        }
+    }
+
+    fn newest_line(&mut self) -> Vec<bool> {
+        let mut line = vec![false; self.rows.len()];
+        let mut next = (self.rows.iter()).rposition(|row| !matches!(row.says, Says::Nothing));
+        while let Some(at) = next {
+            line[at] = true;
+            next = match &self.rows[at].parent {
+                Parent::None => None,
+                Parent::RowBefore => at.checked_sub(1),
+                Parent::Row(uuid) => match self.places.get(uuid) {
+                    Some(parent) if *parent < at => Some(*parent),
+                    _ => {
+                        self.gaps.push(at);
+                        at.checked_sub(1)
+                    }
+                },
+            };
+        }
+        line
+    }
+
+    /// Of tools that ran side by side only one result is a parent: the other rows of the message and
+    /// their results hang beside the line (seen in files of CLI 2.1.358).
+    fn add_side_by_side(&self, in_chat: &mut [bool]) {
+        let mut on_line = HashSet::new();
+        for (row, _) in self.rows.iter().zip(&*in_chat).filter(|(_, is_in)| **is_in) {
+            if let Says::Reply { message, .. } = &row.says {
+                on_line.extend(message.as_deref());
+            }
+        }
+        let mut called = HashSet::new();
+        for (row, is_in) in self.rows.iter().zip(&mut *in_chat) {
+            if let Says::Reply { message, calls } = &row.says {
+                *is_in |= message.as_deref().is_some_and(|m| on_line.contains(m));
+                called.extend(calls.iter().filter(|_| *is_in));
+            }
+        }
+        for (row, is_in) in self.rows.iter().zip(in_chat) {
+            if let Says::Results { calls } = &row.says {
+                *is_in |= calls.iter().any(|call| called.contains(call));
+            }
+        }
+    }
+
+    fn messages_of(&mut self, in_chat: &[bool]) -> Vec<Option<usize>> {
+        let (mut count, mut open_reply) = (0, None);
+        let (mut by_message, mut by_call) = (HashMap::new(), HashMap::new());
+        let mut message_of = vec![None; self.rows.len()];
+        for (at, row) in self.rows.iter().enumerate().filter(|(at, _)| in_chat[*at]) {
+            message_of[at] = match &row.says {
+                Says::Nothing => None,
+                Says::Person => {
+                    open_reply = None;
+                    count += 1;
+                    Some(count - 1)
+                }
+                Says::Reply { message, calls } => {
+                    let begun = message.as_ref().and_then(|m| by_message.get(m).copied());
+                    let reply = begun.or(open_reply).unwrap_or_else(|| {
+                        open_reply = Some(count);
+                        count += 1;
+                        count - 1
+                    });
+                    by_message.extend(message.as_ref().map(|m| (m, reply)));
+                    by_call.extend(calls.iter().map(|call| (call, reply)));
+                    Some(reply)
+                }
+                Says::Results { calls } => {
+                    let reply = calls.iter().find_map(|call| by_call.get(call).copied());
+                    if reply.is_none() {
+                        self.gaps.push(at);
+                    }
+                    reply
+                }
+            };
+        }
+        message_of
     }
 }
 

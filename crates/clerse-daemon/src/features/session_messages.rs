@@ -1,3 +1,301 @@
+use super::session_files::{
+    Message, Thread, Typed, is_of_no_chat, open_session, timestamp_ms, typed_parts,
+    without_paste_tags,
+};
+use crate::drivers::claude::{CliEvent, kept_and_whole, session_events, session_row};
+use crate::execution::first_part::first_part;
+use clerse_protocol::{
+    AttachmentInput, AttachmentKind, IMAGE_TYPES, NodeContent, Thinking, ToolCall, ToolKind,
+    ToolOutput, TurnUsage,
+};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{self, BufRead, BufReader};
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SessionRead {
+    Messages(SessionMessages),
+    AfterNotInChat,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionMessages {
+    pub messages: Vec<SessionMessage>,
+    pub first_has_grown: bool,
+    pub something_missing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionMessage {
+    pub uuid: Option<String>,
+    pub at: Option<i64>,
+    pub said: SessionSaid,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SessionSaid {
+    Person {
+        text: String,
+        attachments: Vec<AttachmentInput>,
+    },
+    Reply(Box<SessionReply>),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SessionReply {
+    pub content: NodeContent,
+    pub whole_outputs: BTreeMap<String, ToolOutput>,
+}
+
+pub fn read_session_messages(
+    transcripts_dir: &Path,
+    project_dir: &Path,
+    id: &str,
+    after: Option<&str>,
+) -> io::Result<SessionRead> {
+    let file = open_session(transcripts_dir, project_dir, id)?;
+    let mut thread = Thread::default();
+    for line in BufReader::new(file).split(b'\n') {
+        let line = line?;
+        match session_row(&line) {
+            Some(row) if is_of_no_chat(&row) => {}
+            Some(row) => thread.add(row, KeptRow::of),
+            None if line.trim_ascii().is_empty() => {}
+            None => thread.add_unreadable(),
+        }
+    }
+
+    let mut chat = thread.into_chat();
+    let mut first_has_grown = false;
+    if let Some(after) = after {
+        let Some(known) = chat.places.get(after).copied() else {
+            return Ok(SessionRead::AfterNotInChat);
+        };
+        let old = (chat.messages.iter())
+            .take_while(|m| m.last <= known)
+            .count();
+        chat.messages.drain(..old);
+        chat.gaps.retain(|at| *at > known);
+        first_has_grown = chat.messages.first().is_some_and(|m| m.first <= known);
+    }
+    Ok(SessionRead::Messages(SessionMessages {
+        messages: chat.messages.into_iter().map(SessionMessage::of).collect(),
+        first_has_grown,
+        something_missing: !chat.gaps.is_empty(),
+    }))
+}
+
+struct KeptRow {
+    uuid: Option<String>,
+    at: Option<i64>,
+    said: Kept,
+}
+
+enum Kept {
+    Person {
+        text: String,
+        attachments: Vec<AttachmentInput>,
+    },
+    Answer {
+        message: Option<String>,
+        usage: Option<TurnUsage>,
+        thought_ms: i64,
+        is_api_error: bool,
+        events: Vec<CliEvent>,
+    },
+    Results(Vec<CliEvent>),
+}
+
+impl KeptRow {
+    fn of(row: Value) -> Self {
+        Self {
+            uuid: row["uuid"].as_str().map(str::to_owned),
+            at: timestamp_ms(&row["timestamp"]),
+            said: Kept::of(row),
+        }
+    }
+}
+
+impl Kept {
+    fn of(row: Value) -> Self {
+        let typed = typed_parts(&row);
+        if !typed.is_empty() {
+            return Self::typed(typed);
+        }
+        if row["type"] != "assistant" {
+            return Self::Results(session_events(row));
+        }
+        Self::Answer {
+            message: row["message"]["id"].as_str().map(str::to_owned),
+            usage: TurnUsage::from_cli_usage(&row["message"]["usage"]),
+            thought_ms: row["thinkingDurationMs"].as_i64().unwrap_or(0),
+            is_api_error: row["isApiErrorMessage"] == true,
+            events: session_events(row),
+        }
+    }
+
+    fn typed(parts: Vec<Typed>) -> Self {
+        let mut texts = vec![];
+        let mut attachments = vec![];
+        for part in parts {
+            match part {
+                Typed::Text(text) => texts.push(without_paste_tags(text).trim().to_owned()),
+                Typed::Command(text) => texts.push(without_paste_tags(&text).trim().to_owned()),
+                Typed::Attachment(block) => match picture(block, attachments.len() + 1) {
+                    Some(picture) => attachments.push(picture),
+                    None => {
+                        let kind = block["type"].as_str().unwrap_or("attachment");
+                        texts.push(format!("[{kind}]"));
+                    }
+                },
+            }
+        }
+        Self::Person {
+            text: texts.join("\n\n"),
+            attachments,
+        }
+    }
+}
+
+fn picture(block: &Value, number: usize) -> Option<AttachmentInput> {
+    let source = &block["source"];
+    let media_type = source["media_type"].as_str()?;
+    let is_picture = source["type"] == "base64" && IMAGE_TYPES.contains(&media_type);
+    is_picture.then_some(AttachmentInput {
+        kind: AttachmentKind::Image,
+        name: format!("Image {number}"),
+        media_type: Some(media_type.to_owned()),
+        data: source["data"].as_str()?.to_owned(),
+    })
+}
+
+impl SessionMessage {
+    fn of(message: Message<KeptRow>) -> Self {
+        let mut rows = message.rows;
+        Self {
+            uuid: rows.last_mut().and_then(|row| row.uuid.take()),
+            at: rows.iter().find_map(|row| row.at),
+            said: SessionSaid::of(rows),
+        }
+    }
+}
+
+impl SessionSaid {
+    fn of(rows: Vec<KeptRow>) -> Self {
+        let mut reply = SessionReply::default();
+        let mut usage = HashMap::new();
+        for KeptRow { at, said, .. } in rows {
+            let now = at.or(reply.content.finished_at);
+            reply.content.finished_at = now;
+            match said {
+                Kept::Person { text, attachments } => return Self::Person { text, attachments },
+                Kept::Answer {
+                    message,
+                    usage: used,
+                    thought_ms,
+                    is_api_error,
+                    events,
+                } => {
+                    usage.extend(used.map(|used| (message, used)));
+                    reply.content.error = None;
+                    for event in events {
+                        match event {
+                            CliEvent::AssistantText(text) if is_api_error => {
+                                reply.content.error = Some(text);
+                            }
+                            event => reply.add(event, now, thought_ms),
+                        }
+                    }
+                }
+                Kept::Results(events) => {
+                    for event in events {
+                        reply.add(event, now, 0);
+                    }
+                }
+            }
+        }
+        reply.content.usage = usage.into_values().reduce(sum);
+        Self::Reply(Box::new(reply))
+    }
+}
+
+fn sum(a: TurnUsage, b: TurnUsage) -> TurnUsage {
+    let sum = |of: fn(&TurnUsage) -> u64| of(&a).saturating_add(of(&b));
+    TurnUsage {
+        input_tokens: sum(|u| u.input_tokens),
+        cache_creation_input_tokens: sum(|u| u.cache_creation_input_tokens),
+        cache_read_input_tokens: sum(|u| u.cache_read_input_tokens),
+        output_tokens: sum(|u| u.output_tokens),
+    }
+}
+
+impl SessionReply {
+    fn add(&mut self, event: CliEvent, now: Option<i64>, thought_ms: i64) {
+        let content = &mut self.content;
+        let text_offset = u32::try_from(content.text.len()).ok();
+        match event {
+            CliEvent::AssistantModel(model) => content.model = Some(model),
+            CliEvent::Filled(tokens) => content.context_tokens = Some(tokens),
+            CliEvent::AssistantText(text) => {
+                if !content.text.is_empty() {
+                    content.text.push_str("\n\n");
+                }
+                content.text.push_str(&text);
+            }
+            CliEvent::AssistantThinking(text) => content.thinking.push(Thinking {
+                text,
+                text_offset: text_offset.unwrap_or(u32::MAX),
+                tools_before: u32::try_from(content.tools.len()).unwrap_or(u32::MAX),
+                started_at: now.map_or(0, |now| now.saturating_sub(thought_ms)),
+                finished_at: now,
+            }),
+            CliEvent::ToolUse {
+                id,
+                name,
+                kind,
+                input,
+            } => content.tools.push(ToolCall {
+                id,
+                name,
+                kind,
+                input,
+                started_at: now,
+                text_offset,
+                ..Default::default()
+            }),
+            CliEvent::ToolResult {
+                tool_use_id,
+                content: output,
+                is_error,
+                stopped,
+                files,
+            } => {
+                let calls = &mut content.tools;
+                let Some(call) = calls.iter_mut().rfind(|call| call.id == tool_use_id) else {
+                    return;
+                };
+                let (output, whole) = kept_and_whole(output, call.kind == ToolKind::Command);
+                let edit = first_part(if is_error { vec![] } else { files });
+                call.has_more = whole.is_some() || edit.whole.is_some();
+                if call.has_more {
+                    let whole = ToolOutput {
+                        text: whole.unwrap_or_else(|| output.clone()),
+                        files: edit.whole.unwrap_or_default(),
+                    };
+                    self.whole_outputs.insert(tool_use_id, whole);
+                }
+                call.result = Some(output);
+                call.is_error = is_error;
+                call.stopped = stopped;
+                call.files = edit.sent;
+                call.finished_at = now.max(call.started_at);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::features::transcripts::cwd_key;
@@ -109,10 +407,10 @@ mod tests {
         typed(uuid, Some(parent), json!([block]))
     }
 
-    fn at(uuid: &str) -> Option<i64> {
+    fn at(uuid: &str) -> i64 {
         let time = row("user", uuid, None, json!({}))["timestamp"].clone();
         let time: jiff::Timestamp = time.as_str().unwrap().parse().unwrap();
-        Some(time.as_millisecond())
+        time.as_millisecond()
     }
 
     fn reply(message: &SessionMessage) -> &SessionReply {
@@ -169,7 +467,7 @@ mod tests {
                 ("u2", "> Thanks".into()),
             ]
         );
-        assert_eq!((read[0].at, read[1].at), (at("u1"), at("a1")));
+        assert_eq!((read[0].at, read[1].at), (Some(at("u1")), Some(at("a1"))));
 
         let SessionReply {
             content,
@@ -185,18 +483,21 @@ mod tests {
             output_tokens: 15,
         };
         assert_eq!(content.usage, Some(three_requests));
-        assert_eq!(content.finished_at, at("a5"));
+        assert_eq!(content.finished_at, Some(at("a5")));
 
         let thought = &content.thinking[0];
         assert_eq!(thought.text, "Look first.");
-        assert_eq!(thought.finished_at, at("a1"));
-        assert_eq!(Some(thought.started_at + 1500), at("a1"));
+        assert_eq!(thought.finished_at, Some(at("a1")));
+        assert_eq!(Some(thought.started_at + 1500), Some(at("a1")));
 
         let [bash, edit] = &content.tools[..] else {
             panic!("two calls: {:?}", results(reply(&read[1])));
         };
         assert_eq!((bash.kind, bash.text_offset), (ToolKind::Command, Some(8)));
-        assert_eq!((bash.started_at, bash.finished_at), (at("a3"), at("r1")));
+        assert_eq!(
+            (bash.started_at, bash.finished_at),
+            (Some(at("a3")), Some(at("r1")))
+        );
         assert_eq!(bash.input, json!({"n": "c1"}));
         assert!(bash.has_more && bash.result.as_ref().unwrap().len() < long.len());
         assert_eq!(whole_outputs["c1"].text, long);
@@ -525,12 +826,7 @@ mod tests {
         let folder = session.file.parent().unwrap();
         std::fs::copy(&session.file, folder.join("notes.jsonl")).unwrap();
         std::fs::copy(&session.file, session.root.join("other.jsonl")).unwrap();
-        for id in [
-            "notes",
-            "../other",
-            "",
-            &ID.to_uppercase().replace('1', "A"),
-        ] {
+        for id in ["notes", "../other", "", &ID.replace('1', "A")] {
             assert!(read(id).is_err(), "{id}");
         }
 

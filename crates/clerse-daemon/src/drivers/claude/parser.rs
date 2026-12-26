@@ -296,6 +296,23 @@ pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
     }
 }
 
+pub(crate) fn session_row(line: &[u8]) -> Option<Value> {
+    (serde_json::from_slice(line).ok()).or_else(|| serde_json::from_str(&json::mend(line)?).ok())
+}
+
+pub(crate) fn session_events(mut row: Value) -> Vec<CliEvent> {
+    if let Some(fields) = row.as_object_mut()
+        && let Some(result) = fields.remove("toolUseResult")
+    {
+        fields.insert("tool_use_result".into(), result);
+    }
+    match row["type"].as_str() {
+        Some("assistant") => assistant_line(&row),
+        Some("user") => user_line(&row),
+        _ => vec![],
+    }
+}
+
 fn parse_broken(line: &str) -> Vec<CliEvent> {
     let mended = json::mend(line.as_bytes());
     let line = mended.as_deref().unwrap_or(line);
