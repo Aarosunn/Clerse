@@ -33,7 +33,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinSet;
 
 pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
@@ -95,6 +95,7 @@ pub(crate) struct App {
     pub(crate) agent_server: Option<communication::agent_socket::Server>,
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
     pub(crate) window_key: Option<String>,
+    pub(crate) at_the_door: Mutex<std::collections::VecDeque<oneshot::Sender<()>>>,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
     pub(crate) find_agy: FindBin,
@@ -576,6 +577,7 @@ impl App {
             agent_server: None,
             agent_keys: Default::default(),
             window_key: None,
+            at_the_door: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
             find_agy: Arc::new(|| None),
@@ -646,6 +648,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
     create_private_dir(&data_dir, 0o700)?;
     let data_lock = lock::claim_data(&config.db_path, &config.socket).await?;
+    let (key_file, window_key) = communication::door::make_key(&config.socket)?;
     let store = open_store(&config)?;
     let agents = config.agent_tools.and_then(|program| {
         communication::agent_socket::open(&program, &config.socket)
@@ -653,7 +656,6 @@ pub async fn start(config: Config) -> io::Result<Handle> {
             .ok()
     });
     let (agent_server, agent_listener) = agents.unzip();
-    let (key_file, window_key) = communication::door::make_key(&config.socket)?;
     let listener = communication::socket::listen(&config.socket)?;
     let app = Arc::new(App {
         _data_lock: Some(data_lock),

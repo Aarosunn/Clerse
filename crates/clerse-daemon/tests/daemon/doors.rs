@@ -1,5 +1,5 @@
 use crate::harness::*;
-use clerse_protocol::PROTOCOL;
+use clerse_protocol::{Event, PROTOCOL};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Stdio;
@@ -61,6 +61,11 @@ async fn an_agents_shell_with_the_right_key_cannot_answer_its_own_card() {
         json!({"id": 1, "method": "daemon.version", "params": {"key": env.key()}}),
         json!({"id": 2, "method": "permission.respond", "params": yes(&request)}),
     ];
+    if !cfg!(target_os = "linux") {
+        let answers = from_a_shell(&socket, false, &lines[..1]).await;
+        assert!(answers[0]["result"].is_object(), "the key alone counts");
+        return;
+    }
     for nested in [false, true] {
         for answer in from_a_shell(&socket, nested, &lines).await {
             assert_eq!(answer["error"]["code"], "not_allowed", "{answer}");
@@ -91,11 +96,22 @@ async fn a_program_without_the_key_cannot_answer_a_card_and_hears_nothing() {
     )
     .await;
     c.resolved().await;
+    let is_over = |e: &Event| {
+        let over = |running: &Option<i64>| running.is_none();
+        matches!(e, Event::ProjectActivity { running_since, .. } if over(running_since))
+    };
+    c.wait_event(is_over).await;
     stranger
         .try_ask("project.list", json!({}))
         .await
         .unwrap_err();
-    assert!(stranger.events.is_empty());
+    let open = json!({"key": env.key()});
+    stranger.ask("daemon.version", open).await;
+    stranger.ask("project.list", json!({})).await;
+    assert!(
+        stranger.events.is_empty(),
+        "nor what was before it had the key"
+    );
 }
 
 #[tokio::test]
@@ -124,4 +140,26 @@ async fn each_start_has_a_key_of_its_own_which_ends_with_it() {
     assert_eq!(new["locked"], Value::Null);
     env.daemon.take().unwrap().shutdown().await;
     assert!(!env.dir.path().join("run/clerse.sock.key").exists());
+}
+
+#[tokio::test]
+async fn a_file_in_the_place_of_the_key_stays_and_the_data_is_not_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("clerse.sock.key");
+    std::fs::write(&there, "somebody's own").unwrap();
+    let config = || crate::startup::config(dir.path(), "clerse.sock", "clerse.db");
+    let why = clerse_daemon::start(config()).await.err();
+    let why = why.expect("must refuse").to_string();
+    assert!(
+        why.contains("clerse.sock.key") && why.contains("move it away"),
+        "{why}"
+    );
+    assert_eq!(std::fs::read_to_string(&there).unwrap(), "somebody's own");
+    assert!(!dir.path().join("clerse.db").exists());
+    std::fs::remove_file(&there).unwrap();
+    clerse_daemon::start(config())
+        .await
+        .unwrap()
+        .shutdown()
+        .await;
 }

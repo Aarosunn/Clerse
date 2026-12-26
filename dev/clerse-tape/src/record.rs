@@ -1,4 +1,4 @@
-//! Transparent proxy that records what a client and the daemon say.
+//! Records what a client and the daemon say. Not beside agents: MESSAGES.md, "The recorder".
 
 use crate::{Dir, Entry};
 use clerse_protocol::key_path;
@@ -30,9 +30,9 @@ impl Log {
 
 pub fn record(daemon: &Path, listen: &Path, out: &Path) -> io::Result<()> {
     let _ = std::fs::remove_file(listen);
-    let (theirs, ours) = (key_path(daemon), key_path(listen));
+    let ours = key_path(listen);
     let _ = std::fs::remove_file(&ours);
-    std::os::unix::fs::symlink(std::path::absolute(theirs)?, ours)?;
+    std::fs::copy(key_path(daemon), ours)?;
     let listener = UnixListener::bind(listen)?;
     let log = Arc::new(Mutex::new(Log {
         file: File::create(out)?,

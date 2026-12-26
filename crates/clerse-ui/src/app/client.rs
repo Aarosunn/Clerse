@@ -380,7 +380,7 @@ impl Link {
         let writer = UnixStream::connect(socket)?;
         writer.set_read_timeout(Some(ANSWER_WAIT))?;
         let path = clerse_protocol::key_path(socket);
-        let key = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()));
+        let key = clerse_protocol::read_key(&path).map_err(|e| format!("{}: {e}", path.display()));
         Ok(Link {
             key,
             reader: BufReader::new(writer.try_clone()?),
