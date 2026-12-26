@@ -56,11 +56,12 @@ impl RunningClaude {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use crate::others_with_session_open;
+    use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
     use serde_json::{Value, json};
-    use std::fs::{File, FileTimes};
+    use std::fs::File;
+    use std::io::{ErrorKind, Read};
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command};
-    use std::time::SystemTime;
     use tokio::signal::unix::{SignalKind, signal};
 
     const SESSION: &str = "11111111-1111-4111-8111-111111111111";
@@ -146,13 +147,24 @@ mod tests {
         }
     }
 
-    fn forget_reads(path: &Path) {
-        let never = FileTimes::new().set_accessed(SystemTime::UNIX_EPOCH);
-        File::open(path).unwrap().set_times(never).unwrap();
-    }
+    struct Opens(File);
 
-    fn was_read(path: &Path) -> bool {
-        path.metadata().unwrap().accessed().unwrap() != SystemTime::UNIX_EPOCH
+    impl Opens {
+        fn watch(paths: &[&Path]) -> Self {
+            let events = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).unwrap();
+            for path in paths {
+                inotify::add_watch(&events, *path, WatchFlags::OPEN).unwrap();
+            }
+            Self(File::from(events))
+        }
+
+        fn any(&mut self) -> bool {
+            match self.0.read(&mut [0; 4096]) {
+                Ok(_) => true,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => false,
+                Err(e) => panic!("{e}"),
+            }
+        }
     }
 
     #[tokio::test]
@@ -240,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn only_regular_files_named_by_a_number_are_read() {
+    fn only_regular_files_named_by_a_number_are_opened() {
         let process = StandIn::start();
         let (login, row) = (Login::new(), process.row().to_string());
         let key = login.write(&format!("{}.0123abcd.key", process.pid()), &row);
@@ -250,14 +262,10 @@ mod tests {
         let link = login.0.path().join("sessions/4.json");
         std::os::unix::fs::symlink(&secret, link).unwrap();
 
-        let others = [&key, &named, &secret];
-        others.iter().for_each(|path| forget_reads(path));
+        let mut opens = Opens::watch(&[&key, &named, &secret]);
         assert!(login.others(&[]).is_empty());
-        assert!(!others.iter().any(|path| was_read(path)));
-        std::fs::read(&key).unwrap();
-        assert!(
-            was_read(&key),
-            "the disk of this test keeps no access times"
-        );
+        assert!(!opens.any());
+        File::open(&key).unwrap();
+        assert!(opens.any(), "the watch sees an open");
     }
 }
