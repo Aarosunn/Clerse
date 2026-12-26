@@ -1,6 +1,6 @@
 //! Scripted client for recording tapes: run it through `clerse-tape record`.
 
-use clerse_protocol::{key_path, read_key};
+use crate::key_of;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -128,10 +128,7 @@ pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<(
         next_id: 0,
         backlog: VecDeque::new(),
     };
-    let key = match read_key(&key_path(socket)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        key => Some(key?),
-    };
+    let key = key_of(socket)?;
     c.call("daemon.version", json!({"key": key}))?;
     let project = c.call("project.add", json!({"path": project_path}))?;
     let pid = project["id"].clone();
