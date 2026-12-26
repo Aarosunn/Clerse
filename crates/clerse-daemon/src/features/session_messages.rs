@@ -1,6 +1,6 @@
 use super::session_files::{
-    Message, Thread, Typed, each_row, is_compaction, is_interruption, open_session, timestamp_ms,
-    typed_parts, without_paste_tags,
+    Message, Says, Thread, Typed, each_row, open_session, timestamp_ms, typed_parts,
+    without_paste_tags,
 };
 use crate::drivers::claude::{
     CliEvent, SessionRow, classify, kept_and_whole, session_events, stopped_by_words,
@@ -103,41 +103,32 @@ enum Kept {
 }
 
 impl KeptRow {
-    fn of(row: SessionRow) -> Self {
+    fn of(row: SessionRow, says: &Says) -> Self {
         Self {
             uuid: row.uuid.as_str().map(str::to_owned),
             at: timestamp_ms(&row.timestamp),
-            said: Kept::of(&row),
+            said: Kept::of(&row, says),
         }
     }
 }
 
 impl Kept {
-    fn of(row: &SessionRow) -> Self {
-        let typed = typed_parts(row);
-        if !typed.is_empty() {
-            return Self::typed(typed);
-        }
-        if is_compaction(row) {
-            return Self::Compacted(compaction(row));
-        }
-        if is_interruption(row) {
-            return Self::Interrupted;
-        }
-        if row.is_api_error_message == true {
-            return Self::ApiError {
+    fn of(row: &SessionRow, says: &Says) -> Self {
+        match says {
+            Says::Compacted => Self::Compacted(compaction(row)),
+            Says::Interrupted => Self::Interrupted,
+            Says::Person => Self::typed(typed_parts(row)),
+            Says::Results { .. } => Self::Results(session_events(row)),
+            Says::Reply { .. } if row.is_api_error_message == true => Self::ApiError {
                 status: (row.api_error_status.as_u64()).and_then(|n| u16::try_from(n).ok()),
                 text: spoken(session_events(row)),
-            };
-        }
-        if row.kind != "assistant" {
-            return Self::Results(session_events(row));
-        }
-        Self::Answer {
-            message: row.message["id"].as_str().map(str::to_owned),
-            usage: TurnUsage::from_cli_usage(&row.message["usage"]),
-            thought_ms: millis(&row.thinking_duration_ms),
-            events: session_events(row),
+            },
+            Says::Reply { .. } => Self::Answer {
+                message: row.message["id"].as_str().map(str::to_owned),
+                usage: TurnUsage::from_cli_usage(&row.message["usage"]),
+                thought_ms: millis(&row.thinking_duration_ms),
+                events: session_events(row),
+            },
         }
     }
 
@@ -318,8 +309,9 @@ impl SessionReply {
 
     fn is_edit_of(&self, call: &str, files: &[FilePatch]) -> bool {
         let call = self.content.tools.iter().rfind(|tool| tool.id == call);
-        call.zip(files.first())
-            .is_some_and(|(call, file)| call.input["file_path"] == *file.path)
+        call.zip(files.first()).is_some_and(|(call, file)| {
+            call.kind == ToolKind::Edit && call.input["file_path"] == *file.path
+        })
     }
 
     fn interrupt(&mut self, last_results: &[String]) {

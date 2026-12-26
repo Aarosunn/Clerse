@@ -233,7 +233,7 @@ impl Rows {
             }
             _ => {}
         }
-        self.thread.add(row, |_| ());
+        self.thread.add(row, |_, _| ());
     }
 
     fn finish(self, id: &str, modified: SystemTime) -> Option<SessionFile> {
@@ -262,11 +262,11 @@ pub(super) fn timestamp_ms(v: &Value) -> Option<i64> {
     Some(at.as_millisecond())
 }
 
-pub(super) fn is_compaction(row: &SessionRow) -> bool {
+fn is_compaction(row: &SessionRow) -> bool {
     row.kind == "system" && row.subtype == "compact_boundary"
 }
 
-pub(super) fn is_interruption(row: &SessionRow) -> bool {
+fn is_interruption(row: &SessionRow) -> bool {
     let content = &row.message["content"];
     let text = content.as_str().or_else(|| content[0]["text"].as_str());
     row.kind == "user" && text.is_some_and(|text| text.starts_with(INTERRUPTION))
@@ -395,7 +395,7 @@ impl Parent {
     }
 }
 
-enum Says {
+pub(super) enum Says {
     Compacted,
     Interrupted,
     Person,
@@ -452,7 +452,7 @@ pub(super) struct Chat<T> {
 }
 
 impl<T> Thread<T> {
-    pub(super) fn add(&mut self, row: SessionRow, keep: impl FnOnce(SessionRow) -> T) {
+    pub(super) fn add(&mut self, row: SessionRow, keep: impl FnOnce(SessionRow, &Says) -> T) {
         let at = self.rows.len();
         let is_broken = row.read == RowRead::Broken;
         if is_broken {
@@ -475,7 +475,10 @@ impl<T> Thread<T> {
         self.rows.push(ThreadRow {
             parent,
             is_mended: row.read == RowRead::Mended,
-            said: says.map(|says| (says, keep(row))),
+            said: says.map(|says| {
+                let kept = keep(row, &says);
+                (says, kept)
+            }),
         });
     }
 
@@ -499,7 +502,6 @@ impl<T> Thread<T> {
             });
         match row.kind.as_str()? {
             _ if is_compaction(row) => Some(Says::Compacted),
-            _ if is_interruption(row) => Some(Says::Interrupted),
             "assistant" if is_filler(row) => None,
             "assistant" => {
                 self.calls.extend(ids.map(|call| (call.to_owned(), at)));
@@ -510,6 +512,7 @@ impl<T> Thread<T> {
                 Some(Says::Reply { first_of_message })
             }
             "user" | "attachment" if !typed_parts(row).is_empty() => Some(Says::Person),
+            _ if is_interruption(row) => Some(Says::Interrupted),
             "user" => {
                 let first = ids.next()?;
                 let mut calls = std::iter::once(first).chain(ids);

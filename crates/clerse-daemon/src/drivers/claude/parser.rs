@@ -5,7 +5,7 @@ use crate::drivers::event::{
 };
 use crate::drivers::json;
 use crate::drivers::rpc::event::{MAX_OUTPUT_BYTES, MAX_WHOLE_BYTES};
-use crate::drivers::rpc::message::text_at;
+use crate::drivers::rpc::message::{text_at, value_at};
 use crate::features::agent_tools;
 use clerse_protocol::{
     CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchCut, PatchHunk, RuleSource,
@@ -338,16 +338,12 @@ fn even_null<'de, D: Deserializer<'de>>(field: D) -> Result<Option<Value>, D::Er
 
 impl SessionRow {
     fn of_broken(line: &[u8]) -> Self {
-        let text = |key| text_at(line, &[key]);
-        let is_first = || {
-            line.starts_with(br#"{"parentUuid":null"#)
-                .then_some(Value::Null)
-        };
+        let value = |key| value_at::<Value>(line, &[key]);
         Self {
             read: RowRead::Broken,
-            uuid: text("uuid").into(),
-            parent_uuid: text("parentUuid").map(Value::from).or_else(is_first),
-            logical_parent_uuid: text("logicalParentUuid").into(),
+            uuid: value("uuid").unwrap_or_default(),
+            parent_uuid: value("parentUuid"),
+            logical_parent_uuid: value("logicalParentUuid").unwrap_or_default(),
             ..Default::default()
         }
     }
