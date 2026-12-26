@@ -232,7 +232,7 @@ impl Pool {
     }
 
     pub(crate) async fn settled(&self) {
-        self.until(|settling| settling.is_empty()).await;
+        self.until(HashMap::is_empty).await;
     }
 
     pub(crate) async fn has_settled(&self, tip: NodeId) {
