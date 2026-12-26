@@ -557,6 +557,47 @@ mod tests {
     }
 
     #[test]
+    fn a_big_edit_says_its_size_and_whether_it_opens_whole() {
+        let n = reply(NodeStatus::Done, EndReason::Completed);
+        let hunk = serde_json::json!({"old_start": 1, "new_start": 1, "lines": ["-a", "+b"]});
+        let row = |cut: serde_json::Value| {
+            let file = serde_json::json!({"path": "/w/a.rs", "hunks": [hunk], "cut": cut});
+            let t: ToolCall = serde_json::from_value(serde_json::json!({
+                "id": "t", "name": "Edit", "kind": "edit", "result": "ok", "files": [file],
+                "input": {"file_path": "/w/a.rs", "old_string": "a", "new_string": "b"},
+            }))
+            .unwrap();
+            let row = tool_row(&n, 0, &t, &[], &Clock::at(0));
+            (row.note(), stat(&[&t]).unwrap())
+        };
+        let part = |added: u32, removed: u32, places: u32, kept: bool| {
+            let size = serde_json::json!({"added": added, "removed": removed, "places": places});
+            row(serde_json::json!({"kind": "first_part", "size": size, "kept": kept}))
+        };
+        let said = |note: &str, stat: &str| (note.to_string(), stat.to_string());
+        assert_eq!(
+            part(3000, 200, 14, true),
+            said(
+                "3,200 lines in 14 places \u{b7} opens whole",
+                "+3000 \u{2212}200"
+            )
+        );
+        assert_eq!(
+            part(1_234_567, 0, 1, false),
+            said(
+                "1,234,567 lines in 1 place \u{b7} the rest was not kept",
+                "+1234567"
+            )
+        );
+        let (note, _) = row(serde_json::json!({"kind": "unreadable"}));
+        assert_eq!(note, "the change could not be read");
+        let (note, _) = row(serde_json::json!({"kind": "of a later version"}));
+        assert_eq!(note, "the change could not be read");
+        let (note, _) = row(serde_json::Value::Null);
+        assert_eq!(note, "+1 \u{2212}1", "a small edit says what it said");
+    }
+
+    #[test]
     fn one_edit_of_several_files_is_one_row_and_one_diff() {
         let file = |path: &str, change, lines: &[&str]| clerse_protocol::FilePatch {
             path: path.into(),
