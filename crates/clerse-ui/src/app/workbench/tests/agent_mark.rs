@@ -1,0 +1,101 @@
+use super::composer::pick_model;
+use super::unsent::{app, chat};
+use super::*;
+use clerse_protocol::NodeStatus;
+use clerse_theme::components::PickAt;
+use clerse_theme::tokens::{BRICK, CREAM, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE};
+
+fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
+    let mark = ["tail-mark", "idle-mark"].map(|m| cx.debug_bounds(m));
+    let mark = mark.into_iter().flatten().next().expect("a mark is drawn");
+    let scale = cx.update(|w, _| w.scale_factor());
+    let inside = |line: &String| {
+        let mut at = line
+            .split([' ', 'x'])
+            .map(|n| n.parse::<f32>().unwrap_or(f32::NAN) / scale);
+        let [x, y, w, h] = std::array::from_fn(|_| px(at.next().unwrap_or(f32::NAN)));
+        let near = px(4.);
+        let across = x >= mark.left() - near && x + w <= mark.right() + near;
+        across && y >= mark.top() - near && y + h <= mark.top() + mark.size.width + near
+    };
+    let paths = cx.scene().into_iter().filter(|l| l.contains(" path "));
+    paths.filter(inside).collect()
+}
+
+fn with(paths: &[String], colour: u32) -> usize {
+    let gpui::Hsla { h, s, l, .. } = color(colour);
+    let colour = format!("h: {h:?}, s: {s:?}, l: {l:?}");
+    paths.iter().filter(|l| l.contains(&colour)).count()
+}
+
+fn answered_by(account: i64) -> Vec<clerse_protocol::Node> {
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.truncate(2);
+    nodes.iter_mut().for_each(|n| n.account_id = account);
+    nodes
+}
+
+fn draw_orders(paths: &[String]) -> usize {
+    let order = |l: &String| {
+        l.split(" path ")
+            .nth(1)?
+            .split(' ')
+            .next()?
+            .parse::<u32>()
+            .ok()
+    };
+    let orders: HashSet<_> = paths.iter().map(|l| order(l).unwrap()).collect();
+    orders.len()
+}
+
+#[gpui::test]
+fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
+    let (claude, codex, agy) = (CREAM, MARK_CODEX_EYE, MARK_ANTIGRAVITY_EYE);
+    for (account, eye, paths, orders) in [(1, claude, 2, 2), (4, codex, 31, 1), (3, agy, 31, 1)] {
+        let (_, cx) = app(cx, answered_by(account));
+        let drawn = paths_of_mark(cx);
+        let cost = (drawn.len(), draw_orders(&drawn));
+        assert_eq!(cost, (paths, orders), "account {account}: {drawn:#?}");
+        let plain = drawn.iter().filter(|l| l.contains("Solid(")).count();
+        assert_eq!(plain, paths, "a gradient moves with the part in sight");
+        let eyes = [claude, codex, agy].map(|of| with(&drawn, of));
+        assert_eq!(eyes, [claude, codex, agy].map(|of| usize::from(of == eye)));
+        assert_eq!(with(&drawn, BRICK), usize::from(eye == claude));
+    }
+}
+
+#[gpui::test]
+fn a_chat_that_goes_on_with_another_cli_changes_its_mark(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, answered_by(1));
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    draw(cx);
+    assert_eq!(
+        with(&paths_of_mark(cx), BRICK),
+        1,
+        "nothing was sent to it yet"
+    );
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for (id, parent, role) in [(4, 2, Role::User), (5, 4, Role::Assistant)] {
+            let mut n = node(id, Some(parent), role);
+            n.content.text = "more".into();
+            n.account_id = 4;
+            l.model.nodes.push(n);
+        }
+        l.dirty = true;
+    });
+    draw(cx);
+    draw(cx);
+    assert_eq!(with(&paths_of_mark(cx), MARK_CODEX_EYE), 1);
+}
+
+#[gpui::test]
+fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    assert_eq!(with(&paths_of_mark(cx), BRICK), 1);
+    for (account, colour) in [(2, MARK_ANTIGRAVITY_EYE), (3, MARK_CODEX_EYE)] {
+        pick_model(&wb, cx, account, PickAt::Model(0));
+        draw(cx);
+        assert_eq!(with(&paths_of_mark(cx), colour), 1);
+    }
+}
