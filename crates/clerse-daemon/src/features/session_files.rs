@@ -224,16 +224,21 @@ impl Rows {
             Some("ai-title") => replace(&mut self.ai_title, &row.ai_title),
             _ => {}
         }
-        match typed_message(&row) {
+        let says = what_it_says(&row);
+        let typed = says.iter().find_map(|says| match says {
+            Says::Person(parts) => words_first(parts),
+            _ => None,
+        });
+        match typed {
             Some(Typed::Text(text)) if self.first_text.is_none() => {
                 self.first_text = auto_chat_initial_title(&without_paste_tags(text));
             }
             Some(Typed::Command(command)) if self.first_command.is_none() => {
-                self.first_command = auto_chat_initial_title(&without_paste_tags(&command));
+                self.first_command = auto_chat_initial_title(&without_paste_tags(command));
             }
             _ => {}
         }
-        self.thread.add(row, |_, _| ());
+        self.thread.add(&row, says, |_| ());
     }
 
     fn finish(self, id: &str, modified: SystemTime) -> Option<SessionFile> {
@@ -268,8 +273,9 @@ fn is_compaction(row: &SessionRow) -> bool {
 
 fn is_interruption(row: &SessionRow) -> bool {
     let content = &row.message["content"];
-    let text = content.as_str().or_else(|| content[0]["text"].as_str());
-    row.kind == "user" && text.is_some_and(|text| text.starts_with(INTERRUPTION))
+    let blocks = content.as_array().into_iter().flatten();
+    let mut texts = (blocks.filter_map(|block| block["text"].as_str())).chain(content.as_str());
+    row.kind == "user" && texts.any(|text| text.starts_with(INTERRUPTION))
 }
 
 fn is_filler(row: &SessionRow) -> bool {
@@ -287,12 +293,48 @@ pub(super) enum Typed<'a> {
     Attachment(&'a Value),
 }
 
-fn typed_message(row: &SessionRow) -> Option<Typed<'_>> {
-    let words_first = |part: &Typed| matches!(part, Typed::Attachment(_));
-    typed_parts(row).into_iter().min_by_key(words_first)
+fn words_first<'p, 'a>(parts: &'p [Typed<'a>]) -> Option<&'p Typed<'a>> {
+    let is_attachment = |part: &&Typed| matches!(part, Typed::Attachment(_));
+    parts.iter().min_by_key(is_attachment)
 }
 
-pub(super) fn typed_parts(row: &SessionRow) -> Vec<Typed<'_>> {
+pub(super) enum Says<'a> {
+    Compacted,
+    Interrupted,
+    Person(Vec<Typed<'a>>),
+    Reply {
+        message: Option<&'a str>,
+        calls: Vec<&'a str>,
+    },
+    Results(Vec<&'a str>),
+}
+
+pub(super) fn what_it_says(row: &SessionRow) -> Vec<Says<'_>> {
+    let ids = |kind: &str, id: &str| -> Vec<&str> {
+        let content = row.message["content"].as_array();
+        let blocks = content.into_iter().flatten().filter(|b| b["type"] == *kind);
+        blocks.filter_map(|block| block[id].as_str()).collect()
+    };
+    match row.kind.as_str() {
+        _ if is_compaction(row) => vec![Says::Compacted],
+        Some("assistant") if is_filler(row) => vec![],
+        Some("assistant") => vec![Says::Reply {
+            message: row.message["id"].as_str(),
+            calls: ids("tool_use", "id"),
+        }],
+        Some("user" | "attachment") => {
+            let results = ids("tool_result", "tool_use_id");
+            let typed = typed_parts(row);
+            let results = (!results.is_empty()).then_some(Says::Results(results));
+            let stop = is_interruption(row).then_some(Says::Interrupted);
+            let typed = (!typed.is_empty()).then_some(Says::Person(typed));
+            [results, stop, typed].into_iter().flatten().collect()
+        }
+        _ => vec![],
+    }
+}
+
+fn typed_parts(row: &SessionRow) -> Vec<Typed<'_>> {
     let content = match row.kind.as_str() {
         Some("user") if row.is_meta != true && row.is_compact_summary != true => {
             &row.message["content"]
@@ -395,7 +437,7 @@ impl Parent {
     }
 }
 
-pub(super) enum Says {
+enum Part {
     Compacted,
     Interrupted,
     Person,
@@ -405,8 +447,8 @@ pub(super) enum Says {
 
 struct ThreadRow<T> {
     parent: Parent,
-    said: Option<(Says, T)>,
-    is_mended: bool,
+    said: Option<(Part, T)>,
+    read: RowRead,
 }
 
 pub(super) struct Thread<T> {
@@ -452,34 +494,52 @@ pub(super) struct Chat<T> {
 }
 
 impl<T> Thread<T> {
-    pub(super) fn add(&mut self, row: SessionRow, keep: impl FnOnce(SessionRow, &Says) -> T) {
+    pub(super) fn add<'a>(
+        &mut self,
+        row: &SessionRow,
+        says: Vec<Says<'a>>,
+        mut keep: impl FnMut(Says<'a>) -> T,
+    ) {
         let at = self.rows.len();
         let is_broken = row.read == RowRead::Broken;
         if is_broken {
             self.gaps.push(at);
         }
         let uuid = row.uuid.as_str();
-        if uuid.is_some_and(|uuid| self.places.contains_key(uuid)) {
+        if let Some(cut) = uuid.and_then(|uuid| self.places.get(uuid).copied()) {
+            if is_broken || self.rows[cut].read != RowRead::Broken {
+                return;
+            }
+            if !(cut + 1..at).any(|later| self.rows[later].parent.of(later) == Some(cut)) {
+                self.gaps.retain(|gap| *gap != cut);
+            }
+        }
+        if uuid.is_none() && says.is_empty() && !is_broken {
             return;
         }
-        let says = self.what_it_says(&row);
-        if uuid.is_none() && says.is_none() && !is_broken {
-            return;
-        }
-        let parent = match self.parent_of(&row) {
+        let parts: Vec<_> = (says.into_iter())
+            .flat_map(|says| self.parts_of(says))
+            .collect();
+        let mut parent = match self.parent_of(row) {
             Parent::Missing => Parent::Missing,
-            _ if says.as_ref().is_some_and(|says| self.is_late(says)) => Parent::RowBefore,
+            _ if parts.iter().any(|(part, _)| self.is_late(part)) => Parent::RowBefore,
             named => named,
         };
-        self.places.extend(uuid.map(|uuid| (uuid.to_owned(), at)));
-        self.rows.push(ThreadRow {
-            parent,
-            is_mended: row.read == RowRead::Mended,
-            said: says.map(|says| {
-                let kept = keep(row, &says);
-                (says, kept)
-            }),
-        });
+        let mut push = |said| {
+            self.rows.push(ThreadRow {
+                parent: std::mem::replace(&mut parent, Parent::RowBefore),
+                said,
+                read: row.read,
+            });
+        };
+        if parts.is_empty() {
+            push(None);
+        }
+        for (part, says) in parts {
+            push(Some((part, keep(says))));
+        }
+        let last = self.rows.len() - 1;
+        self.places.extend(uuid.map(|uuid| (uuid.to_owned(), last)));
     }
 
     fn parent_of(&self, row: &SessionRow) -> Parent {
@@ -491,43 +551,46 @@ impl<T> Thread<T> {
         }
     }
 
-    fn what_it_says(&mut self, row: &SessionRow) -> Option<Says> {
+    fn parts_of<'a>(&mut self, says: Says<'a>) -> Vec<(Part, Says<'a>)> {
         let at = self.rows.len();
-        let content = row.message["content"].as_array();
-        let mut ids =
-            (content.into_iter().flatten()).filter_map(|block| match block["type"].as_str()? {
-                "tool_use" => block["id"].as_str(),
-                "tool_result" => block["tool_use_id"].as_str(),
-                _ => None,
-            });
-        match row.kind.as_str()? {
-            _ if is_compaction(row) => Some(Says::Compacted),
-            "assistant" if is_filler(row) => None,
-            "assistant" => {
-                self.calls.extend(ids.map(|call| (call.to_owned(), at)));
-                let first_of_message = match row.message["id"].as_str() {
-                    Some(id) => *self.messages.entry(id.to_owned()).or_insert(at),
-                    None => at,
-                };
-                Some(Says::Reply { first_of_message })
+        let part = match &says {
+            Says::Compacted => Part::Compacted,
+            Says::Interrupted => Part::Interrupted,
+            Says::Person(_) => Part::Person,
+            Says::Reply { message, calls } => {
+                (self.calls).extend(calls.iter().map(|call| ((*call).to_owned(), at)));
+                Part::Reply {
+                    first_of_message: message
+                        .map_or(at, |id| *self.messages.entry(id.to_owned()).or_insert(at)),
+                }
             }
-            "user" | "attachment" if !typed_parts(row).is_empty() => Some(Says::Person),
-            _ if is_interruption(row) => Some(Says::Interrupted),
-            "user" => {
-                let first = ids.next()?;
-                let mut calls = std::iter::once(first).chain(ids);
-                Some(Says::Results {
-                    called_by: calls.find_map(|call| self.calls.get(call).copied()),
-                })
+            Says::Results(calls) => return self.results_by_message(calls),
+        };
+        vec![(part, says)]
+    }
+
+    fn results_by_message<'a>(&self, calls: &[&'a str]) -> Vec<(Part, Says<'a>)> {
+        let mut by_message: Vec<(Option<usize>, Part, Vec<&str>)> = vec![];
+        for call in calls {
+            let called_by = self.calls.get(*call).copied();
+            let part = Part::Results { called_by };
+            let message = self.first_of_message(&part);
+            match by_message.iter_mut().find(|(of, ..)| *of == message) {
+                Some((.., calls)) => calls.push(call),
+                None => by_message.push((message, part, vec![call])),
             }
-            _ => None,
         }
+        if by_message.iter().any(|(message, ..)| message.is_some()) {
+            by_message.retain(|(message, ..)| message.is_some());
+        }
+        let parts = by_message.into_iter();
+        (parts.map(|(_, part, calls)| (part, Says::Results(calls)))).collect()
     }
 
     pub(super) fn into_chat(mut self) -> Chat<T> {
         let mut in_chat = self.newest_line();
         self.add_what_hangs_beside(&mut in_chat);
-        self.places.retain(|_, at| in_chat[*at]);
+        (self.places).retain(|_, at| in_chat[*at] && self.rows[*at].read != RowRead::Broken);
 
         let mut messages: Vec<Message<T>> = vec![];
         let mut reply_of: Vec<Option<usize>> = vec![None; in_chat.len()];
@@ -535,31 +598,34 @@ impl<T> Thread<T> {
         let rows = self.rows.into_iter().zip(in_chat).enumerate();
         for (at, (row, _)) in rows.filter(|(_, (_, is_in))| *is_in) {
             let reply_before = row.parent.of(at).and_then(|parent| reply_of[parent]);
-            let Some((says, kept)) = row.said else {
+            if matches!(row.parent, Parent::Missing) {
+                self.gaps.push(at);
+            }
+            let Some((part, kept)) = row.said else {
                 reply_of[at] = reply_before;
                 continue;
             };
-            if row.is_mended {
+            if row.read == RowRead::Mended {
                 self.gaps.push(at);
             }
-            let message = match says {
-                Says::Compacted => match open_reply {
+            let message = match part {
+                Part::Compacted => match open_reply {
                     Some(reply) => reply,
                     None => {
                         before_reply.push(kept);
                         continue;
                     }
                 },
-                Says::Interrupted => match reply_before.or(open_reply) {
+                Part::Interrupted => match reply_before.or(open_reply) {
                     Some(reply) => reply,
                     None => continue,
                 },
-                Says::Person => {
+                Part::Person => {
                     open_reply = None;
                     messages.push(Message::begun(at, vec![kept]));
                     continue;
                 }
-                Says::Reply { first_of_message } => {
+                Part::Reply { first_of_message } => {
                     let begun = reply_of[first_of_message].or(open_reply);
                     begun.unwrap_or_else(|| {
                         messages.push(Message::begun(at, std::mem::take(&mut before_reply)));
@@ -567,7 +633,7 @@ impl<T> Thread<T> {
                         messages.len() - 1
                     })
                 }
-                Says::Results { called_by } => {
+                Part::Results { called_by } => {
                     let Some(reply) = called_by.and_then(|call| reply_of[call]) else {
                         self.gaps.push(at);
                         continue;
@@ -586,33 +652,29 @@ impl<T> Thread<T> {
         }
     }
 
-    fn newest_line(&mut self) -> Vec<bool> {
+    fn newest_line(&self) -> Vec<bool> {
         let mut line = vec![false; self.rows.len()];
         let mut next = self.rows.iter().rposition(|row| row.said.is_some());
         while let Some(at) = next {
             line[at] = true;
-            let parent = &self.rows[at].parent;
-            if matches!(parent, Parent::Missing) {
-                self.gaps.push(at);
-            }
-            next = parent.of(at);
+            next = self.rows[at].parent.of(at);
         }
         line
     }
 
-    fn first_of_message(&self, says: &Says) -> Option<usize> {
-        match says {
-            Says::Reply { first_of_message } => Some(*first_of_message),
-            Says::Results { called_by } => {
+    fn first_of_message(&self, part: &Part) -> Option<usize> {
+        match part {
+            Part::Reply { first_of_message } => Some(*first_of_message),
+            Part::Results { called_by } => {
                 self.first_of_message(&self.rows[(*called_by)?].said.as_ref()?.0)
             }
             _ => None,
         }
     }
 
-    fn is_late(&self, says: &Says) -> bool {
-        let message = match says {
-            Says::Results { .. } => self.first_of_message(says),
+    fn is_late(&self, part: &Part) -> bool {
+        let message = match part {
+            Part::Results { .. } => self.first_of_message(part),
             _ => None,
         };
         let Some(message) = message else {
@@ -623,22 +685,22 @@ impl<T> Thread<T> {
         });
         (line.take_while(|at| *at >= message))
             .filter_map(|at| self.rows[at].said.as_ref())
-            .any(|(says, _)| self.first_of_message(says) == Some(message))
+            .any(|(part, _)| self.first_of_message(part) == Some(message))
     }
 
     fn add_what_hangs_beside(&self, in_chat: &mut [bool]) {
         let mut is_message_in = vec![false; in_chat.len()];
         for (row, is_in) in self.rows.iter().zip(&*in_chat) {
-            if let Some((Says::Reply { first_of_message }, _)) = row.said {
+            if let Some((Part::Reply { first_of_message }, _)) = row.said {
                 is_message_in[first_of_message] |= *is_in;
             }
         }
         for (at, row) in self.rows.iter().enumerate() {
             in_chat[at] |= match (&row.said, &row.parent) {
-                (Some((Says::Reply { first_of_message }, _)), _) => {
+                (Some((Part::Reply { first_of_message }, _)), _) => {
                     is_message_in[*first_of_message]
                 }
-                (Some((Says::Results { called_by }, _)), _) => {
+                (Some((Part::Results { called_by }, _)), _) => {
                     called_by.is_some_and(|call| in_chat[call])
                 }
                 (None, Parent::Row(parent)) => in_chat[*parent],

@@ -296,7 +296,7 @@ pub(crate) fn parse_line(line: &str) -> Vec<CliEvent> {
     }
 }
 
-#[derive(Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) enum RowRead {
     #[default]
     Whole,
@@ -350,31 +350,47 @@ impl SessionRow {
 }
 
 pub(crate) fn session_rows(line: &[u8]) -> Vec<SessionRow> {
-    let mut stream = serde_json::Deserializer::from_slice(line).into_iter();
-    let mut rows: Vec<SessionRow> = stream.by_ref().map_while(Result::ok).collect();
-    let rest = line[stream.byte_offset()..].trim_ascii();
+    let mut rows = vec![];
+    let rest = whole_rows(line, &mut rows);
     if rest.is_empty() {
         return rows;
     }
-    if let Some(mended) = json::mend(rest) {
-        rows.extend(session_rows(mended.as_bytes()).into_iter().map(|row| {
-            let read = match row.read {
-                RowRead::Whole => RowRead::Mended,
-                read => read,
-            };
-            SessionRow { read, ..row }
-        }));
-        return rows;
+    let begun = rows.len();
+    let mended = json::mend(rest);
+    let mut rest = whole_rows(mended.as_deref().map_or(rest, str::as_bytes), &mut rows);
+    while !rest.is_empty() {
+        let (part, behind) = rest.split_at(next_row(rest).unwrap_or(rest.len()));
+        rows.push(SessionRow::of_broken(part));
+        rest = whole_rows(behind, &mut rows);
     }
-    match str::from_utf8(rest).ok().and_then(json::second_message) {
-        Some(at) => {
-            let (part, whole) = rest.split_at(at);
-            rows.extend(session_rows(part));
-            rows.extend(session_rows(whole));
+    if mended.is_some() {
+        for row in rows[begun..]
+            .iter_mut()
+            .filter(|row| row.read == RowRead::Whole)
+        {
+            row.read = RowRead::Mended;
         }
-        None => rows.push(SessionRow::of_broken(rest)),
     }
     rows
+}
+
+fn whole_rows<'a>(line: &'a [u8], rows: &mut Vec<SessionRow>) -> &'a [u8] {
+    let mut stream = serde_json::Deserializer::from_slice(line).into_iter();
+    rows.extend(stream.by_ref().map_while(Result::ok));
+    line[stream.byte_offset()..].trim_ascii()
+}
+
+fn next_row(cut: &[u8]) -> Option<usize> {
+    let is_row = |at: &usize| {
+        let mut stream =
+            serde_json::Deserializer::from_slice(&cut[*at..]).into_iter::<IgnoredAny>();
+        let is_whole = matches!(stream.next(), Some(Ok(_)));
+        let behind = cut[*at + stream.byte_offset()..].trim_ascii_start();
+        is_whole && !matches!(behind.first(), Some(b',' | b']' | b'}'))
+    };
+    (1..cut.len())
+        .filter(|at| cut[*at..].starts_with(b"{\""))
+        .find(is_row)
 }
 
 pub(crate) fn session_events(row: &SessionRow) -> Vec<CliEvent> {

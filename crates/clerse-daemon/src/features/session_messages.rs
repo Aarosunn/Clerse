@@ -1,5 +1,5 @@
 use super::session_files::{
-    Message, Says, Thread, Typed, each_row, open_session, timestamp_ms, typed_parts,
+    Message, Says, Thread, Typed, each_row, open_session, timestamp_ms, what_it_says,
     without_paste_tags,
 };
 use crate::drivers::claude::{
@@ -7,8 +7,8 @@ use crate::drivers::claude::{
 };
 use crate::execution::first_part::first_part;
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, Compaction, EndReason, FilePatch, IMAGE_TYPES, NodeContent,
-    Thinking, ToolCall, ToolKind, ToolOutput, TurnUsage,
+    AttachmentInput, AttachmentKind, Compaction, EndReason, IMAGE_TYPES, NodeContent, Thinking,
+    ToolCall, ToolKind, ToolOutput, TurnUsage,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -26,6 +26,7 @@ pub struct SessionMessages {
     pub grown: Vec<SessionMessage>,
     pub new: Vec<SessionMessage>,
     pub something_missing: bool,
+    pub read_up_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,13 +59,17 @@ pub fn read_session_messages(
 ) -> io::Result<SessionRead> {
     let file = open_session(transcripts_dir, project_dir, id)?;
     let mut thread = Thread::default();
-    each_row(BufReader::new(file), |row| thread.add(row, KeptRow::of))?;
+    let mut edits = Edits::default();
+    each_row(BufReader::new(file), |row| {
+        thread.add(&row, what_it_says(&row), |says| edits.keep(&row, says));
+    })?;
 
     let chat = thread.into_chat();
     let known = after.and_then(|uuid| chat.places.get(uuid).copied());
     if after.is_some() && known.is_none() {
         return Ok(SessionRead::AfterNotInChat);
     }
+    let read_up_to = (chat.places.into_iter()).max_by_key(|(_, at)| *at);
     let is_new = |at: usize| known.is_none_or(|known| at > known);
     let (new, grown): (Vec<_>, Vec<_>) = (chat.messages.into_iter())
         .filter(|message| is_new(message.last))
@@ -73,6 +78,7 @@ pub fn read_session_messages(
         grown: grown.into_iter().map(SessionMessage::of).collect(),
         new: new.into_iter().map(SessionMessage::of).collect(),
         something_missing: chat.gaps.into_iter().any(is_new),
+        read_up_to: read_up_to.map(|(uuid, _)| uuid),
     }))
 }
 
@@ -102,36 +108,88 @@ enum Kept {
     Results(Vec<CliEvent>),
 }
 
-impl KeptRow {
-    fn of(row: SessionRow, says: &Says) -> Self {
-        Self {
+#[derive(Default)]
+struct Edits(HashMap<String, Value>);
+
+impl Edits {
+    fn keep(&mut self, row: &SessionRow, says: Says) -> KeptRow {
+        KeptRow {
             uuid: row.uuid.as_str().map(str::to_owned),
             at: timestamp_ms(&row.timestamp),
-            said: Kept::of(&row, says),
+            said: self.said(row, says),
         }
+    }
+
+    fn said(&mut self, row: &SessionRow, says: Says) -> Kept {
+        match says {
+            Says::Compacted => Kept::Compacted(compaction(row)),
+            Says::Interrupted => Kept::Interrupted,
+            Says::Person(parts) => Kept::typed(parts),
+            Says::Results(calls) => {
+                let mut results = self.results(row);
+                results.retain(|result| call_of(result).is_some_and(|id| calls.contains(&id)));
+                Kept::Results(results)
+            }
+            Says::Reply { .. } if row.is_api_error_message == true => Kept::ApiError {
+                status: (row.api_error_status.as_u64()).and_then(|n| u16::try_from(n).ok()),
+                text: spoken(session_events(row)),
+            },
+            Says::Reply { message, .. } => {
+                let events = session_events(row);
+                self.0.extend(events.iter().filter_map(edit));
+                Kept::Answer {
+                    message: message.map(str::to_owned),
+                    usage: TurnUsage::from_cli_usage(&row.message["usage"]),
+                    thought_ms: millis(&row.thinking_duration_ms),
+                    events,
+                }
+            }
+        }
+    }
+
+    fn results(&self, row: &SessionRow) -> Vec<CliEvent> {
+        let mut results = session_events(row);
+        let is_only = results.len() == 1;
+        let mut edits = results.iter().filter(|result| match result {
+            CliEvent::ToolResult {
+                tool_use_id,
+                is_error: false,
+                files,
+                ..
+            } => (self.0.get(tool_use_id).zip(files.first()))
+                .is_some_and(|(path, file)| is_only || *path == *file.path),
+            _ => false,
+        });
+        let edit = match (edits.next(), edits.next()) {
+            (Some(edit), None) => call_of(edit).map(str::to_owned),
+            _ => None,
+        };
+        for result in &mut results {
+            if let CliEvent::ToolResult {
+                tool_use_id, files, ..
+            } = result
+                && edit.as_ref() != Some(tool_use_id)
+            {
+                files.clear();
+            }
+        }
+        results
+    }
+}
+
+fn edit(event: &CliEvent) -> Option<(String, Value)> {
+    match event {
+        CliEvent::ToolUse {
+            id,
+            kind: ToolKind::Edit,
+            input,
+            ..
+        } => Some((id.clone(), input["file_path"].clone())),
+        _ => None,
     }
 }
 
 impl Kept {
-    fn of(row: &SessionRow, says: &Says) -> Self {
-        match says {
-            Says::Compacted => Self::Compacted(compaction(row)),
-            Says::Interrupted => Self::Interrupted,
-            Says::Person => Self::typed(typed_parts(row)),
-            Says::Results { .. } => Self::Results(session_events(row)),
-            Says::Reply { .. } if row.is_api_error_message == true => Self::ApiError {
-                status: (row.api_error_status.as_u64()).and_then(|n| u16::try_from(n).ok()),
-                text: spoken(session_events(row)),
-            },
-            Says::Reply { .. } => Self::Answer {
-                message: row.message["id"].as_str().map(str::to_owned),
-                usage: TurnUsage::from_cli_usage(&row.message["usage"]),
-                thought_ms: millis(&row.thinking_duration_ms),
-                events: session_events(row),
-            },
-        }
-    }
-
     fn typed(parts: Vec<Typed>) -> Self {
         let mut texts = vec![];
         let mut attachments = vec![];
@@ -242,7 +300,9 @@ impl SessionSaid {
                 }
                 Kept::Results(events) => {
                     last_results.extend(events.iter().filter_map(call_of).map(str::to_owned));
-                    reply.add_results(events, now);
+                    for event in events {
+                        reply.add(event, now, 0);
+                    }
                 }
             }
             reply.content.finished_at = now;
@@ -274,46 +334,6 @@ fn call_of(result: &CliEvent) -> Option<&str> {
 }
 
 impl SessionReply {
-    fn add_results(&mut self, results: Vec<CliEvent>, now: Option<i64>) {
-        let edit = self.edit_of(&results).map(str::to_owned);
-        for mut result in results {
-            if let CliEvent::ToolResult {
-                tool_use_id, files, ..
-            } = &mut result
-                && edit.as_ref() != Some(tool_use_id)
-            {
-                files.clear();
-            }
-            self.add(result, now, 0);
-        }
-    }
-
-    fn edit_of<'a>(&self, results: &'a [CliEvent]) -> Option<&'a str> {
-        if let [only] = results {
-            return call_of(only);
-        }
-        let mut edits = results.iter().filter(|result| match result {
-            CliEvent::ToolResult {
-                tool_use_id,
-                is_error: false,
-                files,
-                ..
-            } => self.is_edit_of(tool_use_id, files),
-            _ => false,
-        });
-        match (edits.next(), edits.next()) {
-            (Some(edit), None) => call_of(edit),
-            _ => None,
-        }
-    }
-
-    fn is_edit_of(&self, call: &str, files: &[FilePatch]) -> bool {
-        let call = self.content.tools.iter().rfind(|tool| tool.id == call);
-        call.zip(files.first()).is_some_and(|(call, file)| {
-            call.kind == ToolKind::Edit && call.input["file_path"] == *file.path
-        })
-    }
-
     fn interrupt(&mut self, last_results: &[String]) {
         let content = &mut self.content;
         content.end = Some(EndReason::Cancelled);
@@ -463,6 +483,15 @@ mod tests {
             assert_eq!(read.new.len(), self.listed(), "the number in the list");
             assert_eq!(read.grown, []);
             read
+        }
+
+        fn read_to_its_mark(&self) {
+            if let Some(mark) = self.read().read_up_to {
+                let SessionRead::Messages(read) = self.after(&mark) else {
+                    panic!("{mark} is in the chat");
+                };
+                assert_eq!((read.grown, read.new), (vec![], vec![]));
+            }
         }
 
         fn read_whole(&self) -> Vec<SessionMessage> {
@@ -1382,6 +1411,23 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_in_the_row_of_the_result_stops_the_reply() {
+        let mut refused = rejects("r1", "a1", "c1", REFUSED);
+        let marker = stop("i1", "a1")["message"]["content"][0].clone();
+        let blocks = refused["message"]["content"].as_array_mut().unwrap();
+        blocks.push(marker);
+        let read = Session::of(&[
+            typed("u1", None, "One"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            refused,
+        ])
+        .read_whole();
+        let content = &reply(&read[1]).content;
+        assert_eq!(content.end, Some(EndReason::Cancelled));
+        assert_eq!(content.tools[0].stopped, Some(ToolStop::BeforeRun));
+    }
+
+    #[test]
     fn results_in_one_row_go_to_the_replies_that_called() {
         let opens = |uuid, parent, message, call, path: &str| {
             let input = json!({"file_path": path});
@@ -1389,32 +1435,61 @@ mod tests {
             answer(uuid, parent, message, block)
         };
         let result = |call, text| gives("r1", "b1", call, text)["message"]["content"][0].clone();
-        let read = |first: &str, calls: &[Value]| {
-            let mut results = typed("r1", Some("b1"), calls);
-            results["toolUseResult"] = json!({"filePath": "/p/b.rs", "structuredPatch": []});
+        let both = [result("c1", "one"), result("c2", "two")];
+        let mut both = typed("r1", Some("b1"), &both[..]);
+        both["toolUseResult"] = json!({"filePath": "/p/b.rs", "structuredPatch": []});
+        for (first, files) in [("/p/a.rs", [0, 1]), ("/p/b.rs", [0, 0])] {
             let read = Session::of(&[
                 typed("u1", None, "One"),
                 opens("a1", "u1", "m1", "c1", first),
                 queued("q1", "a1", "prompt", "Two"),
                 opens("b1", "q1", "m2", "c2", "/p/b.rs"),
-                results,
+                both.clone(),
                 says("b2", "r1", "m3", "Done"),
             ])
-            .read();
-            assert_eq!(read.new.len(), 4);
-            read
-        };
-        let both = [result("c1", "one"), result("c2", "two")];
-        for (first, files) in [("/p/a.rs", [0, 1]), ("/p/b.rs", [0, 0])] {
-            let read = read(first, &both);
-            assert!(!read.something_missing);
-            let replies = [reply(&read.new[1]), reply(&read.new[3])];
+            .read_whole();
+            assert_eq!(read.len(), 4);
+            let replies = [reply(&read[1]), reply(&read[3])];
             assert_eq!(results(replies[0]), [("c1", Some("one"))]);
             assert_eq!(results(replies[1]), [("c2", Some("two"))]);
             assert_eq!(replies.map(|r| r.content.tools[0].files.len()), files);
         }
-        let one_unknown = [result("c1", "one"), result("c9", "nine")];
-        assert!(read("/p/a.rs", &one_unknown).something_missing);
+    }
+
+    #[test]
+    fn after_the_mark_of_a_read_only_later_rows_are_told() {
+        let reply = [typed("u1", None, "One"), says("a1", "u1", "m1", "First")];
+        let late = typed_before_a_late_result(gives("r2", "a2", "c2", "two"));
+        let filler = answered_by_the_cli("f1", "a1", "No response requested.");
+        for (rows, end) in [
+            (reply.to_vec(), "a1"),
+            ([&reply[..], &compacted("b1", "a1")].concat(), "b1-summary"),
+            ([&reply[..], &[stop("i1", "a1")]].concat(), "i1"),
+            ([&reply[..], &[filler]].concat(), "f1"),
+            (late.to_vec(), "r2"),
+        ] {
+            let all = Session::of(&rows).read();
+            assert_eq!(all.read_up_to.as_deref(), Some(end));
+            let nothing = SessionMessages {
+                grown: vec![],
+                new: vec![],
+                ..all
+            };
+            assert_eq!(
+                Session::of(&rows).after(end),
+                SessionRead::Messages(nothing)
+            );
+        }
+
+        let cut = r#"{"parentUuid":"a1","uuid":"u2","message":{"ro"#;
+        let before = lines(&reply) + cut;
+        let mark = Session::of_bytes(before.as_bytes()).read().read_up_to;
+        assert_eq!(mark.as_deref(), Some("a1"));
+        let again = before + "\n" + &lines(&[typed("u2", Some("a1"), "Two")]);
+        let SessionRead::Messages(read) = Session::of_bytes(again.as_bytes()).after("a1") else {
+            panic!("the mark is in the chat");
+        };
+        assert_eq!(shown(&read.new), [("u2", "> Two".into())]);
     }
 
     #[test]
@@ -1448,6 +1523,21 @@ mod tests {
         let hangs_from_the_cut =
             [&first, cut, "\n", &last, &again].concat() + &lines(&[says("a4", "a3", "m3", "More")]);
         let read = Session::of_bytes(hangs_from_the_cut.as_bytes()).read();
+        assert!(read.something_missing);
+    }
+
+    #[test]
+    fn an_object_inside_a_cut_row_does_not_end_it() {
+        let cut = r#"{"parentUuid":"a1","message":{"content":[{"type":"text"}]},"uuid":"a2","ti"#;
+        let before = lines(&[
+            typed("u1", None, "One"),
+            says("a1", "u1", "m1", "First"),
+            typed("u2", Some("a1"), "The wrong way"),
+        ]);
+        let after = lines(&[typed("u3", Some("a2"), "Two")]);
+        let read = Session::of_bytes((before + cut + &after).as_bytes()).read();
+        let texts: Vec<String> = shown(&read.new).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(texts, ["> One", "First", "> Two"]);
         assert!(read.something_missing);
     }
 
@@ -1791,9 +1881,9 @@ mod tests {
             let mut bytes = lines(&picked).into_bytes();
             let cut = cut.index(bytes.len() + 1);
             bytes.splice(cut..cut, noise);
-            Session::of_bytes(&bytes).read();
+            Session::of_bytes(&bytes).read_to_its_mark();
             bytes.truncate(cut);
-            Session::of_bytes(&bytes).read();
+            Session::of_bytes(&bytes).read_to_its_mark();
         }
     }
 }
