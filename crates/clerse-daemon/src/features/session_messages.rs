@@ -1290,6 +1290,28 @@ mod tests {
     }
 
     #[test]
+    fn a_late_result_whose_parent_is_lost_is_told() {
+        let rows = typed_before_a_late_result(gives("r2", "lost", "c2", "two"));
+        let read = Session::of(&rows).read();
+        assert_eq!(read.new.len(), 3);
+        assert!(read.something_missing);
+    }
+
+    #[test]
+    fn a_late_result_does_not_bring_in_another_line() {
+        let read = Session::of(&[
+            typed("u1", None, "Start"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            typed("u2", Some("u1"), "Another way"),
+            gives("r1", "a1", "c1", "one"),
+            typed("u3", Some("r1"), "Go on"),
+        ])
+        .read_whole();
+        let uuids: Vec<&str> = shown(&read).iter().map(|(uuid, _)| *uuid).collect();
+        assert_eq!(uuids, ["u1", "r1", "u3"]);
+    }
+
+    #[test]
     fn a_stop_counts_for_the_reply_whose_result_it_hangs_from() {
         let mut rows = typed_before_a_late_result(rejects("r2", "a2", "c2", REFUSED)).to_vec();
         let skipped = json!({"attachment": {"type": "date"}});
