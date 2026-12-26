@@ -1666,14 +1666,18 @@ async fn a_process_counts_as_ended_only_when_the_system_has_taken_it_back() {
     let ended = tokio::time::timeout(early, life.surely_ended()).await;
     assert!(ended.is_err() && !life.has_ended() && !is_reaped(pid));
     std::fs::write(&gate, "").unwrap();
-    assert!(life.surely_ended().await && is_reaped(pid));
-    closing.await.unwrap();
+    let limit = std::time::Duration::from_secs(10);
+    let ended = tokio::time::timeout(limit, life.surely_ended()).await;
+    assert!(ended == Ok(true) && is_reaped(pid));
+    let closed = tokio::time::timeout(limit, closing).await;
+    closed.expect("it is closed in time").unwrap();
 
     let dropped = process("exec tail -f /dev/null");
     let (life, pid) = (dropped.life().clone(), dropped.pid());
     drop(dropped);
     assert!(!life.has_ended() && !is_reaped(pid));
-    assert!(life.surely_ended().await && is_reaped(pid));
+    let ended = tokio::time::timeout(limit, life.surely_ended()).await;
+    assert!(ended == Ok(true) && is_reaped(pid));
 }
 
 #[tokio::test]

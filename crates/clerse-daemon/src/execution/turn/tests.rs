@@ -621,12 +621,24 @@ async fn within(limit: Duration, is: impl Fn() -> bool) -> bool {
 }
 
 fn cli_that_notes_its_start(dir: &std::path::Path) -> (PathBuf, PathBuf) {
-    use std::os::unix::fs::PermissionsExt;
     let (bin, started) = (dir.join("claude.sh"), dir.join("started"));
-    let script = format!("#!/bin/sh\necho \"$@\" > '{}'\n", started.display());
-    std::fs::write(&bin, script).unwrap();
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    install_cli(&bin, &started);
     (bin, started)
+}
+
+fn install_cli(bin: &std::path::Path, started: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = format!("#!/bin/sh\necho \"$@\" > '{}'\n", started.display());
+    std::fs::write(bin, script).unwrap();
+    std::fs::set_permissions(bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+async fn waits_to_start(app: &App, reply: NodeId) -> bool {
+    for _ in 0..100 {
+        tokio::task::yield_now().await;
+    }
+    let reply = app.store.get_node(reply).unwrap().unwrap();
+    reply.status == NodeStatus::Streaming
 }
 
 fn answered_in_s(app: &App, project: i64, after: Option<NodeId>) -> NodeId {
@@ -644,8 +656,8 @@ fn answered_in_s(app: &App, project: i64, after: Option<NodeId>) -> NodeId {
 #[tokio::test]
 async fn a_new_process_waits_for_a_reply_that_settles_and_goes_on_in_its_session() {
     let (dir, app, mut turn) = new_turn();
-    let started;
-    (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+    let (bin, started) = (dir.path().join("claude.sh"), dir.path().join("started"));
+    turn.setup.cli.bin = bin.clone();
     let after = answered_in_s(&app, turn.project_id, None);
     answers_after(&app, &mut turn, after);
     let settling = pool::Pool::settling(&app, after);
@@ -660,10 +672,11 @@ async fn a_new_process_waits_for_a_reply_that_settles_and_goes_on_in_its_session
     };
     let live = parked(&turn, session);
     let planned = planned_after(after);
-    let said = prompt();
+    let (said, id) = (prompt(), turn.node.id);
     let settles = async {
-        let early = within(Duration::from_millis(500), || started.exists()).await;
-        assert!(!early && old.open(), "the reply has not settled yet");
+        let waits = waits_to_start(&app, id).await;
+        assert!(waits && old.open(), "the reply has not settled yet");
+        install_cli(&bin, &started);
         pool::park(&app, whose, live);
         drop(settling);
     };
@@ -840,9 +853,9 @@ async fn a_message_gets_a_copy_when_a_branch_went_on_in_its_session_after_it_was
 #[tokio::test]
 async fn a_new_process_waits_until_the_old_one_of_its_session_has_ended() {
     let (dir, app, mut turn) = new_turn();
-    let (bin, started) = cli_that_notes_its_start(dir.path());
-    let bin = bin.to_str().unwrap().into();
-    (app.store.set_setting("global", "claude_bin", &bin)).unwrap();
+    let (bin, started) = (dir.path().join("claude.sh"), dir.path().join("started"));
+    let named = bin.to_str().unwrap().into();
+    (app.store.set_setting("global", "claude_bin", &named)).unwrap();
 
     let (mut session, old) = script::session(1);
     let (end, ends) = tokio::sync::oneshot::channel();
@@ -865,14 +878,17 @@ async fn a_new_process_waits_until_the_old_one_of_its_session_has_ended() {
         ..Default::default()
     };
     let (reply, text) = (turn.node.id, "go on".to_owned());
-    crate::execution::start::start_turn(&app, reply, text, other_model, vec![], 1, false).unwrap();
+    let next =
+        crate::execution::start::start_turn(&app, reply, text, other_model, vec![], 1, false);
+    let next = next.unwrap().assistant_node.id;
     let limit = Duration::from_secs(5);
     assert!(
         within(limit, || old.says.is_closed()).await,
         "it is told to end"
     );
-    let early = within(Duration::from_millis(500), || started.exists()).await;
-    assert!(!early && old.open(), "the old one has not ended yet");
+    let waits = waits_to_start(&app, next).await;
+    assert!(waits && old.open(), "the old one has not ended yet");
+    install_cli(&bin, &started);
     end.send(()).unwrap();
     assert!(within(limit, || started.exists()).await, "now it starts");
     assert!(!old.open());

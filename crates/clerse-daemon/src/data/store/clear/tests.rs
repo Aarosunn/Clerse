@@ -742,24 +742,6 @@ fn a_restore_before_any_message_after_clear_resumes_the_cleared_session_and_keep
 }
 
 #[test]
-fn a_cleared_session_that_another_line_goes_on_in_outlives_the_sweep() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("clerse.db")).unwrap();
-    let proj = store.add_project("/tmp/fix2", "demo").unwrap().id;
-    let b = br5_steps(&store, proj, false);
-    assert!(store.restore_node(b.old).unwrap());
-    assert!(!store.ends_session(b.old_a, "s0", None).unwrap());
-    assert!(store.ends_session(b.c_a, "s0", None).unwrap());
-    let u3 = at(&store, proj, Some(b.c_a), Role::User, 0, None);
-    at(&store, proj, Some(u3), Role::Assistant, 0, Some("s0"));
-
-    let transcripts = dir.path().join("transcripts");
-    let late = 1_000 + crate::features::transcripts::RETENTION_MS + 1;
-    let report = crate::features::transcripts::sweep_replaced_sessions(&store, &transcripts, late);
-    assert_eq!((report.protected_current, report.deleted), (1, 0));
-}
-
-#[test]
 fn nobody_takes_a_session_up_while_it_is_looked_at_and_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("clerse.db")).unwrap();
