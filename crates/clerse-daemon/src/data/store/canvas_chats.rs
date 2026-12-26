@@ -1,18 +1,30 @@
 use super::{DbResult, Store, now_ms};
 use clerse_protocol::{CanvasChat, CanvasChats, NodeId, ProjectId};
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 const ON_CANVAS: &str = "
-    SELECT n.id, n.project_id, coalesce(c.pinned, 0), coalesce(c.used_at, n.created_at) AS used_at
-    FROM nodes n LEFT JOIN canvas_chats c ON c.chat_id = n.id
-    WHERE coalesce(c.project_id, n.project_id) = ?1
-      AND n.parent_id IS NULL AND n.resend_of IS NULL AND n.agent_id IS NULL
-      AND n.deleted_at IS NULL
-      AND NOT (coalesce(n.content_json ->> '$.branch_head', 0)
-               AND n.content_json ->> '$.detached_from' IS NULL)
-      AND NOT coalesce(n.content_json ->> '$.off_canvas', 0)
-      AND coalesce(n.content_json ->> '$.state', 'active') != 'archived'
-    ORDER BY used_at DESC, n.id DESC";
+    WITH RECURSIVE
+    branches(id, made_at) AS MATERIALIZED (
+        SELECT id, content_json ->> '$.branch_of' FROM nodes
+        WHERE parent_id IS NULL AND coalesce(content_json ->> '$.branch_head', 0)
+          AND content_json ->> '$.detached_from' IS NULL),
+    here(id, folder, pinned, shown_at) AS (
+        SELECT n.id, n.project_id, coalesce(c.pinned, 0), coalesce(c.used_at, 0)
+        FROM nodes n LEFT JOIN canvas_chats c ON c.chat_id = n.id
+        WHERE coalesce(c.project_id, n.project_id) = ?1
+          AND n.parent_id IS NULL AND n.resend_of IS NULL AND n.agent_id IS NULL
+          AND n.deleted_at IS NULL AND n.id NOT IN (SELECT id FROM branches)
+          AND NOT coalesce(n.content_json ->> '$.off_canvas', 0)
+          AND coalesce(n.content_json ->> '$.state', 'active') != 'archived'),
+    inside(chat, id) AS (
+        SELECT id, id FROM here
+        UNION SELECT i.chat, n.id FROM inside i JOIN nodes n ON n.parent_id = i.id
+        UNION SELECT i.chat, n.id FROM inside i JOIN nodes n ON coalesce(n.resend_of, n.id) = i.id
+        UNION SELECT i.chat, b.id FROM inside i JOIN branches b ON b.made_at = i.id),
+    newest(chat, id) AS (SELECT chat, max(id) FROM inside GROUP BY chat)
+    SELECT h.id, h.folder, h.pinned, max(h.shown_at, n.created_at) AS used_at
+    FROM here h JOIN newest w ON w.chat = h.id JOIN nodes n ON n.id = w.id
+    ORDER BY used_at DESC, h.shown_at DESC, h.id DESC";
 
 impl Store {
     pub(crate) fn canvas_chats(&self, project_id: ProjectId) -> DbResult<CanvasChats> {
@@ -51,11 +63,20 @@ impl Store {
 
     pub(crate) fn pin_on_canvas(&self, chat: NodeId, pinned: bool) -> DbResult<()> {
         self.db().execute(
-            "INSERT INTO canvas_chats (chat_id, project_id, pinned, used_at)
-             SELECT id, project_id, ?2, ?3 FROM nodes WHERE id = ?1
+            "INSERT INTO canvas_chats (chat_id, project_id, pinned)
+             SELECT id, project_id, ?2 FROM nodes WHERE id = ?1
              ON CONFLICT (chat_id) DO UPDATE SET pinned = ?2",
-            params![chat, pinned, now_ms()],
+            params![chat, pinned],
         )?;
         Ok(())
     }
+}
+
+pub(super) fn stays_beside(db: &Connection, chat: NodeId, cut_from: NodeId) -> DbResult<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO canvas_chats (chat_id, project_id)
+         SELECT ?1, project_id FROM canvas_chats WHERE chat_id = ?2",
+        [chat, cut_from],
+    )?;
+    Ok(())
 }
