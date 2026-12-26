@@ -14,14 +14,10 @@ use crate::markdown::{Places, parse_with_checkboxes};
 pub(super) struct NoteSlot {
     editor: Entity<NoteEditor>,
     agreed: String,
-    shows: Shows,
+    shows: TextShown,
+    rendered: Rendered,
     stays: Option<Line>,
     _sub: Subscription,
-}
-
-enum Shows {
-    Rendered(Rendered),
-    Editor,
 }
 
 #[derive(Default)]
@@ -68,18 +64,18 @@ struct Line {
 
 impl NoteSlot {
     fn middle_of_line(&self, byte: usize, cx: &gpui::App) -> Option<Pixels> {
-        match &self.shows {
-            Shows::Rendered(r) => r.middle_of_line(byte),
-            Shows::Editor => self.editor.read(cx).middle_of_line(byte),
+        match self.shows {
+            TextShown::Rendered => self.rendered.middle_of_line(byte),
+            TextShown::Source => self.editor.read(cx).middle_of_line(byte),
         }
     }
 
-    fn show(&mut self, to: Shows, cx: &mut gpui::App) {
+    fn show(&mut self, to: TextShown, cx: &mut gpui::App) {
         self.shows = to;
         self.editor.update(cx, |e, _| e.room = Room::default());
     }
 
-    fn turn(&mut self, to: Shows, byte: usize, card_top: Pixels, cx: &mut gpui::App) {
+    fn turn(&mut self, to: TextShown, byte: usize, card_top: Pixels, cx: &mut gpui::App) {
         let middle = self.middle_of_line(byte, cx);
         self.stays = middle.map(|y| Line {
             byte,
@@ -108,7 +104,7 @@ impl ThreadWindow {
             return;
         }
         if shown.is_empty() {
-            s.show(Shows::Rendered(Rendered::default()), cx);
+            s.show(TextShown::Rendered, cx);
         }
         s.agreed = text.into();
         s.editor.update(cx, |e, cx| e.set_text(text, cx));
@@ -145,7 +141,7 @@ impl ThreadWindow {
         cx: &gpui::App,
     ) -> bool {
         (self.note.as_ref())
-            .filter(|s| matches!(s.shows, Shows::Editor))
+            .filter(|s| s.shows == TextShown::Source)
             .is_some_and(|s| s.editor.read(cx).on_screen(window).contains(&p))
     }
 
@@ -175,9 +171,10 @@ impl ThreadWindow {
             NoteSlot {
                 editor,
                 shows: match text.is_empty() {
-                    true => Shows::Editor,
-                    false => Shows::Rendered(Rendered::default()),
+                    true => TextShown::Source,
+                    false => TextShown::Rendered,
                 },
+                rendered: Rendered::default(),
                 agreed: text,
                 stays: None,
                 _sub,
@@ -186,10 +183,7 @@ impl ThreadWindow {
     }
 
     pub(super) fn note_shown(&self) -> Option<TextShown> {
-        Some(match self.note.as_ref()?.shows {
-            Shows::Rendered(_) => TextShown::Rendered,
-            Shows::Editor => TextShown::Source,
-        })
+        Some(self.note.as_ref()?.shows)
     }
 
     pub(crate) fn turn_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -207,7 +201,7 @@ impl ThreadWindow {
         let top = self.scroll.bounds().top();
         if let Some(s) = &mut self.note {
             let caret = s.editor.read(cx).caret();
-            s.turn(Shows::Rendered(Rendered::default()), caret, top, cx);
+            s.turn(TextShown::Rendered, caret, top, cx);
             cx.notify();
         }
     }
@@ -217,25 +211,24 @@ impl ThreadWindow {
         let Some(s) = &mut self.note else {
             return;
         };
-        let Shows::Rendered(r) = &s.shows else {
+        if s.shows == TextShown::Source {
             return;
-        };
+        }
+        let r = &s.rendered;
         let byte = (r.texts.nearest(at)).map_or(0, |p| Places::read(&r.source).byte(p));
-        s.turn(Shows::Editor, byte, top, cx);
+        s.turn(TextShown::Source, byte, top, cx);
         s.editor.update(cx, |e, cx| e.put_caret(byte, cx));
         window.focus(&s.editor.read(cx).focus);
         cx.notify();
     }
 
     pub(crate) fn tick_note(&mut self, nth: usize, cx: &mut Context<Self>) {
-        let Some(NoteSlot { editor, shows, .. }) = &mut self.note else {
+        let Some(s) = &mut self.note else {
             return;
         };
-        let Shows::Rendered(r) = shows else {
-            return;
-        };
+        let (editor, r) = (&s.editor, &mut s.rendered);
         let is_outdated = r.source != editor.read(cx).text();
-        if is_outdated {
+        if is_outdated || s.shows == TextShown::Source {
             return;
         }
         let Some(&at) = r.bytes_of_checkboxes.get(nth) else {
@@ -251,11 +244,11 @@ impl ThreadWindow {
         let Some(s) = &mut self.note else {
             return;
         };
-        if s.editor.read(cx).focus.is_focused(window) && !matches!(s.shows, Shows::Editor) {
-            s.show(Shows::Editor, cx);
+        if s.editor.read(cx).focus.is_focused(window) && s.shows == TextShown::Rendered {
+            s.show(TextShown::Source, cx);
         }
-        if let Shows::Rendered(r) = &mut s.shows {
-            r.follow(s.editor.read(cx).text());
+        if s.shows == TextShown::Rendered {
+            s.rendered.follow(s.editor.read(cx).text());
         }
         if let Some(line) = s.stays.take() {
             self.keep_line(&line, window, cx);
@@ -280,7 +273,7 @@ impl ThreadWindow {
         };
         let lower = middle - card.top() - line.under_top;
         let scrolled = lower.max(px(0.));
-        if matches!(s.shows, Shows::Editor) {
+        if s.shows == TextShown::Source {
             let k = scale_of(window);
             s.editor.update(cx, |e, _| {
                 e.room = Room {
@@ -294,10 +287,10 @@ impl ThreadWindow {
 
     fn note_page(&self) -> Option<AnyElement> {
         let s = self.note.as_ref()?;
-        let r = match &s.shows {
-            Shows::Rendered(r) => r,
-            Shows::Editor => return Some(s.editor.clone().into_any_element()),
-        };
+        if s.shows == TextShown::Source {
+            return Some(s.editor.clone().into_any_element());
+        }
+        let r = &s.rendered;
         let (me, texts) = (self.me.clone(), r.texts.clone());
         let note = self.me.clone();
         let on_tick = Rc::new(move |nth, _: &mut Window, cx: &mut gpui::App| {
