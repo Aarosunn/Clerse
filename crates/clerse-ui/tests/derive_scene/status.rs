@@ -414,3 +414,32 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     assert_eq!((c.used.as_str(), c.window.as_str()), ("42.3k", "1M"));
     assert_eq!(c.verdict, "4% used");
 }
+
+#[test]
+fn the_limit_of_one_account_is_not_shown_for_the_next() {
+    let on_codex_from = |from: NodeId| {
+        let mut m = codex_model(chain());
+        for n in m.nodes.iter_mut().filter(|n| n.id < from) {
+            n.account_id = 1;
+        }
+        let usage = clerse_protocol::ContextUsage {
+            node_id: 2,
+            captured_at: 0,
+            model: "m".into(),
+            total_tokens: 300_000,
+            max_tokens: 1_000_000,
+            auto_compact_threshold: Some(367_000),
+            categories: None,
+        };
+        m.context.insert(2, usage);
+        match &win(&run(&m, &UiState::default()), 1).body {
+            Body::Thread {
+                composer: Composer::Full { context, .. },
+                ..
+            } => (context.limit, context.warn),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(on_codex_from(5), (Some(0.367), true), "all by Claude");
+    assert_eq!(on_codex_from(3), (None, false), "Codex has not told yet");
+}
