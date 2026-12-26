@@ -879,6 +879,34 @@ fn two_clicks_give_a_checkbox_back_as_it_was_written(cx: &mut TestAppContext) {
     assert_eq!(note_shows(&wb, cx), text);
 }
 
+#[gpui::test]
+fn a_mark_comes_back_after_the_editor_was_opened_and_left(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [X] Quick", cx);
+    let at = checkbox_beside(&letters(cx, 'Q')[0]);
+    click(cx, at);
+    assert_eq!(note_shows(&wb, cx), "- [ ] Quick");
+    click_on(cx, TURN);
+    assert_eq!(letters(cx, '[').len(), 1, "the editor is open");
+    click_on(cx, TURN);
+    click(cx, at);
+    assert_eq!(note_shows(&wb, cx), "- [X] Quick");
+}
+
+#[gpui::test]
+fn a_press_does_not_tick_what_another_window_puts_under_it(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ] Quick\n- [ ] Quiet", cx);
+    let second = checkbox_beside(&letters(cx, 'Q')[1]);
+    let none = Modifiers::default();
+    cx.simulate_mouse_move(second, None, none);
+    cx.simulate_mouse_down(second, MouseButton::Left, none);
+    let theirs = "- [ ] new\n- [ ] Quick\n- [ ] Quiet";
+    another_window_writes(&wb, cx, theirs);
+    draw(cx);
+    cx.simulate_mouse_up(second, MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(note_shows(&wb, cx), theirs);
+}
+
 fn zoomed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
     wb.update(cx, |t, cx| t.set_zoom(zoom, point(500., 300.), cx));
     cx.run_until_parked();
@@ -902,6 +930,26 @@ fn a_checkbox_in_a_note_that_is_zoomed_out_takes_clicks_on_16_pixels(cx: &mut Te
 }
 
 #[gpui::test]
+fn a_checkbox_alone_in_a_note_far_away_takes_clicks_on_16_pixels(cx: &mut TestAppContext) {
+    let above = "above\n\n".repeat(9);
+    let (wb, cx) = note_with(&format!("{above}- [ ] Quick"), cx);
+    zoomed(&wb, cx, 0.2);
+    let at = checkbox_beside(&letters(cx, 'Q')[0]);
+    let size = pressable_at(cx, at).expect("the checkbox shows a hand");
+    assert!(size.width >= px(16.) && size.height >= px(16.), "{size:?}");
+    for (x, y, mark) in [
+        (-7., -7., 'x'),
+        (7., -7., ' '),
+        (-7., 7., 'x'),
+        (7., 7., ' '),
+    ] {
+        click(cx, at + point(px(x), px(y)));
+        let shown = note_shows(&wb, cx);
+        assert_eq!(shown[above.len()..], format!("- [{mark}] Quick"));
+    }
+}
+
+#[gpui::test]
 fn checkboxes_in_a_note_far_away_each_take_their_own_clicks(cx: &mut TestAppContext) {
     let above = "above\n\n".repeat(9);
     let (wb, cx) = note_with(&format!("{above}- [ ] Qa\n- [ ] Qb\n  - [ ] Qc"), cx);
@@ -913,6 +961,9 @@ fn checkboxes_in_a_note_far_away_each_take_their_own_clicks(cx: &mut TestAppCont
     click(cx, boxes[1]);
     let shown = note_shows(&wb, cx);
     assert_eq!(shown[above.len()..], *"- [x] Qa\n- [x] Qb\n  - [ ] Qc");
+    double_click(cx, boxes[0]);
+    assert_eq!(note_shows(&wb, cx), shown, "ticked and unticked");
+    assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
 }
 
 #[gpui::test]
