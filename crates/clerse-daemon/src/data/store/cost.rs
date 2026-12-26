@@ -6,6 +6,12 @@ use jiff::{ToSpan, Zoned};
 use rusqlite::params;
 use std::collections::HashMap;
 
+/// [`clerse_protocol::Node::toward_chat`] of the row `n`.
+const TOWARD_CHAT: &str = "COALESCE(n.parent_id, n.resend_of,
+    CASE WHEN json_extract(n.content_json, '$.branch_head')
+          AND json_extract(n.content_json, '$.detached_from') IS NULL
+         THEN json_extract(n.content_json, '$.branch_of') END)";
+
 fn usd_of(c: &str) -> String {
     format!(
         "CASE WHEN json_type({c}, '$.cost_usd') IN ('real', 'integer')
@@ -183,11 +189,17 @@ impl Store {
             let (usd, toks) = (usd_of("n.content_json"), tokens_of("n.content_json"));
             let (aside_usd, aside_toks) = (usd_of("a.content_json"), tokens_of("a.content_json"));
             let mut stmt = db.prepare(&format!(
-                "WITH RECURSIVE tree(id, project_id, root_id, parent_id, resend_of, deleted_at) AS (
-                   SELECT id, project_id,
-                          COALESCE((SELECT chat_id FROM agents a WHERE a.id = agent_id), resend_of, id),
-                          parent_id, resend_of, deleted_at
-                   FROM nodes WHERE parent_id IS NULL
+                "WITH RECURSIVE up(id, at, next) AS (
+                   SELECT n.id, n.id, {TOWARD_CHAT} FROM nodes n WHERE n.parent_id IS NULL
+                   UNION ALL
+                   SELECT up.id, n.id, {TOWARD_CHAT} FROM up JOIN nodes n ON n.id = up.next
+                 ),
+                 tree(id, project_id, root_id, parent_id, resend_of, deleted_at) AS (
+                   SELECT n.id, n.project_id,
+                          COALESCE((SELECT chat_id FROM agents a WHERE a.id = n.agent_id), up.at),
+                          n.parent_id, n.resend_of, n.deleted_at
+                   FROM up JOIN nodes n ON n.id = up.id
+                   WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE id = up.next)
                    UNION ALL
                    SELECT n.id, n.project_id, t.root_id, n.parent_id, n.resend_of,
                           COALESCE(n.deleted_at, t.deleted_at)
@@ -220,7 +232,8 @@ impl Store {
                    FROM (
                      SELECT root_id, parent_id, COUNT(*) AS child_cnt
                      FROM tree
-                     WHERE parent_id IS NOT NULL AND deleted_at IS NULL AND resend_of IS NULL
+                     WHERE deleted_at IS NULL AND resend_of IS NULL
+                       AND (parent_id IS NOT NULL OR id IN (SELECT id FROM nodes WHERE agent_id IS NULL))
                      GROUP BY root_id, parent_id
                      HAVING COUNT(*) > 1
                    )

@@ -851,3 +851,32 @@ fn a_branch_at_the_first_message_counts_to_its_chat_until_a_clear_cuts_it_loose(
     ];
     assert_eq!(report(), (chats, 2, 1, 15.0));
 }
+
+#[test]
+fn a_branch_whose_message_was_purged_keeps_its_cost() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let node = |parent, role, content| {
+        (store.insert_node(p, parent, role, NodeStatus::Done, content))
+            .unwrap()
+            .id
+    };
+    let chat = node(None, Role::User, NodeContent::default());
+    let made = NodeContent {
+        branch_head: true,
+        branch_of: Some(chat),
+        ..Default::default()
+    };
+    let branch = node(None, Role::User, made);
+    let answer = NodeContent {
+        cost_usd: Some(2.0),
+        ..Default::default()
+    };
+    node(Some(branch), Role::Assistant, answer);
+    assert!(store.soft_delete_node(chat).unwrap());
+    store.purge_deleted(i64::MAX).unwrap();
+
+    let r = store.cost_report(1, &Zoned::now()).unwrap();
+    assert_eq!((r.by_chat.len(), r.by_chat[0].root_node), (1, branch));
+    assert_eq!((r.by_chat[0].usd, r.by_canvas[0].usd), (2.0, 2.0));
+}
