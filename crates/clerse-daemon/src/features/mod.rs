@@ -4,6 +4,7 @@ pub(crate) mod agent_tools;
 pub(crate) mod agents;
 pub(crate) mod attachments;
 pub(crate) mod btw;
+pub(crate) mod canvas;
 pub(crate) mod canvas_chats;
 pub(crate) mod changed;
 pub(crate) mod chat;

@@ -58,4 +58,11 @@ impl Store {
         )?;
         Ok(())
     }
+
+    #[cfg(test)]
+    pub(crate) fn used_on_canvas_at(&self, chat: NodeId, used_at: i64) {
+        self.pin_on_canvas(chat, false).unwrap();
+        let set = "UPDATE canvas_chats SET used_at = ?2 WHERE chat_id = ?1";
+        self.db().execute(set, [chat, used_at]).unwrap();
+    }
 }

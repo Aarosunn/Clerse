@@ -2,6 +2,7 @@ use crate::data::store::{NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
 use crate::features::attachments::checked;
+use crate::features::canvas_chats;
 use crate::features::mode;
 use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
@@ -257,6 +258,10 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?;
     let mut plan = plan(app, &place, epoch, &asked)?;
+    match canvas_chats::turn_starts(app, place.root) {
+        Err(e) if e.code == ErrorCode::CanvasFull && asked.shell.is_some() => {}
+        on_canvas => on_canvas?,
+    }
     let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }
