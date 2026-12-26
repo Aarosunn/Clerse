@@ -49,6 +49,26 @@ An unparseable line, or one with no readable `id` (a `u64`), is answered `bad_re
 - Text params are trimmed before checks. Optional record fields are omitted while default; readers must default them. Unknown enum values read as `unknown`, never fatal (a node's `role` and `status` and an attachment's `kind` too: show nothing for such a node's text, and take the attachment as a file).
 - Text limits count characters; attachment, text and image limits count bytes.
 
+## Designed, not built
+
+`MESSAGES.md` says what these are for. Until a row moves into the tables below, its method is an unknown one (`bad_request`).
+
+| Method | Params | Result |
+|---|---|---|
+| `daemon.version` | `{key?}` | as today with the key of this start; without one only `version` and `protocol`, and every other method is `not_allowed` (ADR 0040) |
+| `message.inbox` | `{node_id}` | `ChatInbox {node_id, project_id, receives, paused?, error?, in_row, waiting: ChatMessage[]}` of the window |
+| `message.waiting` | `{}` | `ChatInbox[]`: every one that has something waiting or is paused, in every workspace |
+| `message.sent` | `{node_id}` | `ChatMessage[]` that went into the window, Clerse's notes too, oldest first |
+| `message.post` | `{node_id, text, account_id?, model?, effort?}` | `ChatMessage` of the user, last of his own |
+| `message.delete` | `{message_id}` | `null`; only a waiting one |
+| `message.go_on` | `{node_id}` | `ChatInbox`, open again |
+| `message.receive` | `{node_id, on}` | `ChatInbox` |
+| `schedule.list`, `schedule.add`, `schedule.delete`, `schedule.send` | | messages of the user with a time |
+| `canvas.chats`, `canvas.show`, `canvas.pin` | | which chats stand on a canvas |
+| `copy.list`, `copy.diff`, `copy.merge` | | the copies of a folder that agents made |
+
+Events: `chat_inbox_updated`, `schedules_updated`, `canvas_chats_updated`, `copies_updated`, each with the whole record or list, to every connection.
+
 ## Methods
 
 ### The daemon

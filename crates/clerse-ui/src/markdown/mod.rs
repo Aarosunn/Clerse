@@ -17,10 +17,20 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     for ev in Parser::new_ext(text, options()) {
         b.event(ev);
     }
-    b.show_source_if_blank(text);
-    let mut blocks = b.finish();
-    fit(&mut blocks);
-    blocks
+    b.finish_whole(text)
+}
+
+pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
+    let mut b = Builder::default();
+    let mut bytes_of_checkboxes = vec![];
+    for (ev, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        if matches!(ev, Event::TaskListMarker(_)) && b.mark_to_write(&ev).is_none() {
+            let bracket = text[range.clone()].find('[');
+            bytes_of_checkboxes.extend(bracket.map(|at| range.start + at + 1));
+        }
+        b.event(ev);
+    }
+    (b.finish_whole(text), bytes_of_checkboxes)
 }
 
 pub fn written(text: &str) -> Vec<Block> {
@@ -499,6 +509,13 @@ impl Builder {
             }
             _ => {}
         }
+    }
+
+    fn finish_whole(mut self, source: &str) -> Vec<Block> {
+        self.show_source_if_blank(source);
+        let mut blocks = self.finish();
+        fit(&mut blocks);
+        blocks
     }
 
     fn finish(self) -> Vec<Block> {
