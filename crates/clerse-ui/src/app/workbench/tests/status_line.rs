@@ -105,7 +105,7 @@ fn the_end_of_another_chats_turn_leaves_the_line_alone(cx: &mut TestAppContext) 
         let (wb, cx) = two_chats(cx);
         go_to(&wb, cx, 4);
         wb.update_in(cx, |t, w, cx| {
-            t.attach_note("no image on the clipboard".into(), w, cx)
+            t.attach_note("no image on the clipboard".into(), w, cx);
         });
         tell(&wb, cx, end);
         let said = line_under(&wb, cx, 3);
