@@ -43,7 +43,7 @@ impl Model {
             .filter(|&id| self.index_of(id).is_some() && !self.is_off_canvas(id))
     }
 
-    pub(super) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
+    pub(crate) fn open_node(&mut self, id: NodeId) -> Vec<Call> {
         let from = self.live_selected();
         self.select_named(id);
         match self.root_of(id) {

@@ -5,6 +5,7 @@ use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window};
 
 use crate::canvas::layout::MAIN;
 use crate::canvas::scene::{Dot, Rect, Scene, TabStatus, WinId, WinKind};
+use crate::state::away::{AwayChat, MOST_AWAY};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -58,6 +59,27 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
     out.into_iter().map(|(_, r)| r).collect()
 }
 
+fn away_title(says: &str, n: usize) -> String {
+    match n > MOST_AWAY {
+        true => format!("{says}, THE NEWEST {MOST_AWAY} OF {n}"),
+        false => says.into(),
+    }
+}
+
+fn away_rows(says: &str, away: &[AwayChat]) -> Vec<ui::SwitcherRow> {
+    let title = away_title(says, away.len());
+    let rows = away.iter().take(MOST_AWAY).enumerate();
+    rows.map(|(i, c)| ui::SwitcherRow {
+        group: (i == 0).then(|| title.clone().into()),
+        title: c.title.clone().into(),
+        branches: "".into(),
+        status: "".into(),
+        state: ui::SectionState::Idle,
+        current: false,
+    })
+    .collect()
+}
+
 pub fn step(cursor: usize, n: usize, key: &str) -> Option<usize> {
     let n = n.max(1);
     match key {
@@ -83,8 +105,9 @@ fn state_word(state: ui::SectionState) -> &'static str {
     }
 }
 
-pub fn list(
+pub(crate) fn list(
     rows: &[Row],
+    closed: &[AwayChat],
     cursor: Option<usize>,
     at: Rect,
     on_pick: OnPick,
@@ -93,12 +116,14 @@ pub fn list(
     let items = rows
         .iter()
         .map(|r| ui::SwitcherRow {
+            group: None,
             title: r.title.clone().into(),
             branches: branches(r.branches).into(),
             status: r.word.clone().into(),
             state: r.state,
             current: r.current,
         })
+        .chain(away_rows("CLOSED", closed))
         .collect();
     let panel = ui::chat_switcher(items, cursor, at.h)
         .on_pick(move |i, w, cx| on_pick(i, w, cx))

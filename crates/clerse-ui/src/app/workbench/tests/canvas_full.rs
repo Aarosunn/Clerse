@@ -119,3 +119,50 @@ fn the_pin_in_the_round_menu_pins_its_chat_and_u_takes_it_back(cx: &mut TestAppC
         assert_eq!(sent(&wb, cx), [pin(pinned)]);
     }
 }
+
+#[gpui::test]
+fn a_chat_that_left_is_found_behind_the_chats_name_and_opens_with_a_click(cx: &mut TestAppContext) {
+    let (wb, cx) = two_chats(cx);
+    let opened = |chat| Call::ChatCanvas {
+        node_id: chat,
+        off_canvas: false,
+    };
+    let row = |cx: &mut VisualTestContext, i: usize| {
+        let on = cx.debug_bounds(
+            [
+                "switcher-row-0-on",
+                "switcher-row-1-on",
+                "switcher-row-2-on",
+            ][i],
+        );
+        on.or_else(|| cx.debug_bounds(["switcher-row-0", "switcher-row-1", "switcher-row-2"][i]))
+    };
+    click_on(cx, "crumb-thread");
+    assert!(
+        row(cx, 1).is_some() && row(cx, 2).is_none(),
+        "both are open"
+    );
+    cx.simulate_keystrokes("escape");
+    for (id, name) in [(20, "an older chat"), (30, "older still")] {
+        let mut root = off(id, true);
+        root.content.title = Some(name.into());
+        heard(&wb, cx, root);
+    }
+    click_on(cx, "crumb-thread");
+    let first = row(cx, 1).expect("one is open, two are closed");
+    assert!(row(cx, 2).unwrap().top() > first.bottom());
+    assert!(
+        first.top() - row(cx, 0).unwrap().bottom() > px(15.),
+        "a title is between"
+    );
+    sent(&wb, cx);
+    cx.simulate_keystrokes("up up enter");
+    draw(cx);
+    assert!(sent(&wb, cx).contains(&opened(30)), "the newest is first");
+    heard(&wb, cx, off(30, false));
+    click_on(cx, "crumb-thread");
+    let at = row(cx, 2).unwrap().center();
+    cx.simulate_click(at, Default::default());
+    assert!(sent(&wb, cx).contains(&opened(20)));
+    assert_eq!(wb.read_with(cx, |t, _| t.switcher), None);
+}

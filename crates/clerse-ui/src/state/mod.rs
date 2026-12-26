@@ -937,6 +937,7 @@ fn method_name(call: &Call) -> String {
 mod about;
 mod agents;
 mod answer;
+pub(crate) mod away;
 pub use about::DESCRIPTION_MAX;
 pub(crate) mod canvas;
 mod chats;
