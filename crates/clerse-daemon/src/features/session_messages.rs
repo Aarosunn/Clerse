@@ -1,5 +1,5 @@
 use super::session_files::{
-    Message, Says, Thread, Typed, each_row, open_session, timestamp_ms, what_it_says,
+    Message, Says, Thread, Typed, open_session, read_rows, timestamp_ms, what_it_says,
     without_paste_tags,
 };
 use crate::drivers::claude::{
@@ -58,19 +58,15 @@ pub fn read_session_messages(
     after: Option<&str>,
 ) -> io::Result<SessionRead> {
     let file = open_session(transcripts_dir, project_dir, id)?;
-    let mut thread = Thread::default();
-    let mut edits = Edits::default();
-    each_row(BufReader::new(file), |row| {
-        thread.add(&row, what_it_says(&row), |says| edits.keep(&row, says));
-    })?;
-
-    let chat = thread.into_chat();
-    let known = after.and_then(|uuid| chat.places.get(uuid).copied());
+    let chat = read_rows(BufReader::new(file), Reading::add)?
+        .thread
+        .into_chat();
+    let known = after.and_then(|uuid| chat.known(uuid));
     if after.is_some() && known.is_none() {
         return Ok(SessionRead::AfterNotInChat);
     }
-    let read_up_to = (chat.places.into_iter()).max_by_key(|(_, at)| *at);
-    let is_new = |at: usize| known.is_none_or(|known| at > known);
+    let read_up_to = (chat.places.into_iter()).max_by_key(|(_, place)| place.written);
+    let is_new = |written: usize| known.is_none_or(|known| written > known);
     let (new, grown): (Vec<_>, Vec<_>) = (chat.messages.into_iter())
         .filter(|message| is_new(message.last))
         .partition(|message| is_new(message.first));
@@ -82,12 +78,33 @@ pub fn read_session_messages(
     }))
 }
 
+#[derive(Default)]
+struct Reading {
+    thread: Thread<KeptRow>,
+    edits: Edits,
+}
+
+impl Reading {
+    fn add(&mut self, row: SessionRow) {
+        let mut results = None;
+        self.thread.add(&row, what_it_says(&row), |says| KeptRow {
+            uuid: row.uuid.as_str().map(str::to_owned),
+            written: row.written,
+            at: timestamp_ms(&row.timestamp),
+            said: self.edits.said(&row, says, &mut results),
+        });
+    }
+}
+
+#[derive(Clone)]
 struct KeptRow {
     uuid: Option<String>,
+    written: usize,
     at: Option<i64>,
     said: Kept,
 }
 
+#[derive(Clone)]
 enum Kept {
     Person {
         text: String,
@@ -112,23 +129,19 @@ enum Kept {
 struct Edits(HashMap<String, Value>);
 
 impl Edits {
-    fn keep(&mut self, row: &SessionRow, says: Says) -> KeptRow {
-        KeptRow {
-            uuid: row.uuid.as_str().map(str::to_owned),
-            at: timestamp_ms(&row.timestamp),
-            said: self.said(row, says),
-        }
-    }
-
-    fn said(&mut self, row: &SessionRow, says: Says) -> Kept {
+    fn said(&mut self, row: &SessionRow, says: Says, results: &mut Option<Vec<CliEvent>>) -> Kept {
         match says {
             Says::Compacted => Kept::Compacted(compaction(row)),
             Says::Interrupted => Kept::Interrupted,
             Says::Person(parts) => Kept::typed(parts),
-            Says::Results(calls) => {
-                let mut results = self.results(row);
-                results.retain(|result| call_of(result).is_some_and(|id| calls.contains(&id)));
-                Kept::Results(results)
+            Says::Results(mine) => {
+                let all = results.get_or_insert_with(|| self.results(row));
+                let is_mine = |result: &CliEvent| {
+                    call_of(result).is_some_and(|id| mine.iter().any(|result| result.call == id))
+                };
+                let (mine, others) = std::mem::take(all).into_iter().partition(is_mine);
+                *all = others;
+                Kept::Results(mine)
             }
             Says::Reply { .. } if row.is_api_error_message == true => Kept::ApiError {
                 status: (row.api_error_status.as_u64()).and_then(|n| u16::try_from(n).ok()),
@@ -184,7 +197,10 @@ fn edit(event: &CliEvent) -> Option<(String, Value)> {
             kind: ToolKind::Edit,
             input,
             ..
-        } => Some((id.clone(), input["file_path"].clone())),
+        } => {
+            let path = input.get("file_path").or(input.get("notebook_path"));
+            Some((id.clone(), path.cloned().unwrap_or_default()))
+        }
         _ => None,
     }
 }
@@ -253,10 +269,10 @@ fn picture(block: &Value, number: usize) -> Option<AttachmentInput> {
 impl SessionMessage {
     fn of(message: Message<KeptRow>) -> Self {
         let is_said = |row: &&KeptRow| !matches!(row.said, Kept::Compacted(_) | Kept::Interrupted);
-        let said = || message.rows.iter().filter(is_said);
+        let newest = message.rows.iter().max_by_key(|row| row.written);
         Self {
-            uuid: said().next_back().and_then(|row| row.uuid.clone()),
-            at: said().find_map(|row| row.at),
+            uuid: newest.and_then(|row| row.uuid.clone()),
+            at: message.rows.iter().filter(is_said).find_map(|row| row.at),
             said: SessionSaid::of(message.rows),
         }
     }
@@ -884,7 +900,7 @@ mod tests {
             shown(&session.read_whole()),
             [
                 ("u1", "> Before".into()),
-                ("a1", "Was said".into()),
+                ("b1", "Was said".into()),
                 ("u2", "> After".into()),
                 ("a2", "Goes on".into()),
             ]
@@ -1122,7 +1138,7 @@ mod tests {
         assert_eq!(content.compactions, [compaction(8, 1)]);
         assert_eq!(content.context_tokens, None);
         assert_eq!(content.finished_at, Some(ms("11:00:03")));
-        assert_eq!(read[1].uuid.as_deref(), Some("r1"));
+        assert_eq!(read[1].uuid.as_deref(), Some("b1"));
 
         rows.push(on_time(says("a2", "b1-summary", "m2", "Done"), "11:01:09"));
         let read = Session::of(&rows).read_whole();
@@ -1174,7 +1190,7 @@ mod tests {
             panic!("a1 is in the chat");
         };
         assert_eq!(shown(&read.new), [("u2", "> Go on".into())]);
-        assert_eq!(shown(&read.grown), [("a1", "Hello".into())]);
+        assert_eq!(shown(&read.grown), [("b1", "Hello".into())]);
         let grown = &reply(&read.grown[0]).content;
         assert_eq!(grown.compactions, [compaction(5, 0)]);
         assert_eq!(grown.finished_at, Some(ms("11:00:01")));
@@ -1537,17 +1553,21 @@ mod tests {
 
     #[test]
     fn a_call_written_again_after_its_result_has_it() {
-        let call = calls("a1", "u1", "m1", "c1", "Bash");
         let cut = r#"{"parentUuid":"u1","uuid":"a1","message":{"ro"#;
         let first = lines(&[typed("u1", None, "One")]);
-        let last = lines(&[
+        let again = lines(&[
             gives("r1", "a1", "c1", "one"),
-            call,
-            says("a2", "r1", "m2", "Done"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
         ]);
-        let read = Session::of_bytes([&first, cut, "\n", &last].concat().as_bytes()).read_whole();
-        assert_eq!(read.len(), 2);
-        assert_eq!(results(reply(&read[1])), [("c1", Some("one"))]);
+        let done = lines(&[says("a2", "r1", "m2", "Done")]);
+        for (last, uuid) in [("", "a1"), (&done, "a2")] {
+            let bytes = [&first, cut, "\n", &again, last].concat();
+            let session = Session::of_bytes(bytes.as_bytes());
+            let read = session.read_whole();
+            assert_eq!((read.len(), read[1].uuid.as_deref()), (2, Some(uuid)));
+            assert_eq!(results(reply(&read[1])), [("c1", Some("one"))]);
+            session.read_to_its_mark();
+        }
     }
 
     #[test]
@@ -1584,6 +1604,26 @@ mod tests {
             };
             assert_eq!((typed.as_str(), attachments.len()), (text, pictures));
         }
+    }
+
+    #[test]
+    fn what_is_typed_beside_a_result_goes_with_its_line() {
+        let mut row = gives("r1", "a1", "c1", "one");
+        let words = json!({"type": "text", "text": "The wrong way"});
+        row["message"]["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(words);
+        let read = Session::of(&[
+            typed("u1", None, "One"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            row,
+            typed("u2", Some("a1"), "Two"),
+        ])
+        .read_whole();
+        assert_eq!(read.len(), 3);
+        assert_eq!(results(reply(&read[1])), [("c1", Some("one"))]);
+        assert_eq!(shown(&read)[2], ("u2", "> Two".into()));
     }
 
     fn two_replies_with_open_calls() -> [Value; 4] {
@@ -1637,6 +1677,14 @@ mod tests {
                     stop("i1", "r2"),
                 ],
                 [true, false],
+            ),
+            (
+                vec![
+                    alone("r1", "b1", no("c1")),
+                    says("b2", "r1", "m2", "I go on"),
+                    stop("i1", "b2"),
+                ],
+                [false, true],
             ),
             (vec![row(&[ok("c1"), ok("c2"), marker()])], [false, true]),
             (vec![row(&[ok("c2"), ok("c1"), marker()])], [false, true]),
@@ -1908,7 +1956,7 @@ mod tests {
             typed("u2", Some("i1"), "Go on"),
         ];
         let read = Session::of(&rows).read_whole();
-        assert_eq!((read.len(), read[1].uuid.as_deref()), (3, Some("r4")));
+        assert_eq!((read.len(), read[1].uuid.as_deref()), (3, Some("i1")));
         let content = &reply(&read[1]).content;
         let seen: Vec<_> = (content.tools.iter())
             .map(|call| (call.is_error, call.stopped, call.result.as_deref().unwrap()))

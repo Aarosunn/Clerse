@@ -19,7 +19,7 @@ use std::path::PathBuf;
 const UNREADABLE_END: &str =
     "Clerse could not read how Claude ended this reply, so its end may be missing";
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CliEvent {
     Init {
         session_id: String,
@@ -133,13 +133,13 @@ pub(crate) enum CliEvent {
     },
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Origin {
     pub run: Option<String>,
     pub from: Option<String>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct AskLine {
     pub request_id: String,
     pub tool_use_id: Option<String>,
@@ -309,6 +309,8 @@ pub(crate) enum RowRead {
 pub(crate) struct SessionRow {
     #[serde(skip)]
     pub read: RowRead,
+    #[serde(skip)]
+    pub written: usize,
     #[serde(rename = "type")]
     pub kind: Value,
     pub subtype: Value,
@@ -388,9 +390,11 @@ fn next_row(cut: &[u8]) -> Option<usize> {
         let behind = cut[*at + stream.byte_offset()..].trim_ascii_start();
         is_whole && !matches!(behind.first(), Some(b',' | b']' | b'}'))
     };
-    (1..cut.len())
-        .filter(|at| cut[*at..].starts_with(b"{\""))
-        .find(is_row)
+    let opens = |at: &usize| {
+        let inside = cut[*at..].strip_prefix(b"{").map(<[u8]>::trim_ascii_start);
+        inside.is_some_and(|inside| inside.starts_with(b"\""))
+    };
+    (1..cut.len()).filter(opens).find(is_row)
 }
 
 pub(crate) fn session_events(row: &SessionRow) -> Vec<CliEvent> {
@@ -401,6 +405,10 @@ pub(crate) fn session_events(row: &SessionRow) -> Vec<CliEvent> {
     };
     events.shrink_to_fit();
     events
+}
+
+pub(crate) fn is_refused(result: &Value) -> bool {
+    result["is_error"] == true && stopped_by_words(&result_text(&result["content"])).is_some()
 }
 
 pub(crate) fn stopped_by_words(result: &str) -> Option<ToolStop> {
