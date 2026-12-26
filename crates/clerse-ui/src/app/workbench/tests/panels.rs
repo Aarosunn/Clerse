@@ -221,6 +221,51 @@ fn an_edit_that_did_not_apply_has_a_row_of_its_own(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_edit_that_did_not_apply_says_how_it_ended(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let [a, _, again] = &edits()[..] else {
+        unreachable!()
+    };
+    ran(&wb, cx, &[a.clone(), again.clone()]);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        let [failed, denied] = &mut n.content.tools[..] else {
+            panic!("two edits")
+        };
+        (failed.is_error, denied.is_error) = (true, true);
+        failed.result = Some("String to replace not found in file.\nString: a".into());
+        denied.permission = Some(clerse_protocol::ToolPermission {
+            outcome: clerse_protocol::PermissionOutcome::Denied,
+            requested_at: 0,
+            resolved_at: None,
+            message: Some("Not this file".into()),
+        });
+        l.dirty = true;
+    });
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
+    let of = |r: &crate::popups::PanelRow| (r.target.clone(), r.counts, r.time.clone());
+    let failed = "did not apply \u{b7} String to replace not found in file.";
+    assert_eq!(
+        rows.iter().map(of).collect::<Vec<_>>(),
+        [
+            ("a.rs".into(), None, Some(failed.into())),
+            ("a.rs".into(), None, Some("denied with a reply".into())),
+        ]
+    );
+    super::opened(cx);
+    let [long, short] = ["tools-note-0", "tools-note-1"].map(|n| cx.debug_bounds(n).expect(n));
+    let row = cx.debug_bounds("tools-row-0").expect("the row");
+    assert!(
+        row.left() < long.left() && long.right() < row.right(),
+        "{long:?} in {row:?}"
+    );
+    assert_eq!(long.size.height, short.size.height, "cut, on one line");
+}
+
+#[gpui::test]
 fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     ran(&wb, cx, &edits());
@@ -240,13 +285,16 @@ fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     let line = group_line(&wb, cx);
     click_on(cx, line);
     let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
-    let of = |r: &crate::popups::PanelRow| (r.target.clone(), r.counts, r.uses.clone());
+    let of = |r: &crate::popups::PanelRow| {
+        let (target, note) = (r.target.clone(), r.time.clone());
+        (target, r.counts, note, r.uses.clone())
+    };
     assert_eq!(
         rows.iter().map(of).collect::<Vec<_>>(),
         [
-            ("a.rs".into(), Some((0, 0)), vec![0]),
-            ("b.rs".into(), Some((1, 1)), vec![1]),
-            ("a.rs".into(), Some((1, 1)), vec![2]),
+            ("a.rs".into(), None, Some("denied".into()), vec![0]),
+            ("b.rs".into(), Some((1, 1)), None, vec![1]),
+            ("a.rs".into(), Some((1, 1)), None, vec![2]),
         ]
     );
     for (row, call) in [("tools-row-0", "t0"), ("tools-row-2", "t2")] {
