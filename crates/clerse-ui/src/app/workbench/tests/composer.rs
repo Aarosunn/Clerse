@@ -1269,6 +1269,40 @@ fn up_and_down_in_the_composer_step_through_sent_messages(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn up_goes_back_past_the_first_message_sent_since_the_start(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let said = |id, parent, text: &str| {
+        let mut n = node(id, Some(parent), Role::User);
+        n.content.text = text.into();
+        n
+    };
+    let mut branch = crate::state::tests::heads_branch(said(5, 2, "in a branch"));
+    branch.content.branch_of = Some(1);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for node in [
+            said(3, 2, "written before"),
+            node(4, Some(3), Role::Assistant),
+            branch,
+        ] {
+            l.model.apply(Event::NodeCreated { node });
+        }
+        l.model.select(Some(4));
+        l.dirty = true;
+    });
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("sent now");
+    cx.simulate_keystrokes("enter enter");
+    let mut seen = vec![];
+    for _ in 0..3 {
+        cx.simulate_keystrokes("up");
+        seen.push(box_text(&wb, cx));
+    }
+    assert_eq!(seen, ["sent now", "in a branch", "written before"]);
+}
+
+#[gpui::test]
 fn shift_enter_adds_a_row_up_walks_it_before_history_and_enter_sends_both(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     let input = wb.read_with(cx, |t, _| t.input.clone());
