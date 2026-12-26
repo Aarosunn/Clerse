@@ -19,8 +19,6 @@ const PLACES: usize = 32;
 
 const NO_KEY: &str = "Clerse's window opens this socket with a key (daemon.version). An agent works \
                       with Clerse through its tools.";
-const WRONG_KEY: &str = "That is not the key of this clerse-daemon. If it stays so, run \
-                         `pkill -x clerse-daemon` (it saves and exits): a window starts it again.";
 const AGENTS_SHELL: &str = "This program was started by an agent of Clerse, and the socket is for the \
                             window only. An agent works with Clerse through its tools.";
 const UNSEEN: &str = "clerse-daemon could not see for sure which program this is, so it did not let it \
@@ -60,11 +58,19 @@ pub(super) async fn enter(app: &App, stream: UnixStream) -> Option<Entered> {
     let (rd, mut wr) = stream.into_split();
     let mut rd = BufReader::new(rd);
     let key = app.window_key.as_deref();
-    let first = tokio::select! {
-        first = opened(key, why_not, &mut rd, &mut wr) => first?,
-        _ = sent_away => return None,
-    };
+    let first = unless(sent_away, opened(key, why_not, &mut rd, &mut wr)).await?;
     Some((rd, wr, first))
+}
+
+async fn unless<T>(
+    sent_away: oneshot::Receiver<()>,
+    opened: impl Future<Output = Option<T>>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = sent_away => None,
+        first = opened => first,
+    }
 }
 
 fn place_at_the_door(app: &App) -> oneshot::Receiver<()> {
@@ -120,19 +126,19 @@ async fn opened(
     }
 }
 
-fn judge(
-    key: Option<&str>,
-    why_not: Option<&'static str>,
-    call: &Call,
-) -> Result<bool, &'static str> {
-    let Call::DaemonVersion { key: given } = call else {
-        return Err(why_not.unwrap_or(NO_KEY));
+fn judge(key: Option<&str>, why_not: Option<&'static str>, call: &Call) -> Result<bool, String> {
+    let Call::DaemonVersion { key: given, .. } = call else {
+        return Err(why_not.unwrap_or(NO_KEY).into());
     };
     match (given, why_not) {
         (None, _) => Ok(false),
-        (Some(_), Some(why)) => Err(why),
+        (Some(_), Some(why)) => Err(why.into()),
         (Some(given), None) if Some(given.as_str()) == key => Ok(true),
-        (Some(_), None) => Err(WRONG_KEY),
+        (Some(_), None) => Err(format!(
+            "That is not the key of this clerse-daemon. If it stays so, run `kill {}` (it saves and \
+             exits): a window starts it again.",
+            std::process::id()
+        )),
     }
 }
 
@@ -145,6 +151,7 @@ fn locked(id: u64) -> String {
         put_aside: None,
         replaced: false,
         locked: true,
+        pid: std::process::id(),
     };
     let outcome = Outcome::Result(json!(version));
     encode(&Response { id, outcome })

@@ -91,6 +91,7 @@ fn fake_daemon_with(
                             put_aside: aside.take(),
                             replaced,
                             locked: false,
+                            pid: 4321,
                         };
                         Outcome::Result(serde_json::to_value(v).unwrap())
                     }
@@ -132,7 +133,10 @@ fn found(
     (found, calls.try_iter().collect())
 }
 
-const VERSION: Call = Call::DaemonVersion { key: None };
+const VERSION: Call = Call::DaemonVersion {
+    key: None,
+    tells_user: true,
+};
 const OLD: Option<u32> = Some(PROTOCOL - 1);
 
 fn stop(force: bool) -> Call {
@@ -179,7 +183,7 @@ fn daemon_of(version: &'static str, socket: &Path, protocol: u32, key: &'static 
                 let Ok(line) = line else { break };
                 let req: Request = serde_json::from_str(&line).unwrap();
                 let given = match req.call {
-                    Call::DaemonVersion { key } => key,
+                    Call::DaemonVersion { key, .. } => key,
                     other => panic!("before the door is open: {other:?}"),
                 };
                 let outcome = match given {
@@ -195,6 +199,7 @@ fn daemon_of(version: &'static str, socket: &Path, protocol: u32, key: &'static 
                             put_aside: None,
                             replaced: false,
                             locked: given.is_none(),
+                            pid: 4321,
                         };
                         Outcome::Result(serde_json::to_value(version).unwrap())
                     }
@@ -224,7 +229,7 @@ fn a_window_without_the_key_says_so_and_goes_on_when_it_can_read_it() {
         }
     };
     let missing = find().expect("no key file");
-    assert!(missing.contains("s.sock.key") && missing.contains("pkill -x clerse-daemon"));
+    assert!(missing.contains("s.sock.key") && missing.contains("`kill 4321`"));
     assert_eq!(find(), Some(missing), "it asks once a look and starts none");
     let fifo = std::process::Command::new("mkfifo").arg(&file).status();
     assert!(fifo.unwrap().success());
@@ -512,6 +517,7 @@ fn runs(socket: &Path, started_at: i64, put_aside: Option<String>) -> mpsc::Send
             put_aside,
             replaced: false,
             locked: false,
+            pid: 4321,
         };
         let answer = encode(&Response {
             id: serde_json::from_str::<Request>(&line).unwrap().id,

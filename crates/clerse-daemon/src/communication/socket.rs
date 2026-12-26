@@ -1451,14 +1451,16 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
-        Call::DaemonVersion { .. } => to_value(DaemonVersion {
+        Call::DaemonVersion { tells_user, .. } => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
             started_at: app.started_at,
             work: app.work(),
-            put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
+            put_aside: (tells_user.then(|| app.store.put_aside()).flatten())
+                .map(|p| p.display().to_string()),
             replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
             locked: false,
+            pid: std::process::id(),
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;

@@ -1985,11 +1985,12 @@ fn a_node_with_values_this_build_does_not_know_still_reads() {
 #[test]
 fn daemon_version_and_stop_round_trip() {
     let req = parse(json!({"id": 1, "method": "daemon.version", "params": {}}));
-    assert_eq!(req.call, Call::DaemonVersion { key: None });
+    let asks = |key, tells_user| Call::DaemonVersion { key, tells_user };
+    assert_eq!(req.call, asks(None, false));
     assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
-    let req = parse(json!({"id": 1, "method": "daemon.version", "params": {"key": "k"}}));
-    let key = Some("k".to_owned());
-    assert_eq!(req.call, Call::DaemonVersion { key });
+    let params = json!({"key": "k", "tells_user": true});
+    let req = parse(json!({"id": 1, "method": "daemon.version", "params": params}));
+    assert_eq!(req.call, asks(Some("k".into()), true));
     assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
     for (params, force) in [(json!({}), false), (json!({"force": true}), true)] {
         let req = parse(json!({"id": 2, "method": "daemon.stop", "params": params}));
@@ -2001,7 +2002,7 @@ fn daemon_version_and_stop_round_trip() {
     assert_eq!((v.version.as_str(), v.protocol), ("0.3.0", 3));
     assert!(!v.work.any());
     let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1_700_000_000_000_i64,
-        "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2});
+        "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2, "pid": 77});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(read.started_at, 1_700_000_000_000);
     assert_eq!((read.work.turns, read.work.agents), (1, 2));
@@ -2010,7 +2011,7 @@ fn daemon_version_and_stop_round_trip() {
     assert!(!read.replaced && !read.locked, "an older one does not say");
     let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1,
         "put_aside": "/data/canvas.db.old", "replaced": true,
-        "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0});
+        "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0, "pid": 0});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(read.put_aside.as_deref(), Some("/data/canvas.db.old"));
     assert!(read.replaced);

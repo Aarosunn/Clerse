@@ -479,9 +479,10 @@ fn no_daemon(name: &str) -> Option<NoDaemon> {
              room, then try again."
                 .into(),
         ),
-        "hub-list-locked-daemon" => NoDaemon::Locked(crate::app::client::locked_out(Some(
-            &"/run/user/1000/clerse.sock.key: No such file or directory (os error 2)".into(),
-        ))),
+        "hub-list-locked-daemon" => NoDaemon::Locked(crate::app::client::locked_out(
+            Some(&"/run/user/1000/clerse.sock.key: No such file or directory (os error 2)".into()),
+            4321,
+        )),
         "hub-list-locked-daemon-unseen" => NoDaemon::Locked(
             "clerse-daemon could not see for sure which program this is, so it did \
              not let it in. A window tries again by itself. If it stays so, /proc is hidden from \

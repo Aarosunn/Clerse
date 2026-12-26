@@ -378,6 +378,8 @@ pub enum Call {
     DaemonVersion {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tells_user: bool,
     },
     /// → `null`, then the daemon stops.
     #[serde(rename = "daemon.stop")]

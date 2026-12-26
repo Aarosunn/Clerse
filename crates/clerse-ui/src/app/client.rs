@@ -267,11 +267,11 @@ impl Finder {
     }
 }
 
-pub(crate) fn locked_out(why: Option<&String>) -> String {
+pub(crate) fn locked_out(why: Option<&String>, daemon: u32) -> String {
     let why = why.map_or("the key was not taken", String::as_str);
     format!(
         "clerse-daemon runs, but this window can't get its key ({why}). If it stays so, run \
-         `pkill -x clerse-daemon` (it saves and exits): this window then starts it again."
+         `kill {daemon}` (it saves and exits): this window then starts it again."
     )
 }
 
@@ -419,12 +419,16 @@ impl Link {
     fn age(&mut self) -> Result<Age, NoDaemon> {
         use NoDaemon::{Down, Locked};
         let key = self.key.as_ref().ok().cloned();
-        let mut locked = false;
-        let answer = match self.ask(Call::DaemonVersion { key }).map_err(Down)? {
+        let mut locked = None;
+        let asks = Call::DaemonVersion {
+            key,
+            tells_user: true,
+        };
+        let answer = match self.ask(asks).map_err(Down)? {
             Ok(v) => {
                 let mut version: DaemonVersion = serde_json::from_value(v)
                     .map_err(|e| Down(format!("clerse-daemon gives no readable version: {e}")))?;
-                locked = version.locked;
+                locked = version.locked.then_some(version.pid);
                 self.put_aside = version.put_aside.take();
                 self.started_at = version.started_at;
                 Ok(version)
@@ -434,10 +438,10 @@ impl Link {
             }
             Err(e) => Err(e),
         };
-        match age_of(answer).map_err(Down)? {
-            Age::Newer => Ok(Age::Newer),
-            _ if locked => Err(Locked(locked_out(self.key.as_ref().err()))),
-            age => Ok(age),
+        match (age_of(answer).map_err(Down)?, locked) {
+            (Age::Newer, _) => Ok(Age::Newer),
+            (_, Some(daemon)) => Err(Locked(locked_out(self.key.as_ref().err(), daemon))),
+            (age, None) => Ok(age),
         }
     }
 
