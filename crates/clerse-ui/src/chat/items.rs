@@ -55,6 +55,7 @@ pub fn tool_view(
     on: Option<ToolHandler>,
     can_open: bool,
     lit: bool,
+    line_from: Option<impl Fn(usize) -> Vec<AnyElement>>,
 ) -> AnyElement {
     let dash = |id: String, finished: bool| -> Option<AnyElement> {
         let on = on.clone().filter(|_| finished)?;
@@ -196,7 +197,15 @@ pub fn tool_view(
                     .flex()
                     .flex_col()
                     .gap(u(1.))
-                    .children(g.rows.iter().map(|r| one(r, None)))
+                    .children(g.rows.iter().map(|r| {
+                        match &line_from {
+                            Some(from) => (div().relative().w_full())
+                                .child(one(r, None))
+                                .children(from(r.index))
+                                .into_any_element(),
+                            None => one(r, None),
+                        }
+                    }))
             });
             div().w_full().child(head).children(rows).into_any_element()
         }

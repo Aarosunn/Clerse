@@ -8,6 +8,7 @@ fn link(from: WinId, to: WinId) -> Link {
         from_win: from,
         from_item: 0,
         from_attachment: None,
+        from_call: None,
         to_win: to,
     }
 }
@@ -858,6 +859,7 @@ fn x_hides_every_child_and_shows_them_again(cx: &mut TestAppContext) {
             from_win: 1,
             from_item: 0,
             from_attachment: None,
+            from_call: None,
             to_win: 42,
         });
     });

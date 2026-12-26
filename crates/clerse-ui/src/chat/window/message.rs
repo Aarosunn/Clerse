@@ -142,11 +142,9 @@ impl ThreadWindow {
         drawn: bool,
     ) -> AnyElement {
         let it = &items[i];
-        let last = i + 1 == items.len();
         let after_reply = i > 0 && matches!(items[i - 1], Item::Assistant { .. });
         let (id, row_key) = (self.win.id, self.row(i));
         let size = if big { TYPE_BODY } else { TYPE_SMALL_WINDOW };
-        let mut attachments: &[crate::canvas::scene::Attachment] = &[];
         let content: AnyElement = match it {
             Item::User {
                 blocks,
@@ -205,9 +203,9 @@ impl ThreadWindow {
             }
             Item::Assistant {
                 blocks,
-                attachments: a,
                 after,
                 streaming,
+                ..
             } => {
                 let meta = self.reply_meta.get(i).copied().unwrap_or_default();
                 if meta.hidden {
@@ -226,7 +224,6 @@ impl ThreadWindow {
                 if let Some(ed) = self.msg_editor(i, size) {
                     ed
                 } else {
-                    attachments = a;
                     let mut md_el = ui::markdown_shared(blocks.clone(), size)
                         .fade(self.fade_of(i))
                         .kept(column.unwrap_or(self.body_width()), *streaming)
@@ -259,6 +256,11 @@ impl ThreadWindow {
                     (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
                 let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
                 let whole = big || self.rows_are(crate::chat::pane::Rows::Output);
+                let of_call = self
+                    .anchored
+                    .iter()
+                    .any(|l| l.item == i && l.call.is_some());
+                let line_from = of_call.then_some(|call| self.line_probes(i, Some(call)).collect());
                 tool_view(
                     it,
                     if whole { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
@@ -266,6 +268,7 @@ impl ThreadWindow {
                     handler,
                     true,
                     self.lit_line == Some(i),
+                    line_from,
                 )
             }
             Item::Output { line, .. } => ui::output_row(&syntax_runs(
@@ -469,7 +472,7 @@ impl ThreadWindow {
             Some(c) => main.w(u(c)).flex_none().min_w_0(),
             None => main.flex_1().min_w_0(),
         };
-        if self.anchored.contains(&i) {
+        if (self.anchored.iter()).any(|l| l.item == i && l.call.is_none()) {
             main = main.child(
                 div()
                     .absolute()
@@ -477,7 +480,7 @@ impl ThreadWindow {
                     .left_0()
                     .right_0()
                     .h(u(size * PROSE_LINE))
-                    .child(probe(&self.anchors, Anchor::Msg(id, i))),
+                    .children(self.line_probes(i, None)),
             );
         }
         if let Some(t) = rows::time_of(&self.turn_times, i) {
@@ -566,47 +569,6 @@ impl ThreadWindow {
                 .debug_selector(move || format!("reply-{id}-{i}"))
                 .on_hover(self.hover_listener(i, HoverPart::Message));
         }
-        if attachments.is_empty() {
-            return row.into_any_element();
-        }
-        let on = self.on_event.clone();
-        let icons = div().flex().flex_col().gap(u(ATTACH_GAP)).on_mouse_down(
-            MouseButton::Left,
-            move |_, w, cx| {
-                cx.stop_propagation();
-                on(WinEvent::Row(id, row_key, RowHit::Press), w, cx);
-            },
-        );
-        let n = attachments.len() as f32;
-        let (icons, row) = match column {
-            Some(c) => (
-                icons.absolute().top_0().left(u(c + 11.)),
-                if last {
-                    row.min_h(u(n * ATTACH_SIZE + (n - 1.) * ATTACH_GAP))
-                } else {
-                    row
-                },
-            ),
-            None => (icons.flex_none().ml(u(11.)), row),
-        };
-        let buttons = attachments.iter().enumerate().map(|(k, a)| {
-            let open = match a.opens {
-                Some(t) => !self.closed.contains(&t),
-                None => a.active,
-            };
-            let base = if open { ATTACH_OPEN } else { WINDOW_RAISED };
-            div()
-                .id(("attach", k))
-                .debug_selector(move || format!("attach-{id}-{i}-{k}"))
-                .relative()
-                .cursor_pointer()
-                .child(
-                    ui::attach_button(attach_kind(a.kind), open)
-                        .hover(move |s| s.bg(color(ui::hover_fill(base)))),
-                )
-                .child(probe(&self.anchors, Anchor::Icon(id, i, k)))
-                .on_click(self.emit_click(WinEvent::Row(id, row_key, RowHit::Attachment(k))))
-        });
-        row.child(icons.children(buttons)).into_any_element()
+        row.into_any_element()
     }
 }

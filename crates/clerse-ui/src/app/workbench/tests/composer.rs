@@ -14,32 +14,28 @@ fn picker(t: &Workbench) -> Option<(usize, PickAt)> {
 #[gpui::test]
 fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
-    let (item, at, target) = wb.read_with(cx, |t, _| {
-        let anchors = t.anchors.borrow();
+    let (item, target) = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
         let Body::Thread { items, .. } = &w.body else {
             panic!("a thread")
         };
-        anchors
-            .iter()
-            .find_map(|(a, b)| match *a {
-                Anchor::Icon(1, i, k) => match &items[i] {
-                    Item::Assistant { attachments, .. } => {
-                        attachments[k].opens.map(|t| (i, b.center(), t))
-                    }
-                    _ => None,
-                },
-                _ => None,
-            })
-            .expect("an attachment icon")
+        let opens = |it: &Item| match it {
+            Item::Assistant { attachments, .. } => attachments.iter().find_map(|a| a.opens),
+            _ => None,
+        };
+        let mut found = items.iter().enumerate();
+        found
+            .find_map(|(i, it)| Some((i, opens(it)?)))
+            .expect("an attachment")
     });
     assert!(!wb.read_with(cx, |t, _| t.hidden.contains(&target)));
-    click(cx, at);
+    click_on(cx, sel(format!("reply-1-{item}")));
+    cx.simulate_keystrokes("o");
     wb.read_with(cx, |t, _| {
         assert_eq!(t.cursor, Some((1, item)), "the cursor is on that message");
         assert!(t.hidden.contains(&target), "o on it: its window closed");
     });
-    click(cx, at);
+    cx.simulate_keystrokes("o");
     assert!(
         !wb.read_with(cx, |t, _| t.hidden.contains(&target)),
         "and back"

@@ -44,7 +44,6 @@ branch" and pin (owner, 2026-12-05 and 2026-12-07); a side question may tick the
 29. **45 W power limit at startup.** Only worth a service if the heat bothers you.
 30. **Undo takes a whole branch with its answers.** `u` removes the branch you made last, also hours later when it is full of work; the only sign is a small line. `ctrl-r` brings it back, but only until your next action that can be undone; after that the app has no way back (the messages stay in the database). Keep, or let undo skip a branch that has answers? Recommended: skip it and say so; a deleted branch with answers then needs its own button. (`crates/clerse-ui/src/state/chats.rs`, `undo_step`; the test `a_branch_with_running_shells_asks_before_it_goes` expects today's way)
 31. **One text box at a time.** Only the selected window has a working text box (ADR 0004); the design page has one in every window. Recommended: keep one. (tour: live-boxes)
-32. **Column of small icons beside replies** (59 px). Keep or remove? Recommended: keep. (`ICON_LANE` in `crates/clerse-ui/src/chat/window/mod.rs`) (tour: icon-lane)
 33. **Colour of the moving logo while Claude works:** brick and cream as on the page, or grey? Recommended: brick and cream. (tour: work-mark)
 34. **Size of the Hub.** At display scale 1.5 it matches the page. Add a setting for the size of the whole app? Recommended: yes, later. (tour: hub-size)
 35. **Slanted comments in code** need one more font in the app. Recommended: leave them upright. (tour: code-italic)
