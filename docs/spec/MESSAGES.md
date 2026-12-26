@@ -87,7 +87,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 
 - **10 in a row** (`global/agent_messages_in_row`): counted per chat, over messages it took and messages it wrote that were not the user's, notes that start a reply included. Two chats that talk to each other stop after 10, a round of three after 15; no circle can go on for ever. A chat that has written 10 is told so instead of writing an eleventh.
 - **Receiving can be off per chat.** Then a new message from another chat is refused, and its sender told. The user's own and Clerse's notes still come.
-- **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. Rules of "always allow" in the receiver's folder do hold.
+- **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
 **Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Most only go along with the next turn; those about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
@@ -103,6 +103,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 
 A schedule is a message of the user with a time: once, repeating, or when an account's limit resets. When it is due it goes into the inbox like any other.
 - Missed because the daemon did not run: marked `missed`, and nothing is sent until the user says so. A repeating one is missed once, however often it was due, and goes on at its next time.
+- Due while the inbox is paused or the chat busy: it waits there like any message and is shown as waiting, not as `missed`.
 - Repeating never piles up: while its last message still waits, the next one is left out.
 - It counts as the user's words, but does not start the count of 10 anew: nobody was there.
 - "When my limit resets" takes the time the CLI reported and looks again then; if the limit still holds, it waits for the new time.
