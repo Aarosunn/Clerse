@@ -74,6 +74,19 @@ fn the_menu_sees_every_project_and_the_pending_requests() {
 }
 
 #[test]
+fn the_hub_reads_every_projects_messages_without_a_copy() {
+    const LONG: usize = 1 << 20;
+    let mut m = menu_model();
+    for messages in [&mut m.nodes, m.menu_nodes.get_mut(&2).unwrap()] {
+        messages[0].content.text = "x".repeat(LONG);
+    }
+    let (live, held) = crate::app::allocs::held(|| m.menu_live(0));
+    assert_eq!(live.nodes[&1][0].content.text.len(), LONG);
+    assert_eq!(live.nodes[&2][0].content.text.len(), LONG);
+    assert!(held < LONG as isize, "the Hub's view holds {held} bytes");
+}
+
+#[test]
 fn the_tick_runs_while_a_shown_pill_or_countdown_moves() {
     let mut m = menu_model();
     let t = TICK_AT;
