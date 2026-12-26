@@ -4,6 +4,8 @@ use gpui::{
     Subscription, Window, div, point, prelude::*, px,
 };
 
+use std::rc::Rc;
+
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
 use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
@@ -212,6 +214,24 @@ impl ThreadWindow {
         cx.notify();
     }
 
+    fn tick_note(&mut self, nth: usize, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.note else {
+            return;
+        };
+        let Shows::Rendered(drawn) = &s.shows else {
+            return;
+        };
+        let is_drawn = drawn.source == s.editor.read(cx).text();
+        let places = Places::read(&drawn.source);
+        let Some(&at) = places.checkboxes().get(nth).filter(|_| is_drawn) else {
+            return;
+        };
+        let is_ticked = matches!(drawn.source.as_bytes()[at], b'x' | b'X');
+        let mark = if is_ticked { " " } else { "x" };
+        s.editor.update(cx, |e, cx| e.put_mark(at, mark, cx));
+        cx.notify();
+    }
+
     pub(super) fn settle_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = &mut self.note else {
             return;
@@ -264,7 +284,13 @@ impl ThreadWindow {
             Shows::Editor => return Some(s.editor.clone().into_any_element()),
         };
         let (me, texts) = (self.me.clone(), r.texts.clone());
-        let page = ui::note_page(&r.blocks, &r.texts);
+        let note = self.me.clone();
+        let on_tick = Rc::new(move |nth, _: &mut Window, cx: &mut gpui::App| {
+            if let Some(note) = note.as_ref().and_then(gpui::WeakEntity::upgrade) {
+                note.update(cx, |t, cx| t.tick_note(nth, cx));
+            }
+        });
+        let page = ui::note_page(&r.blocks, &r.texts, on_tick);
         let page = page.on_mouse_down(MouseButton::Left, move |e, window, cx| {
             if e.click_count == 2
                 && !texts.is_link(e.position)

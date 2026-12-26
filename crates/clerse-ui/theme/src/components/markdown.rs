@@ -2,9 +2,11 @@ use super::md_table::md_table;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, StyledText, Window, div,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText,
+    Window, div,
 };
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -175,7 +177,36 @@ pub const NOTE_LINE: f32 = 1.6;
 pub const NOTE_PAD: (f32, f32) = (16., 14.);
 pub const NOTE_HINT: &str = "Write a note";
 
-pub fn note_page(blocks: &Blocks, texts: &DrawnTexts) -> Div {
+struct NoteParts {
+    texts: DrawnTexts,
+    checkboxes: Cell<usize>,
+    on_tick: ItemHandler,
+}
+
+impl PartialEq for NoteParts {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl NoteParts {
+    fn checkbox(&self, drawn: Div) -> Stateful<Div> {
+        let nth = self.checkboxes.get();
+        self.checkboxes.set(nth + 1);
+        let on = self.on_tick.clone();
+        drawn
+            .id(("md-checkbox", nth))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |e, _, cx| {
+                if e.click_count == 2 {
+                    cx.stop_propagation();
+                }
+            })
+            .on_click(move |_, window, cx| on(nth, window, cx))
+    }
+}
+
+pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, on_tick: ItemHandler) -> Div {
     let (x, y) = NOTE_PAD;
     let page = (div().flex_grow().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
     if blocks.is_empty() {
@@ -184,7 +215,11 @@ pub fn note_page(blocks: &Blocks, texts: &DrawnTexts) -> Div {
     }
     let mut words = markdown_shared(blocks.clone(), TYPE_BODY).line(NOTE_LINE);
     words.cx.measures = &NOTE;
-    words.texts = Some(texts.clone());
+    words.note = Some(NoteParts {
+        texts: texts.clone(),
+        checkboxes: Cell::new(0),
+        on_tick,
+    });
     page.child(words)
 }
 
@@ -195,7 +230,7 @@ struct Ctx<'a> {
     line: f32,
     growing: bool,
     measures: &'static Measures,
-    texts: Option<&'a DrawnTexts>,
+    note: Option<&'a NoteParts>,
 }
 
 impl Ctx<'_> {
@@ -221,7 +256,7 @@ pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 pub struct Markdown {
     blocks: Blocks,
     cx: Ctx<'static>,
-    texts: Option<DrawnTexts>,
+    note: Option<NoteParts>,
     fade: Option<Fade>,
     id: ElementId,
     span: Option<BlockSpan>,
@@ -263,9 +298,9 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
             line: PROSE_LINE,
             growing: false,
             measures: &REPLY,
-            texts: None,
+            note: None,
         },
-        texts: None,
+        note: None,
         fade: None,
         id: "md".into(),
         span: None,
@@ -341,11 +376,11 @@ impl RenderOnce for Markdown {
         };
         let cx = Ctx {
             growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
-            texts: self.texts.as_ref(),
+            note: self.note.as_ref(),
             ..self.cx
         };
-        if let Some(texts) = &self.texts {
-            texts.clear();
+        if let Some(note) = &self.note {
+            note.texts.clear();
         }
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
@@ -478,7 +513,7 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .line(cx.line)
         .flush()
         .inlines(inlines)
-        .noted(cx.texts.map(DrawnTexts::next))
+        .noted(cx.note.map(|note| note.texts.next()))
 }
 
 fn block(
@@ -607,7 +642,13 @@ fn list(
                     .justify_end()
             };
             let mark = match (it.task, ordered) {
-                (Some(done), _) => mark().child(task_box(done, cx.size * cx.measures.checkbox)),
+                (Some(done), _) => {
+                    let drawn = task_box(done, cx.size * cx.measures.checkbox);
+                    mark().child(match cx.note {
+                        Some(note) => note.checkbox(drawn).into_any_element(),
+                        None => drawn.into_any_element(),
+                    })
+                }
                 (None, true) => mark()
                     .text_size(u(cx.size))
                     .text_color(color(TEXT_SECONDARY))
@@ -665,8 +706,8 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
             .child(SharedString::from(l.to_string()))
     });
     let code = StyledText::new(text.trim_end_matches('\n').to_string());
-    if let Some(texts) = cx.texts {
-        texts.next().fill(code.layout(), vec![], vec![]);
+    if let Some(note) = cx.note {
+        note.texts.next().fill(code.layout(), vec![], vec![]);
     }
     let body = mono(cx.size * cx.measures.code, TEXT_PROSE)
         .line_height(gpui::relative(cx.measures.code_line))
