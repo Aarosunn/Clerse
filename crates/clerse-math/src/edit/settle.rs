@@ -2,13 +2,13 @@ use std::ops::Range;
 
 use super::Editor;
 use crate::cursor::{Cursor, Step};
-use crate::doc::{Cell, Hold, touches};
-use crate::latex::parse_latex;
+use crate::doc::{Cell, Doc, Hold, touches};
+use crate::latex::limits_a_command;
 use crate::node::{Node, Slot, char_of};
 
 impl Editor {
     pub(super) fn settle(&mut self) {
-        for run in self.now.doc.runs().into_iter().rev() {
+        for run in self.now.doc.changed_runs().into_iter().rev() {
             let holds_it = |c: &Cell| c.is_solid() && !c.node.is_space();
             if !self.now.doc.cells[run.clone()].iter().any(holds_it) {
                 let mut at = run.start;
@@ -17,23 +17,21 @@ impl Editor {
                 }
             }
         }
+        while let Some((range, cells)) = self.now.doc.uncovered() {
+            self.exchange(range, cells);
+        }
         let code = self.now.doc.code();
         for run in self.now.doc.runs().into_iter().rev() {
             if touches(&code, &run) {
-                self.formula_to_text(run, Hold::Free);
+                self.with_cursor(run, Doc::cover);
             }
         }
         while let Some((range, mut cells)) = self.now.doc.typed_marks() {
             let id = self.now.doc.new_id();
             cells.iter_mut().for_each(|c| c.math = Some(id));
-            let less = range.len() - cells.len();
-            let top = self.now.cursor.top_index();
-            if range.start < top && top < range.end {
-                self.now.cursor = Cursor::top(range.start + cells.len());
-            } else {
-                self.shift_cursor(range.start, -(less as isize));
-            }
-            self.now.doc.cells.splice(range, cells);
+            let end = range.start + cells.len();
+            self.exchange(range, cells);
+            self.after_marks = self.now.cursor == Cursor::top(end);
         }
         self.open_groups();
         self.settle_fences();
@@ -108,36 +106,52 @@ impl Editor {
         self.find_all(|n| matches!(n, Node::Fence(_)))
     }
 
+    fn exchange(&mut self, range: Range<usize>, cells: Vec<Cell>) {
+        self.with_cursor(range, |doc, range| {
+            let len = cells.len();
+            doc.cells.splice(range, cells);
+            len
+        });
+    }
+
     fn open_groups(&mut self) {
-        let is_group = |n: &Node| matches!(n, Node::Raw(code) if code.starts_with('{'));
-        let mut groups = self.find_all(is_group);
-        groups.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
-        for (path, at) in groups {
-            let next = (at + 1..self.math_after(&path, at))
-                .filter_map(|i| self.now.doc.node_at(&path, i))
-                .find(|n| !n.is_space());
-            if matches!(next, Some(Node::Script { .. })) {
-                continue;
-            }
-            let Some(Node::Raw(code)) = self.now.doc.node_at(&path, at) else {
-                continue;
-            };
-            let Some(nodes) = parse_latex(&code[1..code.len() - 1]) else {
-                continue;
+        while let Some((path, at)) = self.spare_group() {
+            let Some(Node::Group(nodes)) = self.now.doc.node_at(&path, at).cloned() else {
+                return;
             };
             let more = nodes.len() as isize - 1;
             self.replace(&path, at..at + 1, nodes);
             let cursor = &mut self.now.cursor;
-            if cursor.path.get(..path.len()) == Some(&path) {
-                let index = match cursor.path.get_mut(path.len()) {
-                    Some(step) => &mut step.node,
-                    None => &mut cursor.at,
-                };
-                if *index > at {
-                    *index = index.saturating_add_signed(more);
-                }
+            if cursor.path.get(..path.len()) != Some(&path) {
+                continue;
+            }
+            let slot = Slot::Group;
+            let is_inside = cursor.path.get(path.len()) == Some(&Step { node: at, slot });
+            if is_inside {
+                cursor.path.remove(path.len());
+            }
+            let index = match cursor.path.get_mut(path.len()) {
+                Some(step) => &mut step.node,
+                None => &mut cursor.at,
+            };
+            if is_inside {
+                *index += at;
+            } else if *index > at {
+                *index = index.saturating_add_signed(more);
             }
         }
+    }
+
+    fn spare_group(&self) -> Option<(Vec<Step>, usize)> {
+        let groups = self.find_all(|n| matches!(n, Node::Group(_)));
+        groups.into_iter().find(|(path, at)| {
+            let rest = at + 1..self.math_after(path, *at);
+            let mut rest = rest.filter_map(|i| self.now.doc.node_at(path, i));
+            let next = rest.find(|n| !n.is_space());
+            let is_powered = matches!(next, Some(Node::Script { .. }));
+            matches!(self.now.doc.node_at(path, *at), Some(Node::Group(body))
+                if !limits_a_command(body) && (!is_powered || body.len() < 2))
+        })
     }
 
     fn open_fence_with_rest(&self) -> Option<(Vec<Step>, usize)> {
@@ -293,9 +307,17 @@ impl Editor {
     }
 
     pub(super) fn formula_to_text(&mut self, run: Range<usize>, hold: Hold) -> usize {
+        self.with_cursor(run, |doc, run| doc.make_text(run, hold))
+    }
+
+    fn with_cursor(
+        &mut self,
+        run: Range<usize>,
+        change: impl FnOnce(&mut Doc, Range<usize>) -> usize,
+    ) -> usize {
         let top = self.now.cursor.top_index();
         let is_inside = run.start < top || !self.now.cursor.path.is_empty() && run.start == top;
-        let len = self.now.doc.make_text(run.clone(), hold);
+        let len = change(&mut self.now.doc, run.clone());
         if is_inside && top <= run.end {
             self.now.cursor = Cursor::top(run.start + len);
         } else {

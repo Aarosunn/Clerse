@@ -14,15 +14,6 @@ impl Editor {
         })
     }
 
-    pub fn cut(&mut self) -> Option<String> {
-        let copied = self.copy()?;
-        self.edit(|e| {
-            e.delete_selection();
-            e.settle();
-        });
-        Some(copied)
-    }
-
     pub(super) fn delete_selection(&mut self) -> bool {
         let Some((path, range)) = self.selection() else {
             return false;
@@ -77,7 +68,7 @@ impl Editor {
     }
 
     fn join_formulas(&mut self, at: usize) {
-        let cells = &mut self.now.doc.cells;
+        let cells = &self.now.doc.cells;
         let is_space = |c: &Cell| c.text_char() == Some(' ');
         let Some(left) = cells[..at].iter().rposition(|c| !is_space(c)) else {
             return;
@@ -90,9 +81,11 @@ impl Editor {
             return;
         };
         let continues = joins(&cells[left].node) || joins(&cells[right].node);
-        if to == from || (right > left + 1 && !continues) {
+        let is_apart = right > left + 1 || self.is_beside_what_came(left, right);
+        if to == from || (is_apart && !continues) {
             return;
         }
+        let cells = &mut self.now.doc.cells;
         for cell in &mut cells[left + 1..right] {
             cell.math = Some(to);
         }

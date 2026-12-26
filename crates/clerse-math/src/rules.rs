@@ -412,7 +412,13 @@ pub fn is_name(index: &str, goes_on: bool) -> bool {
     let is_known = SYMS
         .iter()
         .any(|s| s.is_word() && s.typed.starts_with(index));
-    !is_number && (goes_on || index.chars().count() > LONGEST_INDEX && !is_known)
+    goes_on || !is_number && index.chars().count() > LONGEST_INDEX && !is_known
+}
+
+pub fn has_words(typed: &str) -> bool {
+    let signs: Vec<Sign> = typed.chars().map(Sign::Ch).collect();
+    let is_word = |t: &Token| matches!(t.kind, Kinds::Word { good: false, .. });
+    tokens(&signs).iter().any(is_word)
 }
 
 pub fn guess(signs: &[Sign]) -> Guess {

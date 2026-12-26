@@ -5,6 +5,7 @@ use ttf_parser::math::Constants;
 use crate::cursor::Cursor;
 use crate::font::{Corner, MathFont, Part, Pick};
 use crate::node::{Class, Fence, Kind, Node, Slot};
+pub use crate::piece::{Ink, Piece, Placed, Spot};
 
 const LINE_AROUND_FRACTION: f32 = 0.12;
 const EMPTY_WIDTH: f32 = 0.5;
@@ -18,83 +19,6 @@ pub trait Ruler {
     fn breaks(&self, before: char, next: char) -> bool;
     fn code(&self, text: &str, size: f32) -> f32;
     fn other(&self, c: char, size: f32) -> f32;
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Ink {
-    Glyph {
-        glyph: u16,
-        letter: Option<char>,
-        size: f32,
-    },
-    Rule {
-        w: f32,
-        h: f32,
-    },
-    Empty {
-        w: f32,
-        h: f32,
-    },
-    Code {
-        text: String,
-        size: f32,
-        w: f32,
-        up: f32,
-        down: f32,
-    },
-    Other {
-        letter: char,
-        size: f32,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub struct Placed {
-    pub ink: Ink,
-    pub x: f32,
-    pub y: f32,
-}
-
-#[derive(Clone, Debug)]
-pub struct Spot {
-    pub cursor: Cursor,
-    pub x: f32,
-    pub y: f32,
-    pub size: f32,
-    pub row_up: f32,
-    pub row_down: f32,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Piece {
-    pub w: f32,
-    pub up: f32,
-    pub down: f32,
-    pub after: f32,
-    pub inks: Vec<Placed>,
-    pub spots: Vec<Spot>,
-}
-
-impl Piece {
-    fn add(&mut self, other: Piece, x: f32, y: f32) {
-        self.up = self.up.max(other.up - y);
-        self.down = self.down.max(other.down + y);
-        self.w = self.w.max(x + other.w);
-        self.inks.extend(other.inks.into_iter().map(|i| Placed {
-            x: i.x + x,
-            y: i.y + y,
-            ..i
-        }));
-        self.spots.extend(other.spots.into_iter().map(|s| Spot {
-            x: s.x + x,
-            y: s.y + y,
-            ..s
-        }));
-    }
-
-    fn ink(&mut self, ink: Ink, x: f32, y: f32) {
-        self.inks.push(Placed { ink, x, y });
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -140,6 +64,8 @@ struct Atom {
     class: Class,
     ends_as: Option<Class>,
     first: usize,
+    edges: Vec<(usize, f32)>,
+    base_x: f32,
     glyph: Option<u16>,
     italic: f32,
     slanted: bool,
@@ -232,6 +158,9 @@ impl Setter<'_> {
                 starts[later] = x + w;
                 ends[later] = x + w;
             }
+            for &(node, edge) in &atom.edges {
+                ends[node..next_first].fill(x + edge);
+            }
             piece.add(std::mem::take(&mut atom.piece), x, 0.);
             x += w + lean;
             piece.w = piece.w.max(x);
@@ -239,14 +168,22 @@ impl Setter<'_> {
             let gap = space_between(ends_as, next_class, style.level) * size;
             let is_operator = matches!(class, Class::Bin | Class::Rel);
             if is_operator {
-                for end in &mut ends[first..next_first] {
-                    *end = x + gap;
-                }
+                let after = atom.edges.last().map_or(first, |(node, _)| *node);
+                ends[after..next_first].fill(x + gap);
             }
             if split && is_operator && next.is_some() {
                 self.finish(&mut piece, row, from..next_first, &starts, &ends, size);
                 piece.after = gap;
                 piece.w = x;
+                let last = piece.spots.last().cloned();
+                piece.spots.extend(last.map(|spot| Spot {
+                    cursor: Cursor {
+                        at: row.outer.at + next_first,
+                        ..spot.cursor
+                    },
+                    x,
+                    ..spot
+                }));
                 out.push(std::mem::take(&mut piece));
                 from = next_first;
                 x = 0.;
@@ -304,9 +241,16 @@ impl Setter<'_> {
                     if is_free {
                         out.push(self.nothing(at));
                     }
-                    if let Some(base) = out.pop() {
+                    if let Some(mut base) = out.pop() {
                         let slots = (sub.as_deref(), sup.as_deref());
-                        out.push(self.scripts(base, slots, &here, style));
+                        let mut edges = std::mem::take(&mut base.edges);
+                        if edges.is_empty() {
+                            edges.push((base.first, base.piece.w));
+                        }
+                        let atom = self.scripts(base, slots, &here, style);
+                        edges.iter_mut().for_each(|(_, x)| *x += atom.base_x);
+                        edges.push((at, atom.piece.w));
+                        out.push(Atom { edges, ..atom });
                     }
                 }
                 Node::Char(',')
@@ -331,6 +275,10 @@ impl Setter<'_> {
                     ..self.nothing(at)
                 }),
                 Node::Fence(fence) => out.push(self.fence(fence, &here, at, style)),
+                Node::Group(body) => out.push(Atom {
+                    piece: self.row(body, &here, Slot::Group, style),
+                    ..self.nothing(at)
+                }),
                 Node::Raw(code) => out.push(Atom {
                     piece: self.code(code, style),
                     ..self.nothing(at)
@@ -346,6 +294,8 @@ impl Setter<'_> {
             class: Class::Ord,
             ends_as: None,
             first,
+            edges: vec![],
+            base_x: 0.,
             glyph: None,
             italic: 0.,
             slanted: false,
@@ -581,6 +531,7 @@ impl Setter<'_> {
         Atom {
             piece,
             class: Class::Op,
+            base_x: x,
             ..self.nothing(base.first)
         }
     }

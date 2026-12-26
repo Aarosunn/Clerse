@@ -145,6 +145,44 @@ proptest! {
     }
 
     #[test]
+    fn code_that_is_begun_and_given_up_leaves_no_trace(
+        text in prop::sample::select(TEXTS.to_vec()),
+        ticks in 1..4_usize,
+        at in 0..60_usize,
+    ) {
+        let mut editor = Editor::load(text);
+        let doc = editor.doc();
+        let at = at.min(doc.cells.len());
+        let is_inside = at > 0 && at < doc.cells.len()
+            && doc.cells[at].math.is_some() && doc.cells[at - 1].math == doc.cells[at].math;
+        let is_beside = |i: usize| doc.cells.get(i).is_some_and(|c| c.math.is_some());
+        if is_inside || is_beside(at) || (at > 0 && is_beside(at - 1)) {
+            return Ok(());
+        }
+        editor.place(Cursor::top(at), false);
+        (0..ticks).for_each(|_| editor.type_char('`'));
+        (0..ticks).for_each(|_| editor.backspace());
+        prop_assert_eq!(editor.text(), text);
+    }
+
+    #[test]
+    fn delete_leaves_what_is_before_the_cursor(text in prop::sample::select(TEXTS.to_vec()), keys in keys()) {
+        let mut editor = Editor::load(text);
+        keys.iter().for_each(|key| press(&mut editor, key));
+        editor.place(editor.cursor().clone(), false);
+        let before = |e: &Editor| {
+            let cursor = e.cursor();
+            let row = e.doc().row(&cursor.path).cloned();
+            row.map(|row| row[..cursor.at].to_vec())
+        };
+        let (was, path) = (before(&editor), editor.cursor().path.clone());
+        editor.delete();
+        if let (true, Some(was), Some(now)) = (editor.cursor().path == path, was, before(&editor)) {
+            prop_assert!(now.starts_with(&was), "{was:?} {now:?}");
+        }
+    }
+
+    #[test]
     fn typing_is_seen_in_the_text(keys in "[a-z0-9 ,.]{0,30}") {
         let mut editor = Editor::default();
         editor.type_text(&keys);

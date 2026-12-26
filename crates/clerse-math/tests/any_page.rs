@@ -92,7 +92,7 @@ proptest! {
             let hit = page.hit(&stops, x, y).unwrap();
             let step = |by| page.above_or_below(editor.doc(), &stops, &hit, by, x);
             for to in [Some(hit.clone()), step(1), step(-1)].into_iter().flatten() {
-                prop_assert!(places(editor.doc()).iter().any(|p| p.cursor == to), "{to:?}");
+                prop_assert!(places(editor.doc()).iter().any(|p| p.cursor == to.cursor), "{to:?}");
             }
         }
     }

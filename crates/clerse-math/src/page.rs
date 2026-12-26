@@ -18,6 +18,14 @@ pub struct Line {
     pub text_top: f32,
     pub base: f32,
     pub bottom: f32,
+    pub(crate) spots: (usize, usize),
+    pub(crate) cells: (usize, usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stand {
+    pub cursor: Cursor,
+    pub line: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -41,37 +49,84 @@ impl Page {
         self.lines.last().map_or(0., |l| l.bottom)
     }
 
-    pub fn spot(&self, cursor: &Cursor) -> Option<&(usize, Spot)> {
-        self.spots.iter().find(|(_, s)| s.cursor == *cursor)
+    pub(crate) fn end_line(&mut self, from: usize) {
+        let tops = self.spots[from..].iter().map(|(_, s)| s.cursor.top_index());
+        let cells = tops.fold((usize::MAX, 0), |(a, b), at| (a.min(at), b.max(at)));
+        if let Some(line) = self.lines.last_mut() {
+            (line.spots, line.cells) = ((from, self.spots.len()), cells);
+        }
     }
 
-    pub fn hit(&self, stops: &[Cursor], x: f32, y: f32) -> Option<Cursor> {
-        let line = self.lines.iter().position(|l| y < l.bottom);
-        let line = line.unwrap_or(self.lines.len().checked_sub(1)?);
+    fn spots_in(&self, line: usize) -> &[(usize, Spot)] {
+        let (from, to) = self.lines[line].spots;
+        #[cfg(test)]
+        crate::work::add(to - from);
+        &self.spots[from..to]
+    }
+
+    fn lines_with(&self, cells: Range<usize>) -> Range<usize> {
+        let from = self.lines.partition_point(|l| l.cells.1 < cells.start);
+        let to = self.lines.partition_point(|l| l.cells.0 <= cells.end);
+        from..to.max(from)
+    }
+
+    fn spot_in(&self, cursor: &Cursor, line: usize) -> Option<&(usize, Spot)> {
+        let mut spots = self.spots_in(line).iter().rev();
+        spots.find(|(_, s)| s.cursor == *cursor)
+    }
+
+    pub fn spot(&self, cursor: &Cursor) -> Option<&(usize, Spot)> {
+        let top = cursor.top_index();
+        let mut lines = self.lines_with(top..top).rev();
+        lines.find_map(|line| self.spot_in(cursor, line))
+    }
+
+    pub fn stand(&self, cursor: &Cursor, line: Option<usize>) -> Option<Stand> {
+        let line = line.filter(|&line| line < self.lines.len());
+        let kept = line.filter(|&line| self.spot_in(cursor, line).is_some());
+        Some(Stand {
+            cursor: cursor.clone(),
+            line: kept.or_else(|| self.spot(cursor).map(|(line, _)| *line))?,
+        })
+    }
+
+    pub fn spot_at(&self, stand: &Stand) -> Option<&Spot> {
+        self.lines.get(stand.line)?;
+        self.spot_in(&stand.cursor, stand.line)
+            .map(|(_, spot)| spot)
+    }
+
+    pub fn hit(&self, stops: &[Cursor], x: f32, y: f32) -> Option<Stand> {
+        let line = self.lines.partition_point(|l| l.bottom <= y);
+        let line = line.min(self.lines.len().checked_sub(1)?);
         self.nearest(stops, line, x, y)
     }
 
-    fn nearest(&self, stops: &[Cursor], line: usize, x: f32, y: f32) -> Option<Cursor> {
+    fn nearest(&self, stops: &[Cursor], line: usize, x: f32, y: f32) -> Option<Stand> {
         let away = |s: &Spot| {
             let (top, bottom) = (s.y - 0.75 * s.size, s.y + 0.25 * s.size);
             let dy = (top - y).max(y - bottom).max(0.);
             (s.x - x).powi(2) + 4. * dy.powi(2)
         };
-        let here = self.spots.iter().filter(|(l, _)| *l == line);
-        let here = here.filter(|(_, s)| stops.contains(&s.cursor));
-        let found = here.min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b)))?;
-        Some(found.1.cursor.clone())
+        let here = self.spots_in(line).iter().map(|(_, s)| s);
+        let here = here.filter(|s| stops.contains(&s.cursor));
+        let found = here.min_by(|a, b| away(a).total_cmp(&away(b)))?;
+        Some(Stand {
+            cursor: found.cursor.clone(),
+            line,
+        })
     }
 
     pub fn above_or_below(
         &self,
         doc: &Doc,
         stops: &[Cursor],
-        cursor: &Cursor,
+        from: &Stand,
         by: isize,
         x: f32,
-    ) -> Option<Cursor> {
-        let (line, spot) = self.spot(cursor)?;
+    ) -> Option<Stand> {
+        let (cursor, line) = (&from.cursor, from.line);
+        let spot = self.spot_at(from)?;
         if let Some((node, slot)) = other_slot(doc, cursor, by) {
             let step = Step {
                 node: node.at,
@@ -81,43 +136,52 @@ impl Page {
                 (c.path.split_last())
                     .is_some_and(|(last, outer)| outer == node.path && *last == step)
             };
-            let there = self.spots.iter().filter(|(_, s)| is_there(&s.cursor));
+            let there = self.spots_in(line).iter();
+            let there = there.filter(|(_, s)| is_there(&s.cursor));
             let there = there.filter(|(_, s)| stops.contains(&s.cursor));
             let away = |s: &Spot| (s.x - spot.x).abs();
             let found = there.min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b)));
-            return found.map(|(_, s)| s.cursor.clone());
+            return found.map(|(line, s)| Stand {
+                cursor: s.cursor.clone(),
+                line: *line,
+            });
         }
         let next = line.checked_add_signed(by)?;
         self.nearest(stops, next, x, self.lines.get(next)?.base)
     }
 
     pub fn areas(&self, path: &[Step], range: &Range<usize>) -> Vec<Area> {
-        let inside = |s: &Spot| {
-            s.cursor.path == path && range.start <= s.cursor.at && s.cursor.at <= range.end
+        let depth = path.len();
+        let is_inside = |cursor: &Cursor| {
+            cursor.path.get(..depth) == Some(path)
+                && match cursor.path.get(depth) {
+                    Some(step) => range.contains(&step.node),
+                    None => range.start <= cursor.at && cursor.at <= range.end,
+                }
         };
-        let mut out = vec![];
-        for (at, line) in self.lines.iter().enumerate() {
-            let here = self.spots.iter().filter(|(l, s)| *l == at && inside(s));
-            let here: Vec<&Spot> = here.map(|(_, s)| s).collect();
-            let xs = here.iter().map(|s| s.x);
-            let (from, to) = (
-                xs.clone().fold(f32::MAX, f32::min),
-                xs.fold(f32::MIN, f32::max),
-            );
-            let Some(first) = here.first() else { continue };
+        let cells = path
+            .first()
+            .map_or(range.clone(), |step| step.node..step.node);
+        let area = |line: usize| {
+            let here = self.spots_in(line).iter().map(|(_, s)| s);
+            let mut here = here.filter(|s| is_inside(&s.cursor));
+            let first = here.next()?;
+            let ends = here.fold((first.x, first.x), |(a, b), s| (a.min(s.x), b.max(s.x)));
+            let Line { top, bottom, .. } = self.lines[line];
             let (y, bottom) = if path.is_empty() {
-                (line.top, line.bottom)
+                (top, bottom)
             } else {
                 (first.y - first.row_up, first.y + first.row_down)
             };
-            out.push(Area {
-                x: from,
+            Some(Area {
+                x: ends.0,
                 y,
-                w: to - from,
+                w: ends.1 - ends.0,
                 h: bottom - y,
-            });
-        }
-        out
+            })
+        };
+        let areas = self.lines_with(cells).filter_map(area);
+        areas.filter(|area| area.w > 0.).collect()
     }
 }
 

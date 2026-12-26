@@ -172,8 +172,9 @@ impl Editor {
             },
         };
         let left_id = left.and_then(|i| self.now.doc.cells[i].math);
-        if growth.joined
-            && let (Some(id), Some(_)) = (left_id, right_id)
+        if let (Some(left), Some(id), Some(_)) = (left, left_id, right_id)
+            && growth.joined
+            && !(start == at && self.is_beside_what_came(left, at))
         {
             let run = self.now.doc.run_of(at);
             for cell in &mut self.now.doc.cells[at..run.end] {
@@ -188,6 +189,11 @@ impl Editor {
         if let Some(id) = left_id {
             self.convert(start..start + growth.from_left, id);
         }
+    }
+
+    pub(super) fn is_beside_what_came(&self, left: usize, right: usize) -> bool {
+        let doc = &self.now.doc;
+        [left, right].map(|at| doc.is_as_read(&doc.run_of(at))) != [false, false]
     }
 
     pub(super) fn turn_to_letters(&mut self, at: usize) -> usize {

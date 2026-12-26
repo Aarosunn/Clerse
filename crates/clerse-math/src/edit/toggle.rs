@@ -84,8 +84,8 @@ impl Editor {
         if touches(&doc.code(), &range) {
             return;
         }
-        let has_break = |c: &Cell| c.text_char() == Some('\n');
-        if range.is_empty() || doc.cells[range.clone()].iter().any(has_break) {
+        let is_barrier = |c: &Cell| matches!(c.text_char(), Some('\n' | '`'));
+        if range.is_empty() || doc.cells[range.clone()].iter().any(is_barrier) {
             return;
         }
         for cell in &mut self.now.doc.cells[range.clone()] {
@@ -137,6 +137,9 @@ impl Editor {
     }
 
     pub fn toggle_at(&mut self, range: Range<usize>) {
+        if self.keep_marked() && !self.unsure().contains(&range) {
+            return;
+        }
         self.edit(|e| {
             e.now.cursor = Cursor::top(range.end);
             e.toggle_range(range);
