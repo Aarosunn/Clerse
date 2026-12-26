@@ -389,7 +389,7 @@ pub fn diff_banner(text: &str, bad: bool) -> Div {
 
 type Pair = (Option<usize>, Option<usize>);
 
-fn pair_rows(kinds: impl Iterator<Item = DiffKind>) -> Vec<Pair> {
+fn pair_rows(kinds: impl Iterator<Item = DiffKind>, places: &[usize]) -> (Vec<Pair>, Vec<usize>) {
     fn flush(out: &mut Vec<Pair>, del: &mut Vec<usize>, add: &mut Vec<usize>) {
         for k in 0..del.len().max(add.len()) {
             out.push((del.get(k).copied(), add.get(k).copied()));
@@ -398,7 +398,12 @@ fn pair_rows(kinds: impl Iterator<Item = DiffKind>) -> Vec<Pair> {
         add.clear();
     }
     let (mut out, mut del, mut add) = (vec![], vec![], vec![]);
+    let mut stops = Vec::with_capacity(places.len());
     for (i, kind) in kinds.enumerate() {
+        if places.get(stops.len()) == Some(&i) {
+            flush(&mut out, &mut del, &mut add);
+            stops.push(out.len());
+        }
         match kind {
             DiffKind::Removed => {
                 if !add.is_empty() {
@@ -418,7 +423,7 @@ fn pair_rows(kinds: impl Iterator<Item = DiffKind>) -> Vec<Pair> {
         }
     }
     flush(&mut out, &mut del, &mut add);
-    out
+    (out, stops)
 }
 
 const GAP_MARGIN: f32 = 6.;
@@ -496,19 +501,6 @@ fn gap_height(text: &RowText) -> f32 {
     text.u(TYPE_DIFF_GAP) * GAP_LINE + 2. * text.u(GAP_MARGIN) + 2. * text.u(GAP_PAD_Y)
 }
 
-fn rows_of(places: &[usize], pairs: &[Pair], lines: usize) -> Vec<usize> {
-    if places.is_empty() {
-        return vec![];
-    }
-    let mut row_of = vec![0; lines];
-    for (row, (left, right)) in pairs.iter().enumerate() {
-        for line in left.iter().chain(right) {
-            row_of[*line] = row;
-        }
-    }
-    places.iter().map(|line| row_of[*line]).collect()
-}
-
 pub struct SplitDiff<L> {
     lines: L,
     pairs: Vec<Pair>,
@@ -539,9 +531,8 @@ impl<L: DiffLines> RowSource for SplitDiff<L> {
         self.lines.same(&was.lines)
     }
     fn prepare(&mut self) {
-        let lines = self.lines.count();
-        self.pairs = pair_rows((0..lines).map(|i| self.lines.kind(i)));
-        self.stops = rows_of(self.lines.places(), &self.pairs, lines);
+        let kinds = (0..self.lines.count()).map(|i| self.lines.kind(i));
+        (self.pairs, self.stops) = pair_rows(kinds, self.lines.places());
     }
     fn stops(&self) -> &[usize] {
         &self.stops
@@ -591,7 +582,6 @@ pub fn diff_split<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<
 pub struct StackedDiff<L> {
     lines: L,
     order: Vec<usize>,
-    stops: Vec<usize>,
 }
 
 impl<L: DiffLines> RowSource for StackedDiff<L> {
@@ -602,13 +592,11 @@ impl<L: DiffLines> RowSource for StackedDiff<L> {
         self.lines.same(&was.lines)
     }
     fn prepare(&mut self) {
-        let lines = self.lines.count();
-        self.order = stacked_rows((0..lines).map(|i| self.lines.kind(i)));
-        let rows: Vec<Pair> = self.order.iter().map(|l| (Some(*l), None)).collect();
-        self.stops = rows_of(self.lines.places(), &rows, lines);
+        let kinds = (0..self.lines.count()).map(|i| self.lines.kind(i));
+        self.order = stacked_rows(kinds, self.lines.places());
     }
     fn stops(&self) -> &[usize] {
-        &self.stops
+        self.lines.places()
     }
     fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
         match self.fixed(i) {
@@ -629,19 +617,15 @@ impl<L: DiffLines> RowSource for StackedDiff<L> {
     }
 }
 
-fn stacked_rows(kinds: impl Iterator<Item = DiffKind>) -> Vec<usize> {
+fn stacked_rows(kinds: impl Iterator<Item = DiffKind>, places: &[usize]) -> Vec<usize> {
     let one = |(l, r): Pair| l.into_iter().chain(r.filter(|r| l != Some(*r)));
-    pair_rows(kinds).into_iter().flat_map(one).collect()
+    let (pairs, _) = pair_rows(kinds, places);
+    pairs.into_iter().flat_map(one).collect()
 }
 
 pub fn diff_stacked<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<StackedDiff<L>> {
-    let (order, stops) = (vec![], vec![]);
-    let diff = StackedDiff {
-        lines,
-        order,
-        stops,
-    };
-    long_rows(id, diff)
+    let order = vec![];
+    long_rows(id, StackedDiff { lines, order })
 }
 
 #[cfg(test)]
@@ -659,14 +643,14 @@ mod split_tests {
         use DiffKind::*;
         let rows = [Removed, Removed, Removed, Added, Added];
         assert_eq!(
-            pair_rows(rows.into_iter()),
+            pair_rows(rows.into_iter(), &[]).0,
             [(Some(0), Some(3)), (Some(1), Some(4)), (Some(2), None)]
         );
         let rows = [Context, Removed, Removed, Added, Context];
-        assert_eq!(stacked_rows(rows.into_iter()), [0, 1, 3, 2, 4]);
-        assert_eq!(pair_rows([Added].into_iter()), [(None, Some(0))]);
+        assert_eq!(stacked_rows(rows.into_iter(), &[]), [0, 1, 3, 2, 4]);
+        assert_eq!(pair_rows([Added].into_iter(), &[]).0, [(None, Some(0))]);
         assert_eq!(
-            pair_rows([Added, Removed, Gap, Context].into_iter()),
+            pair_rows([Added, Removed, Gap, Context].into_iter(), &[]).0,
             [
                 (None, Some(0)),
                 (Some(1), None),
