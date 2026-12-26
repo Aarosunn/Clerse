@@ -789,7 +789,11 @@ async fn with_no_agents_allowed_no_chat_has_the_tools() {
     setting(&mut c, "max_agents", Value::Null).await;
     setting(&mut c, "agents_may_start", json!(false)).await;
     c.turn(second, "three").await;
-    assert!(!env.argv(2).contains("--mcp-config"));
+    let mut mcp = Mcp::start(&env.argv(2)).await;
+    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+    let tools = tools["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1, "what was started before can be collected");
+    assert_eq!(tools[0]["name"], "agent_result");
 }
 
 const LATER: &str = "I've started a subagent and report when it is done.";

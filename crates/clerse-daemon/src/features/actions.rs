@@ -87,11 +87,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_is_switched_off_is_not_offered_and_refused() {
+    async fn with_starting_switched_off_only_the_results_are_left() {
         let (_dir, offer) = chat();
-        let names = |tools: Value| tools.as_array().unwrap().len();
+        let names = |tools: Value| -> Vec<Value> {
+            let tools = tools.as_array().unwrap().iter();
+            tools.map(|tool| tool["name"].clone()).collect()
+        };
         let call = async || offer.call(SPAWN, &json!({"name": "n", "task": "t"})).await;
-        assert_eq!(names(offer.list()), 2);
+        assert_eq!(names(offer.list()), [SPAWN, RESULT]);
         let set = |on: Value| {
             let store = &offer.app.store;
             store
@@ -99,10 +102,14 @@ mod tests {
                 .unwrap();
         };
         set(json!(false));
-        assert_eq!(names(offer.list()), 0);
+        assert_eq!(names(offer.list()), [RESULT]);
         assert!(call().await.unwrap_err().contains("switched this off"));
         set(json!("broken"));
-        assert_eq!(names(offer.list()), 0, "not to be read is not allowed");
+        assert_eq!(
+            names(offer.list()),
+            [RESULT],
+            "not to be read is not allowed"
+        );
         assert!(call().await.is_err());
     }
 

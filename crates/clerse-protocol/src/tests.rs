@@ -2018,6 +2018,32 @@ fn daemon_version_and_stop_round_trip() {
 }
 
 #[test]
+fn only_a_small_file_of_our_own_is_read_as_a_key() {
+    let dir = std::env::temp_dir().join(format!("clerse-key-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("k");
+    let why = || crate::read_key(&path).unwrap_err().to_string();
+    assert!(why().contains("No such file"));
+    std::fs::write(&path, "abc").unwrap();
+    assert_eq!(crate::read_key(&path).unwrap(), "abc");
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let linked = crate::read_key(&link).unwrap_err().to_string();
+    assert!(linked.contains("a link"), "{linked}");
+    std::fs::write(&path, "x".repeat(1025)).unwrap();
+    assert!(why().contains("too long"));
+    std::fs::remove_file(&path).unwrap();
+    let fifo = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(fifo.unwrap().success());
+    assert!(why().contains("not a file"), "and it does not wait");
+    if !rustix::process::geteuid().is_root() {
+        let theirs = crate::read_key(std::path::Path::new("/etc/passwd")).unwrap_err();
+        assert!(theirs.to_string().contains("another user"), "{theirs}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_key_lies_beside_its_socket() {
     let key = crate::key_path(std::path::Path::new("/run/a b/my.sock"));
     assert_eq!(key, std::path::Path::new("/run/a b/my.sock.key"));

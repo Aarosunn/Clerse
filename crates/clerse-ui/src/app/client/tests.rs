@@ -222,6 +222,10 @@ fn a_window_without_the_key_says_so_and_goes_on_when_it_can_read_it() {
     let missing = find().expect("no key file");
     assert!(missing.contains("s.sock.key") && missing.contains("pkill -x clerse-daemon"));
     assert_eq!(find(), Some(missing), "it asks once a look and starts none");
+    let fifo = std::process::Command::new("mkfifo").arg(&file).status();
+    assert!(fifo.unwrap().success());
+    assert!(find().expect("no key").contains("not a file"));
+    std::fs::remove_file(&file).unwrap();
 
     std::fs::write(&file, "right").unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();

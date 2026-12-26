@@ -7,6 +7,7 @@ use crate::drivers::Setup;
 use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
+use crate::features::actions::Action;
 use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, check_choice};
 use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
@@ -233,6 +234,7 @@ fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
 
 pub(crate) async fn start(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
     let made = calls.take(input).await?;
+    Action::Start.check(app)?;
     let asked = asked(app, &made)?;
     let agent = start_agent_turn(app, asked).map_err(|e| e.message)?;
     Ok(json!({"agent": agent.id, "status": agent.status}))
@@ -627,6 +629,25 @@ mod tests {
         app.store.hide_table("agents", false);
         let kept = app.store.agent(agent.id).unwrap().unwrap();
         assert_eq!(kept.status, AgentStatus::Done);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_switched_off_while_the_user_is_asked_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let (app, calls) = (App::for_test(store), Calls::default());
+        calls.begin(7, &setup());
+        let input = json!({"name": "n", "task": "count"});
+        let user = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let off = app
+                .store
+                .set_setting("global", "agents_may_start", &json!(false));
+            off.unwrap();
+            calls.made("t1", &input);
+        };
+        let (said, ()) = tokio::join!(start(&app, &calls, &input), user);
+        assert!(said.unwrap_err().contains("switched this off"));
     }
 
     #[tokio::test(start_paused = true)]

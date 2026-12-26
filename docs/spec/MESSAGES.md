@@ -43,7 +43,12 @@ Clerse itself (helper silent, command done, schedule due) ──────┘
 **What it cannot stop.** Processes of one user are not protected from each other by the system. A hostile agent with a free shell can still:
 - detach from the daemon's process tree (`systemd-run --user`, a double fork) and then use the key file;
 - write into the database file, or replace the `clerse` program;
-- trace the window's process, or press its buttons through the desktop.
+- trace the window's process, or press its buttons through the desktop;
+- kill the daemon.
+
+**When in doubt, the door stays shut.** If the daemon cannot see for sure which program asks (one of its parents ended meanwhile, `/proc` is hidden, the program runs in another container, so another PID namespace), it says so and lets nobody in; the window tries again by itself. A container of its own for the daemon alone therefore does not work: window and daemon belong in the same one. Before Linux 6.5 the daemon cannot hold on to the process that asks, only look it up by its number.
+
+**The recorder** (`clerse-tape record`, for developers) stands between window and daemon. The daemon then sees the recorder and not who is behind it, so while it runs, an agent's shell with the key gets in. Do not record beside agents you do not trust.
 
 So the doors stop the obvious and the accidental way, and text that talks an agent into it; they are not a sandbox. What protects against a hostile command is the permission bridge *before* the command runs, and in Bypass nothing does. A real wall needs another user or a container per agent. On macOS the check of the process tree is not built: there the key alone counts.
 
@@ -62,7 +67,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 | write | `send_message` | `agents_may_write` |
 | start | `spawn_agent`, `agent_result` | `agents_may_start` |
 
-- All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list.
+- All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list. `agent_result` stays, for helpers that were started before.
 - Never, whatever a setting says: approvals, permission modes, limits and settings, accounts, delete, wipe.
 - Whatever changes something must be a tool call that the running reply made, not only a line with the right key (`spawned::Calls`). The CLI asks the user about it as about any tool; we never allow it beforehand.
 - Side questions and helpers see the same list, to keep the prompt cache, and every call of theirs is refused.

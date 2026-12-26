@@ -1,4 +1,5 @@
 pub(crate) mod guard;
+pub(crate) mod peer;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -217,20 +218,6 @@ impl Proc {
 pub(crate) fn runs_since(pid: u32, started: u64) -> bool {
     let (pid, started) = (pid as i32, Some(started));
     Proc { pid, started }.runs()
-}
-
-pub(crate) fn descends_from(pid: i32, above: i32) -> Option<bool> {
-    let mut at = pid;
-    loop {
-        at = match row(at) {
-            Some(row) => row.parent,
-            None if cfg!(target_os = "linux") => return None,
-            None => return Some(false),
-        };
-        if at == above || at <= 1 {
-            return Some(at == above);
-        }
-    }
 }
 
 pub(crate) fn pid_namespace() -> Option<String> {

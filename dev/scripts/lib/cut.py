@@ -8,6 +8,7 @@ answer): at the next such call the connection closes, once, and the file goes. <
 """
 import json
 import os
+import shutil
 import socket
 import sys
 import threading
@@ -72,7 +73,7 @@ class Link:
         self.close()
 
 
-os.symlink(f"{work}/clerse.sock.key", f"{work}/cut.sock.key")
+shutil.copy(f"{work}/clerse.sock.key", f"{work}/cut.sock.key")
 server = socket.socket(socket.AF_UNIX)
 server.bind(f"{work}/cut.sock")
 server.listen()

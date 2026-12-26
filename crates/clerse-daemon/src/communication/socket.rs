@@ -97,10 +97,7 @@ pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
 }
 
 pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
-    let below = door::is_below_us(&stream);
-    let (rd, mut wr) = stream.into_split();
-    let mut rd = BufReader::new(rd);
-    if let Some(first) = door::enter(&app, below, &mut rd, &mut wr).await {
+    if let Some((rd, wr, first)) = door::enter(&app, stream).await {
         serve_open(app, rd, wr, Some(first)).await;
     }
 }
@@ -154,8 +151,8 @@ async fn serve_open(
             }
             line = read_line(&mut rd, &mut buf, MAX_LINE), if end.is_none() && calls.has_room() => {
                 match line {
-                    Line::Got(line) if line.trim().is_empty() => {}
-                    Line::Got(line) => calls.take(&line),
+                    Line::Got(line, _) if line.trim().is_empty() => {}
+                    Line::Got(line, _) => calls.take(&line),
                     Line::TooLong | Line::Eof => end = Some(line),
                 }
                 continue;
@@ -213,7 +210,7 @@ fn say_missed(n: u64) {
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {
-    Got(String),
+    Got(String, usize),
     TooLong,
     Eof,
 }
@@ -239,8 +236,9 @@ pub(super) async fn read_line(
         rd.consume(take);
         if done {
             let mut s = std::mem::take(buf);
+            let size = s.len();
             s.pop();
-            return Line::Got(String::from_utf8_lossy(&s).into_owned());
+            return Line::Got(String::from_utf8_lossy(&s).into_owned(), size);
         }
     }
 }
