@@ -300,7 +300,7 @@ live_typing='.typing != null and .typing == ([.windows[] | select(.selected) | .
 live_answer_card() { live_card_takes_keys "${2:-}" && keys "$1"; }
 live_card_takes_keys() {
   wait_for "${1:+$1/}perm-card" || return
-  ui_is '.typing == null' || { keys -k Escape && wait_ui '.typing == null'; } || return
+  ui_is '.typing == null' || { wait_ui .card_takes_keys 2 && keys -k Escape && wait_ui '.typing == null'; } || return
   wait_ui .card_takes_keys 2
 }
 
