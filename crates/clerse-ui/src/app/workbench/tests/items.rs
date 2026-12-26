@@ -663,12 +663,26 @@ fn chosen_height(
         let chose = |i: &&Item| matches!(i, Item::Tool(r) if r.verb == "You chose:");
         threads.flatten().find(chose).expect("a row").clone()
     });
+    height_in_chat(cx, || {
+        crate::chat::items::tool_view(&row, 14., "0", None, false, false)
+    })
+}
+
+fn whole_height(cx: &mut TestAppContext, text: String) -> Pixels {
+    height_in_chat(cx.add_empty_window(), || {
+        clerse_theme::components::text(14., clerse_theme::tokens::TEXT_SECONDARY)
+            .whitespace_normal()
+            .child(text)
+            .into_any_element()
+    })
+}
+
+fn height_in_chat(cx: &mut VisualTestContext, row: impl FnOnce() -> gpui::AnyElement) -> Pixels {
     cx.draw(
         gpui::point(px(0.), px(0.)),
         gpui::size(px(400.), px(400.)),
         |_, _| {
-            let row = crate::chat::items::tool_view(&row, 14., "0", None, false, false);
-            let chat = gpui::div().flex().flex_col().w(px(400.)).child(row);
+            let chat = gpui::div().flex().flex_col().w(px(400.)).child(row());
             gpui::div()
                 .flex()
                 .items_start()
@@ -701,10 +715,14 @@ fn one_answer_and_answers_in_the_next_message_stay_on_one_line(cx: &mut TestAppC
     let one_line = chosen_height(cx, one.clone(), Some(short), None);
     let long = chosen_height(cx, one, Some(json!({ "Sauce": words })), None);
     assert!(long >= one_line * 2., "one long answer wraps: {long:?}");
+    let whole = whole_height(cx, format!("You chose: \u{201c}{words}\u{201d}"));
+    assert_eq!(long, whole, "one long answer is shown to its last word");
     let two = |sauce: &str| json!([asks("Base", "Tomato"), asks("Sauce", sauce)]);
     let next = |sauce: &str| format!("Base: Tomato\nSauce: {sauce}");
     let long = chosen_height(cx, two(words), None, Some(&next(words)));
     assert!(long >= one_line * 2., "a long next message wraps: {long:?}");
+    let whole = whole_height(cx, format!("You chose: Tomato, {words}"));
+    assert_eq!(long, whole, "a long next message is shown to its last word");
     let fits = chosen_height(cx, two("Pesto"), None, Some(&next("Pesto")));
     assert_eq!(fits, one_line, "only what fits stays on one line");
 }
