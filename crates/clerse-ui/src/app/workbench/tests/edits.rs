@@ -89,10 +89,7 @@ fn drawn(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (usize, Vec<Stri
 fn scrolled(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (f32, f32) {
     wb.read_with(cx, |t, cx| {
         let scroll = &t.windows[&view_win(1)].read(cx).scroll;
-        (
-            -f32::from(scroll.offset().y),
-            scroll.max_offset().y.into(),
-        )
+        (-f32::from(scroll.offset().y), scroll.max_offset().y.into())
     })
 }
 
