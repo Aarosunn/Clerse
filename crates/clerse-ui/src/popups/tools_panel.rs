@@ -47,11 +47,11 @@ fn ended_rows(g: &ToolGroup, c: &NodeContent) -> Vec<PanelRow> {
             continue;
         }
         let uses = c.diff_of(r.index);
-        let changed: Vec<&ToolCall> = (uses.iter())
-            .filter_map(|&i| c.tools.get(i).filter(|t| t.applied()))
-            .collect();
-        let applied = !changed.is_empty();
-        let counts = (edits && applied).then(|| crate::derive::counts_of(&changed));
+        let applied = c.tools.get(r.index).is_some_and(ToolCall::applied);
+        let counts = (edits && applied).then(|| {
+            let changed: Vec<&ToolCall> = uses.iter().map(|&i| &c.tools[i]).collect();
+            crate::derive::counts_of(&changed)
+        });
         let note = match edits {
             true if applied => None,
             true => r.note().lines().next().map(str::to_owned),
