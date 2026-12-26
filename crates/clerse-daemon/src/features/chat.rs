@@ -3,7 +3,7 @@ use crate::errors::{bad_request, internal};
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
-use crate::features::{canvas_chats, mode, saved_prompts, views};
+use crate::features::{mode, saved_prompts, views};
 use crate::{App, STOP_WAIT};
 use clerse_protocol::FIRST_ACCOUNT;
 use clerse_protocol::{
@@ -274,12 +274,8 @@ fn nodes_under(app: &App, attempts: &[NodeId]) -> Result<Vec<Node>, RpcError> {
     Ok(under)
 }
 
-pub(crate) async fn restore_branch(app: &Arc<App>, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
+pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
     let _in_turn = app.undo_order.lock().await;
-    canvas_chats::undelete(app, node_id, || bring_back(app, node_id))
-}
-
-fn bring_back(app: &App, node_id: NodeId) -> Result<Vec<Node>, RpcError> {
     let node = (app.store.get_node(node_id).map_err(internal)?)
         .ok_or_else(|| not_found("node", node_id))?;
     let _order = app.clear_changes();

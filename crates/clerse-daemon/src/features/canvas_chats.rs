@@ -124,32 +124,6 @@ pub(crate) fn restore(
     Ok(node)
 }
 
-pub(crate) fn undelete<T>(
-    app: &Arc<App>,
-    node: NodeId,
-    bring_back: impl FnOnce() -> Result<T, RpcError>,
-) -> Result<T, RpcError> {
-    let _order = app.canvases_stored();
-    let chat = app.store.first_attempt(node).map_err(internal)?;
-    let stands =
-        |n: Node| n.is_chat() && n.content.state != ItemState::Archived && !n.content.off_canvas;
-    if !(app.store.get_node(chat).map_err(internal)?).is_some_and(stands) {
-        return bring_back();
-    }
-    let canvas = app.store.canvas_of(chat).map_err(internal)?;
-    let leave = match who_leaves(app, canvas, chat) {
-        Err(e) if e.code == ErrorCode::CanvasFull => None,
-        leave => Some(leave?),
-    };
-    let back = bring_back()?;
-    match leave {
-        Some(leave) => let_go(app, leave)?,
-        None => drop(patch(app, chat, true)?),
-    }
-    announce(app, canvas)?;
-    Ok(back)
-}
-
 pub(crate) fn turn_starts(app: &Arc<App>, chat: NodeId, by_shell: bool) -> Result<(), RpcError> {
     let _order = app.canvases_stored();
     let chat = app.store.first_attempt(chat).map_err(internal)?;
@@ -272,7 +246,6 @@ fn announce(app: &App, project: ProjectId) -> Result<CanvasChats, RpcError> {
 mod tests {
     use super::*;
     use crate::data::store::Store;
-    use crate::features::chat::restore_branch;
     use clerse_protocol::{ErrorCode, NodeContent, NodeStatus, Role};
 
     fn canvases() -> (tempfile::TempDir, Arc<App>, [ProjectId; 2]) {
@@ -444,28 +417,6 @@ mod tests {
                 .content
                 .off_canvas
         );
-    }
-
-    #[tokio::test]
-    async fn a_deleted_chat_comes_back_with_room_made_or_closed_when_none_can_leave() {
-        let (dir, app, [a, _]) = canvases();
-        let [one, two, ..] = five(&dir, &app, a);
-        let is_off = |id| app.store.get_node(id).unwrap().unwrap().content.off_canvas;
-        app.store.soft_delete_node(one).unwrap();
-        let six = new_chat(&app, a).unwrap();
-        restore_branch(&app, one).await.unwrap();
-        assert!(!is_off(one) && is_off(two));
-        assert!(on(&app, a).is_superset(&[one, six].into()));
-
-        app.store.soft_delete_node(one).unwrap();
-        look(&app, a, two).unwrap();
-        for chat in on(&app, a) {
-            pin(&app, chat, true).unwrap();
-        }
-        let full = list(&app, a).unwrap();
-        assert_eq!(restore_branch(&app, one).await.unwrap().len(), 1);
-        assert!(is_off(one));
-        assert_eq!(list(&app, a).unwrap(), full);
     }
 
     #[test]
