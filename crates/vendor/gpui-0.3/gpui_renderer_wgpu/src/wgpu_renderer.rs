@@ -2899,8 +2899,9 @@ where
     })
 }
 
-/// Whether the driver that failed is only one of those installed. The app picked it, and starts again with
-/// all of them when it hears of the error: another chip's Vulkan comes before OpenGL.
+/// Whether the driver that failed is only one of those installed, picked by the app: then no OpenGL. When its
+/// window opens, the app starts again with all of them. An open window that lost its chip only tries again
+/// with each frame.
 #[cfg(not(target_family = "wasm"))]
 fn others_have_vulkan(chip: bool, drivers_picked: Option<std::ffi::OsString>) -> bool {
     chip && drivers_picked.is_some_and(|names| !names.is_empty())

@@ -31,7 +31,8 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 - `gpui_renderer_wgpu/src/wgpu_renderer.rs` (`create_context`): Vulkan is tried alone, OpenGL only when it fails. With both,
   NVIDIA's EGL, LLVM and Gallium were loaded: 80 MB. Where no driver has a device file (`chip_in`), Vulkan on the CPU is taken at
   once; with a chip in the computer never before OpenGL was tried. Where the app picked one driver (`VK_LOADER_DRIVERS_SELECT`) its
-  failure is the window's error, and the app starts again with all of them (`clerse-ui/src/app/gpu.rs`).
+  failure is the window's error: as the window opens, the app starts again with all of them (`clerse-ui/src/app/gpu.rs`); an open
+  window that lost its chip tries the same driver again with each frame.
 - `gpui_renderer_wgpu/src/checks.rs`: wgpu's messages reach the log, and `CLERSE_GPU_CHECKS=<file>` draws with every check there is.
   `CLERSE_GPU_MEMORY=<file>` writes what the allocator holds after each frame that changed it, for `dev/scripts/tools/gpu-mem.sh`.
 - `gpui/src/arena.rs` (`force_clear`): an empty arena is left as it is. 0.3.0 made a new flag for it at the end of each update.
