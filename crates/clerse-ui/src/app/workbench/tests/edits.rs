@@ -255,6 +255,20 @@ fn an_edit_without_lines_beside_a_big_one_is_no_place(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_jump_waits_for_the_whole_edit_so_the_last_place_is_the_last(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cut(true), cx);
+    assert_eq!(asked(&wb, cx), [ask("a")]);
+    assert!(cx.debug_bounds("diff-hunks").is_some());
+    assert!(
+        cx.debug_bounds("diff-prev").is_none(),
+        "only a part is here"
+    );
+    answer(&wb, cx, "a");
+    click(cx, "diff-prev");
+    assert_eq!(place_shown(cx), Some(PLACES));
+}
+
+#[gpui::test]
 fn a_small_edit_has_no_way_to_jump(cx: &mut TestAppContext) {
     let file = json!({"path": "/w/a.rs", "hunks": hunks(3)});
     let (wb, cx) = open(edit("a", &file, false), cx);
