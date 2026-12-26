@@ -162,13 +162,19 @@ fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     let line = group_line(&wb, cx);
     click_on(cx, line);
     let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
-    let a = &rows[0];
+    let of = |r: &crate::popups::PanelRow| (r.target.clone(), r.counts, r.uses.clone());
     assert_eq!(
-        (rows.len(), a.counts, &a.uses[..]),
-        (2, Some((1, 1)), &[2][..])
+        rows.iter().map(of).collect::<Vec<_>>(),
+        [
+            ("a.rs".into(), Some((0, 0)), vec![0]),
+            ("b.rs".into(), Some((1, 1)), vec![1]),
+            ("a.rs".into(), Some((1, 1)), vec![2]),
+        ]
     );
-    click_on(cx, "tools-row-0");
-    assert_eq!(opened(&sent(&wb, cx)), [Some("t2")]);
+    for (row, call) in [("tools-row-0", "t0"), ("tools-row-2", "t2")] {
+        click_on(cx, row);
+        assert_eq!(opened(&sent(&wb, cx)), [Some(call)], "{row}");
+    }
 }
 
 #[gpui::test]

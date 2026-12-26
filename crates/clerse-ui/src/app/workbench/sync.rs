@@ -336,6 +336,7 @@ impl Workbench {
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
+        self.follow_tools_group();
         if tile_fit && let Some((f, keep)) = self.section_fit.take() {
             self.section_fit = Some((self.box_with_sides(f), keep));
         }

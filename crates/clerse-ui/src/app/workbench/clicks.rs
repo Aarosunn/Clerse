@@ -802,7 +802,7 @@ impl Workbench {
         if let ToolClick::Group(first) = c
             && canvas
         {
-            self.click_group(win, item, first, node, cx);
+            self.click_group(win, node, first, cx);
         }
     }
 
