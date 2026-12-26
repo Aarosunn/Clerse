@@ -979,6 +979,32 @@ fn a_click_beside_a_checkbox_far_away_does_not_tick_it(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_click_where_two_checkboxes_meet_ticks_one(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ]\n  - [ ] Quick", cx);
+    zoomed(&wb, cx, 0.61);
+    draw(cx);
+    let card = cx.debug_bounds(NOTE).expect("the card is drawn");
+    let mut body = card;
+    body.origin.y += px(clerse_theme::tokens::VIEW_CARD_TAB_H * 0.61);
+    let targets = cx.pressables();
+    let boxes: Vec<_> = (targets.iter().map(|(_, b)| *b))
+        .filter(|b| b.size.width <= px(17.) && body.contains(&b.center()))
+        .collect();
+    let [outer, inner] = boxes[..] else {
+        panic!("two checkboxes: {boxes:?}");
+    };
+    let between = (outer.center() + inner.center()) / 2.;
+    assert!(
+        outer.contains(&between) && inner.contains(&between),
+        "{between:?} is in both: {boxes:?}"
+    );
+    click(cx, between);
+    let shown = note_shows(&wb, cx);
+    let one_ticked = ["- [x]\n  - [ ] Quick", "- [ ]\n  - [x] Quick"];
+    assert!(one_ticked.contains(&shown.as_str()), "{shown:?}");
+}
+
+#[gpui::test]
 fn a_double_click_on_the_first_letter_beside_a_checkbox_edits_the_note(cx: &mut TestAppContext) {
     let (wb, cx) = note_with("- [ ] Quick", cx);
     zoomed(&wb, cx, 0.61);
