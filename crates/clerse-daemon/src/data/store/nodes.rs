@@ -13,7 +13,9 @@ const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.sessio
 
 const ENDS_SESSION: &str = "SELECT
     NOT EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?2 AND id > ?1)
-    AND NOT EXISTS (SELECT 1 FROM asides WHERE claude_session_id = ?2)
+    AND NOT EXISTS (SELECT 1 FROM asides WHERE claude_session_id = ?2
+                    AND (branch_node_id IS NULL OR EXISTS (SELECT 1 FROM nodes
+                         WHERE claude_session_id = ?2 AND id < branch_node_id)))
     AND NOT EXISTS (SELECT 1 FROM nodes message JOIN nodes answer ON answer.parent_id = message.id
                     WHERE message.parent_id = ?1 AND answer.role = 'assistant'
                       AND answer.claude_session_id IS NULL AND answer.id IS NOT ?3)";
@@ -667,6 +669,23 @@ mod tests {
             !s.ends_session(branch, "asked", None).unwrap(),
             "a side question's"
         );
+
+        let aside = s.insert_aside(p, None, None, "how?").unwrap();
+        s.set_aside_session(aside.id, "how").unwrap();
+        let branched = || {
+            let (message, reply) = (NodeContent::default(), NodeContent::default());
+            let mode = clerse_protocol::PermissionMode::default();
+            (s.insert_aside_branch(&aside, first, message, reply, "how".into(), mode)).unwrap()
+        };
+        let (_, its_answer) = branched();
+        assert!(s.ends_session(its_answer.id, "how", None).unwrap());
+        let gone_on = answered(Some(its_answer.id), Some("how"));
+        assert!(!s.ends_session(its_answer.id, "how", None).unwrap());
+        assert!(s.ends_session(gone_on, "how", None).unwrap());
+        let (_, again) = branched();
+        for reply in [its_answer.id, gone_on, again.id] {
+            assert!(!s.ends_session(reply, "how", None).unwrap(), "two branches");
+        }
     }
 
     fn query_plan(db: &Connection, sql: &str, arg: &dyn rusqlite::ToSql) -> Vec<String> {

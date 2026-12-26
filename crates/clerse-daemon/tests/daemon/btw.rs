@@ -4,7 +4,7 @@ use crate::harness::{
 };
 use crate::own_turns::{call, end, end_as, started};
 use crate::rough::no_cli_left;
-use crate::sessions::fake_pids;
+use crate::sessions::{fake_pids, goes_on_in};
 use crate::spawned::{kill, until};
 use clerse_protocol::{Event, Node, NodeStatus};
 use serde_json::json;
@@ -661,10 +661,7 @@ async fn a_btw_turns_into_one_branch_that_resumes_its_own_session() {
     assert_ne!(btw_sid, sid_of(&nodes, a1));
     c.turn(reply.id, "go on").await;
     let argv = env.argv(spawned);
-    assert!(
-        argv.contains(&format!("--resume {btw_sid}")) && argv.contains("--fork-session"),
-        "{argv}"
-    );
+    goes_on_in(&argv, &btw_sid);
     drop(c);
     env.restart().await;
     let mut c = env.client().await;

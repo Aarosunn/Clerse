@@ -1,5 +1,6 @@
 use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
+use crate::data::store::DbResult;
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
 use crate::drivers::{self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, Setup, Stop};
 use crate::execution::held::SILENT_FOR;
@@ -333,7 +334,6 @@ impl Turn {
         }
     }
 
-    /// Since the message was planned, a branch may have gone on in the chat's process and session.
     async fn as_it_stands(&self, origin: &Origin) -> Origin {
         let (
             Origin::Continue {
@@ -345,13 +345,17 @@ impl Turn {
             return origin.clone();
         };
         self.app.live.has_settled(*after).await;
-        let ends_session = || {
-            let mine = Some(self.node.id);
-            (self.app.store.ends_session(*after, session_id, mine))
+        let store = &self.app.store;
+        let ends_line = || -> DbResult<bool> {
+            let same_window = store.window_head(self.node.id)? == store.window_head(*after)?;
+            Ok(same_window && store.ends_session(*after, session_id, Some(self.node.id))?)
+        };
+        let stands = || {
+            ends_line()
                 .inspect_err(|e| eprintln!("clerse-daemon: session {session_id} is copied: {e}"))
                 .unwrap_or(false)
         };
-        match ends_session() && self.app.live.alone(session_id).await && ends_session() {
+        match stands() && self.app.live.alone(session_id, *after).await && stands() {
             true => origin.clone(),
             false => origin.clone().copied(),
         }
@@ -434,6 +438,7 @@ impl Turn {
                         Err(_) if stopping => break Left::Stopped,
                         Err(_) => break Left::Gone,
                     };
+                    self.app.live.hears(&session, &ev);
                     if stopping {
                         match &mut ev {
                             DriverEvent::Ask(_) => continue,
@@ -451,11 +456,6 @@ impl Turn {
                             continue;
                         };
                         ev = DriverEvent::TurnEnd(end);
-                    }
-                    if let DriverEvent::Opened { session_id } = &ev
-                        && let Some(life) = session.life()
-                    {
-                        self.app.live.writes(session_id, life);
                     }
                     if let DriverEvent::Ask(ask) = &mut ev {
                         paths::look(&self.app.looking, ask, &self.setup.cwd);

@@ -760,6 +760,30 @@ fn a_cleared_session_that_another_line_goes_on_in_outlives_the_sweep() {
 }
 
 #[test]
+fn nobody_takes_a_session_up_while_it_is_looked_at_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("clerse.db")).unwrap();
+    let proj = store.add_project("/tmp/fix2", "demo").unwrap().id;
+    let b = br5_steps(&store, proj, false);
+    assert!(!sessions(&store).contains("s0"));
+    std::thread::scope(|threads| {
+        let (done, is_done) = std::sync::mpsc::channel();
+        let store = &store;
+        let deleted = store.unless_current("s0", || {
+            threads.spawn(move || {
+                store.restore_node(b.old).unwrap();
+                done.send(()).unwrap();
+            });
+            let wait = std::time::Duration::from_millis(200);
+            is_done.recv_timeout(wait).is_err()
+        });
+        assert_eq!(deleted.unwrap(), Some(true), "the undo waits");
+        is_done.recv().unwrap();
+    });
+    assert_eq!(store.unless_current("s0", || ()).unwrap(), None);
+}
+
+#[test]
 fn a_failed_streaming_or_resent_last_message_keeps_the_lines_epoch() {
     for status in [NodeStatus::Error, NodeStatus::Streaming] {
         let dir = tempfile::tempdir().unwrap();

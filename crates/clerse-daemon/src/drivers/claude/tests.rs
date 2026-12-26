@@ -1639,9 +1639,41 @@ async fn a_session_whose_old_process_has_an_unknown_end_is_copied_and_not_waited
     pool.writes("another", process("exit 0").life());
     let limit = std::time::Duration::from_secs(10);
     for session in ["lost", "outside"] {
-        let alone = tokio::time::timeout(limit, pool.alone(session)).await;
+        let alone = tokio::time::timeout(limit, pool.alone(session, 1)).await;
         assert_eq!(alone, Ok(false), "{session}");
     }
+}
+
+fn is_reaped(pid: Option<u32>) -> bool {
+    let asks = format!("kill -0 {} 2> /dev/null", pid.unwrap());
+    let asked = std::process::Command::new("sh")
+        .args(["-c", &asks])
+        .status();
+    !asked.unwrap().success()
+}
+
+#[tokio::test]
+async fn a_process_counts_as_ended_only_when_the_system_has_taken_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = dir.path().join("gate");
+    let held = process(&format!(
+        "cat > /dev/null; until [ -e '{}' ]; do :; done",
+        gate.display()
+    ));
+    let (life, pid) = (held.life().clone(), held.pid());
+    let closing = tokio::spawn(held.close());
+    let early = std::time::Duration::from_millis(300);
+    let ended = tokio::time::timeout(early, life.surely_ended()).await;
+    assert!(ended.is_err() && !life.has_ended() && !is_reaped(pid));
+    std::fs::write(&gate, "").unwrap();
+    assert!(life.surely_ended().await && is_reaped(pid));
+    closing.await.unwrap();
+
+    let dropped = process("exec tail -f /dev/null");
+    let (life, pid) = (dropped.life().clone(), dropped.pid());
+    drop(dropped);
+    assert!(!life.has_ended() && !is_reaped(pid));
+    assert!(life.surely_ended().await && is_reaped(pid));
 }
 
 #[tokio::test]

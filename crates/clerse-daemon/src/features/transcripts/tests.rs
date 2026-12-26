@@ -77,6 +77,35 @@ fn sweep_deletes_expired_regular_transcript_and_removes_row() {
 }
 
 #[test]
+fn a_session_taken_up_after_the_sweep_had_looked_keeps_its_transcript() {
+    let guard = Transcripts::new();
+    let store_dir = tempfile::tempdir().unwrap();
+    let store = test_store(store_dir.path());
+    let cwd = "/tmp/clerse-fixture-proj";
+    let file = write_transcript(&guard.root(), cwd, UUID_A);
+    store
+        .record_replaced_session(1, UUID_A, cwd, 1_000)
+        .unwrap();
+    let rows = store.list_replaced_sessions().unwrap();
+    let before = store.current_window_sessions().unwrap();
+    assert!(before.is_empty());
+
+    let project = store.add_project(cwd, "demo").unwrap().id;
+    let add = |parent, role| {
+        let (done, content) = (NodeStatus::Done, NodeContent::default());
+        (store.insert_node(project, parent, role, done, content)).unwrap()
+    };
+    let mut reply = add(Some(add(None, Role::User).id), Role::Assistant);
+    reply.claude_session_id = Some(UUID_A.into());
+    store.save_node(&reply).unwrap();
+
+    let late = 1_000 + RETENTION_MS;
+    let report = sweep_rows(&store, &guard.root(), late, rows, &before);
+    assert_eq!((report.protected_current, report.deleted), (1, 0));
+    assert!(file.exists());
+}
+
+#[test]
 fn deletion_refuses_wrong_file_name() {
     let guard = Transcripts::new();
     let root = guard.root();

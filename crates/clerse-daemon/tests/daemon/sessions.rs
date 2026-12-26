@@ -306,7 +306,7 @@ async fn without_a_budget_nothing_is_kept_and_every_turn_forks() {
     assert!(env.argv(2).contains("--fork-session"), "{}", env.argv(2));
 }
 
-fn goes_on_in(argv: &str, session: &str) {
+pub(crate) fn goes_on_in(argv: &str, session: &str) {
     assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
     for of_a_copy in ["--fork-session", "--resume-session-at"] {
         assert!(!argv.contains(of_a_copy), "{argv}");
@@ -359,8 +359,20 @@ async fn another_model_ends_the_old_process_and_goes_on_in_its_session() {
     c.parked().await;
     let old = fake_pids(&env)[0];
     assert!(!is_dead(old));
+    let (cli, early) = (
+        env.dir.path().join("claude.sh"),
+        env.dir.path().join("early"),
+    );
+    let looks = format!(
+        "#!/bin/sh\ncase \"$*\" in *--resume*) kill -0 {old} 2>/dev/null; echo $? > '{}';; esac\n",
+        early.display()
+    );
+    let script = std::fs::read_to_string(&cli).unwrap();
+    std::fs::write(&cli, script.replacen("#!/bin/sh\n", &looks, 1)).unwrap();
     c.turn_with(a1, "two", json!({"model": "opus"})).await;
     assert!(is_dead(old), "log:\n{}", env.log());
+    let seen = std::fs::read_to_string(&early).unwrap();
+    assert_eq!(seen, "1\n", "the old one is gone when the new one starts");
     goes_on_in(&env.argv(1), &sid_of(&c.nodes(pid).await, a1));
 }
 

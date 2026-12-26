@@ -25,12 +25,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc, oneshot};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 const DEFAULT_MEMORY_MB: u64 = 4096;
 pub(crate) const MAX_MEMORY_MB: u64 = 1024 * 1024;
 pub(crate) const DEFAULT_IDLE_SECS: u64 = 3600;
 const LOOK_SECS: u64 = 60;
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
 const TAKE_WAIT: Duration = Duration::from_secs(1);
 const STORE_AGAIN: Duration = Duration::from_secs(5);
 
@@ -149,6 +150,17 @@ impl Pool {
         }
     }
 
+    pub(crate) fn hears(&self, from: &AnySession, said: &DriverEvent) {
+        let named = match said {
+            DriverEvent::Opened { session_id } => Some(session_id),
+            DriverEvent::TurnEnd(end) => end.session_id.as_ref(),
+            _ => None,
+        };
+        if let (Some(session), Some(life)) = (named, from.life()) {
+            self.writes(session, life);
+        }
+    }
+
     pub(crate) fn writes(&self, session: &str, life: &Arc<Life>) {
         let writers = &mut self.rest().writers;
         writers.retain(|_, other| !other.has_ended());
@@ -156,12 +168,14 @@ impl Pool {
     }
 
     /// `false`: a process still works in `session`, or its end is not known (ADR 0045).
-    pub(crate) async fn alone(&self, session: &str) -> bool {
+    pub(crate) async fn alone(&self, session: &str, after: NodeId) -> bool {
         let Some(writer) = self.rest().writers.get(session).cloned() else {
             return true;
         };
-        self.end_those_resting(|p| (p.life.iter()).any(|life| Arc::ptr_eq(life, &writer)));
-        (writer.is_told_to_end() || writer.has_ended()) && writer.surely_ended().await
+        let is_writer = |p: &Idle| (p.life.iter()).any(|life| Arc::ptr_eq(life, &writer));
+        self.end_those_resting(|p| p.tip == after && is_writer(p));
+        let ends = writer.is_told_to_end() || writer.has_ended();
+        ends && timeout(ENDS_WITHIN, writer.surely_ended()).await == Ok(true)
     }
 
     async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {

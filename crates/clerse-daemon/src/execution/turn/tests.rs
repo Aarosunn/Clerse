@@ -647,6 +647,7 @@ async fn a_new_process_waits_for_a_reply_that_settles_and_goes_on_in_its_session
     let started;
     (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
     let after = answered_in_s(&app, turn.project_id, None);
+    answers_after(&app, &mut turn, after);
     let settling = pool::Pool::settling(&app, after);
     let (session, old) = script::session(1);
     let life = drivers::Session::life(&session).unwrap().clone();
@@ -677,6 +678,25 @@ async fn a_new_process_waits_for_a_reply_that_settles_and_goes_on_in_its_session
     assert!(!old.open());
 }
 
+fn answers_after(app: &App, turn: &mut Turn, after: NodeId) {
+    let add = |parent, role, status| {
+        let content = NodeContent::default();
+        (app.store
+            .insert_node(turn.project_id, Some(parent), role, status, content))
+        .unwrap()
+    };
+    let message = add(after, Role::User, NodeStatus::Done).id;
+    turn.node = add(message, Role::Assistant, NodeStatus::Streaming);
+}
+
+fn planned_after(after: NodeId) -> Origin {
+    Origin::Continue {
+        session_id: "s".into(),
+        at: Some("u".into()),
+        after,
+    }
+}
+
 fn park_writer(app: &Arc<App>, turn: &Turn, tip: NodeId, session: script::ScriptSession) {
     let life = drivers::Session::life(&session).unwrap().clone();
     app.live.writes("s", &life);
@@ -696,6 +716,7 @@ async fn a_message_that_gets_a_copy_leaves_the_process_of_the_branch_alone() {
         let started;
         (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
         let after = answered_in_s(&app, turn.project_id, None);
+        answers_after(&app, &mut turn, after);
         let settling = pool::Pool::settling(&app, after);
         let (session, branchs) = script::session(1);
         let of_branch = answered_in_s(&app, turn.project_id, Some(after));
@@ -710,11 +731,7 @@ async fn a_message_that_gets_a_copy_leaves_the_process_of_the_branch_alone() {
             "s"
         });
         park_writer(&app, &turn, of_branch, session);
-        let planned = Origin::Continue {
-            session_id: "s".into(),
-            at: Some("u".into()),
-            after,
-        };
+        let planned = planned_after(after);
         let said = prompt();
         let goes_on_elsewhere = async {
             tokio::task::yield_now().await;
@@ -736,15 +753,12 @@ async fn a_message_gets_a_copy_when_its_session_went_on_while_the_old_process_en
     (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
     let project = turn.project_id;
     let after = answered_in_s(&app, project, None);
+    answers_after(&app, &mut turn, after);
     let (mut session, old) = script::session(1);
     let (end, ends) = tokio::sync::oneshot::channel();
     session.ends_after = Some(ends);
     park_writer(&app, &turn, after, session);
-    let planned = Origin::Continue {
-        session_id: "s".into(),
-        at: Some("u".into()),
-        after,
-    };
+    let planned = planned_after(after);
     let said = prompt();
     let goes_on = async {
         assert!(within(Duration::from_secs(5), || old.says.is_closed()).await);
@@ -757,20 +771,68 @@ async fn a_message_gets_a_copy_when_its_session_went_on_while_the_old_process_en
 }
 
 #[tokio::test]
+async fn a_message_that_an_undo_made_a_branch_gets_a_copy() {
+    for restored in [false, true] {
+        let (dir, app, mut turn) = new_turn();
+        let started;
+        (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+        let after = answered_in_s(&app, turn.project_id, None);
+        let mut reply = (app
+            .store
+            .get_node(answered_in_s(&app, turn.project_id, Some(after))))
+        .unwrap()
+        .unwrap();
+        reply.claude_session_id = Some("other".into());
+        app.store.save_node(&reply).unwrap();
+        let continuation = reply.parent_id.unwrap();
+        app.store.soft_delete_node(continuation).unwrap();
+        answers_after(&app, &mut turn, after);
+        let (mut session, old) = script::session(1);
+        let (end, ends) = tokio::sync::oneshot::channel();
+        session.ends_after = Some(ends);
+        park_writer(&app, &turn, after, session);
+        let (planned, said) = (planned_after(after), prompt());
+        let undo = async {
+            assert!(within(Duration::from_secs(5), || old.says.is_closed()).await);
+            if restored {
+                assert!(app.store.restore_node(continuation).unwrap());
+            }
+            end.send(()).unwrap();
+        };
+        tokio::join!(turn.run_once(None, &planned, &said), undo);
+        let argv = std::fs::read_to_string(started).unwrap();
+        assert_eq!(argv.contains("--fork-session"), restored, "{argv}");
+    }
+}
+
+#[tokio::test]
+async fn a_process_whose_session_only_its_result_named_is_known_to_write_there() {
+    let (_dir, app, mut turn) = new_turn();
+    let (session, old) = script::session(1);
+    let DriverEvent::TurnEnd(mut end) = completed(false) else {
+        unreachable!()
+    };
+    end.session_id = Some("s".into());
+    old.says.send(DriverEvent::TurnEnd(end)).unwrap();
+    let idle = Some(parked(&turn, session));
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(app.live.list().len(), 1);
+    assert!(app.live.alone("s", turn.node.id).await);
+    assert!(!old.open(), "it is parked and was left to write");
+}
+
+#[tokio::test]
 async fn a_message_gets_a_copy_when_a_branch_went_on_in_its_session_after_it_was_planned() {
     for branch_was_faster in [false, true] {
         let (dir, app, mut turn) = new_turn();
         let started;
         (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
         let after = answered_in_s(&app, turn.project_id, None);
+        answers_after(&app, &mut turn, after);
         if branch_was_faster {
             answered_in_s(&app, turn.project_id, Some(after));
         }
-        let planned = Origin::Continue {
-            session_id: "s".into(),
-            at: Some("u".into()),
-            after,
-        };
+        let planned = planned_after(after);
         turn.run_once(None, &planned, &prompt()).await;
         let argv = std::fs::read_to_string(started).unwrap();
         assert!(argv.contains("--resume s"), "{argv}");

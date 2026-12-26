@@ -34,9 +34,11 @@ impl Drop for ScriptSession {
         let (alive, life) = (self.alive.take(), self.life.clone());
         if let Some(ends) = self.ends_after.take() {
             tokio::spawn(async move {
-                let _ = ends.await;
+                match ends.await {
+                    Ok(()) => life.end(),
+                    Err(_) => life.lose_sight(),
+                }
                 drop(alive);
-                life.end();
             });
         } else {
             life.end();

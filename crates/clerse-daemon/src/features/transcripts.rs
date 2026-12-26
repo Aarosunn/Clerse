@@ -4,6 +4,7 @@
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use clerse_protocol::Driver;
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -278,7 +279,7 @@ pub(crate) struct SweepReport {
 }
 
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
-    let mut report = SweepReport::default();
+    let report = SweepReport::default();
     let rows: Vec<ReplacedSession> = match store.list_replaced_sessions() {
         Ok(r) => r,
         Err(e) => {
@@ -296,6 +297,17 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             return report;
         }
     };
+    sweep_rows(store, root, now, rows, &current)
+}
+
+fn sweep_rows(
+    store: &Store,
+    root: &Path,
+    now: i64,
+    rows: Vec<ReplacedSession>,
+    current: &HashSet<String>,
+) -> SweepReport {
+    let mut report = SweepReport::default();
     for row in rows {
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
@@ -310,17 +322,34 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             }
             continue;
         }
-        if current.contains(&row.session_id) {
-            eprintln!(
-                "clerse-daemon: transcript sweep kept current window session {}",
-                row.session_id
-            );
-            report.protected_current += 1;
-            continue;
-        }
         let key = cwd_key(&row.cwd);
         let own = (row.config_dir.as_ref()).map(|d| Path::new(d).join("projects"));
-        match delete_transcript_in(own.as_deref().unwrap_or(root), &key, &row.session_id) {
+        let delete = || delete_transcript_in(own.as_deref().unwrap_or(root), &key, &row.session_id);
+        let looked = if current.contains(&row.session_id) {
+            Ok(None)
+        } else {
+            store.unless_current(&row.session_id, delete)
+        };
+        let outcome = match looked {
+            Ok(Some(outcome)) => outcome,
+            Ok(None) => {
+                eprintln!(
+                    "clerse-daemon: transcript sweep kept current window session {}",
+                    row.session_id
+                );
+                report.protected_current += 1;
+                continue;
+            }
+            Err(e) => {
+                eprintln!(
+                    "clerse-daemon: transcript sweep kept {}: {e}",
+                    row.session_id
+                );
+                report.refused += 1;
+                continue;
+            }
+        };
+        match outcome {
             DeleteOutcome::Deleted => {
                 if let Err(e) = store.remove_replaced_session(row.id) {
                     eprintln!(

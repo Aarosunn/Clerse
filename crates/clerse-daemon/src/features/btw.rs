@@ -568,6 +568,7 @@ impl Attempt<'_> {
                     Err(gone) => break Err(gone),
                 },
             };
+            self.app.live.hears(&session, &event);
             match event {
                 DriverEvent::Opened { session_id } => sink.on_session(&session_id),
                 DriverEvent::Model(m) => sink.on_model(m),
