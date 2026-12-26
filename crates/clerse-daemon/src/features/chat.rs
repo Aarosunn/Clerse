@@ -1,5 +1,6 @@
 use crate::data::store::DbResult;
 use crate::errors::{bad_request, internal};
+use crate::execution::reply;
 use crate::execution::start::check_options;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::describe::shorten;
@@ -190,7 +191,7 @@ pub(crate) fn update_reply(
         .map_err(internal)?
         .ok_or_else(|| not_found("node", node_id))??;
     if changed {
-        app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+        reply::tell(app, &node, Event::NodeUpdated { node: node.clone() });
     }
     Ok(node)
 }
