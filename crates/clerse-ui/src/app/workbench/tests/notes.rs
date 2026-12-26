@@ -738,3 +738,84 @@ fn the_editor_of_an_emptied_note_begins_where_the_page_does(cx: &mut TestAppCont
     let moved = f32::from(letters(cx, 'W')[0].at.y - page);
     assert!(moved.abs() < 1., "blank room of {moved} is left above");
 }
+
+fn checkbox_beside(l: &Letter) -> Point<Pixels> {
+    let scale = l.size / clerse_theme::tokens::TYPE_BODY;
+    l.at + point(px(-15. * scale), px(-5. * scale))
+}
+
+fn pressable_at(cx: &mut VisualTestContext, at: Point<Pixels>) -> Option<gpui::Size<Pixels>> {
+    let found = cx.pressables();
+    let mut sizes = (found.iter()).filter(|(_, b)| b.contains(&at));
+    sizes.next().map(|(_, b)| b.size)
+}
+
+fn saved_after_a_quiet_moment(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> Vec<Option<String>> {
+    assert_eq!(saved_text(&sent(wb, cx)), vec![], "nothing at once");
+    wb.update(cx, |t, _| t.frozen_ms = t.frozen_ms.map(|ms| ms + 600.));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let saved = saved_text(&sent(wb, cx));
+    saved.into_iter().map(|(text, _)| text).collect()
+}
+
+#[gpui::test]
+fn a_click_on_a_checkbox_in_a_note_changes_its_one_character_and_a_second_changes_it_back(
+    cx: &mut TestAppContext,
+) {
+    let table = [
+        (
+            "- [ ] Qa\n- [ ] Qb\n- [ ] Qc",
+            "- [ ] Qa\n- [x] Qb\n- [ ] Qc",
+        ),
+        (
+            "- [x] Qa\n- [x] Qb\n- [x] Qc",
+            "- [x] Qa\n- [ ] Qb\n- [x] Qc",
+        ),
+        (
+            "- [ ] Qa\n  - [ ] Qb\n    - [ ] Qc",
+            "- [ ] Qa\n  - [x] Qb\n    - [ ] Qc",
+        ),
+        (
+            "ü [ ]\n\n1. [ ] Qa\n\n> - no\n>   1. [x] Qb [x]\n\n* [ ] Qc",
+            "ü [ ]\n\n1. [ ] Qa\n\n> - no\n>   1. [ ] Qb [x]\n\n* [ ] Qc",
+        ),
+    ];
+    for (text, ticked) in table {
+        let (wb, cx) = note_with(text, cx);
+        let second = checkbox_beside(&letters(cx, 'Q')[1]);
+        click(cx, second);
+        assert_eq!(note_shows(&wb, cx), ticked);
+        let saved = saved_after_a_quiet_moment(&wb, cx);
+        assert_eq!(saved, [Some(ticked.to_string())]);
+
+        click(cx, second);
+        let saved = saved_after_a_quiet_moment(&wb, cx);
+        assert_eq!(saved, [Some(text.to_string())]);
+        assert_eq!(letters(cx, 'Q').len(), 3, "{text}: still rendered");
+        assert_eq!(letters(cx, '[').len(), text.matches(" [").count() - 3);
+    }
+}
+
+#[gpui::test]
+fn a_checkbox_in_a_note_takes_clicks_on_16_pixels(cx: &mut TestAppContext) {
+    let (_wb, cx) = note_with("- [ ] Quick", cx);
+    let at = checkbox_beside(&letters(cx, 'Q')[0]);
+    let size = pressable_at(cx, at).expect("the checkbox shows a hand");
+    assert!(size.width >= px(16.) && size.height >= px(16.), "{size:?}");
+}
+
+#[gpui::test]
+fn a_double_click_on_a_checkbox_in_a_note_does_not_edit_it(cx: &mut TestAppContext) {
+    let text = "- [ ] Quick\n- [ ] more";
+    let (wb, cx) = note_with(text, cx);
+    let at = checkbox_beside(&letters(cx, 'Q')[0]);
+    double_click(cx, at);
+    assert_eq!(letters(cx, '[').len(), 0, "still rendered");
+    assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
+    assert_eq!(note_shows(&wb, cx), text, "ticked and unticked");
+}
