@@ -6,7 +6,7 @@ mod writer;
 use self::writer::{Limits, Writer};
 use crate::state::no_daemon::{Age, NoDaemon, Press, age_of};
 use clerse_protocol::{
-    Call, DaemonVersion, ErrorCode, Node, Outcome, PROTOCOL, Request, RpcError, ServerMsg, encode,
+    Call, DaemonVersion, ErrorCode, Node, Outcome, Request, RpcError, ServerMsg, encode,
 };
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use std::collections::{HashMap, HashSet};
@@ -174,7 +174,7 @@ impl Finder {
                 continue;
             };
             let age = link.age().inspect_err(|_| self.may_start = true);
-            let age = match age.map_err(Down)? {
+            let age = match age? {
                 Age::Replaced { .. } if self.connected => Age::Same,
                 Age::Replaced { work } => Age::Older { work },
                 age => age,
@@ -265,7 +265,7 @@ impl Finder {
     }
 }
 
-fn locked_out(why: Option<&String>) -> String {
+pub(crate) fn locked_out(why: Option<&String>) -> String {
     let why = why.map_or("the key was not taken", String::as_str);
     format!(
         "clerse-daemon runs, but this window can't get its key ({why}). If it stays so, run \
@@ -414,22 +414,29 @@ impl Link {
         }
     }
 
-    fn age(&mut self) -> Result<Age, String> {
+    fn age(&mut self) -> Result<Age, NoDaemon> {
+        use NoDaemon::{Down, Locked};
         let key = self.key.as_ref().ok().cloned();
-        let answer = match self.ask(Call::DaemonVersion { key })? {
+        let mut locked = false;
+        let answer = match self.ask(Call::DaemonVersion { key }).map_err(Down)? {
             Ok(v) => {
                 let mut version: DaemonVersion = serde_json::from_value(v)
-                    .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?;
-                if version.locked && version.protocol <= PROTOCOL {
-                    return Err(locked_out(self.key.as_ref().err()));
-                }
+                    .map_err(|e| Down(format!("clerse-daemon gives no readable version: {e}")))?;
+                locked = version.locked;
                 self.put_aside = version.put_aside.take();
                 self.started_at = version.started_at;
                 Ok(version)
             }
+            Err(e) if e.code == ErrorCode::NotAllowed => {
+                return Err(Locked(e.message));
+            }
             Err(e) => Err(e),
         };
-        age_of(answer)
+        match age_of(answer).map_err(Down)? {
+            Age::Newer => Ok(Age::Newer),
+            _ if locked => Err(Locked(locked_out(self.key.as_ref().err()))),
+            age => Ok(age),
+        }
     }
 
     fn stop(&mut self, force: bool) -> Result<bool, String> {

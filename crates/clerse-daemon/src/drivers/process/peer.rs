@@ -28,7 +28,6 @@ fn descends_from(pid: i32, above: i32, look: impl Fn(i32) -> Option<Row>) -> Res
     Ok(at == above)
 }
 
-#[cfg(target_os = "linux")]
 fn hold(connection: &impl AsRawFd) -> io::Result<Option<OwnedFd>> {
     let mut fd: libc::c_int = -1;
     let mut size = size_of::<libc::c_int>() as libc::socklen_t;
@@ -47,11 +46,6 @@ fn hold(connection: &impl AsRawFd) -> io::Result<Option<OwnedFd>> {
             false => Err(e),
         }),
     }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn hold(_connection: &impl AsRawFd) -> io::Result<Option<OwnedFd>> {
-    Ok(None)
 }
 
 fn still_has(process: &OwnedFd, pid: i32) -> bool {
@@ -101,7 +95,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_peer_that_ended_before_it_was_looked_at_is_not_known() {
         use std::os::unix::net::{UnixListener, UnixStream};
@@ -115,12 +108,19 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         let name =
             "drivers::process::peer::tests::a_peer_that_ended_before_it_was_looked_at_is_not_known";
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name])
             .env(CONNECT, &path)
-            .output();
-        assert!(child.unwrap().status.success());
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(child.wait().unwrap().success());
         let connection = listener.accept().unwrap().0;
+        let gone = descends_from_us(&connection, child.id() as i32);
+        assert_eq!(gone, Err(NotSure));
+        if hold(&connection).is_ok_and(|held| held.is_none()) {
+            return;
+        }
         let us = std::process::id() as i32;
         assert_eq!(
             descends_from_us(&connection, us),
