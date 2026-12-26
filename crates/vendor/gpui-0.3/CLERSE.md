@@ -18,6 +18,7 @@ the port is, its numbers and what fails: `docs/status/gpui-0.3.md`.
 - `gpui/src/{marks,motion_clock,quiet,draw_counters}.rs`, `color.rs` (`pattern_dots`), `style.rs` (`border_room`,
   `line_height_in_pixels`), `taffy.rs` (nothing rounded in the layout), `elements/text.rs` (`whole_at_default_rem`),
   `scene.rs` (`Path::{moved,resized,corners}`), `ScrollHandle`'s additions, `App::take_asset`, `Image::free`.
+- `gpui/src/text_system/line.rs`: backgrounds, underlines and strikes stand under the words in centred and right-aligned rows.
 - `gpui/src/app/test_context.rs`: the helpers of the app's tests.
 - `gpui_renderer_wgpu/src/missing_glyphs.rs`, `cosmic_text_system.rs`: the font of a missing character is looked up once;
   the system's fonts are read on a thread; `forget_shaped`.
