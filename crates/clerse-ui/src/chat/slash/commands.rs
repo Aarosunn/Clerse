@@ -177,7 +177,11 @@ pub fn rank(rows: &[Row], q: &str) -> Vec<Shown> {
         .filter(|r| !matches!(r.kind, RowKind::Missing(_)))
         .filter_map(|r| {
             let at = r.name.to_ascii_lowercase().find(&lq)?;
-            let tier = usize::from(at != 0);
+            let tier = match at {
+                0 if r.name.len() == lq.len() => 0,
+                0 => 1,
+                _ => 2,
+            };
             let matched = if lq.is_empty() {
                 0..0
             } else {
