@@ -1,5 +1,5 @@
 use clerse_genui::figure::{Figure, waits};
-use clerse_genui::node::{Font, Measure};
+use clerse_genui::node::{Font, Kind, Measure};
 
 struct Rough;
 impl Measure for Rough {
@@ -34,6 +34,26 @@ fn a_figure_is_drawn_once_and_an_edit_only_moves_it() {
     let morph = seconds_to_rest(&mut f);
     assert!(morph > 0.1 && morph < drawing / 2., "{morph} of {drawing}");
     assert!(f.frame().iter().any(|d| d.alpha > 0.99));
+}
+
+#[test]
+fn a_line_of_equal_values_lies_within_its_chart() {
+    for values in ["[2, 2]", "[5]", "[0, 0]", "[-2, -2]"] {
+        let mut f = Figure::new(600., true);
+        let source = format!(r#"root = Line("a", ["b", "c"], {values})"#);
+        f.write(block(&source), true, false, &Rough);
+        let height = f.size().1;
+        for d in f.frame() {
+            let mut ys = vec![d.y];
+            if let Kind::Line { pts, .. } | Kind::Poly { pts, .. } = &d.kind {
+                ys.extend(pts.iter().map(|p| p.1));
+            }
+            assert!(
+                ys.iter().all(|y| (-1. ..=height).contains(y)),
+                "{values}: {ys:?}"
+            );
+        }
+    }
 }
 
 #[test]
