@@ -183,10 +183,7 @@ impl Tools for Offer {
             Caller::Chat(calls) => calls,
         };
         match tool {
-            SPAWN => {
-                Action::Start.check(&self.app)?;
-                spawned::start(&self.app, calls, input).await
-            }
+            SPAWN => spawned::start(&self.app, calls, input).await,
             RESULT => spawned::wait(&self.app, calls, input).await,
             _ => Err(format!("no tool {tool:?}")),
         }
