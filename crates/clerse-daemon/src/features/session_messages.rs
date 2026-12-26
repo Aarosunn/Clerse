@@ -1,6 +1,6 @@
 use super::session_files::{
-    Message, Thread, Typed, is_api_error, is_compaction, is_of_no_chat, open_session, timestamp_ms,
-    typed_parts, without_paste_tags,
+    Message, Thread, Typed, is_compaction, is_of_no_chat, open_session, timestamp_ms, typed_parts,
+    without_paste_tags,
 };
 use crate::drivers::claude::{CliEvent, classify, kept_and_whole, session_events, session_row};
 use crate::execution::first_part::first_part;
@@ -126,7 +126,7 @@ impl Kept {
         if is_compaction(&row) {
             return Self::Compacted(compaction(&row));
         }
-        if is_api_error(&row) {
+        if row["isApiErrorMessage"] == true {
             return Self::ApiError {
                 status: (row["apiErrorStatus"].as_u64()).and_then(|n| u16::try_from(n).ok()),
                 text: spoken(session_events(row)),
@@ -706,6 +706,26 @@ mod tests {
             ]
         );
         assert_eq!(reply(&read[1]).content.text, "Done");
+    }
+
+    #[test]
+    fn a_row_with_several_results_gives_each_to_its_call() {
+        let mut both = gives("r1", "a2", "unknown", "?");
+        let more = gives("r1", "a2", "c1", "one")["message"]["content"][0].clone();
+        let last = gives("r1", "a2", "c2", "two")["message"]["content"][0].clone();
+        let blocks = both["message"]["content"].as_array_mut().unwrap();
+        blocks.extend([more, last]);
+        let session = Session::of(&[
+            typed("u1", None, "Read two files"),
+            calls("a1", "u1", "m1", "c1", "Read"),
+            calls("a2", "a1", "m1", "c2", "Read"),
+            both,
+        ]);
+        let read = session.read_whole();
+        assert_eq!(
+            results(reply(&read[1])),
+            [("c1", Some("one")), ("c2", Some("two"))]
+        );
     }
 
     #[test]

@@ -306,11 +306,13 @@ pub(crate) fn session_events(mut row: Value) -> Vec<CliEvent> {
     {
         fields.insert("tool_use_result".into(), result);
     }
-    match row["type"].as_str() {
+    let mut events = match row["type"].as_str() {
         Some("assistant") => assistant_line(&row),
         Some("user") => user_line(&row),
         _ => vec![],
-    }
+    };
+    events.shrink_to_fit();
+    events
 }
 
 fn parse_broken(line: &str) -> Vec<CliEvent> {

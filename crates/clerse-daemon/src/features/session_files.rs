@@ -2,7 +2,7 @@ use super::describe::auto_chat_initial_title;
 use super::transcripts::{self, NoProjectDir};
 use crate::drivers::claude::session_row;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader};
@@ -265,14 +265,9 @@ pub(super) fn is_compaction(row: &Value) -> bool {
     row["type"] == "system" && row["subtype"] == "compact_boundary"
 }
 
-pub(super) fn is_api_error(row: &Value) -> bool {
-    row["isApiErrorMessage"] == true
-}
-
 fn is_filler(row: &Value) -> bool {
     let message = &row["message"];
     message["model"] == "<synthetic>"
-        && !is_api_error(row)
         && message["content"][0]["text"] == FILLER_WHEN_A_SESSION_GOES_ON
 }
 
@@ -380,58 +375,16 @@ fn system_time_ms(t: SystemTime) -> i64 {
 enum Parent {
     None,
     RowBefore,
-    Row(String),
-}
-
-impl Parent {
-    fn of(row: &Value) -> Self {
-        let named = |key: &str| row[key].as_str().map(|uuid| Self::Row(uuid.to_owned()));
-        (named("parentUuid"))
-            .or_else(|| named("logicalParentUuid"))
-            .unwrap_or(match row.get("parentUuid") {
-                Some(_) => Self::None,
-                None => Self::RowBefore,
-            })
-    }
+    Row(usize),
+    Missing,
 }
 
 enum Says {
     Nothing,
     Compacted,
     Person,
-    Reply {
-        message: Option<String>,
-        calls: Vec<String>,
-    },
-    Results {
-        calls: Vec<String>,
-    },
-}
-
-impl Says {
-    fn of(row: &Value) -> Self {
-        let content = &row["message"]["content"];
-        let ids = |kind: &str, key: &str| -> Vec<String> {
-            (content.as_array().into_iter().flatten())
-                .filter(|block| block["type"] == kind)
-                .filter_map(|block| block[key].as_str().map(str::to_owned))
-                .collect()
-        };
-        match row["type"].as_str() {
-            _ if is_compaction(row) => Self::Compacted,
-            Some("assistant") if is_filler(row) => Self::Nothing,
-            Some("assistant") => Self::Reply {
-                message: row["message"]["id"].as_str().map(str::to_owned),
-                calls: ids("tool_use", "id"),
-            },
-            Some("user" | "attachment") if !typed_parts(row).is_empty() => Self::Person,
-            Some("user") => match ids("tool_result", "tool_use_id") {
-                calls if calls.is_empty() => Self::Nothing,
-                calls => Self::Results { calls },
-            },
-            _ => Self::Nothing,
-        }
-    }
+    Reply { first_of_message: usize },
+    Results { called_by: Option<usize> },
 }
 
 struct ThreadRow<T> {
@@ -443,6 +396,8 @@ struct ThreadRow<T> {
 pub(super) struct Thread<T> {
     rows: Vec<ThreadRow<T>>,
     places: HashMap<String, usize>,
+    messages: HashMap<String, usize>,
+    calls: HashMap<String, usize>,
     gaps: Vec<usize>,
 }
 
@@ -451,6 +406,8 @@ impl<T> Default for Thread<T> {
         Self {
             rows: vec![],
             places: HashMap::new(),
+            messages: HashMap::new(),
+            calls: HashMap::new(),
             gaps: vec![],
         }
     }
@@ -480,17 +437,19 @@ pub(super) struct Chat<T> {
 
 impl<T> Thread<T> {
     pub(super) fn add(&mut self, row: Value, keep: impl FnOnce(Value) -> T) {
-        let says = Says::of(&row);
-        match row["uuid"].as_str() {
-            Some(uuid) if self.places.contains_key(uuid) => return,
-            Some(uuid) => {
-                self.places.insert(uuid.to_owned(), self.rows.len());
-            }
-            None if matches!(says, Says::Nothing) => return,
-            None => {}
+        let uuid = row["uuid"].as_str();
+        if uuid.is_some_and(|uuid| self.places.contains_key(uuid)) {
+            return;
         }
+        let says = self.what_it_says(&row);
+        if uuid.is_none() && matches!(says, Says::Nothing) {
+            return;
+        }
+        let parent = self.parent_of(&row);
+        let place = uuid.map(|uuid| (uuid.to_owned(), self.rows.len()));
+        self.places.extend(place);
         self.rows.push(ThreadRow {
-            parent: Parent::of(&row),
+            parent,
             says,
             kept: keep(row),
         });
@@ -500,14 +459,55 @@ impl<T> Thread<T> {
         self.gaps.push(self.rows.len());
     }
 
+    fn parent_of(&self, row: &Value) -> Parent {
+        let named = row["parentUuid"].as_str();
+        match named.or_else(|| row["logicalParentUuid"].as_str()) {
+            Some(uuid) => (self.places.get(uuid)).map_or(Parent::Missing, |at| Parent::Row(*at)),
+            None if row.get("parentUuid").is_some() => Parent::None,
+            None => Parent::RowBefore,
+        }
+    }
+
+    fn what_it_says(&mut self, row: &Value) -> Says {
+        let at = self.rows.len();
+        let content = row["message"]["content"].as_array();
+        let mut ids =
+            (content.into_iter().flatten()).filter_map(|block| match block["type"].as_str()? {
+                "tool_use" => block["id"].as_str(),
+                "tool_result" => block["tool_use_id"].as_str(),
+                _ => None,
+            });
+        match row["type"].as_str() {
+            _ if is_compaction(row) => Says::Compacted,
+            Some("assistant") if is_filler(row) => Says::Nothing,
+            Some("assistant") => {
+                self.calls.extend(ids.map(|call| (call.to_owned(), at)));
+                let first_of_message = match row["message"]["id"].as_str() {
+                    Some(id) => *self.messages.entry(id.to_owned()).or_insert(at),
+                    None => at,
+                };
+                Says::Reply { first_of_message }
+            }
+            Some("user" | "attachment") if !typed_parts(row).is_empty() => Says::Person,
+            Some("user") => match ids.next() {
+                Some(first) => Says::Results {
+                    called_by: (std::iter::once(first).chain(ids))
+                        .find_map(|call| self.calls.get(call).copied()),
+                },
+                None => Says::Nothing,
+            },
+            _ => Says::Nothing,
+        }
+    }
+
     pub(super) fn into_chat(mut self) -> Chat<T> {
         let mut in_chat = self.newest_line();
         self.add_tools_beside_the_line(&mut in_chat);
         self.places.retain(|_, at| in_chat[*at]);
 
         let mut messages: Vec<Message<T>> = vec![];
+        let mut message_of: Vec<Option<usize>> = vec![None; in_chat.len()];
         let (mut open_reply, mut before_reply) = (None, vec![]);
-        let (mut by_message, mut by_call) = (HashMap::new(), HashMap::new());
         let rows = self.rows.into_iter().zip(in_chat).enumerate();
         for (at, (row, _)) in rows.filter(|(_, (_, is_in))| *is_in) {
             let message = match row.says {
@@ -524,25 +524,23 @@ impl<T> Thread<T> {
                     messages.push(Message::begun(at, vec![]));
                     messages.len() - 1
                 }
-                Says::Reply { message, calls } => {
-                    let begun = message.as_ref().and_then(|m| by_message.get(m).copied());
-                    let reply = begun.or(open_reply).unwrap_or_else(|| {
+                Says::Reply { first_of_message } => {
+                    let begun = message_of[first_of_message].or(open_reply);
+                    begun.unwrap_or_else(|| {
                         messages.push(Message::begun(at, std::mem::take(&mut before_reply)));
                         open_reply = Some(messages.len() - 1);
                         messages.len() - 1
-                    });
-                    by_message.extend(message.map(|m| (m, reply)));
-                    by_call.extend(calls.into_iter().map(|call| (call, reply)));
-                    reply
+                    })
                 }
-                Says::Results { calls } => {
-                    let Some(reply) = calls.iter().find_map(|call| by_call.get(call)) else {
+                Says::Results { called_by } => {
+                    let Some(reply) = called_by.and_then(|call| message_of[call]) else {
                         self.gaps.push(at);
                         continue;
                     };
-                    *reply
+                    reply
                 }
             };
+            message_of[at] = Some(message);
             messages[message].last = at;
             messages[message].rows.push(row.kept);
         }
@@ -558,39 +556,32 @@ impl<T> Thread<T> {
         let mut next = (self.rows.iter()).rposition(|row| !matches!(row.says, Says::Nothing));
         while let Some(at) = next {
             line[at] = true;
-            next = match &self.rows[at].parent {
+            next = match self.rows[at].parent {
                 Parent::None => None,
                 Parent::RowBefore => at.checked_sub(1),
-                Parent::Row(uuid) => match self.places.get(uuid) {
-                    Some(parent) if *parent < at => Some(*parent),
-                    _ => {
-                        self.gaps.push(at);
-                        at.checked_sub(1)
-                    }
-                },
+                Parent::Row(parent) => Some(parent),
+                Parent::Missing => {
+                    self.gaps.push(at);
+                    at.checked_sub(1)
+                }
             };
         }
         line
     }
 
     fn add_tools_beside_the_line(&self, in_chat: &mut [bool]) {
-        let mut on_line = HashSet::new();
-        for (row, _) in self.rows.iter().zip(&*in_chat).filter(|(_, is_in)| **is_in) {
-            if let Says::Reply { message, .. } = &row.says {
-                on_line.extend(message.as_deref());
+        let mut is_message_in = vec![false; in_chat.len()];
+        for (row, is_in) in self.rows.iter().zip(&*in_chat) {
+            if let Says::Reply { first_of_message } = row.says {
+                is_message_in[first_of_message] |= *is_in;
             }
         }
-        let mut called = HashSet::new();
-        for (row, is_in) in self.rows.iter().zip(&mut *in_chat) {
-            if let Says::Reply { message, calls } = &row.says {
-                *is_in |= message.as_deref().is_some_and(|m| on_line.contains(m));
-                called.extend(calls.iter().filter(|_| *is_in));
-            }
-        }
-        for (row, is_in) in self.rows.iter().zip(in_chat) {
-            if let Says::Results { calls } = &row.says {
-                *is_in |= calls.iter().any(|call| called.contains(call));
-            }
+        for (at, row) in self.rows.iter().enumerate() {
+            in_chat[at] |= match row.says {
+                Says::Reply { first_of_message } => is_message_in[first_of_message],
+                Says::Results { called_by } => called_by.is_some_and(|call| in_chat[call]),
+                _ => false,
+            };
         }
     }
 }
