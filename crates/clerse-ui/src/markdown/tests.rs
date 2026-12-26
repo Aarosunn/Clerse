@@ -857,6 +857,38 @@ fn a_star_behind_a_slash_is_in_the_address_when_more_of_it_follows() {
 }
 
 #[test]
+fn an_en_dash_is_in_an_address_but_not_at_its_end() {
+    let link = |address: &str| t(address).link(address);
+    let league = "https://en.wikipedia.org/wiki/2010\u{2013}11_Premier_League";
+    let condensate = "https://en.wikipedia.org/wiki/Bose\u{2013}Einstein_condensate";
+    let read = format!("Read {condensate}.");
+    assert_drawn_finished_and_on_its_way(&[
+        (league, vec![link(league)]),
+        (&read, vec![t("Read "), link(condensate), t(".")]),
+        (
+            "https://a.b/x\u{2013} and",
+            vec![link("https://a.b/x"), t("\u{2013} and")],
+        ),
+        (
+            "_https://a.b/_x_\u{2013} and",
+            vec![link("https://a.b/_x").italic(), t("\u{2013} and")],
+        ),
+        (
+            "https://a.b/x\u{2014}and",
+            vec![link("https://a.b/x"), t("\u{2014}and")],
+        ),
+    ]);
+}
+
+#[test]
+fn a_lone_mark_inside_closed_text_stays_while_it_is_written() {
+    assert_drawn_finished_and_on_its_way(&[
+        ("*one _two*", vec![t("one _two").italic()]),
+        ("**one _two**", vec![t("one _two").bold()]),
+    ]);
+}
+
+#[test]
 fn an_address_beside_a_lone_backtick_is_never_cut_short_while_it_is_written() {
     for (before, address, after) in [
         ("Type \\` or `", "https://a.b/_next/x", "`"),
