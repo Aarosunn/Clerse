@@ -6,9 +6,9 @@ The old copy stays in `crates/vendor/gpui` to compare with. The app moves only i
 **It is meant to go into `cruise`** (the owner, 25 Dec 2026), on Linux, once "Changed tests" and "What fails" have been seen and agreed. A run of an
 older build hung the Intel chip, and the cause is not proven (see "The hang"); 200 dragging runs since then went well.
 
-**The way back.** The last commit of `cruise` without 0.3 is 156253ec9. In the repository, beside the newest version:
+**The way back.** The last commit of `cruise` without 0.3 is 25a9d207b. In the repository, beside the newest version:
 
-    git worktree add ../clerse-gpui-0.2 156253ec9 && cd ../clerse-gpui-0.2 && cargo build --release && .target/release/clerse
+    git worktree add ../clerse-gpui-0.2 25a9d207b && cd ../clerse-gpui-0.2 && cargo build --release && .target/release/clerse
 
 0.3 changes nothing in the database or the protocol, so both read the same data; run one at a time.
 
@@ -83,8 +83,12 @@ The layer: Arch package `vulkan-validation-layers` 1.4.370.0-1, sha256
 One step at a time, and after each one `journalctl -k -b` is searched for "forcewake", "GPU HANG" and "Fence expiration". Any hit
 ends it. All work is saved first.
 
-1. `perf.sh --cpu` has passed for exactly this binary (the guard compares its sha256). Done for 86fe316d, full LTO, in
-   `.runs/target-gpui03-bins/86fe316d/release`, sha256 of `clerse` 5f8f23e2b2f43c5ddac90e95021dd7fcc16b19f66fbc6da23fdfe1203689711b.
+1. `perf.sh --cpu` has passed for exactly this binary (the guard compares its sha256). Done for b342dedbc, full LTO, sha256 of `clerse`
+   f145e6c79fb42dd7e064dedba9d8ee488e78e8ee7c3643b4dfcffd689785d8bd. **The first run, for the owner at the laptop:**
+
+       cd /home/aaron/Dev/Projects/Clerse/.runs/wt-gpui03 && PERF_BIN_DIR=/home/aaron/Dev/Projects/Clerse/.runs/target-gpui03-bins/b342dedbc/release dev/scripts/tools/perf.sh --gpu-i-am-here /tmp/first.json idle
+
+   Later commits need a build and a CPU pass of their own.
 2. The NVIDIA chip, as the desktop does not draw on it: `perf.sh --gpu-i-am-here <out> idle` with `CLERSE_GPU_CHECKS=<file>`, then the
    other scenarios one by one, drag and zoom last; then the same without checks.
 3. 0.2.2 the same way, as a control.
@@ -161,6 +165,7 @@ Raw results: `~/.cache/cruise-night/nvidia/` on the owner's laptop.
 | `on_quiet`, room of frames freed at rest | ported |
 | Motion clock, `hold_motion`, marks, draw counters, test helpers | ported |
 | Scroll handle: ends, `exact_height_of_item`, `set_room_above`, whole device pixels | ported |
+| `scroll_to_item` in the first frame of a list | 0.3.0 has it; the test that came with it (`the_list_of_many_chats_stays_in_the_window_and_shows_its_row`) passes |
 | Keys before a keymap | ported; 0.3.0 still ends the app there. A key held while the keymap goes no longer repeats on (read, not tested) |
 | The GPU opened on a thread | not ported: wgpu needs the window first, and all before it takes 3 ms |
 | Shaders compiled beside the first frame | differently: compiled to SPIR-V when the app is built, eight pipelines on threads |
@@ -176,7 +181,8 @@ Raw results: `~/.cache/cruise-night/nvidia/` on the owner's laptop.
 ## When the driver of the display's chip does not start
 
 As in 0.2.2: the app starts again with every Vulkan driver, so it ends on the other chip's, and says so. Until 25 Dec this copy tried OpenGL and
-drawing on the CPU before that. Those come last, in the second start, after a warning.
+drawing on the CPU before that. Those come last, in the second start, after a warning. Seen in the app without a chip in reach, with a
+file in the place of one: "trying every driver" came first, then the warning.
 
 ## What the guard refuses once this is the normal build
 
