@@ -786,7 +786,7 @@ fn second_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-fn answer(
+pub(super) fn answer(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     call: &Call,
@@ -919,6 +919,18 @@ fn a_message_that_comes_back_leaves_what_is_typed(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "queued\n\nabc");
     cx.simulate_keystrokes("down");
     assert_eq!(box_text(&wb, cx), "queued\n\nabc");
+}
+
+#[gpui::test]
+fn a_text_the_app_puts_in_the_box_leaves_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    types_and_goes_up(&wb, cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.prompt.set("not sent"))
+    });
+    assert_eq!(box_text(&wb, cx), "not sent\n\nabc");
+    cx.simulate_keystrokes("down");
+    assert_eq!(box_text(&wb, cx), "not sent\n\nabc");
 }
 
 #[gpui::test]

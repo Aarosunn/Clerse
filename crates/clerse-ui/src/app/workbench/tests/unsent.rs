@@ -915,6 +915,36 @@ fn words_for_a_new_chat_stay_in_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "for the first\n\nand more");
 }
 
+fn first_message_goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Call {
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("first");
+    cx.simulate_keystrokes("enter");
+    let mut calls = sent(wb, cx);
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(wb, cx), "first");
+    calls.pop().expect("a call")
+}
+
+#[gpui::test]
+fn what_is_typed_in_a_new_chat_is_there_when_the_chat_is(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    let made = first_message_goes_out(&wb, cx);
+    super::held::answer(&wb, cx, &made, Ok(json!(node(1, None, Role::User))));
+    assert_eq!(wb.read_with(cx, |t, _| t.composer_win), Some(1));
+    assert_eq!(box_text(&wb, cx), "abc");
+}
+
+#[gpui::test]
+fn what_is_typed_in_a_new_chat_stays_in_its_workspace(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    first_message_goes_out(&wb, cx);
+    opens(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "");
+    opens(&wb, cx, 1);
+    assert_eq!(box_text(&wb, cx), "abc");
+}
+
 #[gpui::test]
 fn files_picked_for_a_new_chat_go_to_it_wherever_the_box_is(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
