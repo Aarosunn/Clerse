@@ -68,5 +68,8 @@ mod tests {
             16..23,
             "in the name, not in a folder"
         );
+        assert_eq!(matched("src/main/main_domain.rs", "main"), 9..13);
+        assert_eq!(matched("src/main/main.rs", "main/m"), 4..10);
+        assert_eq!(matched("a/src/b/src/x.rs", "src"), 8..11);
     }
 }
