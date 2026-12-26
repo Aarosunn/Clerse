@@ -1334,6 +1334,36 @@ mod tests {
     }
 
     #[test]
+    fn what_is_typed_in_the_row_of_a_stop_costs_no_reply() {
+        let source = json!({"type": "base64", "media_type": "image/png", "data": "QUJD"});
+        for (block, text, pictures) in [
+            (json!({"type": "text", "text": "Go on"}), "Go on", 0),
+            (json!({"type": "image", "source": source}), "", 1),
+            (json!({"type": "sketch"}), "[sketch]", 0),
+        ] {
+            let mut stopped = stop("i1", "a1");
+            let blocks = stopped["message"]["content"].as_array_mut().unwrap();
+            blocks.push(block);
+            let read = Session::of(&[
+                typed("u1", None, "One"),
+                says("a1", "u1", "m1", "First"),
+                stopped,
+            ])
+            .read_whole();
+            assert_eq!(read.len(), 3, "{text}");
+            assert_eq!(reply(&read[1]).content.text, "First");
+            let SessionSaid::Person {
+                text: typed,
+                attachments,
+            } = &read[2].said
+            else {
+                panic!("{:?}", read[2]);
+            };
+            assert_eq!((typed.as_str(), attachments.len()), (text, pictures));
+        }
+    }
+
+    #[test]
     fn a_whole_row_behind_a_cut_one_is_read() {
         let first = [typed("u1", None, "One"), says("a1", "u1", "m1", "First")];
         let last = [
@@ -1368,9 +1398,9 @@ mod tests {
 
     #[test]
     fn a_cut_row_still_says_what_it_hangs_from() {
-        let first_field = |row: &Value| {
+        let cut_row = |before: &str, row: &Value| {
             let parent = &row["parentUuid"];
-            format!("{{\"parentUuid\":{parent},\"isSidechain\":false,\"message\":{{\"ro\n")
+            format!("{{{before}\"parentUuid\":{parent},\"isSidechain\":false,\"message\":{{\"ro\n")
         };
         let rows = [
             typed("u1", None, "Start"),
@@ -1380,23 +1410,25 @@ mod tests {
             typed("u3", Some("a1"), "The right way"),
             says("a3", "u3", "m3", "Went right"),
         ];
-        let read = |cut: &Value| {
-            let bytes = [lines(&rows[..4]), first_field(cut), lines(&rows[5..])].concat();
+        let read = |before: &str, cut: &Value| {
+            let bytes = [lines(&rows[..4]), cut_row(before, cut), lines(&rows[5..])].concat();
             let read = Session::of_bytes(bytes.as_bytes()).read();
             assert!(read.something_missing);
             let texts = shown(&read.new).into_iter().map(|(_, text)| text);
             texts.collect::<Vec<_>>()
         };
-        assert_eq!(read(&rows[4]), ["> Start", "Started\n\nWent right"]);
         let first_again = typed("u3", None, "Start again");
-        assert_eq!(read(&first_again), ["Went right"]);
+        for before in ["", r#""type":"user","n":1,"#] {
+            assert_eq!(read(before, &rows[4]), ["> Start", "Started\n\nWent right"]);
+            assert_eq!(read(before, &first_again), ["Went right"]);
+        }
     }
 
     #[test]
     fn the_files_of_a_row_belong_to_the_edit_that_changed_them() {
-        let edit = |uuid, parent, call, path: &str| {
+        let opens = |uuid, parent, call, name: &str, path: &str| {
             let input = json!({"file_path": path});
-            let block = json!({"type": "tool_use", "id": call, "name": "Edit", "input": input});
+            let block = json!({"type": "tool_use", "id": call, "name": name, "input": input});
             answer(uuid, parent, "m1", block)
         };
         let mut both = gives("r1", "a3", "c1", "text");
@@ -1406,17 +1438,20 @@ mod tests {
         both["toolUseResult"] = json!({"filePath": "/p/a.rs", "structuredPatch": [
             {"oldStart": 1, "newStart": 1, "lines": ["-a", "+b"]}
         ]});
-        for (first, second, changed) in [
-            ("/p/b.rs", "/p/a.rs", [0, 0, 1]),
-            ("/p/a.rs", "/p/b.rs", [0, 1, 0]),
-            ("/p/a.rs", "/p/a.rs", [0, 0, 0]),
+        let mut second_failed = both.clone();
+        second_failed["message"]["content"][2]["is_error"] = json!(true);
+        for (first, second, results, changed) in [
+            ("/p/b.rs", "/p/a.rs", &both, [0, 0, 1]),
+            ("/p/a.rs", "/p/b.rs", &both, [0, 1, 0]),
+            ("/p/a.rs", "/p/a.rs", &both, [0, 0, 0]),
+            ("/p/b.rs", "/p/a.rs", &second_failed, [0, 0, 0]),
         ] {
             let session = Session::of(&[
                 typed("u1", None, "Go"),
-                calls("a1", "u1", "m1", "c1", "Read"),
-                edit("a2", "a1", "c2", first),
-                edit("a3", "a2", "c3", second),
-                both.clone(),
+                opens("a1", "u1", "c1", "Read", "/p/a.rs"),
+                opens("a2", "a1", "c2", "Edit", first),
+                opens("a3", "a2", "c3", "Edit", second),
+                results.clone(),
             ]);
             let read = session.read_whole();
             let tools = &reply(&read[1]).content.tools;
