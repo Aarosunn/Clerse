@@ -34,7 +34,7 @@ fn the_cursor_stays_on_its_workspace_when_rows_re_sort() {
     let mut st = MenuState::default();
     key(&mut st, &l, "j");
     assert_eq!(scene(&l, &st).cursors(), ["b"]);
-    l.nodes.get_mut(&2).unwrap()[1].created_at = NOW;
+    l.nodes.snapshots.to_mut().get_mut(&2).unwrap()[1].created_at = NOW;
     assert_eq!(names(&home_of(&l, &st)), ["b", "a"]);
     assert_eq!(scene(&l, &st).cursors(), ["b"]);
 }

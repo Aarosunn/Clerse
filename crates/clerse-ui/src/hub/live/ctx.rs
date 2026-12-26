@@ -26,8 +26,8 @@ impl Ws<'_> {
     }
 }
 
-pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
-    let nodes = live.nodes.get(&p.id).map_or(&[][..], Vec::as_slice);
+pub(super) fn ws_of<'a>(live: &'a Live<'_>, p: &'a Project) -> Ws<'a> {
+    let nodes = live.nodes.of(p.id).unwrap_or(&[]);
     let mut out: Vec<Th> = vec![];
     for t in threads(nodes) {
         let chain: Vec<&Node> = t.nodes.iter().map(|&i| &nodes[i]).collect();
@@ -84,7 +84,7 @@ pub(super) fn ws_of<'a>(live: &'a Live, p: &'a Project) -> Ws<'a> {
     }
 }
 
-pub(super) fn workspaces(live: &Live) -> Vec<Ws<'_>> {
+pub(super) fn workspaces<'a>(live: &'a Live<'_>) -> Vec<Ws<'a>> {
     let mut v: Vec<Ws> = live.projects.iter().map(|p| ws_of(live, p)).collect();
     v.sort_by(|a, b| b.last.cmp(&a.last).then(a.p.id.cmp(&b.p.id)));
     v
@@ -133,7 +133,7 @@ impl Wait<'_> {
 }
 
 pub(super) struct Ctx<'a> {
-    pub(super) live: &'a Live,
+    pub(super) live: &'a Live<'a>,
     pub(super) s: &'a MenuState,
     pub(super) all: Vec<Ws<'a>>,
     pub(super) shown: Vec<usize>,
@@ -142,7 +142,7 @@ pub(super) struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    pub(super) fn new(live: &'a Live, s: &'a MenuState) -> Self {
+    pub(super) fn new(live: &'a Live<'a>, s: &'a MenuState) -> Self {
         let all = workspaces(live);
         let view = location(live, s);
         let words = s.filter.as_deref().unwrap_or("").to_lowercase();
