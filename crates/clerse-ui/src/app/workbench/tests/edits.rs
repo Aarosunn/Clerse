@@ -228,6 +228,62 @@ fn the_place_that_is_named_follows_the_wheel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn after_a_zoom_the_head_still_names_the_last_place(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cut(true), cx);
+    asked(&wb, cx);
+    answer(&wb, cx, "a");
+    click(cx, "diff-prev");
+    assert_eq!(place_shown(cx), Some(PLACES));
+    for zoom in [0.6, 1.4, 1.] {
+        wb.update(cx, |t, cx| t.set_zoom(zoom, point(1200., 300.), cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+        assert_eq!(place_shown(cx), Some(PLACES), "at {zoom}");
+    }
+    click(cx, "diff-next");
+    assert_eq!(place_shown(cx), Some(1));
+}
+
+fn set_width(wb: &Entity<Workbench>, cx: &mut VisualTestContext, w: f64) {
+    change(wb, cx, |m| {
+        let mut view = m.views[0].clone();
+        view.place.as_mut().unwrap().w = w;
+        m.apply(Event::ViewUpdated { view });
+    });
+}
+
+#[gpui::test]
+fn when_lines_wrap_after_a_jump_the_head_names_the_place_at_the_top(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cut(true), cx);
+    asked(&wb, cx);
+    let long = format!(" {}", "same ".repeat(10));
+    let whole = whole().to_string().replace(" same", &long);
+    change(&wb, cx, |m| {
+        let whole = serde_json::from_str(&whole).unwrap();
+        assert_eq!(m.on_response(&ask("a"), Ok(whole)), []);
+    });
+    for _ in 1..12 {
+        click(cx, "diff-next");
+    }
+    assert_eq!(place_shown(cx), Some(12));
+    let (at, end) = scrolled(&wb, cx);
+
+    set_width(&wb, cx, 330.);
+    let (still_at, longer) = scrolled(&wb, cx);
+    assert!(longer > end * 1.2, "the lines wrap: {end} {longer}");
+    assert!((still_at - at).abs() < 1., "{at} {still_at}");
+    let top = place_shown(cx).unwrap();
+    assert!(top < 12, "{top}");
+    click(cx, "diff-next");
+    assert_eq!(place_shown(cx), Some(top + 1));
+    assert!(scrolled(&wb, cx).0 > at);
+    click(cx, "diff-prev");
+    assert_eq!(place_shown(cx), Some(top));
+    assert!(scrolled(&wb, cx).0 <= at);
+}
+
+#[gpui::test]
 fn an_edit_without_lines_beside_a_big_one_is_no_place(cx: &mut TestAppContext) {
     let (wb, cx) = open(cut(false), cx);
     let empty_hunk = json!([{"old_start": 9000, "new_start": 9000, "lines": []}]);
