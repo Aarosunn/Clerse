@@ -486,11 +486,18 @@ mod tests {
         }
 
         fn read_to_its_mark(&self) {
-            if let Some(mark) = self.read().read_up_to {
-                let SessionRead::Messages(read) = self.after(&mark) else {
+            let read = self.read();
+            if let Some(mark) = &read.read_up_to {
+                let SessionRead::Messages(again) = self.after(mark) else {
                     panic!("{mark} is in the chat");
                 };
-                assert_eq!((read.grown, read.new), (vec![], vec![]));
+                for message in again.grown.iter().chain(&again.new) {
+                    assert_eq!(
+                        message.uuid, None,
+                        "only a row without a uuid is told again"
+                    );
+                    assert!(read.new.contains(message));
+                }
             }
         }
 
@@ -1490,6 +1497,20 @@ mod tests {
             panic!("the mark is in the chat");
         };
         assert_eq!(shown(&read.new), [("u2", "> Two".into())]);
+    }
+
+    #[test]
+    fn a_message_without_a_uuid_comes_again_after_the_mark() {
+        let mut nameless = typed("u2", Some("u1"), "Two");
+        nameless.as_object_mut().unwrap().remove("uuid");
+        let session = Session::of(&[typed("u1", None, "One"), nameless]);
+        let read = session.read();
+        assert_eq!(read.read_up_to.as_deref(), Some("u1"));
+        let SessionRead::Messages(again) = session.after("u1") else {
+            panic!("the mark is in the chat");
+        };
+        assert_eq!((again.grown, &again.new[..]), (vec![], &read.new[1..]));
+        session.read_to_its_mark();
     }
 
     #[test]
