@@ -693,6 +693,19 @@ fn long_answers_wrap_inside_the_chat(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn one_answer_and_answers_in_the_next_message_stay_on_one_line(cx: &mut TestAppContext) {
+    let words = "not too much of it, thanks";
+    let one = json!([asks("Sauce", "Pesto")]);
+    let one_line = chosen_height(cx, one.clone(), Some(json!({"Sauce": "A"})), None);
+    let short = chosen_height(cx, one, Some(json!({ "Sauce": words })), None);
+    assert_eq!(short, one_line, "an answer that fits takes one line");
+    let two = json!([asks("Base", "Tomato"), asks("Sauce", words)]);
+    let next = format!("Base: Tomato\nSauce: {words}");
+    let next = chosen_height(cx, two, None, Some(&next));
+    assert_eq!(next, one_line, "answers that fit take one line");
+}
+
+#[gpui::test]
 fn one_answer_and_answers_in_the_next_message_wrap_too(cx: &mut TestAppContext) {
     let words = "not too much of it ".repeat(9);
     let words = words.trim();
