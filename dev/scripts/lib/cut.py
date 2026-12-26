@@ -13,6 +13,8 @@ import sys
 import threading
 import time
 
+from window_key import window_key
+
 work = sys.argv[1]
 order = f"{work}/cut"
 
@@ -72,6 +74,9 @@ class Link:
         self.close()
 
 
+if key := window_key(f"{work}/clerse.sock"):
+    with open(os.open(f"{work}/cut.sock.key", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as copy:
+        copy.write(key)
 server = socket.socket(socket.AF_UNIX)
 server.bind(f"{work}/cut.sock")
 server.listen()

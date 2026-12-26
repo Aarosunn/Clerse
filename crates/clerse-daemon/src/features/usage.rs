@@ -226,7 +226,7 @@ pub(crate) fn question_setup(app: &App, cli: &Cli) -> Setup {
         effort: None,
         purpose: Purpose::Question,
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
         own_settings: false,
     }
 }

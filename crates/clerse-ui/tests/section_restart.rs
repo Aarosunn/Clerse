@@ -33,11 +33,18 @@ impl Client {
         let s = UnixStream::connect(dir.join("run/clerse.sock")).expect("the daemon answers");
         s.set_read_timeout(Some(std::time::Duration::from_secs(10)))
             .unwrap();
-        Client {
+        let mut c = Client {
             rd: BufReader::new(s.try_clone().unwrap()),
             wr: s,
             next: 1,
-        }
+        };
+        let key = std::fs::read_to_string(dir.join("run/clerse.sock.key"));
+        let key = Some(key.expect("the daemon's key"));
+        c.call(Call::DaemonVersion {
+            key,
+            tells_user: false,
+        });
+        c
     }
 
     pub(crate) fn call(&mut self, call: Call) -> Value {

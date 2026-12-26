@@ -245,12 +245,6 @@ fn the_tabs_of_an_agents_window_use_the_whole_row(cx: &mut TestAppContext) {
     assert!((row.right() - end).abs() < px(1.), "{row:?} {last:?}");
 }
 
-fn drawn_at(line: &str) -> Option<([f32; 4], &str)> {
-    let (place, look) = line.split_once(" seen ")?;
-    let n: Vec<f32> = place.split([' ', 'x']).flat_map(str::parse).collect();
-    Some((n.try_into().ok()?, look))
-}
-
 fn tab_shapes(cx: &mut VisualTestContext, tab: &'static str, kind: &str) -> Vec<(String, f32)> {
     let scale = cx.update(|w, _| w.scale_factor());
     let at = bounds(cx, tab).map(|v| f32::from(v) * scale);

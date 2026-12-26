@@ -62,7 +62,7 @@ pub(crate) struct Starts {
 
 const SAYS: [&str; 5] = ["name", "task", "account", "model", "effort"];
 
-struct Made {
+pub(crate) struct Made {
     reply: NodeId,
     by: Setup,
     call: String,
@@ -144,7 +144,7 @@ impl Calls {
         self.changed.notify_waiters();
     }
 
-    async fn take(&self, input: &Value) -> Result<Made, &'static str> {
+    pub(crate) async fn take(&self, input: &Value) -> Result<Made, &'static str> {
         let called = Instant::now();
         let reply = self.seen_by(called + REPLY_WAIT, || self.reply()).await;
         let reply = reply.ok_or(NOT_MADE)?;
@@ -231,9 +231,8 @@ fn number(input: &Value, key: &str) -> Result<Option<i64>, String> {
     }
 }
 
-pub(crate) async fn start(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
-    let made = calls.take(input).await?;
-    let asked = asked(app, &made)?;
+pub(crate) fn start(app: &Arc<App>, made: &Made) -> Result<Value, String> {
+    let asked = asked(app, made)?;
     let agent = start_agent_turn(app, asked).map_err(|e| e.message)?;
     Ok(json!({"agent": agent.id, "status": agent.status}))
 }
@@ -576,11 +575,12 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::drivers::Purpose;
+    use crate::features::agent_tools::{Caller, Offer, SPAWN, Tools};
 
-    fn setup() -> Setup {
+    pub(crate) fn setup() -> Setup {
         Setup {
             cli: Cli {
                 account: 1,
@@ -595,7 +595,7 @@ mod tests {
                 mode: Default::default(),
             },
             chat_key: String::new(),
-            agent_tools: true,
+            agent_tools: Some(vec![]),
             own_settings: true,
         }
     }
@@ -627,6 +627,29 @@ mod tests {
         app.store.hide_table("agents", false);
         let kept = app.store.agent(agent.id).unwrap().unwrap();
         assert_eq!(kept.status, AgentStatus::Done);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_switched_off_while_the_user_is_asked_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("t.db")).unwrap();
+        let (app, calls) = (App::for_test(store), Arc::<Calls>::default());
+        calls.begin(7, &setup());
+        let input = json!({"name": "n", "task": "count"});
+        let caller = Arc::new(Caller::Chat(calls.clone()));
+        let offer = Offer {
+            app: app.clone(),
+            caller,
+        };
+        let user = async {
+            let off = app
+                .store
+                .set_setting("global", "agents_may_start", &json!(false));
+            off.unwrap();
+            calls.made("t1", &input);
+        };
+        let (said, ()) = tokio::join!(offer.call(SPAWN, &input), user);
+        assert!(said.unwrap_err().contains("switched this off"));
     }
 
     #[tokio::test(start_paused = true)]

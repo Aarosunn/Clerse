@@ -6,6 +6,7 @@ use crate::control::paths;
 use crate::control::permissions::{self, Asks, Decided};
 use crate::data::store::DbResult;
 use crate::drivers::event::{AgentLine, DriverEvent, Woke};
+use crate::drivers::process::Life;
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
 use crate::execution::reply;
@@ -24,12 +25,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::{Notify, mpsc, oneshot};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 const DEFAULT_MEMORY_MB: u64 = 4096;
 pub(crate) const MAX_MEMORY_MB: u64 = 1024 * 1024;
 pub(crate) const DEFAULT_IDLE_SECS: u64 = 3600;
 const LOOK_SECS: u64 = 60;
+const ENDS_WITHIN: Duration = Duration::from_secs(5);
 const TAKE_WAIT: Duration = Duration::from_secs(1);
 const STORE_AGAIN: Duration = Duration::from_secs(5);
 
@@ -47,6 +49,7 @@ struct Idle {
     setup: Setup,
     pid: Option<u32>,
     users: Option<Users>,
+    life: Option<Arc<Life>>,
     busy: Busy,
     agents: Arc<AtomicBool>,
     owes_turn: Arc<AtomicBool>,
@@ -63,6 +66,12 @@ impl Idle {
             && !self.agents.load(Ordering::Relaxed)
             && !self.owes_turn.load(Ordering::Relaxed)
     }
+
+    fn end(self) {
+        if let Some(life) = &self.life {
+            life.tell_to_end();
+        }
+    }
 }
 
 type Memory = Arc<dyn Fn(&[u32]) -> HashMap<u32, u64> + Send + Sync>;
@@ -72,6 +81,7 @@ struct Rest {
     idle: Vec<Idle>,
     kept: bool,
     settling: HashMap<NodeId, bool>,
+    writers: HashMap<String, Arc<Life>>,
 }
 
 pub(crate) struct Pool {
@@ -140,6 +150,34 @@ impl Pool {
         }
     }
 
+    pub(crate) fn hears(&self, from: &AnySession, said: &DriverEvent) {
+        let named = match said {
+            DriverEvent::Opened { session_id } => Some(session_id),
+            DriverEvent::TurnEnd(end) => end.session_id.as_ref(),
+            _ => None,
+        };
+        if let (Some(session), Some(life)) = (named, from.life()) {
+            self.writes(session, life);
+        }
+    }
+
+    pub(crate) fn writes(&self, session: &str, life: &Arc<Life>) {
+        let writers = &mut self.rest().writers;
+        writers.retain(|_, other| !other.has_ended());
+        writers.insert(session.to_owned(), life.clone());
+    }
+
+    /// `false`: a process still works in `session`, or its end is not known (ADR 0045).
+    pub(crate) async fn alone(&self, session: &str, after: NodeId) -> bool {
+        let Some(writer) = self.rest().writers.get(session).cloned() else {
+            return true;
+        };
+        let is_writer = |p: &Idle| (p.life.iter()).any(|life| Arc::ptr_eq(life, &writer));
+        self.end_those_resting(|p| p.tip == after && is_writer(p));
+        let ends = writer.is_told_to_end() || writer.has_ended();
+        ends && timeout(ENDS_WITHIN, writer.surely_ended()).await == Ok(true)
+    }
+
     async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {
         struct Coming<'a>(&'a App, oneshot::Receiver<Live>);
         impl Drop for Coming<'_> {
@@ -204,12 +242,20 @@ impl Pool {
     }
 
     pub(crate) async fn settled(&self) {
+        self.until(HashMap::is_empty).await;
+    }
+
+    pub(crate) async fn has_settled(&self, tip: NodeId) {
+        self.until(|settling| !settling.contains_key(&tip)).await;
+    }
+
+    async fn until(&self, is: impl Fn(&HashMap<NodeId, bool>) -> bool) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let none = self.rest().settling.is_empty();
-            if none {
+            let done = is(&self.rest().settling);
+            if done {
                 return;
             }
             changed.await;
@@ -222,7 +268,7 @@ impl Pool {
         }
         if budget(app) == 0 {
             let evicted = over_budget(&mut self.rest().idle, 0, &HashMap::new());
-            drop(evicted);
+            evicted.into_iter().for_each(Idle::end);
         }
         self.look.notify_one();
     }
@@ -254,14 +300,18 @@ impl Pool {
                 None => None,
             }
         };
-        drop(gone);
+        gone.into_iter().for_each(Idle::end);
     }
 
     pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) {
+        self.end_those_resting(|p| gone(p.tip));
+    }
+
+    fn end_those_resting(&self, gone: impl Fn(&Idle) -> bool) {
         let ended: Vec<Idle> = (self.rest().idle)
-            .extract_if(.., |p| gone(p.tip) && p.rests())
+            .extract_if(.., |p| gone(p) && p.rests())
             .collect();
-        drop(ended);
+        ended.into_iter().for_each(Idle::end);
     }
 
     fn remove(&self, id: u64) -> bool {
@@ -356,7 +406,7 @@ async fn keep(app: Arc<App>) {
             }
         }
         let evicted = over_budget(&mut app.live.rest().idle, budget, &used);
-        drop(evicted);
+        evicted.into_iter().for_each(Idle::end);
         {
             let mut rest = app.live.rest();
             if rest.idle.is_empty() {
@@ -432,6 +482,7 @@ pub(super) fn park_until(
             setup: whose.setup.clone(),
             pid: live.session.pid(),
             users: live.session.users(),
+            life: live.session.life().cloned(),
             busy: live.running.busy().clone(),
             agents: agents.clone(),
             owes_turn: owes_turn.clone(),

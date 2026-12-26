@@ -336,6 +336,7 @@ impl Workbench {
         self.cut_lines
             .extend(cut.map(|from| (from as WinId, until)));
         self.scene = scene;
+        self.follow_tools_group(cx);
         if tile_fit && let Some((f, keep)) = self.section_fit.take() {
             self.section_fit = Some((self.box_with_sides(f), keep));
         }
@@ -464,7 +465,8 @@ impl Workbench {
             self.controls.retain(keep);
         }
         self.last.borrow_mut().retain(|a, _| match a {
-            Anchor::Msg(w, _) | Anchor::Icon(w, _, _) | Anchor::Body(w) => ids.contains(w),
+            Anchor::Line(w, to) => ids.contains(w) && ids.contains(to),
+            Anchor::Body(w) => ids.contains(w),
         });
         let mut box_at = None;
         let mut placeholder = None;
@@ -535,7 +537,7 @@ impl Workbench {
             Source::Live(l) => l.turn_times(),
             Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
-        for v in window_views(&self.scene, &self.hidden) {
+        for v in window_views(&self.scene) {
             let id = v.win.id;
             let selected = self.scene.selected == Some(id);
             let full = box_at == Some(id);
