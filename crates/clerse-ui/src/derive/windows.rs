@@ -776,26 +776,26 @@ fn same_model_since<'a>(
     };
     let account = told.account_id;
     let name = |id: &str| model_display(&model.accounts, account, id);
-    let asked = |n: &Node| crate::state::inherited_options(n.id, &node).model;
     let since: Vec<&Node> = std::iter::successors(tip, |n| n.parent_id.and_then(&node))
         .take_while(|n| n.id != told.id)
         .filter(|n| n.status != NodeStatus::Draft)
         .collect();
     let mut answers = since.iter().filter(|n| n.role == Role::Assistant);
     let answered = answers.find_map(|n| n.content.model.as_deref());
-    let ran_other = |sent: &Node| {
-        let Some(ran) = asked(sent).or_else(|| default_model(model, account).map(Into::into))
-        else {
-            return false;
-        };
-        let before = asked(told);
-        let before = before.as_deref();
-        size_in_brackets(&ran) != size_in_brackets(before.unwrap_or(&report.model))
-            || is_other_model(&model.accounts, account, &ran, before, &report.model)
+    let sent = (since.iter()).find(|n| n.role == Role::User && !n.content.woken);
+    let ran = sent.and_then(|n| {
+        let picked = n.content.model.as_deref();
+        picked.or_else(|| default_model(model, account))
+    });
+    let ran_other = |ran: &str| {
+        let request = told.parent_id.and_then(&node);
+        let before = request.and_then(|n| n.content.model.as_deref());
+        size_in_brackets(ran) != size_in_brackets(before.unwrap_or(&report.model))
+            || is_other_model(&model.accounts, account, ran, before, &report.model)
     };
     since.first().is_none_or(|n| n.account_id == account)
         && answered.is_none_or(|now| name(now) == name(&report.model))
-        && !(since.iter().find(|n| written(n))).is_some_and(|n| ran_other(n))
+        && !ran.is_some_and(ran_other)
 }
 
 fn size_in_brackets(model: &str) -> Option<&str> {
