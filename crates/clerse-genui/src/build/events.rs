@@ -1,0 +1,182 @@
+use clerse_theme::tokens::*;
+
+use super::diagram::{Net, actor, outside};
+use super::text::paragraph;
+use super::{PANEL, WIRE, marked, strings};
+use crate::lang::Value;
+use crate::node::{Enter, Font, Kind, Measure, Node, P};
+
+const NOTE: Font = Font::ui(12.);
+const NOTE_W: f32 = 200.;
+const LOOP: P = (26., 16.);
+
+struct Message {
+    from: usize,
+    to: usize,
+    note: String,
+    hot: bool,
+    ends: (bool, bool),
+}
+
+impl Message {
+    fn is_loop(&self) -> bool {
+        self.from == self.to
+    }
+    fn span(&self) -> std::ops::Range<usize> {
+        self.from.min(self.to)..self.from.max(self.to)
+    }
+    fn label(&self, m: &dyn Measure, w: f32) -> Node {
+        let ink = if self.hot {
+            ACCENT_TEXT
+        } else {
+            TEXT_SECONDARY
+        };
+        paragraph(m, "t", &self.note, w, NOTE, ink)
+    }
+}
+
+fn messages(net: &mut Net, lines: &[Value]) -> Vec<Message> {
+    let mut out = Vec::new();
+    for line in strings(lines) {
+        let (who, note) = match outside(&line, |s| s.starts_with(':')) {
+            Some(i) => (&line[..i], line[i + 1..].trim()),
+            None => (line.as_str(), ""),
+        };
+        let (note, hot) = marked(note);
+        let had = net.edges.len();
+        net.line(&who.replace("->>", "->"));
+        out.extend(net.edges[had..].iter().map(|e| Message {
+            from: e.0,
+            to: e.1,
+            note: if e.2.is_empty() { note } else { &e.2 }.into(),
+            hot,
+            ends: (e.3, e.4),
+        }));
+    }
+    out
+}
+
+pub(super) fn sequence(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
+    let mut net = Net::default();
+    let messages = messages(&mut net, lines);
+    if net.nodes.is_empty() {
+        return None;
+    }
+    let heads: Vec<Node> = (net.nodes.iter().map(|n| actor(m, n, 150.))).collect();
+    let head_h = heads.iter().map(|h| h.h).fold(0., f32::max);
+    let mut gaps: Vec<f32> = (heads.windows(2))
+        .map(|h| ((h[0].w + h[1].w) / 2. + 24.).max(120.))
+        .collect();
+    gaps.push(heads.last().map_or(0., |h| h.w / 2.));
+    let mut by_span: Vec<&Message> = messages.iter().collect();
+    by_span.sort_by_key(|x| x.span().len());
+    for x in by_span {
+        let w = x.label(m, NOTE_W).w;
+        if x.is_loop() {
+            gaps[x.from] = gaps[x.from].max(LOOP.0 + w + 20.);
+        } else {
+            let between = &mut gaps[x.span()];
+            let more = w + 28. - between.iter().sum::<f32>();
+            let each = more.max(0.) / between.len() as f32;
+            between.iter_mut().for_each(|g| *g += each);
+        }
+    }
+    let mut at = vec![heads[0].w / 2.];
+    gaps.iter().for_each(|g| at.push(at[at.len() - 1] + g));
+
+    let mut drawn = Vec::new();
+    let mut y = head_h + 14.;
+    for (i, x) in messages.iter().enumerate() {
+        let (a, b) = (at[x.from], at[x.to]);
+        let (label, pts) = if x.is_loop() {
+            let label = x.label(m, NOTE_W);
+            let tall = label.h.max(LOOP.1);
+            let (top, right) = (y + (tall - LOOP.1) / 2., a + LOOP.0);
+            let label = label.at(right + 8., y);
+            y += tall;
+            let low = top + LOOP.1;
+            (label, vec![(a, top), (right, top), (right, low), (a, low)])
+        } else {
+            let label = x.label(m, (a - b).abs() - 20.);
+            let left = (a + b - label.w) / 2.;
+            let label = label.at(left, y);
+            y += label.h + 5.;
+            (label, vec![(a, y), (b, y)])
+        };
+        y += 16.;
+        let mut line = Node::line("l", pts, if x.hot { ACCENT_OUTLINE } else { WIRE }, 1.5);
+        if let Kind::Line {
+            arrow,
+            arrow_back,
+            radius,
+            ..
+        } = &mut line.kind
+        {
+            (*arrow, *arrow_back, *radius) = (x.ends.0, x.ends.1, 5.);
+        }
+        let mut g = Node::group(format!("m{i}"));
+        if !label.children.is_empty() {
+            let back = Node::rect("back", PANEL, 4.);
+            let back = back.at(label.x - 4., label.y);
+            g.push(back.size(label.w + 8., label.h));
+        }
+        g.push(line);
+        g.push(label);
+        drawn.push(g);
+    }
+    let mut g = Node::group("sequence");
+    for (i, x) in at[..heads.len()].iter().enumerate() {
+        let life = vec![(*x, head_h), (*x, y)];
+        g.push(Node::line(
+            format!("life{i}"),
+            life,
+            MINIMAP_TILE_IN_VIEW,
+            1.,
+        ));
+    }
+    g.children.extend(drawn);
+    for (i, h) in heads.into_iter().enumerate() {
+        let (left, top) = (at[i] - h.w / 2., (head_h - h.h) / 2.);
+        g.push(h.at(left, top));
+    }
+    Some(g.size(at[at.len() - 1], y))
+}
+
+pub(super) fn timeline(m: &dyn Measure, lines: &[Value], w: f32) -> Option<Node> {
+    const WHEN: Font = Font::medium(12.5);
+    const WHAT: Font = Font::ui(13.5);
+    const DOT: f32 = 9.;
+    let lines = strings(lines);
+    let whens = lines.iter().map(|l| l.split_once(": ").map_or("", |x| x.0));
+    let column = whens.map(|t| m.width(t, WHEN)).fold(0., f32::max);
+    let column = column.ceil().min(w * 0.35);
+    let rail = if column > 0. { column + 14. } else { 0. } + DOT / 2.;
+    let left = rail + DOT / 2. + 12.;
+    let mut g = Node::group("timeline");
+    let (mut y, mut dots) = (0., Vec::new());
+    for (i, line) in lines.iter().enumerate() {
+        let (line, hot) = marked(line);
+        let (when, what) = line.split_once(": ").unwrap_or(("", line));
+        let mut e = Node::group(format!("e{i}"));
+        let when = paragraph(m, "when", when, column, WHEN, TEXT_SECONDARY).at(0., 1.);
+        let ink = if hot { TEXT } else { TEXT_PROSE };
+        let what = paragraph(m, "what", what, w - left, WHAT, ink).at(left, 0.);
+        let h = when.h.max(what.h);
+        let dot = Node::rect("dot", if hot { ACCENT_OUTLINE } else { WIRE }, DOT / 2.);
+        e.push(when);
+        e.push(what);
+        e.push(
+            dot.at(rail - DOT / 2., 10. - DOT / 2.)
+                .size(DOT, DOT)
+                .enter(Enter::Pop),
+        );
+        g.push(e.at(0., y).size(w, h));
+        dots.push(y + 10.);
+        y += h + 12.;
+    }
+    for (i, d) in dots.windows(2).enumerate() {
+        let link = vec![(rail, d[0] + 8.), (rail, d[1] - 8.)];
+        g.push(Node::line(format!("l{i}"), link, WINDOW_HAIRLINE, 1.5));
+    }
+    (!dots.is_empty()).then(|| g.size(w, y - 12.))
+}

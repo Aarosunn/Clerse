@@ -1,6 +1,7 @@
 mod chart;
 mod circuit;
 mod diagram;
+mod events;
 mod structures;
 mod table;
 mod text;
@@ -30,7 +31,7 @@ pub enum Look {
     Drawn,
 }
 
-pub const KINDS: [&str; 24] = [
+pub const KINDS: [&str; 26] = [
     "Col",
     "Column",
     "Stack",
@@ -48,6 +49,8 @@ pub const KINDS: [&str; 24] = [
     "Flow",
     "Graph",
     "Logic",
+    "Sequence",
+    "Timeline",
     "Tree",
     "Heap",
     "Array",
@@ -291,14 +294,19 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
             let (title, a) = args.titled();
             figure(title, stage(cx, name, ready, chart::plot(cx.m, &a, fw), fw))
         }
-        "Flow" | "Graph" | "Logic" => {
+        "Flow" | "Graph" | "Logic" | "Sequence" => {
             let (title, a) = args.titled();
             let body = match name {
                 "Flow" => diagram::flow(cx.m, a.list(0)),
                 "Graph" => diagram::graph(cx.m, a.list(0)),
+                "Sequence" => events::sequence(cx.m, a.list(0)),
                 _ => diagram::logic(cx.m, a.list(0)),
             };
             figure(title, stage(cx, name, ready, body, fw))
+        }
+        "Timeline" => {
+            let (title, a) = args.titled();
+            figure(title, events::timeline(cx.m, a.list(0), fw))
         }
         "Tree" | "Heap" | "Array" | "LinkedList" | "Stack" | "Queue" | "HashTable" => {
             let (title, a) = args.titled();

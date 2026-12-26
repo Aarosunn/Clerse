@@ -8,13 +8,16 @@ use crate::layered::{Edge, Layout, Options, layout};
 use crate::motion::{along, length};
 use crate::node::{Enter, Font, Kind, Measure, Node, P, centered};
 
+type Named = (String, String, bool);
+
 const BOX: u32 = PILL;
+const NAME: Font = Font::medium(13.5);
 pub(super) const HOT: u32 = FOCUS_PILL;
 
 #[derive(Default)]
-struct Net {
-    nodes: Vec<(String, String, bool)>,
-    edges: Vec<(usize, usize, String, bool, bool)>,
+pub(super) struct Net {
+    pub(super) nodes: Vec<Named>,
+    pub(super) edges: Vec<(usize, usize, String, bool, bool)>,
 }
 
 impl Net {
@@ -52,7 +55,7 @@ impl Net {
         Some(i)
     }
 
-    fn line(&mut self, s: &str) {
+    pub(super) fn line(&mut self, s: &str) {
         let (mut rest, mut prev) = (s, None::<(usize, bool, bool, String)>);
         loop {
             let cut = arrow(rest);
@@ -87,7 +90,7 @@ impl Net {
     }
 }
 
-fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
+pub(super) fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
     let mut depth = 0;
     for (i, c) in s.char_indices() {
         match c {
@@ -140,19 +143,30 @@ fn margin(g: Node, m: f32) -> Node {
     o.size(w, h)
 }
 
+pub(super) fn actor(m: &dyn Measure, (id, label, hot): &Named, widest: f32) -> Node {
+    let t = paragraph(m, "t", label, widest, NAME, TEXT);
+    let (w, h) = ((t.w + 28.).max(64.), t.h + 18.);
+    let mut b = Node::rect(format!("n:{id}"), if *hot { HOT } else { BOX }, 9.)
+        .stroke(
+            if *hot {
+                ACCENT_OUTLINE
+            } else {
+                WINDOW_HAIRLINE
+            },
+            1.,
+        )
+        .size(w, h)
+        .enter(Enter::Pop);
+    let (x, y) = ((w - t.w) / 2., (h - t.h) / 2.);
+    b.push(t.at(x, y));
+    b
+}
+
 pub(super) fn flow(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
-    const NAME: Font = Font::medium(13.5);
     const NOTE: Font = Font::ui(12.);
     let net = net(lines)?;
-    let labels: Vec<Node> = net
-        .nodes
-        .iter()
-        .map(|(_, l, _)| paragraph(m, "t", l, 180., NAME, TEXT))
-        .collect();
-    let sizes: Vec<P> = labels
-        .iter()
-        .map(|t| (t.h + 18., (t.w + 28.).max(64.)))
-        .collect();
+    let boxes: Vec<Node> = net.nodes.iter().map(|n| actor(m, n, 180.)).collect();
+    let sizes: Vec<P> = boxes.iter().map(|b| (b.h, b.w)).collect();
     let edges: Vec<Edge> = net
         .edges
         .iter()
@@ -184,22 +198,9 @@ pub(super) fn flow(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
             g.push(b);
         }
     }
-    for (i, t) in labels.into_iter().enumerate() {
-        let (y, x) = l.nodes[i];
-        let (h, w) = sizes[i];
-        let hot = net.nodes[i].2;
-        let mut b = Node::rect(
-            format!("n:{}", net.nodes[i].0),
-            if hot { HOT } else { BOX },
-            9.,
-        )
-        .stroke(if hot { ACCENT_OUTLINE } else { WINDOW_HAIRLINE }, 1.)
-        .at(x - w / 2., y - h / 2.)
-        .size(w, h)
-        .enter(Enter::Pop);
-        let (tw, th) = (t.w, t.h);
-        b.push(t.at((w - tw) / 2., (h - th) / 2.));
-        g.push(b);
+    for (b, (y, x)) in boxes.into_iter().zip(&l.nodes) {
+        let (x, y) = (x - b.w / 2., y - b.h / 2.);
+        g.push(b.at(x, y));
     }
     Some(margin(g.size(l.size.1, l.size.0), 2.))
 }
@@ -234,7 +235,6 @@ fn wires(g: &mut Node, net: &Net, l: &Layout) {
 }
 
 pub(super) fn graph(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
-    const NAME: Font = Font::medium(13.5);
     const NOTE: Font = Font::medium(12.);
     let net = net(lines)?;
     let widths: Vec<f32> = net
