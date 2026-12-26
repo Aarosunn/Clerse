@@ -671,6 +671,7 @@ pub(super) fn parts_page() -> impl IntoElement {
                 ("Tidy tree", "no branches", "idle", SectionState::Idle, false),
             ]
             .map(|(t, b, st, state, current)| SwitcherRow {
+                group: None,
                 title: t.into(),
                 branches: b.into(),
                 status: st.into(),

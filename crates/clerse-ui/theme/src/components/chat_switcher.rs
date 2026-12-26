@@ -1,12 +1,13 @@
 use super::*;
 use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    App, Div, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, deferred, div, prelude::FluentBuilder, relative,
 };
 use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwitcherRow {
+    pub group: Option<SharedString>,
     pub title: SharedString,
     pub branches: SharedString,
     pub status: SharedString,
@@ -45,6 +46,15 @@ impl ChatSwitcher {
         self.on_dismiss = Some(Rc::new(f));
         self
     }
+}
+
+fn group_title(says: SharedString) -> Div {
+    text_w(11., TEXT_HINT, WEIGHT_MEDIUM)
+        .flex_none()
+        .line_height(relative(1.))
+        .px(u(10.))
+        .pb(u(5.))
+        .child(says)
 }
 
 impl RenderOnce for ChatSwitcher {
@@ -96,10 +106,15 @@ impl RenderOnce for ChatSwitcher {
                         .text_right()
                         .child(r.status),
                 );
-            match self.on_pick.clone() {
+            let row = match self.on_pick.clone() {
                 Some(f) => row.on_click(move |_, w, cx| f(i, w, cx)),
                 None => row,
-            }
+            };
+            div()
+                .flex()
+                .flex_col()
+                .children(r.group.map(|g| group_title(g).pt(u(12.))))
+                .child(row)
         });
         let list = div()
             .id("switcher-list")
@@ -127,15 +142,7 @@ impl RenderOnce for ChatSwitcher {
                 blur_radius: gpui::px(30.),
                 spread_radius: gpui::px(0.),
             }])
-            .child(
-                text_w(11., TEXT_HINT, WEIGHT_MEDIUM)
-                    .flex_none()
-                    .line_height(relative(1.))
-                    .px(u(10.))
-                    .pt(u(6.))
-                    .pb(u(5.))
-                    .child("CHATS"),
-            )
+            .child(group_title("CHATS".into()).pt(u(6.)))
             .child(scroll_list("switcher-thumb", div(), list).in_view(in_view));
         let backdrop = self
             .on_dismiss
