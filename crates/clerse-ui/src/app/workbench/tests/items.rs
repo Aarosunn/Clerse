@@ -693,18 +693,20 @@ fn long_answers_wrap_inside_the_chat(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn one_answer_and_answers_in_the_next_message_wrap_too(cx: &mut TestAppContext) {
+fn one_answer_and_answers_in_the_next_message_stay_on_one_line(cx: &mut TestAppContext) {
     let words = "not too much of it ".repeat(9);
     let words = words.trim();
     let one = json!([asks("Sauce", "Pesto")]);
     let short = json!({"Sauce": "Pesto"});
     let one_line = chosen_height(cx, one.clone(), Some(short), None);
     let long = chosen_height(cx, one, Some(json!({ "Sauce": words })), None);
-    assert!(long >= one_line * 2., "{long:?} {one_line:?}");
-    let two = json!([asks("Base", "Tomato"), asks("Sauce", words)]);
-    let next = format!("Base: Tomato\nSauce: {words}");
-    let next = chosen_height(cx, two, None, Some(&next));
-    assert!(next >= one_line * 2., "{next:?} {one_line:?}");
+    assert!(long >= one_line * 2., "one long answer wraps: {long:?}");
+    let two = |sauce: &str| json!([asks("Base", "Tomato"), asks("Sauce", sauce)]);
+    let next = |sauce: &str| format!("Base: Tomato\nSauce: {sauce}");
+    let long = chosen_height(cx, two(words), None, Some(&next(words)));
+    assert!(long >= one_line * 2., "a long next message wraps: {long:?}");
+    let fits = chosen_height(cx, two("Pesto"), None, Some(&next("Pesto")));
+    assert_eq!(fits, one_line, "only what fits stays on one line");
 }
 
 #[gpui::test]
