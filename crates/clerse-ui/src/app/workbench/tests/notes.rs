@@ -323,16 +323,21 @@ fn a_saved_note_is_in_the_kept_file_at_once(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     assert_eq!(saved_text(&sent(&wb, cx)).len(), 1);
+    let kept = kept_when(&root, |texts| texts.contains("abcd"));
+    assert!(kept.contains("abcd"), "{kept}");
+}
+
+fn kept_when(root: &std::path::Path, ready: impl Fn(&str) -> bool) -> String {
     let kept = || {
-        let apps = std::fs::read_dir(&root).into_iter().flatten().flatten();
+        let apps = std::fs::read_dir(root).into_iter().flatten().flatten();
         apps.filter_map(|d| std::fs::read_to_string(d.path().join("unsent.json")).ok())
             .collect::<String>()
     };
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !kept().contains("abcd") && std::time::Instant::now() < until {
+    while !ready(&kept()) && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(kept().contains("abcd"), "{}", kept());
+    kept()
 }
 
 #[gpui::test]
@@ -528,7 +533,10 @@ fn ends(wb: Entity<Workbench>, cx: &mut VisualTestContext, root: &std::path::Pat
     cx.run_until_parked();
     for app in std::fs::read_dir(root).unwrap() {
         if let Ok(held) = std::fs::File::open(app.unwrap().path().join("lock")) {
-            held.lock().unwrap();
+            let (free, is_free) = std::sync::mpsc::channel();
+            std::thread::spawn(move || free.send(held.lock().is_ok()));
+            let ended = is_free.recv_timeout(std::time::Duration::from_secs(10));
+            assert_eq!(ended, Ok(true), "the app that ended still holds its texts");
         }
     }
 }
@@ -566,16 +574,22 @@ fn another_windows_text_gets_its_own_note_from_the_next_app(cx: &mut TestAppCont
 
 #[gpui::test]
 fn a_promised_note_is_written_and_taken_off_without_a_key(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
     let (wb, cx) = two_windows_wrote(cx);
-    let writes = |cx: &mut VisualTestContext| {
-        wb.update(cx, |t, cx| {
-            let due = t.kept.changed;
-            t.keep_unsent(cx);
-            due
-        })
+    wb.update_in(cx, |t, w, cx| {
+        t.keep_unsent_in(root.clone(), w, cx);
+        t._tasks.push(crate::chat::connection::run_ticker(w, cx));
+    });
+    let a_second_later = |cx: &mut VisualTestContext, promised: bool| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let as_said = |texts: &str| texts.contains("other_text") == promised;
+        let kept = kept_when(&root, as_said);
+        assert!(as_said(&kept), "{kept}");
     };
-    assert!(writes(cx), "the note is promised");
-    assert!(!writes(cx));
+    a_second_later(cx, true);
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let made = json!(linked_note(4, "theirs"));
@@ -583,8 +597,7 @@ fn a_promised_note_is_written_and_taken_off_without_a_key(cx: &mut TestAppContex
             l.model.on_response(&other, Ok(made));
         });
     });
-    cx.run_until_parked();
-    assert!(writes(cx), "the note is made");
+    a_second_later(cx, false);
 }
 
 #[gpui::test]
