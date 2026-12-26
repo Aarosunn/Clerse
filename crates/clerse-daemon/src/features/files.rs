@@ -403,7 +403,7 @@ mod tests {
 
         write_file(root, ".git/HEAD", "ref: refs/heads/main\n");
         write_file(root, ".git/config", "[core]\n");
-        write_file(root, ".git/info/exclude", "*.localonly\n");
+        write_file(root, ".git/info/exclude", "!*\n*.localonly\n");
 
         write_file(
             root,

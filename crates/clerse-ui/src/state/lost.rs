@@ -478,7 +478,7 @@ impl Model {
             | Call::UsageRefresh { .. }
             | Call::UsageCost { .. }
             | Call::ChatCommands { .. }
-            | Call::DaemonVersion {}
+            | Call::DaemonVersion { .. }
             | Call::AgentList { .. }
             | Call::AgentNodes { .. }
             | Call::AgentWaiting {}

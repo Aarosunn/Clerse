@@ -162,7 +162,7 @@ fn own_turn(
     if head.is_none() {
         mode::announce(app, &message, mode);
     }
-    if whose.setup.agent_tools {
+    if whose.setup.agent_tools.is_some() {
         slot.starts_agents();
     }
     Ok(Turn {
@@ -253,7 +253,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         effort: asked.effort,
         purpose: Purpose::Chat { mode: AGENT_MODE },
         chat_key: task_list_of(task.id, task.created_at, 0),
-        agent_tools: false,
+        agent_tools: None,
         own_settings: own_settings == Some(true),
     };
     let turn = Turn {

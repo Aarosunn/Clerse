@@ -53,6 +53,7 @@ trap cleanup EXIT
 sway_start "$work" 1600 1000 1 perf-run "$clerse_bin" "$mode" || exit
 
 source "$root/dev/scripts/lib/drive.sh"
+source "$root/dev/scripts/lib/rpc.sh"
 drive_init "$work"
 
 read_proc_mem() {
@@ -62,8 +63,7 @@ read_proc_mem() {
 }
 
 q() {
-  printf '{"id":1,"method":"%s","params":%s}\n' "$1" "$2" |
-    socat -t2 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1) | .result' | head -1
+  rpc 2 "{\"id\":1,\"method\":\"$1\",\"params\":$2}" | jq -c .result
 }
 
 reply_done() {
