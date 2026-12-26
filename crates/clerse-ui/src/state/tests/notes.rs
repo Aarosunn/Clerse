@@ -1,6 +1,6 @@
 use super::*;
 use crate::viewer;
-use clerse_protocol::{View, ViewItem, ViewKind, ViewState};
+use clerse_protocol::{CanvasLayout, View, ViewItem, ViewKind, ViewState};
 
 fn card(id: i64, kind: ViewKind, title: &str, text: &str) -> View {
     View {
@@ -184,6 +184,107 @@ fn two_windows_that_write_one_note_keep_both_texts() {
     m.on_unwritten(call, None);
     let made = card(6, ViewKind::Note, "theirs", "theirs");
     assert!(lists(&mut m, vec![ours, made]).is_empty());
+}
+
+fn written_over(m: &mut Model, card: View) -> Vec<Call> {
+    let mut before = card.clone();
+    before.item.text = Some("A".into());
+    lists(m, vec![before]);
+    write(m, "ours");
+    m.apply(Event::ViewUpdated { view: card });
+    std::mem::take(&mut m.view_calls)
+}
+
+fn made_in(calls: &[Call]) -> Vec<(Option<NodeId>, Option<NodeId>)> {
+    (calls.iter())
+        .filter_map(|c| match c {
+            Call::ViewCreate {
+                node_id, linked_id, ..
+            } => Some((*node_id, *linked_id)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_promised_note_goes_to_the_linked_chat_when_its_own_went_away_meanwhile() {
+    let mut m = with_note();
+    let theirs = View {
+        linked_id: Some(4),
+        ..card(5, ViewKind::Note, "theirs", "theirs")
+    };
+    let calls = written_over(&mut m, theirs);
+    assert_eq!(made_in(&calls), [(Some(2), Some(4))]);
+    m.on_unwritten(&calls[0], None);
+
+    let list = Call::NodeList { project_id: 1 };
+    let ours = || vec![card(5, ViewKind::Note, "ours", "ours")];
+    m.on_response(&list, Ok(json!([node(8, None, Role::User)])));
+    assert_eq!(lists(&mut m, ours()), [], "no chat to stand in");
+    m.on_response(&list, Ok(json!([node(4, None, Role::User)])));
+    assert_eq!(made_in(&lists(&mut m, ours())), [(Some(4), Some(4))]);
+}
+
+#[test]
+fn a_note_of_a_deleted_branch_gets_the_other_text_beside_it() {
+    let mut m = with_note();
+    let theirs = || View {
+        node_id: Some(77),
+        linked_id: None,
+        ..card(5, ViewKind::Note, "theirs", "theirs")
+    };
+    m.select(Some(3));
+    let calls = written_over(&mut m, theirs());
+    assert_eq!(made_in(&calls), [(Some(3), None)], "beside the open chat");
+
+    let mut m = with_note();
+    m.select(Some(3));
+    m.layout = Some(CanvasLayout {
+        sections: vec![
+            serde_json::from_value(json!({
+                "root": 1, "x": 0., "y": 0., "w": 0., "h": 0., "chat_w": 0.,
+                "windows": [{ "id": 1, "number": 1, "cards": [5] }],
+            }))
+            .unwrap(),
+        ],
+        ..CanvasLayout::default()
+    });
+    let calls = written_over(&mut m, theirs());
+    assert_eq!(made_in(&calls), [(Some(1), None)], "in the note's section");
+}
+
+#[test]
+fn a_text_that_comes_before_its_workspace_is_read_again_gets_its_note_in_the_chat() {
+    let mut m = with_note();
+    write(&mut m, "ours");
+    let nodes = m.nodes.clone();
+    for project in [2, 1, 2, 1] {
+        m.open_project(project);
+    }
+    m.apply(Event::ViewUpdated {
+        view: card(5, ViewKind::Note, "theirs", "theirs"),
+    });
+    assert_eq!(std::mem::take(&mut m.view_calls), []);
+    let list = Call::NodeList { project_id: 1 };
+    m.on_response(&list, Ok(json!(nodes)));
+    let calls = lists(&mut m, vec![card(5, ViewKind::Note, "ours", "ours")]);
+    assert_eq!(made_in(&calls), [(Some(2), Some(1))]);
+}
+
+#[test]
+fn a_card_made_while_the_app_was_away_is_not_the_promised_note() {
+    let mut m = with_note();
+    write(&mut m, "ours");
+    let there = || {
+        vec![
+            card(5, ViewKind::Note, "theirs", "theirs"),
+            card(6, ViewKind::Note, "theirs", "theirs"),
+        ]
+    };
+    let calls = lists(&mut m, there());
+    assert_eq!(made_in(&calls), [(Some(2), Some(1))]);
+    m.on_unwritten(&calls[0], None);
+    assert_eq!(made_in(&lists(&mut m, there())), [(Some(2), Some(1))]);
 }
 
 #[test]

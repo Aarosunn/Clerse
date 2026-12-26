@@ -849,6 +849,15 @@ pub(super) fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_
     let mut there = said(9, None, Role::User, "elsewhere");
     there.project_id = 2;
     let nodes = if project_id == 2 { vec![there] } else { vec![] };
+    opens_with(wb, cx, project_id, nodes);
+}
+
+pub(super) fn opens_with(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    project_id: i64,
+    nodes: Vec<clerse_protocol::Node>,
+) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let m = &mut l.model;
