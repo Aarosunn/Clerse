@@ -88,6 +88,17 @@ impl Place {
             size: size(self.len(w), self.len(h)),
         }
     }
+
+    fn straight(self, a: P, b: P, width: f32, dots: f32) -> Bounds<Pixels> {
+        let (l, t) = (a.0.min(b.0), a.1.min(b.1));
+        let (w, h) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
+        let width = width.max(1. / (self.scale * dots));
+        if h < 0.01 {
+            self.bounds(l, t - width / 2., w, width)
+        } else {
+            self.bounds(l - width / 2., t, width, h)
+        }
+    }
 }
 
 pub fn paint(
@@ -225,14 +236,8 @@ fn one(d: &Drawn, place: Place, pulse: f32, window: &mut Window, cx: &mut App) {
                 && !arrow_back
                 && ((a.0 - b.0).abs() < 0.01 || (a.1 - b.1).abs() < 0.01)
             {
-                let e = along(pts, shown);
-                let (l, t) = (a.0.min(e.0), a.1.min(e.1));
-                let (w, h) = ((a.0 - e.0).abs(), (a.1 - e.1).abs());
-                let q = if h < 0.01 {
-                    place.bounds(l, t - width / 2., w, *width)
-                } else {
-                    place.bounds(l - width / 2., t, *width, h)
-                };
+                let dots = window.scale_factor();
+                let q = place.straight(a, along(pts, shown), *width, dots);
                 window.paint_quad(gpui::fill(q, ink));
                 return;
             }
@@ -339,4 +344,28 @@ fn words(
         from.x -= line.width / 2.;
     }
     let _ = line.paint(from, place.len(h), window, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thin_line_covers_a_dot_of_the_screen_wherever_it_lies() {
+        for (scale, dots) in [(0.2, 1.), (0.45, 1.), (0.45, 2.), (1., 1.), (2., 1.)] {
+            for i in 0..100 {
+                let at = (i as f32 * 0.37, i as f32 * 0.61);
+                let place = Place { at, scale };
+                let covered = |from: Pixels, long: Pixels| {
+                    let (from, to) = (from * dots, (from + long) * dots);
+                    (f32::from(to) - 0.499).ceil() - (f32::from(from) - 0.501).ceil()
+                };
+                let down = place.straight((3., 5.), (3., 90.), 1., dots);
+                let across = place.straight((3., 5.), (90., 5.), 1., dots);
+                let down = covered(down.origin.x, down.size.width);
+                let across = covered(across.origin.y, across.size.height);
+                assert!(down >= 1. && across >= 1., "{scale} {dots} {at:?}");
+            }
+        }
+    }
 }
