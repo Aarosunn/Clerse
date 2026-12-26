@@ -101,7 +101,11 @@ impl Model {
             Speaker::Reply(id) => self.heard.again(id, now_ms),
             Speaker::Agent(id) => {
                 let own: Vec<NodeId> = self.agent_chat(id).iter().map(|n| n.id).collect();
-                let (above, unknown) = self.known_above(id);
+                let record = match &msg.event {
+                    Event::AgentUpdated { agent } => Some(agent),
+                    _ => self.agents.find(id),
+                };
+                let (above, unknown) = self.known_above(id, record);
                 for reply in own.into_iter().chain(above) {
                     self.heard.again(reply, now_ms);
                 }
@@ -114,7 +118,7 @@ impl Model {
 
     pub(super) fn hear_known_agents(&mut self) {
         for (id, at_ms) in std::mem::take(&mut self.heard.unknown_agents) {
-            let (above, unknown) = self.known_above(id);
+            let (above, unknown) = self.known_above(id, self.agents.find(id));
             for reply in above {
                 self.heard.earlier(reply, at_ms);
             }
@@ -124,8 +128,12 @@ impl Model {
         }
     }
 
-    fn known_above(&self, id: AgentId) -> (Vec<NodeId>, Option<AgentId>) {
-        let Some(agent) = self.agents.find(id) else {
+    fn known_above(
+        &self,
+        id: AgentId,
+        record: Option<&clerse_protocol::Agent>,
+    ) -> (Vec<NodeId>, Option<AgentId>) {
+        let Some(agent) = record else {
             return (vec![], Some(id));
         };
         let unknown = self.up_from(agent).last().and_then(|a| a.parent_agent_id);
