@@ -83,11 +83,14 @@ pub enum Block {
     },
     Quote(Vec<Block>),
     Rule,
-    Table {
-        align: Vec<Align>,
-        header: Vec<Vec<Inline>>,
-        rows: Vec<Vec<Vec<Inline>>>,
-    },
+    Table(Box<Table>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Table {
+    pub align: Vec<Align>,
+    pub header: Vec<Vec<Inline>>,
+    pub rows: Vec<Vec<Vec<Inline>>>,
 }
 
 pub fn text_bytes<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
@@ -107,8 +110,8 @@ pub fn block_text(b: &Block) -> String {
         Block::CodeBlock { text, .. } => text.clone(),
         Block::Quote(inner) => first(inner),
         Block::Rule => String::new(),
-        Block::Table { header, .. } => {
-            let cells: Vec<String> = header.iter().map(|c| words(c)).collect();
+        Block::Table(t) => {
+            let cells: Vec<String> = t.header.iter().map(|c| words(c)).collect();
             cells.join(" ")
         }
     }
@@ -125,9 +128,9 @@ pub fn block_bytes(b: &Block) -> usize {
         Block::CodeBlock { text, .. } => text.len(),
         Block::Quote(inner) => text_bytes(inner),
         Block::Rule => 0,
-        Block::Table { header, rows, .. } => {
+        Block::Table(t) => {
             let cells = |r: &Vec<Vec<Inline>>| r.iter().map(|c| inlines_bytes(c)).sum::<usize>();
-            cells(header) + rows.iter().map(cells).sum::<usize>()
+            cells(&t.header) + t.rows.iter().map(cells).sum::<usize>()
         }
     }
 }
@@ -501,14 +504,10 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .pt(u(cx.size * 0.3))
             .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
             .into_any_element(),
-        Block::Table {
-            align,
-            header,
-            rows,
-        } => {
+        Block::Table(t) => {
             let id = SharedString::from(format!("table{path}"));
             let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
-            md_table(id, align, header, rows, cx.size, cx.growing, prose).into_any_element()
+            md_table(id, t, cx.size, cx.growing, prose).into_any_element()
         }
     }
 }

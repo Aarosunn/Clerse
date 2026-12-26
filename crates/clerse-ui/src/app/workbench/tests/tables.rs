@@ -27,7 +27,7 @@ type Cell = (Vec<ui::Inline>, Bounds<Pixels>);
 
 fn cells_at(cx: &mut VisualTestContext, text: &str, w: f32, body: f32) -> Vec<Vec<Cell>> {
     let blocks = crate::markdown::parse(text, false);
-    let ui::Block::Table { header, rows, .. } = &blocks[0] else {
+    let ui::Block::Table(table) = &blocks[0] else {
         panic!("a table: {blocks:?}")
     };
     let page = Page {
@@ -42,7 +42,9 @@ fn cells_at(cx: &mut VisualTestContext, text: &str, w: f32, body: f32) -> Vec<Ve
         let name = sel(format!("md-cell-{r}-{c}"));
         cx.debug_bounds(name).expect(name)
     };
-    let all = std::iter::once(header).chain(rows).enumerate();
+    let all = std::iter::once(&table.header)
+        .chain(&table.rows)
+        .enumerate();
     all.map(|(r, cells)| {
         let cells = cells.iter().enumerate();
         cells

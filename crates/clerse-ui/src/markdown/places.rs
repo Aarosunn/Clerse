@@ -19,8 +19,8 @@ pub fn texts(blocks: &[Block]) -> Vec<Vec<&str>> {
                 Block::List { items, .. } => items.iter().for_each(|i| walk(&i.blocks, out)),
                 Block::CodeBlock { text, .. } => out.push(vec![text]),
                 Block::Quote(inner) => walk(inner, out),
-                Block::Table { header, rows, .. } => {
-                    out.extend(header.iter().chain(rows.iter().flatten()).map(runs));
+                Block::Table(t) => {
+                    out.extend(t.header.iter().chain(t.rows.iter().flatten()).map(runs));
                 }
                 Block::Rule => {}
             }
