@@ -1,6 +1,6 @@
 use super::{Place, Request, Words, check_effort, check_mode, check_model, check_prompt};
 use crate::data::store::Step;
-use crate::drivers::{Origin, Purpose, Setup};
+use crate::drivers::{GoesOn, Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::{Replay, Retry, Told, other_agents_last};
 use crate::execution::turn::{Reuse, has_begun};
@@ -10,8 +10,8 @@ use crate::features::saved_prompts::ReadPrompt;
 use crate::features::{accounts, agent_tools, clear, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
-    AccountId, AsideId, AttachmentInput, AttachmentKind, EndReason, ErrorCode, NodeId, NodeStatus,
-    PermissionMode, RpcError, ShellId, TurnOptions, ViewId,
+    AccountId, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode, NodeId,
+    NodeStatus, PermissionMode, RpcError, ShellId, TurnOptions, ViewId,
 };
 use std::path::{Path, PathBuf};
 
@@ -100,10 +100,38 @@ pub(super) struct Plan {
 
 impl Plan {
     pub(super) fn uses_up(&self) -> Option<NodeId> {
-        let resumes = matches!(self.origin, Origin::Fork { .. });
-        let by_itself = resumes && !drivers::copies_sessions(self.setup.cli.driver);
-        self.last.filter(|_| by_itself)
+        let once = drivers::goes_on(self.setup.cli.driver) == GoesOn::Once;
+        let continues = matches!(self.origin, Origin::Continue { .. });
+        self.last.filter(|_| once && continues)
     }
+}
+
+fn origin(
+    app: &App,
+    place: &Place,
+    driver: Driver,
+    last: NodeId,
+    session_id: String,
+) -> Result<Origin, RpcError> {
+    let ends_line = ends_its_line(app, place, last, &session_id)?;
+    let goes_on = Origin::Continue {
+        at: app.store.resume_point(last).map_err(internal)?,
+        after: last,
+        session_id,
+    };
+    Ok(match drivers::goes_on(driver) {
+        GoesOn::AtItsEnd if ends_line => goes_on,
+        GoesOn::AtItsEnd | GoesOn::InACopy => goes_on.copied(),
+        GoesOn::Once if goes_on.at().is_some() && !place.resend => goes_on,
+        GoesOn::Once => Origin::New,
+    })
+}
+
+fn ends_its_line(app: &App, place: &Place, last: NodeId, session: &str) -> Result<bool, RpcError> {
+    let same_window = place.head == Some(mode::window_head(&app.store, last)?);
+    Ok(!place.resend
+        && same_window
+        && (app.store.ends_session(last, session, None)).map_err(internal)?)
 }
 
 pub(super) fn plan(
@@ -175,21 +203,13 @@ pub(super) fn plan(
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
-    let resume = match (history.session(tip.as_ref()), last) {
-        (Some(sid), Some(last)) if !drivers::copies_sessions(cli.driver) => {
-            // agy continues a session itself: the first message that goes on from there uses it up
-            // (ADR 0035).
-            let point = app.store.resume_point(last).map_err(internal)?;
-            (!place.resend && point.is_some()).then_some(sid)
-        }
-        (resume, _) => resume,
+    let origin = match (history.session(tip.as_ref()), last) {
+        (Some(session), Some(last)) => origin(app, place, cli.driver, last, session)?,
+        _ => Origin::New,
     };
-    let retry = resume.is_some().then(|| history.again(&prompt)).flatten();
-    let resume_at = match (&resume, last) {
-        (Some(_), Some(id)) => app.store.resume_point(id).map_err(internal)?,
-        _ => None,
-    };
-    let cost_base = match resume.as_deref() {
+    let resumes = origin.session().is_some();
+    let retry = resumes.then(|| history.again(&prompt)).flatten();
+    let cost_base = match origin.session() {
         Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
         None => Some(0.0),
     };
@@ -200,7 +220,10 @@ pub(super) fn plan(
     });
     let reuse = match (last, stopped) {
         _ if place.resend => None,
-        (Some(tip), None) => resume_at.is_some().then_some(Reuse { tip, stopped: None }),
+        (Some(tip), None) => origin
+            .at()
+            .is_some()
+            .then_some(Reuse { tip, stopped: None }),
         (Some(tip), Some(n)) => {
             let base = match n.claude_session_id.as_deref() {
                 Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
@@ -217,7 +240,7 @@ pub(super) fn plan(
     } else {
         let path = app.store.path(target.id).map_err(internal)?;
         let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
-        let known = if resume.is_some() { epoch_chain } else { &[] };
+        let known = if resumes { epoch_chain } else { &[] };
         crate::features::views::linked_context(app, project.id, &windows, known)?
     };
     if !linked.is_empty() {
@@ -240,7 +263,7 @@ pub(super) fn plan(
         ));
     }
 
-    let told = if resume.is_some() {
+    let told = if resumes {
         Told::just(&prompt)
     } else {
         let own = target.content.attachments.iter().filter(|_| place.resend);
@@ -279,7 +302,7 @@ pub(super) fn plan(
         last,
         linked,
         setup,
-        origin: Origin::from(resume, resume_at),
+        origin,
         told,
         retry,
         cost_base,

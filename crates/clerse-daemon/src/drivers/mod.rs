@@ -9,9 +9,10 @@ use crate::features::accounts::Cli;
 use crate::features::spawned::Calls;
 use crate::features::{agent_tools, folder};
 use clerse_protocol::{
-    AttachmentInput, Capabilities, Driver, EndReason, PermissionMode, UsageWindow,
+    AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, UsageWindow,
 };
 use event::{AskId, BackgroundLine, ContextNow, DriverEvent};
+use process::Life;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,10 +47,21 @@ pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
     }
 }
 
-/// Does [`Origin::Fork`] open a copy? If not, only a turn that follows the session's last one may
-/// name it (ADR 0035).
-pub(crate) fn copies_sessions(driver: Driver) -> bool {
-    driver != Driver::Antigravity
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum GoesOn {
+    /// In the session itself at its end, else in a copy (ADR 0045).
+    AtItsEnd,
+    InACopy,
+    /// Only the first message after the session's last reply can go on in it (ADR 0035).
+    Once,
+}
+
+pub(crate) fn goes_on(driver: Driver) -> GoesOn {
+    match driver {
+        Driver::Claude => GoesOn::AtItsEnd,
+        Driver::Codex | Driver::Unknown => GoesOn::InACopy,
+        Driver::Antigravity => GoesOn::Once,
+    }
 }
 
 pub(crate) trait Session {
@@ -93,6 +105,10 @@ pub(crate) trait Session {
     fn fits(was: &Setup, wanted: &Setup) -> bool;
     fn pid(&self) -> Option<u32>;
     fn users(&self) -> Option<Users> {
+        None
+    }
+    /// Of a process that alone may write to its session.
+    fn life(&self) -> Option<&Arc<Life>> {
         None
     }
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
@@ -148,8 +164,13 @@ pub(crate) enum Purpose {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Origin {
     New,
-    /// A copy, up to `at` if that is known: two branches would write into one transcript (ADR
-    /// 0001). The session itself where [`copies_sessions`] says no.
+    /// The session itself, which ends with the message `at` of our reply `after` (ADR 0045).
+    Continue {
+        session_id: String,
+        at: Option<String>,
+        after: NodeId,
+    },
+    /// A copy, up to `at` if that is known.
     Fork {
         session_id: String,
         at: Option<String>,
@@ -161,6 +182,29 @@ impl Origin {
         match session_id {
             Some(session_id) => Origin::Fork { session_id, at },
             None => Origin::New,
+        }
+    }
+
+    pub(crate) fn copied(self) -> Self {
+        match self {
+            Origin::Continue { session_id, at, .. } => Origin::Fork { session_id, at },
+            Origin::New | Origin::Fork { .. } => self,
+        }
+    }
+
+    pub(crate) fn session(&self) -> Option<&str> {
+        match self {
+            Origin::New => None,
+            Origin::Continue { session_id, .. } | Origin::Fork { session_id, .. } => {
+                Some(session_id)
+            }
+        }
+    }
+
+    pub(crate) fn at(&self) -> Option<&str> {
+        match self {
+            Origin::New => None,
+            Origin::Continue { at, .. } | Origin::Fork { at, .. } => at.as_deref(),
         }
     }
 }
@@ -440,6 +484,10 @@ impl AnySession {
 
     pub(crate) fn users(&self) -> Option<Users> {
         each!(self, s => s.users())
+    }
+
+    pub(crate) fn life(&self) -> Option<&Arc<Life>> {
+        each!(self, s => s.life())
     }
 
     pub(crate) fn agent_calls(&self) -> Option<&Arc<Calls>> {

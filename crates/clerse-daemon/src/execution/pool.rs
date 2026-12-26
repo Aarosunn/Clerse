@@ -6,6 +6,7 @@ use crate::control::paths;
 use crate::control::permissions::{self, Asks, Decided};
 use crate::data::store::DbResult;
 use crate::drivers::event::{AgentLine, DriverEvent, Woke};
+use crate::drivers::process::Life;
 use crate::drivers::{self, AnySession, Purpose, Question, Setup, Stop, Users, process};
 use crate::errors::internal;
 use crate::execution::reply;
@@ -47,6 +48,7 @@ struct Idle {
     setup: Setup,
     pid: Option<u32>,
     users: Option<Users>,
+    life: Option<Arc<Life>>,
     busy: Busy,
     agents: Arc<AtomicBool>,
     owes_turn: Arc<AtomicBool>,
@@ -63,6 +65,12 @@ impl Idle {
             && !self.agents.load(Ordering::Relaxed)
             && !self.owes_turn.load(Ordering::Relaxed)
     }
+
+    fn end(self) {
+        if let Some(life) = &self.life {
+            life.tell_to_end();
+        }
+    }
 }
 
 type Memory = Arc<dyn Fn(&[u32]) -> HashMap<u32, u64> + Send + Sync>;
@@ -72,6 +80,7 @@ struct Rest {
     idle: Vec<Idle>,
     kept: bool,
     settling: HashMap<NodeId, bool>,
+    writers: HashMap<String, Arc<Life>>,
 }
 
 pub(crate) struct Pool {
@@ -138,6 +147,25 @@ impl Pool {
             }
             changed.await;
         }
+    }
+
+    pub(crate) fn writes(&self, session: &str, life: &Arc<Life>) {
+        let writers = &mut self.rest().writers;
+        writers.retain(|_, other| !other.has_ended());
+        writers.insert(session.to_owned(), life.clone());
+    }
+
+    /// `false`: a process that still works writes to `session`, and is not ended (ADR 0045).
+    pub(crate) async fn alone(&self, session: &str) -> bool {
+        let Some(writer) = self.rest().writers.get(session).cloned() else {
+            return true;
+        };
+        self.end_those_resting(|p| (p.life.iter()).any(|life| Arc::ptr_eq(life, &writer)));
+        let ends = writer.is_told_to_end() || writer.has_ended();
+        if ends {
+            writer.until_ended().await;
+        }
+        ends
     }
 
     async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {
@@ -222,7 +250,7 @@ impl Pool {
         }
         if budget(app) == 0 {
             let evicted = over_budget(&mut self.rest().idle, 0, &HashMap::new());
-            drop(evicted);
+            evicted.into_iter().for_each(Idle::end);
         }
         self.look.notify_one();
     }
@@ -254,14 +282,18 @@ impl Pool {
                 None => None,
             }
         };
-        drop(gone);
+        gone.into_iter().for_each(Idle::end);
     }
 
     pub(crate) fn end_resting(&self, gone: impl Fn(NodeId) -> bool) {
+        self.end_those_resting(|p| gone(p.tip));
+    }
+
+    fn end_those_resting(&self, gone: impl Fn(&Idle) -> bool) {
         let ended: Vec<Idle> = (self.rest().idle)
-            .extract_if(.., |p| gone(p.tip) && p.rests())
+            .extract_if(.., |p| gone(p) && p.rests())
             .collect();
-        drop(ended);
+        ended.into_iter().for_each(Idle::end);
     }
 
     fn remove(&self, id: u64) -> bool {
@@ -356,7 +388,7 @@ async fn keep(app: Arc<App>) {
             }
         }
         let evicted = over_budget(&mut app.live.rest().idle, budget, &used);
-        drop(evicted);
+        evicted.into_iter().for_each(Idle::end);
         {
             let mut rest = app.live.rest();
             if rest.idle.is_empty() {
@@ -432,6 +464,7 @@ pub(super) fn park_until(
             setup: whose.setup.clone(),
             pid: live.session.pid(),
             users: live.session.users(),
+            life: live.session.life().cloned(),
             busy: live.running.busy().clone(),
             agents: agents.clone(),
             owes_turn: owes_turn.clone(),

@@ -9,6 +9,7 @@ use super::translate::NO_LONGER_ASKED;
 use crate::control::permissions::Verdict;
 use crate::data::store::now_ms;
 use crate::drivers::event::{AgentLine, AskId, BackgroundLine, DriverEvent};
+use crate::drivers::process::Life;
 use crate::drivers::{Gone, NotSent, Origin, Prompt, Purpose, Question, Session, Setup, Stop};
 use crate::features::agent_tools::Given;
 use crate::features::spawned::Calls;
@@ -52,17 +53,13 @@ impl ClaudeSession {
         agent_tools: Option<Given>,
         held: Option<Held>,
     ) -> Result<Self, Gone> {
-        let (resume, resume_at) = match origin {
-            Origin::New => (None, None),
-            Origin::Fork { session_id, at } => (Some(session_id.as_str()), at.as_deref()),
-        };
         let (cli, cwd) = (&setup.cli, setup.cwd.as_path());
         let (model, effort) = (setup.model.as_deref(), setup.effort.as_deref());
         let mut cmd = match setup.purpose {
-            Purpose::Chat { mode } => command(cli, cwd, model, effort, mode, resume, resume_at),
-            Purpose::Aside => aside_command(cli, cwd, model, effort, resume, resume_at),
-            Purpose::Describe => describe_command(cli, cwd, model, resume, resume_at),
-            Purpose::Question => question_command(cli, cwd, model, effort, resume, resume_at),
+            Purpose::Chat { mode } => command(cli, cwd, model, effort, mode, origin),
+            Purpose::Aside => aside_command(cli, cwd, model, effort, origin),
+            Purpose::Describe => describe_command(cli, cwd, model, origin),
+            Purpose::Question => question_command(cli, cwd, model, effort, origin),
         };
         if !matches!(setup.purpose, Purpose::Describe | Purpose::Question) {
             cmd.env(TASK_LIST_ENV, &setup.chat_key);
@@ -353,6 +350,10 @@ impl Session for ClaudeSession {
 
     fn pid(&self) -> Option<u32> {
         self.live.pid()
+    }
+
+    fn life(&self) -> Option<&Arc<Life>> {
+        Some(self.live.life())
     }
 
     fn agent_calls(&self) -> Option<&Arc<Calls>> {

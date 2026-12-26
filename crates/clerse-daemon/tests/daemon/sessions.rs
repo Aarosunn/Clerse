@@ -95,7 +95,9 @@ async fn the_process_of_a_deleted_branch_ends_and_after_an_undo_the_next_message
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "one").await;
-    let (branch, of_branch) = c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    let draft = json!({"project_id": pid, "parent_id": a1});
+    let draft = c.call("branch.create", draft).await["id"].as_i64().unwrap();
+    let (branch, of_branch) = c.turn_with(draft, "two", json!({"model": "opus"})).await;
     c.call("node.delete", json!({"node_id": branch})).await;
     let [chats, branchs] = fake_pids(&env)[..] else {
         panic!("log:\n{}", env.log())
@@ -293,11 +295,15 @@ async fn an_idle_process_that_uses_more_than_the_budget_ends() {
 async fn without_a_budget_nothing_is_kept_and_every_turn_forks() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
+    let (pid, root) = c.setup(&env.proj()).await;
     setting(&mut c, "live_memory_mb", json!(0)).await;
     let a1 = c.turn(root, "one").await;
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    goes_on_in(&env.argv(1), &sid_of(&c.nodes(pid).await, a1));
+    c.turn(a1, "another way").await;
+    assert_eq!(spawns(&env), 3, "log:\n{}", env.log());
+    assert!(env.argv(2).contains("--fork-session"), "{}", env.argv(2));
 }
 
 fn goes_on_in(argv: &str, session: &str) {
@@ -356,6 +362,21 @@ async fn another_model_ends_the_old_process_and_goes_on_in_its_session() {
     c.turn_with(a1, "two", json!({"model": "opus"})).await;
     assert!(is_dead(old), "log:\n{}", env.log());
     goes_on_in(&env.argv(1), &sid_of(&c.nodes(pid).await, a1));
+}
+
+#[tokio::test]
+async fn after_the_last_message_was_deleted_the_next_one_gets_a_copy_without_it() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (u2, _) = c.turn_with(a1, "two", json!({})).await;
+    let session = sid_of(&c.nodes(pid).await, a1);
+    c.call("node.delete", json!({"node_id": u2})).await;
+    let a3 = c.turn(a1, "two, better").await;
+    let cut = format!("--resume {session} --resume-session-at u-{session}-1 --fork-session");
+    assert!(env.argv(1).contains(&cut), "{}", env.argv(1));
+    assert_ne!(sid_of(&c.nodes(pid).await, a3), session);
 }
 
 #[tokio::test]
@@ -500,11 +521,11 @@ async fn a_parked_process_that_died_is_replaced_by_a_fork_at_the_saved_cut() {
     .await;
     let a2 = c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
-    assert!(
-        env.argv(1).contains("--resume-session-at"),
-        "{}",
-        env.argv(1)
-    );
+    let sid = sid_of(&c.nodes(pid).await, a1);
+    goes_on_in(&env.argv(1), &sid);
+    c.turn(a1, "another way").await;
+    let cut = format!("--resume {sid} --resume-session-at u-{sid}-1 --fork-session");
+    assert!(env.argv(2).contains(&cut), "{}", env.argv(2));
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
     assert_eq!(n.status, NodeStatus::Done, "{n:?}");
 }

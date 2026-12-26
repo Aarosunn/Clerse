@@ -1,9 +1,11 @@
 pub(crate) mod guard;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
 
@@ -48,6 +50,35 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
         if SCRUBBED_ENV_PREFIXES.iter().any(|p| name.starts_with(p)) {
             cmd.env_remove(&k);
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Life {
+    told_to_end: AtomicBool,
+    ended: watch::Sender<bool>,
+}
+
+impl Life {
+    pub(crate) fn tell_to_end(&self) {
+        self.told_to_end.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_told_to_end(&self) -> bool {
+        self.told_to_end.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn end(&self) {
+        self.ended.send_replace(true);
+    }
+
+    pub(crate) fn has_ended(&self) -> bool {
+        *self.ended.borrow()
+    }
+
+    pub(crate) async fn until_ended(&self) {
+        let mut ended = self.ended.subscribe();
+        (ended.wait_for(|ended| *ended).await).expect("its sender is in `self`");
     }
 }
 

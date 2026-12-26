@@ -29,11 +29,13 @@ impl CodexSession {
         let ephemeral = !matches!(setup.purpose, Purpose::Chat { .. });
         let open = match origin {
             Origin::New => Open::New { ephemeral },
-            Origin::Fork { session_id, at } => Open::Fork {
-                thread_id: session_id.clone(),
-                last_turn_id: at.clone(),
-                ephemeral,
-            },
+            Origin::Continue { session_id, at, .. } | Origin::Fork { session_id, at } => {
+                Open::Fork {
+                    thread_id: session_id.clone(),
+                    last_turn_id: at.clone(),
+                    ephemeral,
+                }
+            }
         };
         let agent_tools = (!ephemeral)
             .then(|| agent_tools::give(app, setup))
@@ -71,7 +73,7 @@ impl CodexSession {
         let cli = &setup.cli;
         let failed = |e: Error| NotOpen::Failed(not_open(app, cli, &e));
         let _user = connection.users.clone();
-        if let Origin::Fork { at: None, .. } = origin {
+        if origin.session().is_some() && origin.at().is_none() {
             let why = "it is not known where in the Codex conversation this chat goes on";
             return Err(NotOpen::SessionGone(why.into()));
         }

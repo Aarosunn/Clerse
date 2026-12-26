@@ -620,14 +620,55 @@ async fn within(limit: Duration, is: impl Fn() -> bool) -> bool {
     tokio::time::timeout(limit, until).await.is_ok()
 }
 
-#[tokio::test]
-async fn a_new_process_waits_until_the_old_one_of_its_session_has_ended() {
+fn cli_that_notes_its_start(dir: &std::path::Path) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
-    let (dir, app, mut turn) = new_turn();
-    let (bin, started) = (dir.path().join("claude.sh"), dir.path().join("started"));
+    let (bin, started) = (dir.join("claude.sh"), dir.join("started"));
     let script = format!("#!/bin/sh\necho \"$@\" > '{}'\n", started.display());
     std::fs::write(&bin, script).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (bin, started)
+}
+
+#[tokio::test]
+async fn a_message_gets_a_copy_when_a_branch_went_on_in_its_session_after_it_was_planned() {
+    for branch_was_faster in [false, true] {
+        let (dir, app, mut turn) = new_turn();
+        let started;
+        (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+        let answer = |after| {
+            let add = |parent, role| {
+                let (done, content) = (NodeStatus::Done, NodeContent::default());
+                (app.store
+                    .insert_node(turn.project_id, parent, role, done, content))
+                .unwrap()
+            };
+            let message = add(after, Role::User);
+            let mut reply = add(Some(message.id), Role::Assistant);
+            reply.claude_session_id = Some("s".into());
+            app.store.save_node(&reply).unwrap();
+            reply.id
+        };
+        let after = answer(None);
+        if branch_was_faster {
+            answer(Some(after));
+        }
+        let planned = Origin::Continue {
+            session_id: "s".into(),
+            at: Some("u".into()),
+            after,
+        };
+        turn.run_once(None, &planned, &prompt()).await;
+        let argv = std::fs::read_to_string(started).unwrap();
+        assert!(argv.contains("--resume s"), "{argv}");
+        let cut = argv.contains("--resume-session-at u --fork-session");
+        assert_eq!(cut, branch_was_faster, "{argv}");
+    }
+}
+
+#[tokio::test]
+async fn a_new_process_waits_until_the_old_one_of_its_session_has_ended() {
+    let (dir, app, mut turn) = new_turn();
+    let (bin, started) = cli_that_notes_its_start(dir.path());
     let bin = bin.to_str().unwrap().into();
     (app.store.set_setting("global", "claude_bin", &bin)).unwrap();
 
