@@ -256,6 +256,21 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_moves_to_another_reply_is_heard_there_only() {
+        let mut m = two_chats();
+        let before = agent_of("a", 5, 6, 60);
+        let after = clerse_protocol::Agent {
+            chat_id: 1,
+            parent_node_id: 2,
+            ..before.clone()
+        };
+        comes(&mut m, MIN, Event::AgentUpdated { agent: before });
+        assert_eq!((m.heard_at(2), m.heard_at(6)), (Some(0), Some(MIN)));
+        comes(&mut m, 4 * MIN, Event::AgentUpdated { agent: after });
+        assert_eq!((m.heard_at(2), m.heard_at(6)), (Some(4 * MIN), Some(MIN)));
+    }
+
+    #[test]
     fn an_agents_own_reply_is_silent_on_its_own() {
         let mut m = running();
         let agent = |id: &str, node, above: Option<i64>| clerse_protocol::Agent {
