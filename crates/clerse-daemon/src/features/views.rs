@@ -162,9 +162,8 @@ pub(crate) fn create(
         .store
         .insert_view(project_id, node_id, linked_id, state, item)
         .map_err(internal)?;
-    let times = written.entry(v.id).or_default();
-    *times += 1;
-    seen.insert(v.id, *times);
+    written.insert(v.id, 0);
+    seen.insert(v.id, 0);
     app.emit(project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
 }
@@ -194,7 +193,9 @@ pub(crate) fn update(
         return Err(bad_request("give place or tile, not both"));
     }
     let mut written = app.view_changes();
-    let times = written.get(&id).copied().unwrap_or(0);
+    let times = written.get(&id).copied();
+    let as_it_was_made = times == Some(0);
+    let times = times.unwrap_or(0);
     let item_changed = patch.item.is_some();
     let mut v = app
         .store
@@ -203,7 +204,7 @@ pub(crate) fn update(
         .ok_or_else(|| not_found(format!("no view {id}")))?;
     let is_stale = match seen.get(&id) {
         Some(read) => *read != times,
-        None => v.item.kind == ViewKind::Figure,
+        None => v.item.kind == ViewKind::Figure && !as_it_was_made,
     };
     if item_changed && is_stale {
         return Err(RpcError::new(
@@ -365,8 +366,12 @@ pub(crate) fn linked_context(
         if last.is_none() && is_as_written(app, &v, chain)? {
             continue;
         }
+        let same = |sent: &AttachmentInput, now: &AttachmentInput| match v.item.kind {
+            ViewKind::Figure => sent.data == now.data,
+            _ => sent == now,
+        };
         if let Some(a) = render(app, &v, chain, recv_window)?
-            && last != Some(&a)
+            && !last.is_some_and(|sent| same(sent, &a))
         {
             out.push((v.id, a));
         }

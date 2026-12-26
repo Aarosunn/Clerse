@@ -1243,6 +1243,15 @@ fn a_linked_figure_counts_once_its_text_is_no_more_what_the_reply_says() {
     v.item.text = Some("abcdefghi".into());
     m.apply(Event::ViewUpdated { view: v });
     assert_eq!(meter(&m, 1, 2), 15);
+    m.nodes[0].content.attachments = vec![AttachmentRef {
+        id: 1,
+        kind: clerse_protocol::AttachmentKind::Note,
+        name: "The figure".into(),
+        media_type: None,
+        size: 9,
+        view_id: Some(5),
+    }];
+    assert_eq!(meter(&m, 1, 2), 0, "a side question brought it");
 }
 
 #[test]
