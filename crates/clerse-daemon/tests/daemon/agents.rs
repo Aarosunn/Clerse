@@ -77,6 +77,7 @@ fn finished() -> Vec<String> {
 
 pub(crate) async fn told_of_agents(c: &mut Client) -> BTreeMap<i64, BTreeSet<String>> {
     let (mut agent_of, mut told) = (BTreeMap::new(), BTreeMap::<_, BTreeSet<_>>::new());
+    let mut ended = false;
     loop {
         let line = tokio::time::timeout(Duration::from_secs(30), c.lines.next_line()).await;
         let line = line.expect("an event in time").unwrap().unwrap();
@@ -95,9 +96,10 @@ pub(crate) async fn told_of_agents(c: &mut Client) -> BTreeMap<i64, BTreeSet<Str
         if let Some(agent) = agent {
             told.entry(agent).or_default().insert(kind.to_owned());
         }
-        if kind == "result" {
+        if ended && kind == "node_updated" {
             return told;
         }
+        ended |= kind == "result";
     }
 }
 
