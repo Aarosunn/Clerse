@@ -337,7 +337,7 @@ fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
 
 fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state: ItemState) {
     let id = l.projects.len() as i64 + 1;
-    let first = l.nodes.elsewhere.values().map(Vec::len).sum::<usize>() as i64 + 1;
+    let first = l.nodes.snapshots.values().map(Vec::len).sum::<usize>() as i64 + 1;
     l.projects.to_mut().push(Project {
         id,
         path: format!("/home/me/Dev/{name}"),
@@ -353,7 +353,7 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
             chat_node(first + k, id, &text, at - k * MIN)
         })
         .collect();
-    l.nodes.elsewhere.to_mut().insert(id, nodes);
+    l.nodes.snapshots.to_mut().insert(id, nodes);
 }
 
 fn list_data() -> Live<'static> {
@@ -380,7 +380,7 @@ fn list_data() -> Live<'static> {
         }
     }
     for p in [2, 3] {
-        let ns = l.nodes.elsewhere.to_mut().get_mut(&p).unwrap();
+        let ns = l.nodes.snapshots.to_mut().get_mut(&p).unwrap();
         let newest = ns[0].clone();
         ns.push(Node {
             id: 1000 + p,
@@ -873,7 +873,7 @@ fn waiting_data() -> Live<'static> {
         let mut node = chat_node(node_id, project_id, chat, NOW - 40 * 24 * HOUR);
         node.content.title = Some(chat.into());
         l.nodes
-            .elsewhere
+            .snapshots
             .to_mut()
             .entry(project_id)
             .or_default()

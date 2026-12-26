@@ -91,7 +91,7 @@ fn live(ps: Vec<(Project, Vec<Node>)>) -> Live<'static> {
         for n in &mut ns {
             n.project_id = p.id;
         }
-        l.nodes.elsewhere.to_mut().insert(p.id, ns);
+        l.nodes.snapshots.to_mut().insert(p.id, ns);
         l.projects.to_mut().push(p);
     }
     l

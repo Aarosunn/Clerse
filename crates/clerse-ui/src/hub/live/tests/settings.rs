@@ -601,7 +601,7 @@ fn the_daemon_page_lists_every_running_shell_also_of_a_branch_that_is_gone() {
     use clerse_protocol::{Shell, ShellStatus};
     let mut l = three();
     let project = l.projects[0].clone();
-    let chat = l.nodes.elsewhere[&project.id][0].clone();
+    let chat = l.nodes.snapshots[&project.id][0].clone();
     let of = |id, parent_node_id, chat_id| Shell {
         project_id: project.id,
         chat_id,

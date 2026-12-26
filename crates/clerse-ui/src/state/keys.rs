@@ -12,6 +12,39 @@ fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<St
 pub(super) const NOT_THAT_CHAT: &str =
     "nothing answered: that chat waits for nothing, this one waits longest";
 
+macro_rules! view_beside_menu {
+    ($model:ident, $connected:expr, $now_ms:expr) => {
+        menu_live::Live {
+            projects: (&$model.projects).into(),
+            collections: (&$model.collections).into(),
+            nodes: menu_live::Nodes {
+                on_canvas: $model.project.map(|p| (p, (&$model.nodes).into())),
+                snapshots: Cow::Borrowed(&$model.menu_nodes),
+            },
+            pending: (&$model.permissions).into(),
+            folder_waits: (&$model.folder_waits).into(),
+            timeout_secs: $model.timeout_secs,
+            connected: $connected,
+            unreachable: $model.unreachable.as_ref().map(Cow::Borrowed),
+            now_ms: $now_ms,
+            home: $model.home.as_deref().map(Cow::Borrowed),
+            tz: $model.tz.clone(),
+            activity: Cow::Borrowed(&$model.activity),
+            socket: (&$model.daemon_paths.0).into(),
+            data_dir: (&$model.daemon_paths.1).into(),
+            allow_rules: (&$model.allow_rules).into(),
+            folders: (&$model.folders).into(),
+            questions_wait: $model.questions_wait,
+            on_timeout: $model.on_timeout.as_deref().map(Cow::Borrowed),
+            accounts: (&$model.accounts).into(),
+            usage: (&$model.usage).into(),
+            agents: Cow::Borrowed(&$model.menu_agents),
+            cost_report: $model.cost_report.as_ref().map(Cow::Borrowed),
+            shells: (&$model.running_shells).into(),
+        }
+    };
+}
+
 impl Model {
     pub fn key(&mut self, key: &str) -> Vec<Call> {
         if self.help {
@@ -118,44 +151,16 @@ impl Model {
     }
 
     pub fn menu_live(&self, now_ms: i64) -> menu_live::Live<'_> {
-        menu_live::Live {
-            projects: (&self.projects).into(),
-            collections: (&self.collections).into(),
-            nodes: menu_live::Nodes {
-                on_canvas: self.project.map(|p| (p, (&self.nodes).into())),
-                elsewhere: Cow::Borrowed(&self.menu_nodes),
-            },
-            pending: (&self.permissions).into(),
-            folder_waits: (&self.folder_waits).into(),
-            timeout_secs: self.timeout_secs,
-            connected: !self.is_away(),
-            unreachable: self.unreachable.as_ref().map(Cow::Borrowed),
-            now_ms,
-            home: self.home.as_deref().map(Cow::Borrowed),
-            tz: self.tz.clone(),
-            activity: Cow::Borrowed(&self.activity),
-            socket: (&self.daemon_paths.0).into(),
-            data_dir: (&self.daemon_paths.1).into(),
-            allow_rules: (&self.allow_rules).into(),
-            folders: (&self.folders).into(),
-            questions_wait: self.questions_wait,
-            on_timeout: self.on_timeout.as_deref().map(Cow::Borrowed),
-            accounts: (&self.accounts).into(),
-            usage: (&self.usage).into(),
-            agents: Cow::Borrowed(&self.menu_agents),
-            cost_report: self.cost_report.as_ref().map(Cow::Borrowed),
-            shells: (&self.running_shells).into(),
-        }
+        view_beside_menu!(self, !self.is_away(), now_ms)
     }
 
     pub fn with_menu<T>(
         &mut self,
         change: impl FnOnce(&mut MenuState, &menu_live::Live) -> T,
     ) -> T {
-        let mut menu = std::mem::take(&mut self.menu);
-        let out = change(&mut menu, &self.menu_live(0));
-        self.menu = menu;
-        out
+        let connected = !self.is_away();
+        let live = view_beside_menu!(self, connected, 0);
+        change(&mut self.menu, &live)
     }
 
     pub fn shows_usage(&self) -> bool {

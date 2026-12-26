@@ -14,7 +14,7 @@ pub fn load(name: &str) -> Option<MenuScene> {
 }
 
 pub(crate) fn open_canvas(l: &mut Live, project: ProjectId) {
-    let nodes = (l.nodes.elsewhere.to_mut())
+    let nodes = (l.nodes.snapshots.to_mut())
         .remove(&project)
         .expect("a canvas to open");
     l.nodes.on_canvas = Some((project, nodes.into()));
