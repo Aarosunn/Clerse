@@ -14,7 +14,10 @@ pub fn query(text: &str, caret: usize) -> Option<(usize, &str)> {
 }
 
 pub fn matched(path: &str, q: &str) -> Range<usize> {
-    match path.to_ascii_lowercase().rfind(&q.to_ascii_lowercase()) {
+    let (path, q) = (path.to_ascii_lowercase(), q.to_ascii_lowercase());
+    let name = path.rfind('/').map_or(0, |i| i + 1);
+    let in_name = path[name..].find(&q).map(|i| name + i);
+    match in_name.or_else(|| path.rfind(&q)) {
         Some(at) if !q.is_empty() => at..at + q.len(),
         _ => 0..0,
     }
