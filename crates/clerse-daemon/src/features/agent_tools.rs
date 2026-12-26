@@ -1,11 +1,11 @@
-//! The two tools the daemon gives the CLI of a chat (ADR 0031), as an MCP server: JSON-RPC, one
-//! message per line. Who may say it is `communication/agent_socket.rs`.
+//! The tools the daemon gives the CLI of a chat, as an MCP server (ADR 0031, ADR 0040).
 
 use crate::App;
 use crate::communication::agent_socket::{KEY_ENV, Key, RELAY_ARG, SOCKET_ENV, Server};
 use crate::drivers::{self, Purpose, Setup};
 use crate::execution::start::{AGENT_MODE, MAX_AGENTS, max_agents};
 use crate::features::accounts;
+use crate::features::actions::Action;
 use crate::features::spawned::{self, Calls};
 use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
 use serde_json::{Value, json};
@@ -97,7 +97,7 @@ fn hello(params: &Value) -> Value {
 
 async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)> {
     let name = params["name"].as_str().unwrap_or_default();
-    if ![SPAWN, RESULT].contains(&name) {
+    if Action::of(name).is_none() {
         return Err((BAD_PARAMS, format!("no tool {name:?}")));
     }
     let text = |text: String| json!([{"type": "text", "text": text}]);
@@ -158,6 +158,9 @@ pub(crate) struct Offer {
 
 impl Tools for Offer {
     fn list(&self) -> Value {
+        if Action::Start.check(&self.app).is_err() {
+            return json!([result_tool()]);
+        }
         let accounts = accounts::list(&self.app).unwrap_or_else(|e| {
             eprintln!(
                 "clerse-daemon: no accounts for the agent tools: {}",
@@ -174,7 +177,10 @@ impl Tools for Offer {
             Caller::Chat(calls) => calls,
         };
         match tool {
-            SPAWN => spawned::start(&self.app, calls, input).await,
+            SPAWN => {
+                Action::Start.check(&self.app)?;
+                spawned::start(&self.app, calls, input).await
+            }
             _ => spawned::wait(&self.app, calls, input).await,
         }
     }
@@ -194,11 +200,6 @@ fn list_for(accounts: &[Account]) -> Value {
             .map(account_line)
             .collect::<Vec<_>>()
             .join("\n")
-    );
-    let result = format!(
-        "Waits until one of the agents you started with {SPAWN} has ended, or until wait_secs are \
-         over, and says how each stands: its answer if it is done, what it does if it still runs. \
-         Call it again for those that still run."
     );
     json!([
         {
@@ -233,26 +234,35 @@ fn list_for(accounts: &[Account]) -> Value {
                 "additionalProperties": false,
             },
         },
-        {
-            "name": RESULT,
-            "description": result,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "agents": {
-                        "type": "array", "items": {"type": "integer"},
-                        "description": format!("The numbers {SPAWN} gave. Left out: all whose \
-                                                answer you do not have yet."),
-                    },
-                    "wait_secs": {
-                        "type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECS,
-                        "description": format!("Left out: {MAX_WAIT_SECS}. 0: only look."),
-                    },
-                },
-                "additionalProperties": false,
-            },
-        },
+        result_tool(),
     ])
+}
+
+fn result_tool() -> Value {
+    let result = format!(
+        "Waits until one of the agents you started with {SPAWN} has ended, or until wait_secs are \
+         over, and says how each stands: its answer if it is done, what it does if it still runs. \
+         Call it again for those that still run."
+    );
+    json!({
+        "name": RESULT,
+        "description": result,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agents": {
+                    "type": "array", "items": {"type": "integer"},
+                    "description": format!("The numbers {SPAWN} gave. Left out: all whose \
+                                            answer you do not have yet."),
+                },
+                "wait_secs": {
+                    "type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECS,
+                    "description": format!("Left out: {MAX_WAIT_SECS}. 0: only look."),
+                },
+            },
+            "additionalProperties": false,
+        },
+    })
 }
 
 fn can_run_agents(a: &Account) -> bool {

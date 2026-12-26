@@ -1,9 +1,9 @@
 use crate::in_time::{InOrder, LockOrder, in_order};
-use clerse_protocol::{AsideId, NodeId};
+use clerse_protocol::{AsideId, NodeId, ViewId};
 use rusqlite::config::DbConfig::{SQLITE_DBCONFIG_ENABLE_QPSG, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE};
 use rusqlite::{Connection, OpenFlags, Row};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -14,11 +14,13 @@ mod asides;
 mod attachments;
 mod attempts;
 mod backup;
+mod canvas_chats;
 mod clear;
 mod collections;
 mod cost;
 mod events;
 mod live;
+mod messages;
 mod nodes;
 mod outputs;
 mod path;
@@ -35,11 +37,13 @@ mod shells;
 mod views;
 pub(crate) use accounts::{AccountRow, ModelList, ModelsSaid};
 use asides::save_aside_on;
+pub(crate) use asides::without_words;
 pub(crate) use attachments::NewAttachment;
 pub(crate) use attempts::{Along, NewBranch};
 pub(crate) use clear::ReplacedSession;
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
+pub(crate) use messages::{NewMessage, Taken};
 use nodes::{NODE_SELECT, account_of, insert_node_on, is_hidden_db, node_from_row, save_node_on};
 pub(crate) use nodes::{cancel_pending, end_thinking};
 pub(crate) use path::Step;
@@ -64,6 +68,8 @@ pub(crate) struct Store {
     live_text: Mutex<HashMap<NodeId, LiveText>>,
     coming: Mutex<Coming>,
     live_asides: Mutex<HashMap<AsideId, String>>,
+    wiped_asides: Mutex<HashSet<AsideId>>,
+    view_changes: Mutex<HashMap<ViewId, u64>>,
     late: Mutex<Late>,
     text_waits: Notify,
     to_disk: Notify,
@@ -129,6 +135,8 @@ impl Store {
             live_text: Mutex::default(),
             coming: Mutex::default(),
             live_asides: Mutex::default(),
+            wiped_asides: Mutex::default(),
+            view_changes: Mutex::default(),
             late: Mutex::default(),
             text_waits: Notify::default(),
             to_disk: Notify::default(),
@@ -158,6 +166,18 @@ impl Store {
 
     fn db(&self) -> InOrder<MutexGuard<'_, Connection>> {
         in_order(LockOrder::Store, || crate::in_time::lock(&self.conn))
+    }
+
+    pub(crate) fn view_changes(&self) -> InOrder<MutexGuard<'_, HashMap<ViewId, u64>>> {
+        in_order(LockOrder::Views, || {
+            crate::in_time::lock(&self.view_changes)
+        })
+    }
+
+    pub(crate) fn wiped_asides(&self) -> InOrder<MutexGuard<'_, HashSet<AsideId>>> {
+        in_order(LockOrder::Asides, || {
+            crate::in_time::lock(&self.wiped_asides)
+        })
     }
 
     fn snapshot(&self) -> DbResult<Snapshot> {

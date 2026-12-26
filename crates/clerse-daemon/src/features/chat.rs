@@ -111,6 +111,7 @@ pub(crate) fn update_chat(
         .ok_or_else(|| not_found("node", node_id))??;
     if changed {
         app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+        app.inbox_changed.notify_waiters();
     }
     if node.content.state == ItemState::Archived {
         end_put_away(app);
@@ -297,6 +298,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     }
     views::announce_calls(app, node.project_id, &under);
     saved_prompts::announce_restored(app, node.project_id, &under);
+    app.inbox_changed.notify_waiters();
     Ok(back)
 }
 

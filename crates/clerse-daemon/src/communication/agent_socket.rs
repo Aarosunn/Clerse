@@ -6,7 +6,7 @@ use super::socket::{Line, listen, read_line};
 use crate::App;
 use crate::features::agent_tools::{Caller, Offer, answer};
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -79,9 +79,7 @@ pub(crate) struct Key {
 
 impl Keys {
     pub(crate) fn make(self: &Arc<Self>, caller: Caller) -> io::Result<Key> {
-        let mut bytes = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let secret = super::door::secret()?;
         let (_alive, alive) = watch::channel(());
         let entry = Entry {
             caller: Arc::new(caller),
@@ -153,7 +151,7 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
     let mut rd = BufReader::new(rd);
     let mut buf = Vec::new();
     let first = tokio::time::timeout(KEY_WAIT, read_line(&mut rd, &mut buf, MAX_KEY)).await;
-    let Ok(Line::Got(secret)) = first else {
+    let Ok(Line::Got(secret, _)) = first else {
         return;
     };
     let Some(mut peer) = app.agent_keys.connect(&secret) else {
@@ -174,7 +172,7 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
             _ = peer.over() => return,
             Some(said) = calls.join_next() => said.ok().flatten(),
             line = read_line(&mut rd, &mut buf, MAX_LINE), if calls.len() < MAX_CALLS => match line {
-                Line::Got(line) => {
+                Line::Got(line, _) => {
                     let tools = tools.clone();
                     calls.spawn(async move { answer(&line, &*tools).await });
                     None

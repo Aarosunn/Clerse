@@ -1,0 +1,165 @@
+use crate::App;
+use crate::data::store::{NewMessage, Taken};
+use crate::errors::{bad_request, internal, not_found};
+use crate::execution::start::{check_model, check_prompt, not_hidden};
+use crate::features::agents::refuse_agents_chat;
+use crate::features::attachments::checked;
+use crate::features::mode;
+use clerse_protocol::{
+    AttachmentInput, ChatInbox, ChatMessage, Event, MessageId, Node, NodeId, NodeStatus, Pause,
+    RpcError, TurnOptions, Writer, WrittenBy,
+};
+
+pub(crate) const MOST_IN_ROW: u64 = 100;
+const IN_ROW: u32 = 10;
+
+pub(crate) fn most_in_row(app: &App) -> Result<u32, RpcError> {
+    let set: Option<u32> = (app.store.global("agent_messages_in_row")).map_err(internal)?;
+    Ok(set.unwrap_or(IN_ROW).max(1))
+}
+
+pub(crate) fn get(app: &App, node: NodeId) -> Result<ChatInbox, RpcError> {
+    let head = window(app, node)?.id;
+    app.store.chat_inbox(head).map_err(internal)
+}
+
+pub(crate) fn waiting(app: &App) -> Result<Vec<ChatInbox>, RpcError> {
+    let heads = app.store.windows_with_messages().map_err(internal)?;
+    (heads.into_iter())
+        .map(|head| app.store.chat_inbox(head).map_err(internal))
+        .collect()
+}
+
+pub(crate) fn sent(app: &App, node: NodeId) -> Result<Vec<ChatMessage>, RpcError> {
+    let head = window(app, node)?.id;
+    app.store.sent_messages(head).map_err(internal)
+}
+
+pub(crate) fn post(
+    app: &App,
+    node: NodeId,
+    text: &str,
+    options: &TurnOptions,
+    attachments: Vec<AttachmentInput>,
+) -> Result<ChatMessage, RpcError> {
+    check_prompt(text)?;
+    if let Some(model) = &options.model {
+        check_model(model)?;
+    }
+    let attach = checked(attachments)?;
+    let _order = app.clear_changes();
+    let head = window(app, node)?.id;
+    let by = WrittenBy {
+        writer: Writer::Owner,
+        chat: None,
+        reply: None,
+    };
+    let new = NewMessage {
+        head,
+        by,
+        text,
+        goes_along: false,
+        options,
+        attach: &attach,
+    };
+    let id = app.store.add_message(&new).map_err(internal)?;
+    open(app, head)?;
+    announce(app, head)?;
+    app.inbox_changed.notify_waiters();
+    message(app, id)
+}
+
+pub(crate) fn delete(app: &App, id: MessageId) -> Result<(), RpcError> {
+    let _order = app.clear_changes();
+    let head = message(app, id)?.node_id;
+    if !app.store.remove_message(id).map_err(internal)? {
+        return Err(bad_request("that message does not wait any more"));
+    }
+    app.inbox_changed.notify_waiters();
+    announce(app, head)?;
+    Ok(())
+}
+
+pub(crate) fn go_on(app: &App, node: NodeId) -> Result<ChatInbox, RpcError> {
+    let _order = app.clear_changes();
+    let head = window(app, node)?.id;
+    open(app, head)?;
+    app.inbox_changed.notify_waiters();
+    announce(app, head)
+}
+
+pub(crate) fn receive(app: &App, node: NodeId, on: bool) -> Result<ChatInbox, RpcError> {
+    let _order = app.clear_changes();
+    let head = window(app, node)?.id;
+    (app.store.set_inbox_receives(head, on)).map_err(internal)?;
+    announce(app, head)
+}
+
+pub(crate) fn pause(
+    app: &App,
+    head: NodeId,
+    pause: Pause,
+    why: Option<&str>,
+) -> Result<(), RpcError> {
+    app.store.pause_inbox(head, pause, why).map_err(internal)?;
+    announce(app, head)?;
+    Ok(())
+}
+
+pub(crate) fn owner_spoke(app: &App, head: NodeId) {
+    let told = app.store.open_inbox(head, None).map_err(internal);
+    let told = told.and_then(|changed| match changed {
+        true => announce(app, head).map(drop),
+        false => Ok(()),
+    });
+    if let Err(e) = told {
+        eprintln!(
+            "clerse-daemon: the inbox of chat {head} stays paused: {}",
+            e.message
+        );
+    }
+}
+
+fn open(app: &App, head: NodeId) -> Result<(), RpcError> {
+    let last = last_reply(app, head)?;
+    let ended = last.filter(|n| n.status != NodeStatus::Streaming);
+    (app.store.open_inbox(head, ended.map(|n| n.id))).map_err(internal)?;
+    Ok(())
+}
+
+pub(crate) fn last_reply(app: &App, head: NodeId) -> Result<Option<Node>, RpcError> {
+    let Some(tip) = app.store.line_tip(head).map_err(internal)? else {
+        return Ok(None);
+    };
+    app.store.get_node(tip).map_err(internal)
+}
+
+pub(crate) fn announce(app: &App, head: NodeId) -> Result<ChatInbox, RpcError> {
+    let inbox = app.store.chat_inbox(head).map_err(internal)?;
+    app.emit_to_all(Event::ChatInboxUpdated {
+        inbox: inbox.clone(),
+    });
+    Ok(inbox)
+}
+
+fn message(app: &App, id: MessageId) -> Result<ChatMessage, RpcError> {
+    let found = app.store.message(id).map_err(internal)?;
+    let (message, _) = found.ok_or_else(|| not_found(format!("no message {id}")))?;
+    not_hidden(app, message.node_id)?;
+    Ok(message)
+}
+
+fn window(app: &App, id: NodeId) -> Result<Node, RpcError> {
+    let no_chat = || not_found(format!("no chat {id}"));
+    let node = app.store.get_node(id).map_err(internal)?;
+    refuse_agents_chat(&node.ok_or_else(no_chat)?)?;
+    not_hidden(app, id)?;
+    let head = mode::window_head(&app.store, id)?;
+    (app.store.get_node(head).map_err(internal)?).ok_or_else(no_chat)
+}
+
+pub(crate) fn all_wait(app: &App, taken: &Taken) -> Result<bool, RpcError> {
+    let waiting = app.store.chat_inbox(taken.head).map_err(internal)?.waiting;
+    let waits = |id: &MessageId| waiting.iter().any(|m| m.id == *id);
+    Ok(waits(&taken.id) && taken.along.iter().all(waits))
+}

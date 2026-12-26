@@ -24,6 +24,7 @@ pub(crate) fn update_project(
         .map_err(collections::refused)?;
     if changed {
         app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
+        app.inbox_changed.notify_waiters();
     }
     if p.state == ItemState::Archived {
         super::chat::end_put_away(app);
@@ -128,6 +129,7 @@ pub(crate) fn update_projects(
     for (p, changed) in &done {
         if *changed {
             app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
+            app.inbox_changed.notify_waiters();
         }
     }
     if done.iter().any(|(p, _)| p.state == ItemState::Archived) {

@@ -131,6 +131,7 @@ fn aside(id: i64) -> Aside {
         created_at: 0,
         account_id: 1,
         branch_node_id: None,
+        view_id: None,
     }
 }
 
@@ -160,6 +161,7 @@ fn a_view(id: i64, node: NodeId) -> clerse_protocol::View {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
         place: None,
         calls: vec![],
@@ -641,7 +643,7 @@ fn b_opens_the_btw_panel_whose_box_asks_and_esc_hides_it(cx: &mut TestAppContext
     cx.simulate_keystrokes("enter");
     let calls = sent(&wb, cx);
     assert!(
-        matches!(&calls[..], [Call::AsideAsk { node_id: 2, prompt }] if prompt == "what is two plus two"),
+        matches!(&calls[..], [Call::AsideAsk { node_id: 2, prompt, view_id: None }] if prompt == "what is two plus two"),
         "{calls:?}"
     );
     let composer = wb.read_with(cx, |t, _| t.input.clone());

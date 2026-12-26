@@ -33,7 +33,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{Notify, broadcast};
+use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::task::JoinSet;
 
 pub use communication::agent_socket::{RELAY_ARG, relay as relay_agent_tools};
@@ -67,7 +67,6 @@ pub(crate) struct App {
     pub perms: control::permissions::Permissions,
     pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
     workspace_changes: Mutex<()>,
-    view_changes: Mutex<std::collections::HashMap<clerse_protocol::ViewId, u64>>,
     account_changes: Mutex<()>,
     commands_changes: Mutex<()>,
     mode_changes: Mutex<()>,
@@ -77,6 +76,7 @@ pub(crate) struct App {
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
+    pub(crate) inbox_changed: Notify,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) stop: Notify,
@@ -94,6 +94,8 @@ pub(crate) struct App {
     pub(crate) contexts_asked: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) agent_server: Option<communication::agent_socket::Server>,
     pub(crate) agent_keys: Arc<communication::agent_socket::Keys>,
+    pub(crate) window_key: Option<String>,
+    pub(crate) at_the_door: Mutex<std::collections::VecDeque<oneshot::Sender<()>>>,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
     pub(crate) find_agy: FindBin,
@@ -257,7 +259,7 @@ impl App {
         &self,
     ) -> InOrder<std::sync::MutexGuard<'_, std::collections::HashMap<clerse_protocol::ViewId, u64>>>
     {
-        in_time::in_order(LockOrder::Views, || in_time::lock(&self.view_changes))
+        self.store.view_changes()
     }
 
     pub(crate) fn account_changes(&self) -> InOrder<std::sync::MutexGuard<'_, ()>> {
@@ -547,7 +549,6 @@ impl App {
             perms: control::permissions::Permissions::default(),
             events: broadcast::channel(EVENTS_KEPT).0,
             workspace_changes: Mutex::new(()),
-            view_changes: Default::default(),
             account_changes: Mutex::new(()),
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
@@ -557,6 +558,7 @@ impl App {
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
             turn_ended: Notify::new(),
+            inbox_changed: Notify::new(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
@@ -574,6 +576,8 @@ impl App {
             contexts_asked: Default::default(),
             agent_server: None,
             agent_keys: Default::default(),
+            window_key: None,
+            at_the_door: Default::default(),
             claude_bin: PathBuf::new(),
             codex_bin: None,
             find_agy: Arc::new(|| None),
@@ -597,7 +601,7 @@ impl App {
 pub struct Handle {
     app: Arc<App>,
     accept: Vec<tokio::task::JoinHandle<()>>,
-    sockets: Vec<PathBuf>,
+    files: Vec<PathBuf>,
     _lock: std::fs::File,
 }
 
@@ -622,8 +626,8 @@ impl Handle {
         if let Err(e) = self.app.store.flush_live_text() {
             eprintln!("clerse-daemon: could not save streamed text: {e}");
         }
-        for socket in &self.sockets {
-            let _ = std::fs::remove_file(socket);
+        for file in &self.files {
+            let _ = std::fs::remove_file(file);
         }
     }
 }
@@ -644,6 +648,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
     create_private_dir(&data_dir, 0o700)?;
     let data_lock = lock::claim_data(&config.db_path, &config.socket).await?;
+    let (key_file, window_key) = communication::door::make_key(&config.socket)?;
     let store = open_store(&config)?;
     let agents = config.agent_tools.and_then(|program| {
         communication::agent_socket::open(&program, &config.socket)
@@ -656,6 +661,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         _data_lock: Some(data_lock),
         program: program::Program::this(),
         agent_server,
+        window_key: Some(window_key),
         claude_bin: config.claude_bin,
         codex_bin: config.codex_bin,
         find_agy: config.find_agy,
@@ -668,19 +674,20 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));
+    app.spawn(execution::inbox::run(app.clone()));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
     features::accounts::tell_news(&app);
     use communication::{agent_socket, socket};
-    let mut sockets = vec![config.socket];
+    let mut files = vec![config.socket, key_file];
     let mut accept = vec![tokio::spawn(socket::accept_loop(
         app.clone(),
         listener,
         socket::serve,
     ))];
     if let (Some(server), Some(listener)) = (&app.agent_server, agent_listener) {
-        sockets.push(server.socket.clone().into());
+        files.push(server.socket.clone().into());
         let serve = agent_socket::serve;
         accept.push(tokio::spawn(socket::accept_loop(
             app.clone(),
@@ -691,7 +698,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     Ok(Handle {
         app,
         accept,
-        sockets,
+        files,
         _lock: lock,
     })
 }
@@ -733,6 +740,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
+    store.pause_waiting_inboxes().map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
@@ -773,7 +781,8 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 9] = [
+const STORED_ELSEWHERE: [(&str, &str); 10] = [
+    ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
