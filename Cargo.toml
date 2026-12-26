@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
+members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui", "dev/math", "dev/math/engine"]
 resolver = "3"
 # Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
 exclude = ["crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/taffy"]
@@ -54,6 +54,8 @@ debug = false
 
 # Pure layout code whose tests form every sample at every cut: 10x faster optimized.
 [profile.dev.package.clerse-genui]
+opt-level = 2
+[profile.dev.package.clerse-math]
 opt-level = 2
 
 [profile.release]

@@ -785,6 +785,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "clerse-math"
+version = "0.2.1"
+dependencies = [
+ "proptest",
+ "ttf-parser 0.25.1",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "clerse-math-window"
+version = "0.2.1"
+dependencies = [
+ "clerse-math",
+ "clerse-theme",
+ "gpui",
+]
+
+[[package]]
 name = "clerse-protocol"
 version = "0.2.1"
 dependencies = [

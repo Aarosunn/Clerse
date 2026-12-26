@@ -1,0 +1,17 @@
+[package]
+name = "clerse-math-window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "math"
+path = "src/main.rs"
+
+[dependencies]
+clerse-math = { path = "engine" }
+clerse-theme.workspace = true
+gpui.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,298 @@
+use crate::latex::raw_command;
+use crate::node::{Fence, Node, Row, pair, segment, typed_sym, without_group};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum El {
+    Ch(char),
+    Node(Node),
+}
+
+pub fn els(text: &str) -> Vec<El> {
+    text.chars().map(El::Ch).collect()
+}
+
+pub fn to_typed(row: &[Node]) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    while at < row.len() {
+        let before = at.checked_sub(1).map(|i| &row[i]);
+        let is_word = |n: &Node| n.is_letter() || matches!(n, Node::Sym(s) if s.is_word());
+        let word = row[at..].iter().take_while(|n| is_word(n)).count();
+        let piece = if word > 0 {
+            letters(&row[at..at + word])
+        } else {
+            piece(&row[at])
+        };
+        if needs_space(before, &row[at], &out, &piece) {
+            out.push(' ');
+        }
+        out.push_str(&piece);
+        at += word.max(1);
+    }
+    out
+}
+
+fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bool {
+    let Some(before) = before else { return false };
+    let (last, first) = (out.chars().last(), piece.chars().next());
+    match (before, node) {
+        (Node::Script { .. }, Node::Fence(_)) => false,
+        (Node::Script { .. } | Node::Frac(..) | Node::Raw(_), node) => {
+            node.is_operand() && !matches!(node, Node::Script { .. })
+        }
+        (before, Node::Frac(..)) => before.is_operand(),
+        _ => last
+            .zip(first)
+            .is_some_and(|(a, b)| pair(a, b).is_some()),
+    }
+}
+
+fn letters(run: &[Node]) -> String {
+    let typed: Vec<String> = run.iter().map(piece).collect();
+    let joined = typed.concat();
+    let chars: Vec<char> = joined.chars().collect();
+    if segment(&chars) == run {
+        joined
+    } else {
+        typed.join(" ")
+    }
+}
+
+fn piece(node: &Node) -> String {
+    match node {
+        Node::Char(c) => c.to_string(),
+        Node::Sym(sym) => sym.typed.into(),
+        Node::Script { sub, sup } => {
+            let slot = |sign: &str, row: &Option<Row>| {
+                (row.as_ref()).map_or_default(|row| format!("{sign}{}", exponent(row)))
+            };
+            slot("_", sub) + &slot("^", sup)
+        }
+        Node::Frac(num, den) => format!("{}/{}", term(num), term(den)),
+        Node::Root(body) => format!("sqrt({})", to_typed(body)),
+        Node::Fence(fence) => {
+            let close = fence.close.map(String::from).unwrap_or_default();
+            format!("{}{}{close}", fence.open, to_typed(&fence.body))
+        }
+        Node::Raw(code) => code.clone(),
+    }
+}
+
+fn exponent(row: &[Node]) -> String {
+    let typed = to_typed(row);
+    let is_bare = !typed.is_empty() && typed.chars().all(char::is_alphanumeric);
+    if is_bare { typed } else { format!("({typed})") }
+}
+
+fn term(row: &[Node]) -> String {
+    let typed = to_typed(row);
+    let is_group = matches!(row, [Node::Fence(_)]);
+    let is_bare = !typed.is_empty()
+        && !is_group
+        && row.iter().all(|n| n.is_operand() && !matches!(n, Node::Frac(..)))
+        && !typed.contains(' ');
+    if is_bare { typed } else { format!("({typed})") }
+}
+
+pub struct Parsed {
+    pub row: Row,
+    pub starts: Vec<usize>,
+}
+
+pub fn parse_typed(els: &[El], keep_apart: Option<usize>) -> Parsed {
+    let mut parser = Parser {
+        els,
+        at: 0,
+        keep_apart,
+    };
+    parser.row(End::All)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    All,
+    Bracket,
+    Term,
+}
+
+struct Parser<'a> {
+    els: &'a [El],
+    at: usize,
+    keep_apart: Option<usize>,
+}
+
+pub fn is_operator(c: char) -> bool {
+    matches!(c, '+' | '-' | '*' | '=' | '<' | '>' | '~' | '|' | ',' | ';' | ':')
+}
+
+impl Parser<'_> {
+    fn char_at(&self, at: usize) -> Option<char> {
+        match self.els.get(at) {
+            Some(El::Ch(c)) => Some(*c),
+            _ => None,
+        }
+    }
+
+    fn run(&self, from: usize, fits: impl Fn(char) -> bool) -> usize {
+        let mut end = from;
+        while self.char_at(end).is_some_and(&fits) && (end == from || self.keep_apart != Some(end))
+        {
+            end += 1;
+        }
+        end - from
+    }
+
+    fn row(&mut self, end: End) -> Parsed {
+        let mut out = Parsed {
+            row: vec![],
+            starts: vec![],
+        };
+        while let Some(el) = self.els.get(self.at) {
+            let from = self.at;
+            let c = match el {
+                El::Ch(c) => *c,
+                El::Node(node) => {
+                    self.at += 1;
+                    out.push(from, node.clone());
+                    continue;
+                }
+            };
+            let is_sign = matches!(c, '+' | '-') && out.row.is_empty();
+            match end {
+                End::Term if matches!(c, ' ' | ')' | ']' | '/') => break,
+                End::Term if is_operator(c) && !is_sign => break,
+                End::Bracket if matches!(c, ')' | ']') => break,
+                _ => {}
+            }
+            match c {
+                '^' | '_' => {
+                    self.at += 1;
+                    let row = self.exponent();
+                    out.script(from, c, row);
+                }
+                '/' => self.fraction(from, &mut out),
+                '(' | '[' => {
+                    let fence = self.bracket(c);
+                    out.push(from, Node::Fence(fence));
+                }
+                '\\' if self.char_at(from + 1).is_some_and(|c| c.is_ascii_alphabetic()) => {
+                    let code: Vec<char> = (from..).map_while(|i| self.char_at(i)).collect();
+                    let len = raw_command(&code);
+                    self.at += len;
+                    out.push(from, Node::Raw(code[..len].iter().collect()));
+                }
+                c if c.is_alphabetic() => self.letters(&mut out),
+                c => {
+                    let next = self.char_at(from + 1);
+                    let together = self.keep_apart != Some(from + 1);
+                    let both = next.filter(|_| together).and_then(|next| pair(c, next));
+                    self.at += if both.is_some() { 2 } else { 1 };
+                    let one = if c == '*' { typed_sym("*") } else { None };
+                    out.push(from, both.or(one).map_or(Node::Char(c), Node::Sym));
+                }
+            }
+        }
+        out
+    }
+
+    fn letters(&mut self, out: &mut Parsed) {
+        let from = self.at;
+        let mut len = self.run(from, char::is_alphabetic);
+        let word: Vec<char> = (from..from + len)
+            .filter_map(|i| self.char_at(i))
+            .collect();
+        let is_root = word.ends_with(&['s', 'q', 'r', 't'])
+            && self.char_at(from + len) == Some('(')
+            && self.keep_apart != Some(from + len);
+        if is_root {
+            len -= 4;
+        }
+        let mut at = from;
+        for node in segment(&word[..len]) {
+            let typed = if let Node::Sym(sym) = &node {
+                sym.typed.len()
+            } else {
+                1
+            };
+            out.push(at, node);
+            at += typed;
+        }
+        self.at = from + len;
+        if is_root {
+            self.at += 4;
+            let body = self.bracket('(').body;
+            out.push(at, Node::Root(body));
+        }
+    }
+
+    fn bracket(&mut self, open: char) -> Fence {
+        self.at += 1;
+        let body = self.row(End::Bracket).row;
+        let close = self.char_at(self.at);
+        self.at += usize::from(close.is_some());
+        Fence {
+            close,
+            ..Fence::open(open, body)
+        }
+    }
+
+    fn exponent(&mut self) -> Row {
+        let mut out = vec![];
+        if let Some(sign @ ('+' | '-')) = self.char_at(self.at) {
+            self.at += 1;
+            out.push(Node::Char(sign));
+        }
+        if out.is_empty() && self.char_at(self.at) == Some('(') {
+            return self.bracket('(').body;
+        }
+        if out.is_empty()
+            && let Some(El::Node(node)) = self.els.get(self.at)
+        {
+            self.at += 1;
+            return without_group(vec![node.clone()]);
+        }
+        let run = self.run(self.at, |c| c.is_alphanumeric() || c == '.');
+        let part = &self.els[self.at..self.at + run];
+        self.at += run;
+        out.extend(parse_typed(part, None).row);
+        out
+    }
+
+    fn fraction(&mut self, from: usize, out: &mut Parsed) {
+        self.at += 1;
+        let num = out.row.iter().rev().take_while(|n| n.is_operand()).count();
+        if num == 0 {
+            out.push(from, Node::Char('/'));
+            return;
+        }
+        let at = out.row.len() - num;
+        let from = out.starts[at];
+        let num = without_group(out.row.split_off(at));
+        out.starts.truncate(at);
+        let den = without_group(self.row(End::Term).row);
+        out.push(from, Node::Frac(num, den));
+    }
+}
+
+impl Parsed {
+    fn push(&mut self, from: usize, node: Node) {
+        self.starts.push(from);
+        self.row.push(node);
+    }
+
+    fn script(&mut self, from: usize, sign: char, row: Row) {
+        if let Some(Node::Script { sub, sup }) = self.row.last_mut() {
+            let free = if sign == '_' { sub } else { sup };
+            if free.is_none() {
+                *free = Some(row);
+                return;
+            }
+        }
+        let (sub, sup) = if sign == '_' {
+            (Some(row), None)
+        } else {
+            (None, Some(row))
+        };
+        self.push(from, Node::Script { sub, sup });
+    }
+}
