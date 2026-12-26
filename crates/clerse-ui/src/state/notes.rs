@@ -20,7 +20,8 @@ pub(crate) struct Unsaved {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OtherText {
     note: Made,
-    newest: ViewId,
+    /// The newest card that was there before this note was asked for; none until the cards are read.
+    newest: Option<ViewId>,
     stands: Vec<Made>,
     linked: Option<Made>,
     item: ViewItem,
@@ -213,7 +214,7 @@ impl Model {
         let stands = [v.node_id, v.linked_id, chat, section, self.selected];
         let text = OtherText {
             note: v.into(),
-            newest: (self.views.iter()).fold(v.id, |newest, v| newest.max(v.id)),
+            newest: None,
             stands: (stands.into_iter().flatten().filter_map(made)).collect(),
             linked: v.linked_id.and_then(made),
             item: ViewItem {
@@ -222,14 +223,33 @@ impl Model {
                 ..v.item.clone()
             },
         };
-        let call = self.other_text_call(v.project_id, &text);
-        self.view_calls.extend(call.clone());
         self.other_texts.push(Promised {
             project: v.project_id,
             text,
-            making: call.map_or(Making::NotYet, Making::Sent),
+            making: Making::NotYet,
         });
+        let i = self.other_texts.len() - 1;
+        self.ask_for_other_text(i);
+        if self.views_read() {
+            self.older_than_other_text(i);
+        }
         self.notice(TWO_WINDOWS.into());
+    }
+
+    fn ask_for_other_text(&mut self, i: usize) {
+        let Promised { project, text, .. } = &self.other_texts[i];
+        if let Some(call) = self.other_text_call(*project, text) {
+            self.view_calls.push(call.clone());
+            self.other_texts[i].making = Making::Sent(call);
+        }
+    }
+
+    fn older_than_other_text(&mut self, i: usize) {
+        let Promised { text, making, .. } = &mut self.other_texts[i];
+        if matches!(making, Making::Sent(_)) {
+            let newest = (self.views.iter()).fold(text.note.id, |newest, v| newest.max(v.id));
+            text.newest.get_or_insert(newest);
+        }
     }
 
     fn other_text_call(&self, project_id: ProjectId, text: &OtherText) -> Option<Call> {
@@ -257,29 +277,30 @@ impl Model {
 
     fn make_other_texts(&mut self) {
         let mut i = 0;
-        while let Some(Promised {
-            project,
-            text,
-            making,
-        }) = self.other_texts.get(i)
-        {
-            if matches!(making, Making::Sent(_)) || Some(*project) != self.project {
+        while let Some(p) = self.other_texts.get(i) {
+            if Some(p.project) != self.project {
                 i += 1;
                 continue;
             }
-            let newest = self.newest_not_its_note(text);
-            let its_note = self.views.iter().find(|v| {
-                v.id > newest && v.item.kind == ViewKind::Note && v.item.text == text.item.text
-            });
-            if let Some(v) = its_note {
-                self.other_text_made(i, v.id);
-                continue;
+            if !matches!(p.making, Making::Sent(_)) {
+                if let Some(note) = self.its_note(&p.text) {
+                    self.other_text_made(i, note);
+                    continue;
+                }
+                self.ask_for_other_text(i);
             }
-            let call = self.other_text_call(*project, text);
-            self.view_calls.extend(call.clone());
-            self.other_texts[i].making = call.map_or(Making::NotYet, Making::Sent);
+            self.older_than_other_text(i);
             i += 1;
         }
+    }
+
+    fn its_note(&self, text: &OtherText) -> Option<ViewId> {
+        let newest = self.newest_not_its_note(text)?;
+        (self.views.iter())
+            .find(|v| {
+                v.id > newest && v.item.kind == ViewKind::Note && v.item.text == text.item.text
+            })
+            .map(|v| v.id)
     }
 
     fn other_text_made(&mut self, i: usize, note: ViewId) {
@@ -287,10 +308,11 @@ impl Model {
         self.other_notes.push((words, note));
     }
 
-    fn newest_not_its_note(&self, text: &OtherText) -> ViewId {
-        (self.other_notes.iter())
+    fn newest_not_its_note(&self, text: &OtherText) -> Option<ViewId> {
+        let newest = (self.other_notes.iter())
             .filter(|(words, _)| *words == text.item.text)
-            .fold(text.newest, |newest, (_, note)| newest.max(*note))
+            .fold(text.newest?, |newest, (_, note)| newest.max(*note));
+        Some(newest)
     }
 
     pub(super) fn is_other_text(&self, call: &Call) -> bool {
