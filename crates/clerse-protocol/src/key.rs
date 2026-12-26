@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_KEY: u64 = 1024;
 const KEY_LEN: usize = 64;
+const MARK: &str = "clerse-key-";
 
 pub fn key_path(socket: &Path) -> PathBuf {
     let mut path = socket.as_os_str().to_owned();
@@ -51,7 +52,7 @@ pub fn make_key(path: &Path) -> io::Result<String> {
         }
         std::fs::remove_file(path)?;
     }
-    let key = new_key()?;
+    let key = format!("{MARK}{}", new_key()?);
     let mut new = OpenOptions::new();
     let mut file = new.write(true).create_new(true).mode(0o600).open(path)?;
     let whatever_the_umask_says = Permissions::from_mode(0o600);
@@ -63,7 +64,10 @@ pub fn make_key(path: &Path) -> io::Result<String> {
 fn is_old_key(path: &Path, there: &Metadata) -> bool {
     let mode = there.permissions().mode() & 0o777;
     let cut_off = there.is_file() && is_ours(there) && there.len() == 0 && mode & !0o600 == 0;
-    let whole = |key: String| key.len() == KEY_LEN && key.bytes().all(|b| b.is_ascii_hexdigit());
+    let whole = |text: String| {
+        let key = text.strip_prefix(MARK);
+        key.is_some_and(|key| key.len() == KEY_LEN && key.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
     cut_off || mode == 0o600 && read_key(path).is_ok_and(whole)
 }
 
@@ -82,7 +86,7 @@ mod tests {
         let set = |mode| std::fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
         let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         let first = make_key(&path).unwrap();
-        assert_eq!((first.len(), mode()), (KEY_LEN, 0o600));
+        assert_eq!((first.len(), mode()), (MARK.len() + KEY_LEN, 0o600));
         let second = make_key(&path).unwrap();
         assert_ne!(first, second);
         assert_eq!(read_key(&path).unwrap(), second);
@@ -96,7 +100,8 @@ mod tests {
             let why = make_key(&path).unwrap_err();
             assert!(why.to_string().contains("in the way"), "{why}");
         };
-        for theirs in ["precious", "deadbeef"] {
+        let checksum = "0123456789abcdef".repeat(4);
+        for theirs in ["precious", "clerse-key-", &checksum] {
             std::fs::write(&path, theirs).unwrap();
             refused();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
