@@ -8,7 +8,7 @@ use clerse_theme::components::{FileChip, PickAt, PickerView};
 
 use super::picker::{self, Now, Own, Picker};
 use crate::canvas::scene::WinId;
-use crate::derive::{Lack, claude_version, effort_label, lacks, model_display, not_with};
+use crate::derive::{Lack, claude_version, effort_label, is_other_model, lacks, not_with};
 use crate::state::Answered;
 
 /// The first Claude version whose cache outlives a change of the effort.
@@ -310,9 +310,9 @@ impl Controls {
     fn loses_cache(&self, win: WinId, last: &Answered) -> bool {
         let pick = self.options(win);
         let account = pick.account_id.unwrap_or(last.account);
-        let name = |model: &str| model_display(&self.accounts, account, model);
-        let other_model = (pick.model.as_ref())
-            .is_some_and(|m| last.asked.model.as_ref() != Some(m) && name(m) != name(&last.model));
+        let asked = last.asked.model.as_deref();
+        let other_model = (pick.model.as_deref())
+            .is_some_and(|m| is_other_model(&self.accounts, account, m, asked, &last.model));
         let claude = (self.accounts.iter()).any(|a| a.id == account && a.driver == Driver::Claude);
         let effort_is_free =
             claude && claude_version(&last.model).is_some_and(|v| v >= EFFORT_KEEPS_CACHE_FROM);

@@ -414,3 +414,207 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     assert_eq!((c.used.as_str(), c.window.as_str()), ("42.3k", "1M"));
     assert_eq!(c.verdict, "4% used");
 }
+
+fn limit_after(turn_2: impl Fn(&mut Node)) -> (Option<f32>, bool) {
+    limit_from(Some("opus"), turn_2)
+}
+
+fn limit_from(asked: Option<&str>, turn_2: impl Fn(&mut Node)) -> (Option<f32>, bool) {
+    let ran = "claude-opus-5-5";
+    limit_told(ran, [asked, Some(ran)], turn_2)
+}
+
+fn says(asked: Option<&str>, answers: Option<&str>) -> impl Fn(&mut Node) {
+    let [asked, answers] = [asked, answers].map(|m| m.map(String::from));
+    move |n| {
+        let is = if n.role == Role::User {
+            &asked
+        } else {
+            &answers
+        };
+        n.content.model.clone_from(is);
+    }
+}
+
+fn limit_told(
+    report: &str,
+    [asked, answered]: [Option<&str>; 2],
+    turn_2: impl Fn(&mut Node),
+) -> (Option<f32>, bool) {
+    let mut m = codex_model(chain());
+    for n in &mut m.nodes {
+        n.account_id = 1;
+        says(asked, answered)(n);
+    }
+    m.nodes[2..].iter_mut().for_each(turn_2);
+    told(m, report, 1).limit
+}
+
+struct Told {
+    heading: String,
+    button: String,
+    limit: (Option<f32>, bool),
+}
+
+fn shown(m: &Model, id: WinId) -> Told {
+    match &win(&run(m, &UiState::default()), id).body {
+        Body::Thread {
+            composer: Composer::Full { context, model, .. },
+            ..
+        } => Told {
+            heading: context.model.clone(),
+            button: model.clone(),
+            limit: (context.limit, context.warn),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+fn told(mut m: Model, report: &str, id: WinId) -> Told {
+    let usage = clerse_protocol::ContextUsage {
+        node_id: 2,
+        captured_at: 0,
+        model: report.into(),
+        total_tokens: 300_000,
+        max_tokens: 1_000_000,
+        auto_compact_threshold: Some(367_000),
+        categories: None,
+    };
+    m.context.insert(2, usage);
+    shown(&m, id)
+}
+
+fn chat_of(answered: &str, then: Vec<Node>, default: Option<&str>) -> Model {
+    let mut nodes = vec![u(1, None), a(2, 1)];
+    nodes[1].content.model = Some(answered.into());
+    nodes.extend(then);
+    let mut m = model(nodes);
+    let accounts = clerse_ui::fixtures::accounts();
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    m.model_name = default.map(Into::into);
+    m
+}
+
+#[test]
+fn the_limit_of_one_account_is_not_shown_for_the_next() {
+    assert_eq!(limit_after(|_| ()), (Some(0.367), true), "all by Claude");
+    let on_codex = limit_after(|n| n.account_id = 2);
+    assert_eq!(on_codex, (None, false), "Codex has not told yet");
+}
+
+#[test]
+fn the_limit_of_one_model_is_not_shown_for_the_next() {
+    let asked = limit_after(|n| {
+        n.content.model = (n.role == Role::User).then(|| "haiku".into());
+    });
+    assert_eq!(asked, (None, false), "another model was asked");
+    let answers = limit_after(|n| {
+        n.content.model = (n.role != Role::User).then(|| "claude-haiku-5-5".into());
+    });
+    assert_eq!(answers, (None, false), "another model answers");
+    let not_yet = limit_after(|n| n.content.model = None);
+    assert_eq!(not_yet, (Some(0.367), true), "nothing says it changed");
+}
+
+const KEPT: (Option<f32>, bool) = (Some(0.367), true);
+const GONE: (Option<f32>, bool) = (None, false);
+
+#[test]
+fn picking_the_model_that_already_runs_keeps_its_limit() {
+    let ran = Some("claude-opus-5-5");
+    for id in ["opus", "claude-opus-5-5"] {
+        let not_yet = limit_from(None, says(Some(id), None));
+        assert_eq!(not_yet, KEPT, "{id}: the reply has not said its model");
+        assert_eq!(limit_from(None, says(Some(id), ran)), KEPT, "{id}: it has");
+    }
+    let other = limit_from(None, says(Some("haiku"), None));
+    assert_eq!(other, GONE, "another model was picked");
+}
+
+#[test]
+fn a_model_with_another_size_does_not_keep_the_limit() {
+    let [plain, sized] = ["claude-opus-5-5", "claude-opus-5-5[1m]"];
+    for (report, asked, pick, is) in [
+        (plain, None, sized, GONE),
+        (plain, None, "opus[1m]", GONE),
+        (sized, Some("opus[1m]"), "opus", GONE),
+        (plain, Some("opus[1m]"), "opus", GONE),
+        (sized, None, "opus", GONE),
+        (sized, None, "opus[1m]", KEPT),
+        (plain, Some("opus[1m]"), "opus[1m]", KEPT),
+    ] {
+        for answers in [None, Some(plain)] {
+            let limit = limit_told(report, [asked, Some(plain)], says(Some(pick), answers));
+            assert_eq!(limit, is, "{report}, {asked:?} to {pick}: {answers:?}");
+        }
+    }
+}
+
+#[test]
+fn a_limit_is_of_the_model_its_report_names() {
+    let [opus, haiku] = ["claude-opus-5-5", "claude-haiku-5-5"];
+    let next = |asked, answers| limit_told(opus, [None, Some(haiku)], says(asked, answers));
+    assert_eq!(next(None, None), KEPT, "nothing came after the report");
+    assert_eq!(next(Some("haiku"), None), GONE, "haiku was picked");
+    assert_eq!(next(Some("haiku"), Some(haiku)), GONE, "and answers");
+    assert_eq!(next(None, Some(haiku)), GONE, "haiku answers");
+    let dated = Some("claude-opus-5-5-20261101");
+    assert_eq!(next(None, dated), KEPT, "another id of the same model");
+}
+
+#[test]
+fn the_context_window_is_headed_by_the_model_that_told_its_numbers() {
+    let haiku = "claude-haiku-5-5";
+    let new_default = told(chat_of(haiku, vec![], Some("opus")), haiku, 1);
+    assert_eq!(new_default.heading, "Haiku 5.5", "its report");
+    assert_eq!(new_default.button, "Opus 5.5");
+    assert_eq!(new_default.limit, KEPT);
+    let mut no_report = chat_of(haiku, vec![], Some("opus"));
+    no_report.nodes[1].content.context_tokens = Some(42_000);
+    assert_eq!(shown(&no_report, 1).heading, "Haiku 5.5", "its reply");
+    let nothing = shown(&chat_of(haiku, vec![], Some("opus")), 1);
+    assert_eq!(nothing.heading, "Opus 5.5", "no numbers yet");
+}
+
+#[test]
+fn a_turn_without_a_pick_runs_on_the_default_model() {
+    let opus = "claude-opus-5-5";
+    let limit = |default, then| told(chat_of(opus, then, default), opus, 1).limit;
+    for (default, is) in [
+        (Some("opus[1m]"), GONE),
+        (Some("haiku"), GONE),
+        (Some("opus"), KEPT),
+        (None, KEPT),
+    ] {
+        assert_eq!(limit(default, vec![]), KEPT, "{default:?}: nothing sent");
+        let mut turn = vec![u(3, Some(2)), a(4, 3)];
+        assert_eq!(limit(default, turn.clone()), is, "{default:?}: sent");
+        turn[1].content.model = Some(opus.into());
+        assert_eq!(limit(default, turn), is, "{default:?}: it answers");
+    }
+}
+
+#[test]
+fn what_is_picked_on_a_draft_is_not_sent_yet() {
+    let [haiku, sonnet] = ["claude-haiku-5-5", "claude-sonnet-5-5"];
+    let mut draft = b(5, Some(2));
+    draft.status = NodeStatus::Draft;
+    draft.content.model = Some("sonnet".into());
+    let branch = |node: &Node| told(chat_of(haiku, vec![node.clone()], None), haiku, 5);
+    let picked = branch(&draft);
+    assert_eq!((picked.heading.as_str(), picked.limit), ("Haiku 5.5", KEPT));
+    assert_eq!(picked.button, "Sonnet 5.5");
+    let mut on_codex = draft.clone();
+    on_codex.account_id = 2;
+    assert_eq!(branch(&on_codex).limit, KEPT, "another account");
+    draft.status = NodeStatus::Done;
+    assert_eq!(branch(&draft).limit, GONE, "it is sent");
+
+    let mut turn = vec![u(3, Some(2)), a(4, 3), b(5, Some(4))];
+    turn[0].content.model = Some("sonnet".into());
+    turn[1].content.model = Some(sonnet.into());
+    turn[2].content.model = Some("haiku".into());
+    turn[2].status = NodeStatus::Draft;
+    let later = told(chat_of(haiku, turn, None), haiku, 5);
+    assert_eq!(later.limit, GONE, "Sonnet ran before the branch");
+}

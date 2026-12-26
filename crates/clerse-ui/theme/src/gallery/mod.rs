@@ -33,6 +33,7 @@ fn meter(share: f32, inherited: Option<f32>, label: &str) -> ContextMeter {
     ContextMeter {
         share: Some(share),
         inherited,
+        limit: None,
         warn: share > 0.75,
         label: s(label),
         open: false,

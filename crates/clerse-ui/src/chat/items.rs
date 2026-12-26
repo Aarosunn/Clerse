@@ -597,6 +597,7 @@ pub fn full_composer(
     let Some(v) = view else {
         return ui::Composer::full(slot, state).on_hit(move |h, w, cx| hit(h, w, cx));
     };
+    let has_numbers = state.context.share.is_some();
     let mut c = ui::Composer::full(slot, state)
         .chips(v.chips.clone())
         .cue(v.cue.as_ref().map(|s| SharedString::from(s.clone())))
@@ -607,7 +608,9 @@ pub fn full_composer(
         c = c.suggest(list, at);
     }
     let mut context = context.clone();
-    context.model = v.model.clone();
+    if !has_numbers {
+        context.model = v.model.clone();
+    }
     c = c.context(context);
     match &v.menu {
         Some((Menu::Attach, rows, cursor)) => c.menu(
