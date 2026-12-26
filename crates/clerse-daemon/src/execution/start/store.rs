@@ -53,7 +53,7 @@ pub(super) fn store(
     let project = place.project.id;
     let mut with = Attached::default();
     if place.resend {
-        with.again(app, &plan, &place.target)?;
+        with.again(app, plan, &place.target)?;
     }
     for a in new {
         with.add(a);

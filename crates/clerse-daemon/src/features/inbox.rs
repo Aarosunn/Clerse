@@ -106,13 +106,18 @@ pub(crate) fn pause(
     Ok(())
 }
 
-/// The user's Stop. `waited`: the windows where something waited before anything was stopped; what was
-/// taken from there meanwhile is stopped too.
-pub(crate) fn stop(app: &App, node: Option<NodeId>, waited: &[NodeId]) -> Result<(), RpcError> {
+pub(crate) fn stop(
+    app: &App,
+    node: Option<NodeId>,
+    waited_before: &[NodeId],
+) -> Result<(), RpcError> {
     let _order = app.clear_changes();
     let only = node.map(|id| mode::window_head(&app.store, id));
     let only = only.transpose()?;
-    for &head in waited.iter().filter(|h| only.is_none_or(|o| o == **h)) {
+    for &head in waited_before
+        .iter()
+        .filter(|h| only.is_none_or(|o| o == **h))
+    {
         let inbox = app.store.chat_inbox(head).map_err(internal)?;
         if inbox.paused.is_none() && inbox.waiting.iter().any(|m| !m.goes_along) {
             pause(app, head, Pause::Stopped, None)?;
