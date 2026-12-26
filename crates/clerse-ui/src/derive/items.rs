@@ -1054,6 +1054,7 @@ mod tests {
             from_win: 1,
             from_item: 2,
             from_attachment: None,
+            from_call: None,
             to_win: 5,
         }];
         assert_eq!(

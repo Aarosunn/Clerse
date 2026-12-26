@@ -480,6 +480,7 @@ pub(crate) fn branch(from_win: WinId, from_item: usize, to_win: WinId) -> Link {
         from_win,
         from_item,
         from_attachment: None,
+        from_call: None,
         to_win,
     }
 }
@@ -495,6 +496,7 @@ pub(crate) fn attach(
         from_win,
         from_item,
         from_attachment,
+        from_call: None,
         to_win,
     }
 }

@@ -155,11 +155,11 @@ impl Workbench {
         cx.notify();
     }
 
-    fn open_panel_row(&mut self, i: usize, cx: &mut Context<Self>) {
+    fn open_panel_row(&mut self, call: usize, cx: &mut Context<Self>) {
         let Some(p) = &mut self.tools.panel else {
             return;
         };
-        let Some(row) = p.rows.get(i) else {
+        let Some(row) = p.rows.iter().find(|r| r.uses.contains(&call)) else {
             return;
         };
         let (node, index, opens) = (p.node, row.uses[0], row.opens);
@@ -172,28 +172,19 @@ impl Workbench {
     }
 
     pub(crate) fn sync_tools_panel(&mut self) {
-        let Some(p) = &self.tools.panel else {
-            return;
-        };
-        let gone = !self.scene.windows.iter().any(|w| w.id == p.win);
-        if gone
-            && self.live_ref().is_some_and(|l| l.model.tools_open())
-            && let Some(l) = self.live_mut()
-        {
-            l.model.close_left_popup();
-        }
-        if gone || !self.live_ref().is_some_and(|l| l.model.tools_open()) {
+        if !self.live_ref().is_some_and(|l| l.model.tools_open()) {
             self.tools.panel = None;
         }
     }
 
-    pub(crate) fn follow_tools_group(&mut self) {
+    pub(crate) fn follow_tools_group(&mut self, cx: &mut Context<Self>) {
         let Some(p) = &self.tools.panel else {
             return;
         };
-        if let Some((_, rows)) = self.group_at(p.win, p.node, p.first)
-            && let Some(p) = &mut self.tools.panel
-        {
+        let Some((_, rows)) = self.group_at(p.win, p.node, p.first) else {
+            return self.close_tools_panel(cx);
+        };
+        if let Some(p) = &mut self.tools.panel {
             p.rows = rows;
         }
     }
@@ -223,6 +214,7 @@ impl Workbench {
         };
         let rows = (p.rows.iter())
             .map(|r| ui::ToolsRow {
+                call: r.uses[0],
                 open: open(&r.uses),
                 kind: r.kind.clone().into(),
                 target: r.target.clone().into(),
@@ -235,8 +227,8 @@ impl Workbench {
         let body = ui::tools_list(
             rows,
             selected,
-            Rc::new(move |i, _: &mut Window, cx| {
-                a.update(cx, |t, cx| t.open_panel_row(i, cx)).ok();
+            Rc::new(move |call, _: &mut Window, cx| {
+                a.update(cx, |t, cx| t.open_panel_row(call, cx)).ok();
             }),
             Rc::new(move |_, cx| {
                 b.update(

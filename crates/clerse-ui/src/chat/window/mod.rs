@@ -28,6 +28,7 @@ use crate::markdown::text_len;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Anchor {
     Msg(WinId, usize),
+    Call(WinId, usize, usize),
     Body(WinId),
 }
 

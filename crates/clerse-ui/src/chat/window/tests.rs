@@ -305,7 +305,15 @@ struct ItemAt(Item, f32);
 
 impl gpui::Render for ItemAt {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        let row = crate::chat::items::tool_view(&self.0, 13., "row", None, false, false);
+        let row = crate::chat::items::tool_view(
+            &self.0,
+            13.,
+            "row",
+            None,
+            false,
+            false,
+            None::<fn(usize) -> gpui::AnyElement>,
+        );
         div().w(px(self.1)).flex().flex_col().child(row)
     }
 }

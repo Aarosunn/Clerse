@@ -812,6 +812,7 @@ pub struct Link {
     pub from_win: WinId,
     pub from_item: usize,
     pub from_attachment: Option<usize>,
+    pub from_call: Option<usize>,
     pub to_win: WinId,
 }
 

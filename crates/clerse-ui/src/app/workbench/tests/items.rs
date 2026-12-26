@@ -665,7 +665,15 @@ fn chosen_height(
         gpui::point(px(0.), px(0.)),
         gpui::size(px(400.), px(400.)),
         |_, _| {
-            let row = crate::chat::items::tool_view(&row, 14., "0", None, false, false);
+            let row = crate::chat::items::tool_view(
+                &row,
+                14.,
+                "0",
+                None,
+                false,
+                false,
+                None::<fn(usize) -> gpui::AnyElement>,
+            );
             let chat = gpui::div().flex().flex_col().w(px(400.)).child(row);
             gpui::div()
                 .flex()

@@ -304,7 +304,7 @@ impl ThreadWindow {
         if !big {
             return Pads {
                 left: 15.,
-                right: 44.,
+                right: 15.,
                 top: LIST_BAND + 14.,
                 bottom: 12.,
                 gap,

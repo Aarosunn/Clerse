@@ -256,6 +256,9 @@ impl ThreadWindow {
                     (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
                 let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
                 let whole = big || self.rows_are(crate::chat::pane::Rows::Output);
+                let line_from = self.anchored.contains(&i).then_some(|call| {
+                    probe(&self.anchors, Anchor::Call(id, i, call)).into_any_element()
+                });
                 tool_view(
                     it,
                     if whole { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
@@ -263,6 +266,7 @@ impl ThreadWindow {
                     handler,
                     true,
                     self.lit_line == Some(i),
+                    line_from,
                 )
             }
             Item::Output { line, .. } => ui::output_row(&syntax_runs(

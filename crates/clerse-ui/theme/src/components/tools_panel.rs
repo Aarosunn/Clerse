@@ -7,6 +7,7 @@ use gpui::{
 use std::rc::Rc;
 
 pub struct ToolsRow {
+    pub call: usize,
     pub kind: SharedString,
     pub target: SharedString,
     pub time: Option<SharedString>,
@@ -52,9 +53,9 @@ pub fn tools_list(
         );
     let list = rows.into_iter().enumerate().map(|(i, r)| {
         let on = on_row.clone();
-        let lit = selected == Some(i);
+        let (call, lit) = (r.call, selected == Some(i));
         div()
-            .id(("tools-row", i))
+            .id(("tools-row", call))
             .debug_selector(move || format!("tools-row-{i}"))
             .flex()
             .flex_col()
@@ -104,7 +105,7 @@ pub fn tools_list(
                 .group_hover("tools-row", |s| s.text_color(color(CODE_TEXT)))
                 .child(r.target),
             )
-            .on_click(move |_, w, cx| on(i, w, cx))
+            .on_click(move |_, w, cx| on(call, w, cx))
     });
     div()
         .relative()

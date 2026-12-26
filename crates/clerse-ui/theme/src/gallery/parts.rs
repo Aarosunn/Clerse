@@ -275,7 +275,8 @@ fn tools_panel_demo(chat: R) -> Div {
     let c = Bounds::new(point(chat.0, chat.1), size(chat.2, chat.3));
     let (top, max_h) = left_popup_place(c);
     let o = left_popup_origin(left_popup_rect(c, top, 0.));
-    let row = |kind: &str, target: &str, time: &str| ToolsRow {
+    let row = |call, kind: &str, target: &str, time: &str| ToolsRow {
+        call,
         kind: s(kind),
         target: s(target),
         time: Some(s(time)),
@@ -285,13 +286,15 @@ fn tools_panel_demo(chat: R) -> Div {
     let rows = || {
         vec![
             row(
+                0,
                 "Read",
                 "crates/clerse-daemon/src/control/permissions.rs",
                 "0.4s",
             ),
-            row("Search", "per_tool", "0.2s"),
-            row("Read", "crates/clerse-ui/src/state/settings.rs", "0.3s"),
+            row(1, "Search", "per_tool", "0.2s"),
+            row(2, "Read", "crates/clerse-ui/src/state/settings.rs", "0.3s"),
             ToolsRow {
+                call: 3,
                 kind: s("Edit"),
                 target: s("crates/clerse-ui/src/input.rs"),
                 time: None,
@@ -323,6 +326,7 @@ fn tools_panel_inside_demo(chat: R) -> Div {
     let (top, max_h) = left_popup_place(c);
     let body = tools_list(
         vec![ToolsRow {
+            call: 0,
             kind: s("Read"),
             target: s("src/settings.rs"),
             time: Some(s("0.3s")),
