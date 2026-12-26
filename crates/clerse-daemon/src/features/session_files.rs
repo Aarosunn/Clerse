@@ -565,6 +565,27 @@ mod tests {
     }
 
     #[test]
+    fn after_a_rewind_only_the_messages_of_the_newest_line_count() {
+        let (_guard, root, pdir) = setup_dir();
+        write_jsonl(
+            &pdir,
+            UUID_1,
+            &[
+                r#"{"type":"user","uuid":"u1","parentUuid":null,"message":{"role":"user","content":"Start"}}"#,
+                r#"{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Started"}]}}"#,
+                r#"{"type":"user","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":"The wrong way"}}"#,
+                r#"{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Went wrong"}]}}"#,
+                r#"{"type":"user","uuid":"u3","parentUuid":"a1","message":{"role":"user","content":"The right way"}}"#,
+            ],
+        );
+
+        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].messages, 3);
+        assert_eq!(got[0].title.as_deref(), Some("Start"));
+    }
+
+    #[test]
     fn pasted_text_counts_as_typed_and_its_tags_stay_out_of_the_title() {
         let (_guard, root, pdir) = setup_dir();
         let reply = r#"{"type":"assistant","timestamp":"2026-12-25T10:00:00.000Z","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}"#;
