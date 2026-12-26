@@ -926,7 +926,7 @@ fn a_text_the_app_puts_in_the_box_leaves_what_is_typed(cx: &mut TestAppContext) 
     let (wb, cx) = busy_live(cx);
     types_and_goes_up(&wb, cx);
     wb.update_in(cx, |t, w, cx| {
-        t.with_live(w, cx, |l| l.model.prompt.set("not sent"))
+        t.with_live(w, cx, |l| l.model.prompt.set("not sent"));
     });
     assert_eq!(box_text(&wb, cx), "not sent\n\nabc");
     cx.simulate_keystrokes("down");
