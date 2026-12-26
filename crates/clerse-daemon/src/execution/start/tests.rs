@@ -600,23 +600,26 @@ async fn an_agents_reply_whose_task_died_names_the_agent() {
             app.store.hide_table("nodes", true);
         }
         in_task(&app, reply, async { panic!("on purpose") });
-        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        if unreadable {
-            app.store.hide_table("nodes", false);
-            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        }
         let mut told = vec![];
-        while let Ok((_, e)) = events.try_recv() {
-            match &e.event {
-                Event::Error { node_id, .. } if *node_id == Some(id) => {
-                    told.push(("error", e.from_agent));
+        let both = async {
+            while told.len() < 2 {
+                let (_, e) = events.recv().await.unwrap();
+                match &e.event {
+                    Event::Error { node_id, .. } if *node_id == Some(id) => {
+                        told.push(("error", e.from_agent));
+                        if unreadable {
+                            app.store.hide_table("nodes", false);
+                        }
+                    }
+                    Event::NodeUpdated { node } if node.id == id => {
+                        told.push(("node_updated", e.from_agent));
+                    }
+                    _ => {}
                 }
-                Event::NodeUpdated { node } if node.id == id => {
-                    told.push(("node_updated", e.from_agent));
-                }
-                _ => {}
             }
-        }
+        };
+        let both = tokio::time::timeout(std::time::Duration::from_secs(60), both).await;
+        both.expect("its error and its end are told");
         let want = [("error", Some(agent)), ("node_updated", Some(agent))];
         assert_eq!(told, want, "unreadable: {unreadable}");
     }
