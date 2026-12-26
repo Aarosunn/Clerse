@@ -38,7 +38,8 @@ impl Client {
             wr: s,
             next: 1,
         };
-        let key = std::fs::read_to_string(dir.join("run/clerse.sock.key")).ok();
+        let key = std::fs::read_to_string(dir.join("run/clerse.sock.key"));
+        let key = Some(key.expect("the daemon's key"));
         c.call(Call::DaemonVersion { key });
         c
     }

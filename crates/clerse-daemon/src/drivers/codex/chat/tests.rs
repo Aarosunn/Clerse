@@ -24,7 +24,7 @@ fn setup(mode: PermissionMode) -> Setup {
         effort: None,
         purpose: Purpose::Chat { mode },
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
         own_settings: true,
     }
 }
@@ -554,7 +554,7 @@ fn a_thread_takes_only_turns_of_its_login_folder_and_mode() {
     assert!(!but(|s| s.cwd = "/q".into()));
     assert!(!but(|s| s.cli.config_dir = Some("/other".into())));
     assert!(!but(|s| s.cli.account = 3));
-    assert!(!but(|s| s.agent_tools = true));
+    assert!(!but(|s| s.agent_tools = Some(vec![])));
     let mut named = auto.clone();
     named.model = Some("n".into());
     assert!(!CodexSession::fits(&named, &auto), "Codex would keep it");

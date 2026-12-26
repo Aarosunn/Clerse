@@ -22,7 +22,17 @@ impl Action {
         SWITCHES.iter().find_map(of).expect("a switch per action")
     }
 
-    pub(crate) fn is_allowed(self, app: &App) -> Result<bool, RpcError> {
+    pub(crate) fn all_allowed(app: &App) -> Result<Vec<Action>, RpcError> {
+        let mut allowed = vec![];
+        for (_, action) in SWITCHES {
+            if action.is_allowed(app)? {
+                allowed.push(action);
+            }
+        }
+        Ok(allowed)
+    }
+
+    fn is_allowed(self, app: &App) -> Result<bool, RpcError> {
         let set: Option<bool> = app.store.global(self.switch()).map_err(internal)?;
         Ok(set.unwrap_or(true))
     }

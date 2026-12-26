@@ -174,6 +174,8 @@ const MENU: &[&str] = &[
     "hub-list-starting",
     "hub-list-old-daemon",
     "hub-list-old-daemon-rows",
+    "hub-list-locked-daemon",
+    "hub-list-locked-daemon-unseen",
     "hub-list-newer-daemon",
     "hub-list-old-window",
     "hub-list-filter",

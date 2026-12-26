@@ -61,8 +61,9 @@ pub(crate) fn make_key(socket: &Path) -> io::Result<(PathBuf, String)> {
 }
 
 fn is_old_key(path: &Path, there: &std::fs::Metadata) -> bool {
-    let like_ours =
-        |key: String| key.len() <= KEY_LEN && key.bytes().all(|b| b.is_ascii_hexdigit());
+    let like_ours = |key: String| {
+        [0, KEY_LEN].contains(&key.len()) && key.bytes().all(|b| b.is_ascii_hexdigit())
+    };
     there.permissions().mode() & 0o777 == 0o600 && read_key(path).is_ok_and(like_ours)
 }
 

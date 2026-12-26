@@ -389,7 +389,7 @@ mod tests {
             effort: None,
             purpose: Purpose::Aside,
             chat_key: String::new(),
-            agent_tools: false,
+            agent_tools: None,
             own_settings: true,
         };
         let mut session = ClaudeSession::open(&setup, &Origin::New, None, held).unwrap();

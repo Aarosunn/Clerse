@@ -114,8 +114,11 @@ pub(crate) enum Caller {
     Refused(&'static str),
 }
 
-pub(crate) fn offered(app: &App) -> Result<bool, RpcError> {
-    Ok(app.agent_server.is_some() && max_agents(app)? > 0)
+pub(crate) fn offered(app: &App) -> Result<Option<Vec<Action>>, RpcError> {
+    if app.agent_server.is_none() || max_agents(app)? == 0 {
+        return Ok(None);
+    }
+    Action::all_allowed(app).map(Some)
 }
 
 pub(crate) struct Given {
@@ -125,7 +128,10 @@ pub(crate) struct Given {
 }
 
 pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
-    let server = app.agent_server.clone().filter(|_| setup.agent_tools)?;
+    let server = app
+        .agent_server
+        .clone()
+        .filter(|_| setup.agent_tools.is_some())?;
     let (caller, calls) = match setup.purpose {
         Purpose::Chat { .. } => {
             let calls = Arc::<Calls>::default();
@@ -181,7 +187,8 @@ impl Tools for Offer {
                 Action::Start.check(&self.app)?;
                 spawned::start(&self.app, calls, input).await
             }
-            _ => spawned::wait(&self.app, calls, input).await,
+            RESULT => spawned::wait(&self.app, calls, input).await,
+            _ => Err(format!("no tool {tool:?}")),
         }
     }
 }
