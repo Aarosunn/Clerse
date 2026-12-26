@@ -764,6 +764,7 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
 #[cfg(test)]
 mod turn_time_tests {
     use super::*;
+    use clerse_protocol::{ToolCall, ToolKind};
 
     #[test]
     fn the_time_fades_in_on_hover_and_out_after_it_and_is_gone_at_rest() {
@@ -850,5 +851,62 @@ mod turn_time_tests {
         assert_eq!(summary_end(&group), ("+4 \u{2212}2", "1.7s".into()));
         group.rows[1] = edit("running 3s", T::Running);
         assert_eq!(summary_end(&group), ("", "running 3s".into()));
+    }
+
+    fn items_of(tools: &[(ToolKind, i64, Option<i64>)]) -> Vec<Item> {
+        let call = |(i, (kind, from, to)): (usize, &(ToolKind, i64, Option<i64>))| ToolCall {
+            id: format!("t{i}"),
+            kind: *kind,
+            result: Some("ok".into()),
+            started_at: Some(*from),
+            finished_at: *to,
+            ..Default::default()
+        };
+        let mut m = crate::state::tests::model();
+        m.nodes[1].content.tools = tools.iter().enumerate().map(call).collect();
+        let scene = crate::derive::derive(&m, &Default::default(), 0).scene;
+        let threads = scene.windows.iter().filter_map(|w| match &w.body {
+            crate::canvas::scene::Body::Thread { items, .. } => Some(items.iter()),
+            _ => None,
+        });
+        (threads.flatten())
+            .filter(|it| matches!(it, Item::Tool(_) | Item::ToolGroup(_)))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn tools_that_ran_side_by_side_show_the_time_that_passed() {
+        use ToolKind::{Command, Read};
+        for (case, tools, passed) in [
+            (
+                "side by side",
+                &[(0, Some(2000)), (500, Some(1500)), (1000, Some(3000))][..],
+                "3.0s",
+            ),
+            (
+                "the later one first",
+                &[(1000, Some(3000)), (0, Some(2000))],
+                "3.0s",
+            ),
+            (
+                "one after another",
+                &[(0, Some(1000)), (5000, Some(7000))],
+                "3.0s",
+            ),
+            ("no end", &[(0, Some(1000)), (500, None)], "1.0s"),
+            ("no end at all", &[(0, None), (500, None)], ""),
+        ] {
+            let tools: Vec<_> = tools.iter().map(|(from, to)| (Read, *from, *to)).collect();
+            let items = items_of(&tools);
+            let [Item::ToolGroup(g)] = &items[..] else {
+                panic!("{items:?}");
+            };
+            assert_eq!(summary_end(g).1, passed, "{case}");
+            assert_eq!(tail_of(&items).0, passed, "{case}, minimised");
+        }
+        let items = items_of(&[(Command, 0, Some(2000)), (Read, 1000, Some(3000))]);
+        assert_eq!(items.len(), 2);
+        assert_eq!(tail_of(&items).0, "3.0s", "two lines");
     }
 }
