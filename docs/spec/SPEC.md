@@ -1,10 +1,10 @@
 # Clerse spec
 
-Wire contract: `PROTOCOL.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
+Wire contract: `PROTOCOL.md`. Messages between chats: `MESSAGES.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
 
 ## 1. What Clerse is and is not
 
-A canvas control plane for coding agents, Claude Code first, Codex beside it and Antigravity with the basics: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude`, `codex` and `agy` CLIs under the user's own login; a GPUI client draws it. Not: a new agent harness, a terminal, a web chat product, a worktree isolation tool (§4.3), or a holder of anyone's credentials (§4.6, §10).
+A canvas control plane for coding agents, Claude Code first, Codex beside it and Antigravity with the basics: a local Rust daemon owns a branchable conversation DAG in SQLite and drives the official `claude`, `codex` and `agy` CLIs under the user's own login; a GPUI client draws it. Not: a new agent harness, a terminal, a web chat product, or a holder of anyone's credentials (§4.6, §10).
 
 ## 2. Principles
 
@@ -21,15 +21,15 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 **4.2 Own the message DAG in SQLite.** A fork is one new row with `parent_id`; the CLI's own fork copies the whole transcript. Sent nodes are never rewritten (ADR 0005; a retry stands beside the old turn and takes its place, ADR 0024); display edits, hide, dock and layout are stored beside them (ADR 0017-0020). Cost: prompt assembly and context trimming are ours; today that happens when a session cannot be resumed, or when a chat goes on with another account: the chain is replayed as text, at most 300,000 bytes of it, and the chat says how many older messages were left out (ADR 0025).
 
-**4.3 No worktrees.** Branching copies history, not files: branches and chats of a workspace share its directory. The edit row warns "also edited in <branch>". Per-node worktrees stay optional and need an ADR (§9).
+**4.3 Clerse makes no worktrees.** Branching copies history, not files: branches and chats of a workspace share its directory. The edit row warns "also edited in <branch>". Agents may make copies themselves; Clerse shows them, offers their diff and a merge, and deletes merged ones (ADR 0044, designed). Per-node worktrees stay optional and need an ADR (§9).
 
 **4.4 The permission bridge is mandatory.** Headless `-p` auto-denies a tool needing approval unless `--permission-prompt-tool stdio` is used; without the bridge Clerse is a demo. Exceptions, each by ADR: a btw gets no approvals (ADR 0007); a window the user puts in Auto or Bypass reaches the CLI as such (ADR 0023; Auto is the default); "always allow" rules persist until removed (ADR 0012).
 
-**4.5 GPUI from day one.** gpui 0.3.0 with our patches (`crates/vendor/gpui-0.3/CLERSE.md`; ADR 0040, before it 0.2.2) and our own canvas layer, no canvas library (ADR 0002); custom canvas maths stays in the pure `layout` and `route` modules and the zoom element.
+**4.5 GPUI from day one.** gpui 0.3.0 with our patches (`crates/vendor/gpui-0.3/CLERSE.md`; ADR 0045, before it 0.2.2) and our own canvas layer, no canvas library (ADR 0002); custom canvas maths stays in the pure `layout` and `route` modules and the zoom element.
 
-**4.6 CLI-only, single-user, local-only.** No auth, cloud sync or server; each user runs their own daemon, CLI and login. If released, keep this; never a credential middleman. Any process of the same user can call the socket (ADR 0003).
+**4.6 CLI-only, single-user, local-only.** No auth, cloud sync or server; each user runs their own daemon, CLI and login. If released, keep this; never a credential middleman. The daemon has two doors, each with a key: one for the window, one with a few actions for agents (ADR 0040, designed; until it is built any process of the same user can call the socket, ADR 0003). They are no sandbox against a hostile program of the same user.
 
-**4.7 No Code Mode, memory pager or agent bus** (§9). One exception (ADR 0031): a chat can start agents on any account (not with Antigravity, ADR 0035), at most 3 at once in the whole daemon; each gets one task and gives one answer, and they never talk to each other. The `--tools` allowlist leaves out agent-bus, scheduling and worktree tools (ADR 0010).
+**4.7 No Code Mode, no memory pager** (§9). **Chats can work together, within limits** (`MESSAGES.md`, ADR 0041, 0042; designed): any chat can write to any other through one inbox per chat; it approves nothing, and after 10 messages without the user it pauses and asks him. Built today: a chat can start agents on any account (not with Antigravity, ADR 0035), at most 3 at once in the whole daemon; each gets one task and gives one answer (ADR 0031). Agents start no agents. The `--tools` allowlist leaves out the CLI's own agent-bus, scheduling and worktree tools (ADR 0010).
 
 ## 5. Architecture
 
@@ -45,7 +45,7 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 ## 7. How the app works today
 
-A workspace is a daemon project (a folder; the Hub calls it a canvas). A chat is a root chain; a window is a chat or a branch.
+A workspace is a daemon project (a folder; the Hub calls it a canvas). Designed, not built: messages, schedules, at most 5 chats on a canvas, of any folder (`MESSAGES.md`). A chat is a root chain; a window is a chat or a branch.
 
 **Canvas and sections.** Each workspace has its own canvas; the daemon stores camera and layout (`canvas.get/set`, geometry validated only, ADR 0018). Each chat is a section: the chat window top left, with tiles of its open branches and any number of Views windows beside or under it (ADR 0028). Sections never overlap; drag the title to move, edges to resize, gutters to change sizes. Zoom 0.2-2 (ctrl-wheel); pan by wheel or middle, space or shift drag. Bottom bar: zoom and Focus (only this chat); minimap. Full screen shows one chat and nothing else, at 80% zoom; it is not stored. Rail: logo and Clerse (Hub), Add (Chat, View), `?`, Waiting, Settings. Crumb: workspace (Hub) / chat title (chat switcher) / branch. `clerse` opens the canvas of the folder it is started in (or of `clerse <folder>`), new or known; from the home folder or `/`, as the app menu starts it, the Hub (ADR 0034).
 
@@ -90,7 +90,7 @@ Do not build until asked; keep the seam.
 - Memory backends: the prompt-assembly step in `execution/history.rs`.
 - Code Mode: the `--tools` constant in `drivers/claude/command.rs`.
 - Antigravity (Gemini) runs chats, basics only (`drivers/acp`, ADR 0035); its agents, side questions, images, shells, plan list and command list are not built, nor a typed answer in one of its forms. Another CLI: the steps are in DRIVERS.md §8.
-- Agent-to-agent and chat-to-chat messages (a chat's own agents answer it once, ADR 0031): the `events` table takes any kind.
+- Remote control, messages into a running reply, a question answered by a copy of a chat: not planned with `MESSAGES.md`.
 - Plugin host: new protocol methods only; nothing reserved.
 - Other clients (Quickshell/C++, web) and a Windows transport: the socket protocol is the only contract.
 - Thinking in the chat: the daemon sends and keeps it, the app does not draw it.
