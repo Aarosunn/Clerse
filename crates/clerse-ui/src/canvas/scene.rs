@@ -716,9 +716,7 @@ pub use crate::markdown::{Block, Blocks};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attachment {
-    pub kind: WinKind,
     pub opens: Option<WinId>,
-    pub active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -813,6 +811,7 @@ pub struct Link {
     pub from_win: WinId,
     pub from_item: usize,
     pub from_attachment: Option<usize>,
+    pub from_call: Option<usize>,
     pub to_win: WinId,
 }
 

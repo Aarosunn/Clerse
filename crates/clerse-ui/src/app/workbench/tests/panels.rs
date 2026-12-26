@@ -69,6 +69,230 @@ fn a_group_of_edits_lists_its_files_and_a_row_opens_its_diff(cx: &mut TestAppCon
     assert!(wb.read_with(cx, |t, _| t.tools.panel.is_none()), "closed");
 }
 
+fn listed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    wb.read_with(cx, |t, _| {
+        let rows = t.tools.panel.iter().flat_map(|p| &p.rows);
+        rows.map(|r| r.target.clone()).collect()
+    })
+}
+
+fn reply_runs(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        nodes.iter_mut().find(|n| n.id == 2).unwrap().status =
+            clerse_protocol::NodeStatus::Streaming;
+    });
+}
+
+#[gpui::test]
+fn the_line_of_a_running_group_lists_the_calls_that_have_ended(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let read = |p: &str| json!({ "file_path": p });
+    reply_runs(&wb, cx);
+    for (id, file) in [("t0", "a.rs"), ("t1", "b.rs"), ("t2", "c.rs")] {
+        tool_runs(&wb, cx, id, "Read", read(file));
+    }
+    let ends = |id: &str, cx: &mut VisualTestContext| {
+        tool_ends(&wb, cx, id);
+        draw(cx);
+    };
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), [""; 0], "no call has ended");
+    ends("t1", cx);
+    sent(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), ["b.rs"]);
+    assert_eq!(sent(&wb, cx), vec![], "nothing opens by itself");
+    click_on(cx, "tools-row-0");
+    assert_eq!(opened(&sent(&wb, cx)), [Some("t1")]);
+    ends("t0", cx);
+    assert_eq!(listed(&wb, cx), ["a.rs", "b.rs"], "it joins the open list");
+    camera_saved(&wb, cx);
+    click_on(cx, "tools-row-0");
+    assert_eq!(opened(&sent(&wb, cx)), [Some("t0")]);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), [""; 0], "a second click closes the list");
+}
+
+#[gpui::test]
+fn an_open_list_counts_the_last_edit_of_its_only_file(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    reply_runs(&wb, cx);
+    let edit = json!({"file_path": "a.rs", "old_string": "a", "new_string": "b"});
+    for id in ["t0", "t1"] {
+        tool_runs(&wb, cx, id, "Edit", edit.clone());
+    }
+    tool_ends(&wb, cx, "t0");
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    let rows = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let rows = t.tools.panel.iter().flat_map(|p| &p.rows);
+            rows.map(|r| (r.target.clone(), r.counts))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(rows(cx), [("a.rs".into(), Some((1, 1)))], "one has ended");
+    tool_ends(&wb, cx, "t1");
+    draw(cx);
+    assert_eq!(rows(cx), [("a.rs".into(), Some((2, 2)))], "both have");
+}
+
+#[gpui::test]
+fn a_press_on_a_list_that_moved_opens_no_other_call(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    reply_runs(&wb, cx);
+    for (id, file) in [("t0", "a.rs"), ("t1", "b.rs")] {
+        tool_runs(&wb, cx, id, "Read", json!({ "file_path": file }));
+    }
+    tool_ends(&wb, cx, "t1");
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    super::opened(cx);
+    let at = cx.debug_bounds("tools-row-0").expect("b.rs").center();
+    sent(&wb, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    tool_ends(&wb, cx, "t0");
+    draw(cx);
+    assert_eq!(listed(&wb, cx), ["a.rs", "b.rs"], "a.rs took its place");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    assert!(!opened(&calls).contains(&Some("t0")), "{calls:?}");
+    click(cx, at);
+    assert!(
+        opened(&sent(&wb, cx)).contains(&Some("t0")),
+        "a whole click does"
+    );
+}
+
+#[gpui::test]
+fn a_press_on_a_file_counts_when_an_earlier_edit_of_it_ends(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    reply_runs(&wb, cx);
+    let edit = json!({"file_path": "a.rs", "old_string": "a", "new_string": "b"});
+    for id in ["t0", "t1", "t2"] {
+        tool_runs(&wb, cx, id, "Edit", edit.clone());
+    }
+    tool_ends(&wb, cx, "t2");
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    super::opened(cx);
+    for ends in ["t1", "t0"] {
+        let at = cx.debug_bounds("tools-row-0").expect("a.rs").center();
+        camera_saved(&wb, cx);
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        tool_ends(&wb, cx, ends);
+        draw(cx);
+        assert_eq!(listed(&wb, cx), ["a.rs"], "one row all the time");
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        let calls = sent(&wb, cx);
+        assert!(opened(&calls).contains(&Some(ends)), "{ends}: {calls:?}");
+    }
+}
+
+#[gpui::test]
+fn an_open_list_goes_with_its_group(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    reply_runs(&wb, cx);
+    tool_ran(&wb, cx, "t0", "Read", json!({"file_path": "a.rs"}));
+    let comes = |call: serde_json::Value, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+            reply.content.coming = serde_json::from_value(call).unwrap();
+            l.dirty = true;
+        });
+        draw(cx);
+    };
+    comes(
+        json!({"id": "t1", "name": "Read", "kind": "read", "input": {}}),
+        cx,
+    );
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), ["a.rs"]);
+    comes(serde_json::Value::Null, cx);
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        assert!(t.tools.panel.is_none(), "a.rs is a row of its own again");
+        assert!(!t.live_ref().unwrap().model.tools_open());
+    });
+}
+
+#[gpui::test]
+fn an_edit_that_did_not_apply_has_a_row_of_its_own(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    ran(&wb, cx, &edits());
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.content.tools[0].is_error = true;
+        l.dirty = true;
+    });
+    sent(&wb, cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), ["a.rs", "b.rs", "a.rs"]);
+    for (row, call) in [("tools-row-0", "t0"), ("tools-row-2", "t2")] {
+        click_on(cx, row);
+        assert_eq!(opened(&sent(&wb, cx)), [Some(call)], "{row}");
+    }
+}
+
+#[gpui::test]
+fn an_edit_that_did_not_apply_says_how_it_ended(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let [a, _, again] = &edits()[..] else {
+        unreachable!()
+    };
+    ran(&wb, cx, &[a.clone(), again.clone()]);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        let [failed, denied] = &mut n.content.tools[..] else {
+            panic!("two edits")
+        };
+        (failed.is_error, denied.is_error) = (true, true);
+        failed.result = Some("String to replace not found in file.\nString: a".into());
+        denied.permission = Some(clerse_protocol::ToolPermission {
+            outcome: clerse_protocol::PermissionOutcome::Denied,
+            requested_at: 0,
+            resolved_at: None,
+            message: Some("Not this file".into()),
+        });
+        l.dirty = true;
+    });
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
+    let of = |r: &crate::popups::PanelRow| (r.target.clone(), r.counts, r.note.clone());
+    let failed = "did not apply \u{b7} String to replace not found in file.";
+    assert_eq!(
+        rows.iter().map(of).collect::<Vec<_>>(),
+        [
+            ("a.rs".into(), None, Some(failed.into())),
+            ("a.rs".into(), None, Some("denied with a reply".into())),
+        ]
+    );
+    super::opened(cx);
+    let [long, short] = ["tools-note-0", "tools-note-1"].map(|n| cx.debug_bounds(n).expect(n));
+    let row = cx.debug_bounds("tools-row-0").expect("the row");
+    assert!(
+        row.left() < long.left() && long.right() < row.right(),
+        "{long:?} in {row:?}"
+    );
+    assert_eq!(long.size.height, short.size.height, "cut, on one line");
+}
+
 #[gpui::test]
 fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -89,13 +313,22 @@ fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     let line = group_line(&wb, cx);
     click_on(cx, line);
     let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
-    let a = &rows[0];
+    let of = |r: &crate::popups::PanelRow| {
+        let (target, note) = (r.target.clone(), r.note.clone());
+        (target, r.counts, note, r.uses.clone())
+    };
     assert_eq!(
-        (rows.len(), a.counts, &a.uses[..]),
-        (2, Some((1, 1)), &[2][..])
+        rows.iter().map(of).collect::<Vec<_>>(),
+        [
+            ("a.rs".into(), None, Some("denied".into()), vec![0]),
+            ("b.rs".into(), Some((1, 1)), None, vec![1]),
+            ("a.rs".into(), Some((1, 1)), None, vec![2]),
+        ]
     );
-    click_on(cx, "tools-row-0");
-    assert_eq!(opened(&sent(&wb, cx)), [Some("t2")]);
+    for (row, call) in [("tools-row-0", "t0"), ("tools-row-2", "t2")] {
+        click_on(cx, row);
+        assert_eq!(opened(&sent(&wb, cx)), [Some(call)], "{row}");
+    }
 }
 
 #[gpui::test]
