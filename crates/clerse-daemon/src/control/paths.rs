@@ -191,6 +191,7 @@ mod tests {
         let file = |path: &str| FilePatch {
             path: path.into(),
             change: FileChange::Added,
+            cut: None,
             hunks: vec![],
         };
         let whole = "replaces the whole file: 5 bytes are in it now";

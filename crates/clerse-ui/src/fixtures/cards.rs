@@ -67,7 +67,7 @@ pub(super) fn canvas_cards() -> Scene {
         new_file, hunks, ..
     } = &mut scene.windows[first].body
     {
-        (*new_file, *hunks) = (true, 2);
+        (*new_file, *hunks) = (true, Hunks::Count(2));
     }
     let mut diff = scene.windows.swap_remove(first);
     scene.windows.clear();

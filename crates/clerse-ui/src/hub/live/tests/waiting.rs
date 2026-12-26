@@ -294,6 +294,7 @@ fn c_copies_what_the_card_shows_in_place_of_hidden_characters() {
     let patch = |path: &str| clerse_protocol::FilePatch {
         path: path.into(),
         change: clerse_protocol::FileChange::Deleted,
+        cut: None,
         hunks: vec![],
     };
     let mut files = req("r", 1, 2, "Edit", json!({}));

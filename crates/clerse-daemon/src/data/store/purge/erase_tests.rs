@@ -2,7 +2,7 @@ use super::super::{NewAttachment, Store};
 use crate::App;
 use clerse_protocol::{
     Agent, Attachment, CostReport, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
-    Role, Shell, ToolCall, View, ViewId, ViewItem, ViewState,
+    Role, Shell, ToolCall, ToolOutput, View, ViewId, ViewItem, ViewState,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -54,6 +54,11 @@ fn words_in_the_files(s: &Store) -> BTreeSet<String> {
         .iter()
         .flat_map(|file| marked_words(&std::fs::read(file).unwrap()))
         .collect()
+}
+
+fn whole(text: &str, line: &str) -> ToolOutput {
+    let hunk = json!({"old_start": 1, "new_start": 1, "lines": [format!("+{line}")]});
+    from_json(json!({"text": text, "files": [{"path": "/p/a", "hunks": [hunk]}]}))
 }
 
 fn from_json<T: serde::de::DeserializeOwned>(value: Value) -> T {
@@ -274,10 +279,18 @@ fn hidden_chat() -> Chat {
     old.content = paid(old.content.clone(), 1.5, "large");
     c.session(&mut old, c.stays("keptsession"), &c.stays("keptpoint"));
     (c.store())
-        .keep_output(old.id, "bare", &c.word("unshownoutput"))
+        .keep_output(
+            old.id,
+            "bare",
+            &whole(&c.word("unshownoutput"), &c.word("unshownedit")),
+        )
         .unwrap();
     (c.store())
-        .keep_output(old.id, "shown", &c.stays("shownoutput"))
+        .keep_output(
+            old.id,
+            "shown",
+            &whole(&c.stays("shownoutput"), &c.stays("shownedit")),
+        )
         .unwrap();
     let task = |words| from_json(json!({"id": "1", "subject": words, "status": "pending"}));
     c.store()
@@ -672,7 +685,8 @@ fn chat_with_branches_at_its_first_message() -> (tempfile::TempDir, Store, NodeI
         let asks = s.insert_node(p, None, Role::User, done, asks).unwrap().id;
         let says = s.insert_node(p, Some(asks), Role::Assistant, done, says);
         let output = format!("{MARK}{place}output ");
-        s.keep_output(says.unwrap().id, "call", &output).unwrap();
+        s.keep_output(says.unwrap().id, "call", &whole(&output, ""))
+            .unwrap();
         asks
     };
     let branch_at = |message: NodeId| json!({"branch_head": true, "branch_of": message});

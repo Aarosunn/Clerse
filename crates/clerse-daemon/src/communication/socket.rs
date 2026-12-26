@@ -11,8 +11,7 @@ use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
-    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree,
-    ToolOutput, encode,
+    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree, encode,
 };
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
@@ -1462,9 +1461,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         } => {
             let output = app.store.output(node_id, &tool_use_id).map_err(internal)?;
             let none = || not_found(format!("no more output of {tool_use_id} in node {node_id}"));
-            to_value(ToolOutput {
-                text: output.ok_or_else(none)?,
-            })
+            to_value(output.ok_or_else(none)?)
         }
         Call::ShellTell { shell_id } => {
             let shell = shells::tell(app, shell_id)?;

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use clerse_protocol::{ToolCall, View, ViewId, ViewItem, ViewKind};
+use clerse_protocol::{ToolCall, ToolOutput, View, ViewId, ViewItem, ViewKind};
 
 use super::{Shown, uses_of, whole_of};
 use crate::state::Model;
@@ -11,7 +11,7 @@ use crate::state::Model;
 struct Kept {
     item: ViewItem,
     uses: Vec<ToolCall>,
-    whole: Option<Arc<str>>,
+    whole: Vec<Option<Arc<ToolOutput>>>,
     shown: Shown,
 }
 
@@ -37,19 +37,20 @@ impl Bodies {
         }
         self.asked.borrow_mut().insert(v.id);
         let uses = uses_of(model, &v.item, &v.calls).unwrap_or_default();
-        let whole = whole_of(model, &v.item);
+        let whole = || uses.iter().map(|t| whole_of(model, &v.item, t));
         if let Some(k) = self.kept.borrow().get(&v.id)
             && k.item == v.item
             && k.uses.iter().eq(uses.iter().copied())
-            && k.whole.as_ref().map(Arc::as_ptr) == whole.map(Arc::as_ptr)
+            && (k.whole.iter().map(|w| w.as_ref().map(Arc::as_ptr)))
+                .eq(whole().map(|w| w.map(Arc::as_ptr)))
         {
             return k.shown.clone();
         }
         let shown = make();
         let kept = Kept {
             item: v.item.clone(),
+            whole: whole().map(Option::<&_>::cloned).collect(),
             uses: uses.into_iter().cloned().collect(),
-            whole: whole.cloned(),
             shown: shown.clone(),
         };
         self.kept.borrow_mut().insert(v.id, kept);

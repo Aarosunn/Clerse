@@ -181,15 +181,21 @@ fn a_diff_card_carries_its_new_file_flag_hunk_count_and_banner() {
         else {
             panic!()
         };
-        (*new_file, *hunks, banner.clone())
+        (*new_file, hunks.clone(), banner.clone())
     };
-    assert_eq!(facts(clerse_ui::viewer::view_win(1)), (true, 1, None));
-    assert_eq!(facts(clerse_ui::viewer::view_win(2)), (false, 2, None));
+    assert_eq!(
+        facts(clerse_ui::viewer::view_win(1)),
+        (true, Hunks::Count(1), None)
+    );
+    assert_eq!(
+        facts(clerse_ui::viewer::view_win(2)),
+        (false, Hunks::Count(2), None)
+    );
     assert_eq!(
         facts(clerse_ui::viewer::view_win(3)),
         (
             false,
-            1,
+            Hunks::Count(1),
             Some(DiffBanner {
                 text: "You rejected this edit. Nothing changed.".into(),
                 failed: false,

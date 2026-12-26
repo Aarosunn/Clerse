@@ -72,6 +72,7 @@ pub(crate) fn several_files_ask(node_id: NodeId, now: i64) -> PermissionRequest 
     let file = |path: &str, change, at, lines: &[&str]| FilePatch {
         path: path.into(),
         change,
+        cut: None,
         hunks: (!lines.is_empty())
             .then(|| PatchHunk {
                 old_start: at,

@@ -22,6 +22,7 @@ mod controls;
 mod description;
 mod drawer;
 mod edges;
+mod edits;
 mod expand;
 mod fold;
 mod folder;

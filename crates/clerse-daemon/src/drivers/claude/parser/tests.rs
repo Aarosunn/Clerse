@@ -286,12 +286,13 @@ fn an_edits_structured_patch_rides_its_tool_result() {
     );
     assert!(line(json!([])).is_empty());
     assert_eq!(file(json!([])).change, FileChange::Edited);
-    assert!(
-        line(json!([{"oldStart":1}])).is_empty(),
-        "a shape we do not know"
-    );
-    let huge = json!([{"oldStart":1,"newStart":1,"lines":["+".repeat(MAX_PATCH_BYTES + 1)]}]);
-    assert!(line(huge).is_empty());
+    let odd = file(json!([{"oldStart":1}]));
+    let unread = (Some(PatchCut::Unreadable), vec![]);
+    assert_eq!((odd.cut, odd.hunks), unread, "a shape we do not know");
+    let long = "+".repeat(9 << 20);
+    let huge = file(json!([{"oldStart":1,"newStart":1,"lines":[long]}]));
+    assert_eq!((huge.cut, huge.hunks[0].lines.len()), (None, 1));
+    assert!(huge.hunks[0].lines[0] == long);
 }
 
 #[test]

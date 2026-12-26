@@ -1,3 +1,4 @@
+use super::format::grouped;
 use super::*;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::{Agent, AgentStatus};
@@ -47,7 +48,7 @@ pub(super) fn tool_row(
             let r = reason(t);
             (!r.is_empty()).then_some(r)
         } else {
-            stat(&[t])
+            change_words(t)
         },
         time,
         state: match (&t.result, t.is_error) {
@@ -274,18 +275,12 @@ pub(crate) fn target(input: &Value) -> String {
 }
 
 fn line_counts(t: &ToolCall) -> (usize, usize) {
-    if patched(t) == 0 {
+    let size = patch_size(t);
+    if size.places == 0 {
         let (old, new) = edit_strings(t);
         return (new.lines().count(), old.lines().count());
     }
-    let with = |mark: char| {
-        let lines = t
-            .files
-            .iter()
-            .flat_map(|f| f.hunks.iter().flat_map(|h| &h.lines));
-        lines.filter(|l| l.starts_with(mark)).count()
-    };
-    (with('+'), with('-'))
+    (size.added, size.removed)
 }
 
 pub(crate) fn counts_of(edits: &[&ToolCall]) -> (usize, usize) {
@@ -301,6 +296,29 @@ pub(super) fn stat(uses: &[&ToolCall]) -> Option<String> {
         format!("+{a}")
     } else {
         format!("+{a} \u{2212}{r}")
+    })
+}
+
+fn change_words(t: &ToolCall) -> Option<String> {
+    let count = |n: usize, one: &str| {
+        let s = if n == 1 { "" } else { "s" };
+        format!("{} {one}{s}", grouped(n))
+    };
+    let big = size_of_big(t).map(|(size, kept)| {
+        let lines = count(size.added + size.removed, "line");
+        let places = count(size.places, "place");
+        let rest = if kept {
+            "opens whole"
+        } else {
+            "the rest was not kept"
+        };
+        format!("{lines} in {places} \u{b7} {rest}")
+    });
+    let known = big.or_else(|| stat(&[t]))?;
+    Some(match t.files.iter().filter(|f| is_unread(f)).count() {
+        0 => known,
+        n if n == t.files.len() => "the change could not be read".into(),
+        _ => format!("{known} \u{b7} a part could not be read"),
     })
 }
 
@@ -421,7 +439,7 @@ mod tests {
         let win = attachment_window(
             0,
             &[&t],
-            None,
+            |_| None,
             Rect {
                 x: 0.,
                 y: 0.,
@@ -564,10 +582,52 @@ mod tests {
     }
 
     #[test]
+    fn a_big_edit_says_its_size_and_whether_it_opens_whole() {
+        let n = reply(NodeStatus::Done, EndReason::Completed);
+        let hunk = serde_json::json!({"old_start": 1, "new_start": 1, "lines": ["-a", "+b"]});
+        let row = |cut: serde_json::Value| {
+            let file = serde_json::json!({"path": "/w/a.rs", "hunks": [hunk], "cut": cut});
+            let t: ToolCall = serde_json::from_value(serde_json::json!({
+                "id": "t", "name": "Edit", "kind": "edit", "result": "ok", "files": [file],
+                "input": {"file_path": "/w/a.rs", "old_string": "a", "new_string": "b"},
+            }))
+            .unwrap();
+            let row = tool_row(&n, 0, &t, &[], &Clock::at(0));
+            (row.note(), stat(&[&t]).unwrap())
+        };
+        let part = |added: u32, removed: u32, places: u32, kept: bool| {
+            let size = serde_json::json!({"added": added, "removed": removed, "places": places});
+            row(serde_json::json!({"kind": "first_part", "size": size, "kept": kept}))
+        };
+        let said = |note: &str, stat: &str| (note.to_string(), stat.to_string());
+        assert_eq!(
+            part(3000, 200, 14, true),
+            said(
+                "3,200 lines in 14 places \u{b7} opens whole",
+                "+3000 \u{2212}200"
+            )
+        );
+        assert_eq!(
+            part(1_234_567, 0, 1, false),
+            said(
+                "1,234,567 lines in 1 place \u{b7} the rest was not kept",
+                "+1234567"
+            )
+        );
+        let (note, _) = row(serde_json::json!({"kind": "unreadable"}));
+        assert_eq!(note, "the change could not be read");
+        let (note, _) = row(serde_json::json!({"kind": "of a later version"}));
+        assert_eq!(note, "the change could not be read");
+        let (note, _) = row(serde_json::Value::Null);
+        assert_eq!(note, "+1 \u{2212}1", "a small edit says what it said");
+    }
+
+    #[test]
     fn one_edit_of_several_files_is_one_row_and_one_diff() {
         let file = |path: &str, change, lines: &[&str]| clerse_protocol::FilePatch {
             path: path.into(),
             change,
+            cut: None,
             hunks: vec![clerse_protocol::PatchHunk {
                 old_start: 1,
                 new_start: 1,
@@ -599,7 +659,7 @@ mod tests {
             w: 0.,
             h: 0.,
         };
-        let w = attachment_window(1, &[&t], None, at);
+        let w = attachment_window(1, &[&t], |_| None, at);
         assert!(w.title.contains("a.rs +1"), "{}", w.title);
         let Body::Unified { rows, new_file, .. } = &w.body else {
             panic!("not a diff");
@@ -618,6 +678,7 @@ mod tests {
             files: vec![clerse_protocol::FilePatch {
                 path: path.into(),
                 change: FileChange::Added,
+                cut: None,
                 hunks: vec![clerse_protocol::PatchHunk {
                     old_start: 0,
                     new_start: 1,
