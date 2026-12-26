@@ -7,36 +7,59 @@ const SCHEME: &str = "https://";
 const HIDDEN_MARK: char = '\u{7f}';
 
 struct AddressMark {
-    at: Range<usize>,
-    may_close_one_before_the_address: bool,
+    run: Range<usize>,
+    own_len: usize,
+    is_last: bool,
 }
 
-pub(super) fn hide_address_marks(written: &str) -> Cow<'_, str> {
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum InCode {
+    Hide,
+    Keep,
+}
+
+pub(super) fn hide_address_marks(text: &str, written_len: usize, in_code: InCode) -> Cow<'_, str> {
+    let written = &text[..written_len];
     let mut marks = vec![];
     let mut from = 0;
     while let Some(found) = next_address_and_punctuation(&written[from..]) {
         from = add_marks_of_address(written, from + found.start..from + found.end, &mut marks);
     }
     if marks.is_empty() {
-        return written.into();
+        return text.into();
     }
-    let mut around = AroundAddresses::read(&with_hidden(written, &marks));
-    marks.retain(|mark| match around.block_of_text_at(&mark.at) {
-        Some(block) if mark.may_close_one_before_the_address => {
-            !around.closes(written, &mark.at, block)
-        }
-        block => block.is_some(),
-    });
-    with_hidden(written, &marks).into()
+    let all_hidden = with_hidden(text, marks.iter().map(|mark| mark.run.clone()));
+    let mut around = AroundAddresses::read(&all_hidden);
+    let of_addresses = marks.into_iter().filter_map(
+        |AddressMark {
+             run,
+             own_len,
+             is_last,
+         }| {
+            let own = run.start..run.start + own_len;
+            let Some(block) = around.block_of_text_at(run.start) else {
+                let is_hidden = in_code == InCode::Hide && around.is_in_code(run.start);
+                return is_hidden.then_some(own);
+            };
+            if is_last {
+                if around.closes(text, &run, block) {
+                    return None;
+                }
+                around.closes(text, &(own.end..run.end), block);
+            }
+            Some(own)
+        },
+    );
+    with_hidden(text, of_addresses).into()
 }
 
-fn with_hidden(written: &str, marks: &[AddressMark]) -> String {
-    let mut hidden = String::with_capacity(written.len());
-    for AddressMark { at, .. } in marks {
-        hidden.push_str(&written[hidden.len()..at.start]);
-        hidden.extend(std::iter::repeat_n(HIDDEN_MARK, at.len()));
+fn with_hidden(text: &str, marks: impl Iterator<Item = Range<usize>>) -> String {
+    let mut hidden = String::with_capacity(text.len());
+    for mark in marks {
+        hidden.push_str(&text[hidden.len()..mark.start]);
+        hidden.extend(std::iter::repeat_n(HIDDEN_MARK, mark.len()));
     }
-    hidden.push_str(&written[hidden.len()..]);
+    hidden.push_str(&text[hidden.len()..]);
     hidden
 }
 
@@ -46,10 +69,11 @@ fn add_marks_of_address(
     marks: &mut Vec<AddressMark>,
 ) -> usize {
     let text = &written[..address.end];
-    let mut add = |at, may_close_one_before_the_address| {
+    let mut add = |run, own_len, is_last| {
         marks.push(AddressMark {
-            at,
-            may_close_one_before_the_address,
+            run,
+            own_len,
+            is_last,
         });
     };
     let mut open: Vec<(char, usize)> = vec![];
@@ -63,26 +87,28 @@ fn add_marks_of_address(
         if before == Some('\\') {
             continue;
         }
-        let begins_a_word = text[next..].starts_with(char::is_alphanumeric);
-        let is_in_a_word = begins_a_word && before.is_some_and(char::is_alphanumeric);
-        if begins_a_word && (c == '_' || before == Some('/')) {
-            if !is_in_a_word {
+        let rest = text[next..].trim_start_matches(['.', ',', ':', ';', '!', '?', '\'']);
+        let is_last = rest.is_empty() || rest.starts_with(['*', '~']);
+        let begins_a_part = match c {
+            '_' => text[next..].starts_with(char::is_alphanumeric),
+            _ => before == Some('/') && !is_last,
+        };
+        if begins_a_part {
+            if !before.is_some_and(char::is_alphanumeric) {
                 open.push((c, len));
             }
-            add(start..next, false);
+            add(start..next, len, false);
             continue;
         }
         let partner = open.iter().rposition(|(o, n)| *o == c && *n <= len);
         let closes = partner.map_or(0, |partner| open[partner].1);
         open.truncate(partner.unwrap_or(open.len()));
-        let rest = text[next..].trim_start_matches(['.', ',', ':', ';', '!', '?', '\'']);
-        let is_last = rest.is_empty() || rest.starts_with(['*', '~']);
         if !is_last && (c == '_' || closes == len) {
-            add(start..next, false);
+            add(start..next, len, false);
             continue;
         }
         if closes > 0 {
-            add(start..start + closes, closes == len);
+            add(start..next, closes, true);
         }
         return next;
     }
@@ -96,6 +122,7 @@ struct Text {
 
 struct AroundAddresses {
     texts: Vec<Text>,
+    codes: Vec<Range<usize>>,
     unpaired_marks: Vec<Text>,
 }
 
@@ -103,6 +130,7 @@ impl AroundAddresses {
     fn read(hidden: &str) -> Self {
         let mut around = AroundAddresses {
             texts: vec![],
+            codes: vec![],
             unpaired_marks: vec![],
         };
         let mut block = 0;
@@ -113,6 +141,7 @@ impl AroundAddresses {
                     around.add_unpaired_marks(hidden, at.clone(), block);
                     around.texts.push(Text { at, block });
                 }
+                Event::Code(_) => around.codes.push(at),
                 Event::Start(Tag::Link { link_type, .. }) => {
                     in_autolink = link_type == LinkType::Autolink;
                 }
@@ -148,17 +177,23 @@ impl AroundAddresses {
         }
     }
 
-    fn block_of_text_at(&self, mark: &Range<usize>) -> Option<usize> {
-        let after = self.texts.partition_point(|t| t.at.start <= mark.start);
+    fn block_of_text_at(&self, byte: usize) -> Option<usize> {
+        let after = self.texts.partition_point(|t| t.at.start <= byte);
         let last = self.texts[..after].last();
-        last.filter(|t| t.at.contains(&mark.start)).map(|t| t.block)
+        last.filter(|t| t.at.contains(&byte)).map(|t| t.block)
     }
 
-    fn closes(&mut self, written: &str, mark: &Range<usize>, block: usize) -> bool {
+    fn is_in_code(&self, byte: usize) -> bool {
+        let after = self.codes.partition_point(|code| code.start <= byte);
+        let last = self.codes[..after].last();
+        last.is_some_and(|code| code.contains(&byte))
+    }
+
+    fn closes(&mut self, text: &str, mark: &Range<usize>, block: usize) -> bool {
         let opens = |open: &Range<usize>| {
-            written[open.clone()] == written[mark.clone()]
-                && !written[..open.start].ends_with(char::is_alphanumeric)
-                && !written[open.end..].starts_with(char::is_whitespace)
+            text[open.clone()] == text[mark.clone()]
+                && !text[..open.start].ends_with(char::is_alphanumeric)
+                && !text[open.end..].starts_with(char::is_whitespace)
         };
         let after = (self.unpaired_marks).partition_point(|t| t.at.start < mark.start);
         let partner = (0..after)
@@ -186,7 +221,6 @@ pub(super) fn events_with_address_marks<'a>(
         let ev = match ev {
             Event::Text(_) if was_added_to_close => Event::Text("".into()),
             Event::Text(t) => Event::Text(with_marks(t, marks())),
-            Event::Code(t) => Event::Code(with_marks(t, marks())),
             ev => ev,
         };
         (ev, range)

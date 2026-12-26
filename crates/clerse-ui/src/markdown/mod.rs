@@ -6,7 +6,7 @@ use std::ops::Range;
 pub use clerse_theme::components::{Block, Blocks, Inline, ListItem, Place};
 pub use places::{Places, texts};
 
-use addresses::{events_with_address_marks, hide_address_marks, link_addresses};
+use addresses::{InCode, events_with_address_marks, hide_address_marks, link_addresses};
 
 mod addresses;
 mod containers;
@@ -17,13 +17,15 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
         return read(text).0;
     }
     let mut b = Builder::default();
-    let for_parser = hide_address_marks(text);
+    let for_parser = hide_address_marks(text, text.len(), InCode::Keep);
     let parser = Parser::new_ext(&for_parser, options());
     for (ev, _) in events_with_address_marks(text, &for_parser, parser) {
         b.event(ev);
     }
-    b.show_source_if_blank(text);
-    let mut blocks = b.finish();
+    let mut blocks = match b.show_source_if_blank(text) {
+        Some(source) => plain_paragraph(shown(&text[source]).into()),
+        None => b.finish(),
+    };
     fit(&mut blocks);
     blocks
 }
@@ -31,7 +33,10 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
 pub fn written(text: &str) -> Vec<Block> {
     let text = text.trim_end().trim_start_matches(['\r', '\n']);
     // Geist has no glyph for `\r` and none for a tab.
-    let text = text.replace("\r\n", "\n").replace('\t', "    ");
+    plain_paragraph(text.replace("\r\n", "\n").replace('\t', "    "))
+}
+
+fn plain_paragraph(text: String) -> Vec<Block> {
     paragraph(match text.is_empty() {
         true => vec![],
         false => vec![Inline::plain(text)],
@@ -73,10 +78,11 @@ pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
 
 fn read(text: &str) -> (Vec<Block>, Cut, bool) {
     let Closed {
-        written,
-        for_parser,
+        text: closed,
+        written_len,
         fresh,
     } = close(text);
+    let for_parser = hide_address_marks(&closed, written_len, InCode::Keep);
     let parser = Parser::new_ext(&for_parser, options());
     let defines = parser.reference_definitions().iter().next().is_some();
     let mut b = Builder::default();
@@ -84,9 +90,9 @@ fn read(text: &str) -> (Vec<Block>, Cut, bool) {
     let mut cut = Cut::default();
     // CommonMark: the next line can still make this one part of the block above it.
     let whole = text.rfind('\n').unwrap_or(0);
-    for (ev, range) in events_with_address_marks(&written, &for_parser, parser) {
+    for (ev, range) in events_with_address_marks(&closed[..written_len], &for_parser, parser) {
         if depth == 0 && matches!(ev, Event::Start(_) | Event::Rule) {
-            let at = for_parser[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            let at = closed[..range.start].rfind('\n').map_or(0, |i| i + 1);
             if at < whole && !defines && fresh.binary_search(&at).is_ok() {
                 cut = Cut {
                     at,
@@ -517,12 +523,12 @@ impl Builder {
 
 #[cfg(test)]
 fn close_open(text: &str) -> String {
-    close(text).for_parser
+    close(text).text
 }
 
 struct Closed {
-    written: String,
-    for_parser: String,
+    text: String,
+    written_len: usize,
     fresh: Vec<usize>,
 }
 
@@ -563,22 +569,22 @@ fn close(text: &str) -> Closed {
         }
         s.extend(std::iter::repeat_n(c, n));
         return Closed {
-            for_parser: hide_address_marks(&s).into_owned(),
-            written: s,
+            written_len: s.len(),
+            text: s,
             fresh,
         };
     }
     let (head, para) = text.split_at(tail.min(text.len()));
     let para = without_open_link(para);
-    let mut written = format!("{head}{para}");
-    let mut for_parser = hide_address_marks(&written).into_owned();
-    let (kept, closing) = close_inline(&for_parser[head.len()..]);
-    written.truncate(head.len() + kept);
-    for_parser.truncate(head.len() + kept);
-    for_parser.push_str(&closing);
+    let mut text = format!("{head}{para}");
+    let hidden = hide_address_marks(&text, text.len(), InCode::Hide);
+    let (kept, closing) = close_inline(&hidden[head.len()..]);
+    let written_len = head.len() + kept;
+    text.truncate(written_len);
+    text.push_str(&closing);
     Closed {
-        written,
-        for_parser,
+        text,
+        written_len,
         fresh,
     }
 }
