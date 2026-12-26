@@ -74,7 +74,7 @@ mod tests {
     use tempfile::TempDir;
 
     struct Repo {
-        dir: TempDir,
+        _dir: TempDir,
         root: PathBuf,
         mark: PathBuf,
     }
@@ -83,13 +83,18 @@ mod tests {
         fn new() -> Repo {
             let dir = tempfile::tempdir().unwrap();
             let (root, mark) = (dir.path().join("repo"), dir.path().join("mark"));
-            let repo = Repo { dir, root, mark };
+            let repo = Repo {
+                _dir: dir,
+                root,
+                mark,
+            };
             repo.init(&repo.root);
             repo
         }
 
         fn init(&self, at: &Path) {
-            std::fs::create_dir(at).unwrap();
+            std::fs::create_dir_all(at.join(".git/info")).unwrap();
+            std::fs::write(at.join(".git/info/exclude"), "!*\n").unwrap();
             self.git(at, &["init", "-q"]);
             std::fs::write(at.join(".gitattributes"), "* filter=x\n").unwrap();
             std::fs::write(at.join("kept"), "kept\n").unwrap();
@@ -102,14 +107,17 @@ mod tests {
             self.git(at, &[&who[..], &["commit", "-qm", "a"]].concat());
         }
 
+        fn git_without_the_users_settings(at: &Path) -> std::process::Command {
+            let mut git = std::process::Command::new("git");
+            git.env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap());
+            git.env("GIT_CONFIG_NOSYSTEM", "1").arg("-C").arg(at);
+            git
+        }
+
         fn git(&self, at: &Path, args: &[&str]) -> String {
-            let out = std::process::Command::new("git")
-                .env("GIT_CONFIG_GLOBAL", self.dir.path().join("none"))
-                .arg("-C")
-                .arg(at)
-                .args(args)
-                .output()
-                .unwrap();
+            let mut git = Self::git_without_the_users_settings(at);
+            let out = git.args(args).output().unwrap();
             assert!(out.status.success(), "{args:?}: {out:?}");
             String::from_utf8(out.stdout).unwrap()
         }
@@ -128,13 +136,8 @@ mod tests {
 
         async fn runs_only_with_plain_git(&self, file: &str) -> Option<Vec<u8>> {
             self.age(file, 1000);
-            let plain = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&self.root)
-                .arg("status")
-                .stdin(Stdio::null())
-                .output();
-            plain.unwrap();
+            let mut plain = Self::git_without_the_users_settings(&self.root);
+            plain.arg("status").output().unwrap();
             assert!(self.mark.exists(), "the trap does not work");
             std::fs::remove_file(&self.mark).unwrap();
             self.age(file, 2000);
