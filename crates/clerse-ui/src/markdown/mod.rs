@@ -17,7 +17,7 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     for ev in Parser::new_ext(text, options()) {
         b.event(ev);
     }
-    b.show_source_if_empty(text);
+    b.show_source_if_blank(text);
     let mut blocks = b.finish();
     fit(&mut blocks);
     blocks
@@ -137,6 +137,19 @@ fn without_codes(blocks: &mut [Block]) {
     }
 }
 
+fn shows_something(block: &Block) -> bool {
+    match block {
+        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+            v.iter().any(|i| !i.text.trim().is_empty())
+        }
+        Block::List { items, .. } => {
+            (items.iter()).any(|i| i.task.is_some() || i.blocks.iter().any(shows_something))
+        }
+        Block::Quote(inner) => inner.iter().any(shows_something),
+        Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } => true,
+    }
+}
+
 type Row = Vec<Vec<Inline>>;
 
 fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline>) {
@@ -242,12 +255,16 @@ impl Builder {
         }
     }
 
-    fn show_source_if_empty(&mut self, source: &str) -> Range<usize> {
-        let is_empty = self.inl.is_empty() && self.cols.iter().all(Vec::is_empty);
-        let text = if is_empty { source.trim() } else { "" };
+    fn show_source_if_blank(&mut self, source: &str) -> Option<Range<usize>> {
+        self.flush();
+        if self.cols.iter().flatten().any(shows_something) {
+            return None;
+        }
+        let text = source.trim();
+        *self = Builder::default();
         self.push_text(text, false);
         let from = source.len() - source.trim_start().len();
-        from..from + text.len()
+        Some(from..from + text.len())
     }
 
     fn flush(&mut self) {
