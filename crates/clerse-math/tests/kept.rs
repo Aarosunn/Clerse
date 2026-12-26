@@ -192,6 +192,13 @@ fn a_long_text_with_much_code_opens_at_once() {
     assert!(took.as_secs() < 5, "{took:?}");
 }
 
+#[test]
+fn a_text_can_be_shown_as_it_was_typed() {
+    let shown = |text| clerse_math::doc::as_typed(text).into_owned();
+    assert_eq!(shown("so \\(x^2\\) is \\(\\frac{1}{2}\\)"), "so x^2 is 1/2");
+    assert_eq!(shown("`\\(x\\)` costs $5"), "`\\(x\\)` costs $5");
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2000, failure_persistence: None, ..ProptestConfig::default() })]
 

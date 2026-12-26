@@ -1,4 +1,10 @@
+mod field;
+mod math;
+mod math_text;
 mod text;
+pub use field::*;
+use math::MathField;
+use math_text::MathText;
 use text::NoteText;
 
 use std::{ops::Range, rc::Rc};
@@ -14,6 +20,7 @@ use gpui::{
 use super::input::{Backspace, Down, End, HistoryStep, Home, Left, Right, Submit, Submitted, Up};
 use super::note_buffer::NoteBuffer;
 use super::text_pos::{floor_boundary, next_boundary, range8, utf16_at};
+use clerse_math::edit::{Editor, Go};
 use clerse_theme::components as ui;
 use clerse_theme::motion;
 use clerse_theme::tokens::{
@@ -84,98 +91,13 @@ pub struct Room {
 
 const RECALL_RISE: f32 = 4.;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Enter {
-    Save,
-    Send,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Field {
-    pub max_chars: usize,
-    pub hint: &'static str,
-    pub size: f32,
-    pub line: f32,
-    pub min_h: f32,
-    pub max_h: Option<f32>,
-    pub enter: Enter,
-    pub caret: u32,
-}
-
-impl Field {
-    pub fn composer(min_h: f32, max_h: f32) -> Self {
-        Field {
-            max_chars: usize::MAX,
-            hint: "",
-            size: TYPE_BODY,
-            line: COMPOSER_LINE,
-            min_h,
-            max_h: Some(max_h),
-            enter: Enter::Send,
-            caret: ACCENT_TEXT,
-        }
-    }
-
-    fn lines(&self, roomy: Option<f32>) -> gpui::Div {
-        let (size, min_h) = match roomy {
-            Some(grown) => (ROOMY_SIZE, ROOMY_MIN_H - ROOMY_GROWTH * (1. - grown)),
-            None => (self.size, self.min_h),
-        };
-        ui::text(size, TEXT)
-            .line_height(relative(self.line))
-            .w_full()
-            .min_h(u(min_h))
-            .whitespace_normal()
-    }
-
-    /// What a box without the caret shows: the words, as large and where the editor has them.
-    pub fn still(
-        &self,
-        words: SharedString,
-        ink: u32,
-        roomy: Option<f32>,
-        scroll: &gpui::ScrollHandle,
-    ) -> gpui::Stateful<gpui::Div> {
-        let lines = self.lines(roomy).text_color(color(ink)).child(words);
-        scrolled(self.max_h, scroll, lines)
-    }
-}
-
-fn scrolled(
-    max_h: Option<f32>,
-    scroll: &gpui::ScrollHandle,
-    lines: impl IntoElement,
-) -> gpui::Stateful<gpui::Div> {
-    gpui::div()
-        .id("note-field")
-        .w_full()
-        .when_some(max_h, |d, h| d.max_h(u(h)))
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .child(lines)
-}
-
-const ROOMY_SIZE: f32 = 15.5;
-const ROOMY_MIN_H: f32 = 110.;
-const CHAT_MIN_H: f32 = 21.;
-pub(crate) const CHAT_MAX_H: f32 = 110.;
-pub(crate) const ROOMY_GROWTH: f32 = ROOMY_MIN_H - ROOMY_SIZE * COMPOSER_LINE;
-
-pub const COMPOSER_LINE: f32 = 1.5;
-
-pub fn chat_box() -> Field {
-    Field::composer(CHAT_MIN_H, CHAT_MAX_H)
-}
-
-pub fn btw_box() -> Field {
-    Field::composer(3. * 21. + 16. - 22., 180. - 22.)
-}
-
 pub struct NoteEditor {
     pub focus: FocusHandle,
     pub bounds: Bounds<Pixels>,
     view: Option<gpui::EntityId>,
     buf: NoteBuffer,
+    math: Option<Box<MathField>>,
+    undone_math: Option<Box<MathField>>,
     selecting: bool,
     wanted_x: Option<Pixels>,
     scroll: Option<gpui::ScrollHandle>,
@@ -279,7 +201,7 @@ impl NoteEditor {
         let _focus_watch = [
             cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
             cx.on_blur(&focus, window, |this, _, cx| {
-                if this.buf.settle() {
+                if this.settle() {
                     cx.emit(NoteEvent::Edited);
                 }
                 cx.emit(NoteEvent::Blurred);
@@ -291,6 +213,8 @@ impl NoteEditor {
             bounds: Bounds::default(),
             view: None,
             buf: NoteBuffer::new(text),
+            math: None,
+            undone_math: None,
             selecting: false,
             wanted_x: None,
             scroll,
@@ -313,8 +237,9 @@ impl NoteEditor {
     pub fn field(text: &str, field: Field, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let scroll = field.max_h.map(|_| gpui::ScrollHandle::new());
         let mut e = Self::new("", scroll, window, cx);
-        e.buf = NoteBuffer::limited(text, field.max_chars);
         e.field = Some(field);
+        e.buf = NoteBuffer::limited(text, field.max_chars);
+        e.math = e.read_math(text, text.len());
         e.placeholder = field.hint.into();
         e
     }
@@ -353,13 +278,15 @@ impl NoteEditor {
         self.fill_at(text, at);
     }
     pub fn fill_at(&mut self, text: String, caret: usize) {
+        self.math = self.read_math(&text, caret);
+        self.undone_math = None;
         self.buf = NoteBuffer::new(&text);
         self.buf.move_to(caret, false);
         self.wanted_x = None;
         self.scroll_to_caret = true;
     }
     pub fn caret(&self) -> usize {
-        self.buf.cursor()
+        (self.math.as_ref()).map_or_else(|| self.buf.cursor(), |m| m.caret())
     }
     pub fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         self.buf.replace(Some(range), text);
@@ -367,35 +294,43 @@ impl NoteEditor {
         cx.notify();
     }
     pub fn put_caret(&mut self, at: usize, cx: &mut Context<Self>) {
-        self.buf.move_to(at, false);
+        match &mut self.math {
+            Some(m) => m.put_caret(at),
+            None => self.buf.move_to(at, false),
+        }
         self.wanted_x = None;
         cx.notify();
     }
     pub fn middle_of_line(&self, at: usize) -> Option<Pixels> {
+        if let Some(m) = &self.math {
+            return m.middle_of_line(at);
+        }
         let l = self.layout.as_ref()?;
         Some(l.point_of(at).y + l.line_height / 2.)
     }
     pub fn submit_now(&mut self, cx: &mut Context<Self>) {
-        let text = self.buf.text().to_string();
-        self.buf = NoteBuffer::new("");
-        self.wanted_x = None;
+        let text = self.text().to_string();
+        self.fill(String::new());
         cx.emit(Submitted(text));
         cx.notify();
     }
 
     pub fn text(&self) -> &str {
-        self.buf.text()
+        (self.math.as_ref()).map_or_else(|| self.buf.text(), |m| m.text())
     }
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        if self.buf.text() != text {
+        if self.text() != text {
+            self.undone_math = None;
             self.buf.reset(text);
+            self.math = self.read_math(text, self.buf.cursor());
             cx.notify();
         }
     }
 
     fn edited(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
         f(&mut self.buf);
+        self.undone_math = None;
         self.changed(cx);
     }
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -416,6 +351,9 @@ impl NoteEditor {
     }
 
     fn step_row(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
+        if self.math.is_some() {
+            return self.step_row_in_math(down, select, cx);
+        }
         let Some(l) = &self.layout else { return };
         let at = l.point_of(self.buf.cursor());
         let x = *self.wanted_x.get_or_insert(at.x);
@@ -450,13 +388,29 @@ impl NoteEditor {
         }
     }
 
+    fn go(&mut self, go: Go, select: bool, cx: &mut Context<Self>) {
+        if self.move_in_math(cx, |e| e.go(go, select)) {
+            return;
+        }
+        self.moved(cx, |b| match go {
+            Go::Left => b.left(select),
+            Go::Right => b.right(select),
+            Go::LineStart => b.home(select),
+            Go::LineEnd => b.end(select),
+            Go::Start => b.text_start(select),
+            Go::End => b.text_end(select),
+        });
+    }
+
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
-        if self.buf.backspace() {
+        if !self.change_math(cx, Editor::backspace) && self.buf.backspace() {
+            self.undone_math = None;
             self.changed(cx);
         }
     }
     fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
-        if self.buf.delete() {
+        if !self.change_math(cx, Editor::delete) && self.buf.delete() {
+            self.undone_math = None;
             self.changed(cx);
         }
     }
@@ -464,26 +418,31 @@ impl NoteEditor {
         match self.field.map(|f| f.enter) {
             Some(Enter::Send) => self.submit_now(cx),
             Some(Enter::Save) => cx.emit(NoteEvent::Submitted),
-            None => self.edited(cx, |b| b.replace(None, "\n")),
+            None => self.new_line(cx),
         }
     }
     fn newline(&mut self, _: &NewLine, _: &mut Window, cx: &mut Context<Self>) {
-        self.edited(cx, |b| b.replace(None, "\n"));
+        self.new_line(cx);
+    }
+    fn new_line(&mut self, cx: &mut Context<Self>) {
+        if !self.type_math(None, "\n", cx) {
+            self.edited(cx, |b| b.replace(None, "\n"));
+        }
     }
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(NoteEvent::Cancelled);
     }
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.left(false));
+        self.go(Go::Left, false, cx);
     }
     fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.right(false));
+        self.go(Go::Right, false, cx);
     }
     fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.home(false));
+        self.go(Go::LineStart, false, cx);
     }
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.end(false));
+        self.go(Go::LineEnd, false, cx);
     }
     fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
         self.step_row(false, false, cx);
@@ -492,28 +451,28 @@ impl NoteEditor {
         self.step_row(true, false, cx);
     }
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.left(true));
+        self.go(Go::Left, true, cx);
     }
     fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.right(true));
+        self.go(Go::Right, true, cx);
     }
     fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.home(true));
+        self.go(Go::LineStart, true, cx);
     }
     fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.end(true));
+        self.go(Go::LineEnd, true, cx);
     }
     fn text_start(&mut self, _: &TextStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.text_start(false));
+        self.go(Go::Start, false, cx);
     }
     fn text_end(&mut self, _: &TextEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.text_end(false));
+        self.go(Go::End, false, cx);
     }
     fn select_text_start(&mut self, _: &SelectTextStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.text_start(true));
+        self.go(Go::Start, true, cx);
     }
     fn select_text_end(&mut self, _: &SelectTextEnd, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, |b| b.text_end(true));
+        self.go(Go::End, true, cx);
     }
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         self.step_row(false, true, cx);
@@ -522,22 +481,22 @@ impl NoteEditor {
         self.step_row(true, true, cx);
     }
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        self.moved(cx, NoteBuffer::select_all);
+        if !self.move_in_math(cx, Editor::select_all) {
+            self.moved(cx, NoteBuffer::select_all);
+        }
     }
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        let sel = self.buf.selected_text();
+        let sel = self.selected();
         if !sel.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(sel.to_string()));
+            cx.write_to_clipboard(ClipboardItem::new_string(sel));
         } else if self.field.is_some_and(|f| f.enter == Enter::Send) {
             cx.emit(CopyNothing);
         }
     }
     fn cut(&mut self, _: &Cut, w: &mut Window, cx: &mut Context<Self>) {
         self.copy(&Copy, w, cx);
-        if !self.buf.selected_text().is_empty() {
-            self.edited(cx, |b| {
-                b.backspace();
-            });
+        if !self.selected().is_empty() {
+            self.backspace(&Backspace, w, cx);
         }
     }
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
@@ -547,12 +506,18 @@ impl NoteEditor {
             return cx.emit(PasteFiles);
         }
         if let Some(t) = held.and_then(|c| c.text()) {
-            self.edited(cx, |b| b.replace(None, &t.replace("\r\n", "\n")));
+            let t = t.replace("\r\n", "\n");
+            if !self.paste_math(&t, cx) {
+                self.edited(cx, |b| b.replace(None, &t));
+            }
         } else if composer {
             cx.emit(PasteFiles);
         }
     }
     fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.undo_math(cx) {
+            return;
+        }
         if self.buf.undo() {
             self.changed(cx);
         } else {
@@ -560,18 +525,24 @@ impl NoteEditor {
         }
     }
     fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.change_math(cx, Editor::redo) {
+            return;
+        }
         if self.buf.redo() {
             self.changed(cx);
-        } else {
+        } else if !self.redo_math(cx) {
             cx.notify();
         }
     }
 
     fn mouse_down(&mut self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(w);
+        cx.stop_propagation();
+        if self.press_dots(e.position, cx) {
+            return;
+        }
         self.selecting = true;
         self.mouse_to(e.position, e.modifiers.shift, cx);
-        cx.stop_propagation();
     }
     fn mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.selecting && e.dragging() {
@@ -582,14 +553,16 @@ impl NoteEditor {
         self.selecting = false;
     }
     fn mouse_to(&mut self, at: Point<Pixels>, select: bool, cx: &mut Context<Self>) {
-        if let Some(l) = &self.layout {
+        if let Some(to) = self.math.as_ref().and_then(|m| m.cursor_at(at)) {
+            self.move_in_math(cx, |e| e.place(to, select));
+        } else if let Some(l) = &self.layout {
             let to = l.index_at(at);
             self.moved(cx, |b| b.move_to(to, select));
         }
     }
 
     fn utf16(&self, utf8: usize) -> usize {
-        utf16_at(self.buf.text(), utf8)
+        utf16_at(self.text(), utf8)
     }
 }
 
@@ -601,9 +574,9 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let r = range8(self.buf.text(), &r);
+        let r = range8(self.text(), &r);
         actual.replace(self.utf16(r.start)..self.utf16(r.end));
-        Some(self.buf.text()[r].to_string())
+        Some(self.text()[r].to_string())
     }
     fn selected_text_range(
         &mut self,
@@ -611,19 +584,18 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let s = self.buf.selection();
+        let s = self.selection();
         Some(UTF16Selection {
             range: self.utf16(s.start)..self.utf16(s.end),
-            reversed: self.buf.cursor() == s.start && !s.is_empty(),
+            reversed: self.caret() == s.start && !s.is_empty(),
         })
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.buf
-            .marked()
+        self.marked()
             .map(|r| self.utf16(r.start)..self.utf16(r.end))
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.buf.settle() {
+        if self.settle() {
             self.changed(cx);
         } else {
             cx.notify();
@@ -636,8 +608,12 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = r.map(|r| range8(self.buf.text(), &r));
+        let range = r.map(|r| range8(self.text(), &r));
+        if self.type_math(range.clone(), text, cx) {
+            return;
+        }
         if self.buf.commit(range, text) {
+            self.undone_math = None;
             self.changed(cx);
         } else {
             cx.notify();
@@ -651,7 +627,10 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = r.map(|r| range8(self.buf.text(), &r));
+        let range = r.map(|r| range8(self.text(), &r));
+        if self.change_math(cx, |e| e.mark(text)) {
+            return;
+        }
         let rel_sel = sel.map(|s| range8(text, &s));
         self.buf.replace_preedit(range, text, rel_sel);
         self.wanted_x = None;
@@ -665,6 +644,9 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        if let Some(m) = &self.math {
+            return m.caret_bounds();
+        }
         let l = self.layout.as_ref()?;
         let r = range8(self.buf.text(), &r);
         let (a, b) = (l.point_of(r.start), l.point_of(r.end));
@@ -679,7 +661,10 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        let at = self.layout.as_ref()?.index_at(p);
+        let at = match &self.math {
+            Some(m) => m.byte_of(&m.cursor_at(p)?),
+            None => self.layout.as_ref()?.index_at(p),
+        };
         Some(self.utf16(at))
     }
 }
@@ -741,7 +726,10 @@ impl Render for NoteEditor {
                     .pb(u(y))
             })
             .cursor_text()
-            .child(NoteText(cx.entity()));
+            .child(match self.math {
+                Some(_) => MathText(cx.entity()).into_any_element(),
+                None => NoteText(cx.entity()).into_any_element(),
+            });
         let editor = match self.recalls {
             0 => editor.into_any_element(),
             n => motion::play(editor.relative(), ("recall", n), motion::RECALL, |d, t| {
@@ -763,5 +751,7 @@ impl Focusable for NoteEditor {
     }
 }
 
+#[cfg(test)]
+mod math_tests;
 #[cfg(test)]
 mod tests;

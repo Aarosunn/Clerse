@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -130,10 +131,12 @@ impl Doc {
     pub fn place_at(&self, byte: usize) -> usize {
         let (mut at, mut here) = (0, 0);
         while at < self.cells.len() && here < byte {
-            let end = match self.cells[at].math {
-                Some(_) => self.run_of(at).end,
-                None => at + 1,
-            };
+            if let Some(c) = self.cells[at].text_char() {
+                here += c.len_utf8();
+                at += 1;
+                continue;
+            }
+            let end = self.run_of(at).end;
             here += self.text_of(at..end).len();
             at = end;
         }
@@ -323,6 +326,17 @@ impl Doc {
         self.cells.splice(range, cells);
         len
     }
+}
+
+pub fn as_typed(text: &str) -> Cow<'_, str> {
+    if !text.contains("\\(") {
+        return Cow::Borrowed(text);
+    }
+    let mut doc = Doc::load(text);
+    for run in doc.runs().into_iter().rev() {
+        doc.make_text(run, Hold::Free);
+    }
+    Cow::Owned(doc.text())
 }
 
 fn formula_at(chars: &[char]) -> Option<(Vec<Node>, usize)> {

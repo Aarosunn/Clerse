@@ -10,6 +10,7 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+clerse-math = { path = "crates/clerse-math" }
 clerse-protocol = { path = "crates/clerse-protocol" }
 clerse-tape = { path = "dev/clerse-tape" }
 clerse-theme = { path = "crates/clerse-ui/theme" }
