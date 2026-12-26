@@ -60,6 +60,15 @@ impl NoteBuffer {
         self.composing.as_ref().and_then(|c| c.marked.clone())
     }
 
+    pub fn settled(&self) -> Option<(&str, Range<usize>)> {
+        let Some(c) = &self.composing else {
+            return Some((&self.text, self.anchor..self.cursor));
+        };
+        let marked = c.marked.as_ref().map_or(0, ExactSizeIterator::len);
+        let is_insert = c.before.text.len() + marked == self.text.len();
+        is_insert.then_some((&c.before.text, c.before.cursor..c.before.cursor))
+    }
+
     pub fn reset(&mut self, text: &str) {
         let at = floor_boundary(text, self.cursor);
         *self = Self {
@@ -252,7 +261,7 @@ impl NoteBuffer {
         fit(text, room)
     }
 
-    fn drop_preedit(&mut self) {
+    pub fn drop_preedit(&mut self) {
         if let Some(c) = self.composing.take() {
             self.restore(c.before);
         }
