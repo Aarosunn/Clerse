@@ -124,6 +124,7 @@ pub(crate) fn create(
     linked_id: Option<NodeId>,
     state: ViewState,
     mut item: ViewItem,
+    seen: &mut Seen,
 ) -> Result<View, RpcError> {
     if app
         .store
@@ -142,7 +143,7 @@ pub(crate) fn create(
         check_node(app, project_id, n)?;
     }
     drop_oldest_versions(&mut item);
-    let _order = app.view_changes();
+    let mut written = app.view_changes();
     if let Some(mut v) = holder(app, project_id, node_id, &item)? {
         let newer = item.kind != ViewKind::Progress && v.item != item;
         if newer || v.state != state {
@@ -152,13 +153,18 @@ pub(crate) fn create(
             v.state = state;
             app.store.save_view(&mut v).map_err(internal)?;
             app.emit(project_id, Event::ViewUpdated { view: v.clone() });
+            *written.entry(v.id).or_default() += u64::from(newer);
         }
+        seen.insert(v.id, written.get(&v.id).copied().unwrap_or(0));
         return Ok(v);
     }
     let v = app
         .store
         .insert_view(project_id, node_id, linked_id, state, item)
         .map_err(internal)?;
+    let times = written.entry(v.id).or_default();
+    *times += 1;
+    seen.insert(v.id, *times);
     app.emit(project_id, Event::ViewUpdated { view: v.clone() });
     Ok(v)
 }
@@ -190,21 +196,21 @@ pub(crate) fn update(
     let mut written = app.view_changes();
     let times = written.get(&id).copied().unwrap_or(0);
     let item_changed = patch.item.is_some();
-    let is_stale = |item: &ViewItem| match seen.get(&id) {
-        Some(read) => *read != times,
-        None => item.kind == ViewKind::Figure,
-    };
-    if patch.item.as_ref().is_some_and(is_stale) {
-        return Err(RpcError::new(
-            ErrorCode::Conflict,
-            "another window changed this View: read it again",
-        ));
-    }
     let mut v = app
         .store
         .get_view(id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no view {id}")))?;
+    let is_stale = match seen.get(&id) {
+        Some(read) => *read != times,
+        None => v.item.kind == ViewKind::Figure,
+    };
+    if item_changed && is_stale {
+        return Err(RpcError::new(
+            ErrorCode::Conflict,
+            "another window changed this View: read it again",
+        ));
+    }
     if let Some(s) = patch.state {
         check_state(s)?;
         v.state = s;
@@ -265,14 +271,15 @@ pub(crate) fn delete(app: &App, id: ViewId) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub(crate) fn restore(app: &App, id: ViewId) -> Result<View, RpcError> {
-    let _order = app.view_changes();
+pub(crate) fn restore(app: &App, id: ViewId, seen: &mut Seen) -> Result<View, RpcError> {
+    let written = app.view_changes();
     let restored = app.store.restore_view(id).map_err(internal)?;
     let v = app
         .store
         .get_view(id)
         .map_err(internal)?
         .ok_or_else(|| not_found(format!("no view {id}")))?;
+    seen.insert(id, written.get(&id).copied().unwrap_or(0));
     if restored {
         app.emit(v.project_id, Event::ViewUpdated { view: v.clone() });
     }
