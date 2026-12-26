@@ -6,7 +6,7 @@ const AGENT_CHAIN_MAX: usize = 17;
 #[derive(Default)]
 pub(super) struct Heard {
     running: HashMap<NodeId, i64>,
-    agents: HashMap<AgentId, i64>,
+    unknown_agents: HashMap<AgentId, i64>,
 }
 
 impl Heard {
@@ -20,17 +20,21 @@ impl Heard {
         }
     }
 
-    fn again(&mut self, who: Speaker, now_ms: i64) {
-        match who {
-            Speaker::Agent(id) => {
-                self.agents.insert(id, now_ms);
-            }
-            Speaker::Reply(id) => {
-                if let Some(at) = self.running.get_mut(&id) {
-                    *at = now_ms;
-                }
-            }
+    fn again(&mut self, id: NodeId, now_ms: i64) {
+        if let Some(at) = self.running.get_mut(&id) {
+            *at = now_ms;
         }
+    }
+
+    fn earlier(&mut self, id: NodeId, at_ms: i64) {
+        if let Some(at) = self.running.get_mut(&id) {
+            *at = at_ms.max(*at);
+        }
+    }
+
+    fn unknown(&mut self, id: AgentId, at_ms: i64) {
+        let at = self.unknown_agents.entry(id).or_insert(at_ms);
+        *at = at_ms.max(*at);
     }
 }
 
@@ -51,14 +55,7 @@ impl Speaker {
 
 impl Model {
     pub fn heard_at(&self, id: NodeId) -> Option<i64> {
-        let own = *self.heard.running.get(&id)?;
-        let itself = self.message(id).and_then(|n| n.content.agent_id);
-        let under = (self.agents.all())
-            .filter(|a| self.replies_above(a).any(|reply| reply == id))
-            .map(|a| a.id);
-        let agents = under.chain(itself);
-        let heard = agents.filter_map(|a| self.heard.agents.get(&a).copied());
-        Some(heard.fold(own, i64::max))
+        self.heard.running.get(&id).copied()
     }
 
     pub fn hear(&mut self, msg: &EventMsg, now_ms: i64) {
@@ -87,7 +84,7 @@ impl Model {
             | Event::ToolOutput { node_id, .. }
             | Event::PlanUpdated { node_id, .. } => Speaker::of(msg.from_agent, *node_id),
             Event::AgentUpdated { agent } => Speaker::Agent(agent.id),
-            Event::ShellUpdated { shell } => self.started(shell),
+            Event::ShellUpdated { shell } => Speaker::of(msg.from_agent, shell.parent_node_id),
             Event::ControlRequest(req) => Speaker::asks(req),
             Event::PermissionResolved { request_id, .. } => {
                 let mut asked = self.permissions.iter().chain(&self.answered);
@@ -98,12 +95,39 @@ impl Model {
             }
             _ => return,
         };
-        self.heard.again(who, now_ms);
+        match who {
+            Speaker::Reply(id) => self.heard.again(id, now_ms),
+            Speaker::Agent(id) => {
+                let own: Vec<NodeId> = self.agent_chat(id).iter().map(|n| n.id).collect();
+                let (above, unknown) = self.known_above(id);
+                for reply in own.into_iter().chain(above) {
+                    self.heard.again(reply, now_ms);
+                }
+                if let Some(agent) = unknown {
+                    self.heard.unknown(agent, now_ms);
+                }
+            }
+        }
     }
 
-    fn started(&self, shell: &clerse_protocol::Shell) -> Speaker {
-        let reply = shell.parent_node_id;
-        Speaker::of(self.agents.of_reply(reply).map(|a| a.id), reply)
+    pub(super) fn hear_known_agents(&mut self) {
+        for (id, at_ms) in std::mem::take(&mut self.heard.unknown_agents) {
+            let (above, unknown) = self.known_above(id);
+            for reply in above {
+                self.heard.earlier(reply, at_ms);
+            }
+            if let Some(agent) = unknown {
+                self.heard.unknown(agent, at_ms);
+            }
+        }
+    }
+
+    fn known_above(&self, id: AgentId) -> (Vec<NodeId>, Option<AgentId>) {
+        let Some(agent) = self.agents.find(id) else {
+            return (vec![], Some(id));
+        };
+        let unknown = self.up_from(agent).last().and_then(|a| a.parent_agent_id);
+        (self.replies_above(agent).collect(), unknown)
     }
 
     pub fn touches(&self, msg: &EventMsg) -> Option<Vec<NodeId>> {
@@ -111,11 +135,10 @@ impl Model {
             let chat = std::iter::once(a.chat_id);
             chat.chain(self.replies_above(a)).collect()
         };
-        let chats_of = |who: Speaker| match who {
-            Speaker::Reply(id) => vec![id],
-            Speaker::Agent(id) => self.agents.find(id).map_or(vec![], agent),
+        let of = |id: NodeId| match msg.from_agent {
+            None => vec![id],
+            Some(from) => self.agents.find(from).map_or(vec![], agent),
         };
-        let of = |id: NodeId| chats_of(Speaker::of(msg.from_agent, id));
         let asked = |req: &PermissionRequest| {
             let mut of = match req.agent_id {
                 None => vec![],
@@ -173,7 +196,7 @@ impl Model {
             }
             Event::AgentUpdated { agent: a } => Some(agent(a)),
             Event::ShellUpdated { shell } => {
-                let mut chats = chats_of(self.started(shell));
+                let mut chats = of(shell.parent_node_id);
                 chats.push(shell.chat_id);
                 Some(chats)
             }

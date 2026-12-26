@@ -569,8 +569,8 @@ fn what_an_agent_does_touches_its_chat() {
         parent_node_id: INNER,
         ..shell(1, ShellStatus::Done)
     };
-    let started = Event::ShellUpdated { shell };
-    assert_eq!(m.touches(&started.into()), Some(vec![1, 4, 1]));
+    let started = as_the_daemon_sends(Event::ShellUpdated { shell });
+    assert_eq!(m.touches(&started), Some(vec![1, 4, 1]));
 }
 
 #[test]
@@ -629,7 +629,12 @@ type Step = (usize, (i64, i64, i64), i64);
 
 fn as_the_daemon_sends(event: Event) -> EventMsg {
     let v = serde_json::to_value(&event).unwrap();
-    let about = v["node_id"].as_i64().or_else(|| v["node"]["id"].as_i64());
+    let about = [
+        &v["node_id"],
+        &v["node"]["id"],
+        &v["shell"]["parent_node_id"],
+    ];
+    let about = about.into_iter().find_map(serde_json::Value::as_i64);
     let asks = matches!(event, Event::ControlRequest(_));
     let from_agent = (about == Some(INNER) && !asks).then_some(AGENT);
     EventMsg { from_agent, event }

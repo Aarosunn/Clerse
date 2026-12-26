@@ -85,10 +85,6 @@ impl Book {
         }
     }
 
-    pub fn of_reply(&self, node: NodeId) -> Option<&Agent> {
-        (self.chats.values().flatten()).find(|a| a.reply_node_id == Some(node))
-    }
-
     pub fn any_running(&self) -> bool {
         (self.chats.values())
             .flatten()

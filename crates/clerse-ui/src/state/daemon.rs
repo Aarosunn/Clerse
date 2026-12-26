@@ -1268,6 +1268,7 @@ impl Model {
             Call::AgentList { node_id } if self.nodes.iter().any(|n| n.id == *node_id) => {
                 if let Some(list) = parse::<Vec<clerse_protocol::Agent>>(value) {
                     self.agents.replace(*node_id, list);
+                    self.hear_known_agents();
                 }
                 vec![]
             }
@@ -1750,6 +1751,7 @@ impl Model {
                 self.folder_wait(&agent);
                 if self.nodes.iter().any(|n| n.id == agent.chat_id) {
                     self.agents.update(agent);
+                    self.hear_known_agents();
                 }
             }
             Event::ShellUpdated { shell } => {
