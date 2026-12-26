@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::slash::CLEAR;
 use lost::Of;
 
 pub(super) const READING: &str = "reading the chats again…";
@@ -373,7 +374,7 @@ impl Model {
                 self.first_mode_moves();
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
-            Call::ChatClear { node_id } => self.returned.push((*node_id, "/clear".into())),
+            Call::ChatClear { node_id } => self.returned.push((*node_id, CLEAR.into())),
             Call::FolderGet { project_id, driver } => self.drop_folder_ask(*project_id, *driver),
             Call::FolderAnswer {
                 project_id, driver, ..

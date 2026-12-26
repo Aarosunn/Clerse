@@ -212,6 +212,8 @@ fn missing(name: &str, driver: Driver) -> String {
 
 pub const SEND_FIRST: &str = "send a message first: the chat starts with it";
 
+pub const CLEAR: &str = "/clear";
+
 pub const CLEAR_BUSY: &str = "a turn is running: stop it first, then /clear";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
