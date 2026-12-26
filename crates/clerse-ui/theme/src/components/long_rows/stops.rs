@@ -18,7 +18,7 @@ struct Drawn {
 pub struct Stops {
     scroll: ScrollHandle,
     drawn: Rc<RefCell<Option<Drawn>>>,
-    last_jump: Rc<Cell<Option<(usize, Pixels)>>>,
+    last_jump: Rc<Cell<Option<usize>>>,
 }
 
 impl Stops {
@@ -37,12 +37,13 @@ impl Stops {
 
     pub fn now(&self) -> usize {
         let at = -self.scroll.offset().y;
-        if let Some((stop, there)) = self.last_jump.get()
-            && (there - at).abs() <= px(1.)
-        {
-            return stop;
-        }
         self.places(|rows, first| {
+            if let Some(stop) = self.last_jump.get()
+                && stop < rows.count()
+                && (self.lands_at(first + rows.top(stop)) - at).abs() <= px(1.)
+            {
+                return stop;
+            }
             let (mut lo, mut hi) = (0, rows.count());
             while lo < hi {
                 let mid = usize::midpoint(lo, hi);
@@ -70,14 +71,17 @@ impl Stops {
             let count = rows.count();
             (count > 0).then(|| {
                 let stop = to(now.min(count - 1), count);
-                (stop, first + rows.top(stop))
+                (stop, self.lands_at(first + rows.top(stop)))
             })
         });
         if let Some((stop, y)) = place.flatten() {
-            let y = y.max(px(0.)).min(self.scroll.max_offset().height);
             self.scroll.set_offset(point(self.scroll.offset().x, -y));
-            self.last_jump.set(Some((stop, y)));
+            self.last_jump.set(Some(stop));
         }
+    }
+
+    fn lands_at(&self, top: Pixels) -> Pixels {
+        top.max(px(0.)).min(self.scroll.max_offset().height)
     }
 
     fn places<T>(&self, of: impl FnOnce(&dyn StopRows, Pixels) -> T) -> Option<T> {
