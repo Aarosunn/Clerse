@@ -194,7 +194,10 @@ fn cut_and_damaged_text_keeps_every_width_sound() {
             let sound = [d.x, d.y, d.w, d.h, d.alpha, d.show];
             assert!(sound.iter().all(|v| v.is_finite()), "{round}: {text}");
             if let Kind::Line { pts, .. } | Kind::Poly { pts, .. } = &d.kind {
-                assert!(pts.iter().all(|p| p.0.is_finite() && p.1.is_finite()), "{round}: {pts:?} {text}");
+                assert!(
+                    pts.iter().all(|p| p.0.is_finite() && p.1.is_finite()),
+                    "{round}: {pts:?} {text}"
+                );
             }
         }
     }
