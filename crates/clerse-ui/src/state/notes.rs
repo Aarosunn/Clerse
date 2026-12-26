@@ -247,10 +247,10 @@ impl Model {
         self.notice(TWO_WINDOWS.into());
     }
 
-    fn ask_for_other_text(&mut self, i: usize) {
+    fn ask_for_other_text(&mut self, i: usize) -> bool {
         let Promised { project, text, .. } = &self.other_texts[i];
         let Some(node) = text.stands.iter().find(|m| self.has(**m)) else {
-            return;
+            return false;
         };
         let linked = text.linked.filter(|m| self.has(*m));
         let asked = Asked {
@@ -267,9 +267,11 @@ impl Model {
             item: text.item.clone(),
         };
         self.view_calls.push(call.clone());
-        let promised = &mut self.other_texts[i];
-        promised.text.asked = Some(asked);
-        promised.making = Making::Sent(call);
+        let mut last_sent = self.other_texts.remove(i);
+        last_sent.text.asked = Some(asked);
+        last_sent.making = Making::Sent(call);
+        self.other_texts.push(last_sent);
+        true
     }
 
     fn older_than_other_text(&mut self, i: usize) {
@@ -304,7 +306,10 @@ impl Model {
                     self.other_text_made(i, note);
                     continue;
                 }
-                self.ask_for_other_text(i);
+                let is_last_now = self.ask_for_other_text(i);
+                if is_last_now {
+                    continue;
+                }
             }
             self.older_than_other_text(i);
             i += 1;
