@@ -782,6 +782,33 @@ fn stars_and_tildes_in_an_address_change_nothing_behind_it() {
     }
 }
 
+const AROUND_AN_ADDRESS: &[&str] = &[
+    " ", " ", "_", "*", "**", "__", "~~", "`", "a ", "_b_ ", "**b** ", " c_", " d*", "\n", "\n\n",
+    "- ", "> ", "(", ")", ".", ", ", "\u{2014}", "\u{3002}", "|", "&amp;", "\\", "ADDRESS",
+    "ADDRESS", "ADDRESS ",
+];
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 3000, failure_persistence: None, ..Default::default() })]
+
+    #[test]
+    fn marks_in_an_address_change_nothing_around_it(
+        pieces in prop::collection::vec(prop::sample::select(AROUND_AN_ADDRESS), 1..16),
+        path in prop::sample::select(&["_x_/y", "__init__.py", "a_b/(c_d)/y", "*x*/y", "~~x~~/y", "***x***/y", "x_(y)/y"][..]),
+    ) {
+        let plain = "https://a.b/y/y";
+        let marked = format!("https://a.b/{path}");
+        let text = pieces.concat();
+        for streaming in [false, true] {
+            let drawn = |address: &str| {
+                let blocks = parse(&text.replace("ADDRESS", address), streaming);
+                format!("{blocks:?}").replace(address, plain)
+            };
+            prop_assert_eq!(drawn(&marked), drawn(plain), "{:?} with {}, {}", text, marked, streaming);
+        }
+    }
+}
+
 #[test]
 fn more_addresses_cost_only_their_own_share_of_searching() {
     let searched = |text: &str, streaming| {
