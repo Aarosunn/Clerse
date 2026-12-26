@@ -240,16 +240,19 @@ impl From<usize> for HunkNav {
 }
 
 impl HunkNav {
-    fn label(&self) -> String {
-        format!("hunk {} of {}", self.at + 1, self.count.max(1))
+    fn label(&self, at: usize) -> String {
+        format!("hunk {} of {}", at + 1, self.count.max(1))
     }
 
     fn chars(&self) -> usize {
-        let buttons = match self.jumps {
-            Some(_) => 2. * (NAV_BUTTON + NAV_GAP) / (TYPE_MONO_SMALL * MONO_ADVANCE),
-            None => 0.,
+        let (widest, buttons) = match self.jumps {
+            Some(_) => (
+                self.count.saturating_sub(1),
+                2. * (NAV_BUTTON + NAV_GAP) / (TYPE_MONO_SMALL * MONO_ADVANCE),
+            ),
+            None => (self.at, 0.),
         };
-        self.label().chars().count() + buttons.ceil() as usize
+        self.label(widest).chars().count() + buttons.ceil() as usize
     }
 
     fn steps(self) -> Vec<Stateful<Div>> {
@@ -300,11 +303,13 @@ pub fn diff_head(
     let added = format!("+{added}");
     let removed = format!("\u{2212}{removed}");
     let nav = nav.into();
-    let label = nav.label();
+    let label = nav.label(nav.at);
+    let jumps = nav.jumps.is_some();
     let chars = |t: &str| t.chars().count();
     let badge = if new_file { chars("new file") } else { 0 };
     let rest = chars(&added) + 1 + chars(&removed) + badge;
-    let (path_chars, shows_nav) = head_room(width, new_file, rest, nav.chars());
+    let (path_chars, shows_label) = head_room(width, new_file, rest, nav.chars());
+    let shows_path = path_chars > 0 && (shows_label || !jumps);
     mono(TYPE_MONO_SMALL, CODE_TEXT)
         .flex_none()
         .w_full()
@@ -316,7 +321,7 @@ pub fn diff_head(
         .items_center()
         .border_b_1()
         .border_color(color(WINDOW_HAIRLINE))
-        .children((path_chars > 0).then(|| {
+        .children(shows_path.then(|| {
             mono(TYPE_MONO_SMALL, CODE_TEXT)
                 .flex_none()
                 .debug_selector(|| "diff-path".into())
@@ -340,8 +345,8 @@ pub fn diff_head(
                 .child(count(SUCCESS, added))
                 .child(count(DANGER, removed)),
         )
-        .children(shows_nav.then(|| {
-            let (at, jumps) = (nav.at, nav.jumps.is_some());
+        .children((shows_label || jumps).then(|| {
+            let at = nav.at;
             let selector = move || match jumps {
                 true => format!("diff-place-{}", at + 1),
                 false => "diff-hunks".into(),
@@ -354,12 +359,12 @@ pub fn diff_head(
                 .items_center()
                 .justify_end()
                 .gap(u(NAV_GAP))
-                .child(
+                .children(shows_label.then(|| {
                     mono(TYPE_MONO_SMALL, TEXT_HINT)
                         .flex_none()
                         .debug_selector(selector)
-                        .child(SharedString::from(label)),
-                )
+                        .child(SharedString::from(label))
+                }))
                 .children(nav.steps())
         }))
 }
