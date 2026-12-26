@@ -30,7 +30,9 @@ fn a_stop_asked_while_the_first_try_ended_skips_the_resume_retry() {
 fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
     let dir = tempfile::tempdir().unwrap();
     let store = crate::data::store::Store::open(&dir.path().join("clerse.db")).unwrap();
-    let proj = store.add_project("/tmp/subagent-early", "demo").unwrap();
+    let proj = store
+        .add_project(dir.path().to_str().unwrap(), "demo")
+        .unwrap();
     let app = App::for_test(store);
     let root = app
         .store
@@ -606,6 +608,61 @@ async fn a_process_from_before_an_answer_about_the_folder_takes_no_next_turn() {
         assert_eq!(turn.node.status, NodeStatus::Done);
         assert_eq!(app.live.list().is_empty(), answered);
     }
+}
+
+async fn within(limit: Duration, is: impl Fn() -> bool) -> bool {
+    let until = async {
+        let mut look = tokio::time::interval(Duration::from_millis(5));
+        while !is() {
+            look.tick().await;
+        }
+    };
+    tokio::time::timeout(limit, until).await.is_ok()
+}
+
+#[tokio::test]
+async fn a_new_process_waits_until_the_old_one_of_its_session_has_ended() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, app, mut turn) = new_turn();
+    let (bin, started) = (dir.path().join("claude.sh"), dir.path().join("started"));
+    let script = format!("#!/bin/sh\necho \"$@\" > '{}'\n", started.display());
+    std::fs::write(&bin, script).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let bin = bin.to_str().unwrap().into();
+    (app.store.set_setting("global", "claude_bin", &bin)).unwrap();
+
+    let (mut session, old) = script::session(1);
+    let (end, ends) = tokio::sync::oneshot::channel();
+    session.ends_after = Some(ends);
+    for said in [
+        DriverEvent::Opened {
+            session_id: "s".into(),
+        },
+        DriverEvent::ResumeAt("u".into()),
+        completed(false),
+    ] {
+        old.says.send(said).unwrap();
+    }
+    let idle = Some(parked(&turn, session));
+    turn.run_once(idle, &Origin::New, &prompt()).await;
+    assert_eq!(app.live.list().len(), 1);
+
+    let other_model = clerse_protocol::TurnOptions {
+        model: Some("opus".into()),
+        ..Default::default()
+    };
+    let (reply, text) = (turn.node.id, "go on".to_owned());
+    crate::execution::start::start_turn(&app, reply, text, other_model, vec![], 1, false).unwrap();
+    let limit = Duration::from_secs(5);
+    assert!(
+        within(limit, || old.says.is_closed()).await,
+        "it is told to end"
+    );
+    let early = within(Duration::from_millis(500), || started.exists()).await;
+    assert!(!early && old.open(), "the old one has not ended yet");
+    end.send(()).unwrap();
+    assert!(within(limit, || started.exists()).await, "now it starts");
+    assert!(!old.open());
 }
 
 #[tokio::test]

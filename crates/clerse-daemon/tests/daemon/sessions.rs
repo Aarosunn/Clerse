@@ -300,6 +300,109 @@ async fn without_a_budget_nothing_is_kept_and_every_turn_forks() {
     assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
 }
 
+fn goes_on_in(argv: &str, session: &str) {
+    assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+    for of_a_copy in ["--fork-session", "--resume-session-at"] {
+        assert!(!argv.contains(of_a_copy), "{argv}");
+    }
+}
+
+#[tokio::test]
+async fn three_messages_each_with_a_new_process_are_one_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    let a2 = c.turn(a1, "two").await;
+    let a3 = c.turn(a2, "three").await;
+    assert_eq!(spawns(&env), 3, "log:\n{}", env.log());
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, a1);
+    for n in [1, 2] {
+        goes_on_in(&env.argv(n), &session);
+    }
+    assert_eq!([a2, a3].map(|a| sid_of(&nodes, a)), [&*session, &*session]);
+}
+
+#[tokio::test]
+async fn the_second_message_of_a_branch_goes_on_in_the_branchs_own_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    c.turn(a1, "two").await;
+    let b1 = c.turn(a1, "another way").await;
+    let copy = env.argv(2);
+    assert!(copy.contains("--fork-session"), "{copy}");
+    let b2 = c.turn(b1, "and on").await;
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, b1);
+    assert_ne!(session, sid_of(&nodes, a1));
+    goes_on_in(&env.argv(3), &session);
+    assert_eq!(sid_of(&nodes, b2), session);
+}
+
+#[tokio::test]
+async fn another_model_ends_the_old_process_and_goes_on_in_its_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    c.parked().await;
+    let old = fake_pids(&env)[0];
+    assert!(!is_dead(old));
+    c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    assert!(is_dead(old), "log:\n{}", env.log());
+    goes_on_in(&env.argv(1), &sid_of(&c.nodes(pid).await, a1));
+}
+
+#[tokio::test]
+async fn each_reply_of_a_session_costs_its_own_part_over_three_processes() {
+    for says_the_turns_cost in [true, false] {
+        let env = Env::new("allow").await;
+        let dir = env.dir.path();
+        for n in 1..=3 {
+            let recorded = format!(
+                "{}/../../dev/fixtures/claude/resume_in_place_{n}.ndjson",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let mut lines = std::fs::read_to_string(recorded).unwrap();
+            if !says_the_turns_cost {
+                lines = lines.replace("model_usage_since_last_result", "left_out");
+            }
+            std::fs::write(dir.join(format!("turn_{n}.ndjson")), lines).unwrap();
+        }
+        let cli = dir.join("claude.sh");
+        let script = std::fs::read_to_string(&cli).unwrap();
+        let nth = format!(
+            "#!/bin/sh\necho >> '{0}/starts'\nexport FAKE_CLAUDE_RESUMED_FIXTURE=\"{0}/turn_$(wc -l < '{0}/starts' | tr -d ' ').ndjson\"\n",
+            dir.display()
+        );
+        let first = format!("FAKE_CLAUDE_FIXTURE='{}/turn_1.ndjson' exec", dir.display());
+        let script = script.replacen("#!/bin/sh\n", &nth, 1);
+        std::fs::write(&cli, script.replacen("exec", &first, 1)).unwrap();
+
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        setting(&mut c, "live_memory_mb", json!(0)).await;
+        let a1 = c.turn(root, "one").await;
+        let a2 = c.turn(a1, "two").await;
+        let a3 = c.turn(a2, "three").await;
+        let nodes = c.nodes(pid).await;
+        let cost = |id| {
+            let node = nodes.iter().find(|n| n.id == id).unwrap();
+            node.content.cost_usd.expect("a known cost")
+        };
+        for (reply, part) in [(a1, 0.0044358), (a2, 0.00023807), (a3, 0.00137697)] {
+            assert!((cost(reply) - part).abs() < 1e-9, "{}", cost(reply));
+        }
+        let sessions = [a1, a2, a3].map(|a| sid_of(&nodes, a));
+        assert!(sessions.iter().all(|s| *s == sessions[0]), "{sessions:?}");
+    }
+}
+
 #[tokio::test]
 #[ignore = "prints wall times: run it with --nocapture"]
 async fn measure_turn_overhead() {

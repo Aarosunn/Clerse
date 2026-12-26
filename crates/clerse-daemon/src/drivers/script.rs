@@ -20,9 +20,22 @@ pub(crate) struct ScriptSession {
     pub untold: Vec<String>,
     pub report_due: Arc<AtomicBool>,
     pub dies: Option<oneshot::Receiver<()>>,
+    pub ends_after: Option<oneshot::Receiver<()>>,
     last: VecDeque<DriverEvent>,
     left: (Vec<BackgroundLine>, bool),
-    _alive: Arc<()>,
+    alive: Option<Arc<()>>,
+}
+
+impl Drop for ScriptSession {
+    fn drop(&mut self) {
+        let alive = self.alive.take();
+        if let Some(ends) = self.ends_after.take() {
+            tokio::spawn(async move {
+                let _ = ends.await;
+                drop(alive);
+            });
+        }
+    }
 }
 
 pub(crate) struct Script {
@@ -55,9 +68,10 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         untold: vec![],
         report_due: Default::default(),
         dies: None,
+        ends_after: None,
         last: VecDeque::new(),
         left: (Vec::new(), true),
-        _alive: alive,
+        alive: Some(alive),
     };
     (session, test)
 }
