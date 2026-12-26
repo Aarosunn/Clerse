@@ -53,6 +53,7 @@ pub struct ContextData {
     pub verdict: String,
     pub age: String,
     pub old: bool,
+    pub limit: Option<f32>,
     pub warn: bool,
     pub bar: Vec<CtxBar>,
     pub rows: Vec<CtxRow>,
@@ -70,6 +71,9 @@ pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
     }
 }
 
+const BAR_H: f32 = 10.;
+const MARK_W: f32 = 2.;
+const MARK_OVER: f32 = 3.;
 const ROW_ICON: f32 = 15.;
 const ITEM_H: f32 = 20.;
 const ITEMS_PAD_B: f32 = 4.;
@@ -211,12 +215,10 @@ impl RenderOnce for ContextPanel {
                         )
                         .child(SharedString::from(d.used.clone())),
                     )
-                    .children(
-                        (!d.window.is_empty() && (!d.warn || d.age.is_empty())).then(|| {
-                            text(TYPE_BTW_ACTION, TEXT_SECONDARY)
-                                .child(SharedString::from(format!("of {}", d.window)))
-                        }),
-                    )
+                    .children((!d.window.is_empty()).then(|| {
+                        text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+                            .child(SharedString::from(format!("of {}", d.window)))
+                    }))
                     .children((!d.age.is_empty()).then(|| {
                         text(TYPE_BTW_ACTION, TEXT_HINT)
                             .debug_selector(|| "ctx-age".into())
@@ -227,13 +229,12 @@ impl RenderOnce for ContextPanel {
 
         let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
         let bar = div()
-            .flex_none()
+            .debug_selector(|| "ctx-bar".into())
             .flex()
-            .h(u(10.))
+            .h(u(BAR_H))
             .rounded(u(5.))
             .overflow_hidden()
             .bg(color(CTX_TRACK))
-            .mb(u(10.))
             .children(d.bar.iter().enumerate().map(|(si, seg)| {
                 let basis = gpui::relative(seg.frac.max(0.));
                 let seg_el = div()
@@ -259,6 +260,14 @@ impl RenderOnce for ContextPanel {
                     CtxBarKind::Reserve => seg_el.bg(gpui::pattern_slash(color(CTX_HATCH), 2., 5.)),
                 }
             }));
+
+        let gauge = div()
+            .flex_none()
+            .relative()
+            .mb(u(10.))
+            .child(bar)
+            .children(d.limit.map(limit_mark))
+            .children(d.limit.map(limit_words));
 
         let biggest = d.rows.iter().map(|r| r.share).fold(0., f32::max).max(0.001);
         let rows =
@@ -447,7 +456,7 @@ impl RenderOnce for ContextPanel {
             .children(self.probe)
             .child(head)
             .child(sum)
-            .child(bar)
+            .child(gauge)
             .children(d.note.map(|n| {
                 text(PANEL_TEXT, TEXT_HINT)
                     .px(u(6.))
@@ -473,6 +482,33 @@ impl RenderOnce for ContextPanel {
             None => card.into_any_element(),
         }
     }
+}
+
+fn limit_mark(limit: f32) -> Div {
+    div()
+        .debug_selector(|| "ctx-limit".into())
+        .absolute()
+        .top(u(-MARK_OVER))
+        .left(gpui::relative(limit))
+        .ml(u(-MARK_W / 2.))
+        .w(u(MARK_W))
+        .h(u(BAR_H + 2. * MARK_OVER))
+        .bg(color(TEXT_SECONDARY))
+}
+
+fn limit_words(limit: f32) -> Div {
+    let up_to_the_mark = div().flex_basis(gpui::relative(limit)).flex_shrink();
+    let words = format!("Shortens at {}%", (limit * 100.).round());
+    div()
+        .flex()
+        .mt(u(6.))
+        .child(up_to_the_mark.min_w_0())
+        .child(
+            text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+                .debug_selector(|| "ctx-limit-words".into())
+                .flex_none()
+                .child(SharedString::from(words)),
+        )
 }
 
 fn panel_shadow() -> Vec<gpui::BoxShadow> {

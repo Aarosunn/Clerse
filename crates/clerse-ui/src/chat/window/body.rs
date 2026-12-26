@@ -108,6 +108,7 @@ impl ThreadWindow {
             context: ui::ContextMeter {
                 share: (!context_tokens.is_empty()).then_some(*context_fill),
                 inherited: *context_base,
+                limit: context.limit,
                 warn: context.warn,
                 label: context_tokens.clone().into(),
                 open: false,

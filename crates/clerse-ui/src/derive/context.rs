@@ -78,26 +78,22 @@ pub fn context_data(
     let window = snapshot.map_or(window, |u| u.max_tokens).max(1);
     let limit = snapshot
         .and_then(|u| u.auto_compact_threshold)
-        .filter(|&t| t > 0 && t <= window)
-        .unwrap_or(window);
+        .filter(|&t| t > 0 && t <= window);
     let tokens = snapshot.map(|u| u.total_tokens).or(tokens);
     let used_total = tokens.unwrap_or(0) + linked;
-    let warn = used_total as f64 >= limit as f64 * WARN_AT;
+    let warn = used_total as f64 >= limit.unwrap_or(window) as f64 * WARN_AT;
     let pct = used_total as f64 / window as f64;
-    let header = |pct: f64| {
-        let shown = (pct * 100.).round();
-        ContextData {
-            model: model.to_string(),
-            used: format_tokens(used_total),
-            window: format_window(window),
-            verdict: match tokens {
-                None => "no turn yet".into(),
-                Some(_) if warn => format!("auto-compact soon · {shown}% used"),
-                Some(_) => format!("{shown}% used"),
-            },
-            warn,
-            ..ContextData::default()
-        }
+    let header = |pct: f64| ContextData {
+        model: model.to_string(),
+        used: format_tokens(used_total),
+        window: format_window(window),
+        verdict: match tokens {
+            None => "no turn yet".into(),
+            Some(_) => format!("{}% used", (pct * 100.).round()),
+        },
+        warn,
+        limit: limit.map(|t| (t as f64 / window as f64) as f32),
+        ..ContextData::default()
     };
     let Some(categories) = snapshot.and_then(|u| u.categories.as_ref()) else {
         let pct = pct.clamp(0., 1.);
@@ -298,11 +294,11 @@ mod tests {
 
     #[test]
     fn compact_warning_uses_the_reported_limit_within_the_window() {
-        for (limit, warn_at, shown) in [
-            (Some(367_000), 275_250, 28),
-            (Some(967_000), 725_250, 73),
-            (None, 750_000, 75),
-            (Some(1_200_000), 750_000, 75),
+        for (limit, warn_at, shown, mark) in [
+            (Some(367_000), 275_250, 28, Some(0.367)),
+            (Some(967_000), 725_250, 73, Some(0.967)),
+            (None, 750_000, 75, None),
+            (Some(1_200_000), 750_000, 75, None),
         ] {
             let mut s = snap(warn_at - 1, 1_000_000, vec![]);
             s.auto_compact_threshold = limit;
@@ -312,6 +308,7 @@ mod tests {
                 assert!(!meter(0).warn, "warned early for {limit:?}");
                 let at = meter(1);
                 assert!(at.warn, "missing warning for {limit:?}");
+                assert_eq!(at.limit, mark, "the mark for {limit:?}");
                 assert_eq!(at.verdict, format!("{shown}% used"));
             }
         }
