@@ -1,5 +1,7 @@
 use super::{DbResult, NODE_SELECT, Store, enum_str, is_hidden_db, node_from_row, now_ms, to_json};
-use clerse_protocol::{Node, NodeId, ProjectId, ToolCall, View, ViewId, ViewItem, ViewState};
+use clerse_protocol::{
+    Node, NodeContent, NodeId, ProjectId, ToolCall, View, ViewId, ViewItem, ViewState,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
@@ -121,12 +123,15 @@ fn unlisted_calls(db: &Connection, item: &ViewItem) -> DbResult<Vec<ToolCall>> {
     let Some(Node { content, .. }) = node else {
         return Ok(vec![]);
     };
-    let at = content.tools.iter().position(|t| t.id == *call);
-    let shown = at.map_or(vec![], |at| content.diff_of(at));
-    Ok(shown
+    Ok(calls_shown(&content, call)
         .into_iter()
         .map(|i| content.tools[i].clone())
         .collect())
+}
+
+pub(super) fn calls_shown(content: &NodeContent, call: &str) -> Vec<usize> {
+    let at = content.tools.iter().position(|t| t.id == call);
+    at.map_or(vec![], |at| content.diff_of(at))
 }
 
 fn view_from_row(r: &Row) -> DbResult<View> {
