@@ -35,7 +35,7 @@ fn labels(s: &Settings) -> Vec<&str> {
     s.nav.iter().map(|(_, n)| n.label.as_str()).collect()
 }
 
-fn with_rules() -> Live {
+fn with_rules() -> Live<'static> {
     let mut l = live(vec![
         (project(1, "clerse", 0), vec![]),
         (project(2, "dotfiles", 0), vec![]),
@@ -52,7 +52,8 @@ fn with_rules() -> Live {
         rule(7, 1, "Bash", NOW - 30 * MIN),
         rule(6, 1, "Edit", NOW - 2 * 60 * MIN),
         rule(5, 2, "WebFetch", NOW - 3 * 24 * 60 * MIN),
-    ];
+    ]
+    .into();
     l
 }
 
@@ -123,12 +124,12 @@ fn the_permissions_page_is_the_timeout_its_choice_the_model_and_the_rules() {
     assert_eq!(focused(&p), (false, false));
     assert!(p.rules.iter().all(|r| !r.focused));
     l.on_timeout = Some("stop".into());
-    l.allow_rules[0].tool = "mcp__db__query".into();
-    l.allow_rules[0].kind = ToolKind::Other;
+    l.allow_rules.to_mut()[0].tool = "mcp__db__query".into();
+    l.allow_rules.to_mut()[0].kind = ToolKind::Other;
     let p = perms(&l, &st);
     assert_eq!(p.when_passes.selected, 1);
     assert_eq!(p.rules[0].glyph, Glyph::Wrench);
-    l.allow_rules.clear();
+    l.allow_rules.to_mut().clear();
     assert!(perms(&l, &st).rules.is_empty());
 }
 
@@ -244,7 +245,7 @@ fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
         rules_of(&perms(&l, &st))[1],
         ("Edit", "clerse", "14:00", false)
     );
-    l.allow_rules.remove(1);
+    l.allow_rules.to_mut().remove(1);
     let p = perms(&l, &st);
     assert_eq!(
         rules_of(&p),
@@ -260,9 +261,9 @@ fn a_removed_rule_collapses_where_it_was_until_the_next_key() {
     assert_eq!(rules_of(&perms(&l, &st)).len(), 2);
     let mut st = on_page();
     let mut one = with_rules();
-    one.allow_rules.truncate(1);
+    one.allow_rules.to_mut().truncate(1);
     keys(&mut st, &one, &["j", "j", "d", "d"]);
-    one.allow_rules.clear();
+    one.allow_rules.to_mut().clear();
     assert_eq!(scene(&one, &st).cursors(), ["When the timeout passes"]);
 }
 
@@ -600,7 +601,7 @@ fn the_daemon_page_lists_every_running_shell_also_of_a_branch_that_is_gone() {
     use clerse_protocol::{Shell, ShellStatus};
     let mut l = three();
     let project = l.projects[0].clone();
-    let chat = l.nodes[&project.id][0].clone();
+    let chat = l.nodes.snapshots[&project.id][0].clone();
     let of = |id, parent_node_id, chat_id| Shell {
         project_id: project.id,
         chat_id,
@@ -612,7 +613,8 @@ fn the_daemon_page_lists_every_running_shell_also_of_a_branch_that_is_gone() {
         of(1, chat.id, chat.id),
         of(2, 999, chat.id),
         of(3, 999, 998),
-    ];
+    ]
+    .into();
     let mut st = opened(Section::Daemon);
     let Page::Daemon(d) = sheet(&l, &st).page else {
         panic!()
@@ -706,7 +708,7 @@ fn the_usage_page_shows_every_reported_window_or_the_empty_state() {
         "Your plan limits, as each provider's CLI reports them."
     );
     for usage in [vec![], vec![report(1, 0, vec![])]] {
-        l.usage = usage;
+        l.usage = usage.into();
         let page = usage_page(&l, &st);
         let [empty] = &page[..] else {
             panic!("{page:?}")
@@ -728,7 +730,7 @@ fn the_usage_page_shows_every_reported_window_or_the_empty_state() {
         window("weekly", "Weekly limit", 0.12, 90),
     ];
     windows[3].group = Some("Gemini Models".into());
-    l.usage = vec![report(1, 2, windows)];
+    l.usage = vec![report(1, 2, windows)].into();
     let page = usage_page(&l, &st);
     assert_eq!(
         (page[0].updated.as_str(), page[0].summary.as_str()),
@@ -760,8 +762,8 @@ fn old_limits_and_those_that_could_not_be_had_again_are_marked() {
         (16, false, "last known 16 min ago", true),
         (2, true, "last known 2 min ago", true),
     ] {
-        l.usage = vec![report(1, min, five())];
-        l.usage[0].refresh_failed = failed;
+        l.usage = vec![report(1, min, five())].into();
+        l.usage.to_mut()[0].refresh_failed = failed;
         let page = usage_page(&l, &st);
         assert_eq!((page[0].updated.as_str(), page[0].old), (updated, old));
         assert_eq!(page[0].rows[0].percent, 34, "the number stays");
@@ -787,14 +789,14 @@ fn a_usage_rows_reset_line_goes_by_the_time_left() {
         ("five_hour", 0.5, 24 * 60, "Resets Tue 16:00", 50),
         ("five_hour", 0.95, -1, "Reset, no report since", 0),
     ] {
-        l.usage = vec![report(1, 0, vec![window(id, "Limit", used, min)])];
+        l.usage = vec![report(1, 0, vec![window(id, "Limit", used, min)])].into();
         assert_eq!(
             usage_page(&l, &st)[0].rows,
             [row("Limit", resets, percent)],
             "{id} {min}"
         );
     }
-    l.usage[0].windows[0].resets_at = None;
+    l.usage.to_mut()[0].windows[0].resets_at = None;
     assert_eq!(usage_page(&l, &st)[0].rows, [row("Limit", "", 95)]);
 }
 
@@ -808,7 +810,8 @@ fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
             window("five_hour", "Current session", 0.95, 10),
             window("seven_day", "This week", 0.62, 2 * 60),
         ],
-    )];
+    )]
+    .into();
     let mut st = opened(Section::Usage);
     st.sheet.usage_shut.insert(1);
     const GONE: &str = "Reset, no report since";
@@ -840,9 +843,11 @@ fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
     }
 }
 
-fn two_accounts() -> Live {
+fn two_accounts() -> Live<'static> {
     let mut l = live(vec![]);
-    l.accounts.push(crate::fixtures::account(2, "Work"));
+    l.accounts
+        .to_mut()
+        .push(crate::fixtures::account(2, "Work"));
     l.usage = vec![
         report(
             2,
@@ -857,14 +862,17 @@ fn two_accounts() -> Live {
                 window("seven_day", "This week", 0.21, 24 * 60),
             ],
         ),
-    ];
+    ]
+    .into();
     l
 }
 
 #[test]
 fn each_account_has_its_own_usage_block_and_fold() {
     let mut l = two_accounts();
-    l.accounts.push(crate::fixtures::account(3, "Spare"));
+    l.accounts
+        .to_mut()
+        .push(crate::fixtures::account(3, "Spare"));
     let mut st = opened(Section::Usage);
     click(&mut st, &l, Click::UsageFold(2));
     let page = usage_page(&l, &st);
@@ -880,7 +888,7 @@ fn each_account_has_its_own_usage_block_and_fold() {
     let summaries: Vec<&str> = page.iter().map(|u| u.summary.as_str()).collect();
     assert_eq!(summaries, ["", "72%", ""]);
     assert!(page[2].rows.is_empty());
-    l.accounts.remove(0);
+    l.accounts.to_mut().remove(0);
     let shut: Vec<bool> = usage_page(&l, &st).iter().map(|u| u.shut).collect();
     assert_eq!(shut, [true, false]);
 }
@@ -1152,7 +1160,7 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
             },
         ],
     };
-    l.cost_report = Some(report.clone());
+    l.cost_report = Some(Cow::Owned(report.clone()));
     assert_eq!(scene(&l, &st).validate(), Ok(()));
 
     let (sub, c) = cost_page(&l, &st);
@@ -1227,7 +1235,7 @@ fn the_cost_page_renders_empty_populated_and_no_token_states_and_cycles_with_c()
     for m in &mut no_tok.by_model {
         m.tokens = None;
     }
-    l.cost_report = Some(no_tok);
+    l.cost_report = Some(Cow::Owned(no_tok));
     let (_, c) = cost_page(&l, &st);
     assert_eq!(c.provider_sub, "100%");
     assert!(
@@ -1248,7 +1256,7 @@ fn the_cost_page_shows_tokens_without_a_price() {
     };
     let mut l = live(vec![]);
     let mut st = opened(Section::Cost);
-    l.cost_report = Some(CostReport {
+    l.cost_report = Some(Cow::Owned(CostReport {
         turns_without_cost: 2,
         days: vec![CostDay {
             day: "2026-12-08".into(),
@@ -1270,7 +1278,7 @@ fn the_cost_page_shows_tokens_without_a_price() {
         }],
         by_model: vec![model("gpt-6.2", 0., 4_200_000)],
         ..Default::default()
-    });
+    }));
     assert_eq!(scene(&l, &st).validate(), Ok(()));
     let (_, c) = cost_page(&l, &st);
     assert_eq!((c.empty, c.priced), (false, false));
@@ -1283,7 +1291,7 @@ fn the_cost_page_shows_tokens_without_a_price() {
     let dash = "\u{2014}";
     assert_eq!(row(&c, 0), ["logq", "1 chat", dash, dash, "4.2M"]);
 
-    let rep = l.cost_report.as_mut().unwrap();
+    let rep = l.cost_report.as_mut().unwrap().to_mut();
     rep.total_usd = 5.;
     rep.days[0].usd = 5.;
     rep.by_model = vec![
@@ -1314,13 +1322,14 @@ fn a_folders_answer_is_a_row_and_a_click_turns_it_round() {
         project_id: 2,
         driver: clerse_protocol::Driver::Claude,
         answer: FolderChoice::Yes,
-    }];
+    }]
+    .into();
     let start_anyway = FolderAnswered {
         project_id: 1,
         driver: clerse_protocol::Driver::Antigravity,
         answer: FolderChoice::Yes,
     };
-    l.folders.insert(0, start_anyway);
+    l.folders.to_mut().insert(0, start_anyway);
     let rows = perms(&l, &st).folders;
     assert_eq!(rows.len(), 1, "there is no other answer about Antigravity");
     assert_eq!((rows[0].project.as_str(), rows[0].used), ("dotfiles", true));
@@ -1394,7 +1403,7 @@ fn d_d_removes_the_rule_that_was_looked_at() {
         id: 9,
         ..old[0].clone()
     };
-    l.allow_rules.insert(0, new);
+    l.allow_rules.to_mut().insert(0, new);
     rules_changed(&mut st, &old, &l.allow_rules);
     assert_eq!(key(&mut st, &l, "d"), None, "the first one again");
     let Some(Action::Do { redo, .. }) = key(&mut st, &l, "d") else {

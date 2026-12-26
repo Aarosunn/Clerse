@@ -41,10 +41,7 @@ impl Workbench {
             && l.model.view == View::Menu
         {
             match a {
-                R::Inbox => {
-                    let live = l.model.menu_live(0);
-                    crate::hub::live::open_waiting(&mut l.model.menu, &live);
-                }
+                R::Inbox => l.model.with_menu(crate::hub::live::open_waiting),
                 R::Settings => crate::hub::live::open_settings(&mut l.model.menu, None),
                 _ => {}
             }

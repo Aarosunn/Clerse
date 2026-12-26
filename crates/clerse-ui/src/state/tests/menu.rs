@@ -63,14 +63,104 @@ fn the_menu_sees_every_project_and_the_pending_requests() {
     m.apply(Event::ControlRequest(permission("r1", "Bash", json!({}))));
     let live = m.menu_live(0);
     assert_eq!(live.projects.len(), 2);
-    assert_eq!(live.nodes[&1].len(), 4);
-    assert_eq!(live.nodes[&2].len(), 2);
+    assert_eq!(live.nodes.of(1).unwrap().len(), 4);
+    assert_eq!(live.nodes.of(2).unwrap().len(), 2);
     assert_eq!(live.pending.len(), 1);
     assert_eq!(live.timeout_secs, Some(90));
     m.apply(Event::NodeCreated {
         node: node(5, Some(4), Role::Assistant),
     });
-    assert_eq!(m.menu_live(0).nodes[&1].len(), 5);
+    assert_eq!(m.menu_live(0).nodes.of(1).unwrap().len(), 5);
+}
+
+#[test]
+fn the_hubs_view_copies_nothing_of_the_model() {
+    let mut m = menu_model();
+    let written = json!({"file_path": "/w/a", "content": "x".repeat(500 * 1024)});
+    m.apply(Event::ControlRequest(permission("r1", "Write", written)));
+    m.apply(Event::ProjectActivity {
+        project_id: 2,
+        running_since: Some(1),
+    });
+    let on_timeout = Call::SettingsGet {
+        scope: "global".into(),
+        key: "permission_on_timeout".into(),
+    };
+    let cost = Call::UsageCost {
+        days: 30,
+        tz: None,
+        tz_offset_min: 0,
+    };
+    let report = clerse_protocol::CostReport {
+        days: vec![clerse_protocol::CostDay {
+            day: "2026-12-08".into(),
+            usd: 42.5,
+        }],
+        ..Default::default()
+    };
+    let agent = json!({"id": 5, "project_id": 2, "chat_id": 10, "parent_node_id": 10,
+        "tool_call_id": "t5", "description": "d", "status": "running", "asks_folder": true,
+        "started_at": 1});
+    let shell = json!({"id": 1, "project_id": 1, "chat_id": 1, "parent_node_id": 1,
+        "tool_call_id": "t1", "command": "ls", "status": "running", "started_at": 1});
+    for (call, answer) in [
+        (
+            Call::CollectionList {},
+            json!([{"id": 1, "name": "Inbox", "position": 0}]),
+        ),
+        (
+            Call::AccountList {},
+            json!([crate::fixtures::account(1, "Claude Code")]),
+        ),
+        (
+            Call::AllowRuleList {},
+            json!([{"id": 4, "project_id": 1, "tool": "Bash", "created_at": 1}]),
+        ),
+        (
+            Call::FolderList {},
+            json!([{"project_id": 1, "answer": "yes"}]),
+        ),
+        (
+            Call::UsageLimits {},
+            json!([{"account_id": 1, "windows": [], "received_at": 1}]),
+        ),
+        (Call::AgentWaiting {}, json!([agent])),
+        (Call::ShellRunning {}, json!([shell])),
+        (on_timeout, json!("stop")),
+        (cost, json!(report)),
+    ] {
+        m.on_response(&call, Ok(answer));
+    }
+    m.home = Some("/home/me".into());
+    m.daemon_paths = ("/run/clerse.sock".into(), "/data".into());
+    m.unreachable = Some(NoDaemon::Down("newer data".into()));
+    let (live, copies) = crate::app::allocs::made_here(|| m.menu_live(0));
+    let filled = [
+        ("projects", live.projects.len()),
+        ("collections", live.collections.len()),
+        ("pending", live.pending.len()),
+        ("folder_waits", live.folder_waits.len()),
+        ("activity", live.activity.len()),
+        ("allow_rules", live.allow_rules.len()),
+        ("folders", live.folders.len()),
+        ("accounts", live.accounts.len()),
+        ("usage", live.usage.len()),
+        ("agents", live.agents.len()),
+        ("shells", live.shells.len()),
+        ("cost_report", usize::from(live.cost_report.is_some())),
+        ("on_timeout", usize::from(live.on_timeout.is_some())),
+        ("unreachable", usize::from(live.unreachable.is_some())),
+    ];
+    for (list, len) in filled {
+        assert_ne!(len, 0, "{list} has something that could be copied");
+    }
+    assert_eq!(
+        copies, 0,
+        "allocations of the Hub's view: borrow, copy nothing"
+    );
+    drop(live);
+    let ((), copies) = crate::app::allocs::made_here(|| m.with_menu(|_, _| ()));
+    assert_eq!(copies, 0, "allocations of every key and click in the Hub");
 }
 
 #[test]
@@ -416,6 +506,12 @@ fn keys_pressed_before_an_empty_canvas_has_loaded_stay_in_force() {
 #[test]
 fn menu_open_on_another_project_switches_and_selects_after_load() {
     let mut m = menu_model();
+    let chats_of_b = |m: &Model| {
+        let hub = crate::hub::live::scene(&m.menu_live(0), &m.menu);
+        let table = hub.screen.unwrap().main.table;
+        table.rows().find(|r| r.name == "b").unwrap().threads
+    };
+    assert_eq!(chats_of_b(&m), 1);
     let calls = m.perform(Action::Open {
         project: 2,
         node: Some(11),
@@ -424,6 +520,7 @@ fn menu_open_on_another_project_switches_and_selects_after_load() {
     assert_eq!(calls[1], Call::NodeList { project_id: 2 });
     assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
     assert_eq!(m.menu_nodes[&1].len(), 4);
+    assert_eq!(chats_of_b(&m), 0, "the canvas is still loading");
     let mut b = vec![
         node(10, None, Role::User),
         node(11, Some(10), Role::Assistant),
@@ -553,8 +650,8 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     m.on_response(&get, Ok(json!("stop")));
     let l = m.menu_live(0);
     assert_eq!(
-        (l.allow_rules, l.on_timeout.as_deref()),
-        (vec![rule.clone()], Some("stop"))
+        (&*l.allow_rules, l.on_timeout.as_deref()),
+        (std::slice::from_ref(&rule), Some("stop"))
     );
     m.on_response(&Call::AllowRuleList {}, Ok(json!({"not": "a list"})));
     assert_eq!(m.allow_rules, [rule]);
@@ -673,19 +770,19 @@ fn the_hub_loads_every_accounts_usage_and_an_update_changes_only_its_own() {
         refresh_failed: false,
     };
     m.on_response(&get, Ok(json!([report(1, 10)])));
-    assert_eq!(m.menu_live(0).usage, [report(1, 10)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 10)]);
     for at in [20, 30] {
         m.apply(Event::UsageUpdated {
             usage: report(2, at),
         });
-        assert_eq!(m.menu_live(0).usage, [report(1, 10), report(2, at)]);
+        assert_eq!(*m.menu_live(0).usage, [report(1, 10), report(2, at)]);
     }
     let again = Call::UsageRefresh { account_id: None };
     m.on_response(&again, Ok(json!([report(1, 40), report(2, 20)])));
-    assert_eq!(m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
     let no = RpcError::new(ErrorCode::Internal, "no");
     m.on_response(&again, Err(no));
-    assert_eq!(m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
+    assert_eq!(*m.menu_live(0).usage, [report(1, 40), report(2, 30)]);
     assert!(m.error_status.is_none(), "nothing the user has to know");
     for nothing in [json!([]), Value::Null] {
         m.on_response(&get, Ok(nothing));
@@ -787,7 +884,7 @@ fn the_hub_loads_cost_report_with_local_tz_offset() {
         ..Default::default()
     };
     m.on_response(&call, Ok(json!(report)));
-    assert_eq!(m.menu_live(0).cost_report.as_ref(), Some(&report));
+    assert_eq!(m.menu_live(0).cost_report.as_deref(), Some(&report));
 }
 
 #[test]
@@ -1108,7 +1205,7 @@ fn the_menu_carries_the_daemon_paths_resolved_at_start() {
     );
     let l = m.menu_live(0);
     assert_eq!(
-        (l.socket.as_str(), l.data_dir.as_str()),
+        (&*l.socket, &*l.data_dir),
         ("/run/user/1/clerse.sock", "~/.local/share/clerse")
     );
 }
