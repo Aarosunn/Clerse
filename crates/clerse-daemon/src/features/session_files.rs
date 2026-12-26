@@ -1,10 +1,11 @@
 use super::describe::auto_chat_initial_title;
 use super::transcripts::{self, NoProjectDir};
+use crate::drivers::claude::{RowRead, SessionRow, is_refused, session_rows};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Seek};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -41,6 +42,9 @@ const CLI_TAGS_WITH_ATTRIBUTE: &[&str] = &[
     "<terminal name=\"",
 ];
 
+const FILLER_WHEN_A_SESSION_GOES_ON: &str = "No response requested.";
+const INTERRUPTION: &str = "[Request interrupted by user";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionFile {
     pub id: String,
@@ -76,13 +80,8 @@ impl SessionFiles {
         transcripts_dir: &Path,
         project_dir: &Path,
     ) -> io::Result<Vec<SessionFile>> {
-        let cwd = (project_dir.to_str())
-            .ok_or_else(|| io::Error::other("the project folder's name is not UTF-8"))?;
-        let key = transcripts::cwd_key(cwd);
-        let dir = match transcripts::validated_project_dir(transcripts_dir, &key) {
-            Ok(dir) => dir,
-            Err(NoProjectDir::RootMissing | NoProjectDir::ParentMissing) => return Ok(Vec::new()),
-            Err(NoProjectDir::Refused { why, .. }) => return Err(io::Error::other(why)),
+        let Some(dir) = sessions_dir(transcripts_dir, project_dir)? else {
+            return Ok(Vec::new());
         };
 
         let cache = self.projects.entry(dir.clone()).or_default();
@@ -105,6 +104,34 @@ impl SessionFiles {
         sessions.sort_by(|a, b| (b.last_used.cmp(&a.last_used)).then_with(|| a.id.cmp(&b.id)));
         Ok(sessions)
     }
+}
+
+fn sessions_dir(transcripts_dir: &Path, project_dir: &Path) -> io::Result<Option<PathBuf>> {
+    let cwd = (project_dir.to_str())
+        .ok_or_else(|| io::Error::other("the project folder's name is not UTF-8"))?;
+    let key = transcripts::cwd_key(cwd);
+    match transcripts::validated_project_dir(transcripts_dir, &key) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(NoProjectDir::RootMissing | NoProjectDir::ParentMissing) => Ok(None),
+        Err(NoProjectDir::Refused { why, .. }) => Err(io::Error::other(why)),
+    }
+}
+
+pub(super) fn open_session(
+    transcripts_dir: &Path,
+    project_dir: &Path,
+    id: &str,
+) -> io::Result<File> {
+    let not_found = |what| io::Error::new(io::ErrorKind::NotFound, what);
+    let id = transcripts::parse_canonical_uuid(id)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not the id of a session"))?;
+    let dir = sessions_dir(transcripts_dir, project_dir)?
+        .ok_or_else(|| not_found("the project has no sessions"))?;
+    let path = dir.join(format!("{id}.jsonl"));
+    if !std::fs::symlink_metadata(&path)?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    open_regular(&path)
 }
 
 fn session_id(file_name: &OsStr) -> Option<String> {
@@ -155,17 +182,56 @@ pub(super) fn open_regular(path: &Path) -> io::Result<File> {
 }
 
 fn parse_session(
-    reader: impl BufRead,
+    file: impl BufRead + Seek,
     id: &str,
     modified: SystemTime,
 ) -> io::Result<Option<SessionFile>> {
-    let mut rows = Rows::default();
-    for line in reader.split(b'\n') {
-        if let Ok(row) = serde_json::from_slice(&line?) {
-            rows.add(&row);
-        }
+    Ok(read_rows(file, Rows::add)?.finish(id, modified))
+}
+
+pub(super) fn read_rows<S: Default>(
+    mut file: impl BufRead + Seek,
+    add: impl Fn(&mut S, SessionRow),
+) -> io::Result<S> {
+    let mut written_again = HashMap::new();
+    let read = read_once(&mut file, &add, &mut written_again)?;
+    if written_again.is_empty() {
+        return Ok(read);
     }
-    Ok(rows.finish(id, modified))
+    file.rewind()?;
+    read_once(&mut file, &add, &mut written_again)
+}
+
+fn read_once<S: Default>(
+    file: &mut impl BufRead,
+    add: impl Fn(&mut S, SessionRow),
+    written_again: &mut HashMap<String, SessionRow>,
+) -> io::Result<S> {
+    let mut whole = std::mem::take(written_again);
+    let is_first_time = whole.is_empty();
+    let (mut read, mut cut) = (S::default(), HashSet::new());
+    let (mut line, mut written) = (vec![], 0);
+    while file.read_until(b'\n', &mut line)? > 0 {
+        for mut row in session_rows(&line) {
+            row.written = written;
+            written += 1;
+            let uuid = row.uuid.as_str().unwrap_or_default();
+            if row.read == RowRead::Broken {
+                match whole.remove(uuid) {
+                    Some(whole) => row = whole,
+                    None => _ = cut.insert(uuid.to_owned()),
+                }
+            } else if is_first_time && !uuid.is_empty() && cut.contains(uuid) {
+                written_again.entry(uuid.to_owned()).or_insert(row);
+                continue;
+            }
+            if row.is_sidechain != true && row.kind != "session-owner" {
+                add(&mut read, row);
+            }
+        }
+        line.clear();
+    }
+    Ok(read)
 }
 
 #[derive(Default)]
@@ -175,64 +241,48 @@ struct Rows {
     first_text: Option<String>,
     first_command: Option<String>,
     last_used: Option<i64>,
-    messages: u32,
-    in_reply: bool,
+    thread: Thread<()>,
     entrypoint: Option<String>,
 }
 
 impl Rows {
-    fn add(&mut self, row: &Value) {
-        let kind = row["type"].as_str();
-        if row["isSidechain"] == true || kind == Some("session-owner") {
-            return;
-        }
-        self.last_used = self.last_used.max(timestamp_ms(&row["timestamp"]));
+    fn add(&mut self, row: SessionRow) {
+        self.last_used = self.last_used.max(timestamp_ms(&row.timestamp));
         if self.entrypoint.is_none() {
-            self.entrypoint = row["entrypoint"].as_str().map(str::to_owned);
+            self.entrypoint = row.entrypoint.as_str().map(str::to_owned);
         }
-        match kind {
-            Some("custom-title") => replace(&mut self.custom_title, &row["customTitle"]),
-            Some("ai-title") => replace(&mut self.ai_title, &row["aiTitle"]),
-            Some("user") if row["isMeta"] != true && row["isCompactSummary"] != true => {
-                self.add_typed(&row["message"]["content"]);
+        match row.kind.as_str() {
+            Some("custom-title") => replace(&mut self.custom_title, &row.custom_title),
+            Some("ai-title") => replace(&mut self.ai_title, &row.ai_title),
+            _ => {}
+        }
+        let says = what_it_says(&row);
+        let typed = says.iter().find_map(|says| match says {
+            Says::Person(parts) => words_first(parts),
+            _ => None,
+        });
+        match typed {
+            Some(Typed::Text(text)) if self.first_text.is_none() => {
+                self.first_text = auto_chat_initial_title(&without_paste_tags(text));
             }
-            Some("attachment") if is_typed_into_reply(&row["attachment"]) => {
-                self.add_typed(&row["attachment"]["prompt"]);
-            }
-            Some("assistant") if !self.in_reply => {
-                self.messages += 1;
-                self.in_reply = true;
+            Some(Typed::Command(command)) if self.first_command.is_none() => {
+                self.first_command = auto_chat_initial_title(&without_paste_tags(command));
             }
             _ => {}
         }
-    }
-
-    fn add_typed(&mut self, content: &Value) {
-        let Some(typed) = typed_message(content) else {
-            return;
-        };
-        self.messages += 1;
-        self.in_reply = false;
-        match typed {
-            Typed::Text(text) if self.first_text.is_none() => {
-                self.first_text = auto_chat_initial_title(&without_paste_tags(text));
-            }
-            Typed::Command(command) if self.first_command.is_none() => {
-                self.first_command = auto_chat_initial_title(&without_paste_tags(&command));
-            }
-            Typed::Text(_) | Typed::Command(_) | Typed::Attachment => {}
-        }
+        self.thread.add(&row, says, |_| ());
     }
 
     fn finish(self, id: &str, modified: SystemTime) -> Option<SessionFile> {
-        (self.messages > 0).then(|| SessionFile {
+        let messages = u32::try_from(self.thread.into_chat().messages.len()).unwrap_or(u32::MAX);
+        (messages > 0).then(|| SessionFile {
             id: id.to_owned(),
             title: (self.custom_title)
                 .or(self.ai_title)
                 .or(self.first_text)
                 .or(self.first_command),
             last_used: self.last_used.unwrap_or_else(|| system_time_ms(modified)),
-            messages: self.messages,
+            messages,
             entrypoint: self.entrypoint,
         })
     }
@@ -244,39 +294,120 @@ fn replace(title: &mut Option<String>, new: &Value) {
     }
 }
 
-fn timestamp_ms(v: &Value) -> Option<i64> {
+pub(super) fn timestamp_ms(v: &Value) -> Option<i64> {
     let at: jiff::Timestamp = v.as_str()?.parse().ok()?;
     Some(at.as_millisecond())
+}
+
+fn is_compaction(row: &SessionRow) -> bool {
+    row.kind == "system" && row.subtype == "compact_boundary"
+}
+
+fn is_interruption(row: &SessionRow) -> bool {
+    let content = &row.message["content"];
+    let blocks = content.as_array().into_iter().flatten();
+    let mut texts = (blocks.filter_map(|block| block["text"].as_str())).chain(content.as_str());
+    row.kind == "user" && texts.any(|text| text.starts_with(INTERRUPTION))
+}
+
+fn is_filler(row: &SessionRow) -> bool {
+    row.message["model"] == "<synthetic>"
+        && row.message["content"][0]["text"] == FILLER_WHEN_A_SESSION_GOES_ON
 }
 
 fn is_typed_into_reply(attachment: &Value) -> bool {
     attachment["type"] == "queued_command" && attachment["commandMode"] == "prompt"
 }
 
-enum Typed<'a> {
+pub(super) enum Typed<'a> {
     Text(&'a str),
     Command(String),
-    Attachment,
+    Attachment(&'a Value),
 }
 
-fn typed_message(content: &Value) -> Option<Typed<'_>> {
+fn words_first<'p, 'a>(parts: &'p [Typed<'a>]) -> Option<&'p Typed<'a>> {
+    let is_attachment = |part: &&Typed| matches!(part, Typed::Attachment(_));
+    parts.iter().min_by_key(is_attachment)
+}
+
+pub(super) enum Says<'a> {
+    Compacted,
+    Interrupted,
+    Person(Vec<Typed<'a>>),
+    Reply {
+        message: Option<&'a str>,
+        calls: Vec<&'a str>,
+    },
+    Results(Vec<ResultOf<'a>>),
+}
+
+pub(super) struct ResultOf<'a> {
+    pub call: &'a str,
+    is_refused: bool,
+}
+
+pub(super) fn what_it_says(row: &SessionRow) -> Vec<Says<'_>> {
+    let blocks = |kind: &'static str| {
+        let content = row.message["content"].as_array();
+        content
+            .into_iter()
+            .flatten()
+            .filter(move |block| block["type"] == kind)
+    };
+    match row.kind.as_str() {
+        _ if is_compaction(row) => vec![Says::Compacted],
+        Some("assistant") if is_filler(row) => vec![],
+        Some("assistant") => vec![Says::Reply {
+            message: row.message["id"].as_str(),
+            calls: (blocks("tool_use").filter_map(|block| block["id"].as_str())).collect(),
+        }],
+        Some("user" | "attachment") => {
+            let results: Vec<_> = blocks("tool_result")
+                .filter_map(|block| {
+                    Some(ResultOf {
+                        call: block["tool_use_id"].as_str()?,
+                        is_refused: is_refused(block),
+                    })
+                })
+                .collect();
+            let typed = typed_parts(row);
+            let results = (!results.is_empty()).then_some(Says::Results(results));
+            let stop = is_interruption(row).then_some(Says::Interrupted);
+            let typed = (!typed.is_empty()).then_some(Says::Person(typed));
+            [results, stop, typed].into_iter().flatten().collect()
+        }
+        _ => vec![],
+    }
+}
+
+fn typed_parts(row: &SessionRow) -> Vec<Typed<'_>> {
+    let content = match row.kind.as_str() {
+        Some("user") if row.is_meta != true && row.is_compact_summary != true => {
+            &row.message["content"]
+        }
+        Some("attachment") if is_typed_into_reply(&row.attachment) => &row.attachment["prompt"],
+        _ => return vec![],
+    };
     if let Some(text) = content.as_str() {
-        return typed_text(text);
+        return typed_text(text).into_iter().collect();
     }
-    let blocks = content.as_array()?;
-    if blocks.iter().any(|b| b["type"] == "tool_result") {
-        return None;
-    }
-    (blocks.iter())
-        .filter_map(|b| b["text"].as_str())
-        .find_map(typed_text)
-        .or_else(|| (blocks.iter().any(|b| b["type"] != "text")).then_some(Typed::Attachment))
+    let blocks = content.as_array().map_or(&[][..], Vec::as_slice);
+    (blocks.iter().filter(|block| block["type"] != "tool_result"))
+        .filter_map(typed_block)
+        .collect()
 }
 
-fn typed_text(text: &str) -> Option<Typed<'_>> {
-    let text = text.trim();
+fn typed_block(block: &Value) -> Option<Typed<'_>> {
+    match block["text"].as_str() {
+        Some(text) => typed_text(text),
+        None => (block["type"] != "text").then_some(Typed::Attachment(block)),
+    }
+}
+
+fn typed_text(typed: &str) -> Option<Typed<'_>> {
+    let text = typed.trim();
     if text.is_empty()
-        || text.starts_with("[Request interrupted by user")
+        || text.starts_with(INTERRUPTION)
         || (CLI_TAGS_WITH_ATTRIBUTE.iter()).any(|opening| text.starts_with(opening))
     {
         return None;
@@ -284,12 +415,14 @@ fn typed_text(text: &str) -> Option<Typed<'_>> {
     match leading_tag(text) {
         Some("command-name" | "command-message") => {
             let name = inside(text, "command-name")?;
-            let args = inside(text, "command-args").unwrap_or("");
-            Some(Typed::Command(format!("{name} {args}")))
+            Some(Typed::Command(match inside(text, "command-args") {
+                Some(args) if !args.is_empty() => format!("{name} {args}"),
+                _ => name.to_owned(),
+            }))
         }
         Some("bash-input") => Some(Typed::Command(format!("! {}", inside(text, "bash-input")?))),
         Some(tag) if CLI_TAGS.contains(&tag) => None,
-        _ => Some(Typed::Text(text)),
+        _ => Some(Typed::Text(typed)),
     }
 }
 
@@ -298,7 +431,7 @@ fn leading_tag(text: &str) -> Option<&str> {
     Some(tag)
 }
 
-fn without_paste_tags(text: &str) -> String {
+pub(super) fn without_paste_tags(text: &str) -> String {
     let mut parts = text.split('<');
     let mut kept = parts.next().unwrap_or("").to_owned();
     for part in parts {
@@ -316,7 +449,7 @@ fn after_paste_tag(part: &str) -> Option<&str> {
     let (_, after) = (part.strip_prefix('/').unwrap_or(part))
         .strip_prefix("pasted_content id=\"")?
         .split_once("\">")?;
-    Some(after)
+    Some(after.strip_prefix('\n').unwrap_or(after))
 }
 
 fn inside<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
@@ -329,6 +462,341 @@ fn system_time_ms(t: SystemTime) -> i64 {
     match t.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
         Err(e) => -i64::try_from(e.duration().as_millis()).unwrap_or(i64::MAX),
+    }
+}
+
+enum Parent {
+    None,
+    RowBefore,
+    Row(usize),
+    Missing,
+}
+
+impl Parent {
+    fn of(&self, at: usize) -> Option<usize> {
+        match self {
+            Self::None => None,
+            Self::Row(parent) => Some(*parent),
+            Self::RowBefore | Self::Missing => at.checked_sub(1),
+        }
+    }
+}
+
+enum Part {
+    Compacted,
+    Interrupted,
+    Person,
+    Reply {
+        first_of_message: usize,
+    },
+    Results {
+        called_by: Option<usize>,
+        is_refused: bool,
+    },
+}
+
+struct ThreadRow<T> {
+    parent: Parent,
+    said: Vec<(Part, T)>,
+    read: RowRead,
+    written: usize,
+}
+
+pub(super) struct Thread<T> {
+    rows: Vec<ThreadRow<T>>,
+    places: HashMap<String, usize>,
+    messages: HashMap<String, usize>,
+    calls: HashMap<String, usize>,
+    gaps: Vec<usize>,
+}
+
+impl<T> Default for Thread<T> {
+    fn default() -> Self {
+        Self {
+            rows: vec![],
+            places: HashMap::new(),
+            messages: HashMap::new(),
+            calls: HashMap::new(),
+            gaps: vec![],
+        }
+    }
+}
+
+pub(super) struct Message<T> {
+    pub first: usize,
+    pub last: usize,
+    pub rows: Vec<T>,
+}
+
+impl<T> Message<T> {
+    fn begun(written: usize) -> Self {
+        Self {
+            first: written,
+            last: written,
+            rows: vec![],
+        }
+    }
+
+    fn push(&mut self, written: usize, kept: T) {
+        self.last = self.last.max(written);
+        self.rows.push(kept);
+    }
+}
+
+pub(super) struct Place {
+    at: usize,
+    pub written: usize,
+}
+
+pub(super) struct Chat<T> {
+    pub messages: Vec<Message<T>>,
+    pub places: HashMap<String, Place>,
+    pub gaps: Vec<usize>,
+}
+
+impl<T> Chat<T> {
+    pub(super) fn known(&self, uuid: &str) -> Option<usize> {
+        let known = self.places.get(uuid)?;
+        let came_before_it_later =
+            |other: &Place| other.at < known.at && other.written > known.written;
+        (!self.places.values().any(came_before_it_later)).then_some(known.written)
+    }
+}
+
+impl<T: Clone> Thread<T> {
+    pub(super) fn add<'a>(
+        &mut self,
+        row: &SessionRow,
+        says: Vec<Says<'a>>,
+        mut keep: impl FnMut(Says<'a>) -> T,
+    ) {
+        let is_broken = row.read == RowRead::Broken;
+        let uuid = row.uuid.as_str();
+        if uuid.is_some_and(|uuid| self.places.contains_key(uuid)) {
+            return;
+        }
+        if is_broken {
+            self.gaps.push(row.written);
+        }
+        if uuid.is_none() && says.is_empty() && !is_broken {
+            return;
+        }
+        let parts: Vec<_> = (says.into_iter())
+            .flat_map(|says| self.parts_of(says))
+            .collect();
+        let parent = match self.parent_of(row) {
+            Parent::Missing => Parent::Missing,
+            _ if parts.iter().any(|(part, _)| self.is_late(part)) => Parent::RowBefore,
+            named => named,
+        };
+        (self.places).extend(uuid.map(|uuid| (uuid.to_owned(), self.rows.len())));
+        self.rows.push(ThreadRow {
+            parent,
+            said: (parts.into_iter())
+                .map(|(part, says)| (part, keep(says)))
+                .collect(),
+            read: row.read,
+            written: row.written,
+        });
+    }
+
+    fn parent_of(&self, row: &SessionRow) -> Parent {
+        let named = row.parent_uuid.as_ref().and_then(Value::as_str);
+        match named.or_else(|| row.logical_parent_uuid.as_str()) {
+            Some(uuid) => (self.places.get(uuid)).map_or(Parent::Missing, |at| Parent::Row(*at)),
+            None if row.parent_uuid.is_some() => Parent::None,
+            None => Parent::RowBefore,
+        }
+    }
+
+    fn parts_of<'a>(&mut self, says: Says<'a>) -> Vec<(Part, Says<'a>)> {
+        let at = self.rows.len();
+        match says {
+            Says::Compacted => vec![(Part::Compacted, says)],
+            Says::Interrupted => vec![(Part::Interrupted, says)],
+            Says::Person(_) => vec![(Part::Person, says)],
+            Says::Results(results) => self.results_by_message(results),
+            Says::Reply { message, ref calls } => {
+                (self.calls).extend(calls.iter().map(|call| ((*call).to_owned(), at)));
+                let first_of_message =
+                    message.map_or(at, |id| *self.messages.entry(id.to_owned()).or_insert(at));
+                vec![(Part::Reply { first_of_message }, says)]
+            }
+        }
+    }
+
+    fn results_by_message<'a>(&self, results: Vec<ResultOf<'a>>) -> Vec<(Part, Says<'a>)> {
+        let mut by_message: Vec<(Option<usize>, Option<usize>, Vec<ResultOf>)> = vec![];
+        for result in results {
+            let called_by = self.calls.get(result.call).copied();
+            let message = called_by.and_then(|call| self.first_of_message(call));
+            match by_message.iter_mut().find(|(of, ..)| *of == message) {
+                Some((.., results)) => results.push(result),
+                None => by_message.push((message, called_by, vec![result])),
+            }
+        }
+        let part = |(_, called_by, results): (_, _, Vec<ResultOf<'a>>)| {
+            let is_refused = results.iter().any(|result| result.is_refused);
+            let part = Part::Results {
+                called_by,
+                is_refused,
+            };
+            (part, Says::Results(results))
+        };
+        by_message.into_iter().map(part).collect()
+    }
+
+    pub(super) fn into_chat(mut self) -> Chat<T> {
+        let line = self.newest_line();
+        let in_chat = self.with_what_hangs_beside(&line);
+        let places = (self.places.into_iter())
+            .filter(|(_, at)| in_chat[*at] && self.rows[*at].read != RowRead::Broken)
+            .map(|(uuid, at)| {
+                let written = self.rows[at].written;
+                (uuid, Place { at, written })
+            })
+            .collect();
+
+        let mut messages: Vec<Message<T>> = vec![];
+        let mut reply_of: Vec<Option<usize>> = vec![None; in_chat.len()];
+        let (mut open_reply, mut before_reply): (Option<usize>, _) = (None, vec![]);
+        let mut refused: Vec<usize> = vec![];
+        let rows = self.rows.into_iter().enumerate();
+        for (at, row) in rows.filter(|(at, _)| in_chat[*at]) {
+            let written = row.written;
+            let mut about = row.parent.of(at).and_then(|parent| reply_of[parent]);
+            if matches!(row.parent, Parent::Missing)
+                || (row.read == RowRead::Mended && !row.said.is_empty())
+            {
+                self.gaps.push(written);
+            }
+            let (mut given, mut is_lost) = (None, false);
+            for (part, kept) in row.said {
+                match part {
+                    Part::Compacted => match open_reply {
+                        Some(reply) => {
+                            messages[reply].push(written, kept);
+                            about = open_reply;
+                        }
+                        None => before_reply.push((written, kept)),
+                    },
+                    Part::Interrupted => {
+                        if refused.is_empty() {
+                            refused.extend(about.or(open_reply));
+                        }
+                        for reply in refused.drain(..) {
+                            messages[reply].push(written, kept.clone());
+                            about = Some(reply);
+                        }
+                    }
+                    Part::Person if line[at] => {
+                        (open_reply, about) = (None, None);
+                        let mut typed = Message::begun(written);
+                        typed.push(written, kept);
+                        messages.push(typed);
+                    }
+                    Part::Person => {}
+                    Part::Reply { first_of_message } => {
+                        let reply = reply_of[first_of_message].or(open_reply);
+                        let reply = reply.unwrap_or_else(|| {
+                            let mut begun = Message::begun(written);
+                            for (written, kept) in before_reply.drain(..) {
+                                begun.push(written, kept);
+                            }
+                            messages.push(begun);
+                            open_reply = Some(messages.len() - 1);
+                            messages.len() - 1
+                        });
+                        messages[reply].push(written, kept);
+                        about = Some(reply);
+                        refused.clear();
+                    }
+                    Part::Results {
+                        called_by,
+                        is_refused,
+                    } => {
+                        let Some(reply) = called_by.and_then(|call| reply_of[call]) else {
+                            is_lost = true;
+                            continue;
+                        };
+                        messages[reply].push(written, kept);
+                        given = given.max(Some(reply));
+                        about = given;
+                        if is_refused && !refused.contains(&reply) {
+                            refused.push(reply);
+                        }
+                    }
+                }
+            }
+            if is_lost && given.is_none() {
+                self.gaps.push(written);
+            }
+            reply_of[at] = about;
+        }
+        Chat {
+            messages,
+            places,
+            gaps: self.gaps,
+        }
+    }
+
+    fn newest_line(&self) -> Vec<bool> {
+        let mut line = vec![false; self.rows.len()];
+        let mut next = self.rows.iter().rposition(|row| !row.said.is_empty());
+        while let Some(at) = next {
+            line[at] = true;
+            next = self.rows[at].parent.of(at);
+        }
+        line
+    }
+
+    fn first_of_message(&self, at: usize) -> Option<usize> {
+        self.rows[at].said.iter().find_map(|(part, _)| match part {
+            Part::Reply { first_of_message } => Some(*first_of_message),
+            _ => None,
+        })
+    }
+
+    fn is_late(&self, part: &Part) -> bool {
+        let Some(message) = self.message_of_results(part) else {
+            return false;
+        };
+        let line = std::iter::successors(self.rows.len().checked_sub(1), |at| {
+            self.rows[*at].parent.of(*at)
+        });
+        (line.take_while(|at| *at >= message)).any(|at| {
+            self.first_of_message(at) == Some(message)
+                || (self.rows[at].said.iter())
+                    .any(|(part, _)| self.message_of_results(part) == Some(message))
+        })
+    }
+
+    fn message_of_results(&self, part: &Part) -> Option<usize> {
+        match part {
+            Part::Results { called_by, .. } => self.first_of_message((*called_by)?),
+            _ => None,
+        }
+    }
+
+    fn with_what_hangs_beside(&self, line: &[bool]) -> Vec<bool> {
+        let mut in_chat = line.to_vec();
+        let mut is_message_in = vec![false; line.len()];
+        for at in (0..line.len()).filter(|at| line[*at]) {
+            if let Some(first) = self.first_of_message(at) {
+                is_message_in[first] = true;
+            }
+        }
+        for (at, row) in self.rows.iter().enumerate() {
+            in_chat[at] |= match row.parent {
+                Parent::Row(parent) if row.said.is_empty() => in_chat[parent],
+                _ => row.said.iter().any(|(part, _)| match part {
+                    Part::Reply { first_of_message } => is_message_in[*first_of_message],
+                    Part::Results { called_by, .. } => called_by.is_some_and(|call| in_chat[call]),
+                    _ => false,
+                }),
+            };
+        }
+        in_chat
     }
 }
 
@@ -562,6 +1030,27 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].messages, 4);
         assert_eq!(got[0].title.as_deref(), Some("Fix the parser"));
+    }
+
+    #[test]
+    fn after_a_rewind_only_the_messages_of_the_newest_line_count() {
+        let (_guard, root, pdir) = setup_dir();
+        write_jsonl(
+            &pdir,
+            UUID_1,
+            &[
+                r#"{"type":"user","uuid":"u1","parentUuid":null,"message":{"role":"user","content":"Start"}}"#,
+                r#"{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Started"}]}}"#,
+                r#"{"type":"user","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":"The wrong way"}}"#,
+                r#"{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Went wrong"}]}}"#,
+                r#"{"type":"user","uuid":"u3","parentUuid":"a1","message":{"role":"user","content":"The right way"}}"#,
+            ],
+        );
+
+        let got = SessionFiles::new().list(&root, Path::new(PROJECT)).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].messages, 3);
+        assert_eq!(got[0].title.as_deref(), Some("Start"));
     }
 
     #[test]

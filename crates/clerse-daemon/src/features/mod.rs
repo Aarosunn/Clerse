@@ -20,6 +20,7 @@ pub(crate) mod projects;
 pub(crate) mod reports;
 pub(crate) mod saved_prompts;
 pub(crate) mod session_files;
+pub(crate) mod session_messages;
 pub(crate) mod shells;
 pub(crate) mod spawned;
 pub(crate) mod transcripts;
