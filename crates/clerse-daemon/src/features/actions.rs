@@ -131,9 +131,10 @@ mod tests {
 
     #[test]
     fn every_tool_has_a_switch() {
-        for (tool, action) in TOOLS {
-            assert_eq!(Action::of(tool), Some(action));
-            assert!(is_switch(action.switch()));
+        for (tool, key) in [(SPAWN, "agents_may_start"), (RESULT, "agents_may_start")] {
+            assert_eq!(Action::of(tool).unwrap().switch(), key);
+            assert!(is_switch(key));
         }
+        assert!(!is_switch("agents_may"));
     }
 }

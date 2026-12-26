@@ -178,7 +178,7 @@ async fn only_who_shows_the_key_may_stay() {
     assert_eq!(list, json!({"id": 7, "result": []}));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn with_too_many_at_the_door_the_oldest_goes_and_no_open_window() {
     let (_dir, app) = app(Some(KEY));
     let mut windows = vec![];
@@ -187,7 +187,7 @@ async fn with_too_many_at_the_door_the_oldest_goes_and_no_open_window() {
         window.ask("daemon.version", json!({"key": KEY})).await;
         windows.push(window);
     }
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     let mut waiting = vec![];
     for _ in 0..=PLACES {
         let mut c = Client::new(&app);
