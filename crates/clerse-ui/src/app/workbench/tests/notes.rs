@@ -703,3 +703,38 @@ fn a_note_that_renders_to_nothing_shows_its_text(cx: &mut TestAppContext) {
         assert!(note_shows(&wb, cx).contains("QZuick"), "{text}");
     }
 }
+
+fn another_window_writes(wb: &Entity<Workbench>, cx: &mut VisualTestContext, text: &str) {
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let mut view = l.model.views[0].clone();
+            view.item = note_item(text);
+            l.model.apply(Event::ViewUpdated { view });
+        });
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_note_emptied_by_another_window_is_edited_where_its_link_was(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("[Write a note](https://a.b)", cx);
+    another_window_writes(&wb, cx, "");
+    double_click_in(cx, 'W');
+    assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
+}
+
+#[gpui::test]
+fn the_editor_of_an_emptied_note_begins_where_the_page_does(cx: &mut TestAppContext) {
+    let long = "long/".repeat(80);
+    let (wb, cx) = note_with(&format!("[a](https://a.b/{long})\n\n**Quick**"), cx);
+    click_on(cx, TURN);
+    cx.simulate_keystrokes(&["down"; 20].join(" "));
+    cx.simulate_keystrokes("escape");
+    assert!(!shows_marks(cx));
+    another_window_writes(&wb, cx, "");
+    let page = letters(cx, 'W')[0].at.y;
+    click_on(cx, TURN);
+    assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
+    let moved = f32::from(letters(cx, 'W')[0].at.y - page);
+    assert!(moved.abs() < 1., "blank room of {moved} is left above");
+}
