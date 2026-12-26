@@ -34,7 +34,6 @@ struct Letter {
 pub struct Places<'a> {
     source: &'a str,
     letters: Vec<Letter>,
-    checkboxes: Vec<usize>,
 }
 
 impl<'a> Places<'a> {
@@ -42,7 +41,6 @@ impl<'a> Places<'a> {
         let mut b = Builder::default();
         let mut written = vec![];
         let mut empty_texts = vec![];
-        let mut checkboxes = vec![];
         let mut containers = vec![];
         for (ev, range) in Parser::new_ext(source, options()).into_offset_iter() {
             let from = range.start;
@@ -86,9 +84,6 @@ impl<'a> Places<'a> {
                     let line_end = piece.find(['\r', '\n']).unwrap_or(0);
                     written.push(range.start + line_end..range.end);
                 }
-                Event::TaskListMarker(_) if mark.is_none() => {
-                    checkboxes.extend(piece.find('[').map(|open| range.start + open + 1));
-                }
                 _ => {}
             }
             b.event(ev);
@@ -100,12 +95,7 @@ impl<'a> Places<'a> {
         Places {
             source,
             letters: letters(&b.close(), &written, empty_texts),
-            checkboxes,
         }
-    }
-
-    pub fn checkboxes(&self) -> &[usize] {
-        &self.checkboxes
     }
 
     pub fn byte(&self, place: Place) -> usize {

@@ -451,9 +451,13 @@ struct Letter {
 }
 
 fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
+    letters_in(NOTE, cx, letter)
+}
+
+fn letters_in(card: &'static str, cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
     use clerse_theme::tokens::{mono_font, ui_font};
     draw(cx);
-    let mut body = cx.debug_bounds(NOTE).expect("the note is drawn");
+    let mut body = cx.debug_bounds(card).expect("the card is drawn");
     let head = px(clerse_theme::tokens::VIEW_CARD_TAB_H);
     body.origin.y += head;
     body.size.height -= head;
@@ -746,6 +750,293 @@ fn the_editor_of_an_emptied_note_begins_where_the_page_does(cx: &mut TestAppCont
     assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
     let moved = f32::from(letters(cx, 'W')[0].at.y - page);
     assert!(moved.abs() < 1., "blank room of {moved} is left above");
+}
+
+fn checkbox_beside(l: &Letter) -> Point<Pixels> {
+    let scale = l.size / clerse_theme::tokens::TYPE_BODY;
+    l.at + point(px(-15. * scale), px(-5. * scale))
+}
+
+fn pressable_at(cx: &mut VisualTestContext, at: Point<Pixels>) -> Option<gpui::Size<Pixels>> {
+    let found = cx.pressables();
+    let mut sizes = (found.iter()).filter(|(_, b)| b.contains(&at));
+    sizes.next().map(|(_, b)| b.size)
+}
+
+fn saved_after_a_quiet_moment(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+) -> Vec<Option<String>> {
+    assert_eq!(saved_text(&sent(wb, cx)), vec![], "nothing at once");
+    wb.update(cx, |t, _| t.frozen_ms = t.frozen_ms.map(|ms| ms + 600.));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let saved = saved_text(&sent(wb, cx));
+    saved.into_iter().map(|(text, _)| text).collect()
+}
+
+#[gpui::test]
+fn a_click_on_a_checkbox_in_a_note_changes_its_one_character_and_a_second_changes_it_back(
+    cx: &mut TestAppContext,
+) {
+    let table = [
+        (
+            "- [ ] Qa\n- [ ] Qb\n- [ ] Qc",
+            "- [ ] Qa\n- [x] Qb\n- [ ] Qc",
+        ),
+        (
+            "- [x] Qa\n- [x] Qb\n- [x] Qc",
+            "- [x] Qa\n- [ ] Qb\n- [x] Qc",
+        ),
+        (
+            "- [ ] Qa\n  - [ ] Qb\n    - [ ] Qc",
+            "- [ ] Qa\n  - [x] Qb\n    - [ ] Qc",
+        ),
+        (
+            "ü [ ]\n\n1. [ ] Qa\n\n> - no\n>   1. [x] Qb [x]\n\n* [ ] Qc",
+            "ü [ ]\n\n1. [ ] Qa\n\n> - no\n>   1. [ ] Qb [x]\n\n* [ ] Qc",
+        ),
+    ];
+    for (text, ticked) in table {
+        let (wb, cx) = note_with(text, cx);
+        let second = checkbox_beside(&letters(cx, 'Q')[1]);
+        click(cx, second);
+        assert_eq!(note_shows(&wb, cx), ticked);
+        let saved = saved_after_a_quiet_moment(&wb, cx);
+        assert_eq!(saved, [Some(ticked.to_string())]);
+
+        click(cx, second);
+        let saved = saved_after_a_quiet_moment(&wb, cx);
+        assert_eq!(saved, [Some(text.to_string())]);
+        assert_eq!(letters(cx, 'Q').len(), 3, "{text}: still rendered");
+        assert_eq!(letters(cx, '[').len(), text.matches(" [").count() - 3);
+    }
+}
+
+#[gpui::test]
+fn a_checkbox_in_a_note_takes_clicks_on_16_pixels(cx: &mut TestAppContext) {
+    let (_wb, cx) = note_with("- [ ] Quick", cx);
+    let at = checkbox_beside(&letters(cx, 'Q')[0]);
+    let size = pressable_at(cx, at).expect("the checkbox shows a hand");
+    assert!(size.width >= px(16.) && size.height >= px(16.), "{size:?}");
+}
+
+#[gpui::test]
+fn a_double_click_on_a_checkbox_in_a_note_does_not_edit_it(cx: &mut TestAppContext) {
+    let text = "- [ ] Quick\n- [ ] more";
+    let (wb, cx) = note_with(text, cx);
+    let at = checkbox_beside(&letters(cx, 'Q')[0]);
+    double_click(cx, at);
+    assert_eq!(letters(cx, '[').len(), 0, "still rendered");
+    assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
+    assert_eq!(note_shows(&wb, cx), text, "ticked and unticked");
+}
+
+#[gpui::test]
+fn clicks_on_a_checkbox_that_come_before_the_next_frame_all_count(cx: &mut TestAppContext) {
+    let text = "- [ ] Quick\n- [ ] more";
+    let (wb, cx) = note_with(text, cx);
+    let note = wb.read_with(cx, |t, _| t.windows[&crate::viewer::view_win(3)].clone());
+    for (clicks, shown) in [(2, text), (3, "- [x] Quick\n- [ ] more")] {
+        note.update(cx, |note, cx| {
+            for _ in 0..clicks {
+                note.tick_note(0, cx);
+            }
+        });
+        draw(cx);
+        assert_eq!(note_shows(&wb, cx), shown, "{clicks} clicks");
+    }
+}
+
+#[gpui::test]
+fn a_click_does_not_tick_what_another_window_moved_before_the_next_frame(cx: &mut TestAppContext) {
+    for new in ["new and long", "Quack"] {
+        let (wb, cx) = note_with("- [ ] Quick\n- [ ] more", cx);
+        let note = wb.read_with(cx, |t, _| t.windows[&crate::viewer::view_win(3)].clone());
+        let theirs = format!("- [ ] {new}\n- [ ] Quick\n- [ ] more");
+        note.update(cx, |note, cx| {
+            note.follow_note(&theirs, cx);
+            note.tick_note(1, cx);
+        });
+        draw(cx);
+        assert_eq!(note_shows(&wb, cx), theirs);
+    }
+}
+
+#[gpui::test]
+fn two_clicks_give_a_checkbox_back_as_it_was_written(cx: &mut TestAppContext) {
+    let text = "- [X] Qa\n- [\t] Qb";
+    let (wb, cx) = note_with(text, cx);
+    let boxes: Vec<_> = letters(cx, 'Q').iter().map(checkbox_beside).collect();
+    for at in &boxes {
+        click(cx, *at);
+    }
+    assert_eq!(note_shows(&wb, cx), "- [ ] Qa\n- [x] Qb");
+    for at in &boxes {
+        click(cx, *at);
+    }
+    assert_eq!(note_shows(&wb, cx), text);
+}
+
+#[gpui::test]
+fn a_mark_comes_back_after_the_editor_was_opened_and_left(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [X] Quick", cx);
+    let at = checkbox_beside(&letters(cx, 'Q')[0]);
+    click(cx, at);
+    assert_eq!(note_shows(&wb, cx), "- [ ] Quick");
+    click_on(cx, TURN);
+    assert_eq!(letters(cx, '[').len(), 1, "the editor is open");
+    click_on(cx, TURN);
+    click(cx, at);
+    assert_eq!(note_shows(&wb, cx), "- [X] Quick");
+}
+
+#[gpui::test]
+fn a_press_does_not_tick_what_another_window_puts_under_it(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ] Quick\n- [ ] Quiet", cx);
+    let second = checkbox_beside(&letters(cx, 'Q')[1]);
+    let none = Modifiers::default();
+    cx.simulate_mouse_move(second, None, none);
+    cx.simulate_mouse_down(second, MouseButton::Left, none);
+    let theirs = "- [ ] new\n- [ ] Quick\n- [ ] Quiet";
+    another_window_writes(&wb, cx, theirs);
+    draw(cx);
+    cx.simulate_mouse_up(second, MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(note_shows(&wb, cx), theirs);
+}
+
+fn zoomed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
+    wb.update(cx, |t, cx| t.set_zoom(zoom, point(500., 300.), cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_checkbox_in_a_note_that_is_zoomed_out_takes_clicks_on_16_pixels(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ] Quick\n- [ ] more", cx);
+    for zoom in [0.8, 0.61] {
+        zoomed(&wb, cx, zoom);
+        let at = checkbox_beside(&letters(cx, 'Q')[0]);
+        let size = pressable_at(cx, at).expect("the checkbox shows a hand");
+        assert!(
+            size.width >= px(16.) && size.height >= px(16.),
+            "{size:?} at {zoom}"
+        );
+    }
+}
+
+#[gpui::test]
+fn checkboxes_in_a_note_far_away_each_take_their_own_clicks(cx: &mut TestAppContext) {
+    let above = "above\n\n".repeat(9);
+    let (wb, cx) = note_with(&format!("{above}- [ ] Qa\n- [ ] Qb\n  - [ ] Qc"), cx);
+    zoomed(&wb, cx, 0.2);
+    let boxes: Vec<_> = letters(cx, 'Q').iter().map(checkbox_beside).collect();
+    click(cx, boxes[0]);
+    let shown = note_shows(&wb, cx);
+    assert_eq!(shown[above.len()..], *"- [x] Qa\n- [ ] Qb\n  - [ ] Qc");
+    click(cx, boxes[1]);
+    let shown = note_shows(&wb, cx);
+    assert_eq!(shown[above.len()..], *"- [x] Qa\n- [x] Qb\n  - [ ] Qc");
+    double_click(cx, boxes[0]);
+    assert_eq!(note_shows(&wb, cx), shown, "ticked and unticked");
+    assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
+}
+
+#[gpui::test]
+fn a_press_far_away_does_not_tick_what_scrolls_under_it(cx: &mut TestAppContext) {
+    let text = "above\n\n".repeat(9) + &"- [ ] Quick\n".repeat(40);
+    let (wb, cx) = note_with(&text, cx);
+    zoomed(&wb, cx, 0.2);
+    let boxes: Vec<_> = letters(cx, 'Q').iter().map(checkbox_beside).collect();
+    let (second, none) = (boxes[1], Modifiers::default());
+    cx.simulate_mouse_move(second, None, none);
+    cx.simulate_mouse_down(second, MouseButton::Left, none);
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: second,
+        delta: ScrollDelta::Pixels(point(px(0.), second.y - boxes[2].y)),
+        ..Default::default()
+    });
+    let third = checkbox_beside(&letters(cx, 'Q')[2]);
+    let off = (third.y - second.y).abs();
+    assert!(off <= px(1.), "the third is under the pointer: {off:?}");
+    cx.simulate_mouse_up(second, MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(note_shows(&wb, cx), text);
+}
+
+#[gpui::test]
+fn a_click_beside_a_checkbox_far_away_does_not_tick_it(cx: &mut TestAppContext) {
+    let text = "above\n\n".repeat(9) + "- [ ] Quick\n- [ ] Quiet";
+    let (wb, cx) = note_with(&text, cx);
+    zoomed(&wb, cx, 0.2);
+    let second = checkbox_beside(&letters(cx, 'Q')[1]);
+    click(cx, second + point(px(8.), px(0.)));
+    assert_eq!(note_shows(&wb, cx), text);
+}
+
+#[gpui::test]
+fn a_click_where_two_checkboxes_meet_ticks_one(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ]\n  - [ ] Quick", cx);
+    zoomed(&wb, cx, 0.61);
+    draw(cx);
+    let card = cx.debug_bounds(NOTE).expect("the card is drawn");
+    let mut body = card;
+    body.origin.y += px(clerse_theme::tokens::VIEW_CARD_TAB_H * 0.61);
+    let targets = cx.pressables();
+    let boxes: Vec<_> = (targets.iter().map(|(_, b)| *b))
+        .filter(|b| b.size.width <= px(17.) && body.contains(&b.center()))
+        .collect();
+    let [outer, inner] = boxes[..] else {
+        panic!("two checkboxes: {boxes:?}");
+    };
+    let between = (outer.center() + inner.center()) / 2.;
+    assert!(
+        outer.contains(&between) && inner.contains(&between),
+        "{between:?} is in both: {boxes:?}"
+    );
+    click(cx, between);
+    let shown = note_shows(&wb, cx);
+    let one_ticked = ["- [x]\n  - [ ] Quick", "- [ ]\n  - [x] Quick"];
+    assert!(one_ticked.contains(&shown.as_str()), "{shown:?}");
+}
+
+#[gpui::test]
+fn a_double_click_on_the_first_letter_beside_a_checkbox_edits_the_note(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ] Quick", cx);
+    zoomed(&wb, cx, 0.61);
+    let left_edge = letters(cx, 'Q')[0].at - point(px(0.), px(3.));
+    double_click(cx, left_edge);
+    assert_eq!(note_shows(&wb, cx), "- [ ] Quick");
+    assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
+}
+
+#[gpui::test]
+fn a_checkbox_in_a_chat_message_stays_a_picture(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[1].content.text = "- [ ] Quick\n- [x] more".into();
+        l.dirty = true;
+    });
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    advance_chats(cx, 1.);
+    let chat = wb.read_with(cx, |t, _| t.scene.windows[0].id);
+    let quick = letters_in(sel(format!("win-{chat}")), cx, 'Q');
+    let at = checkbox_beside(&quick[0]);
+    assert_eq!(pressable_at(cx, at), None);
+    click(cx, at);
+    draw(cx);
+    sent(&wb, cx);
+    let before = cx.scene();
+    click(cx, at);
+    draw(cx);
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(cx.scene(), before);
 }
 
 #[gpui::test]
