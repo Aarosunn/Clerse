@@ -1058,7 +1058,8 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
         "CLERSE_SOCKET",
     ];
     let kept = ["CODEX_CA_CERTIFICATE", "CODEX_SQLITE_HOME"];
-    if std::env::var_os(keys[0]).is_none_or(|v| v != "from-the-test") {
+    let mut all = keys.iter().chain(&kept);
+    if all.any(|k| std::env::var_os(k).is_none_or(|v| v != "from-the-test")) {
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args([
             "--exact",
