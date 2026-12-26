@@ -120,7 +120,7 @@ impl Workbench {
                 depth: e.depth,
                 mark: e.mark,
                 name: e.name.clone().into(),
-                icon: e.whose.clone().map(|(i, tip)| (i, tip.into())),
+                icon: e.whose.clone().map(|(look, tip)| (look.icon(), tip.into())),
                 mono: s.key.kind == SideKind::Shells,
                 now: match e.since {
                     None => e.now.clone().into(),

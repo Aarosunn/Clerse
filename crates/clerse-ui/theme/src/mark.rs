@@ -26,8 +26,21 @@ pub struct MarkPose {
     pub body_alpha: f32,
     pub panes: Vec<Vec<Pt>>,
     pub glow: f32,
+    pub colours: Carried,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Carried {
     pub turn: f32,
     pub lift: f32,
+    pub ring: Pt,
+}
+
+impl Carried {
+    pub(crate) fn round_the_ring(turn: f32, lift: f32) -> Self {
+        let ring = [RING[0], RING[1] + lift];
+        Self { turn, lift, ring }
+    }
 }
 
 impl MarkPose {
@@ -44,8 +57,11 @@ impl MarkPose {
             body_alpha: 1.,
             panes: Vec::new(),
             glow: 0.,
-            turn: deg,
-            lift: 0.,
+            colours: Carried {
+                turn: deg,
+                lift: 0.,
+                ring: place(RING, [0., 0.], deg, k, [0., 0.]),
+            },
         }
     }
 }
@@ -319,8 +335,7 @@ fn posed(k: &Frame, t: f32, (deg, size): (f32, f32), hover: f32) -> MarkPose {
         body_alpha: k.alpha,
         panes: Vec::new(),
         glow: 0.,
-        turn: k.rot - TILT * hover,
-        lift: -BOB * hover,
+        colours: Carried::round_the_ring(k.rot - TILT * hover, -BOB * hover),
     }
 }
 
@@ -563,8 +578,7 @@ fn eye_pose(
         body_alpha,
         panes: panes.collect(),
         glow,
-        turn: 0.,
-        lift: 0.,
+        colours: Carried::round_the_ring(0., 0.),
     }
 }
 
@@ -586,8 +600,7 @@ pub fn work_pose(t: f32) -> MarkPose {
             .map(|&p| place(p, RING, BACK_TURN * e, 1., [0., BACK_DIP * e / SVG]))
             .collect();
         return MarkPose {
-            turn: BACK_TURN * e,
-            lift: BACK_DIP * e / SVG,
+            colours: Carried::round_the_ring(BACK_TURN * e, BACK_DIP * e / SVG),
             ..eye_pose(body, 1., panes, w.deg, size * turning, grown)
         };
     }
@@ -605,8 +618,7 @@ pub fn work_pose(t: f32) -> MarkPose {
     let dy = BACK_DIP * (1. - smooth(clamp01(c / 0.35))) / SVG;
     let body = body_points(&k, &k.grow, |p| [p[0], p[1] + dy]);
     MarkPose {
-        turn: k.rot,
-        lift: dy,
+        colours: Carried::round_the_ring(k.rot, dy),
         ..eye_pose(body, k.alpha, panes, w.deg, size * turning, grown)
     }
 }
@@ -625,8 +637,7 @@ pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
             body_alpha: alpha,
             panes: Vec::new(),
             glow,
-            turn: k.rot,
-            lift: 0.,
+            colours: Carried::round_the_ring(k.rot, 0.),
         };
     }
     let home = (end.deg / 90.).round() * 90.;
@@ -634,7 +645,7 @@ pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
     let deg = end.deg + (home - end.deg) * e;
     let size = end.size + (1. - end.size) * e;
     MarkPose {
-        turn: k.rot,
+        colours: Carried::round_the_ring(k.rot, 0.),
         ..eye_pose(body, alpha, panes, deg, size, glow)
     }
 }
@@ -856,8 +867,7 @@ impl Mark {
                     let at = Placed {
                         centre: c,
                         half: k,
-                        lift: p.lift,
-                        turn: p.turn,
+                        colours: p.colours,
                     };
                     self.body.paint(path, at, p.body_alpha, window);
                 }
@@ -897,8 +907,7 @@ mod tests {
                 body_alpha: 1.,
                 panes: Vec::new(),
                 glow: 0.,
-                turn: 0.,
-                lift: 0.,
+                colours: Carried::round_the_ring(0., 0.),
             }
         }
     }

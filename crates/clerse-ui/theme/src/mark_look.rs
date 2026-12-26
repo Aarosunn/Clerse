@@ -5,16 +5,15 @@ use std::cell::OnceCell;
 use gpui::{Hsla, Path, Pixels, Point, Rgba, Window, point, px, rgb};
 
 use crate::components::AgentLook;
-use crate::mark_data::RING;
+use crate::mark::{Carried, Pt};
 use crate::tokens::*;
 
 const TOP: f32 = (45. - 256.) / 218.;
 const FOOT: f32 = (466. - 256.) / 218.;
 const CODEX_AT: [f32; 6] = [0., 0.22, 0.42, 0.56, 0.74, 1.];
 const ANTIGRAVITY_DEG: [f32; 6] = [149., 165., 180., 202., 222., 258.];
-const SLICES_PER_PAIR: usize = 6;
-
-type Corners = [Point<Pixels>; 3];
+const PER_PAIR: usize = 6;
+const SLICES: usize = 5 * PER_PAIR;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum BodyFill {
@@ -27,13 +26,16 @@ pub(crate) enum BodyFill {
 pub(crate) struct Placed {
     pub(crate) centre: Point<Pixels>,
     pub(crate) half: f32,
-    pub(crate) lift: f32,
-    pub(crate) turn: f32,
+    pub(crate) colours: Carried,
 }
 
 impl Placed {
-    fn at(self, x: f32, y: f32) -> Point<Pixels> {
-        self.centre + point(px(x * self.half), px((y + self.lift) * self.half))
+    fn at(self, [x, y]: Pt) -> Point<Pixels> {
+        self.centre + point(px(x * self.half), px(y * self.half))
+    }
+
+    fn from(self, p: Point<Pixels>, middle: Pt) -> Point<f32> {
+        (p - self.at(middle)).map(|v| f32::from(v) / self.half)
     }
 }
 
@@ -51,17 +53,6 @@ struct Cut {
 }
 
 impl Cut {
-    fn across(at: Placed, y: f32) -> Self {
-        let (through, ahead) = (at.at(0., y), point(0., 1.));
-        Self { through, ahead }
-    }
-
-    fn ray(at: Placed, deg: f32) -> Self {
-        let (sin, cos) = (deg + at.turn).to_radians().sin_cos();
-        let (through, ahead) = (at.at(RING[0], RING[1]), point(-sin, cos));
-        Self { through, ahead }
-    }
-
     fn how_far_ahead(self, p: Point<Pixels>) -> f32 {
         let d = (p - self.through).map(f32::from);
         d.x * self.ahead.x + d.y * self.ahead.y
@@ -99,73 +90,132 @@ impl BodyFill {
         half: f32,
         window: &mut Window,
     ) {
+        if let BodyFill::Plain(c) = self {
+            if let Some(path) = body(half, centre) {
+                window.paint_path(path, c);
+            }
+            return;
+        }
+        for Slice { path, colour } in self.resting(body, centre, half) {
+            window.paint_path(path, colour);
+        }
+    }
+
+    fn resting(
+        self,
+        body: impl Fn(f32, Point<Pixels>) -> Option<Path<Pixels>>,
+        centre: Point<Pixels>,
+        half: f32,
+    ) -> Vec<Slice> {
         const CUT_AT: f32 = 64.;
         thread_local! {
             static BANDS: OnceCell<Vec<Slice>> = const { OnceCell::new() };
             static SWEEP: OnceCell<Vec<Slice>> = const { OnceCell::new() };
         }
-        let kept = match self {
-            BodyFill::Plain(c) => {
-                if let Some(path) = body(half, centre) {
-                    window.paint_path(path, c);
-                }
-                return;
-            }
-            BodyFill::Bands => &BANDS,
-            BodyFill::Sweep => &SWEEP,
-        };
         let slice = || {
             let at = Placed {
                 centre: Point::default(),
                 half: CUT_AT,
-                lift: 0.,
-                turn: 0.,
+                colours: Carried::round_the_ring(0., 0.),
             };
             body(at.half, at.centre).map_or(vec![], |path| self.slices(&path, at))
         };
-        kept.with(|kept| {
-            for Slice { path, colour } in kept.get_or_init(slice) {
-                window.paint_path(path.resized(half / CUT_AT).moved(centre), *colour);
-            }
-        });
+        let place = |s: &Slice| Slice {
+            path: s.path.resized(half / CUT_AT).moved(centre),
+            ..*s
+        };
+        let kept = if self == BodyFill::Bands {
+            &BANDS
+        } else {
+            &SWEEP
+        };
+        kept.with(|kept| kept.get_or_init(slice).iter().map(place).collect())
+    }
+
+    fn place_of(self, p: Point<Pixels>, at: Placed) -> f32 {
+        let Carried { turn, lift, ring } = at.colours;
+        if self == BodyFill::Bands {
+            return at.from(p, [0., lift]).y;
+        }
+        let d = at.from(p, ring);
+        (d.y.atan2(d.x).to_degrees() - turn).rem_euclid(360.)
+    }
+
+    fn cut(self, at: Placed, place: f32) -> Cut {
+        let Carried { turn, lift, ring } = at.colours;
+        let (sin, cos) = (place + turn).to_radians().sin_cos();
+        let (through, ahead) = match self {
+            BodyFill::Bands => ([0., place + lift], point(0., 1.)),
+            _ => (ring, point(-sin, cos)),
+        };
+        Cut {
+            through: at.at(through),
+            ahead,
+        }
     }
 
     fn slices(self, body: &Path<Pixels>, at: Placed) -> Vec<Slice> {
-        let stop = |stops: [f32; 6], i: usize| {
-            let (pair, share) = (i / SLICES_PER_PAIR, share_of_pair(i));
-            stops[pair] + (stops[pair + 1] - stops[pair]) * share
-        };
-        let last = (CODEX_AT.len() - 1) * SLICES_PER_PAIR;
-        let (colours, opening, inner): (_, _, Vec<Cut>) = match self {
+        let (stops, colours, opening) = match self {
             BodyFill::Plain(_) => return vec![],
-            BodyFill::Bands => {
-                let y = |i| TOP + (FOOT - TOP) * stop(CODEX_AT, i);
-                let cuts = (1..last).map(|i| Cut::across(at, y(i)));
-                (MARK_CODEX, None, cuts.collect())
-            }
+            BodyFill::Bands => (CODEX_AT.map(|s| TOP + (FOOT - TOP) * s), MARK_CODEX, None),
             BodyFill::Sweep => {
-                let cuts = (1..last).map(|i| Cut::ray(at, stop(ANTIGRAVITY_DEG, i)));
-                (MARK_ANTIGRAVITY, Some(Cut::ray(at, 0.)), cuts.collect())
+                let opening = Some(self.cut(at, 0.));
+                (ANTIGRAVITY_DEG, MARK_ANTIGRAVITY, opening)
             }
         };
+        let inner: Vec<f32> = (1..SLICES).map(|i| stop(stops, i)).collect();
         let mut cuts = vec![opening];
-        cuts.extend(inner.into_iter().map(Some));
+        cuts.extend(inner.iter().map(|place| Some(self.cut(at, *place))));
         cuts.push(opening);
+
+        let mut paths = vec![None; SLICES];
         let corners: Vec<_> = body.corners().collect();
-        let triangles = corners.as_chunks::<3>().0;
-        let slice = |(i, ends): (usize, &[Option<Cut>])| {
-            let path = between(triangles, ends[0], ends[1])?;
-            let pair = i / SLICES_PER_PAIR;
-            let share = share_of_pair(i) + 0.5 / SLICES_PER_PAIR as f32;
+        let (mut half, mut part) = (Vec::with_capacity(5), Vec::with_capacity(5));
+        for t in corners.as_chunks::<3>().0 {
+            let slice_of = |p| inner.partition_point(|place| *place <= self.place_of(p, at));
+            let [a, b, c] = t.map(slice_of);
+            let (first, last) = (a.min(b).min(c), a.max(b).max(c));
+            if first == last {
+                push(&mut paths[first], t);
+                continue;
+            }
+            for i in first..=last {
+                kept_side(t, |p| cuts[i].map_or(1., |c| c.how_far_ahead(p)), &mut half);
+                let before = |p| cuts[i + 1].map_or(1., |c| -c.how_far_ahead(p));
+                kept_side(&half, before, &mut part);
+                push(&mut paths[i], &part);
+            }
+        }
+        let slice = |(i, path): (usize, Option<Path<Pixels>>)| {
+            let (pair, share) = (i / PER_PAIR, share_of_pair(i) + 0.5 / PER_PAIR as f32);
             let colour = mixed(colours[pair], colours[pair + 1], share);
-            Some(Slice { path, colour })
+            Some(Slice {
+                path: path?,
+                colour,
+            })
         };
-        cuts.windows(2).enumerate().filter_map(slice).collect()
+        paths.into_iter().enumerate().filter_map(slice).collect()
+    }
+}
+
+fn stop(stops: [f32; 6], slice: usize) -> f32 {
+    let pair = slice / PER_PAIR;
+    stops[pair] + (stops[pair + 1] - stops[pair]) * share_of_pair(slice)
+}
+
+fn push(path: &mut Option<Path<Pixels>>, shape: &[Point<Pixels>]) {
+    let straight = point(0., 1.);
+    for i in 2..shape.len() {
+        path.get_or_insert_with(|| Path::new(shape[0]))
+            .push_triangle(
+                (shape[0], shape[i - 1], shape[i]),
+                (straight, straight, straight),
+            );
     }
 }
 
 fn share_of_pair(slice: usize) -> f32 {
-    (slice % SLICES_PER_PAIR) as f32 / SLICES_PER_PAIR as f32
+    (slice % PER_PAIR) as f32 / PER_PAIR as f32
 }
 
 fn mixed(from: u32, to: u32, share: f32) -> Hsla {
@@ -177,29 +227,6 @@ fn mixed(from: u32, to: u32, share: f32) -> Hsla {
         b: mix(a.b, b.b),
         a: 1.,
     })
-}
-
-fn between(triangles: &[Corners], from: Option<Cut>, to: Option<Cut>) -> Option<Path<Pixels>> {
-    let after = |p| from.map_or(1., |cut| cut.how_far_ahead(p));
-    let before = |p| to.map_or(1., |cut| -cut.how_far_ahead(p));
-    let mut path: Option<Path<Pixels>> = None;
-    let straight = point(0., 1.);
-    let (mut half, mut part) = (Vec::with_capacity(5), Vec::with_capacity(5));
-    for t in triangles {
-        if t.iter().all(|p| after(*p) <= 0.) || t.iter().all(|p| before(*p) <= 0.) {
-            continue;
-        }
-        kept_side(t, after, &mut half);
-        kept_side(&half, before, &mut part);
-        for i in 2..part.len() {
-            path.get_or_insert_with(|| Path::new(part[0]))
-                .push_triangle(
-                    (part[0], part[i - 1], part[i]),
-                    (straight, straight, straight),
-                );
-        }
-    }
-    path
 }
 
 fn kept_side(
@@ -234,14 +261,15 @@ mod tests {
     };
     use gpui::PathBuilder;
 
+    type Corners = [Point<Pixels>; 3];
+
     const SLICED: [BodyFill; 2] = [BodyFill::Bands, BodyFill::Sweep];
 
     fn placed(pose: &MarkPose) -> Placed {
         Placed {
             centre: point(px(310.5), px(142.)),
             half: 14.5,
-            lift: pose.lift,
-            turn: pose.turn,
+            colours: pose.colours,
         }
     }
 
@@ -292,34 +320,68 @@ mod tests {
     }
 
     #[test]
-    fn a_turned_body_takes_its_sweep_along_and_keeps_the_bands_level() {
-        for turn in [0., 40., -170.] {
-            let pose = MarkPose::turned(turn, 1.);
-            let at = placed(&pose);
-            let body = body_of(&pose, at);
-            for (i, s) in BodyFill::Sweep.slices(&body, at).iter().enumerate() {
-                let from = |i: usize| match i {
-                    0 => 0.,
-                    30 => 360.,
-                    i => {
-                        let (pair, share) = (i / 6, (i % 6) as f32 / 6.);
-                        let [a, b] = [ANTIGRAVITY_DEG[pair], ANTIGRAVITY_DEG[pair + 1]];
-                        a + (b - a) * share
-                    }
+    fn a_body_that_moves_takes_its_colours_along() {
+        let still = MarkPose::turned(0., 1.);
+        let mut lifted = still.clone();
+        lifted.body.iter_mut().for_each(|p| p[1] -= 0.3);
+        lifted.colours = Carried::round_the_ring(0., -0.3);
+        let turned = [40., -170.].map(|deg| (BodyFill::Sweep, MarkPose::turned(deg, 1.)));
+        let hovering = [0., 0.4, 1.1].map(|t| (BodyFill::Sweep, idle_pose(t)));
+        let up = SLICED.map(|fill| (fill, lifted.clone()));
+        for (fill, pose) in turned.into_iter().chain(hovering).chain(up) {
+            let (was, is) = (placed(&still), placed(&pose));
+            for (p, moved) in still.body.iter().zip(&pose.body) {
+                let place = |at: Placed, p: &Pt| fill.place_of(at.at(*p), at);
+                let (before, now) = (place(was, p), place(is, moved));
+                let near = if fill == BodyFill::Sweep { 2. } else { 1e-3 };
+                assert!((before - now).abs() < near, "{fill:?} {before} {now}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_slice_holds_what_is_between_its_cuts() {
+        let pose = idle_pose(0.4);
+        let at = placed(&pose);
+        for fill in SLICED {
+            let mut from = f32::MIN;
+            for s in fill.slices(&body_of(&pose, at), at) {
+                let places: Vec<_> = (middles(&s.path).into_iter())
+                    .map(|p| fill.place_of(p, at))
+                    .collect();
+                assert!(places.iter().all(|place| *place > from - 1e-3), "{fill:?}");
+                from = places.into_iter().fold(from, f32::max);
+            }
+        }
+    }
+
+    #[test]
+    fn a_resting_body_is_sliced_once_for_all_sizes() {
+        let pose = MarkPose::turned(0., 1.);
+        for fill in SLICED {
+            let cut = std::cell::Cell::new(0);
+            let body = |half, centre| {
+                cut.set(cut.get() + 1);
+                let at = Placed {
+                    half,
+                    centre,
+                    ..placed(&pose)
                 };
-                for p in middles(&s.path) {
-                    let d = (p - at.at(RING[0], RING[1])).map(f32::from);
-                    let deg = (d.y.atan2(d.x).to_degrees() - turn).rem_euclid(360.);
-                    let on = from(i) - 0.1..from(i + 1) + 0.1;
-                    assert!(on.contains(&deg), "{turn}, slice {i}: {deg}");
-                }
+                Some(body_of(&pose, at))
+            };
+            for half in [5.5, 14., 90.] {
+                let slices = fill.resting(body, point(px(310.), px(42.)), half);
+                let all: f32 = slices.iter().map(|s| size(&s.path)).sum();
+                let whole = size(&body_of(
+                    &pose,
+                    Placed {
+                        half,
+                        ..placed(&pose)
+                    },
+                ));
+                assert!((all / whole - 1.).abs() < 1e-3, "{fill:?}, {half}");
             }
-            let mut foot = f32::MIN;
-            for s in BodyFill::Bands.slices(&body, at) {
-                let ys: Vec<_> = middles(&s.path).iter().map(|p| f32::from(p.y)).collect();
-                assert!(ys.iter().all(|y| *y > foot), "{turn}");
-                foot = ys.into_iter().fold(foot, f32::max);
-            }
+            assert_eq!(cut.get(), 1, "{fill:?}");
         }
     }
 
@@ -329,7 +391,7 @@ mod tests {
         let at = placed(&pose);
         for (fill, ends) in SLICED.into_iter().zip([MARK_CODEX, MARK_ANTIGRAVITY]) {
             let slices = fill.slices(&body_of(&pose, at), at);
-            assert_eq!(slices.len(), 5 * SLICES_PER_PAIR);
+            assert_eq!(slices.len(), 5 * PER_PAIR);
             let apart = |a: Hsla, b: Hsla| {
                 let (a, b) = (a.to_rgb(), b.to_rgb());
                 let by = [a.r - b.r, a.g - b.g, a.b - b.b];
