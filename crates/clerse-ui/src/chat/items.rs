@@ -334,7 +334,11 @@ fn time_passed<'a>(rows: impl Iterator<Item = &'a ToolRow>) -> String {
         passed += (to - from.max(counted_to)).max(0);
         counted_to = counted_to.max(to);
     }
-    tenths(passed)
+    if passed < 60_000 {
+        tenths(passed)
+    } else {
+        crate::derive::run_time(passed / 1000)
+    }
 }
 
 fn summary_end(g: &ToolGroup) -> (&str, String) {
@@ -909,6 +913,11 @@ mod turn_time_tests {
             ),
             ("no end", &[(0, Some(1000)), (500, None)], "1.0s"),
             ("no end at all", &[(0, None), (500, None)], ""),
+            (
+                "over an hour",
+                &[(0, Some(3_900_000)), (500, Some(1500))],
+                "1h 5m",
+            ),
         ] {
             let tools: Vec<_> = tools.iter().map(|(from, to)| (Read, *from, *to)).collect();
             let items = items_of(&tools);
