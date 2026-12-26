@@ -107,6 +107,11 @@ impl Read {
     }
 }
 
+fn whole(width: Pixels, window: &Window) -> Pixels {
+    let pixel = u(1.).to_pixels(window.rem_size());
+    pixel * (width / pixel).ceil()
+}
+
 impl Element for FormulaText {
     type RequestLayoutState = (TextLook, Read);
     type PrepaintState = Rc<FormulaPage>;
@@ -142,7 +147,7 @@ impl Element for FormulaText {
                 });
                 let most = width.unwrap_or(Pixels::MAX);
                 let page = measured.page(&of, most, px(0.), window, cx);
-                size(page.width().min(most), page.height())
+                size(whole(page.width(), window).min(most), page.height())
             });
         (id, (look, read))
     }

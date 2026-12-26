@@ -129,6 +129,47 @@ fn the_last_word_stays_in_its_line_wherever_the_bubble_begins(cx: &mut TestAppCo
     }
 }
 
+#[gpui::test]
+fn a_short_message_has_the_room_of_the_one_line_it_is_drawn_in(cx: &mut TestAppContext) {
+    let free = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    for text in [
+        "\\(x^3 + y = 9\\) ok",
+        "\\(\\frac{a}{b} x\\) and words",
+        "so \\(x^2\\) is fine",
+        "\\(x^2 = 9\\)",
+        "is \\(\\sqrt{y}\\) more than \\(z_1\\)",
+        "\\(\\sum_{i=1}^n i\\) is it",
+        "i \\(a\\) l",
+    ] {
+        for (scale, rem) in [(1., 16.), (2., 16.), (1., 11.3), (1.5, 23.7), (2., 3.2)] {
+            let blocks = written(text).into();
+            let alone = cx.add_empty_window();
+            alone.update(|window, _| window.set_rem_size(px(rem)));
+            alone.draw(point(px(0.), px(0.)), free, |_, _| {
+                ui::words_with_formulas("alone", &blocks, TYPE_BUBBLE, 0).unwrap()
+            });
+            let whole = found(alone, "formulas".into()).unwrap().size;
+            let mut win = one_turn(WindowKind::Chat);
+            let Body::Thread { items, .. } = &mut win.body else {
+                panic!("window 1 is a chat");
+            };
+            items[0] = Item::user(written(text));
+            let (_, _, cx) = draw_alone(win, cx);
+            cx.simulate_scale(scale);
+            cx.update(|window, _| window.set_rem_size(px(rem)));
+            for width in 0..12 {
+                let wide = (600. + width as f32 * 7.3) * rem / 16.;
+                cx.simulate_resize(size(px(wide), px(900.)));
+                cx.run_until_parked();
+                let room = found(cx, "formulas".into()).unwrap().size;
+                let off = [room.width - whole.width, room.height - whole.height];
+                let is_same = off.iter().all(|by| by.abs() <= px(1.));
+                assert!(is_same, "{text} at {scale}, {rem}: {room:?} {whole:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn only_a_message_with_formulas_is_drawn_by_the_engine() {
     let drawn = |blocks| ui::words_with_formulas("f", &blocks, 15., 0).is_some();

@@ -20,6 +20,7 @@ fn a_name_from_a_message_shows_its_formula_as_it_was_typed() {
     for (said, name) in [
         ("\\(x^2\\)", "x^2"),
         ("compute \\(5!\\)", "Compute 5!"),
+        ("so \\(n!\\) is large", "So n! is large"),
         ("\\(x^2 = 4\\) solve it. Then stop", "x^2 = 4 solve it"),
         ("is \\(n! = 5\\) or \\(\\frac{a}{b}\\)?", "Is n! = 5 or a/b"),
         ("a \u{fffc} b \\(c\\)", "A b c"),
