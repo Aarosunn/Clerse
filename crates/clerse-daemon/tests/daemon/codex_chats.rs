@@ -1057,14 +1057,15 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
         "CODEX_ACCESS_TOKEN",
         "CLERSE_SOCKET",
     ];
+    let kept = ["CODEX_CA_CERTIFICATE", "CODEX_SQLITE_HOME"];
     if std::env::var_os(keys[0]).is_none_or(|v| v != "from-the-test") {
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args([
             "--exact",
             "codex_chats::keys_in_the_daemons_environment_do_not_reach_a_codex_chat",
         ]);
-        let output = again.envs(keys.map(|k| (k, "from-the-test"))).output();
-        let output = output.unwrap();
+        let set = keys.iter().chain(&kept).map(|k| (k, "from-the-test"));
+        let output = again.envs(set).output().unwrap();
         let said = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && said.contains("1 passed"),
@@ -1078,7 +1079,7 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
     assert_eq!(chat.node(reply).await.content.text, "PINEAPPLE");
     let log = chat.log();
     let env = log.lines().find(|l| l.starts_with("env")).unwrap();
-    assert_eq!(env.trim(), "env");
+    assert_eq!(env, format!("env {}", kept.join(" ")));
 }
 
 #[tokio::test]
