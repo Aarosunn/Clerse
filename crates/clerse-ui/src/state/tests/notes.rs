@@ -100,6 +100,24 @@ fn undo_and_redo_of_a_rename_keep_what_was_written_since() {
 }
 
 #[test]
+fn undo_and_redo_of_a_rename_keep_the_older_texts_of_a_figure() {
+    let mut m = model();
+    let mut figure = card(5, ViewKind::Figure, "f", "new");
+    figure.item.versions = vec!["old".into()];
+    lists(&mut m, vec![figure]);
+    let versions = |calls: &[Call]| match calls {
+        [Call::ViewUpdate { item: Some(i), .. }] => (i.title.clone(), i.versions.clone()),
+        _ => panic!("{calls:?}"),
+    };
+    let calls = viewer::place::rename(&mut m, 5, "Ideas");
+    done(&mut m, &calls);
+    let calls = m.undo();
+    assert_eq!(versions(&calls), ("f".into(), vec!["old".into()]));
+    done(&mut m, &calls);
+    assert_eq!(versions(&m.redo()), ("Ideas".into(), vec!["old".into()]));
+}
+
+#[test]
 fn a_note_written_while_the_daemon_is_away_is_shown_and_sent_when_it_is_back() {
     let mut m = with_note();
     m.on_closed("it ended");

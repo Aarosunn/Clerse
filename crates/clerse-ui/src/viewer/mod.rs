@@ -95,7 +95,11 @@ pub fn linked_tokens<'a>(
     let has = |v: &View| {
         let by = v.item.node_id;
         let progress = v.item.kind == ViewKind::Progress;
-        by.is_some_and(|n| made_in(session, n))
+        let as_written = || match v.item.kind {
+            ViewKind::Figure => copy(v).is_none() && is_as_written(session, v),
+            _ => true,
+        };
+        by.is_some_and(|n| made_in(session, n)) && as_written()
             || progress
                 && (by.or(v.node_id))
                     .is_some_and(|n| made_in(session, n) || made_in(&path[..=window], n))
@@ -105,6 +109,12 @@ pub fn linked_tokens<'a>(
         .filter(|v| v.linked_id.is_some_and(on_path) && !has(v))
         .map(|v| view_tokens(model, v))
         .sum()
+}
+
+fn is_as_written(session: &[&Node], v: &View) -> bool {
+    let reply = session.iter().find(|n| Some(n.id) == v.item.node_id);
+    let text = v.item.text.as_deref().unwrap_or_default();
+    reply.is_some_and(|n| n.content.text.contains(text.trim()))
 }
 
 fn is_copy(a: &AttachmentRef, v: &View) -> bool {

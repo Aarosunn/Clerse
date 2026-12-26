@@ -190,7 +190,11 @@ pub(crate) fn update(
     let mut written = app.view_changes();
     let times = written.get(&id).copied().unwrap_or(0);
     let item_changed = patch.item.is_some();
-    if item_changed && seen.get(&id).is_some_and(|s| *s != times) {
+    let is_stale = |item: &ViewItem| match seen.get(&id) {
+        Some(read) => *read != times,
+        None => item.kind == ViewKind::Figure && times > 0,
+    };
+    if patch.item.as_ref().is_some_and(is_stale) {
         return Err(RpcError::new(
             ErrorCode::Conflict,
             "another window changed this View: read it again",
@@ -347,8 +351,12 @@ pub(crate) fn linked_context(
     };
     let mut out = vec![];
     for v in views {
+        let last = sent.get(&v.id).and_then(Option::as_ref);
+        if last.is_none() && is_as_written(app, &v, chain)? {
+            continue;
+        }
         if let Some(a) = render(app, &v, chain, recv_window)?
-            && sent.get(&v.id).and_then(Option::as_ref) != Some(&a)
+            && last != Some(&a)
         {
             out.push((v.id, a));
         }
@@ -411,6 +419,15 @@ fn name_of(v: &View) -> String {
     }
 }
 
+fn is_as_written(app: &App, v: &View, chain: &[Step]) -> Result<bool, RpcError> {
+    let made_at = (v.item.node_id).filter(|n| chain.iter().any(|step| step.id == *n));
+    let (ViewKind::Figure, Some(made_at), Some(text)) = (v.item.kind, made_at, &v.item.text) else {
+        return Ok(false);
+    };
+    let reply = app.store.get_node(made_at).map_err(internal)?;
+    Ok(reply.is_some_and(|r| r.content.text.contains(text.trim())))
+}
+
 fn render(
     app: &App,
     v: &View,
@@ -419,7 +436,7 @@ fn render(
 ) -> Result<Option<AttachmentInput>, RpcError> {
     let t = &v.item;
     let in_chain = |n: NodeId| chain.iter().any(|c| c.id == n);
-    if t.node_id.is_some_and(in_chain) {
+    if t.kind != ViewKind::Figure && t.node_id.is_some_and(in_chain) {
         return Ok(None);
     }
     if t.kind == ViewKind::Progress
