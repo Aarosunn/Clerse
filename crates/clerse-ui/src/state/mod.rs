@@ -334,7 +334,7 @@ pub struct Model {
     pub views: Vec<clerse_protocol::View>,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
     other_texts: Vec<notes::Promised>,
-    other_notes: Vec<(Option<String>, clerse_protocol::ViewId)>,
+    other_notes: Vec<unsent::Made>,
     pub(crate) view_calls: Vec<Call>,
     again: Vec<lost::Again>,
     lost_clicks: Vec<lost::LostClick>,

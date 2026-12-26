@@ -13,6 +13,7 @@ pub(crate) struct Unsaved {
     at: i64,
     text: String,
     known: Vec<u64>,
+    on_daemon: u64,
     waits: bool,
 }
 
@@ -20,11 +21,19 @@ pub(crate) struct Unsaved {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OtherText {
     note: Made,
-    /// The newest card that was there before this note was asked for; none until the cards are read.
-    newest: Option<ViewId>,
     stands: Vec<Made>,
     linked: Option<Made>,
     item: ViewItem,
+    asked: Option<Asked>,
+}
+
+/// The `view.create` of an `OtherText` that may have reached the daemon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Asked {
+    node: Option<NodeId>,
+    linked: Option<NodeId>,
+    newest_card_before: Option<ViewId>,
+    made_for_others: Vec<Made>,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +91,7 @@ impl Model {
                 at: v.created_at,
                 text: text.into(),
                 known: vec![mark(was)],
+                on_daemon: mark(was),
                 waits: false,
             };
             self.unsaved.insert(id, new);
@@ -164,6 +174,7 @@ impl Model {
         let Some(u) = (self.unsaved.get_mut(&v.id)).filter(|u| u.at == v.created_at) else {
             return v;
         };
+        u.on_daemon = mark(&theirs);
         if u.text == theirs {
             self.unsaved.remove(&v.id);
             return v;
@@ -214,7 +225,6 @@ impl Model {
         let stands = [v.node_id, v.linked_id, chat, section, self.selected];
         let text = OtherText {
             note: v.into(),
-            newest: None,
             stands: (stands.into_iter().flatten().filter_map(made)).collect(),
             linked: v.linked_id.and_then(made),
             item: ViewItem {
@@ -222,6 +232,7 @@ impl Model {
                 text: Some(other),
                 ..v.item.clone()
             },
+            asked: None,
         };
         self.other_texts.push(Promised {
             project: v.project_id,
@@ -238,29 +249,35 @@ impl Model {
 
     fn ask_for_other_text(&mut self, i: usize) {
         let Promised { project, text, .. } = &self.other_texts[i];
-        if let Some(call) = self.other_text_call(*project, text) {
-            self.view_calls.push(call.clone());
-            self.other_texts[i].making = Making::Sent(call);
-        }
+        let Some(node) = text.stands.iter().find(|m| self.has(**m)) else {
+            return;
+        };
+        let linked = text.linked.filter(|m| self.has(*m));
+        let asked = Asked {
+            node: Some(node.id),
+            linked: linked.map(|m| m.id),
+            newest_card_before: None,
+            made_for_others: vec![],
+        };
+        let call = Call::ViewCreate {
+            project_id: *project,
+            node_id: asked.node,
+            linked_id: asked.linked,
+            state: ViewState::Open,
+            item: text.item.clone(),
+        };
+        self.view_calls.push(call.clone());
+        let promised = &mut self.other_texts[i];
+        promised.text.asked = Some(asked);
+        promised.making = Making::Sent(call);
     }
 
     fn older_than_other_text(&mut self, i: usize) {
         let Promised { text, making, .. } = &mut self.other_texts[i];
-        if matches!(making, Making::Sent(_)) {
+        if let (Making::Sent(_), Some(asked)) = (making, &mut text.asked) {
             let newest = (self.views.iter()).fold(text.note.id, |newest, v| newest.max(v.id));
-            text.newest.get_or_insert(newest);
+            asked.newest_card_before.get_or_insert(newest);
         }
-    }
-
-    fn other_text_call(&self, project_id: ProjectId, text: &OtherText) -> Option<Call> {
-        let here = |made: &&Made| self.has(**made);
-        Some(Call::ViewCreate {
-            project_id,
-            node_id: Some(text.stands.iter().find(here)?.id),
-            linked_id: text.linked.as_ref().filter(here).map(|m| m.id),
-            state: ViewState::Open,
-            item: text.item.clone(),
-        })
     }
 
     pub(super) fn list_views(&mut self, views: Vec<View>) {
@@ -283,7 +300,7 @@ impl Model {
                 continue;
             }
             if !matches!(p.making, Making::Sent(_)) {
-                if let Some(note) = self.its_note(&p.text) {
+                if let Some(note) = self.its_note(&p.text).map(Made::from) {
                     self.other_text_made(i, note);
                     continue;
                 }
@@ -294,25 +311,28 @@ impl Model {
         }
     }
 
-    fn its_note(&self, text: &OtherText) -> Option<ViewId> {
-        let newest = self.newest_not_its_note(text)?;
-        (self.views.iter())
-            .find(|v| {
-                v.id > newest && v.item.kind == ViewKind::Note && v.item.text == text.item.text
-            })
-            .map(|v| v.id)
+    fn its_note(&self, text: &OtherText) -> Option<&View> {
+        let asked = text.asked.as_ref()?;
+        let newest = asked.newest_card_before?;
+        let words = mark(text.item.text.as_deref().unwrap_or_default());
+        self.views.iter().find(|v| {
+            v.id > newest
+                && v.item.kind == ViewKind::Note
+                && (v.node_id, v.linked_id) == (asked.node, asked.linked)
+                && self.on_daemon(v) == words
+                && !self.other_notes.contains(&Made::from(*v))
+        })
     }
 
-    fn other_text_made(&mut self, i: usize, note: ViewId) {
-        let words = self.other_texts.remove(i).text.item.text;
-        self.other_notes.push((words, note));
+    fn on_daemon(&self, v: &View) -> u64 {
+        let ours = (self.unsaved.get(&v.id)).filter(|u| u.at == v.created_at);
+        let shown = || mark(v.item.text.as_deref().unwrap_or_default());
+        ours.map_or_else(shown, |u| u.on_daemon)
     }
 
-    fn newest_not_its_note(&self, text: &OtherText) -> Option<ViewId> {
-        let newest = (self.other_notes.iter())
-            .filter(|(words, _)| *words == text.item.text)
-            .fold(text.newest?, |newest, (_, note)| newest.max(*note));
-        Some(newest)
+    fn other_text_made(&mut self, i: usize, note: Made) {
+        self.other_texts.remove(i);
+        self.other_notes.push(note);
     }
 
     pub(super) fn is_other_text(&self, call: &Call) -> bool {
@@ -322,14 +342,27 @@ impl Model {
         })
     }
 
-    pub(super) fn other_text_answered(&mut self, call: &Call, note: Option<ViewId>) {
+    fn sent_other_text(&self, call: &Call) -> Option<usize> {
         let sent = |p: &Promised| matches!(&p.making, Making::Sent(c) if c == call);
-        let Some(i) = self.other_texts.iter().position(sent) else {
+        self.other_texts.iter().position(sent)
+    }
+
+    pub(super) fn other_text_answered(&mut self, call: &Call, note: Option<Made>) {
+        let Some(i) = self.sent_other_text(call) else {
             return;
         };
         match note {
             Some(note) => self.other_text_made(i, note),
-            None => self.other_texts[i].making = Making::Failed(call.clone()),
+            None => {
+                self.other_texts[i].text.asked = None;
+                self.other_texts[i].making = Making::Failed(call.clone());
+            }
+        }
+    }
+
+    pub(super) fn other_text_lost(&mut self, call: &Call) {
+        if let Some(i) = self.sent_other_text(call) {
+            self.other_texts[i].making = Making::Failed(call.clone());
         }
     }
 
@@ -355,18 +388,24 @@ impl Model {
 
     pub(crate) fn other_texts_unsaved(&self) -> impl Iterator<Item = (ProjectId, What)> {
         self.other_texts.iter().map(|p| {
-            let text = OtherText {
-                newest: self.newest_not_its_note(&p.text),
-                ..p.text.clone()
-            };
+            let mut text = p.text.clone();
+            if let Some(asked) = &mut text.asked {
+                asked.made_for_others = self.other_notes.clone();
+            }
             (p.project, What::OtherText(text))
         })
     }
 
-    pub(crate) fn other_text_again(&mut self, text: OtherText) -> Vec<Call> {
+    pub(crate) fn other_text_again(&mut self, mut text: OtherText) -> Vec<Call> {
         if let Some(project) = self.project
             && text.stands.iter().any(|m| self.has(*m))
         {
+            let asked = text.asked.iter_mut();
+            for note in asked.flat_map(|a| std::mem::take(&mut a.made_for_others)) {
+                if !self.other_notes.contains(&note) {
+                    self.other_notes.push(note);
+                }
+            }
             self.other_texts.push(Promised {
                 project,
                 text,
@@ -392,6 +431,7 @@ impl Model {
             let new = Unsaved {
                 project: v.project_id,
                 at: v.created_at,
+                on_daemon: mark(v.item.text.as_deref().unwrap_or_default()),
                 text,
                 known,
                 waits: true,

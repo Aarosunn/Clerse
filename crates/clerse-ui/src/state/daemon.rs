@@ -219,6 +219,7 @@ impl Model {
         }
         self.undo.lost(req);
         self.lost_click(call, true);
+        self.other_text_lost(call);
         self.path_back(call);
         match self.turn_answered(call) {
             Some(out) => (self.lost_sends).push((
@@ -1068,7 +1069,7 @@ impl Model {
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
-                    self.other_text_answered(call, Some(v.id));
+                    self.other_text_answered(call, Some((&v).into()));
                     if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
                         self.empty_view_made(item, &v);
