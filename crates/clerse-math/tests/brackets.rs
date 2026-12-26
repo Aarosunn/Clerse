@@ -287,3 +287,19 @@ fn words_typed_ahead_of_other_signs_take_nothing_away() {
     assert_eq!(after("y^2 = (a/b", 2), "\\(y^2\\) = (area/b ");
     assert_eq!(after("y^2 = ((a) + b", 3), "\\(y^2 = ((area ) + b\\)");
 }
+
+#[test]
+fn a_letter_in_brackets_that_is_made_math_keeps_its_brackets() {
+    for (text, saved) in [
+        ("(n)", "\\((n)\\)"),
+        ("(a]", "\\((a]\\)"),
+        ("(pi)", "\\(\\pi\\)"),
+    ] {
+        let mut editor = Editor::load(text);
+        editor.select_all();
+        editor.toggle();
+        assert_eq!(editor.text(), saved);
+        editor.undo();
+        assert_eq!(editor.text(), text);
+    }
+}
