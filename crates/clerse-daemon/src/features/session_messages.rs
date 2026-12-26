@@ -299,7 +299,9 @@ mod tests {
         SessionFiles, SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid,
         read_session_messages,
     };
-    use clerse_protocol::{AttachmentInput, AttachmentKind, ToolKind, TurnUsage};
+    use clerse_protocol::{
+        AttachmentInput, AttachmentKind, Compaction, EndReason, ToolKind, TurnUsage,
+    };
     use proptest::prelude::*;
     use serde_json::{Value, json};
     use std::path::{Path, PathBuf};
@@ -410,6 +412,48 @@ mod tests {
         });
         let more = json!({ "attachment": attachment });
         row("attachment", uuid, Some(parent), more)
+    }
+
+    fn answered_by_the_cli(uuid: &str, parent: &str, text: &str) -> Value {
+        let mut row = says(uuid, parent, uuid, text);
+        row["isApiErrorMessage"] = json!(false);
+        row["message"]["model"] = json!("<synthetic>");
+        row["message"]["usage"] = json!({"input_tokens": 0, "output_tokens": 0});
+        row
+    }
+
+    fn on_time(mut row: Value, time: &str) -> Value {
+        row["timestamp"] = json!(format!("2026-12-25T{time}Z"));
+        row
+    }
+
+    fn ms(time: &str) -> i64 {
+        let time: jiff::Timestamp = format!("2026-12-25T{time}Z").parse().unwrap();
+        time.as_millisecond()
+    }
+
+    fn compacted(uuid: &str, parent: &str) -> [Value; 2] {
+        let more = json!({
+            "subtype": "compact_boundary", "logicalParentUuid": parent,
+            "compactMetadata": {"preTokens": 366_726, "postTokens": 8611, "durationMs": 55_000},
+        });
+        let boundary = on_time(row("system", uuid, None, more), "11:01:00");
+        let words = "This session goes on from an earlier one";
+        let mut summary = typed(&format!("{uuid}-summary"), Some(uuid), words);
+        summary["isCompactSummary"] = json!(true);
+        [boundary, on_time(summary, "11:01:00")]
+    }
+
+    fn compaction(text_offset: u32, tools_before: u32) -> Compaction {
+        Compaction {
+            text_offset,
+            tools_before,
+            started_at: ms("11:00:05"),
+            finished_at: Some(ms("11:01:00")),
+            failed: false,
+            before_tokens: Some(366_726),
+            after_tokens: Some(8611),
+        }
     }
 
     fn at(uuid: &str) -> i64 {
@@ -785,21 +829,170 @@ mod tests {
 
     #[test]
     fn an_error_of_the_api_is_no_text_of_the_reply() {
-        let mut failed = says("a1", "u1", "m1", "API Error: 529 Overloaded");
+        let mut failed = answered_by_the_cli("a1", "u1", "API Error: 529 Overloaded");
         failed["isApiErrorMessage"] = json!(true);
-        failed["message"]["model"] = json!("<synthetic>");
-        failed["message"]["usage"] = json!({"input_tokens": 0, "output_tokens": 0});
+        failed["apiErrorStatus"] = json!(529);
         let mut rows = vec![typed("u1", None, "Hi"), failed];
         let read = Session::of(&rows).read_whole();
         let content = &reply(&read[1]).content;
         assert_eq!(content.error.as_deref(), Some("API Error: 529 Overloaded"));
         assert_eq!((content.text.as_str(), &content.model), ("", &None));
         assert_eq!((content.usage, content.context_tokens), (None, None));
+        assert_eq!(
+            (content.end, content.api_status),
+            (Some(EndReason::Overloaded), Some(529))
+        );
 
         rows.push(says("a2", "a1", "m2", "Hello"));
         let read = Session::of(&rows).read_whole();
         let content = &reply(&read[1]).content;
         assert_eq!((content.text.as_str(), &content.error), ("Hello", &None));
+        assert_eq!((content.end, content.api_status), (None, None));
+    }
+
+    #[test]
+    fn an_error_says_why_the_reply_ended_as_in_a_reply_that_clerse_ran() {
+        let limit = "You've hit your 5-hour limit";
+        for (text, status, end) in [
+            (limit, json!(429), EndReason::RateLimited),
+            ("Not logged in", Value::Null, EndReason::Auth),
+            ("Connection lost", Value::Null, EndReason::CliError),
+        ] {
+            let mut failed = answered_by_the_cli("a2", "a1", text);
+            failed["isApiErrorMessage"] = json!(true);
+            failed["apiErrorStatus"] = status.clone();
+            let session = Session::of(&[
+                typed("u1", None, "Hi"),
+                says("a1", "u1", "m1", "Well"),
+                failed,
+            ]);
+            let read = session.read_whole();
+            let content = &reply(&read[1]).content;
+            assert_eq!(content.text, "Well");
+            assert_eq!(content.error.as_deref(), Some(text));
+            assert_eq!(content.end, Some(end), "{text}");
+            assert_eq!(json!(content.api_status), status);
+        }
+    }
+
+    #[test]
+    fn what_the_cli_writes_when_a_session_goes_on_is_no_part_of_the_reply() {
+        let filler = "No response requested.";
+        let session = Session::of(&[
+            on_time(typed("u1", None, "Fix it"), "10:00:00"),
+            on_time(calls("a1", "u1", "m1", "c1", "Bash"), "10:00:01"),
+            on_time(gives("r1", "a1", "c1", "ok"), "10:00:02"),
+            on_time(answered_by_the_cli("n1", "r1", filler), "10:22:00"),
+            on_time(typed("u2", Some("n1"), "Go on"), "10:22:00"),
+            on_time(says("a2", "u2", "m2", filler), "10:22:05"),
+            on_time(typed("u3", Some("a2"), "/model"), "10:23:00"),
+            on_time(answered_by_the_cli("n2", "u3", "Current model"), "10:23:00"),
+        ]);
+        let read = session.read_whole();
+        assert_eq!(
+            shown(&read),
+            [
+                ("u1", "> Fix it".into()),
+                ("r1", String::new()),
+                ("u2", "> Go on".into()),
+                ("a2", filler.into()),
+                ("u3", "> /model".into()),
+                ("n2", "Current model".into()),
+            ]
+        );
+        assert_eq!(reply(&read[1]).content.finished_at, Some(ms("10:00:02")));
+
+        let mut failed = answered_by_the_cli("a1", "u1", "API Error");
+        failed["isApiErrorMessage"] = json!(true);
+        let rows = [
+            typed("u1", None, "Hi"),
+            failed,
+            answered_by_the_cli("n1", "a1", filler),
+            typed("u2", Some("n1"), "Go on"),
+        ];
+        let read = Session::of(&rows).read_whole();
+        let error = reply(&read[1]).content.error.as_deref();
+        assert_eq!((read.len(), error), (3, Some("API Error")));
+        let unanswered = [
+            rows[0].clone(),
+            answered_by_the_cli("n1", "u1", filler),
+            rows[3].clone(),
+        ];
+        assert_eq!(Session::of(&unanswered).read_whole().len(), 2);
+    }
+
+    #[test]
+    fn a_compaction_stands_in_the_reply_where_it_happened() {
+        let [boundary, summary] = compacted("b1", "r1");
+        let mut rows = vec![
+            on_time(typed("u1", None, "Fix it"), "11:00:00"),
+            on_time(says("a0", "u1", "m0", "Reading."), "11:00:01"),
+            on_time(calls("a1", "a0", "m1", "c1", "Bash"), "11:00:02"),
+            on_time(gives("r1", "a1", "c1", "ok"), "11:00:03"),
+            boundary,
+            summary,
+        ];
+        let read = Session::of(&rows).read_whole();
+        let content = &reply(&read[1]).content;
+        assert_eq!(content.compactions, [compaction(8, 1)]);
+        assert_eq!(content.context_tokens, None);
+        assert_eq!(content.finished_at, Some(ms("11:00:03")));
+        assert_eq!(read[1].uuid.as_deref(), Some("r1"));
+
+        rows.push(on_time(says("a2", "b1-summary", "m2", "Done"), "11:01:09"));
+        let read = Session::of(&rows).read_whole();
+        assert_eq!(read.len(), 2);
+        let content = &reply(&read[1]).content;
+        assert_eq!(content.text, "Reading.\n\nDone");
+        assert_eq!(content.compactions, [compaction(8, 1)]);
+        assert_eq!(content.context_tokens, Some(115));
+        assert_eq!(content.finished_at, Some(ms("11:01:09")));
+    }
+
+    #[test]
+    fn a_compaction_before_the_first_answer_stands_at_the_start_of_that_reply() {
+        let [boundary, summary] = compacted("b1", "u1");
+        let session = Session::of(&[
+            on_time(typed("u1", None, "/compact"), "11:00:00"),
+            boundary,
+            summary,
+            on_time(typed("u2", Some("b1-summary"), "Go on"), "11:02:00"),
+            on_time(says("a1", "u2", "m1", "Done"), "11:02:05"),
+            on_time(says("a2", "a1", "m2", "Really"), "11:02:06"),
+        ]);
+        let is_right = |message: &SessionMessage| {
+            assert_eq!(message.at, Some(ms("11:02:05")));
+            assert_eq!(reply(message).content.compactions, [compaction(0, 0)]);
+        };
+        let read = session.read_whole();
+        assert_eq!(read.len(), 3);
+        is_right(&read[2]);
+
+        let SessionRead::Messages(read) = session.after("u2") else {
+            panic!("u2 is in the chat");
+        };
+        assert_eq!((read.grown.len(), read.new.len()), (0, 1));
+        is_right(&read.new[0]);
+    }
+
+    #[test]
+    fn a_compaction_after_a_known_reply_makes_it_grow() {
+        let [boundary, summary] = compacted("b1", "a1");
+        let session = Session::of(&[
+            on_time(typed("u1", None, "Hi"), "11:00:00"),
+            on_time(says("a1", "u1", "m1", "Hello"), "11:00:01"),
+            boundary,
+            summary,
+            on_time(typed("u2", Some("b1-summary"), "Go on"), "11:02:00"),
+        ]);
+        let SessionRead::Messages(read) = session.after("a1") else {
+            panic!("a1 is in the chat");
+        };
+        assert_eq!(shown(&read.new), [("u2", "> Go on".into())]);
+        assert_eq!(shown(&read.grown), [("a1", "Hello".into())]);
+        let grown = &reply(&read.grown[0]).content;
+        assert_eq!(grown.compactions, [compaction(5, 0)]);
+        assert_eq!(grown.finished_at, Some(ms("11:00:01")));
     }
 
     #[test]
