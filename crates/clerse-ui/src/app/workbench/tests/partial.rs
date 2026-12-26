@@ -3,7 +3,7 @@ use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
-    AgentStatus, AllowRule, Aside, Compaction, EndReason, FolderAnswered, FolderChoice, Node,
+    AgentStatus, AllowRule, Aside, CanvasChats, Compaction, EndReason, FolderAnswered, FolderChoice, Node,
     NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolCall,
     ToolKind,
 };
@@ -213,7 +213,7 @@ fn linked_view(id: i64, (node_id, tool): (NodeId, &str), chat: NodeId) -> Event 
 const CHATS: i64 = 4;
 const AGENT: i64 = 10;
 const INNER: i64 = 900;
-const KINDS: usize = 34;
+const KINDS: usize = 35;
 
 fn chats() -> Live {
     let mut nodes = vec![];
@@ -502,6 +502,12 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 before_tokens: Some(9000),
                 after_tokens: (k > 5).then_some(2000),
                 ..Default::default()
+            },
+        },
+        33 => Event::CanvasChatsUpdated {
+            canvas: CanvasChats {
+                project_id: 1,
+                chats: vec![],
             },
         },
         32 => Event::SavedPromptsUpdated {

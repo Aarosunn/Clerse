@@ -341,6 +341,9 @@ impl Model {
                 | Call::NodeRestore { .. }
                 | Call::BranchCreate { .. }
                 | Call::BranchDock { .. }
+                | Call::CanvasChats { .. }
+                | Call::CanvasShow { .. }
+                | Call::CanvasPin { .. }
                 | Call::TurnSend { .. }
                 | Call::AsideAsk { .. }
                 | Call::AsideList { .. }

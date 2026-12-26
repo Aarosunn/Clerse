@@ -2,7 +2,7 @@
 
 use crate::accounts::{Account, AccountUsage, Driver, first_account};
 use crate::records::{
-    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, Collection, Compaction, EndReason,
+    AccountId, Agent, AgentId, AllowRule, Aside, AsideId, CanvasChats, Collection, Compaction, EndReason,
     FilePatch, FolderAnswered, Node, NodeId, PermissionMode, PermissionOutcome, PermissionRequest,
     PlanTask, Project, ProjectId, SavedPrompt, Shell, SlashCommand, ToolCall, ToolKind, ToolStop,
     View, ViewId,
@@ -184,6 +184,9 @@ pub enum Event {
     },
     ViewDeleted {
         view_id: ViewId,
+    },
+    CanvasChatsUpdated {
+        canvas: CanvasChats,
     },
     SavedPromptsUpdated {
         project_id: ProjectId,

@@ -2018,6 +2018,54 @@ fn daemon_version_and_stop_round_trip() {
 }
 
 #[test]
+fn which_chats_stand_on_a_canvas_round_trips() {
+    let calls = [
+        (
+            json!({"id": 1, "method": "canvas.chats", "params": {"project_id": 2}}),
+            Call::CanvasChats { project_id: 2 },
+        ),
+        (
+            json!({"id": 1, "method": "canvas.show", "params": {"project_id": 2, "node_id": 7}}),
+            Call::CanvasShow {
+                project_id: 2,
+                node_id: 7,
+            },
+        ),
+        (
+            json!({"id": 1, "method": "canvas.pin", "params": {"node_id": 7, "pinned": true}}),
+            Call::CanvasPin {
+                node_id: 7,
+                pinned: true,
+            },
+        ),
+    ];
+    for (wire, call) in calls {
+        let req = parse(wire.clone());
+        assert_eq!(req.call, call);
+        assert_eq!(serde_json::to_value(&req).unwrap(), wire);
+    }
+    let wire = json!({"event": "canvas_chats_updated", "canvas": {"project_id": 2, "chats": [
+        {"chat_id": 7, "folder_id": 3, "pinned": true, "used_at": 9},
+        {"chat_id": 8, "folder_id": 2, "used_at": 5}]}});
+    let event: Event = serde_json::from_value(wire.clone()).unwrap();
+    let Event::CanvasChatsUpdated { canvas } = &event else {
+        panic!("{event:?}")
+    };
+    assert_eq!((canvas.chats[0].folder_id, canvas.chats[1].pinned), (3, false));
+    assert_eq!(serde_json::to_value(&event).unwrap(), wire);
+    let full = CanvasFull {
+        looked_at: 1,
+        busy: 3,
+        pinned: 1,
+    };
+    let wire = json!({"code": "canvas_full", "message": "no", "full":
+        {"looked_at": 1, "busy": 3, "pinned": 1}});
+    let error = RpcError::canvas_full(full, "no");
+    assert_eq!(serde_json::to_value(&error).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<RpcError>(wire).unwrap(), error);
+}
+
+#[test]
 fn the_key_lies_beside_its_socket() {
     let key = crate::key_path(std::path::Path::new("/run/a b/my.sock"));
     assert_eq!(key, std::path::Path::new("/run/a b/my.sock.key"));
