@@ -1529,12 +1529,11 @@ mod tests {
     #[test]
     fn an_object_inside_a_cut_row_does_not_end_it() {
         let cut = r#"{"parentUuid":"a1","message":{"content":[{"type":"text"}]},"uuid":"a2","ti"#;
-        let before = lines(&[
-            typed("u1", None, "One"),
-            says("a1", "u1", "m1", "First"),
-            typed("u2", Some("a1"), "The wrong way"),
+        let before = lines(&[typed("u1", None, "One"), says("a1", "u1", "m1", "First")]);
+        let after = lines(&[
+            typed("u2", Some("a2"), "The wrong way"),
+            typed("u3", Some("a2"), "Two"),
         ]);
-        let after = lines(&[typed("u3", Some("a2"), "Two")]);
         let read = Session::of_bytes((before + cut + &after).as_bytes()).read();
         let texts: Vec<String> = shown(&read.new).into_iter().map(|(_, text)| text).collect();
         assert_eq!(texts, ["> One", "First", "> Two"]);
