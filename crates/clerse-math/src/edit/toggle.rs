@@ -104,7 +104,7 @@ impl Editor {
         if range.len() == 1
             && let Node::Fence(fence) = &mut self.now.doc.cells[range.start].node
             && fence.close.is_some()
-            && !matches!(fence.body[..], [Node::Char(_)])
+            && !matches!(fence.body[..], [] | [Node::Char(_)])
         {
             fence.only_marks_math = true;
         }

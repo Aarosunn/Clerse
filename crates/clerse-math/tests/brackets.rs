@@ -293,6 +293,7 @@ fn a_letter_in_brackets_that_is_made_math_keeps_its_brackets() {
     for (text, saved) in [
         ("(n)", "\\((n)\\)"),
         ("(a]", "\\((a]\\)"),
+        ("()", "\\(()\\)"),
         ("(pi)", "\\(\\pi\\)"),
     ] {
         let mut editor = Editor::load(text);
