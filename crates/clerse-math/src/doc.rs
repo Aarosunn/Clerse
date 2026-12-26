@@ -135,14 +135,23 @@ impl Doc {
                 at += 1;
                 continue;
             };
-            parts.extend([to_latex(&self.nodes(from..at)), code]);
+            parts.extend([(from, to_latex(&self.nodes(from..at))), (at, code)]);
             (from, at) = (end, end);
         }
         if parts.is_empty() {
             return plain;
         }
-        parts.push(to_latex(&self.nodes(from..range.end)));
-        let code = joined(&parts);
+        parts.push((from, to_latex(&self.nodes(from..range.end))));
+        for (at, code) in &mut parts {
+            let before = self.cells[range.start..*at].iter().rev();
+            let mut before = before.map(|c| &c.node).filter(|n| !n.is_space());
+            if matches!(before.next(), Some(Node::Script { .. }))
+                && code.trim_start().starts_with(['^', '_'])
+            {
+                code.insert_str(0, "{}");
+            }
+        }
+        let code = joined(parts.iter().map(|(_, code)| &**code));
         let drawn = |row: Vec<Node>| -> Vec<Node> {
             row.into_iter().filter(|node| !node.is_space()).collect()
         };

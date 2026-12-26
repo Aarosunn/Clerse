@@ -35,7 +35,7 @@ fn ends_in_command(code: &str) -> bool {
     before.len() < code.len() && slashes % 2 == 1
 }
 
-pub(crate) fn joined(parts: &[String]) -> String {
+pub(crate) fn joined<'a>(parts: impl Iterator<Item = &'a str>) -> String {
     let mut out = String::new();
     let mut after_command = false;
     for part in parts {

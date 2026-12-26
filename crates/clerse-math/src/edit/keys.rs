@@ -18,15 +18,14 @@ impl Editor {
 
     pub fn type_char(&mut self, c: char) {
         self.unmark();
+        let c = if c == '\r' { '\n' } else { c };
         let before = self.now.clone();
         self.before_change = None;
         if self.delete_selection() {
             self.settle();
         }
         self.anchor = None;
-        let is_outside =
-            std::mem::take(&mut self.after_marks) && matches!(c, '/' | '^' | '_' | '(');
-        if is_outside {
+        if std::mem::take(&mut self.after_marks) {
             self.insert_text(c, Hold::Chosen);
         } else {
             self.key(c);
@@ -50,10 +49,10 @@ impl Editor {
     }
 
     pub(super) fn key(&mut self, c: char) {
-        if matches!(c, ' ' | ')' | ']' | '\n') {
+        if matches!(c, ' ' | '/' | ')' | ']' | '\n') {
             self.words_to_text(c);
         }
-        if c == '\n' || c == '\r' {
+        if c == '\n' {
             while let Some(outside) = self.now.cursor.after() {
                 self.now.cursor = outside;
             }

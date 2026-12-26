@@ -1,13 +1,12 @@
 use std::ops::Range;
 
-use super::Editor;
+use super::{Editor, shown};
 use crate::cursor::{Cursor, Step};
-use crate::doc::Hold;
+use crate::doc::{Cell, Hold};
 use crate::node::{
     Fence, Node, Row, Slot, base_of, char_of, pair, push_letter, typed_sym, without_group,
 };
 use crate::rules;
-use crate::typed::to_typed;
 
 const LEAVES_SCRIPT: &str = "+-=<>*~";
 const LEAVES_TERM: &str = ".,;:?\"$\\";
@@ -392,9 +391,13 @@ impl Editor {
         if cell.hold != Hold::Free || !is_open || !is_only_brackets || !is_at_end {
             return;
         }
-        let is_call = next != ' ' && matches!(&cell.node, Node::Fence(f) if f.body.is_empty());
-        if is_call || rules::has_words(&to_typed(std::slice::from_ref(&cell.node))) {
-            let is_named = is_call && top > 1 && {
+        if rules::has_words(std::slice::from_ref(&cell.node)) {
+            self.open_bracket(top);
+            return;
+        }
+        let is_empty = matches!(&cell.node, Node::Fence(f) if f.body.is_empty());
+        if is_empty && !matches!(next, ' ' | '/') {
+            let is_named = top > 1 && {
                 let run = self.now.doc.run_of(top).start..top;
                 self.is_guessed_index(top - 1, run)
             };
@@ -402,6 +405,32 @@ impl Editor {
             self.formula_to_text(from..top + 1, Hold::Free);
             self.regrow_here();
         }
+    }
+
+    fn open_bracket(&mut self, top: usize) {
+        let mut cells = vec![];
+        let mut rest = vec![self.now.doc.cells[top].node.clone()];
+        while let Some(node) = rest.pop() {
+            match node {
+                Node::Fence(fence) if fence.close.is_none() => {
+                    cells.push(Cell::text(fence.open, Hold::Free));
+                    rest.extend(fence.body.into_iter().rev());
+                }
+                Node::Sym(sym) => {
+                    cells.extend(sym.typed.chars().map(|c| Cell::text(c, Hold::Free)));
+                }
+                Node::Char(c) => cells.push(Cell::text(c, Hold::Free)),
+                node => cells.push(Cell::math(shown(node), self.now.doc.new_id(), Hold::Free)),
+            }
+        }
+        let is_solid = |at: &usize| cells[*at].is_solid();
+        let solid: Vec<usize> = (0..cells.len()).filter(is_solid).collect();
+        self.now.cursor = Cursor::top(top + cells.len());
+        self.now.doc.cells.splice(top..=top, cells);
+        for at in solid.iter().rev().map(|at| top + at + 1) {
+            self.regrow_at(at);
+        }
+        self.regrow_at(top + solid.first().map_or(1, |at| *at));
     }
 
     fn is_guessed_index(&self, node: usize, mut run: Range<usize>) -> bool {
