@@ -68,11 +68,11 @@ fn in_words(full: CanvasFull) -> String {
     let why = [
         some(full.busy, "works", "work"),
         some(full.pinned, "is pinned", "are pinned"),
-        some(full.looked_at, "is open in a window", "are open in windows"),
+        some(full.looked_at, "is open", "are open"),
     ];
     let why: Vec<_> = why.into_iter().flatten().collect();
     format!(
-        "no chat can leave the canvas: {}. Unpin one, or close one.",
+        "the canvas is full: {}. Wait, or unpin or close a chat.",
         why.join(", ")
     )
 }
