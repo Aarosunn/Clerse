@@ -29,6 +29,7 @@ fn menu_model() -> Model {
             Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
+                tz: Some("UTC".into()),
                 tz_offset_min: 0
             },
         ]
@@ -744,6 +745,7 @@ fn the_hub_loads_cost_report_with_local_tz_offset() {
     m.tz = crate::hub::live::when::Tz(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(-5)));
     let call = Call::UsageCost {
         days: 30,
+        tz: None,
         tz_offset_min: -300,
     };
     assert!(!m.on_connected().contains(&call));

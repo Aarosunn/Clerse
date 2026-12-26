@@ -3,6 +3,8 @@ use clerse_protocol::{EndReason, ItemState, NodeContent, NodeStatus, Role, TurnU
 use jiff::Timestamp;
 use jiff::tz::{Offset, TimeZone};
 
+const DAY_MS: i64 = 86_400_000;
+
 fn at(ms: i64, zone: TimeZone) -> Zoned {
     Timestamp::from_millisecond(ms).unwrap().to_zoned(zone)
 }
@@ -66,11 +68,18 @@ fn insert_turn(store: &Store, project_id: ProjectId, spec: TurnSpec<'_>) -> i64 
 
 #[test]
 fn civil_date_handles_epoch_leap_days_and_year_rollover() {
-    assert_eq!(format_epoch_day(0), "1970-01-01");
-    assert_eq!(format_epoch_day(11_016), "2000-02-29");
-    assert_eq!(format_epoch_day(19_782), "2024-02-29");
-    assert_eq!(format_epoch_day(19_783), "2024-03-01");
-    assert_eq!(format_epoch_day(20_795), "2026-12-08");
+    let (_dir, store) = open_store();
+    for (days, date) in [
+        (0, "1970-01-01"),
+        (11_016, "2000-02-29"),
+        (19_782, "2024-02-29"),
+        (19_783, "2024-03-01"),
+        (20_795, "2026-12-08"),
+    ] {
+        let now = at(days * DAY_MS, TimeZone::UTC);
+        let report = store.cost_report(1, &now).unwrap();
+        assert_eq!(report.days[0].day, date);
+    }
 }
 
 #[test]

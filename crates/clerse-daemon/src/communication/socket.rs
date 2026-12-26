@@ -1409,6 +1409,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::UsageCost {
             days,
+            tz,
             tz_offset_min,
         } => {
             if !(1..=365).contains(&days) {
@@ -1417,8 +1418,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if !(-840..=840).contains(&tz_offset_min) {
                 return Err(bad_request("tz_offset_min must be -840..=840"));
             }
-            let offset = Offset::from_seconds(tz_offset_min * 60).map_err(internal)?;
-            let now = Timestamp::now().to_zoned(TimeZone::fixed(offset));
+            let zone = match tz.as_deref().map(TimeZone::get) {
+                Some(Ok(zone)) if !zone.is_unknown() => zone,
+                _ => (Offset::from_seconds(tz_offset_min * 60).map_err(internal)?).to_time_zone(),
+            };
+            let now = Timestamp::now().to_zoned(zone);
             let report = store.cost_report(days, &now).map_err(internal)?;
             to_value(report)
         }

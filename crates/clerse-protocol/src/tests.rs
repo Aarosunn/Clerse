@@ -1622,6 +1622,7 @@ fn usage_cost_and_turn_usage_round_trip() {
         def.call,
         Call::UsageCost {
             days: 30,
+            tz: None,
             tz_offset_min: 0
         }
     );
@@ -1629,6 +1630,7 @@ fn usage_cost_and_turn_usage_round_trip() {
         id: 2,
         call: Call::UsageCost {
             days: 14,
+            tz: None,
             tz_offset_min: -300,
         },
     };
