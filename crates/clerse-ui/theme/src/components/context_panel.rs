@@ -187,6 +187,12 @@ impl RenderOnce for ContextPanel {
                     }
                 })
         };
+        let whose = if d.window.is_empty() {
+            d.model.clone()
+        } else {
+            format!("{} · {} window", d.model, d.window)
+        };
+        let whose = SharedString::from(whose);
         let head = div()
             .flex_none()
             .flex()
@@ -200,11 +206,11 @@ impl RenderOnce for ContextPanel {
                     .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
-                    .child(SharedString::from(if d.window.is_empty() {
-                        d.model.clone()
-                    } else {
-                        format!("{} · {} window", d.model, d.window)
-                    })),
+                    .debug_selector({
+                        let whose = whose.clone();
+                        move || format!("ctx-whose: {whose}")
+                    })
+                    .child(whose),
             )
             .child(close);
         let sum = div()

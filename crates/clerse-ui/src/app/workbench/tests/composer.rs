@@ -2574,6 +2574,11 @@ fn names_after_picks(
     })
 }
 
+const HEADS: [&str; 2] = [
+    "ctx-whose: Haiku 5.5 · 1M window",
+    "ctx-whose: Sonnet 5.5 · 1M window",
+];
+
 #[gpui::test]
 fn the_context_window_names_the_model_of_its_numbers(cx: &mut TestAppContext) {
     let [sonnet_row, haiku_row] = [2, 3];
@@ -2586,10 +2591,23 @@ fn the_context_window_names_the_model_of_its_numbers(cx: &mut TestAppContext) {
     });
     told_context(&wb, cx, 100_000, Some(367_000));
     let [[of_haiku, haiku], [window, button]] = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
+    let heads = HEADS.map(|sel| cx.debug_bounds(sel).is_some());
+    assert_eq!(heads, [true, false], "Haiku heads the window, never Sonnet");
     let picked = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).composer_ui.clone());
     assert_eq!(picked.unwrap().model, "Sonnet 5.5");
     assert_ne!(button, haiku, "the button names the pick");
     assert_eq!(window, of_haiku, "the window still names Haiku");
+    wb.update(cx, |t, _| {
+        t.live_mut().unwrap().model.model_name = Some("opus".into());
+    });
+    let sonnet = clerse_protocol::ContextUsage {
+        model: "claude-sonnet-5-5".into(),
+        ..usage_of(100_000, Some(367_000))
+    };
+    told_usage(&wb, cx, sonnet);
+    let [[of_sonnet, _], _] = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
+    assert_ne!(of_sonnet, of_haiku, "the drawn name is the report's");
+    assert!(cx.debug_bounds(HEADS[1]).is_some(), "Sonnet heads its own");
 }
 
 #[gpui::test]
