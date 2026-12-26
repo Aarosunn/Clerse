@@ -457,13 +457,11 @@ impl Workbench {
 
     fn pin_btw(&mut self, id: AsideId, window: &mut Window, cx: &mut Context<Self>) {
         self.with_live(window, cx, |l| {
-            let (Some(project_id), Some(a)) =
-                (l.model.project, l.model.asides.iter().find(|a| a.id == id))
-            else {
+            let Some(a) = l.model.asides.iter().find(|a| a.id == id) else {
                 return;
             };
             let call = Call::ViewCreate {
-                project_id,
+                project_id: a.project_id,
                 node_id: a.node_id,
                 linked_id: None,
                 state: ViewState::Open,

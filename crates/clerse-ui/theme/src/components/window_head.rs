@@ -119,6 +119,7 @@ pub(super) struct Head {
     pub waiting: bool,
     pub lead: TabLead,
     pub title: SharedString,
+    pub in_folder: Option<SharedString>,
     pub meta: Option<SharedString>,
     pub pill: Option<Pill>,
     pub time: Option<SharedString>,
@@ -283,6 +284,10 @@ impl Head {
                 self.pill,
                 self.clay,
             ))
+            .children(self.in_folder.as_ref().map(|name| {
+                let ink = if self.clay { CLAY_INK } else { TAB_AGE };
+                super::section::folder_name(name, ink)
+            }))
             .children(age.map(|text| super::whole_text::WholeText {
                 text,
                 size: if full_tab { TYPE_TAB_META } else { TYPE_META },

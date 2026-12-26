@@ -49,17 +49,19 @@ impl Model {
     }
 
     pub fn folder_request(&mut self, now_ms: u64) -> Option<Call> {
-        let open = self.project;
-        for (_, ask) in self
-            .folder_asks
-            .iter_mut()
-            .filter(|(k, _)| Some(k.0) == open)
-        {
+        let here = self.folders_here();
+        for (_, ask) in (self.folder_asks.iter_mut()).filter(|(k, _)| here.contains(&k.0)) {
             if ask.card.is_some() {
                 ask.shown_ms.get_or_insert(now_ms);
             }
         }
-        let project_id = self.project.filter(|_| self.connected)?;
+        if !self.connected {
+            return None;
+        }
+        here.into_iter().find_map(|folder| self.agents_ask(folder))
+    }
+
+    fn agents_ask(&mut self, project_id: ProjectId) -> Option<Call> {
         let key = (project_id, Driver::Claude);
         let waits = self.agents.ask_folder(project_id).next().is_some();
         if waits {
@@ -98,7 +100,14 @@ impl Model {
         &self,
         shows: impl Fn(NodeId) -> bool,
     ) -> Option<(NodeId, &Arc<FolderCard>, bool)> {
-        let project_id = self.project?;
+        (self.folders_here().into_iter()).find_map(|folder| self.card_for(folder, &shows))
+    }
+
+    fn card_for(
+        &self,
+        project_id: ProjectId,
+        shows: &impl Fn(NodeId) -> bool,
+    ) -> Option<(NodeId, &Arc<FolderCard>, bool)> {
         let ask = |driver| self.folder_asks.get(&(project_id, driver));
         for ask in ASKED.into_iter().filter_map(ask) {
             let kept = ask.kept.iter().filter_map(|c| self.waits_at(c));
@@ -134,11 +143,12 @@ impl Model {
 
     pub fn answer_folder(
         &mut self,
+        asked_at: Option<NodeId>,
         driver: Driver,
         claude: FolderChoice,
         now_ms: u64,
     ) -> Vec<Call> {
-        let Some(project_id) = self.project else {
+        let Some(project_id) = self.folder_of(asked_at) else {
             return vec![];
         };
         let is_read = |ask: &&mut FolderAsk| {
@@ -188,11 +198,10 @@ impl Model {
     }
 
     pub fn folder_waits(&self, shows: impl Fn(NodeId) -> bool) -> Vec<String> {
-        let Some(project_id) = self.project else {
-            return vec![];
-        };
-        let asks = ASKED.map(|driver| self.folder_asks.get(&(project_id, driver)));
-        (asks.into_iter().flatten().flat_map(|ask| &ask.kept))
+        let here = self.folders_here().into_iter();
+        let keys = here.flat_map(|folder| ASKED.map(|driver| (folder, driver)));
+        let asks = keys.filter_map(|key| self.folder_asks.get(&key));
+        (asks.flat_map(|ask| &ask.kept))
             .filter_map(|call| match call {
                 Call::TurnSend {
                     node_id, prompt, ..
@@ -210,12 +219,11 @@ impl Model {
     }
 
     pub fn folder_not_now(&mut self, shows: impl Fn(NodeId) -> bool) -> bool {
-        let Some(project_id) = self.project else {
-            return false;
-        };
         let mut any = false;
-        for driver in ASKED {
-            any |= self.not_now_for((project_id, driver), &shows);
+        for folder in self.folders_here() {
+            for driver in ASKED {
+                any |= self.not_now_for((folder, driver), &shows);
+            }
         }
         any
     }

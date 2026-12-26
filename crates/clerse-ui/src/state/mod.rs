@@ -367,7 +367,7 @@ pub struct Model {
     pub clear_busy: Option<NodeId>,
     cleared: Vec<NodeId>,
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
-    files_asked: Option<String>,
+    files_asked: Option<(ProjectId, String)>,
     pub desc_armed: Option<NodeId>,
     pub(crate) describing: BTreeSet<NodeId>,
     pub attachments: Vec<AttachmentInput>,
@@ -388,6 +388,7 @@ pub struct Model {
     lost_sends: Vec<(TurnOut, Call)>,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
+    stands: guests::Stands,
     pub(crate) canvas: canvas::Canvas,
     shown_edits_out: Vec<(NodeId, String)>,
     pub(crate) shown_edits_back: Vec<(NodeId, String)>,
@@ -558,6 +559,7 @@ impl Model {
             lost_sends: Vec::new(),
             keys_to_box: false,
             coming: Default::default(),
+            stands: Default::default(),
             canvas: Default::default(),
             shown_edits_out: vec![],
             shown_edits_back: vec![],
@@ -679,12 +681,13 @@ impl Model {
     }
 
     pub fn files_request(&mut self, query: &str) -> Option<Call> {
+        let project_id = self.folder_of(self.live_selected())?;
         let call = Call::ProjectFiles {
-            project_id: self.project?,
+            project_id,
             query: query.into(),
             limit: Some(crate::chat::mention::LIMIT),
         };
-        self.files_asked = Some(query.into());
+        self.files_asked = Some((project_id, query.into()));
         Some(call)
     }
 
@@ -801,7 +804,7 @@ impl Model {
 
     fn drawn_requests(&self) -> impl Iterator<Item = &PermissionRequest> {
         self.permissions.iter().filter(|p| {
-            Some(p.project_id) == self.project
+            self.request_is_here(p)
                 && self.index_of(p.node_id).is_some()
                 && !self.is_off_canvas(p.node_id)
                 && !self.no_card.contains(&p.request_id)
@@ -945,6 +948,7 @@ pub(crate) use chats::ADD_VIEWS_WINDOW;
 pub(crate) mod coming;
 mod daemon;
 mod folder;
+mod guests;
 mod heard;
 mod keys;
 pub mod looks;

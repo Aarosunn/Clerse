@@ -44,7 +44,6 @@ use gpui::{AnyElement, IntoElement, div};
 
 use crate::app::switcher;
 use crate::canvas::scene::Rect;
-use crate::state::away::MOST_AWAY;
 use clerse_theme::tokens::SWITCHER_TOP;
 
 const DOUBLE_CLICK_MS: f64 = 400.;
@@ -76,16 +75,26 @@ impl Workbench {
         }
     }
 
+    pub(crate) fn read_switcher(&mut self) {
+        self.switcher_away = self.live_ref().map_or_default(|l| l.model.away());
+    }
+
     fn toggle_switcher(&mut self) {
         self.switcher_opened_at = self.now_ms();
         self.switcher_keyed = false;
         let rows = switcher::rows(&self.scene);
-        self.switcher_closed = self.live_ref().map_or_default(|l| l.model.closed_here());
         self.switcher = match self.switcher {
             Some(_) => None,
             None if rows.is_empty() || !self.on_canvas() => None,
             None => Some(rows.iter().position(|r| r.current).unwrap_or(0)),
         };
+        if self.switcher.is_some() {
+            self.read_switcher();
+            if let Some(l) = self.live_mut() {
+                let lists = l.model.other_folders();
+                l.send_all(lists);
+            }
+        }
     }
 
     pub(crate) fn switcher_overlay(&self, c: Rect, cx: &mut Context<Self>) -> AnyElement {
@@ -96,7 +105,7 @@ impl Workbench {
         let (a, b) = (cx.entity().downgrade(), cx.entity().downgrade());
         switcher::list(
             &rows,
-            &self.switcher_closed,
+            &self.switcher_away,
             (self.switcher_keyed).then(|| cursor.min(self.switcher_len().saturating_sub(1))),
             Rect {
                 y: c.y + SWITCHER_TOP,
@@ -120,7 +129,7 @@ impl Workbench {
     }
 
     fn switcher_len(&self) -> usize {
-        switcher::rows(&self.scene).len() + self.switcher_closed.len().min(MOST_AWAY)
+        switcher::rows(&self.scene).len() + self.switcher_away.shown().count()
     }
 
     pub(crate) fn switcher_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -143,9 +152,10 @@ impl Workbench {
         self.switcher = None;
         let rows = switcher::rows(&self.scene);
         let Some(row) = rows.get(i).cloned() else {
-            if let Some(chat) = self.switcher_closed.get(i - rows.len()).map(|c| c.chat) {
+            let picked = self.switcher_away.shown().nth(i - rows.len());
+            if let Some(chat) = picked.map(|c| c.chat) {
                 self.with_live(window, cx, |l| {
-                    let calls = l.model.open_node(chat);
+                    let calls = l.model.open_here(chat);
                     l.send_all(calls);
                 });
             }

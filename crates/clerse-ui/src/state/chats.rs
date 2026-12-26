@@ -182,10 +182,7 @@ impl Model {
             {
                 match off_canvas {
                     true => self.leave_chat(*node_id),
-                    false => {
-                        self.opens(*node_id, self.live_selected());
-                        self.select_chat(*node_id);
-                    }
+                    false => self.comes(*node_id),
                 }
             }
         }
@@ -232,7 +229,7 @@ impl Model {
             .filter(|n| {
                 n.is_chat()
                     && n.content.resend_of.is_none()
-                    && !n.content.off_canvas
+                    && !self.is_closed(n)
                     && n.content.state != clerse_protocol::ItemState::Archived
             })
             .count()
@@ -252,7 +249,7 @@ impl Model {
         self.act("close chat", vec![canvas(false)], vec![canvas(true)])
     }
 
-    fn leave_chat(&mut self, root: NodeId) {
+    pub(super) fn leave_chat(&mut self, root: NodeId) {
         if self.selected.and_then(|s| self.root_of(s)) != Some(root) {
             return;
         }
@@ -272,7 +269,7 @@ impl Model {
         }
     }
 
-    fn select_chat(&mut self, root: NodeId) {
+    pub(super) fn select_chat(&mut self, root: NodeId) {
         let tip = self.line_of(root).map_or(root, |l| l.tip);
         self.select(Some(tip));
     }
@@ -879,14 +876,14 @@ impl Model {
     pub fn chat_roots(&self) -> Vec<&Node> {
         self.nodes
             .iter()
-            .filter(|n| n.is_chat() && !n.content.off_canvas)
+            .filter(|n| n.is_chat() && !self.is_closed(n))
             .filter(|n| self.root_of(n.id) == Some(n.id))
             .collect()
     }
 
     pub fn closed_roots(&self) -> std::collections::BTreeSet<NodeId> {
         (self.nodes.iter())
-            .filter(|n| n.is_chat() && n.content.off_canvas)
+            .filter(|n| n.is_chat() && self.is_closed(n))
             .map(|n| n.id)
             .collect()
     }
@@ -894,7 +891,7 @@ impl Model {
     pub fn is_off_canvas(&self, id: NodeId) -> bool {
         self.root_of(id)
             .and_then(|r| self.nodes.iter().find(|n| n.id == r))
-            .is_some_and(|r| r.content.off_canvas)
+            .is_some_and(|r| self.is_closed(r))
     }
 
     pub fn cycle_chat(&mut self, delta: i64) {
@@ -998,7 +995,7 @@ impl Model {
 
     pub(super) fn upsert_view(&mut self, v: clerse_protocol::View) {
         let v = self.with_ours(v);
-        if Some(v.project_id) != self.project {
+        if !self.card_is_here(&v) {
             return;
         }
         self.views_rev += 1;

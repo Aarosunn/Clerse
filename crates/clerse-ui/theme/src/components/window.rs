@@ -179,6 +179,7 @@ pub struct WindowFrame {
     selected: bool,
     lead: TabLead,
     title: SharedString,
+    folder: Option<SharedString>,
     meta: Option<SharedString>,
     pill: Option<Pill>,
     time: Option<SharedString>,
@@ -223,6 +224,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         selected,
         lead: TabLead::Dot(DotState::None),
         title: title.into(),
+        folder: None,
         meta: None,
         pill: None,
         time: None,
@@ -318,6 +320,10 @@ impl WindowFrame {
     }
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+    pub fn folder(mut self, name: impl Into<SharedString>) -> Self {
+        self.folder = Some(name.into());
         self
     }
     pub fn meta(mut self, m: impl Into<SharedString>) -> Self {
@@ -649,6 +655,7 @@ impl RenderOnce for WindowFrame {
                 waiting,
                 lead: self.lead,
                 title: self.title,
+                in_folder: self.folder,
                 meta: self.meta,
                 pill: self.pill,
                 time: self.time,

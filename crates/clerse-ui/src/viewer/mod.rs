@@ -483,7 +483,7 @@ pub fn open_tool(model: &Model, node: NodeId, t: usize) -> Vec<Call> {
         };
     }
     let (Some(project_id), Some(item)) = (
-        model.project,
+        model.folder_of(Some(node)),
         model.message(node).and_then(|n| item_for_tool(n, t)),
     ) else {
         return vec![];
@@ -749,7 +749,7 @@ pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>)
         };
         return (calls, Some(v.id));
     }
-    let Some(project_id) = model.project else {
+    let Some(project_id) = model.folder_of(Some(node)) else {
         return (vec![], None);
     };
     let item = ViewItem {
@@ -950,7 +950,7 @@ pub fn dropped_on_card(
 }
 
 pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>, String> {
-    let project_id = model.project.ok_or("add a project first")?;
+    let project_id = (model.folder_of(Some(chat))).ok_or("add a project first")?;
     let node = model.chat_newest(chat).unwrap_or(chat);
     let (kind, text) = match kind {
         "Note" => (ViewKind::Note, Some(String::new())),
@@ -995,7 +995,7 @@ fn empty_note(
     node: Option<NodeId>,
     linked_id: Option<NodeId>,
 ) -> Result<Vec<Call>, String> {
-    let project_id = model.project.ok_or("add a project first")?;
+    let project_id = model.folder_of(node).ok_or("add a project first")?;
     let node = node.ok_or("open a chat first: a View belongs to a chat")?;
     let item = ViewItem {
         kind: ViewKind::Note,
@@ -1022,7 +1022,7 @@ pub fn note_title(text: &str) -> String {
 }
 
 pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>, String> {
-    let project_id = model.project.ok_or("add a project first")?;
+    let project_id = (model.folder_of(Some(reply))).ok_or("add a project first")?;
     let item = ViewItem {
         kind: ViewKind::Note,
         title: note_title(text),

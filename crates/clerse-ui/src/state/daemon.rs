@@ -97,6 +97,7 @@ impl Model {
         self.menu_list_pending = false;
         self.modes_asked.clear();
         self.canvas.forget_asked();
+        self.stands.ask_again();
         self.commands_asked.clear();
         self.agents.forget_asked();
         self.shells.forget_asked();
@@ -255,7 +256,7 @@ impl Model {
                 true => &self.nodes[..],
                 false => self.menu_nodes.get(&project).map_or(&[][..], Vec::as_slice),
             };
-            let from = nodes.iter().any(|n| n.id == out.from);
+            let from = (nodes.iter()).any(|n| n.id == out.from && n.project_id == project);
             if !from || matches!(call, Call::AsideAsk { .. }) {
                 self.lost_sends.push((out, call));
                 continue;
@@ -278,7 +279,7 @@ impl Model {
         }
     }
 
-    pub(super) fn settle_lost_asks(&mut self) {
+    pub(super) fn settle_lost_asks(&mut self, folder: ProjectId) {
         for (out, call) in std::mem::take(&mut self.lost_sends) {
             let Call::AsideAsk {
                 node_id,
@@ -289,7 +290,8 @@ impl Model {
                 self.lost_sends.push((out, call));
                 continue;
             };
-            if self.index_of(*node_id).is_none() {
+            let asked_at = self.index_of(*node_id).map(|i| self.nodes[i].project_id);
+            if asked_at != Some(folder) {
                 self.lost_sends.push((out, call));
                 continue;
             }
@@ -447,7 +449,7 @@ impl Model {
             self.coming.leave();
             self.status.clear();
             if let Some(old) = self.project {
-                self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
+                self.back_to_folders(old);
                 if let Some(s) = self.selected {
                     self.left_selection.insert(old, s);
                 }
@@ -484,6 +486,7 @@ impl Model {
             self.modes_asked.clear();
         }
         self.canvas.forget_asked();
+        self.stands.ask_again();
         self.select_after_load = None;
         self.opened_at_chat = false;
         self.project = Some(id);
@@ -637,7 +640,7 @@ impl Model {
             self.heard_of(listed);
             self.settle_lost_sends(project_id);
             self.read_agents(project_id);
-            return vec![];
+            return self.guests_listed(project_id);
         }
         self.reloaded();
         let opened = self.nodes_of != Some(project_id);
@@ -646,7 +649,9 @@ impl Model {
             false => vec![],
         };
         self.menu_nodes.remove(&project_id);
+        let guests = self.take_guests();
         self.nodes = nodes;
+        self.nodes.extend(guests);
         self.nodes_of = Some(project_id);
         self.heard_of(listed);
         self.reorder();
@@ -690,7 +695,7 @@ impl Model {
             .collect()
     }
 
-    fn context_of_windows(&self) -> Vec<Call> {
+    pub(super) fn context_of_windows(&self) -> Vec<Call> {
         let over = |n: &&Node| n.role == Role::Assistant && n.status != NodeStatus::Streaming;
         let mut asked = HashSet::new();
         for t in crate::derive::threads(&self.nodes) {
@@ -811,7 +816,9 @@ impl Model {
                 self.canvas_full(call, &e.message);
                 return vec![];
             }
-            Err(_) if matches!(call, Call::CanvasShow { .. }) => return vec![],
+            Err(_) if matches!(call, Call::CanvasShow { .. }) && !self.is_opening(call) => {
+                return vec![];
+            }
             Err(e) => {
                 if let Call::CanvasGet { project_id } = call {
                     self.start_loaded(*project_id);
@@ -977,7 +984,7 @@ impl Model {
                     self.about_saved(*node_id, text);
                 }
                 if let Some(node) = parse::<Node>(value) {
-                    if Some(node.project_id) == self.project {
+                    if self.is_here(&node) {
                         self.upsert(node);
                     } else if let Some(list) = self.menu_nodes.get_mut(&node.project_id)
                         && let Some(n) = list.iter_mut().find(|n| n.id == node.id)
@@ -1019,9 +1026,8 @@ impl Model {
             Call::NodeList { project_id } => {
                 self.list_nodes(*project_id, parse(value).unwrap_or_default())
             }
-            Call::AsideList { project_id } if Some(*project_id) == self.project => {
-                self.asides = parse(value).unwrap_or_default();
-                self.settle_lost_asks();
+            Call::AsideList { project_id } => {
+                self.list_asides(*project_id, parse(value).unwrap_or_default());
                 vec![]
             }
             Call::AsideAsk { .. } => {
@@ -1037,7 +1043,7 @@ impl Model {
             }
             Call::AsideRestore { .. } => {
                 if let Some(a) = parse::<Aside>(value)
-                    && Some(a.project_id) == self.project
+                    && self.aside_is_here(&a)
                 {
                     self.upsert_aside(a);
                 }
@@ -1046,17 +1052,20 @@ impl Model {
             Call::AsideBranch { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
                     let go = (a.branch_node_id).filter(|&id| {
-                        self.new_is_there(call, id).unwrap_or(true)
-                            && Some(a.project_id) == self.project
+                        self.new_is_there(call, id).unwrap_or(true) && self.aside_is_here(&a)
                     });
                     if go.is_some() {
                         self.select(go);
                         self.status.clear();
                     }
-                    if Some(a.project_id) == self.project {
+                    if self.aside_is_here(&a) {
                         self.upsert_aside(a);
                     }
                 }
+                vec![]
+            }
+            Call::CanvasShow { .. } => {
+                self.has_opened(call);
                 vec![]
             }
             Call::CanvasChats { .. } => {
@@ -1067,7 +1076,7 @@ impl Model {
             }
             Call::ChatCanvas { .. } => {
                 if let Some(node) = parse::<Node>(value)
-                    && Some(node.project_id) == self.project
+                    && self.is_here(&node)
                 {
                     self.upsert(node);
                 }
@@ -1075,14 +1084,18 @@ impl Model {
             }
             Call::NodeRestore { .. } => {
                 for node in parse::<Vec<Node>>(value).unwrap_or_default() {
-                    if Some(node.project_id) == self.project {
+                    if self.is_here(&node) {
                         self.upsert(node);
                     }
                 }
                 vec![]
             }
             Call::ViewList { project_id } if Some(*project_id) == self.project => {
-                self.list_views(parse(value).unwrap_or_default());
+                self.list_views(*project_id, parse(value).unwrap_or_default());
+                vec![]
+            }
+            Call::ViewList { project_id } => {
+                self.guest_views(*project_id, parse(value).unwrap_or_default());
                 vec![]
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
@@ -1181,7 +1194,7 @@ impl Model {
                         goes_on: true,
                     }
                 });
-                if Some(node.project_id) != self.project {
+                if !self.is_here(&node) {
                     return turn.map_or_else(Vec::new, |t| self.turn(t));
                 }
                 self.upsert(node);
@@ -1215,7 +1228,7 @@ impl Model {
             }
             Call::TurnRestore { .. } => {
                 if let Some(node) = parse::<Node>(value)
-                    && Some(node.project_id) == self.project
+                    && self.is_here(&node)
                 {
                     let id = node.id;
                     let stands = !node.content.replaced;
@@ -1243,7 +1256,7 @@ impl Model {
                     let old = turn.and_then(|t| t.stood).unwrap_or(*node_id);
                     self.replaced_turn(&t.user_node, old, prompt.is_some());
                 }
-                if Some(t.user_node.project_id) == self.project {
+                if self.is_here(&t.user_node) {
                     let id = t.assistant_node.id;
                     self.upsert(t.user_node);
                     self.upsert(t.assistant_node);
@@ -1278,7 +1291,9 @@ impl Model {
             }
             Call::ProjectFiles {
                 project_id, query, ..
-            } if Some(*project_id) == self.project && self.files_asked.as_ref() == Some(query) => {
+            } if (self.files_asked.as_ref())
+                .is_some_and(|(p, q)| p == project_id && q == query) =>
+            {
                 if let Some(f) = parse::<clerse_protocol::ProjectFiles>(value) {
                     self.files_answer = Some((query.clone(), f));
                 }
@@ -1456,7 +1471,7 @@ impl Model {
                 self.agent_chats.upsert(node);
             }
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
-                if Some(node.project_id) == self.project {
+                if self.is_here(&node) {
                     let id = node.id;
                     if made && self.index_of(id).is_none() && self.nodes.iter().any(|n| n.id > id) {
                         self.modes_asked.clear();
@@ -1707,7 +1722,7 @@ impl Model {
                 self.plans.insert(node_id, tasks);
             }
             Event::AsideUpdated { aside } => {
-                if Some(aside.project_id) == self.project {
+                if self.aside_is_here(&aside) {
                     let was_streaming = self
                         .asides
                         .iter()

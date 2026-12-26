@@ -4,6 +4,7 @@ use clerse_protocol::CanvasChats;
 #[derive(Default)]
 pub(crate) struct Canvas {
     chats: Option<CanvasChats>,
+    read: HashSet<ProjectId>,
     asked: bool,
     told: Option<NodeId>,
     opened: Option<(NodeId, NodeId)>,
@@ -13,6 +14,11 @@ pub(crate) struct Canvas {
 impl Canvas {
     pub(super) fn forget_asked(&mut self) {
         (self.chats, self.asked, self.told) = (None, false, None);
+        self.read.clear();
+    }
+
+    pub(super) fn stands_here(&self) -> impl Iterator<Item = &clerse_protocol::CanvasChat> {
+        self.chats.iter().flat_map(|c| &c.chats)
     }
 }
 
@@ -23,8 +29,12 @@ impl Model {
         };
         let mut calls = vec![];
         if !std::mem::replace(&mut self.canvas.asked, true) {
-            calls.push(Call::CanvasChats { project_id });
+            let others = self.projects.iter().filter(|p| p.state.is_active());
+            let others = others.map(|p| p.id).filter(|id| *id != project_id);
+            let ask = |project_id| Call::CanvasChats { project_id };
+            calls.extend(std::iter::once(project_id).chain(others).map(ask));
         }
+        calls.extend(self.guest_requests());
         let chat = self.live_selected().and_then(|at| self.chat_of(at));
         if let Some(node_id) = chat.filter(|_| chat != self.canvas.told) {
             self.canvas.told = chat;
@@ -45,13 +55,16 @@ impl Model {
     }
 
     pub(super) fn canvas_is(&mut self, canvas: CanvasChats) {
+        self.canvas.read.insert(canvas.project_id);
+        self.chats_moved(&canvas);
         if Some(canvas.project_id) == self.project {
             self.canvas.chats = Some(canvas);
         }
+        self.guests_left();
     }
 
     pub(super) fn canvas_read(&mut self, canvas: CanvasChats) {
-        if self.canvas.chats.is_none() {
+        if !self.canvas.read.contains(&canvas.project_id) {
             self.canvas_is(canvas);
         }
     }
@@ -82,9 +95,26 @@ impl Model {
         self.canvas.opened = from.map(|from| (chat, from));
     }
 
+    pub(super) fn is_opening(&self, call: &Call) -> bool {
+        let opened = self.canvas.opened.map(|(chat, _)| chat);
+        matches!(call, Call::CanvasShow { node_id, .. } if opened == Some(*node_id))
+    }
+
+    pub(super) fn has_opened(&mut self, call: &Call) {
+        if self.is_opening(call) {
+            self.canvas.opened = None;
+        }
+    }
+
     pub(super) fn canvas_full(&mut self, call: &Call, why: &str) {
         let opened = self.canvas.opened.take();
-        if let (Call::ChatCanvas { node_id, .. }, Some((chat, from))) = (call, opened)
+        if let Call::CanvasShow { node_id, .. } | Call::ChatCanvas { node_id, .. } = call {
+            self.does_not_come(*node_id);
+        }
+        if let (
+            Call::ChatCanvas { node_id, .. } | Call::CanvasShow { node_id, .. },
+            Some((chat, from)),
+        ) = (call, opened)
             && *node_id == chat
             && self
                 .selected

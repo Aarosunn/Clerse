@@ -30,7 +30,7 @@ impl Model {
             .enumerate()
             .filter_map(|(i, (n, d))| {
                 if *d == 0 {
-                    off = n.content.off_canvas;
+                    off = self.is_closed(n);
                 }
                 let ours = n.content.shell_id.is_some() || n.content.woken;
                 (!off && !ours).then_some(i)
@@ -49,7 +49,14 @@ impl Model {
         match self.root_of(id) {
             Some(root) if self.is_off_canvas(id) => {
                 self.opens(root, from);
-                self.reopen_chat(root)
+                let closed = |i: usize| self.nodes[i].content.off_canvas;
+                match (self.project, self.index_of(root).is_some_and(closed)) {
+                    (Some(project_id), false) => vec![Call::CanvasShow {
+                        project_id,
+                        node_id: root,
+                    }],
+                    _ => self.reopen_chat(root),
+                }
             }
             _ => vec![],
         }

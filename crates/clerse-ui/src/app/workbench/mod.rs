@@ -135,7 +135,7 @@ pub struct Workbench {
     from_hub: bool,
     pub(crate) cam_pending: Option<(f32, f32, f32)>,
     pub(crate) switcher: Option<usize>,
-    pub(crate) switcher_closed: Vec<crate::state::away::AwayChat>,
+    pub(crate) switcher_away: crate::state::away::Away,
     pub(crate) switcher_keyed: bool,
     pub(crate) switcher_opened_at: f64,
     pub(crate) carrying: Option<crate::canvas::carrying::Carrying>,
@@ -436,7 +436,7 @@ impl Workbench {
             from_hub: false,
             cam_pending: None,
             switcher: None,
-            switcher_closed: vec![],
+            switcher_away: Default::default(),
             switcher_keyed: false,
             switcher_opened_at: 0.,
             carrying: None,
@@ -547,7 +547,14 @@ impl Workbench {
     ) {
         self.adopt_focus(window, cx);
         if let Some(l) = self.live_mut() {
-            said.into_iter().for_each(|msg| l.on_incoming(msg));
+            let mut listed = false;
+            for msg in said {
+                listed |= matches!(msg, crate::app::client::Incoming::Nodes(..));
+                l.on_incoming(msg);
+            }
+            if listed && self.switcher.is_some() {
+                self.read_switcher();
+            }
             self.pump_queue(cx);
             self.follow_model(window, cx);
         }

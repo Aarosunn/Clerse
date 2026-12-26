@@ -401,6 +401,9 @@ impl ThreadWindow {
                 .cut_from(m, crate::derive::CUT_TIP)
                 .label_opacity(cut.map_or(1., |c| c.1));
         }
+        if let Some(folder) = w.folder.clone().filter(|_| tile.is_none()) {
+            frame = frame.folder(folder);
+        }
         match pill(&w.status) {
             Some(Pill::Waiting) if tile.is_some() => frame = frame.waiting(true),
             Some(p) if tile.is_none() => frame = frame.pill(p),

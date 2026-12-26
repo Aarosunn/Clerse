@@ -114,7 +114,9 @@ impl Model {
         if self.first_message.is_some() || self.nodes.is_empty() {
             return;
         }
-        let empty = |n: &&Node| n.parent_id.is_none() && n.status == NodeStatus::Draft;
+        let empty = |n: &&Node| {
+            n.project_id == project && n.parent_id.is_none() && n.status == NodeStatus::Draft
+        };
         let mut empty = self.nodes.iter().filter(empty).map(|n| n.id);
         match (empty.next(), empty.next()) {
             (Some(id), None) => self.first_mode_to(project, id),

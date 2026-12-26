@@ -34,9 +34,7 @@ impl Model {
                 let agent = node.content.agent_id;
                 if node.status != NodeStatus::Streaming {
                     self.heard.0.remove(&node.id);
-                } else if Some(node.project_id) == self.project
-                    && agent.is_none_or(|a| self.agent_chats.keeps(a))
-                {
+                } else if agent.map_or_else(|| self.is_here(node), |a| self.agent_chats.keeps(a)) {
                     self.heard.0.insert(node.id, now_ms);
                 }
                 if agent.is_none() {

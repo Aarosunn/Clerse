@@ -72,6 +72,7 @@ pub struct Crumb {
 pub struct Section {
     pub id: SectionId,
     pub label: gpui::SharedString,
+    pub folder: Option<gpui::SharedString>,
     pub count: Option<u32>,
     pub rect: Rect,
     pub tiled: Option<Tiled>,
@@ -107,6 +108,7 @@ pub struct Win {
     pub section: Option<SectionId>,
     pub kind: WinKind,
     pub title: String,
+    pub folder: Option<String>,
     pub meta: Option<String>,
     pub status: TabStatus,
     pub turn_time: Option<String>,
@@ -134,6 +136,7 @@ impl Win {
             section: None,
             kind,
             title: title.into(),
+            folder: None,
             meta: None,
             status: TabStatus::None,
             turn_time: None,
@@ -161,6 +164,7 @@ impl Win {
             section,
             kind,
             title,
+            folder,
             meta,
             status,
             turn_time,
@@ -184,6 +188,7 @@ impl Win {
             && *section == other.section
             && *kind == other.kind
             && *title == other.title
+            && *folder == other.folder
             && *meta == other.meta
             && *status == other.status
             && *turn_time == other.turn_time

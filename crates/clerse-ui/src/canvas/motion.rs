@@ -500,6 +500,7 @@ mod tests {
         s.sections = vec![Section {
             id: SEC,
             label: "c".into(),
+            folder: None,
             count: None,
             rect: frame,
             tiled: Some(Tiled {

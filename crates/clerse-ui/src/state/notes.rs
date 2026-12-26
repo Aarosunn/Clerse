@@ -199,9 +199,8 @@ impl Model {
         self.notice(TWO_WINDOWS.into());
     }
 
-    pub(super) fn list_views(&mut self, views: Vec<View>) {
-        self.views = views.into_iter().map(|v| self.with_ours(v)).collect();
-        self.views_rev += 1;
+    pub(super) fn list_views(&mut self, own: ProjectId, views: Vec<View>) {
+        self.guest_views(own, views);
         let (views, open) = (&self.views, self.project);
         let calls = &mut self.view_calls;
         self.other_texts.retain_mut(|(call, out)| {

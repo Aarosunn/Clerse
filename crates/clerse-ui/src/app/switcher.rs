@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window};
 
 use crate::canvas::layout::MAIN;
 use crate::canvas::scene::{Dot, Rect, Scene, TabStatus, WinId, WinKind};
-use crate::state::away::{AwayChat, MOST_AWAY};
+use crate::state::away::{Away, AwayChat, MOST_AWAY};
 
 type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -14,6 +14,7 @@ type OnDismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct Row {
     pub win: WinId,
     pub title: String,
+    pub folder: Option<String>,
     pub branches: usize,
     pub dot: Dot,
     pub state: ui::SectionState,
@@ -46,6 +47,7 @@ pub fn rows(scene: &Scene) -> Vec<Row> {
             let row = Row {
                 win: w.id,
                 title: w.title.clone(),
+                folder: w.folder.clone(),
                 branches: mates().count().saturating_sub(1),
                 dot,
                 state,
@@ -72,7 +74,7 @@ fn away_rows(says: &str, away: &[AwayChat]) -> Vec<ui::SwitcherRow> {
     rows.map(|(i, c)| ui::SwitcherRow {
         group: (i == 0).then(|| title.clone().into()),
         title: c.title.clone().into(),
-        branches: "".into(),
+        branches: c.folder.clone().into(),
         status: "".into(),
         state: ui::SectionState::Idle,
         current: false,
@@ -107,7 +109,7 @@ fn state_word(state: ui::SectionState) -> &'static str {
 
 pub(crate) fn list(
     rows: &[Row],
-    closed: &[AwayChat],
+    away: &Away,
     cursor: Option<usize>,
     at: Rect,
     on_pick: OnPick,
@@ -118,12 +120,16 @@ pub(crate) fn list(
         .map(|r| ui::SwitcherRow {
             group: None,
             title: r.title.clone().into(),
-            branches: branches(r.branches).into(),
+            branches: match &r.folder {
+                Some(folder) => format!("{folder} · {}", branches(r.branches)).into(),
+                None => branches(r.branches).into(),
+            },
             status: r.word.clone().into(),
             state: r.state,
             current: r.current,
         })
-        .chain(away_rows("CLOSED", closed))
+        .chain(away_rows("CLOSED", &away.closed))
+        .chain(away_rows("OPEN ON THIS CANVAS", &away.elsewhere))
         .collect();
     let panel = ui::chat_switcher(items, cursor, at.h)
         .on_pick(move |i, w, cx| on_pick(i, w, cx))

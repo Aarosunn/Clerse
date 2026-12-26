@@ -49,7 +49,7 @@ impl Live {
             return;
         }
         let Some(root) = (self.model.nodes.iter())
-            .find(|n| n.is_chat() && !n.content.off_canvas)
+            .find(|n| n.is_chat() && n.project_id == project && !self.model.is_closed(n))
             .map(|n| n.id)
         else {
             return;

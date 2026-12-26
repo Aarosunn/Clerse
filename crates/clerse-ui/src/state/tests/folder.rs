@@ -29,6 +29,7 @@ fn click(m: &mut Model, claude: FolderChoice) -> Vec<Call> {
     let shown = 50;
     m.folder_request(shown);
     m.answer_folder(
+        None,
         clerse_protocol::Driver::Claude,
         claude,
         shown + MODAL_GRACE_MS,
@@ -173,15 +174,26 @@ fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
         "Why it asks again: .mcp.json changed"
     );
     assert_eq!(
-        m.answer_folder(clerse_protocol::Driver::Claude, FolderChoice::Yes, 1000),
+        m.answer_folder(
+            None,
+            clerse_protocol::Driver::Claude,
+            FolderChoice::Yes,
+            1000
+        ),
         []
     );
     m.folder_request(1000);
     assert_eq!(
-        m.answer_folder(clerse_protocol::Driver::Claude, FolderChoice::Yes, 1200),
+        m.answer_folder(
+            None,
+            clerse_protocol::Driver::Claude,
+            FolderChoice::Yes,
+            1200
+        ),
         []
     );
     let again = m.answer_folder(
+        None,
         clerse_protocol::Driver::Claude,
         FolderChoice::Yes,
         1000 + MODAL_GRACE_MS,

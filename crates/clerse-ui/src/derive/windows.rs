@@ -109,7 +109,7 @@ pub(crate) struct Shape {
 }
 
 impl Shape {
-    pub(super) fn of(n: &Node) -> Self {
+    pub(super) fn of(n: &Node, closed: bool) -> Self {
         Shape {
             id: n.id,
             parent: n.parent_id,
@@ -118,7 +118,7 @@ impl Shape {
             branch: n.is_branch(),
             replaced: n.content.replaced,
             draft: n.status == NodeStatus::Draft,
-            closed: n.content.off_canvas,
+            closed,
         }
     }
 }
@@ -131,7 +131,7 @@ impl KeptThreads {
         kept: &std::cell::RefCell<Option<KeptThreads>>,
         nodes: &[Node],
     ) -> std::rc::Rc<Threads> {
-        let shapes = || nodes.iter().map(Shape::of);
+        let shapes = || (nodes.iter()).map(|n| Shape::of(n, n.content.off_canvas));
         let mut kept = kept.borrow_mut();
         if let Some(KeptThreads(of, map)) = &*kept
             && shapes().eq(of.iter().copied())
@@ -431,7 +431,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
                 for it in reply_rows(ctx, n, plan, &left) {
                     push(&mut items, it);
                 }
-                let folder = model.current_project().map_or("", |p| &p.path);
+                let folder = model.path_of(n);
                 if let Some(c) = changed_row(n, folder) {
                     push(&mut items, Item::Changed(c));
                 }
@@ -477,7 +477,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         items.push(Item::Folder(card.clone(), later));
     }
     for req in &model.permissions {
-        if Some(req.project_id) != model.project || !shown(req.node_id) {
+        if !shown(req.node_id) || !model.request_is_here(req) {
             continue;
         }
         waiting = true;
@@ -667,13 +667,13 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
     let mine: Vec<&PermissionRequest> = model
         .permissions
         .iter()
-        .filter(|r| Some(r.project_id) == model.project && r.node_id == n.id)
+        .filter(|r| r.node_id == n.id && model.request_is_here(r))
         .collect();
     let shells = ctx.shells.get(&n.id).map_or(&[][..], Vec::as_slice);
     let pinned = plan.is_some() && viewer::plan_pinned(model, n.id);
     reply_items(
         &drawn,
-        model.current_project().map_or("", |p| &p.path),
+        model.path_of(n),
         said,
         ctx.ui,
         plan,

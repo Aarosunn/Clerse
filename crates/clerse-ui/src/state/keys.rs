@@ -101,7 +101,8 @@ impl Model {
         } else {
             self.menu_nodes.get(&project).map_or(&[][..], Vec::as_slice)
         };
-        let agents = menu_live::agents_of(nodes, &self.accounts);
+        let own = nodes.iter().filter(|n| n.project_id == project);
+        let agents = menu_live::agents_of(own, &self.accounts);
         self.menu_agents.insert(project, agents);
     }
 
@@ -117,14 +118,10 @@ impl Model {
     }
 
     pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
-        let mut nodes = self.menu_nodes.clone();
-        if let Some(p) = self.project {
-            nodes.insert(p, self.nodes.clone());
-        }
         menu_live::Live {
             projects: self.projects.clone(),
             collections: self.collections.clone(),
-            nodes,
+            nodes: self.nodes_by_folder(),
             pending: self.permissions.clone(),
             folder_waits: self.folder_waits.clone(),
             timeout_secs: self.timeout_secs,

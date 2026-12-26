@@ -464,6 +464,7 @@ pub(crate) fn sec(id: SectionId, label: &str, count: Option<u32>, rect: Rect) ->
     Section {
         id,
         label: label.to_string().into(),
+        folder: None,
         count,
         rect,
         tiled: None,

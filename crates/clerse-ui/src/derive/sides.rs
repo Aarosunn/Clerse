@@ -216,8 +216,7 @@ pub(crate) fn agent_text(model: &Model, id: SideId, item: usize) -> Option<Strin
 
 fn agent_requests<'a>(model: &'a Model, a: &Agent) -> impl Iterator<Item = &'a PermissionRequest> {
     let id = a.id;
-    (model.permissions.iter())
-        .filter(move |r| r.agent_id == Some(id) && Some(r.project_id) == model.project)
+    (model.permissions.iter()).filter(move |r| r.agent_id == Some(id) && model.request_is_here(r))
 }
 
 fn agent_mark(model: &Model, a: &Agent) -> SideMark {

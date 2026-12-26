@@ -257,6 +257,7 @@ impl Model {
         let (Some(from), Some(project_id)) = (says_from(&call), self.project) else {
             return;
         };
+        let project_id = self.folder_of(Some(from)).unwrap_or(project_id);
         let ask = matches!(call, Call::AsideAsk { .. });
         let out = TurnOut {
             from,
@@ -268,7 +269,7 @@ impl Model {
         if !ask {
             self.settle_lost_sends(project_id);
         } else if self.listed.contains(&Call::AsideList { project_id }) {
-            self.settle_lost_asks();
+            self.settle_lost_asks(project_id);
         }
     }
 

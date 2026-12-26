@@ -273,7 +273,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     };
     d.scene.crumb = vec![crumb(&project.name, false, false)];
 
-    let found = ui.windows.threads(&model.nodes);
+    let found = ui.windows.threads(model);
     let (map, closed_threads) = (&found.open, &found.closed);
     d.hidden = map.stand_in.keys().copied().collect();
     let shown_as = |id: NodeId| map.stand_in.get(&id).copied().unwrap_or(id);
@@ -499,7 +499,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         .chain((views.iter()).map(|(v, ci)| (viewer::view_win(v.id), chats[*ci].0)))
         .chain((open_sides.iter()).map(|(chat, (k, w))| (side_win(k.kind, w.shown), *chat)))
         .collect();
-    for (ci, ((root, _, branches), (main, bw))) in chats.iter().zip(chat_w).enumerate() {
+    for (ci, ((root, _, branches), (mut main, bw))) in chats.iter().zip(chat_w).enumerate() {
         let own: Vec<usize> = (0..views.len()).filter(|&i| views[i].1 == ci).collect();
         let flow = (layout::FLOW_X, top);
         let id = layout::chat_section(ci);
@@ -588,9 +588,11 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
         let foot = section::footprint(&drawn.layout);
         let below = foot.y + foot.h - drawn.layout.y as f32;
         top = section::top_under(top + below) as f32;
+        main.folder = model.guests_folder(*root).map(str::to_string);
         d.scene.sections.push(Section {
             id,
             label: main.title.clone().into(),
+            folder: main.folder.clone().map(Into::into),
             count: None,
             rect: frame,
             tiled: Some(Tiled {
@@ -835,7 +837,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
 }
 
 fn closed(model: &Model, index: &IdMap<NodeId, usize>, chat: NodeId) -> bool {
-    (index.get(&chat)).is_some_and(|&i| model.nodes[i].content.off_canvas)
+    (index.get(&chat)).is_some_and(|&i| model.is_closed(&model.nodes[i]))
 }
 
 fn section_of(model: &Model, index: &IdMap<NodeId, usize>, chat: NodeId) -> NodeId {

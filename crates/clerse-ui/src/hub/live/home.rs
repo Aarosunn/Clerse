@@ -47,9 +47,12 @@ pub(super) fn pill(busy: Busy, now_ms: i64) -> (Dot, String) {
     }
 }
 
-pub fn agents_of(nodes: &[Node], accounts: &[Account]) -> Vec<Driver> {
+pub fn agents_of<'a>(
+    nodes: impl IntoIterator<Item = &'a Node>,
+    accounts: &[Account],
+) -> Vec<Driver> {
     let mut newest: Vec<(Driver, (i64, NodeId))> = vec![];
-    for n in nodes.iter().filter(|n| n.role == Role::Assistant) {
+    for n in nodes.into_iter().filter(|n| n.role == Role::Assistant) {
         let Some(a) = accounts.iter().find(|a| a.id == n.account_id) else {
             continue;
         };

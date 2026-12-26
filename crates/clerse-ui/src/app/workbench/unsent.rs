@@ -455,7 +455,9 @@ impl Workbench {
         if self.kept.waiting.is_empty() {
             return;
         }
+        let waiting = std::mem::take(&mut self.kept.waiting);
         let Some(m) = self.live_ref().map(|l| &l.model) else {
+            self.kept.waiting = waiting;
             return;
         };
         let open = m.current_project().map(Made::from);
@@ -463,8 +465,14 @@ impl Workbench {
             m.nodes_of == Some(p.id) && self.workspace == Some(p.id) && m.connected
         });
         let cards = m.views_read();
-        let (here, away) = (std::mem::take(&mut self.kept.waiting).into_iter()).partition(|u| {
-            read && (u.project.is_none() || u.project == open) && (cards || !u.on_card())
+        let stands = |u: &Unsent| {
+            let node = u.node.filter(|n| !u.on_card() && m.has(*n));
+            node.and_then(|n| m.made(n.id))
+                .is_some_and(|(folder, _)| u.project == Some(folder))
+        };
+        let (here, away) = waiting.into_iter().partition(|u| {
+            read && (u.project.is_none() || u.project == open || stands(u))
+                && (cards || !u.on_card())
         });
         self.kept.waiting = away;
         let here: Vec<Unsent> = here;
@@ -769,9 +777,9 @@ impl Workbench {
         for w in &self.scene.windows {
             if matches!(w.body, Body::Progress { .. })
                 && !self.kept.cards.contains_key(&w.id)
-                && let Some(project) = m.current_project()
                 && let Some(id) = crate::viewer::view_of_win(w.id)
                 && let Some(v) = m.views.iter().find(|v| v.id == id)
+                && let Some(project) = m.projects.iter().find(|p| p.id == v.project_id)
             {
                 self.kept.cards.insert(w.id, (project.into(), v.into()));
             }

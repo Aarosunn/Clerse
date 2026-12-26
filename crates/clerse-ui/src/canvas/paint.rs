@@ -587,6 +587,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .opacity(stage)
                     .child(
                         ui::section_frame(title_of(s, chat), t.state, (rect.w, rect.h))
+                            .folder(s.folder.clone())
                             .id(("section", s.id as u64))
                             .dim(!accent)
                             .plain(t.alone.is_some())
@@ -903,6 +904,7 @@ mod tests {
         let s = Section {
             id: 1,
             label: "Tile".into(),
+            folder: None,
             count: None,
             rect: rect(1000., 1000., 400., 300.),
             tiled: None,

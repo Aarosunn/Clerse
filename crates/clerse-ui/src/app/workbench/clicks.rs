@@ -920,7 +920,7 @@ impl Workbench {
             return;
         };
         self.with_live(window, cx, |l| {
-            let calls = l.model.answer_folder(driver, choice, l.now_ms());
+            let calls = (l.model).answer_folder(Some(win as NodeId), driver, choice, l.now_ms());
             l.send_all(calls);
         });
     }

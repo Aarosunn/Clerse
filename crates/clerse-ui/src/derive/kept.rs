@@ -202,9 +202,9 @@ pub(super) struct Found {
 }
 
 impl Found {
-    fn new(nodes: &[Node]) -> Self {
+    fn new(nodes: &[Node], is_closed: impl Fn(&Node) -> bool) -> Self {
         let mut open = thread_map(nodes);
-        let heads = nodes.iter().filter(|n| n.content.off_canvas);
+        let heads = nodes.iter().filter(|n| is_closed(n));
         let heads: HashSet<NodeId> = heads.map(|n| n.id).collect();
         let mut off: HashSet<NodeId> = HashSet::new();
         let (closed, list) = open.list.into_iter().partition(|t: &Thread| {
@@ -239,13 +239,14 @@ pub(super) struct Making<'a> {
 }
 
 impl Windows {
-    pub(super) fn threads(&self, nodes: &[Node]) -> Rc<Found> {
-        let shapes = || nodes.iter().map(Shape::of);
+    pub(super) fn threads(&self, model: &Model) -> Rc<Found> {
+        let nodes = &model.nodes[..];
+        let shapes = || (nodes.iter()).map(|n| Shape::of(n, model.is_closed(n)));
         let mut last = self.threads.borrow_mut();
         match &*last {
             Some((of, found)) if shapes().eq(of.iter().copied()) => found.clone(),
             _ => {
-                let found = Rc::new(Found::new(nodes));
+                let found = Rc::new(Found::new(nodes, |n| model.is_closed(n)));
                 *last = Some((shapes().collect(), found.clone()));
                 found
             }

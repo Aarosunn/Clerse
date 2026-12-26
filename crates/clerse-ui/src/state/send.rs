@@ -232,7 +232,7 @@ impl Model {
         };
         let stand = |node_id| vec![Call::TurnRestore { node_id }];
         let entry = Entry::new(label, stand(old), stand(new.id));
-        (self.undo).push_doing(Surface::Canvas(new.project_id), entry, &[]);
+        (self.undo).push_doing(self.surface_of(new), entry, &[]);
     }
 
     fn ask_again(&mut self, node_id: NodeId, prompt: Option<String>) -> Vec<Call> {
@@ -285,7 +285,10 @@ impl Model {
             self.status = "not connected".into();
             return vec![];
         }
-        let Some(project_id) = self.project.filter(|_| self.is_sent_message(id)) else {
+        let Some(project_id) = self
+            .folder_of(Some(id))
+            .filter(|_| self.is_sent_message(id))
+        else {
             return vec![];
         };
         let text = self
@@ -307,7 +310,7 @@ impl Model {
             vec![Call::NodeDelete { node_id }],
             vec![Call::NodeRestore { node_id }],
         );
-        (self.undo).push_doing(Surface::Canvas(head.project_id), entry, &[]);
+        (self.undo).push_doing(self.surface_of(head), entry, &[]);
     }
 
     pub fn new_root_chat(&mut self) -> Vec<Call> {
@@ -325,11 +328,11 @@ impl Model {
     }
 
     pub fn branch(&mut self) -> Vec<Call> {
-        let Some(project_id) = self.project else {
+        let sel = self.live_selected();
+        let Some(project_id) = self.folder_of(sel) else {
             self.status = "add a project first: ctrl-n".into();
             return vec![];
         };
-        let sel = self.live_selected();
         let draft = sel.and_then(|sel| {
             self.nodes.iter().find(|n| {
                 n.status == NodeStatus::Draft

@@ -37,6 +37,7 @@ pub struct SectionFrame {
 #[derive(PartialEq)]
 struct Shows {
     title: SharedString,
+    folder: Option<SharedString>,
     state: SectionState,
     size: (f32, f32),
     dim: bool,
@@ -51,6 +52,7 @@ pub fn section_frame(
     SectionFrame {
         shows: Shows {
             title: title.into(),
+            folder: None,
             state,
             size,
             dim: false,
@@ -64,6 +66,11 @@ pub fn section_frame(
 impl SectionFrame {
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    pub fn folder(mut self, name: Option<SharedString>) -> Self {
+        self.shows.folder = name;
         self
     }
 
@@ -88,6 +95,19 @@ pub(super) const DOT: f32 = 8.;
 pub(super) const DOT_GAP: f32 = 7.;
 const TAIL: f32 = 56.;
 pub const SECTION_NAME_KEEP: f32 = 160.;
+
+const FOLDER_NAME_MAX: f32 = 140.;
+
+pub(super) fn folder_name(name: &SharedString, ink: u32) -> gpui::Div {
+    text_w(TYPE_META, ink, gpui::FontWeight::NORMAL)
+        .debug_selector(|| "chats-folder".into())
+        .flex_none()
+        .max_w(u(FOLDER_NAME_MAX))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .child(name.clone())
+}
 
 pub(super) fn fit_title(
     title: &SharedString,
@@ -146,7 +166,11 @@ impl Shows {
         cx: &mut App,
     ) -> AnyElement {
         let (w, h) = self.size;
-        let (title, title_w) = fit_title(&self.title, w, self.dim, window, cx);
+        let folder_w = self.folder.as_ref().map_or(0., |name| {
+            let full = text_width(name, TYPE_META, gpui::FontWeight::NORMAL, window);
+            full.min(FOLDER_NAME_MAX) + DOT_GAP
+        });
+        let (title, title_w) = fit_title(&self.title, w - folder_w, self.dim, window, cx);
         let (title, title_w) = match field {
             Some((field, room)) => {
                 let weight = if self.dim {
@@ -161,7 +185,7 @@ impl Shows {
             }
             None => (title.into_any_element(), title_w),
         };
-        let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
+        let tab_w = TITLE_X + DOT + DOT_GAP + title_w + folder_w + TAIL;
         let line = if self.state == SectionState::Waiting {
             SECTION_LINE_WAITING
         } else {
@@ -235,7 +259,11 @@ impl Shows {
         .gap(u(DOT_GAP))
         .debug_selector(|| "section-title".into())
         .child(dot)
-        .child(title);
+        .child(title)
+        .children(
+            (self.folder.as_ref())
+                .map(|name| folder_name(name, if self.dim { CLAY_INK } else { TEXT_HINT })),
+        );
         (div().relative().w(u(w)).h(u(h)))
             .child(shape)
             .child(head)

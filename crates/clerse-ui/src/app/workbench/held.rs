@@ -238,7 +238,7 @@ impl Workbench {
         {
             if !text.trim().is_empty()
                 && let Source::Live(l) = &mut self.source
-                && let Some(project) = l.model.project
+                && let Some(project) = l.model.folder_of(Some(win as NodeId))
             {
                 let files = std::mem::take(&mut l.model.attachments);
                 let message = Message { text, files };
