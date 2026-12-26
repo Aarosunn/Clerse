@@ -11,7 +11,7 @@ mod formula;
 mod grow;
 mod keys;
 mod moves;
-mod retype;
+mod pieces;
 mod settle;
 mod toggle;
 mod words;
@@ -19,6 +19,7 @@ mod words;
 use change::Change;
 pub use keys::may_start;
 pub use moves::Go;
+use pieces::{Piece, TypedSince};
 
 const UNDO_STEPS: usize = 1000;
 
@@ -38,8 +39,7 @@ pub struct Editor {
     marked: Option<(State, String)>,
     typing_word: bool,
     after_marks: bool,
-    pasted: Vec<Node>,
-    open_roots: usize,
+    pieces: Option<TypedSince>,
 }
 
 impl Editor {
@@ -80,6 +80,7 @@ impl Editor {
         self.typing_word = false;
         self.after_marks = false;
         self.before_change = None;
+        self.pieces = None;
         change(self);
         self.anchor = None;
         self.remember(before);
@@ -127,6 +128,7 @@ impl Editor {
         self.before_change = None;
         self.typing_word = false;
         self.after_marks = false;
+        self.pieces = None;
     }
 
     pub fn mark(&mut self, text: &str) {

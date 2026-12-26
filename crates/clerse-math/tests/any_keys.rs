@@ -81,6 +81,7 @@ fn built(doc: &Doc) -> Vec<String> {
     out
 }
 
+const SIGNS: &str = "aabn122  ^__//()[]{}'`\".,*+-=!%≤\u{3000}~~~";
 const LEFT: [&str; 17] = [
     "", "", "", "y^2", "x_1", "/3", "(a)", "^{2}", "_{1}", "^(n+1)", " + ", "1/2", "sqrt(2) ", "b",
     "{", "}", "(y",
@@ -153,16 +154,20 @@ proptest! {
     fn a_word_in_a_bracket_changes_no_formula_before_it(
         parts in prop::collection::vec(prop::sample::select(LEFT.to_vec()), 1..6),
     ) {
-        let mut editor = Editor::typed("");
-        editor.type_text("x^2 - (c");
-        for part in &parts {
-            match *part {
-                "" => editor.go(Go::Right, false),
-                part => editor.type_text(part),
+        let left = |start: &str| {
+            let mut editor = Editor::typed("");
+            editor.type_text(start);
+            for part in &parts {
+                match *part {
+                    "" => editor.go(Go::Right, false),
+                    part => editor.type_text(part),
+                }
             }
-        }
-        editor.type_text(" ");
-        prop_assume!(editor.cursor().path.iter().all(|step| step.slot != Slot::Num));
+            editor.type_text(" ");
+            editor
+        };
+        let (mut editor, mut alone) = (left("x^2 - (c"), left("(c"));
+        let is_above_a_line = editor.cursor().path.iter().any(|step| step.slot == Slot::Num);
         let mut before = built(editor.doc());
         let path = editor.cursor().path.clone();
         for level in 1..path.len() {
@@ -174,9 +179,60 @@ proptest! {
             }
             before.extend(built(&doc));
         }
+        let formula = editor.text();
         editor.type_text("words ");
+        alone.type_text("words ");
+        let as_alone = format!("\\(x^2\\) - {}", alone.text());
+        if !parts.contains(&"") {
+            prop_assert_eq!(editor.text(), as_alone);
+            return Ok(());
+        }
+        let stays = editor.text().replacen("words ", "", 1) == formula;
+        if stays || editor.text() == as_alone {
+            return Ok(());
+        }
+        prop_assume!(!is_above_a_line);
         for node in built(editor.doc()) {
             prop_assert!(before.contains(&node), "{node} came of {before:?}");
+        }
+    }
+
+    #[test]
+    fn a_bracket_that_ends_as_text_is_what_was_typed(
+        signs in prop::collection::vec(prop::sample::select(SIGNS.chars().collect::<Vec<_>>()), 0..12),
+    ) {
+        let mut depth = 0;
+        let keys = signs.into_iter().filter(|c| {
+            depth += i32::from("([".contains(*c)) - i32::from(")]".contains(*c));
+            let is_open = depth >= 0;
+            depth = depth.max(0);
+            is_open
+        });
+        let keys: String = keys.collect();
+        let mut typed = vec!['('];
+        let [mut editor, mut alone, mut plain] = [(); 3].map(|()| Editor::typed(""));
+        editor.type_text("x^2 - (");
+        alone.type_char('(');
+        for c in keys.chars().chain(" some words ".chars()) {
+            if c != '~' {
+                editor.type_char(c);
+                alone.type_char(c);
+                typed.push(c);
+            } else if typed.len() > 1 {
+                editor.backspace();
+                alone.backspace();
+                typed.pop();
+            }
+        }
+        let typed: String = typed.into_iter().collect();
+        plain.type_text(&typed);
+        let may_stay = ["~", "^{", "_{"].iter().any(|sign| keys.contains(sign));
+        if !may_stay || editor.text().starts_with("\\(x^2\\) - (") {
+            let saved = [plain.text(), alone.text()].map(|text| format!("\\(x^2\\) - {text}"));
+            prop_assert!(saved.contains(&editor.text()), "{} is none of {saved:?}", editor.text());
+        }
+        if !plain.doc().has_math() {
+            prop_assert_eq!(plain.text(), typed);
         }
     }
 

@@ -1,7 +1,9 @@
 use crate::doc::read_all;
 use crate::latex::{parse_latex, raw_command};
 use crate::node::{DEEPEST, Fence, Node, Row, pair, segment, typed_sym, without_group};
+use unicode_segmentation::UnicodeSegmentation;
 
+pub const MATH_SIGNS: &str = "≤≥≠×÷−";
 const LONGEST_COMMAND: usize = 2000;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,11 +39,11 @@ pub fn to_typed(row: &[Node]) -> String {
     out
 }
 
-pub fn is_powered_fraction(node: &Node, next: Option<&Node>) -> bool {
+fn is_powered_fraction(node: &Node, next: Option<&Node>) -> bool {
     matches!((node, next), (Node::Frac(..), Some(Node::Script { .. })))
 }
 
-pub fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bool {
+fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bool {
     let Some(before) = before else { return false };
     let (last, first) = (out.chars().last(), piece.chars().next());
     match (before, node) {
@@ -96,7 +98,7 @@ fn in_brackets(row: &[Node], is_bare: bool) -> String {
     if is_bare { typed } else { format!("({typed})") }
 }
 
-pub fn is_bare_script(sign: char, row: &[Node]) -> bool {
+fn is_bare_script(sign: char, row: &[Node]) -> bool {
     let typed = to_typed(row);
     let body = typed.strip_prefix(['+', '-']).filter(|_| sign == '^');
     let body = body.unwrap_or(&typed);
@@ -106,7 +108,7 @@ pub fn is_bare_script(sign: char, row: &[Node]) -> bool {
     is_word || is_decimal || matches!(&*typed, "*" | "+" | "-")
 }
 
-pub fn is_bare_term(row: &[Node]) -> bool {
+fn is_bare_term(row: &[Node]) -> bool {
     let is_group = matches!(row, [Node::Fence(_)]);
     let is_part = |n: &Node| n.is_operand() && !matches!(n, Node::Frac(..));
     !row.is_empty() && !is_group && row.iter().all(is_part) && !to_typed(row).contains(' ')
@@ -143,16 +145,19 @@ struct Parser<'a> {
 }
 
 pub fn is_operator(c: char) -> bool {
-    matches!(
-        c,
-        '+' | '-' | '*' | '=' | '<' | '>' | '~' | '|' | ',' | ';' | ':'
-    )
+    "+-*=<>~|,;:".contains(c) || MATH_SIGNS.contains(c)
 }
 
 pub fn ends_term(c: char) -> bool {
-    let is_prose = matches!(c, '\u{a1}'..='\u{bf}' | '\u{2010}'..='\u{205e}' | '\u{3001}'..='\u{303f}')
-        || matches!(c, '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}');
-    ".,;:?\"$\\}&#@".contains(c) || is_prose && !c.is_alphanumeric()
+    match c.is_ascii() {
+        true => !c.is_ascii_alphanumeric() && !" !'()*+-/<=>[]^_`{|~".contains(c),
+        false => !is_letter(c) && !MATH_SIGNS.contains(c),
+    }
+}
+
+fn is_letter(c: char) -> bool {
+    let joins = || format!("a{c}").graphemes(true).count() == 1;
+    c.is_alphanumeric() || (!c.is_ascii() && joins())
 }
 
 impl Parser<'_> {
@@ -310,7 +315,7 @@ impl Parser<'_> {
             self.at += 1;
             return without_group(vec![node.clone()]);
         }
-        let run = self.run(self.at, |c| c.is_alphanumeric() || c == '.');
+        let run = self.run(self.at, |c| is_letter(c) || c == '.');
         let part = &self.els[self.at..self.at + run];
         self.at += run;
         out.extend(parse_typed(part, None).row);

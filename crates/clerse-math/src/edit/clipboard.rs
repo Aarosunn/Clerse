@@ -1,5 +1,5 @@
-use super::Editor;
-use crate::cursor::Cursor;
+use super::{Editor, Piece};
+use crate::cursor::{Cursor, Step};
 use crate::doc::{Cell, Doc};
 use crate::latex::{parse_latex, to_latex};
 use crate::node::{Class, Node};
@@ -28,40 +28,41 @@ impl Editor {
     }
 
     pub fn paste(&mut self, text: &str) {
+        let pieces = self.pieces.take();
         self.edit(|e| {
             e.delete_selection();
-            let at = e.now.cursor.at;
-            let is_top = e.now.cursor.path.is_empty();
-            let text = text.replace("\r\n", "\n");
-            if is_top && e.is_code(at) {
-                e.now.cursor.at += e.insert_literally(&text);
-                e.settle();
-                return;
-            }
-            let text = if is_top { text } else { on_one_line(&text) };
-            let mut pasted = Doc::load(&text);
-            if is_top {
-                e.now.doc.adopt(&mut pasted.cells);
-                let end = at + pasted.cells.len();
-                e.now.cursor.at = end;
-                e.now.doc.cells.splice(at..at, pasted.cells);
-                e.join_formulas(end);
-                e.join_formulas(at);
-            } else {
-                let row = if pasted.cells.iter().any(|c| c.math.is_some()) {
-                    let nodes = pasted.nodes(0..pasted.cells.len());
-                    parse_latex(&to_latex(&nodes)).unwrap_or(nodes)
-                } else {
-                    parse_typed(&els(&text), None).row
-                };
-                let path = e.now.cursor.path.clone();
-                let structures = row.iter().filter(|node| node.is_structure());
-                e.pasted.extend(structures.cloned());
-                e.now.cursor.at += row.len();
-                e.replace(&path, at..at, row);
-            }
-            e.settle();
+            e.pieces = pieces;
+            e.press(Piece::Paste(text.replace("\r\n", "\n")));
         });
+    }
+
+    pub(super) fn put_text(&mut self, text: &str) {
+        let Cursor { path, at } = self.now.cursor.clone();
+        if !path.is_empty() {
+            self.put_in_formula(&path, at, &on_one_line(text));
+        } else if self.is_code(at) {
+            self.now.cursor.at += self.insert_literally(text);
+        } else {
+            let mut pasted = Doc::load(text);
+            self.now.doc.adopt(&mut pasted.cells);
+            let end = at + pasted.cells.len();
+            self.now.cursor.at = end;
+            self.now.doc.cells.splice(at..at, pasted.cells);
+            self.join_formulas(end);
+            self.join_formulas(at);
+        }
+    }
+
+    fn put_in_formula(&mut self, path: &[Step], at: usize, text: &str) {
+        let pasted = Doc::load(text);
+        let row = if pasted.cells.iter().any(|c| c.math.is_some()) {
+            let nodes = pasted.nodes(0..pasted.cells.len());
+            parse_latex(&to_latex(&nodes)).unwrap_or(nodes)
+        } else {
+            parse_typed(&els(text), None).row
+        };
+        self.now.cursor.at += row.len();
+        self.replace(path, at..at, row);
     }
 
     fn join_formulas(&mut self, at: usize) {

@@ -234,9 +234,10 @@ fn a_bracket_around_powers_closes_beside_them() {
         ("E_1(X)", "\\(E_1(X)\\)"),
         ("x^2(see it) ok", "\\(x^2\\)(see it) ok"),
         ("x^2 - (y^2(see it)", "\\(x^2\\) - (\\(y^2\\)(see it)"),
-        ("e^(number of", "e^(number of"),
-        ("x^3_(see it", "\\(x^3\\)_(see it"),
-        ("x_1^(see it", "\\(x_1\\)^(see it"),
+        ("e^(number of ", "e^(number of "),
+        ("e^(number of items) ok", "e^(number of items) ok"),
+        ("x^3_(see it) ok", "\\(x^3\\)_(see it) ok"),
+        ("x_1^(see it) ok", "\\(x_1\\)^(see it) ok"),
         ("E_1[X]", "\\(E_1[X]\\)"),
         ("x_1[0]", "\\(x_1[0]\\)"),
     ]);
@@ -294,7 +295,7 @@ fn words_typed_ahead_of_other_signs_take_nothing_away() {
         editor.type_text("rea ");
         editor.text()
     };
-    assert_eq!(after("y^2 = (a/b", 2), "\\(y^2\\) = (area/b ");
+    assert_eq!(after("y^2 = (a/b", 2), "\\(y^2 = (\\frac{area}{b} \\)");
     assert_eq!(after("y^2 = ((a) + b", 3), "\\(y^2 = ((area ) + b\\)");
 }
 
@@ -312,21 +313,21 @@ fn a_closed_bracket_keeps_its_end_when_words_are_typed_in_it() {
             "y^2 = (x + 1)",
             1,
             " for all x",
-            "\\(y^2\\) = (x + 1 for all x!)",
+            "\\(y^2 = (x + 1 for all x!)\\)",
         ),
-        ("x^2 + (a)", 1, "rea ", "\\(x^2\\) + (area !)"),
-        ("y^2 = (a) + b", 3, "rea ", "\\(y^2\\) = (area !) + b"),
-        ("y^2 = [a]", 1, "rea ", "\\(y^2\\) = [area !]"),
-        ("y^2 = ([a])", 2, "rea ", "\\(y^2\\) = ([area !])"),
-        ("y^2 = ((a))", 2, "rea ", "\\(y^2\\) = ((area !))"),
-        ("y^2 = sqrt(a)", 1, "rea ", "\\(y^2\\) = sqrt(area !)"),
-        ("y^2 = sqrt((a))", 2, "rea ", "\\(y^2\\) = sqrt((area !))"),
+        ("x^2 + (a)", 1, "rea ", "\\(x^2 + (area !)\\)"),
+        ("y^2 = (a) + b", 3, "rea ", "\\(y^2 = (area !) + b\\)"),
+        ("y^2 = [a]", 1, "rea ", "\\(y^2 = [area !]\\)"),
+        ("y^2 = ([a])", 2, "rea ", "\\(y^2 = ([area !])\\)"),
+        ("y^2 = ((a))", 2, "rea ", "\\(y^2 = ((area !))\\)"),
+        ("y^2 = sqrt(a)", 1, "rea ", "\\(y^2 = \\sqrt{area !}\\)"),
+        ("y^2 = sqrt((a))", 2, "rea ", "\\(y^2 = \\sqrt{(area !)}\\)"),
         ("y^2 = e^sqrt(a", 0, "rea ", "\\(y^2\\) = e^sqrt(area !"),
         (
             "y^2 = sqrt(a)",
             1,
             " + e^sqrt(1) area ",
-            "\\(y^2\\) = sqrt(\\(a + e^{\\sqrt{1}}\\) area !)",
+            "\\(y^2 = \\sqrt{a + e^{\\sqrt{1}} area !}\\)",
         ),
         ("y^2 = (sqrt(a", 0, "rea ", "\\(y^2\\) = (sqrt(area !"),
         (
@@ -357,7 +358,7 @@ fn a_bracket_beside_the_words_keeps_its_end_too() {
         editor.go(Go::Left, false);
     }
     editor.type_text(" +");
-    assert_eq!(editor.text(), "\\(x^2\\) = (area + \\(y_1(b +)\\))");
+    assert_eq!(editor.text(), "\\(x^2 = (area + y_1(b +))\\)");
 }
 
 #[test]
@@ -366,7 +367,7 @@ fn a_root_one_has_left_is_whole() {
     editor.go(Go::End, false);
     editor.go(Go::Left, false);
     editor.type_text("rea ");
-    assert_eq!(editor.text(), "\\(y^2\\) = sqrt(area )");
+    assert_eq!(editor.text(), "\\(y^2 = \\sqrt{area }\\)");
 }
 
 #[test]
@@ -388,7 +389,7 @@ fn words_in_a_bracket_leave_the_formulas_before_them_alone() {
         ),
         (
             "x^2 - (c/3^{2}1/2(y is it",
-            "\\(x^2\\) - (c/\\(\\frac{3^21}{2}\\)(y is it",
+            "\\(x^2\\) - (\\(\\frac{c}{\\frac{3^21}{2}}\\)(y is it",
         ),
         (
             "x^2 - (c/3^{2}b^{2}(y is it",
@@ -474,6 +475,10 @@ fn words_below_a_line_make_it_text_with_or_without_a_bracket() {
             "\\(x^2 = y^2\\)/number of items",
         ),
         ("x^2 = (5/number of", "\\(x^2\\) = (5/number of"),
+        (
+            "x^2 = 1/3x_1(y words ",
+            "\\(x^2 = \\frac{1}{3x_1}\\)(y words ",
+        ),
         ("x^2 = (a+b)/number of", "\\(x^2 = (a+b)\\)/number of"),
         ("x^2 = 5/pi r", "\\(x^2 = \\frac{5}{\\pi}\\) r"),
         ("x^2 = dy/dx + 1", "\\(x^2 = \\frac{dy}{dx} + 1\\)"),

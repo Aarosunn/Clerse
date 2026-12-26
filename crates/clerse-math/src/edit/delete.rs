@@ -12,6 +12,7 @@ impl Editor {
             });
             return;
         }
+        let pieces = self.pieces.take();
         self.edit(|e| {
             if !e.delete_selection() {
                 e.delete_back();
@@ -21,6 +22,10 @@ impl Editor {
                 e.regrow_here();
             }
             e.settle();
+        });
+        self.pieces = pieces.and_then(|mut pieces| {
+            pieces.list.pop()?;
+            Some(pieces)
         });
     }
 
