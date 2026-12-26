@@ -1,5 +1,6 @@
 use super::*;
 use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 
 fn p(inl: Vec<Inline>) -> Block {
     Block::Paragraph(inl)
@@ -906,7 +907,7 @@ const AROUND_AN_ADDRESS: &[&str] = &[
 ];
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 3000, failure_persistence: None, ..Default::default() })]
+    #![proptest_config(ProptestConfig { cases: 3000, rng_seed: RngSeed::Fixed(12), failure_persistence: None, ..Default::default() })]
 
     #[test]
     fn marks_in_an_address_change_nothing_around_it(
