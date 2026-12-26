@@ -757,10 +757,9 @@ impl BtwSink<'_> {
     }
 }
 
-type Telling<'a> = InOrder<MutexGuard<'a, HashSet<AsideId>>>;
+type NoWipe<'a> = InOrder<MutexGuard<'a, HashSet<AsideId>>>;
 
-/// While this is held the chat of `a` cannot be wiped. If it is already, `a` loses its words.
-fn telling<'a>(app: &'a App, a: &mut Aside) -> Telling<'a> {
+fn forget_if_wiped<'a>(app: &'a App, a: &mut Aside) -> NoWipe<'a> {
     let wiped = app.store.wiped_asides();
     if wiped.contains(&a.id) {
         a.question.clear();
@@ -770,7 +769,7 @@ fn telling<'a>(app: &'a App, a: &mut Aside) -> Telling<'a> {
 }
 
 fn save_running(app: &App, a: &mut Aside) {
-    let _telling = telling(app, a);
+    let _no_wipe = forget_if_wiped(app, a);
     save(app, a);
 }
 
@@ -804,7 +803,7 @@ impl AsideSink for BtwSink<'_> {
     }
 
     fn on_text(&mut self, text: String) {
-        let wiped = telling(self.app, self.aside);
+        let wiped = forget_if_wiped(self.app, self.aside);
         if wiped.contains(&self.aside.id) {
             return;
         }
@@ -921,7 +920,7 @@ impl Run {
         if a.status == NodeStatus::Error {
             a.content.error = Some(error.unwrap_or_else(|| "side question failed".into()));
         }
-        let _telling = telling(&self.app, a);
+        let _no_wipe = forget_if_wiped(&self.app, a);
         if let Err(e) = self.app.store.save_aside(a) {
             eprintln!("clerse-daemon: could not save aside {}: {e}", a.id);
             a.status = NodeStatus::Error;
