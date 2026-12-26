@@ -298,15 +298,23 @@ mod tests {
             }
             all
         };
-        let indexes = |db: &Connection| -> Vec<String> {
-            let all = "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql NOT NULL
-                       ORDER BY name";
-            let mut stmt = db.prepare(all).unwrap();
+        let texts = |db: &Connection, sql: &str| -> Vec<String> {
+            let mut stmt = db.prepare(sql).unwrap();
             let all = stmt.query_map([], |r| r.get(0)).unwrap();
             all.map(Result::unwrap).collect()
         };
+        let tables = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
+        let old_tables = texts(&conn, tables);
+        let indexes = |db: &Connection| -> Vec<String> {
+            let of = |table: &String| {
+                let all = "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql NOT NULL";
+                texts(db, &format!("{all} AND tbl_name = '{table}' ORDER BY name"))
+            };
+            old_tables.iter().flat_map(of).collect()
+        };
         let before = (rows(&conn), indexes(&conn));
         assert_eq!(before.0.len(), 6);
+        assert!(before.1.len() > 3, "{:?}", before.1);
         drop(conn);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.put_aside(), None);
