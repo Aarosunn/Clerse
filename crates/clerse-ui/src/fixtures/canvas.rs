@@ -1,9 +1,9 @@
 use super::*;
 
 pub(super) fn canvas_1() -> Scene {
-    let mut main_items = main_items(closed_icons(), true);
+    let mut main_items = main_items(vec![att(None); 3], true);
     if let Some(Item::Assistant { attachments, .. }) = main_items.get_mut(5) {
-        *attachments = vec![att(WinKind::Diff, Some(7), true)];
+        *attachments = vec![att(Some(7))];
     }
 
     let main = Win {

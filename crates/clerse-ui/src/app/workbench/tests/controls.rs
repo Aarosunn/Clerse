@@ -388,7 +388,7 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
     click_on(cx, "tools-row-1");
     assert_eq!(views(cx), of("e2"));
 
-    let lit = |cx: &mut VisualTestContext| -> Vec<bool> {
+    let cards = |cx: &mut VisualTestContext| -> Vec<Option<WinId>> {
         wb.read_with(cx, |t, _| {
             let win = t.scene.windows.iter().find(|w| w.id == id).unwrap();
             let Body::Thread { items, .. } = &win.body else {
@@ -397,10 +397,10 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
             let Item::Assistant { attachments, .. } = &items[1] else {
                 panic!("the reply")
             };
-            attachments.iter().map(|a| a.active).collect()
+            attachments.iter().map(|a| a.opens).collect()
         })
     };
-    assert_eq!(lit(cx), [false; 4]);
+    assert_eq!(cards(cx), [None; 4]);
     let view = json!({
         "id": 1, "project_id": 1, "node_id": 2, "state": "open", "created_at": 1, "updated_at": 1,
         "item": {"kind": "file", "title": "b.rs", "node_id": 51, "tool_use_id": "r"},
@@ -412,7 +412,8 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
         Incoming::msg(ServerMsg::event(Event::ViewUpdated { view })),
     );
     settle(&wb, cx);
-    assert_eq!(lit(cx), [true, false, false, false]);
+    let card = Some(crate::viewer::view_win(1));
+    assert_eq!(cards(cx), [card, None, None, None]);
 
     click_on(cx, sel(format!("tool-{id}-4-3")));
     settle(&wb, cx);

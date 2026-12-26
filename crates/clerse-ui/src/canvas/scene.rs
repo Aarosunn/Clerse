@@ -717,9 +717,7 @@ pub use crate::markdown::{Block, Blocks};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attachment {
-    pub kind: WinKind,
     pub opens: Option<WinId>,
-    pub active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

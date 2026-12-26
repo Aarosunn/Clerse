@@ -20,8 +20,8 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
     let Item::Assistant { attachments, .. } = &it[3] else {
         panic!()
     };
-    let kinds: Vec<_> = attachments.iter().map(|a| a.kind).collect();
-    assert_eq!(kinds, [WinKind::Diff, WinKind::Terminal]);
+    let opens = |all: &[Attachment]| all.iter().map(|a| a.opens).collect::<Vec<_>>();
+    assert_eq!(opens(attachments), [None, None], "the edit and the command");
     let Item::Tool(edit) = &it[4] else { panic!() };
     assert_eq!(
         (
@@ -66,11 +66,7 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
     let Item::Assistant { attachments, .. } = &items(&d, 1)[3] else {
         panic!()
     };
-    assert_eq!(
-        (attachments[1].opens, attachments[1].active),
-        (Some(id), true)
-    );
-    assert_eq!(attachments[0].opens, None);
+    assert_eq!(opens(attachments), [None, Some(id)], "the command's card");
     let l = &d.scene.links[0];
     assert_eq!(
         (l.kind, l.from_win, l.from_item, l.from_attachment, l.to_win),

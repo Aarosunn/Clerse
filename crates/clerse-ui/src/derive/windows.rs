@@ -642,12 +642,8 @@ pub(super) fn reply_rows(ctx: &Ctx, n: &Node, plan: Option<&[PlanStep]>, left: &
     let drawn = with_coming(n);
     let pieces = reply_pieces(&drawn.content, instead);
     let mut attachments: Vec<Attachment> = (n.content.tools.iter())
-        .filter_map(|t| attach_kind(t.kind))
-        .map(|kind| Attachment {
-            kind,
-            opens: None,
-            active: false,
-        })
+        .filter(|t| attach_kind(t.kind).is_some())
+        .map(|_| Attachment { opens: None })
         .collect();
     let last = pieces.len() - 1;
     let untouched = ctx.untouched(n);

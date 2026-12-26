@@ -723,7 +723,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 for i in n.content.diff_of(tool) {
                     if let Some(a) = attachments.get_mut(slot(i)) {
                         a.opens = Some(id);
-                        a.active = true;
                     }
                 }
                 let slot = slot(tool);
