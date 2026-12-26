@@ -786,6 +786,21 @@ fn each_checkbox_is_found_in_its_source() {
     }
 }
 
+fn boxes_drawn(blocks: &[Block], out: &mut Vec<bool>) {
+    for b in blocks {
+        match b {
+            Block::List { items, .. } => {
+                for i in items {
+                    out.extend(i.task);
+                    boxes_drawn(&i.blocks, out);
+                }
+            }
+            Block::Quote(inner) => boxes_drawn(inner, out),
+            _ => {}
+        }
+    }
+}
+
 const ENTITIES: [(&str, &str); 4] = [
     ("&amp;", "&"),
     ("&uuml;", "ü"),
@@ -835,6 +850,18 @@ proptest! {
                 }
             }
         }
+    }
+
+    #[test]
+    fn each_drawn_checkbox_has_its_character_in_the_source(
+        source in written_pieces(&["- [ ] ", "1. [x] ", "\n  - [X] ", "\n> * [ ] ", "[\t] "]),
+    ) {
+        let mut drawn = vec![];
+        boxes_drawn(&parse(&source, false), &mut drawn);
+        let places = Places::read(&source);
+        let written = places.checkboxes().iter().map(|at| &source[*at..*at + 1]);
+        let written: Vec<_> = written.map(|mark| mark.eq_ignore_ascii_case("x")).collect();
+        prop_assert_eq!(drawn, written, "{:?}", source);
     }
 
     #[test]

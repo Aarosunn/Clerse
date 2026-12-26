@@ -451,9 +451,13 @@ struct Letter {
 }
 
 fn letters(cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
+    letters_in(NOTE, cx, letter)
+}
+
+fn letters_in(card: &'static str, cx: &mut VisualTestContext, letter: char) -> Vec<Letter> {
     use clerse_theme::tokens::{mono_font, ui_font};
     draw(cx);
-    let mut body = cx.debug_bounds(NOTE).expect("the note is drawn");
+    let mut body = cx.debug_bounds(card).expect("the card is drawn");
     let head = px(clerse_theme::tokens::VIEW_CARD_TAB_H);
     body.origin.y += head;
     body.size.height -= head;
@@ -818,4 +822,29 @@ fn a_double_click_on_a_checkbox_in_a_note_does_not_edit_it(cx: &mut TestAppConte
     assert_eq!(letters(cx, '[').len(), 0, "still rendered");
     assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
     assert_eq!(note_shows(&wb, cx), text, "ticked and unticked");
+}
+
+#[gpui::test]
+fn a_checkbox_in_a_chat_message_stays_a_picture(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[1].content.text = "- [ ] Quick\n- [x] more".into();
+        l.dirty = true;
+    });
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    advance_chats(cx, 1.);
+    let chat = wb.read_with(cx, |t, _| t.scene.windows[0].id);
+    let quick = letters_in(sel(format!("win-{chat}")), cx, 'Q');
+    let at = checkbox_beside(&quick[0]);
+    assert_eq!(pressable_at(cx, at), None);
+    click(cx, at);
+    draw(cx);
+    sent(&wb, cx);
+    let before = cx.scene();
+    click(cx, at);
+    draw(cx);
+    assert_eq!(sent(&wb, cx), vec![]);
+    assert_eq!(cx.scene(), before);
 }
