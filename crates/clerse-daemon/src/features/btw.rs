@@ -11,7 +11,7 @@ use crate::execution::history::{Replay, Retry};
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::attachments::{new_attachment, text_block};
+use crate::features::attachments::{input_of, new_attachment, text_block};
 use crate::features::{accounts, agent_tools, figures, folder, mode, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
@@ -51,7 +51,7 @@ fn of_the_figure(
     app: &App,
     project: ProjectId,
     view_id: ViewId,
-) -> Result<[AttachmentInput; 2], RpcError> {
+) -> Result<[NewAttachment; 2], RpcError> {
     let view = app.store.get_view(view_id).map_err(internal)?;
     let view = view
         .filter(|v| v.project_id == project)
@@ -59,11 +59,14 @@ fn of_the_figure(
     let (ViewKind::Figure, Some(text)) = (view.item.kind, view.item.text) else {
         return Err(bad_request(format!("view {view_id} is not a figure")));
     };
-    let note = |name: &str, data| AttachmentInput {
-        kind: AttachmentKind::Note,
-        name: name.into(),
-        media_type: None,
-        data,
+    let note = |name: &str, data| {
+        let input = AttachmentInput {
+            kind: AttachmentKind::Note,
+            name: name.into(),
+            media_type: None,
+            data,
+        };
+        new_attachment(input, Some(view_id))
     };
     Ok([
         note("The figure", text),
@@ -103,7 +106,7 @@ pub(crate) fn ask(
         .transpose()?;
     let mut ask_prompt = match &figure {
         Some(notes) => {
-            let [figure, how] = notes.each_ref().map(text_block);
+            let [figure, how] = notes.each_ref().map(|n| text_block(&n.input));
             format!("{FRAMING}\n\n{figure}\n\n{how}\n\n{prompt}")
         }
         None => format!("{FRAMING}\n\n{prompt}"),
@@ -141,7 +144,7 @@ pub(crate) fn ask(
             Some(node.id),
             under,
             &prompt,
-            view_id,
+            view_id.zip(figure.as_ref().map(<[_; 2]>::as_slice)),
         )
         .map_err(internal)?;
     running.insert(aside.id, cancel.clone());
@@ -282,9 +285,9 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         NodeStatus::Done => app.store.aside_session(id).map_err(internal)?,
         _ => None,
     };
-    let figure = figure_notes(app, &a)?;
     let user = match session {
         Some(sid) => {
+            let figure = asked_with(app, &a)?;
             let (title, about) = (
                 crate::features::describe::auto_branch_title(&a.question),
                 crate::features::describe::auto_branch_description(&a.question),
@@ -309,6 +312,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 cost_usd: Some(0.0),
                 session_cost_usd: Some(0.0),
                 session_epoch: fork_epoch,
+                attachments: vec![],
                 ..a.content.clone()
             };
             let (user, reply) = (app.store)
@@ -329,7 +333,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
                 chain[fork].id,
                 a.question.clone(),
                 options,
-                figure,
+                figure_now(app, &a)?,
                 branch,
             )?
             .user_node
@@ -343,13 +347,25 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-fn figure_notes(app: &App, a: &Aside) -> Result<Vec<NewAttachment>, RpcError> {
+fn asked_with(app: &App, a: &Aside) -> Result<Vec<NewAttachment>, RpcError> {
+    let ids = a.content.attachments.iter().map(|told| told.id);
+    let told = ids.map(|id| app.store.get_attachment(id).map_err(internal));
+    let told = told.filter_map(Result::transpose);
+    told.map(|told| {
+        told.map(|told| {
+            let view = told.attachment.view_id;
+            new_attachment(input_of(told), view)
+        })
+    })
+    .collect()
+}
+
+fn figure_now(app: &App, a: &Aside) -> Result<Vec<NewAttachment>, RpcError> {
     let notes = match a.view_id.map(|v| of_the_figure(app, a.project_id, v)) {
         Some(Err(e)) if matches!(e.code, ErrorCode::NotFound | ErrorCode::BadRequest) => None,
         notes => notes.transpose()?,
     };
-    let notes = notes.into_iter().flatten();
-    Ok(notes.map(|n| new_attachment(n, None)).collect())
+    Ok(notes.into_iter().flatten().collect())
 }
 
 pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
@@ -879,7 +895,10 @@ impl Run {
                 self.finish(EndReason::CliError, Some(why.into()));
                 return;
             };
-            self.aside.content = Default::default();
+            self.aside.content = NodeContent {
+                attachments: std::mem::take(&mut self.aside.content.attachments),
+                ..Default::default()
+            };
             self.cost_base = Some(0.0);
             self.attempt(Origin::New, told.text).await;
         }
@@ -936,6 +955,9 @@ impl Run {
             a.content.end = Some(EndReason::NotSaved);
             a.content.error = Some(self.app.store.why_unsaved(&e));
             save(&self.app, a);
+        }
+        if let Ok(kept) = self.app.store.get_aside(a.id) {
+            a.view_id = kept.and_then(|kept| kept.view_id);
         }
         self.app.store.to_disk().notify_one();
         self.app
@@ -1024,12 +1046,48 @@ mod tests {
         let gone = run.aside.id;
         app.store.purge_deleted(i64::MAX).unwrap();
         let next = app.store.insert_aside(p, None, None, "and now?").unwrap();
-        assert_eq!(next.id, gone, "SQLite gives the id again");
-        let mut run = run_of(&app, next);
-        say(&mut run, "this");
+        assert_ne!(next.id, gone, "a purged id is not given again");
+        let next_id = next.id;
+        let mut next = run_of(&app, next);
+        say(&mut next, "this");
+        next.finish(EndReason::Completed, None);
+        say(&mut run, "the answer");
         run.finish(EndReason::Completed, None);
-        let kept = app.store.get_aside(gone).unwrap().unwrap();
+        let kept = app.store.get_aside(next_id).unwrap().unwrap();
         assert_eq!((&*kept.question, &*kept.content.text), ("and now?", "this"));
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_side_question_names_no_figure_that_was_purged_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let item = r#"{"kind": "figure", "title": "f", "text": "a"}"#;
+        let card = app.store.insert_view(
+            p,
+            None,
+            None,
+            clerse_protocol::ViewState::Open,
+            serde_json::from_str(item).unwrap(),
+        );
+        let card = card.unwrap().id;
+        for purged in [false, true] {
+            let about = Some((card, &[][..]));
+            let aside = (app.store).insert_aside_as(None, p, None, None, "why?", about);
+            let mut run = run_of(&app, aside.unwrap());
+            if purged {
+                app.store.soft_delete_view(card).unwrap();
+                app.store.purge_deleted(i64::MAX).unwrap();
+            }
+            let mut events = app.events.subscribe();
+            run.finish(EndReason::Completed, None);
+            let (_, told) = events.try_recv().unwrap();
+            let Event::AsideUpdated { aside } = &*told else {
+                panic!("{told:?}")
+            };
+            assert_eq!(aside.view_id, (!purged).then_some(card));
+        }
     }
 
     #[tokio::test]
