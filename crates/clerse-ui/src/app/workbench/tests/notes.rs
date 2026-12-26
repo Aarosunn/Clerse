@@ -1,5 +1,7 @@
+use super::unsent::{app, chat, finds, left, opens};
 use super::*;
-use clerse_protocol::{ViewItem, ViewKind};
+use crate::state::unsent::Unsent;
+use clerse_protocol::{NodeStatus, ViewItem, ViewKind, ViewState};
 
 pub(super) fn note_item(text: &str) -> ViewItem {
     ViewItem {
@@ -414,6 +416,132 @@ fn words_typed_before_another_windows_text_is_shown_keep_that_text_too(cx: &mut 
         saved_text(&calls)[0].0.as_deref(),
         Some("ours more"),
         "{calls:?}"
+    );
+}
+
+fn linked_note(id: i64, text: &str) -> clerse_protocol::View {
+    clerse_protocol::View {
+        linked_id: Some(1),
+        ..a_view(id, note_item(text))
+    }
+}
+
+fn other_text_goes_out(node_id: Option<NodeId>, linked_id: Option<NodeId>) -> Call {
+    Call::ViewCreate {
+        project_id: 1,
+        node_id,
+        linked_id,
+        state: ViewState::Open,
+        item: ViewItem {
+            title: "theirs".into(),
+            ..note_item("theirs")
+        },
+    }
+}
+
+fn our_text_goes_out() -> Call {
+    Call::ViewUpdate {
+        view_id: 3,
+        state: None,
+        item: Some(ViewItem {
+            title: "ours".into(),
+            ..note_item("ours")
+        }),
+        linked_id: None,
+        unlink: false,
+        place: None,
+        tile: false,
+    }
+}
+
+fn two_windows_wrote(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    list_views(&wb, cx, vec![linked_note(3, "")]);
+    wb.update(cx, |t, cx| {
+        t.note_saves.edit(3, "ours".into(), 0);
+        t.flush_note_saves(cx);
+    });
+    assert_eq!(sent(&wb, cx), [our_text_goes_out()]);
+    let view = linked_note(3, "theirs");
+    let theirs = ServerMsg::event(Event::ViewUpdated { view });
+    incoming(&wb, cx, Incoming::msg(theirs));
+    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+    (wb, cx)
+}
+
+fn next_app(
+    cx: &mut TestAppContext,
+    nodes: Vec<clerse_protocol::Node>,
+    all: Vec<Unsent>,
+    views: Vec<clerse_protocol::View>,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, all);
+    assert_eq!(sent(&wb, cx), [], "the cards are not read yet");
+    list_views(&wb, cx, views);
+    draw(cx);
+    (wb, cx)
+}
+
+#[gpui::test]
+fn another_windows_text_gets_its_own_note_from_the_next_app(cx: &mut TestAppContext) {
+    let (wb, cx) = two_windows_wrote(cx);
+    incoming(&wb, cx, Incoming::Closed("it ended".into()));
+    let all = left(&wb, cx);
+
+    let on_disk = || vec![linked_note(3, "theirs")];
+    let other = other_text_goes_out(Some(2), Some(1));
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, on_disk());
+    assert_eq!(sent(&wb, cx), [our_text_goes_out(), other.clone()]);
+    let all = left(&wb, cx);
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, on_disk());
+    assert_eq!(sent(&wb, cx), [our_text_goes_out(), other.clone()]);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let made = json!(linked_note(4, "theirs"));
+            l.model.on_response(&other, Ok(made));
+            let saved = json!(linked_note(3, "ours"));
+            l.model.on_response(&our_text_goes_out(), Ok(saved));
+        });
+    });
+    assert_eq!(left(&wb, cx), []);
+}
+
+#[gpui::test]
+fn another_windows_text_is_kept_though_ours_is_saved(cx: &mut TestAppContext) {
+    let (wb, cx) = two_windows_wrote(cx);
+    let saved = || linked_note(3, "ours");
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ViewUpdated { view: saved() })),
+    );
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 1, "{all:?}");
+    opens(&wb, cx, 2);
+    assert_eq!(left(&wb, cx), all, "another workspace is open");
+
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all.clone(), vec![saved()]);
+    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+
+    let there = vec![saved(), linked_note(4, "theirs")];
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
+    assert_eq!(sent(&wb, cx), [], "only the answer was lost");
+    assert_eq!(left(&wb, cx), []);
+}
+
+#[gpui::test]
+fn another_windows_text_gets_its_note_though_its_chat_is_gone(cx: &mut TestAppContext) {
+    let (wb, cx) = two_windows_wrote(cx);
+    let all = left(&wb, cx);
+
+    let mut another_chat = said(1, None, Role::User, "made after a purge");
+    another_chat.created_at = 7;
+    let on_disk = linked_note(3, "theirs");
+    let (wb, cx) = next_app(cx, vec![another_chat], all, vec![on_disk]);
+    assert_eq!(
+        sent(&wb, cx),
+        [our_text_goes_out(), other_text_goes_out(None, None)]
     );
 }
 

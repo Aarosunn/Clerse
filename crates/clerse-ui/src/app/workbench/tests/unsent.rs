@@ -32,7 +32,7 @@ pub(super) fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Un
     serde_json::from_value(json!(all)).unwrap()
 }
 
-fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
+pub(super) fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
     wb.update(cx, |t, cx| t.unsent_found(all, cx));
     draw(cx);
     draw(cx);
@@ -845,7 +845,7 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx).len(), 1);
 }
 
-fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
+pub(super) fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
     let mut there = said(9, None, Role::User, "elsewhere");
     there.project_id = 2;
     let nodes = if project_id == 2 { vec![there] } else { vec![] };
