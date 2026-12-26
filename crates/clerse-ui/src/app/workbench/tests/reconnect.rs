@@ -38,7 +38,11 @@ fn nodes(text: &str) -> Vec<Node> {
     ]
 }
 
-fn back(wb: &Entity<Workbench>, cx: &mut VisualTestContext, waiting: &[PermissionRequest]) {
+pub(super) fn back(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    waiting: &[PermissionRequest],
+) {
     back_with(wb, cx, 0, waiting);
 }
 

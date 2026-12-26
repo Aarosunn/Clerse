@@ -192,6 +192,7 @@ mod tests {
             path: path.into(),
             old_text: old.map(str::to_owned),
             new_text: new.into(),
+            rest: Default::default(),
         }
     }
 

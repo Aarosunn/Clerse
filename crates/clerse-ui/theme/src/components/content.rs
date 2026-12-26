@@ -671,6 +671,8 @@ pub fn tool_row_warned(
                             text: s(rest),
                             size,
                             ink: color(rest_c),
+                            lit: 0..0,
+                            lit_ink: color(rest_c),
                         })
                     } else {
                         target.truncate().child(s(rest))

@@ -266,6 +266,72 @@ fn c_copies_the_request_as_asked() {
 }
 
 #[test]
+fn a_copied_command_still_runs_as_it_was_asked() {
+    for (asked, copied) in [
+        ("all:\n\tmake -C x", None),
+        ("cat <<-EOF\n\ta\n\tEOF", None),
+        ("echo \u{26a0}\u{fe0f} \u{1f469}\u{200d}\u{1f4bb}", None),
+        ("echo a\u{3000}b\u{a0}c", None),
+        (
+            "a\r\n\tb\u{200f}\u{2066}\u{200b}c",
+            Some("a\u{fffd}\n\tb\u{fffd}\u{fffd}\u{fffd}c"),
+        ),
+    ] {
+        let l = Live {
+            pending: vec![req("r", 1, 2, "Bash", json!({ "command": asked }))],
+            ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+        };
+        let mut st = opened(&l);
+        let copied = Action::Copy(copied.unwrap_or(asked).to_owned());
+        assert_eq!(key(&mut st, &l, "c"), Some(copied), "{asked:?}");
+    }
+}
+
+#[test]
+fn c_copies_what_the_card_shows_in_place_of_hidden_characters() {
+    let raw = "a\rb\u{202e}c\u{1b}[2Kd";
+    let shown = "a\u{fffd}b\u{fffd}c\u{fffd}[2Kd".to_owned();
+    let patch = |path: &str| clerse_protocol::FilePatch {
+        path: path.into(),
+        change: clerse_protocol::FileChange::Deleted,
+        hunks: vec![],
+    };
+    let mut files = req("r", 1, 2, "Edit", json!({}));
+    files.files = vec![patch(raw), patch("/x")];
+    let mut of_codex = req("r", 1, 2, "use\u{202e}", json!({"a": "b\u{202e}"}));
+    of_codex.driver = Driver::Codex;
+    let ask = |tool, input| req("r", 1, 2, tool, input);
+    for (ask, want) in [
+        (ask("Bash", json!({"command": raw})), shown.clone()),
+        (
+            ask("Bash", json!({"command": format!("{raw}\nls")})),
+            format!("{shown}\nls"),
+        ),
+        (ask("WebFetch", json!({"url": raw})), shown.clone()),
+        (ask("WebSearch", json!({"query": raw})), shown.clone()),
+        (ask("Edit", json!({"file_path": raw})), shown.clone()),
+        (files, format!("{shown}\n/x")),
+        (
+            ask("AskUserQuestion", json!({"questions": [{"question": raw}]})),
+            shown,
+        ),
+        (
+            ask("mcp__a__b", json!({"a": "b\u{202e}"})),
+            "{\n  \"a\": \"b\u{fffd}\"\n}".into(),
+        ),
+        (of_codex, "use\u{fffd}\n{\n  \"a\": \"b\u{fffd}\"\n}".into()),
+    ] {
+        let said = format!("{ask:?}");
+        let l = Live {
+            pending: vec![ask],
+            ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
+        };
+        let mut st = opened(&l);
+        assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy(want)), "{said}");
+    }
+}
+
+#[test]
 fn enter_opens_the_requests_thread() {
     let l = asks();
     let mut st = opened(&l);

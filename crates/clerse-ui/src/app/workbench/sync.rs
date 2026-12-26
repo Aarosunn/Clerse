@@ -673,7 +673,7 @@ impl Workbench {
             let stood =
                 (v.win.side.key().filter(|_| !self.windows.contains_key(&id))).is_some_and(|k| {
                     (self.windows.values()).any(|e| e.read(cx).win.side.key() == Some(k))
-                });
+                }) || (self.carrying.as_ref()).is_some_and(|c| c.lands_loose(id));
             let tab_row =
                 (v.win.side.key()).map_or_default(|k| self.side_rows.entry(k).or_default().clone());
             let entity = self

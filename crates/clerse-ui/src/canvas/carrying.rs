@@ -697,7 +697,8 @@ impl Workbench {
                 if opacity > 0. {
                     mark = Some((on.box_at(now), opacity));
                 }
-                if on.running(now) || waits {
+                let rests = on.landed(now) && self.waits_for_note();
+                if (on.running(now) && !rests) || waits {
                     window.request_animation_frame();
                 }
             }
@@ -714,6 +715,7 @@ impl Workbench {
     fn hand_frame(&mut self, shown: &Shown, now: f64, cx: &mut Context<Self>) -> Option<InHand> {
         let cam = self.drawn_camera();
         let p = cam.world(self.carrying.as_ref()?.pointer);
+        let waits_for_note = self.waits_for_note();
         let c = self.carrying.as_mut()?;
         c.carried.as_ref()?;
         let mut home = standing(&self.scene, c.chat, c.real());
@@ -756,7 +758,7 @@ impl Workbench {
         {
             on.lands_at(*r);
         }
-        if on.landed(now) && (on.free_landed() || !shown.moving) {
+        if on.landed(now) && !waits_for_note && (on.free_landed() || !shown.moving) {
             self.drop_carry(cx);
             return None;
         }
@@ -831,12 +833,27 @@ impl Workbench {
         })
     }
 
+    fn waits_for_note(&self) -> bool {
+        let to_free = |a: &Arriving| matches!(a.to, Goes::Free(_));
+        self.arriving.as_ref().is_some_and(to_free)
+            && (self.carrying.as_ref())
+                .is_some_and(|c| c.pulled.is_some() && c.small.is_some() && c.landing_kept())
+    }
+
     pub(crate) fn place_arrived(&mut self) {
+        let (now, waits_for_note) = (self.now_ms(), self.waits_for_note());
         let Source::Live(l) = &mut self.source else {
             return;
         };
         let refused = l.model.take_refused();
-        if (self.arriving.as_ref()).is_some_and(|a| a.asked.iter().any(|c| refused.contains(c))) {
+        let refused =
+            (self.arriving.as_ref()).is_some_and(|a| a.asked.iter().any(|c| refused.contains(c)));
+        if (refused || !l.model.connected)
+            && let Some(c) = self.carrying.as_mut().filter(|_| waits_for_note)
+        {
+            c.go_home(now);
+        }
+        if refused {
             self.arriving = None;
         }
         let Some(a) = &self.arriving else {
@@ -906,7 +923,7 @@ impl Workbench {
             }
             (Goes::Free(_), _) => {}
         }
-        if let Some(c) = &mut self.carrying
+        if let Some(c) = (self.carrying.as_mut()).filter(|c| c.landing_kept())
             && let Some(Pull::Reply { .. } | Pull::Branch { .. }) =
                 c.pulled.as_ref().map(|p| &p.what)
         {
@@ -933,6 +950,11 @@ impl Carrying {
         let (layout, _) = self.last_asked.as_ref()?.1.as_ref()?;
         let w = views_window::of_card(layout, v)?;
         (!matches!(target, Target::Symbol(_))).then_some((chat, w.id))
+    }
+
+    pub(crate) fn lands_loose(&self, id: WinId) -> bool {
+        matches!(self.held, Held::Card(v) if viewer::view_win(v) == id)
+            && self.carried.as_ref().is_some_and(Carry::free_landed)
     }
 
     fn landing_kept(&self) -> bool {

@@ -5,13 +5,14 @@
 use super::connection::{AskNumber, Message, Said};
 use super::diff::{asked_patches, file_patches};
 use super::wire::{
-    AgentRequest, Chunk, Diff, Field, FieldKind, FormAsk, Kind, NO, PermissionAsk, PromptReply,
-    RpcError, SIGNED_OUT, Settings, Shown, StopReason, ToolChange, ToolContent, Update, YES,
+    AgentRequest, Chunk, Diff, Field, FieldKind, FormAsk, Kind, Location, NO, PermissionAsk,
+    PromptReply, RpcError, SIGNED_OUT, Settings, Shown, StopReason, ToolChange, ToolContent,
+    Update, YES, with_place,
 };
 use crate::drivers::claude::{kept_and_whole, truncate};
 use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_OUTPUT_BYTES};
 use clerse_protocol::{FileChange, FilePatch};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,10 +67,12 @@ struct Tool {
     kind: Kind,
     text: String,
     diffs: Vec<Diff>,
-    paths: Vec<String>,
+    locations: Vec<Location>,
     input: Value,
     output: Value,
     meta: Value,
+    rest: Map<String, Value>,
+    rest_of_content: Map<String, Value>,
     started: bool,
     sent: Option<usize>,
     unread: bool,
@@ -160,10 +163,10 @@ impl Translator {
             Update::Thought(chunk) => self.thought(chunk, out),
             Update::ToolCall(change) => {
                 self.ended.retain(|id| *id != change.id);
-                self.tool(change, out);
+                self.tool(*change, out);
             }
             Update::ToolChanged(change) if self.ended.contains(&change.id) => {}
-            Update::ToolChanged(change) => self.tool(change, out),
+            Update::ToolChanged(change) => self.tool(*change, out),
             Update::Plan(steps) => out.push_back(Event::Plan(steps)),
         }
     }
@@ -246,7 +249,8 @@ impl Translator {
 
     fn tool(&mut self, change: ToolChange, out: &mut VecDeque<Event>) {
         let at = self.open_tool(&change.id, out);
-        let status = change.status.unwrap_or(Status::Pending);
+        let status = change.status().and_then(Result::ok);
+        let status = status.unwrap_or(Status::Pending);
         let tool = &mut self.open[at];
         let id = tool.id.clone();
         let about = |ask: &WaitingAsk| ask.tool_id.as_ref() == Some(&id);
@@ -291,6 +295,7 @@ impl Translator {
             AgentRequest::Permission(a) => {
                 let at = self.open_tool(&a.tool_call.id, out);
                 let allow = a.allow_name().map(str::to_owned);
+                let unknown = a.unknown();
                 let PermissionAsk {
                     tool_call, meta, ..
                 } = *a;
@@ -309,18 +314,21 @@ impl Translator {
                     "title": tool.title,
                     "text": tool.text,
                     "input": tool.input,
-                    "paths": tool.paths,
+                    "paths": tool.paths().collect::<Vec<_>>(),
                     "allow": allow,
+                    "output": tool.output,
                     "tool_meta": tool.meta,
+                    "tool_unknown": tool.unknown(),
                     "meta": meta,
+                    "unknown": unknown,
                 });
                 (Some(tool.id.clone()), what, details)
             }
             AgentRequest::Form(form) => {
                 let about = |id: &String| self.open.iter().any(|t| t.started && t.id == *id);
                 let tool_id = form.tool_call_id.clone().filter(about);
-                let meta = form.meta.clone();
-                (tool_id, form_ask(form), meta)
+                let beside = form.beside();
+                (tool_id, form_ask(*form, beside.clone()), beside)
             }
             AgentRequest::Unsupported { .. } => return,
         };
@@ -394,6 +402,12 @@ impl Translator {
 impl Tool {
     fn apply(&mut self, change: ToolChange) {
         self.unread |= !change.readable();
+        match change.status() {
+            Some(Err(status)) => self.rest.insert("status".into(), status.clone()),
+            Some(Ok(_)) => self.rest.remove("status"),
+            None => None,
+        };
+        self.rest.extend(with_place("", &change.rest));
         if let Shown::Is(title) = change.title {
             self.title = title;
         }
@@ -401,7 +415,7 @@ impl Tool {
             self.kind = kind;
         }
         if let Shown::Is(locations) = change.locations {
-            self.paths = locations.into_iter().map(|l| l.path).collect();
+            self.locations = locations;
         }
         for (now, new) in [
             (&mut self.input, change.raw_input),
@@ -415,10 +429,18 @@ impl Tool {
         if let Shown::Is(content) = change.content {
             let mut texts = Vec::new();
             let mut diffs = Vec::new();
-            for part in content {
+            self.rest_of_content = Map::new();
+            for (n, part) in (1..).zip(content) {
+                let place = format!("content {n}: ");
                 match part {
-                    ToolContent::Text(text) => texts.push(text),
-                    ToolContent::Diff(diff) => diffs.push(diff),
+                    ToolContent::Text { text, rest } => {
+                        texts.push(text);
+                        self.rest_of_content.extend(with_place(&place, &rest));
+                    }
+                    ToolContent::Diff(diff) => {
+                        self.rest_of_content.extend(with_place(&place, &diff.rest));
+                        diffs.push(diff);
+                    }
                     ToolContent::Unknown => {}
                 }
             }
@@ -429,6 +451,24 @@ impl Tool {
                 self.diffs = diffs;
             }
         }
+    }
+
+    fn unknown(&self) -> Map<String, Value> {
+        let repeats_input = |name: &str, value: &Value| name == "args" && *value == self.input;
+        let mut unknown = self.rest.clone();
+        unknown.retain(|name, value| !repeats_input(name, value));
+        if let Kind::Unknown(kind) = &self.kind {
+            unknown.insert("kind".into(), json!(kind));
+        }
+        for (n, location) in (1..).zip(&self.locations) {
+            unknown.extend(with_place(&format!("location {n}: "), &location.rest));
+        }
+        unknown.extend(self.rest_of_content.clone());
+        unknown
+    }
+
+    fn paths(&self) -> impl Iterator<Item = &String> {
+        self.locations.iter().map(|l| &l.path)
     }
 
     fn has_input(&self) -> bool {
@@ -443,7 +483,7 @@ impl Tool {
             id: self.id.clone(),
             kind: self.tool_kind(),
             name: self.name(),
-            input: self.shown_input(),
+            input: self.input_of_row(),
         }));
     }
 
@@ -486,30 +526,29 @@ impl Tool {
     }
 
     fn changed_files(&self) -> Vec<FilePatch> {
-        let change = match self.kind {
+        let change = match &self.kind {
             _ if !self.diffs.is_empty() => return file_patches(&self.diffs),
             Kind::Delete => FileChange::Deleted,
             Kind::Edit | Kind::Move => FileChange::Unknown,
             _ => return Vec::new(),
         };
-        let paths = self.paths.iter();
         let file = |path: &String| FilePatch {
             path: path.clone(),
             change,
             hunks: Vec::new(),
         };
-        paths.map(file).collect()
+        self.paths().map(file).collect()
     }
 
     fn tool_kind(&self) -> ToolKind {
-        match self.kind {
+        match &self.kind {
             Kind::Read => ToolKind::Read,
             Kind::Edit | Kind::Delete | Kind::Move => ToolKind::Edit,
             Kind::Search => ToolKind::Search,
             Kind::Execute => ToolKind::Command,
             Kind::Fetch => ToolKind::Web,
-            Kind::Other if !self.diffs.is_empty() => ToolKind::Edit,
-            Kind::Think | Kind::SwitchMode | Kind::Other => ToolKind::Other,
+            Kind::Other | Kind::Unknown(_) if !self.diffs.is_empty() => ToolKind::Edit,
+            Kind::Think | Kind::SwitchMode | Kind::Other | Kind::Unknown(_) => ToolKind::Other,
         }
     }
 
@@ -526,9 +565,8 @@ impl Tool {
             .filter(|text| !text.is_empty())
     }
 
-    fn command(&self) -> &str {
+    fn command(&self) -> Option<&str> {
         self.input_text(&["command", "CommandLine", "command_line", "cmd"])
-            .unwrap_or(&self.title)
     }
 
     fn cwd(&self) -> Option<&str> {
@@ -542,60 +580,75 @@ impl Tool {
             other => [("input".to_owned(), other.clone())].into_iter().collect(),
         };
         let paths: Vec<&String> = match self.diffs.is_empty() {
-            true => self.paths.iter().collect(),
+            true => self.paths().collect(),
             false => self.diffs.iter().map(|d| &d.path).collect(),
         };
-        let file = || match paths.first() {
-            Some(path) => path.as_str(),
-            None => (self.input_text(&["file_path", "path", "AbsolutePath", "TargetFile"]))
-                .unwrap_or(&self.title),
+        let file = || {
+            let names = ["file_path", "path", "Path", "AbsolutePath", "TargetFile"];
+            let first = paths.first().map(|path| path.as_str());
+            first.or_else(|| self.input_text(&names))
         };
-        let mut set = |name: &str, value: Value| input.insert(name.to_owned(), value);
-        match self.tool_kind() {
-            ToolKind::Command => {
-                set("command", json!(self.command()));
-            }
-            ToolKind::Edit => {
-                set("file_path", json!(file()));
-                set("files", json!(paths));
-            }
-            ToolKind::Read => {
-                set("file_path", json!(file()));
-            }
+        let known = match self.tool_kind() {
+            ToolKind::Command => Some(("command", self.command())),
+            ToolKind::Edit | ToolKind::Read => Some(("file_path", file())),
             ToolKind::Search => {
-                let pattern = self.input_text(&["pattern", "query", "Query", "Pattern"]);
-                set("pattern", json!(pattern.unwrap_or(&self.title)));
+                let names = ["pattern", "query", "Query", "Pattern"];
+                Some(("pattern", self.input_text(&names)))
             }
-            ToolKind::Web => {
-                if let Some(url) = self.input_text(&["url", "Url"]) {
-                    set("url", json!(url));
-                } else {
-                    let query = self.input_text(&["query", "Query"]);
-                    set("query", json!(query.unwrap_or(&self.title)));
-                }
-            }
-            _ => {}
+            ToolKind::Web => match self.input_text(&["url", "Url"]) {
+                Some(url) => Some(("url", Some(url))),
+                None => Some(("query", self.input_text(&["query", "Query"]))),
+            },
+            _ => None,
+        };
+        if let Some((name, Some(text))) = known {
+            input.insert(name.to_owned(), json!(text));
+        }
+        if self.tool_kind() == ToolKind::Edit {
+            input.insert("files".to_owned(), json!(paths));
         }
         Value::Object(input)
     }
 
-    fn asked_about(&self) -> (AskKind, [String; 2], [Value; 2], Vec<String>) {
+    fn input_of_row(&self) -> Value {
+        let mut input = self.shown_input();
+        let named = |name: &str| input[name].as_str().is_some_and(|text| !text.is_empty());
+        let name = match self.tool_kind() {
+            ToolKind::Command => "command",
+            ToolKind::Edit | ToolKind::Read => "file_path",
+            ToolKind::Search => "pattern",
+            ToolKind::Web if !named("url") => "query",
+            _ => return input,
+        };
+        if !named(name) {
+            input[name] = json!(self.title);
+        }
+        input
+    }
+
+    fn asked_about(&self) -> (AskKind, [String; 2], [Value; 3], Vec<String>) {
         let (what, _) = self.asked();
         let words = [self.title.clone(), self.text.clone()];
-        let values = [self.input.clone(), self.meta.clone()];
-        (what, words, values, self.paths.clone())
+        let mut unknown = self.unknown();
+        unknown.remove("status");
+        let unknown = Value::Object(unknown);
+        let values = [self.input.clone(), self.meta.clone(), unknown];
+        (what, words, values, self.paths().cloned().collect())
     }
 
     fn asked(&self) -> (AskKind, bool) {
         let named = !self.title.trim().is_empty();
         if self.kind == Kind::Execute {
             let command = self.command();
-            let whole = !command.trim().is_empty();
+            let whole = match command {
+                Some(command) => !command.trim().is_empty(),
+                None => named,
+            };
             let kind = AskKind::Command {
                 input: false,
-                command: Some(command.to_owned()),
+                command: command.map(str::to_owned),
                 cwd: self.cwd().map(str::to_owned),
-                reason: (named && self.title != command).then(|| self.title.clone()),
+                reason: (named && Some(&self.title[..]) != command).then(|| self.title.clone()),
                 network: None,
                 permissions: Value::Null,
             };
@@ -624,15 +677,15 @@ impl Tool {
     }
 }
 
-fn form_ask(form: FormAsk) -> AskKind {
-    let fields = match form.fields {
+fn form_ask(form: FormAsk, beside: Value) -> AskKind {
+    let fields = match form.schema.fields {
         Shown::Is(fields) if !fields.is_empty() => fields,
         _ => {
             return AskKind::Server {
                 server: String::new(),
                 message: form.message,
                 url: None,
-                meta: form.meta,
+                meta: beside,
             };
         }
     };

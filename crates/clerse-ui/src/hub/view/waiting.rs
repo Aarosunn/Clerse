@@ -91,7 +91,7 @@ impl Kept {
 
 pub struct Laid {
     code: Vec<Vec<Vec<Tok>>>,
-    details: Vec<Vec<Tok>>,
+    details: usize,
     reason: usize,
 }
 
@@ -99,19 +99,15 @@ impl Laid {
     pub fn new(o: &WaitOpen, sheet_w: f32, window: &Window) -> Laid {
         let number = if o.code.numbered { CODE_NUMBER_W } else { 0. };
         let (code, open) = (code_w(sheet_w) - number, sheet_w - 2. - 40.);
-        let detail = |d: &String| {
-            let tok = Tok {
-                text: d.clone(),
-                tone: Tone::Dim,
-            };
-            break_line(&[tok], open, window)
-        };
+        let rows = |s: &String, font, size| prose_rows(s, font, size, open, window);
         Laid {
             code: (o.code.lines.iter())
                 .map(|l| break_line(l, code, window))
                 .collect(),
-            details: o.details.iter().flat_map(detail).collect(),
-            reason: (o.reason.as_ref()).map_or(0, |r| reason_rows(r, open, window)),
+            details: (o.details.iter())
+                .map(|d| rows(d, mono_font(), TYPE_MONO_CODE))
+                .sum(),
+            reason: (o.reason.as_ref()).map_or(0, |r| rows(r, ui_font(), TYPE_WAIT_REASON)),
         }
     }
 
@@ -178,17 +174,17 @@ fn split(line: &[Tok], starts: &[usize]) -> Vec<Vec<Tok>> {
     rows
 }
 
-fn reason_rows(reason: &str, w: f32, window: &Window) -> usize {
+fn prose_rows(prose: &str, font: SharedString, size: f32, w: f32, window: &Window) -> usize {
     let run = TextRun {
-        len: reason.len(),
-        font: gpui::font(ui_font()),
-        color: color(WAIT_REASON),
+        len: prose.len(),
+        font: gpui::font(font),
+        color: color(TEXT),
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    let (size, w) = (drawn_px(TYPE_WAIT_REASON, window), drawn_px(w, window));
-    let lines = (window.text_system()).shape_text(sh(reason), size, &[run], Some(w), None);
+    let (size, w) = (drawn_px(size, window), drawn_px(w, window));
+    let lines = (window.text_system()).shape_text(sh(prose), size, &[run], Some(w), None);
     lines.map_or(1, |lines| {
         lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum()
     })
@@ -213,7 +209,7 @@ pub fn open_h(o: &WaitOpen, laid: &Laid, first: bool) -> f32 {
         n => n as f32 * WAIT_CODE_LINE + 16.,
     };
     let reply = o.reply.as_ref().map_or(0., |_| 16. + 38. + 8. + 14.);
-    let details = match laid.details.len() {
+    let details = match laid.details {
         0 => 0.,
         n => 16. + n as f32 * WAIT_CODE_LINE,
     };
@@ -565,7 +561,8 @@ fn open_body(o: &WaitOpen, laid: &Laid, sheet_w: f32, ui_: &WaitUi, tx: &Tx) -> 
                     .line_height(u(WAIT_CODE_LINE))
                     .flex()
                     .flex_col()
-                    .children(laid.details.iter().map(|r| code_line(r)))
+                    .whitespace_normal()
+                    .children(o.details.iter().map(|d| div().child(sh(d))))
             }))
             .child(
                 // taffy 0.9.0 drops the gaps of a row that holds an auto margin

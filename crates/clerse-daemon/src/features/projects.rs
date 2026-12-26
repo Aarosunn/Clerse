@@ -25,6 +25,9 @@ pub(crate) fn update_project(
     if changed {
         app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
     }
+    if p.state == ItemState::Archived {
+        super::chat::end_put_away(app);
+    }
     Ok(p)
 }
 
@@ -126,6 +129,9 @@ pub(crate) fn update_projects(
         if *changed {
             app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
         }
+    }
+    if done.iter().any(|(p, _)| p.state == ItemState::Archived) {
+        super::chat::end_put_away(app);
     }
     Ok(done.into_iter().map(|(p, _)| p).collect())
 }

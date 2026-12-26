@@ -97,6 +97,9 @@ pub(super) struct Look {
 pub(crate) struct Known {
     files: Arc<Mutex<HashMap<(PathBuf, Kind), OneRead>>>,
     late: crate::in_time::Late,
+    slow: Arc<Mutex<HashSet<(PathBuf, Driver)>>>,
+    #[cfg(test)]
+    pub(super) reads_slowly: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -185,6 +188,9 @@ impl Look {
 }
 
 pub(super) fn now(known: &Known, folder: &Path, driver: Driver) -> Look {
+    if (known.slow()).contains(&(folder.to_owned(), driver)) {
+        return look(known, folder, driver);
+    }
     known.look_in_time(folder, move |known, stop, folder| {
         now_with(known, &Steps::new(stop), folder, driver)
     })
@@ -198,9 +204,23 @@ fn now_with(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look
 }
 
 pub(super) fn look(known: &Known, folder: &Path, driver: Driver) -> Look {
-    known.look_in_time(folder, move |known, stop, folder| {
+    let look = known.look_in_time(folder, move |known, stop, folder| {
         look_now(known, &Steps::new(stop), folder, driver)
-    })
+    });
+    #[cfg(test)]
+    let look = match known
+        .reads_slowly
+        .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        true => Look::late(),
+        false => look,
+    };
+    let key = (folder.to_owned(), driver);
+    match are_late(&look.prints) {
+        true => known.slow().insert(key),
+        false => known.slow().remove(&key),
+    };
+    look
 }
 
 fn look_now(known: &Known, steps: &Steps, folder: &Path, driver: Driver) -> Look {
@@ -524,6 +544,23 @@ impl Known {
         tx
     }
 
+    #[cfg(test)]
+    pub(super) fn change_without_a_new_time(&self, path: &Path, kind: Kind, to: &str) {
+        let meta = || std::fs::metadata(path).unwrap();
+        let (mut kept, _) = read(path, &meta(), kind);
+        let before = Stamp::of(&meta());
+        std::fs::write(path, to).unwrap();
+        kept.stamp = Stamp::of(&meta());
+        let same = (kept.stamp.place, kept.stamp.size) == (before.place, before.size);
+        assert!(same, "only the bytes may change");
+        let key = (path.to_owned(), kind);
+        self.files.lock().unwrap().insert(key, kept);
+    }
+
+    fn slow(&self) -> std::sync::MutexGuard<'_, HashSet<(PathBuf, Driver)>> {
+        (self.slow.lock()).unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn look_in_time(
         &self,
         folder: &Path,
@@ -534,7 +571,7 @@ impl Known {
         found.unwrap_or_else(Look::late)
     }
 
-    fn read(&self, path: &Path, meta: &Metadata, kind: Kind, left: u64, with_text: bool) -> Got {
+    fn read(&self, path: &Path, meta: &Metadata, kind: Kind, left: u64, anew: bool) -> Got {
         let key = (path.to_owned(), kind);
         let now = SystemTime::now();
         let all = || {
@@ -542,9 +579,10 @@ impl Known {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        if let Some(known) = all().get(&key)
+        if !anew
+            && let Some(known) = all().get(&key)
             && known.stamp == Stamp::of(meta)
-            && !(known.fits(left) && (known.is_cut || with_text))
+            && !(known.is_cut && known.fits(left))
         {
             return (known.clone(), vec![]);
         }
@@ -2113,6 +2151,9 @@ mod tests {
             eprintln!("500 skills of 6 KB, {what}: {:?}", start.elapsed());
             std::thread::sleep(Duration::from_secs(if what == "new" { 3 } else { 0 }));
         }
+        let start = std::time::Instant::now();
+        look_now(&known, &steps(), &d, Driver::Claude);
+        eprintln!("500 skills of 6 KB, read anew: {:?}", start.elapsed());
     }
 
     /// 20 links, not the 40 there can be: when a file is renamed meanwhile, the kernel begins anew, goes on

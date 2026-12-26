@@ -214,6 +214,24 @@ async fn a_missed_aside_is_rerun_once(resumed: &str) {
     assert_eq!(list.as_array().unwrap().len(), 1);
 }
 
+fn stdin_is_full(pid: u32) -> bool {
+    use std::os::{fd::AsRawFd, unix::fs::OpenOptionsExt};
+    let pipe = std::fs::File::options()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(format!("/proc/{pid}/fd/0"))
+        .unwrap();
+    let mut room = libc::pollfd {
+        fd: pipe.as_raw_fd(),
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: one `pollfd` that lives through the call.
+    let ready = unsafe { libc::poll(&raw mut room, 1, 0) };
+    assert!(ready >= 0, "{}", std::io::Error::last_os_error());
+    ready == 0
+}
+
 #[tokio::test]
 async fn aside_cancel_works_while_the_process_does_not_read_its_stdin() {
     let env = Env::with_aside("allow", "aside_A", "FAKE_CLAUDE_NO_READ=1").await;
@@ -224,7 +242,12 @@ async fn aside_cancel_works_while_the_process_does_not_read_its_stdin() {
         .call("aside.ask", json!({"node_id": root, "prompt": big}))
         .await;
     let id = a["id"].as_i64().unwrap();
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    until("the pipe to the CLI is full", || {
+        fake_pids(&env)
+            .first()
+            .is_some_and(|pid| stdin_is_full(*pid))
+    })
+    .await;
     c.call("aside.cancel", json!({"aside_id": id})).await;
     let done = tokio::time::timeout(std::time::Duration::from_secs(10), c.aside_done(id))
         .await

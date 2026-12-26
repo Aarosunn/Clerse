@@ -855,6 +855,22 @@ fn a_refused_held_message_goes_back_to_its_own_chat(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_held_message_is_recalled_in_its_own_chat_only(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    second_chat(&wb, cx);
+    cx.simulate_input("held in A");
+    cx.simulate_keystrokes("enter");
+    super::unsent::select(&wb, cx, 11);
+    turn_ends(&wb, cx, done());
+    assert_eq!(turns(&wb, cx).len(), 1);
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(&wb, cx), "", "nothing was sent in B");
+    super::unsent::select(&wb, cx, 2);
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(&wb, cx), "held in A");
+}
+
+#[gpui::test]
 fn a_refused_message_of_another_workspace_waits_for_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_keystrokes("enter");

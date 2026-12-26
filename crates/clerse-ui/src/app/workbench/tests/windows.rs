@@ -64,6 +64,72 @@ fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_long_workspace_name_leaves_the_crumb_a_chat_name(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1300.), px(820.)));
+    let long = "a folder name for a repository ".repeat(3);
+    let view = cx.update(|w, _| w.viewport_size());
+    let c = crate::canvas::fit::canvas_rect(view.width.into(), view.height.into());
+    for (workspace, title) in [
+        (long.as_str(), "Fix the login redirect of the settings page"),
+        (long.as_str(), "Fix it"),
+        ("w", long.as_str()),
+    ] {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.projects[0].name = workspace.into();
+            let mut node = node(1, None, Role::User);
+            node.content.title = Some(title.into());
+            l.model.apply(Event::NodeUpdated { node });
+            l.dirty = true;
+        });
+        draw(cx);
+        let [ws, thread, name] = ["crumb-workspace", "crumb-thread", "crumb-title"]
+            .map(|s| cx.debug_bounds(s).unwrap_or_else(|| panic!("no {s}")));
+        let (left, right) = (px(c.x + c.w / 2. - 250.), px(c.x + c.w / 2. + 250.));
+        assert!(
+            ws.left() >= left && thread.right() <= right,
+            "{ws:?} {thread:?}"
+        );
+        let least = if title == "Fix it" { 30. } else { 150. };
+        assert!(name.size.width >= px(least), "{title}: {name:?}");
+    }
+}
+
+#[gpui::test]
+fn the_list_of_many_chats_stays_in_the_window_and_shows_its_row(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(896.), px(561.)));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for id in 0..30 {
+            let node = node(10 + id, None, Role::User);
+            l.model.apply(Event::NodeCreated { node });
+        }
+        l.model.select(Some(39));
+        l.dirty = true;
+    });
+    draw(cx);
+    click_on(cx, "crumb-thread");
+    let panel = cx.debug_bounds("chat-switcher").unwrap();
+    let view = cx.update(|w, _| w.viewport_size());
+    assert!(panel.bottom() <= view.height, "{panel:?} in {view:?}");
+    assert_eq!(wb.read_with(cx, |t, _| t.switcher), Some(30));
+    let last = cx.debug_bounds("switcher-row-30").unwrap();
+    assert!(
+        panel.contains(&last.origin) && last.bottom() <= panel.bottom(),
+        "the current chat {last:?} in {panel:?}"
+    );
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    let first = cx.debug_bounds("switcher-row-0-on").unwrap();
+    assert!(
+        panel.contains(&first.origin) && first.bottom() <= panel.bottom(),
+        "the keys' row {first:?} in {panel:?}"
+    );
+}
+
+#[gpui::test]
 fn the_crumb_owns_its_clicks_over_a_window_under_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     wb.update(cx, |t, _| {

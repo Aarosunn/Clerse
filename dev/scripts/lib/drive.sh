@@ -27,6 +27,19 @@ capture() {
   mv "$drive_dir/shot.png" "$out"
 }
 
+film() {
+  drive_film=$(realpath -m "${1:?film <out.png> [X Y W H]}")
+  mkdir -p "$(dirname "$drive_film")" && rm -f "$drive_film" "$drive_dir"/film.* || return
+  swaymsg -q exec "python3 $drive_lib/film.py $drive_dir/film.png $drive_dir/film.stop ${*:2} >$drive_dir/film.log 2>&1 && touch $drive_dir/film.done" || return
+  sleep 0.3
+}
+
+film_end() {
+  touch "$drive_dir/film.stop"
+  drive_wait "$drive_dir/film.done" 300 && mv "$drive_dir/film.png" "$drive_film" || { echo "drive: the film did not end" >&2; cat "$drive_dir/film.log" >&2; return 1; }
+  cat "$drive_dir/film.log"
+}
+
 keys() {
   local words w prev='' pause_ms=0 all="$*"
   read -ra words <<<"$all"
@@ -149,6 +162,8 @@ pointer_run() {
       move | hover | down | up | glide | click | dblclick | drag | wheel) "pointer_${words[0]}" "${words[@]:1}" ;;
       sleep) sleep "${words[1]-}" ;;
       keys) keys "${words[@]:1}" ;;
+      film) film "${words[@]:1}" ;;
+      cut) film_end ;;
       shot) [ -n "${words[1]-}" ] && capture "${words[1]}" ;;
       *) echo "drive: unknown step" >&2; false ;;
     esac || { echo "drive: step failed: ${words[*]}" >&2; return 1; }

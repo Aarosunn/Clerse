@@ -1693,6 +1693,29 @@ fn the_open_row_draws_every_detail(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_detail_breaks_between_words_and_a_word_too_long_for_a_row_in_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_waiting(cx);
+    let (_, w) = open_row(&wb, cx);
+    let holds = ((w - 42.) / (TYPE_MONO_CODE * 0.6)).floor() as usize;
+    let rows = |cx: &mut gpui::VisualTestContext, details: Vec<String>| {
+        wb.update(cx, |t, cx| {
+            let m = &mut t.live_mut().unwrap().model;
+            let ask = m.permissions.iter_mut().find(|r| r.request_id == "r1");
+            ask.unwrap().details = details;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let drawn = cx.debug_bounds("wait-details").expect("details drawn");
+        (f32::from(drawn.size.height) / clerse_theme::tokens::WAIT_CODE_LINE).round()
+    };
+    let of_always = rows(cx, vec![]);
+    let words = vec!["w".repeat(holds * 6 / 10); 5].join(" ");
+    assert_eq!(rows(cx, vec![words]) - of_always, 5.);
+    let word = "w".repeat(holds * 5 / 2);
+    assert_eq!(rows(cx, vec![word]) - of_always, 3.);
+}
+
+#[gpui::test]
 fn a_long_always_is_cut_and_its_tooltip_has_the_whole(cx: &mut TestAppContext) {
     let (wb, cx) = open_waiting(cx);
     let tool = format!("mcp__{}__search", "a_long_server".repeat(8));

@@ -1,4 +1,5 @@
 use crate::App;
+use crate::drivers::process::AbortOnDrop;
 use crate::execution::reply;
 use clerse_protocol::{ChangedFiles, NodeId, ToolCall, ToolKind};
 use std::collections::{BTreeSet, HashMap};
@@ -65,7 +66,7 @@ impl Drop for Entry {
 pub(crate) struct Watch {
     entry: Entry,
     since: SystemTime,
-    start: JoinHandle<Option<Snapshot>>,
+    start: AbortOnDrop<Option<Snapshot>>,
 }
 
 pub(crate) type Found = JoinHandle<Option<ChangedFiles>>;
@@ -75,7 +76,7 @@ impl Watch {
         let root = cwd.ancestors().find(|d| d.join(".git").exists())?;
         let since = SystemTime::now();
         let entry = Entry::join(app, root.to_path_buf());
-        let start = tokio::spawn(snapshot(entry.root.clone(), vec![]));
+        let start = AbortOnDrop(tokio::spawn(snapshot(entry.root.clone(), vec![])));
         Some(Watch {
             entry,
             since,
@@ -87,13 +88,13 @@ impl Watch {
         let Watch {
             entry,
             since,
-            start,
+            mut start,
         } = self;
         let root = entry.root.clone();
         let shared = entry.shared.load(Ordering::Relaxed);
         drop(entry);
         tokio::spawn(async move {
-            let before = start.await.ok().flatten();
+            let before = (&mut start.0).await.ok().flatten();
             let also = before.iter().flat_map(|b| b.keys().cloned()).collect();
             let after = snapshot(root, also).await?;
             let paths = changed(before.as_ref(), &after, since, &edited);
@@ -246,6 +247,49 @@ mod tests {
             found.is_empty(),
             "the start saw it so: it was written before"
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    fn git_status_in(root: &Path) -> Option<PathBuf> {
+        let runs = |process: &PathBuf| {
+            let line = std::fs::read(process.join("cmdline")).unwrap_or_default();
+            let args: Vec<&[u8]> = line.split(|b| *b == 0).collect();
+            args.contains(&b"status".as_slice()) && args.contains(&root.as_os_str().as_bytes())
+        };
+        let all = std::fs::read_dir("/proc").unwrap().flatten();
+        all.map(|e| e.path()).find(runs)
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn while_the_clock_stands(what: &str, is: impl Fn() -> bool) {
+        let since = std::time::Instant::now();
+        while !is() {
+            assert!(since.elapsed() < Duration::from_secs(10), "{what}");
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(start_paused = true)]
+    async fn a_look_nobody_needs_ends_its_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        let index = root.join(".git/index");
+        let run = |program: &str, args: &[&str], path: &Path| {
+            let mut run = std::process::Command::new(program);
+            assert!(run.args(args).arg(path).status().unwrap().success());
+        };
+        run("git", &["init", "-q"], &root);
+        run("mkfifo", &[], &index);
+        let app = App::for_test(crate::data::store::Store::open(&dir.path().join("m.db")).unwrap());
+
+        let watch = Watch::begin(&app, &root).unwrap();
+        while_the_clock_stands("git waits for its index", || git_status_in(&root).is_some()).await;
+        drop(watch);
+        while_the_clock_stands("git ended with the reply", || {
+            git_status_in(&root).is_none()
+        })
+        .await;
     }
 
     #[test]

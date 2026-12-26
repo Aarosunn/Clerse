@@ -106,6 +106,54 @@ fn the_wheel_over_the_list_moves_it_and_not_what_is_behind(cx: &mut TestAppConte
     }
 }
 
+fn whole_w(label: &str) -> Pixels {
+    px(label.chars().count() as f32 * 12.5 * 0.6)
+}
+
+#[gpui::test]
+fn a_name_that_fits_the_widest_list_is_shown_whole(cx: &mut TestAppContext) {
+    let (wb, cx) = lists("@", 1., cx);
+    cx.simulate_input("x");
+    let name = "crates/a-folder-with-a-long-name/src/x_file_with_a_long_name.rs";
+    answered(&wb, cx, "x", json!({ "files": [name] }));
+    advance_chats(cx, 1.);
+    let label = cx.debug_bounds("suggest-label-0").unwrap();
+    assert!(
+        label.size.width >= whole_w(name) - px(0.5),
+        "{:?} of {:?}",
+        label.size.width,
+        whole_w(name)
+    );
+}
+
+#[gpui::test]
+fn a_long_description_leaves_a_command_its_name(cx: &mut TestAppContext) {
+    let (wb, cx) = lists("", 1., cx);
+    let ask = Call::ChatCommands {
+        node_id: 1,
+        account_id: Some(1),
+    };
+    let about = "what it does, said at length ".repeat(8);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let commands = json!([{"name": "verify", "description": about}]);
+            l.model.on_response(&ask, Ok(commands));
+            l.dirty = true;
+        });
+    });
+    draw(cx);
+    cx.simulate_input("/verify");
+    advance_chats(cx, 1.);
+    let [row, label, note] = ["suggest-row-0", "suggest-label-0", "suggest-note-0"]
+        .map(|s| cx.debug_bounds(s).unwrap_or_else(|| panic!("no {s}")));
+    assert!(
+        label.size.width >= whole_w("/verify") - px(0.5),
+        "{label:?}"
+    );
+    assert!(note.left() >= label.right(), "{note:?} beside {label:?}");
+    assert!(note.right() <= row.right(), "{note:?} in {row:?}");
+}
+
 #[gpui::test]
 fn the_lists_bar_stands_outside_the_box_and_drags_it(cx: &mut TestAppContext) {
     for typed in ["/", "@"] {
