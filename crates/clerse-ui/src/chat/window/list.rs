@@ -315,8 +315,8 @@ impl ThreadWindow {
         let plan = matches!(&self.win.body, Body::Thread { items, .. }
             if items.iter().any(|i| i.plan_card().is_some()));
         Pads {
-            left: c.left,
-            right: c.right,
+            left: c.side,
+            right: c.side,
             top: LIST_BAND + if plan { PLAN_FLOAT_ROOM } else { 14. },
             bottom: 30.,
             gap,

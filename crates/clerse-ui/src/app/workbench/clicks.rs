@@ -380,12 +380,6 @@ impl Workbench {
         self.scroll_to(w, i, cx);
     }
 
-    pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
-        if let Some((wid, i)) = self.cursor {
-            self.toggle_attachment_at(wid, i, None, cx);
-        }
-    }
-
     pub(crate) fn pin_file(&mut self, cx: &mut Context<Self>) {
         let Some((wid, i)) = self.cursor else { return };
         if !self.on_canvas() {
@@ -437,21 +431,15 @@ impl Workbench {
         .detach();
     }
 
-    pub(crate) fn toggle_attachment_at(
-        &mut self,
-        wid: WinId,
-        i: usize,
-        icon: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.on_canvas() {
+    pub fn toggle_attachment(&mut self, cx: &mut Context<Self>) {
+        let Some((wid, i)) = self.cursor.filter(|_| self.on_canvas()) else {
             return;
-        }
+        };
         if let Source::Live(l) = &mut self.source {
             let Some(node) = l.node_of_item.get(&(wid, i)).copied() else {
                 return;
             };
-            return self.toggle_message_views(node, icon, cx);
+            return self.toggle_message_views(node, cx);
         }
         let Some(w) = self.scene.windows.iter().find(|w| w.id == wid) else {
             return;
@@ -462,12 +450,7 @@ impl Workbench {
         let Some(Item::Assistant { attachments, .. }) = items.get(i) else {
             return;
         };
-        let targets: Vec<WinId> = attachments
-            .iter()
-            .enumerate()
-            .filter(|&(k, _)| icon.is_none_or(|icon| icon == k))
-            .filter_map(|(_, a)| a.opens)
-            .collect();
+        let targets: Vec<WinId> = attachments.iter().filter_map(|a| a.opens).collect();
         if targets.is_empty() {
             return;
         }
@@ -579,7 +562,6 @@ impl Workbench {
         };
         match hit {
             RowHit::Press => self.click_window(id, Some(i), cx),
-            RowHit::Attachment(k) => self.toggle_attachment_at(id, i, Some(k), cx),
             RowHit::Answer(k) => self.click_answer(id, i, k, window, cx),
             RowHit::Copy | RowHit::ReplyCopy => self.copy_message(id, i, cx),
             RowHit::Edit => self.start_msg_edit(id, i, window, cx),

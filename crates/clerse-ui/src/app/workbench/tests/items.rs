@@ -59,7 +59,7 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
+fn a_row_of_the_tools_list_opens_only_its_own_view(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     for (id, path) in [("t0", "a.rs"), ("t1", "b.rs")] {
         tool_ran(&wb, cx, id, "Read", json!({"file_path": path}));
@@ -71,10 +71,8 @@ fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
         at.map(|(k, _)| *k).min_by_key(|k| k.1).unwrap()
     });
     sent(&wb, cx);
-    click_on(
-        cx,
-        Box::leak(format!("attach-{win}-{reply}-1").into_boxed_str()),
-    );
+    click_on(cx, sel(format!("tools-{win}-{}", reply + 1)));
+    click_on(cx, "tools-row-1");
     let calls = sent(&wb, cx);
     assert!(
         matches!(&calls[..], [Call::ViewCreate { item, .. }] if item.tool_use_id.as_deref() == Some("t1")),
@@ -1034,4 +1032,76 @@ fn the_text_of_a_narrow_chat_has_the_same_room_on_both_sides(cx: &mut TestAppCon
     let text = drawn(cx, "reply-1-0".into()).expect("the reply");
     let (left, right) = (text.left() - chat.left(), chat.right() - text.right());
     assert!((left - right).abs() < px(1.), "{left} left, {right} right");
+}
+
+fn rows_open_what_their_calls_made(full: bool, cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(2400.), px(1300.)));
+    let made = |of: NodeId| {
+        let input = json!({"file_path": "/w/a.rs", "old_string": "a", "new_string": "b"});
+        json!([
+            {"id": format!("b{of}"), "name": "Bash", "kind": "command", "input": {"command": "ls"}, "result": "a.rs"},
+            {"id": format!("e{of}"), "name": "Edit", "kind": "edit", "input": input, "result": "ok"},
+            {"id": format!("r{of}"), "name": "Read", "kind": "read", "input": {"file_path": "/w/b.rs"}, "result": "x"},
+        ])
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        branch_3_made(&mut l.model);
+        let node = said(4, Some(3), Role::Assistant, "Done.");
+        l.model.apply(Event::NodeCreated { node });
+        for n in l.model.nodes.iter_mut().filter(|n| [2, 4].contains(&n.id)) {
+            n.content.text = "Done.".into();
+            n.content.tools = serde_json::from_value(made(n.id)).unwrap();
+        }
+        l.dirty = true;
+    });
+    super::sections::settle(&wb, cx);
+    let folds = std::time::Duration::from_millis(clerse_theme::motion::TOOL_UNFOLD.ms + 100);
+    for (win, reply) in [(1, 2), (3, 4)] {
+        if full {
+            wb.update_in(cx, |t, w, cx| t.toggle_expand(win, w, cx));
+            super::sections::settle(&wb, cx);
+        }
+        for folded in [false, true] {
+            if folded {
+                wb.update(cx, |t, _| {
+                    let l = t.live_mut().unwrap();
+                    l.ui.tools_min = true;
+                    l.dirty = true;
+                });
+                draw(cx);
+                cx.executor().advance_clock(folds);
+                click_on(cx, sel(format!("tools-unfold-{win}-0")));
+                cx.executor().advance_clock(folds);
+                draw(cx);
+            }
+            let calls = ["b", "e", "r"].into_iter().enumerate();
+            for (i, call) in calls.filter(|(i, _)| !folded || *i == 1) {
+                sent(&wb, cx);
+                click_on(cx, sel(format!("tool-{win}-{}-{i}", i + 1)));
+                let calls = sent(&wb, cx);
+                let id = format!("{call}{reply}");
+                let opens = |c: &Call| matches!(c, Call::ViewCreate { item, .. } if item.tool_use_id.as_ref() == Some(&id));
+                assert!(
+                    calls.iter().any(opens),
+                    "{id} in {win}, folded first {folded}: {calls:?}"
+                );
+            }
+        }
+        if full {
+            wb.update_in(cx, |t, w, cx| t.toggle_expand(win, w, cx));
+            super::sections::settle(&wb, cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn a_row_opens_what_its_call_made_in_a_tiled_chat_and_its_branch(cx: &mut TestAppContext) {
+    rows_open_what_their_calls_made(false, cx);
+}
+
+#[gpui::test]
+fn a_row_opens_what_its_call_made_in_full_screen(cx: &mut TestAppContext) {
+    rows_open_what_their_calls_made(true, cx);
 }

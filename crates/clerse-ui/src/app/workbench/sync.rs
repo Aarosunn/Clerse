@@ -465,7 +465,7 @@ impl Workbench {
             self.controls.retain(keep);
         }
         self.last.borrow_mut().retain(|a, _| match a {
-            Anchor::Msg(w, _) | Anchor::Icon(w, _, _) | Anchor::Body(w) => ids.contains(w),
+            Anchor::Msg(w, _) | Anchor::Body(w) => ids.contains(w),
         });
         let mut box_at = None;
         let mut placeholder = None;
@@ -536,7 +536,7 @@ impl Workbench {
             Source::Live(l) => l.turn_times(),
             Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
-        for v in window_views(&self.scene, &self.hidden) {
+        for v in window_views(&self.scene) {
             let id = v.win.id;
             let selected = self.scene.selected == Some(id);
             let full = box_at == Some(id);

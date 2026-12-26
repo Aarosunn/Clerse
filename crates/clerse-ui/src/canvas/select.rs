@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::canvas::scene::{Body, Composer, Item, LinkKind, PermOption, Rect, Scene, Win, WinId};
+use crate::canvas::scene::{Body, Composer, LinkKind, PermOption, Rect, Scene, Win, WinId};
 
 pub fn message_order(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, usize)> {
     scene
@@ -93,13 +93,12 @@ fn plain_rects(scene: &Scene, hidden: &HashSet<WinId>) -> Vec<(WinId, Rect)> {
 pub struct WinView<'a> {
     pub win: &'a Win,
     pub anchored: Vec<usize>,
-    pub closed: Vec<WinId>,
     pub expanded: Option<Rect>,
     pub tile: bool,
     pub staged: bool,
 }
 
-pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinView<'a>> {
+pub fn window_views(scene: &Scene) -> Vec<WinView<'_>> {
     let mut anchored: HashMap<WinId, Vec<usize>> = HashMap::new();
     for l in &scene.links {
         if l.kind == LinkKind::Branch || l.from_attachment.is_none() {
@@ -109,26 +108,12 @@ pub fn window_views<'a>(scene: &'a Scene, hidden: &HashSet<WinId>) -> Vec<WinVie
     scene
         .windows
         .iter()
-        .map(|w| {
-            let closed = match &w.body {
-                Body::Thread { items, .. } => items
-                    .iter()
-                    .flat_map(|it| match it {
-                        Item::Assistant { attachments, .. } => attachments.as_slice(),
-                        _ => &[],
-                    })
-                    .filter_map(|a| a.opens.filter(|t| hidden.contains(t)))
-                    .collect(),
-                _ => vec![],
-            };
-            WinView {
-                win: w,
-                anchored: anchored.remove(&w.id).unwrap_or_default(),
-                closed,
-                expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
-                tile: scene.tiled(w),
-                staged: scene.focus,
-            }
+        .map(|w| WinView {
+            win: w,
+            anchored: anchored.remove(&w.id).unwrap_or_default(),
+            expanded: scene.expanded.filter(|e| e.win == w.id).map(|e| e.rect),
+            tile: scene.tiled(w),
+            staged: scene.focus,
         })
         .collect()
 }
@@ -223,12 +208,10 @@ mod tests {
     }
 
     #[test]
-    fn window_views_mark_hidden_attachments_closed_and_anchor_sources() {
+    fn window_views_anchor_the_rows_that_lines_start_from() {
         let s = fixtures::load("canvas-1").unwrap();
-        let hidden: HashSet<WinId> = [7].into();
-        let v = window_views(&s, &hidden);
+        let v = window_views(&s);
         let main = v.iter().find(|w| w.win.id == 1).unwrap();
-        assert_eq!(main.closed, vec![7]);
         let mut branch_items: Vec<usize> = s
             .links
             .iter()

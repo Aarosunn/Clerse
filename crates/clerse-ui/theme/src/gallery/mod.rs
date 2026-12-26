@@ -195,25 +195,6 @@ fn selected_body() -> Div {
         .pt(u(6.))
         .pb(u(15.))
         .child(messages)
-        .child(
-            div()
-                .absolute()
-                .left(u(463.))
-                .top(u(249.))
-                .flex()
-                .flex_col()
-                .gap(u(2.))
-                .child(attach_button(AttachKind::File, false))
-                .child(attach_button(AttachKind::Diff, false))
-                .child(attach_button(AttachKind::Terminal, false)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(u(463.))
-                .top(u(390.))
-                .child(attach_button(AttachKind::Diff, true)),
-        )
         .child(div().flex_1())
         .child(div().mx(u(-5.)).child(Composer::full(
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),

@@ -6,7 +6,7 @@ use std::{
 
 use clerse_theme::{
     Icon,
-    components::{self as ui, AttachKind, ComposerHit, DotState, FullComposer, Pill, TabLead},
+    components::{self as ui, ComposerHit, DotState, FullComposer, Pill, TabLead},
     tokens::*,
 };
 use gpui::{
@@ -28,7 +28,6 @@ use crate::markdown::text_len;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Anchor {
     Msg(WinId, usize),
-    Icon(WinId, usize, usize),
     Body(WinId),
 }
 
@@ -37,16 +36,14 @@ pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 const READ_MAX: f32 = 680.;
 const READ_PAD: f32 = 30.;
 const FULL_SIDE: f32 = 0.1;
-const ICON_LANE: f32 = 59.;
 
 const TAIL_MARK: f32 = 30.;
 const TAIL_MARK_BELOW: f32 = 26.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ReadingColumn {
-    left: f32,
+    side: f32,
     column: f32,
-    right: f32,
 }
 
 fn reading_column(w: f32, full: bool) -> ReadingColumn {
@@ -55,12 +52,10 @@ fn reading_column(w: f32, full: bool) -> ReadingColumn {
     } else {
         (w - READ_MAX) / 2.
     };
-    let left = side.max(READ_PAD);
-    let column = (w - left - left.max(ICON_LANE)).max(40.);
+    let side = side.max(READ_PAD);
     ReadingColumn {
-        left,
-        column,
-        right: (w - left - column).max(READ_PAD),
+        side,
+        column: (w - 2. * side).max(40.),
     }
 }
 
@@ -150,7 +145,6 @@ pub enum WinEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowHit {
     Press,
-    Attachment(usize),
     Answer(usize),
     Copy,
     Edit,
@@ -217,7 +211,6 @@ pub struct ThreadWindow {
     copied_seq: u64,
     me: Option<gpui::WeakEntity<ThreadWindow>>,
     pub anchored: Vec<usize>,
-    pub closed: Vec<WinId>,
     pub expanded: Option<crate::canvas::scene::Rect>,
     pub carried: bool,
     pub tile: bool,
@@ -300,10 +293,6 @@ impl ThreadWindow {
         changed |= self.show_win(v.win);
         if self.anchored != v.anchored {
             self.anchored = v.anchored;
-            changed = true;
-        }
-        if self.closed != v.closed {
-            self.closed = v.closed;
             changed = true;
         }
         if self.expanded != v.expanded {
@@ -439,7 +428,6 @@ impl ThreadWindow {
             copied_seq: 0,
             me: None,
             anchored: vec![],
-            closed: vec![],
             pictures: None,
             expanded: None,
             carried: false,
@@ -802,14 +790,6 @@ fn pill(s: &TabStatus) -> Option<Pill> {
         | TabStatus::Running
         | TabStatus::Writing
         | TabStatus::Compacting => Some(Pill::Live),
-    }
-}
-
-fn attach_kind(k: WinKind) -> AttachKind {
-    match k {
-        WinKind::Diff => AttachKind::Diff,
-        WinKind::Terminal => AttachKind::Terminal,
-        _ => AttachKind::File,
     }
 }
 
