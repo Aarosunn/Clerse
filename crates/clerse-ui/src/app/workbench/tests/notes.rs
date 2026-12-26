@@ -902,6 +902,20 @@ fn a_checkbox_in_a_note_that_is_zoomed_out_takes_clicks_on_16_pixels(cx: &mut Te
 }
 
 #[gpui::test]
+fn checkboxes_in_a_note_far_away_each_take_their_own_clicks(cx: &mut TestAppContext) {
+    let above = "above\n\n".repeat(9);
+    let (wb, cx) = note_with(&format!("{above}- [ ] Qa\n- [ ] Qb\n  - [ ] Qc"), cx);
+    zoomed(&wb, cx, 0.2);
+    let boxes: Vec<_> = letters(cx, 'Q').iter().map(checkbox_beside).collect();
+    click(cx, boxes[0]);
+    let shown = note_shows(&wb, cx);
+    assert_eq!(shown[above.len()..], *"- [x] Qa\n- [ ] Qb\n  - [ ] Qc");
+    click(cx, boxes[1]);
+    let shown = note_shows(&wb, cx);
+    assert_eq!(shown[above.len()..], *"- [x] Qa\n- [x] Qb\n  - [ ] Qc");
+}
+
+#[gpui::test]
 fn a_checkbox_in_a_chat_message_stays_a_picture(cx: &mut TestAppContext) {
     super::zoom_places::with_fonts(cx);
     let (wb, cx) = open_live(cx);

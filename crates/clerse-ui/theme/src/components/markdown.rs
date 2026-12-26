@@ -3,8 +3,8 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText,
-    TextAlign, Window, div,
+    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText, TextAlign,
+    Window, div,
 };
 use std::cell::Cell;
 use std::ops::Range;
@@ -195,26 +195,33 @@ struct NoteParts {
     on_tick: ItemHandler,
 }
 
-impl PartialEq for NoteParts {
-    fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other)
-    }
-}
+const LEAST_TARGET: Pixels = gpui::px(16.);
 
 impl NoteParts {
-    fn checkbox(&self, drawn: Div) -> Stateful<Div> {
+    fn checkbox(&self, drawn: Div, row_height: f32) -> Div {
         let nth = self.checkboxes.get();
         self.checkboxes.set(nth + 1);
         let on = self.on_tick.clone();
-        drawn
+        let target = div()
             .id(("md-checkbox", nth))
+            .flex_none()
+            .size(LEAST_TARGET)
+            .min_w_full()
+            .min_h_full()
+            .max_w(u(row_height))
+            .max_h(u(row_height))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |e, _, cx| {
                 if e.click_count == 2 {
                     cx.stop_propagation();
                 }
             })
-            .on_click(move |_, window, cx| on(nth, window, cx))
+            .on_click(move |_, window, cx| on(nth, window, cx));
+        let around = (div().absolute().inset_0().flex())
+            .items_center()
+            .justify_center()
+            .child(target);
+        div().relative().flex_none().child(drawn).child(around)
     }
 }
 
@@ -235,7 +242,7 @@ pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, on_tick: ItemHandler) -> D
     page.child(words)
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 struct Ctx<'a> {
     size: f32,
     color: u32,
@@ -243,6 +250,20 @@ struct Ctx<'a> {
     growing: bool,
     measures: &'static Measures,
     note: Option<&'a NoteParts>,
+}
+
+impl Ctx<'static> {
+    fn look(self) -> impl PartialEq {
+        let Ctx {
+            size,
+            color,
+            line,
+            growing,
+            measures,
+            note: _,
+        } = self;
+        (size, color, line, growing, measures)
+    }
 }
 
 impl Ctx<'_> {
@@ -292,7 +313,7 @@ struct BlockShows {
 
 impl PartialEq for BlockShows {
     fn eq(&self, other: &Self) -> bool {
-        (self.i, self.cx, &self.path) == (other.i, other.cx, &other.path)
+        (self.i, self.cx.look(), &self.path) == (other.i, other.cx.look(), &other.path)
             && same_block(&self.blocks[self.i], &other.blocks[self.i])
     }
 }
@@ -657,7 +678,10 @@ fn list(
                 (Some(done), _) => {
                     let drawn = task_box(done, cx.size * cx.measures.checkbox);
                     mark().child(match cx.note {
-                        Some(note) => note.checkbox(drawn).into_any_element(),
+                        Some(note) => {
+                            let row_height = lh + cx.size * cx.measures.item_gap;
+                            note.checkbox(drawn, row_height).into_any_element()
+                        }
                         None => drawn.into_any_element(),
                     })
                 }
