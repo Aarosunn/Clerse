@@ -689,10 +689,11 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             d.title_key.insert(id, TitleKey::Card(v.id));
         }
         let linked = v.linked_id.and_then(|n| d.win_of_node.get(&n).copied());
+        let made_by = viewer::tool_of(model, &v.item);
         if let Some(lw) = linked {
-            let from_item = v
-                .node_id
-                .and_then(|n| first_item(&d, lw, shown_as(n)))
+            let from_item = made_by
+                .and_then(|(n, tool)| row_item(&d, lw, n.id, tool))
+                .or_else(|| first_item(&d, lw, shown_as(v.node_id?)))
                 .or_else(|| last_item(&d, lw));
             if let Some(from_item) = from_item {
                 d.scene.links.push(Link {
@@ -704,10 +705,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 });
             }
         }
-        if let Some((n, tool)) = viewer::tool_of(model, &v.item)
+        if let Some((n, tool)) = made_by
             && let Some(chat) = (d.win_of_node.get(&n.id).copied())
                 .or_else(|| Some(side_win(SideKind::Agents, n.content.agent_id?)))
-            && let Some(from_item) = icons_item(&d, chat, n.id)
+            && let Some(from_item) = reply_item(&d, chat, n.id)
         {
             let slot = |tool: usize| {
                 n.content.tools[..tool]
@@ -906,7 +907,22 @@ fn first_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
         .min()
 }
 
-fn icons_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
+fn row_item(d: &Derived, win: WinId, node: NodeId, tool: usize) -> Option<usize> {
+    let w = d.scene.windows.iter().find(|w| w.id == win)?;
+    let Body::Thread { items, .. } = &w.body else {
+        return None;
+    };
+    (items.iter().enumerate())
+        .filter(|&(i, _)| d.node_of_item.get(&(win, i)) == Some(&node))
+        .find(|(_, it)| match it {
+            Item::Tool(r) => r.index == tool,
+            Item::ToolGroup(g) => g.rows.iter().any(|r| r.index == tool),
+            _ => false,
+        })
+        .map(|(i, _)| i)
+}
+
+fn reply_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
     let w = d.scene.windows.iter().find(|w| w.id == win)?;
     let Body::Thread { items, .. } = &w.body else {
         return None;
