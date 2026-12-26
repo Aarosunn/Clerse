@@ -3,7 +3,7 @@ use crate::data::store::{Along, NewAttachment, NewBranch};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::attachments::{input_of, new_attachment};
 use crate::features::plan::PlanNote;
-use crate::features::{clear, mode, reports, saved_prompts};
+use crate::features::{clear, inbox, mode, reports, saved_prompts};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentId, AttachmentId, AttachmentInput, AttachmentKind, AttachmentRef, Event, Node,
@@ -36,6 +36,12 @@ pub(super) fn store(
         }
         None => None,
     };
+    if let Some(taken) = &plan.taken {
+        let line = app.store.window_line_ids(taken.head).map_err(internal)?;
+        if line.last() != Some(&place.target.id) || !inbox::all_wait(app, taken)? {
+            return Err(went_on());
+        }
+    }
     let bypass_end = match place.head {
         Some(head) => mode::bypass_end(app, head, plan.setup.cli.driver)?,
         None => None,
@@ -89,6 +95,7 @@ pub(super) fn store(
         reports: &told,
         attach: &with.new,
         sent: plan.saved.map(|read| read.id),
+        taken: plan.taken.as_ref(),
         uses_up: plan.uses_up(),
         ends_bypass: bypass_end.as_ref().map(|end| end.head),
     };
@@ -117,6 +124,11 @@ pub(super) fn store(
             node: assistant.clone(),
         },
     );
+    if let Some(taken) = &plan.taken {
+        inbox::announce(app, taken.head)?;
+    } else if plan.shell.is_none() && plan.by.is_none() {
+        inbox::owner_spoke(app, mode::window_head(&app.store, user.id)?);
+    }
     if let Some((window, left)) = saved_left {
         saved_prompts::announce(app, project, window, left);
     }
@@ -187,6 +199,7 @@ fn send_draft(
         n.account_id = plan.account;
         n.content.permission_mode = Some(plan.mode);
         n.content.send_id = plan.send_id;
+        n.content.written_by = plan.by;
         n.status = NodeStatus::Done;
         crate::features::describe::apply_initial_auto_meta(n, &plan.prompt);
     };
@@ -218,6 +231,7 @@ fn store_message(
         session_epoch: plan.epoch,
         shell_id: plan.shell,
         send_id: plan.send_id,
+        written_by: plan.by,
         ..Default::default()
     };
     if starts_window && let Some(p) = parent {

@@ -1,8 +1,9 @@
-use super::super::{NewAttachment, Store};
+use super::super::{NewAttachment, NewMessage, Store};
 use crate::App;
 use clerse_protocol::{
-    Agent, Attachment, CostReport, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
-    Role, Shell, ToolCall, ToolOutput, View, ViewId, ViewItem, ViewState,
+    Agent, Attachment, CostReport, Event, Node, NodeContent, NodeId, NodeStatus, Pause,
+    PermissionMode, Role, Shell, ToolCall, ToolOutput, TurnOptions, View, ViewId, ViewItem,
+    ViewState, Writer, WrittenBy,
 };
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -10,11 +11,14 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const ERASED: [&str; 12] = [
+const ERASED: [&str; 15] = [
     "agents",
     "asides",
     "attachments",
     "events",
+    "inboxes",
+    "message_attachments",
+    "messages",
     "nodes",
     "plans",
     "saved_prompt_attachments",
@@ -428,6 +432,27 @@ fn hidden_chat() -> Chat {
     (c.store())
         .add_saved_prompt(c.head, &c.word("savedprompt"), &[])
         .unwrap();
+
+    for (place, attach) in [
+        ("message", vec![c.attach("messagefile")]),
+        ("goesalong", vec![]),
+    ] {
+        let new = NewMessage {
+            head: c.head,
+            by: WrittenBy {
+                writer: Writer::Chat,
+                chat: Some(c.head),
+                reply: None,
+            },
+            text: &c.word(place),
+            goes_along: attach.is_empty(),
+            options: &TurnOptions::default(),
+            attach: &attach,
+        };
+        c.store().add_message(&new).unwrap();
+    }
+    let why = c.word("pausederror");
+    (c.store().pause_inbox(c.head, Pause::Failed, Some(&why))).unwrap();
 
     let note = |place| json!({"kind": "note", "title": "n", "text": c.word(place)});
     let figure = |text, older| json!({"kind": "figure", "title": "f", "node_id": last.id, "text": text, "versions": [older]});

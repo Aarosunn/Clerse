@@ -1,0 +1,221 @@
+use super::*;
+use crate::data::store::{Along, NewMessage, Store};
+use clerse_protocol::{
+    ChatInbox, MessageId, MessageState, NodeContent, Role, TurnOptions, Writer, WrittenBy,
+};
+use proptest::prelude::*;
+
+const MOST: u32 = 3;
+
+#[derive(Debug, Clone, Copy)]
+enum Ends {
+    Fine,
+    Stopped,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Happens {
+    Post(Writer, bool),
+    Free(Ends),
+    GoOn,
+    Restart,
+    Delete(usize),
+}
+
+fn happens() -> impl Strategy<Value = Happens> {
+    let writer = prop_oneof![
+        Just(Writer::Owner),
+        Just(Writer::Chat),
+        Just(Writer::Clerse)
+    ];
+    let ends =
+        prop_oneof![6 => Just(Ends::Fine), 1 => Just(Ends::Stopped), 1 => Just(Ends::Failed)];
+    prop_oneof![
+        4 => (writer, any::<bool>()).prop_map(|(w, along)| {
+            Happens::Post(w, along && w == Writer::Clerse)
+        }),
+        6 => ends.prop_map(Happens::Free),
+        1 => Just(Happens::GoOn),
+        1 => Just(Happens::Restart),
+        1 => (0..20usize).prop_map(Happens::Delete),
+    ]
+}
+
+struct Chat {
+    app: Arc<App>,
+    _dir: tempfile::TempDir,
+    head: NodeId,
+    tip: NodeId,
+    posted: Vec<(MessageId, Writer, bool)>,
+    removed: Vec<MessageId>,
+    sent: Vec<MessageId>,
+    in_row: u32,
+    shut: bool,
+}
+
+impl Chat {
+    fn new() -> Chat {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        let project = store.add_project("/p", "p").unwrap().id;
+        let done = NodeStatus::Done;
+        let head = store.insert_node(project, None, Role::User, done, NodeContent::default());
+        let head = head.unwrap().id;
+        let most = serde_json::json!(MOST);
+        (store.set_setting("global", "agent_messages_in_row", &most)).unwrap();
+        Chat {
+            app: App::for_test(store),
+            _dir: dir,
+            head,
+            tip: head,
+            posted: vec![],
+            removed: vec![],
+            sent: vec![],
+            in_row: 0,
+            shut: false,
+        }
+    }
+
+    fn inbox(&self) -> ChatInbox {
+        self.app.store.chat_inbox(self.head).unwrap()
+    }
+
+    fn post(&mut self, writer: Writer, goes_along: bool) {
+        let by = WrittenBy {
+            writer,
+            chat: None,
+            reply: None,
+        };
+        let new = NewMessage {
+            head: self.head,
+            by,
+            text: "words",
+            goes_along,
+            options: &TurnOptions::default(),
+            attach: &[],
+        };
+        let id = self.app.store.add_message(&new).unwrap();
+        self.posted.push((id, writer, goes_along));
+        if writer == Writer::Owner {
+            self.opened();
+        }
+    }
+
+    fn opened(&mut self) {
+        inbox::go_on(&self.app, self.head).unwrap();
+        (self.in_row, self.shut) = (0, false);
+    }
+
+    fn free(&mut self, ends: Ends) {
+        let before = self.inbox();
+        match look(&self.app, self.head).unwrap() {
+            Next::Nothing => {
+                let starts = before.waiting.iter().any(|m| !m.goes_along);
+                assert!(!starts || before.paused.is_some(), "it could go");
+            }
+            Next::Pause(pause, _) => {
+                assert_eq!(pause == Pause::Row, !self.shut && self.in_row == MOST);
+                assert_eq!(self.inbox().paused, Some(pause));
+                assert_eq!(look(&self.app, self.head).unwrap(), Next::Nothing);
+            }
+            Next::Take { id, along, counts } => {
+                assert!(!self.shut, "taken after a stop, a failure or a start");
+                self.check_order(&before, id);
+                self.in_row = if counts { self.in_row + 1 } else { 0 };
+                assert!(self.in_row <= MOST);
+                self.sent.extend(std::iter::once(&id).chain(&along));
+                self.reply(
+                    Taken {
+                        head: self.head,
+                        id,
+                        along,
+                        counts,
+                    },
+                    ends,
+                );
+            }
+        }
+    }
+
+    fn check_order(&self, before: &ChatInbox, id: MessageId) {
+        let writer = |id| self.posted.iter().find(|p| p.0 == id).unwrap().1;
+        let starts = before.waiting.iter().filter(|m| !m.goes_along);
+        for other in starts.filter(|m| m.id != id) {
+            let owner = |w| w == Writer::Owner;
+            let (this, other_is) = (owner(writer(id)), owner(other.by.writer));
+            assert!(this && !other_is || this == other_is && id < other.id);
+        }
+    }
+
+    fn reply(&mut self, taken: Taken, ends: Ends) {
+        let along = Along {
+            taken: Some(&taken),
+            ..Default::default()
+        };
+        let (project, none) = (self.inbox().project_id, NodeContent::default);
+        let store = &self.app.store;
+        let (_, mut reply) = store
+            .insert_turn(1, project, Some(self.tip), none(), none(), along)
+            .unwrap();
+        let again = Along {
+            taken: Some(&taken),
+            ..Default::default()
+        };
+        let twice = store.insert_turn(1, project, Some(self.tip), none(), none(), again);
+        assert!(twice.is_err(), "a message is sent once");
+        (reply.status, reply.content.end) = match ends {
+            Ends::Fine => (NodeStatus::Done, Some(EndReason::Completed)),
+            Ends::Stopped => (NodeStatus::Error, Some(EndReason::Cancelled)),
+            Ends::Failed => (NodeStatus::Error, Some(EndReason::Auth)),
+        };
+        store.save_node(&reply).unwrap();
+        self.shut = !matches!(ends, Ends::Fine);
+        self.tip = reply.id;
+    }
+
+    fn delete(&mut self, at: usize) {
+        let Some(&(id, ..)) = self.posted.get(at) else {
+            return;
+        };
+        let waits = !self.sent.contains(&id) && !self.removed.contains(&id);
+        assert_eq!(inbox::delete(&self.app, id).is_ok(), waits);
+        if waits {
+            self.removed.push(id);
+        }
+    }
+
+    fn check(&self) {
+        let store = &self.app.store;
+        let waiting: Vec<_> = self.inbox().waiting.iter().map(|m| m.id).collect();
+        for (id, ..) in &self.posted {
+            let is = [&waiting, &self.sent, &self.removed].map(|l| l.contains(id));
+            assert_eq!(is.iter().filter(|in_it| **in_it).count(), 1, "{id}: {is:?}");
+            let kept = store.message(*id).unwrap().unwrap().0;
+            assert_eq!(kept.sent_as.is_some(), kept.state == MessageState::Sent);
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+    #[test]
+    fn in_every_order_each_message_is_sent_once_and_only_when_it_may(
+        all in proptest::collection::vec(happens(), 1..40)
+    ) {
+        let mut chat = Chat::new();
+        for now in all {
+            match now {
+                Happens::Post(writer, along) => chat.post(writer, along),
+                Happens::Free(ends) => chat.free(ends),
+                Happens::GoOn => chat.opened(),
+                Happens::Delete(at) => chat.delete(at),
+                Happens::Restart => {
+                    chat.app.store.pause_waiting_inboxes().unwrap();
+                    chat.shut |= chat.inbox().paused.is_some();
+                }
+            }
+            chat.check();
+        }
+    }
+}

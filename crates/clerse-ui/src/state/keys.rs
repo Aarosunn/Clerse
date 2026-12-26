@@ -344,6 +344,13 @@ impl Model {
                 | Call::CanvasChats { .. }
                 | Call::CanvasShow { .. }
                 | Call::CanvasPin { .. }
+                | Call::MessageInbox { .. }
+                | Call::MessageWaiting {}
+                | Call::MessageSent { .. }
+                | Call::MessagePost { .. }
+                | Call::MessageDelete { .. }
+                | Call::MessageGoOn { .. }
+                | Call::MessageReceive { .. }
                 | Call::TurnSend { .. }
                 | Call::AsideAsk { .. }
                 | Call::AsideList { .. }

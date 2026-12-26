@@ -81,6 +81,13 @@ fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) 
          );
          DELETE FROM shells WHERE parent_node_id IN purge OR chat_id IN purge;",
     )?;
+    tx.execute_batch(
+        "DELETE FROM attachments WHERE id IN (
+             SELECT s.attachment_id FROM message_attachments s
+             JOIN messages m ON m.id = s.message_id WHERE m.window_head IN purge);
+         DELETE FROM messages WHERE window_head IN purge;
+         DELETE FROM inboxes WHERE window_head IN purge;",
+    )?;
     tx.execute(
         "DELETE FROM attachments WHERE id IN (
              SELECT s.attachment_id FROM saved_prompt_attachments s
@@ -122,7 +129,8 @@ const DELETE_ATTACHMENTS: &str = "DELETE FROM attachments
       AND id NOT IN (SELECT a.value ->> '$.id'
                      FROM nodes n, json_each(n.content_json, '$.attachments') a
                      WHERE n.id NOT IN purge)
-      AND id NOT IN (SELECT attachment_id FROM saved_prompt_attachments)";
+      AND id NOT IN (SELECT attachment_id FROM saved_prompt_attachments)
+      AND id NOT IN (SELECT attachment_id FROM message_attachments)";
 
 const DELETE_DELETED_CARDS: &str = "DELETE FROM views
     WHERE deleted_at IS NOT NULL

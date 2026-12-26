@@ -14,6 +14,7 @@ pub(crate) mod context;
 pub(crate) mod describe;
 pub(crate) mod files;
 pub(crate) mod folder;
+pub(crate) mod inbox;
 pub(crate) mod mode;
 pub(crate) mod models;
 pub(crate) mod open_sessions;

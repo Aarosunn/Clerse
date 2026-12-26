@@ -1,8 +1,8 @@
 //! Attempts at one message: ADR 0024.
 
 use super::{
-    DbResult, NewAttachment, Store, asides, attachments, insert_node_on, mark_head_on, now_ms,
-    reports, save_node_on, saved_prompts, shells,
+    DbResult, NewAttachment, Store, asides, attachments, insert_node_on, mark_head_on, messages,
+    now_ms, reports, save_node_on, saved_prompts, shells,
 };
 use clerse_protocol::{
     AccountId, AgentId, AsideId, Node, NodeContent, NodeId, NodeStatus, PermissionMode, ProjectId,
@@ -54,6 +54,7 @@ pub(crate) struct Along<'a> {
     pub reports: &'a [AgentId],
     pub attach: &'a [NewAttachment],
     pub sent: Option<SavedPromptId>,
+    pub taken: Option<&'a messages::Taken>,
     pub uses_up: Option<NodeId>,
     pub ends_bypass: Option<NodeId>,
 }
@@ -69,6 +70,9 @@ impl Along<'_> {
         reports::told_on(db, self.reports, message)?;
         if let Some(sent) = self.sent {
             saved_prompts::delete_on(db, sent)?;
+        }
+        if let Some(taken) = self.taken {
+            messages::take_on(db, taken, message)?;
         }
         if let Some(reply) = self.uses_up {
             use_up_session_on(db, reply)?;

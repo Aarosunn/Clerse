@@ -1,5 +1,5 @@
 use super::{Place, Request, Words, check_effort, check_mode, check_model, check_prompt};
-use crate::data::store::Step;
+use crate::data::store::{Step, Taken};
 use crate::drivers::{Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::{Replay, Retry, Told, other_agents_last};
@@ -10,8 +10,8 @@ use crate::features::saved_prompts::ReadPrompt;
 use crate::features::{accounts, agent_tools, clear, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
-    AccountId, AsideId, AttachmentInput, AttachmentKind, EndReason, ErrorCode, NodeId, NodeStatus,
-    PermissionMode, RpcError, ShellId, TurnOptions, ViewId,
+    AccountId, AsideId, AttachmentInput, AttachmentKind, EndReason, ErrorCode, NodeContent, NodeId,
+    NodeStatus, PermissionMode, Role, RpcError, ShellId, TurnOptions, ViewId, Writer, WrittenBy,
 };
 use std::path::{Path, PathBuf};
 
@@ -87,6 +87,8 @@ pub(super) struct Plan {
     pub(super) aside: Option<AsideId>,
     pub(super) send_id: Option<u64>,
     pub(super) saved: Option<ReadPrompt>,
+    pub(super) by: Option<WrittenBy>,
+    pub(super) taken: Option<Taken>,
     pub(super) account: AccountId,
     pub(super) last: Option<NodeId>,
     pub(super) linked: Vec<(ViewId, AttachmentInput)>,
@@ -129,14 +131,16 @@ pub(super) fn plan(
             };
             (prompt, options)
         }
-        Words::Send(_) | Words::Saved(..) if target.status == NodeStatus::Streaming => {
+        Words::Send(_) | Words::Saved(..) | Words::Message(..)
+            if target.status == NodeStatus::Streaming =>
+        {
             return Err(RpcError::new(
                 ErrorCode::Busy,
                 "that reply is still being written",
             ));
         }
         Words::Send(prompt) => (prompt.clone(), asked.options.clone()),
-        Words::Saved(text, _) => (text.clone(), asked.options.clone()),
+        Words::Saved(text, _) | Words::Message(text, _) => (text.clone(), asked.options.clone()),
     };
     if let Some(e) = &options.effort {
         check_effort(e)?;
@@ -148,6 +152,26 @@ pub(super) fn plan(
             Some(head) => mode::for_window(&app.store, head, account)?,
             None => mode::for_account(&app.store, target.id, account)?,
         },
+    };
+    let by = match &asked.words {
+        Words::Message(_, written) => Some(written.by).filter(|by| by.writer != Writer::Owner),
+        Words::Resend(None) => target.content.written_by,
+        Words::Send(_) | Words::Saved(..) | Words::Resend(Some(_)) => None,
+    };
+    let shell = if place.resend {
+        target.content.shell_id
+    } else {
+        asked.shell
+    };
+    let writer = by.map(|by| by.writer);
+    let writer = if shell.is_some() || writer == Some(Writer::Clerse) {
+        last_writer(app, &place.chain)?
+    } else {
+        writer
+    };
+    let mode = match writer {
+        Some(Writer::Chat | Writer::Unknown) => PermissionMode::Auto,
+        Some(Writer::Owner | Writer::Clerse) | None => mode,
     };
     let task_list = task_list_after(app, &place.chain, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
@@ -268,14 +292,15 @@ pub(super) fn plan(
         send_id: asked.send_id,
         saved: match &asked.words {
             Words::Saved(_, read) => Some(*read),
-            Words::Send(_) | Words::Resend(_) => None,
+            Words::Send(_) | Words::Resend(_) | Words::Message(..) => None,
+        },
+        by,
+        taken: match &asked.words {
+            Words::Message(_, written) => Some(written.taken.clone()),
+            _ => None,
         },
         aside: asked.new_window.and_then(|branch| branch.aside),
-        shell: if place.resend {
-            target.content.shell_id
-        } else {
-            asked.shell
-        },
+        shell,
         last,
         linked,
         setup,
@@ -285,6 +310,26 @@ pub(super) fn plan(
         cost_base,
         reuse,
     })
+}
+
+fn last_writer(app: &App, chain: &[Step]) -> Result<Option<Writer>, RpcError> {
+    for step in chain.iter().rev().filter(|s| s.role == Role::User) {
+        let message = app.store.get_node(step.id).map_err(internal)?;
+        let Some(NodeContent {
+            woken: false,
+            shell_id: None,
+            written_by,
+            ..
+        }) = message.map(|m| m.content)
+        else {
+            continue;
+        };
+        let writer = written_by.map(|by| by.writer);
+        if writer != Some(Writer::Clerse) {
+            return Ok(writer);
+        }
+    }
+    Ok(None)
 }
 
 pub(crate) fn setting_str(app: &App, key: &str) -> Result<Option<String>, RpcError> {

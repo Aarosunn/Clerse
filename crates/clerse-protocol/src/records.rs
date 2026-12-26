@@ -4,11 +4,13 @@ use serde_json::Value;
 
 mod canvas;
 mod canvas_chats;
+mod chat_inbox;
 mod permissions;
 mod tools;
 mod usage;
 pub use canvas::*;
 pub use canvas_chats::*;
+pub use chat_inbox::*;
 use permissions::some_mode;
 pub use permissions::*;
 pub use tools::*;
@@ -317,6 +319,8 @@ pub struct NodeContent {
     /// User node that nobody wrote: the CLI started a turn by itself, and `text` says what woke it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub woken: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_by: Option<WrittenBy>,
     /// On every node of an agent's own chat, its branches too. `node.list` leaves such a chat out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<AgentId>,

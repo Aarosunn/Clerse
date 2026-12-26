@@ -92,7 +92,8 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 
 - **10 in a row** (`global/agent_messages_in_row`): counted per chat, over messages it took and messages it wrote that were not the user's, notes that start a reply included. Two chats that talk to each other stop after 10, a round of three after 15; no circle can go on for ever. A chat that has written 10 is told so instead of writing an eleventh.
 - **Receiving can be off per chat.** Then a new message from another chat is refused, and its sender told. The user's own and Clerse's notes still come.
-- **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
+- **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. So does what Clerse itself sends there afterwards (a note, the end of a command), until the user speaks again. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
+- **In an archived chat or folder** the user's own messages go as ever; the others wait until it is back.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
 **Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Most only go along with the next turn; those about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
@@ -160,6 +161,7 @@ All `global`, `null` = default, checked by `settings.set`.
 |---|---|
 | The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start` | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), without the limit of 5; the app does not use it yet | built |
+| The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. Nothing but the user writes into it yet, and the app does not show it | built |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

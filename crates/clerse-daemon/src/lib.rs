@@ -76,6 +76,7 @@ pub(crate) struct App {
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
+    pub(crate) inbox_changed: Notify,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) stop: Notify,
@@ -557,6 +558,7 @@ impl App {
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
             turn_ended: Notify::new(),
+            inbox_changed: Notify::new(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
@@ -672,6 +674,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));
+    app.spawn(execution::inbox::run(app.clone()));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
@@ -737,6 +740,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
+    store.pause_waiting_inboxes().map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
@@ -777,7 +781,8 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 9] = [
+const STORED_ELSEWHERE: [(&str, &str); 10] = [
+    ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),

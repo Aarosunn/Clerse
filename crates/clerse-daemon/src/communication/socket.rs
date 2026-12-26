@@ -6,7 +6,7 @@ use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, folder, mode, projects, saved_prompts, shells, usage,
+    files, folder, inbox, mode, projects, saved_prompts, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -305,6 +305,9 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::EventsSubscribe { .. }
         | Call::InboxList { .. }
         | Call::InboxListSaved { .. }
+        | Call::MessageInbox { .. }
+        | Call::MessageWaiting {}
+        | Call::MessageSent { .. }
         | Call::AllowRuleList {}
         | Call::FolderGet { .. }
         | Call::FolderList {}
@@ -350,6 +353,10 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::BranchCreate { .. }
         | Call::TurnSend { .. }
         | Call::InboxSend { .. }
+        | Call::MessagePost { .. }
+        | Call::MessageDelete { .. }
+        | Call::MessageGoOn { .. }
+        | Call::MessageReceive { .. }
         | Call::TurnResend { .. }
         | Call::TurnRestore { .. }
         | Call::TurnCancel { .. }
@@ -1279,6 +1286,21 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Reply(turn.assistant_node.id));
             to_value(turn)
         }
+        Call::MessageInbox { node_id } => to_value(inbox::get(app, node_id)?),
+        Call::MessageWaiting {} => to_value(inbox::waiting(app)?),
+        Call::MessageSent { node_id } => to_value(inbox::sent(app, node_id)?),
+        Call::MessagePost {
+            node_id,
+            text,
+            options,
+            attachments,
+        } => to_value(inbox::post(app, node_id, &text, &options, attachments)?),
+        Call::MessageDelete { message_id } => {
+            inbox::delete(app, message_id)?;
+            Ok(Value::Null)
+        }
+        Call::MessageGoOn { node_id } => to_value(inbox::go_on(app, node_id)?),
+        Call::MessageReceive { node_id, on } => to_value(inbox::receive(app, node_id, on)?),
         Call::PermissionRespond {
             request_id,
             decision,
@@ -1403,6 +1425,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),
                 ("global", "max_agents") => Some(0..=MAX_AGENTS),
+                ("global", "agent_messages_in_row") => Some(1..=inbox::MOST_IN_ROW),
                 _ => None,
             };
             if let Some(range) = range
