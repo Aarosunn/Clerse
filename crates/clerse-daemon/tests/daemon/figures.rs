@@ -166,6 +166,25 @@ async fn a_question_becomes_a_branch_also_when_its_figure_is_gone() {
 }
 
 #[tokio::test]
+async fn an_undone_delete_lets_a_new_connection_change_the_figure() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let mut card = figure_card(&mut c, pid, root).await;
+    c.call("view.delete", json!({"view_id": card["id"]})).await;
+    card["item"]["text"] = json!("root = Stat(\"Build time\", \"9 s\")");
+    let edit = json!({"view_id": card["id"], "item": card["item"]});
+    let mut later = env.client().await;
+    let refused = later.try_call("view.update", edit.clone()).await;
+    assert_eq!(refused.unwrap_err().0, "not_found");
+    later
+        .call("view.restore", json!({"view_id": card["id"]}))
+        .await;
+    let changed = later.call("view.update", edit).await;
+    assert_eq!(changed["item"], card["item"]);
+}
+
+#[tokio::test]
 async fn a_retry_in_the_branch_of_an_answered_question_still_knows_the_figure() {
     let env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
