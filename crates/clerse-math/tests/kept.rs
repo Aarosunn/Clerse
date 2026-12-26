@@ -144,7 +144,7 @@ fn nesting_by_keys_ends_before_it_is_too_deep_to_read() {
 #[test]
 fn unfinished_input_goes_when_the_text_is_replaced() {
     let mut editor = Editor::load("old");
-    editor.mark("é");
+    editor.mark("é", None);
     editor.select_all();
     editor.paste("new");
     editor.type_char('!');

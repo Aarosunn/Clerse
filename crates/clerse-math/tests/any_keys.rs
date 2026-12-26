@@ -133,11 +133,11 @@ proptest! {
         for key in &keys {
             editor.unmark();
             let before = editor.state().clone();
-            editor.mark("ni");
-            editor.mark("nih");
+            editor.mark("ni", None);
+            editor.mark("nih", None);
             editor.unmark();
             prop_assert_eq!(editor.state(), &before);
-            editor.mark("x");
+            editor.mark("x", None);
             press(&mut editor, key);
             let does_nothing = matches!(key, Key::CopyPaste | Key::Delete | Key::Toggle);
             prop_assert!(does_nothing || editor.marked().is_none(), "{key:?}");

@@ -6,6 +6,7 @@ use crate::node::{DEEPEST, Node, Row};
 
 mod change;
 mod clipboard;
+mod composing;
 mod delete;
 mod formula;
 mod grow;
@@ -15,6 +16,7 @@ mod settle;
 mod toggle;
 
 use change::Change;
+use composing::Composing;
 pub use keys::may_start;
 pub use moves::Go;
 
@@ -33,7 +35,8 @@ pub struct Editor {
     undo: Vec<Change>,
     redo: Vec<Change>,
     before_change: Option<State>,
-    marked: Option<(State, String)>,
+    composing: Option<Composing>,
+    limit: Option<usize>,
     typing_word: bool,
     after_marks: bool,
 }
@@ -49,12 +52,20 @@ impl Editor {
     }
 
     pub fn typed(text: &str) -> Self {
-        let doc = Doc::typed(text);
+        Self::typed_in(text, 0..usize::MAX)
+    }
+
+    pub fn typed_in(text: &str, by_hand: Range<usize>) -> Self {
+        let doc = Doc::typed_in(text, &by_hand);
         let cursor = Cursor::top(doc.cells.len());
         Self {
             now: State { doc, cursor },
             ..Self::default()
         }
+    }
+
+    pub fn limit(&mut self, letters: usize) {
+        self.limit = Some(letters);
     }
 
     pub fn doc(&self) -> &Doc {
@@ -82,7 +93,7 @@ impl Editor {
     }
 
     fn remember(&mut self, before: State) {
-        if (self.now.doc.cells.iter()).any(|c| c.node.depth() > DEEPEST) {
+        if self.is_too_much(&before) {
             self.now = before;
             self.rest();
             return;
@@ -94,6 +105,16 @@ impl Editor {
             }
             self.redo.clear();
         }
+    }
+
+    fn is_too_much(&self, before: &State) -> bool {
+        let is_too_long = |most: usize| {
+            let len = |state: &State| state.doc.text().chars().count();
+            let now = len(&self.now);
+            now > most && now > len(before)
+        };
+        self.limit.is_some_and(is_too_long)
+            || (self.now.doc.cells.iter()).any(|c| c.node.depth() > DEEPEST)
     }
 
     pub fn undo(&mut self) -> bool {
@@ -123,34 +144,6 @@ impl Editor {
         self.before_change = None;
         self.typing_word = false;
         self.after_marks = false;
-    }
-
-    pub fn mark(&mut self, text: &str) {
-        self.unmark();
-        let before = self.now.clone();
-        self.now.cursor.at += self.insert_literally(text);
-        self.marked = Some((before, text.into()));
-    }
-
-    pub fn unmark(&mut self) {
-        if let Some((before, _)) = self.marked.take() {
-            self.now = before;
-        }
-    }
-
-    pub fn keep_marked(&mut self) -> bool {
-        let Some((before, text)) = self.marked.take() else {
-            return false;
-        };
-        self.now = before;
-        self.type_text(&text);
-        !text.is_empty()
-    }
-
-    pub fn marked(&self) -> Option<Range<usize>> {
-        let (_, text) = self.marked.as_ref()?;
-        let end = self.now.cursor.at;
-        Some(end - text.chars().count()..end)
     }
 
     fn insert_literally(&mut self, text: &str) -> usize {

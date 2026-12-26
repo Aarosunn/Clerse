@@ -17,7 +17,7 @@ fn at(text: &str, cursor: Cursor) -> Editor {
 #[test]
 fn delete_with_unfinished_input_keeps_the_cursor_in_the_text() {
     let mut editor = at("\\(\\frac{1}{2}\\)", Cursor::top(0));
-    editor.mark("abcdef");
+    editor.mark("abcdef", None);
     editor.delete();
     assert_eq!(editor.text(), "\\(1/2\\)");
     assert_eq!(editor.cursor(), &Cursor::top(0));
@@ -121,13 +121,13 @@ fn words_in_brackets_after_a_formula_stay_words() {
 fn a_click_on_the_dots_during_unfinished_input_is_safe() {
     let mut editor = typed("(12/25)");
     editor.go(Go::Start, false);
-    editor.mark("ni");
+    editor.mark("ni", None);
     let unsure = editor.unsure();
     editor.toggle_at(unsure[0].clone());
     assert_eq!(editor.text(), "ni\\(\\frac{12}{25}\\)");
     let mut editor = typed("a (12/25)");
     editor.go(Go::Start, false);
-    editor.mark("(");
+    editor.mark("(", None);
     let unsure = editor.unsure();
     editor.toggle_at(unsure[0].clone());
     assert_eq!(editor.text(), "(a \\(\\frac{12}{25}\\)");

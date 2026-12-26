@@ -109,8 +109,11 @@ impl Element for MathText {
             Drawn::Hint(lines) => {
                 let mut at = bounds.origin;
                 for line in lines {
-                    line.paint(at, look.line, TextAlign::Left, Some(bounds), window, cx)
-                        .ok();
+                    if let Err(e) =
+                        line.paint(at, look.line, TextAlign::Left, Some(bounds), window, cx)
+                    {
+                        eprintln!("clerse-ui: the words of an empty box were not drawn: {e}");
+                    }
                     at.y += line.size(look.line).height;
                 }
                 Some(bounds.origin)
@@ -149,16 +152,16 @@ impl MathText {
             }
             page.boxes(&areas, bounds.origin, color_a(TITLE_SELECTION_A), window);
         }
-        if let Some(marked) = field.editor.marked() {
-            let mut areas = page.page.areas(&field.editor.cursor().path, &marked);
+        if let Some((path, marked)) = field.editor.marked() {
+            let mut areas = page.page.areas(&path, &marked);
             let thin = f32::from(window.rem_size()) / 16.;
             for area in &mut areas {
                 (area.y, area.h) = (area.y + area.h - thin, thin);
             }
             page.boxes(&areas, bounds.origin, color(TEXT), window);
         }
-        for unsure in field.editor.unsure() {
-            page.dots(&unsure, bounds.origin, window);
+        for unsure in field.unsure() {
+            page.dots(unsure, bounds.origin, window);
         }
     }
 }

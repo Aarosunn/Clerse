@@ -72,8 +72,13 @@ impl Workbench {
         self.input.update(cx, |i, cx| {
             let all = Message::in_front(&text, &typed);
             let after = i.text().len() - i.caret();
-            let at = caret.unwrap_or(all.len() - after.min(all.len()));
-            i.fill_at(all, at);
+            match (caret, all.strip_suffix(i.text())) {
+                (None, Some(front)) => i.put_in_front(front, cx),
+                (caret, _) => {
+                    let at = caret.unwrap_or(all.len() - after.min(all.len()));
+                    i.fill_at(all, at);
+                }
+            }
             cx.notify();
         });
         if let Some(l) = self.live_mut() {

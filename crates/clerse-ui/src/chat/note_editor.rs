@@ -350,9 +350,9 @@ impl NoteEditor {
         cx.notify();
     }
 
-    fn step_row(&mut self, down: bool, select: bool, cx: &mut Context<Self>) {
+    fn step_row(&mut self, down: bool, select: bool, w: &Window, cx: &mut Context<Self>) {
         if self.math.is_some() {
-            return self.step_row_in_math(down, select, cx);
+            return self.step_row_in_math(down, select, w, cx);
         }
         let Some(l) = &self.layout else { return };
         let at = l.point_of(self.buf.cursor());
@@ -444,11 +444,11 @@ impl NoteEditor {
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
         self.go(Go::LineEnd, false, cx);
     }
-    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_row(false, false, cx);
+    fn up(&mut self, _: &Up, w: &mut Window, cx: &mut Context<Self>) {
+        self.step_row(false, false, w, cx);
     }
-    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_row(true, false, cx);
+    fn down(&mut self, _: &Down, w: &mut Window, cx: &mut Context<Self>) {
+        self.step_row(true, false, w, cx);
     }
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
         self.go(Go::Left, true, cx);
@@ -474,11 +474,11 @@ impl NoteEditor {
     fn select_text_end(&mut self, _: &SelectTextEnd, _: &mut Window, cx: &mut Context<Self>) {
         self.go(Go::End, true, cx);
     }
-    fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_row(false, true, cx);
+    fn select_up(&mut self, _: &SelectUp, w: &mut Window, cx: &mut Context<Self>) {
+        self.step_row(false, true, w, cx);
     }
-    fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
-        self.step_row(true, true, cx);
+    fn select_down(&mut self, _: &SelectDown, w: &mut Window, cx: &mut Context<Self>) {
+        self.step_row(true, true, w, cx);
     }
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         if !self.move_in_math(cx, Editor::select_all) {
@@ -538,24 +538,25 @@ impl NoteEditor {
     fn mouse_down(&mut self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(w);
         cx.stop_propagation();
-        if self.press_dots(e.position, cx) {
+        if self.press_dots(e.position, w, cx) {
             return;
         }
         self.selecting = true;
-        self.mouse_to(e.position, e.modifiers.shift, cx);
+        self.mouse_to(e.position, e.modifiers.shift, w, cx);
     }
-    fn mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_move(&mut self, e: &MouseMoveEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.selecting && e.dragging() {
-            self.mouse_to(e.position, true, cx);
+            self.mouse_to(e.position, true, w, cx);
         }
     }
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.selecting = false;
     }
-    fn mouse_to(&mut self, at: Point<Pixels>, select: bool, cx: &mut Context<Self>) {
-        if let Some(to) = self.math.as_ref().and_then(|m| m.cursor_at(at)) {
-            self.move_in_math(cx, |e| e.place(to, select));
-        } else if let Some(l) = &self.layout {
+    fn mouse_to(&mut self, at: Point<Pixels>, select: bool, w: &Window, cx: &mut Context<Self>) {
+        if self.press_math(at, select, w, cx) {
+            return;
+        }
+        if let Some(l) = &self.layout {
             let to = l.index_at(at);
             self.moved(cx, |b| b.move_to(to, select));
         }
@@ -628,10 +629,10 @@ impl EntityInputHandler for NoteEditor {
         cx: &mut Context<Self>,
     ) {
         let range = r.map(|r| range8(self.text(), &r));
-        if self.change_math(cx, |e| e.mark(text)) {
+        let rel_sel = sel.map(|s| range8(text, &s));
+        if self.mark_math(range.clone(), text, rel_sel.clone(), cx) {
             return;
         }
-        let rel_sel = sel.map(|s| range8(text, &s));
         self.buf.replace_preedit(range, text, rel_sel);
         self.wanted_x = None;
         self.scroll_to_caret = true;
@@ -662,7 +663,7 @@ impl EntityInputHandler for NoteEditor {
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let at = match &self.math {
-            Some(m) => m.byte_of(&m.cursor_at(p)?),
+            Some(m) => m.byte_of(&m.stand_under(p)?.cursor),
             None => self.layout.as_ref()?.index_at(p),
         };
         Some(self.utf16(at))

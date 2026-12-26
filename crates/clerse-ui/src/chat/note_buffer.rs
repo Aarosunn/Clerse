@@ -25,6 +25,7 @@ pub struct NoteBuffer {
     typing_end: Option<usize>,
     limit: Option<usize>,
     composing: Option<Composition>,
+    by_hand: Range<usize>,
 }
 
 impl NoteBuffer {
@@ -58,6 +59,14 @@ impl NoteBuffer {
     }
     pub fn marked(&self) -> Option<Range<usize>> {
         self.composing.as_ref().and_then(|c| c.marked.clone())
+    }
+
+    pub fn by_hand(&self) -> Range<usize> {
+        self.by_hand.clone()
+    }
+
+    pub fn forget_redo(&mut self) {
+        self.redo.clear();
     }
 
     pub fn settled(&self) -> Option<(&str, Range<usize>)> {
@@ -132,10 +141,14 @@ impl NoteBuffer {
         let typed = text.chars().count() == 1 && text != "\n" && range.is_empty();
         let joins = typed && self.typing_end == Some(range.start);
         match composed {
-            Some(before) => self.push_undo(before),
+            Some(before) => {
+                self.push_undo(before);
+                self.by_hand = 0..0;
+            }
             None if !joins => self.push_undo(self.snapshot()),
             None => self.redo.clear(),
         }
+        self.follow_hand(&range, text, text.chars().count() < 2);
         self.text.replace_range(range.clone(), text);
         self.cursor = ceil_boundary(&self.text, range.start + text.len());
         self.anchor = self.cursor;
@@ -185,6 +198,7 @@ impl NoteBuffer {
             return self.text != was;
         };
         let text = self.fit(&range, text);
+        self.by_hand = range.start..range.start + text.len();
         self.text.replace_range(range.clone(), text);
         self.cursor = ceil_boundary(&self.text, range.start + text.len());
         self.anchor = self.cursor;
@@ -205,6 +219,7 @@ impl NoteBuffer {
         }
         self.push_undo(c.before);
         self.typing_end = None;
+        self.by_hand = 0..0;
         true
     }
 
@@ -267,6 +282,18 @@ impl NoteBuffer {
         }
     }
 
+    fn follow_hand(&mut self, range: &Range<usize>, text: &str, is_typed: bool) {
+        let Range { start, end } = self.by_hand;
+        self.by_hand = match (is_typed, start <= range.start && range.start <= end) {
+            (false, _) => 0..0,
+            (true, true) => {
+                let rest = end.saturating_sub(range.end);
+                start..range.start + text.len() + rest
+            }
+            (true, false) => range.start..range.start + text.len(),
+        };
+    }
+
     fn push_undo(&mut self, s: Snapshot) {
         self.undo.push(s);
         if self.undo.len() > HISTORY {
@@ -286,6 +313,7 @@ impl NoteBuffer {
         self.cursor = s.cursor;
         self.anchor = s.cursor;
         self.typing_end = None;
+        self.by_hand = 0..0;
     }
 }
 

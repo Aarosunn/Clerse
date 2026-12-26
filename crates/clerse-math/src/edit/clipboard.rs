@@ -39,17 +39,11 @@ impl Editor {
                 return;
             }
             let text = if is_top { text } else { on_one_line(&text) };
-            let mut pasted = Doc::load(&text);
+            let pasted = Doc::load(&text);
             if is_top {
-                let mut ids = std::collections::BTreeMap::new();
-                for cell in &mut pasted.cells {
-                    if let Some(id) = &mut cell.math {
-                        *id = *ids.entry(*id).or_insert_with(|| e.now.doc.new_id());
-                    }
-                }
                 let end = at + pasted.cells.len();
                 e.now.cursor.at = end;
-                e.now.doc.cells.splice(at..at, pasted.cells);
+                e.now.doc.put_in(at, pasted);
                 e.join_formulas(end);
                 e.join_formulas(at);
             } else {
@@ -62,6 +56,19 @@ impl Editor {
                 let path = e.now.cursor.path.clone();
                 e.now.cursor.at += row.len();
                 e.replace(&path, at..at, row);
+            }
+            e.settle();
+        });
+    }
+
+    pub fn put_in_front(&mut self, text: &str) {
+        self.edit(|e| {
+            let front = Doc::load(text);
+            let len = front.cells.len();
+            e.now.doc.put_in(0, front);
+            match e.now.cursor.path.first_mut() {
+                Some(step) => step.node += len,
+                None => e.now.cursor.at += len,
             }
             e.settle();
         });

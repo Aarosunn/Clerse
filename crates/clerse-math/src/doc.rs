@@ -166,8 +166,12 @@ impl Doc {
         runs
     }
 
-    pub fn typed(text: &str) -> Self {
-        let cells = text.chars().map(|c| Cell::text(c, Hold::Free));
+    pub(crate) fn typed_in(text: &str, by_hand: &Range<usize>) -> Self {
+        let cell = |(at, c)| match by_hand.contains(&at) {
+            true => Cell::text(c, Hold::Free),
+            false => Cell::text(c, Hold::Loaded),
+        };
+        let cells = text.chars().enumerate().map(cell);
         Self {
             cells: cells.collect(),
             ids: 0,
@@ -275,6 +279,14 @@ impl Doc {
     pub fn new_id(&mut self) -> u32 {
         self.ids += 1;
         self.ids
+    }
+
+    pub(crate) fn put_in(&mut self, at: usize, mut other: Self) {
+        let ids = self.ids;
+        let maths = other.cells.iter_mut().filter_map(|c| c.math.as_mut());
+        maths.for_each(|id| *id += ids);
+        self.ids += other.ids;
+        self.cells.splice(at..at, other.cells);
     }
 
     pub fn text(&self) -> String {

@@ -92,9 +92,20 @@ impl Ruler for Pen<'_> {
     fn text(&self, text: &str) -> Vec<f32> {
         let font = self.look.font.clone();
         let line = self.text_line(text, font, self.look.size, Hsla::default());
+        let mut ahead: Vec<(usize, Pixels)> = vec![];
+        for glyph in line.runs.iter().flat_map(|run| &run.glyphs) {
+            if ahead.last().is_none_or(|(index, _)| *index < glyph.index) {
+                ahead.push((glyph.index, glyph.position.x));
+            }
+        }
+        let mut ahead = ahead.into_iter().peekable();
         let starts = text.char_indices().map(|(at, _)| at);
         let ends = starts.chain([text.len()]);
-        ends.map(|at| f32::from(line.x_for_index(at))).collect()
+        ends.map(|at| {
+            while ahead.next_if(|(index, _)| *index < at).is_some() {}
+            f32::from(ahead.peek().map_or(line.width, |(_, x)| *x))
+        })
+        .collect()
     }
 
     fn breaks(&self, before: char, next: char) -> bool {
