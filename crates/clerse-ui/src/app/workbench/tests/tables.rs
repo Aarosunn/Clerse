@@ -322,3 +322,61 @@ fn a_column_stands_as_its_mark_says_and_so_do_its_links(cx: &mut TestAppContext)
         }
     }
 }
+
+fn painted(cx: &mut VisualTestContext, within: Bounds<Pixels>, look: &str) -> Vec<[f32; 3]> {
+    let scale = cx.update(|w, _| w.scale_factor());
+    let scene = cx.scene();
+    let drawn = scene.iter().filter(|l| l.contains(look)).map(|line| {
+        let numbers = line.split([' ', 'x']).take(3);
+        let at: Vec<f32> = numbers.map(|n| n.parse::<f32>().unwrap() / scale).collect();
+        [at[1], at[0], at[0] + at[2]]
+    });
+    let inside = |[y, left, right]: &[f32; 3]| {
+        let middle = gpui::point(px((left + right) / 2.), px(*y));
+        within.contains(&middle)
+    };
+    let mut rows: Vec<_> = drawn.filter(inside).collect();
+    rows.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    rows
+}
+
+#[gpui::test]
+fn what_marks_words_in_an_aligned_cell_stands_where_the_words_do(cx: &mut TestAppContext) {
+    let press = ui::OnLinkPress(std::rc::Rc::new(|_, _| {}));
+    cx.update(|cx| cx.set_global(press));
+    let cx = cx.add_empty_window();
+    let (body, w) = (14., 300.);
+    let pad = 0.75 * body * 0.93;
+    let raised = clerse_theme::tokens::color(clerse_theme::tokens::WINDOW_RAISED);
+    let raised = format!("{:?}", gpui::Background::from(raised));
+    let long = "so many words that they need more than one row in here";
+    for (open, close, look) in [
+        ("`", "`", raised.as_str()),
+        ("~~", "~~", " underline "),
+        ("[", "](https://a.b)", " underline "),
+    ] {
+        for (mark, left, right) in [(":--", 1., 0.), (":-:", 1., 1.), ("--:", 0., 1.)] {
+            for (words, rows) in [("xy", 1), (long, 2)] {
+                for after in ["", " z"] {
+                    let text = format!("{open}{words}{close}{after}");
+                    let table = format!("| Head |\n|{mark}|\n| {text} |\n");
+                    let cell = cells_at(cx, &table, w, body)[1][0].1;
+                    let drawn = painted(cx, cell, look);
+                    assert_eq!(drawn.len(), rows, "{mark} {text}: {drawn:?}");
+                    let tail = [0., after.len() as f32 * 0.6 * body * 0.93];
+                    for (row, [_, from, to]) in drawn.into_iter().enumerate() {
+                        let tail = tail[usize::from(row + 1 == rows)];
+                        let before = from - f32::from(cell.left()) - pad;
+                        let behind = f32::from(cell.right()) - to - pad;
+                        let free = before + behind - tail;
+                        let want = free * right / (left + right);
+                        assert!(
+                            (before - want).abs() < 2.,
+                            "{mark} {text}: {before} of {free}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
