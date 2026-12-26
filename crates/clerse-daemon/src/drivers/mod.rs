@@ -6,6 +6,7 @@ use crate::App;
 use crate::control::permissions::Verdict;
 use crate::data::store::ModelList;
 use crate::features::accounts::Cli;
+use crate::features::actions::Action;
 use crate::features::spawned::Calls;
 use crate::features::{agent_tools, folder};
 use clerse_protocol::{
@@ -128,7 +129,7 @@ pub(crate) struct Setup {
     pub effort: Option<String>,
     pub purpose: Purpose,
     pub chat_key: String,
-    pub agent_tools: bool,
+    pub agent_tools: Option<Vec<Action>>,
     pub own_settings: bool,
 }
 

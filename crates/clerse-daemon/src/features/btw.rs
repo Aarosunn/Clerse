@@ -953,7 +953,7 @@ mod tests {
             effort: None,
             purpose: Purpose::Aside,
             chat_key: String::new(),
-            agent_tools: false,
+            agent_tools: None,
             own_settings: true,
         };
         Run {
@@ -1091,7 +1091,7 @@ read -r more
             effort: None,
             purpose: Purpose::Aside,
             chat_key: String::new(),
-            agent_tools: false,
+            agent_tools: None,
             own_settings: false,
         };
         let attempt = Attempt {

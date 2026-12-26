@@ -597,7 +597,7 @@ mod tests {
                 mode: Default::default(),
             },
             chat_key: String::new(),
-            agent_tools: true,
+            agent_tools: Some(vec![]),
             own_settings: true,
         }
     }

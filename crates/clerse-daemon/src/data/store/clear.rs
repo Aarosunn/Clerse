@@ -2,7 +2,7 @@
 
 use super::accounts::driver;
 use super::attempts::ATTEMPTS;
-use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on};
+use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -100,6 +100,7 @@ impl Store {
              WHERE id = ?1",
             [id, cleared],
         )?;
+        canvas_chats::stays_beside(tx, id, left)?;
         for table in ["agents", "shells"] {
             let replies: Vec<NodeId> = tx
                 .prepare(&format!(

@@ -1,5 +1,15 @@
 pub(crate) mod guard;
+#[cfg(target_os = "linux")]
 pub(crate) mod peer;
+#[cfg(not(target_os = "linux"))]
+pub(crate) mod peer {
+    #[derive(Debug, PartialEq, Eq)]
+    pub(crate) struct NotSure;
+
+    pub(crate) fn descends_from_us<T>(_connection: &T, _pid: i32) -> Result<bool, NotSure> {
+        Err(NotSure)
+    }
+}
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};

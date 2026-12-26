@@ -277,7 +277,7 @@ fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcEr
         effort: fork.effort,
         purpose: Purpose::Question,
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
         own_settings,
     };
     Ok(Some((setup, Origin::from(fork.resume, fork.resume_at))))

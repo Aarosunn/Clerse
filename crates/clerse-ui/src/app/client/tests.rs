@@ -167,6 +167,10 @@ fn only_an_older_daemon_is_stopped_and_only_when_idle_or_told_to() {
 }
 
 fn daemon_with_key(socket: &Path, protocol: u32, key: &'static str) {
+    daemon_of(env!("CARGO_PKG_VERSION"), socket, protocol, key);
+}
+
+fn daemon_of(version: &'static str, socket: &Path, protocol: u32, key: &'static str) {
     let listener = UnixListener::bind(socket).unwrap();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -184,7 +188,7 @@ fn daemon_with_key(socket: &Path, protocol: u32, key: &'static str) {
                     }
                     given => {
                         let version = DaemonVersion {
-                            version: env!("CARGO_PKG_VERSION").into(),
+                            version: version.into(),
                             protocol,
                             started_at: 1,
                             work: work(0),
@@ -214,7 +218,7 @@ fn a_window_without_the_key_says_so_and_goes_on_when_it_can_read_it() {
     let mut find = || {
         let found = finder.find_with(&socket, None, |_| panic!("one runs"));
         match found.map(|_| ()) {
-            Err(NoDaemon::Down(why)) => Some(why),
+            Err(NoDaemon::Locked(why)) => Some(why),
             Ok(()) => None,
             other => panic!("{other:?}"),
         }
@@ -253,11 +257,16 @@ fn an_open_window_takes_the_key_of_the_next_daemon_by_itself() {
 
 #[test]
 fn a_newer_daemon_that_gives_no_key_is_still_known_as_newer() {
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("s.sock");
-    daemon_with_key(&socket, PROTOCOL + 1, "k");
-    let found = Finder::default().find_with(&socket, None, |_| panic!("one runs"));
-    assert_eq!(found.map(|_| ()), Err(NoDaemon::Newer { replaced: false }));
+    for (version, protocol) in [
+        (env!("CARGO_PKG_VERSION"), PROTOCOL + 1),
+        ("99.0.0", PROTOCOL),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("s.sock");
+        daemon_of(version, &socket, protocol, "k");
+        let found = Finder::default().find_with(&socket, None, |_| panic!("one runs"));
+        assert_eq!(found.map(|_| ()), Err(NoDaemon::Newer { replaced: false }));
+    }
 }
 
 #[test]

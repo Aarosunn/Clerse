@@ -346,7 +346,15 @@ mod tests {
                         (2, 1, 1, 'assistant', 'done', '{"text":""}', 20, 20),
                         (3, 1, NULL, 'user', 'done', '{"text":""}', 15, 15),
                         (4, 1, NULL, 'user', 'done',
-                         '{"text":"","branch_head":true,"branch_of":1}', 30, 30);"#,
+                         '{"text":"","branch_head":true,"branch_of":1}', 30, 30),
+                        (5, 1, 4, 'assistant', 'done', '{"text":""}', 31, 31);
+             UPDATE nodes SET replaced = 1 WHERE id = 3;
+             INSERT INTO nodes (id, project_id, resend_of, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (6, 1, 3, 'user', 'done', '{"text":""}', 40, 40);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (7, 1, 6, 'assistant', 'done', '{"text":""}', 41, 41);"#,
         )
         .unwrap();
         drop(conn);
@@ -354,6 +362,7 @@ mod tests {
         let used: Vec<_> = (canvas.chats.iter())
             .map(|c| (c.chat_id, c.used_at))
             .collect();
-        assert_eq!(used, [(1, 20), (3, 15)], "a branch is no chat");
+        let all = "a branch and an edit belong to their chat";
+        assert_eq!(used, [(3, 41), (1, 31)], "{all}");
     }
 }

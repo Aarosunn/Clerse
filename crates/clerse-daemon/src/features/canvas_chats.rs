@@ -77,6 +77,12 @@ fn chat_at(app: &App, id: NodeId) -> Result<Node, RpcError> {
     Ok(node)
 }
 
+pub(crate) fn announce_around(app: &App, node: NodeId) -> Result<(), RpcError> {
+    let chat = app.store.agents_chat(node).map_err(internal)?;
+    announce(app, app.store.canvas_of(chat).map_err(internal)?)?;
+    Ok(())
+}
+
 fn announce(app: &App, project: ProjectId) -> Result<CanvasChats, RpcError> {
     let canvas = list(app, project)?;
     let told = canvas.clone();
@@ -139,7 +145,72 @@ mod tests {
         assert_eq!(ids(&list(&app, b).unwrap()), [0; 0]);
         set_off(&app, one, false).unwrap();
         assert!(list(&app, b).unwrap().chats[0].pinned);
-        assert_eq!(ids(&show(&app, b, one).unwrap()), [one]);
+        set_off(&app, one, true).unwrap();
+        assert_eq!(ids(&show(&app, b, one).unwrap()), [one], "shown, it opens");
+    }
+
+    #[test]
+    fn what_a_clear_cuts_loose_stays_on_the_canvas() {
+        let (_dir, app, [a, b]) = canvases();
+        let one = chat(&app, a);
+        let node = |parent, role, branch_head| {
+            let content = NodeContent {
+                branch_head,
+                ..Default::default()
+            };
+            let made = (app.store).insert_node(a, Some(parent), role, NodeStatus::Done, content);
+            made.unwrap().id
+        };
+        let reply = node(one, Role::Assistant, false);
+        node(reply, Role::User, false);
+        let branch = node(reply, Role::User, true);
+        show(&app, b, one).unwrap();
+        pin(&app, one, true).unwrap();
+        let mut events = app.events.subscribe();
+        crate::features::clear::clear_window(&app, one).unwrap();
+        let now = list(&app, b).unwrap();
+        assert_eq!(ids(&now), [one, branch]);
+        assert!(!now.chats[1].pinned);
+        assert_eq!(ids(&list(&app, a).unwrap()), [0; 0]);
+        let mut told = vec![];
+        while let Ok(sent) = events.try_recv() {
+            if let Event::CanvasChatsUpdated { canvas } = &*sent.1 {
+                told.push(canvas.clone());
+            }
+        }
+        assert_eq!(told, [now]);
+    }
+
+    fn made_at(dir: &tempfile::TempDir, node: NodeId, at: i64) {
+        let db = rusqlite::Connection::open(dir.path().join("a.db")).unwrap();
+        let sql = "UPDATE nodes SET created_at = ?2 WHERE id = ?1";
+        db.execute(sql, [node, at]).unwrap();
+    }
+
+    #[test]
+    fn writing_and_showing_are_use_and_a_pin_is_not() {
+        let (dir, app, [a, _]) = canvases();
+        let all = [chat(&app, a), chat(&app, a), chat(&app, a)];
+        let order = || -> Vec<usize> {
+            let chats = list(&app, a).unwrap().chats;
+            chats
+                .iter()
+                .map(|c| all.iter().position(|id| *id == c.chat_id).unwrap())
+                .collect()
+        };
+        for (at, id) in all.iter().enumerate() {
+            made_at(&dir, *id, 10 + at as i64);
+        }
+        assert_eq!(order(), [2, 1, 0]);
+        pin(&app, all[0], true).unwrap();
+        pin(&app, all[0], false).unwrap();
+        assert_eq!(order(), [2, 1, 0]);
+        let (role, done) = (Role::Assistant, NodeStatus::Done);
+        let reply = (app.store).insert_node(a, Some(all[0]), role, done, NodeContent::default());
+        made_at(&dir, reply.unwrap().id, 20);
+        assert_eq!(order(), [0, 2, 1]);
+        show(&app, a, all[1]).unwrap();
+        assert_eq!(order(), [1, 0, 2]);
     }
 
     #[test]
