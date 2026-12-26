@@ -648,3 +648,58 @@ fn a_double_click_on_a_link_in_a_note_does_not_edit(cx: &mut TestAppContext) {
     assert!(!shows_marks(cx));
     assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
 }
+
+#[gpui::test]
+fn escape_shows_a_note_rendered_and_leaves_what_else_is_open(cx: &mut TestAppContext) {
+    let side_question = |cx: &mut TestAppContext| {
+        let (wb, cx) = note_with("a **Quick** word", cx);
+        wb.update_in(cx, |t, w, cx| t.open_btw_on(1, w, cx));
+        let open = |t: &Workbench| t.btw.panel.is_some();
+        escape_in_the_note(&wb, cx, open);
+    };
+    let words_for_a_request = |cx: &mut TestAppContext| {
+        let (wb, cx) = note_with("a **Quick** word", cx);
+        incoming(&wb, cx, request("r1", 1));
+        wb.update_in(cx, |t, w, cx| t.start_perm_reply(Some(1), w, cx));
+        let open = |t: &Workbench| t.perm_reply.is_some();
+        escape_in_the_note(&wb, cx, open);
+    };
+    side_question(cx);
+    words_for_a_request(cx);
+}
+
+fn escape_in_the_note(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    open: fn(&Workbench) -> bool,
+) {
+    cx.run_until_parked();
+    double_click_in(cx, 'Q');
+    assert!(shows_marks(cx));
+    assert!(wb.read_with(cx, |t, _| open(t)), "open beside the note");
+    cx.simulate_keystrokes("escape");
+    assert!(!shows_marks(cx), "one Esc shows the note rendered");
+    assert!(wb.read_with(cx, |t, _| open(t)), "it was not meant");
+    cx.simulate_keystrokes("escape");
+    assert!(!wb.read_with(cx, |t, _| open(t)), "the next Esc closes it");
+}
+
+#[gpui::test]
+fn a_note_that_renders_to_nothing_shows_its_text(cx: &mut TestAppContext) {
+    let texts = [
+        "[Quick]: https://a.b/spec",
+        "![](https://a.b/Quick.png)",
+        "\n[one]: https://a.b/1\r\n[Quick]: https://a.b/2\n",
+    ];
+    for text in texts {
+        let (wb, cx) = note_with(text, cx);
+        let drawn = ['Q', 'W'].map(|c| letters(cx, c).len());
+        assert_eq!(drawn, [1, 0], "{text}: its text and not the hint");
+        let before = letters(cx, 'Q')[0].at.y;
+        double_click_in(cx, 'Q');
+        let moved = f32::from(letters(cx, 'Q')[0].at.y - before);
+        assert!(moved.abs() < 1., "{text}: moved by {moved}");
+        cx.simulate_input("Z");
+        assert!(note_shows(&wb, cx).contains("QZuick"), "{text}");
+    }
+}
