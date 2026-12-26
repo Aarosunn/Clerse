@@ -1,5 +1,5 @@
 use super::*;
-use crate::fixtures::figures::{ADDER, TREE};
+use crate::fixtures::figures::{ADDER, SEARCH, TREE};
 use clerse_protocol::{ViewItem, ViewKind, ViewState};
 
 const HERE: &str = "figure-4-0.1";
@@ -132,6 +132,16 @@ fn a_closed_figure_is_back_in_its_reply_and_comes_out_as_the_same_card(cx: &mut 
     };
     assert!(again.iter().any(opens), "{again:?}");
     assert!(!again.iter().any(|c| matches!(c, Call::ViewCreate { .. })));
+}
+
+#[gpui::test]
+fn the_buttons_of_a_walkthrough_do_not_take_it_out(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(SEARCH, false, cx);
+    let next = cx.debug_bounds("turn-4-1-0-0.1-0-1").expect("a way on");
+    drag_by(cx, next.center(), point(px(1500.), px(120.)));
+    assert_eq!(sent(&wb, cx), []);
+    assert!(!is_out(cx));
+    assert_eq!(pull_out(&wb, cx).len(), 1, "the rest of it does");
 }
 
 #[gpui::test]

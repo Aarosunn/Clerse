@@ -78,7 +78,7 @@ fn a_figure_waits_only_while_its_text_is_on_the_way() {
     assert!(!waits(&f.frame()));
 }
 
-const EACH: [&str; 26] = [
+const EACH: [&str; 27] = [
     r#"Col([Text("a")])"#,
     r#"Column([Text("a")])"#,
     r#"Stack([Text("a")])"#,
@@ -105,6 +105,7 @@ const EACH: [&str; 26] = [
     r#"Queue("a", ["1", "2"])"#,
     r#"HashTable("a", ["0: b", "1:"])"#,
     r#"Circuit("a", [Down([V("b", "5 V")]), R("c", "1 k"), Down([C("d", "1 F")])])"#,
+    r#"Walkthrough("a", [Frame("b", Array("", ["1"])), Frame("c", Tree("", ["8", "3"]))])"#,
 ];
 
 #[test]

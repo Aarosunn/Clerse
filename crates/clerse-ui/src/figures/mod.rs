@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
+use clerse_genui::node::Turn;
 use clerse_genui::paint::Ruler;
 use clerse_protocol::NodeId;
 use clerse_theme::components::{DrawFigure, FigureBlock};
@@ -162,6 +163,13 @@ impl Figures {
         let draws = shown.figure().draws();
         self.shown.insert(key.clone(), shown);
         draws
+    }
+
+    fn turn(&mut self, key: &Key, turn: Turn, window: &Window) {
+        let ruler = self.ruler(window);
+        if let Some(shown) = self.shown.get_mut(key) {
+            shown.turn(turn, &*ruler);
+        }
     }
 
     fn make_room(&mut self) {

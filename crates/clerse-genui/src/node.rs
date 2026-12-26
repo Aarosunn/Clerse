@@ -114,6 +114,12 @@ pub struct Play {
     pub clock: Arc<[f32]>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Turn {
+    pub walk: usize,
+    pub to: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub key: String,
@@ -127,6 +133,7 @@ pub struct Node {
     pub snap: bool,
     pub cue: Option<Cue>,
     pub play: Option<Play>,
+    pub turn: Option<Turn>,
     pub children: Vec<Node>,
 }
 
@@ -144,6 +151,7 @@ impl Node {
             snap: false,
             cue: None,
             play: None,
+            turn: None,
             children: Vec::new(),
         }
     }

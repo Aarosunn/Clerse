@@ -8,7 +8,7 @@ use proptest::prelude::*;
 use super::shown::Shown;
 use crate::canvas::scene::{Body, Item, TabStatus, Win};
 use crate::chat::window::ThreadWindow;
-use crate::fixtures::figures::{ADDER, FILTER, TREE};
+use crate::fixtures::figures::{ADDER, FILTER, SEARCH, TREE};
 use crate::markdown::parse;
 
 const BROKEN: &str = "```ui\nroot = Canvas([circle, square)\ncircle = Shape(\"round\"\n```";
@@ -174,6 +174,47 @@ fn a_changed_figure_moves_into_its_new_form(cx: &mut TestAppContext) {
     assert_eq!(end, cx.scene());
 }
 
+fn turns(chat: &Entity<ThreadWindow>, cx: &VisualTestContext) -> (Vec<usize>, String) {
+    chat.read_with(cx, |t, _| {
+        let figures = t.figures.borrow();
+        let figure = figures.shown.values().next().unwrap().figure();
+        let to = figure.turns().iter().map(|(_, turn)| turn.to).collect();
+        (to, format!("{:?}", figure.frame()))
+    })
+}
+
+#[gpui::test]
+fn a_walkthrough_is_turned_by_its_buttons_in_a_reply_and_on_a_card(cx: &mut TestAppContext) {
+    for made in [chat as fn(&str, bool) -> Win, card] {
+        let (shown, cx) = open(made(SEARCH, false), cx);
+        let row = shown.read_with(cx, |t, _| {
+            let figures = t.figures.borrow();
+            let (row, place) = figures.shown.keys().next().unwrap();
+            format!("{row}-{place}")
+        });
+        let press = |cx: &mut VisualTestContext, to: usize| {
+            let button = format!("turn-{row}-0-{to}").leak();
+            let at = cx.debug_bounds(button).unwrap().center();
+            cx.simulate_click(at, Default::default());
+            frames_to_rest(cx);
+        };
+        let (tall, first) = (height(&shown, cx), turns(&shown, cx));
+        assert_eq!(first.0, [1]);
+        press(cx, 1);
+        let second = turns(&shown, cx);
+        assert_eq!(second.0, [0, 2]);
+        assert_ne!(second.1, first.1);
+        assert_eq!(height(&shown, cx), tall);
+        for width in [700., 900.] {
+            cx.simulate_resize(size(px(width), px(1400.)));
+            frames_to_rest(cx);
+            assert_eq!(turns(&shown, cx).0, [0, 2], "{width}");
+        }
+        press(cx, 0);
+        assert_eq!(turns(&shown, cx), first);
+    }
+}
+
 #[gpui::test]
 fn what_cannot_be_drawn_or_is_switched_off_shows_as_code(cx: &mut TestAppContext) {
     for (text, made) in [BROKEN, TREE]
@@ -217,6 +258,18 @@ impl Measure for Rough {
 fn source_of(reply: &str) -> &str {
     let from = reply.find("```ui\n").unwrap() + 6;
     &reply[from..from + reply[from..].find("```").unwrap()]
+}
+
+#[test]
+fn a_new_width_keeps_the_frame_also_without_motion() {
+    for still in [true, false] {
+        let mut shown = Shown::new(source_of(SEARCH), true, still, 640., &Rough);
+        let next = shown.figure().turns()[0].1;
+        shown.turn(next, &Rough);
+        shown.fit(400., &Rough);
+        let to: Vec<_> = shown.figure().turns().iter().map(|t| t.1.to).collect();
+        assert_eq!(to, [0, 2], "{still}");
+    }
 }
 
 proptest! {

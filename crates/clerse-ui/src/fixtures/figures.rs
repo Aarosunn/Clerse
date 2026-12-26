@@ -32,6 +32,17 @@ plot = Plot("Gain |Vout/Vin| vs f/fc", ["1/sqrt(1+x^2)"], [0, 5], "f / f_c", "ga
 
 Below the cutoff the capacitor is nearly open."#;
 
+pub const SEARCH: &str = r#"Binary search halves what is left with each comparison.
+
+```ui
+root = Walkthrough("Find 23", [f1, f2, f3])
+f1 = Frame("The middle is 16. 23 is larger, so the left half goes.", Array("", ["2", "5", "8", "12", "16*", "23", "38", "56", "72"], ["0: lo", "4: mid", "8: hi"]))
+f2 = Frame("Now the middle is 38. 23 is smaller, so the right part goes.", Array("", ["2", "5", "8", "12", "16", "23", "38*", "56", "72"], ["5: lo", "6: mid", "8: hi"]))
+f3 = Frame("Only 23 is left: found at 5.", Array("", ["2", "5", "8", "12", "16", "23*", "38", "56", "72"], ["5: lo", "5: mid", "5: hi"]))
+```
+
+It takes three comparisons for nine values."#;
+
 const FACTS: &str = r#"The build takes 42 seconds now.
 
 ```ui

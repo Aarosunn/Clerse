@@ -1,10 +1,14 @@
 use std::collections::HashMap;
 
-use clerse_genui::build::{Look, reply};
-use clerse_genui::lang::split;
+use clerse_genui::build::{self, Look};
+use clerse_genui::lang::{Block, split};
 use clerse_genui::motion::{Motion, along, length};
 use clerse_genui::node::{Font, Kind, Measure, Node, P};
 use clerse_genui::pace::{LAG, Pace};
+
+fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look) -> Node {
+    build::reply(blocks, ended, m, w, look, &[])
+}
 
 const LOOKS: [Look; 2] = [Look::Direct, Look::Drawn];
 
