@@ -1,5 +1,7 @@
 use crate::latex::{parse_latex, raw_command};
-use crate::node::{Fence, Node, Row, pair, segment, typed_sym, without_group};
+use crate::node::{DEEPEST, Fence, Node, Row, pair, segment, typed_sym, without_group};
+
+const LONGEST_COMMAND: usize = 2000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum El {
@@ -103,6 +105,7 @@ pub fn parse_typed(els: &[El], keep_apart: Option<usize>) -> Parsed {
     let mut parser = Parser {
         els,
         at: 0,
+        depth: 0,
         keep_apart,
     };
     parser.row(End::All)
@@ -118,6 +121,7 @@ enum End {
 struct Parser<'a> {
     els: &'a [El],
     at: usize,
+    depth: usize,
     keep_apart: Option<usize>,
 }
 
@@ -174,7 +178,7 @@ impl Parser<'_> {
                     out.script(from, c, row);
                 }
                 '/' => self.fraction(from, &mut out),
-                '(' | '[' => {
+                '(' | '[' if self.depth <= DEEPEST => {
                     let fence = self.bracket(c);
                     out.push(from, Node::Fence(fence));
                 }
@@ -182,7 +186,9 @@ impl Parser<'_> {
                     .char_at(from + 1)
                     .is_some_and(|c| c.is_ascii_alphabetic()) =>
                 {
-                    let code: Vec<char> = (from..).map_while(|i| self.char_at(i)).collect();
+                    let code: Vec<char> = (from..from + LONGEST_COMMAND)
+                        .map_while(|i| self.char_at(i))
+                        .collect();
                     let len = raw_command(&code);
                     let command: String = code[..len].iter().collect();
                     let known = parse_latex(&command).filter(|row| row.len() == 1);
@@ -209,6 +215,7 @@ impl Parser<'_> {
         let mut len = self.run(from, char::is_alphabetic);
         let word: Vec<char> = (from..from + len).filter_map(|i| self.char_at(i)).collect();
         let is_root = word.ends_with(&['s', 'q', 'r', 't'])
+            && self.depth <= DEEPEST
             && self.char_at(from + len) == Some('(')
             && self.keep_apart != Some(from + len);
         if is_root {
@@ -234,7 +241,9 @@ impl Parser<'_> {
 
     fn bracket(&mut self, open: char) -> Fence {
         self.at += 1;
+        self.depth += 1;
         let body = self.row(End::Bracket).row;
+        self.depth -= 1;
         let close = self.char_at(self.at);
         self.at += usize::from(close.is_some());
         Fence {
@@ -249,7 +258,7 @@ impl Parser<'_> {
             self.at += 1;
             out.push(Node::Char(sign));
         }
-        if out.is_empty() && self.char_at(self.at) == Some('(') {
+        if out.is_empty() && self.depth <= DEEPEST && self.char_at(self.at) == Some('(') {
             return self.bracket('(').body;
         }
         if out.is_empty()
@@ -281,8 +290,33 @@ impl Parser<'_> {
     }
 }
 
+fn apart(node: Node) -> Row {
+    let signs = |text: &str| -> Row { text.chars().map(Node::Char).collect() };
+    match node {
+        Node::Frac(num, den) => [num, signs("/"), den].concat(),
+        Node::Root(body) => [signs("sqrt("), body, signs(")")].concat(),
+        Node::Fence(fence) => {
+            let close = fence.close.map(Node::Char).into_iter().collect();
+            [vec![Node::Char(fence.open)], fence.body, close].concat()
+        }
+        Node::Script { sub, sup } => {
+            let slot = |sign: &str, row: Option<Row>| {
+                row.map_or(vec![], |row| [signs(sign), row].concat())
+            };
+            [slot("_", sub), slot("^", sup)].concat()
+        }
+        node => vec![node],
+    }
+}
+
 impl Parsed {
     fn push(&mut self, from: usize, node: Node) {
+        if node.depth() > DEEPEST {
+            let typed = apart(node);
+            self.starts.extend(typed.iter().map(|_| from));
+            self.row.extend(typed);
+            return;
+        }
         self.starts.push(from);
         self.row.push(node);
     }
@@ -290,7 +324,7 @@ impl Parsed {
     fn script(&mut self, from: usize, sign: char, row: Row) {
         if let Some(Node::Script { sub, sup }) = self.row.last_mut() {
             let free = if sign == '_' { sub } else { sup };
-            if free.is_none() {
+            if free.is_none() && row.iter().all(|n| n.depth() < DEEPEST) {
                 *free = Some(row);
                 return;
             }

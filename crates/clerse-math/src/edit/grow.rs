@@ -56,11 +56,8 @@ impl Editor {
             Some(step) => step.node = mark,
             None => cursor.at = mark,
         }
-        let cells = parsed.row.into_iter().map(|node| Cell {
-            node,
-            math: Some(id),
-            hold: Hold::Free,
-        });
+        let row = parsed.row.into_iter();
+        let cells = row.map(|n| Cell::math(n, id, Hold::Free));
         self.now.doc.cells.splice(range, cells);
     }
 

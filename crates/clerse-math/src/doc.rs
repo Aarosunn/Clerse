@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::cursor::Step;
 use crate::latex::{parse_latex, to_latex};
@@ -17,6 +18,13 @@ pub struct Cell {
     pub node: Node,
     pub math: Option<u32>,
     pub hold: Hold,
+    pub(crate) source: Option<Rc<Source>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Source {
+    code: String,
+    nodes: Vec<Node>,
 }
 
 impl Cell {
@@ -25,6 +33,16 @@ impl Cell {
             node: Node::Char(c),
             math: None,
             hold,
+            source: None,
+        }
+    }
+
+    pub fn math(node: Node, id: u32, hold: Hold) -> Self {
+        Self {
+            node,
+            math: Some(id),
+            hold,
+            source: None,
         }
     }
 
@@ -50,23 +68,26 @@ impl Doc {
     pub fn load(text: &str) -> Self {
         let mut doc = Self::default();
         let chars: Vec<char> = text.chars().collect();
-        let code = code_spans(&chars);
+        let mut code = code_spans(&chars).into_iter().peekable();
         let mut at = 0;
         while at < chars.len() {
-            let in_code = code.iter().find(|span| span.contains(&at));
-            if let Some(span) = in_code {
-                doc.add_text(&chars[span.clone()]);
+            if let Some(span) = code.next_if(|span| span.start <= at) {
+                doc.add_text(&chars[at..span.end]);
                 at = span.end;
                 continue;
             }
-            match formula_at(&chars[at..]) {
+            let until = code.peek().map_or(chars.len(), |span| span.start);
+            match formula_at(&chars[at..until]) {
                 Some((row, len)) => {
                     let id = doc.new_id();
-                    doc.cells.extend(row.into_iter().map(|node| Cell {
-                        node,
-                        math: Some(id),
-                        hold: Hold::Loaded,
-                    }));
+                    let source = Source {
+                        code: chars[at..at + len].iter().collect(),
+                        nodes: row.clone(),
+                    };
+                    let first = doc.cells.len();
+                    let cells = row.into_iter();
+                    (doc.cells).extend(cells.map(|n| Cell::math(n, id, Hold::Loaded)));
+                    doc.cells[first].source = Some(Rc::new(source));
                     at += len;
                 }
                 None => {
@@ -78,41 +99,101 @@ impl Doc {
         doc
     }
 
+    fn source(&self, run: &Range<usize>) -> Option<&str> {
+        let source = self.cells[run.start].source.as_ref()?;
+        let nodes = self.cells[run.clone()].iter().map(|c| &c.node);
+        nodes.eq(&source.nodes).then_some(&source.code)
+    }
+
+    pub(crate) fn changed_runs(&self) -> Vec<Range<usize>> {
+        let mut runs = self.runs();
+        runs.retain(|run| self.source(run).is_none());
+        runs
+    }
+
+    pub fn typed(text: &str) -> Self {
+        let cells = text.chars().map(|c| Cell::text(c, Hold::Free));
+        Self {
+            cells: cells.collect(),
+            ids: 0,
+        }
+    }
+
+    pub fn has_math(&self) -> bool {
+        self.cells.iter().any(|c| c.math.is_some())
+    }
+
+    pub fn byte_at(&self, at: usize) -> usize {
+        self.text_of(0..at).len()
+    }
+
+    pub fn place_at(&self, byte: usize) -> usize {
+        let (mut at, mut here) = (0, 0);
+        while at < self.cells.len() && here < byte {
+            let end = match self.cells[at].math {
+                Some(_) => self.run_of(at).end,
+                None => at + 1,
+            };
+            here += self.text_of(at..end).len();
+            at = end;
+        }
+        at
+    }
+
+    pub(crate) fn ids(&self) -> u32 {
+        self.ids
+    }
+
+    pub(crate) fn set_ids(&mut self, ids: u32) {
+        self.ids = ids;
+    }
+
     pub fn typed_marks(&self) -> Option<(Range<usize>, Vec<Cell>)> {
         let is = |at: usize, c: char| self.cells.get(at).is_some_and(|x| x.text_char() == Some(c));
         let mark = |at: usize, bracket| is(at, '\\') && is(at + 1, bracket);
-        (0..self.cells.len())
-            .filter(|&at| mark(at, '('))
-            .find_map(|at| {
-                let line = self.line_of(at);
-                let ticks = (line.start..at).filter(|&i| is(i, '`')).count();
-                if self.is_code_at(at) {
-                    return None;
-                }
-                let close = (at + 2..line.end).find(|&i| mark(i, ')'))?;
-                let mut text = String::from("\\(");
-                let mut inner = at + 2;
-                while inner < close {
-                    match self.cells[inner].text_char() {
-                        Some(c) => {
-                            text.push(c);
-                            inner += 1;
-                        }
-                        None => {
-                            let end = self.run_of(inner).end.min(close);
-                            text.push_str(&to_latex(&self.nodes(inner..end)));
-                            inner = end;
-                        }
-                    }
-                }
-                text.push_str("\\)");
-                let chars: Vec<char> = text.chars().collect();
-                let (_, len) = formula_at(&chars)?;
-                let loaded = Self::load(&text);
-                let may_be_code = ticks % 2 == 1 && loaded.text() == text;
-                let is_whole = len == chars.len() && !may_be_code;
-                is_whole.then(|| (at..close + 2, loaded.cells))
-            })
+        let code = self.code();
+        let (mut open, mut ticks) = (None, 0);
+        for at in 0..self.cells.len() {
+            if is(at, '\n') {
+                (open, ticks) = (None, 0);
+            } else if is(at, '`') {
+                (open, ticks) = (None, ticks + 1);
+            } else if mark(at, '(') && ticks % 2 == 0 && !touches(&code, &(at..at + 1)) {
+                open = Some(at);
+            } else if mark(at, ')')
+                && let Some(open) = open.take()
+                && let Some(cells) = self.between_marks(open..at + 2)
+            {
+                return Some((open..at + 2, cells));
+            }
+        }
+        None
+    }
+
+    fn between_marks(&self, range: Range<usize>) -> Option<Vec<Cell>> {
+        let mut text = String::new();
+        let mut at = range.start;
+        let mut is_as_read = true;
+        while at < range.end {
+            is_as_read &= self.cells[at].hold == Hold::Loaded;
+            if let Some(c) = self.cells[at].text_char() {
+                text.push(c);
+                at += 1;
+                continue;
+            }
+            let end = self.run_of(at).end;
+            is_as_read &= self.source(&(at..end)).is_some();
+            let mut row = self.nodes(at..end);
+            row.iter_mut().for_each(Node::show);
+            text.push_str(&to_latex(&row));
+            at = end;
+        }
+        if is_as_read && self.cells[range].iter().any(|c| c.math.is_some()) {
+            return None;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let (_, len) = formula_at(&chars)?;
+        (len == chars.len()).then(|| Self::load(&text).cells)
     }
 
     fn add_text(&mut self, chars: &[char]) {
@@ -138,7 +219,16 @@ impl Doc {
                 at += 1;
                 continue;
             }
-            let end = self.run_of(at).end.min(range.end);
+            let run = self.run_of(at);
+            if run.start == at
+                && run.end <= range.end
+                && let Some(code) = self.source(&run)
+            {
+                out.push_str(code);
+                at = run.end;
+                continue;
+            }
+            let end = run.end.min(range.end);
             let row = self.nodes(at..end);
             out.push_str(&format!("\\({}\\)", to_latex(&row)));
             at = end;
@@ -242,7 +332,7 @@ fn formula_at(chars: &[char]) -> Option<(Vec<Node>, usize)> {
     let mut at = 2;
     while at < chars.len() {
         match chars[at] {
-            '\n' | '`' | '\u{fffc}' => return None,
+            '\n' | '`' => return None,
             '\\' if chars.get(at + 1) == Some(&'(') => return None,
             '\\' if chars[at + 1..].starts_with(&['\\', '(']) => return None,
             '\\' if chars.get(at + 1) == Some(&')') => {
@@ -257,36 +347,75 @@ fn formula_at(chars: &[char]) -> Option<(Vec<Node>, usize)> {
     None
 }
 
+pub(crate) fn touches(spans: &[Range<usize>], range: &Range<usize>) -> bool {
+    let next = spans.partition_point(|s| s.end <= range.start);
+    spans.get(next).is_some_and(|s| s.start < range.end)
+}
+
 pub fn code_spans(chars: &[char]) -> Vec<Range<usize>> {
-    let ticks = |at: usize| chars[at..].iter().take_while(|c| **c == '`').count();
     let mut out = vec![];
     let mut at = 0;
     while at < chars.len() {
-        let open = ticks(at);
-        if open == 0 {
-            at += 1;
+        let is_line_start = at == 0 || chars[at - 1] == '\n';
+        if is_line_start && let Some(end) = block_end(chars, at) {
+            out.push(at..end);
+            at = end;
             continue;
         }
-        let is_block = open >= 3 && (at == 0 || chars[at - 1] == '\n');
-        let mut end = at + open;
-        let mut close = None;
-        while end < chars.len() {
-            if !is_block && chars[end..].starts_with(&['\n', '\n']) {
-                break;
-            }
-            let here = ticks(end);
-            if here == open {
-                close = Some(end + here);
-                break;
-            }
-            end += here.max(1);
+        let open = run_of(chars, at, '`');
+        let close = if open > 0 {
+            closing(chars, at, open)
+        } else {
+            None
+        };
+        if let Some(end) = close {
+            out.push(at..end);
         }
-        match close {
-            Some(close) => out.push(at..close),
-            None if is_block => out.push(at..chars.len()),
-            None => {}
-        }
-        at = close.unwrap_or(if is_block { chars.len() } else { at + open });
+        at = close.unwrap_or(at + open.max(1));
     }
     out
+}
+
+fn run_of(chars: &[char], at: usize, c: char) -> usize {
+    chars[at..].iter().take_while(|x| **x == c).count()
+}
+
+fn closing(chars: &[char], at: usize, open: usize) -> Option<usize> {
+    let mut end = at + open;
+    while end < chars.len() && !chars[end..].starts_with(&['\n', '\n']) {
+        let here = run_of(chars, end, '`');
+        if here == open {
+            return Some(end + here);
+        }
+        end += here.max(1);
+    }
+    None
+}
+
+fn block_end(chars: &[char], line: usize) -> Option<usize> {
+    let end_of = |at: usize| at + chars[at..].iter().take_while(|c| **c != '\n').count();
+    let fence = |line: usize, before: &str| {
+        let marks = chars[line..].iter().take_while(|c| before.contains(**c));
+        let at = line + marks.count();
+        let sign = *chars.get(at).filter(|c| matches!(c, '`' | '~'))?;
+        let count = run_of(chars, at, sign);
+        Some((sign, count, at + count..end_of(at)))
+    };
+    let (sign, count, info) = fence(line, " \t>-*+")?;
+    if count < 3 || (sign == '`' && chars[info.clone()].contains(&'`')) {
+        return None;
+    }
+    let mut end = info.end;
+    while end < chars.len() {
+        let line = end + 1;
+        end = end_of(line);
+        if let Some((other, more, rest)) = fence(line, " \t>")
+            && other == sign
+            && more >= count
+            && chars[rest].iter().all(|c| c.is_whitespace())
+        {
+            break;
+        }
+    }
+    Some(end)
 }

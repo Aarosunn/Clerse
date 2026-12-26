@@ -2,8 +2,9 @@ use std::ops::Range;
 
 use crate::cursor::{Cursor, Step, places};
 use crate::doc::{Cell, Doc, Hold};
-use crate::node::{Node, Row};
+use crate::node::{DEEPEST, Node, Row};
 
+mod change;
 mod clipboard;
 mod delete;
 mod formula;
@@ -13,6 +14,8 @@ mod moves;
 mod settle;
 mod toggle;
 
+use change::Change;
+pub use keys::may_start;
 pub use moves::Go;
 
 const UNDO_STEPS: usize = 1000;
@@ -27,16 +30,25 @@ pub struct State {
 pub struct Editor {
     now: State,
     anchor: Option<Cursor>,
-    undo: Vec<State>,
-    redo: Vec<State>,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
     before_change: Option<State>,
-    before_marked: Option<State>,
+    marked: Option<(State, String)>,
     typing_word: bool,
 }
 
 impl Editor {
     pub fn load(text: &str) -> Self {
         let doc = Doc::load(text);
+        let cursor = Cursor::top(doc.cells.len());
+        Self {
+            now: State { doc, cursor },
+            ..Self::default()
+        }
+    }
+
+    pub fn typed(text: &str) -> Self {
+        let doc = Doc::typed(text);
         let cursor = Cursor::top(doc.cells.len());
         Self {
             now: State { doc, cursor },
@@ -65,6 +77,7 @@ impl Editor {
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut Self)) {
+        self.unmark();
         let before = self.now.clone();
         self.typing_word = false;
         self.before_change = None;
@@ -74,8 +87,13 @@ impl Editor {
     }
 
     fn remember(&mut self, before: State) {
-        if before.doc != self.now.doc {
-            self.undo.push(before);
+        if (self.now.doc.cells.iter()).any(|c| c.node.depth() > DEEPEST) {
+            self.now = before;
+            self.rest();
+            return;
+        }
+        if let Some(change) = Change::between(before, &self.now) {
+            self.undo.push(change);
             if self.undo.len() > UNDO_STEPS {
                 self.undo.remove(0);
             }
@@ -84,21 +102,23 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(state) = self.undo.pop() else {
+        self.unmark();
+        let Some(change) = self.undo.pop() else {
             return false;
         };
-        let undone = std::mem::replace(&mut self.now, state);
-        self.redo.push(undone);
+        change.take_back(&mut self.now);
+        self.redo.push(change);
         self.rest();
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(state) = self.redo.pop() else {
+        self.unmark();
+        let Some(change) = self.redo.pop() else {
             return false;
         };
-        let redone = std::mem::replace(&mut self.now, state);
-        self.undo.push(redone);
+        change.make_again(&mut self.now);
+        self.undo.push(change);
         self.rest();
         true
     }
@@ -110,20 +130,31 @@ impl Editor {
     }
 
     pub fn mark(&mut self, text: &str) {
-        let before = self.unmark();
+        self.unmark();
+        let before = self.now.clone();
         self.now.cursor.at += self.insert_literally(text);
-        self.before_marked = Some(before);
+        self.marked = Some((before, text.into()));
     }
 
-    pub fn unmark(&mut self) -> State {
-        if let Some(before) = self.before_marked.take() {
+    pub fn unmark(&mut self) {
+        if let Some((before, _)) = self.marked.take() {
             self.now = before;
         }
-        self.now.clone()
     }
 
-    pub fn is_marking(&self) -> bool {
-        self.before_marked.is_some()
+    pub fn keep_marked(&mut self) -> bool {
+        let Some((before, text)) = self.marked.take() else {
+            return false;
+        };
+        self.now = before;
+        self.type_text(&text);
+        !text.is_empty()
+    }
+
+    pub fn marked(&self) -> Option<Range<usize>> {
+        let (_, text) = self.marked.as_ref()?;
+        let end = self.now.cursor.at;
+        Some(end - text.chars().count()..end)
     }
 
     fn insert_literally(&mut self, text: &str) -> usize {
@@ -164,11 +195,7 @@ impl Editor {
             return cells.map(|c| shown(c.node)).collect();
         }
         let id = self.id_at(&range);
-        let cells = nodes.into_iter().map(|node| Cell {
-            node,
-            math: Some(id),
-            hold: Hold::Free,
-        });
+        let cells = nodes.into_iter().map(|n| Cell::math(n, id, Hold::Free));
         let old = self.now.doc.cells.splice(range, cells);
         old.map(|c| shown(c.node)).collect()
     }
@@ -191,8 +218,6 @@ impl Editor {
 }
 
 fn shown(mut node: Node) -> Node {
-    if let Node::Fence(fence) = &mut node {
-        fence.hidden = false;
-    }
+    node.show();
     node
 }

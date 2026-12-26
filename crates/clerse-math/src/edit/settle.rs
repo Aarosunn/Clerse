@@ -2,7 +2,8 @@ use std::ops::Range;
 
 use super::Editor;
 use crate::cursor::{Cursor, Step};
-use crate::doc::{Cell, Hold};
+use crate::doc::{Cell, Hold, touches};
+use crate::latex::parse_latex;
 use crate::node::{Node, Slot, char_of};
 
 impl Editor {
@@ -18,10 +19,7 @@ impl Editor {
         }
         let code = self.now.doc.code();
         for run in self.now.doc.runs().into_iter().rev() {
-            if code
-                .iter()
-                .any(|span| span.start < run.end && run.start < span.end)
-            {
+            if touches(&code, &run) {
                 self.formula_to_text(run, Hold::Free);
             }
         }
@@ -37,15 +35,8 @@ impl Editor {
             }
             self.now.doc.cells.splice(range, cells);
         }
-        while let Some((path, at)) = self.fence_ending_in_an_open_one() {
-            self.close_inner(&path, at);
-        }
-        while let Some((path, at)) = self.open_fence_with_rest() {
-            self.take_rest(&path, at);
-        }
-        while let Some((path, at, end)) = self.fence_with_an_end_inside() {
-            self.close_at(&path, at, end);
-        }
+        self.open_groups();
+        self.settle_fences();
         for run in self.now.doc.runs() {
             for at in run.clone() {
                 let hidden = self.is_hidden(&run, at);
@@ -77,22 +68,74 @@ impl Editor {
         }
     }
 
-    fn fences(&self) -> Vec<(Vec<Step>, usize)> {
+    fn settle_fences(&mut self) {
+        loop {
+            if let Some((path, at)) = self.fence_ending_in_an_open_one() {
+                self.close_inner(&path, at);
+            } else if let Some((path, at)) = self.open_fence_with_rest() {
+                self.take_rest(&path, at);
+            } else if let Some((path, at, end)) = self.fence_with_an_end_inside() {
+                self.close_at(&path, at, end);
+            } else {
+                return;
+            }
+        }
+    }
+
+    fn find_all(&self, fits: impl Fn(&Node) -> bool) -> Vec<(Vec<Step>, usize)> {
         let mut out = vec![];
-        let mut rows: Vec<Vec<Step>> = vec![vec![]];
-        while let Some(path) = rows.pop() {
-            for at in 0..self.now.doc.len_of(&path) {
+        let tops = self.now.doc.changed_runs().into_iter().flatten();
+        let mut rows = vec![(vec![], tops.collect::<Vec<usize>>())];
+        while let Some((path, places)) = rows.pop() {
+            for at in places {
                 let Some(node) = self.now.doc.node_at(&path, at) else {
                     continue;
                 };
-                if matches!(node, Node::Fence(_)) {
+                if fits(node) {
                     out.push((path.clone(), at));
                 }
-                let steps = node.slots().iter().map(|&slot| Step { node: at, slot });
-                rows.extend(steps.map(|step| [&path[..], &[step]].concat()));
+                for &slot in node.slots() {
+                    let len = node.slot(slot).map_or(0, Vec::len);
+                    let step = Step { node: at, slot };
+                    rows.push(([&path[..], &[step]].concat(), (0..len).collect()));
+                }
             }
         }
         out
+    }
+
+    fn fences(&self) -> Vec<(Vec<Step>, usize)> {
+        self.find_all(|n| matches!(n, Node::Fence(_)))
+    }
+
+    fn open_groups(&mut self) {
+        let is_group = |n: &Node| matches!(n, Node::Raw(code) if code.starts_with('{'));
+        let mut groups = self.find_all(is_group);
+        groups.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+        for (path, at) in groups {
+            let next = (at + 1..self.math_after(&path, at))
+                .filter_map(|i| self.now.doc.node_at(&path, i))
+                .find(|n| !n.is_space());
+            if matches!(next, Some(Node::Script { .. })) {
+                continue;
+            }
+            let Some(Node::Raw(code)) = self.now.doc.node_at(&path, at) else {
+                continue;
+            };
+            let nodes = parse_latex(&code[1..code.len() - 1]).unwrap_or_default();
+            let more = nodes.len() as isize - 1;
+            self.replace(&path, at..at + 1, nodes);
+            let cursor = &mut self.now.cursor;
+            if cursor.path.get(..path.len()) == Some(&path) {
+                let index = match cursor.path.get_mut(path.len()) {
+                    Some(step) => &mut step.node,
+                    None => &mut cursor.at,
+                };
+                if *index > at {
+                    *index = index.saturating_add_signed(more);
+                }
+            }
+        }
     }
 
     fn open_fence_with_rest(&self) -> Option<(Vec<Step>, usize)> {

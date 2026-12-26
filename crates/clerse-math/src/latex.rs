@@ -1,4 +1,6 @@
-use crate::node::{Fence, Node, Row, latex_sym};
+use crate::node::{DEEPEST, Fence, Node, Row, latex_sym};
+
+const CALLS_PER_LEVEL: usize = 2;
 
 pub fn to_latex(row: &[Node]) -> String {
     let mut out = String::new();
@@ -77,15 +79,22 @@ fn argument(row: &[Node]) -> String {
 
 pub fn parse_latex(code: &str) -> Option<Row> {
     let chars: Vec<char> = code.chars().collect();
-    let mut parser = Parser { chars, at: 0 };
+    let mut parser = Parser {
+        chars,
+        at: 0,
+        depth: 0,
+    };
     let row = parser.row(End::Code)?;
-    (parser.at == parser.chars.len() && !row.is_empty()).then_some(row)
+    let is_whole = parser.at == parser.chars.len() && !row.is_empty();
+    let is_too_deep = row.iter().any(|n| n.depth() > DEEPEST);
+    (is_whole && !is_too_deep).then_some(row)
 }
 
 pub(crate) fn raw_command(chars: &[char]) -> usize {
     let mut parser = Parser {
         chars: chars.to_vec(),
         at: 0,
+        depth: 0,
     };
     let _ = parser.command();
     parser.unknown(0);
@@ -103,6 +112,7 @@ enum End {
 struct Parser {
     chars: Vec<char>,
     at: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -135,6 +145,20 @@ impl Parser {
     }
 
     fn row(&mut self, end: End) -> Option<Row> {
+        self.deeper(|p| p.row_inside(end))
+    }
+
+    fn deeper<T>(&mut self, read: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        if self.depth > CALLS_PER_LEVEL * (DEEPEST + 1) {
+            return None;
+        }
+        self.depth += 1;
+        let found = read(self);
+        self.depth -= 1;
+        found
+    }
+
+    fn row_inside(&mut self, end: End) -> Option<Row> {
         let mut out: Row = vec![];
         let mut separated = false;
         while let Some(c) = self.peek() {
@@ -150,7 +174,14 @@ impl Parser {
                     continue;
                 }
                 '{' => {
+                    let from = self.at;
                     let group = self.group()?;
+                    if group.len() > 1 && self.is_before_script() {
+                        let code = self.chars[from..self.at].iter().collect();
+                        out.push(Node::Raw(code));
+                        separated = false;
+                        continue;
+                    }
                     if matches!(group.last(), Some(Node::Fence(f)) if f.close.is_none()) {
                         return None;
                     }
@@ -176,6 +207,11 @@ impl Parser {
         matches!(end, End::Code | End::Bracket).then_some(out)
     }
 
+    fn is_before_script(&self) -> bool {
+        let mut rest = self.chars[self.at..].iter().skip_while(|c| **c == ' ');
+        matches!(rest.next(), Some('^' | '_'))
+    }
+
     fn group(&mut self) -> Option<Row> {
         self.at += 1;
         let row = self.row(End::Brace)?;
@@ -183,6 +219,10 @@ impl Parser {
     }
 
     fn argument(&mut self) -> Option<Row> {
+        self.deeper(Self::argument_inside)
+    }
+
+    fn argument_inside(&mut self) -> Option<Row> {
         while self.peek() == Some(' ') {
             self.at += 1;
         }

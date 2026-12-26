@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::node::{Kind, SYMS, Sym, pair, typed_sym};
+use crate::node::{DEEPEST, Kind, SYMS, Sym, pair, typed_sym};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sign {
@@ -140,31 +140,45 @@ fn word(typed: &str) -> Kinds {
     }
 }
 
-fn group_end(signs: &[Sign], from: usize) -> Option<usize> {
-    let mut depth = 0;
-    for (at, sign) in signs.iter().enumerate().skip(from) {
+fn group_lengths(signs: &[Sign]) -> Vec<usize> {
+    let (mut opened, mut lengths) = (vec![], vec![0; signs.len()]);
+    for (at, sign) in signs.iter().enumerate() {
         match sign {
-            Sign::Ch('(' | '[') => depth += 1,
+            Sign::Ch('(' | '[') => opened.push(at),
             Sign::Ch(')' | ']') => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at + 1);
+                if let Some(open) = opened.pop() {
+                    lengths[open] = at + 1 - open;
                 }
             }
             _ => {}
         }
     }
-    None
+    lengths
 }
 
 fn tokens(signs: &[Sign]) -> Vec<Token> {
+    tokens_inside(signs, &group_lengths(signs), 0)
+}
+
+fn tokens_inside(signs: &[Sign], groups: &[usize], depth: usize) -> Vec<Token> {
     let mut out = vec![];
     let mut at = 0;
     while at < signs.len() {
         let (kind, len) = match signs[at] {
             Sign::Solid => (Kinds::Solid, 1),
             Sign::Stop => (Kinds::Bad(' '), 1),
-            Sign::Ch(c) => token(signs, at, c),
+            Sign::Ch(c) => match groups[at] {
+                0 => token(signs, at, c),
+                len => {
+                    let inner = at + 1..at + len - 1;
+                    let good = depth < DEEPEST && {
+                        let (signs, groups) = (&signs[inner.clone()], &groups[inner]);
+                        let tokens = tokens_inside(signs, groups, depth + 1);
+                        reads_as_math(&tokens, signs, Care::Loose)
+                    };
+                    (Kinds::Group { good }, len)
+                }
+            },
         };
         out.push(Token {
             kind,
@@ -197,13 +211,6 @@ fn token(signs: &[Sign], at: usize, c: char) -> (Kinds, usize) {
             Op::Other
         };
         return (Kinds::Op(op), 2);
-    }
-    if matches!(c, '(' | '[')
-        && let Some(end) = group_end(signs, at)
-    {
-        let inner = &signs[at + 1..end - 1];
-        let good = reads_as_math(&tokens(inner), inner, Care::Loose);
-        return (Kinds::Group { good }, end - at);
     }
     let kind = match c {
         ' ' => Kinds::Space,
@@ -441,7 +448,7 @@ pub fn guess(signs: &[Sign]) -> Guess {
         parts_by('-') || parts_by('.')
     });
     let is_label = matches!(typed.split_once('-'), Some((a, b))
-        if a.len() == 1 && a.chars().all(|c| c.is_ascii_uppercase())
+        if a.chars().count() == 1 && a.chars().all(char::is_uppercase)
             && !b.is_empty() && b.chars().all(|c| c.is_ascii_digit()));
     let is_letter_range = matches!(tokens[..], [a, op, b]
         if is_word(&a) && op.kind == Kinds::Op(Op::Sign) && is_word(&b)
@@ -638,6 +645,10 @@ pub fn root_before(signs: &[Sign]) -> bool {
 }
 
 pub fn phrase_at(signs: &[Sign], at: usize) -> Option<Range<usize>> {
+    phrase_inside(signs, at, 0)
+}
+
+fn phrase_inside(signs: &[Sign], at: usize, depth: usize) -> Option<Range<usize>> {
     let tokens = tokens(signs);
     let holds = |t: &Token| t.start < at && at <= t.end;
     let is_part = |t: &Token| !matches!(t.kind, Kinds::Space | Kinds::Punct(_));
@@ -650,11 +661,15 @@ pub fn phrase_at(signs: &[Sign], at: usize) -> Option<Range<usize>> {
             tokens.iter().position(|t| t.end == end && is_part(t))
         })?;
     let token = tokens[found];
-    if matches!(token.kind, Kinds::Group { .. }) && holds(&token) && at < token.end {
+    if depth < DEEPEST
+        && matches!(token.kind, Kinds::Group { .. })
+        && holds(&token)
+        && at < token.end
+    {
         let inner = &signs[token.start + 1..token.end - 1];
         if guess(inner) == Guess::Text {
             let from = token.start + 1;
-            let range = phrase_at(inner, at - from)?;
+            let range = phrase_inside(inner, at - from, depth + 1)?;
             return Some(range.start + from..range.end + from);
         }
     }

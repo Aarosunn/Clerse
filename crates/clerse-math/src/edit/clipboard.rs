@@ -2,7 +2,7 @@ use super::Editor;
 use crate::cursor::Cursor;
 use crate::doc::{Cell, Doc};
 use crate::latex::{parse_latex, to_latex};
-use crate::node::{Class, Node, Row};
+use crate::node::{Class, Node};
 use crate::typed::{els, is_operator, parse_typed};
 
 impl Editor {
@@ -39,9 +39,17 @@ impl Editor {
     pub fn paste(&mut self, text: &str) {
         self.edit(|e| {
             e.delete_selection();
-            let mut pasted = Doc::load(&text.replace("\r\n", "\n"));
             let at = e.now.cursor.at;
-            if e.now.cursor.path.is_empty() {
+            let is_top = e.now.cursor.path.is_empty();
+            let text = text.replace("\r\n", "\n");
+            if is_top && e.is_code(at) {
+                e.now.cursor.at += e.insert_literally(&text);
+                e.settle();
+                return;
+            }
+            let text = if is_top { text } else { on_one_line(&text) };
+            let mut pasted = Doc::load(&text);
+            if is_top {
                 let mut ids = std::collections::BTreeMap::new();
                 for cell in &mut pasted.cells {
                     if let Some(id) = &mut cell.math {
@@ -58,9 +66,8 @@ impl Editor {
                     let nodes = pasted.nodes(0..pasted.cells.len());
                     parse_latex(&to_latex(&nodes)).unwrap_or(nodes)
                 } else {
-                    parse_typed(&els(text), None).row
+                    parse_typed(&els(&text), None).row
                 };
-                let row: Row = row.into_iter().map(on_one_line).collect();
                 let path = e.now.cursor.path.clone();
                 e.now.cursor.at += row.len();
                 e.replace(&path, at..at, row);
@@ -98,12 +105,8 @@ impl Editor {
     }
 }
 
-fn on_one_line(node: Node) -> Node {
-    match node {
-        Node::Char('\n' | '\t') => Node::Char(' '),
-        Node::Char('`') => Node::Char('\''),
-        node => node,
-    }
+fn on_one_line(text: &str) -> String {
+    text.replace(['\n', '\t'], " ").replace('`', "'")
 }
 
 fn joins(node: &Node) -> bool {

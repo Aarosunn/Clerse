@@ -1,5 +1,7 @@
 pub type Row = Vec<Node>;
 
+pub const DEEPEST: usize = 40;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Node {
     Char(char),
@@ -204,6 +206,18 @@ impl Node {
             (Node::Fence(fence), Slot::Fence) => Some(&mut fence.body),
             _ => None,
         }
+    }
+
+    pub fn show(&mut self) {
+        if let Node::Fence(fence) = self {
+            fence.hidden = false;
+        }
+    }
+
+    pub fn depth(&self) -> usize {
+        let rows = self.slots().iter().filter_map(|&slot| self.slot(slot));
+        let inner = rows.flatten().map(Node::depth).max();
+        inner.unwrap_or(0) + usize::from(!self.slots().is_empty())
     }
 
     pub fn is_space(&self) -> bool {

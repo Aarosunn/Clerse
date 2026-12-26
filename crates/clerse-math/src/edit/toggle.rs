@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use super::Editor;
 use crate::cursor::Cursor;
-use crate::doc::{Cell, Hold};
+use crate::doc::{Cell, Hold, touches};
 use crate::node::Node;
 use crate::rules::{self, Guess, Sign};
 
@@ -81,11 +81,7 @@ impl Editor {
             }
             return;
         }
-        if doc
-            .code()
-            .iter()
-            .any(|s| s.start < range.end && range.start < s.end)
-        {
+        if touches(&doc.code(), &range) {
             return;
         }
         let has_break = |c: &Cell| c.text_char() == Some('\n');
@@ -125,7 +121,7 @@ impl Editor {
                 Some(')') => {
                     let Some(open) = opened.pop() else { continue };
                     let is_typed = doc.cells[open..=at].iter().all(|c| c.hold == Hold::Free);
-                    let is_code = code.iter().any(|s| s.contains(&open));
+                    let is_code = touches(&code, &(open..at));
                     let inner = open + 1..at;
                     if is_typed
                         && !is_code
@@ -141,7 +137,10 @@ impl Editor {
     }
 
     pub fn toggle_at(&mut self, range: Range<usize>) {
-        self.now.cursor = Cursor::top(range.end);
-        self.toggle();
+        self.edit(|e| {
+            e.now.cursor = Cursor::top(range.end);
+            e.toggle_range(range);
+            e.settle();
+        });
     }
 }

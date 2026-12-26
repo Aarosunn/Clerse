@@ -7,7 +7,6 @@ use crate::font::{Corner, MathFont, Part, Pick};
 use crate::node::{Class, Fence, Kind, Node, Slot};
 
 const LINE_AROUND_FRACTION: f32 = 0.12;
-const SMALLEST: f32 = 9.;
 const EMPTY_WIDTH: f32 = 0.5;
 const EMPTY_UP: f32 = 0.62;
 const EMPTY_DOWN: f32 = 0.06;
@@ -16,6 +15,7 @@ const CODE_SCALE: f32 = 0.8;
 
 pub trait Ruler {
     fn text(&self, text: &str) -> Vec<f32>;
+    fn breaks(&self, before: char, next: char) -> bool;
     fn code(&self, text: &str, size: f32) -> f32;
     fn other(&self, c: char, size: f32) -> f32;
 }
@@ -149,6 +149,7 @@ struct Atom {
 pub struct Setter<'a> {
     pub font: Rc<MathFont>,
     pub ruler: &'a dyn Ruler,
+    pub least_size: f32,
 }
 
 pub struct Nodes<'a> {
@@ -159,7 +160,7 @@ pub struct Nodes<'a> {
 impl Setter<'_> {
     fn size(&self, style: Style) -> f32 {
         let size = style.base * self.font.script_scale(style.level);
-        size.max(SMALLEST.min(style.base))
+        size.max(self.least_size.min(style.base))
     }
 
     pub fn axis(&self, size: f32) -> f32 {

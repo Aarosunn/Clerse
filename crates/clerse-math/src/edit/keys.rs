@@ -3,6 +3,12 @@ use crate::doc::{Cell, Hold};
 use crate::node::{Node, Slot};
 use crate::rules;
 
+pub fn may_start(text: &str, at: usize, c: char) -> bool {
+    matches!(c, '^' | '(' | ')' | '\\')
+        || c.is_alphanumeric() && text[..at].ends_with('_')
+        || text.contains("\\(")
+}
+
 impl Editor {
     pub fn type_text(&mut self, text: &str) {
         for c in text.chars() {
@@ -26,9 +32,14 @@ impl Editor {
             && self.now.cursor.at == before.cursor.at + 1
             && self.now.doc.cells.len() == before.doc.cells.len() + 1
             && maths(&self.now) == maths(&before);
-        if !(is_word && self.typing_word) {
-            self.remember(before);
+        let mut before = before;
+        if is_word
+            && self.typing_word
+            && let Some(change) = self.undo.pop()
+        {
+            change.take_back(&mut before);
         }
+        self.remember(before);
         self.typing_word = is_word;
     }
 

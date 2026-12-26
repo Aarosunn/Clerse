@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use super::Editor;
-use crate::cursor::{Cursor, Step, selected, step};
+use crate::cursor::{Cursor, Step, places, selected, step};
 use crate::node::Node;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,7 @@ pub enum Go {
 
 impl Editor {
     pub fn go(&mut self, go: Go, select: bool) {
+        self.keep_marked();
         let from = self.now.cursor.clone();
         if !select && let Some((path, range)) = self.selection() {
             let at = match go {
@@ -42,6 +43,9 @@ impl Editor {
     }
 
     pub fn place(&mut self, to: Cursor, select: bool) {
+        if self.keep_marked() && places(&self.now.doc).iter().all(|p| p.cursor != to) {
+            return;
+        }
         let from = std::mem::replace(&mut self.now.cursor, to);
         self.before_change = None;
         self.typing_word = false;
@@ -53,8 +57,8 @@ impl Editor {
     }
 
     pub fn select_all(&mut self) {
-        self.anchor = Some(Cursor::top(0));
-        self.now.cursor = Cursor::top(self.now.doc.cells.len());
+        self.go(Go::Start, false);
+        self.go(Go::End, true);
     }
 
     pub fn selection(&self) -> Option<(Vec<Step>, Range<usize>)> {

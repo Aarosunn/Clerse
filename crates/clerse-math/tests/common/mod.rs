@@ -16,8 +16,8 @@ pub(crate) enum Key {
     Redo,
 }
 
-const CHARS: &str = "xyab12 ^_/()[]+-*=<>!~.,$`{}\\%'|&# \n中é";
-const WORDS: [&str; 24] = [
+const CHARS: &str = "xyab12 ^_/()[]+-*=<>!~.,$`{}\\%'|&# \n中éЯか\u{3099}";
+const WORDS: [&str; 28] = [
     "pi",
     "in",
     "sum",
@@ -42,8 +42,12 @@ const WORDS: [&str; 24] = [
     "```",
     "e\u{301}",
     "👩‍👩‍👧",
+    "(А-10)",
+    "\n```\n",
+    "\n",
+    "か\u{3099}",
 ];
-pub(crate) const TEXTS: [&str; 9] = [
+pub(crate) const TEXTS: [&str; 14] = [
     "",
     "so \\(y = 2x^2 + \\pi\\) is",
     "\\(\\frac{1}{2}\\)",
@@ -53,6 +57,11 @@ pub(crate) const TEXTS: [&str; 9] = [
     "one\ntwo \\(x^{}\\)\n\nthree",
     "\\(x^2{}^3 {}_1 (a\\)",
     "\\(\\sin x \\to \\infty\\), 中文 👩‍👩‍👧",
+    "\\({x+y}^2 \\le \\dfrac{1}{2}\\)",
+    "```\nprint(\"```\") \\(\\dfrac{1}{2}\\)\n```\n\\(x^2\\)",
+    "- one\n  - \\(x^2\\) two\n    ```\n    \\(y\\)\n    ```\n> \\((a]c)\\)",
+    "か\u{3099}か\u{3099} \\(Я_1 + か\\) (А-10)",
+    "\\(\\left(a]c\\right)\\) and \\(\\sqrt{\\left(\\frac{a+b}{c}\\right)} + (x+y)\\)",
 ];
 
 pub(crate) fn keys() -> impl Strategy<Value = Vec<Key>> {
@@ -79,7 +88,7 @@ pub(crate) fn keys() -> impl Strategy<Value = Vec<Key>> {
         1 => Just(Key::Undo),
         1 => Just(Key::Redo),
     ];
-    let rare = prop_oneof![40 => key, 1 => Just(Key::SelectAll)];
+    let rare = prop_oneof![25 => key, 1 => Just(Key::SelectAll)];
     prop::collection::vec(rare, 0..40)
 }
 
