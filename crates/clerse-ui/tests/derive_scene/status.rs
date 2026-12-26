@@ -470,9 +470,13 @@ fn shown(m: &Model, id: WinId) -> Told {
     }
 }
 
-fn told(mut m: Model, report: &str, id: WinId) -> Told {
+fn told(m: Model, report: &str, id: WinId) -> Told {
+    told_on(2, m, report, id)
+}
+
+fn told_on(node_id: NodeId, mut m: Model, report: &str, id: WinId) -> Told {
     let usage = clerse_protocol::ContextUsage {
-        node_id: 2,
+        node_id,
         captured_at: 0,
         model: report.into(),
         total_tokens: 300_000,
@@ -480,7 +484,7 @@ fn told(mut m: Model, report: &str, id: WinId) -> Told {
         auto_compact_threshold: Some(367_000),
         categories: None,
     };
-    m.context.insert(2, usage);
+    m.context.insert(node_id, usage);
     shown(&m, id)
 }
 
@@ -617,4 +621,42 @@ fn what_is_picked_on_a_draft_is_not_sent_yet() {
     turn[2].status = NodeStatus::Draft;
     let later = told(chat_of(haiku, turn, None), haiku, 5);
     assert_eq!(later.limit, GONE, "Sonnet ran before the branch");
+}
+
+#[test]
+fn a_shell_report_is_a_turn_on_the_default_model() {
+    let opus = "claude-opus-5-5";
+    let limit = |default, change: fn(&mut Node), answers: Option<&str>| {
+        let mut turn = vec![u(3, Some(2)), a(4, 3)];
+        change(&mut turn[0]);
+        turn[1].content.model = answers.map(Into::into);
+        told(chat_of(opus, turn, Some(default)), opus, 1).limit
+    };
+    for answers in [None, Some(opus)] {
+        for default in ["opus[1m]", "haiku"] {
+            let shell = limit(default, |n| n.content.shell_id = Some(1), answers);
+            assert_eq!(shell, GONE, "{default}, {answers:?}: a new turn");
+            let woken = limit(default, |n| n.content.woken = true, answers);
+            assert_eq!(woken, KEPT, "{default}, {answers:?}: the same process");
+        }
+        let shell = limit("opus", |n| n.content.shell_id = Some(1), answers);
+        assert_eq!(shell, KEPT, "the default is what ran");
+    }
+}
+
+#[test]
+fn a_turn_without_a_pick_does_not_run_on_an_earlier_pick() {
+    let opus = "claude-opus-5-5";
+    for (default, is) in [("opus[1m]", GONE), ("haiku", GONE), ("opus", KEPT)] {
+        let mut m = chat_of(opus, vec![u(3, Some(2)), a(4, 3)], Some(default));
+        m.nodes[0].content.model = Some("opus".into());
+        assert_eq!(told(m, opus, 1).limit, is, "opus was asked, then {default}");
+    }
+    let turns = vec![u(3, Some(2)), a(4, 3), u(5, Some(4)), a(6, 5)];
+    let mut m = chat_of(opus, turns, Some("opus"));
+    m.nodes[0].content.model = Some("opus[1m]".into());
+    m.nodes[3].content.model = Some(opus.into());
+    m.nodes[4].content.model = Some("opus".into());
+    let limit = told_on(4, m, opus, 1).limit;
+    assert_eq!(limit, KEPT, "the turn of the report ran on plain opus");
 }
