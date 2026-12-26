@@ -973,6 +973,8 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, a) = c.setup(&env.proj()).await;
+    let room = json!({"scope": "global", "key": "max_canvas_chats", "value": 12});
+    c.call("settings.set", room).await;
     c.start(a, "1").await.unwrap();
     for n in 2..=10 {
         let chat = c.new_chat(pid).await;

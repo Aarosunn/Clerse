@@ -1,5 +1,3 @@
-//! Which chats stand on a canvas (ADR 0043). A chat counts once, with its branches and cards.
-
 use clerse_protocol::{CanvasFull, NodeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

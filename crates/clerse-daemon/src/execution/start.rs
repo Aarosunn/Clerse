@@ -258,10 +258,7 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?;
     let mut plan = plan(app, &place, epoch, &asked)?;
-    match canvas_chats::turn_starts(app, place.root) {
-        Err(e) if e.code == ErrorCode::CanvasFull && asked.shell.is_some() => {}
-        on_canvas => on_canvas?,
-    }
+    canvas_chats::turn_starts(app, place.root, asked.shell.is_some())?;
     let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }

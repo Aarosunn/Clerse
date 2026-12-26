@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, Weak};
 pub(crate) const MAX_CHATS: RangeInclusive<u64> = 1..=20;
 const DEFAULT_MAX_CHATS: u64 = 5;
 
-/// The chat that each connected client is in: a connection owns its entry, and takes it along.
 #[derive(Default)]
 pub(crate) struct LookedAt(Mutex<Vec<Weak<AtomicI64>>>);
 
@@ -44,7 +43,6 @@ fn working_chats(app: &App) -> Result<HashSet<NodeId>, RpcError> {
     app.working_nodes().into_iter().map(chat).collect()
 }
 
-/// Who leaves `canvas` so that `comes` can stand on it.
 fn who_leaves(app: &App, canvas: ProjectId, comes: NodeId) -> Result<Vec<NodeId>, RpcError> {
     let most: Option<u64> = app.store.global("max_canvas_chats").map_err(internal)?;
     let most = most.unwrap_or(DEFAULT_MAX_CHATS).max(*MAX_CHATS.start()) as usize;
@@ -85,7 +83,6 @@ fn let_go(app: &Arc<App>, chats: Vec<NodeId>) -> Result<(), RpcError> {
         .try_for_each(|chat| patch(app, chat, true).map(drop))
 }
 
-/// `make` adds a chat to the canvas of `project`; the ones that leave for it go after it is there.
 pub(crate) fn with_room<T>(
     app: &Arc<App>,
     project: ProjectId,
@@ -100,7 +97,6 @@ pub(crate) fn with_room<T>(
     Ok(made)
 }
 
-/// A chat comes out of the archive also when no other can leave: then it is closed.
 pub(crate) fn restore(
     app: &Arc<App>,
     chat: NodeId,
@@ -127,15 +123,17 @@ pub(crate) fn restore(
     Ok(node)
 }
 
-/// A turn starts in `chat`: that is using it, and one that had left comes back.
-pub(crate) fn turn_starts(app: &Arc<App>, chat: NodeId) -> Result<(), RpcError> {
+pub(crate) fn turn_starts(app: &Arc<App>, chat: NodeId, by_shell: bool) -> Result<(), RpcError> {
     let _order = app.canvases_stored();
     let chat = app.store.first_attempt(chat).map_err(internal)?;
     let canvas = app.store.canvas_of(chat).map_err(internal)?;
     let node = app.store.get_node(chat).map_err(internal)?;
     let is_off = node.is_some_and(|n| n.content.off_canvas);
     if is_off {
-        come(app, canvas, chat)?;
+        match come(app, canvas, chat) {
+            Err(e) if by_shell && e.code == ErrorCode::CanvasFull => return Ok(()),
+            came => came?,
+        };
     }
     (app.store.use_on_canvas(chat, canvas)).map_err(internal)?;
     if is_off {
@@ -349,7 +347,7 @@ mod tests {
         let old: Vec<_> = (0..8).map(|_| chat(&app, a)).collect();
         look(&app, a, old[0]).unwrap();
         set_off(&app, old[1], false).unwrap();
-        turn_starts(&app, old[2]).unwrap();
+        turn_starts(&app, old[2], false).unwrap();
         assert_eq!(on(&app, a).len(), 8);
         app.store
             .set_setting("global", "max_canvas_chats", &serde_json::json!(7))
@@ -362,16 +360,19 @@ mod tests {
     fn a_turn_brings_its_chat_back_and_counts_as_using_it() {
         let (_dir, app, [a, _]) = canvases();
         let [one, two, three, four, five] = five(&app, a);
-        turn_starts(&app, one).unwrap();
+        turn_starts(&app, one, false).unwrap();
         let six = new_chat(&app, a).unwrap();
         assert_eq!(on(&app, a), [one, three, four, five, six].into());
-        turn_starts(&app, two).unwrap();
+        turn_starts(&app, two, false).unwrap();
         assert_eq!(on(&app, a), [one, two, four, five, six].into());
 
         for chat in on(&app, a) {
             pin(&app, chat, true).unwrap();
         }
-        let refused = turn_starts(&app, three).unwrap_err();
+        let before = list(&app, a).unwrap();
+        turn_starts(&app, three, true).unwrap();
+        assert_eq!(list(&app, a).unwrap(), before, "a shell moves nobody");
+        let refused = turn_starts(&app, three, false).unwrap_err();
         assert_eq!(refused.code, ErrorCode::CanvasFull);
         assert_eq!(set_off(&app, three, false).unwrap_err().code, refused.code);
     }
