@@ -76,30 +76,24 @@ fn listed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
     })
 }
 
-#[gpui::test]
-fn the_line_of_a_running_group_lists_the_calls_that_have_ended(cx: &mut TestAppContext) {
-    let (wb, cx) = open_live(cx);
-    let read = |p: &str| json!({ "file_path": p });
+fn reply_runs(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     wb.update(cx, |t, _| {
         let nodes = &mut t.live_mut().unwrap().model.nodes;
         nodes.iter_mut().find(|n| n.id == 2).unwrap().status =
             clerse_protocol::NodeStatus::Streaming;
     });
+}
+
+#[gpui::test]
+fn the_line_of_a_running_group_lists_the_calls_that_have_ended(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let read = |p: &str| json!({ "file_path": p });
+    reply_runs(&wb, cx);
     for (id, file) in [("t0", "a.rs"), ("t1", "b.rs"), ("t2", "c.rs")] {
         tool_runs(&wb, cx, id, "Read", read(file));
     }
     let ends = |id: &str, cx: &mut VisualTestContext| {
-        let result = Event::ToolResult {
-            files: vec![],
-            node_id: 2,
-            tool_use_id: id.into(),
-            content: "ok".into(),
-            has_more: false,
-            is_error: false,
-            stopped: None,
-            finished_at: None,
-        };
-        incoming(&wb, cx, Incoming::msg(ServerMsg::event(result)));
+        tool_ends(&wb, cx, id);
         draw(cx);
     };
     draw(cx);
@@ -120,6 +114,31 @@ fn the_line_of_a_running_group_lists_the_calls_that_have_ended(cx: &mut TestAppC
     assert_eq!(opened(&sent(&wb, cx)), [Some("t0")]);
     click_on(cx, line);
     assert_eq!(listed(&wb, cx), [""; 0], "a second click closes the list");
+}
+
+#[gpui::test]
+fn an_open_list_counts_the_last_edit_of_its_only_file(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    reply_runs(&wb, cx);
+    let edit = json!({"file_path": "a.rs", "old_string": "a", "new_string": "b"});
+    for id in ["t0", "t1"] {
+        tool_runs(&wb, cx, id, "Edit", edit.clone());
+    }
+    tool_ends(&wb, cx, "t0");
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    let rows = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let rows = t.tools.panel.iter().flat_map(|p| &p.rows);
+            rows.map(|r| (r.target.clone(), r.counts))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(rows(cx), [("a.rs".into(), Some((1, 1)))], "one has ended");
+    tool_ends(&wb, cx, "t1");
+    draw(cx);
+    assert_eq!(rows(cx), [("a.rs".into(), Some((2, 2)))], "both have");
 }
 
 #[gpui::test]
