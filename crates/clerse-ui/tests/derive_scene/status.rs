@@ -415,31 +415,52 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
     assert_eq!(c.verdict, "4% used");
 }
 
+fn limit_after(turn_2: impl Fn(&mut Node)) -> (Option<f32>, bool) {
+    let mut m = codex_model(chain());
+    for n in &mut m.nodes {
+        n.account_id = 1;
+        match n.role {
+            Role::User => n.content.model = Some("opus".into()),
+            _ => n.content.model = Some("claude-opus-5-5".into()),
+        }
+    }
+    m.nodes[2..].iter_mut().for_each(turn_2);
+    let usage = clerse_protocol::ContextUsage {
+        node_id: 2,
+        captured_at: 0,
+        model: "m".into(),
+        total_tokens: 300_000,
+        max_tokens: 1_000_000,
+        auto_compact_threshold: Some(367_000),
+        categories: None,
+    };
+    m.context.insert(2, usage);
+    match &win(&run(&m, &UiState::default()), 1).body {
+        Body::Thread {
+            composer: Composer::Full { context, .. },
+            ..
+        } => (context.limit, context.warn),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn the_limit_of_one_account_is_not_shown_for_the_next() {
-    let on_codex_from = |from: NodeId| {
-        let mut m = codex_model(chain());
-        for n in m.nodes.iter_mut().filter(|n| n.id < from) {
-            n.account_id = 1;
-        }
-        let usage = clerse_protocol::ContextUsage {
-            node_id: 2,
-            captured_at: 0,
-            model: "m".into(),
-            total_tokens: 300_000,
-            max_tokens: 1_000_000,
-            auto_compact_threshold: Some(367_000),
-            categories: None,
-        };
-        m.context.insert(2, usage);
-        match &win(&run(&m, &UiState::default()), 1).body {
-            Body::Thread {
-                composer: Composer::Full { context, .. },
-                ..
-            } => (context.limit, context.warn),
-            other => panic!("{other:?}"),
-        }
-    };
-    assert_eq!(on_codex_from(5), (Some(0.367), true), "all by Claude");
-    assert_eq!(on_codex_from(3), (None, false), "Codex has not told yet");
+    assert_eq!(limit_after(|_| ()), (Some(0.367), true), "all by Claude");
+    let on_codex = limit_after(|n| n.account_id = 2);
+    assert_eq!(on_codex, (None, false), "Codex has not told yet");
+}
+
+#[test]
+fn the_limit_of_one_model_is_not_shown_for_the_next() {
+    let asked = limit_after(|n| {
+        n.content.model = (n.role == Role::User).then(|| "haiku".into());
+    });
+    assert_eq!(asked, (None, false), "another model was asked");
+    let answers = limit_after(|n| {
+        n.content.model = (n.role != Role::User).then(|| "claude-haiku-5-5".into());
+    });
+    assert_eq!(answers, (None, false), "another model answers");
+    let not_yet = limit_after(|n| n.content.model = None);
+    assert_eq!(not_yet, (Some(0.367), true), "nothing says it changed");
 }

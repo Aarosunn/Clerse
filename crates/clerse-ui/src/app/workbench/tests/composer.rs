@@ -2468,6 +2468,14 @@ fn told_context(
         auto_compact_threshold,
         categories: None,
     };
+    told_usage(wb, cx, usage);
+}
+
+fn told_usage(
+    wb: &gpui::Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    usage: clerse_protocol::ContextUsage,
+) {
     wb.update(cx, |t, cx| {
         let l = t.live_mut().unwrap();
         l.model.context.insert(2, usage);
@@ -2541,7 +2549,54 @@ fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut Test
         assert_eq!(drawn(cx, sel, WARN_AMBER), words, "{sel}: the number");
     }
     assert_eq!(drawn(cx, "composer-context", TEXT), bars, "still white");
+    let bar = cx.debug_bounds("ctx-bar").unwrap();
+    let scale = cx.update(|w, _| w.scale_factor());
+    for [x, y, _, h] in drawn_in(cx, "ctx-panel", " sprite ", WARN_AMBER) {
+        let at = point(px(x / scale), px((y + h) / scale));
+        let is_share = at.x > bar.center().x && at.y < bar.top();
+        assert!(is_share, "only \"28% used\" is amber: {at:?} {bar:?}");
+    }
 }
+
+#[gpui::test]
+fn many_small_rows_do_not_push_the_bar_past_the_mark(cx: &mut TestAppContext) {
+    use clerse_protocol::{ContextCategory, ContextKind, ContextUsage};
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    told_context(&wb, cx, 100_000, None);
+    click_on(cx, "composer-context");
+    let mut fill = |rows: [u64; 6]| {
+        let used = rows.iter().sum::<u64>();
+        let row = |(i, tokens): (usize, &u64)| ContextCategory {
+            id: None,
+            name: format!("Row {i}"),
+            tokens: *tokens,
+            kind: ContextKind::Used,
+            items: vec![],
+        };
+        let usage = ContextUsage {
+            node_id: 2,
+            captured_at: 0,
+            model: "m".into(),
+            total_tokens: used,
+            max_tokens: 1_000_000,
+            auto_compact_threshold: Some(367_000),
+            categories: Some(rows.iter().enumerate().map(row).collect()),
+        };
+        told_usage(&wb, cx, usage);
+        let bar = cx.debug_bounds("ctx-bar").unwrap();
+        let segs = (0..6).map(|i| cx.debug_bounds(sel(format!("ctx-seg-{i}"))).unwrap());
+        let segs: Vec<_> = segs.collect();
+        assert!(segs.iter().all(|s| s.size.width >= px(1.)), "{segs:?}");
+        let long = (segs[5].right() - bar.left()) / bar.size.width;
+        (long - used as f32 / 1_000_000.) * f32::from(bar.size.width)
+    };
+    let past = fill([352_000, 8_000, 3_000, 1_000, 1_000, 1_000]);
+    assert!(past.abs() <= 1., "{past} px past its share");
+    fill([1_000; 6]);
+}
+
+const METER_BARS: usize = 9;
 
 fn at_zoom(wb: &gpui::Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
     wb.update(cx, |t, cx| {
@@ -2607,7 +2662,7 @@ fn the_mark_in_the_context_window_is_seen_at_every_zoom(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_context_meter_with_a_mark_draws_no_more_than_an_empty_one(cx: &mut TestAppContext) {
+fn a_context_meter_with_a_mark_draws_no_more_than_its_bars_and_a_fill(cx: &mut TestAppContext) {
     use clerse_theme::tokens::{METER_TRACK, TEXT, TEXT_SECONDARY};
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -2616,10 +2671,12 @@ fn a_context_meter_with_a_mark_draws_no_more_than_an_empty_one(cx: &mut TestAppC
         let of = |ink| drawn_in(cx, "composer-context", " quad ", ink).len();
         [METER_TRACK, TEXT, TEXT_SECONDARY].map(of)
     };
-    let empty: usize = quads(0, None).iter().sum();
-    let marked = quads(300_000, Some(367_000));
-    assert_eq!(marked[1..], [1, 1], "the fill and the mark");
-    assert!(marked.iter().sum::<usize>() <= empty, "{marked:?} {empty}");
+    for total in [0, 11_800, 100_000, 300_000, 900_000] {
+        let marked = quads(total, Some(367_000));
+        assert_eq!(marked[1..], [1, 1], "the fill and the mark");
+        let drawn: usize = marked.iter().sum();
+        assert!(drawn <= METER_BARS + 1, "{total}: {marked:?}");
+    }
 }
 
 #[gpui::test]
@@ -2629,8 +2686,6 @@ fn the_context_meter_has_all_its_bars_as_soon_as_its_share_is_gone(cx: &mut Test
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
     let quads =
         |cx: &mut VisualTestContext, ink| drawn_in(cx, "composer-context", " quad ", ink).len();
-    told_context(&wb, cx, 0, None);
-    let empty = quads(cx, METER_TRACK);
     told_context(&wb, cx, 900_000, None);
     assert_eq!(quads(cx, TEXT), 1, "the fill");
     wb.update(cx, |t, cx| {
@@ -2641,7 +2696,7 @@ fn the_context_meter_has_all_its_bars_as_soon_as_its_share_is_gone(cx: &mut Test
     });
     draw(cx);
     assert_eq!(quads(cx, TEXT), 0, "no share is known");
-    assert_eq!(quads(cx, METER_TRACK), empty, "no bar is missing");
+    assert_eq!(quads(cx, METER_TRACK), METER_BARS, "no bar is missing");
 }
 
 #[gpui::test]
@@ -2678,7 +2733,11 @@ fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
         let bars: Vec<(f32, f32)> = (drawn_in(cx, "composer-context", " quad ", track).iter())
             .map(|[x, _, w, _]| (*x, *w))
             .collect();
-        assert!(bars.len() >= 9, "{zoom}: {bars:?}");
+        let fills = drawn_in(cx, "composer-context", " quad ", clerse_theme::tokens::TEXT);
+        let covered = |x: f32| fills.iter().any(|f| f[0] <= x && x < f[0] + f[2]);
+        let step = (bars[bars.len() - 1].0 - bars[0].0) / (bars.len() - 1) as f32;
+        let hidden = (1..=METER_BARS).filter(|i| covered(bars[0].0 - *i as f32 * step + 0.5));
+        assert_eq!(bars.len() + hidden.count(), METER_BARS, "{zoom}: {bars:?}");
         let whole = &bars[..bars.len() - 1];
         let on_pixels = |v: f32| (v - v.round()).abs() < 0.02;
         let all_on = whole.iter().all(|b| on_pixels(b.0) && on_pixels(b.1));
