@@ -68,6 +68,8 @@ async fn a_message_to_a_chat_that_left_waits_while_the_five_work() {
         panic!("it was sent")
     };
     assert_eq!(refused.code, ErrorCode::CanvasFull);
+    let why = "the canvas is full: 5 work. Wait, or close a chat.";
+    assert_eq!(refused.message, why);
     let full = CanvasFull {
         busy: 5,
         ..CanvasFull::default()
