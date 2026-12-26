@@ -246,11 +246,16 @@ fn after_a_zoom_the_head_still_names_the_last_place(cx: &mut TestAppContext) {
 }
 
 fn set_width(wb: &Entity<Workbench>, cx: &mut VisualTestContext, w: f64) {
-    change(wb, cx, |m| {
-        let mut view = m.views[0].clone();
-        view.place.as_mut().unwrap().w = w;
-        m.apply(Event::ViewUpdated { view });
+    wb.update_in(cx, |t, window, cx| {
+        t.with_live(window, cx, |l| {
+            let mut view = l.model.views[0].clone();
+            view.place.as_mut().unwrap().w = w;
+            l.model.apply(Event::ViewUpdated { view });
+            l.dirty = true;
+        });
+        cx.notify();
     });
+    cx.run_until_parked();
 }
 
 #[gpui::test]
