@@ -19,7 +19,7 @@ const ON_CANVAS: &str = "
     inside(chat, id) AS (
         SELECT id, id FROM here
         UNION SELECT i.chat, n.id FROM inside i JOIN nodes n ON n.parent_id = i.id
-        UNION SELECT i.chat, n.id FROM inside i JOIN nodes n ON coalesce(n.resend_of, n.id) = i.id
+        UNION SELECT i.chat, n.id FROM inside i JOIN nodes n ON coalesce(n.resend_of, n.id) = +i.id
         UNION SELECT i.chat, b.id FROM inside i JOIN branches b ON b.made_at = i.id),
     newest(chat, id) AS (SELECT chat, max(id) FROM inside GROUP BY chat)
     SELECT h.id, h.folder, h.pinned, max(h.shown_at, n.created_at) AS used_at
@@ -79,4 +79,25 @@ pub(super) fn stays_beside(db: &Connection, chat: NodeId, cut_from: NodeId) -> D
         [chat, cut_from],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_use_is_found_without_reading_every_message_for_each_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("a.db")).unwrap();
+        let db = store.db();
+        let mut plan = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {ON_CANVAS}"))
+            .unwrap();
+        let steps = plan.query_map([1], |r| r.get::<_, String>(3)).unwrap();
+        let steps: Vec<_> = steps.collect::<DbResult<_>>().unwrap();
+        let of_nodes = |s: &&String| s.starts_with("SCAN n");
+        assert_eq!(steps.iter().find(of_nodes), None, "{steps:#?}");
+        let by_attempt = |s: &String| s.contains("nodes_by_first_attempt (");
+        assert!(steps.iter().any(by_attempt), "{steps:#?}");
+    }
 }
