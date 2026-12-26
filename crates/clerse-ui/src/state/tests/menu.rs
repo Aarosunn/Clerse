@@ -29,6 +29,7 @@ fn menu_model() -> Model {
             Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
+                tz: Some("UTC".into()),
                 tz_offset_min: 0
             },
         ]
@@ -755,9 +756,20 @@ fn a_refused_name_of_an_account_stays_in_its_field() {
 fn the_hub_loads_cost_report_with_local_tz_offset() {
     use clerse_protocol::{CostDay, CostReport};
     let mut m = Model::new("/");
+    m.view = View::Menu;
+    let zone = jiff::tz::TimeZone::get("Asia/Tokyo").unwrap();
+    m.tz = crate::hub::live::when::Tz(zone);
+    let calls = m.on_connected();
+    let of = (calls.iter().map(|c| serde_json::to_value(c).unwrap()))
+        .find(|c| c["method"] == "usage.cost");
+    let asked = json!({"days": 30, "tz": "Asia/Tokyo", "tz_offset_min": 540});
+    assert_eq!(of.unwrap()["params"], asked);
+
+    let mut m = Model::new("/");
     m.tz = crate::hub::live::when::Tz(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(-5)));
     let call = Call::UsageCost {
         days: 30,
+        tz: None,
         tz_offset_min: -300,
     };
     assert!(!m.on_connected().contains(&call));
