@@ -459,14 +459,10 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
         c.call("canvas.get", json!({"project_id": pid2})).await,
         empty
     );
-    let kept: String = rusqlite::Connection::open(env.dir.path().join("data/clerse.db"))
-        .unwrap()
-        .query_row(
-            "SELECT value_json FROM settings WHERE scope = ?1 AND key LIKE 'canvas_layout_unread:%'",
-            [format!("project:{pid2}")],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let kept: String = env.db().value(
+        "SELECT value_json FROM settings WHERE scope = ?1 AND key LIKE 'canvas_layout_unread:%'",
+        [format!("project:{pid2}")],
+    );
     assert!(kept.contains(r#""zoom":0.0"#), "{kept}");
     c.call(
         "settings.set",

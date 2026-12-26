@@ -1,5 +1,5 @@
 use crate::harness::{
-    Client, Env, ask_line, assistant_text_line, clerse_now, delta_line, init_line, last_stdin,
+    Client, Db, Env, ask_line, assistant_text_line, clerse_now, delta_line, init_line, last_stdin,
     result_line, setting, text_start_line, tool_result_line, tool_use_line, wire_code,
 };
 use crate::{agy_chats, codex_chats};
@@ -1192,15 +1192,13 @@ async fn text_is_saved_at_block_end_while_a_permission_is_pending() {
     assert_eq!(a.content.text, "Hello");
 }
 
-fn count_node_writes(env: &Env) -> rusqlite::Connection {
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.busy_timeout(Duration::from_secs(5)).unwrap();
-    db.execute_batch(
+fn count_node_writes(env: &Env) -> Db {
+    let db = env.db();
+    db.run(
         "CREATE TABLE node_writes(node_id INTEGER);
          CREATE TRIGGER count_node_writes AFTER UPDATE ON nodes
          BEGIN INSERT INTO node_writes VALUES (NEW.id); END;",
-    )
-    .unwrap();
+    );
     db
 }
 
@@ -1228,13 +1226,7 @@ async fn text_deltas_stream_to_clients_but_are_saved_per_block_not_per_delta() {
     })
     .await;
     let (deltas, text) = streamed.into_inner();
-    let writes: i64 = db
-        .query_row(
-            "SELECT COUNT(*) FROM node_writes WHERE node_id = ?1",
-            [aid],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let writes: i64 = db.value("SELECT COUNT(*) FROM node_writes WHERE node_id = ?1", [aid]);
     assert!(deltas >= 30, "fixture streams many deltas: {deltas}");
     assert!(
         (writes as usize) < deltas,
@@ -1290,9 +1282,9 @@ async fn the_text_of_an_open_block_is_stored_within_seconds() {
     c.call("turn.send", json!({"node_id": root, "prompt": "hi"}))
         .await;
     c.control_request().await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
+    let db = env.db();
     let text = "SELECT json_extract(content_json, '$.text') FROM nodes WHERE status = 'streaming'";
-    let stored = || db.query_row(text, [], |r| r.get::<_, String>(0)).unwrap();
+    let stored = || db.value::<String>(text, []);
     let there = async {
         while stored() != "Hello" {
             tokio::time::sleep(Duration::from_millis(100)).await;
