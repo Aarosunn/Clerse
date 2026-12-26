@@ -153,7 +153,7 @@ fn diff_body<'a>(
             added,
             removed,
         }
-    } else if edits.iter().any(|t| size_of_big(t).is_some()) {
+    } else if edits.iter().any(|t| size_of_big(t).is_some()) && !places.is_empty() {
         Hunks::Jumps {
             places: places.into(),
             added,
