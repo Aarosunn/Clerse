@@ -9,7 +9,7 @@ use gpui::{
 };
 
 use crate::app::workbench::{FlashAt, Workbench};
-use crate::canvas::scene::{Body, Item, Rect, ToolGroup, WinId};
+use crate::canvas::scene::{Body, Item, Rect, ToolGroup, ToolState, WinId};
 use crate::popups::after_close;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,16 +38,7 @@ pub(crate) struct ToolsPopup {
     serial: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum GroupOpen {
-    Diff(usize),
-    Panel(Vec<PanelRow>),
-}
-
-pub(crate) fn group_open(g: &ToolGroup, c: &NodeContent) -> Option<GroupOpen> {
-    if g.rows.len() < 2 {
-        return None;
-    }
+fn ended_rows(g: &ToolGroup, c: &NodeContent) -> Vec<PanelRow> {
     let edits = g.rows[0].verb != "Read" && g.rows[0].verb != "Search";
     let applied = |i: usize| c.tools.get(i).filter(|t| t.applied());
     let mut rows: Vec<PanelRow> = vec![];
@@ -71,15 +62,16 @@ pub(crate) fn group_open(g: &ToolGroup, c: &NodeContent) -> Option<GroupOpen> {
             opens: r.opens,
         });
     }
-    match &rows[..] {
-        [] => None,
-        [one] if !g.state.busy() => Some(GroupOpen::Diff(one.uses[0])),
-        _ => Some(GroupOpen::Panel(rows)),
-    }
+    rows
 }
 
 impl Workbench {
-    fn open_of_group(&self, win: WinId, node: NodeId, first: usize) -> Option<GroupOpen> {
+    fn group_at(
+        &self,
+        win: WinId,
+        node: NodeId,
+        first: usize,
+    ) -> Option<(ToolState, Vec<PanelRow>)> {
         let l = self.live_ref()?;
         let w = self.scene.windows.iter().find(|w| w.id == win)?;
         let Body::Thread { items, .. } = &w.body else {
@@ -92,7 +84,8 @@ impl Workbench {
                 Item::ToolGroup(g) if g.rows.first().is_some_and(|r| r.index == first) => Some(g),
                 _ => None,
             })?;
-        group_open(group, &l.model.message(node)?.content)
+        let rows = ended_rows(group, &l.model.message(node)?.content);
+        Some((group.state, rows))
     }
 
     pub(crate) fn click_group(
@@ -106,10 +99,13 @@ impl Workbench {
         if panel.is_some_and(|p| p.node == node && p.first == first) {
             return self.close_tools_panel(cx);
         }
-        match self.open_of_group(win, node, first) {
-            Some(GroupOpen::Diff(t)) => self.open_tool(node, t, cx),
-            Some(GroupOpen::Panel(rows)) => self.open_tools_panel(win, node, first, rows, cx),
-            None => {}
+        let Some((state, rows)) = self.group_at(win, node, first) else {
+            return;
+        };
+        match &rows[..] {
+            [] => {}
+            [one] if !state.busy() => self.open_tool(node, one.uses[0], cx),
+            _ => self.open_tools_panel(win, node, first, rows, cx),
         }
     }
 
@@ -195,7 +191,7 @@ impl Workbench {
         let Some(p) = &self.tools.panel else {
             return;
         };
-        if let Some(GroupOpen::Panel(rows)) = self.open_of_group(p.win, p.node, p.first)
+        if let Some((_, rows)) = self.group_at(p.win, p.node, p.first)
             && let Some(p) = &mut self.tools.panel
         {
             p.rows = rows;
