@@ -1,13 +1,15 @@
 use super::{
-    DbResult, Store, account_of, enum_str, insert_node_on, mark_head_on, now_ms, save_node_on,
-    to_json,
+    DbResult, NewAttachment, Store, account_of, attachments, enum_str, insert_node_on,
+    mark_head_on, now_ms, save_node_on, to_json,
 };
 use clerse_protocol::{
     AccountId, Aside, AsideId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus,
-    PermissionMode, ProjectId, Role,
+    PermissionMode, ProjectId, Role, ViewId,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
+
+const NOT_ERASED: &str = "question <> ''";
 
 const DENY_NOTE_OWED: &str = "aside_id IN (
     SELECT a.id FROM asides a WHERE a.branch_node_id = (SELECT parent_id FROM nodes WHERE id = ?1))
@@ -40,7 +42,7 @@ impl Store {
         fork_node_id: Option<NodeId>,
         question: &str,
     ) -> DbResult<Aside> {
-        self.insert_aside_as(None, project_id, node_id, fork_node_id, question)
+        self.insert_aside_as(None, project_id, node_id, fork_node_id, question, None)
     }
 
     pub(crate) fn insert_aside_as(
@@ -50,22 +52,39 @@ impl Store {
         node_id: Option<NodeId>,
         fork_node_id: Option<NodeId>,
         question: &str,
+        figure: Option<(ViewId, &[NewAttachment])>,
     ) -> DbResult<Aside> {
         let now = now_ms();
-        let content = NodeContent::default();
-        let db = self.db();
+        let (view_id, told) = figure.unzip();
+        let mut db = self.db();
+        let db = db.transaction()?;
+        let content = NodeContent {
+            attachments: attachments::insert_on(&db, project_id, told.unwrap_or_default())?,
+            ..Default::default()
+        };
         let account_id = match (account, fork_node_id.or(node_id)) {
             (Some(a), _) => a,
             (None, Some(n)) => account_of(&db, n)?,
             (None, None) => FIRST_ACCOUNT,
         };
         db.execute(
-            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id)
-             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6, ?7)",
-            params![project_id, node_id, fork_node_id, question, to_json(&content), now, account_id],
+            "INSERT INTO asides (project_id, node_id, fork_node_id, status, question, content_json, created_at, updated_at, account_id, view_id)
+             VALUES (?1, ?2, ?3, 'streaming', ?4, ?5, ?6, ?6, ?7, ?8)",
+            params![
+                project_id,
+                node_id,
+                fork_node_id,
+                question,
+                to_json(&content),
+                now,
+                account_id,
+                view_id,
+            ],
         )?;
+        let id = db.last_insert_rowid();
+        db.commit()?;
         Ok(Aside {
-            id: db.last_insert_rowid(),
+            id,
             project_id,
             node_id,
             question: question.into(),
@@ -74,6 +93,7 @@ impl Store {
             content,
             created_at: now,
             branch_node_id: None,
+            view_id,
         })
     }
 
@@ -88,13 +108,14 @@ impl Store {
         &self,
         a: &Aside,
         parent: NodeId,
-        message: NodeContent,
+        (mut message, attachments): (NodeContent, &[NewAttachment]),
         reply: NodeContent,
         session: String,
         mode: PermissionMode,
     ) -> DbResult<(Node, Node)> {
         let mut db = self.db();
         let tx = db.transaction()?;
+        message.attachments = attachments::insert_on(&tx, a.project_id, attachments)?;
         let insert = |parent, role, content| {
             let done = NodeStatus::Done;
             let account = Some(a.account_id);
@@ -124,7 +145,7 @@ impl Store {
 
     pub(crate) fn set_aside_session(&self, id: AsideId, sid: &str) -> DbResult<()> {
         self.db().execute(
-            "UPDATE asides SET claude_session_id = ?2 WHERE id = ?1",
+            &format!("UPDATE asides SET claude_session_id = ?2 WHERE id = ?1 AND {NOT_ERASED}"),
             params![id, sid],
         )?;
         Ok(())
@@ -271,7 +292,7 @@ impl Store {
 
 pub(super) const ASIDE_SELECT: &str =
     "SELECT id, project_id, node_id, status, question, content_json,
-    created_at, branch_node_id, account_id FROM asides";
+    created_at, branch_node_id, account_id, view_id FROM asides";
 
 pub(super) fn aside_from_row(r: &Row) -> DbResult<Aside> {
     let bad = |i: usize, e: serde_json::Error| {
@@ -289,7 +310,25 @@ pub(super) fn aside_from_row(r: &Row) -> DbResult<Aside> {
         content: serde_json::from_str(&content).map_err(|e| bad(5, e))?,
         created_at: r.get(6)?,
         branch_node_id: r.get(7)?,
+        view_id: r.get(9)?,
     })
+}
+
+pub(crate) fn without_words(content: &NodeContent) -> NodeContent {
+    NodeContent {
+        context_tokens: content.context_tokens,
+        cost_usd: content.cost_usd,
+        session_cost_usd: content.session_cost_usd,
+        usage: content.usage,
+        model: content.model.clone(),
+        finished_at: content.finished_at,
+        end: content.end,
+        api_status: content.api_status,
+        branch_head: content.branch_head,
+        branch_of: content.branch_of,
+        detached_from: content.detached_from,
+        ..NodeContent::default()
+    }
 }
 
 pub(super) fn save_aside_on(db: &Connection, a: &Aside) -> DbResult<()> {

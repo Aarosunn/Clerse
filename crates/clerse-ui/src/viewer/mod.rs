@@ -95,7 +95,11 @@ pub fn linked_tokens<'a>(
     let has = |v: &View| {
         let by = v.item.node_id;
         let progress = v.item.kind == ViewKind::Progress;
-        by.is_some_and(|n| made_in(session, n))
+        let as_written = || match v.item.kind {
+            ViewKind::Figure => copy(v).is_none() && is_as_written(session, v),
+            _ => true,
+        };
+        by.is_some_and(|n| made_in(session, n)) && as_written()
             || progress
                 && (by.or(v.node_id))
                     .is_some_and(|n| made_in(session, n) || made_in(&path[..=window], n))
@@ -105,6 +109,11 @@ pub fn linked_tokens<'a>(
         .filter(|v| v.linked_id.is_some_and(on_path) && !has(v))
         .map(|v| view_tokens(model, v))
         .sum()
+}
+
+fn is_as_written(session: &[&Node], v: &View) -> bool {
+    let reply = session.iter().find(|n| Some(n.id) == v.item.node_id);
+    reply.is_some_and(|n| v.item.is_as_written(&n.content))
 }
 
 fn is_copy(a: &AttachmentRef, v: &View) -> bool {
@@ -121,6 +130,7 @@ fn is_copy(a: &AttachmentRef, v: &View) -> bool {
         (_, Some(text)) if !text.is_empty() => Some(text.len()),
         _ => None,
     };
+    let named = named || v.item.kind == ViewKind::Figure;
     named && size.is_none_or(|s| s as u64 == a.size)
 }
 
@@ -435,6 +445,7 @@ pub fn item_for_tool(n: &Node, t: usize) -> Option<ViewItem> {
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     })
 }
 
@@ -750,6 +761,7 @@ pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>)
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     (vec![create_call(project_id, node, None, item)], None)
 }
@@ -794,6 +806,7 @@ pub fn file_item(path: &std::path::Path) -> Result<ViewItem, String> {
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     };
     if a.kind == clerse_protocol::AttachmentKind::Image {
         item.kind = ViewKind::Image;
@@ -959,6 +972,7 @@ pub fn window_view(model: &Model, chat: NodeId, kind: &str) -> Result<Vec<Call>,
         text,
         media_type: None,
         data: None,
+        versions: vec![],
     };
     Ok(vec![create_call(project_id, node, Some(chat), item)])
 }
@@ -992,6 +1006,7 @@ fn empty_note(
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     Ok(vec![create_call(project_id, node, linked_id, item)])
 }
@@ -1017,6 +1032,7 @@ pub fn reply_note(model: &Model, reply: NodeId, text: &str) -> Result<Vec<Call>,
         text: Some(text.to_string()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     Ok(vec![create_call(project_id, reply, None, item)])
 }

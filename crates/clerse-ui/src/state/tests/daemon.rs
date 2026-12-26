@@ -19,6 +19,7 @@ fn a_note_goes_by_the_answer_to_its_own_call() {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
     };
     let note = json!({"id": 7, "project_id": 1, "state": "open", "created_at": 0, "updated_at": 0,
@@ -1363,6 +1364,7 @@ fn a_side_question_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_
     let ask = Call::AsideAsk {
         node_id: 2,
         prompt: "why?".into(),
+        view_id: None,
     };
     let asked = |id| {
         let mut a = aside(id, Some(2), NodeStatus::Streaming);
@@ -2004,6 +2006,7 @@ fn u_takes_back_a_new_note() {
             text: text.map(Into::into),
             media_type: None,
             data: None,
+            versions: vec![],
         };
         if text == Some("fn main() {}") {
             item.kind = clerse_protocol::ViewKind::File;
