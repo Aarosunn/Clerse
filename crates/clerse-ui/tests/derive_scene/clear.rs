@@ -176,3 +176,28 @@ fn branches_stand_in_the_section_of_a_chat_newer_than_they_are() {
         assert_eq!(section_chat_of(&d, id), Some(13), "window {id}");
     }
 }
+
+#[test]
+fn chats_and_their_branches_are_drawn_in_the_order_they_were_made() {
+    let cut = |id, from| {
+        let mut n = b(id, None);
+        n.content.detached_from = Some(from);
+        n
+    };
+    let mut nodes = chain();
+    nodes.extend([b(5, Some(2)), a(6, 5), u(7, None), a(8, 7)]);
+    nodes.extend([cut(9, 1), a(10, 9), u(11, None), a(12, 11)]);
+    nodes.extend([cut(13, 7), a(14, 13), b(15, Some(8)), a(16, 15)]);
+    let mut m = model(nodes);
+    note_at(&mut m, 14);
+    let d = run(&m, &UiState::default());
+    let sections: Vec<_> = (d.sections.iter())
+        .map(|s| (s.id, s.layout.root, &s.open.branches[..]))
+        .collect();
+    let id = clerse_ui::canvas::layout::chat_section;
+    let want: [(_, _, &[NodeId]); 3] =
+        [(id(0), 1, &[5, 9]), (id(1), 7, &[13, 15]), (id(2), 11, &[])];
+    assert_eq!(sections, want);
+    assert_eq!(threads(&d), [1, 5, 9, 7, 15, 13, 11]);
+    assert_eq!(section_chat_of(&d, view1()), Some(7));
+}
