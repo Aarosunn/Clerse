@@ -219,6 +219,7 @@ impl Model {
         }
         self.undo.lost(req);
         self.lost_click(call, true);
+        self.other_text_lost(call);
         self.path_back(call);
         match self.turn_answered(call) {
             Some(out) => (self.lost_sends).push((
@@ -240,6 +241,7 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.never_written(req);
+        self.other_text_never_sent(call);
         self.refused.push(call.clone());
         self.turn_answered(call);
         self.path_back(call);
@@ -310,6 +312,7 @@ impl Model {
         if let Some(t) = token {
             self.undo.unwritten(t);
         }
+        self.other_text_never_sent(call);
         self.turn_answered(call);
         self.path_back(call);
         self.on_send_failed(call);
@@ -406,11 +409,7 @@ impl Model {
                 item: Some(item),
                 ..
             } => self.not_saved(*view_id, item.text.as_deref().unwrap_or_default()),
-            Call::ViewCreate { .. } => {
-                self.new_refused(call);
-                self.other_text_answered(call, false);
-            }
-            Call::AsideBranch { .. } => {
+            Call::ViewCreate { .. } | Call::AsideBranch { .. } => {
                 self.new_refused(call);
             }
             Call::ChatUpdate {
@@ -438,7 +437,9 @@ impl Model {
             self.coming.leave();
             self.status.clear();
             if let Some(old) = self.project {
-                self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
+                if self.nodes_of == Some(old) {
+                    self.menu_nodes.insert(old, std::mem::take(&mut self.nodes));
+                }
                 if let Some(s) = self.selected {
                     self.left_selection.insert(old, s);
                 }
@@ -814,6 +815,7 @@ impl Model {
                 }
                 self.hub_refused(call);
                 self.set_refused(call);
+                self.other_text_refused(call);
                 self.on_send_failed(call);
                 match call {
                     Call::NodeList { .. }
@@ -1064,8 +1066,8 @@ impl Model {
                 vec![]
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
-                self.other_text_answered(call, true);
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
+                    self.other_text_answered(call, (&v).into());
                     if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
                         self.empty_view_made(item, &v);

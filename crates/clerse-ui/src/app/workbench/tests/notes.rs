@@ -1,5 +1,7 @@
+use super::unsent::{app, chat, finds, left, opens, opens_with};
 use super::*;
-use clerse_protocol::{ViewItem, ViewKind};
+use crate::state::unsent::Unsent;
+use clerse_protocol::{NodeStatus, ViewItem, ViewKind, ViewState};
 
 pub(super) fn note_item(text: &str) -> ViewItem {
     ViewItem {
@@ -321,16 +323,21 @@ fn a_saved_note_is_in_the_kept_file_at_once(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     assert_eq!(saved_text(&sent(&wb, cx)).len(), 1);
+    let kept = kept_when(&root, |texts| texts.contains("abcd"));
+    assert!(kept.contains("abcd"), "{kept}");
+}
+
+fn kept_when(root: &std::path::Path, ready: impl Fn(&str) -> bool) -> String {
     let kept = || {
-        let apps = std::fs::read_dir(&root).into_iter().flatten().flatten();
+        let apps = std::fs::read_dir(root).into_iter().flatten().flatten();
         apps.filter_map(|d| std::fs::read_to_string(d.path().join("unsent.json")).ok())
             .collect::<String>()
     };
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !kept().contains("abcd") && std::time::Instant::now() < until {
+    while !ready(&kept()) && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(kept().contains("abcd"), "{}", kept());
+    kept()
 }
 
 #[gpui::test]
@@ -415,6 +422,345 @@ fn words_typed_before_another_windows_text_is_shown_keep_that_text_too(cx: &mut 
         Some("ours more"),
         "{calls:?}"
     );
+}
+
+fn linked_note(id: i64, text: &str) -> clerse_protocol::View {
+    clerse_protocol::View {
+        linked_id: Some(1),
+        ..a_view(id, note_item(text))
+    }
+}
+
+fn other_text_goes_out(node_id: Option<NodeId>, linked_id: Option<NodeId>) -> Call {
+    Call::ViewCreate {
+        project_id: 1,
+        node_id,
+        linked_id,
+        state: ViewState::Open,
+        item: ViewItem {
+            title: "theirs".into(),
+            ..note_item("theirs")
+        },
+    }
+}
+
+fn our_text_goes_out(view_id: i64) -> Call {
+    Call::ViewUpdate {
+        view_id,
+        state: None,
+        item: Some(ViewItem {
+            title: "ours".into(),
+            ..note_item("ours")
+        }),
+        linked_id: None,
+        unlink: false,
+        place: None,
+        tile: false,
+    }
+}
+
+fn two_windows_wrote_on(
+    note: clerse_protocol::View,
+    beside: Vec<clerse_protocol::View>,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let mut views = beside;
+    views.push(note.clone());
+    list_views(&wb, cx, views);
+    two_windows_write(&wb, cx, note);
+    (wb, cx)
+}
+
+fn two_windows_write(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    note: clerse_protocol::View,
+) {
+    wb.update(cx, |t, cx| {
+        t.note_saves.edit(note.id, "ours".into(), 0);
+        t.flush_note_saves(cx);
+        t.keep_unsent(cx);
+    });
+    assert_eq!(sent(wb, cx), [our_text_goes_out(note.id)]);
+    let other = other_text_goes_out(note.node_id, note.linked_id);
+    let view = clerse_protocol::View {
+        item: note_item("theirs"),
+        ..note
+    };
+    let theirs = ServerMsg::event(Event::ViewUpdated { view });
+    incoming(wb, cx, Incoming::msg(theirs));
+    assert_eq!(sent(wb, cx), [other]);
+}
+
+fn two_windows_wrote(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+    two_windows_wrote_on(linked_note(3, ""), vec![], cx)
+}
+
+fn next_app(
+    cx: &mut TestAppContext,
+    nodes: Vec<clerse_protocol::Node>,
+    all: Vec<Unsent>,
+    views: Vec<clerse_protocol::View>,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
+    let (wb, cx) = app(cx, nodes);
+    finds(&wb, cx, all);
+    assert_eq!(sent(&wb, cx), [], "the cards are not read yet");
+    list_views(&wb, cx, views);
+    draw(cx);
+    (wb, cx)
+}
+
+fn next_app_on_disk<'a>(
+    cx: &'a mut TestAppContext,
+    root: &std::path::Path,
+    views: Vec<clerse_protocol::View>,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.into(), w, cx));
+    assert!(cx.simulate_close(), "it has looked at what is on the disk");
+    draw(cx);
+    sent(&wb, cx);
+    list_views(&wb, cx, views);
+    draw(cx);
+    (wb, cx)
+}
+
+fn ends(wb: Entity<Workbench>, cx: &mut VisualTestContext, root: &std::path::Path) {
+    assert!(cx.simulate_close());
+    drop(wb);
+    cx.update(|w, _| w.remove_window());
+    cx.run_until_parked();
+    for app in std::fs::read_dir(root).unwrap() {
+        if let Ok(held) = std::fs::File::open(app.unwrap().path().join("lock")) {
+            let (free, is_free) = std::sync::mpsc::channel();
+            std::thread::spawn(move || free.send(held.lock().is_ok()));
+            let ended = is_free.recv_timeout(std::time::Duration::from_secs(10));
+            assert_eq!(ended, Ok(true), "the app that ended still holds its texts");
+        }
+    }
+}
+
+#[gpui::test]
+fn another_windows_text_gets_its_own_note_from_the_next_app(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    let (wb, cx) = two_windows_wrote(cx);
+    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    incoming(&wb, cx, Incoming::Closed("it ended".into()));
+    ends(wb, cx, &root);
+
+    let on_disk = || vec![linked_note(3, "theirs")];
+    let other = other_text_goes_out(Some(2), Some(1));
+    let (wb, cx) = next_app_on_disk(cx, &root, on_disk());
+    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other.clone()]);
+    ends(wb, cx, &root);
+
+    let (wb, cx) = next_app_on_disk(cx, &root, on_disk());
+    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other.clone()]);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let made = json!(linked_note(4, "theirs"));
+            l.model.on_response(&other, Ok(made));
+            let saved = json!(linked_note(3, "ours"));
+            l.model.on_response(&our_text_goes_out(3), Ok(saved));
+        });
+    });
+    ends(wb, cx, &root);
+
+    let (wb, cx) = next_app_on_disk(cx, &root, vec![linked_note(3, "ours")]);
+    assert_eq!(sent(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_promised_note_is_written_and_taken_off_without_a_key(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("unsent");
+    let (wb, cx) = two_windows_wrote(cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.keep_unsent_in(root.clone(), w, cx);
+        t._tasks.push(crate::chat::connection::run_ticker(w, cx));
+    });
+    let a_second_later = |cx: &mut VisualTestContext, promised: bool| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        let as_said = |texts: &str| texts.contains("other_text") == promised;
+        let kept = kept_when(&root, as_said);
+        assert!(as_said(&kept), "{kept}");
+    };
+    a_second_later(cx, true);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let made = json!(linked_note(4, "theirs"));
+            let other = other_text_goes_out(Some(2), Some(1));
+            l.model.on_response(&other, Ok(made));
+        });
+    });
+    a_second_later(cx, false);
+}
+
+#[gpui::test]
+fn another_windows_text_is_kept_though_ours_is_saved(cx: &mut TestAppContext) {
+    let (wb, cx) = two_windows_wrote(cx);
+    let saved = || linked_note(3, "ours");
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::ViewUpdated { view: saved() })),
+    );
+    let all = left(&wb, cx);
+    assert_eq!(all.len(), 1, "{all:?}");
+    opens(&wb, cx, 2);
+    assert_eq!(left(&wb, cx), all, "another workspace is open");
+
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all.clone(), vec![saved()]);
+    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+
+    let there = vec![saved(), linked_note(4, "theirs")];
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
+    assert_eq!(sent(&wb, cx), [], "only the answer was lost");
+    assert_eq!(left(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_card_with_the_same_words_is_not_the_promised_note(cx: &mut TestAppContext) {
+    let older = || linked_note(2, "theirs");
+    let (wb, cx) = two_windows_wrote_on(linked_note(3, ""), vec![older()], cx);
+    let all = left(&wb, cx);
+    let mut file = linked_note(4, "theirs");
+    file.item.kind = ViewKind::File;
+
+    let there = vec![older(), linked_note(3, "theirs"), file];
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
+    let other = other_text_goes_out(Some(2), Some(1));
+    assert_eq!(sent(&wb, cx), [our_text_goes_out(3), other]);
+}
+
+#[gpui::test]
+fn a_promise_made_before_the_cards_were_read_is_not_kept_by_an_older_note(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    list_views(&wb, cx, vec![linked_note(3, "")]);
+    wb.update(cx, |t, cx| {
+        t.note_saves.edit(3, "ours".into(), 0);
+        t.flush_note_saves(cx);
+    });
+    opens(&wb, cx, 2);
+    opens_with(&wb, cx, 1, chat(NodeStatus::Done));
+    let view = linked_note(3, "theirs");
+    let theirs = ServerMsg::event(Event::ViewUpdated { view });
+    incoming(&wb, cx, Incoming::msg(theirs));
+    let all = left(&wb, cx);
+
+    let there = vec![linked_note(3, "ours"), linked_note(4, "theirs")];
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
+    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+}
+
+#[gpui::test]
+fn the_same_words_from_two_notes_get_two_notes(cx: &mut TestAppContext) {
+    let (wb, cx) = two_windows_wrote_on(linked_note(3, ""), vec![linked_note(5, "")], cx);
+    let of_3 = left(&wb, cx);
+    let (wb, cx) = two_windows_wrote_on(linked_note(5, ""), vec![linked_note(3, "")], cx);
+    let of_5 = left(&wb, cx);
+
+    let next = |cx: &mut TestAppContext, views| {
+        let (wb, cx) = app(cx, chat(NodeStatus::Done));
+        opens(&wb, cx, 2);
+        finds(&wb, cx, of_3.clone());
+        finds(&wb, cx, of_5.clone());
+        opens_with(&wb, cx, 1, chat(NodeStatus::Done));
+        sent(&wb, cx);
+        list_views(&wb, cx, views);
+        draw(cx);
+        let calls = sent(&wb, cx);
+        (calls.into_iter()).partition::<Vec<_>, _>(|c| matches!(c, Call::ViewCreate { .. }))
+    };
+    let other = || other_text_goes_out(Some(2), Some(1));
+    let (notes, ours) = next(cx, vec![linked_note(3, "theirs"), linked_note(5, "theirs")]);
+    assert_eq!(notes, [other(), other()]);
+    assert_eq!(ours, [our_text_goes_out(3), our_text_goes_out(5)]);
+
+    let one_made = vec![
+        linked_note(3, "ours"),
+        linked_note(5, "ours"),
+        linked_note(6, "theirs"),
+    ];
+    assert_eq!(next(cx, one_made).0, [other()]);
+}
+
+#[gpui::test]
+fn a_note_that_was_made_keeps_one_promise_and_not_two(cx: &mut TestAppContext) {
+    let (wb, cx) = two_windows_wrote_on(linked_note(3, ""), vec![linked_note(5, "")], cx);
+    two_windows_write(&wb, cx, linked_note(5, ""));
+    let other = other_text_goes_out(Some(2), Some(1));
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let made = json!(linked_note(6, "theirs"));
+            l.model.on_response(&other, Ok(made));
+        });
+    });
+    let all = left(&wb, cx);
+
+    let there = vec![
+        linked_note(3, "ours"),
+        linked_note(5, "ours"),
+        linked_note(6, "theirs"),
+    ];
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
+    assert_eq!(sent(&wb, cx), [other]);
+}
+
+#[gpui::test]
+fn another_windows_text_goes_to_a_chat_that_is_still_there(cx: &mut TestAppContext) {
+    let in_branch = |linked_id| clerse_protocol::View {
+        node_id: Some(3),
+        linked_id,
+        ..linked_note(3, "")
+    };
+    for linked in [Some(1), None] {
+        let (wb, cx) = two_windows_wrote_on(in_branch(linked), vec![], cx);
+        let all = left(&wb, cx);
+
+        let mut without_branch = chat(NodeStatus::Done);
+        without_branch.pop();
+        let ours = clerse_protocol::View {
+            item: note_item("ours"),
+            ..in_branch(linked)
+        };
+        let (wb, cx) = next_app(cx, without_branch, all, vec![ours]);
+        assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(1), linked)]);
+    }
+}
+
+#[gpui::test]
+fn another_windows_text_goes_with_a_chat_that_is_gone(cx: &mut TestAppContext) {
+    let (wb, cx) = two_windows_wrote(cx);
+    let all = left(&wb, cx);
+
+    let mut another_chat = said(1, None, Role::User, "made after a purge");
+    another_chat.created_at = 7;
+    let ours = linked_note(3, "ours");
+    let (wb, cx) = next_app(cx, vec![another_chat], all, vec![ours]);
+    assert_eq!(sent(&wb, cx), []);
+    assert_eq!(left(&wb, cx), []);
+}
+
+#[gpui::test]
+fn a_promised_note_keeps_its_chat_when_a_workspace_is_left_before_it_is_read(
+    cx: &mut TestAppContext,
+) {
+    let (wb, cx) = two_windows_wrote(cx);
+    let all = left(&wb, cx);
+    opens(&wb, cx, 2);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            l.model.open_project(1);
+            l.model.open_project(2);
+        });
+    });
+    draw(cx);
+    assert_eq!(left(&wb, cx), all);
 }
 
 const NOTE: &str = "win-1152921504606846979";
