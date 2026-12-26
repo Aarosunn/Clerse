@@ -2,11 +2,11 @@ use super::md_table::md_table;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Pixels, RenderOnce, SharedString, StatefulInteractiveElement, Styled, StyledText, TextAlign,
-    Window, div,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Pixels, Point, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, TextAlign, Window, div,
 };
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -191,41 +191,73 @@ pub const NOTE_HINT: &str = "Write a note";
 
 struct NoteParts {
     texts: DrawnTexts,
-    checkboxes: Cell<usize>,
+    checkboxes: DrawnCheckboxes,
+    edition: usize,
     on_tick: ItemHandler,
 }
 
+#[derive(Clone, Default)]
+struct DrawnCheckboxes(Rc<RefCell<Vec<Point<Pixels>>>>);
+
+impl DrawnCheckboxes {
+    fn next(&self) -> usize {
+        let mut middles = self.0.borrow_mut();
+        middles.push(Point::default());
+        middles.len() - 1
+    }
+
+    fn is_nearest_of_overlapping(&self, nth: usize, p: Point<Pixels>) -> bool {
+        let middles = self.0.borrow();
+        let nearest = (0..middles.len()).min_by_key(|i| {
+            let off = middles[*i] - p;
+            off.x.abs().max(off.y.abs())
+        });
+        nearest == Some(nth)
+    }
+}
+
 const LEAST_TARGET: Pixels = gpui::px(16.);
+const CUT_BY_THE_NOTES_EDGE_AT_LEAST_ZOOM: Pixels = gpui::px(7.);
 
 impl NoteParts {
-    fn checkbox(&self, drawn: Div, row_height: f32) -> Div {
-        let nth = self.checkboxes.get();
-        self.checkboxes.set(nth + 1);
-        let on = self.on_tick.clone();
+    fn checkbox(&self, drawn: Div) -> Div {
+        let nth = self.checkboxes.next();
+        let (on, texts) = (self.on_tick.clone(), self.texts.clone());
+        let [placed, pressed, clicked] = [(); 3].map(|()| self.checkboxes.clone());
         let target = div()
-            .id(("md-checkbox", nth))
+            .id(SharedString::from(format!(
+                "md-checkbox-{}-{nth}",
+                self.edition
+            )))
             .flex_none()
-            .size(LEAST_TARGET)
+            .size(LEAST_TARGET + CUT_BY_THE_NOTES_EDGE_AT_LEAST_ZOOM)
             .min_w_full()
             .min_h_full()
-            .max_w(u(row_height))
-            .max_h(u(row_height))
             .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |e, _, cx| {
-                if e.click_count == 2 {
+            .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+                if e.click_count == 2 && pressed.is_nearest_of_overlapping(nth, e.position) {
                     cx.stop_propagation();
                 }
             })
-            .on_click(move |_, window, cx| on(nth, window, cx));
+            .on_click(move |e, window, cx| {
+                if let ClickEvent::Mouse(e) = e
+                    && clicked.is_nearest_of_overlapping(nth, e.down.position)
+                    && clicked.is_nearest_of_overlapping(nth, e.up.position)
+                    && !texts.is_link(e.up.position)
+                {
+                    on(nth, window, cx);
+                }
+            });
         let around = (div().absolute().inset_0().flex())
             .items_center()
             .justify_center()
             .child(target);
-        div().relative().flex_none().child(drawn).child(around)
+        (div().relative().flex_none().child(drawn).child(around))
+            .on_children_prepainted(move |at, _, _| placed.0.borrow_mut()[nth] = at[0].center())
     }
 }
 
-pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, on_tick: ItemHandler) -> Div {
+pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, edition: usize, on_tick: ItemHandler) -> Div {
     let (x, y) = NOTE_PAD;
     let page = (div().flex_grow().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
     if blocks.is_empty() {
@@ -236,7 +268,8 @@ pub fn note_page(blocks: &Blocks, texts: &DrawnTexts, on_tick: ItemHandler) -> D
     words.cx.measures = &NOTE;
     words.note = Some(NoteParts {
         texts: texts.clone(),
-        checkboxes: Cell::new(0),
+        checkboxes: DrawnCheckboxes::default(),
+        edition,
         on_tick,
     });
     page.child(words)
@@ -678,10 +711,7 @@ fn list(
                 (Some(done), _) => {
                     let drawn = task_box(done, cx.size * cx.measures.checkbox);
                     mark().child(match cx.note {
-                        Some(note) => {
-                            let row_height = lh + cx.size * cx.measures.item_gap;
-                            note.checkbox(drawn, row_height).into_any_element()
-                        }
+                        Some(note) => note.checkbox(drawn).into_any_element(),
                         None => drawn.into_any_element(),
                     })
                 }

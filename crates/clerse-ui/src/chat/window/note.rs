@@ -27,12 +27,16 @@ struct Rendered {
     bytes_of_checkboxes: Vec<usize>,
     marks_before_a_click: HashMap<usize, String>,
     texts: ui::DrawnTexts,
+    edition: usize,
 }
 
 impl Rendered {
     fn follow(&mut self, source: &str) {
         if self.source != source {
-            *self = Rendered::default();
+            *self = Rendered {
+                edition: self.edition + 1,
+                ..Rendered::default()
+            };
             self.read(source);
         }
     }
@@ -298,7 +302,7 @@ impl ThreadWindow {
                 note.update(cx, |t, cx| t.tick_note(nth, cx));
             }
         });
-        let page = ui::note_page(&r.blocks, &r.texts, on_tick);
+        let page = ui::note_page(&r.blocks, &r.texts, r.edition, on_tick);
         let page = page.on_mouse_down(MouseButton::Left, move |e, window, cx| {
             if e.click_count == 2
                 && !texts.is_link(e.position)
