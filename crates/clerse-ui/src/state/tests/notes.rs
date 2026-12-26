@@ -460,6 +460,59 @@ fn a_note_in_another_chat_or_linked_to_another_is_not_the_promised_note() {
     }
 }
 
+fn cards(ours: &[i64], theirs: &[i64]) -> Vec<View> {
+    let of = |ids: &[i64], text| -> Vec<View> {
+        (ids.iter().map(|&id| card(id, ViewKind::Note, text, text))).collect()
+    };
+    [of(ours, "ours"), of(theirs, "theirs")].concat()
+}
+
+#[test]
+fn two_equal_calls_that_lose_their_answers_each_find_their_own_note() {
+    let twice = [(Some(2), Some(1)); 2];
+    for (made, again) in [(&[7, 8][..], 0), (&[7], 1), (&[], 2)] {
+        let mut m = with_note();
+        lists(&mut m, cards(&[5, 6], &[]));
+        viewer::apply_note_edits(&mut m, vec![(5, "mine".into()), (6, "mine".into())]);
+        for view in cards(&[], &[5, 6]) {
+            m.apply(Event::ViewUpdated { view });
+        }
+        let calls = std::mem::take(&mut m.view_calls);
+        assert_eq!(made_in(&calls), twice);
+        m.on_lost(8, &calls[0]);
+        m.on_lost(9, &calls[1]);
+        assert_eq!(in_both(m, cards(&[5, 6], made)), [&twice[..again]; 2]);
+    }
+}
+
+#[test]
+fn of_two_equal_calls_the_later_one_is_the_one_that_was_never_sent() {
+    type Fails = fn(&mut Model, &Call);
+    let fails: [Fails; 2] = [
+        |m, call| {
+            m.on_unwritten(call, None);
+            m.on_lost(8, call);
+        },
+        |m, call| {
+            m.on_lost(8, call);
+            m.on_never_written(9, call);
+        },
+    ];
+    for fail in fails {
+        let mut m = with_note();
+        lists(&mut m, cards(&[5, 6], &[]));
+        viewer::apply_note_edits(&mut m, vec![(5, "mine".into()), (6, "mine".into())]);
+        for view in cards(&[], &[5, 7, 6]) {
+            m.apply(Event::ViewUpdated { view });
+        }
+        let calls = std::mem::take(&mut m.view_calls);
+        assert_eq!(calls[0], calls[1]);
+        fail(&mut m, &calls[0]);
+        let once = [(Some(2), Some(1))];
+        assert_eq!(in_both(m, cards(&[5, 6], &[7])), [once; 2]);
+    }
+}
+
 #[test]
 fn a_note_made_in_another_workspace_does_not_hide_the_promised_note() {
     let mut m = with_note();
