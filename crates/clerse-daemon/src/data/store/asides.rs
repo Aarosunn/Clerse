@@ -234,6 +234,14 @@ impl Store {
         a
     }
 
+    pub(crate) fn aside_at(&self, id: AsideId) -> DbResult<(Option<NodeId>, Option<ViewId>)> {
+        self.db().query_row(
+            "SELECT node_id, view_id FROM asides WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+    }
+
     pub(crate) fn get_aside(&self, id: AsideId) -> DbResult<Option<Aside>> {
         let db = self.db();
         let a = db

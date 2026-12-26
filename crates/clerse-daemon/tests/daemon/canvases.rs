@@ -93,3 +93,108 @@ async fn a_message_to_a_chat_that_left_waits_while_the_five_work() {
     c.start(first, "x").await.unwrap();
     assert_eq!(on_canvas(&mut c, pid).await.len(), 6);
 }
+
+async fn folder_b(env: &Env) -> (Client, i64, std::path::PathBuf) {
+    let path = env.dir.path().join("b");
+    std::fs::create_dir(&path).unwrap();
+    let mut c = env.client().await;
+    let p = c.call("project.add", json!({"path": path})).await;
+    let pid = p["id"].as_i64().unwrap();
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    (c, pid, path)
+}
+
+fn heard(c: &mut Client, here: i64) -> Vec<(bool, i64)> {
+    let node = |e: Event| match e {
+        Event::NodeCreated { node } | Event::NodeUpdated { node } => Some((false, node.id)),
+        Event::AssistantDelta { node_id, .. }
+        | Event::ToolUse { node_id, .. }
+        | Event::Result { node_id, .. } => Some((false, node_id)),
+        Event::CanvasChatsUpdated { canvas } if canvas.project_id == here => {
+            Some((true, canvas.chats.len() as i64))
+        }
+        _ => None,
+    };
+    c.events.drain(..).filter_map(node).collect()
+}
+
+#[tokio::test]
+async fn a_window_hears_a_guest_from_the_moment_it_comes_until_it_leaves() {
+    let env = Env::new("deny").await;
+    let mut a = env.client().await;
+    let (here, _) = a.setup(&env.proj()).await;
+    let (mut b, there, _) = folder_b(&env).await;
+    let (guest, other) = (b.new_chat(there).await, b.new_chat(there).await);
+    on_canvas(&mut a, here).await;
+    a.events.clear();
+
+    show(&mut b, here, guest).await;
+    b.start(other, "not for you").await.unwrap();
+    let sent = b.start(guest, "write").await.unwrap();
+    let reply = sent["assistant_node"]["id"].as_i64().unwrap();
+    let first = b.control_request().await;
+    let second = b.control_request().await;
+    let ask = [first, second]
+        .into_iter()
+        .find(|r| r.node_id == reply)
+        .unwrap();
+    on_canvas(&mut a, here).await;
+    let said = heard(&mut a, here);
+    assert_eq!(said[0], (true, 2), "the canvas is told first: {said:?}");
+    let nodes: BTreeSet<i64> = (said.iter().filter(|h| !h.0)).map(|h| h.1).collect();
+    assert_eq!(nodes, [guest, reply].into());
+
+    show(&mut b, there, guest).await;
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    b.call("permission.respond", yes).await;
+    b.finished(reply).await;
+    on_canvas(&mut a, here).await;
+    let said = heard(&mut a, here);
+    let left = said.iter().position(|h| *h == (true, 1)).unwrap();
+    assert!(said[left..].iter().all(|h| h.0), "{said:?}");
+}
+
+#[tokio::test]
+async fn a_guest_goes_by_its_own_folder() {
+    let env = Env::new("deny").await;
+    let script = env.dir.path().join("claude.sh");
+    let places = env.dir.path().join("places");
+    let place = format!("#!/bin/sh\npwd >> '{}'\n", places.display());
+    let old = std::fs::read_to_string(&script).unwrap();
+    std::fs::write(&script, old.replacen("#!/bin/sh\n", &place, 1)).unwrap();
+    let mut a = env.client().await;
+    let (here, own) = a.setup(&env.proj()).await;
+    let (mut b, there, path) = folder_b(&env).await;
+    let guest = b.new_chat(there).await;
+    show(&mut a, here, guest).await;
+
+    let sent = a.start(guest, "write").await.unwrap();
+    let reply = sent["assistant_node"]["id"].as_i64().unwrap();
+    let ask = a.control_request().await;
+    let always = json!({"request_id": ask.request_id, "decision": "allow_always"});
+    a.call("permission.respond", always).await;
+    a.finished(reply).await;
+    let ran_in = std::fs::read_to_string(&places).unwrap();
+    let path = std::fs::canonicalize(path).unwrap();
+    assert_eq!(ran_in.lines().last(), path.to_str());
+    let rules = a.call("allow_rule.list", json!({})).await;
+    let of: Vec<_> = (rules.as_array().unwrap().iter())
+        .map(|r| r["project_id"].as_i64())
+        .collect();
+    assert_eq!(of, [Some(there)]);
+    a.start(own, "write").await.unwrap();
+    a.control_request().await;
+
+    let parent = json!({"project_id": there, "parent_id": reply});
+    let branch = a.call("branch.create", parent).await["id"].clone();
+    a.call("node.delete", json!({"node_id": branch})).await;
+    a.call("node.restore", json!({"node_id": branch})).await;
+    let gone = json!({"project_id": here, "state": "archived"});
+    a.call("project.update", gone).await;
+    let nodes = b.nodes(there).await;
+    let ids: BTreeSet<i64> = nodes.iter().map(|n| n.id).collect();
+    assert!(ids.is_superset(&[guest, reply, branch.as_i64().unwrap()].into()));
+    assert!(nodes.iter().all(|n| n.project_id == there));
+    show(&mut b, there, guest).await;
+    assert_eq!(on_canvas(&mut b, there).await, [guest].into());
+}
