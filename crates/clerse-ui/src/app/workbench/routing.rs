@@ -425,6 +425,11 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let focused = |w: &&Entity<ThreadWindow>| w.read(cx).note_focused(window, cx);
+        if let Some(note) = self.windows.values().find(focused).cloned() {
+            note.update(cx, ThreadWindow::read_note);
+            return window.focus(&self.focus);
+        }
         if self.perm_reply.is_some() {
             return self.cancel_perm_reply(window, cx);
         }
@@ -442,11 +447,6 @@ impl Workbench {
                 }))
         {
             return self.close_btw(window, cx);
-        }
-        let focused = |w: &&Entity<ThreadWindow>| w.read(cx).note_focused(window, cx);
-        if let Some(note) = self.windows.values().find(focused).cloned() {
-            note.update(cx, ThreadWindow::read_note);
-            return window.focus(&self.focus);
         }
         if self.on_canvas()
             && let Some(win) = self.scene.selected
