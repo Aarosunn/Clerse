@@ -59,13 +59,18 @@ impl NoteSlot {
         }
     }
 
-    fn turn(&mut self, to: Shows, byte: usize, card_top: Pixels, cx: &gpui::App) {
+    fn show(&mut self, to: Shows, cx: &mut gpui::App) {
+        self.shows = to;
+        self.editor.update(cx, |e, _| e.room = Room::default());
+    }
+
+    fn turn(&mut self, to: Shows, byte: usize, card_top: Pixels, cx: &mut gpui::App) {
         let middle = self.middle_of_line(byte, cx);
         self.stays = middle.map(|y| Line {
             byte,
             under_top: y - card_top,
         });
-        self.shows = to;
+        self.show(to, cx);
     }
 }
 
@@ -88,7 +93,7 @@ impl ThreadWindow {
             return;
         }
         if shown.is_empty() {
-            s.shows = Shows::Rendered(Rendered::default());
+            s.show(Shows::Rendered(Rendered::default()), cx);
         }
         s.agreed = text.into();
         s.editor.update(cx, |e, cx| e.set_text(text, cx));
@@ -211,12 +216,11 @@ impl ThreadWindow {
         let Some(s) = &mut self.note else {
             return;
         };
-        let editor = s.editor.read(cx);
-        if editor.focus.is_focused(window) {
-            s.shows = Shows::Editor;
+        if s.editor.read(cx).focus.is_focused(window) && !matches!(s.shows, Shows::Editor) {
+            s.show(Shows::Editor, cx);
         }
         if let Shows::Rendered(r) = &mut s.shows {
-            r.follow(editor.text());
+            r.follow(s.editor.read(cx).text());
         }
         if let Some(line) = s.stays.take() {
             self.keep_line(&line, window, cx);
@@ -227,7 +231,6 @@ impl ThreadWindow {
         let Some(s) = &self.note else {
             return;
         };
-        s.editor.update(cx, |e, _| e.room = Room::default());
         let card = self.scroll.bounds();
         let mut page = (div().w(card.size.width).flex().flex_col())
             .children(self.note_page())
@@ -242,13 +245,15 @@ impl ThreadWindow {
         };
         let lower = middle - card.top() - line.under_top;
         let scrolled = lower.max(px(0.));
-        let k = scale_of(window);
-        s.editor.update(cx, |e, _| {
-            e.room = Room {
-                above: f32::from(scrolled - lower) / k,
-                height: f32::from(card.size.height + scrolled) / k,
-            };
-        });
+        if matches!(s.shows, Shows::Editor) {
+            let k = scale_of(window);
+            s.editor.update(cx, |e, _| {
+                e.room = Room {
+                    above: f32::from(scrolled - lower) / k,
+                    height: f32::from(card.size.height + scrolled) / k,
+                };
+            });
+        }
         self.scroll.set_offset(point(px(0.), -scrolled));
     }
 
