@@ -447,13 +447,8 @@ async fn every_start_is_asked_for_and_names_its_account() {
     let mut c = env.client().await;
     second_account(&env, &mut c, &[init_line(), result_line("ok")], "").await;
     let (project, root) = c.setup(&env.proj()).await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute(
-        "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
-         VALUES (?1, 'claude', 'mcp__clerse__spawn_agent', 1, 'other')",
-        [project],
-    )
-    .unwrap();
+    let tool = "mcp__clerse__spawn_agent";
+    env.db().allow_rule(project, "claude", tool, "other");
     setting(&mut c, "model", json!("sonnet")).await;
     c.start(root, "go").await.unwrap();
     let ask = c.control_request().await;
