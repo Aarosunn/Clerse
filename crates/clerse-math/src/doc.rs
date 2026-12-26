@@ -33,7 +33,6 @@ pub(crate) struct Covered {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Source {
     code: String,
-    is_typed: bool,
     nodes: Vec<Node>,
 }
 
@@ -94,7 +93,6 @@ impl Doc {
                     let id = doc.new_id();
                     let source = Source {
                         code: chars[at..at + len].iter().collect(),
-                        is_typed: false,
                         nodes: row.clone(),
                     };
                     let first = doc.cells.len();
@@ -263,13 +261,7 @@ impl Doc {
         }
         let chars: Vec<char> = text.chars().collect();
         formula_at(&chars).filter(|(_, len)| *len == chars.len())?;
-        let mut cells = Self::load(&text).cells;
-        let source = cells.first_mut().and_then(|c| c.source.as_mut())?;
-        *source = Rc::new(Source {
-            is_typed: true,
-            ..Source::clone(source)
-        });
-        Some(cells)
+        Some(Self::load(&text).cells)
     }
 
     fn add_text(&mut self, chars: &[char]) {
@@ -436,7 +428,7 @@ impl Doc {
     pub(crate) fn cover(&mut self, run: Range<usize>) -> usize {
         let start = run.start;
         let cells = self.cells[run.clone()].to_vec();
-        let code = self.source(&run).filter(|source| source.is_typed);
+        let code = self.source(&run);
         let len = match code.map(|source| source.code.clone()) {
             Some(code) => self.put_letters(run, &code, Hold::Loaded),
             None => self.make_text(run, Hold::Loaded),
