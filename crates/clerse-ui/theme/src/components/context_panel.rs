@@ -1,7 +1,7 @@
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
-    App, Corner, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    App, Corner, ElementId, Entity, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, anchored, deferred, div,
     prelude::FluentBuilder,
 };
@@ -71,6 +71,11 @@ pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
     }
 }
 
+fn limit_words(d: &ContextData) -> Option<String> {
+    d.limit
+        .map(|limit| format!("Shortens at {}%", (limit * 100.).round()))
+}
+
 const BAR_H: f32 = 10.;
 const MARK_W: f32 = 2.;
 const MARK_OVER: f32 = 3.;
@@ -86,6 +91,12 @@ struct PanelState {
     open: HashSet<usize>,
     clicks: u32,
     hover: Option<usize>,
+    closed_h: Rc<Cell<Pixels>>,
+}
+
+struct Popup {
+    max_h: Pixels,
+    state: Entity<PanelState>,
 }
 
 #[derive(IntoElement)]
@@ -93,8 +104,7 @@ pub struct ContextPanel {
     id: ElementId,
     data: ContextData,
     on_close: Option<CloseFn>,
-    probe: Option<gpui::Canvas<()>>,
-    popup: Option<Pixels>,
+    popup: Option<Popup>,
 }
 
 pub fn context_panel(id: impl Into<ElementId>, data: ContextData) -> ContextPanel {
@@ -102,19 +112,13 @@ pub fn context_panel(id: impl Into<ElementId>, data: ContextData) -> ContextPane
         id: id.into(),
         data,
         on_close: None,
-        probe: None,
         popup: None,
     }
 }
 
 impl ContextPanel {
-    fn child_probe(mut self, probe: gpui::Canvas<()>) -> Self {
-        self.probe = Some(probe);
-        self
-    }
-
-    fn popup(mut self, max_h: Pixels) -> Self {
-        self.popup = Some(max_h);
+    fn popup(mut self, popup: Popup) -> Self {
+        self.popup = Some(popup);
         self
     }
 
@@ -122,6 +126,11 @@ impl ContextPanel {
         self.on_close = Some(Rc::new(f));
         self
     }
+}
+
+fn panel_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<PanelState> {
+    let key = ElementId::from((id.clone(), "state"));
+    window.use_keyed_state(key, cx, |_, _| PanelState::default())
 }
 
 fn items_h(n: usize) -> f32 {
@@ -132,13 +141,14 @@ impl RenderOnce for ContextPanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let d = self.data;
         let panel_id = self.id.clone();
-        let state =
-            window.use_keyed_state(ElementId::from((self.id.clone(), "state")), cx, |_, _| {
-                PanelState::default()
-            });
-        let (hover, open, clicks) = {
+        let max_h = self.popup.as_ref().map(|p| p.max_h);
+        let state = match self.popup {
+            Some(popup) => popup.state,
+            None => panel_state(&self.id, window, cx),
+        };
+        let (hover, open, clicks, closed_h) = {
             let s = state.read(cx);
-            (s.hover, s.open.clone(), s.clicks)
+            (s.hover, s.open.clone(), s.clicks, s.closed_h.clone())
         };
         let set_hover = |row: usize, state: &gpui::Entity<PanelState>| {
             let state = state.clone();
@@ -267,7 +277,7 @@ impl RenderOnce for ContextPanel {
             .mb(u(10.))
             .child(bar)
             .children(d.limit.map(limit_mark))
-            .children(d.limit.map(limit_words));
+            .children(d.limit.zip(limit_words(&d)).map(limit_label));
 
         let biggest = d.rows.iter().map(|r| r.share).fold(0., f32::max).max(0.001);
         let rows =
@@ -388,6 +398,13 @@ impl RenderOnce for ContextPanel {
             });
 
         let arrow = open.is_empty().then(arrow);
+        let measure = open.is_empty().then(|| {
+            gpui::canvas(move |b, _, _| closed_h.set(b.size.height), |_, _, _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+        });
         let dim = (!d.dim.is_empty()).then(|| {
             div()
                 .debug_selector(|| "ctx-dim".into())
@@ -444,7 +461,7 @@ impl RenderOnce for ContextPanel {
             .w(u(CTX_PANEL_W))
             .flex()
             .flex_col()
-            .when_some(self.popup, gpui::Styled::max_h)
+            .when_some(max_h, gpui::Styled::max_h)
             .pt(u(14.))
             .px(u(14.))
             .pb(u(10.))
@@ -453,7 +470,6 @@ impl RenderOnce for ContextPanel {
             .border_1()
             .border_color(color(CTX_PANEL_BORDER))
             .shadow(panel_shadow())
-            .children(self.probe)
             .child(head)
             .child(sum)
             .child(gauge)
@@ -477,8 +493,12 @@ impl RenderOnce for ContextPanel {
                     .children(rows)
                     .children(dim),
             ));
-        match self.popup {
-            Some(_) => (div().relative().child(card).children(arrow)).into_any_element(),
+        match max_h {
+            Some(_) => (div().relative())
+                .children(measure)
+                .child(card)
+                .children(arrow)
+                .into_any_element(),
             None => card.into_any_element(),
         }
     }
@@ -492,13 +512,13 @@ fn limit_mark(limit: f32) -> Div {
         .left(gpui::relative(limit))
         .ml(u(-MARK_W / 2.))
         .w(u(MARK_W))
+        .min_w(gpui::px(1.))
         .h(u(BAR_H + 2. * MARK_OVER))
         .bg(color(TEXT_SECONDARY))
 }
 
-fn limit_words(limit: f32) -> Div {
+fn limit_label((limit, words): (f32, String)) -> Div {
     let up_to_the_mark = div().flex_basis(gpui::relative(limit)).flex_shrink();
-    let words = format!("Shortens at {}%", (limit * 100.).round());
     div()
         .flex()
         .mt(u(6.))
@@ -557,11 +577,6 @@ fn arrow() -> gpui::Canvas<()> {
 
 type CloseFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
-#[derive(Default)]
-struct PopupGeo {
-    height: Rc<Cell<Pixels>>,
-}
-
 #[derive(IntoElement)]
 pub struct ContextPopup {
     id: ElementId,
@@ -606,33 +621,21 @@ impl RenderOnce for ContextPopup {
         if !self.open && fade.is_none() {
             return div().into_any_element();
         }
-        let geo = window.use_keyed_state(ElementId::from((self.id.clone(), "geo")), cx, |_, _| {
-            PopupGeo::default()
-        });
-        let height = geo.read(cx).height.clone();
-        let measured = height.get();
-        let probe = {
-            gpui::canvas(
-                move |b, _, _| {
-                    if height.get() == Pixels::ZERO {
-                        height.set(b.size.height);
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+        let state = panel_state(&self.id, window, cx);
+        let (unrolled, closed_h) = {
+            let s = state.read(cx);
+            (!s.open.is_empty(), s.closed_h.get())
         };
-        let foot = self.foot.min(window.viewport_size().height);
-        let max_h = match measured > Pixels::ZERO {
-            true => (foot - (self.at.y - measured)).max(measured),
-            false => window.viewport_size().height,
+        let screen_h = window.viewport_size().height;
+        let (at, corner, max_h) = if unrolled {
+            let top = self.at.y - closed_h;
+            let room = self.foot.min(screen_h) - top;
+            let at = gpui::point(self.at.x, top);
+            (at, Corner::TopRight, room.max(closed_h))
+        } else {
+            (self.at, Corner::BottomRight, screen_h)
         };
-        let mut panel = context_panel(self.id.clone(), self.data)
-            .child_probe(probe)
-            .popup(max_h);
+        let mut panel = context_panel(self.id.clone(), self.data).popup(Popup { max_h, state });
         if let Some(f) = self.on_close.clone().filter(|_| self.open) {
             panel = panel.on_close(move |w, cx| f(w, cx));
         }
@@ -643,16 +646,10 @@ impl RenderOnce for ContextPopup {
                 div().child(panel),
                 ElementId::from((self.id.clone(), "in")),
                 crate::motion::CONTEXT_IN,
-                |d, t| d.opacity(t).mt(u(-4. * (1. - t))),
+                |d, t| d.relative().opacity(t).top(u(-4. * (1. - t))),
             ),
         };
-        let placed = if measured > Pixels::ZERO {
-            anchored()
-                .position(gpui::point(self.at.x, self.at.y - measured))
-                .anchor(Corner::TopRight)
-        } else {
-            anchored().position(self.at).anchor(Corner::BottomRight)
-        };
+        let placed = anchored().position(at).anchor(corner);
         let on_dismiss = self.on_close.filter(|_| self.open);
         let backdrop = on_dismiss.map(|f| super::popover::backdrop(move |w, cx| f(w, cx), window));
         div()
@@ -670,6 +667,20 @@ mod tests {
     fn an_unrolled_group_is_as_tall_as_its_items_and_the_air_below() {
         assert_eq!(items_h(3), 3. * 20. + 4.);
         assert_eq!(items_h(0), 4.);
+    }
+
+    #[test]
+    fn the_words_under_the_bar_say_where_the_chat_is_shortened() {
+        let words = |limit| {
+            limit_words(&ContextData {
+                limit,
+                verdict: "30% used".into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(words(Some(0.367)).as_deref(), Some("Shortens at 37%"));
+        assert_eq!(words(Some(0.967)).as_deref(), Some("Shortens at 97%"));
+        assert_eq!(words(None), None);
     }
 
     #[test]

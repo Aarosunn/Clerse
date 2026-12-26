@@ -270,9 +270,11 @@ impl RenderOnce for ContextMeter {
                     window.paint_quad(fill(Bounds::new(at, size(k * w, h)), color(c)));
                 };
                 let mut bar = |x: f32, w: f32, c: u32| stripe(x, w, 0., c);
-                let wide = (METER_BAR * dot).round().max(1.) / dot;
-                for i in 0..(METER_W / METER_STEP).ceil() as usize {
-                    let x = (i as f32 * METER_STEP * dot).round() / dot;
+                let whole = |v: f32| (v * dot).round() / dot;
+                let wide = whole(METER_BAR).max(1. / dot);
+                let under_the_fill = (now * METER_W / METER_STEP) as usize;
+                for i in under_the_fill..(METER_W / METER_STEP).ceil() as usize {
+                    let x = whole(i as f32 * METER_STEP);
                     bar(x, wide.min(METER_W - x), METER_TRACK);
                 }
                 if share.is_some() {
@@ -282,8 +284,9 @@ impl RenderOnce for ContextMeter {
                     bar(0., (base * METER_W).max(METER_BASE_MIN), METER_BASE);
                 }
                 if let Some(limit) = limit {
-                    let x = limit * (METER_W - METER_MARK);
-                    stripe(x, METER_MARK, METER_MARK_OVER, TEXT_SECONDARY);
+                    let w = whole(METER_MARK).max(1. / dot);
+                    let x = whole(limit * (METER_W - w));
+                    stripe(x, w, METER_MARK_OVER, TEXT_SECONDARY);
                 }
             },
         )

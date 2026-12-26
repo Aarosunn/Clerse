@@ -784,6 +784,17 @@ fn composer(
         .find_map(|n| Some((*n, said_since(n)?)));
     let now = (snapshot.zip(since)).and_then(|(u, (_, s))| context::brought_up(u, s));
     let snapshot = now.as_ref().or(snapshot);
+    let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
+    let of_another = |u: &&clerse_protocol::ContextUsage| {
+        let (told, tip) = (node(u.node_id), nodes.last());
+        told.zip(tip)
+            .is_some_and(|(n, tip)| n.account_id != tip.account_id)
+    };
+    let without_limit = (snapshot.filter(of_another)).map(|u| clerse_protocol::ContextUsage {
+        auto_compact_threshold: None,
+        ..u.clone()
+    });
+    let snapshot = without_limit.as_ref().or(snapshot);
     let fill = since.and_then(|(n, s)| match s {
         context::Since::All(tokens) => Some((n, tokens)),
         context::Since::Chat(_) => None,
@@ -797,7 +808,6 @@ fn composer(
     let alike = || newest_context(model, fill?.0.content.model.as_deref()?);
     let sized = snapshot.or_else(alike);
     let window = sized.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
-    let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
     let linked = daemon.map_or(0, |w| viewer::linked_tokens(model, node, w.head, w.tip));
     let selected = ctx.selected_win == Some(id);
     let sent = nodes.last().map_or_else(Default::default, |tip| {
