@@ -257,6 +257,9 @@ What the first three checked does not exist in 0.3.0:
   `a_refused_reply_goes_back_into_its_message`, `a_reply_goes_back_into_its_message_when_the_connection_is_lost`,
   `a_note_made_before_the_connection_broke_stands_where_it_was_let_go`) pull a reply that now has a text. It had none, so its row was
   0 px high, and only 0.2.2 counts the lower edge of a box as inside it. The assertions are the same.
+- The tests of notes wait until the card has come up (`note_with` in `notes.rs`). A card rises by 8 px as it opens; two tests of
+  checkboxes took the box's place before that and clicked there again after it, 16 px under the top of a box 16 px high. Only 0.2.2
+  counts that lower edge as inside. The assertions are the same.
 - New: `a_screen_reader_costs_no_render_where_accessibility_is_off` (`layers.rs`).
 
 ### Of our patches, in gpui's copy

@@ -442,7 +442,7 @@ fn note_with<'a>(
         t.camera.pan = point(500. - r.x, 300. - r.y);
     });
     cx.update(|w, _| w.activate_window());
-    draw(cx);
+    opened(cx);
     sent(&wb, cx);
     (wb, cx)
 }
