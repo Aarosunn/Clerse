@@ -851,15 +851,54 @@ fn clicks_on_a_checkbox_that_come_before_the_next_frame_all_count(cx: &mut TestA
 
 #[gpui::test]
 fn a_click_does_not_tick_what_another_window_moved_before_the_next_frame(cx: &mut TestAppContext) {
+    for new in ["new and long", "Quack"] {
+        let (wb, cx) = note_with("- [ ] Quick\n- [ ] more", cx);
+        let note = wb.read_with(cx, |t, _| t.windows[&crate::viewer::view_win(3)].clone());
+        let theirs = format!("- [ ] {new}\n- [ ] Quick\n- [ ] more");
+        note.update(cx, |note, cx| {
+            note.follow_note(&theirs, cx);
+            note.tick_note(1, cx);
+        });
+        draw(cx);
+        assert_eq!(note_shows(&wb, cx), theirs);
+    }
+}
+
+#[gpui::test]
+fn two_clicks_give_a_checkbox_back_as_it_was_written(cx: &mut TestAppContext) {
+    let text = "- [X] Qa\n- [\t] Qb";
+    let (wb, cx) = note_with(text, cx);
+    let boxes: Vec<_> = letters(cx, 'Q').iter().map(checkbox_beside).collect();
+    for at in &boxes {
+        click(cx, *at);
+    }
+    assert_eq!(note_shows(&wb, cx), "- [ ] Qa\n- [x] Qb");
+    for at in &boxes {
+        click(cx, *at);
+    }
+    assert_eq!(note_shows(&wb, cx), text);
+}
+
+fn zoomed(wb: &Entity<Workbench>, cx: &mut VisualTestContext, zoom: f32) {
+    wb.update(cx, |t, cx| t.set_zoom(zoom, point(500., 300.), cx));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_checkbox_in_a_note_that_is_zoomed_out_takes_clicks_on_16_pixels(cx: &mut TestAppContext) {
     let (wb, cx) = note_with("- [ ] Quick\n- [ ] more", cx);
-    let note = wb.read_with(cx, |t, _| t.windows[&crate::viewer::view_win(3)].clone());
-    let theirs = "- [ ] new and long\n- [ ] Quick\n- [ ] more";
-    note.update(cx, |note, cx| {
-        note.follow_note(theirs, cx);
-        note.tick_note(1, cx);
-    });
-    draw(cx);
-    assert_eq!(note_shows(&wb, cx), theirs);
+    for zoom in [0.8, 0.61] {
+        zoomed(&wb, cx, zoom);
+        let at = checkbox_beside(&letters(cx, 'Q')[0]);
+        let size = pressable_at(cx, at).expect("the checkbox shows a hand");
+        assert!(
+            size.width >= px(16.) && size.height >= px(16.),
+            "{size:?} at {zoom}"
+        );
+    }
 }
 
 #[gpui::test]
