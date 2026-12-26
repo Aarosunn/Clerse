@@ -1,0 +1,81 @@
+use super::composer::pick_model;
+use super::unsent::{app, chat};
+use super::*;
+use clerse_protocol::NodeStatus;
+use clerse_theme::components::PickAt;
+
+const VIOLET: u32 = 0x5552E2;
+const GREEN: u32 = 0x63BE8A;
+
+fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
+    let mark = ["tail-mark", "idle-mark"].map(|m| cx.debug_bounds(m));
+    let mark = mark.into_iter().flatten().next().expect("a mark is drawn");
+    let scale = cx.update(|w, _| w.scale_factor());
+    let inside = |line: &String| {
+        let mut at = line
+            .split([' ', 'x'])
+            .map(|n| n.parse::<f32>().unwrap_or(f32::NAN) / scale);
+        let [x, y, w, h] = std::array::from_fn(|_| px(at.next().unwrap_or(f32::NAN)));
+        let near = px(4.);
+        let across = x >= mark.left() - near && x + w <= mark.right() + near;
+        across && y >= mark.top() - near && y + h <= mark.top() + mark.size.width + near
+    };
+    let paths = cx.scene().into_iter().filter(|l| l.contains(" path "));
+    paths.filter(inside).collect()
+}
+
+fn with(paths: &[String], colour: u32) -> usize {
+    let gpui::Hsla { h, s, l, .. } = color(colour);
+    let colour = format!("h: {h:?}, s: {s:?}, l: {l:?}");
+    paths.iter().filter(|l| l.contains(&colour)).count()
+}
+
+fn answered_by(account: i64) -> Vec<clerse_protocol::Node> {
+    let mut nodes = chat(NodeStatus::Done);
+    nodes.truncate(2);
+    nodes.iter_mut().for_each(|n| n.account_id = account);
+    nodes
+}
+
+#[gpui::test]
+fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
+    for (account, paths, violet, green) in [(1, 2, 0, 0), (4, 6, 2, 0), (3, 6, 0, 2)] {
+        let (_, cx) = app(cx, answered_by(account));
+        let drawn = paths_of_mark(cx);
+        assert_eq!(drawn.len(), paths, "account {account}: {drawn:#?}");
+        let colours = (with(&drawn, VIOLET), with(&drawn, GREEN));
+        assert_eq!(colours, (violet, green), "account {account}: {drawn:#?}");
+    }
+}
+
+#[gpui::test]
+fn a_chat_that_goes_on_with_another_cli_changes_its_mark(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, answered_by(1));
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    draw(cx);
+    assert_eq!(paths_of_mark(cx).len(), 2, "nothing was sent to it yet");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        for (id, parent, role) in [(4, 2, Role::User), (5, 4, Role::Assistant)] {
+            let mut n = node(id, Some(parent), role);
+            n.content.text = "more".into();
+            n.account_id = 4;
+            l.model.nodes.push(n);
+        }
+        l.dirty = true;
+    });
+    draw(cx);
+    draw(cx);
+    assert_eq!(with(&paths_of_mark(cx), VIOLET), 2);
+}
+
+#[gpui::test]
+fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, vec![]);
+    assert_eq!(paths_of_mark(cx).len(), 2);
+    for (account, colour) in [(2, GREEN), (3, VIOLET)] {
+        pick_model(&wb, cx, account, PickAt::Model(0));
+        draw(cx);
+        assert_eq!(with(&paths_of_mark(cx), colour), 2);
+    }
+}

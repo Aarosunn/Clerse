@@ -28,8 +28,7 @@ pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>)
                 continue;
             };
             let kind = SideKind::Agents;
-            let look = agent_look(ctx.model.driver_of(a.parent_node_id));
-            (out.entry(SideKey { kind, owner }).or_default()).push(started(ctx, all, a, look, 0));
+            (out.entry(SideKey { kind, owner }).or_default()).push(started(ctx, all, a, 0));
         }
         for s in ctx.model.shells_of(root) {
             let Some(owner) = window_of(s.parent_node_id) else {
@@ -48,13 +47,19 @@ pub(super) fn lists(ctx: &Ctx, d: &Derived, roots: impl Iterator<Item = NodeId>)
 
 type Started = (u8, Vec<Entry>);
 
-fn started(ctx: &Ctx, all: &[Agent], a: &Agent, by: AgentLook, depth: usize) -> Started {
-    let accounts = &ctx.model.accounts;
-    let own = accounts.iter().find(|x| Some(x.id) == a.account_id);
-    let look = own.map_or(by, |x| agent_look(x.driver));
-    let own = agent_entry(ctx, a, look, depth);
+fn look_of(model: &Model, a: &Agent) -> AgentLook {
+    let own = model.accounts.iter().find(|x| Some(x.id) == a.account_id);
+    match (own, a.parent_agent_id.and_then(|by| agent(model, by))) {
+        (Some(own), _) => agent_look(own.driver),
+        (None, Some(by)) => look_of(model, by),
+        (None, None) => agent_look(model.driver_of(a.parent_node_id)),
+    }
+}
+
+fn started(ctx: &Ctx, all: &[Agent], a: &Agent, depth: usize) -> Started {
+    let own = agent_entry(ctx, a, look_of(ctx.model, a), depth);
     let under: Vec<Started> = (all.iter().filter(|c| c.parent_agent_id == Some(a.id)))
-        .map(|c| started(ctx, all, c, look, depth + 1))
+        .map(|c| started(ctx, all, c, depth + 1))
         .collect();
     let first = (under.iter().map(|(r, _)| *r)).fold(rank(SideKind::Agents, own.mark), u8::min);
     (first, std::iter::once(own).chain(in_order(under)).collect())
@@ -146,6 +151,7 @@ pub(super) fn window(
             SideKind::Agents => WindowKind::Agent,
             SideKind::Shells => WindowKind::Shell,
         }),
+        agent: agent(ctx.model, open.shown).map_or(owner.agent, |a| look_of(ctx.model, a)),
         side: Side {
             chips: vec![],
             head: Some(Box::new(Head {

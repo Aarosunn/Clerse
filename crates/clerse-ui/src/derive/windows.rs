@@ -558,6 +558,7 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             || (model.first_mode(), Driver::Claude),
             |w| (model.permission_mode(w.head), model.driver_of(w.tip)),
         )),
+        agent: agent_look(daemon.map_or(Driver::Claude, |w| model.driver_of(w.tip))),
         scroll_end: true,
         branch: Some(branch),
         pane: Some(kind),
