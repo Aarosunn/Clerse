@@ -1197,7 +1197,7 @@ mod tests {
                 effort: None,
                 purpose,
                 chat_key: String::new(),
-                agent_tools: false,
+                agent_tools: None,
                 own_settings: true,
             };
             match AnySession::open(&app, &setup, &Origin::New).await {

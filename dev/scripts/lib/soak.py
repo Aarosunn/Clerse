@@ -20,6 +20,7 @@ from pathlib import Path
 
 from fixture import reply, shells, word_pieces
 from proc_cpu import CLK, cpu_ticks
+from window_key import window_key
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures/claude"
 PACE = 0.4
@@ -38,6 +39,7 @@ class Client:
         self.events = []
         self.n = 0
         self.failed = 0
+        self.call("daemon.version", key=window_key(path))
 
     def line(self):
         while b"\n" not in self.rest:

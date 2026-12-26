@@ -28,9 +28,9 @@ Clerse itself (helper silent, command done, schedule due) ──────┘
 | | The window's door | The agents' door |
 |---|---|---|
 | Socket | `clerse.sock` | `clerse-agents.sock` |
-| Key | made at each start of the daemon, in `clerse.sock.key` (0600), shown in `daemon.version` | made for one CLI session, given to the relay that its CLI starts |
+| Key | made at each start of the daemon, in `clerse.sock.key` (0600), given with `daemon.version` | made for one CLI session, given to the relay that its CLI starts |
 | Can do | everything in PROTOCOL.md | the actions below, as that one chat |
-| Without the key | the daemon's version and protocol number, so that another release can say "too old"; nothing else, no events | closed without an answer |
+| Without the key | the daemon's version, protocol number and process number, so that another release can say "too old"; nothing else, no events | closed without an answer |
 | Refused also | a process that descends from the daemon, right key or not: that is an agent's shell | a second connection with a key that is in use, a key whose session ended |
 
 **What it stops.** Checked against an agent whose shell runs as the same user:
@@ -41,9 +41,14 @@ Clerse itself (helper silent, command done, schedule due) ──────┘
 - Any other program that does not know of the key.
 
 **What it cannot stop.** Processes of one user are not protected from each other by the system. A hostile agent with a free shell can still:
-- detach from the daemon's process tree (`systemd-run --user`, a double fork) and then use the key file;
+- detach from the daemon's process tree (`systemd-run --user`, a double fork, a shell that outlives the CLI above it) and then use the key file;
 - write into the database file, or replace the `clerse` program;
-- trace the window's process, or press its buttons through the desktop.
+- trace the window's process, or press its buttons through the desktop;
+- kill the daemon.
+
+**When in doubt, the door stays shut.** If the daemon cannot see for sure which program asks (one of its parents ended or changed while it looked: it reads the line of parents twice, `/proc` is hidden, the program runs in another container, so another PID namespace), it says so and lets nobody in; the window tries again by itself. A container of its own for the daemon alone therefore does not work: window and daemon belong in the same one. Before Linux 6.5 the daemon cannot hold on to the process that asks, only look it up by its number.
+
+**The recorder** (`clerse-tape record`, for developers) stands between window and daemon. The daemon then sees the recorder and not who is behind it, so while it runs, an agent's shell with the key gets in. Do not record beside agents you do not trust.
 
 So the doors stop the obvious and the accidental way, and text that talks an agent into it; they are not a sandbox. What protects against a hostile command is the permission bridge *before* the command runs, and in Bypass nothing does. A real wall needs another user or a container per agent. On macOS the check of the process tree is not built: there the key alone counts.
 
@@ -62,7 +67,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 | write | `send_message` | `agents_may_write` |
 | start | `spawn_agent`, `agent_result` | `agents_may_start` |
 
-- All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list.
+- All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list. `agent_result` stays, for helpers that were started before.
 - Never, whatever a setting says: approvals, permission modes, limits and settings, accounts, delete, wipe.
 - Whatever changes something must be a tool call that the running reply made, not only a line with the right key (`spawned::Calls`). The CLI asks the user about it as about any tool; we never allow it beforehand.
 - Side questions and helpers see the same list, to keep the prompt cache, and every call of theirs is refused.
@@ -153,6 +158,7 @@ All `global`, `null` = default, checked by `settings.set`.
 
 | Part | State |
 |---|---|
-| Everything on this page but `spawn_agent` and `agent_result` | designed |
+| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start` | built |
+| Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

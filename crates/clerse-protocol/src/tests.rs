@@ -1589,10 +1589,11 @@ fn folder_calls_the_record_and_the_event_round_trip() {
         ErrorCode::FolderQuestion,
         ErrorCode::Conflict,
         ErrorCode::WentOn,
+        ErrorCode::NotAllowed,
     ];
     assert_eq!(
         serde_json::to_value(codes).unwrap(),
-        json!(["folder_question", "conflict", "went_on"])
+        json!(["folder_question", "conflict", "went_on", "not_allowed"])
     );
     let asks = RpcError::folder_question(Driver::Antigravity, "ask");
     let wire = json!({"code": "folder_question", "message": "ask", "driver": "antigravity"});
@@ -1984,7 +1985,12 @@ fn a_node_with_values_this_build_does_not_know_still_reads() {
 #[test]
 fn daemon_version_and_stop_round_trip() {
     let req = parse(json!({"id": 1, "method": "daemon.version", "params": {}}));
-    assert_eq!(req.call, Call::DaemonVersion {});
+    let asks = |key, tells_user| Call::DaemonVersion { key, tells_user };
+    assert_eq!(req.call, asks(None, false));
+    assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
+    let params = json!({"key": "k", "tells_user": true});
+    let req = parse(json!({"id": 1, "method": "daemon.version", "params": params}));
+    assert_eq!(req.call, asks(Some("k".into()), true));
     assert_eq!(serde_json::from_str::<Request>(&encode(&req)).unwrap(), req);
     for (params, force) in [(json!({}), false), (json!({"force": true}), true)] {
         let req = parse(json!({"id": 2, "method": "daemon.stop", "params": params}));
@@ -1996,20 +2002,52 @@ fn daemon_version_and_stop_round_trip() {
     assert_eq!((v.version.as_str(), v.protocol), ("0.3.0", 3));
     assert!(!v.work.any());
     let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1_700_000_000_000_i64,
-        "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2});
+        "turns": 1, "asides": 0, "descriptions": 0, "shells": 0, "agents": 2, "pid": 77});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(read.started_at, 1_700_000_000_000);
     assert_eq!((read.work.turns, read.work.agents), (1, 2));
     assert!(read.work.any());
     assert_eq!(serde_json::to_value(&read).unwrap(), v);
-    assert!(!read.replaced, "an older one does not say");
+    assert!(!read.replaced && !read.locked, "an older one does not say");
     let v = json!({"version": "0.2.0", "protocol": 2, "started_at": 1,
         "put_aside": "/data/canvas.db.old", "replaced": true,
-        "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0});
+        "turns": 0, "asides": 0, "descriptions": 0, "shells": 0, "agents": 0, "pid": 0});
     let read: DaemonVersion = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(read.put_aside.as_deref(), Some("/data/canvas.db.old"));
     assert!(read.replaced);
     assert_eq!(serde_json::to_value(read).unwrap(), v);
+}
+
+#[test]
+fn only_a_small_file_of_our_own_is_read_as_a_key() {
+    let dir = std::env::temp_dir().join(format!("clerse-key-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("k");
+    let why = || crate::read_key(&path).unwrap_err().to_string();
+    assert!(why().contains("No such file"));
+    std::fs::write(&path, "abc").unwrap();
+    assert_eq!(crate::read_key(&path).unwrap(), "abc");
+    let link = dir.join("link");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    let linked = crate::read_key(&link).unwrap_err().to_string();
+    assert!(linked.contains("a link"), "{linked}");
+    std::fs::write(&path, "x".repeat(1025)).unwrap();
+    assert!(why().contains("too long"));
+    std::fs::remove_file(&path).unwrap();
+    let fifo = std::process::Command::new("mkfifo").arg(&path).status();
+    assert!(fifo.unwrap().success());
+    assert!(why().contains("not a file"), "and it does not wait");
+    if !rustix::process::geteuid().is_root() {
+        let theirs = crate::read_key(std::path::Path::new("/etc/passwd")).unwrap_err();
+        assert!(theirs.to_string().contains("another user"), "{theirs}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_key_lies_beside_its_socket() {
+    let key = crate::key_path(std::path::Path::new("/run/a b/my.sock"));
+    assert_eq!(key, std::path::Path::new("/run/a b/my.sock.key"));
 }
 
 #[test]
