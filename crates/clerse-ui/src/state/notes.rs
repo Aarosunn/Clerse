@@ -342,26 +342,39 @@ impl Model {
         })
     }
 
-    fn sent_other_text(&self, call: &Call) -> Option<usize> {
-        let sent = |p: &Promised| matches!(&p.making, Making::Sent(c) if c == call);
-        self.other_texts.iter().position(sent)
+    fn sent_other_texts(&self, call: &Call) -> impl DoubleEndedIterator<Item = usize> {
+        let sent =
+            move |i: &usize| matches!(&self.other_texts[*i].making, Making::Sent(c) if c == call);
+        (0..self.other_texts.len()).filter(sent)
     }
 
-    pub(super) fn other_text_answered(&mut self, call: &Call, note: Option<Made>) {
-        let Some(i) = self.sent_other_text(call) else {
-            return;
-        };
-        match note {
-            Some(note) => self.other_text_made(i, note),
-            None => {
-                self.other_texts[i].text.asked = None;
-                self.other_texts[i].making = Making::Failed(call.clone());
-            }
+    pub(super) fn other_text_answered(&mut self, call: &Call, note: Made) {
+        let first = self.sent_other_texts(call).next();
+        if let Some(i) = first {
+            self.other_text_made(i, note);
         }
     }
 
     pub(super) fn other_text_lost(&mut self, call: &Call) {
-        if let Some(i) = self.sent_other_text(call) {
+        let first = self.sent_other_texts(call).next();
+        if let Some(i) = first {
+            self.other_texts[i].making = Making::Failed(call.clone());
+        }
+    }
+
+    pub(super) fn other_text_refused(&mut self, call: &Call) {
+        let first = self.sent_other_texts(call).next();
+        self.other_text_not_made(first, call);
+    }
+
+    pub(super) fn other_text_never_sent(&mut self, call: &Call) {
+        let last = self.sent_other_texts(call).next_back();
+        self.other_text_not_made(last, call);
+    }
+
+    fn other_text_not_made(&mut self, i: Option<usize>, call: &Call) {
+        if let Some(i) = i {
+            self.other_texts[i].text.asked = None;
             self.other_texts[i].making = Making::Failed(call.clone());
         }
     }

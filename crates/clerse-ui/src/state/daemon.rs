@@ -241,6 +241,7 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.never_written(req);
+        self.other_text_never_sent(call);
         self.refused.push(call.clone());
         self.turn_answered(call);
         self.path_back(call);
@@ -311,6 +312,7 @@ impl Model {
         if let Some(t) = token {
             self.undo.unwritten(t);
         }
+        self.other_text_never_sent(call);
         self.turn_answered(call);
         self.path_back(call);
         self.on_send_failed(call);
@@ -407,11 +409,7 @@ impl Model {
                 item: Some(item),
                 ..
             } => self.not_saved(*view_id, item.text.as_deref().unwrap_or_default()),
-            Call::ViewCreate { .. } => {
-                self.new_refused(call);
-                self.other_text_answered(call, None);
-            }
-            Call::AsideBranch { .. } => {
+            Call::ViewCreate { .. } | Call::AsideBranch { .. } => {
                 self.new_refused(call);
             }
             Call::ChatUpdate {
@@ -817,6 +815,7 @@ impl Model {
                 }
                 self.hub_refused(call);
                 self.set_refused(call);
+                self.other_text_refused(call);
                 self.on_send_failed(call);
                 match call {
                     Call::NodeList { .. }
@@ -1069,7 +1068,7 @@ impl Model {
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
-                    self.other_text_answered(call, Some((&v).into()));
+                    self.other_text_answered(call, (&v).into());
                     if let Call::ViewCreate { item, .. } = call {
                         self.reply_note_made(&v);
                         self.empty_view_made(item, &v);
