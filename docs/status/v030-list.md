@@ -75,7 +75,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 16. **Two-finger scrolling may do nothing** after a mouse wheel was used, on compositors that do not name the source. Found by reading. `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1783`. Job 35.
 17. **Answers to several questions stand in one line** without their questions. `crates/clerse-ui/src/state/mod.rs:144`. Job 9.
 18. **A web address without link marks cannot be clicked.** `crates/clerse-ui/src/markdown/mod.rs:31`. Job 12.
-19. **Times that are not true:** a new agent reads "1m" at once (job 11); tools that ran side by side have their times added up (job 14).
+19. **Times that are not true:** a new agent reads "1m" at once (job 11).
 20. **"also edited in ..." can hold a whole first message** as the name. `crates/clerse-ui/src/derive/items.rs:684`. Fix: use the short window title; needs a look.
 21. **Only the first of several files dropped on a View card is used.** The app says so. `crates/clerse-ui/src/app/workbench/clicks.rs:163`. Fix: one card for each file.
 22. **Costs can stand on the wrong day,** an hour off, across a clock change. `crates/clerse-daemon/src/data/store/cost.rs:90`. Job 19.
@@ -124,7 +124,6 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
 10. **Say when the `@` list is not complete** (S). The daemon's answer has a `truncated` field that the app never reads. `crates/clerse-ui/src/state/daemon.rs:1247`. Add a quiet last row, "Not all files are listed". Proof: app test with the field set and not set. Apart from 33.
 11. **An agent's time says "<1m" in its first minute** (S). `crates/clerse-ui/src/chat/side.rs:198`. Proof: table test at 0, 25, 59, 60 and 119 seconds.
 12. **Plain `https://` addresses become links** (M). `crates/clerse-ui/src/markdown/mod.rs`. Not inside code; leave a closing bracket or full stop out. The click still shows the address first. Proof: table test, also while a reply is still being written.
-14. **Tools that ran side by side show the time that passed** (M). `crates/clerse-ui/src/chat/items.rs:324` and `:350` add up. Carry start and end in the row, and count overlaps once. Proof: tests for overlap, gap and a missing end. Apart from 8.
 15. **No made-up line numbers** (S). An edit whose place in the file is unknown is numbered from 1, in agents' windows too. `crates/clerse-ui/src/derive/attachment.rs:3`, drawn in `theme/src/components/diff.rs:387`. Leave the number empty. Proof: tests with and without known places. Apart from 17.
 16. **Ask for the context size again sooner** (S). `crates/clerse-daemon/src/features/context.rs:29`. After a failure wait 1, 5, then 60 minutes. Proof: unit test of the waits.
 17. **An edit that cannot be shown says so** (M, *protocol*). `crates/clerse-daemon/src/drivers/claude/parser.rs:994`, a field in `FilePatch`, and a line in the app (`derive/attachment.rs`). Proof: an edit just under and just over the limit, and an unreadable one. Apart from 15, 30.

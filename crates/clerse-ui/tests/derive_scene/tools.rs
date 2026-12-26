@@ -145,7 +145,7 @@ fn reads_in_a_row_fold_into_one_line_and_keep_item_indices_right() {
     };
     assert!(!g.open);
     assert_eq!(
-        g.rows[0].time.as_deref(),
+        g.rows[0].time_text().as_deref(),
         Some("1.2s"),
         "a row keeps its own time"
     );
@@ -264,14 +264,14 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
     t.started_at = Some(10_000);
     let r = row(vec![t.clone()], NodeStatus::Streaming, 22_300);
     assert_eq!(
-        (r.state, r.time.as_deref()),
+        (r.state, r.time_text().as_deref()),
         (ToolState::Running, Some("running 12s"))
     );
     t.result = Some("ok".into());
     t.finished_at = Some(11_250);
     let r = row(vec![t.clone()], NodeStatus::Streaming, 99_000);
     assert_eq!(
-        (r.state, r.time.as_deref()),
+        (r.state, r.time_text().as_deref()),
         (ToolState::Done, Some("1.2s"))
     );
     t.permission = Some(ToolPermission {
@@ -281,7 +281,7 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
         message: None,
     });
     let r = row(vec![t], NodeStatus::Streaming, 99_000);
-    assert_eq!(r.time.as_deref(), Some("0.5s"));
+    assert_eq!(r.time_text().as_deref(), Some("0.5s"));
     let mut w = tool("Bash", json!({"command": "ls"}), None, false);
     w.started_at = Some(10_000);
     w.permission = Some(ToolPermission {
@@ -292,7 +292,7 @@ fn a_tool_row_shows_its_run_time_and_a_live_running_time() {
     });
     let r = row(vec![w], NodeStatus::Streaming, 30_000);
     assert_eq!(
-        (r.state, r.time.as_deref()),
+        (r.state, r.time_text().as_deref()),
         (ToolState::Waiting, Some("waiting"))
     );
     let r = row(
