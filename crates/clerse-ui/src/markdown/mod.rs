@@ -1,11 +1,13 @@
 use crate::terminal_text::shown;
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
-use std::ops::Range;
 
 pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
 pub use places::{Place, Places, texts};
 
+use addresses::{events_with_address_marks, hide_address_marks, link_addresses};
+
+mod addresses;
 mod containers;
 mod places;
 
@@ -14,7 +16,9 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
         return read(text).0;
     }
     let mut b = Builder::default();
-    for (ev, _) in events_with_whole_addresses(text, text.len(), Parser::new_ext(text, options())) {
+    let for_parser = hide_address_marks(text);
+    let parser = Parser::new_ext(&for_parser, options());
+    for (ev, _) in events_with_address_marks(text, &for_parser, parser) {
         b.event(ev);
     }
     let mut blocks = b.finish();
@@ -34,136 +38,6 @@ pub fn written(text: &str) -> Vec<Block> {
 
 fn options() -> Options {
     Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS
-}
-
-fn events_with_whole_addresses<'a>(
-    source: &'a str,
-    added_marks_from: usize,
-    parser: Parser<'a>,
-) -> impl Iterator<Item = (Event<'a>, Range<usize>)> {
-    let mut starts_in_address = vec![];
-    let mut text_from = 0;
-    let written = move |range: &Range<usize>| {
-        &source[range.start.min(added_marks_from)..range.end.min(added_marks_from)]
-    };
-    parser.into_offset_iter().map(move |(ev, range)| {
-        let mark_len = match ev {
-            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => 1,
-            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => 2,
-            Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) => {
-                fence_len(&source[range.clone()], '~').min(2)
-            }
-            Event::Text(_) if range.end > added_marks_from => {
-                return (Event::Text(written(&range).into()), range);
-            }
-            Event::Text(_) => return (ev, range),
-            Event::Start(_) => {
-                text_from = range.start;
-                return (ev, range);
-            }
-            _ => {
-                text_from = range.end;
-                return (ev, range);
-            }
-        };
-        let (is_text, mark) = if let Event::Start(_) = ev {
-            let mark = range.start..range.start + mark_len;
-            let c = char::from(source.as_bytes()[mark.start]);
-            let before = &source[text_from..mark.start];
-            text_from += before.rfind(char::is_whitespace).unwrap_or(0);
-            let is_text = is_mark_in_address(&source[text_from..mark.start], c);
-            starts_in_address.push(is_text);
-            (is_text, mark)
-        } else {
-            let is_text = starts_in_address.pop() == Some(true);
-            (is_text, range.end - mark_len..range.end)
-        };
-        if is_text {
-            return (Event::Text(written(&mark).into()), mark);
-        }
-        text_from = mark.end;
-        (ev, range)
-    })
-}
-
-const SCHEME: &str = "https://";
-
-fn next_address_and_punctuation(text: &str) -> Option<Range<usize>> {
-    text.match_indices(SCHEME).find_map(|(from, _)| {
-        let before = text[..from].chars().next_back();
-        let host = &text[from + SCHEME.len()..];
-        let is_other_scheme = before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '+');
-        if is_other_scheme || !host.starts_with(char::is_alphanumeric) {
-            return None;
-        }
-        let mut open = vec![];
-        let end = host.find(|c: char| {
-            match c {
-                '(' => open.push(')'),
-                '[' => open.push(']'),
-                '{' => open.push('}'),
-                ')' | ']' | '}' => return open.pop() != Some(c),
-                '<' | '>' | '"' | '`' | '|' => return true,
-                _ => return c.is_whitespace() || c.is_control() || is_typographic(c),
-            }
-            false
-        });
-        Some(from..end.map_or(text.len(), |end| from + SCHEME.len() + end))
-    })
-}
-
-fn is_typographic(c: char) -> bool {
-    let is_dash_or_quote = matches!(c, '\u{ab}' | '\u{bb}' | '\u{2010}'..='\u{2027}');
-    let is_east_asian = matches!(c,
-        '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}' | '\u{3014}'..='\u{301f}'
-        | '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}'
-        | '\u{ff5b}'..='\u{ff64}');
-    is_dash_or_quote || is_east_asian
-}
-
-fn is_mark_in_address(before: &str, mark: char) -> bool {
-    #[cfg(test)]
-    crate::derive::worked(|w| w.searched_for_address += before.len());
-    let is_in_a_name = mark == '_';
-    let begins_a_path_part = before.trim_end_matches(mark).ends_with('/');
-    (is_in_a_name || begins_a_path_part) && ends_in_address(before)
-}
-
-fn ends_in_address(text: &str) -> bool {
-    let mut rest = text;
-    while let Some(address) = next_address_and_punctuation(rest) {
-        rest = &rest[address.end..];
-        if rest.is_empty() {
-            return true;
-        }
-    }
-    false
-}
-
-fn without_punctuation(address: &str) -> &str {
-    address.trim_end_matches(|c| ".,:;!?'*~^\\([{".contains(c))
-}
-
-fn link_addresses(runs: &mut Vec<Inline>) {
-    for mut style in std::mem::take(runs) {
-        let text = std::mem::take(&mut style.text);
-        let mut rest = text.as_str();
-        if !style.code && style.link.is_none() {
-            while let Some(found) = next_address_and_punctuation(rest) {
-                let address = without_punctuation(&rest[found.clone()]);
-                let mut before = style.clone();
-                before.text = rest[..found.start].into();
-                add_run(runs, before);
-                let mut link = style.clone().link(address);
-                link.text = address.into();
-                add_run(runs, link);
-                rest = &rest[found.start + address.len()..];
-            }
-        }
-        style.text = rest.into();
-        style.link = style.link.filter(|address| !address.is_empty());
-        add_run(runs, style);
-    }
 }
 
 fn add_run(runs: &mut Vec<Inline>, run: Inline) {
@@ -197,20 +71,20 @@ pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
 
 fn read(text: &str) -> (Vec<Block>, Cut, bool) {
     let Closed {
-        text: closed,
-        added_marks_from,
+        written,
+        for_parser,
         fresh,
     } = close(text);
-    let parser = Parser::new_ext(&closed, options());
+    let parser = Parser::new_ext(&for_parser, options());
     let defines = parser.reference_definitions().iter().next().is_some();
     let mut b = Builder::default();
     let mut depth = 0;
     let mut cut = Cut::default();
     // CommonMark: the next line can still make this one part of the block above it.
     let whole = text.rfind('\n').unwrap_or(0);
-    for (ev, range) in events_with_whole_addresses(&closed, added_marks_from, parser) {
+    for (ev, range) in events_with_address_marks(&written, &for_parser, parser) {
         if depth == 0 && matches!(ev, Event::Start(_) | Event::Rule) {
-            let at = closed[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            let at = for_parser[..range.start].rfind('\n').map_or(0, |i| i + 1);
             if at < whole && !defines && fresh.binary_search(&at).is_ok() {
                 cut = Cut {
                     at,
@@ -616,12 +490,12 @@ impl Builder {
 
 #[cfg(test)]
 fn close_open(text: &str) -> String {
-    close(text).text
+    close(text).for_parser
 }
 
 struct Closed {
-    text: String,
-    added_marks_from: usize,
+    written: String,
+    for_parser: String,
     fresh: Vec<usize>,
 }
 
@@ -662,17 +536,22 @@ fn close(text: &str) -> Closed {
         }
         s.extend(std::iter::repeat_n(c, n));
         return Closed {
-            added_marks_from: s.len(),
-            text: s,
+            for_parser: hide_address_marks(&s).into_owned(),
+            written: s,
             fresh,
         };
     }
     let (head, para) = text.split_at(tail.min(text.len()));
     let para = without_open_link(para);
-    let (para, written) = close_inline(&para);
+    let mut written = format!("{head}{para}");
+    let mut for_parser = hide_address_marks(&written).into_owned();
+    let (kept, closing) = close_inline(&for_parser[head.len()..]);
+    written.truncate(head.len() + kept);
+    for_parser.truncate(head.len() + kept);
+    for_parser.push_str(&closing);
     Closed {
-        text: format!("{head}{para}"),
-        added_marks_from: head.len() + written,
+        written,
+        for_parser,
         fresh,
     }
 }
@@ -802,13 +681,12 @@ fn open_fence(line: &str) -> Option<(char, usize)> {
     (n >= 3 && !(c == '`' && t[n..].contains('`'))).then_some((c, n))
 }
 
-fn close_inline(p: &str) -> (String, usize) {
+fn close_inline(p: &str) -> (usize, String) {
     let cs: Vec<char> = p.chars().collect();
     let n = cs.len();
     let mut stack: Vec<(char, usize)> = vec![];
     let mut code: Option<usize> = None;
     let mut cut = n;
-    let mut text_from = 0;
     let mut i = 0;
     while i < n {
         let c = cs[i];
@@ -821,9 +699,6 @@ fn close_inline(p: &str) -> (String, usize) {
         }
         if !matches!(c, '`' | '*' | '_' | '~') {
             i += 1;
-            if c.is_whitespace() {
-                text_from = i;
-            }
             continue;
         }
         let mut j = i;
@@ -847,9 +722,8 @@ fn close_inline(p: &str) -> (String, usize) {
                 }
             }
         } else if code.is_none() && !(c == '~' && run < 2) {
-            let begins_a_word =
-                next.is_some_and(char::is_alphanumeric) && (c == '_' || prev == Some('/'));
-            let can_close = prev.is_some_and(|p| !p.is_whitespace()) && !begins_a_word;
+            let can_close = prev.is_some_and(|p| !p.is_whitespace())
+                && !(c == '_' && next.is_some_and(char::is_alphanumeric));
             let can_open = next.is_some_and(|x| !x.is_whitespace())
                 && !(c == '_' && prev.is_some_and(char::is_alphanumeric));
             let widths: Vec<usize> = if c == '~' {
@@ -861,43 +735,38 @@ fn close_inline(p: &str) -> (String, usize) {
                 }
                 w
             };
-            let is_open = stack.iter().any(|s| s.0 == c);
-            if at_end && (is_open || !can_close) {
-                cut = i;
-                break;
-            }
             let mut closed_any = false;
             if can_close {
                 for w in &widths {
-                    let nearest = stack.iter().rposition(|s| s.0 == c);
-                    if let Some(at) = nearest.filter(|at| stack[*at].1 == *w) {
-                        stack.truncate(at);
+                    if stack.last() == Some(&(c, *w)) {
+                        stack.pop();
                         closed_any = true;
-                        text_from = j;
                     }
                 }
             }
-            let before = || String::from_iter(&cs[text_from..i]);
-            if can_open && !closed_any && (is_open || !is_mark_in_address(&before(), c)) {
-                stack.extend(widths.iter().map(|w| (c, *w)));
-                text_from = j;
+            if !closed_any {
+                if can_open {
+                    stack.extend(widths.iter().map(|w| (c, *w)));
+                } else if at_end && (!can_close || stack.iter().any(|s| s.0 == c)) {
+                    cut = i;
+                }
             }
         }
         i = j;
     }
-    let mut out: String = cs[..cut].iter().collect();
+    let mut written: String = cs[..cut].iter().collect();
     let open = code.is_some() || !stack.is_empty();
     if open {
-        out.truncate(out.trim_end().len());
+        written.truncate(written.trim_end().len());
     }
-    let written = out.len();
+    let mut closing = String::new();
     if let Some(w) = code {
-        out.extend(std::iter::repeat_n('`', w));
+        closing.extend(std::iter::repeat_n('`', w));
     }
     for (c, w) in stack.iter().rev() {
-        out.extend(std::iter::repeat_n(*c, *w));
+        closing.extend(std::iter::repeat_n(*c, *w));
     }
-    (out, written)
+    (written.len(), closing)
 }
 
 #[cfg(test)]

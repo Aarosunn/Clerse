@@ -1,5 +1,6 @@
+use super::addresses::{events_with_address_marks, hide_address_marks};
 use super::containers::{Container, marks_len};
-use super::{Block, Builder, Inline, events_with_whole_addresses, fence_len, options};
+use super::{Block, Builder, Inline, fence_len, options};
 use crate::terminal_text::each_shown;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use std::ops::Range;
@@ -50,9 +51,9 @@ impl<'a> Places<'a> {
         let mut empty_texts = vec![];
         let mut checkboxes = vec![];
         let mut containers = vec![];
-        for (ev, range) in
-            events_with_whole_addresses(source, source.len(), Parser::new_ext(source, options()))
-        {
+        let for_parser = hide_address_marks(source);
+        let parser = Parser::new_ext(&for_parser, options());
+        for (ev, range) in events_with_address_marks(source, &for_parser, parser) {
             let from = range.start;
             let piece = &source[range.clone()];
             let mark = b.mark_to_write(&ev);
