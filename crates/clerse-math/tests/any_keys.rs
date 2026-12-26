@@ -82,6 +82,46 @@ fn built(doc: &Doc) -> Vec<String> {
 }
 
 const SIGNS: &str = "aabn122  ^__//()[]{}'`\".,*+-=!%≤\u{3000}~~~";
+const MARKED: [&str; 4] = ["\\(y^2\\)", "\\(x\\)", "\\(\\frac{1}{2}\\)", "\\(a + b\\)"];
+const BELOW: [&str; 4] = [
+    "",
+    "\nf \\(g(x)\\)",
+    "\nso \\(\\frac{1}{2}\\) and \\(\\sqrt{2}(a)\\)",
+    "\n\\(x^2 + (y)\\)",
+];
+
+#[derive(Clone, Copy, Debug)]
+enum Piece {
+    Key(char),
+    Marked(&'static str),
+    Paste(&'static str),
+}
+
+impl Piece {
+    fn press(&self, editor: &mut Editor) {
+        match self {
+            Piece::Key('~') => editor.backspace(),
+            Piece::Key(c) => editor.type_char(*c),
+            Piece::Marked(text) => editor.type_text(text),
+            Piece::Paste(text) => editor.paste(text),
+        }
+    }
+
+    fn pressed(&self) -> Vec<Piece> {
+        match self {
+            Piece::Marked(text) => text.chars().map(Piece::Key).collect(),
+            _ => vec![*self],
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Piece::Key(c) => c.to_string(),
+            Piece::Marked(text) | Piece::Paste(text) => text.to_string(),
+        }
+    }
+}
+
 const LEFT: [&str; 17] = [
     "", "", "", "y^2", "x_1", "/3", "(a)", "^{2}", "_{1}", "^(n+1)", " + ", "1/2", "sqrt(2) ", "b",
     "{", "}", "(y",
@@ -199,40 +239,59 @@ proptest! {
 
     #[test]
     fn a_bracket_that_ends_as_text_is_what_was_typed(
-        signs in prop::collection::vec(prop::sample::select(SIGNS.chars().collect::<Vec<_>>()), 0..12),
+        pieces in prop::collection::vec(prop_oneof![
+            8 => prop::sample::select(SIGNS.chars().collect::<Vec<_>>()).prop_map(Piece::Key),
+            1 => prop::sample::select(MARKED.to_vec()).prop_map(Piece::Marked),
+            1 => prop::sample::select(MARKED.to_vec()).prop_map(Piece::Paste),
+        ], 0..12),
+        below in prop::sample::select(BELOW.to_vec()),
     ) {
-        let mut depth = 0;
-        let keys = signs.into_iter().filter(|c| {
+        let (mut depth, mut held) = (0, 0);
+        let pieces: Vec<_> = pieces.into_iter().filter(|piece| {
+            if matches!(piece, Piece::Key('~')) {
+                let is_held = held > 0;
+                held -= i32::from(is_held);
+                return is_held;
+            }
+            held += piece.pressed().len() as i32;
+            let Piece::Key(c) = piece else { return true };
             depth += i32::from("([".contains(*c)) - i32::from(")]".contains(*c));
             let is_open = depth >= 0;
             depth = depth.max(0);
             is_open
-        });
-        let keys: String = keys.collect();
-        let mut typed = vec!['('];
-        let [mut editor, mut alone, mut plain] = [(); 3].map(|()| Editor::typed(""));
-        editor.type_text("x^2 - (");
-        alone.type_char('(');
-        for c in keys.chars().chain(" some words ".chars()) {
-            if c != '~' {
-                editor.type_char(c);
-                alone.type_char(c);
-                typed.push(c);
-            } else if typed.len() > 1 {
-                editor.backspace();
-                alone.backspace();
-                typed.pop();
+        }).collect();
+        let keys = std::iter::once(Piece::Key('(')).chain(pieces.iter().flat_map(Piece::pressed));
+        let keys: Vec<_> = keys.chain(" some words ".chars().map(Piece::Key)).collect();
+        let mut editor = Editor::load(below);
+        editor.place(Cursor::top(0), false);
+        editor.type_text("x^2 - ");
+        keys.iter().for_each(|key| key.press(&mut editor));
+        let alone = |ends: usize| {
+            let mut typed = vec![];
+            for key in &keys[..ends] {
+                match key {
+                    Piece::Key('~') => drop(typed.pop()),
+                    _ => typed.push(*key),
+                }
             }
+            let mut alone = Editor::typed("");
+            typed.iter().chain(&keys[ends..]).for_each(|key| key.press(&mut alone));
+            alone
+        };
+        let (text, typed) = (editor.text(), keys.iter().map(Piece::text).collect::<String>());
+        let text = text.strip_suffix(below).unwrap();
+        let is_undone = typed.contains('~');
+        let may_stay = is_undone || ["^{", "_{"].iter().any(|sign| typed.contains(sign));
+        if !may_stay || text.starts_with("\\(x^2\\) - (") {
+            let ends = if is_undone { 0..=keys.len() } else { 0..=0 };
+            let saved = ends.map(|ends| format!("\\(x^2\\) - {}", alone(ends).text()));
+            let saved: Vec<_> = saved.collect();
+            prop_assert!(saved.contains(&text.into()), "{text} is none of {saved:?}: {pieces:?}");
         }
-        let typed: String = typed.into_iter().collect();
-        plain.type_text(&typed);
-        let may_stay = ["~", "^{", "_{"].iter().any(|sign| keys.contains(sign));
-        if !may_stay || editor.text().starts_with("\\(x^2\\) - (") {
-            let saved = [plain.text(), alone.text()].map(|text| format!("\\(x^2\\) - {text}"));
-            prop_assert!(saved.contains(&editor.text()), "{} is none of {saved:?}", editor.text());
-        }
-        if !plain.doc().has_math() {
-            prop_assert_eq!(plain.text(), typed);
+        let alone = alone(0);
+        let has_paste = pieces.iter().any(|piece| matches!(piece, Piece::Paste(_)));
+        if !is_undone && !has_paste && !alone.doc().has_math() {
+            prop_assert_eq!(alone.text(), typed);
         }
     }
 
