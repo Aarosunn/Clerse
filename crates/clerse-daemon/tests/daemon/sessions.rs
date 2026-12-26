@@ -1,6 +1,6 @@
 use crate::harness::{
-    Client, Env, command_gone, give_command, init_line, last_stdin, setting, sid_of, spawns,
-    tool_use_line, wire_code,
+    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, sid_of,
+    spawns, tool_use_line, wire_code,
 };
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
@@ -95,7 +95,9 @@ async fn the_process_of_a_deleted_branch_ends_and_after_an_undo_the_next_message
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let a1 = c.turn(root, "one").await;
-    let (branch, of_branch) = c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    let draft = json!({"project_id": pid, "parent_id": a1});
+    let draft = c.call("branch.create", draft).await["id"].as_i64().unwrap();
+    let (branch, of_branch) = c.turn_with(draft, "two", json!({"model": "opus"})).await;
     c.call("node.delete", json!({"node_id": branch})).await;
     let [chats, branchs] = fake_pids(&env)[..] else {
         panic!("log:\n{}", env.log())
@@ -293,11 +295,167 @@ async fn an_idle_process_that_uses_more_than_the_budget_ends() {
 async fn without_a_budget_nothing_is_kept_and_every_turn_forks() {
     let env = Env::new("allow").await;
     let mut c = env.client().await;
-    let (_, root) = c.setup(&env.proj()).await;
+    let (pid, root) = c.setup(&env.proj()).await;
     setting(&mut c, "live_memory_mb", json!(0)).await;
     let a1 = c.turn(root, "one").await;
     c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    goes_on_in(&env.argv(1), &sid_of(&c.nodes(pid).await, a1));
+    c.turn(a1, "another way").await;
+    assert_eq!(spawns(&env), 3, "log:\n{}", env.log());
+    assert!(env.argv(2).contains("--fork-session"), "{}", env.argv(2));
+}
+
+pub(crate) fn goes_on_in(argv: &str, session: &str) {
+    assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+    for of_a_copy in ["--fork-session", "--resume-session-at"] {
+        assert!(!argv.contains(of_a_copy), "{argv}");
+    }
+}
+
+#[tokio::test]
+async fn three_messages_each_with_a_new_process_are_one_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    let a2 = c.turn(a1, "two").await;
+    let a3 = c.turn(a2, "three").await;
+    assert_eq!(spawns(&env), 3, "log:\n{}", env.log());
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, a1);
+    for n in [1, 2] {
+        goes_on_in(&env.argv(n), &session);
+    }
+    assert_eq!([a2, a3].map(|a| sid_of(&nodes, a)), [&*session, &*session]);
+}
+
+#[tokio::test]
+async fn the_second_message_of_a_branch_goes_on_in_the_branchs_own_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let a1 = c.turn(root, "one").await;
+    c.turn(a1, "two").await;
+    let b1 = c.turn(a1, "another way").await;
+    let copy = env.argv(2);
+    assert!(copy.contains("--fork-session"), "{copy}");
+    let b2 = c.turn(b1, "and on").await;
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, b1);
+    assert_ne!(session, sid_of(&nodes, a1));
+    goes_on_in(&env.argv(3), &session);
+    assert_eq!(sid_of(&nodes, b2), session);
+}
+
+#[tokio::test]
+async fn another_model_ends_the_old_process_and_goes_on_in_its_session() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    c.parked().await;
+    let old = fake_pids(&env)[0];
+    assert!(!is_dead(old));
+    let (cli, early) = (
+        env.dir.path().join("claude.sh"),
+        env.dir.path().join("early"),
+    );
+    let looks = format!(
+        "#!/bin/sh\ncase \"$*\" in *--resume*) kill -0 {old} 2>/dev/null; echo $? > '{}';; esac\n",
+        early.display()
+    );
+    let script = std::fs::read_to_string(&cli).unwrap();
+    std::fs::write(&cli, script.replacen("#!/bin/sh\n", &looks, 1)).unwrap();
+    c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    assert!(is_dead(old), "log:\n{}", env.log());
+    let seen = std::fs::read_to_string(&early).unwrap();
+    assert_eq!(seen, "1\n", "the old one is gone when the new one starts");
+    goes_on_in(&env.argv(1), &sid_of(&c.nodes(pid).await, a1));
+}
+
+#[tokio::test]
+async fn after_the_last_message_was_deleted_the_next_one_gets_a_copy_without_it() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (u2, _) = c.turn_with(a1, "two", json!({})).await;
+    let session = sid_of(&c.nodes(pid).await, a1);
+    c.call("node.delete", json!({"node_id": u2})).await;
+    let a3 = c.turn(a1, "two, better").await;
+    let cut = format!("--resume {session} --resume-session-at u-{session}-1 --fork-session");
+    assert!(env.argv(1).contains(&cut), "{}", env.argv(1));
+    assert_ne!(sid_of(&c.nodes(pid).await, a3), session);
+}
+
+#[tokio::test]
+async fn after_a_reply_without_a_message_the_next_is_a_copy_that_an_edit_does_not_hold() {
+    let env = Env::synthetic(&[init_line(), result_line("done")]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (u2, a2) = c.turn_with(a1, "two", json!({})).await;
+    let edit = json!({"node_id": u2, "prompt": "two, better"});
+    let edited = c.call("turn.resend", edit).await["assistant_node"]["id"].clone();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if edited == *node_id))
+        .await;
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, a1);
+    assert_ne!(sid_of(&nodes, a2), session);
+    for n in [1, 2] {
+        let argv = env.argv(n);
+        assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+        assert!(argv.contains("--fork-session"), "{argv}");
+        assert!(!argv.contains("--resume-session-at"), "no point: {argv}");
+    }
+}
+
+#[tokio::test]
+async fn each_reply_of_a_session_costs_its_own_part_over_three_processes() {
+    for says_the_turns_cost in [true, false] {
+        let env = Env::new("allow").await;
+        let dir = env.dir.path();
+        for n in 1..=3 {
+            let recorded = format!(
+                "{}/../../dev/fixtures/claude/resume_in_place_{n}.ndjson",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let mut lines = std::fs::read_to_string(recorded).unwrap();
+            if !says_the_turns_cost {
+                lines = lines.replace("model_usage_since_last_result", "left_out");
+            }
+            std::fs::write(dir.join(format!("turn_{n}.ndjson")), lines).unwrap();
+        }
+        let cli = dir.join("claude.sh");
+        let script = std::fs::read_to_string(&cli).unwrap();
+        let nth = format!(
+            "#!/bin/sh\necho >> '{0}/starts'\nexport FAKE_CLAUDE_RESUMED_FIXTURE=\"{0}/turn_$(wc -l < '{0}/starts' | tr -d ' ').ndjson\"\n",
+            dir.display()
+        );
+        let first = format!("FAKE_CLAUDE_FIXTURE='{}/turn_1.ndjson' exec", dir.display());
+        let script = script.replacen("#!/bin/sh\n", &nth, 1);
+        std::fs::write(&cli, script.replacen("exec", &first, 1)).unwrap();
+
+        let mut c = env.client().await;
+        let (pid, root) = c.setup(&env.proj()).await;
+        setting(&mut c, "live_memory_mb", json!(0)).await;
+        let a1 = c.turn(root, "one").await;
+        let a2 = c.turn(a1, "two").await;
+        let a3 = c.turn(a2, "three").await;
+        let nodes = c.nodes(pid).await;
+        let cost = |id| {
+            let node = nodes.iter().find(|n| n.id == id).unwrap();
+            node.content.cost_usd.expect("a known cost")
+        };
+        for (reply, part) in [(a1, 0.0044358), (a2, 0.00023807), (a3, 0.00137697)] {
+            assert!((cost(reply) - part).abs() < 1e-9, "{}", cost(reply));
+        }
+        let sessions = [a1, a2, a3].map(|a| sid_of(&nodes, a));
+        assert!(sessions.iter().all(|s| *s == sessions[0]), "{sessions:?}");
+    }
 }
 
 #[tokio::test]
@@ -397,11 +555,11 @@ async fn a_parked_process_that_died_is_replaced_by_a_fork_at_the_saved_cut() {
     .await;
     let a2 = c.turn(a1, "two").await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
-    assert!(
-        env.argv(1).contains("--resume-session-at"),
-        "{}",
-        env.argv(1)
-    );
+    let sid = sid_of(&c.nodes(pid).await, a1);
+    goes_on_in(&env.argv(1), &sid);
+    c.turn(a1, "another way").await;
+    let cut = format!("--resume {sid} --resume-session-at u-{sid}-1 --fork-session");
+    assert!(env.argv(2).contains(&cut), "{}", env.argv(2));
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
     assert_eq!(n.status, NodeStatus::Done, "{n:?}");
 }

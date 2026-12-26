@@ -445,14 +445,10 @@ async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
         .turn_with(a1, "second", json!({"model": "opus", "effort": "high"}))
         .await;
     let line = env.argv(1);
-    for want in [
-        "--resume",
-        "--fork-session",
-        "--model opus",
-        "--effort high",
-    ] {
+    for want in ["--resume", "--model opus", "--effort high"] {
         assert!(line.contains(want), "{want} missing in {line}");
     }
+    assert!(!line.contains("--fork-session"), "{line}");
     assert!(!env.argv(0).contains("--effort"), "no choice, no flag");
     let check = |nodes: &[Node]| {
         let u = nodes.iter().find(|n| n.id == u2).unwrap();

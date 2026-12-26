@@ -1,4 +1,5 @@
 use super::event::{AskId, BackgroundLine};
+use super::process::Life;
 use super::{DriverEvent, Gone, NotSent, Prompt, Question, Session, Setup, Stop, Users};
 use crate::control::permissions::Verdict;
 use std::collections::VecDeque;
@@ -20,9 +21,29 @@ pub(crate) struct ScriptSession {
     pub untold: Vec<String>,
     pub report_due: Arc<AtomicBool>,
     pub dies: Option<oneshot::Receiver<()>>,
+    pub ends_after: Option<oneshot::Receiver<()>>,
     last: VecDeque<DriverEvent>,
     left: (Vec<BackgroundLine>, bool),
-    _alive: Arc<()>,
+    alive: Option<Arc<()>>,
+    life: Arc<Life>,
+}
+
+impl Drop for ScriptSession {
+    fn drop(&mut self) {
+        self.life.tell_to_end();
+        let (alive, life) = (self.alive.take(), self.life.clone());
+        if let Some(ends) = self.ends_after.take() {
+            tokio::spawn(async move {
+                match ends.await {
+                    Ok(()) => life.end(),
+                    Err(_) => life.lose_sight(),
+                }
+                drop(alive);
+            });
+        } else {
+            life.end();
+        }
+    }
 }
 
 pub(crate) struct Script {
@@ -55,9 +76,11 @@ pub(crate) fn session(pid: u32) -> (ScriptSession, Script) {
         untold: vec![],
         report_due: Default::default(),
         dies: None,
+        ends_after: None,
         last: VecDeque::new(),
         left: (Vec::new(), true),
-        _alive: alive,
+        alive: Some(alive),
+        life: Arc::default(),
     };
     (session, test)
 }
@@ -166,5 +189,9 @@ impl Session for ScriptSession {
 
     fn users(&self) -> Option<Users> {
         self.users.clone()
+    }
+
+    fn life(&self) -> Option<&Arc<Life>> {
+        Some(&self.life)
     }
 }

@@ -148,7 +148,7 @@ impl AcpSession {
             effort_named: false,
             phase: Phase::Idle,
             sent: 0,
-            fresh: Some(matches!(origin, Origin::Fork { .. })),
+            fresh: Some(matches!(origin, Origin::Continue { .. })),
             stop_wanted: false,
             stopping: false,
             deaf: false,
@@ -166,9 +166,13 @@ impl AcpSession {
         };
         let open = match origin {
             Origin::New => Open::New,
-            Origin::Fork { session_id, .. } => Open::Resume {
+            Origin::Continue { session_id, .. } => Open::Resume {
                 session_id: session_id.clone(),
             },
+            Origin::Fork { .. } => {
+                let why = format!("{NAME} makes no copy of a conversation");
+                return Err(NotOpen::SessionGone(why));
+            }
         };
         if let Open::Resume { session_id } = &open {
             if !session.connection.agent().resume {
