@@ -6,7 +6,7 @@ if [ "${1:-}" = --one ]; then
   work=$(mktemp -d)
   source "$root/dev/scripts/lib/sway.sh"
   trap 'rc=$?; sway_stop "$rc" || rc=$?; rm -rf "$work"; exit "$rc"' EXIT
-  sway_start "$work" "${size%x*}" "${size#*x}" 1 look.sh "$LOOK_BIN"
+  sway_start "$work" "${size%x*}" "${size#*x}" 1 look.sh "$LOOK_BIN" --cpu
   source "$root/dev/scripts/lib/drive.sh"
   drive_init "$work"
   name=$(basename "$f" .json)

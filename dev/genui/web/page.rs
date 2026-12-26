@@ -1,16 +1,14 @@
 use std::cell::RefCell;
 use std::fmt::Write;
 
-use crate::build::{Look, reply};
-use crate::lang::{num, split};
-use crate::motion::{Drawn, Motion, along, cut, length};
-use crate::node::{Font, Kind, Measure, Node, P, Weight};
+use crate::figure::{Figure, SEEN, waits};
+use crate::lang::num;
+use crate::motion::{Drawn, along, cut, length};
+use crate::node::{Font, Kind, Measure, P, Weight};
 use crate::pace::Pace;
 use crate::tokens::{MENU_CARD, PILL, WINDOW_HAIRLINE};
 
 const HEAD: f32 = 7.;
-const BREATH: f32 = 1.4;
-const SEEN: f32 = 0.004;
 
 #[link(wasm_import_module = "page")]
 unsafe extern "C" {
@@ -38,34 +36,6 @@ fn weight(w: Weight) -> u32 {
         Weight::Medium => 500,
         Weight::Semibold => 600,
     }
-}
-
-#[derive(Default)]
-struct Figure {
-    text: String,
-    ended: bool,
-    edited: bool,
-    width: f32,
-    motion: Motion,
-    clock: f32,
-    waits: bool,
-}
-
-impl Figure {
-    fn aim(&mut self) {
-        let blocks = split(&self.text, self.ended);
-        let mut tree = reply(&blocks, self.ended, &Page, self.width, Look::Drawn);
-        if self.edited {
-            at_once(&mut tree);
-        }
-        self.motion.aim(&tree);
-    }
-}
-
-fn at_once(n: &mut Node) {
-    n.children.retain(|c| !c.cue.is_some_and(|c| c.out));
-    n.cue = None;
-    n.children.iter_mut().for_each(at_once);
 }
 
 thread_local! {
@@ -160,12 +130,7 @@ pub extern "C" fn pace_done(id: usize) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn figure_new(width: f32, still: bool) -> usize {
-    let mut f = Figure {
-        width,
-        ..Figure::default()
-    };
-    f.motion.still = still;
-    FIGURES.with_borrow_mut(|all| add(all, f))
+    FIGURES.with_borrow_mut(|all| add(all, Figure::new(width, still)))
 }
 
 #[unsafe(no_mangle)]
@@ -176,42 +141,28 @@ pub extern "C" fn figure_free(id: usize) {
 #[unsafe(no_mangle)]
 pub extern "C" fn figure_text(id: usize, ended: bool, edited: bool) {
     let text = input();
-    figure(id, |f| {
-        (f.text, f.ended, f.edited) = (text, ended, edited);
-        f.aim();
-    });
+    figure(id, |f| f.write(text, ended, edited, &Page));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn figure_width(id: usize, width: f32) {
-    figure(id, |f| {
-        f.width = width;
-        f.aim();
-    });
+    figure(id, |f| f.widen(width, &Page));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn figure_height(id: usize) -> f32 {
-    figure(id, |f| f.motion.size.1)
+    figure(id, |f| f.size().1)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn figure_step(id: usize, seconds: f32) -> bool {
-    figure(id, |f| {
-        f.clock += seconds;
-        f.motion.step(seconds) || f.waits
-    })
+    figure(id, |f| f.step(seconds) || waits(&f.frame()))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn figure_frame(id: usize) -> usize {
     figure(id, |f| {
-        let frame = f.motion.frame();
-        f.waits = frame
-            .iter()
-            .any(|d| d.alpha > SEEN && matches!(d.kind, Kind::Outline | Kind::Skeleton));
-        let turn = f.clock / BREATH * std::f32::consts::TAU;
-        let page = page(&frame, 0.5 - 0.5 * turn.cos());
+        let page = page(&f.frame(), f.pulse());
         let len = page.len();
         OUTPUT.with_borrow_mut(|o| *o = page);
         len

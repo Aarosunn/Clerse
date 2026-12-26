@@ -66,36 +66,54 @@ fn fade(c: u32, a: f32) -> Hsla {
     c
 }
 
-fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
-    Bounds {
-        origin: point(px(x), px(y)),
-        size: size(px(w), px(h)),
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub at: P,
+    pub scale: f32,
+}
+
+impl Place {
+    fn len(self, v: f32) -> Pixels {
+        px(v * self.scale)
+    }
+
+    fn point(self, p: P) -> Point<Pixels> {
+        let (x, y) = (self.at.0 + p.0 * self.scale, self.at.1 + p.1 * self.scale);
+        point(px(x), px(y))
+    }
+
+    fn bounds(self, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds {
+            origin: self.point((x, y)),
+            size: size(self.len(w), self.len(h)),
+        }
     }
 }
 
 pub fn paint(
     frame: &[Drawn],
-    at: P,
+    place: Place,
     view: Bounds<Pixels>,
     pulse: f32,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (top, bottom) = (f32::from(view.top()) - 40., f32::from(view.bottom()) + 40.);
+    let inside = |y: Pixels| (f32::from(y) - place.at.1) / place.scale;
+    let (top, bottom) = (inside(view.top()) - 40., inside(view.bottom()) + 40.);
     for d in frame {
         let line = matches!(d.kind, Kind::Line { .. } | Kind::Poly { .. });
-        if d.alpha <= 0.004 || (!line && (d.y + d.h + at.1 < top || d.y + at.1 > bottom)) {
+        if d.alpha <= 0.004 || (!line && (d.y + d.h < top || d.y > bottom)) {
             continue;
         }
         let mask = d.clip.map(|c| ContentMask {
-            bounds: bounds(c[0] + at.0, c[1] + at.1, c[2], c[3]),
+            bounds: place.bounds(c[0], c[1], c[2], c[3]),
         });
-        window.with_content_mask(mask, |window| one(d, at, pulse, window, cx));
+        window.with_content_mask(mask, |window| one(d, place, pulse, window, cx));
     }
 }
 
-fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
-    let (x, y) = (d.x + at.0, d.y + at.1);
+fn one(d: &Drawn, place: Place, pulse: f32, window: &mut Window, cx: &mut App) {
+    let (x, y) = (d.x, d.y);
     match &d.kind {
         Kind::Group => {}
         Kind::Rect {
@@ -108,17 +126,17 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
             }
             let r = radius.min(d.w / 2.).min(d.h / 2.);
             window.paint_quad(quad(
-                bounds(x, y, d.w, d.h),
-                px(r),
+                place.bounds(x, y, d.w, d.h),
+                place.len(r),
                 fill.map_or(transparent_black(), |c| fade(c, d.alpha)),
-                px(stroke.map_or(0., |s| s.1)),
+                place.len(stroke.map_or(0., |s| s.1)),
                 stroke.map_or(transparent_black(), |s| fade(s.0, d.alpha)),
                 BorderStyle::Solid,
             ));
         }
         Kind::Skeleton => window.paint_quad(quad(
-            bounds(x, y, d.w, d.h),
-            px(12.),
+            place.bounds(x, y, d.w, d.h),
+            place.len(12.),
             fade(
                 clerse_theme::tokens::MENU_CARD,
                 d.alpha * (0.45 + 0.4 * pulse),
@@ -130,10 +148,10 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
         Kind::Outline => {
             let a = d.alpha * (0.55 + 0.45 * pulse);
             window.paint_quad(quad(
-                bounds(x, y, d.w, d.h),
-                px(12f32.min(d.h / 2.)),
+                place.bounds(x, y, d.w, d.h),
+                place.len(12f32.min(d.h / 2.)),
                 fade(clerse_theme::tokens::PILL, a * 0.6),
-                px(1.),
+                place.len(1.),
                 fade(clerse_theme::tokens::WINDOW_HAIRLINE, a),
                 BorderStyle::Solid,
             ));
@@ -144,6 +162,7 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
                 *font,
                 fade(*color, d.alpha),
                 (x, y),
+                place,
                 d.h,
                 false,
                 window,
@@ -165,6 +184,7 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
                 *font,
                 fade(*color, d.alpha),
                 (x + d.w, y),
+                place,
                 (font.size * 1.4).round(),
                 *center,
                 window,
@@ -173,7 +193,7 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
         }
         Kind::Poly { pts, color, alpha } => {
             let mut b = PathBuilder::fill();
-            let v: Vec<Point<Pixels>> = pts.iter().map(|p| to(*p, at)).collect();
+            let v: Vec<Point<Pixels>> = pts.iter().map(|p| place.point(*p)).collect();
             b.add_polygon(&v, true);
             if let Ok(p) = b.build() {
                 window.paint_path(p, fade(*color, d.alpha * alpha));
@@ -206,12 +226,12 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
                 && ((a.0 - b.0).abs() < 0.01 || (a.1 - b.1).abs() < 0.01)
             {
                 let e = along(pts, shown);
-                let (l, t) = (a.0.min(e.0) + at.0, a.1.min(e.1) + at.1);
+                let (l, t) = (a.0.min(e.0), a.1.min(e.1));
                 let (w, h) = ((a.0 - e.0).abs(), (a.1 - e.1).abs());
                 let q = if h < 0.01 {
-                    bounds(l, t - width / 2., w, *width)
+                    place.bounds(l, t - width / 2., w, *width)
                 } else {
-                    bounds(l - width / 2., t, *width, h)
+                    place.bounds(l - width / 2., t, *width, h)
                 };
                 window.paint_quad(gpui::fill(q, ink));
                 return;
@@ -227,52 +247,48 @@ fn one(d: &Drawn, at: P, pulse: f32, window: &mut Window, cx: &mut App) {
             } else {
                 0.
             };
-            stroke(&cut(pts, start, end), *radius, *width, at, ink, window);
+            stroke(&cut(pts, start, end), *radius, *width, place, ink, window);
             if *arrow {
                 tip(
                     along(pts, (shown - head).max(0.)),
                     along(pts, shown),
-                    at,
+                    place,
                     ink,
                     window,
                 );
             }
             if *arrow_back {
-                tip(along(pts, head.min(shown)), pts[0], at, ink, window);
+                tip(along(pts, head.min(shown)), pts[0], place, ink, window);
             }
         }
     }
 }
 
-fn to(p: P, at: P) -> Point<Pixels> {
-    point(px(p.0 + at.0), px(p.1 + at.1))
-}
-
-fn stroke(pts: &[P], radius: f32, width: f32, at: P, ink: Hsla, window: &mut Window) {
-    let mut b = PathBuilder::stroke(px(width));
-    b.move_to(to(pts[0], at));
+fn stroke(pts: &[P], radius: f32, width: f32, place: Place, ink: Hsla, window: &mut Window) {
+    let mut b = PathBuilder::stroke(place.len(width));
+    b.move_to(place.point(pts[0]));
     for i in 1..pts.len() {
         let p = pts[i];
         let Some(next) = pts.get(i + 1).filter(|_| radius > 0.) else {
-            b.line_to(to(p, at));
+            b.line_to(place.point(p));
             continue;
         };
         let (la, lb) = (length(&pts[i - 1..=i]), length(&pts[i..=i + 1]));
         let r = radius.min(la / 2.).min(lb / 2.);
         if r < 0.3 {
-            b.line_to(to(p, at));
+            b.line_to(place.point(p));
             continue;
         }
         let near = |q: P, l: f32| (p.0 + (q.0 - p.0) * r / l, p.1 + (q.1 - p.1) * r / l);
-        b.line_to(to(near(pts[i - 1], la), at));
-        b.curve_to(to(near(*next, lb), at), to(p, at));
+        b.line_to(place.point(near(pts[i - 1], la)));
+        b.curve_to(place.point(near(*next, lb)), place.point(p));
     }
     if let Ok(p) = b.build() {
         window.paint_path(p, ink);
     }
 }
 
-fn tip(a: P, b: P, at: P, ink: Hsla, window: &mut Window) {
+fn tip(a: P, b: P, place: Place, ink: Hsla, window: &mut Window) {
     let l = (b.0 - a.0).hypot(b.1 - a.1);
     if l < 0.5 {
         return;
@@ -282,9 +298,9 @@ fn tip(a: P, b: P, at: P, ink: Hsla, window: &mut Window) {
     let mut p = PathBuilder::fill();
     p.add_polygon(
         &[
-            to(b, at),
-            to((base.0 - uy * 3.6, base.1 + ux * 3.6), at),
-            to((base.0 + uy * 3.6, base.1 - ux * 3.6), at),
+            place.point(b),
+            place.point((base.0 - uy * 3.6, base.1 + ux * 3.6)),
+            place.point((base.0 + uy * 3.6, base.1 - ux * 3.6)),
         ],
         true,
     );
@@ -302,6 +318,7 @@ fn words(
     f: Font,
     ink: Hsla,
     at: P,
+    place: Place,
     h: f32,
     center: bool,
     window: &mut Window,
@@ -311,14 +328,15 @@ fn words(
         return;
     }
     let s: SharedString = s.replace('\n', " ").into();
-    let line =
-        window
-            .text_system()
-            .shape_line(s.clone(), px(f.size), &[run(s.len(), f, ink)], None);
-    let x = if center {
-        at.0 - f32::from(line.width) / 2.
-    } else {
-        at.0
-    };
-    let _ = line.paint(point(px(x), px(at.1)), px(h), window, cx);
+    let line = window.text_system().shape_line(
+        s.clone(),
+        place.len(f.size),
+        &[run(s.len(), f, ink)],
+        None,
+    );
+    let mut from = place.point(at);
+    if center {
+        from.x -= line.width / 2.;
+    }
+    let _ = line.paint(from, place.len(h), window, cx);
 }
