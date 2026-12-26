@@ -17,7 +17,7 @@ pub(crate) struct PanelRow {
     pub uses: Vec<usize>,
     pub kind: String,
     pub target: String,
-    pub time: Option<String>,
+    pub note: Option<String>,
     pub counts: Option<(usize, usize)>,
     pub opens: bool,
 }
@@ -40,7 +40,6 @@ pub(crate) struct ToolsPopup {
 
 fn ended_rows(g: &ToolGroup, c: &NodeContent) -> Vec<PanelRow> {
     let edits = g.rows[0].verb != "Read" && g.rows[0].verb != "Search";
-    let applied = |i: usize| c.tools.get(i).filter(|t| t.applied());
     let mut rows: Vec<PanelRow> = vec![];
     let mut seen: Vec<usize> = vec![];
     for r in g.rows.iter().filter(|r| !r.state.busy()) {
@@ -48,16 +47,22 @@ fn ended_rows(g: &ToolGroup, c: &NodeContent) -> Vec<PanelRow> {
             continue;
         }
         let uses = c.diff_of(r.index);
-        let counts = edits.then(|| {
-            let changed: Vec<&ToolCall> = uses.iter().filter_map(|&i| applied(i)).collect();
-            crate::derive::counts_of(&changed)
-        });
+        let changed: Vec<&ToolCall> = (uses.iter())
+            .filter_map(|&i| c.tools.get(i).filter(|t| t.applied()))
+            .collect();
+        let applied = !changed.is_empty();
+        let counts = (edits && applied).then(|| crate::derive::counts_of(&changed));
+        let note = match edits {
+            true if applied => None,
+            true => r.note().lines().next().map(str::to_owned),
+            false => r.time_text(),
+        };
         seen.extend(&uses);
         rows.push(PanelRow {
             uses,
             kind: r.verb.clone(),
             target: r.target.clone(),
-            time: r.time_text().filter(|_| !edits),
+            note,
             counts,
             opens: r.opens,
         });
@@ -218,7 +223,7 @@ impl Workbench {
                 open: open(&r.uses),
                 kind: r.kind.clone().into(),
                 target: r.target.clone().into(),
-                time: r.time.clone().map(Into::into),
+                note: r.note.clone().map(Into::into),
                 counts: r.counts,
             })
             .collect();

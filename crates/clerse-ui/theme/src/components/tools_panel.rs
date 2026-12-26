@@ -10,7 +10,7 @@ pub struct ToolsRow {
     pub call: usize,
     pub kind: SharedString,
     pub target: SharedString,
-    pub time: Option<SharedString>,
+    pub note: Option<SharedString>,
     pub counts: Option<(usize, usize)>,
     pub open: bool,
 }
@@ -78,7 +78,8 @@ pub fn tools_list(
                             if r.open { ACCENT_TEXT } else { TEXT_PROSE },
                         )
                         .font_weight(WEIGHT_SEMIBOLD)
-                        .flex_1()
+                        .flex_grow()
+                        .flex_shrink_0()
                         .child(r.kind),
                     )
                     .children(r.counts.map(|(add, del)| {
@@ -90,10 +91,13 @@ pub fn tools_list(
                             .child(n(SUCCESS, format!("+{add}")))
                             .child(n(DANGER, format!("\u{2212}{del}")))
                     }))
-                    .children(
-                        r.time
-                            .map(|t| mono(TYPE_TOOL_PANEL * 0.95, TEXT_HINT).flex_none().child(t)),
-                    ),
+                    .children(r.note.map(|note| {
+                        mono(TYPE_TOOL_PANEL * 0.95, TEXT_HINT)
+                            .debug_selector(move || format!("tools-note-{i}"))
+                            .min_w_0()
+                            .truncate()
+                            .child(note)
+                    })),
             )
             .child(
                 mono(

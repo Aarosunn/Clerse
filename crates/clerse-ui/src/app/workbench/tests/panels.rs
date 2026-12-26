@@ -246,7 +246,7 @@ fn an_edit_that_did_not_apply_says_how_it_ended(cx: &mut TestAppContext) {
     let line = group_line(&wb, cx);
     click_on(cx, line);
     let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
-    let of = |r: &crate::popups::PanelRow| (r.target.clone(), r.counts, r.time.clone());
+    let of = |r: &crate::popups::PanelRow| (r.target.clone(), r.counts, r.note.clone());
     let failed = "did not apply \u{b7} String to replace not found in file.";
     assert_eq!(
         rows.iter().map(of).collect::<Vec<_>>(),
@@ -286,7 +286,7 @@ fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     click_on(cx, line);
     let rows = wb.read_with(cx, |t, _| t.tools.panel.as_ref().unwrap().rows.clone());
     let of = |r: &crate::popups::PanelRow| {
-        let (target, note) = (r.target.clone(), r.time.clone());
+        let (target, note) = (r.target.clone(), r.note.clone());
         (target, r.counts, note, r.uses.clone())
     };
     assert_eq!(
