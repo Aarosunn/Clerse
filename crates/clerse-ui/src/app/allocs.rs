@@ -13,6 +13,13 @@ pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, isize) {
 }
 
 #[cfg(test)]
+pub(crate) fn made_here<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let before = counting::MADE_HERE.get();
+    let out = f();
+    (out, counting::MADE_HERE.get() - before)
+}
+
+#[cfg(test)]
 pub(crate) fn uncounted(check: impl FnOnce()) {
     use std::sync::atomic::Ordering::Relaxed;
     let before = counting::COUNT.load(Relaxed);
@@ -30,6 +37,7 @@ mod counting {
     #[cfg(test)]
     thread_local! {
         pub static HELD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+        pub static MADE_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     }
 
     #[cfg(test)]
@@ -38,6 +46,12 @@ mod counting {
     }
     #[cfg(not(test))]
     fn hold(_: isize) {}
+
+    fn count_one() {
+        COUNT.fetch_add(1, Ordering::Relaxed);
+        #[cfg(test)]
+        let _ = MADE_HERE.try_with(|made| made.set(made.get() + 1));
+    }
 
     struct Counting;
 
@@ -50,17 +64,17 @@ mod counting {
     )]
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            COUNT.fetch_add(1, Ordering::Relaxed);
+            count_one();
             hold(layout.size() as isize);
             unsafe { System.alloc(layout) }
         }
         unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            COUNT.fetch_add(1, Ordering::Relaxed);
+            count_one();
             hold(layout.size() as isize);
             unsafe { System.alloc_zeroed(layout) }
         }
         unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-            COUNT.fetch_add(1, Ordering::Relaxed);
+            count_one();
             hold(size as isize - layout.size() as isize);
             unsafe { System.realloc(ptr, layout, size) }
         }

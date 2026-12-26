@@ -134,7 +134,7 @@ fn the_hubs_view_copies_nothing_of_the_model() {
     m.home = Some("/home/me".into());
     m.daemon_paths = ("/run/clerse.sock".into(), "/data".into());
     m.unreachable = Some(NoDaemon::Down("newer data".into()));
-    let (live, held) = crate::app::allocs::held(|| m.menu_live(0));
+    let (live, copies) = crate::app::allocs::made_here(|| m.menu_live(0));
     let filled = [
         ("projects", live.projects.len()),
         ("collections", live.collections.len()),
@@ -154,7 +154,10 @@ fn the_hubs_view_copies_nothing_of_the_model() {
     for (list, len) in filled {
         assert_ne!(len, 0, "{list} has something that could be copied");
     }
-    assert_eq!(held, 0, "bytes of copies the Hub's view holds: borrow them");
+    assert_eq!(
+        copies, 0,
+        "allocations of the Hub's view: borrow, copy nothing"
+    );
 }
 
 #[test]
@@ -500,6 +503,12 @@ fn keys_pressed_before_an_empty_canvas_has_loaded_stay_in_force() {
 #[test]
 fn menu_open_on_another_project_switches_and_selects_after_load() {
     let mut m = menu_model();
+    let chats_of_b = |m: &Model| {
+        let hub = crate::hub::live::scene(&m.menu_live(0), &m.menu);
+        let table = hub.screen.unwrap().main.table;
+        table.rows().find(|r| r.name == "b").unwrap().threads
+    };
+    assert_eq!(chats_of_b(&m), 1);
     let calls = m.perform(Action::Open {
         project: 2,
         node: Some(11),
@@ -508,6 +517,7 @@ fn menu_open_on_another_project_switches_and_selects_after_load() {
     assert_eq!(calls[1], Call::NodeList { project_id: 2 });
     assert_eq!((m.view, m.project), (View::Canvas, Some(2)));
     assert_eq!(m.menu_nodes[&1].len(), 4);
+    assert_eq!(chats_of_b(&m), 0, "the canvas is still loading");
     let mut b = vec![
         node(10, None, Role::User),
         node(11, Some(10), Role::Assistant),
@@ -637,8 +647,8 @@ fn the_hub_loads_the_always_allowed_tools_and_the_timeout_choice() {
     m.on_response(&get, Ok(json!("stop")));
     let l = m.menu_live(0);
     assert_eq!(
-        (l.allow_rules.into_owned(), l.on_timeout.as_deref()),
-        (vec![rule.clone()], Some("stop"))
+        (&*l.allow_rules, l.on_timeout.as_deref()),
+        (std::slice::from_ref(&rule), Some("stop"))
     );
     m.on_response(&Call::AllowRuleList {}, Ok(json!({"not": "a list"})));
     assert_eq!(m.allow_rules, [rule]);
