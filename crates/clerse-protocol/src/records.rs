@@ -34,7 +34,7 @@ pub type SavedPromptId = i64;
 
 /// Raised with every change that a client or daemon of the other side would get wrong, not for an
 /// addition. 1 was v0.1.0, which had no `daemon.version`.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct DaemonVersion {
@@ -47,12 +47,16 @@ pub struct DaemonVersion {
     #[serde(flatten)]
     pub work: Work,
     /// Where the daemon keeps a development build's database that it could not use (ADR 0027). Only in
-    /// the first answer after that start.
+    /// the first answer to a client that `tells_user`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub put_aside: Option<String>,
     /// Its program file is another one by now: Clerse was installed again (ADR 0027).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaced: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+    #[serde(default)]
+    pub pid: u32,
 }
 
 /// What a stop would cut off, in every workspace. While there is any, `daemon.stop` is `busy`.

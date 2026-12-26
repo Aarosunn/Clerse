@@ -203,7 +203,7 @@ pub(super) fn daemon_state(live: &Live) -> (&'static str, &'static str) {
         _ if live.connected => ("Daemon running", "Running"),
         None | Some(NoDaemon::Down(_)) => ("Daemon stopped", "Stopped"),
         Some(NoDaemon::Starting(_)) => ("Daemon starting", "Starting"),
-        Some(NoDaemon::PutAside(_)) => ("Daemon running", "Running"),
+        Some(NoDaemon::PutAside(_) | NoDaemon::Locked(_)) => ("Daemon running", "Running"),
         Some(_) => ("Other version runs", "Other version runs"),
     }
 }

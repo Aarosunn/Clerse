@@ -1,11 +1,12 @@
+use super::door;
 use crate::control::permissions;
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
-    accounts, agents, chat, clear, collections, commands, context, describe, files, folder, mode,
-    projects, saved_prompts, shells, usage,
+    accounts, actions, agents, chat, clear, collections, commands, context, describe, files,
+    folder, mode, projects, saved_prompts, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -95,15 +96,25 @@ pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
     }
 }
 
+pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
+    if let Some((rd, wr, first)) = door::enter(&app, stream).await {
+        serve_open(app, rd, wr, &first).await;
+    }
+}
+
 /// Its events wait while one of its requests is carried out: a client sees an answer, then what it
 /// caused (PROTOCOL.md, Transport). `biased`: events that are there go out before the next request.
-pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
-    let (rd, mut wr) = stream.into_split();
-    let mut rd = BufReader::new(rd);
+async fn serve_open(
+    app: Arc<App>,
+    mut rd: BufReader<OwnedReadHalf>,
+    mut wr: OwnedWriteHalf,
+    first: &str,
+) {
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
     let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
     let mut calls = Calls::new(app.clone(), late_tx);
+    calls.take(first);
     let mut end = None;
     loop {
         let (idle, project) = (calls.is_idle(), calls.project());
@@ -138,8 +149,8 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
             }
             line = read_line(&mut rd, &mut buf, MAX_LINE), if end.is_none() && calls.has_room() => {
                 match line {
-                    Line::Got(line) if line.trim().is_empty() => {}
-                    Line::Got(line) => calls.take(&line),
+                    Line::Got(line, _) if line.trim().is_empty() => {}
+                    Line::Got(line, _) => calls.take(&line),
                     Line::TooLong | Line::Eof => end = Some(line),
                 }
                 continue;
@@ -197,7 +208,7 @@ fn say_missed(n: u64) {
 const MAX_LINE: usize = 32 * 1024 * 1024;
 
 pub(super) enum Line {
-    Got(String),
+    Got(String, usize),
     TooLong,
     Eof,
 }
@@ -223,8 +234,9 @@ pub(super) async fn read_line(
         rd.consume(take);
         if done {
             let mut s = std::mem::take(buf);
+            let size = s.len();
             s.pop();
-            return Line::Got(String::from_utf8_lossy(&s).into_owned());
+            return Line::Got(String::from_utf8_lossy(&s).into_owned(), size);
         }
     }
 }
@@ -248,7 +260,7 @@ enum Started {
 type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
 
 enum Job {
-    Call(Request),
+    Call(Box<Request>),
     StopStarted {
         id: u64,
         node_id: Option<NodeId>,
@@ -297,7 +309,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::AccountList {}
         | Call::UsageLimits {}
         | Call::UsageCost { .. }
-        | Call::DaemonVersion {}
+        | Call::DaemonVersion { .. }
         | Call::AgentList { .. }
         | Call::AgentNodes { .. }
         | Call::AgentWaiting {}
@@ -411,7 +423,7 @@ impl Calls {
     fn take(&mut self, line: &str) {
         let size = line.len();
         let job = match serde_json::from_str::<Request>(line) {
-            Ok(request) => match self.go_ahead(request) {
+            Ok(request) => match self.go_ahead(Box::new(request)) {
                 Some(job) => job,
                 None => return,
             },
@@ -420,7 +432,7 @@ impl Calls {
         self.line.push_back(Waiting { job, size });
     }
 
-    fn go_ahead(&mut self, request: Request) -> Option<Job> {
+    fn go_ahead(&mut self, request: Box<Request>) -> Option<Job> {
         match &request.call {
             Call::TurnCancel { node_id } if !self.can_go_ahead() => {
                 let (node_id, stopped) = (*node_id, Stopped::default());
@@ -437,7 +449,7 @@ impl Calls {
             | Call::AsideCancel { .. }
             | Call::ShellStop { .. }
             | Call::PermissionRespond { .. } => {
-                self.ahead.push_back(Ahead::Call(Box::new(request)));
+                self.ahead.push_back(Ahead::Call(request));
                 self.begin_ahead();
                 None
             }
@@ -482,7 +494,7 @@ impl Calls {
         let (app, late) = (self.app.clone(), self.late.clone());
         self.doing = Some(begin(&self.app, move || {
             let out = match job {
-                Job::Call(request) => answer(&app, request, &mut sub, &late),
+                Job::Call(request) => answer(&app, *request, &mut sub, &late),
                 Job::StopStarted {
                     id,
                     node_id,
@@ -679,7 +691,7 @@ impl Drop for Answer {
     }
 }
 
-fn no_request(line: &str, e: &serde_json::Error) -> Response {
+pub(super) fn no_request(line: &str, e: &serde_json::Error) -> Response {
     let id = serde_json::from_str::<Value>(line)
         .ok()
         .and_then(|v| v["id"].as_u64())
@@ -1372,6 +1384,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 ("global", permissions::QUESTIONS_WAIT_KEY | "context_by_resume") => {
                     Some(("true, false", value.is_boolean()))
                 }
+                ("global", key) if actions::is_switch(key) => {
+                    Some(("true, false", value.is_boolean()))
+                }
                 ("global", "claude_bin") => Some(("a string", value.is_string())),
                 _ => None,
             };
@@ -1436,13 +1451,16 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         } => to_value(mode::set_mode(app, node_id, mode, account_id)?),
         Call::ChatGetMode { node_id } => to_value(mode::get_mode(app, node_id)?),
         Call::ChatClear { node_id } => to_value(clear::clear_window(app, node_id)?),
-        Call::DaemonVersion {} => to_value(DaemonVersion {
+        Call::DaemonVersion { tells_user, .. } => to_value(DaemonVersion {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             protocol: PROTOCOL,
             started_at: app.started_at,
             work: app.work(),
-            put_aside: (app.store.put_aside()).map(|p| p.display().to_string()),
+            put_aside: (tells_user.then(|| app.store.put_aside()).flatten())
+                .map(|p| p.display().to_string()),
             replaced: (app.program.as_ref()).is_some_and(super::super::program::Program::replaced),
+            locked: false,
+            pid: std::process::id(),
         }),
         Call::DaemonStop { force } => {
             app.accept_stop(force)?;
