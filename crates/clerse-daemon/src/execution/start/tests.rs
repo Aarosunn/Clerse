@@ -579,6 +579,49 @@ async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
     assert_eq!(node.status, NodeStatus::Error);
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_agents_reply_whose_task_died_names_the_agent() {
+    for unreadable in [true, false] {
+        let (_dir, app, [.., parent]) = chat();
+        let mut known = agents::TurnAgents::new(1, parent);
+        let agent = known.on_spawn("a", &serde_json::json!({"description": "x"}), 1);
+        known.publish(&app, agent);
+        let agent = agents::list(&app, parent).unwrap()[0].id;
+        let content = NodeContent {
+            agent_id: Some(agent),
+            ..Default::default()
+        };
+        let reply = (app.store)
+            .insert_node(1, None, Role::Assistant, NodeStatus::Streaming, content)
+            .unwrap();
+        let id = reply.id;
+        let mut events = app.events.subscribe();
+        if unreadable {
+            app.store.hide_table("nodes", true);
+        }
+        in_task(&app, reply, async { panic!("on purpose") });
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        if unreadable {
+            app.store.hide_table("nodes", false);
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        }
+        let mut told = vec![];
+        while let Ok((_, e)) = events.try_recv() {
+            match &e.event {
+                Event::Error { node_id, .. } if *node_id == Some(id) => {
+                    told.push(("error", e.from_agent));
+                }
+                Event::NodeUpdated { node } if node.id == id => {
+                    told.push(("node_updated", e.from_agent));
+                }
+                _ => {}
+            }
+        }
+        let want = [("error", Some(agent)), ("node_updated", Some(agent))];
+        assert_eq!(told, want, "unreadable: {unreadable}");
+    }
+}
+
 #[test]
 fn a_cli_is_only_started_in_a_mode_it_has() {
     for mode in [PermissionMode::Auto, PermissionMode::Bypass] {
