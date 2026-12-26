@@ -380,13 +380,24 @@ fn an_agents_rows_open_what_they_name(cx: &mut TestAppContext) {
             .collect()
     };
     let of = |call: &str| vec![(Some(2), Some(51), call.to_string())];
-    click_on(cx, sel(format!("tool-{id}-2-0")));
-    assert_eq!(views(cx), of("r"), "in the Views of the chat it began with");
-    click_on(cx, sel(format!("tool-{id}-5-4")));
-    assert_eq!(views(cx), of("t30"));
-    click_on(cx, sel(format!("tools-{id}-3")));
-    click_on(cx, "tools-row-1");
-    assert_eq!(views(cx), of("e2"));
+    for unfolded in [false, true] {
+        if unfolded {
+            click_on(cx, "tools-close");
+            change(&wb, cx, |l| l.ui.tools_min = true);
+            settle(&wb, cx);
+            assert!(cx.debug_bounds(sel(format!("tool-{id}-2-0"))).is_none());
+            click_on(cx, sel(format!("tools-unfold-{id}-1")));
+            settle(&wb, cx);
+            sent(&wb, cx);
+        }
+        click_on(cx, sel(format!("tool-{id}-2-0")));
+        assert_eq!(views(cx), of("r"), "in the Views of the chat it began with");
+        click_on(cx, sel(format!("tool-{id}-5-4")));
+        assert_eq!(views(cx), of("t30"), "unfolded: {unfolded}");
+        click_on(cx, sel(format!("tools-{id}-3")));
+        click_on(cx, "tools-row-1");
+        assert_eq!(views(cx), of("e2"), "unfolded: {unfolded}");
+    }
 
     let cards = |cx: &mut VisualTestContext| -> Vec<Option<WinId>> {
         wb.read_with(cx, |t, _| {

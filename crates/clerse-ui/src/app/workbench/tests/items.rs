@@ -1122,8 +1122,7 @@ fn rows_open_what_their_calls_made(full: bool, cx: &mut TestAppContext) {
                 cx.executor().advance_clock(folds);
                 draw(cx);
             }
-            let calls = ["b", "e", "r"].into_iter().enumerate();
-            for (i, call) in calls.filter(|(i, _)| !folded || *i == 1) {
+            for (i, call) in ["b", "e", "r"].into_iter().enumerate() {
                 sent(&wb, cx);
                 click_on(cx, sel(format!("tool-{win}-{}-{i}", i + 1)));
                 let calls = sent(&wb, cx);
