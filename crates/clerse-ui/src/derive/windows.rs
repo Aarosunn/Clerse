@@ -760,6 +760,23 @@ fn said_since(n: &Node) -> Option<context::Since> {
     (c.context_tokens.map(context::Since::All)).or_else(|| chat().map(context::Since::Chat))
 }
 
+fn same_model_since<'a>(
+    told: NodeId,
+    nodes: &[&'a Node],
+    node: impl Fn(NodeId) -> Option<&'a Node>,
+) -> bool {
+    let (Some(told), Some(tip)) = (node(told), nodes.last()) else {
+        return true;
+    };
+    let asked = |n: &Node| crate::state::inherited_options(n.id, &node).model;
+    let mut answers = (nodes.iter().rev()).filter(|n| n.role == Role::Assistant);
+    let answered = answers.find_map(|n| n.content.model.as_ref());
+    let first = told.content.model.as_ref();
+    told.account_id == tip.account_id
+        && asked(told) == asked(tip)
+        && (first.zip(answered)).is_none_or(|(first, now)| first == now)
+}
+
 fn composer(
     ctx: &Ctx,
     id: WinId,
@@ -785,16 +802,8 @@ fn composer(
     let now = (snapshot.zip(since)).and_then(|(u, (_, s))| context::brought_up(u, s));
     let snapshot = now.as_ref().or(snapshot);
     let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
-    let of_another = |u: &&clerse_protocol::ContextUsage| {
-        let (told, tip) = (node(u.node_id), nodes.last());
-        told.zip(tip)
-            .is_some_and(|(n, tip)| n.account_id != tip.account_id)
-    };
-    let without_limit = (snapshot.filter(of_another)).map(|u| clerse_protocol::ContextUsage {
-        auto_compact_threshold: None,
-        ..u.clone()
-    });
-    let snapshot = without_limit.as_ref().or(snapshot);
+    let limit = (snapshot.filter(|u| same_model_since(u.node_id, nodes, node)))
+        .and_then(|u| u.auto_compact_threshold);
     let fill = since.and_then(|(n, s)| match s {
         context::Since::All(tokens) => Some((n, tokens)),
         context::Since::Chat(_) => None,
@@ -814,7 +823,7 @@ fn composer(
         crate::state::inherited_options(tip.id, node)
     });
     let (model_id, label) = thread_model_label(ctx, nodes, sent.model);
-    let mut context = context_data(snapshot, tokens, linked, window as u64, &label);
+    let mut context = context_data(snapshot, limit, tokens, linked, window as u64, &label);
     let passed =
         |u: &&clerse_protocol::ContextUsage| nodes.last().is_none_or(|n| n.id != u.node_id);
     let open = ctx.ui.context_open == Some(line);

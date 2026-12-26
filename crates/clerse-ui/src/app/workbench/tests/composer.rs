@@ -2734,10 +2734,8 @@ fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
             .map(|[x, _, w, _]| (*x, *w))
             .collect();
         let fills = drawn_in(cx, "composer-context", " quad ", clerse_theme::tokens::TEXT);
-        let covered = |x: f32| fills.iter().any(|f| f[0] <= x && x < f[0] + f[2]);
-        let step = (bars[bars.len() - 1].0 - bars[0].0) / (bars.len() - 1) as f32;
-        let hidden = (1..=METER_BARS).filter(|i| covered(bars[0].0 - *i as f32 * step + 0.5));
-        assert_eq!(bars.len() + hidden.count(), METER_BARS, "{zoom}: {bars:?}");
+        let first = fills.iter().filter(|f| f[0] + 1. < bars[0].0).count();
+        assert_eq!(first + bars.len(), METER_BARS, "{zoom}: {bars:?}");
         let whole = &bars[..bars.len() - 1];
         let on_pixels = |v: f32| (v - v.round()).abs() < 0.02;
         let all_on = whole.iter().all(|b| on_pixels(b.0) && on_pixels(b.1));

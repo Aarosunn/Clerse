@@ -77,6 +77,7 @@ fn limit_words(d: &ContextData) -> Option<String> {
 }
 
 const BAR_H: f32 = 10.;
+const SEG_MIN: f32 = 2.;
 const MARK_W: f32 = 2.;
 const MARK_OVER: f32 = 3.;
 const ROW_ICON: f32 = 15.;
@@ -238,6 +239,46 @@ impl RenderOnce for ContextPanel {
             .child(text(TYPE_BTW_ACTION, accent).child(SharedString::from(d.verdict.clone())));
 
         let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
+        let segment = |si: usize, share: f32| {
+            let kind = d.bar[si].kind;
+            let seg = div()
+                .id(("ctx-seg", si))
+                .h_full()
+                .flex_basis(gpui::relative(share.max(0.)))
+                .min_w(u(SEG_MIN))
+                .when(si > 0, |s| s.border_l_1().border_color(color(CTX_PANEL_BG)))
+                .when_some(bar_tip(&d, kind), |s, tip| s.tooltip(text_tip(tip)));
+            match kind {
+                CtxBarKind::Row(i) => {
+                    let dim = hover.is_some_and(|h| h != i);
+                    seg.debug_selector(move || format!("ctx-seg-{i}"))
+                        .bg(color(row_color(i)))
+                        .when(dim, |s| s.opacity(0.45))
+                        .on_hover(set_hover(i, &state))
+                }
+                CtxBarKind::Used => seg.bg(color(TEXT_SECONDARY)),
+                CtxBarKind::Free => seg.flex_none().min_w_0(),
+                CtxBarKind::Reserve => {
+                    seg.flex_none()
+                        .bg(gpui::pattern_slash(color(CTX_HATCH), 2., 5.))
+                }
+            }
+        };
+        let is_used = |s: &CtxBar| matches!(s.kind, CtxBarKind::Row(_) | CtxBarKind::Used);
+        let (used, rest): (Vec<_>, Vec<_>) =
+            d.bar.iter().enumerate().partition(|(_, s)| is_used(s));
+        let used_share: f32 = used.iter().map(|(_, s)| s.frac).sum();
+        let of_used = |frac: f32| frac / used_share.max(f32::EPSILON);
+        let fill = div()
+            .h_full()
+            .flex()
+            .flex_none()
+            .w(gpui::relative(used_share))
+            .min_w(u(SEG_MIN * used.len() as f32))
+            .children(
+                used.iter()
+                    .map(|(i, s)| segment(*i, of_used(s.frac)).flex_shrink()),
+            );
         let bar = div()
             .debug_selector(|| "ctx-bar".into())
             .flex()
@@ -245,31 +286,8 @@ impl RenderOnce for ContextPanel {
             .rounded(u(5.))
             .overflow_hidden()
             .bg(color(CTX_TRACK))
-            .children(d.bar.iter().enumerate().map(|(si, seg)| {
-                let basis = gpui::relative(seg.frac.max(0.));
-                let seg_el = div()
-                    .id(("ctx-seg", si))
-                    .h_full()
-                    .flex_none()
-                    .flex_basis(basis)
-                    .min_w(u(2.))
-                    .when(si > 0, |s| s.border_l_1().border_color(color(CTX_PANEL_BG)));
-                let seg_el =
-                    seg_el.when_some(bar_tip(&d, seg.kind), |s, tip| s.tooltip(text_tip(tip)));
-                match seg.kind {
-                    CtxBarKind::Row(i) => {
-                        let dim = hover.is_some_and(|h| h != i);
-                        seg_el
-                            .debug_selector(move || format!("ctx-seg-{i}"))
-                            .bg(color(row_color(i)))
-                            .when(dim, |s| s.opacity(0.45))
-                            .on_hover(set_hover(i, &state))
-                    }
-                    CtxBarKind::Used => seg_el.bg(color(TEXT_SECONDARY)),
-                    CtxBarKind::Free => seg_el.min_w_0(),
-                    CtxBarKind::Reserve => seg_el.bg(gpui::pattern_slash(color(CTX_HATCH), 2., 5.)),
-                }
-            }));
+            .child(fill)
+            .children(rest.iter().map(|(i, s)| segment(*i, s.frac)));
 
         let gauge = div()
             .flex_none()
