@@ -472,7 +472,7 @@ impl<T> Thread<T> {
 
     pub(super) fn into_chat(mut self) -> Chat<T> {
         let mut in_chat = self.newest_line();
-        self.add_side_by_side(&mut in_chat);
+        self.add_tools_beside_the_line(&mut in_chat);
         self.places.retain(|_, at| in_chat[*at]);
         let message_of = self.messages_of(&in_chat);
         let mut messages: Vec<Message<T>> = vec![];
@@ -515,9 +515,7 @@ impl<T> Thread<T> {
         line
     }
 
-    /// Of tools that ran side by side only one result is a parent: the other rows of the message and
-    /// their results hang beside the line (seen in files of CLI 2.1.358).
-    fn add_side_by_side(&self, in_chat: &mut [bool]) {
+    fn add_tools_beside_the_line(&self, in_chat: &mut [bool]) {
         let mut on_line = HashSet::new();
         for (row, _) in self.rows.iter().zip(&*in_chat).filter(|(_, is_in)| **is_in) {
             if let Says::Reply { message, .. } = &row.says {
