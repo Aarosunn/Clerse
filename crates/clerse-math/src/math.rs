@@ -329,6 +329,7 @@ impl Setter<'_> {
             '+' | '-' | '*' => Class::Bin,
             '=' | '<' | '>' | '~' | ':' => Class::Rel,
             ',' | ';' => Class::Punct,
+            '{' => Class::Open,
             ')' | ']' | '!' | '?' | '%' => Class::Close,
             _ => Class::Ord,
         };

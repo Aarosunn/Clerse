@@ -14,6 +14,18 @@ fn is_same((l, a): &(usize, Placed), (m, b): &(usize, Placed)) -> bool {
     l == m && a.ink == b.ink && (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01
 }
 
+#[test]
+fn an_open_brace_is_drawn_as_it_is_read() {
+    let mut editor = Editor::typed("");
+    editor.type_text("x^{sum");
+    let (now, then) = (
+        page(editor.doc(), &LOOK),
+        page(&Doc::load(&editor.text()), &LOOK),
+    );
+    assert!(now.inks.len() > 2 && now.inks.len() == then.inks.len());
+    assert!(now.inks.iter().zip(&then.inks).all(|(a, b)| is_same(a, b)));
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 1000, failure_persistence: None, ..ProptestConfig::default() })]
 

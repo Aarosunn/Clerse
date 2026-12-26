@@ -13,6 +13,10 @@ fn write_row(row: &[Node], out: &mut String) {
     let (mut after_script, mut after_command) = (false, false);
     for (i, node) in row.iter().enumerate() {
         let piece = piece(node, after_script);
+        let is_after_raw = i > 0 && matches!(row[i - 1], Node::Raw(_));
+        if is_after_raw && piece.starts_with(['{', '[']) {
+            out.push(' ');
+        }
         push_code(&piece, after_command, out);
         after_command = ends_in_command(&piece);
         after_script = matches!(node, Node::Script { .. })

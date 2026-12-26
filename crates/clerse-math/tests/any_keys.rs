@@ -3,6 +3,8 @@ mod common;
 use clerse_math::cursor::{Cursor, places};
 use clerse_math::doc::Doc;
 use clerse_math::edit::{Editor, Go, may_start};
+use clerse_math::latex::to_latex;
+use clerse_math::node::{Node, Slot};
 use common::{Key, TEXTS, keys, press};
 use proptest::prelude::*;
 
@@ -60,6 +62,28 @@ const PROSE: [&str; 20] = [
     "=",
     "pi",
     "|",
+];
+fn built(doc: &Doc) -> Vec<String> {
+    let mut left = doc.nodes(0..doc.cells.len());
+    let mut out = vec![];
+    while let Some(node) = left.pop() {
+        left.extend(
+            node.slots()
+                .iter()
+                .filter_map(|&s| node.slot(s))
+                .flatten()
+                .cloned(),
+        );
+        if node.is_structure() && !matches!(node, Node::Fence(_)) {
+            out.push(to_latex(&[node]).replace(['(', ')'], ""));
+        }
+    }
+    out
+}
+
+const LEFT: [&str; 17] = [
+    "", "", "", "y^2", "x_1", "/3", "(a)", "^{2}", "_{1}", "^(n+1)", " + ", "1/2", "sqrt(2) ", "b",
+    "{", "}", "(y",
 ];
 
 proptest! {
@@ -123,6 +147,37 @@ proptest! {
             editor.text()
         };
         prop_assert_eq!(text(&format!("x^2 - {inner}")), format!("\\(x^2\\) - {}", text(&inner)));
+    }
+
+    #[test]
+    fn a_word_in_a_bracket_changes_no_formula_before_it(
+        parts in prop::collection::vec(prop::sample::select(LEFT.to_vec()), 1..6),
+    ) {
+        let mut editor = Editor::typed("");
+        editor.type_text("x^2 - (c");
+        for part in &parts {
+            match *part {
+                "" => editor.go(Go::Right, false),
+                part => editor.type_text(part),
+            }
+        }
+        editor.type_text(" ");
+        prop_assume!(editor.cursor().path.iter().all(|step| step.slot != Slot::Num));
+        let mut before = built(editor.doc());
+        let path = editor.cursor().path.clone();
+        for level in 1..path.len() {
+            let mut doc = editor.doc().clone();
+            let row = doc.row_mut(&path[..level]).unwrap();
+            let open = row.split_off(path[level].node);
+            if let Some(Node::Frac(num, _)) = open.into_iter().next() {
+                row.extend(num);
+            }
+            before.extend(built(&doc));
+        }
+        editor.type_text("words ");
+        for node in built(editor.doc()) {
+            prop_assert!(before.contains(&node), "{node} came of {before:?}");
+        }
     }
 
     #[test]
