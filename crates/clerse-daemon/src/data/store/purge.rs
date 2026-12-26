@@ -97,7 +97,8 @@ fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) 
 
 const GATHER_FIGURES: &str = "INSERT INTO figures SELECT id FROM views
     WHERE item_json ->> '$.kind' = 'figure'
-      AND coalesce(item_json ->> '$.node_id', node_id, linked_id) IN purge";
+      AND coalesce((SELECT id FROM nodes WHERE id = item_json ->> '$.node_id'),
+                   node_id, linked_id) IN purge";
 
 const FORGET_VERSIONS: &str =
     "UPDATE views SET item_json = json_remove(item_json, '$.versions') WHERE id IN figures";
