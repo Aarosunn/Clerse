@@ -1,5 +1,5 @@
 use clerse_theme::components::{self as ui, TextShown};
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, AvailableSpace, Context, Entity, IntoElement, MouseButton, Pixels, Point,
@@ -9,7 +9,7 @@ use gpui::{
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
 use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
-use crate::markdown::{Places, parse};
+use crate::markdown::{Places, parse_with_checkboxes};
 
 pub(super) struct NoteSlot {
     editor: Entity<NoteEditor>,
@@ -28,18 +28,31 @@ enum Shows {
 struct Rendered {
     source: String,
     blocks: ui::Blocks,
+    bytes_of_checkboxes: Vec<usize>,
+    marks_before_a_click: HashMap<usize, String>,
     texts: ui::DrawnTexts,
 }
 
 impl Rendered {
     fn follow(&mut self, source: &str) {
         if self.source != source {
-            *self = Rendered {
-                source: source.into(),
-                blocks: parse(source, false).into(),
-                texts: ui::DrawnTexts::default(),
-            };
+            *self = Rendered::default();
+            self.read(source);
         }
+    }
+
+    fn read(&mut self, source: &str) {
+        let (blocks, bytes_of_checkboxes) = parse_with_checkboxes(source);
+        self.source = source.into();
+        self.blocks = blocks.into();
+        self.bytes_of_checkboxes = bytes_of_checkboxes;
+    }
+
+    fn mark_after_a_click(&mut self, byte: usize) -> String {
+        let mark = &self.source[byte..=byte];
+        let opposite = if matches!(mark, "x" | "X") { " " } else { "x" };
+        let before = self.marks_before_a_click.insert(byte, mark.into());
+        before.unwrap_or_else(|| opposite.into())
     }
 
     fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
@@ -215,23 +228,22 @@ impl ThreadWindow {
     }
 
     pub(crate) fn tick_note(&mut self, nth: usize, cx: &mut Context<Self>) {
-        let Some(s) = &self.note else {
+        let Some(NoteSlot { editor, shows, .. }) = &mut self.note else {
             return;
         };
-        let Shows::Rendered(Rendered { source, .. }) = &s.shows else {
+        let Shows::Rendered(r) = shows else {
             return;
         };
-        let Some(at) = Places::read(source).checkboxes().get(nth).copied() else {
-            return;
-        };
-        let text = s.editor.read(cx).text();
-        let is_still_there = Places::read(text).checkboxes().contains(&at);
-        if !is_still_there {
+        let is_outdated = r.source != editor.read(cx).text();
+        if is_outdated {
             return;
         }
-        let is_ticked = matches!(text.as_bytes()[at], b'x' | b'X');
-        let mark = if is_ticked { " " } else { "x" };
-        s.editor.update(cx, |e, cx| e.replace(at..at + 1, mark, cx));
+        let Some(&at) = r.bytes_of_checkboxes.get(nth) else {
+            return;
+        };
+        let mark = r.mark_after_a_click(at);
+        editor.update(cx, |e, cx| e.replace(at..at + 1, &mark, cx));
+        r.read(editor.read(cx).text());
         cx.notify();
     }
 

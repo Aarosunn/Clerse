@@ -13,14 +13,23 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     if streaming {
         return read(text).0;
     }
+    parse_with_checkboxes(text).0
+}
+
+pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
     let mut b = Builder::default();
-    for ev in Parser::new_ext(text, options()) {
+    let mut bytes_of_checkboxes = vec![];
+    for (ev, range) in Parser::new_ext(text, options()).into_offset_iter() {
+        if matches!(ev, Event::TaskListMarker(_)) && b.mark_to_write(&ev).is_none() {
+            let bracket = text[range.clone()].find('[');
+            bytes_of_checkboxes.extend(bracket.map(|at| range.start + at + 1));
+        }
         b.event(ev);
     }
     b.show_source_if_blank(text);
     let mut blocks = b.finish();
     fit(&mut blocks);
-    blocks
+    (blocks, bytes_of_checkboxes)
 }
 
 pub fn written(text: &str) -> Vec<Block> {

@@ -778,8 +778,8 @@ fn a_byte_beside_the_text_is_the_nearest_place_and_its_own_line_is_nearer() {
 #[test]
 fn each_checkbox_is_found_in_its_source() {
     let source = "- [ ] a [ ]\n  1. [x] ü\n\n     [x] no\n> * [X]   b\n> * c\n\n-   [ ] d";
-    let places = Places::read(source);
-    let found = places.checkboxes().iter().map(|at| &source[at - 1..]);
+    let (_, bytes) = parse_with_checkboxes(source);
+    let found = bytes.iter().map(|at| &source[at - 1..]);
     let boxes = ["[ ] a", "[x] ü", "[X]   b", "[ ] d"];
     assert_eq!(found.clone().count(), boxes.len());
     for (from, written) in found.zip(boxes) {
@@ -858,9 +858,9 @@ proptest! {
         source in written_pieces(&["- [ ] ", "1. [x] ", "\n  - [X] ", "\n> * [ ] ", "[\t] "]),
     ) {
         let mut drawn = vec![];
-        boxes_drawn(&parse(&source, false), &mut drawn);
-        let places = Places::read(&source);
-        let written = places.checkboxes().iter().map(|at| &source[*at..*at + 1]);
+        let (blocks, bytes) = parse_with_checkboxes(&source);
+        boxes_drawn(&blocks, &mut drawn);
+        let written = bytes.iter().map(|at| &source[*at..*at + 1]);
         let written: Vec<_> = written.map(|mark| mark.eq_ignore_ascii_case("x")).collect();
         prop_assert_eq!(drawn, written, "{:?}", source);
     }
