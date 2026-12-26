@@ -1216,6 +1216,11 @@ mod tests {
         );
         assert_ne!(first.after("q1"), SessionRead::AfterNotInChat);
 
+        let mut answered = rows[..5].to_vec();
+        answered.extend([says("b1", "r1", "m2", "Done"), rows[6].clone()]);
+        let read = Session::of(&answered).read_whole();
+        assert_eq!(reply(&read[1]).content.text, "Done");
+
         let read = Session::of(&rows).read_whole();
         assert_eq!(read.len(), 5);
         assert_eq!(shown(&read)[4], ("q2", "> And push it".into()));
@@ -1269,18 +1274,23 @@ mod tests {
         both["toolUseResult"] = json!({"filePath": "/p/a.rs", "structuredPatch": [
             {"oldStart": 1, "newStart": 1, "lines": ["-a", "+b"]}
         ]});
-        let session = Session::of(&[
-            typed("u1", None, "Go"),
-            calls("a1", "u1", "m1", "c1", "Read"),
-            edit("a2", "a1", "c2", "/p/a.rs"),
-            edit("a3", "a2", "c3", "/p/b.rs"),
-            both,
-        ]);
-        let read = session.read_whole();
-        let changed: Vec<_> = (reply(&read[1]).content.tools.iter())
-            .map(|call| (call.id.as_str(), call.files.len()))
-            .collect();
-        assert_eq!(changed, [("c1", 0), ("c2", 1), ("c3", 0)]);
+        for (first, second, changed) in [
+            ("/p/b.rs", "/p/a.rs", [0, 0, 1]),
+            ("/p/a.rs", "/p/b.rs", [0, 1, 0]),
+            ("/p/a.rs", "/p/a.rs", [0, 0, 0]),
+        ] {
+            let session = Session::of(&[
+                typed("u1", None, "Go"),
+                calls("a1", "u1", "m1", "c1", "Read"),
+                edit("a2", "a1", "c2", first),
+                edit("a3", "a2", "c3", second),
+                both.clone(),
+            ]);
+            let read = session.read_whole();
+            let tools = &reply(&read[1]).content.tools;
+            let files: Vec<_> = tools.iter().map(|call| call.files.len()).collect();
+            assert_eq!(files, changed, "{first} and {second}");
+        }
     }
 
     #[test]
