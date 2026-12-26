@@ -5,6 +5,7 @@ mod events;
 mod structures;
 mod table;
 mod text;
+mod walk;
 
 use std::cell::{Cell, RefCell};
 
@@ -34,7 +35,7 @@ pub enum Look {
     Drawn,
 }
 
-pub const KINDS: [&str; 26] = [
+pub const KINDS: [&str; 27] = [
     "Col",
     "Column",
     "Stack",
@@ -61,6 +62,7 @@ pub const KINDS: [&str; 26] = [
     "Queue",
     "HashTable",
     "Circuit",
+    "Walkthrough",
 ];
 
 fn is_drawn(name: &str) -> bool {
@@ -77,6 +79,9 @@ pub struct Cx<'a> {
     pub look: Look,
     room: Room,
     open: RefCell<Vec<&'a str>>,
+    ended: bool,
+    turned: &'a [usize],
+    walks: &'a Cell<usize>,
 }
 
 pub struct Room(Cell<usize>);
@@ -136,7 +141,15 @@ pub fn marked(s: &str) -> (&str, bool) {
     one.map_or((t, false), |x| (x.trim(), true))
 }
 
-pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look) -> Node {
+pub fn reply(
+    blocks: &[Block],
+    ended: bool,
+    m: &dyn Measure,
+    w: f32,
+    look: Look,
+    turned: &[usize],
+) -> Node {
+    let walks = Cell::new(0);
     let mut root = Node::group("reply");
     let mut y = 0.;
     for (i, b) in blocks.iter().enumerate() {
@@ -149,8 +162,11 @@ pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look)
                     look,
                     room: Room::default(),
                     open: RefCell::default(),
+                    ended,
+                    turned,
+                    walks: &walks,
                 };
-                ui(&cx, &format!("ui{i}"), w, ended).filter(|_| cx.room.spend(0))
+                ui(&cx, &format!("ui{i}"), w).filter(|_| cx.room.spend(0))
             }
         };
         if let Some(n) = n {
@@ -166,7 +182,7 @@ pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look)
     root.size(w, (y - 16.).max(0.))
 }
 
-fn ui(cx: &Cx, key: &str, w: f32, ended: bool) -> Option<Node> {
+fn ui(cx: &Cx, key: &str, w: f32) -> Option<Node> {
     if cx.doc.get("root").is_some() {
         let n = named(cx, "root", w, false, 0)?;
         let mut g = Node::group(key).size(n.w, n.h);
@@ -182,7 +198,7 @@ fn ui(cx: &Cx, key: &str, w: f32, ended: bool) -> Option<Node> {
         .filter(|s| !used.contains(&s.name.as_str()))
         .filter_map(|s| named(cx, &s.name, w, false, 0))
         .collect();
-    if tops.is_empty() && !ended && !cx.doc.done {
+    if tops.is_empty() && !cx.ended && !cx.doc.done {
         if cx.look == Look::Drawn {
             let mut g = Node::group(key).size(w, 72.);
             g.push(hold(cx, "", w));
@@ -360,6 +376,10 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
                     fw,
                 ),
             )
+        }
+        "Walkthrough" => {
+            let (title, a) = args.titled();
+            figure(title, walk::build(cx, &a, ready, fw, depth))
         }
         "Circuit" => {
             let (title, a) = args.titled();

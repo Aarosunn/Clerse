@@ -40,9 +40,9 @@ fn what_agents_are_told_can_be_drawn() {
     }
 }
 
-const PARTS: [&str; 17] = [
-    "AND", "C", "DUp", "Down", "In", "L", "NMOS", "NPN", "Out", "Par", "R", "Series", "Step",
-    "Tap", "V", "XOR", "log2",
+const PARTS: [&str; 18] = [
+    "AND", "C", "DUp", "Down", "Frame", "In", "L", "NMOS", "NPN", "Out", "Par", "R", "Series",
+    "Step", "Tap", "V", "XOR", "log2",
 ];
 
 fn block() -> &'static str {

@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 use crate::build::{Look, is_kind, reply};
 use crate::lang::{Block, Stmt, Value, parse, split};
 use crate::motion::{Drawn, Motion};
-use crate::node::{Font, Kind, Measure, Node, P};
+use crate::node::{Font, Kind, Measure, Node, P, Turn};
 
 const BREATH: f32 = 1.4;
 pub const SEEN: f32 = 0.004;
@@ -19,6 +19,8 @@ pub struct Figure {
     motion: Motion,
     clock: f32,
     draws: bool,
+    turned: Vec<usize>,
+    turns: Vec<([f32; 4], Turn)>,
 }
 
 impl Figure {
@@ -59,6 +61,23 @@ impl Figure {
         self.motion.finish();
     }
 
+    pub fn turn(&mut self, turn: Turn, m: &dyn Measure) {
+        if self.turned.len() <= turn.walk {
+            self.turned.resize(turn.walk + 1, 0);
+        }
+        self.turned[turn.walk] = turn.to;
+        self.edited = true;
+        self.aim(m);
+    }
+
+    pub fn turns(&self) -> &[([f32; 4], Turn)] {
+        &self.turns
+    }
+
+    pub fn is_turned(&self) -> bool {
+        !self.turned.is_empty()
+    }
+
     pub fn draws(&self) -> bool {
         self.draws
     }
@@ -85,7 +104,16 @@ impl Figure {
     }
 
     fn aim(&mut self, m: &dyn Measure) {
-        let mut tree = reply(&self.blocks, self.ended, m, self.width, Look::Drawn);
+        let mut tree = reply(
+            &self.blocks,
+            self.ended,
+            m,
+            self.width,
+            Look::Drawn,
+            &self.turned,
+        );
+        self.turns.clear();
+        turns_in(&tree, (0., 0.), &mut self.turns);
         self.draws = if self.ended {
             shows(&tree)
         } else {
@@ -121,6 +149,14 @@ pub fn name_of(source: &str) -> Option<String> {
         _ => None,
     };
     parse(source, true).stmts.iter().find_map(title)
+}
+
+fn turns_in(n: &Node, at: P, out: &mut Vec<([f32; 4], Turn)>) {
+    let at = (at.0 + n.x, at.1 + n.y);
+    if let Some(turn) = n.turn {
+        out.push(([at.0, at.1, n.w, n.h], turn));
+    }
+    n.children.iter().for_each(|c| turns_in(c, at, out));
 }
 
 fn shows(n: &Node) -> bool {

@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use clerse_genui::figure::{Figure, waits};
-use clerse_genui::node::Measure;
+use clerse_genui::node::{Measure, Turn};
 
 const GROW: f32 = 11.;
 const LONGEST_STEP: f32 = 0.1;
@@ -73,13 +73,21 @@ impl Shown {
         if (width - self.figure.width()).abs() <= SAME_WIDTH {
             return;
         }
-        if self.age == 0. {
+        if self.age == 0. && !self.figure.is_turned() {
             let source = std::mem::take(&mut self.source);
             *self = Self::new(&source, self.ended, self.still, width, m);
         } else if self.moving {
             self.figure.widen(width, m);
         } else {
             self.figure.settle(width, m);
+            self.height = self.figure.size().1;
+        }
+    }
+
+    pub(super) fn turn(&mut self, turn: Turn, m: &dyn Measure) {
+        self.figure.turn(turn, m);
+        (self.moving, self.at) = (!self.still, clerse_theme::motion::now());
+        if self.still {
             self.height = self.figure.size().1;
         }
     }
