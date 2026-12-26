@@ -880,3 +880,54 @@ fn a_branch_whose_message_was_purged_keeps_its_cost() {
     assert_eq!((r.by_chat.len(), r.by_chat[0].root_node), (1, branch));
     assert_eq!((r.by_chat[0].usd, r.by_canvas[0].usd), (2.0, 2.0));
 }
+
+#[test]
+fn the_cost_report_and_a_node_go_the_same_way_toward_the_chat() {
+    let (_dir, store) = open_store();
+    let p = store.add_project("/p", "p").unwrap().id;
+    let node = |parent, content| {
+        store
+            .insert_node(p, parent, Role::User, NodeStatus::Done, content)
+            .unwrap()
+    };
+    let plain = NodeContent::default;
+    let retry = |of| NodeContent {
+        resend_of: Some(of),
+        ..plain()
+    };
+    let branch = |of| NodeContent {
+        branch_head: true,
+        branch_of: Some(of),
+        ..plain()
+    };
+    let chat = node(None, plain()).id;
+    let reply = node(Some(chat), plain()).id;
+    let beside = node(None, branch(chat)).id;
+    let detached = NodeContent {
+        detached_from: Some(chat),
+        ..branch(chat)
+    };
+    let no_head = NodeContent {
+        branch_head: false,
+        ..branch(chat)
+    };
+    let again = NodeContent {
+        resend_of: Some(beside),
+        ..branch(chat)
+    };
+    let sql = format!("SELECT {TOWARD_CHAT} FROM nodes n WHERE id = ?1");
+    for (what, n, up) in [
+        ("message", node(None, plain()), None),
+        ("reply", node(Some(chat), plain()), Some(chat)),
+        ("retry", node(None, retry(chat)), Some(chat)),
+        ("retry below", node(Some(chat), retry(reply)), Some(chat)),
+        ("branch", node(None, branch(chat)), Some(chat)),
+        ("branch below", node(Some(reply), branch(chat)), Some(reply)),
+        ("retry of a branch", node(None, again), Some(beside)),
+        ("detached branch", node(None, detached), None),
+        ("no branch head", node(None, no_head), None),
+    ] {
+        let in_sql: Option<i64> = (store.db()).query_row(&sql, [n.id], |r| r.get(0)).unwrap();
+        assert_eq!((in_sql, n.toward_chat()), (up, up), "{what}");
+    }
+}
