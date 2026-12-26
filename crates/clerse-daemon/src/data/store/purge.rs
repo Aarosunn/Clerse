@@ -1,4 +1,12 @@
-use super::{DbResult, Store};
+use super::attempts::stand_on;
+use super::clear::line_tip;
+use super::nodes::restore_on;
+use super::plans::plan_at;
+use super::views::calls_shown;
+use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on, to_json};
+use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::collections::{BTreeSet, HashMap};
 
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
     SELECT 'window:' || n.id, 'permission_mode', '"auto"'
@@ -20,34 +28,376 @@ const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, ke
                 ELSE s.status != 'draft' AND s.id < n.id AND s.deleted_seq >= n.id END
       )"#;
 
+const GATHER: &str = "
+    CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY);
+    CREATE TEMP TABLE IF NOT EXISTS shown_plans(node_id INTEGER PRIMARY KEY);
+    CREATE TEMP TABLE IF NOT EXISTS shown_calls(node_id INTEGER, tool_call_id TEXT);
+    CREATE TEMP VIEW IF NOT EXISTS erased_chats(id) AS
+        SELECT CAST(substr(scope, length('node:') + 1) AS INTEGER) FROM settings
+        WHERE key = 'erased';
+    DELETE FROM purge;
+    DELETE FROM shown_plans;
+    DELETE FROM shown_calls;";
+
+const ROOT_BRANCHES: &str = "root_branches(id, made_at, deleted_at, replaced) AS MATERIALIZED (
+    SELECT id, content_json ->> '$.branch_of', deleted_at, replaced FROM nodes
+    WHERE parent_id IS NULL AND resend_of IS NULL AND content_json ->> '$.branch_head'
+      AND content_json ->> '$.detached_from' IS NULL)";
+
+fn gather(tx: &Connection, from: &str, value: i64) -> DbResult<()> {
+    tx.execute_batch(GATHER)?;
+    tx.execute(
+        &format!(
+            "WITH RECURSIVE {ROOT_BRANCHES},
+             sub(id) AS (
+                 SELECT id FROM nodes WHERE {from}
+                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
+                 UNION SELECT n.id FROM nodes n JOIN sub ON COALESCE(n.resend_of, n.id) = sub.id
+                 UNION SELECT b.id FROM root_branches b JOIN sub ON b.made_at = sub.id
+                                        AND b.deleted_at IS NOT NULL
+                 UNION SELECT n.id FROM sub JOIN agents a ON a.parent_node_id = sub.id
+                                        JOIN nodes n ON n.agent_id = a.id)
+             INSERT INTO purge SELECT id FROM sub"
+        ),
+        [value],
+    )?;
+    Ok(())
+}
+
+fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) -> DbResult<()> {
+    tx.execute_batch(
+        "DELETE FROM plans WHERE node_id IN purge AND node_id NOT IN shown_plans;
+         DELETE FROM tool_outputs WHERE node_id IN purge AND (node_id, tool_call_id) NOT IN (
+             SELECT node_id, tool_call_id FROM shown_calls);
+         DELETE FROM settings WHERE scope IN (
+             SELECT 'window:' || id FROM purge
+             UNION ALL
+             SELECT 'chat:' || id FROM purge
+             UNION ALL
+             SELECT 'node:' || id FROM purge
+         );
+         DELETE FROM shells WHERE parent_node_id IN purge OR chat_id IN purge;",
+    )?;
+    tx.execute(
+        "DELETE FROM attachments WHERE id IN (
+             SELECT s.attachment_id FROM saved_prompt_attachments s
+             JOIN saved_prompts p ON p.id = s.saved_prompt_id
+             WHERE p.deleted_at < ?1 OR p.window_head IN purge)",
+        [prompts_deleted_before],
+    )?;
+    tx.execute(
+        "DELETE FROM saved_prompts WHERE deleted_at < ?1 OR window_head IN purge",
+        [prompts_deleted_before],
+    )?;
+    Ok(())
+}
+
+const DELETE_EVENTS: &str = "DELETE FROM events
+    WHERE node_id IN purge
+       OR payload_json ->> '$.node.id' IN purge
+       OR payload_json ->> '$.aside.node_id' IN purge
+       OR payload_json ->> '$.agent.parent_node_id' IN purge
+       OR payload_json ->> '$.shell.parent_node_id' IN purge
+       OR payload_json ->> '$.view.node_id' IN purge
+       OR CAST(payload_json ->> '$.request_id' AS INTEGER) IN purge
+       OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.view.calls') shown
+                  WHERE shown.value ->> '$.id' IN (
+                      SELECT call.value ->> '$.id'
+                      FROM nodes n, json_each(n.content_json, '$.tools') call
+                      WHERE n.id IN purge))";
+
+const DELETE_ATTACHMENTS: &str = "DELETE FROM attachments
+    WHERE id IN (SELECT a.value ->> '$.id'
+                 FROM nodes n, json_each(n.content_json, '$.attachments') a WHERE n.id IN purge)
+      AND id NOT IN (SELECT a.value ->> '$.id'
+                     FROM nodes n, json_each(n.content_json, '$.attachments') a
+                     WHERE n.id NOT IN purge)
+      AND id NOT IN (SELECT attachment_id FROM saved_prompt_attachments)";
+
+const DELETE_DELETED_CARDS: &str = "DELETE FROM views
+    WHERE deleted_at IS NOT NULL
+      AND (node_id IN purge OR linked_id IN purge OR item_json ->> '$.node_id' IN purge)";
+
+const ERASE_AGENTS: &str = "UPDATE agents
+    SET native_id = NULL,
+        info_json = json_object('model', info_json ->> '$.model',
+                                'account_id', info_json ->> '$.account_id',
+                                'tool_call_count', COALESCE(info_json ->> '$.tool_call_count', 0))
+    WHERE parent_node_id IN purge";
+
+const FORGET_SESSIONS: &str = "WITH RECURSIVE loose(head, id) AS (
+        SELECT head.id, attempt.id
+        FROM nodes head JOIN nodes attempt ON COALESCE(attempt.resend_of, attempt.id) = head.id
+        WHERE head.made_from IN purge AND head.id NOT IN purge AND head.id NOT IN erased_chats
+        UNION SELECT loose.head, n.id FROM loose JOIN nodes n ON n.parent_id = loose.id),
+    goes_on_by_itself(head) AS (
+        SELECT loose.head FROM loose JOIN nodes n ON n.id = loose.id
+        WHERE n.status = 'done' AND n.claude_session_id IS NOT NULL)
+    UPDATE nodes SET claude_session_id = NULL, last_message_uuid = NULL
+    WHERE id IN purge
+      AND id NOT IN (SELECT n.made_from FROM loose JOIN nodes n ON n.id = loose.head
+                     WHERE loose.head NOT IN goes_on_by_itself)";
+
+const MARK_ERASED: &str = "INSERT INTO settings (scope, key, value_json)
+    VALUES ('node:' || ?1, 'erased', 'true')";
+
+fn ids(tx: &Connection, sql: &str) -> DbResult<Vec<i64>> {
+    tx.prepare(sql)?.query_map([], |r| r.get(0))?.collect()
+}
+
+struct Message {
+    id: NodeId,
+    hidden: bool,
+    undos_that_show_it: Vec<NodeId>,
+}
+
+fn messages_of_chat(tx: &Connection, head: NodeId) -> DbResult<Vec<Message>> {
+    let mut stmt = tx.prepare_cached(&format!(
+        "WITH RECURSIVE {ROOT_BRANCHES},
+         chat(id, hidden, undos) AS (
+             SELECT id, deleted_at IS NOT NULL,
+                    IIF(deleted_at IS NOT NULL OR replaced, id || '/', '') FROM nodes
+             WHERE id = ?1 AND id NOT IN purge
+             UNION SELECT n.id, chat.hidden OR n.deleted_at IS NOT NULL,
+                    chat.undos || IIF(n.deleted_at IS NOT NULL OR n.replaced, n.id || '/', '')
+             FROM chat JOIN nodes n ON n.parent_id = chat.id
+             UNION SELECT n.id, chat.hidden, chat.undos || n.id || '/'
+             FROM chat JOIN nodes n ON COALESCE(n.resend_of, n.id) = chat.id
+                                          AND n.id <> chat.id AND n.parent_id IS NULL
+             UNION SELECT b.id, chat.hidden OR b.deleted_at IS NOT NULL,
+                    chat.undos || IIF(b.deleted_at IS NOT NULL OR b.replaced, b.id || '/', '')
+             FROM chat JOIN root_branches b ON b.made_at = chat.id)
+         SELECT id, hidden, undos FROM chat"
+    ))?;
+    stmt.query_map([head], |r| {
+        let undos = r.get_ref(2)?.as_str()?.split_terminator('/');
+        Ok(Message {
+            id: r.get(0)?,
+            hidden: r.get(1)?,
+            undos_that_show_it: undos.map(|id| id.parse().expect("an id")).collect(),
+        })
+    })?
+    .collect()
+}
+
+fn card_needs_plan(
+    tx: &mut Transaction,
+    card: NodeId,
+    head: NodeId,
+    plan: NodeId,
+) -> DbResult<bool> {
+    let chat = messages_of_chat(tx, head)?;
+    let Some(card_at) = chat.iter().find(|m| m.id == card) else {
+        return Ok(false);
+    };
+    let undos: BTreeSet<_> = chat.iter().map(|m| &m.undos_that_show_it).collect();
+    for undone in undos {
+        let after_undo = tx.savepoint()?;
+        for &id in &card_at.undos_that_show_it {
+            restore_on(&after_undo, id)?;
+        }
+        for &id in undone {
+            restore_on(&after_undo, id)?;
+            stand_on(&after_undo, id)?;
+        }
+        let seen = messages_of_chat(&after_undo, head)?;
+        let shown_at = seen.iter().filter(|m| !m.hidden).map(|m| m.id).max();
+        let sent_at = line_tip(&after_undo, card)?.unwrap_or(card);
+        let mut needed = false;
+        for at in shown_at.into_iter().chain([sent_at]) {
+            needed |= plan_at(&after_undo, at, None)?.is_some_and(|(owner, ..)| owner == plan);
+        }
+        after_undo.finish()?;
+        if needed {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn keep_plans_of_cards(tx: &mut Transaction) -> DbResult<()> {
+    let plans = ids(tx, "SELECT node_id FROM plans WHERE node_id IN purge")?;
+    if plans.is_empty() {
+        return Ok(());
+    }
+    let progress_cards = "SELECT n.id FROM views v
+        JOIN nodes n ON n.id = COALESCE(v.item_json ->> '$.node_id', v.node_id)
+        WHERE v.deleted_at IS NULL AND v.item_json ->> '$.kind' = 'progress' AND n.id NOT IN purge
+          AND v.project_id IN (SELECT project_id FROM nodes WHERE id IN purge)";
+    let erased = ids(tx, "SELECT id FROM erased_chats")?;
+    for card in ids(tx, progress_cards)? {
+        let head = chat_of(tx, card)?;
+        if erased.contains(&head) {
+            continue;
+        }
+        if let Some((from_above, ..)) = plan_at(tx, head, None)?
+            && plans.contains(&from_above)
+            && card_needs_plan(tx, card, head, from_above)?
+        {
+            tx.execute(
+                "INSERT OR IGNORE INTO shown_plans VALUES (?1)",
+                [from_above],
+            )?;
+        }
+    }
+    tx.execute(
+        "UPDATE plans SET note = NULL WHERE node_id IN purge AND node_id IN shown_plans",
+        [],
+    )?;
+    Ok(())
+}
+
+fn calls_on_cards(tx: &Connection) -> DbResult<HashMap<NodeId, Vec<String>>> {
+    let mut stmt = tx.prepare(
+        "SELECT item_json ->> '$.node_id', item_json ->> '$.tool_use_id' FROM views
+         WHERE deleted_at IS NULL AND item_json ->> '$.node_id' IN purge
+           AND item_json ->> '$.tool_use_id' IS NOT NULL",
+    )?;
+    let mut on_cards: HashMap<NodeId, Vec<String>> = HashMap::new();
+    for row in stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+        let (node, call) = row?;
+        on_cards.entry(node).or_default().push(call);
+    }
+    Ok(on_cards)
+}
+
+fn only_shown(tools: Vec<ToolCall>, diffs: &[Vec<usize>]) -> Vec<ToolCall> {
+    let mut kept = vec![];
+    let mut before = None;
+    for (at, call) in tools.into_iter().enumerate() {
+        if !diffs.iter().flatten().any(|shown| *shown == at) {
+            continue;
+        }
+        let one_diff_has_both = |before: usize| {
+            (diffs.iter()).any(|d| d.first() <= Some(&before) && Some(&at) <= d.last())
+        };
+        if before.is_some_and(|before| !one_diff_has_both(before)) {
+            let keeps_diffs_apart = ToolCall::default();
+            kept.push(keeps_diffs_apart);
+        }
+        kept.push(call);
+        before = Some(at);
+    }
+    kept
+}
+
+fn without_words(content: NodeContent, diffs: &[Vec<usize>]) -> NodeContent {
+    NodeContent {
+        tools: only_shown(content.tools, diffs),
+        context_tokens: content.context_tokens,
+        cost_usd: content.cost_usd,
+        session_cost_usd: content.session_cost_usd,
+        usage: content.usage,
+        model: content.model,
+        finished_at: content.finished_at,
+        end: content.end,
+        api_status: content.api_status,
+        branch_head: content.branch_head,
+        branch_of: content.branch_of,
+        detached_from: content.detached_from,
+        ..NodeContent::default()
+    }
+}
+
+fn erase_asides(tx: &Connection) -> DbResult<Vec<AsideId>> {
+    let asides = ids(tx, "SELECT id FROM asides WHERE node_id IN purge")?;
+    for id in &asides {
+        let content = "SELECT content_json FROM asides WHERE id = ?1";
+        let content = tx.query_row(content, [id], |r| {
+            serde_json::from_str(r.get_ref(0)?.as_str()?).map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, e.into())
+            })
+        })?;
+        tx.execute(
+            "UPDATE asides SET question = '', content_json = ?2, claude_session_id = NULL
+             WHERE id = ?1",
+            params![id, to_json(&without_words(content, &[]))],
+        )?;
+    }
+    Ok(asides)
+}
+
+fn empty_log(db: &Connection) -> DbResult<()> {
+    let busy: bool = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+    if !busy {
+        return Ok(());
+    }
+    Err(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        Some(
+            "the chat is erased, but its words are still in the database's log file: another \
+             program is reading the database. Erase the chat again."
+                .into(),
+        ),
+    ))
+}
+
 impl Store {
+    pub(crate) fn erase_chat(&self, head: NodeId) -> DbResult<bool> {
+        let mut db = self.db();
+        self.save_late(&db);
+        let mut tx = db.transaction()?;
+        if !self.is_hidden_chat(&tx, head)? {
+            return Ok(false);
+        }
+        gather(&tx, "id = ?1", head)?;
+        tx.execute(DELETE_EVENTS, [])?;
+        tx.execute(DELETE_ATTACHMENTS, [])?;
+        tx.execute(DELETE_DELETED_CARDS, [])?;
+        keep_plans_of_cards(&mut tx)?;
+        let on_cards = calls_on_cards(&tx)?;
+        let nodes: Vec<NodeId> = ids(&tx, "SELECT id FROM purge")?;
+        for &id in &nodes {
+            let mut node = self.node_on(&tx, id)?;
+            let calls = on_cards.get(&id).into_iter().flatten();
+            let diffs: Vec<_> = calls.map(|call| calls_shown(&node.content, call)).collect();
+            for &shown in diffs.iter().flatten() {
+                let call = &node.content.tools[shown].id;
+                tx.execute("INSERT INTO shown_calls VALUES (?1, ?2)", params![id, call])?;
+            }
+            node.content = without_words(node.content, &diffs);
+            save_node_on(&tx, &node)?;
+        }
+        let asides = erase_asides(&tx)?;
+        tx.execute(ERASE_AGENTS, [])?;
+        tx.execute(FORGET_SESSIONS, [])?;
+        delete_beside_messages(&tx, None)?;
+        tx.execute(MARK_ERASED, [head])?;
+        tx.commit()?;
+        self.forget_unsaved(&nodes, &asides);
+        empty_log(&db)?;
+        Ok(true)
+    }
+
+    fn is_hidden_chat(&self, tx: &Connection, id: NodeId) -> DbResult<bool> {
+        let node = self.node_on(tx, id).optional()?;
+        let heads_a_chat = node.is_some_and(|n| {
+            n.is_chat() && n.content.resend_of.is_none() && n.content.agent_id.is_none()
+        });
+        Ok(heads_a_chat && is_hidden_db(tx, id)?)
+    }
+
+    fn forget_unsaved(&self, nodes: &[NodeId], asides: &[AsideId]) {
+        for id in nodes {
+            self.live().remove(id);
+            self.coming().remove(id);
+        }
+        let mut late = self.late();
+        for id in asides {
+            self.live_asides().remove(id);
+            late.asides.remove(id);
+        }
+        (late.agents).retain(|_, agent| !nodes.contains(&agent.parent_node_id));
+    }
+
     pub(crate) fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute_batch(MARK_FORKED_OFF_HEADS)?;
+        gather(&tx, "deleted_at < ?1", cutoff)?;
+        delete_beside_messages(&tx, Some(cutoff))?;
         tx.execute_batch(
-            "CREATE TEMP TABLE IF NOT EXISTS purge(id INTEGER PRIMARY KEY); DELETE FROM purge;",
-        )?;
-        tx.execute(
-            "WITH RECURSIVE sub(id) AS (
-                 SELECT id FROM nodes WHERE deleted_at < ?1
-                 UNION SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
-                 UNION SELECT n.id FROM sub JOIN agents a ON a.parent_node_id = sub.id
-                                        JOIN nodes n ON n.agent_id = a.id)
-             INSERT INTO purge SELECT id FROM sub",
-            [cutoff],
-        )?;
-        tx.execute_batch(
-            "DELETE FROM plans WHERE node_id IN purge;
-             DELETE FROM tool_outputs WHERE node_id IN purge;
-             DELETE FROM window_epochs WHERE window_head IN purge;
-             DELETE FROM settings WHERE scope IN (
-                 SELECT 'window:' || id FROM purge
-                 UNION ALL
-                 SELECT 'chat:' || id FROM purge
-                 UNION ALL
-                 SELECT 'node:' || id FROM purge
-             );
+            "DELETE FROM window_epochs WHERE window_head IN purge;
              UPDATE asides SET branch_node_id = NULL WHERE branch_node_id IN purge;
              UPDATE deny_notes SET taken_by = NULL WHERE taken_by IN purge;
              UPDATE views SET node_id = NULL WHERE node_id IN purge;
@@ -55,21 +405,9 @@ impl Store {
              UPDATE nodes SET made_from = NULL WHERE made_from IN purge;
              UPDATE nodes SET agent_id = NULL WHERE id IN purge;
              DELETE FROM agents WHERE parent_node_id IN purge OR chat_id IN purge;
-             UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;
-             DELETE FROM shells WHERE parent_node_id IN purge OR chat_id IN purge;",
+             UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;",
         )?;
         tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
-        tx.execute(
-            "DELETE FROM attachments WHERE id IN (
-                 SELECT s.attachment_id FROM saved_prompt_attachments s
-                 JOIN saved_prompts p ON p.id = s.saved_prompt_id
-                 WHERE p.deleted_at < ?1 OR p.window_head IN purge)",
-            [cutoff],
-        )?;
-        tx.execute(
-            "DELETE FROM saved_prompts WHERE deleted_at < ?1 OR window_head IN purge",
-            [cutoff],
-        )?;
         tx.execute(
             "DELETE FROM deny_notes WHERE aside_id IN (
                  SELECT id FROM asides WHERE deleted_at < ?1 OR node_id IN purge)",
@@ -85,6 +423,10 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+mod erase_tests;
+
+#[cfg(test)]
 mod tests {
     use super::super::now_ms;
     use super::*;

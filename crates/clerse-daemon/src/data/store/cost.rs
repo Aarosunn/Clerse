@@ -2,10 +2,15 @@ use super::{DbResult, Store};
 use clerse_protocol::{
     CostCanvas, CostChat, CostDay, CostModel, CostReport, CostTokens, ProjectId,
 };
+use jiff::{ToSpan, Zoned};
 use rusqlite::params;
 use std::collections::HashMap;
 
-const DAY_MS: i64 = 86_400_000;
+/// [`clerse_protocol::Node::toward_chat`] of the row `n`.
+const TOWARD_CHAT: &str = "COALESCE(n.parent_id, n.resend_of,
+    CASE WHEN json_extract(n.content_json, '$.branch_head')
+          AND json_extract(n.content_json, '$.detached_from') IS NULL
+         THEN json_extract(n.content_json, '$.branch_of') END)";
 
 fn usd_of(c: &str) -> String {
     format!(
@@ -68,64 +73,33 @@ fn chat_name(title: Option<String>, prompt: Option<String>) -> String {
     }
 }
 
-/// https://howardhinnant.github.io/date_algorithms.html#civil_from_days
-fn format_epoch_day(days: i64) -> String {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(m <= 2);
-    format!("{year:04}-{m:02}-{d:02}")
-}
-
 impl Store {
-    pub(crate) fn cost_report(
-        &self,
-        days: u32,
-        tz_offset_min: i32,
-        now_ms: i64,
-    ) -> DbResult<CostReport> {
-        let days = days.clamp(1, 365);
-        let tz_ms = i64::from(tz_offset_min) * 60_000;
-        let today_day = (now_ms + tz_ms).div_euclid(DAY_MS);
-        let start_day = today_day - i64::from(days) + 1;
-        let start_ms = start_day * DAY_MS - tz_ms;
-        let end_ms = (today_day + 1) * DAY_MS - tz_ms;
+    pub(crate) fn cost_report(&self, days: u32, now: &Zoned) -> DbResult<CostReport> {
+        let day = |ahead: i64| -> DbResult<(i64, CostDay)> {
+            let start = (now.date().checked_add(ahead.days()))
+                .and_then(|date| date.to_zoned(now.time_zone().clone()))
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+            let day = CostDay {
+                day: start.date().to_string(),
+                usd: 0.0,
+            };
+            Ok((start.timestamp().as_millisecond(), day))
+        };
+        let first = 1 - i64::from(days.clamp(1, 365));
+        let (starts, mut day_buckets): (Vec<_>, Vec<_>) =
+            (first..=0).map(day).collect::<DbResult<_>>()?;
+        let (start_ms, end_ms) = (starts[0], day(1)?.0);
 
         let db = self.snapshot()?.db;
         let spend = spend_cte();
 
-        let mut day_buckets: Vec<CostDay> = (0..i64::from(days))
-            .map(|i| CostDay {
-                day: format_epoch_day(start_day + i),
-                usd: 0.0,
-            })
-            .collect();
         {
-            let sql = format!(
-                "{spend}
-                 SELECT
-                   CAST((created_at - ?1) / {DAY_MS} AS INTEGER) AS bucket,
-                   SUM(usd)
-                 FROM spend
-                 GROUP BY bucket"
-            );
-            let mut stmt = db.prepare(&sql)?;
-            let rows = stmt.query_map(params![start_ms, end_ms], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
-            })?;
-            for row in rows {
-                let (bucket, usd) = row?;
-                if let Ok(idx) = usize::try_from(bucket)
-                    && let Some(slot) = day_buckets.get_mut(idx)
-                {
-                    slot.usd = usd;
-                }
+            let mut stmt = db.prepare(&format!("{spend} SELECT created_at, usd FROM spend"))?;
+            let mut rows = stmt.query(params![start_ms, end_ms])?;
+            while let Some(r) = rows.next()? {
+                let sent: i64 = r.get(0)?;
+                let day = starts.partition_point(|start| *start <= sent) - 1;
+                day_buckets[day].usd += r.get::<_, f64>(1)?;
             }
         }
         let total_usd: f64 = day_buckets.iter().map(|d| d.usd).sum();
@@ -215,11 +189,17 @@ impl Store {
             let (usd, toks) = (usd_of("n.content_json"), tokens_of("n.content_json"));
             let (aside_usd, aside_toks) = (usd_of("a.content_json"), tokens_of("a.content_json"));
             let mut stmt = db.prepare(&format!(
-                "WITH RECURSIVE tree(id, project_id, root_id, parent_id, resend_of, deleted_at) AS (
-                   SELECT id, project_id,
-                          COALESCE((SELECT chat_id FROM agents a WHERE a.id = agent_id), resend_of, id),
-                          parent_id, resend_of, deleted_at
-                   FROM nodes WHERE parent_id IS NULL
+                "WITH RECURSIVE up(id, at, next) AS (
+                   SELECT n.id, n.id, {TOWARD_CHAT} FROM nodes n WHERE n.parent_id IS NULL
+                   UNION ALL
+                   SELECT up.id, n.id, {TOWARD_CHAT} FROM up JOIN nodes n ON n.id = up.next
+                 ),
+                 tree(id, project_id, root_id, parent_id, resend_of, deleted_at) AS (
+                   SELECT n.id, n.project_id,
+                          COALESCE((SELECT chat_id FROM agents a WHERE a.id = n.agent_id), up.at),
+                          n.parent_id, n.resend_of, n.deleted_at
+                   FROM up JOIN nodes n ON n.id = up.id
+                   WHERE NOT EXISTS (SELECT 1 FROM nodes WHERE id = up.next)
                    UNION ALL
                    SELECT n.id, n.project_id, t.root_id, n.parent_id, n.resend_of,
                           COALESCE(n.deleted_at, t.deleted_at)
@@ -252,7 +232,8 @@ impl Store {
                    FROM (
                      SELECT root_id, parent_id, COUNT(*) AS child_cnt
                      FROM tree
-                     WHERE parent_id IS NOT NULL AND deleted_at IS NULL AND resend_of IS NULL
+                     WHERE deleted_at IS NULL AND resend_of IS NULL
+                       AND (parent_id IS NOT NULL OR id IN (SELECT id FROM nodes WHERE agent_id IS NULL))
                      GROUP BY root_id, parent_id
                      HAVING COUNT(*) > 1
                    )

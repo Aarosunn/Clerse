@@ -1,4 +1,5 @@
 use super::*;
+use clerse_theme::tokens::{LIST_THUMB_A, color_a};
 
 #[gpui::test]
 fn the_crumb_title_opens_the_chat_switcher(cx: &mut TestAppContext) {
@@ -96,21 +97,40 @@ fn a_long_workspace_name_leaves_the_crumb_a_chat_name(cx: &mut TestAppContext) {
     }
 }
 
-#[gpui::test]
-fn the_list_of_many_chats_stays_in_the_window_and_shows_its_row(cx: &mut TestAppContext) {
+fn opens_the_list_of(
+    chats: i64,
+    current: NodeId,
+    cx: &mut TestAppContext,
+) -> (Entity<Workbench>, &mut VisualTestContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(896.), px(561.)));
     wb.update(cx, |t, _| {
         let l = t.live_mut().unwrap();
-        for id in 0..30 {
-            let node = node(10 + id, None, Role::User);
+        for id in 1..chats {
+            let node = node(9 + id, None, Role::User);
             l.model.apply(Event::NodeCreated { node });
         }
-        l.model.select(Some(39));
+        l.model.select(Some(current));
         l.dirty = true;
     });
     draw(cx);
     click_on(cx, "crumb-thread");
+    (wb, cx)
+}
+
+#[gpui::test]
+fn a_list_that_goes_on_shows_its_thumb_when_it_opens(cx: &mut TestAppContext) {
+    let fill = format!("{:?}", gpui::Background::from(color_a(LIST_THUMB_A)));
+    for (chats, thumb) in [(3, false), (31, true)] {
+        let (_, cx) = opens_the_list_of(chats, 2, cx);
+        let shown = cx.scene().iter().any(|l| l.contains(&fill));
+        assert_eq!(shown, thumb, "{chats} chats");
+    }
+}
+
+#[gpui::test]
+fn the_list_of_many_chats_stays_in_the_window_and_shows_its_row(cx: &mut TestAppContext) {
+    let (wb, cx) = opens_the_list_of(31, 39, cx);
     let panel = cx.debug_bounds("chat-switcher").unwrap();
     let view = cx.update(|w, _| w.viewport_size());
     assert!(panel.bottom() <= view.height, "{panel:?} in {view:?}");

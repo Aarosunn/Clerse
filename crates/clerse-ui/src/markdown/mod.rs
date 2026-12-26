@@ -1,9 +1,10 @@
 use crate::terminal_text::shown;
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
+use std::ops::Range;
 
-pub use clerse_theme::components::{Block, Blocks, Inline, ListItem};
-pub use places::{Place, Places, texts};
+pub use clerse_theme::components::{Block, Blocks, Inline, ListItem, Place};
+pub use places::{Places, texts};
 
 use addresses::{events_with_address_marks, hide_address_marks, link_addresses};
 
@@ -21,6 +22,7 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     for (ev, _) in events_with_address_marks(text, &for_parser, parser) {
         b.event(ev);
     }
+    b.show_source_if_blank(text);
     let mut blocks = b.finish();
     fit(&mut blocks);
     blocks
@@ -152,6 +154,19 @@ fn clean_and_link(blocks: &mut [Block]) {
             }
             Block::Rule => {}
         }
+    }
+}
+
+fn shows_something(block: &Block) -> bool {
+    match block {
+        Block::Paragraph(v) | Block::Heading { inlines: v, .. } => {
+            v.iter().any(|i| !i.text.trim().is_empty())
+        }
+        Block::List { items, .. } => {
+            (items.iter()).any(|i| i.task.is_some() || i.blocks.iter().any(shows_something))
+        }
+        Block::Quote(inner) => inner.iter().any(shows_something),
+        Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } => true,
     }
 }
 
@@ -287,6 +302,18 @@ impl Builder {
             Some(code) => code.text.is_empty(),
             None => self.inl.is_empty(),
         }
+    }
+
+    fn show_source_if_blank(&mut self, source: &str) -> Option<Range<usize>> {
+        self.flush();
+        if self.cols.iter().flatten().any(shows_something) {
+            return None;
+        }
+        let text = source.trim();
+        *self = Builder::default();
+        self.push_text(text, false);
+        let from = source.len() - source.trim_start().len();
+        Some(from..from + text.len())
     }
 
     fn flush(&mut self) {

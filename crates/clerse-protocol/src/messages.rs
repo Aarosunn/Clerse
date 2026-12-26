@@ -361,6 +361,8 @@ pub enum Call {
     UsageCost {
         #[serde(default = "default_cost_days")]
         days: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tz: Option<String>,
         #[serde(default)]
         tz_offset_min: i32,
     },

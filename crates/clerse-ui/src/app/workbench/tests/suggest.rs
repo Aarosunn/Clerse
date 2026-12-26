@@ -126,6 +126,30 @@ fn a_name_that_fits_the_widest_list_is_shown_whole(cx: &mut TestAppContext) {
     );
 }
 
+fn letters_of_row(cx: &mut VisualTestContext, i: usize) -> Vec<(gpui::FontId, gpui::GlyphId)> {
+    let (row, scale) = (row(cx, i).unwrap(), cx.update(|w, _| w.scale_factor()));
+    let inside = |g: &gpui::DrawnGlyph| row.contains(&g.at.map(|v| px(v / scale))) && g.whole;
+    let mut letters: Vec<_> = cx.glyphs().into_iter().filter(inside).collect();
+    letters.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
+    letters.into_iter().map(|g| g.glyph).collect()
+}
+
+#[gpui::test]
+fn a_path_that_is_too_long_still_shows_its_file_name(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = lists("@", 1., cx);
+    cx.simulate_input("x");
+    let name = "x_deep_one.rs";
+    let deep = format!("{}{name}", "a_folder_in_a_folder/".repeat(12));
+    answered(&wb, cx, "x", json!({ "files": [name, deep] }));
+    advance_chats(cx, 1.);
+    let (short, long) = (letters_of_row(cx, 0), letters_of_row(cx, 1));
+    assert!(short.len() >= name.len(), "{short:?}");
+    assert!(long.len() < deep.len(), "it is too long");
+    let end = |letters: &[_]| letters[letters.len() - name.len()..].to_vec();
+    assert_eq!(end(&long), end(&short));
+}
+
 #[gpui::test]
 fn a_long_description_leaves_a_command_its_name(cx: &mut TestAppContext) {
     let (wb, cx) = lists("", 1., cx);

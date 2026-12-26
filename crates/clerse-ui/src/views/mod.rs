@@ -231,6 +231,16 @@ impl Workbench {
         window.focus(&focus);
     }
 
+    pub(crate) fn turn_note(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(note) = self.windows.get(&win).cloned() else {
+            return;
+        };
+        if note.read(cx).note_focused(window, cx) {
+            window.focus(&self.focus);
+        }
+        note.update(cx, |w, cx| w.turn_note(window, cx));
+    }
+
     fn files_back(
         &mut self,
         c: &crate::state::coming::Coming,

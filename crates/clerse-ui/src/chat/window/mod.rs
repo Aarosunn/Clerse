@@ -140,6 +140,7 @@ pub enum WinEvent {
     NoteEdited(WinId),
     NoteMade(WinId),
     NoteBlurred(WinId),
+    TurnNote(WinId),
     ReplaceImage(WinId),
     DropFiles(WinId, Vec<std::path::PathBuf>),
     PermReplyBack(WinId),

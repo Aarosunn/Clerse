@@ -936,7 +936,7 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::{AskFile, DiffKind, DiffLine, PermissionCard};
     let draw = |cx: &mut gpui::TestAppContext, lines: Vec<String>, open| {
         let row = |(i, text)| DiffLine {
-            number: i as u32 + 1,
+            number: Some(i as u32 + 1),
             new_number: None,
             text,
             kind: DiffKind::Added,
@@ -1009,10 +1009,11 @@ fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
     let kinds = [K::Context, K::Removed, K::Added, K::Added];
     let row = |i: usize| {
         if i % 13 == 12 {
-            return diff_line(0, "\u{22ef} 12 unchanged lines", K::Gap);
+            return diff_line(None, "\u{22ef} 12 unchanged lines", K::Gap);
         }
         let text = &texts[i % texts.len()];
-        let mut line = diff_line(i as u32 + 1, text.clone(), kinds[i % 5 % 4]);
+        let number = (!i.is_multiple_of(3)).then_some(i as u32 + 1);
+        let mut line = diff_line(number, text.clone(), kinds[i % 5 % 4]);
         line.runs = vec![CodeRun::new(text.clone(), 0xffffff)];
         line
     };

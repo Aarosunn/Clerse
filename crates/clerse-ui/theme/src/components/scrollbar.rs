@@ -177,21 +177,23 @@ struct ListState {
     scroll: ScrollHandle,
     in_view: Option<usize>,
     offset: f32,
-    scrolled_at: Option<f64>,
+    goes_on: bool,
+    shown_at: Option<f64>,
     redraw: motion::Redraw,
 }
 
 impl ListState {
-    fn observe(&mut self, offset: f32, now_ms: f64) -> bool {
-        if (offset - self.offset).abs() > 0.5 {
+    fn observe(&mut self, offset: f32, over: f32, now_ms: f64) -> bool {
+        let before = std::mem::replace(&mut self.goes_on, over >= 1.);
+        if (offset - self.offset).abs() > 0.5 || self.goes_on && !before {
             self.offset = offset;
-            self.scrolled_at = Some(now_ms);
+            self.shown_at = Some(now_ms);
         }
-        self.scrolled_at.is_some_and(|t| now_ms - t < LIST_HOLD_MS)
+        self.shown_at.is_some_and(|t| now_ms - t < LIST_HOLD_MS)
     }
 
     fn left(&self, now_ms: f64) -> Duration {
-        let end = self.scrolled_at.map_or(0., |t| t + LIST_HOLD_MS);
+        let end = self.shown_at.map_or(0., |t| t + LIST_HOLD_MS);
         Duration::from_secs_f64((end - now_ms).max(0.) / 1000.)
     }
 }
@@ -222,7 +224,7 @@ impl RenderOnce for ScrollList {
                 let offset = -f32::from(handle.offset().y);
                 let over = f32::from(handle.max_offset().height);
                 let now = now_ms();
-                if !seen.update(cx, |s, _| s.observe(offset, now)) {
+                if !seen.update(cx, |s, _| s.observe(offset, over, now)) {
                     return;
                 }
                 let (left, redraw) = seen.read_with(cx, |s, _| (s.left(now), s.redraw.clone()));
@@ -299,9 +301,17 @@ mod tests {
         let (top, len) = list_thumb(200., 200., 200.).unwrap();
         assert!((len - 98.).abs() < 1e-3 && (top + len - 198.).abs() < 1e-3);
         let mut s = ListState::default();
-        assert!(!s.observe(0., 0.), "merely drawn");
-        assert!(s.observe(10., 100.) && s.observe(10., 999.));
-        assert!(!s.observe(10., 1001.));
+        assert!(!s.observe(0., 0., 0.), "merely drawn");
+        assert!(s.observe(10., 0., 100.) && s.observe(10., 0., 999.));
+        assert!(!s.observe(10., 0., 1001.));
+    }
+
+    #[test]
+    fn a_list_shows_its_thumb_once_when_it_begins_to_go_on() {
+        let mut s = ListState::default();
+        assert!(!s.observe(0., 0., 100.), "all of it shows");
+        assert!(s.observe(0., 40., 200.) && s.observe(0., 60., 1099.));
+        assert!(!s.observe(0., 80., 1100.));
     }
 
     #[test]

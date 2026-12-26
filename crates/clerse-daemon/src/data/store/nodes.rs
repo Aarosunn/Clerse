@@ -228,18 +228,6 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
-        let Some(head) = self.window_head(id)? else {
-            return Ok(None);
-        };
-        for id in self.window_line_ids(head)?.into_iter().rev() {
-            if (self.get_node(id)?).is_some_and(|n| n.role == Role::Assistant) {
-                return Ok(Some(id));
-            }
-        }
-        Ok(None)
-    }
-
     pub(crate) fn is_hidden(&self, id: NodeId) -> DbResult<bool> {
         is_hidden_db(&self.db(), id)
     }
@@ -254,12 +242,7 @@ impl Store {
     }
 
     pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {
-        Ok(self.db().execute(
-            "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
-             WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
-               AND deleted_at IS NOT NULL",
-            [id],
-        )? > 0)
+        restore_on(&self.db(), id)
     }
 
     pub(crate) fn fail_streaming_nodes(&self) -> DbResult<usize> {
@@ -423,6 +406,15 @@ pub(super) fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {
 
 const RUNNING: &str = "SELECT id, created_at FROM nodes
      WHERE project_id = ?1 AND status = 'streaming' ORDER BY created_at";
+
+pub(super) fn restore_on(db: &Connection, id: NodeId) -> DbResult<bool> {
+    Ok(db.execute(
+        "UPDATE nodes SET deleted_at = NULL, deleted_seq = NULL
+         WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
+           AND deleted_at IS NOT NULL",
+        [id],
+    )? > 0)
+}
 
 pub(super) fn is_hidden_db(db: &Connection, id: NodeId) -> DbResult<bool> {
     db.prepare_cached(

@@ -865,3 +865,11 @@ fn a_note_made_in_a_views_window_has_the_keys_from_the_click_on(cx: &mut TestApp
         assert_eq!(boxed(&wb, cx).1, "");
     }
 }
+
+#[gpui::test]
+fn ctrl_home_and_ctrl_end_go_to_the_ends_of_the_message(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_keystrokes("i");
+    draw(cx);
+    to_the_ends_of_the_text(cx, |cx| typed_now(&wb, cx));
+}

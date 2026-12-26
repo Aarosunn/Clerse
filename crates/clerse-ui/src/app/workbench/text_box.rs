@@ -67,10 +67,11 @@ impl Workbench {
             return self.drafts.entry(win).or_default().push_front(message);
         }
         let Message { text, files } = message;
+        let typed = self.typed(cx);
+        self.end_walk();
         self.input.update(cx, |i, cx| {
-            let typed = i.text().to_string();
             let all = Message::in_front(&text, &typed);
-            let after = typed.len() - i.caret();
+            let after = i.text().len() - i.caret();
             let at = caret.unwrap_or(all.len() - after.min(all.len()));
             i.fill_at(all, at);
             cx.notify();

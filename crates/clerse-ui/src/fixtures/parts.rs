@@ -155,7 +155,7 @@ pub(crate) fn folded(
     }
 }
 
-pub(crate) fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
+pub(crate) fn dl(number: Option<u32>, text: &str, kind: DiffKind) -> DiffLine {
     DiffLine {
         new_number: None,
         number,
@@ -384,9 +384,17 @@ pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow 
     }
 }
 
+pub(crate) fn ran(index: usize, ms: i64) -> RowTime {
+    let from = index as i64 * 60_000;
+    RowTime::Ran {
+        from,
+        to: from + ms,
+    }
+}
+
 pub(crate) fn tool_group() -> Item {
     let row = |verb: &str, target: &str, index| ToolRow {
-        time: Some("0.2s".into()),
+        time: Some(ran(index, 200)),
         index,
         ..tool_row(verb, target, None)
     };

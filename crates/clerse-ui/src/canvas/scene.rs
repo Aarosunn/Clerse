@@ -407,7 +407,7 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
-    pub number: u32,
+    pub number: Option<u32>,
     pub new_number: Option<u32>,
     pub text: String,
     pub kind: DiffKind,
@@ -595,12 +595,22 @@ impl ToolState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowTime {
+    Says(String),
+    Ran { from: i64, to: i64 },
+}
+
+pub(crate) fn tenths(ms: i64) -> String {
+    format!("{:.1}s", ms as f64 / 1000.)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolRow {
     pub verb: String,
     pub target: String,
     pub stat: Option<String>,
-    pub time: Option<String>,
+    pub time: Option<RowTime>,
     pub state: ToolState,
     pub index: usize,
     pub opens: bool,
@@ -614,8 +624,19 @@ impl ToolRow {
         self.background.is_some() || !self.state.busy()
     }
 
+    pub fn time_text(&self) -> Option<String> {
+        Some(match self.time.as_ref()? {
+            RowTime::Says(words) => words.clone(),
+            RowTime::Ran { from, to } if self.background.is_some() => {
+                crate::derive::run_time((to - from) / 1000)
+            }
+            RowTime::Ran { from, to } => tenths(to - from),
+        })
+    }
+
     pub fn note(&self) -> String {
-        let (stat, time) = (self.stat.as_deref(), self.time.as_deref());
+        let time = self.time_text();
+        let (stat, time) = (self.stat.as_deref(), time.as_deref());
         let said = match self.state {
             _ if self.verb == "$" || self.background.is_some() => {
                 return [stat, time]

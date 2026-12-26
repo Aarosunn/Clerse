@@ -244,9 +244,7 @@ impl Workbench {
                 let message = Message { text, files };
                 self.queue.hold_until(win, project, waits, message);
             }
-            if let Some(h) = self.history.get_mut(&self.history_key(self.composer_win)) {
-                h.reset();
-            }
+            self.end_walk();
             self.redraw_queue(cx);
             self.keep_now(cx);
             return;
@@ -261,15 +259,26 @@ impl Workbench {
             sent = l.model.prompt.text.is_empty() && l.model.returned.is_empty();
             l.send_all(calls);
         });
+        self.end_walk();
         if sent {
             self.sent_history(self.composer_win).push(text.trim());
             if let Some(win) = self.composer_win {
                 self.controls.sent(win);
             }
-        } else if let Some(h) = self.history.get_mut(&self.history_key(self.composer_win)) {
-            h.reset();
         }
         self.keep_now(cx);
+    }
+
+    pub(crate) fn typed(&self, cx: &gpui::App) -> String {
+        let shown = self.input.read(cx).text();
+        let history = self.history.get(&self.history_key(self.composer_win));
+        history.map_or_else(|| shown.to_string(), |h| h.typed(shown))
+    }
+
+    pub(crate) fn end_walk(&mut self) {
+        if let Some(h) = self.history.get_mut(&self.history_key(self.composer_win)) {
+            h.reset();
+        }
     }
 
     pub(crate) fn sent_history(&mut self, win: Option<WinId>) -> &mut SentHistory {

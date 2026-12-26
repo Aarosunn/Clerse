@@ -33,6 +33,15 @@ pub(super) fn first_attempt(db: &Connection, id: NodeId) -> DbResult<NodeId> {
     Ok(first.unwrap_or(id))
 }
 
+pub(super) fn stand_on(db: &Connection, id: NodeId) -> DbResult<()> {
+    replace_all(db, first_attempt(db, id)?)?;
+    db.execute(
+        "UPDATE nodes SET replaced = 0, updated_at = ?2 WHERE id = ?1",
+        params![id, now_ms()],
+    )?;
+    Ok(())
+}
+
 fn reply_on(db: &Connection, message: &Node, content: NodeContent) -> DbResult<Node> {
     let (role, runs) = (Role::Assistant, NodeStatus::Streaming);
     let (project, parent) = (message.project_id, Some(message.id));
@@ -168,12 +177,7 @@ impl Store {
         {
             let mut db = self.db();
             let tx = db.transaction()?;
-            let first = first_attempt(&tx, id)?;
-            replace_all(&tx, first)?;
-            tx.execute(
-                "UPDATE nodes SET replaced = 0, updated_at = ?2 WHERE id = ?1",
-                params![id, now_ms()],
-            )?;
+            stand_on(&tx, id)?;
             tx.commit()?;
         }
         let nodes = [self.get_node(before)?, self.get_node(id)?];

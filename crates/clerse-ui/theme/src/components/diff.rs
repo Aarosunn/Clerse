@@ -13,14 +13,14 @@ pub enum DiffKind {
 }
 
 pub struct DiffLine {
-    pub n: u32,
+    pub n: Option<u32>,
     pub new_n: Option<u32>,
     pub text: SharedString,
     pub kind: DiffKind,
     pub runs: Vec<CodeRun>,
 }
 
-pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffLine {
+pub fn diff_line(n: Option<u32>, text: impl Into<SharedString>, kind: DiffKind) -> DiffLine {
     DiffLine {
         n,
         new_n: None,
@@ -32,7 +32,7 @@ pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffL
 
 pub trait DiffLines: Lines {
     fn kind(&self, i: usize) -> DiffKind;
-    fn number(&self, i: usize) -> (u32, Option<u32>);
+    fn number(&self, i: usize) -> (Option<u32>, Option<u32>);
 }
 
 fn line_of<L: DiffLines>(lines: &L, i: usize) -> DiffLine {
@@ -65,7 +65,7 @@ impl DiffLines for Vec<DiffLine> {
     fn kind(&self, i: usize) -> DiffKind {
         self[i].kind
     }
-    fn number(&self, i: usize) -> (u32, Option<u32>) {
+    fn number(&self, i: usize) -> (Option<u32>, Option<u32>) {
         (self[i].n, self[i].new_n)
     }
 }
@@ -384,7 +384,7 @@ fn diff_half(l: Option<DiffLine>) -> Div {
                 .pr(u(DIFF_CODE_PAD))
                 .flex()
                 .justify_end()
-                .child(SharedString::from(l.n.to_string())),
+                .children(l.n.map(|n| SharedString::from(n.to_string()))),
         )
         .child(
             cell(CODE_TEXT)
@@ -427,7 +427,7 @@ impl<L: DiffLines> SplitDiff<L> {
     fn right(&self, i: usize) -> Option<DiffLine> {
         let mut line = line_of(&self.lines, self.pairs[i].1?);
         if line.kind == DiffKind::Context {
-            line.n = line.new_n.unwrap_or(line.n);
+            line.n = line.new_n.or(line.n);
         }
         Some(line)
     }
@@ -562,7 +562,7 @@ mod split_tests {
 
     #[test]
     fn an_unchanged_line_is_the_same_on_both_sides_but_for_its_number() {
-        let mut line = diff_line(4, "let a = 1;", DiffKind::Context);
+        let mut line = diff_line(Some(4), "let a = 1;", DiffKind::Context);
         line.new_n = Some(9);
         line.runs = vec![CodeRun::new("let", CODE_TEXT)];
         let mut diff = SplitDiff {
@@ -571,7 +571,7 @@ mod split_tests {
         };
         diff.prepare();
         let right = diff.right(0).unwrap();
-        assert_eq!((right.n, right.runs.len()), (9, 1));
+        assert_eq!((right.n, right.runs.len()), (Some(9), 1));
     }
 }
 

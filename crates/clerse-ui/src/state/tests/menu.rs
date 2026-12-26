@@ -29,6 +29,7 @@ fn menu_model() -> Model {
             Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
+                tz: Some("UTC".into()),
                 tz_offset_min: 0
             },
         ]
@@ -358,33 +359,57 @@ fn a_refused_collection_change_is_the_hub_toast_and_a_refused_delete_rolls_back(
     assert_eq!(toast(&m).as_deref(), Some("not connected"));
 }
 
+fn open_from_the_hub(m: &mut Model, project: ProjectId) {
+    m.view = View::Menu;
+    m.perform(Action::Open {
+        project,
+        node: None,
+    });
+}
+
+fn loads_empty(m: &mut Model, project_id: ProjectId) {
+    m.on_response(&Call::NodeList { project_id }, Ok(json!([])));
+    let layout = clerse_protocol::CanvasLayout::default();
+    m.on_response(&Call::CanvasGet { project_id }, Ok(json!(layout)));
+}
+
 #[test]
 fn an_empty_canvas_opened_from_the_hub_takes_the_first_letters() {
     for already_loaded in [false, true] {
         let mut m = menu_model();
-        let empty = |m: &mut Model| {
-            m.on_response(&Call::NodeList { project_id: 7 }, Ok(json!([])));
-            let layout = clerse_protocol::CanvasLayout::default();
-            m.on_response(&Call::CanvasGet { project_id: 7 }, Ok(json!(layout)));
-        };
-        m.projects.push(Project {
-            id: 7,
-            ..Default::default()
-        });
+        m.projects.push(project(7, "empty"));
         if already_loaded {
             m.open_project(7);
-            empty(&mut m);
+            loads_empty(&mut m, 7);
         }
-        m.view = View::Menu;
-        m.perform(Action::Open {
-            project: 7,
-            node: None,
-        });
+        open_from_the_hub(&mut m, 7);
         if !already_loaded {
             assert_eq!(m.mode, Mode::Normal);
-            empty(&mut m);
+            loads_empty(&mut m, 7);
         }
         assert_eq!((m.view, m.mode), (View::Canvas, Mode::Insert));
+    }
+}
+
+#[test]
+fn keys_pressed_before_an_empty_canvas_has_loaded_stay_in_force() {
+    for (keys, mode) in [
+        (&["i", "escape"][..], Mode::Normal),
+        (&["escape"], Mode::Normal),
+        (&["i"], Mode::Insert),
+    ] {
+        let mut m = menu_model();
+        m.projects
+            .extend([project(7, "empty"), project(8, "empty too")]);
+        open_from_the_hub(&mut m, 7);
+        press(&mut m, keys);
+        loads_empty(&mut m, 7);
+        assert_eq!((m.view, m.mode), (View::Canvas, mode), "{keys:?}");
+
+        press(&mut m, &["escape"]);
+        open_from_the_hub(&mut m, 8);
+        loads_empty(&mut m, 8);
+        assert_eq!(m.mode, Mode::Insert, "the next one, after {keys:?}");
     }
 }
 
@@ -731,9 +756,20 @@ fn a_refused_name_of_an_account_stays_in_its_field() {
 fn the_hub_loads_cost_report_with_local_tz_offset() {
     use clerse_protocol::{CostDay, CostReport};
     let mut m = Model::new("/");
+    m.view = View::Menu;
+    let zone = jiff::tz::TimeZone::get("Asia/Tokyo").unwrap();
+    m.tz = crate::hub::live::when::Tz(zone);
+    let calls = m.on_connected();
+    let of = (calls.iter().map(|c| serde_json::to_value(c).unwrap()))
+        .find(|c| c["method"] == "usage.cost");
+    let asked = json!({"days": 30, "tz": "Asia/Tokyo", "tz_offset_min": 540});
+    assert_eq!(of.unwrap()["params"], asked);
+
+    let mut m = Model::new("/");
     m.tz = crate::hub::live::when::Tz(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(-5)));
     let call = Call::UsageCost {
         days: 30,
+        tz: None,
         tz_offset_min: -300,
     };
     assert!(!m.on_connected().contains(&call));

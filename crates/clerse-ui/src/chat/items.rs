@@ -9,7 +9,7 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, ToolGroup, ToolRow, WinId};
+use crate::canvas::scene::{Dot, Item, RowTime, ToolGroup, ToolRow, WinId, tenths};
 use crate::derive::rows_shown;
 use crate::state::side_windows::SideKind;
 
@@ -310,31 +310,44 @@ fn tool_label(it: &Item) -> String {
     }
 }
 
-fn seconds(time: Option<&str>) -> Option<f32> {
-    time?.strip_suffix('s')?.parse().ok()
-}
-
-fn line_seconds(it: &Item) -> Option<f32> {
+fn rows_of(it: &Item) -> &[ToolRow] {
     match it {
-        Item::Tool(r) => seconds(r.time.as_deref()),
-        Item::ToolGroup(g) => group_seconds(g),
-        _ => None,
+        Item::Tool(r) => std::slice::from_ref(r),
+        Item::ToolGroup(g) => &g.rows,
+        _ => &[],
     }
 }
 
-fn group_seconds(g: &ToolGroup) -> Option<f32> {
-    let of = |r: &ToolRow| seconds(r.time.as_deref());
-    (g.rows.iter().filter_map(of)).reduce(|a, b| a + b)
+fn time_passed<'a>(rows: impl Iterator<Item = &'a ToolRow>) -> String {
+    let mut runs: Vec<(i64, i64)> = rows
+        .filter_map(|r| match r.time {
+            Some(RowTime::Ran { from, to }) => Some((from, to)),
+            _ => None,
+        })
+        .collect();
+    if runs.is_empty() {
+        return String::new();
+    }
+    runs.sort_unstable();
+    let (mut passed, mut counted_to) = (0, i64::MIN);
+    for (from, to) in runs {
+        passed += (to - from.max(counted_to)).max(0);
+        counted_to = counted_to.max(to);
+    }
+    if passed < 60_000 {
+        tenths(passed)
+    } else {
+        crate::derive::run_time(passed / 1000)
+    }
 }
 
 fn summary_end(g: &ToolGroup) -> (&str, String) {
     if let Some(r) = g.rows.iter().find(|r| r.state.busy()) {
         return ("", r.note());
     }
-    let time = group_seconds(g).map(|s| format!("{s:.1}s"));
     (
         g.stat.as_deref().unwrap_or_default(),
-        time.unwrap_or_default(),
+        time_passed(g.rows.iter()),
     )
 }
 
@@ -344,12 +357,7 @@ pub fn tail_of(tools: &[Item]) -> (String, ui::ToolMark) {
         Item::ToolGroup(g) => g.state,
         _ => crate::canvas::scene::ToolState::Done,
     };
-    let times: Vec<f32> = tools.iter().filter_map(line_seconds).collect();
-    let time = if times.is_empty() {
-        String::new()
-    } else {
-        format!("{:.1}s", times.iter().sum::<f32>())
-    };
+    let time = time_passed(tools.iter().flat_map(rows_of));
     let failed = tools
         .iter()
         .any(|t| state(t) == crate::canvas::scene::ToolState::Failed);
@@ -527,7 +535,7 @@ impl ui::DiffLines for AskRows {
     fn kind(&self, i: usize) -> ui::DiffKind {
         self.row(i).kind.into()
     }
-    fn number(&self, i: usize) -> (u32, Option<u32>) {
+    fn number(&self, i: usize) -> (Option<u32>, Option<u32>) {
         (self.row(i).number, self.row(i).new_number)
     }
 }
@@ -764,6 +772,7 @@ pub fn turn_time(t: &TurnTime, big: bool, hover: TurnHover) -> AnyElement {
 #[cfg(test)]
 mod turn_time_tests {
     use super::*;
+    use clerse_protocol::{ToolCall, ToolKind};
 
     #[test]
     fn the_time_fades_in_on_hover_and_out_after_it_and_is_gone_at_rest() {
@@ -776,11 +785,12 @@ mod turn_time_tests {
     #[test]
     fn minimised_lines_show_their_total_time_and_the_last_mark_or_a_cross() {
         use crate::canvas::scene::ToolState as T;
-        let row = |time: Option<&str>, state, index| ToolRow {
+        let ran = |from, to| Some(RowTime::Ran { from, to });
+        let row = |time, state, index| ToolRow {
             verb: "Read".into(),
             target: "a.rs".into(),
             stat: None,
-            time: time.map(Into::into),
+            time,
             state,
             index,
             opens: true,
@@ -790,7 +800,7 @@ mod turn_time_tests {
         };
         let one = |time, state| Item::Tool(row(time, state, 0));
         assert_eq!(
-            tail_of(&[one(Some("1.2s"), T::Done)]),
+            tail_of(&[one(ran(0, 1200), T::Done)]),
             ("1.2s".into(), ui::ToolMark::Done)
         );
         let group = Item::ToolGroup(ToolGroup {
@@ -798,12 +808,18 @@ mod turn_time_tests {
             rest: String::new(),
             stat: None,
             state: T::Done,
-            rows: vec![row(Some("0.9s"), T::Done, 0), row(Some("2.2s"), T::Done, 1)],
+            rows: vec![
+                row(ran(0, 900), T::Done, 0),
+                row(ran(900, 3100), T::Done, 1),
+            ],
             open: false,
             warn: None,
         });
         assert_eq!(
-            tail_of(&[group.clone(), one(Some("not run"), T::Done)]),
+            tail_of(&[
+                group.clone(),
+                one(Some(RowTime::Says("not run".into())), T::Done)
+            ]),
             ("3.1s".into(), ui::ToolMark::Done)
         );
         assert_eq!(
@@ -819,11 +835,13 @@ mod turn_time_tests {
     #[test]
     fn a_line_says_its_time_while_it_runs_and_its_counts_once_it_is_through() {
         use crate::canvas::scene::ToolState as T;
-        let row = |verb: &str, stat: &str, time: &str, state| ToolRow {
+        let says = |words: &str| RowTime::Says(words.into());
+        let ran = |from, to| RowTime::Ran { from, to };
+        let row = |verb: &str, stat: &str, time, state| ToolRow {
             verb: verb.into(),
             target: "a.rs".into(),
             stat: Some(stat.into()),
-            time: Some(time.into()),
+            time: Some(time),
             state,
             index: 0,
             opens: true,
@@ -832,23 +850,85 @@ mod turn_time_tests {
             wraps: false,
         };
         let edit = |time, state| row("Edit", "+2 \u{2212}1", time, state);
-        assert_eq!(edit("running 3s", T::Running).note(), "running 3s");
-        assert_eq!(edit("waiting", T::Waiting).note(), "waiting");
-        assert_eq!(edit("not run", T::Stopped).note(), "not run");
-        assert_eq!(edit("1.2s", T::Done).note(), "+2 \u{2212}1");
-        let command = row("$", "exit 1", "1.2s", T::Failed);
+        assert_eq!(edit(says("running 3s"), T::Running).note(), "running 3s");
+        assert_eq!(edit(says("waiting"), T::Waiting).note(), "waiting");
+        assert_eq!(edit(says("not run"), T::Stopped).note(), "not run");
+        assert_eq!(edit(ran(0, 1200), T::Done).note(), "+2 \u{2212}1");
+        let command = row("$", "exit 1", ran(0, 1200), T::Failed);
         assert_eq!(command.note(), "exit 1  1.2s");
         let mut group = ToolGroup {
             lead: "Edited 2 files".into(),
             rest: String::new(),
             stat: Some("+4 \u{2212}2".into()),
             state: T::Done,
-            rows: vec![edit("1.2s", T::Done), edit("0.5s", T::Done)],
+            rows: vec![edit(ran(0, 1200), T::Done), edit(ran(1200, 1700), T::Done)],
             open: false,
             warn: None,
         };
         assert_eq!(summary_end(&group), ("+4 \u{2212}2", "1.7s".into()));
-        group.rows[1] = edit("running 3s", T::Running);
+        group.rows[1] = edit(says("running 3s"), T::Running);
         assert_eq!(summary_end(&group), ("", "running 3s".into()));
+    }
+
+    fn items_of(tools: &[(ToolKind, i64, Option<i64>)]) -> Vec<Item> {
+        let call = |(i, (kind, from, to)): (usize, &(ToolKind, i64, Option<i64>))| ToolCall {
+            id: format!("t{i}"),
+            kind: *kind,
+            result: Some("ok".into()),
+            started_at: Some(*from),
+            finished_at: *to,
+            ..Default::default()
+        };
+        let mut m = crate::state::tests::model();
+        m.nodes[1].content.tools = tools.iter().enumerate().map(call).collect();
+        let scene = crate::derive::derive(&m, &Default::default(), 0).scene;
+        let threads = scene.windows.iter().filter_map(|w| match &w.body {
+            crate::canvas::scene::Body::Thread { items, .. } => Some(items.iter()),
+            _ => None,
+        });
+        (threads.flatten())
+            .filter(|it| matches!(it, Item::Tool(_) | Item::ToolGroup(_)))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn tools_that_ran_side_by_side_show_the_time_that_passed() {
+        use ToolKind::{Command, Read};
+        for (case, tools, passed) in [
+            (
+                "side by side",
+                &[(0, Some(2000)), (500, Some(1500)), (1000, Some(3000))][..],
+                "3.0s",
+            ),
+            (
+                "the later one first",
+                &[(1000, Some(3000)), (0, Some(2000))],
+                "3.0s",
+            ),
+            (
+                "one after another",
+                &[(0, Some(1000)), (5000, Some(7000))],
+                "3.0s",
+            ),
+            ("no end", &[(0, Some(1000)), (500, None)], "1.0s"),
+            ("no end at all", &[(0, None), (500, None)], ""),
+            (
+                "over an hour",
+                &[(0, Some(3_900_000)), (500, Some(1500))],
+                "1h 5m",
+            ),
+        ] {
+            let tools: Vec<_> = tools.iter().map(|(from, to)| (Read, *from, *to)).collect();
+            let items = items_of(&tools);
+            let [Item::ToolGroup(g)] = &items[..] else {
+                panic!("{items:?}");
+            };
+            assert_eq!(summary_end(g).1, passed, "{case}");
+            assert_eq!(tail_of(&items).0, passed, "{case}, minimised");
+        }
+        let items = items_of(&[(Command, 0, Some(2000)), (Read, 1000, Some(3000))]);
+        assert_eq!(items.len(), 2);
+        assert_eq!(tail_of(&items).0, "3.0s", "two lines");
     }
 }

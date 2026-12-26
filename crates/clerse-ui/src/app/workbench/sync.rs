@@ -454,11 +454,12 @@ impl Workbench {
         if let Source::Live(l) = &self.source {
             (self.side_rows).retain(|k, _| l.ui.sides.get(*k).is_some());
         }
+        let in_box = self.history_key(self.composer_win);
         if let Source::Live(l) = &self.source
             && (l.model.layout.is_some() || !l.model.nodes.is_empty())
         {
             let keep = |id| ids.contains(&id) || l.model.index_of(id as NodeId).is_some();
-            self.history.retain(|&id, _| keep(id));
+            self.history.retain(|&id, _| id == in_box || keep(id));
             self.queue_slide.retain(|&id, _| keep(id));
             self.controls.retain(keep);
         }
