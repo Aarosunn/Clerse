@@ -5,7 +5,7 @@ use super::nodes::restore_on;
 use super::plans::plan_at;
 use super::views::calls_shown;
 use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on, to_json};
-use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall};
+use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall, ViewId};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::{BTreeSet, HashMap};
 
@@ -97,12 +97,10 @@ fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) 
 
 const GATHER_FIGURES: &str = "INSERT INTO figures SELECT id FROM views
     WHERE item_json ->> '$.kind' = 'figure'
-      AND (node_id IN purge OR item_json ->> '$.node_id' IN purge
-           OR id IN (SELECT view_id FROM asides WHERE node_id IN purge))";
+      AND coalesce(item_json ->> '$.node_id', node_id, linked_id) IN purge";
 
-const FORGET_FIGURES: &str = "
-    UPDATE views SET item_json = json_remove(item_json, '$.versions') WHERE id IN figures;
-    UPDATE asides SET told = NULL WHERE view_id IN figures;";
+const FORGET_VERSIONS: &str =
+    "UPDATE views SET item_json = json_remove(item_json, '$.versions') WHERE id IN figures";
 
 const DELETE_EVENTS: &str = "DELETE FROM events
     WHERE node_id IN purge
@@ -303,7 +301,7 @@ fn erase_asides(tx: &Connection) -> DbResult<Vec<AsideId>> {
             })
         })?;
         tx.execute(
-            "UPDATE asides SET question = '', told = NULL, content_json = ?2, claude_session_id = NULL
+            "UPDATE asides SET question = '', content_json = ?2, claude_session_id = NULL
              WHERE id = ?1",
             params![id, to_json(&without_words(&content))],
         )?;
@@ -328,6 +326,8 @@ fn empty_log(db: &Connection) -> DbResult<()> {
 
 impl Store {
     pub(crate) fn erase_chat(&self, head: NodeId) -> DbResult<bool> {
+        let mut view_changes = self.view_changes();
+        let mut wiped = self.wiped_asides();
         let mut db = self.db();
         self.save_late(&db);
         let mut tx = db.transaction()?;
@@ -337,7 +337,8 @@ impl Store {
         gather(&tx, "id = ?1", head)?;
         tx.execute(GATHER_FIGURES, [])?;
         tx.execute(DELETE_EVENTS, [])?;
-        tx.execute_batch(FORGET_FIGURES)?;
+        tx.execute(FORGET_VERSIONS, [])?;
+        let figures: Vec<ViewId> = ids(&tx, "SELECT id FROM figures")?;
         tx.execute(DELETE_ATTACHMENTS, [])?;
         tx.execute(DELETE_DELETED_CARDS, [])?;
         keep_plans_of_cards(&mut tx)?;
@@ -364,6 +365,10 @@ impl Store {
         tx.execute(MARK_ERASED, [head])?;
         tx.commit()?;
         self.forget_unsaved(&nodes, &asides);
+        for id in figures {
+            *view_changes.entry(id).or_default() += 1;
+        }
+        wiped.extend(asides);
         empty_log(&db)?;
         Ok(true)
     }
@@ -427,7 +432,7 @@ mod erase_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::super::{AskedFigure, now_ms};
+    use super::super::now_ms;
     use super::*;
     use clerse_protocol::{NodeContent, NodeStatus, Role, ViewItem, ViewState};
 
@@ -522,9 +527,7 @@ mod tests {
                 .id
         };
         let ask = |view_id| {
-            let told = String::new();
-            let figure = AskedFigure { view_id, told };
-            s.insert_aside_as(None, p, None, None, "q", Some(&figure))
+            s.insert_aside_as(None, p, None, None, "q", Some(view_id))
                 .unwrap()
         };
         let (gone, stays) = (card(), card());

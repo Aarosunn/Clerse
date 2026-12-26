@@ -1232,6 +1232,20 @@ fn a_linked_view_counts_until_the_chat_has_it_as_it_is() {
 }
 
 #[test]
+fn a_linked_figure_counts_once_its_text_is_no_more_what_the_reply_says() {
+    let mut m = model();
+    m.nodes[1].content.text = "Here:\n```ui\nabcdefgh\n```".into();
+    let figure = item_of_kind(ViewKind::Figure, Some("abcdefgh"), None);
+    let mut v = view(5, ViewState::Open, figure);
+    (v.linked_id, v.item.node_id) = (Some(1), Some(2));
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    assert_eq!(meter(&m, 1, 2), 0, "the reply holds it");
+    v.item.text = Some("abcdefghi".into());
+    m.apply(Event::ViewUpdated { view: v });
+    assert_eq!(meter(&m, 1, 2), 15);
+}
+
+#[test]
 fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     let mut m = model();
     let edit = |id: &str, old: &str, new: &str| ToolCall {
