@@ -120,6 +120,8 @@ pub const METER_STEP: f32 = 5.2;
 pub const METER_TRACK: u32 = 0x45403D;
 pub const METER_BASE: u32 = 0x8D8A85;
 pub const METER_BASE_MIN: f32 = 2.;
+pub const METER_MARK: f32 = 1.5;
+pub const METER_MARK_OVER: f32 = 2.;
 pub const TAG_FILL: u32 = 0x3B3634;
 pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;
 pub const MODE_REQUEST: u32 = 0xD7754F;
@@ -220,8 +222,6 @@ pub const ATTEMPTS_ROOM: f32 = 118.0;
 pub const RMARK_ON: u32 = 0xC9A27E;
 pub const RMARK_ON_FILL: u32 = 0x2A2624;
 pub const RMARK_HOVER: u32 = 0x35302E;
-pub const ATTACH_SIZE: f32 = 26.0;
-pub const ATTACH_GAP: f32 = 4.0;
 
 pub const TYPE_CRUMB: f32 = 15.0;
 pub const TYPE_WINDOW_TITLE: f32 = 18.5;

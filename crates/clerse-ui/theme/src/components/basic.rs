@@ -3,7 +3,7 @@ use crate::icons::{Icon, icon};
 use crate::motion;
 use gpui::{
     App, Bounds, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, canvas, div, fill, point, px, relative, size,
+    SharedString, Styled, Window, canvas, div, fill, point, relative, size,
 };
 
 pub trait KeepsPress: InteractiveElement + Sized {
@@ -231,6 +231,7 @@ pub fn slider(fraction: f32, width: f32) -> Div {
 pub struct ContextMeter {
     pub share: Option<f32>,
     pub inherited: Option<f32>,
+    pub limit: Option<f32>,
     pub warn: bool,
     pub label: SharedString,
     pub open: bool,
@@ -256,27 +257,38 @@ impl RenderOnce for ContextMeter {
         let to = share.unwrap_or(0.);
         let now = motion::glide("context-meter", to, motion::CONTEXT_METER, window, cx);
         let base = self.inherited.map(|s| s.clamp(0., 1.));
-        let lit = if self.warn { WARN_AMBER } else { TEXT };
+        let limit = self.limit;
         let (number, hovered) = (self.number_ink(false), self.number_ink(true));
         let bars = canvas(
             |_, _, _| {},
             move |b, _, window, _| {
                 let k = b.size.height / METER_H;
                 let dot = f32::from(k) * window.scale_factor();
-                let mut bar = |x: f32, w: f32, c: u32| {
-                    let at = b.origin + point(k * x, px(0.));
-                    window.paint_quad(fill(Bounds::new(at, size(k * w, b.size.height)), color(c)));
+                let mut stripe = |x: f32, w: f32, over: f32, c: u32| {
+                    let at = b.origin + point(k * x, -k * over);
+                    let h = b.size.height + k * (2. * over);
+                    window.paint_quad(fill(Bounds::new(at, size(k * w, h)), color(c)));
                 };
-                let wide = (METER_BAR * dot).round().max(1.) / dot;
+                let mut bar = |x: f32, w: f32, c: u32| stripe(x, w, 0., c);
+                let whole = |v: f32| (v * dot).round() / dot;
+                let wide = whole(METER_BAR).max(1. / dot);
+                let filled = share.map(|_| (now * METER_W).max(wide));
                 for i in 0..(METER_W / METER_STEP).ceil() as usize {
-                    let x = (i as f32 * METER_STEP * dot).round() / dot;
-                    bar(x, wide.min(METER_W - x), METER_TRACK);
+                    let x = whole(i as f32 * METER_STEP);
+                    if filled.is_none_or(|filled| x + wide > filled) {
+                        bar(x, wide.min(METER_W - x), METER_TRACK);
+                    }
                 }
-                if share.is_some() {
-                    bar(0., (now * METER_W).max(METER_BAR), lit);
+                if let Some(filled) = filled {
+                    bar(0., filled, TEXT);
                 }
                 if let Some(base) = base {
                     bar(0., (base * METER_W).max(METER_BASE_MIN), METER_BASE);
+                }
+                if let Some(limit) = limit {
+                    let w = whole(METER_MARK).max(1. / dot);
+                    let x = whole(limit * (METER_W - w));
+                    stripe(x, w, METER_MARK_OVER, TEXT_SECONDARY);
                 }
             },
         )

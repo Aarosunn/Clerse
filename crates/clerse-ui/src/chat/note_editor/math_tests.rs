@@ -459,6 +459,33 @@ fn a_click_at_the_start_of_a_wrapped_row_puts_the_caret_there(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn down_reaches_every_wrapped_row_and_then_the_end(cx: &mut TestAppContext) {
+    let (e, _, cx) = chat(cx);
+    cx.simulate_resize(size(px(300.), px(400.)));
+    let words = "several words that take more than one row of this narrow box and ";
+    let text = format!("\\(x^2\\) {}", words.repeat(3));
+    for select in [false, true] {
+        at(&e, &text, 0, cx);
+        e.update_in(cx, |e, w, cx| {
+            let field = e.math.as_ref().unwrap();
+            let (corner, rows) = (field.origin, field.drawn().unwrap().page.lines.len());
+            assert!(rows >= 5, "{rows}");
+            for row in 1..=rows {
+                match select {
+                    true => e.select_down(&SelectDown, w, cx),
+                    false => e.down(&Down, w, cx),
+                }
+                let caret = e.math.as_ref().unwrap().caret_bounds().unwrap().origin - corner;
+                assert_eq!(caret.y, px(21. * row.min(rows - 1) as f32), "{row}");
+                assert_eq!(caret.x > px(0.), row == rows);
+            }
+            let from = if select { 0 } else { text.len() };
+            assert_eq!(e.selection(), from..text.len());
+        });
+    }
+}
+
+#[gpui::test]
 fn a_formula_starts_after_words_were_composed_over_longer_ones(cx: &mut TestAppContext) {
     let (e, _, cx) = chat(cx);
     typed(&e, "hello world", cx);

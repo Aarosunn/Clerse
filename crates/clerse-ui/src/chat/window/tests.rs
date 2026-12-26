@@ -4,13 +4,14 @@ use crate::chat::pane::WindowKind;
 #[test]
 fn messages_keep_a_centred_reading_column_and_full_screen_gives_it_80_percent() {
     let c = reading_column(1000., false);
-    assert_eq!((c.left, c.column, c.right), (160., 680., 160.), "centred");
+    assert_eq!((c.side, c.column), (160., 680.), "centred");
     let n = reading_column(480., false);
-    assert_eq!((n.left, n.right), (30., ICON_LANE));
-    assert_eq!(n.column, 480. - 30. - ICON_LANE);
-    for w in [1000., 2000., 4000.] {
+    assert_eq!((n.side, n.column), (30., 420.), "30 on both sides");
+    let new = reading_column(860., false);
+    assert_eq!((new.side, new.column), (90., 680.), "a new chat");
+    for w in [480., 1000., 2000., 4000.] {
         let e = reading_column(w, true);
-        assert_eq!((e.left, e.column, e.right), (w * 0.1, w * 0.8, w * 0.1));
+        assert_eq!((e.side, e.column), (w * 0.1, w * 0.8));
         assert_eq!(full_composer_width(w), w * 0.8 + 32.);
     }
     assert_eq!(full_composer_width(300.), 268.);
@@ -304,7 +305,15 @@ struct ItemAt(Item, f32);
 
 impl gpui::Render for ItemAt {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        let row = crate::chat::items::tool_view(&self.0, 13., "row", None, false, false);
+        let row = crate::chat::items::tool_view(
+            &self.0,
+            13.,
+            "row",
+            None,
+            false,
+            false,
+            None::<fn(usize) -> Vec<gpui::AnyElement>>,
+        );
         div().w(px(self.1)).flex().flex_col().child(row)
     }
 }
@@ -465,7 +474,6 @@ fn a_new_permission_card_refollows() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            closed: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -510,7 +518,6 @@ fn text_after_a_tool_does_not_refollow() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            closed: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -613,7 +620,6 @@ fn a_clear_holds_the_old_thread_until_its_fade_has_played() {
         let v = WinView {
             win: &w,
             anchored: vec![],
-            closed: vec![],
             expanded: None,
             tile: false,
             staged: false,
@@ -678,7 +684,6 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
         let v = WinView {
             win: &cleared,
             anchored: vec![],
-            closed: vec![],
             expanded: None,
             tile: false,
             staged: false,

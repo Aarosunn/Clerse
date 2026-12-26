@@ -52,6 +52,10 @@ fn a_bracket_that_is_a_whole_power_stays_a_formula() {
         ("y^2 = x_{total}", "\\(y^2 = x_{total}\\)"),
         ("y^2 = E_{kin} + 1", "\\(y^2 = E_{kin} + 1\\)"),
         ("y^2 = E_(kin) + 1", "\\(y^2 = E_{kin} + 1\\)"),
+        (
+            "y^2 = e^(-E_{ground state}/k) + 1",
+            "\\(y^2 = e^{-\\frac{E_{ground state}}{k}} + 1\\)",
+        ),
         ("e^{number of items} + 1", "\\(e^{number of items} + 1\\)"),
         ("e^(number of items) + 1", "e^(number of items) + 1"),
         ("e^(is the start) + 1", "e^(is the start) + 1"),
@@ -140,6 +144,16 @@ fn a_pasted_formula_stays_one_piece_beside_words() {
         pasted("x^2 = (a^3, ", "\\(y^2\\)", " and more)"),
         "\\(x^2\\) = (\\(a^3\\), \\(y^2\\) and more)"
     );
+    for (before, formula, more) in [
+        ("(2 + ", "\\(y^2\\)", " and more)"),
+        ("(s", "\\(\\frac{1}{2}\\)", " some words "),
+        ("5/", "\\(y\\)", "number of "),
+    ] {
+        let alone = pasted(before, formula, more);
+        assert_eq!(alone, format!("{before}{formula}{more}"));
+        let behind = pasted(&format!("x^2 = {before}"), formula, more);
+        assert_eq!(behind, format!("\\(x^2\\) = {alone}"));
+    }
     let mut editor = typed("a^2 + ");
     editor.paste("\\(\\frac{1}{2}\\)");
     editor.type_text(" is, x^2 = (1/2 of the area)");
@@ -147,6 +161,40 @@ fn a_pasted_formula_stays_one_piece_beside_words() {
         editor.text(),
         "\\(a^2 + \\frac{1}{2}\\) is, \\(x^2\\) = (1/2 of the area)"
     );
+}
+
+#[test]
+fn words_in_a_bracket_are_found_whatever_stands_below() {
+    for (below, saved) in [
+        ("\nf \\(g(x)\\)", "\nf \\(g(x)\\)"),
+        ("\nso \\(\\frac{1}{2}\\)", "\nso \\(\\frac{1}{2}\\)"),
+        ("\n\\(a b (c)\\)", "\n\\(a b (c)\\)"),
+    ] {
+        for inner in ["(number of items)", "5/number of items", "sqrt(the area)"] {
+            let mut editor = Editor::load(below);
+            editor.place(Cursor::top(0), false);
+            editor.type_text(&format!("x^2 = {inner}"));
+            assert_eq!(editor.text(), format!("\\(x^2\\) = {inner}{saved}"));
+        }
+    }
+}
+
+#[test]
+fn a_formula_typed_with_marks_in_a_bracket_takes_no_sign_in() {
+    for inner in [
+        "(\\(x\\)y plane is it)",
+        "(\\(y\\)s are the",
+        "(\\(y^2\\)2 words ",
+        "(2 + \\(y^2\\) and more)",
+        "(s\\(y^2\\) and more)",
+    ] {
+        let alone = typed(inner).text();
+        assert_eq!(
+            typed(&format!("x^2 = {inner}")).text(),
+            format!("\\(x^2\\) = {alone}")
+        );
+        assert_eq!(alone, inner);
+    }
 }
 
 #[test]

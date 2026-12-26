@@ -120,7 +120,7 @@ M57	Composer mode letter N / I / R.
 M58	+ menu: Upload a file, Add an image, New note, btw.
 M59	Attachment chips with remove; pasted images attach.
 M60	Files dropped on a chat show an overlay and attach.
-M61	Context popup: meter button, warns at 75% "auto-compact soon", reserve 33k, rows biggest first and expandable, hover lights segment and row, Esc or outside closes.
+M61	Context popup: meter button, a mark in the bar and "Shortens at 97%" under it, the used share amber from 75% of that limit, reserve 33k, rows biggest first and expandable, hover lights segment and row, Esc or outside closes.
 M62	Model picker (ctrl+m; 4 models, 5 efforts, two columns, j k h l Enter Esc).
 M63	After a model change show "Next message re-reads the chat (cache reset)" until the next send.
 M64	/ list: prefix then substring, matched letters lit, arrows, Enter, Tab, Esc; native clear, model, effort, context, usage plus pass-through commands.

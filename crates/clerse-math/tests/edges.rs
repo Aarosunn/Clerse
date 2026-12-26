@@ -139,10 +139,24 @@ fn a_dollar_in_an_empty_power_makes_it_text_again() {
 
 #[test]
 fn a_name_with_numbers_in_it_is_a_name() {
-    for name in ["t_1_start", "p_2_name", "a_1()", "c_12_chats()", "x_1_2"] {
+    for name in ["t_1_start", "p_2_name", "a_1()", "c_12_chats() {", "x_1_2"] {
         assert_eq!(typed(name).text(), name);
         let sentence = format!("so {name} is");
         assert_eq!(typed(&sentence).text(), sentence);
     }
     assert_eq!(typed("f_1(x)").text(), "\\(f_1(x)\\)");
+}
+
+#[test]
+fn an_equals_sign_makes_unequal_only_right_behind_the_sign() {
+    for (lefts, saved) in [
+        (0, "\\(x^2\\neq\\)"),
+        (1, "\\(x^{2=!}\\)"),
+        (2, "\\(x^{=2!}\\)"),
+    ] {
+        let mut editor = typed("x^2!");
+        (0..lefts).for_each(|_| editor.go(Go::Left, false));
+        editor.type_char('=');
+        assert_eq!(editor.text(), saved);
+    }
 }

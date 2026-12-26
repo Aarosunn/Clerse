@@ -350,8 +350,7 @@ impl Editor {
             return true;
         }
         let cell = self.now.cursor.top_index();
-        let line = self.now.doc.line_of(cell);
-        let depth = self.now.doc.cells[line.start..cell]
+        let depth = self.now.doc.cells[..cell]
             .iter()
             .fold(0, |depth, c| match c.text_char() {
                 Some('(' | '[') => depth + 1,

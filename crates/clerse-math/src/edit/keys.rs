@@ -25,13 +25,7 @@ impl Editor {
             self.settle();
         }
         self.anchor = None;
-        if std::mem::take(&mut self.after_marks) {
-            self.pieces = None;
-            self.insert_text(c, Hold::Chosen);
-            self.settle();
-        } else {
-            self.press(Piece::Key(c));
-        }
+        self.press(Piece::Key(c));
         if self.is_too_much(&before) {
             self.now = before;
             self.rest();

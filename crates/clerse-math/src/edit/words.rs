@@ -45,22 +45,19 @@ impl Editor {
             Some(Node::Fence(fence)) => Some(fence.open),
             _ => None,
         };
-        let script = path.iter().position(|step| step.slot.is_script());
-        let whole = script
-            .map(|script| script + 1)
-            .filter(|&level| path.get(level).is_some_and(|step| step.node == 0))
-            .and_then(|level| Some((level, fence_at(level)?)));
+        let whole_script = |level: usize| {
+            let is_first = path[level].node == 0 && path[level - 1].slot.is_script();
+            fence_at(level).filter(|_| is_first)
+        };
         let has_words = |level: &usize| {
             let Some(row) = self.now.doc.row(&path[..=*level]) else {
                 return false;
             };
-            let finds = match whole {
-                Some((from, open)) if from <= *level && open == '{' => return false,
-                Some((from, _)) if from <= *level => rules::has_phrase,
-                _ if path[*level].slot.is_script() => return false,
-                _ => rules::has_words,
-            };
-            finds(row)
+            let wholes: Vec<char> = (1..=*level).filter_map(whole_script).collect();
+            match wholes[..] {
+                [] => !path[*level].slot.is_script() && rules::has_words(row),
+                _ => !wholes.contains(&'{') && rules::has_phrase(row),
+            }
         };
         let words = (0..path.len()).rev().find(has_words)?;
         Some(Self::first_bracket(&path[..=words]).unwrap_or(words))

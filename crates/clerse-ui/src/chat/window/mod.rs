@@ -6,7 +6,7 @@ use std::{
 
 use clerse_theme::{
     Icon,
-    components::{self as ui, AttachKind, ComposerHit, DotState, FullComposer, Pill, TabLead},
+    components::{self as ui, ComposerHit, DotState, FullComposer, Pill, TabLead},
     tokens::*,
 };
 use gpui::{
@@ -17,7 +17,7 @@ use gpui::{
 use crate::app::ui_state::ComposerView;
 use crate::canvas::paint::{ZoomScope, scale_of};
 use crate::canvas::scene::{Body, Composer, Item, TabStatus, Want, Win, WinId, WinKind};
-use crate::canvas::select::{OptionRole, WinView, option_role};
+use crate::canvas::select::{LineStart, OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
 use crate::chat::live::TurnTime;
@@ -27,8 +27,7 @@ use crate::markdown::text_len;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Anchor {
-    Msg(WinId, usize),
-    Icon(WinId, usize, usize),
+    Line(WinId, WinId),
     Body(WinId),
 }
 
@@ -37,16 +36,14 @@ pub type Anchors = Rc<RefCell<HashMap<Anchor, Bounds<Pixels>>>>;
 const READ_MAX: f32 = 680.;
 const READ_PAD: f32 = 30.;
 const FULL_SIDE: f32 = 0.1;
-const ICON_LANE: f32 = 59.;
 
 const TAIL_MARK: f32 = 30.;
 const TAIL_MARK_BELOW: f32 = 26.;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ReadingColumn {
-    left: f32,
+    side: f32,
     column: f32,
-    right: f32,
 }
 
 fn reading_column(w: f32, full: bool) -> ReadingColumn {
@@ -55,12 +52,10 @@ fn reading_column(w: f32, full: bool) -> ReadingColumn {
     } else {
         (w - READ_MAX) / 2.
     };
-    let left = side.max(READ_PAD);
-    let column = (w - left - left.max(ICON_LANE)).max(40.);
+    let side = side.max(READ_PAD);
     ReadingColumn {
-        left,
-        column,
-        right: (w - left - column).max(READ_PAD),
+        side,
+        column: (w - 2. * side).max(40.),
     }
 }
 
@@ -150,7 +145,6 @@ pub enum WinEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowHit {
     Press,
-    Attachment(usize),
     Answer(usize),
     Copy,
     Edit,
@@ -216,8 +210,7 @@ pub struct ThreadWindow {
     copied: Option<RowId>,
     copied_seq: u64,
     me: Option<gpui::WeakEntity<ThreadWindow>>,
-    pub anchored: Vec<usize>,
-    pub closed: Vec<WinId>,
+    pub anchored: Vec<LineStart>,
     pub expanded: Option<crate::canvas::scene::Rect>,
     pub carried: bool,
     pub tile: bool,
@@ -298,12 +291,12 @@ impl ThreadWindow {
     pub fn apply(&mut self, v: WinView, selected: bool, cursor: Option<usize>) -> bool {
         let mut changed = false;
         changed |= self.show_win(v.win);
-        if self.anchored != v.anchored {
-            self.anchored = v.anchored;
-            changed = true;
-        }
-        if self.closed != v.closed {
-            self.closed = v.closed;
+        let anchored = match &mut self.hold {
+            Some(h) => &mut h.anchored,
+            None => &mut self.anchored,
+        };
+        if *anchored != v.anchored {
+            *anchored = v.anchored;
             changed = true;
         }
         if self.expanded != v.expanded {
@@ -439,7 +432,6 @@ impl ThreadWindow {
             copied_seq: 0,
             me: None,
             anchored: vec![],
-            closed: vec![],
             pictures: None,
             expanded: None,
             carried: false,
@@ -510,6 +502,12 @@ impl ThreadWindow {
             idle: Default::default(),
             now: 0.,
         }
+    }
+
+    fn line_probes(&self, i: usize, call: Option<usize>) -> impl Iterator<Item = AnyElement> {
+        (self.anchored.iter())
+            .filter(move |l| (l.item, l.call) == (i, call))
+            .map(|l| probe(&self.anchors, Anchor::Line(self.win.id, l.to)).into_any_element())
     }
 
     fn drawn_probe(&self, i: usize) -> impl IntoElement + use<> {
@@ -802,14 +800,6 @@ fn pill(s: &TabStatus) -> Option<Pill> {
         | TabStatus::Running
         | TabStatus::Writing
         | TabStatus::Compacting => Some(Pill::Live),
-    }
-}
-
-fn attach_kind(k: WinKind) -> AttachKind {
-    match k {
-        WinKind::Diff => AttachKind::Diff,
-        WinKind::Terminal => AttachKind::Terminal,
-        _ => AttachKind::File,
     }
 }
 

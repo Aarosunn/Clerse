@@ -4,6 +4,7 @@ use crate::doc::{Cell, Doc, Hold};
 use crate::node::Slot;
 
 const ROOT: &str = "sqrt";
+const WALL: char = '\u{fffc}';
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Piece {
@@ -20,8 +21,10 @@ pub(super) struct TypedSince {
 
 impl Editor {
     pub(super) fn press(&mut self, piece: Piece) {
+        let is_after_marks = std::mem::take(&mut self.after_marks);
         let before = self.pieces.is_none().then(|| self.now.clone());
         match &piece {
+            Piece::Key(c) if is_after_marks => self.insert_text(*c, Hold::Chosen),
             Piece::Key(c) => self.key(*c),
             Piece::Paste(text) => self.put_text(text),
             Piece::Right => self.leave(),
@@ -110,7 +113,9 @@ fn opened_at(before: &State, list: &[Piece], level: usize, now: &State) -> Optio
         }
     }
     let (mut at, path) = opens.filter(|_| is_same(&editor.now, now))?;
-    if before.doc.row(&path).is_some() {
+    let cursor = &before.cursor;
+    let end = cursor.top_index() + usize::from(!cursor.path.is_empty());
+    if path[0].node < end && before.doc.row(&path).is_some() {
         return None;
     }
     if path[level].slot == Slot::Root {
@@ -131,13 +136,21 @@ fn opened_at(before: &State, list: &[Piece], level: usize, now: &State) -> Optio
 fn joined(start: &State, State { doc, cursor }: State) -> State {
     let mut out = Editor::with_pressed(start, &[]);
     let at = start.cursor.at;
-    out.now.doc.put_in(at, doc);
+    let formula = doc.cells.iter().position(|c| c.math.is_some());
+    let words = formula.unwrap_or(doc.cells.len());
+    let mut rest = doc;
+    out.now.doc.cells.splice(at..at, rest.cells.drain(..words));
+    out.now.cursor.at = at + words;
+    out.insert_text(WALL, Hold::Free);
+    out.regrow_at(at);
+    let end = out.now.cursor.at - 1;
+    out.now.doc.cells.remove(end);
+    out.now.doc.put_in(end, rest);
     out.now.cursor = cursor;
     match out.now.cursor.path.first_mut() {
-        Some(step) => step.node += at,
-        None => out.now.cursor.at += at,
+        Some(step) => step.node = step.node + end - words,
+        None => out.now.cursor.at = out.now.cursor.at + end - words,
     }
-    out.regrow_at(at);
     out.now
 }
 

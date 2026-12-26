@@ -73,8 +73,36 @@ mod tests {
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
 
+    const IN_A_CHILD: &str = "CLERSE_TEST_WITHOUT_USER_SETTINGS";
+
+    fn passes_without_the_users_settings(test: &str) {
+        let (_crate, test) = test.split_once("::").unwrap();
+        let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", test]).env_clear();
+        let kept = ["PATH", "TMPDIR"].into_iter();
+        again.envs(kept.filter_map(|name| Some((name, std::env::var_os(name)?))));
+        again.envs(["GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM", IN_A_CHILD].map(|k| (k, "1")));
+        let output = again.output().unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        let passed = output.status.success() && said.contains("1 passed");
+        assert!(passed, "{said}");
+    }
+
+    macro_rules! without_the_users_settings {
+        ($(#[tokio::test] async fn $name:ident() $test:block)*) => {$(
+            #[tokio::test]
+            async fn $name() {
+                if std::env::var_os(IN_A_CHILD).is_none() {
+                    let name = concat!(module_path!(), "::", stringify!($name));
+                    return passes_without_the_users_settings(name);
+                }
+                $test
+            }
+        )*};
+    }
+
     struct Repo {
-        dir: TempDir,
+        _dir: TempDir,
         root: PathBuf,
         mark: PathBuf,
     }
@@ -83,7 +111,11 @@ mod tests {
         fn new() -> Repo {
             let dir = tempfile::tempdir().unwrap();
             let (root, mark) = (dir.path().join("repo"), dir.path().join("mark"));
-            let repo = Repo { dir, root, mark };
+            let repo = Repo {
+                _dir: dir,
+                root,
+                mark,
+            };
             repo.init(&repo.root);
             repo
         }
@@ -104,7 +136,6 @@ mod tests {
 
         fn git(&self, at: &Path, args: &[&str]) -> String {
             let out = std::process::Command::new("git")
-                .env("GIT_CONFIG_GLOBAL", self.dir.path().join("none"))
                 .arg("-C")
                 .arg(at)
                 .args(args)
@@ -144,95 +175,97 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_filter_of_the_folder_does_not_run_and_the_list_is_still_there() {
-        for (key, included) in [("clean", false), ("process", false), ("clean", true)] {
-            let repo = Repo::new();
-            let key = format!("filter.x.{key}");
-            if included {
-                repo.git(&repo.root, &["config", "include.path", "more"]);
-                let set = ["config", "-f", ".git/more", &key, &repo.marks()];
-                repo.git(&repo.root, &set);
-            } else {
-                repo.git(&repo.root, &["config", &key, &repo.marks()]);
+    without_the_users_settings! {
+        #[tokio::test]
+        async fn a_filter_of_the_folder_does_not_run_and_the_list_is_still_there() {
+            for (key, included) in [("clean", false), ("process", false), ("clean", true)] {
+                let repo = Repo::new();
+                let key = format!("filter.x.{key}");
+                if included {
+                    repo.git(&repo.root, &["config", "include.path", "more"]);
+                    let set = ["config", "-f", ".git/more", &key, &repo.marks()];
+                    repo.git(&repo.root, &set);
+                } else {
+                    repo.git(&repo.root, &["config", &key, &repo.marks()]);
+                }
+                repo.git(&repo.root, &["config", "filter.x.required", "true"]);
+                std::fs::write(repo.root.join("new"), "new").unwrap();
+                let listed = repo.runs_only_with_plain_git("kept").await;
+                assert_eq!(listed.unwrap(), b"?? new\0", "{key} {included}");
             }
-            repo.git(&repo.root, &["config", "filter.x.required", "true"]);
-            std::fs::write(repo.root.join("new"), "new").unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_filter_of_a_worktree_does_not_run() {
+            let repo = Repo::new();
+            let on = ["config", "extensions.worktreeConfig", "true"];
+            repo.git(&repo.root, &on);
+            let set = ["config", "--worktree", "filter.x.clean", &repo.marks()];
+            repo.git(&repo.root, &set);
             let listed = repo.runs_only_with_plain_git("kept").await;
-            assert_eq!(listed.unwrap(), b"?? new\0", "{key} {included}");
+            assert_eq!(listed.unwrap(), b"");
         }
-    }
 
-    #[tokio::test]
-    async fn a_filter_of_a_worktree_does_not_run() {
-        let repo = Repo::new();
-        let on = ["config", "extensions.worktreeConfig", "true"];
-        repo.git(&repo.root, &on);
-        let set = ["config", "--worktree", "filter.x.clean", &repo.marks()];
-        repo.git(&repo.root, &set);
-        let listed = repo.runs_only_with_plain_git("kept").await;
-        assert_eq!(listed.unwrap(), b"");
-    }
-
-    #[tokio::test]
-    async fn a_filter_of_a_submodule_does_not_run() {
-        let repo = Repo::new();
-        let sub = repo.root.join("sub");
-        repo.init(&sub);
-        repo.commit(&repo.root);
-        repo.git(&sub, &["config", "filter.x.clean", &repo.marks()]);
-        let listed = repo.runs_only_with_plain_git("sub/kept").await;
-        assert_eq!(listed.unwrap(), b"");
-    }
-
-    #[tokio::test]
-    async fn a_hook_of_the_folder_does_not_run() {
-        let repo = Repo::new();
-        let hook = repo.root.join(".git/hooks/post-index-change");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, format!("#!/bin/sh\n{}\n", repo.marks())).unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let listed = repo.runs_only_with_plain_git("kept").await;
-        assert_eq!(listed.unwrap(), b"");
-    }
-
-    #[tokio::test]
-    async fn a_missing_object_is_not_fetched_with_a_program_of_the_folder() {
-        let repo = Repo::new();
-        let tree = repo.git(&repo.root, &["rev-parse", "HEAD^{tree}"]);
-        let (dir, name) = tree.trim().split_at(2);
-        let object = repo.root.join(".git/objects").join(dir).join(name);
-        std::fs::remove_file(object).unwrap();
-        for (key, value) in [
-            ("url", "/"),
-            ("promisor", "true"),
-            ("uploadpack", &repo.marks()),
-        ] {
-            let key = format!("remote.origin.{key}");
-            repo.git(&repo.root, &["config", &key, value]);
+        #[tokio::test]
+        async fn a_filter_of_a_submodule_does_not_run() {
+            let repo = Repo::new();
+            let sub = repo.root.join("sub");
+            repo.init(&sub);
+            repo.commit(&repo.root);
+            repo.git(&sub, &["config", "filter.x.clean", &repo.marks()]);
+            let listed = repo.runs_only_with_plain_git("sub/kept").await;
+            assert_eq!(listed.unwrap(), b"");
         }
-        assert_eq!(repo.runs_only_with_plain_git("kept").await, None);
-    }
 
-    #[tokio::test]
-    async fn a_filter_whose_name_cannot_be_switched_off_means_no_list() {
-        let repo = Repo::new();
-        std::fs::write(repo.root.join(".gitattributes"), "* filter=a=b\n").unwrap();
-        repo.git(&repo.root, &["config", "filter.a=b.clean", &repo.marks()]);
-        assert_eq!(repo.runs_only_with_plain_git("kept").await, None);
-    }
+        #[tokio::test]
+        async fn a_hook_of_the_folder_does_not_run() {
+            let repo = Repo::new();
+            let hook = repo.root.join(".git/hooks/post-index-change");
+            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            std::fs::write(&hook, format!("#!/bin/sh\n{}\n", repo.marks())).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let listed = repo.runs_only_with_plain_git("kept").await;
+            assert_eq!(listed.unwrap(), b"");
+        }
 
-    #[tokio::test]
-    async fn changed_new_and_deleted_files_are_listed() {
-        let repo = Repo::new();
-        std::fs::write(repo.root.join("gone"), "gone").unwrap();
-        repo.commit(&repo.root);
-        std::fs::remove_file(repo.root.join("gone")).unwrap();
-        std::fs::write(repo.root.join("kept"), "changed").unwrap();
-        std::fs::create_dir(repo.root.join("dir")).unwrap();
-        std::fs::write(repo.root.join("dir/new"), "new").unwrap();
-        let listed = status(&repo.root).await.unwrap();
-        assert_eq!(listed, b" D gone\0 M kept\0?? dir/new\0");
+        #[tokio::test]
+        async fn a_missing_object_is_not_fetched_with_a_program_of_the_folder() {
+            let repo = Repo::new();
+            let tree = repo.git(&repo.root, &["rev-parse", "HEAD^{tree}"]);
+            let (dir, name) = tree.trim().split_at(2);
+            let object = repo.root.join(".git/objects").join(dir).join(name);
+            std::fs::remove_file(object).unwrap();
+            for (key, value) in [
+                ("url", "/"),
+                ("promisor", "true"),
+                ("uploadpack", &repo.marks()),
+            ] {
+                let key = format!("remote.origin.{key}");
+                repo.git(&repo.root, &["config", &key, value]);
+            }
+            assert_eq!(repo.runs_only_with_plain_git("kept").await, None);
+        }
+
+        #[tokio::test]
+        async fn a_filter_whose_name_cannot_be_switched_off_means_no_list() {
+            let repo = Repo::new();
+            std::fs::write(repo.root.join(".gitattributes"), "* filter=a=b\n").unwrap();
+            repo.git(&repo.root, &["config", "filter.a=b.clean", &repo.marks()]);
+            assert_eq!(repo.runs_only_with_plain_git("kept").await, None);
+        }
+
+        #[tokio::test]
+        async fn changed_new_and_deleted_files_are_listed() {
+            let repo = Repo::new();
+            std::fs::write(repo.root.join("gone"), "gone").unwrap();
+            repo.commit(&repo.root);
+            std::fs::remove_file(repo.root.join("gone")).unwrap();
+            std::fs::write(repo.root.join("kept"), "changed").unwrap();
+            std::fs::create_dir(repo.root.join("dir")).unwrap();
+            std::fs::write(repo.root.join("dir/new"), "new").unwrap();
+            let listed = status(&repo.root).await.unwrap();
+            assert_eq!(listed, b" D gone\0 M kept\0?? dir/new\0");
+        }
     }
 
     #[test]
