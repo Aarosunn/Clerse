@@ -602,6 +602,7 @@ mod tests {
         let file = |path: &str, change, lines: &[&str]| clerse_protocol::FilePatch {
             path: path.into(),
             change,
+            cut: None,
             hunks: vec![clerse_protocol::PatchHunk {
                 old_start: 1,
                 new_start: 1,
@@ -652,6 +653,7 @@ mod tests {
             files: vec![clerse_protocol::FilePatch {
                 path: path.into(),
                 change: FileChange::Added,
+                cut: None,
                 hunks: vec![clerse_protocol::PatchHunk {
                     old_start: 0,
                     new_start: 1,

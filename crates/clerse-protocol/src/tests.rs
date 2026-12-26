@@ -216,6 +216,7 @@ fn a_permission_request_carries_when_it_was_asked() {
         files: vec![FilePatch {
             path: "a.rs".into(),
             change: FileChange::Added,
+            cut: None,
             hunks: vec![],
         }],
         details: vec!["moves a to b".into()],
@@ -336,11 +337,13 @@ fn a_call_says_that_there_is_more_output_only_when_there_is() {
     };
     assert_eq!(req.call, call);
     assert_eq!(serde_json::to_value(&req).unwrap()["params"], params);
-    let answer = ToolOutput { text: "a\n".into() };
-    assert_eq!(
-        serde_json::to_value(&answer).unwrap(),
-        json!({"text": "a\n"})
-    );
+    let answer = ToolOutput {
+        text: "a\n".into(),
+        files: vec![],
+    };
+    let old = json!({"text": "a\n"});
+    assert_eq!(serde_json::to_value(&answer).unwrap(), old);
+    assert_eq!(serde_json::from_value::<ToolOutput>(old).unwrap(), answer);
 }
 
 #[test]
@@ -367,6 +370,30 @@ fn a_tool_calls_place_in_the_text_is_optional_and_omitted_when_unknown() {
 }
 
 #[test]
+fn a_large_change_says_how_much_of_it_there_is() {
+    let hunk = json!({"old_start": 1, "new_start": 1, "lines": [" a", "-b", "+c", "+d"]});
+    let read = |cut: Value| {
+        let v = json!({"path": "a", "hunks": [hunk], "cut": cut});
+        let file: FilePatch = serde_json::from_value(v.clone()).unwrap();
+        (file, v)
+    };
+    let size = json!({"added": 3000, "removed": 200, "places": 14});
+    let (file, v) = read(json!({"kind": "first_part", "size": size, "kept": true}));
+    assert_eq!(serde_json::to_value(&file).unwrap(), v);
+    assert_eq!(json!(file.whole_size()), size);
+    let small = json!({"added": 2, "removed": 1, "places": 1});
+    for cut in ["unreadable", "of a later version"] {
+        let (file, _) = read(json!({"kind": cut}));
+        assert_eq!(file.cut, Some(PatchCut::Unreadable));
+        assert_eq!(json!(file.whole_size()), small);
+    }
+    let (file, _) = read(Value::Null);
+    assert_eq!((file.cut, json!(file.whole_size())), (None, small));
+    let v = serde_json::to_value(&file).unwrap();
+    assert_eq!(v, json!({"path": "a", "hunks": [hunk]}));
+}
+
+#[test]
 fn a_tool_says_what_it_does_and_which_files_it_changed() {
     let call = ToolCall {
         id: "t".into(),
@@ -376,11 +403,13 @@ fn a_tool_says_what_it_does_and_which_files_it_changed() {
             FilePatch {
                 path: "/p/new.rs".into(),
                 change: FileChange::Added,
+                cut: None,
                 hunks: vec![],
             },
             FilePatch {
                 path: "/p/a.rs".into(),
                 change: FileChange::Edited,
+                cut: None,
                 hunks: vec![PatchHunk {
                     old_start: 1,
                     new_start: 1,

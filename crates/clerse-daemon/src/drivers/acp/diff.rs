@@ -1,7 +1,7 @@
 //! Hunks from an old and a new text, which is how ACP sends an edit.
 
 use super::wire::Diff;
-use crate::drivers::rpc::event::{AskedPatch, ChangeKind, MAX_PATCH_BYTES};
+use crate::drivers::rpc::event::{AskedPatch, ChangeKind};
 use clerse_protocol::{FileChange, FilePatch, PatchHunk};
 use std::collections::HashMap;
 
@@ -9,9 +9,7 @@ const CONTEXT: usize = 3;
 const MAX_CHANGES: usize = 500;
 
 pub(super) fn file_patches(diffs: &[Diff]) -> Vec<FilePatch> {
-    (patches_within(MAX_PATCH_BYTES, diffs).into_iter())
-        .map(file_patch)
-        .collect()
+    asked_patches(diffs).into_iter().map(file_patch).collect()
 }
 
 pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
@@ -22,38 +20,24 @@ pub(super) fn file_patch(patch: AskedPatch) -> FilePatch {
             _ => FileChange::Edited,
         },
         hunks: patch.hunks.unwrap_or_default(),
+        cut: None,
     }
 }
 
 pub(super) fn asked_patches(diffs: &[Diff]) -> Vec<AskedPatch> {
-    patches_within(usize::MAX, diffs)
-}
-
-fn patches_within(mut left: usize, diffs: &[Diff]) -> Vec<AskedPatch> {
     let mut patches: Vec<AskedPatch> = Vec::new();
     for diff in diffs {
         let old = diff.old_text.as_deref();
         let found = hunks(old.unwrap_or_default(), &diff.new_text);
-        let bytes: usize = found.iter().flat_map(|h| &h.lines).map(String::len).sum();
-        let fits = bytes <= left;
-        if fits {
-            left -= bytes;
-        }
-        let found = fits.then_some(found);
         match patches.iter_mut().find(|p| p.path == diff.path) {
-            Some(patch) => {
-                patch.hunks = patch.hunks.take().zip(found).map(|(mut all, more)| {
-                    all.extend(more);
-                    all
-                });
-            }
+            Some(patch) => patch.hunks.get_or_insert_default().extend(found),
             None => patches.push(AskedPatch {
                 path: diff.path.clone(),
                 kind: match old {
                     None => ChangeKind::Add,
                     Some(_) => ChangeKind::Update { move_path: None },
                 },
-                hunks: found,
+                hunks: Some(found),
             }),
         }
     }
@@ -304,8 +288,9 @@ mod tests {
     }
 
     #[test]
-    fn several_diffs_of_a_file_are_one_patch_and_a_large_one_hides_only_itself() {
-        let big = "x\n".repeat(MAX_PATCH_BYTES);
+    fn several_diffs_of_a_file_are_one_patch_and_a_large_one_is_whole() {
+        const LINES: usize = 100_000;
+        let big = "x\n".repeat(LINES);
         let diffs = [
             diff("/a", Some("1\n"), "2\n"),
             diff("/b", None, &big),
@@ -314,11 +299,6 @@ mod tests {
         let patches = file_patches(&diffs);
         assert_eq!(patches.len(), 2);
         assert_eq!(patches[0].hunks.len(), 2);
-        assert_eq!(patches[1].hunks, []);
-        let asked = asked_patches(&diffs);
-        assert_eq!(
-            asked[1].hunks.as_ref().unwrap()[0].lines.len(),
-            MAX_PATCH_BYTES
-        );
+        assert_eq!(patches[1].hunks[0].lines.len(), LINES);
     }
 }

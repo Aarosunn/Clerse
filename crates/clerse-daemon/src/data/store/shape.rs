@@ -90,6 +90,7 @@ mod tests {
         Some(0x7d17_caf0_1286_bdaf),
         None,
         None,
+        None,
     ];
 
     /// FNV-1a: std's hasher may change between releases (std's `DefaultHasher` docs).

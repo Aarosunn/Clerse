@@ -535,7 +535,7 @@ impl Tool {
         let file = |path: &String| FilePatch {
             path: path.clone(),
             change,
-            hunks: Vec::new(),
+            ..Default::default()
         };
         self.paths().map(file).collect()
     }
