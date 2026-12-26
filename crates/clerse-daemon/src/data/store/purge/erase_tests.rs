@@ -924,6 +924,21 @@ fn a_linked_progress_card_sends_the_same_plan_when_an_undo_follows_an_erase() {
 }
 
 #[test]
+fn a_chat_with_many_retries_does_not_hold_up_an_erase() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card(f.branch);
+    f.plan(f.branch_reply, "newplan");
+    let mut newest = f.branch_reply;
+    for _ in 0..40 {
+        let [first, _] = f.turn(Some(newest), json!({}));
+        [_, newest] = f.turn(Some(newest), json!({"resend_of": first}));
+    }
+    f.wipe(f.head);
+    let left = ["newplan", "oldsession"].map(str::to_owned);
+    assert_eq!(words_in_the_files(&f.s), left.into());
+}
+
+#[test]
 fn a_branch_made_at_a_deleted_one_does_not_hide_the_plan_a_card_shows() {
     let f = chat_with_a_plan_and_a_loose_branch();
     f.progress_card(f.branch);

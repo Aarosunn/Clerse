@@ -1,8 +1,11 @@
+use super::attempts::stand_on;
+use super::clear::line_tip;
+use super::nodes::restore_on;
 use super::plans::plan_at;
 use super::views::calls_shown;
 use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on, to_json};
 use clerse_protocol::{AsideId, NodeContent, NodeId, ToolCall};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use std::collections::{BTreeSet, HashMap};
 
 const MARK_FORKED_OFF_HEADS: &str = r#"INSERT OR IGNORE INTO settings (scope, key, value_json)
@@ -36,9 +39,9 @@ const GATHER: &str = "
     DELETE FROM shown_plans;
     DELETE FROM shown_calls;";
 
-const ROOT_BRANCHES: &str = "root_branches(id, made_at, deleted_at) AS MATERIALIZED (
-    SELECT id, content_json ->> '$.branch_of', deleted_at FROM nodes
-    WHERE parent_id IS NULL AND content_json ->> '$.branch_head'
+const ROOT_BRANCHES: &str = "root_branches(id, made_at, deleted_at, replaced) AS MATERIALIZED (
+    SELECT id, content_json ->> '$.branch_of', deleted_at, replaced FROM nodes
+    WHERE parent_id IS NULL AND resend_of IS NULL AND content_json ->> '$.branch_head'
       AND content_json ->> '$.detached_from' IS NULL)";
 
 fn gather(tx: &Connection, from: &str, value: i64) -> DbResult<()> {
@@ -144,55 +147,77 @@ fn ids(tx: &Connection, sql: &str) -> DbResult<Vec<i64>> {
 
 struct Message {
     id: NodeId,
-    deletions_from_top: String,
+    hidden: bool,
+    undos_that_show_it: Vec<NodeId>,
 }
 
 fn messages_of_chat(tx: &Connection, head: NodeId) -> DbResult<Vec<Message>> {
-    let mut stmt = tx.prepare(&format!(
+    let mut stmt = tx.prepare_cached(&format!(
         "WITH RECURSIVE {ROOT_BRANCHES},
-         chat(id, deletions_from_top) AS (
-             SELECT id, IIF(deleted_at IS NULL, '', id || '/') FROM nodes
+         chat(id, hidden, undos) AS (
+             SELECT id, deleted_at IS NOT NULL,
+                    IIF(deleted_at IS NOT NULL OR replaced, id || '/', '') FROM nodes
              WHERE id = ?1 AND id NOT IN purge
-             UNION SELECT n.id, chat.deletions_from_top || IIF(n.deleted_at IS NULL, '',
-                                                      COALESCE(n.resend_of, n.id) || '/')
+             UNION SELECT n.id, chat.hidden OR n.deleted_at IS NOT NULL,
+                    chat.undos || IIF(n.deleted_at IS NOT NULL OR n.replaced, n.id || '/', '')
              FROM chat JOIN nodes n ON n.parent_id = chat.id
-             UNION SELECT n.id, chat.deletions_from_top
+             UNION SELECT n.id, chat.hidden, chat.undos || n.id || '/'
              FROM chat JOIN nodes n ON COALESCE(n.resend_of, n.id) = chat.id
-             UNION SELECT b.id, chat.deletions_from_top || IIF(b.deleted_at IS NULL, '', b.id || '/')
+                                          AND n.id <> chat.id AND n.parent_id IS NULL
+             UNION SELECT b.id, chat.hidden OR b.deleted_at IS NOT NULL,
+                    chat.undos || IIF(b.deleted_at IS NOT NULL OR b.replaced, b.id || '/', '')
              FROM chat JOIN root_branches b ON b.made_at = chat.id)
-         SELECT id, deletions_from_top FROM chat"
+         SELECT id, hidden, undos FROM chat"
     ))?;
     stmt.query_map([head], |r| {
+        let undos = r.get_ref(2)?.as_str()?.split_terminator('/');
         Ok(Message {
             id: r.get(0)?,
-            deletions_from_top: r.get(1)?,
+            hidden: r.get(1)?,
+            undos_that_show_it: undos.map(|id| id.parse().expect("an id")).collect(),
         })
     })?
     .collect()
 }
 
-fn newest_while_card_is_seen(chat: &[Message], card: NodeId) -> BTreeSet<NodeId> {
-    let Some(card) = chat.iter().find(|m| m.id == card) else {
-        return BTreeSet::new();
+fn card_needs_plan(
+    tx: &mut Transaction,
+    card: NodeId,
+    head: NodeId,
+    plan: NodeId,
+) -> DbResult<bool> {
+    let chat = messages_of_chat(tx, head)?;
+    let Some(card_at) = chat.iter().find(|m| m.id == card) else {
+        return Ok(false);
     };
-    let deletions: BTreeSet<&str> = chat.iter().map(|m| m.deletions_from_top.as_str()).collect();
-    let newest_after_undo = |undone: &str| {
-        (chat.iter())
-            .filter(|m| {
-                card.deletions_from_top.starts_with(&m.deletions_from_top)
-                    || undone.starts_with(&m.deletions_from_top)
-            })
-            .map(|m| m.id)
-            .max()
-    };
-    deletions
-        .into_iter()
-        .filter_map(newest_after_undo)
-        .collect()
+    let undos: BTreeSet<_> = chat.iter().map(|m| &m.undos_that_show_it).collect();
+    for undone in undos {
+        let after_undo = tx.savepoint()?;
+        for &id in &card_at.undos_that_show_it {
+            restore_on(&after_undo, id)?;
+        }
+        for &id in undone {
+            restore_on(&after_undo, id)?;
+            stand_on(&after_undo, id)?;
+        }
+        let seen = messages_of_chat(&after_undo, head)?;
+        let shown_at = seen.iter().filter(|m| !m.hidden).map(|m| m.id).max();
+        let sent_at = line_tip(&after_undo, card)?.unwrap_or(card);
+        let mut needed = false;
+        for at in shown_at.into_iter().chain([sent_at]) {
+            needed |= plan_at(&after_undo, at, None)?.is_some_and(|(owner, ..)| owner == plan);
+        }
+        after_undo.finish()?;
+        if needed {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
-fn keep_shown_plans(tx: &Connection) -> DbResult<()> {
-    if ids(tx, "SELECT node_id FROM plans WHERE node_id IN purge")?.is_empty() {
+fn keep_plans_of_cards(tx: &mut Transaction) -> DbResult<()> {
+    let plans = ids(tx, "SELECT node_id FROM plans WHERE node_id IN purge")?;
+    if plans.is_empty() {
         return Ok(());
     }
     let progress_cards = "SELECT n.id FROM views v
@@ -205,11 +230,14 @@ fn keep_shown_plans(tx: &Connection) -> DbResult<()> {
         if erased.contains(&head) {
             continue;
         }
-        let chat = messages_of_chat(tx, head)?;
-        for newest in newest_while_card_is_seen(&chat, card) {
-            if let Some((owner, ..)) = plan_at(tx, newest, None)? {
-                tx.execute("INSERT OR IGNORE INTO shown_plans VALUES (?1)", [owner])?;
-            }
+        if let Some((from_above, ..)) = plan_at(tx, head, None)?
+            && plans.contains(&from_above)
+            && card_needs_plan(tx, card, head, from_above)?
+        {
+            tx.execute(
+                "INSERT OR IGNORE INTO shown_plans VALUES (?1)",
+                [from_above],
+            )?;
         }
     }
     tx.execute(
@@ -308,7 +336,7 @@ impl Store {
     pub(crate) fn erase_chat(&self, head: NodeId) -> DbResult<bool> {
         let mut db = self.db();
         self.save_late(&db);
-        let tx = db.transaction()?;
+        let mut tx = db.transaction()?;
         if !self.is_hidden_chat(&tx, head)? {
             return Ok(false);
         }
@@ -316,7 +344,7 @@ impl Store {
         tx.execute(DELETE_EVENTS, [])?;
         tx.execute(DELETE_ATTACHMENTS, [])?;
         tx.execute(DELETE_DELETED_CARDS, [])?;
-        keep_shown_plans(&tx)?;
+        keep_plans_of_cards(&mut tx)?;
         let on_cards = calls_on_cards(&tx)?;
         let nodes: Vec<NodeId> = ids(&tx, "SELECT id FROM purge")?;
         for &id in &nodes {
