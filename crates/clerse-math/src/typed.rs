@@ -23,6 +23,8 @@ pub fn to_typed(row: &[Node]) -> String {
         let word = row[at..].iter().take_while(|n| is_word(n)).count();
         let piece = if word > 0 {
             letters(&row[at..at + word])
+        } else if is_powered_fraction(&row[at], row.get(at + 1)) {
+            format!("({})", piece(&row[at]))
         } else {
             piece(&row[at])
         };
@@ -35,7 +37,11 @@ pub fn to_typed(row: &[Node]) -> String {
     out
 }
 
-fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bool {
+pub fn is_powered_fraction(node: &Node, next: Option<&Node>) -> bool {
+    matches!((node, next), (Node::Frac(..), Some(Node::Script { .. })))
+}
+
+pub fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bool {
     let Some(before) = before else { return false };
     let (last, first) = (out.chars().last(), piece.chars().next());
     match (before, node) {
@@ -63,7 +69,7 @@ fn piece(node: &Node) -> String {
     match node {
         Node::Char(c) => c.to_string(),
         Node::Sym(sym) => sym.typed.into(),
-        Node::Script { sub, sup } => script("_", sub.as_ref()) + &script("^", sup.as_ref()),
+        Node::Script { sub, sup } => script('_', sub.as_ref()) + &script('^', sup.as_ref()),
         Node::Frac(num, den) if num.is_empty() && den.is_empty() => "/".into(),
         Node::Frac(num, den) => format!("{}/{}", term(num), term(den)),
         Node::Root(body) => format!("sqrt({})", to_typed(body)),
@@ -76,30 +82,34 @@ fn piece(node: &Node) -> String {
     }
 }
 
-pub fn script(sign: &str, row: Option<&Row>) -> String {
-    row.map_or_default(|row| format!("{sign}{}", exponent(row)))
+fn script(sign: char, row: Option<&Row>) -> String {
+    let typed = |row: &Row| format!("{sign}{}", in_brackets(row, is_bare_script(sign, row)));
+    row.map_or_default(typed)
 }
 
-fn exponent(row: &[Node]) -> String {
+fn term(row: &[Node]) -> String {
+    in_brackets(row, is_bare_term(row))
+}
+
+fn in_brackets(row: &[Node], is_bare: bool) -> String {
     let typed = to_typed(row);
-    let body = typed.strip_prefix(['+', '-']).unwrap_or(&typed);
+    if is_bare { typed } else { format!("({typed})") }
+}
+
+pub fn is_bare_script(sign: char, row: &[Node]) -> bool {
+    let typed = to_typed(row);
+    let body = typed.strip_prefix(['+', '-']).filter(|_| sign == '^');
+    let body = body.unwrap_or(&typed);
     let is_number = |part: &str| part.chars().all(|c| c.is_ascii_digit()) && !part.is_empty();
     let is_decimal = (body.split_once('.')).is_some_and(|(a, b)| is_number(a) && is_number(b));
     let is_word = !body.is_empty() && body.chars().all(char::is_alphanumeric);
-    let is_bare = is_word || is_decimal || matches!(&*typed, "*" | "+" | "-");
-    if is_bare { typed } else { format!("({typed})") }
+    is_word || is_decimal || matches!(&*typed, "*" | "+" | "-")
 }
 
-pub fn term(row: &[Node]) -> String {
-    let typed = to_typed(row);
+pub fn is_bare_term(row: &[Node]) -> bool {
     let is_group = matches!(row, [Node::Fence(_)]);
-    let is_bare = !typed.is_empty()
-        && !is_group
-        && row
-            .iter()
-            .all(|n| n.is_operand() && !matches!(n, Node::Frac(..)))
-        && !typed.contains(' ');
-    if is_bare { typed } else { format!("({typed})") }
+    let is_part = |n: &Node| n.is_operand() && !matches!(n, Node::Frac(..));
+    !row.is_empty() && !is_group && row.iter().all(is_part) && !to_typed(row).contains(' ')
 }
 
 pub struct Parsed {
@@ -139,6 +149,12 @@ pub fn is_operator(c: char) -> bool {
     )
 }
 
+pub fn ends_term(c: char) -> bool {
+    let is_prose = matches!(c, '\u{a1}'..='\u{bf}' | '\u{2010}'..='\u{205e}' | '\u{3001}'..='\u{303f}')
+        || matches!(c, '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}');
+    ".,;:?\"$\\}&#@".contains(c) || is_prose && !c.is_alphanumeric()
+}
+
 impl Parser<'_> {
     fn char_at(&self, at: usize) -> Option<char> {
         match self.els.get(at) {
@@ -175,6 +191,7 @@ impl Parser<'_> {
             match end {
                 End::Term if matches!(c, ' ' | ')' | ']' | '/') => break,
                 End::Term if is_operator(c) && !is_sign => break,
+                End::Term if ends_term(c) && !self.is_in_decimal() => break,
                 End::Bracket if matches!(c, ')' | ']') => break,
                 End::Brace if c == '}' => break,
                 _ => {}
@@ -217,6 +234,11 @@ impl Parser<'_> {
             }
         }
         out
+    }
+
+    fn is_in_decimal(&self) -> bool {
+        let is_digit = |at: usize| self.char_at(at).is_some_and(|c| c.is_ascii_digit());
+        self.char_at(self.at) == Some('.') && is_digit(self.at + 1)
     }
 
     fn letters(&mut self, out: &mut Parsed) {

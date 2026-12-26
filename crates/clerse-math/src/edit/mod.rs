@@ -12,6 +12,7 @@ mod formula;
 mod grow;
 mod keys;
 mod moves;
+mod retype;
 mod settle;
 mod toggle;
 mod words;
@@ -40,6 +41,8 @@ pub struct Editor {
     limit: Option<usize>,
     typing_word: bool,
     after_marks: bool,
+    pasted: Vec<Node>,
+    open_roots: usize,
 }
 
 impl Editor {

@@ -187,12 +187,6 @@ impl Node {
         }
     }
 
-    pub fn can_be_typed(&self) -> bool {
-        let mut rows = self.slots().iter().filter_map(|&slot| self.slot(slot));
-        !matches!(self, Node::Raw(_) | Node::Group(_))
-            && rows.all(|row| row.iter().all(Node::can_be_typed))
-    }
-
     pub fn slot(&self, slot: Slot) -> Option<&Row> {
         match (self, slot) {
             (Node::Script { sub, .. }, Slot::Sub) => sub.as_ref(),
