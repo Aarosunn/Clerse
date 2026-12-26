@@ -74,8 +74,8 @@ fn away_rows(says: &str, away: &[AwayChat]) -> Vec<ui::SwitcherRow> {
     rows.map(|(i, c)| ui::SwitcherRow {
         group: (i == 0).then(|| title.clone().into()),
         title: c.title.clone().into(),
-        branches: c.folder.clone().into(),
-        status: "".into(),
+        branches: "".into(),
+        status: c.folder.clone().into(),
         state: ui::SectionState::Idle,
         current: false,
     })

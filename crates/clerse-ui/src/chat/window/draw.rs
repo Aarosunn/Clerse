@@ -401,7 +401,7 @@ impl ThreadWindow {
                 .cut_from(m, crate::derive::CUT_TIP)
                 .label_opacity(cut.map_or(1., |c| c.1));
         }
-        if let Some(folder) = w.folder.clone().filter(|_| tile.is_none()) {
+        if let Some(folder) = w.folder.clone().filter(|_| self.expanded.is_some()) {
             frame = frame.folder(folder);
         }
         match pill(&w.status) {

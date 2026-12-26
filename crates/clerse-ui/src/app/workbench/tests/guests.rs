@@ -92,8 +92,12 @@ fn a_guest_carries_the_name_of_its_folder_and_moves_nothing(cx: &mut TestAppCont
     assert_eq!(folders(&wb, cx), [(1, None), (20, Some("beta".into()))]);
     assert_eq!(view(&wb, cx), before);
     change(&wb, cx, |m| m.select(Some(21)));
-    draw(cx);
     assert!(cx.debug_bounds("chats-folder").is_some());
+    assert!(cx.debug_bounds("win-folder").is_none());
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(20, w, cx));
+    view(&wb, cx);
+    assert!(cx.debug_bounds("win-folder").is_some());
+    wb.update_in(cx, |t, w, cx| t.toggle_expand(20, w, cx));
 
     change(&wb, cx, |m| m.select(Some(2)));
     let before = view(&wb, cx);

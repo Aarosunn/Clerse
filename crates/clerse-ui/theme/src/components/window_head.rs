@@ -286,7 +286,7 @@ impl Head {
             ))
             .children(self.in_folder.as_ref().map(|name| {
                 let ink = if self.clay { CLAY_INK } else { TAB_AGE };
-                super::section::folder_name(name, ink)
+                super::section::folder_name(name, ink).debug_selector(|| "win-folder".into())
             }))
             .children(age.map(|text| super::whole_text::WholeText {
                 text,
