@@ -130,6 +130,7 @@ fn is_copy(a: &AttachmentRef, v: &View) -> bool {
         (_, Some(text)) if !text.is_empty() => Some(text.len()),
         _ => None,
     };
+    let named = named || v.item.kind == ViewKind::Figure;
     named && size.is_none_or(|s| s as u64 == a.size)
 }
 

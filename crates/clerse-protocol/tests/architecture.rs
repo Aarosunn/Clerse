@@ -83,21 +83,37 @@ fn architecture_the_daemon_and_the_ui_do_not_depend_on_each_other() {
     assert!(bad.is_empty(), "{}\n\n{WHAT_TO_DO}", bad.join("\n"));
 }
 
-#[test]
-fn architecture_only_integration_tests_of_the_ui_start_a_daemon() {
-    let mut dirs = vec![top().join("crates/clerse-ui/src")];
-    let mut bad = vec![];
+fn files_with(word: &str, dir: &str) -> Vec<String> {
+    let mut dirs = vec![top().join(dir)];
+    let mut found = vec![];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 dirs.push(path);
-            } else if std::fs::read_to_string(&path).is_ok_and(|t| t.contains("clerse_daemon")) {
-                bad.push(path.display().to_string());
+            } else if std::fs::read_to_string(&path).is_ok_and(|t| t.contains(word)) {
+                let path = path.strip_prefix(top()).unwrap();
+                found.push(path.display().to_string());
             }
         }
     }
+    found.sort();
+    found
+}
+
+#[test]
+fn architecture_only_integration_tests_of_the_ui_start_a_daemon() {
+    let bad = files_with("clerse_daemon", "crates/clerse-ui/src");
     assert!(bad.is_empty(), "{}\n\n{WHAT_TO_DO}", bad.join("\n"));
+}
+
+#[test]
+fn architecture_tests_of_the_daemon_reach_the_database_only_through_the_harness() {
+    assert_eq!(
+        files_with("rusqlite", "crates/clerse-daemon/tests"),
+        ["crates/clerse-daemon/tests/daemon/harness.rs"],
+        "use `Env::db` or `Db::open` of the harness; what `Db` cannot do yet belongs there"
+    );
 }
 
 #[test]
