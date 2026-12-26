@@ -678,6 +678,28 @@ fn italic_text_around_an_address_stays_italic_while_it_is_written() {
 }
 
 #[test]
+fn more_addresses_cost_only_their_own_share_of_searching() {
+    let searched = |text: &str, streaming| {
+        let count = || crate::derive::WORK.get().searched_for_address;
+        let before = count();
+        assert!(!links_of(&parse(text, streaming)).is_empty());
+        count() - before
+    };
+    for (address, streaming) in [
+        ("- https://a.b/pkg/__init__.py\n", true),
+        ("- https://a.b/_next/x\n", true),
+        ("https://a.b/pkg/__init__.py ", true),
+        ("https://a.b/pkg/__init__.py ", false),
+    ] {
+        let [few, many] = [10, 100].map(|n| searched(&address.repeat(n), streaming));
+        assert!(
+            0 < few && many <= 11 * few,
+            "{address:?}: {few}, then {many}"
+        );
+    }
+}
+
+#[test]
 fn the_text_of_a_link_on_its_way_is_not_taken_for_its_address() {
     let whole = "[https://good.example](https://evil.example/x) now";
     let from = whole.find("](").unwrap() + 2;

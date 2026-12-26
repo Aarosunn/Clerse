@@ -50,7 +50,9 @@ impl<'a> Places<'a> {
         let mut empty_texts = vec![];
         let mut checkboxes = vec![];
         let mut containers = vec![];
-        for (ev, range) in events_with_whole_addresses(source, Parser::new_ext(source, options())) {
+        for (ev, range) in
+            events_with_whole_addresses(source, source.len(), Parser::new_ext(source, options()))
+        {
             let from = range.start;
             let piece = &source[range.clone()];
             let mark = b.mark_to_write(&ev);

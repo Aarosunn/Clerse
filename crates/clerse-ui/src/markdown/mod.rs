@@ -14,7 +14,7 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
         return read(text).0;
     }
     let mut b = Builder::default();
-    for (ev, _) in events_with_whole_addresses(text, Parser::new_ext(text, options())) {
+    for (ev, _) in events_with_whole_addresses(text, text.len(), Parser::new_ext(text, options())) {
         b.event(ev);
     }
     let mut blocks = b.finish();
@@ -38,16 +38,23 @@ fn options() -> Options {
 
 fn events_with_whole_addresses<'a>(
     source: &'a str,
+    added_marks_from: usize,
     parser: Parser<'a>,
 ) -> impl Iterator<Item = (Event<'a>, Range<usize>)> {
     let mut starts_in_address = vec![];
     let mut text_from = 0;
+    let written = move |range: &Range<usize>| {
+        &source[range.start.min(added_marks_from)..range.end.min(added_marks_from)]
+    };
     parser.into_offset_iter().map(move |(ev, range)| {
         let mark_len = match ev {
             Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => 1,
             Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => 2,
             Event::Start(Tag::Strikethrough) | Event::End(TagEnd::Strikethrough) => {
                 fence_len(&source[range.clone()], '~').min(2)
+            }
+            Event::Text(_) if range.end > added_marks_from => {
+                return (Event::Text(written(&range).into()), range);
             }
             Event::Text(_) => return (ev, range),
             Event::Start(_) => {
@@ -62,6 +69,8 @@ fn events_with_whole_addresses<'a>(
         let (is_text, mark) = if let Event::Start(_) = ev {
             let mark = range.start..range.start + mark_len;
             let c = char::from(source.as_bytes()[mark.start]);
+            let before = &source[text_from..mark.start];
+            text_from += before.rfind(char::is_whitespace).unwrap_or(0);
             let is_text = is_mark_in_address(&source[text_from..mark.start], c);
             starts_in_address.push(is_text);
             (is_text, mark)
@@ -70,7 +79,7 @@ fn events_with_whole_addresses<'a>(
             (is_text, range.end - mark_len..range.end)
         };
         if is_text {
-            return (Event::Text(source[mark.clone()].into()), mark);
+            return (Event::Text(written(&mark).into()), mark);
         }
         text_from = mark.end;
         (ev, range)
@@ -113,6 +122,8 @@ fn is_typographic(c: char) -> bool {
 }
 
 fn is_mark_in_address(before: &str, mark: char) -> bool {
+    #[cfg(test)]
+    crate::derive::worked(|w| w.searched_for_address += before.len());
     let is_in_a_name = mark == '_';
     let begins_a_path_part = before.trim_end_matches(mark).ends_with('/');
     (is_in_a_name || begins_a_path_part) && ends_in_address(before)
@@ -185,7 +196,11 @@ pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
 }
 
 fn read(text: &str) -> (Vec<Block>, Cut, bool) {
-    let (closed, fresh) = close(text);
+    let Closed {
+        text: closed,
+        added_marks_from,
+        fresh,
+    } = close(text);
     let parser = Parser::new_ext(&closed, options());
     let defines = parser.reference_definitions().iter().next().is_some();
     let mut b = Builder::default();
@@ -193,7 +208,7 @@ fn read(text: &str) -> (Vec<Block>, Cut, bool) {
     let mut cut = Cut::default();
     // CommonMark: the next line can still make this one part of the block above it.
     let whole = text.rfind('\n').unwrap_or(0);
-    for (ev, range) in events_with_whole_addresses(&closed, parser) {
+    for (ev, range) in events_with_whole_addresses(&closed, added_marks_from, parser) {
         if depth == 0 && matches!(ev, Event::Start(_) | Event::Rule) {
             let at = closed[..range.start].rfind('\n').map_or(0, |i| i + 1);
             if at < whole && !defines && fresh.binary_search(&at).is_ok() {
@@ -601,10 +616,16 @@ impl Builder {
 
 #[cfg(test)]
 fn close_open(text: &str) -> String {
-    close(text).0
+    close(text).text
 }
 
-fn close(text: &str) -> (String, Vec<usize>) {
+struct Closed {
+    text: String,
+    added_marks_from: usize,
+    fresh: Vec<usize>,
+}
+
+fn close(text: &str) -> Closed {
     let mut fresh = vec![0];
     let mut fence: Option<(char, usize)> = None;
     let mut tail = 0;
@@ -640,11 +661,20 @@ fn close(text: &str) -> (String, Vec<usize>) {
             s.push('\n');
         }
         s.extend(std::iter::repeat_n(c, n));
-        return (s, fresh);
+        return Closed {
+            added_marks_from: s.len(),
+            text: s,
+            fresh,
+        };
     }
     let (head, para) = text.split_at(tail.min(text.len()));
     let para = without_open_link(para);
-    (format!("{head}{}", close_inline(&para)), fresh)
+    let (para, written) = close_inline(&para);
+    Closed {
+        text: format!("{head}{para}"),
+        added_marks_from: head.len() + written,
+        fresh,
+    }
 }
 
 fn without_open_link(p: &str) -> Cow<'_, str> {
@@ -772,7 +802,7 @@ fn open_fence(line: &str) -> Option<(char, usize)> {
     (n >= 3 && !(c == '`' && t[n..].contains('`'))).then_some((c, n))
 }
 
-fn close_inline(p: &str) -> String {
+fn close_inline(p: &str) -> (String, usize) {
     let cs: Vec<char> = p.chars().collect();
     let n = cs.len();
     let mut stack: Vec<(char, usize)> = vec![];
@@ -791,6 +821,9 @@ fn close_inline(p: &str) -> String {
         }
         if !matches!(c, '`' | '*' | '_' | '~') {
             i += 1;
+            if c.is_whitespace() {
+                text_from = i;
+            }
             continue;
         }
         let mut j = i;
@@ -814,8 +847,9 @@ fn close_inline(p: &str) -> String {
                 }
             }
         } else if code.is_none() && !(c == '~' && run < 2) {
-            let can_close = prev.is_some_and(|p| !p.is_whitespace())
-                && !(c == '_' && next.is_some_and(char::is_alphanumeric));
+            let begins_a_word =
+                next.is_some_and(char::is_alphanumeric) && (c == '_' || prev == Some('/'));
+            let can_close = prev.is_some_and(|p| !p.is_whitespace()) && !begins_a_word;
             let can_open = next.is_some_and(|x| !x.is_whitespace())
                 && !(c == '_' && prev.is_some_and(char::is_alphanumeric));
             let widths: Vec<usize> = if c == '~' {
@@ -827,27 +861,26 @@ fn close_inline(p: &str) -> String {
                 }
                 w
             };
+            let is_open = stack.iter().any(|s| s.0 == c);
+            if at_end && (is_open || !can_close) {
+                cut = i;
+                break;
+            }
             let mut closed_any = false;
             if can_close {
                 for w in &widths {
-                    if stack.last() == Some(&(c, *w)) {
-                        stack.pop();
+                    let nearest = stack.iter().rposition(|s| s.0 == c);
+                    if let Some(at) = nearest.filter(|at| stack[*at].1 == *w) {
+                        stack.truncate(at);
                         closed_any = true;
                         text_from = j;
                     }
                 }
             }
-            if !closed_any {
-                let address_takes_next_closing_mark =
-                    can_open && is_mark_in_address(&String::from_iter(&cs[text_from..i]), c);
-                if address_takes_next_closing_mark {
-                    stack.retain(|s| s.0 != c);
-                } else if can_open {
-                    stack.extend(widths.iter().map(|w| (c, *w)));
-                    text_from = j;
-                } else if at_end && (!can_close || stack.last().is_some_and(|s| s.0 == c)) {
-                    cut = i;
-                }
+            let before = || String::from_iter(&cs[text_from..i]);
+            if can_open && !closed_any && (is_open || !is_mark_in_address(&before(), c)) {
+                stack.extend(widths.iter().map(|w| (c, *w)));
+                text_from = j;
             }
         }
         i = j;
@@ -857,13 +890,14 @@ fn close_inline(p: &str) -> String {
     if open {
         out.truncate(out.trim_end().len());
     }
+    let written = out.len();
     if let Some(w) = code {
         out.extend(std::iter::repeat_n('`', w));
     }
     for (c, w) in stack.iter().rev() {
         out.extend(std::iter::repeat_n(*c, *w));
     }
-    out
+    (out, written)
 }
 
 #[cfg(test)]
