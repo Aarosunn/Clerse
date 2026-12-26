@@ -9,7 +9,7 @@ use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::{accounts, btw, folder};
-use clerse_math::doc::as_typed;
+use clerse_math::doc::{FORMULA, as_typed, without_formulas};
 use clerse_protocol::{
     Author, ChatDescribed, EndReason, ErrorCode, Event, Node, NodeId, NodeStatus, Role, RpcError,
 };
@@ -248,8 +248,8 @@ pub(crate) fn auto_branch_description(prompt: &str) -> Option<String> {
 }
 
 pub(crate) fn nice_title(prompt: &str) -> Option<String> {
-    let collapsed = as_typed(prompt);
-    let collapsed = collapsed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (words, formulas) = without_formulas(prompt);
+    let collapsed = words.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         return None;
     }
@@ -299,6 +299,9 @@ pub(crate) fn nice_title(prompt: &str) -> Option<String> {
     let mut titled = String::with_capacity(trimmed.len());
     titled.extend(first.to_uppercase());
     titled.push_str(chars.as_str());
+    for formula in &formulas {
+        titled = titled.replacen(FORMULA, formula, 1);
+    }
     clean_description(&titled, MAX_AUTO_CHAT_TITLE)
 }
 

@@ -2,6 +2,7 @@ use super::*;
 use clerse_math::doc::as_typed;
 use clerse_protocol::{Account, AccountId, Driver};
 use clerse_theme::components::AgentLook;
+use std::borrow::Cow;
 
 pub(super) fn grouped(n: usize) -> String {
     let digits = n.to_string();
@@ -127,15 +128,15 @@ fn asks_for_description(text: &str) -> bool {
 }
 
 pub fn working_on(messages: &[&str]) -> Option<String> {
-    let said: Vec<&str> = messages
+    let said: Vec<Cow<str>> = messages
         .iter()
-        .copied()
+        .map(|m| as_typed(m))
         .filter(|m| !m.trim().is_empty() && !asks_for_description(m))
         .collect();
     let first = said.first()?;
     let mut out = format!("Working on: {}", short(first, 95));
     if said.len() > 1 {
-        let last = said[said.len() - 1];
+        let last = &said[said.len() - 1];
         out += &format!(" \u{b7} {} turns, latest: {}", said.len(), short(last, 60));
     }
     Some(out.chars().take(200).collect())
@@ -233,6 +234,12 @@ mod tests {
         assert_eq!(title_of(said), "so x^2 is");
         assert!(is_first_message("so x^2 is more", said));
         assert!(is_first_message("so x^2\u{2026}", said));
+        let last = "and \\(\\frac{1}{2}\\)";
+        assert_eq!(
+            working_on(&[said, last]).as_deref(),
+            Some("Working on: so x^2 is more \u{b7} 2 turns, latest: and 1/2"),
+        );
+        assert_eq!(working_on(&["\\(x\\)"]).as_deref(), Some("Working on: x"));
     }
 
     #[test]

@@ -5,18 +5,32 @@ use clerse_math::doc::Doc;
 use clerse_math::flow::Sizes;
 use gpui::{
     App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, SharedString, Style, Styled, Window, size,
+    InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, SharedString, Style, Styled,
+    Window, size,
 };
 
 use super::*;
 
-type PageKept = Rc<RefCell<Option<(Pixels, TextLook, Rc<FormulaPage>)>>>;
+const PAGES_KEPT: usize = 2;
+
+struct Kept {
+    laid_out: Pixels,
+    look: TextLook,
+    page: Rc<FormulaPage>,
+}
+
+impl Kept {
+    fn fits(&self, look: &TextLook, width: Pixels, slack: Pixels) -> bool {
+        let is_narrow = width <= self.laid_out + slack && self.page.width() <= width + slack;
+        self.look == *look && (is_narrow || (width - self.laid_out).abs() <= slack)
+    }
+}
 
 #[derive(Clone)]
 pub struct Read {
     text: SharedString,
     doc: Rc<Doc>,
-    page: PageKept,
+    kept: Rc<RefCell<Vec<Kept>>>,
 }
 
 pub struct FormulaText {
@@ -46,7 +60,8 @@ pub fn words_with_formulas(
     let is_plain = words.same_style(&Inline::default());
     let drawn = FormulaText::of(id, &words.text).filter(|_| is_plain)?;
     let text = text(size, ink).line_height(gpui::relative(BUBBLE_LINE));
-    Some(text.whitespace_normal().pr(u(3.)).child(drawn))
+    let words = text.whitespace_normal().pr(u(3.)).child(drawn);
+    Some(words.debug_selector(|| "formulas".into()))
 }
 
 impl IntoElement for FormulaText {
@@ -61,7 +76,7 @@ impl Read {
         Self {
             doc: Rc::new(Doc::load(&text)),
             text,
-            page: PageKept::default(),
+            kept: Rc::default(),
         }
     }
 
@@ -69,20 +84,25 @@ impl Read {
         &self,
         look: &TextLook,
         width: Pixels,
+        slack: Pixels,
         window: &Window,
         cx: &mut App,
     ) -> Rc<FormulaPage> {
-        if let Some((laid_out, of, page)) = &*self.page.borrow()
-            && of == look
-            && width <= *laid_out
-            && (width == *laid_out || page.width() <= width)
-        {
-            return page.clone();
+        let mut kept = self.kept.borrow_mut();
+        if let Some(known) = kept.iter().find(|k| k.fits(look, width, slack)) {
+            return known.page.clone();
         }
         let sizes = Sizes::default();
         let page = FormulaPage::new(&self.doc, &sizes, look.clone(), width, window, cx);
         let page = Rc::new(page);
-        *self.page.borrow_mut() = Some((width, look.clone(), page.clone()));
+        if kept.len() == PAGES_KEPT {
+            kept.remove(0);
+        }
+        kept.push(Kept {
+            laid_out: width,
+            look: look.clone(),
+            page: page.clone(),
+        });
         page
     }
 }
@@ -121,7 +141,7 @@ impl Element for FormulaText {
                     _ => None,
                 });
                 let most = width.unwrap_or(Pixels::MAX);
-                let page = measured.page(&of, most, window, cx);
+                let page = measured.page(&of, most, px(0.), window, cx);
                 size(page.width().min(most), page.height())
             });
         (id, (look, read))
@@ -136,7 +156,7 @@ impl Element for FormulaText {
         window: &mut Window,
         cx: &mut App,
     ) -> Rc<FormulaPage> {
-        read.page(look, bounds.size.width, window, cx)
+        read.page(look, bounds.size.width, px(1.), window, cx)
     }
 
     fn paint(

@@ -705,9 +705,9 @@ fn a_clear_hold_drops_no_event_and_ends_without_a_draw(cx: &mut gpui::TestAppCon
     });
 }
 
-type Told = Rc<RefCell<Vec<WinEvent>>>;
+pub(super) type Told = Rc<RefCell<Vec<WinEvent>>>;
 
-fn draw_alone(
+pub(super) fn draw_alone(
     win: Win,
     cx: &mut gpui::TestAppContext,
 ) -> (Told, Entity<ThreadWindow>, &mut gpui::VisualTestContext) {
@@ -725,11 +725,11 @@ fn draw_alone(
     (told, t, cx)
 }
 
-fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>> {
+pub(super) fn found(cx: &mut gpui::VisualTestContext, sel: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(Box::leak(sel.into_boxed_str()))
 }
 
-fn one_turn(kind: WindowKind) -> Win {
+pub(super) fn one_turn(kind: WindowKind) -> Win {
     let mut windows = crate::fixtures::load("canvas-1")
         .unwrap()
         .windows

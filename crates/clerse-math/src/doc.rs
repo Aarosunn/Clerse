@@ -441,6 +441,20 @@ impl Doc {
     }
 }
 
+pub fn without_formulas(text: &str) -> (String, Vec<String>) {
+    let doc = Doc::load(&text.replace(FORMULA, ""));
+    let runs = doc.runs();
+    let (mut words, mut at) = (String::new(), 0);
+    for run in &runs {
+        words.push_str(&doc.text_of(at..run.start));
+        words.push(FORMULA);
+        at = run.end;
+    }
+    words.push_str(&doc.text_of(at..doc.cells.len()));
+    let formulas = runs.into_iter().map(|run| to_typed(&doc.nodes(run)));
+    (words, formulas.collect())
+}
+
 pub fn as_typed(text: &str) -> Cow<'_, str> {
     if !text.contains("\\(") {
         return Cow::Borrowed(text);
@@ -452,7 +466,7 @@ pub fn as_typed(text: &str) -> Cow<'_, str> {
     Cow::Owned(doc.text())
 }
 
-const FORMULA: char = '\u{fffc}';
+pub const FORMULA: char = '\u{fffc}';
 
 fn char_of(cell: &Cell) -> char {
     cell.text_char().unwrap_or(FORMULA)
