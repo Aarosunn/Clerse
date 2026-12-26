@@ -294,10 +294,11 @@ pub fn due(st: &mut MenuState, pending: &[PermissionRequest], now_ms: i64) -> Ve
     out
 }
 
-fn waiting<'a>(live: &'a Live, st: &'a MenuState) -> impl Iterator<Item = &'a PermissionRequest> {
-    live.pending
-        .iter()
-        .filter(|r| !st.held.iter().any(|h| h.request.request_id == r.request_id))
+pub fn waiting<'a>(
+    pending: &'a [PermissionRequest],
+    st: &'a MenuState,
+) -> impl Iterator<Item = &'a PermissionRequest> {
+    (pending.iter()).filter(|r| !st.held.iter().any(|h| h.request.request_id == r.request_id))
 }
 
 pub fn folders_asked(waits: &[Agent]) -> impl Iterator<Item = &Agent> {

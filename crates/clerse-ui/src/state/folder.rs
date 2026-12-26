@@ -85,7 +85,8 @@ impl Model {
     }
 
     pub fn waiting_count(&self) -> usize {
-        self.permissions.len() + crate::hub::live::folders_asked(&self.folder_waits).count()
+        crate::hub::live::waiting(&self.permissions, &self.menu).count()
+            + crate::hub::live::folders_asked(&self.folder_waits).count()
     }
 
     pub(super) fn any_node(&self, node: NodeId) -> Option<&Node> {

@@ -4,7 +4,7 @@ use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
     Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText,
-    Window, div,
+    TextAlign, Window, div,
 };
 use std::cell::Cell;
 use std::ops::Range;
@@ -59,6 +59,14 @@ pub struct ListItem {
     pub blocks: Vec<Block>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
     Paragraph(Vec<Inline>),
@@ -77,10 +85,14 @@ pub enum Block {
     },
     Quote(Vec<Block>),
     Rule,
-    Table {
-        header: Vec<Vec<Inline>>,
-        rows: Vec<Vec<Vec<Inline>>>,
-    },
+    Table(Box<Table>),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Table {
+    pub align: Vec<Align>,
+    pub header: Vec<Vec<Inline>>,
+    pub rows: Vec<Vec<Vec<Inline>>>,
 }
 
 pub fn text_bytes<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> usize {
@@ -100,8 +112,8 @@ pub fn block_text(b: &Block) -> String {
         Block::CodeBlock { text, .. } => text.clone(),
         Block::Quote(inner) => first(inner),
         Block::Rule => String::new(),
-        Block::Table { header, .. } => {
-            let cells: Vec<String> = header.iter().map(|c| words(c)).collect();
+        Block::Table(t) => {
+            let cells: Vec<String> = t.header.iter().map(|c| words(c)).collect();
             cells.join(" ")
         }
     }
@@ -118,9 +130,9 @@ pub fn block_bytes(b: &Block) -> usize {
         Block::CodeBlock { text, .. } => text.len(),
         Block::Quote(inner) => text_bytes(inner),
         Block::Rule => 0,
-        Block::Table { header, rows } => {
+        Block::Table(t) => {
             let cells = |r: &Vec<Vec<Inline>>| r.iter().map(|c| inlines_bytes(c)).sum::<usize>();
-            cells(header) + rows.iter().map(cells).sum::<usize>()
+            cells(&t.header) + t.rows.iter().map(cells).sum::<usize>()
         }
     }
 }
@@ -600,10 +612,10 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             .pt(u(cx.size * 0.3))
             .child(div().h(gpui::px(1.)).bg(color(WINDOW_HAIRLINE)))
             .into_any_element(),
-        Block::Table { header, rows } => {
+        Block::Table(t) => {
             let id = SharedString::from(format!("table{path}"));
             let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
-            md_table(id, header, rows, cx.size, cx.growing, prose).into_any_element()
+            md_table(id, t, cx.size, cx.growing, prose).into_any_element()
         }
     }
 }
@@ -707,7 +719,8 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
     });
     let code = StyledText::new(text.trim_end_matches('\n').to_string());
     if let Some(note) = cx.note {
-        note.texts.next().fill(code.layout(), vec![], vec![]);
+        let slot = note.texts.next();
+        slot.fill(code.layout(), TextAlign::Left, vec![], vec![]);
     }
     let body = mono(cx.size * cx.measures.code, TEXT_PROSE)
         .line_height(gpui::relative(cx.measures.code_line))

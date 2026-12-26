@@ -1,4 +1,5 @@
-use gpui::{Pixels, Point, TextLayout};
+use super::link::end_and_shift;
+use gpui::{Pixels, Point, TextAlign, TextLayout, point};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 pub(super) const CODE_EDGE: char = '\u{202f}';
@@ -12,11 +13,17 @@ pub struct Place {
 #[derive(Default)]
 struct DrawnText {
     layout: TextLayout,
+    align: TextAlign,
     code_edges: Vec<usize>,
     links: Vec<Range<usize>>,
 }
 
 impl DrawnText {
+    fn if_left_aligned(&self, p: Point<Pixels>) -> Point<Pixels> {
+        let shift = end_and_shift(&self.layout, self.align, p.y).map_or(Pixels::ZERO, |(_, s)| s);
+        point(p.x - shift, p.y)
+    }
+
     fn written(&self, drawn: usize) -> usize {
         let before = self.code_edges.iter().filter(|e| **e < drawn).count();
         drawn - before * CODE_EDGE.len_utf8()
@@ -40,6 +47,7 @@ impl DrawnText {
     }
 
     fn nearer_side(&self, p: Point<Pixels>) -> usize {
+        let p = self.if_left_aligned(p);
         let at = match self.layout.index_for_position(p) {
             Ok(at) => at,
             Err(end) => return end,
@@ -68,11 +76,13 @@ impl TextSlot {
     pub(super) fn fill(
         self,
         layout: &TextLayout,
+        align: TextAlign,
         code_edges: Vec<usize>,
         links: Vec<Range<usize>>,
     ) {
         self.texts.0.borrow_mut()[self.nth] = DrawnText {
             layout: layout.clone(),
+            align,
             code_edges,
             links,
         };
@@ -95,7 +105,7 @@ impl DrawnTexts {
 
     pub fn is_link(&self, p: Point<Pixels>) -> bool {
         self.0.borrow().iter().any(|t| {
-            let at = t.layout.index_for_position(p);
+            let at = t.layout.index_for_position(t.if_left_aligned(p));
             t.layout.bounds().contains(&p)
                 && at.is_ok_and(|at| t.links.iter().any(|l| l.contains(&at)))
         })
