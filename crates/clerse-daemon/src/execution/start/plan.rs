@@ -256,7 +256,10 @@ pub(super) fn plan(
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
-        agent_tools: agent_tools::offered(app)?.filter(|_| can.agents),
+        agent_tools: match can.agents {
+            true => agent_tools::offered(app)?,
+            false => None,
+        },
         own_settings,
     };
     Ok(Plan {
