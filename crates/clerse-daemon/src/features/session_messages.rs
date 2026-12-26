@@ -1356,6 +1356,135 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_with_typed_words_still_stops_the_reply() {
+        let words = json!({"type": "text", "text": "Go on"});
+        let mut words_last = stop("i1", "r1");
+        let blocks = words_last["message"]["content"].as_array_mut().unwrap();
+        blocks.push(words);
+        let mut words_first = words_last.clone();
+        let blocks = words_first["message"]["content"].as_array_mut().unwrap();
+        blocks.reverse();
+        for stopped in [words_last, words_first] {
+            let read = Session::of(&[
+                typed("u1", None, "One"),
+                calls("a1", "u1", "m1", "c1", "Bash"),
+                rejects("r1", "a1", "c1", REFUSED),
+                stopped,
+            ])
+            .read_whole();
+            assert_eq!(read.len(), 3);
+            let content = &reply(&read[1]).content;
+            assert_eq!(content.end, Some(EndReason::Cancelled));
+            assert_eq!(content.tools[0].stopped, Some(ToolStop::BeforeRun));
+            assert_eq!(content.tools[0].result.as_deref(), Some(""));
+            assert_eq!(shown(&read)[2], ("i1", "> Go on".into()));
+        }
+    }
+
+    #[test]
+    fn results_in_one_row_go_to_the_replies_that_called() {
+        let opens = |uuid, parent, message, call, path: &str| {
+            let input = json!({"file_path": path});
+            let block = json!({"type": "tool_use", "id": call, "name": "Edit", "input": input});
+            answer(uuid, parent, message, block)
+        };
+        let result = |call, text| gives("r1", "b1", call, text)["message"]["content"][0].clone();
+        let read = |first: &str, calls: &[Value]| {
+            let mut results = typed("r1", Some("b1"), calls);
+            results["toolUseResult"] = json!({"filePath": "/p/b.rs", "structuredPatch": []});
+            let read = Session::of(&[
+                typed("u1", None, "One"),
+                opens("a1", "u1", "m1", "c1", first),
+                queued("q1", "a1", "prompt", "Two"),
+                opens("b1", "q1", "m2", "c2", "/p/b.rs"),
+                results,
+                says("b2", "r1", "m3", "Done"),
+            ])
+            .read();
+            assert_eq!(read.new.len(), 4);
+            read
+        };
+        let both = [result("c1", "one"), result("c2", "two")];
+        for (first, files) in [("/p/a.rs", [0, 1]), ("/p/b.rs", [0, 0])] {
+            let read = read(first, &both);
+            assert!(!read.something_missing);
+            let replies = [reply(&read.new[1]), reply(&read.new[3])];
+            assert_eq!(results(replies[0]), [("c1", Some("one"))]);
+            assert_eq!(results(replies[1]), [("c2", Some("two"))]);
+            assert_eq!(replies.map(|r| r.content.tools[0].files.len()), files);
+        }
+        let one_unknown = [result("c1", "one"), result("c9", "nine")];
+        assert!(read("/p/a.rs", &one_unknown).something_missing);
+    }
+
+    #[test]
+    fn a_lost_parent_beside_the_line_is_told() {
+        let read = Session::of(&[
+            typed("u1", None, "Go"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            calls("a2", "a1", "m1", "c2", "Bash"),
+            gives("r2", "lost", "c2", "two"),
+            gives("r1", "a1", "c1", "one"),
+            says("b1", "a1", "m2", "Done"),
+        ])
+        .read();
+        let both = [("c1", Some("one")), ("c2", Some("two"))];
+        assert_eq!(results(reply(&read.new[1])), both);
+        assert!(read.something_missing);
+    }
+
+    #[test]
+    fn a_cut_row_that_is_written_again_is_read() {
+        let cut = r#"{"parentUuid":"a1","uuid":"u2","message":{"ro"#;
+        let first = lines(&[typed("u1", None, "One"), says("a1", "u1", "m1", "First")]);
+        let again = lines(&[typed("u2", Some("a1"), "Two")]);
+        let last = lines(&[says("a3", "u2", "m3", "Second")]);
+        for end in ["", "\n"] {
+            let bytes = [&first, cut, end, &again, &last].concat();
+            let read = Session::of_bytes(bytes.as_bytes()).read_whole();
+            let texts: Vec<String> = shown(&read).into_iter().map(|(_, text)| text).collect();
+            assert_eq!(texts, ["> One", "First", "> Two", "Second"]);
+        }
+        let hangs_from_the_cut =
+            [&first, cut, "\n", &last, &again].concat() + &lines(&[says("a4", "a3", "m3", "More")]);
+        let read = Session::of_bytes(hangs_from_the_cut.as_bytes()).read();
+        assert!(read.something_missing);
+    }
+
+    #[test]
+    fn many_rows_behind_a_cut_one_on_one_line_are_all_read() {
+        let mut parent = None;
+        let mut line = r#"{"parentUuid":null,"message":{"content":"Lost wo"#.to_owned();
+        for n in 0..3000 {
+            let uuid = format!("u{n}");
+            line += &typed(&uuid, parent.as_deref(), "Go").to_string();
+            parent = Some(uuid);
+        }
+        let read = Session::of_bytes(line.as_bytes()).read();
+        assert_eq!(read.new.len(), 3000);
+        assert!(read.something_missing);
+    }
+
+    #[test]
+    fn only_a_call_that_edits_gets_the_files_of_its_row() {
+        for (name, files) in [("Read", 0), ("Bash", 0), ("Edit", 1), ("NotebookEdit", 1)] {
+            let mut result = gives("r1", "a1", "c1", "ok");
+            result["toolUseResult"] = json!({"filePath": "/p/a.rs", "structuredPatch": []});
+            let read = Session::of(&[
+                typed("u1", None, "Go"),
+                calls("a1", "u1", "m1", "c1", name),
+                result,
+            ])
+            .read_whole();
+            assert_eq!(
+                reply(&read[1]).content.tools[0].files.len(),
+                files,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn a_whole_row_behind_a_cut_one_is_read() {
         let first = [typed("u1", None, "One"), says("a1", "u1", "m1", "First")];
         let last = [
