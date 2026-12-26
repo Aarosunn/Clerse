@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::{CanvasChat, CanvasChats, ProjectId};
+use clerse_protocol::{CanvasChat, CanvasChats, Driver, ProjectId};
 
 type Bench<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
@@ -152,4 +152,98 @@ fn the_list_behind_the_name_brings_a_chat_of_another_folder(cx: &mut TestAppCont
     listed(&wb, cx);
     let at = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.live_selected());
     assert_eq!(at, Some(21));
+}
+
+fn asks(wb: &Entity<Workbench>, cx: &mut VisualTestContext, driver: Driver, at: [i64; 2]) {
+    let request = json!({"request_id": format!("r{}", at[1]), "project_id": at[0],
+        "node_id": at[1], "driver": driver, "tool_name": "Write", "kind": "edit",
+        "input": {"file_path": "/a.txt"}, "allow": "always"});
+    let request = serde_json::from_value(request).unwrap();
+    change(wb, cx, |m| {
+        m.apply(Event::ControlRequest(request));
+    });
+}
+
+fn always(wb: &Entity<Workbench>, cx: &mut VisualTestContext, id: WinId) -> [String; 3] {
+    wb.read_with(cx, |t, _| {
+        let win = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+        let Body::Thread { items, .. } = &win.body else {
+            panic!("no thread");
+        };
+        let mut cards = items.iter().filter_map(|i| match i {
+            Item::Permission(p) => Some(p),
+            _ => None,
+        });
+        let card = cards.next().unwrap();
+        let always = card.options.iter().find(|o| o.key == "a").unwrap();
+        let short = always.short.clone().unwrap_or_default();
+        let whole = always.tip.clone().unwrap_or_default();
+        assert!(whole.is_empty() || card.details.contains(&whole));
+        [always.label.clone(), short, whole]
+    })
+}
+
+#[gpui::test]
+fn always_at_a_guest_names_the_folder_that_gets_the_rule(cx: &mut TestAppContext) {
+    let (wb, cx) = two_folders(cx);
+    stands(&wb, cx, &[(1, 1), (20, 2)]);
+    listed(&wb, cx);
+    asks(&wb, cx, Driver::Claude, [1, 2]);
+    asks(&wb, cx, Driver::Claude, [2, 21]);
+    let reach = "any file, also outside its folder, in all its chats and by their agents, \
+                 until removed in the Hub";
+    let own = "always allow Write in this project";
+    let words = [
+        own.into(),
+        "always allow Write".into(),
+        format!("{own}: {reach}"),
+    ];
+    assert_eq!(always(&wb, cx, 1), words);
+    let at = |folder: &str| {
+        let label = format!("always allow Write in {folder}");
+        let whole = format!("{label}: {reach}");
+        [label, format!("always in {folder}"), whole]
+    };
+    assert_eq!(always(&wb, cx, 20), at("beta"));
+
+    let mut renamed = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.projects[1].clone());
+    renamed.name = "be\u{202e}ta".into();
+    let told = ServerMsg::event(Event::ProjectUpdated { project: renamed });
+    incoming(&wb, cx, Incoming::msg(told));
+    draw(cx);
+    assert_eq!(always(&wb, cx, 20), at("be\u{fffd}ta"));
+    change(&wb, cx, |m| m.projects.truncate(1));
+    assert_eq!(always(&wb, cx, 20), at("another folder"));
+    assert_eq!(always(&wb, cx, 1), words);
+}
+
+#[gpui::test]
+fn always_of_another_cli_names_a_guests_folder_too(cx: &mut TestAppContext) {
+    let (wb, cx) = two_folders(cx);
+    stands(&wb, cx, &[(1, 1), (20, 2)]);
+    listed(&wb, cx);
+    asks(&wb, cx, Driver::Codex, [1, 2]);
+    asks(&wb, cx, Driver::Codex, [2, 21]);
+    assert_eq!(always(&wb, cx, 1)[0], "always, in this project: Write");
+    assert_eq!(always(&wb, cx, 20)[0], "always, in beta: Write");
+}
+
+#[gpui::test]
+fn the_line_at_the_top_names_the_folder_of_the_chat_that_is_shown(cx: &mut TestAppContext) {
+    let (wb, cx) = two_folders(cx);
+    let top = |cx: &mut VisualTestContext| {
+        wb.read_with(cx, |t, _| {
+            let names = t.scene.crumb.iter().map(|c| c.text.clone());
+            names.take(2).collect::<Vec<_>>()
+        })
+    };
+    stands(&wb, cx, &[(1, 1), (20, 2)]);
+    listed(&wb, cx);
+    let own = top(cx);
+    assert_eq!(own.len(), 2);
+    assert_ne!(own[0], "beta");
+    change(&wb, cx, |m| m.select(Some(21)));
+    assert_eq!(top(cx), ["beta", "the guest"]);
+    change(&wb, cx, |m| m.select(Some(2)));
+    assert_eq!(top(cx), own);
 }

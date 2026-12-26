@@ -80,6 +80,12 @@ impl Model {
         (!self.is_own(folder.id)).then_some(&folder.name)
     }
 
+    pub(crate) fn rules_folder(&self, r: &PermissionRequest) -> Option<&str> {
+        self.project.filter(|own| *own != r.project_id)?;
+        let folder = self.projects.iter().find(|p| p.id == r.project_id);
+        Some(folder.map_or("another folder", |p| &p.name))
+    }
+
     pub(super) fn surface_of(&self, n: &Node) -> Surface {
         let open = self.project.filter(|_| self.is_here(n));
         Surface::Canvas(open.unwrap_or(n.project_id))

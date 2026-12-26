@@ -275,7 +275,7 @@ fn every_file_of_an_edit_ask_is_named() {
 fn a_claude_card_says_what_its_edit_does() {
     let covers = |tool: &str| {
         let req = request("r1", 1, 4, tool, json!({}));
-        crate::derive::always_covers(&req).unwrap()
+        crate::derive::always_covers(&req, None).unwrap()
     };
     let input = json!({"file_path": "a.rs", "old_string": "x", "new_string": "y"});
     let card = ask_card(request("r1", 1, 4, "Edit", input));

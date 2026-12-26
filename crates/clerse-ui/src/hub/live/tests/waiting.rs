@@ -449,7 +449,7 @@ fn e_shows_what_an_edit_changes() {
     let open = open_row(&w).1;
     assert!(!open.code.change);
     assert_eq!(open.code.lines[0].last().unwrap().text, "\u{fffd}y.rs");
-    let covers = crate::derive::always_covers(&l.pending[0]).unwrap();
+    let covers = crate::derive::always_covers(&l.pending[0], None).unwrap();
     assert_eq!(open.details, ["does not say what it changes", &covers]);
 }
 

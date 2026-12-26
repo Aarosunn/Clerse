@@ -139,21 +139,28 @@ pub(crate) fn other_ask(req: &PermissionRequest) -> String {
     plain_text(&format!("{}\n{input}", req.tool_name))
 }
 
-pub(crate) fn always_label(req: &PermissionRequest) -> (String, Option<String>) {
+pub(crate) fn always_label(
+    req: &PermissionRequest,
+    guests: Option<&str>,
+) -> (String, Option<String>) {
     let tool = plain_line(&req.tool_name);
+    let place = guests.map_or("this project".into(), plain_line);
     match req.driver {
         Driver::Claude => {
-            let short = format!("always allow {tool}");
-            (format!("{short} in this project"), Some(short))
+            let short = match guests {
+                None => format!("always allow {tool}"),
+                Some(_) => format!("always in {place}"),
+            };
+            (format!("always allow {tool} in {place}"), Some(short))
         }
         // Another CLI's rule is named by what it covers, which can name a place itself (ADR 0029).
-        _ => (format!("always, in this project: {tool}"), None),
+        _ => (format!("always, in {place}: {tool}"), None),
     }
 }
 
 /// How far the "always" of a request of Claude's reaches beside what its button says: the rule is for the
 /// whole tool, whatever this request is about. Another CLI's says it in its details (ADR 0029).
-pub(crate) fn always_covers(req: &PermissionRequest) -> Option<String> {
+pub(crate) fn always_covers(req: &PermissionRequest, guests: Option<&str>) -> Option<String> {
     let has_one = req.allow.takes(clerse_protocol::Decision::AllowAlways);
     if req.driver != Driver::Claude || !has_one {
         return None;
@@ -167,7 +174,7 @@ pub(crate) fn always_covers(req: &PermissionRequest) -> Option<String> {
     };
     Some(format!(
         "{}: {what}, in all its chats and by their agents, until removed in the Hub",
-        always_label(req).0
+        always_label(req, guests).0
     ))
 }
 
@@ -208,7 +215,8 @@ pub(super) fn card(
         by_agent(agent.filter(|name| !name.is_empty()))
     });
     details.splice(..0, asker);
-    let covers = always_covers(req);
+    let guests = model.rules_folder(req);
+    let covers = always_covers(req, guests);
     details.extend(covers.clone());
     if (req.driver, req.kind) == (Driver::Claude, ToolKind::Command) {
         let words = str_of(&req.input, "description");
@@ -307,7 +315,7 @@ pub(super) fn card(
         command
     };
     let command = plain_text(&command);
-    let (always, short) = always_label(req);
+    let (always, short) = always_label(req, guests);
     let always = PermOption {
         short,
         tip: covers,
@@ -958,7 +966,7 @@ mod tests {
             card(&Model::new("/p"), &request, true, false, &Clock::at(0)).details,
             [
                 "a\u{fffd}b".into(),
-                always_covers(&request).unwrap(),
+                always_covers(&request, None).unwrap(),
                 "Claude says: List \u{fffd}all".into()
             ]
         );

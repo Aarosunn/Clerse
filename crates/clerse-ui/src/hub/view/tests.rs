@@ -1742,7 +1742,7 @@ fn a_long_always_is_cut_and_its_tooltip_has_the_whole(cx: &mut TestAppContext) {
     let tip = wb.update(cx, |t, _| {
         let asks = &t.live_mut().unwrap().model.permissions;
         let ask = asks.iter().find(|r| r.request_id == "r1").unwrap();
-        crate::derive::always_covers(ask).unwrap()
+        crate::derive::always_covers(ask, None).unwrap()
     });
     assert!(tip.starts_with(&format!("always allow {tool} in this project: ")));
     let tip = format!("text-tip: {tip}");

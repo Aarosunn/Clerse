@@ -833,6 +833,10 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
     } else {
         d.scene.crumb[0].current = true;
     }
+    let guests = model.selected.and_then(|s| model.guests_folder(s));
+    if let Some(folder) = guests.filter(|_| d.scene.crumb.len() > 1) {
+        d.scene.crumb[0].text = folder.into();
+    }
     d
 }
 
