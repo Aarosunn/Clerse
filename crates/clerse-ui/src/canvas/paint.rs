@@ -239,7 +239,7 @@ impl gpui::Element for ZoomScope {
 struct LineJob {
     kind: LinkKind,
     from_win: WinId,
-    from_item: usize,
+    to_win: WinId,
     from_rect: Rect,
     to_rect: Rect,
     dim: bool,
@@ -289,7 +289,7 @@ fn paint_lines(
     let specs: Vec<LinkSpec> = jobs
         .iter()
         .map(|j| {
-            let key = Anchor::Msg(j.from_win, j.from_item);
+            let key = Anchor::Line(j.from_win, j.to_win);
             let left = exits_left(&j.from_rect, &j.to_rect);
             let x = if left {
                 j.from_rect.x
@@ -732,7 +732,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
             Some(LineJob {
                 kind: l.kind,
                 from_win: l.from_win,
-                from_item: l.from_item,
+                to_win: l.to_win,
                 from_rect: routed(l.from_win)?,
                 to_rect: routed(l.to_win)?,
                 dim: dimmed(l.from_win) || dimmed(l.to_win),

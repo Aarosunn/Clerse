@@ -877,34 +877,6 @@ pub fn tool_dash(size: f32) -> Div {
         )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttachKind {
-    File,
-    Diff,
-    Terminal,
-}
-
-pub fn attach_button(kind: AttachKind, open: bool) -> Div {
-    let i = match kind {
-        AttachKind::File => Icon::File,
-        AttachKind::Diff => Icon::Diff,
-        AttachKind::Terminal => Icon::SquareTerminal,
-    };
-    attach_icon(i, open)
-}
-
-pub fn attach_icon(i: Icon, open: bool) -> Div {
-    div()
-        .size(u(ATTACH_SIZE))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(u(7.))
-        .bg(color(if open { ATTACH_OPEN } else { WINDOW_RAISED }))
-        .child(icon(i, u(11.), color(if open { TEXT } else { TEXT_HINT })))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

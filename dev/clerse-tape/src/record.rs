@@ -1,7 +1,7 @@
 //! Records what a client and the daemon say. Not beside agents: MESSAGES.md, "The recorder".
 
-use crate::{Dir, Entry};
-use clerse_protocol::{key_path, make_key, read_key};
+use crate::{Dir, Entry, key_of};
+use clerse_protocol::{key_path, make_key};
 use serde_json::Value;
 use std::{
     fs::File,
@@ -59,13 +59,9 @@ impl Recorder<'_> {
     fn run(&self) -> io::Result<()> {
         for client in self.listener.incoming() {
             let server = UnixStream::connect(self.daemon)?;
-            let theirs = match read_key(&key_path(self.daemon)) {
-                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                key => Some(key?),
-            };
             let keys = Keys {
                 ours: &self.key,
-                theirs,
+                theirs: key_of(self.daemon)?,
             };
             proxy(client?, server, &keys, &self.log)?;
         }
@@ -166,6 +162,7 @@ fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_protocol::read_key;
     use serde_json::json;
 
     #[test]
