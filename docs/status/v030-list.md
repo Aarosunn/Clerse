@@ -72,7 +72,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
 13. **The `@` file list can leave files out without a word** in large folders. `crates/clerse-daemon/src/features/files.rs:14`. Job 10.
 14. **The context meter stays empty for an hour** after one failed question. `crates/clerse-daemon/src/features/context.rs:29`. Job 16.
 15. **Queued messages do not show their files.** The tray lists text only. `crates/clerse-ui/theme/src/components/composer.rs:426`. Fix: a file count at the line's end; needs a look.
-16. **Two-finger scrolling may do nothing** after a mouse wheel was used, on compositors that do not name the source. Found by reading. `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1783`. Job 35.
+16. **Two-finger scrolling may do nothing** after a mouse wheel was used, on compositors that do not name the source. Found by reading. `crates/vendor/gpui-0.3/gpui_platform_linux/src/linux/wayland/client.rs:2650`. Job 35.
 17. **Answers to several questions stand in one line** without their questions. `crates/clerse-ui/src/state/mod.rs:144`. Job 9.
 18. **A web address without link marks cannot be clicked.** `crates/clerse-ui/src/markdown/mod.rs:31`. Job 12.
 19. **Times that are not true:** a new agent reads "1m" at once (job 11); tools that ran side by side have their times added up (job 14).
@@ -103,6 +103,7 @@ Worst first. "Job n" means that part 3 has the fix as a job.
     - After a finished `/compact` the next message starts a new `claude` process; the old one stays for up to an hour (about 185 MB). Cause not known.
 29. **The cost report counts a branch made at a chat's first message as a chat of its own.** `crates/clerse-daemon/src/data/store/cost.rs:214`. Job 44.
 30. **From the notes, Views:** undo of a deleted chat does not bring back a card that stood open in it. In a very narrow section the round symbols can cover the title, and opening a diff can push the open file panel partly under the rail (both seen on 21 December, not checked again).
+31. **A window whose graphics chip is lost for good stays dead.** It tries again with each frame, without end, if the chip's Vulkan never comes back. Rare; found by reading. `crates/vendor/gpui-0.3/gpui_platform_linux/src/linux/wayland/window.rs:2087`. Fix: after several failures start the app again on every driver, or fall back.
 
 ## 3. Jobs an agent can do alone
 Size S: up to two hours. Size M: one long sitting. Best value first. Before you start:
@@ -146,7 +147,7 @@ Size S: up to two hours. Size M: one long sitting. Best value first. Before you 
 32. **Give the daemon's log macro its own name** (S). `crates/clerse-daemon/src/lib.rs:8` replaces Rust's `eprintln!` without saying so, in 57 files. Proof: the search finds no `eprintln!` in the daemon but the one it wraps. Run it alone, before or after all other daemon jobs.
 33. **Remove the old window list from the canvas layout** (S, *protocol*). `crates/clerse-protocol/src/records/canvas.rs:81`; sections replaced it. Check first that nothing writes it; the undo code (`crates/clerse-ui/src/undo.rs`) still reads it. Proof: a stored layout with the old field still opens. Apart from 2, 10, 31, 34.
 34. **The compiler checks that every call is answered** (M). `crates/clerse-daemon/src/communication/socket.rs:1418` would panic for calls answered elsewhere. Split them by type. Proof: no `unreachable!` left there. Apart from 2, 31, 33.
-35. **Scrolling without a named source works after a wheel** (S). `crates/vendor/gpui/src/platform/linux/wayland/client.rs:1776`. Forget the source at the end of each scroll frame. Proof: move the rule into a small function with a test, run `dev/scripts/test/gpui.sh`, note it in `crates/vendor/gpui/CLERSE.md`.
+35. **Scrolling without a named source works after a wheel** (S). `crates/vendor/gpui-0.3/gpui_platform_linux/src/linux/wayland/client.rs:2650`. Forget the source at the end of each scroll frame. Proof: move the rule into a small function with a test, run `dev/scripts/test/gpui.sh`, note it in `crates/vendor/gpui-0.3/CLERSE.md`.
 36. **A card can be renamed in a second window at the first try** (S). When another window changed the same View card, this window already shows the change, but its first rename or new file is refused and has to be done again. `crates/clerse-ui/src/state/notes.rs`, `card_refused`; the check is in `crates/clerse-daemon/src/features/views.rs`, `update`. After the Views are read again, send the change once more, laid over the fresh card with `undo::merge_item`. Proof: a test with two windows: both changes stand; a second refusal is told.
 37. **A text read piece by piece looks like the text read whole** (M). The random test `markdown::tests::a_text_read_on_is_the_text_read_whole` found a mix of list marks and a half-written link address that is formatted differently while the reply is still being written. The input is below. Write it as a normal test first. Until then the random test can fail now and then. Apart from 12.
     ```

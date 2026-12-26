@@ -25,7 +25,7 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 **4.4 The permission bridge is mandatory.** Headless `-p` auto-denies a tool needing approval unless `--permission-prompt-tool stdio` is used; without the bridge Clerse is a demo. Exceptions, each by ADR: a btw gets no approvals (ADR 0007); a window the user puts in Auto or Bypass reaches the CLI as such (ADR 0023; Auto is the default); "always allow" rules persist until removed (ADR 0012).
 
-**4.5 GPUI from day one.** gpui 0.2.2 with our small patches (`crates/vendor/gpui/CLERSE.md`) and our own canvas layer, no canvas library (ADR 0002); custom canvas maths stays in the pure `layout` and `route` modules and the zoom element.
+**4.5 GPUI from day one.** gpui 0.3.0 with our patches (`crates/vendor/gpui-0.3/CLERSE.md`; ADR 0040, before it 0.2.2) and our own canvas layer, no canvas library (ADR 0002); custom canvas maths stays in the pure `layout` and `route` modules and the zoom element.
 
 **4.6 CLI-only, single-user, local-only.** No auth, cloud sync or server; each user runs their own daemon, CLI and login. If released, keep this; never a credential middleman. Any process of the same user can call the socket (ADR 0003).
 
@@ -37,7 +37,7 @@ A canvas control plane for coding agents, Claude Code first, Codex beside it and
 
 **Daemon areas** (`crates/clerse-daemon/src`): `data` (SQLite, WAL; one fresh schema for v0.2.0 and versioned migrations from there, with a backup first, ADR 0027); `control` (permission bridge); `execution` (starts turns, runs them, pool of parked sessions); `communication` (socket server, and a second socket for the tools a chat's CLI gets from us); `drivers` (the `Session` trait in `mod.rs`; `claude`: command builder, stream-json parser; `codex`: `codex app-server`; `acp`: Antigravity, `agy acp`; `rpc`: the JSON-RPC part the last two share); `features` (one module per user-visible feature: btw, chat, plan, views, ...).
 
-**Crates.** `clerse-protocol` (serde types and paths, no I/O); `clerse-daemon` (plus the stand-in CLIs `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`); `clerse-ui` (bin `clerse`, theme in `clerse-ui/theme`); `dev/clerse-tape`; `crates/vendor/gpui`.
+**Crates.** `clerse-protocol` (serde types and paths, no I/O); `clerse-daemon` (plus the stand-in CLIs `clerse-fake-claude`, `clerse-fake-codex` and `clerse-fake-acp`); `clerse-ui` (bin `clerse`, theme in `clerse-ui/theme`); `dev/clerse-tape`; `crates/vendor/gpui-0.3`.
 
 **Data flow.** A send makes the daemon store the user node, spawn or reuse a process and write the prompt to its stdin. The parser turns stream-json lines into typed events; the daemon updates the node (text is kept in memory and saved every 5 s while it comes, at block end, tool call and turn end), logs events except text deltas (ADR 0021) and broadcasts them. A request for approval (`can_use_tool` from Claude, an approval request from Codex or Antigravity) becomes a pending permission; the answer goes back to that process. The UI applies events; after a restart or a dropped queue it re-lists with `node.list`. A node left streaming by a crash becomes `error` at start.
 

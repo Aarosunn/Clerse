@@ -20,7 +20,7 @@
   frozen snapshot: never edit
 - `media/` -> images and gifs used by the root `README.md`
 
-Outside `docs/`: `crates/` (the code), `crates/vendor/gpui` (patched gpui), `dev/packaging/` (Arch package), `dev/scripts/`
+Outside `docs/`: `crates/` (the code), `crates/vendor/gpui-0.3` (patched gpui), `dev/packaging/` (Arch package), `dev/scripts/`
 (test and measuring scripts) and `dev/fixtures/` (recorded output of `claude`, `codex` and `agy`, and socket tapes; the tests replay them), and
 the root `justfile` (short names for the usual commands). The early mockups (`design/`) were removed on 2026-12-20;
 they are in git history at tag `pre-restructure-2026-12-20`. The papers of the v0.2.0 run (`plans/v020-run.md`, `plans/next.md`,

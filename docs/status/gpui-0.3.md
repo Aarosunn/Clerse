@@ -6,9 +6,9 @@ The old copy stays in `crates/vendor/gpui` to compare with. The app moves only i
 **It is meant to go into `cruise`** (the owner, 25 Dec 2026), on Linux, once "Changed tests" and "What fails" have been seen and agreed. A run of an
 older build hung the Intel chip, and the cause is not proven (see "The hang"); 200 dragging runs since then went well.
 
-**The way back.** The last commit of `cruise` without 0.3 is 25a9d207b. In the repository, beside the newest version:
+**The way back.** The last commit of `cruise` without 0.3 is 2923a3a0e. In the repository, beside the newest version:
 
-    git worktree add ../clerse-gpui-0.2 25a9d207b && cd ../clerse-gpui-0.2 && cargo build --release && .target/release/clerse
+    git worktree add ../clerse-gpui-0.2 2923a3a0e && cd ../clerse-gpui-0.2 && cargo build --release && .target/release/clerse
 
 0.3 changes nothing in the database or the protocol, so both read the same data; run one at a time.
 
@@ -88,7 +88,8 @@ ends it. All work is saved first.
 
        cd /home/aaron/Dev/Projects/Clerse/.runs/wt-gpui03 && PERF_BIN_DIR=/home/aaron/Dev/Projects/Clerse/.runs/target-gpui03-bins/b342dedbc/release dev/scripts/tools/perf.sh --gpu-i-am-here /tmp/first.json idle
 
-   Later commits need a build and a CPU pass of their own.
+   The branch is newer than that build: by comments and texts, and by what came from `cruise` at 2923a3a0e, which is daemon code only
+   (the list of a folder's Claude Code session files). Nothing that draws differs. A newer binary needs a CPU pass of its own.
 2. The NVIDIA chip, as the desktop does not draw on it: `perf.sh --gpu-i-am-here <out> idle` with `CLERSE_GPU_CHECKS=<file>`, then the
    other scenarios one by one, drag and zoom last; then the same without checks.
 3. 0.2.2 the same way, as a control.
@@ -182,7 +183,8 @@ Raw results: `~/.cache/cruise-night/nvidia/` on the owner's laptop.
 
 As in 0.2.2: the app starts again with every Vulkan driver, so it ends on the other chip's, and says so. Until 25 Dec this copy tried OpenGL and
 drawing on the CPU before that. Those come last, in the second start, after a warning. Seen in the app without a chip in reach, with a
-file in the place of one: "trying every driver" came first, then the warning.
+file in the place of one: "trying every driver" came first, then the warning. That is for the start only: an open window that lost its
+chip tries the same driver again with each frame.
 
 ## What the guard refuses once this is the normal build
 
