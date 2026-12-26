@@ -3,7 +3,7 @@ use super::{
     now_ms, overlaid, to_json, why_unsaved,
 };
 use clerse_protocol::{
-    AccountId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
+    AccountId, AgentId, FIRST_ACCOUNT, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
     PermissionOutcome, ProjectId, Role,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -316,12 +316,7 @@ pub(super) fn insert_node_on(
         content.agent_id,
         parent_id.or(content.resend_of).or(content.branch_of),
     ) {
-        content.agent_id = db
-            .query_row("SELECT agent_id FROM nodes WHERE id = ?1", [beside], |r| {
-                r.get(0)
-            })
-            .optional()?
-            .flatten();
+        content.agent_id = agent_of(db, beside)?;
     }
     db.execute(
         "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, session_epoch, account_id, resend_of, agent_id)
@@ -393,6 +388,12 @@ pub(super) fn save_node_on(db: &Connection, node: &Node) -> DbResult<()> {
         ],
     )?;
     Ok(())
+}
+
+pub(super) fn agent_of(db: &Connection, id: NodeId) -> DbResult<Option<AgentId>> {
+    let of = "SELECT agent_id FROM nodes WHERE id = ?1";
+    let agent = db.query_row(of, [id], |r| r.get(0)).optional()?;
+    Ok(agent.flatten())
 }
 
 pub(super) fn account_of(db: &Connection, id: NodeId) -> DbResult<AccountId> {

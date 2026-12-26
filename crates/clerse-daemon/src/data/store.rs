@@ -40,7 +40,9 @@ pub(crate) use attempts::{Along, NewBranch};
 pub(crate) use clear::ReplacedSession;
 pub(crate) use collections::{Outcome, Refusal};
 use live::{Coming, Late, LiveText, Unsaved, overlaid, why_unsaved};
-use nodes::{NODE_SELECT, account_of, insert_node_on, is_hidden_db, node_from_row, save_node_on};
+use nodes::{
+    NODE_SELECT, account_of, agent_of, insert_node_on, is_hidden_db, node_from_row, save_node_on,
+};
 pub(crate) use nodes::{cancel_pending, end_thinking};
 pub(crate) use path::Step;
 use path::chat_of;

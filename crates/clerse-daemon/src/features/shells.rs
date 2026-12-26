@@ -7,8 +7,8 @@ use crate::errors::{bad_request, internal, not_found};
 use crate::execution::start::{root_of, start_shell_turn};
 use crate::features::{agents, mode};
 use clerse_protocol::{
-    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, Role, RpcError, Shell, ShellId,
-    ShellOutput, ShellStatus, ToolCall, TurnOptions, TurnStarted,
+    AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, Role, RpcError, Shell,
+    ShellId, ShellOutput, ShellStatus, ToolCall, TurnOptions, TurnStarted,
 };
 use std::collections::HashMap;
 use std::fs::File;
@@ -220,8 +220,7 @@ impl Running {
                     waiting: vec![],
                 };
                 self.app.shells.running().insert(id, ends);
-                self.app
-                    .emit(shell.project_id, Event::ShellUpdated { shell });
+                tell_of(&self.app, shell);
                 Some(id)
             }
             Err(e) => {
@@ -268,9 +267,22 @@ impl Drop for Running {
     }
 }
 
+fn tell_of(app: &App, shell: Shell) {
+    match app.store.agent_of_shell(&shell) {
+        Ok(from_agent) => {
+            let (project, event) = (shell.project_id, Event::ShellUpdated { shell });
+            app.emit(project, EventMsg { from_agent, event });
+        }
+        Err(e) => eprintln!(
+            "clerse-daemon: could not read whose shell {} is: {e}",
+            shell.id
+        ),
+    }
+}
+
 fn announce(app: &App, id: ShellId, changed: rusqlite::Result<Option<Shell>>) {
     match changed {
-        Ok(Some(shell)) => app.emit(shell.project_id, Event::ShellUpdated { shell }),
+        Ok(Some(shell)) => tell_of(app, shell),
         Ok(None) => {}
         Err(e) => eprintln!("clerse-daemon: could not save background shell {id}: {e}"),
     }
@@ -419,7 +431,7 @@ pub(crate) fn tell(app: &Arc<App>, id: ShellId) -> Result<Shell, RpcError> {
             _ => "it did not end by itself",
         }));
     };
-    app.emit(shell.project_id, Event::ShellUpdated { shell });
+    tell_of(app, shell);
     tell_now(app, id)?;
     get(app, id)
 }
@@ -456,7 +468,7 @@ pub(crate) fn untell(
             && (head.is_none() || head == Some(window(get(app, id)?.parent_node_id)?))
             && let Some(shell) = app.store.untell_shell(id).map_err(internal)?
         {
-            app.emit(shell.project_id, Event::ShellUpdated { shell });
+            tell_of(app, shell);
         }
     }
     Ok(())
