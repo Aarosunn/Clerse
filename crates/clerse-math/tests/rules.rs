@@ -419,7 +419,7 @@ fn a_selection_never_cuts_a_power_off_its_base() {
         let mut editor = Editor::load(text);
         editor.go(Go::End, false);
         press(&mut editor, keys);
-        editor.copy().unwrap_or_default()
+        editor.copy().expect("something is selected")
     };
     assert_eq!(copied("\\(x^2\\)", "⇧"), "\\(x^2\\)");
     assert_eq!(copied("\\(2x^2 + 1\\)", "←←←⇧⇧"), "\\(x^2\\)");

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::node::{DEEPEST, Kind, SYMS, Sym, pair, typed_sym};
+use crate::node::{DEEPEST, Kind, Node, SYMS, Slot, Sym, char_of, pair, typed_sym};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sign {
@@ -415,10 +415,27 @@ pub fn is_name(index: &str, goes_on: bool) -> bool {
     goes_on || !is_number && index.chars().count() > LONGEST_INDEX && !is_known
 }
 
-pub fn has_words(typed: &str) -> bool {
-    let signs: Vec<Sign> = typed.chars().map(Sign::Ch).collect();
-    let is_word = |t: &Token| matches!(t.kind, Kinds::Word { good: false, .. });
-    tokens(&signs).iter().any(is_word)
+pub fn has_words(row: &[Node]) -> bool {
+    let is_part = |n: &Node| n.is_letter() || matches!(n, Node::Sym(s) if s.is_word());
+    let mut runs = row.chunk_by(|a, b| is_part(a) == is_part(b));
+    let inner = |n: &Node| {
+        let slots = n.slots().iter();
+        let mut rows = slots
+            .filter(|s| !matches!(s, Slot::Sub | Slot::Sup))
+            .filter_map(|&s| n.slot(s));
+        rows.any(|row| has_words(row))
+    };
+    runs.any(|run| is_part(&run[0]) && is_normal_word(run)) || row.iter().any(inner)
+}
+
+fn is_normal_word(run: &[Node]) -> bool {
+    let letters: String = run.iter().filter_map(char_of).collect();
+    if letters.chars().count() == run.len() {
+        return matches!(word(&letters), Kinds::Word { good: false, .. });
+    }
+    let stands_alone =
+        |n: &Node| matches!(n, Node::Sym(s) if matches!(s.kind, Kind::Operator | Kind::Big));
+    letters.chars().count() > 1 || (run.len() > 1 && run.iter().any(stands_alone))
 }
 
 pub fn guess(signs: &[Sign]) -> Guess {

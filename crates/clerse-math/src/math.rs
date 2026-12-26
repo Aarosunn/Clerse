@@ -102,8 +102,7 @@ impl Setter<'_> {
             nodes: row.iter().collect(),
             outer: inside,
         };
-        let mut pieces = self.pieces(&nodes, style, false);
-        pieces.pop().unwrap_or_default()
+        self.pieces(&nodes, style, false).remove(0)
     }
 
     fn empty(&self, cursor: Cursor, style: Style) -> Piece {
