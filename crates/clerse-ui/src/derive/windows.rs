@@ -221,6 +221,12 @@ pub(crate) fn thread_map(nodes: &[Node]) -> Threads {
     }
 }
 
+fn default_model(model: &Model, account: AccountId) -> Option<&str> {
+    let own = model.accounts.iter().find(|a| a.id == account);
+    let claude = own.is_none_or(|a| a.driver == Driver::Claude);
+    (model.model_name.as_deref()).filter(|id| claude && !id.is_empty())
+}
+
 fn thread_model_label(
     ctx: &Ctx,
     visible: &[&Node],
@@ -229,19 +235,18 @@ fn thread_model_label(
     let model = ctx.model;
     let account = visible.last().map_or(FIRST_ACCOUNT, |n| n.account_id);
     let own = model.accounts.iter().find(|a| a.id == account);
-    let claude = own.is_none_or(|a| a.driver == Driver::Claude);
     let said = |n: &Node| {
         (n.account_id == account)
             .then(|| n.content.model.clone())
             .flatten()
     };
     let raw = sent
-        .or_else(|| model.model_name.clone().filter(|_| claude))
+        .or_else(|| default_model(model, account).map(Into::into))
         .or_else(|| visible.iter().rev().find_map(|n| said(n)))
         .or_else(|| ctx.said_model(account));
     let name = match (&raw, own) {
         (Some(raw), _) => model_display(&model.accounts, account, raw),
-        (None, Some(a)) if !claude => return (None, a.name.clone()),
+        (None, Some(a)) if a.driver != Driver::Claude => return (None, a.name.clone()),
         (None, _) => "Model".into(),
     };
     (raw, with_account(&model.accounts, account, name))
@@ -761,30 +766,36 @@ fn said_since(n: &Node) -> Option<context::Since> {
 }
 
 fn same_model_since<'a>(
-    accounts: &[clerse_protocol::Account],
+    model: &'a Model,
     report: &clerse_protocol::ContextUsage,
-    nodes: &[&'a Node],
-    pick: Option<&str>,
+    tip: Option<&'a Node>,
     node: impl Fn(NodeId) -> Option<&'a Node>,
 ) -> bool {
-    let (Some(told), Some(tip)) = (node(report.node_id), nodes.last()) else {
+    let Some(told) = node(report.node_id) else {
         return true;
     };
-    let account = tip.account_id;
-    let name = |model: &str| model_display(accounts, account, model);
-    let answered = (nodes.iter().rev())
+    let account = told.account_id;
+    let name = |id: &str| model_display(&model.accounts, account, id);
+    let asked = |n: &Node| crate::state::inherited_options(n.id, &node).model;
+    let since: Vec<&Node> = std::iter::successors(tip, |n| n.parent_id.and_then(&node))
         .take_while(|n| n.id != told.id)
-        .filter(|n| n.role == Role::Assistant)
-        .find_map(|n| n.content.model.as_deref());
-    let picked_other = |pick: &str| {
-        let asked = crate::state::inherited_options(told.id, &node).model;
-        let asked = asked.as_deref();
-        size_in_brackets(pick) != size_in_brackets(asked.unwrap_or(&report.model))
-            || is_other_model(accounts, account, pick, asked, &report.model)
+        .filter(|n| n.status != NodeStatus::Draft)
+        .collect();
+    let mut answers = since.iter().filter(|n| n.role == Role::Assistant);
+    let answered = answers.find_map(|n| n.content.model.as_deref());
+    let ran_other = |sent: &Node| {
+        let Some(ran) = asked(sent).or_else(|| default_model(model, account).map(Into::into))
+        else {
+            return false;
+        };
+        let before = asked(told);
+        let before = before.as_deref();
+        size_in_brackets(&ran) != size_in_brackets(before.unwrap_or(&report.model))
+            || is_other_model(&model.accounts, account, &ran, before, &report.model)
     };
-    told.account_id == account
+    since.first().is_none_or(|n| n.account_id == account)
         && answered.is_none_or(|now| name(now) == name(&report.model))
-        && !pick.is_some_and(picked_other)
+        && !(since.iter().find(|n| written(n))).is_some_and(|n| ran_other(n))
 }
 
 fn size_in_brackets(model: &str) -> Option<&str> {
@@ -821,9 +832,8 @@ fn composer(
         crate::state::inherited_options(tip.id, node)
     });
     let limit = snapshot.and_then(|u| {
-        let pick = sent.model.as_deref();
         (u.auto_compact_threshold)
-            .filter(|_| same_model_since(&model.accounts, u, nodes, pick, node))
+            .filter(|_| same_model_since(model, u, nodes.last().copied(), node))
     });
     let fill = since.and_then(|(n, s)| match s {
         context::Since::All(tokens) => Some((n, tokens)),
@@ -841,7 +851,16 @@ fn composer(
     let linked = daemon.map_or(0, |w| viewer::linked_tokens(model, node, w.head, w.tip));
     let selected = ctx.selected_win == Some(id);
     let (model_id, label) = thread_model_label(ctx, nodes, sent.model);
-    let mut context = context_data(snapshot, limit, tokens, linked, window as u64, &label);
+    let told = match snapshot {
+        Some(u) => node(u.node_id).map(|n| (n.account_id, u.model.as_str())),
+        None => fill.and_then(|(n, _)| Some((n.account_id, n.content.model.as_deref()?))),
+    };
+    let heading = told.filter(|(_, id)| !id.is_empty()).map(|(account, id)| {
+        let name = model_display(&model.accounts, account, id);
+        with_account(&model.accounts, account, name)
+    });
+    let heading = heading.as_ref().unwrap_or(&label);
+    let mut context = context_data(snapshot, limit, tokens, linked, window as u64, heading);
     let passed =
         |u: &&clerse_protocol::ContextUsage| nodes.last().is_none_or(|n| n.id != u.node_id);
     let open = ctx.ui.context_open == Some(line);
