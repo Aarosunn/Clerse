@@ -2,8 +2,10 @@
 """REAL QUOTA: record real Claude replies to genui prompts, with the time each piece of text arrived.
 
   CLERSE_REAL=1 python3 dev/genui/record.py --model haiku --out DIR [--only NAME,…] [--jobs 4] [--each USD]
+      [--cases FILE] [--prompt FILE]
 
-Runs every prompt of cases.json with prompt.md appended to Claude Code's system prompt (as Clerse
+Runs every prompt of cases.json with prompt.md (--prompt: another text, such as the app's own
+crates/clerse-daemon/src/features/figures.md) appended to Claude Code's system prompt (as Clerse
 would), without tools, through the real tier's guard (dev/scripts/lib/realrun.py: ledger, per-process
 cap). On top of the project's $50 it keeps genui's own $10: ledger rows named "genui …" plus this
 run's reserve may not pass it. Writes DIR/<case>.json for the player and prints a table.
@@ -24,7 +26,7 @@ def genui_spent() -> float:
     return sum(float(r[3]) for r in rows if len(r) == 4 and r[1].startswith("genui") and "reserve charged" not in r[1])
 
 
-def one(claude: str, model: str, effort: str, name: str, prompt: str, out: Path) -> dict:
+def one(claude: str, model: str, effort: str, told: str, name: str, prompt: str, out: Path) -> dict:
     env = {k: v for k, v in os.environ.items()
            if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
            and not k.startswith(("CLAUDE_CODE_USE_", "CLERSE_"))}
@@ -34,7 +36,7 @@ def one(claude: str, model: str, effort: str, name: str, prompt: str, out: Path)
         p = subprocess.Popen(
             [claude, "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
              "--model", model, *(["--effort", effort] if effort else []), "--tools", "", "--strict-mcp-config", "--no-session-persistence",
-             "--append-system-prompt", (HERE / "prompt.md").read_text(), prompt],
+             "--append-system-prompt", told, prompt],
             cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         deltas, result, used = [], {}, model
         for line in p.stdout:
@@ -75,6 +77,7 @@ def main() -> None:
     ap.add_argument("--effort", default="")
     ap.add_argument("--out", required=True)
     ap.add_argument("--cases", default="cases.json")
+    ap.add_argument("--prompt", type=Path, default=HERE / "prompt.md")
     ap.add_argument("--only", default="")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--each", type=float, default=0.10, help="cap per reply, USD")
@@ -82,7 +85,7 @@ def main() -> None:
     cases = json.loads((HERE / a.cases).read_text())
     if a.only:
         cases = {k: v for k, v in cases.items() if any(k.startswith(o) for o in a.only.split(","))}
-    out = Path(a.out).resolve()
+    out, told = Path(a.out).resolve(), a.prompt.read_text()
     if not os.environ.get("CLERSE_REAL_RUN_DIR"):
         spent, reserve = genui_spent(), a.each * len(cases)
         if spent + reserve > GENUI_CAP:
@@ -92,7 +95,7 @@ def main() -> None:
     g = realrun.ensure_guarded(f"genui replies ({a.model})", a.each, len(cases), run_dir)
     out.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(a.jobs) as ex:
-        rows = list(ex.map(lambda c: one(g["claude_bin"], a.model, a.effort, c[0], c[1], out), cases.items()))
+        rows = list(ex.map(lambda c: one(g["claude_bin"], a.model, a.effort, told, c[0], c[1], out), cases.items()))
     print(f"{'case':<22}{'text ms':>8}{'ui ms':>8}{'end ms':>8}{'tokens':>8}{'usd':>9}")
     for r in rows:
         if r.get("failed"):
