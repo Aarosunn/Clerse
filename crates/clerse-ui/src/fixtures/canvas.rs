@@ -88,7 +88,7 @@ pub(super) fn canvas_1() -> Scene {
                 .into(),
                 banner: None,
                 new_file: false,
-                hunks: 1,
+                hunks: Hunks::Count(1),
             },
         )
     };

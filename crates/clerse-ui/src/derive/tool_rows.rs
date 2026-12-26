@@ -1,3 +1,4 @@
+use super::format::grouped;
 use super::*;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::{Agent, AgentStatus};
@@ -47,7 +48,7 @@ pub(super) fn tool_row(
             let r = reason(t);
             (!r.is_empty()).then_some(r)
         } else {
-            stat(&[t])
+            change_words(t)
         },
         time,
         state: match (&t.result, t.is_error) {
@@ -268,18 +269,12 @@ pub(crate) fn target(input: &Value) -> String {
 }
 
 fn line_counts(t: &ToolCall) -> (usize, usize) {
-    if patched(t) == 0 {
+    let size = patch_size(t);
+    if size.places == 0 {
         let (old, new) = edit_strings(t);
         return (new.lines().count(), old.lines().count());
     }
-    let with = |mark: char| {
-        let lines = t
-            .files
-            .iter()
-            .flat_map(|f| f.hunks.iter().flat_map(|h| &h.lines));
-        lines.filter(|l| l.starts_with(mark)).count()
-    };
-    (with('+'), with('-'))
+    (size.added, size.removed)
 }
 
 pub(crate) fn counts_of(edits: &[&ToolCall]) -> (usize, usize) {
@@ -295,6 +290,29 @@ pub(super) fn stat(uses: &[&ToolCall]) -> Option<String> {
         format!("+{a}")
     } else {
         format!("+{a} \u{2212}{r}")
+    })
+}
+
+fn change_words(t: &ToolCall) -> Option<String> {
+    let count = |n: usize, one: &str| {
+        let s = if n == 1 { "" } else { "s" };
+        format!("{} {one}{s}", grouped(n))
+    };
+    let big = size_of_big(t).map(|(size, kept)| {
+        let lines = count(size.added + size.removed, "line");
+        let places = count(size.places, "place");
+        let rest = if kept {
+            "opens whole"
+        } else {
+            "the rest was not kept"
+        };
+        format!("{lines} in {places} \u{b7} {rest}")
+    });
+    let known = big.or_else(|| stat(&[t]))?;
+    Some(match t.files.iter().filter(|f| is_unread(f)).count() {
+        0 => known,
+        n if n == t.files.len() => "the change could not be read".into(),
+        _ => format!("{known} \u{b7} a part could not be read"),
     })
 }
 
@@ -415,7 +433,7 @@ mod tests {
         let win = attachment_window(
             0,
             &[&t],
-            None,
+            |_| None,
             Rect {
                 x: 0.,
                 y: 0.,
@@ -634,7 +652,7 @@ mod tests {
             w: 0.,
             h: 0.,
         };
-        let w = attachment_window(1, &[&t], None, at);
+        let w = attachment_window(1, &[&t], |_| None, at);
         assert!(w.title.contains("a.rs +1"), "{}", w.title);
         let Body::Unified { rows, new_file, .. } = &w.body else {
             panic!("not a diff");

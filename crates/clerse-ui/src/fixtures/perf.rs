@@ -303,7 +303,7 @@ fn perf_large_views() -> Scene {
         rows: large_change().into(),
         banner: None,
         new_file: false,
-        hunks: 11,
+        hunks: Hunks::Count(11),
     };
     let bodies = [
         (WinKind::Diff, 700., diff()),
@@ -371,7 +371,7 @@ fn make_view(id: WinId, section: SectionId, idx: usize, rect: Rect) -> Win {
                 path: format!("crates/clerse-ui/src/tile_{}.rs", idx + 1),
                 banner: None,
                 new_file: false,
-                hunks: 1,
+                hunks: Hunks::Count(1),
                 rows: vec![
                     dl(12, "pub fn step(x: f32) -> f32 {", DiffKind::Context),
                     dl(13, "    x * 1.5", DiffKind::Removed),

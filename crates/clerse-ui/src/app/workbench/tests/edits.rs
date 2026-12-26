@@ -157,6 +157,10 @@ fn every_big_edit_of_one_diff_is_asked_for(cx: &mut TestAppContext) {
     };
     change(&wb, cx, |m| m.nodes[1].content.tools.push(second));
     assert_eq!(asked(&wb, cx), [ask("b")]);
+    let said = "\u{22ef} 74 more changed lines";
+    assert_eq!(drawn(&wb, cx).1.iter().filter(|g| *g == said).count(), 2);
+    let unchanged = drawn(&wb, cx).1.len() - 2;
+    assert_eq!(unchanged, 2 * (SENT - 1), "none across what is missing");
     answer(&wb, cx, "b");
     assert_eq!(drawn(&wb, cx).0, SENT + PLACES);
     answer(&wb, cx, "a");
@@ -221,4 +225,15 @@ fn the_place_that_is_named_follows_the_wheel(cx: &mut TestAppContext) {
     let off = scrolled(&wb, cx).0 - second - 9. * step;
     assert!(off.abs() < step / 20., "{off} {second} {step}");
     assert_eq!(to(cx, 0.), Some(1));
+}
+
+#[gpui::test]
+fn a_small_edit_has_no_way_to_jump(cx: &mut TestAppContext) {
+    let file = json!({"path": "/w/a.rs", "hunks": hunks(3)});
+    let (wb, cx) = open(edit("a", &file, false), cx);
+    assert_eq!(asked(&wb, cx), []);
+    assert!(cx.debug_bounds("diff-hunks").is_some());
+    assert!(cx.debug_bounds("diff-next").is_none());
+    answer(&wb, cx, "a");
+    assert_eq!(drawn(&wb, cx).0, 3);
 }

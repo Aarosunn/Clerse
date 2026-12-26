@@ -337,6 +337,16 @@ impl<'a> IntoIterator for &'a Rows {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hunks {
+    Count(usize),
+    Jumps {
+        places: std::sync::Arc<[usize]>,
+        added: usize,
+        removed: usize,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
     Thread {
@@ -348,7 +358,7 @@ pub enum Body {
         rows: std::sync::Arc<[DiffLine]>,
         banner: Option<DiffBanner>,
         new_file: bool,
-        hunks: usize,
+        hunks: Hunks,
     },
     Code {
         lines: std::sync::Arc<[String]>,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::canvas::scene::CodeLang;
+use crate::canvas::scene::{CodeLang, Hunks};
 use crate::viewer::highlight;
 use std::sync::Arc;
 
@@ -65,6 +65,7 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
 
 struct EditRows {
     rows: Arc<[crate::canvas::scene::DiffLine]>,
+    places: Option<Arc<[usize]>>,
     lang: CodeLang,
 }
 
@@ -85,6 +86,9 @@ impl ui::Lines for EditRows {
 }
 
 impl ui::DiffLines for EditRows {
+    fn places(&self) -> &[usize] {
+        self.places.as_deref().unwrap_or_default()
+    }
     fn kind(&self, i: usize) -> ui::DiffKind {
         self.rows[i].kind.into()
     }
@@ -124,6 +128,20 @@ impl ui::Lines for TextRows {
 }
 
 impl ThreadWindow {
+    fn jumps_among(&self, count: usize) -> ui::HunkNav {
+        let me = self.me.clone();
+        let moved = move |cx: &mut App| {
+            if let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
+                me.update(cx, |_, cx| cx.notify());
+            }
+        };
+        ui::HunkNav {
+            at: self.stops.now().min(count.saturating_sub(1)),
+            count,
+            jumps: Some((self.stops.clone(), Rc::new(moved))),
+        }
+    }
+
     pub(super) fn card_body(&self) -> AnyElement {
         match &self.win.body {
             Body::Unified {
@@ -134,14 +152,25 @@ impl ThreadWindow {
                 hunks,
             } => {
                 let count = |k| rows.iter().filter(|r| r.kind == k).count();
-                let head = ui::diff_head(
-                    path,
-                    self.win.rect.w,
-                    *new_file,
-                    count(DiffKind::Added),
-                    count(DiffKind::Removed),
-                    *hunks,
-                );
+                let (places, added, removed, nav) = match hunks {
+                    Hunks::Count(n) => (
+                        None,
+                        count(DiffKind::Added),
+                        count(DiffKind::Removed),
+                        (*n).into(),
+                    ),
+                    Hunks::Jumps {
+                        places,
+                        added,
+                        removed,
+                    } => (
+                        Some(places.clone()),
+                        *added,
+                        *removed,
+                        self.jumps_among(places.len()),
+                    ),
+                };
+                let head = ui::diff_head(path, self.win.rect.w, *new_file, added, removed, nav);
                 let mut v: Vec<AnyElement> = banner
                     .iter()
                     .map(|b| ui::diff_banner(&b.text, b.failed).into_any_element())
@@ -149,14 +178,15 @@ impl ThreadWindow {
                 let stacked = diff_stacked(self.win.rect.w, rows);
                 let rows = EditRows {
                     rows: rows.clone(),
+                    places,
                     lang: crate::canvas::scene::CodeLang::of_path(path),
                 };
                 v.push(if stacked {
-                    ui::diff_stacked("rows", rows)
-                        .pad_top(6.)
-                        .into_any_element()
+                    let rows = ui::diff_stacked("rows", rows).pad_top(6.);
+                    rows.stops(&self.stops).into_any_element()
                 } else {
-                    ui::diff_split("rows", rows).pad_top(6.).into_any_element()
+                    let rows = ui::diff_split("rows", rows).pad_top(6.);
+                    rows.stops(&self.stops).into_any_element()
                 });
                 div()
                     .size_full()

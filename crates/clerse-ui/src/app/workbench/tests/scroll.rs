@@ -266,7 +266,7 @@ fn bodies() -> Vec<Body> {
             rows: crate::derive::unified(&text(1), &text(2)).into(),
             banner: None,
             new_file: false,
-            hunks: Default::default(),
+            hunks: crate::canvas::scene::Hunks::Count(0),
         },
     ]
 }
