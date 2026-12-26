@@ -69,6 +69,79 @@ fn a_group_of_edits_lists_its_files_and_a_row_opens_its_diff(cx: &mut TestAppCon
     assert!(wb.read_with(cx, |t, _| t.tools.panel.is_none()), "closed");
 }
 
+fn listed(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<String> {
+    wb.read_with(cx, |t, _| {
+        let rows = t.tools.panel.iter().flat_map(|p| &p.rows);
+        rows.map(|r| r.target.clone()).collect()
+    })
+}
+
+#[gpui::test]
+fn the_line_of_a_running_group_lists_the_calls_that_have_ended(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    let read = |p: &str| json!({ "file_path": p });
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        nodes.iter_mut().find(|n| n.id == 2).unwrap().status =
+            clerse_protocol::NodeStatus::Streaming;
+    });
+    for (id, file) in [("t0", "a.rs"), ("t1", "b.rs"), ("t2", "c.rs")] {
+        tool_runs(&wb, cx, id, "Read", read(file));
+    }
+    let ends = |id: &str, cx: &mut VisualTestContext| {
+        let result = Event::ToolResult {
+            files: vec![],
+            node_id: 2,
+            tool_use_id: id.into(),
+            content: "ok".into(),
+            has_more: false,
+            is_error: false,
+            stopped: None,
+            finished_at: None,
+        };
+        incoming(&wb, cx, Incoming::msg(ServerMsg::event(result)));
+        draw(cx);
+    };
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), [""; 0], "no call has ended");
+    ends("t1", cx);
+    sent(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), ["b.rs"]);
+    assert_eq!(sent(&wb, cx), vec![], "nothing opens by itself");
+    click_on(cx, "tools-row-0");
+    assert_eq!(opened(&sent(&wb, cx)), [Some("t1")]);
+    ends("t0", cx);
+    assert_eq!(listed(&wb, cx), ["a.rs", "b.rs"], "it joins the open list");
+    camera_saved(&wb, cx);
+    click_on(cx, "tools-row-0");
+    assert_eq!(opened(&sent(&wb, cx)), [Some("t0")]);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), [""; 0], "a second click closes the list");
+}
+
+#[gpui::test]
+fn an_edit_that_did_not_apply_has_a_row_of_its_own(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    ran(&wb, cx, &edits());
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let n = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        n.content.tools[0].is_error = true;
+        l.dirty = true;
+    });
+    sent(&wb, cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), ["a.rs", "b.rs", "a.rs"]);
+    for (row, call) in [("tools-row-0", "t0"), ("tools-row-2", "t2")] {
+        click_on(cx, row);
+        assert_eq!(opened(&sent(&wb, cx)), [Some(call)], "{row}");
+    }
+}
+
 #[gpui::test]
 fn a_denied_edit_is_left_out_of_its_files_row(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);

@@ -970,3 +970,68 @@ fn retry_without_a_pick_runs_on_the_chats_own_account(cx: &mut TestAppContext) {
     click_on(cx, "retry");
     assert_eq!(resent_on(&wb, cx).account_id, Some(1));
 }
+
+#[gpui::test]
+fn the_line_of_a_linked_card_starts_at_the_row_that_made_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    for (id, command) in [("t0", "ls"), ("t1", "pwd")] {
+        tool_ran(&wb, cx, id, "Bash", json!({ "command": command }));
+    }
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        let reply = nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.status = clerse_protocol::NodeStatus::Done;
+        reply.content.text = "Both ran.".into();
+    });
+    let mut card = a_view(1, tool_item(&wb, cx, 1));
+    card.linked_id = Some(2);
+    card.place = Some(clerse_protocol::ViewPlace {
+        x: 2000.,
+        y: 0.,
+        w: 420.,
+        h: 300.,
+    });
+    view_answer(&wb, cx, card);
+    let starts_at = |cx: &mut VisualTestContext| {
+        draw(cx);
+        wb.read_with(cx, |t, _| {
+            let drawn = t.scene.links.iter().filter(|l| t.scene.line_drawn(l));
+            let [line] = &drawn.collect::<Vec<_>>()[..] else {
+                panic!("one line: {:?}", t.scene.links)
+            };
+            t.anchors.borrow()[&Anchor::Msg(line.from_win, line.from_item)].center()
+        })
+    };
+    let at = starts_at(cx);
+    let row = drawn(cx, "tool-1-2-1".into()).expect("the second row");
+    assert!(row.contains(&at), "{at:?} in {row:?}");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.tools_min = true;
+        l.dirty = true;
+    });
+    draw(cx);
+    let folds = std::time::Duration::from_millis(clerse_theme::motion::TOOL_FOLD.ms + 20);
+    cx.executor().advance_clock(folds);
+    let at = starts_at(cx);
+    let reply = drawn(cx, "reply-1-0".into()).expect("the reply");
+    assert!(reply.contains(&at), "{at:?} in {reply:?}");
+}
+
+#[gpui::test]
+fn the_text_of_a_narrow_chat_has_the_same_room_on_both_sides(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    tool_ran(&wb, cx, "t0", "Bash", json!({"command": "ls"}));
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.status = clerse_protocol::NodeStatus::Done;
+        l.ui.win_size.insert(1, (480., 900.));
+        l.dirty = true;
+    });
+    draw(cx);
+    let chat = drawn(cx, "win-1".into()).expect("the chat");
+    let text = drawn(cx, "reply-1-0".into()).expect("the reply");
+    let (left, right) = (text.left() - chat.left(), chat.right() - text.right());
+    assert!((left - right).abs() < px(1.), "{left} left, {right} right");
+}
