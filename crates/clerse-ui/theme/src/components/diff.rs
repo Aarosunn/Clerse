@@ -1,4 +1,6 @@
 use super::*;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
@@ -31,6 +33,9 @@ pub fn diff_line(n: u32, text: impl Into<SharedString>, kind: DiffKind) -> DiffL
 }
 
 pub trait DiffLines: Lines {
+    fn places(&self) -> &[usize] {
+        &[]
+    }
     fn kind(&self, i: usize) -> DiffKind;
     fn number(&self, i: usize) -> (u32, Option<u32>);
 }
@@ -213,13 +218,79 @@ const DIFF_HEAD_PAD_L: f32 = 14.;
 const DIFF_HEAD_PAD_R: f32 = 10.;
 const DIFF_BADGE_PAD: f32 = 7.;
 
+const NAV_BUTTON: f32 = 22.;
+const NAV_GAP: f32 = 2.;
+
+pub struct HunkNav {
+    pub at: usize,
+    pub count: usize,
+    pub jumps: Option<(Stops, Moved)>,
+}
+
+pub type Moved = Rc<dyn Fn(&mut App)>;
+
+impl From<usize> for HunkNav {
+    fn from(count: usize) -> Self {
+        HunkNav {
+            at: 0,
+            count,
+            jumps: None,
+        }
+    }
+}
+
+impl HunkNav {
+    fn label(&self) -> String {
+        format!("hunk {} of {}", self.at + 1, self.count.max(1))
+    }
+
+    fn chars(&self) -> usize {
+        let buttons = match self.jumps {
+            Some(_) => 2. * (NAV_BUTTON + NAV_GAP) / (TYPE_MONO_SMALL * MONO_ADVANCE),
+            None => 0.,
+        };
+        self.label().chars().count() + buttons.ceil() as usize
+    }
+
+    fn steps(self) -> Vec<Stateful<Div>> {
+        let Some((stops, moved)) = self.jumps else {
+            return vec![];
+        };
+        let button = |id: &'static str, glyph: &'static str, go: fn(&Stops)| {
+            let (stops, moved) = (stops.clone(), moved.clone());
+            mono(TYPE_MONO_SMALL, TEXT_SECONDARY)
+                .id(id)
+                .debug_selector(|| id.into())
+                .size(u(NAV_BUTTON))
+                .my(u(-4.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(u(6.))
+                .cursor_pointer()
+                .hover(|d| d.bg(color(WINDOW_RAISED)).text_color(color(TEXT)))
+                .keeps_press()
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    go(&stops);
+                    moved(cx);
+                })
+                .child(glyph)
+        };
+        vec![
+            button("diff-prev", "\u{2191}", Stops::prev),
+            button("diff-next", "\u{2193}", Stops::next),
+        ]
+    }
+}
+
 pub fn diff_head(
     path: &str,
     width: f32,
     new_file: bool,
     added: usize,
     removed: usize,
-    hunks: usize,
+    nav: impl Into<HunkNav>,
 ) -> Div {
     let count = |c: u32, t: String| {
         mono(TYPE_MONO_SMALL, c)
@@ -228,11 +299,12 @@ pub fn diff_head(
     };
     let added = format!("+{added}");
     let removed = format!("\u{2212}{removed}");
-    let nav = format!("hunk 1 of {}", hunks.max(1));
+    let nav = nav.into();
+    let label = nav.label();
     let chars = |t: &str| t.chars().count();
     let badge = if new_file { chars("new file") } else { 0 };
     let rest = chars(&added) + 1 + chars(&removed) + badge;
-    let (path_chars, shows_nav) = head_room(width, new_file, rest, chars(&nav));
+    let (path_chars, shows_nav) = head_room(width, new_file, rest, nav.chars());
     mono(TYPE_MONO_SMALL, CODE_TEXT)
         .flex_none()
         .w_full()
@@ -269,14 +341,26 @@ pub fn diff_head(
                 .child(count(DANGER, removed)),
         )
         .children(shows_nav.then(|| {
+            let (at, jumps) = (nav.at, nav.jumps.is_some());
+            let selector = move || match jumps {
+                true => format!("diff-place-{}", at + 1),
+                false => "diff-hunks".into(),
+            };
             // taffy 0.9.0 drops the gaps of a row that holds an auto margin
             // (`distribute_remaining_free_space`).
-            div().flex_1().flex().justify_end().child(
-                mono(TYPE_MONO_SMALL, TEXT_HINT)
-                    .flex_none()
-                    .debug_selector(|| "diff-hunks".into())
-                    .child(SharedString::from(nav)),
-            )
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(u(NAV_GAP))
+                .child(
+                    mono(TYPE_MONO_SMALL, TEXT_HINT)
+                        .flex_none()
+                        .debug_selector(selector)
+                        .child(SharedString::from(label)),
+                )
+                .children(nav.steps())
         }))
 }
 
@@ -412,9 +496,23 @@ fn gap_height(text: &RowText) -> f32 {
     text.u(TYPE_DIFF_GAP) * GAP_LINE + 2. * text.u(GAP_MARGIN) + 2. * text.u(GAP_PAD_Y)
 }
 
+fn rows_of(places: &[usize], pairs: &[Pair], lines: usize) -> Vec<usize> {
+    if places.is_empty() {
+        return vec![];
+    }
+    let mut row_of = vec![0; lines];
+    for (row, (left, right)) in pairs.iter().enumerate() {
+        for line in left.iter().chain(right) {
+            row_of[*line] = row;
+        }
+    }
+    places.iter().map(|line| row_of[*line]).collect()
+}
+
 pub struct SplitDiff<L> {
     lines: L,
     pairs: Vec<Pair>,
+    stops: Vec<usize>,
 }
 
 impl<L: DiffLines> SplitDiff<L> {
@@ -441,7 +539,12 @@ impl<L: DiffLines> RowSource for SplitDiff<L> {
         self.lines.same(&was.lines)
     }
     fn prepare(&mut self) {
-        self.pairs = pair_rows((0..self.lines.count()).map(|i| self.lines.kind(i)));
+        let lines = self.lines.count();
+        self.pairs = pair_rows((0..lines).map(|i| self.lines.kind(i)));
+        self.stops = rows_of(self.lines.places(), &self.pairs, lines);
+    }
+    fn stops(&self) -> &[usize] {
+        &self.stops
     }
     fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
         if self.gap(i).is_some() {
@@ -480,6 +583,7 @@ pub fn diff_split<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<
         SplitDiff {
             lines,
             pairs: vec![],
+            stops: vec![],
         },
     )
 }
@@ -487,6 +591,7 @@ pub fn diff_split<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<
 pub struct StackedDiff<L> {
     lines: L,
     order: Vec<usize>,
+    stops: Vec<usize>,
 }
 
 impl<L: DiffLines> RowSource for StackedDiff<L> {
@@ -497,7 +602,13 @@ impl<L: DiffLines> RowSource for StackedDiff<L> {
         self.lines.same(&was.lines)
     }
     fn prepare(&mut self) {
-        self.order = stacked_rows((0..self.lines.count()).map(|i| self.lines.kind(i)));
+        let lines = self.lines.count();
+        self.order = stacked_rows((0..lines).map(|i| self.lines.kind(i)));
+        let rows: Vec<Pair> = self.order.iter().map(|l| (Some(*l), None)).collect();
+        self.stops = rows_of(self.lines.places(), &rows, lines);
+    }
+    fn stops(&self) -> &[usize] {
+        &self.stops
     }
     fn height(&self, i: usize, width: f32, text: &mut RowText) -> f32 {
         match self.fixed(i) {
@@ -524,8 +635,13 @@ fn stacked_rows(kinds: impl Iterator<Item = DiffKind>) -> Vec<usize> {
 }
 
 pub fn diff_stacked<L: DiffLines>(id: impl Into<ElementId>, lines: L) -> LongRows<StackedDiff<L>> {
-    let order = vec![];
-    long_rows(id, StackedDiff { lines, order })
+    let (order, stops) = (vec![], vec![]);
+    let diff = StackedDiff {
+        lines,
+        order,
+        stops,
+    };
+    long_rows(id, diff)
 }
 
 #[cfg(test)]
@@ -568,6 +684,7 @@ mod split_tests {
         let mut diff = SplitDiff {
             lines: vec![line],
             pairs: vec![],
+            stops: vec![],
         };
         diff.prepare();
         let right = diff.right(0).unwrap();
