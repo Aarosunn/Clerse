@@ -419,20 +419,38 @@ fn limit_after(turn_2: impl Fn(&mut Node)) -> (Option<f32>, bool) {
     limit_from(Some("opus"), turn_2)
 }
 
-fn limit_from(first: Option<&str>, turn_2: impl Fn(&mut Node)) -> (Option<f32>, bool) {
+fn limit_from(asked: Option<&str>, turn_2: impl Fn(&mut Node)) -> (Option<f32>, bool) {
+    let ran = "claude-opus-5-5";
+    limit_told(ran, [asked, Some(ran)], turn_2)
+}
+
+fn says(asked: Option<&str>, answers: Option<&str>) -> impl Fn(&mut Node) {
+    let [asked, answers] = [asked, answers].map(|m| m.map(String::from));
+    move |n| {
+        let is = if n.role == Role::User {
+            &asked
+        } else {
+            &answers
+        };
+        n.content.model.clone_from(is);
+    }
+}
+
+fn limit_told(
+    report: &str,
+    [asked, answered]: [Option<&str>; 2],
+    turn_2: impl Fn(&mut Node),
+) -> (Option<f32>, bool) {
     let mut m = codex_model(chain());
     for n in &mut m.nodes {
         n.account_id = 1;
-        match n.role {
-            Role::User => n.content.model = first.map(Into::into),
-            _ => n.content.model = Some("claude-opus-5-5".into()),
-        }
+        says(asked, answered)(n);
     }
     m.nodes[2..].iter_mut().for_each(turn_2);
     let usage = clerse_protocol::ContextUsage {
         node_id: 2,
         captured_at: 0,
-        model: "m".into(),
+        model: report.into(),
         total_tokens: 300_000,
         max_tokens: 1_000_000,
         auto_compact_threshold: Some(367_000),
@@ -469,25 +487,48 @@ fn the_limit_of_one_model_is_not_shown_for_the_next() {
     assert_eq!(not_yet, (Some(0.367), true), "nothing says it changed");
 }
 
+const KEPT: (Option<f32>, bool) = (Some(0.367), true);
+const GONE: (Option<f32>, bool) = (None, false);
+
 #[test]
 fn picking_the_model_that_already_runs_keeps_its_limit() {
-    for id in ["opus", "claude-opus-5-5", "claude-opus-5-5[1m]"] {
-        let picked = |answers: Option<&str>| {
-            limit_from(None, |n| {
-                let is = if n.role == Role::User {
-                    Some(id)
-                } else {
-                    answers
-                };
-                n.content.model = is.map(Into::into);
-            })
-        };
-        let kept = (Some(0.367), true);
-        assert_eq!(picked(None), kept, "{id}: the reply has not said its model");
-        assert_eq!(picked(Some("claude-opus-5-5")), kept, "{id}: it has");
+    let ran = Some("claude-opus-5-5");
+    for id in ["opus", "claude-opus-5-5"] {
+        let not_yet = limit_from(None, says(Some(id), None));
+        assert_eq!(not_yet, KEPT, "{id}: the reply has not said its model");
+        assert_eq!(limit_from(None, says(Some(id), ran)), KEPT, "{id}: it has");
     }
-    let other = limit_from(None, |n| {
-        n.content.model = (n.role == Role::User).then(|| "haiku".into());
-    });
-    assert_eq!(other, (None, false), "another model was picked");
+    let other = limit_from(None, says(Some("haiku"), None));
+    assert_eq!(other, GONE, "another model was picked");
+}
+
+#[test]
+fn a_model_with_another_size_does_not_keep_the_limit() {
+    let [plain, sized] = ["claude-opus-5-5", "claude-opus-5-5[1m]"];
+    for (report, asked, pick, is) in [
+        (plain, None, sized, GONE),
+        (plain, None, "opus[1m]", GONE),
+        (sized, Some("opus[1m]"), "opus", GONE),
+        (plain, Some("opus[1m]"), "opus", GONE),
+        (sized, None, "opus", GONE),
+        (sized, None, "opus[1m]", KEPT),
+        (plain, Some("opus[1m]"), "opus[1m]", KEPT),
+    ] {
+        for answers in [None, Some(plain)] {
+            let limit = limit_told(report, [asked, Some(plain)], says(Some(pick), answers));
+            assert_eq!(limit, is, "{report}, {asked:?} to {pick}: {answers:?}");
+        }
+    }
+}
+
+#[test]
+fn a_limit_is_of_the_model_its_report_names() {
+    let [opus, haiku] = ["claude-opus-5-5", "claude-haiku-5-5"];
+    let next = |asked, answers| limit_told(opus, [None, Some(haiku)], says(asked, answers));
+    assert_eq!(next(None, None), KEPT, "nothing came after the report");
+    assert_eq!(next(Some("haiku"), None), GONE, "haiku was picked");
+    assert_eq!(next(Some("haiku"), Some(haiku)), GONE, "and answers");
+    assert_eq!(next(None, Some(haiku)), GONE, "haiku answers");
+    let dated = Some("claude-opus-5-5-20261101");
+    assert_eq!(next(None, dated), KEPT, "another id of the same model");
 }

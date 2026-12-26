@@ -2469,7 +2469,7 @@ fn usage_of(
     clerse_protocol::ContextUsage {
         node_id: 2,
         captured_at: 0,
-        model: "m".into(),
+        model: "claude-haiku-5-5".into(),
         total_tokens,
         max_tokens: 1_000_000,
         auto_compact_threshold,
@@ -2534,6 +2534,78 @@ fn drawn_in(cx: &mut VisualTestContext, sel: &'static str, kind: &str, ink: u32)
         .map(|(at, _)| at)
         .filter(|[x, y, w, h]| within.contains(&point(x + w / 2., y + h / 2.)))
         .collect()
+}
+
+fn glyphs_in(cx: &mut VisualTestContext, sel: &'static str) -> Vec<String> {
+    let scale = cx.update(|w, _| w.scale_factor());
+    let within = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"));
+    let within = within.map(|v| f32::from(v) * scale);
+    let scene = cx.scene();
+    let mut glyphs: Vec<_> = (scene.iter().filter_map(|line| super::drawn_at(line)))
+        .filter(|([x, y, w, h], look)| {
+            look.contains(" sprite ") && within.contains(&point(x + w / 2., y + h / 2.))
+        })
+        .map(|([x, y, ..], look)| {
+            let [x, y] = [x - within.origin.x, y - within.origin.y].map(|v| v.round() as i32);
+            (y, x, look.rsplit(' ').next().unwrap().to_string())
+        })
+        .collect();
+    glyphs.sort();
+    glyphs.into_iter().map(|(.., glyph)| glyph).collect()
+}
+
+fn names_after_picks(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    picks: [usize; 2],
+) -> [[Vec<String>; 2]; 2] {
+    picks.map(|model| {
+        pick_model(wb, cx, 0, PickAt::Model(model));
+        click_on(cx, "composer-context");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        draw(cx);
+        let drawn = ["ctx-panel", "composer-model-name"].map(|sel| glyphs_in(cx, sel));
+        click_on(cx, "composer-context");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        draw(cx);
+        drawn
+    })
+}
+
+#[gpui::test]
+fn the_context_window_names_the_model_of_its_numbers(cx: &mut TestAppContext) {
+    let [sonnet_row, haiku_row] = [2, 3];
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        nodes[1].content.model = Some("claude-haiku-5-5".into());
+    });
+    told_context(&wb, cx, 100_000, Some(367_000));
+    let [[of_haiku, haiku], [window, button]] = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
+    let picked = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).composer_ui.clone());
+    assert_eq!(picked.unwrap().model, "Sonnet 5.5");
+    assert_ne!(button, haiku, "the button names the pick");
+    assert_eq!(window, of_haiku, "the window still names Haiku");
+}
+
+#[gpui::test]
+fn the_context_window_of_a_new_chat_names_the_picked_model(cx: &mut TestAppContext) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_empty(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    incoming(
+        &wb,
+        cx,
+        Incoming::msg(ServerMsg::event(Event::AccountsUpdated {
+            accounts: crate::fixtures::accounts(),
+        })),
+    );
+    let [[one, _], [other, _]] = names_after_picks(&wb, cx, [2, 3]);
+    assert_ne!(one, other, "no numbers: the window follows the pick");
 }
 
 #[gpui::test]
@@ -2621,7 +2693,7 @@ fn many_small_rows_do_not_push_the_bar_past_the_mark(cx: &mut TestAppContext) {
         let usage = ContextUsage {
             node_id: 2,
             captured_at: 0,
-            model: "m".into(),
+            model: "claude-haiku-5-5".into(),
             total_tokens: used,
             max_tokens: 1_000_000,
             auto_compact_threshold: Some(367_000),
