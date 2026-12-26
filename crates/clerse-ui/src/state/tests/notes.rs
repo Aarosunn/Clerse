@@ -226,6 +226,33 @@ fn a_promised_note_goes_to_the_linked_chat_when_its_own_went_away_meanwhile() {
 }
 
 #[test]
+fn a_promised_note_that_goes_out_again_is_not_told_as_a_lost_click() {
+    type Fails = fn(&mut Model, &Call);
+    let fails: [Fails; 2] = [
+        |m, call| m.on_never_written(9, call),
+        |m, call| {
+            m.on_unwritten(call, None);
+            m.lost_click(call, false);
+        },
+    ];
+    for fail in fails {
+        let mut m = with_note();
+        let theirs = card(5, ViewKind::Note, "theirs", "theirs");
+        let calls = written_over(&mut m, theirs);
+        let [promised] = &calls[..] else {
+            panic!("one note for the other text: {calls:?}")
+        };
+        let said = m.status.clone();
+        fail(&mut m, promised);
+        m.on_closed("it ended");
+        m.on_connected();
+        let ours = card(5, ViewKind::Note, "ours", "ours");
+        assert_eq!(lists(&mut m, vec![ours]), calls);
+        assert_eq!(m.status, said);
+    }
+}
+
+#[test]
 fn a_note_of_a_deleted_branch_gets_the_other_text_beside_it() {
     let mut m = with_note();
     let theirs = || View {
