@@ -3,7 +3,7 @@ use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, Window, div,
+    SharedString, Styled, StyledText, Window, div,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -123,23 +123,82 @@ pub fn block_bytes(b: &Block) -> usize {
     }
 }
 
-pub const MD_H1: f32 = 1.45;
-pub const MD_H2: f32 = 1.22;
-pub const MD_H3: f32 = 1.08;
 pub const MD_BLOCK_GAP: f32 = 0.6;
-pub const MD_HEADING_TOP: f32 = 0.5;
-pub const MD_ITEM_GAP: f32 = 0.2;
-pub const MD_CODE: f32 = 0.9;
+
+#[derive(PartialEq)]
+struct Measures {
+    headings: [f32; 3],
+    heading_line: Option<f32>,
+    heading_top: f32,
+    block_gap: f32,
+    item_gap: f32,
+    in_item_gap: f32,
+    marker: f32,
+    marker_gap: f32,
+    checkbox: f32,
+    code: f32,
+    code_line: f32,
+    right: f32,
+}
+
+static REPLY: Measures = Measures {
+    headings: [1.45, 1.22, 1.08],
+    heading_line: None,
+    heading_top: 0.5,
+    block_gap: MD_BLOCK_GAP,
+    item_gap: 0.2,
+    in_item_gap: MD_BLOCK_GAP,
+    marker: 0.9,
+    marker_gap: 0.45,
+    checkbox: 1.,
+    code: 0.9,
+    code_line: 1.55,
+    right: 3.,
+};
+
+static NOTE: Measures = Measures {
+    headings: [19. / TYPE_BODY, 16. / TYPE_BODY, 1.],
+    heading_line: Some(1.35),
+    heading_top: 8. / TYPE_BODY,
+    block_gap: 10. / TYPE_BODY,
+    item_gap: 4. / TYPE_BODY,
+    in_item_gap: 4. / TYPE_BODY,
+    marker: 18. / TYPE_BODY,
+    marker_gap: 6. / TYPE_BODY,
+    checkbox: 16. / TASK_BOX / TYPE_BODY,
+    code: 12. / TYPE_BODY,
+    code_line: 1.6,
+    right: 0.,
+};
+
+pub const NOTE_LINE: f32 = 1.6;
+pub const NOTE_PAD: (f32, f32) = (16., 14.);
+pub const NOTE_HINT: &str = "Write a note";
+
+pub fn note_page(blocks: &Blocks, texts: &DrawnTexts) -> Div {
+    let (x, y) = NOTE_PAD;
+    let page = (div().flex_grow().flex_shrink_0().px(u(x)).py(u(y))).cursor_text();
+    if blocks.is_empty() {
+        let hint = text(TYPE_BODY, NOTE_PLACEHOLDER).line_height(gpui::relative(NOTE_LINE));
+        return page.child(hint.child(NOTE_HINT));
+    }
+    let mut words = markdown_shared(blocks.clone(), TYPE_BODY).line(NOTE_LINE);
+    words.cx.measures = &NOTE;
+    words.texts = Some(texts.clone());
+    page.child(words)
+}
 
 #[derive(Clone, Copy, PartialEq)]
-struct Ctx {
+struct Ctx<'a> {
     size: f32,
     color: u32,
     line: f32,
     growing: bool,
+    measures: &'static Measures,
+    texts: Option<&'a DrawnTexts>,
 }
 
-impl Ctx {
+impl Ctx<'_> {
     fn at_end(self, last: bool) -> Self {
         Ctx {
             growing: self.growing && last,
@@ -161,7 +220,8 @@ pub type BlockSeen = Rc<dyn Fn(usize, Pixels)>;
 #[derive(IntoElement)]
 pub struct Markdown {
     blocks: Blocks,
-    cx: Ctx,
+    cx: Ctx<'static>,
+    texts: Option<DrawnTexts>,
     fade: Option<Fade>,
     id: ElementId,
     span: Option<BlockSpan>,
@@ -179,7 +239,7 @@ struct Kept {
 struct BlockShows {
     blocks: Blocks,
     i: usize,
-    cx: Ctx,
+    cx: Ctx<'static>,
     path: SharedString,
 }
 
@@ -202,7 +262,10 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
             color: TEXT_PROSE,
             line: PROSE_LINE,
             growing: false,
+            measures: &REPLY,
+            texts: None,
         },
+        texts: None,
         fade: None,
         id: "md".into(),
         span: None,
@@ -278,15 +341,18 @@ impl RenderOnce for Markdown {
         };
         let cx = Ctx {
             growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
+            texts: self.texts.as_ref(),
             ..self.cx
         };
+        if let Some(texts) = &self.texts {
+            texts.clear();
+        }
         let column = if self.span.is_none() && self.seen.is_none() {
             blocks_gap(
                 (self.blocks.len(), self.blocks.iter()),
                 cx,
                 self.fade,
                 &path,
-                MD_BLOCK_GAP,
                 self.trail,
                 &place,
             )
@@ -301,7 +367,9 @@ impl RenderOnce for Markdown {
                 &place,
             )
         };
-        div().id(self.id.clone()).w_full().pr(u(3.)).child(column)
+        (div().id(self.id.clone()).w_full())
+            .pr(u(self.cx.measures.right))
+            .child(column)
     }
 }
 
@@ -353,7 +421,7 @@ fn spanned(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(u(cx.size * MD_BLOCK_GAP))
+        .gap(u(cx.size * cx.measures.block_gap))
         .children((shown.start > 0).then(|| blank(span.above)))
         .children(built)
         .children((shown.end < bs.len()).then(|| blank(span.below)))
@@ -361,7 +429,7 @@ fn spanned(
             let column = (div().absolute().top_0().left_0().w_full())
                 .flex()
                 .flex_col()
-                .gap(u(cx.size * MD_BLOCK_GAP))
+                .gap(u(cx.size * cx.measures.block_gap))
                 .children(beside);
             (div().absolute().top_0().left_0().w_full().h_0())
                 .overflow_hidden()
@@ -372,7 +440,7 @@ fn spanned(
 
 fn blocks(bs: &[Block], cx: Ctx, fade: Option<Fade>, path: &str) -> Div {
     let bs = (bs.len(), bs.iter());
-    blocks_gap(bs, cx, fade, path, MD_BLOCK_GAP, None, &|_, _, draw| draw())
+    blocks_gap(bs, cx, fade, path, None, &|_, _, draw| draw())
 }
 
 fn blocks_gap<'a>(
@@ -380,7 +448,6 @@ fn blocks_gap<'a>(
     cx: Ctx,
     fade: Option<Fade>,
     path: &str,
-    gap: f32,
     mut trail: Option<Trail>,
     place: Place,
 ) -> Div {
@@ -390,7 +457,7 @@ fn blocks_gap<'a>(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(u(cx.size * gap))
+        .gap(u(cx.size * cx.measures.block_gap))
         .children(bs.enumerate().map(|(i, b)| {
             place(i, true, &mut || {
                 block(
@@ -411,6 +478,7 @@ fn prose_of(inlines: &[Inline], cx: Ctx, size: f32) -> Prose {
         .line(cx.line)
         .flush()
         .inlines(inlines)
+        .noted(cx.texts.map(DrawnTexts::next))
 }
 
 fn block(
@@ -450,17 +518,22 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
     match b {
         Block::Paragraph(inl) => prose_of(inl, cx, cx.size).fade(fade).into_any_element(),
         Block::Heading { level, inlines } => {
-            let k = match level {
-                1 => MD_H1,
-                2 => MD_H2,
-                3 => MD_H3,
-                _ => 1.,
+            let nth = usize::from(*level).saturating_sub(1);
+            let k = cx.measures.headings.get(nth).copied().unwrap_or(1.);
+            let top = if first {
+                0.
+            } else {
+                cx.size * cx.measures.heading_top
             };
-            let top = if first { 0. } else { cx.size * MD_HEADING_TOP };
+            let cx = Ctx {
+                color: TEXT,
+                line: cx.measures.heading_line.unwrap_or(cx.line),
+                ..cx
+            };
             div()
                 .pt(u(top))
                 .child(
-                    prose_of(inlines, Ctx { color: TEXT, ..cx }, cx.size * k)
+                    prose_of(inlines, cx, cx.size * k)
                         .weight(WEIGHT_SEMIBOLD)
                         .fade(fade),
                 )
@@ -512,15 +585,15 @@ fn list(
     let end = start.saturating_add(items.len() as u64);
     let digits = end.to_string().len() as f32;
     let marker_w = if ordered {
-        cx.size * (0.62 * digits + 0.5)
+        cx.size * (0.62 * digits + 0.5).max(cx.measures.marker)
     } else {
-        cx.size * 0.9
+        cx.size * cx.measures.marker
     };
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(u(cx.size * MD_ITEM_GAP))
+        .gap(u(cx.size * cx.measures.item_gap))
         .children(items.iter().enumerate().map(|(i, it)| {
             let after = || items[i + 1..].iter().map(|i| text_bytes(&i.blocks)).sum();
             let fade = fade.and_then(|f| f.before(after()));
@@ -534,7 +607,7 @@ fn list(
                     .justify_end()
             };
             let mark = match (it.task, ordered) {
-                (Some(done), _) => mark().child(task_box(done, cx.size)),
+                (Some(done), _) => mark().child(task_box(done, cx.size * cx.measures.checkbox)),
                 (None, true) => mark()
                     .text_size(u(cx.size))
                     .text_color(color(TEXT_SECONDARY))
@@ -554,19 +627,22 @@ fn list(
                 }
             };
             let cx = cx.at_end(i + 1 == items.len());
-            let words = blocks(&it.blocks, cx, fade, &format!("{path}.{i}"));
+            let words = blocks(&it.blocks, cx, fade, &format!("{path}.{i}"))
+                .gap(u(cx.size * cx.measures.in_item_gap));
             div()
                 .w_full()
                 .flex()
-                .gap(u(cx.size * 0.45))
+                .gap(u(cx.size * cx.measures.marker_gap))
                 .child(mark)
                 .child(words.flex_1())
         }))
 }
 
+const TASK_BOX: f32 = 0.95;
+
 pub(super) fn task_box(done: bool, size: f32) -> Div {
     let b = div()
-        .size(u(size * 0.95))
+        .size(u(size * TASK_BOX))
         .flex_none()
         .rounded(u(size * 0.28))
         .flex()
@@ -588,14 +664,18 @@ fn code_block(lang: Option<&str>, text: &str, cx: Ctx, path: &str) -> AnyElement
             .pt(u(cx.size * 0.6))
             .child(SharedString::from(l.to_string()))
     });
-    let body = mono(cx.size * MD_CODE, TEXT_PROSE)
-        .line_height(gpui::relative(1.55))
+    let code = StyledText::new(text.trim_end_matches('\n').to_string());
+    if let Some(texts) = cx.texts {
+        texts.next().fill(code.layout(), vec![], vec![]);
+    }
+    let body = mono(cx.size * cx.measures.code, TEXT_PROSE)
+        .line_height(gpui::relative(cx.measures.code_line))
         .flex_none()
         .min_w_full()
         .whitespace_nowrap()
         .px(u(pad))
         .py(u(cx.size * 0.7))
-        .child(SharedString::from(text.trim_end_matches('\n').to_string()));
+        .child(code);
     let frame = div()
         .w_full()
         .min_w_0()
