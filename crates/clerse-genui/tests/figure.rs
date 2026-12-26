@@ -42,7 +42,7 @@ fn a_line_of_equal_values_lies_within_its_chart() {
     for values in ["[2, 2]", "[5]", "[0, 0]", "[-2, -2]"] {
         let mut f = Figure::new(600., true);
         let source = format!(r#"root = Line("a", ["b", "c"], {values})"#);
-        f.write(block(&source), true, false, &Rough);
+        f.read(&source, true, false, &Rough);
         let height = f.size().1;
         for d in f.frame() {
             let mut ys = vec![d.y];
