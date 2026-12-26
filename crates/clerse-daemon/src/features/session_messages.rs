@@ -21,8 +21,8 @@ pub enum SessionRead {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionMessages {
-    pub messages: Vec<SessionMessage>,
-    pub first_has_grown: bool,
+    pub grown: Vec<SessionMessage>,
+    pub new: Vec<SessionMessage>,
     pub something_missing: bool,
 }
 
@@ -66,23 +66,19 @@ pub fn read_session_messages(
         }
     }
 
-    let mut chat = thread.into_chat();
-    let mut first_has_grown = false;
-    if let Some(after) = after {
-        let Some(known) = chat.places.get(after).copied() else {
-            return Ok(SessionRead::AfterNotInChat);
-        };
-        let old = (chat.messages.iter())
-            .take_while(|m| m.last <= known)
-            .count();
-        chat.messages.drain(..old);
-        chat.gaps.retain(|at| *at > known);
-        first_has_grown = chat.messages.first().is_some_and(|m| m.first <= known);
+    let chat = thread.into_chat();
+    let known = after.and_then(|uuid| chat.places.get(uuid).copied());
+    if after.is_some() && known.is_none() {
+        return Ok(SessionRead::AfterNotInChat);
     }
+    let is_new = |at: usize| known.is_none_or(|known| at > known);
+    let (new, grown): (Vec<_>, Vec<_>) = (chat.messages.into_iter())
+        .filter(|message| is_new(message.last))
+        .partition(|message| is_new(message.first));
     Ok(SessionRead::Messages(SessionMessages {
-        messages: chat.messages.into_iter().map(SessionMessage::of).collect(),
-        first_has_grown,
-        something_missing: !chat.gaps.is_empty(),
+        grown: grown.into_iter().map(SessionMessage::of).collect(),
+        new: new.into_iter().map(SessionMessage::of).collect(),
+        something_missing: chat.gaps.into_iter().any(is_new),
     }))
 }
 
@@ -186,7 +182,7 @@ impl SessionSaid {
         let mut reply = SessionReply::default();
         let mut usage = HashMap::new();
         for KeptRow { at, said, .. } in rows {
-            let now = at.or(reply.content.finished_at);
+            let now = at.max(reply.content.finished_at);
             reply.content.finished_at = now;
             match said {
                 Kept::Person { text, attachments } => return Self::Person { text, attachments },
@@ -289,7 +285,7 @@ impl SessionReply {
                 call.is_error = is_error;
                 call.stopped = stopped;
                 call.files = edit.sent;
-                call.finished_at = now.max(call.started_at);
+                call.finished_at = now;
             }
             _ => {}
         }
@@ -352,15 +348,15 @@ mod tests {
             let SessionRead::Messages(read) = read else {
                 panic!("a whole session is always found");
             };
-            assert_eq!(read.messages.len(), self.listed(), "the number in the list");
-            assert!(!read.first_has_grown);
+            assert_eq!(read.new.len(), self.listed(), "the number in the list");
+            assert_eq!(read.grown, []);
             read
         }
 
         fn read_whole(&self) -> Vec<SessionMessage> {
             let read = self.read();
             assert!(!read.something_missing);
-            read.messages
+            read.new
         }
     }
 
@@ -407,6 +403,15 @@ mod tests {
         typed(uuid, Some(parent), json!([block]))
     }
 
+    fn queued(uuid: &str, parent: &str, mode: &str, prompt: &str) -> Value {
+        let attachment = json!({
+            "type": "queued_command", "commandMode": mode,
+            "prompt": [{"type": "text", "text": prompt}],
+        });
+        let more = json!({ "attachment": attachment });
+        row("attachment", uuid, Some(parent), more)
+    }
+
     fn at(uuid: &str) -> i64 {
         let time = row("user", uuid, None, json!({}))["timestamp"].clone();
         let time: jiff::Timestamp = time.as_str().unwrap().parse().unwrap();
@@ -445,6 +450,8 @@ mod tests {
         edited["toolUseResult"] = json!({"filePath": "/p/a.rs", "structuredPatch": [
             {"oldStart": 1, "newStart": 1, "oldLines": 1, "newLines": 1, "lines": ["-a", "+b"]}
         ]});
+        let mut fixed = says("a5", "r2", "m3", "Fixed.");
+        fixed["timestamp"] = json!("2026-12-25T10:01:00.000Z");
         let long = "x".repeat(200_000);
         let session = Session::of(&[
             typed("u1", None, "Fix the parser"),
@@ -454,7 +461,7 @@ mod tests {
             gives("r1", "a3", "c1", &long),
             calls("a4", "r1", "m2", "c2", "Edit"),
             edited,
-            says("a5", "r2", "m3", "Fixed."),
+            fixed,
             typed("u2", Some("a5"), "Thanks"),
         ]);
 
@@ -483,7 +490,11 @@ mod tests {
             output_tokens: 15,
         };
         assert_eq!(content.usage, Some(three_requests));
-        assert_eq!(content.finished_at, Some(at("a5")));
+        let a_minute_past_ten = "2026-12-25T10:01:00Z".parse::<jiff::Timestamp>().unwrap();
+        assert_eq!(
+            content.finished_at,
+            Some(a_minute_past_ten.as_millisecond())
+        );
 
         let thought = &content.thinking[0];
         assert_eq!(thought.text, "Look first.");
@@ -504,6 +515,64 @@ mod tests {
         assert!(!edit.has_more && !whole_outputs.contains_key("c2"));
         assert_eq!(edit.files[0].path, "/p/a.rs");
         assert_eq!(edit.files[0].hunks[0].lines, ["-a", "+b"]);
+    }
+
+    #[test]
+    fn a_failed_edit_changed_no_file_and_of_a_big_one_the_whole_is_kept() {
+        let edit = |uuid, parent, call, lines: usize| {
+            let lines = vec!["+a line of thirty-two bytes, or so"; lines];
+            let mut row = gives(uuid, parent, call, "done");
+            row["toolUseResult"] = json!({"filePath": "/p/a.rs", "structuredPatch": [
+                {"oldStart": 1, "newStart": 1, "lines": lines}
+            ]});
+            row
+        };
+        let mut failed = edit("r1", "a1", "c1", 1);
+        failed["message"]["content"][0]["is_error"] = json!(true);
+        let session = Session::of(&[
+            calls("a1", "u0", "m1", "c1", "Edit"),
+            failed,
+            calls("a2", "r1", "m2", "c2", "Edit"),
+            edit("r2", "a2", "c2", 5000),
+        ]);
+        let read = session.read().new;
+        let read = reply(&read[0]);
+        let [failed, big] = &read.content.tools[..] else {
+            panic!("two calls: {:?}", results(read));
+        };
+        assert!(failed.is_error && failed.files.is_empty() && !failed.has_more);
+        assert!(!big.is_error && big.has_more);
+        assert!(big.files[0].cut.is_some() && big.files[0].hunks[0].lines.len() < 5000);
+        let whole = &read.whole_outputs["c2"];
+        assert_eq!(whole.text, "done");
+        assert_eq!(whole.files[0].hunks[0].lines.len(), 5000);
+    }
+
+    #[test]
+    fn a_missing_time_or_a_clock_set_back_gives_no_time_before_the_start() {
+        let mut early = gives("r1", "a1", "c1", "ok");
+        early["timestamp"] = json!("2026-12-25T09:00:00.000Z");
+        let mut without = says("a2", "r1", "m2", "Done");
+        without.as_object_mut().unwrap().remove("timestamp");
+        let session = Session::of(&[
+            typed("u1", None, "Go"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            early,
+            without,
+        ]);
+        let read = session.read_whole();
+        let content = &reply(&read[1]).content;
+        assert_eq!(read[1].at, Some(at("a1")));
+        assert_eq!(content.tools[0].finished_at, Some(at("a1")));
+        assert_eq!(content.finished_at, Some(at("a1")));
+    }
+
+    #[test]
+    fn a_row_that_stands_twice_is_read_once() {
+        let hello = says("a1", "u1", "m1", "Hello");
+        let session = Session::of(&[typed("u1", None, "Hi"), hello.clone(), hello]);
+        let hi = ("u1", "> Hi".to_owned());
+        assert_eq!(shown(&session.read_whole()), [hi, ("a1", "Hello".into())]);
     }
 
     #[test]
@@ -587,14 +656,6 @@ mod tests {
 
     #[test]
     fn a_message_typed_into_a_running_reply_stands_where_it_was_typed() {
-        let queued = |uuid, parent, mode: &str, prompt: &str| {
-            let attachment = json!({
-                "type": "queued_command", "commandMode": mode,
-                "prompt": [{"type": "text", "text": prompt}],
-            });
-            let more = json!({ "attachment": attachment });
-            row("attachment", uuid, Some(parent), more)
-        };
         let session = Session::of(&[
             typed("u1", None, "Fix it"),
             calls("a1", "u1", "m1", "c1", "Bash"),
@@ -719,11 +780,18 @@ mod tests {
         let mut failed = says("a1", "u1", "m1", "API Error: 529 Overloaded");
         failed["isApiErrorMessage"] = json!(true);
         failed["message"]["model"] = json!("<synthetic>");
-        let session = Session::of(&[typed("u1", None, "Hi"), failed]);
-        let read = session.read_whole();
+        failed["message"]["usage"] = json!({"input_tokens": 0, "output_tokens": 0});
+        let mut rows = vec![typed("u1", None, "Hi"), failed];
+        let read = Session::of(&rows).read_whole();
         let content = &reply(&read[1]).content;
         assert_eq!(content.error.as_deref(), Some("API Error: 529 Overloaded"));
         assert_eq!((content.text.as_str(), &content.model), ("", &None));
+        assert_eq!((content.usage, content.context_tokens), (None, None));
+
+        rows.push(says("a2", "a1", "m2", "Hello"));
+        let read = Session::of(&rows).read_whole();
+        let content = &reply(&read[1]).content;
+        assert_eq!((content.text.as_str(), &content.error), ("Hello", &None));
     }
 
     #[test]
@@ -737,13 +805,13 @@ mod tests {
         let last_cut = lines(&rows[..3]) + &rows[3].to_string()[..40];
         let read = Session::of_bytes(last_cut.as_bytes()).read();
         assert!(read.something_missing);
-        assert_eq!(read.messages.len(), 3);
+        assert_eq!(read.new.len(), 3);
 
         let middle_broken = [&lines(&rows[..1]), "{no json\n", &lines(&rows[2..])].concat();
         let read = Session::of_bytes(middle_broken.as_bytes()).read();
         assert!(read.something_missing);
         assert_eq!(
-            shown(&read.messages),
+            shown(&read.new),
             [
                 ("u1", "> One".into()),
                 ("u2", "> Two".into()),
@@ -753,11 +821,11 @@ mod tests {
 
         let read = Session::of(&[rows[0].clone(), rows[2].clone()]).read();
         assert!(read.something_missing);
-        assert_eq!(read.messages.len(), 2);
+        assert_eq!(read.new.len(), 2);
 
         let itself = Session::of(&[rows[0].clone(), typed("u2", Some("u2"), "Two")]).read();
         assert!(itself.something_missing);
-        assert_eq!(itself.messages.len(), 2);
+        assert_eq!(itself.new.len(), 2);
     }
 
     #[test]
@@ -785,21 +853,44 @@ mod tests {
             SessionRead::AfterNotInChat => panic!("{uuid} is in the chat"),
         };
 
-        let new = messages("a2");
-        assert_eq!(shown(&new.messages), two);
-        assert!(!new.first_has_grown && !new.something_missing);
-        assert_eq!(messages("a3").messages, []);
+        let read = messages("a2");
+        assert_eq!(shown(&read.new), two);
+        assert!(read.grown.is_empty() && !read.something_missing);
+        let read = messages("a3");
+        assert!(read.grown.is_empty() && read.new.is_empty());
 
-        let grown = messages("a1");
-        assert!(grown.first_has_grown);
-        assert_eq!(shown(&grown.messages)[1..], two);
-        let whole = reply(&grown.messages[0]);
+        let read = messages("a1");
+        assert_eq!(shown(&read.new), two);
+        assert_eq!(read.grown.len(), 1);
+        let whole = reply(&read.grown[0]);
         assert_eq!(whole.content.text, "First");
         assert_eq!(results(whole), [("c1", Some("ok"))]);
 
         for not_there in ["u2", "never-was"] {
             assert_eq!(session.after(not_there), SessionRead::AfterNotInChat);
         }
+    }
+
+    #[test]
+    fn a_reply_that_grew_after_a_message_was_typed_into_it_is_told_apart_from_new_ones() {
+        let session = Session::of(&[
+            typed("u1", None, "Fix it"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            calls("a2", "a1", "m1", "c2", "Bash"),
+            gives("r1", "a1", "c1", "one"),
+            queued("q1", "r1", "prompt", "And test it"),
+            gives("r2", "a2", "c2", "two"),
+            says("a3", "q1", "m2", "Both done"),
+        ]);
+        let SessionRead::Messages(read) = session.after("q1") else {
+            panic!("q1 is in the chat");
+        };
+        assert_eq!(shown(&read.new), [("a3", "Both done".into())]);
+        assert_eq!(shown(&read.grown), [("r2", String::new())]);
+        assert_eq!(
+            results(reply(&read.grown[0])),
+            [("c1", Some("one")), ("c2", Some("two"))]
+        );
     }
 
     #[test]
