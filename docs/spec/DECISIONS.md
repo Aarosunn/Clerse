@@ -23,7 +23,7 @@ Our own layer on gpui 0.2.2 (patched copy: `crates/vendor/gpui/CLERSE.md`): posi
 Findings: cost grows with element count (gpui rebuilds the tree each frame). Headless, 30 windows x 10 messages, release: pan 12 ms CPU; zoom with full text 29-33 ms (each zoom is a new font size, so gpui's glyph caches miss); 8 ms with the rem rounded; not measured on the Intel iGPU. gpui 0.2.2: `PathBuilder::cubic_bezier_to` takes (to, ctrl_a, ctrl_b); `#[gpui::test]` breaks under `use gpui::*`; `AnyView::cached` does not help pan. `Cargo.lock` pins `libc 0.2.189` and `mio 1.2.0`: `xattr 0.2` (via gpui's `zed-async-tar`) fails against libc >= 0.2.190 (not re-tested).
 
 ## ADR 0003: Socket trust model
-2026-11-26 · accepted (v0)
+2026-11-26 · accepted (v0). Replaced by ADR 0040 once that is built.
 
 The socket is the whole API, `permission.respond` included. Any process of the same user, the agent's own Bash tool too, can connect, answer its own prompts, cancel turns, spend quota or set `global/claude_bin` (open: decision 2 in `docs/status/v030-list.md`). Accepted for v0 (single user, local machine). Mitigations: socket 0600 in a 0700 directory, DB files 0600, data dir 0700; the child `claude` env drops every `CLERSE_*` variable and the provider credentials; "allow always" is never remembered for AskUserQuestion or other user-interaction requests. Obscurity-grade against a hostile agent: it can still find the socket by path. Not built: check `SO_PEERCRED` and refuse peers that descend from the running `claude` pid (walk `/proc/<pid>/stat`; each turn has its own process group).
 
@@ -577,3 +577,53 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **One event** has the whole list of the window (`saved_prompts_updated`) and goes to every connection, also when a deleted branch took them along (then it is empty). The event log keeps no texts of it.
 - **The database:** migration 4, two new tables. It also copies `attachments` into a table that never uses an id twice: an edit is the first thing that deletes attachments, and clients keep their data by id. No row changes, but the upgrade needs the room of all attachments once more. An older Clerse refuses the database after it, as with ADR 0038. The protocol number stays 3: these are additions.
 - **Not decided yet:** sending one at a set time or when the chat becomes free, sending several at once, messages from agents in the same list. Nothing is prepared for them.
+
+## ADR 0040: Two doors to the daemon
+2026-12-26 · accepted (owner). Changes ADR 0003 and SPEC §4.6. How it fits: `MESSAGES.md`.
+
+**Why.** Until now every program of the user could do everything on the daemon's socket, an agent's own shell too: answer its own permission card, switch on Bypass, name another `claude` program. Before agents get more to do, that door closes.
+
+- **The window's door** is `clerse.sock`. The daemon makes a key of 32 random bytes at each start and writes it to `clerse.sock.key` beside it (0600, a new file, before it listens). A client gives it with its first call, `daemon.version {key}`. Until then that call is the only one answered, with release and protocol number and nothing about the user's work, and no event goes out.
+- **No new first call:** an older daemon ignores the extra field, so a new app can still ask an old one for its version and stop it, and an old app hears from a new daemon that it is too old. The protocol number is raised to 4, because an old app cannot go on.
+- **A process below the daemon is refused, with the right key too** (Linux: `SO_PEERCRED`, then the parents in `/proc`). Everything the daemon starts is a CLI or a helper program, so whoever descends from it is an agent's shell. It is told to use its tools.
+- **The agents' door** is `clerse-agents.sock` as since ADR 0031, one key per CLI session. What it offers is a list of its own (`list`, `read`, `open`, `branch`, `write`, `start`), with one switch each. Approvals, permission modes, settings, accounts, delete and wipe have no action there.
+- **What it is worth:** it stops the plain way, an accident, and text that talks an agent into it. It does not stop a hostile program of the same user that leaves the process tree, edits the database or traces the window (`MESSAGES.md` has the list). That needs another user or a container.
+- Rejected: one socket with a role per key (a method missing in the filter would be open; here a missing action is closed). The key in the environment of the app or passed on by it (the daemon outlives the window, so a later window would have none). `PR_SET_CHILD_SUBREAPER`, so that detached processes stay below the daemon: it would have to clean up after processes of others, and `systemd-run` goes round it all the same. Checking that the client's program is `clerse`: a preloaded library passes it, and our own scripts would not.
+
+## ADR 0041: Messages between chats, one inbox per chat
+2026-12-26 · accepted (owner). Changes SPEC §4.7 ("no agent bus"), ADR 0031 ("nobody sends a running one a message") and ADR 0008 ("never queued": holds for `turn.send`, not for the inbox). Settles what ADR 0039 left open.
+
+- **Any chat can write to any chat,** also in another folder. Receiving can be off per chat. Helpers (ADR 0031) neither write nor receive.
+- **One inbox per window** in SQLite: from the user, another chat or Clerse. The user's go first, then the others by age, one per turn. A busy chat's messages wait; none goes into a running reply.
+- **A message may start a reply in an idle chat.** After 10 in a row without the user, the chat pauses and asks him.
+- **The pause belongs to the chat, not to a message:** `row`, `stopped`, `failed`, `restart`. So nothing overtakes, and one click goes on. After a start of the daemon nothing is sent by itself (as ADR 0036).
+- **It approves nothing.** A reply to another chat's message runs in Auto at most, whatever the chat's mode: Bypass was given for the user's own words. "Always allow" rules of the receiver's folder hold; the answers about folder settings (ADR 0032) too.
+- **The user's words are not changed.** Who wrote a message, and every note of Clerse, stands beside the text as a note marked as Clerse's; stored, sent once, not drawn in the normal chat.
+- **The user's own queue** (ADR 0036) stays in the app until the app hands it to the inbox. Until then the app's send and a waiting message can meet at the end of a reply: the one that is second waits, nothing is lost.
+- **Schedules** put a message of the user into the inbox: at a time, repeating, or when a limit resets. A missed one waits, marked; a repeating one never piles up.
+- Rejected: a waiting message as a node of the conversation (its parent is not known yet); the table of saved prompts (ADR 0039) with more columns (those are edited, moved and never sent by themselves); an inbox in memory (a restart would lose messages).
+
+## ADR 0042: Replies that nobody typed; helpers outlive the reply
+2026-12-26 · accepted (owner). Changes ADR 0031 ("no turn starts because an agent ended", "ends with the parent's turn", 3 in the whole daemon) and ADR 0009 for the end of a background command.
+
+- **Clerse tells a chat** when a helper or a background command it started is done, and when one has said nothing for 5 and for 15 minutes; after 20 the user is told instead. Each such note starts a reply, so it costs quota. Why: runs that hung or had long ended were looked after only once the user said something.
+- **Therefore a helper goes on after the reply that started it.** Else there would be nothing to tell. It ends by itself, by Stop in its chat, when the chat is deleted, cleared or wiped, or with the daemon.
+- **Limits:** 3 helpers per chat, 10 in all, both settings. A helper starts none.
+- **A note has a key** for what it is about, unique per chat: it is sent once. It carries no text of a helper, only its name and number; the answer still comes as a tool's result (`agent_result`). It is not sent if the chat has the result already.
+- Notes that start a reply count towards the 10 in a row (ADR 0041), so a chat cannot keep itself going with helpers.
+
+## ADR 0043: A canvas holds at most 5 chats, of any folder
+2026-12-26 · accepted (owner). Changes SPEC §7 ("each workspace has its own canvas") and ADR 0034 in one point: a folder still opens its canvas, but the canvas is no longer only that folder's.
+
+- **At most 5 chats** (`global/max_canvas_chats`), each with its branches and cards; helpers do not count. The memory limit for idle processes (ADR 0009) stays below it.
+- **The idle one used longest ago leaves** when another comes. Never one that is pinned, that the user is in, or that works or waits for a permission. If none can leave, a message waits and a click is refused with the reason.
+- **Where a chat stands is a row of its own** (`canvas_chats`), a chat on one canvas at most. The chat's project stays what it was: folder, rules and answers go by it.
+- A message brings a chat back onto its canvas; the view does not jump.
+- Rejected: a canvas as a new kind of record beside the project (every list, event and setting goes by project today, and a canvas without a home folder has no place for a new chat).
+
+## ADR 0044: Agents make worktrees, Clerse looks after them
+2026-12-26 · accepted (owner). Changes SPEC §4.3 ("no worktrees").
+
+- Agents make copies of a folder (git worktrees) themselves, with git. Clerse never moves a chat into one.
+- A chat is told once when another chat edits the same folder. The app shows who works in which copy, and warns when two change the same file.
+- A finished copy is shown as a diff, with a click that merges it. An agent cannot do that through Clerse. The copy is deleted after it; never one with unmerged or uncommitted changes.

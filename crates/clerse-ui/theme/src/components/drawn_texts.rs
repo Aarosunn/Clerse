@@ -67,12 +67,6 @@ impl DrawnText {
 #[derive(Clone, Default)]
 pub struct DrawnTexts(Rc<RefCell<Vec<DrawnText>>>);
 
-impl PartialEq for DrawnTexts {
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 pub(super) struct TextSlot {
     texts: DrawnTexts,
     nth: usize,
