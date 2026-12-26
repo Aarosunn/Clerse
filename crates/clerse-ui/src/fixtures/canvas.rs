@@ -5,6 +5,11 @@ pub(super) fn canvas_1() -> Scene {
     if let Some(Item::Assistant { attachments, .. }) = main_items.get_mut(5) {
         *attachments = vec![att(Some(7))];
     }
+    let edit = ToolRow {
+        opens: true,
+        ..tool_row("Edit", "src/settings.rs", Some("+18 \u{2212}2"))
+    };
+    main_items.insert(6, Item::Tool(edit));
 
     let main = Win {
         section: Some(3),

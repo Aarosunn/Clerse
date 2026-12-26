@@ -465,7 +465,8 @@ impl Workbench {
             self.controls.retain(keep);
         }
         self.last.borrow_mut().retain(|a, _| match a {
-            Anchor::Msg(w, _) | Anchor::Call(w, ..) | Anchor::Body(w) => ids.contains(w),
+            Anchor::Line(w, to) => ids.contains(w) && ids.contains(to),
+            Anchor::Body(w) => ids.contains(w),
         });
         let mut box_at = None;
         let mut placeholder = None;

@@ -67,7 +67,7 @@ pub(super) struct Beside<'a> {
     pub nodes: &'a [Option<clerse_protocol::NodeId>],
     pub metas: &'a [ReplyMeta],
     pub times: &'a [TurnTime],
-    pub anchored: &'a [usize],
+    pub anchored: &'a [LineStart],
 }
 
 struct Source {
@@ -75,7 +75,7 @@ struct Source {
     nodes: Vec<Option<clerse_protocol::NodeId>>,
     metas: Vec<ReplyMeta>,
     times: Vec<TurnTime>,
-    anchored: Vec<usize>,
+    anchored: Vec<LineStart>,
 }
 
 impl Source {
@@ -103,7 +103,7 @@ struct Content<'a> {
     before: Option<std::mem::Discriminant<Item>>,
     meta: ReplyMeta,
     time: Option<&'a TurnTime>,
-    anchored: bool,
+    lines: Vec<(Option<usize>, WinId)>,
 }
 
 fn content<'a>(items: &'a [Item], i: usize, b: Beside<'a>) -> Content<'a> {
@@ -113,7 +113,9 @@ fn content<'a>(items: &'a [Item], i: usize, b: Beside<'a>) -> Content<'a> {
         before: i.checked_sub(1).map(|p| std::mem::discriminant(&items[p])),
         meta: b.metas.get(i).copied().unwrap_or_default(),
         time: time_of(b.times, i),
-        anchored: b.anchored.contains(&i),
+        lines: (b.anchored.iter().filter(|l| l.item == i))
+            .map(|l| (l.call, l.to))
+            .collect(),
     }
 }
 
@@ -316,7 +318,11 @@ mod tests {
         l.update(&w, b);
         only_the_reply(&l, "its turn time");
         let b = Beside {
-            anchored: &[1],
+            anchored: &[LineStart {
+                item: 1,
+                call: None,
+                to: 2,
+            }],
             ..b
         };
         l.update(&w, b);

@@ -15,6 +15,7 @@ use crate::popups::after_close;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PanelRow {
     pub uses: Vec<usize>,
+    pub key: usize,
     pub kind: String,
     pub target: String,
     pub note: Option<String>,
@@ -59,6 +60,7 @@ fn ended_rows(g: &ToolGroup, c: &NodeContent) -> Vec<PanelRow> {
         };
         seen.extend(&uses);
         rows.push(PanelRow {
+            key: uses[0],
             uses,
             kind: r.verb.clone(),
             target: r.target.clone(),
@@ -186,9 +188,13 @@ impl Workbench {
         let Some(p) = &self.tools.panel else {
             return;
         };
-        let Some((_, rows)) = self.group_at(p.win, p.node, p.first) else {
+        let Some((_, mut rows)) = self.group_at(p.win, p.node, p.first) else {
             return self.close_tools_panel(cx);
         };
+        for r in &mut rows {
+            let had = p.rows.iter().map(|o| o.key).find(|k| r.uses.contains(k));
+            r.key = had.unwrap_or(r.key);
+        }
         if let Some(p) = &mut self.tools.panel {
             p.rows = rows;
         }
@@ -219,7 +225,7 @@ impl Workbench {
         };
         let rows = (p.rows.iter())
             .map(|r| ui::ToolsRow {
-                call: r.uses[0],
+                call: r.key,
                 open: open(&r.uses),
                 kind: r.kind.clone().into(),
                 target: r.target.clone().into(),

@@ -441,13 +441,18 @@ impl Workbench {
             };
             return self.toggle_message_views(node, cx);
         }
+        self.toggle_demo_cards(wid, i, cx);
+    }
+
+    fn toggle_demo_cards(&mut self, wid: WinId, i: usize, cx: &mut Context<Self>) {
         let Some(w) = self.scene.windows.iter().find(|w| w.id == wid) else {
             return;
         };
         let Body::Thread { items, .. } = &w.body else {
             return;
         };
-        let Some(Item::Assistant { attachments, .. }) = items.get(i) else {
+        let reply = (items.iter().take(i + 1).rev()).find(|it| !matches!(it, Item::Tool(_)));
+        let Some(Item::Assistant { attachments, .. }) = reply else {
             return;
         };
         let targets: Vec<WinId> = attachments.iter().filter_map(|a| a.opens).collect();
@@ -708,6 +713,9 @@ impl Workbench {
             return self.with_shells(cx, |_| vec![clerse_protocol::Call::TurnCancel { node_id }]);
         }
         let Source::Live(l) = &mut self.source else {
+            if canvas && matches!(c, ToolClick::Open(_)) {
+                self.toggle_demo_cards(win, item, cx);
+            }
             return;
         };
         if matches!(c, ToolClick::Minimise | ToolClick::Restore) {

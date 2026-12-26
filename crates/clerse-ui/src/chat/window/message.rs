@@ -256,9 +256,11 @@ impl ThreadWindow {
                     (self.look()).is_none_or(|l| l.message_actions.contains(&ui::MsgAction::Retry));
                 let handler = (retries || !matches!(it, Item::Failed { .. })).then_some(handler);
                 let whole = big || self.rows_are(crate::chat::pane::Rows::Output);
-                let line_from = self.anchored.contains(&i).then_some(|call| {
-                    probe(&self.anchors, Anchor::Call(id, i, call)).into_any_element()
-                });
+                let of_call = self
+                    .anchored
+                    .iter()
+                    .any(|l| l.item == i && l.call.is_some());
+                let line_from = of_call.then_some(|call| self.line_probes(i, Some(call)).collect());
                 tool_view(
                     it,
                     if whole { TYPE_TOOL_ROW } else { TYPE_TOOL_LINE },
@@ -470,7 +472,7 @@ impl ThreadWindow {
             Some(c) => main.w(u(c)).flex_none().min_w_0(),
             None => main.flex_1().min_w_0(),
         };
-        if self.anchored.contains(&i) {
+        if (self.anchored.iter()).any(|l| l.item == i && l.call.is_none()) {
             main = main.child(
                 div()
                     .absolute()
@@ -478,7 +480,7 @@ impl ThreadWindow {
                     .left_0()
                     .right_0()
                     .h(u(size * PROSE_LINE))
-                    .child(probe(&self.anchors, Anchor::Msg(id, i))),
+                    .children(self.line_probes(i, None)),
             );
         }
         if let Some(t) = rows::time_of(&self.turn_times, i) {

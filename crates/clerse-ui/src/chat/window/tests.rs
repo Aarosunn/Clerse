@@ -312,7 +312,7 @@ impl gpui::Render for ItemAt {
             None,
             false,
             false,
-            None::<fn(usize) -> gpui::AnyElement>,
+            None::<fn(usize) -> Vec<gpui::AnyElement>>,
         );
         div().w(px(self.1)).flex().flex_col().child(row)
     }

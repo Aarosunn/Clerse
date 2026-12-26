@@ -662,7 +662,7 @@ fn chosen_height(
         threads.flatten().find(chose).expect("a row").clone()
     });
     height_in_chat(cx, || {
-        let none = None::<fn(usize) -> gpui::AnyElement>;
+        let none = None::<fn(usize) -> Vec<gpui::AnyElement>>;
         crate::chat::items::tool_view(&row, 14., "0", None, false, false, none)
     })
 }
@@ -1044,7 +1044,7 @@ fn the_line_of_a_linked_card_starts_at_the_row_that_made_it(cx: &mut TestAppCont
             let [line] = &drawn.collect::<Vec<_>>()[..] else {
                 panic!("one line: {:?}", t.scene.links)
             };
-            t.anchors.borrow()[&Anchor::Msg(line.from_win, line.from_item)].center()
+            t.anchors.borrow()[&Anchor::Line(line.from_win, line.to_win)].center()
         })
     };
     let at = starts_at(cx);
