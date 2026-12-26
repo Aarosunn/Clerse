@@ -676,6 +676,7 @@ impl Workbench {
             WinEvent::NoteMade(win) => self.note_made(win, window, cx),
             WinEvent::NoteBlurred(win) => self.note_blurred(win, cx),
             WinEvent::TurnNote(win) => self.turn_note(win, window, cx),
+            WinEvent::FigureBtw(win) => self.open_btw_on(win, window, cx),
             WinEvent::ReplaceImage(win) | WinEvent::Choose(win) => {
                 self.pick_file_for(win, window, cx);
             }

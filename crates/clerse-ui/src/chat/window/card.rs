@@ -345,7 +345,7 @@ impl ThreadWindow {
                 .into_any_element()
             }
             Body::Note { .. } => self.note_body(),
-            Body::Figure { source } => self.figure_body(source),
+            Body::Figure { source, takes_btw } => self.figure_body(source, *takes_btw),
             Body::Thread { .. } | Body::Empty => div().into_any_element(),
         }
     }

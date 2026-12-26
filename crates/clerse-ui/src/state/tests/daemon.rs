@@ -1389,7 +1389,7 @@ fn a_side_question_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_
     let both = json!([asked(5), asked(4)]);
     assert_eq!(back(both.clone(), false), []);
     assert_eq!(back(both, true), []);
-    assert_eq!(back(json!([asked(4)]), false), [(2, "why?".into())]);
+    assert_eq!(back(json!([asked(4)]), false), [(2, None, "why?".into())]);
 }
 
 #[test]

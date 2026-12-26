@@ -1,9 +1,11 @@
+mod figure;
+
 use crate::state::IdMap;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use clerse_protocol::{
-    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewItem, ViewKind, ViewState,
+    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewId, ViewItem, ViewKind, ViewState,
 };
 use clerse_theme::components::{self as ui, BtwAction, RingHandler};
 use clerse_theme::motion::FLASH_MS;
@@ -18,9 +20,11 @@ use crate::canvas::scene::{Rect, WinId, WinKind};
 use crate::chat::input::Submitted;
 use crate::chat::live::unix_ms;
 use crate::chat::note_editor::{NoteEditor, btw_box};
+use crate::chat::queue::Message;
 use crate::markdown::{Block, Inline};
 use crate::popups::after_close;
 use crate::state::BtwMode;
+use crate::viewer::{view_of_win, view_win};
 
 pub(crate) struct Panel {
     pub win: WinId,
@@ -172,14 +176,20 @@ fn answer_line(r: &HistoryRow) -> String {
 pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
     let cut = answer.char_indices().nth(max * 25);
     let start = &answer[..cut.map_or(answer.len(), |(i, _)| i)];
-    let line = (answer_blocks(start, plain, true).iter())
+    let blocks = answer_blocks(start, plain, true);
+    let line = (blocks.iter())
         .map(|b| match b {
+            b if figure::is_drawing(b) => String::new(),
             Block::CodeBlock { text, .. } => text.clone(),
             _ if plain => ui::block_text(b),
             _ => ui::block_text(b).replace('\n', " "),
         })
         .find(|t| !t.trim().is_empty());
-    first_line(line.as_deref().unwrap_or(start), max)
+    let instead = match blocks.iter().any(figure::is_drawing) {
+        true => "a figure",
+        false => start,
+    };
+    first_line(line.as_deref().unwrap_or(instead), max)
 }
 
 pub(crate) fn pin_item(a: &Aside) -> ViewItem {
@@ -258,10 +268,10 @@ impl Workbench {
     }
 
     fn refuses_btw(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
+        let node = self.btw_node(win);
         let Some(l) = self.live_mut() else {
             return false;
         };
-        let node = pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win);
         let why = node.and_then(|n| l.model.lacks(n, crate::derive::Lack::Asides));
         let refuses = why.is_some();
         if let Some(why) = why {
@@ -297,8 +307,11 @@ impl Workbench {
             return;
         }
         self.leave_box(window, cx);
-        let input = cx
-            .new(|cx| NoteEditor::composer("Ask something about this chat", btw_box(), window, cx));
+        let about = match view_of_win(win) {
+            Some(_) => "Ask about this figure, or for a change",
+            None => "Ask something about this chat",
+        };
+        let input = cx.new(|cx| NoteEditor::composer(about, btw_box(), window, cx));
         self.btw.unsent.extend(self.btw.typed(cx));
         if let Some(text) = self.btw.unsent.remove(&win) {
             input.update(cx, |i, _| i.fill(text));
@@ -391,11 +404,21 @@ impl Workbench {
         }
     }
 
-    fn return_ask(&mut self, (node, q): (NodeId, String), cx: &mut Context<Self>) {
+    fn return_ask(
+        &mut self,
+        (node, view, q): (NodeId, Option<ViewId>, String),
+        cx: &mut Context<Self>,
+    ) {
         match &mut self.btw.panel {
-            Some(p) if p.asked.as_ref() == Some(&(node, q.clone())) => {
+            Some(p)
+                if p.asked.as_ref() == Some(&(node, q.clone())) && view == view_of_win(p.win) =>
+            {
                 p.asked = None;
                 p.input.update(cx, |i, _| i.fill(q));
+            }
+            _ if let Some(view) = view => {
+                let unsent = self.btw.unsent.entry(view_win(view)).or_default();
+                *unsent = Message::in_front(&q, unsent);
             }
             _ => {
                 if let Some(l) = self.live_mut() {
@@ -425,18 +448,18 @@ impl Workbench {
         if q.is_empty() {
             return;
         }
-        let Some(node) = self
-            .live_ref()
-            .and_then(|l| pick_node(&l.model.nodes, &l.win_of_node, l.model.selected, win))
-        else {
-            return;
+        if self.figure_is_busy(win, cx) {
+            return self.fill_btw(q, cx);
+        }
+        let Some(node) = self.btw_node(win) else {
+            return self.fill_btw(q, cx);
         };
         let prompt = q.clone();
         self.with_live(window, cx, |l| {
             l.send_all(vec![Call::AsideAsk {
                 node_id: node,
                 prompt,
-                view_id: None,
+                view_id: view_of_win(win),
             }]);
         });
         if let Some(p) = &mut self.btw.panel {
@@ -446,13 +469,20 @@ impl Workbench {
         cx.notify();
     }
 
+    fn fill_btw(&mut self, text: String, cx: &mut Context<Self>) {
+        if let Some(p) = &self.btw.panel {
+            p.input.update(cx, |i, _| i.fill(text));
+        }
+    }
+
     fn panel_aside(&self) -> Option<&Aside> {
-        let (node, q) = self.btw.panel.as_ref()?.asked.as_ref()?;
+        let p = self.btw.panel.as_ref()?;
+        let ((node, q), view) = (p.asked.as_ref()?, view_of_win(p.win));
         let l = self.live_ref()?;
         l.model
             .asides
             .iter()
-            .find(|a| a.node_id == Some(*node) && &a.question == q)
+            .find(|a| a.node_id == Some(*node) && a.view_id == view && &a.question == q)
     }
 
     fn pin_btw(&mut self, id: AsideId, window: &mut Window, cx: &mut Context<Self>) {
@@ -548,10 +578,15 @@ impl Workbench {
         vec![]
     }
 
-    fn history_of(&self, win: WinId) -> (Vec<HistoryRow>, &'static str) {
+    pub(crate) fn history_of(&self, win: WinId) -> (Vec<HistoryRow>, &'static str) {
         let Some(l) = self.live_ref() else {
             return (vec![], empty_text(false));
         };
+        if let Some(view) = view_of_win(win) {
+            let mine = l.model.asides.iter().filter(|a| a.view_id == Some(view));
+            let list: Vec<&Aside> = mine.collect();
+            return (history_rows(&list, unix_ms()), figure::EMPTY);
+        }
         let list = window_asides(&l.model.nodes, &l.win_of_node, &l.model.asides, win);
         let branch = (l.model.nodes.iter()).any(|n| n.id == win as NodeId && !n.is_chat());
         (history_rows(&list, unix_ms()), empty_text(branch))
@@ -683,23 +718,31 @@ impl Workbench {
                         .text_color(color(TEXT))
                         .child(p.input.clone()),
                 );
+                body = body.children(self.figure_buttons(p, this));
             }
             (Some((_, q)), a) => {
+                let shown = |a: &Aside| {
+                    let mut blocks =
+                        answer_blocks(&a.content.text, false, a.status == NodeStatus::Streaming);
+                    if view_of_win(p.win).is_some() {
+                        blocks.retain(|b| !figure::is_drawing(b));
+                    }
+                    blocks
+                };
                 let answer = match a {
                     None => ui::btw_loader().into_any_element(),
                     Some(a) if a.status == NodeStatus::Error => ui::text(14., DANGER)
                         .whitespace_normal()
                         .child(a.content.error.clone().unwrap_or("failed".into()))
                         .into_any_element(),
-                    Some(a) if a.content.text.is_empty() => ui::btw_loader().into_any_element(),
-                    Some(a) => {
-                        let streaming = a.status == NodeStatus::Streaming;
-                        ui::markdown(&answer_blocks(&a.content.text, false, streaming), 14.)
-                            .color(BTW_ANSWER)
-                            .line(1.6)
-                            .id("btw-answer")
-                            .into_any_element()
+                    Some(a) if a.status == NodeStatus::Streaming && shown(a).is_empty() => {
+                        ui::btw_loader().into_any_element()
                     }
+                    Some(a) => ui::markdown(&shown(a), 14.)
+                        .color(BTW_ANSWER)
+                        .line(1.6)
+                        .id("btw-answer")
+                        .into_any_element(),
                 };
                 body = body.child(ui::scroll_list(
                     "btw-body-thumb",
@@ -717,9 +760,15 @@ impl Workbench {
                                 .whitespace_normal()
                                 .child(q.clone()),
                         )
-                        .child(answer),
+                        .child(answer)
+                        .children(a.and_then(|a| self.figure_said(p, a))),
                 ));
-                if let Some(a) = a.filter(|a| a.status == NodeStatus::Done) {
+                let buttons = (a.is_some())
+                    .then(|| self.figure_buttons(p, this))
+                    .flatten();
+                if let Some(buttons) = buttons {
+                    body = body.child(buttons);
+                } else if let Some(a) = a.filter(|a| a.status == NodeStatus::Done) {
                     let id = a.id;
                     body = body.child(div().flex().gap(u(8.)).child(ui::popout_button(
                         "btw-pin",

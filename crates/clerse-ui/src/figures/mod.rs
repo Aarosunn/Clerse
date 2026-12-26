@@ -1,4 +1,5 @@
 mod card;
+mod change;
 mod drawn;
 mod shown;
 #[cfg(test)]
@@ -16,6 +17,7 @@ use gpui::{AnyElement, App, Bounds, IntoElement as _, Pixels, Point, Window};
 
 use crate::chat::window::{RowId, RowKind};
 pub(crate) use card::{card_size, out, title};
+pub(crate) use change::{Change, change_in, has_been};
 use drawn::InPlace;
 use shown::Shown;
 

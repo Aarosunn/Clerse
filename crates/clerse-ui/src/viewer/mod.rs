@@ -191,7 +191,11 @@ pub fn item_window(model: &Model, item: &ViewItem) -> Shown {
 
 pub fn view_window(model: &Model, v: &View, cache: &ImageCache) -> Shown {
     let decode = |t: &ViewItem| cache.decode(v.id, t, model.views_rev);
-    item_window_with(model, &v.item, &v.calls, decode)
+    let mut shown = item_window_with(model, &v.item, &v.calls, decode);
+    if let Body::Figure { takes_btw, .. } = &mut shown.2 {
+        *takes_btw = model.figure_takes_btw(v);
+    }
+    shown
 }
 
 fn item_window_with(
@@ -281,6 +285,7 @@ fn item_window_with(
             None,
             Body::Figure {
                 source: tab.text.clone().unwrap_or_default(),
+                takes_btw: false,
             },
         ),
         ViewKind::Progress | ViewKind::List => (WinKind::Note, None, Body::Empty),

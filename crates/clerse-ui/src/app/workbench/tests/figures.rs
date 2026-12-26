@@ -4,13 +4,13 @@ use clerse_protocol::{ViewItem, ViewKind, ViewState};
 
 const HERE: &str = "figure-4-0.1";
 
-fn source(reply: &str) -> &str {
+pub(super) fn source(reply: &str) -> &str {
     let from = reply.find("```ui\n").unwrap() + 6;
     let end = reply[from..].find("\n```").unwrap();
     &reply[from..from + end]
 }
 
-fn open_with<'a>(
+pub(super) fn open_with<'a>(
     text: &str,
     streaming: bool,
     cx: &'a mut TestAppContext,
@@ -31,7 +31,7 @@ fn open_with<'a>(
     (wb, cx)
 }
 
-fn pull_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+pub(super) fn pull_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let at = cx.debug_bounds(HERE).expect("the figure in the chat");
     drag_by(
         cx,
@@ -41,7 +41,7 @@ fn pull_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     sent(wb, cx)
 }
 
-fn made(wb: &Entity<Workbench>, cx: &mut VisualTestContext, create: &Call) -> ViewItem {
+pub(super) fn made(wb: &Entity<Workbench>, cx: &mut VisualTestContext, create: &Call) -> ViewItem {
     let Call::ViewCreate { item, node_id, .. } = create else {
         panic!("{create:?}")
     };

@@ -256,6 +256,7 @@ impl Workbench {
                 crate::figures::title(source),
                 Body::Figure {
                     source: source.clone(),
+                    takes_btw: false,
                 },
             ),
             Pull::Branch { text, .. } => Win {

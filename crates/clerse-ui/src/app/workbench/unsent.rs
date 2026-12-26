@@ -374,11 +374,15 @@ impl Workbench {
                 }),
             }
         }
+        let asked_at = |win: WinId| match crate::viewer::view_of_win(win) {
+            Some(_) => self.btw_node(win).unwrap_or_default(),
+            None => win as NodeId,
+        };
         if let Some((win, text)) = self.btw.typed(cx) {
-            at(win as NodeId, What::Question { text, open: true }, &mut all);
+            at(asked_at(win), What::Question { text, open: true }, &mut all);
         }
         for (&win, text) in &self.btw.unsent {
-            at(win as NodeId, asked(text.clone()), &mut all);
+            at(asked_at(win), asked(text.clone()), &mut all);
         }
         for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);

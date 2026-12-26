@@ -102,6 +102,7 @@ impl Workbench {
         self.place_new_view(cx);
         self.place_arrived();
         self.return_refused_asks(cx);
+        self.change_figures();
         self.say_clear_refused(cx);
         self.close_after_clear(cx);
         self.slash_refresh();

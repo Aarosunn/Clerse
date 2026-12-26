@@ -296,14 +296,18 @@ impl Model {
                 self.lost_sends.push((out, call));
                 continue;
             }
-            let there = self.asides.iter().any(|a| {
+            let there = self.asides.iter().find(|a| {
                 a.id > out.newest
                     && a.node_id == Some(*node_id)
                     && a.view_id == *view_id
                     && a.question.trim() == prompt.trim()
             });
-            if !there {
-                self.on_send_failed(&call);
+            match there.map(|a| a.id) {
+                None => self.on_send_failed(&call),
+                Some(id) if view_id.is_some() => {
+                    self.figure_asks.insert(id);
+                }
+                Some(_) => {}
             }
         }
     }
@@ -344,9 +348,11 @@ impl Model {
                 },
             )),
             Call::AsideAsk {
-                node_id, prompt, ..
+                node_id,
+                prompt,
+                view_id,
             } => {
-                self.refused_asks.push((*node_id, prompt.clone()));
+                self.refused_asks.push((*node_id, *view_id, prompt.clone()));
             }
             Call::TurnResend {
                 node_id,
@@ -1023,6 +1029,9 @@ impl Model {
             }
             Call::AsideAsk { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
+                    if a.view_id.is_some() {
+                        self.figure_asks.insert(a.id);
+                    }
                     self.upsert_aside(a);
                     self.status.clear();
                 }

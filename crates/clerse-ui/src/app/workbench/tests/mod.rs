@@ -24,6 +24,7 @@ mod drawer;
 mod edges;
 mod edits;
 mod expand;
+mod figure_btw;
 mod figures;
 mod fold;
 mod folder;

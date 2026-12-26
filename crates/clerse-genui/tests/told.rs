@@ -1,21 +1,7 @@
 use clerse_genui::build::KINDS;
-use clerse_genui::figure::Figure;
-use clerse_genui::node::{Font, Measure};
+use clerse_genui::figure::draws;
 
 const TOLD: &str = include_str!("../../clerse-daemon/src/features/figures.md");
-
-struct Rough;
-impl Measure for Rough {
-    fn width(&self, text: &str, f: Font) -> f32 {
-        text.chars().count() as f32 * f.size * 0.55
-    }
-}
-
-fn draws(source: &str) -> bool {
-    let mut f = Figure::new(600., true);
-    f.read(source, true, false, &Rough);
-    f.draws()
-}
 
 fn quoted() -> impl Iterator<Item = &'static str> {
     let lines = TOLD.lines().filter(|l| l.trim_start().starts_with("- "));
