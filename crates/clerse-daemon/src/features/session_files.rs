@@ -660,7 +660,7 @@ impl<T: Clone> Thread<T> {
         let mut messages: Vec<Message<T>> = vec![];
         let mut reply_of: Vec<Option<usize>> = vec![None; in_chat.len()];
         let (mut open_reply, mut before_reply): (Option<usize>, _) = (None, vec![]);
-        let mut refused: Vec<usize> = vec![];
+        let mut refused: Vec<Option<usize>> = vec![];
         let rows = self.rows.into_iter().enumerate();
         for (at, row) in rows.filter(|(at, _)| in_chat[*at]) {
             let written = row.written;
@@ -670,7 +670,13 @@ impl<T: Clone> Thread<T> {
             {
                 self.gaps.push(written);
             }
-            let (mut given, mut is_lost) = (None, false);
+            let refused_before = refused.len();
+            let given = (row.said.iter())
+                .filter_map(|(part, _)| match part {
+                    Part::Results { called_by, .. } => reply_of[(*called_by)?],
+                    _ => None,
+                })
+                .max();
             for (part, kept) in row.said {
                 match part {
                     Part::Compacted => match open_reply {
@@ -681,16 +687,23 @@ impl<T: Clone> Thread<T> {
                         None => before_reply.push((written, kept)),
                     },
                     Part::Interrupted => {
-                        if refused.is_empty() {
-                            refused.extend(about.or(open_reply));
+                        let mut stopped = match line[at] {
+                            true => std::mem::take(&mut refused),
+                            false => refused.split_off(refused_before),
+                        };
+                        if stopped.is_empty() && line[at] {
+                            stopped.push(about.or(open_reply));
                         }
-                        for reply in refused.drain(..) {
+                        stopped.sort_unstable();
+                        stopped.dedup();
+                        for reply in stopped.into_iter().flatten() {
                             messages[reply].push(written, kept.clone());
                             about = Some(reply);
                         }
                     }
                     Part::Person if line[at] => {
                         (open_reply, about) = (None, None);
+                        refused.clear();
                         let mut typed = Message::begun(written);
                         typed.push(written, kept);
                         messages.push(typed);
@@ -715,21 +728,22 @@ impl<T: Clone> Thread<T> {
                         called_by,
                         is_refused,
                     } => {
-                        let Some(reply) = called_by.and_then(|call| reply_of[call]) else {
-                            is_lost = true;
-                            continue;
-                        };
-                        messages[reply].push(written, kept);
-                        given = given.max(Some(reply));
-                        about = given;
-                        if is_refused && !refused.contains(&reply) {
-                            refused.push(reply);
+                        let reply = called_by.and_then(|call| reply_of[call]);
+                        if is_refused {
+                            let is_unknown = called_by.is_none() && given.is_none();
+                            let ends = reply.or(about.or(open_reply).filter(|_| is_unknown));
+                            if ends.is_some() || line[at] {
+                                refused.push(ends);
+                            }
+                        }
+                        if let Some(reply) = reply {
+                            messages[reply].push(written, kept);
+                            about = given;
+                        } else if given.is_none() {
+                            self.gaps.push(written);
                         }
                     }
                 }
-            }
-            if is_lost && given.is_none() {
-                self.gaps.push(written);
             }
             reply_of[at] = about;
         }

@@ -1764,6 +1764,18 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_call_of_another_line_does_not_take_the_stop_of_this_one() {
+        let ok = gives("r1", "b1", "c1", "ok")["message"]["content"][0].clone();
+        let no = rejects("r1", "b1", "c2", REFUSED)["message"]["content"][0].clone();
+        let beside = typed("r1", Some("b1"), &[ok, no][..]);
+        let then = [beside, stop("i2", "a1")];
+        let read = Session::of(&[&two_replies_with_open_calls()[..], &then].concat()).read_whole();
+        assert_eq!(read.len(), 2);
+        let end = reply(&read[1]).content.end;
+        assert_eq!(end, Some(EndReason::Cancelled));
+    }
+
+    #[test]
     fn a_stop_ends_the_reply_whose_refused_call_cannot_be_read() {
         let read = Session::of(&[
             typed("u1", None, "One"),
