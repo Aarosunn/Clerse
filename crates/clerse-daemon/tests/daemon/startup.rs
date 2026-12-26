@@ -1,4 +1,4 @@
-use crate::harness::{Env, perm_of, wire_code};
+use crate::harness::{Db, Env, perm_of, wire_code};
 use clerse_daemon::{Config, start};
 use clerse_protocol::{EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome};
 use serde_json::json;
@@ -275,11 +275,8 @@ async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
     c.call("turn.send", json!({"node_id": root, "prompt": "write"}))
         .await;
     let ask = c.control_request().await;
-    let db = rusqlite::Connection::open(d.join("data/canvas.db")).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER no_room BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT, 'no room'); END",
-    )
-    .unwrap();
+    let db = Db::open(&d.join("data/canvas.db"));
+    db.refuse("UPDATE ON nodes");
     let no = json!({"request_id": ask.request_id, "decision": "deny"});
     c.call("permission.respond", no).await;
     let Event::Error { message, .. } = c.wait_event(|e| matches!(e, Event::Error { .. })).await
@@ -292,28 +289,23 @@ async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
     assert_eq!(read.status, NodeStatus::Error);
     assert_eq!(read.content.error, Some(message));
 
-    db.execute_batch("DROP TRIGGER no_room").unwrap();
+    db.stop_refusing();
     c.call("daemon.stop", json!({})).await;
     let ended = timeout(Duration::from_secs(30), daemon.wait()).await;
     assert!(ended.expect("it stops").unwrap().success());
-    let status: String = db
-        .query_row("SELECT status FROM nodes WHERE id = ?1", [read.id], |r| {
-            r.get(0)
-        })
-        .unwrap();
+    let status: String = db.value("SELECT status FROM nodes WHERE id = ?1", [read.id]);
     assert_eq!(status, "error");
 }
 
 #[tokio::test]
 async fn a_database_of_a_development_build_is_put_aside_and_told_once() {
     let dir = tempfile::tempdir().unwrap();
-    let db = dir.path().join("data/clerse.db");
     std::fs::create_dir(dir.path().join("data")).unwrap();
     let old = include_str!("../../src/data/store/old/v0.2.0-dev.sql");
-    let conn = rusqlite::Connection::open(&db).unwrap();
-    conn.execute_batch(old).unwrap();
-    conn.pragma_update(None, "user_version", 1).unwrap();
-    drop(conn);
+    let db = Db::open(&dir.path().join("data/clerse.db"));
+    db.run(old);
+    db.run("PRAGMA user_version = 1");
+    drop(db);
     let env = Env::build(dir, "allow", "").await;
     let mut c = env.client().await;
     let kept = env.dir.path().join("data/clerse.db.old");

@@ -1,4 +1,4 @@
-use super::{Editor, State};
+use super::{Editor, Piece, State};
 use crate::doc::{Cell, Hold};
 use crate::node::{Node, Slot};
 use crate::rules;
@@ -26,11 +26,12 @@ impl Editor {
         }
         self.anchor = None;
         if std::mem::take(&mut self.after_marks) {
+            self.pieces = None;
             self.insert_text(c, Hold::Chosen);
+            self.settle();
         } else {
-            self.key(c);
+            self.press(Piece::Key(c));
         }
-        self.settle();
         if self.is_too_much(&before) {
             self.now = before;
             self.rest();
@@ -111,7 +112,6 @@ impl Editor {
                 e.now.cursor.at = at - 4;
                 e.insert_node(Node::Root(vec![]));
                 e.now.cursor = e.now.cursor.enter(at - 4, Slot::Root, 0);
-                e.open_roots += 1;
                 e.regrow_new();
             }),
             ')' | ']' if self.close(c) => {}

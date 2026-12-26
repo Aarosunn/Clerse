@@ -16,14 +16,12 @@ impl Editor {
         if cell.hold != Hold::Free || !self.is_at_every_end() {
             return;
         }
-        if let Some(depth) = self.level_with_words(path) {
-            let deep = path.len();
-            self.type_anew(top, depth);
-            if self.now.cursor.path.len() < deep {
-                self.words_to_text(next);
-            }
+        let level = self.level_with_words(path);
+        if level.is_some_and(|level| self.type_again_as_text(level)) {
+            self.words_to_text(next);
             return;
         }
+        let cell = &self.now.doc.cells[top];
         let is_empty =
             matches!(&cell.node, Node::Fence(f) if f.close.is_none() && f.body.is_empty());
         if is_empty && matches!(next, ')' | ']' | '\n') {
@@ -37,22 +35,45 @@ impl Editor {
         }
     }
 
+    fn first_bracket(path: &[Step]) -> Option<usize> {
+        let is_bracket = |step: &Step| matches!(step.slot, Slot::Fence | Slot::Root);
+        path.iter().position(is_bracket)
+    }
+
     fn level_with_words(&self, path: &[Step]) -> Option<usize> {
+        let fence_at = |level: usize| match self.now.doc.node_at(&path[..level], path[level].node) {
+            Some(Node::Fence(fence)) => Some(fence.open),
+            _ => None,
+        };
+        let script = path.iter().position(|step| step.slot.is_script());
+        let whole = script
+            .map(|script| script + 1)
+            .filter(|&level| path.get(level).is_some_and(|step| step.node == 0))
+            .and_then(|level| Some((level, fence_at(level)?)));
         let has_words = |level: &usize| {
-            let row = self.now.doc.row(&path[..=*level]);
-            !path[*level].slot.is_script() && row.is_some_and(|row| rules::has_words(row))
+            let Some(row) = self.now.doc.row(&path[..=*level]) else {
+                return false;
+            };
+            let finds = match whole {
+                Some((from, open)) if from <= *level && open == '{' => return false,
+                Some((from, _)) if from <= *level => rules::has_phrase,
+                _ if path[*level].slot.is_script() => return false,
+                _ => rules::has_words,
+            };
+            finds(row)
         };
         let words = (0..path.len()).rev().find(has_words)?;
-        let is_bracket = |step: &Step| matches!(step.slot, Slot::Fence | Slot::Root);
-        let level = path[..=words].iter().position(is_bracket).unwrap_or(words);
-        let is_below = level > 0 && path[level - 1].slot == Slot::Den && path[level].node == 0;
-        Some(level - usize::from(is_below))
+        Some(Self::first_bracket(&path[..=words]).unwrap_or(words))
     }
 
     fn is_at_every_end(&self) -> bool {
         let Cursor { path, at } = &self.now.cursor;
+        let is_begun = |depth: usize| {
+            let node = self.now.doc.node_at(&path[..depth], path[depth].node);
+            matches!(node, Some(Node::Frac(_, den)) if den.is_empty())
+        };
         let is_last = |depth: usize| {
-            path[depth].slot != Slot::Num
+            (path[depth].slot != Slot::Num || is_begun(depth))
                 && (depth == 0 || path[depth].node + 1 == self.now.doc.len_of(&path[..depth]))
         };
         *at == self.now.doc.len_of(path) && (0..path.len()).all(is_last)

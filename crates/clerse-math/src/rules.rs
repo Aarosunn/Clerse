@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use crate::node::{DEEPEST, Kind, Node, SYMS, Slot, Sym, char_of, pair, typed_sym};
+use crate::typed::MATH_SIGNS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sign {
@@ -216,6 +217,7 @@ fn token(signs: &[Sign], at: usize, c: char) -> (Kinds, usize) {
         ' ' => Kinds::Space,
         '+' | '-' => Kinds::Op(Op::Sign),
         '*' | '=' | '<' | '>' => Kinds::Op(Op::Other),
+        c if MATH_SIGNS.contains(c) => Kinds::Op(Op::Other),
         '/' => Kinds::Slash,
         '_' => Kinds::Under,
         '.' | ',' | ';' | ':' | '?' | '!' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\''
@@ -426,6 +428,19 @@ pub fn has_words(row: &[Node]) -> bool {
         rows.any(|row| has_words(row))
     };
     runs.any(|run| is_part(&run[0]) && is_normal_word(run)) || row.iter().any(inner)
+}
+
+pub fn has_phrase(row: &[Node]) -> bool {
+    let is_part = |n: &Node| n.is_letter() || matches!(n, Node::Sym(s) if s.is_word());
+    let words: Vec<_> = row.chunk_by(|a, b| is_part(a) == is_part(b)).collect();
+    words.windows(3).any(|near| {
+        let [a, gap, b] = near else { return false };
+        let is_word = |word: &[Node]| word.len() > 1 && word.iter().all(is_part);
+        gap.iter().all(Node::is_space)
+            && is_word(a)
+            && is_word(b)
+            && (is_normal_word(a) || is_normal_word(b))
+    })
 }
 
 fn is_normal_word(run: &[Node]) -> bool {

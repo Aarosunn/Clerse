@@ -326,8 +326,8 @@ impl Setter<'_> {
         }
         let drawn = drawn_letter(c);
         let class = match c {
-            '+' | '-' | '*' => Class::Bin,
-            '=' | '<' | '>' | '~' | ':' => Class::Rel,
+            '+' | '-' | '*' | '×' | '÷' | '−' => Class::Bin,
+            '=' | '<' | '>' | '~' | ':' | '≤' | '≥' | '≠' => Class::Rel,
             ',' | ';' => Class::Punct,
             '{' => Class::Open,
             ')' | ']' | '!' | '?' | '%' => Class::Close,
