@@ -152,6 +152,38 @@ fn prefix_matches_rank_before_substring_matches_in_list_order() {
 }
 
 #[test]
+fn enter_runs_the_command_whose_name_is_typed_in_full() {
+    let rows = slash_rows(&[cmd("usage-credits")]);
+    let labels = |q| rank(&rows, q).into_iter().map(|s| s.label);
+    assert!(labels("usa").eq(["/usage-credits", "/usage"]));
+    assert!(labels("usage").eq(["/usage", "/usage-credits"]));
+    assert!(labels("USAGE").eq(["/usage", "/usage-credits"]));
+    let typed = |downs: usize| {
+        let mut m = SlashMenu::default();
+        m.update("/usag", 5, &rows, 1);
+        for _ in 0..downs {
+            m.key("down", "/usag", &rows);
+        }
+        m.update("/usage", 6, &rows, 1);
+        m
+    };
+    let usage = Some(Outcome::Native(Native::Usage));
+    for downs in [0, 1] {
+        for key in ["enter", "tab"] {
+            let got = typed(downs).key(key, "/usage", &rows);
+            assert_eq!(got, usage, "{downs} {key}");
+        }
+    }
+    let mut m = typed(0);
+    m.key("down", "/usage", &rows);
+    m.refresh(&rows, 2);
+    let Some(Outcome::Fill { text, .. }) = m.key("enter", "/usage", &rows) else {
+        panic!("an arrow chooses another row")
+    };
+    assert_eq!(text, "/usage-credits ");
+}
+
+#[test]
 fn the_lit_row_survives_a_refilter_clamped_and_resets_on_reopen() {
     let rows = slash_rows(&[]);
     let mut m = SlashMenu::default();

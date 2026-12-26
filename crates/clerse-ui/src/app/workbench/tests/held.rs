@@ -38,6 +38,37 @@ fn enter_during_a_turn_holds_and_more_sends_append(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "");
 }
 
+pub(super) fn tray_rows(cx: &mut VisualTestContext) -> (usize, bool) {
+    draw(cx);
+    let row = |cx: &mut VisualTestContext, i| cx.debug_bounds(sel(format!("queue-row-{i}")));
+    let rows: Vec<_> = (0..9).map_while(|i| row(cx, i)).collect();
+    for at in &rows {
+        assert!(at.size.height < px(30.), "one line high: {rows:?}");
+    }
+    (rows.len(), cx.debug_bounds("queue-more").is_some())
+}
+
+#[gpui::test]
+fn the_tray_shows_each_paragraph_of_a_held_message_in_a_row_of_its_own(cx: &mut TestAppContext) {
+    let (_, cx) = busy_live(cx);
+    let write = |cx: &mut VisualTestContext, paragraphs: &[&str]| {
+        for (i, text) in paragraphs.iter().enumerate() {
+            if i > 0 {
+                cx.simulate_keystrokes("shift-enter shift-enter");
+            }
+            cx.simulate_input(text);
+        }
+    };
+    write(cx, &["one", "two"]);
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("goes on");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(tray_rows(cx), (2, false));
+    write(cx, &["three", "four"]);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(tray_rows(cx), (3, true));
+}
+
 #[gpui::test]
 fn a_description_is_not_held_while_the_turn_runs(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);

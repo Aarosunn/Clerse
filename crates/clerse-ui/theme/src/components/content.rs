@@ -203,7 +203,12 @@ impl RenderOnce for Prose {
         let layout = styled.layout().clone();
         if let Some((slot, code_edges)) = self.slot.zip(code_edges) {
             let links = links.iter().map(|(range, _)| range.clone());
-            slot.fill(&layout, code_edges, links.collect());
+            slot.fill(
+                &layout,
+                window.text_style().text_align,
+                code_edges,
+                links.collect(),
+            );
         }
         let on_press = cx.try_global::<OnLinkPress>().filter(|_| !links.is_empty());
         let links = on_press.map(|on| LinksAt {

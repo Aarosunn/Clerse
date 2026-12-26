@@ -273,3 +273,20 @@ fn edit_takes_the_words_back_from_the_folders_question(cx: &mut TestAppContext) 
     let left = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).queue.clone());
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[gpui::test]
+fn every_message_that_waits_for_the_answer_has_a_row(cx: &mut TestAppContext) {
+    let (wb, cx) = asked(cx);
+    assert_eq!(super::held::tray_rows(cx), (1, false));
+    cx.simulate_input("and more");
+    cx.simulate_keystrokes("enter");
+    let more = sent(&wb, cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| {
+            let why = RpcError::folder_question(Driver::Claude, "ask");
+            assert_eq!(l.model.on_response(&more[0], Err(why)), []);
+            l.dirty = true;
+        });
+    });
+    assert_eq!(super::held::tray_rows(cx), (2, false));
+}

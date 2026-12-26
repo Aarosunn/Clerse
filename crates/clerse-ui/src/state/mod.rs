@@ -364,7 +364,7 @@ pub struct Model {
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
     pub(crate) set_aside: Vec<unsent::Unsent>,
     pub(crate) card_replaced: bool,
-    pub clear_busy: bool,
+    pub clear_busy: Option<NodeId>,
     cleared: Vec<NodeId>,
     files_answer: Option<(String, clerse_protocol::ProjectFiles)>,
     files_asked: Option<String>,
@@ -520,7 +520,7 @@ impl Model {
             lost_answers: HashMap::new(),
             set_aside: vec![],
             card_replaced: false,
-            clear_busy: false,
+            clear_busy: None,
             cleared: vec![],
             again: vec![],
             lost_clicks: vec![],
@@ -618,6 +618,8 @@ impl Model {
     fn refused(&mut self, call: &Call, e: &RpcError) {
         eprintln!("clerse: {}: {}", method_name(call), e.message);
         self.notice(sentence(&e.message));
+        let from = unsent::says_from(call).filter(|id| self.own_line(*id).is_some());
+        self.scope_status(from);
     }
 
     fn unread(&mut self, call: &Call) {
@@ -625,8 +627,15 @@ impl Model {
         self.notice("Clerse could not read the daemon's answer".into());
     }
 
-    fn scope_status(&mut self, node: NodeId) {
-        self.status_node = Some((node, self.status.clone()));
+    fn scope_status(&mut self, node: Option<NodeId>) {
+        self.status_node = node.map(|n| (n, self.status.clone()));
+    }
+
+    fn turn_ended(&mut self, node: NodeId) {
+        let under = self.status_scope().or(self.selected);
+        if under.is_none_or(|at| self.same_window(node, at)) {
+            self.status.clear();
+        }
     }
 
     pub fn status_scope(&self) -> Option<NodeId> {
@@ -663,7 +672,7 @@ impl Model {
         if self.remember_epoch(head, epoch) {
             self.cleared.push(head);
             self.status = "chat cleared: your next message starts a fresh session".into();
-            self.scope_status(head);
+            self.scope_status(Some(head));
         }
     }
 
@@ -685,8 +694,8 @@ impl Model {
         std::mem::take(&mut self.cleared)
     }
 
-    pub fn take_clear_busy(&mut self) -> bool {
-        std::mem::take(&mut self.clear_busy)
+    pub fn take_clear_busy(&mut self) -> Option<NodeId> {
+        self.clear_busy.take()
     }
 
     fn remember_mode(

@@ -1,9 +1,9 @@
 use crate::terminal_text::shown;
-use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 use std::ops::Range;
 
-pub use clerse_theme::components::{Block, Blocks, Inline, ListItem, Place};
+pub use clerse_theme::components::{Align, Block, Blocks, Inline, ListItem, Place, Table};
 pub use places::{Places, texts};
 
 use addresses::{InCode, events_with_address_marks, hide_address_marks, link_addresses};
@@ -125,9 +125,10 @@ fn fit(blocks: &mut Vec<Block>) {
             }
             Block::Quote(inner) => fit(inner),
             Block::CodeBlock { text, .. } => text.shrink_to_fit(),
-            Block::Table { header, rows } => {
-                rows.shrink_to_fit();
-                for row in rows.iter_mut().chain([header]) {
+            Block::Table(t) => {
+                t.align.shrink_to_fit();
+                t.rows.shrink_to_fit();
+                for row in t.rows.iter_mut().chain([&mut t.header]) {
                     row.shrink_to_fit();
                     row.iter_mut().for_each(runs);
                 }
@@ -155,8 +156,8 @@ fn clean_and_link(blocks: &mut [Block]) {
             }
             Block::Quote(inner) => clean_and_link(inner),
             Block::CodeBlock { text, .. } => clean(text),
-            Block::Table { header, rows } => {
-                (rows.iter_mut().flatten().chain(header)).for_each(runs);
+            Block::Table(t) => {
+                (t.rows.iter_mut().flatten().chain(&mut t.header)).for_each(runs);
             }
             Block::Rule => {}
         }
@@ -193,7 +194,7 @@ fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline
             Block::Paragraph(v) | Block::Heading { inlines: v, .. } => push(out, v),
             Block::List { items, .. } => items.iter().for_each(|i| flatten(&i.blocks, out)),
             Block::Quote(inner) => flatten(inner, out),
-            Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } => {}
+            Block::CodeBlock { .. } | Block::Rule | Block::Table(_) => {}
         }
     }
 }
@@ -225,9 +226,8 @@ struct OpenCode {
 
 #[derive(Default)]
 struct OpenTable {
+    table: Table,
     in_head: bool,
-    header: Row,
-    rows: Vec<Row>,
     row: Row,
 }
 
@@ -417,9 +417,21 @@ impl Builder {
                     text: String::new(),
                 });
             }
-            Tag::Table(_) => {
+            Tag::Table(align) => {
                 self.flush();
-                self.table = Some(OpenTable::default());
+                let align = align.into_iter().map(|a| match a {
+                    Alignment::None | Alignment::Left => Align::Left,
+                    Alignment::Center => Align::Center,
+                    Alignment::Right => Align::Right,
+                });
+                let table = Table {
+                    align: align.collect(),
+                    ..Default::default()
+                };
+                self.table = Some(OpenTable {
+                    table,
+                    ..Default::default()
+                });
             }
             Tag::TableHead => self.in_head(true),
             _ => {}
@@ -489,19 +501,23 @@ impl Builder {
             TagEnd::TableCell => {
                 let cell = std::mem::take(&mut self.inl);
                 if let Some(t) = &mut self.table {
-                    let row = if t.in_head { &mut t.header } else { &mut t.row };
+                    let row = if t.in_head {
+                        &mut t.table.header
+                    } else {
+                        &mut t.row
+                    };
                     row.push(cell);
                 }
             }
             TagEnd::TableHead => self.in_head(false),
             TagEnd::TableRow => {
                 if let Some(t) = &mut self.table {
-                    t.rows.push(std::mem::take(&mut t.row));
+                    t.table.rows.push(std::mem::take(&mut t.row));
                 }
             }
             TagEnd::Table => {
-                if let Some(OpenTable { header, rows, .. }) = self.table.take() {
-                    self.push_block(Block::Table { header, rows });
+                if let Some(open) = self.table.take() {
+                    self.push_block(Block::Table(Box::new(open.table)));
                 }
             }
             _ => {}

@@ -75,6 +75,26 @@ fn the_rails_bottom_buttons_open_their_screens(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn an_answer_that_can_still_be_undone_is_off_the_badge(cx: &mut TestAppContext) {
+    let (wb, cx) = open_rail(cx);
+    for id in ["a", "b"] {
+        incoming(&wb, cx, request(id, 1));
+    }
+    let badge = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        ["rail-badge-1", "rail-badge-2"].map(|b| cx.debug_bounds(b).is_some())
+    };
+    assert_eq!(badge(cx), [false, true]);
+    click_on(cx, "rail-Inbox");
+    cx.simulate_keystrokes("y");
+    assert_eq!(badge(cx), [true, false], "one waits, as the list says");
+    cx.simulate_keystrokes("y");
+    assert_eq!(badge(cx), [false, false], "nothing waits");
+    cx.simulate_keystrokes("u");
+    assert_eq!(badge(cx), [true, false], "taken back, it waits again");
+}
+
 #[test]
 fn the_canvas_keys_are_the_artifacts_table() {
     let html = std::fs::read_to_string(concat!(
