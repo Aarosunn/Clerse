@@ -13,7 +13,6 @@ pub struct Metrics {
     pub advance: f32,
     pub up: f32,
     pub down: f32,
-    pub right: f32,
     pub italic: f32,
 }
 
@@ -21,8 +20,6 @@ pub struct Metrics {
 pub enum Corner {
     TopRight,
     BottomRight,
-    TopLeft,
-    BottomLeft,
 }
 
 pub type Pick = fn(&Constants<'static>) -> MathValue<'static>;
@@ -111,7 +108,6 @@ impl MathFont {
                 .map_or(0., |a| f32::from(a) / self.em),
             up: bounds.map_or(0., |b| em(b.y_max)),
             down: bounds.map_or(0., |b| -em(b.y_min)),
-            right: bounds.map_or(0., |b| em(b.x_max)),
             italic: italic.map_or(0., |v| em(v.value)),
         }
     }
@@ -124,8 +120,6 @@ impl MathFont {
         let pick = |k: KernInfo<'static>| match corner {
             Corner::TopRight => k.top_right,
             Corner::BottomRight => k.bottom_right,
-            Corner::TopLeft => k.top_left,
-            Corner::BottomLeft => k.bottom_left,
         };
         let step = |k: Kern<'static>| {
             let below =

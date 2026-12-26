@@ -64,6 +64,7 @@ impl Editor {
                 self.shift_cursor(at, -1);
             }
         }
+        self.now.doc.part_ids();
     }
 
     fn settle_fences(&mut self) {
@@ -310,7 +311,7 @@ impl Editor {
         self.with_cursor(run, |doc, run| doc.make_text(run, hold))
     }
 
-    fn with_cursor(
+    pub(super) fn with_cursor(
         &mut self,
         run: Range<usize>,
         change: impl FnOnce(&mut Doc, Range<usize>) -> usize,

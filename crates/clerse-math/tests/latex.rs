@@ -1,14 +1,11 @@
+mod hand;
+
 use clerse_math::cursor::Cursor;
 use clerse_math::doc::Doc;
 use clerse_math::edit::Editor;
 use clerse_math::latex::{parse_latex, to_latex};
 use clerse_math::node::{Node, Slot};
-
-fn typed(keys: &str) -> Editor {
-    let mut editor = Editor::typed("");
-    editor.type_text(keys);
-    editor
-}
+use hand::typed;
 
 fn with_one_more(code: &str) -> String {
     let mut editor = Editor::load(&format!("\\({code}\\)"));

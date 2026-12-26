@@ -1,4 +1,4 @@
-use crate::doc::can_be_marked;
+use crate::doc::read_all;
 use crate::latex::{parse_latex, raw_command};
 use crate::node::{DEEPEST, Fence, Node, Row, pair, segment, typed_sym, without_group};
 
@@ -63,12 +63,8 @@ fn piece(node: &Node) -> String {
     match node {
         Node::Char(c) => c.to_string(),
         Node::Sym(sym) => sym.typed.into(),
-        Node::Script { sub, sup } => {
-            let slot = |sign: &str, row: &Option<Row>| {
-                (row.as_ref()).map_or_default(|row| format!("{sign}{}", exponent(row)))
-            };
-            slot("_", sub) + &slot("^", sup)
-        }
+        Node::Script { sub, sup } => script("_", sub.as_ref()) + &script("^", sup.as_ref()),
+        Node::Frac(num, den) if num.is_empty() && den.is_empty() => "/".into(),
         Node::Frac(num, den) => format!("{}/{}", term(num), term(den)),
         Node::Root(body) => format!("sqrt({})", to_typed(body)),
         Node::Fence(fence) => {
@@ -80,13 +76,21 @@ fn piece(node: &Node) -> String {
     }
 }
 
+pub fn script(sign: &str, row: Option<&Row>) -> String {
+    row.map_or_default(|row| format!("{sign}{}", exponent(row)))
+}
+
 fn exponent(row: &[Node]) -> String {
     let typed = to_typed(row);
-    let is_bare = !typed.is_empty() && typed.chars().all(char::is_alphanumeric);
+    let body = typed.strip_prefix(['+', '-']).unwrap_or(&typed);
+    let is_number = |part: &str| part.chars().all(|c| c.is_ascii_digit()) && !part.is_empty();
+    let is_decimal = (body.split_once('.')).is_some_and(|(a, b)| is_number(a) && is_number(b));
+    let is_word = !body.is_empty() && body.chars().all(char::is_alphanumeric);
+    let is_bare = is_word || is_decimal || matches!(&*typed, "*" | "+" | "-");
     if is_bare { typed } else { format!("({typed})") }
 }
 
-fn term(row: &[Node]) -> String {
+pub fn term(row: &[Node]) -> String {
     let typed = to_typed(row);
     let is_group = matches!(row, [Node::Fence(_)]);
     let is_bare = !typed.is_empty()
@@ -117,6 +121,7 @@ pub fn parse_typed(els: &[El], keep_apart: Option<usize>) -> Parsed {
 enum End {
     All,
     Bracket,
+    Brace,
     Term,
 }
 
@@ -171,6 +176,7 @@ impl Parser<'_> {
                 End::Term if matches!(c, ' ' | ')' | ']' | '/') => break,
                 End::Term if is_operator(c) && !is_sign => break,
                 End::Bracket if matches!(c, ')' | ']') => break,
+                End::Brace if c == '}' => break,
                 _ => {}
             }
             match c {
@@ -194,7 +200,7 @@ impl Parser<'_> {
                     let len = raw_command(&code);
                     let command: String = code[..len].iter().collect();
                     let known = parse_latex(&command)
-                        .filter(|row| row.len() == 1 && can_be_marked(&command));
+                        .filter(|row| row.len() == 1 && read_all(&command).is_some());
                     self.at += if known.is_some() { len } else { 1 };
                     let node = known.and_then(|mut row| row.pop());
                     out.push(from, node.unwrap_or(Node::Char('\\')));
@@ -245,7 +251,12 @@ impl Parser<'_> {
     fn bracket(&mut self, open: char) -> Fence {
         self.at += 1;
         self.depth += 1;
-        let body = self.row(End::Bracket).row;
+        let end = if open == '{' {
+            End::Brace
+        } else {
+            End::Bracket
+        };
+        let body = self.row(end).row;
         self.depth -= 1;
         let close = self.char_at(self.at);
         self.at += usize::from(close.is_some());
@@ -261,8 +272,15 @@ impl Parser<'_> {
             self.at += 1;
             out.push(Node::Char(sign));
         }
-        if out.is_empty() && self.depth <= DEEPEST && self.char_at(self.at) == Some('(') {
-            return self.bracket('(').body;
+        if out.is_empty()
+            && self.depth <= DEEPEST
+            && let Some(open @ ('(' | '{')) = self.char_at(self.at)
+        {
+            return self.bracket(open).body;
+        }
+        if out.is_empty() && self.char_at(self.at) == Some('*') {
+            self.at += 1;
+            return typed_sym("*").map(Node::Sym).into_iter().collect();
         }
         if out.is_empty()
             && let Some(El::Node(node)) = self.els.get(self.at)
