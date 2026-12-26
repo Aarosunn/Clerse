@@ -592,4 +592,4 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 
 **Open.**
 - The first run of the newest build on the chips, NVIDIA first. An older build hung the Intel chip on 25 December; 200 dragging runs with a later one went well, but the cause is not proven.
-- The owner's word on the eight counts, on five of gpui's own tests that our patches fail on purpose, and on `gpu-guard.sh`, which takes every build with 0.3 as a new one.
+- The owner's word on the eight counts and on `gpu-guard.sh`, which takes every build with 0.3 as a new one.

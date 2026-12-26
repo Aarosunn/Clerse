@@ -1629,6 +1629,7 @@ mod tests {
         );
     }
 
+    /// Clerse: 0.3.0 rounds borders to whole pixels here; ours take their exact width, or what is around them jumps in a zoom.
     #[test]
     fn border_widths_to_taffy_use_stroke_snapping() {
         let border_widths = Edges {
@@ -1645,15 +1646,15 @@ mod tests {
         );
         assert_eq!(
             taffy_border.right,
-            taffy::style::LengthPercentage::length(1.0)
+            taffy::style::LengthPercentage::length(0.4)
         );
         assert_eq!(
             taffy_border.bottom,
-            taffy::style::LengthPercentage::length(1.0)
+            taffy::style::LengthPercentage::length(0.5)
         );
         assert_eq!(
             taffy_border.left,
-            taffy::style::LengthPercentage::length(2.0)
+            taffy::style::LengthPercentage::length(1.6)
         );
     }
 }

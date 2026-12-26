@@ -149,6 +149,7 @@ mod tests {
         }
     }
 
+    /// Clerse: 0.3.0 reuses a view with an open popup; ours renders it in each frame, as the popup is placed by the window's edges.
     #[gpui::test]
     fn test_cached_reuse_keeps_entity_subscriptions(cx: &mut TestAppContext) {
         for deferred_child in [true, false] {
@@ -173,15 +174,15 @@ mod tests {
                 cx.run_until_parked();
                 assert_eq!(output.get(), 1);
                 let initial_renders = renders.get();
-                for _ in 0..2 {
+                for frame in 1..=2 {
                     window
                         .update(cx, |_, _, cx| cx.notify())
                         .expect("notify root");
                     cx.run_until_parked();
                     assert_eq!(
                         renders.get(),
-                        initial_renders,
-                        "panel should reuse its cache"
+                        initial_renders + if deferred_child { frame } else { 0 },
+                        "only a panel with an open popup is rendered again"
                     );
                 }
 

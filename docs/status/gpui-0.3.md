@@ -213,9 +213,8 @@ scheduler of 0.3.0 stops a test when another thread wakes a task, and our `Keepe
 what it says from their own thread (`Heard` in `tests/unsent.rs`); no assertion changed, no wait is longer, `allow_parking()` is not
 used. 50 runs of each under load: no failure.
 
-The tests of gpui, its Linux part and its renderer (`dev/scripts/test/gpui.sh`, part `gpui` on GitHub, which stays red until the owner
-has decided): gpui 568 pass and 5 fail, the Linux part 64 pass, the renderer 62. The renderer's and the Linux part's were run by nothing before 25 Dec; they run where no chip is in reach.
-The untouched 0.3.0 passes the five, so each is ours. They want what we do otherwise on purpose:
+The tests of gpui, its Linux part and its renderer (`dev/scripts/test/gpui.sh`, part `gpui` on GitHub): nothing. Five of gpui's
+own wanted what we do otherwise on purpose; agreed by the owner on 26 Dec 2026, they check our way now, and each says so:
 
 - `default_hover_listener_ends_after_key_press`: a key ends every hover until the pointer moves. Ours: only the pointer does. With
   0.3.0's way a key drew the whole window, and the release of a held button was lost.

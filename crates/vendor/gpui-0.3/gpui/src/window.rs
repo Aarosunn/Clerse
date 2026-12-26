@@ -11647,6 +11647,7 @@ mod tests {
             .unwrap();
     }
 
+    /// Clerse: 0.3.0 renders a cached view again when what is around it fades; ours draws its finished picture paler.
     #[gpui::test]
     fn cached_view_follows_inherited_opacity(cx: &mut TestAppContext) {
         struct Child {
@@ -11726,15 +11727,15 @@ mod tests {
         let inside = point(px(50.), px(50.));
         let beside = point(px(250.), px(50.));
 
-        // Changing the wrapper's opacity redraws the child; unchanged opacity reuses it.
+        // The child is reused whether the wrapper's opacity changes or not.
         let move_outside = |_: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
             window.simulate_mouse_move(outside, cx)
         };
         assert_eq!(update_and_draw(window, &child, cx, move_outside), (1., 1));
         assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (1., 1));
         let fade = |root: &mut Root, _: &mut Window, _: &mut Context<Root>| root.opacity = 0.5;
-        assert_eq!(update_and_draw(window, &child, cx, fade), (0.5, 2));
-        assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (0.5, 2));
+        assert_eq!(update_and_draw(window, &child, cx, fade), (0.5, 1));
+        assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (0.5, 1));
 
         // Hover opacity applies when the mouse enters and leaves.
         let move_inside = |_: &mut Root, window: &mut Window, cx: &mut Context<Root>| {

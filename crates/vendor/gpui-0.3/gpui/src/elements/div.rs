@@ -4802,6 +4802,7 @@ mod tests {
         assert_eq!(*hover_transitions.borrow(), [true, false]);
     }
 
+    /// Clerse: 0.3.0 ends the hover at the key; ours goes on until the pointer leaves, or a key would draw the whole window.
     #[gpui::test]
     fn default_hover_listener_ends_after_key_press(cx: &mut TestAppContext) {
         let hover_transitions = Rc::new(RefCell::new(Vec::new()));
@@ -4824,6 +4825,12 @@ mod tests {
         key_down(cx, any_window, "a");
         cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
+        assert_eq!(*hover_transitions.borrow(), [true]);
+
+        cx.update_window(any_window, |_, window, cx| {
+            window.simulate_mouse_move(point(px(30.), px(10.)), cx);
+        })
+        .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true, false]);
     }
 
@@ -5956,12 +5963,14 @@ mod tests {
         assert_eq!(focused, Some(item_b.id));
     }
 
+    /// Clerse: 0.3.0 rounds the padding to 4 px; ours keeps its fraction, or boxes jump in a zoom, so 41.5 px fit and 42 do not.
     #[gpui::test]
     fn test_fractional_padding_does_not_make_a_fitting_container_scrollable(
         cx: &mut TestAppContext,
     ) {
         struct PaddedContainer {
             scroll_handle: ScrollHandle,
+            child_height: Pixels,
         }
 
         impl Render for PaddedContainer {
@@ -5970,8 +5979,7 @@ mod tests {
                 _window: &mut Window,
                 _cx: &mut Context<Self>,
             ) -> impl IntoElement {
-                // 4.25px of padding snaps to 4px in layout, so a 42px child
-                // fits the 50px box exactly.
+                // 4.25px of padding above and below leave 41.5px of the 50px box.
                 div().size_full().child(
                     div()
                         .id("container")
@@ -5980,22 +5988,24 @@ mod tests {
                         .py(px(4.25))
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll_handle)
-                        .child(div().w_full().h(px(42.))),
+                        .child(div().w_full().h(self.child_height)),
                 )
             }
         }
 
-        let scroll_handle = ScrollHandle::new();
-        let window: AnyWindowHandle = cx
-            .add_window({
-                let scroll_handle = scroll_handle.clone();
-                move |_, _| PaddedContainer { scroll_handle }
-            })
-            .into();
-        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
-            .unwrap();
+        for (child_height, max_offset) in [(px(41.5), px(0.)), (px(42.), px(0.5))] {
+            let scroll_handle = ScrollHandle::new();
+            let window: AnyWindowHandle = cx
+                .add_window({
+                    let scroll_handle = scroll_handle.clone();
+                    move |_, _| PaddedContainer { scroll_handle, child_height }
+                })
+                .into();
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
 
-        assert_eq!(scroll_handle.max_offset().y, px(0.));
+            assert_eq!(scroll_handle.max_offset().y, max_offset);
+        }
     }
 
     #[gpui::test]
