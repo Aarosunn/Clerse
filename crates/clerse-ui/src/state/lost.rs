@@ -510,9 +510,7 @@ impl Model {
                 item: Some(_),
                 ..
             } if own(view_id) => return None,
-            Call::ViewCreate { .. } if self.other_texts.iter().any(|(c, _)| c == call) => {
-                return None;
-            }
+            Call::ViewCreate { .. } if self.is_other_text(call) => return None,
             Call::CanvasSet { project_id, .. } if Some(*project_id) == self.project => return None,
             Call::ChatUpdate { .. } => "rename a chat",
             Call::ChatCanvas { .. } => "close or open a chat",

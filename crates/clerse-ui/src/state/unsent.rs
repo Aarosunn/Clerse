@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub use super::lost::Of;
 pub use super::lost_answers::LostAnswer;
+pub use super::notes::OtherText;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Made {
@@ -85,11 +86,7 @@ pub enum What {
         text: String,
         known: Vec<u64>,
     },
-    OtherText {
-        node: Option<Made>,
-        linked: Option<Made>,
-        item: clerse_protocol::ViewItem,
-    },
+    OtherText(OtherText),
     Step {
         view: Made,
         text: String,
@@ -141,7 +138,7 @@ impl Unsent {
         matches!(
             self.what,
             What::Note { .. }
-                | What::OtherText { .. }
+                | What::OtherText(_)
                 | What::Step { .. }
                 | What::Name {
                     of: Card { .. } | Step { .. },

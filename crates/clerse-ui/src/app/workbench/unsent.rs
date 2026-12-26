@@ -483,8 +483,8 @@ impl Workbench {
                     let calls = m.note_again(view, text, known);
                     l.send_all(calls);
                 }
-                What::OtherText { node, linked, item } => {
-                    let calls = m.other_text_again(node, linked, item);
+                What::OtherText(text) => {
+                    let calls = m.other_text_again(text);
                     l.send_all(calls);
                 }
                 What::Step { .. } => self.kept.steps.push(u),
@@ -579,7 +579,7 @@ impl Workbench {
             }
             What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
             What::Note { .. }
-            | What::OtherText { .. }
+            | What::OtherText(_)
             | What::Step { .. }
             | What::Again { .. }
             | What::Pick { .. } => {}
