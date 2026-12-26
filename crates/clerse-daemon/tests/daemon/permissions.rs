@@ -815,15 +815,7 @@ async fn the_inbox_lists_what_waits_and_the_log_keeps_the_decision_across_restar
     let mut c = env.client().await;
     let inbox = c.call("inbox.list", json!({"since": t0})).await;
     assert_eq!(inbox, json!({"pending": []}));
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let logged = |kind: &str| -> Value {
-        let row = db.query_row(
-            "SELECT payload_json FROM events WHERE kind = ?1 ORDER BY id DESC",
-            [kind],
-            |r| r.get::<_, String>(0),
-        );
-        serde_json::from_str(&row.unwrap()).unwrap()
-    };
+    let logged = |kind: &str| env.db().events(kind).pop().unwrap();
     let (asked, d) = (logged("control_request"), logged("permission_resolved"));
     assert_eq!(asked["tool_name"], "Write");
     assert_eq!(asked["node_id"], aid);
@@ -991,23 +983,18 @@ async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
     let reply = c.turn(root, "start an agent").await;
     c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
         .await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
-    db.execute(
+    let db = env.db();
+    let agent = db.insert(
         "INSERT INTO agents (project_id, chat_id, parent_node_id, tool_call_id, status, info_json, started_at)
          VALUES (?1, ?2, ?3, 't1', 'done', '{}', 1)",
         [pid, root, reply],
-    )
-    .unwrap();
-    let agent = db.last_insert_rowid();
+    );
     let add = |parent: Option<i64>, role: &str| {
-        db.execute(
+        db.insert(
             "INSERT INTO nodes (project_id, parent_id, role, status, content_json, created_at, updated_at, account_id, agent_id)
              SELECT project_id, ?1, ?2, 'done', '{}', 1, 1, account_id, ?3 FROM nodes WHERE id = ?4",
-            rusqlite::params![parent, role, agent, root],
+            (parent, role, agent, root),
         )
-        .unwrap();
-        db.last_insert_rowid()
     };
     let first = add(None, "user");
     let said = add(Some(first), "assistant");
@@ -1024,14 +1011,10 @@ async fn the_mode_of_an_agents_own_chat_cannot_be_set() {
     assert_eq!(listed, [root, reply], "no chat of the project");
 
     let stored = || -> Vec<(String, String)> {
-        (db.prepare(
+        db.rows(
             "SELECT scope, value_json FROM settings WHERE key = 'permission_mode' ORDER BY scope",
-        ))
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect()
+            [],
+        )
     };
     let before = stored();
     for (node, mode) in [
@@ -1258,15 +1241,8 @@ async fn control_requests_bridge_with_their_turns_mode_in_both_modes() {
         let inbox: clerse_protocol::Inbox =
             serde_json::from_value(c.call("inbox.list", json!({})).await).unwrap();
         assert!(inbox.pending.is_empty());
-        let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-        let asked: String = db
-            .query_row(
-                "SELECT payload_json FROM events WHERE kind = 'control_request' ORDER BY id DESC",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let Event::ControlRequest(asked) = serde_json::from_str(&asked).unwrap() else {
+        let asked = env.db().events("control_request").pop().unwrap();
+        let Ok(Event::ControlRequest(asked)) = serde_json::from_value(asked.clone()) else {
             panic!("{asked}")
         };
         assert_eq!(
