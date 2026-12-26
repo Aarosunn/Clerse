@@ -16,6 +16,7 @@ mod collections;
 mod describe;
 mod doors;
 mod edits;
+mod figures;
 mod folder;
 mod fresh;
 mod harness;

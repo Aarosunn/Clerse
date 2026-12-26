@@ -129,7 +129,12 @@ pub enum Call {
     },
     /// → [`Aside`](crate::Aside), `streaming`.
     #[serde(rename = "aside.ask")]
-    AsideAsk { node_id: NodeId, prompt: String },
+    AsideAsk {
+        node_id: NodeId,
+        prompt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_id: Option<ViewId>,
+    },
     /// → `Aside[]` of the project, newest first.
     #[serde(rename = "aside.list")]
     AsideList { project_id: ProjectId },

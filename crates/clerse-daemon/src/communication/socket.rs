@@ -1145,9 +1145,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Reply(turn.assistant_node.id));
             to_value(turn)
         }
-        Call::AsideAsk { node_id, prompt } => {
-            to_value(crate::features::btw::ask(app, node_id, prompt)?)
-        }
+        Call::AsideAsk {
+            node_id,
+            prompt,
+            view_id,
+        } => to_value(crate::features::btw::ask(app, node_id, prompt, view_id)?),
         Call::AsideList { project_id } => {
             project_exists(project_id)?;
             to_value(store.list_asides(project_id).map_err(internal)?)

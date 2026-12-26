@@ -410,6 +410,7 @@ fn a_held_section_moves_its_tiles_by_one_delta() {
                 text: Some("n".into()),
                 media_type: None,
                 data: None,
+                versions: vec![],
             },
             place: None,
             calls: vec![],

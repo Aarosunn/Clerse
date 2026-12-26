@@ -8,6 +8,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0003_tool_outputs.sql"),
     include_str!("../../../migrations/0004_saved_prompts.sql"),
     include_str!("../../../migrations/0005_whole_edits.sql"),
+    include_str!("../../../migrations/0006_figure_asides.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -261,6 +262,36 @@ mod tests {
         assert_eq!(rows, [(2, None), (3, Some(5))]);
         let old = conn.prepare("SELECT deny_note FROM asides");
         assert!(old.is_err(), "the old columns are gone");
+    }
+
+    #[test]
+    fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..5]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+             INSERT INTO asides (id, project_id, status, question, content_json, created_at,
+                                 updated_at)
+                 VALUES (3, 1, 'done', 'why?', '{\"text\":\"so\"}', 1, 1);
+             INSERT INTO views (id, project_id, state, item_json, created_at, updated_at)
+                 VALUES (4, 1, 'open', '{\"kind\":\"note\",\"title\":\"n\",\"text\":\"t\"}', 1, 1);",
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let old = store.get_aside(3).unwrap().unwrap();
+        assert_eq!((old.question.as_str(), old.view_id), ("why?", None));
+        assert_eq!(old.content.text, "so");
+        let card = store.get_view(4).unwrap().unwrap();
+        assert_eq!(card.item.text.as_deref(), Some("t"));
+        assert!(card.item.versions.is_empty());
+        let new = store.insert_aside_as(None, 1, None, None, "bluer", Some(4));
+        let new = new.unwrap();
+        assert_eq!(store.get_aside(new.id).unwrap().unwrap(), new);
+        assert_eq!(new.view_id, Some(4));
     }
 
     #[test]
