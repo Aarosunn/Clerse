@@ -2,12 +2,14 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::cursor::{Cursor, Step};
-use crate::doc::Doc;
+use crate::doc::{Cell, Doc};
 use crate::font::MathFont;
 use crate::math::{Nodes, Piece, Placed, Ruler, Setter, Spot, Style};
 use crate::node::{Node, Slot};
 
 const LINE_SPARE: f32 = 2.;
+const TALL_LINE_SPARE: f32 = 5.;
+const TALL: f32 = 1.6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
@@ -113,7 +115,11 @@ fn units(doc: &Doc, setter: &Setter, look: &Look, line: Range<usize>) -> Vec<Uni
         let Some(c) = cell.text_char() else {
             let run = doc.run_of(at);
             let is_full = is_alone(doc, &line, &run);
-            let base = if is_full { look.full_size } else { look.math_size };
+            let base = if is_full {
+                look.full_size
+            } else {
+                look.math_size
+            };
             let nodes = Nodes {
                 nodes: doc.cells[run.clone()].iter().map(|c| &c.node).collect(),
                 outer: Cursor::top(run.start),
@@ -134,7 +140,7 @@ fn units(doc: &Doc, setter: &Setter, look: &Look, line: Range<usize>) -> Vec<Uni
         let is_space = c == ' ' || c == '\t';
         let text: String = doc.cells[at..line.end]
             .iter()
-            .map_while(|c| c.text_char())
+            .map_while(Cell::text_char)
             .take_while(|c| (*c == ' ' || *c == '\t') == is_space && !is_wide(*c))
             .collect();
         let text = if is_wide(c) { c.to_string() } else { text };
@@ -183,7 +189,10 @@ impl Page {
             let after = if is_space_unit { 0. } else { unit.after };
             for part in unit.parts {
                 for part in cut(part, look.width) {
-                    if row.x > 0. && row.x + part.width() - hanging > look.width && needed > look.width {
+                    if row.x > 0.
+                        && row.x + part.width() - hanging > look.width
+                        && needed > look.width
+                    {
                         self.close(std::mem::take(&mut row), look, start);
                     }
                     let w = part.width();
@@ -201,8 +210,10 @@ impl Page {
         let (mut up, mut down) = (look.text_up + spare, look.text_down + spare);
         for (_, part) in &row.parts {
             if let Part::Math(piece) = part {
-                up = up.max(piece.up + LINE_SPARE);
-                down = down.max(piece.down + LINE_SPARE);
+                let is_tall = piece.up + piece.down > TALL * look.line;
+                let spare = if is_tall { TALL_LINE_SPARE } else { LINE_SPARE };
+                up = up.max(piece.up + spare);
+                down = down.max(piece.down + spare);
             }
         }
         let top = self.lines.last().map_or(0., |l| l.bottom);
@@ -286,8 +297,14 @@ impl Page {
         let (line, spot) = self.spot(cursor)?;
         if let Some((path, slot)) = other_slot(doc, cursor, by) {
             let is_there = |c: &Cursor| {
-                (c.path.split_last())
-                    .is_some_and(|(last, outer)| outer == path.path && *last == Step { node: path.at, slot })
+                (c.path.split_last()).is_some_and(|(last, outer)| {
+                    outer == path.path
+                        && *last
+                            == Step {
+                                node: path.at,
+                                slot,
+                            }
+                })
             };
             let there = self.spots.iter().filter(|(_, s)| is_there(&s.cursor));
             let there = there.filter(|(_, s)| stops.contains(&s.cursor));
@@ -295,7 +312,10 @@ impl Page {
             let found = there.min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b)));
             return found.map(|(_, s)| s.cursor.clone());
         }
-        let Some(next) = line.checked_add_signed(by).filter(|l| *l < self.lines.len()) else {
+        let Some(next) = line
+            .checked_add_signed(by)
+            .filter(|l| *l < self.lines.len())
+        else {
             let end = if by < 0 { 0 } else { doc.cells.len() };
             return Some(Cursor::top(end));
         };
@@ -303,13 +323,18 @@ impl Page {
     }
 
     pub fn areas(&self, path: &[Step], range: &Range<usize>) -> Vec<Area> {
-        let inside = |s: &Spot| s.cursor.path == path && range.start <= s.cursor.at && s.cursor.at <= range.end;
+        let inside = |s: &Spot| {
+            s.cursor.path == path && range.start <= s.cursor.at && s.cursor.at <= range.end
+        };
         let mut out = vec![];
         for (at, line) in self.lines.iter().enumerate() {
             let here = self.spots.iter().filter(|(l, s)| *l == at && inside(s));
             let here: Vec<&Spot> = here.map(|(_, s)| s).collect();
             let xs = here.iter().map(|s| s.x);
-            let (from, to) = (xs.clone().fold(f32::MAX, f32::min), xs.fold(f32::MIN, f32::max));
+            let (from, to) = (
+                xs.clone().fold(f32::MAX, f32::min),
+                xs.fold(f32::MIN, f32::max),
+            );
             let Some(first) = here.first() else { continue };
             let (y, bottom) = if path.is_empty() {
                 (line.top, line.bottom)
@@ -338,7 +363,9 @@ fn cut(part: Part, width: f32) -> Vec<Part> {
     let mut out = vec![];
     let mut from = 0;
     while from < chars.len() {
-        let fits = xs[from + 1..].iter().take_while(|x| **x - xs[from] <= width);
+        let fits = xs[from + 1..]
+            .iter()
+            .take_while(|x| **x - xs[from] <= width);
         let end = from + fits.count().max(1);
         out.push(Part::Text {
             cells: cells.start + from..cells.start + end,

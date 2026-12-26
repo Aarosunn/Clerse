@@ -1,4 +1,4 @@
-use crate::latex::raw_command;
+use crate::latex::{parse_latex, raw_command};
 use crate::node::{Fence, Node, Row, pair, segment, typed_sym, without_group};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,9 +41,7 @@ fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bo
             node.is_operand() && !matches!(node, Node::Script { .. })
         }
         (before, Node::Frac(..)) => before.is_operand(),
-        _ => last
-            .zip(first)
-            .is_some_and(|(a, b)| pair(a, b).is_some()),
+        _ => last.zip(first).is_some_and(|(a, b)| pair(a, b).is_some()),
     }
 }
 
@@ -71,7 +69,7 @@ fn piece(node: &Node) -> String {
         Node::Frac(num, den) => format!("{}/{}", term(num), term(den)),
         Node::Root(body) => format!("sqrt({})", to_typed(body)),
         Node::Fence(fence) => {
-            let close = fence.close.map(String::from).unwrap_or_default();
+            let close = fence.close.map_or_else(String::new, String::from);
             format!("{}{}{close}", fence.open, to_typed(&fence.body))
         }
         Node::Raw(code) => code.clone(),
@@ -89,7 +87,9 @@ fn term(row: &[Node]) -> String {
     let is_group = matches!(row, [Node::Fence(_)]);
     let is_bare = !typed.is_empty()
         && !is_group
-        && row.iter().all(|n| n.is_operand() && !matches!(n, Node::Frac(..)))
+        && row
+            .iter()
+            .all(|n| n.is_operand() && !matches!(n, Node::Frac(..)))
         && !typed.contains(' ');
     if is_bare { typed } else { format!("({typed})") }
 }
@@ -122,7 +122,10 @@ struct Parser<'a> {
 }
 
 pub fn is_operator(c: char) -> bool {
-    matches!(c, '+' | '-' | '*' | '=' | '<' | '>' | '~' | '|' | ',' | ';' | ':')
+    matches!(
+        c,
+        '+' | '-' | '*' | '=' | '<' | '>' | '~' | '|' | ',' | ';' | ':'
+    )
 }
 
 impl Parser<'_> {
@@ -175,11 +178,17 @@ impl Parser<'_> {
                     let fence = self.bracket(c);
                     out.push(from, Node::Fence(fence));
                 }
-                '\\' if self.char_at(from + 1).is_some_and(|c| c.is_ascii_alphabetic()) => {
+                '\\' if self
+                    .char_at(from + 1)
+                    .is_some_and(|c| c.is_ascii_alphabetic()) =>
+                {
                     let code: Vec<char> = (from..).map_while(|i| self.char_at(i)).collect();
                     let len = raw_command(&code);
-                    self.at += len;
-                    out.push(from, Node::Raw(code[..len].iter().collect()));
+                    let command: String = code[..len].iter().collect();
+                    let known = parse_latex(&command).filter(|row| row.len() == 1);
+                    self.at += if known.is_some() { len } else { 1 };
+                    let node = known.and_then(|mut row| row.pop());
+                    out.push(from, node.unwrap_or(Node::Char('\\')));
                 }
                 c if c.is_alphabetic() => self.letters(&mut out),
                 c => {
@@ -198,9 +207,7 @@ impl Parser<'_> {
     fn letters(&mut self, out: &mut Parsed) {
         let from = self.at;
         let mut len = self.run(from, char::is_alphabetic);
-        let word: Vec<char> = (from..from + len)
-            .filter_map(|i| self.char_at(i))
-            .collect();
+        let word: Vec<char> = (from..from + len).filter_map(|i| self.char_at(i)).collect();
         let is_root = word.ends_with(&['s', 'q', 'r', 't'])
             && self.char_at(from + len) == Some('(')
             && self.keep_apart != Some(from + len);

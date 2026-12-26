@@ -79,19 +79,40 @@ impl Doc {
     }
 
     pub fn typed_marks(&self) -> Option<(Range<usize>, Vec<Cell>)> {
-        let char_of = |c: &Cell| c.text_char().unwrap_or('\u{fffc}');
-        let is_mark = |c: &Cell| c.text_char() == Some('\\');
-        if !self.cells.iter().any(is_mark) {
-            return None;
-        }
-        let chars: Vec<char> = self.cells.iter().map(char_of).collect();
-        let code = code_spans(&chars);
-        (0..chars.len()).find_map(|at| {
-            let (_, len) = formula_at(&chars[at..])?;
-            let text: String = chars[at..at + len].iter().collect();
-            let is_code = code.iter().any(|span| span.contains(&at));
-            (!is_code).then(|| (at..at + len, Self::load(&text).cells))
-        })
+        let is = |at: usize, c: char| self.cells.get(at).is_some_and(|x| x.text_char() == Some(c));
+        let mark = |at: usize, bracket| is(at, '\\') && is(at + 1, bracket);
+        (0..self.cells.len())
+            .filter(|&at| mark(at, '('))
+            .find_map(|at| {
+                let line = self.line_of(at);
+                let ticks = (line.start..at).filter(|&i| is(i, '`')).count();
+                if self.is_code_at(at) {
+                    return None;
+                }
+                let close = (at + 2..line.end).find(|&i| mark(i, ')'))?;
+                let mut text = String::from("\\(");
+                let mut inner = at + 2;
+                while inner < close {
+                    match self.cells[inner].text_char() {
+                        Some(c) => {
+                            text.push(c);
+                            inner += 1;
+                        }
+                        None => {
+                            let end = self.run_of(inner).end.min(close);
+                            text.push_str(&to_latex(&self.nodes(inner..end)));
+                            inner = end;
+                        }
+                    }
+                }
+                text.push_str("\\)");
+                let chars: Vec<char> = text.chars().collect();
+                let (_, len) = formula_at(&chars)?;
+                let loaded = Self::load(&text);
+                let may_be_code = ticks % 2 == 1 && loaded.text() == text;
+                let is_whole = len == chars.len() && !may_be_code;
+                is_whole.then(|| (at..close + 2, loaded.cells))
+            })
     }
 
     fn add_text(&mut self, chars: &[char]) {

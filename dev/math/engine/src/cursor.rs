@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::doc::Doc;
+use crate::doc::{Cell, Doc};
 use crate::node::{Node, Slot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +100,7 @@ fn letters_whole(doc: &Doc) -> Vec<bool> {
     let mut whole = vec![true; doc.cells.len() + 1];
     let mut at = 0;
     while at < doc.cells.len() {
-        let text: String = doc.cells[at..].iter().map_while(|c| c.text_char()).collect();
+        let text: String = doc.cells[at..].iter().map_while(Cell::text_char).collect();
         if text.is_empty() {
             at += 1;
             continue;

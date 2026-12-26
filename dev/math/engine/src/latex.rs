@@ -68,7 +68,11 @@ fn piece(node: &Node, after_script: bool) -> String {
 fn argument(row: &[Node]) -> String {
     let inner = to_latex(row);
     let is_one = matches!(row, [Node::Char(c)] if c.is_alphanumeric());
-    if is_one { inner } else { format!("{{{inner}}}") }
+    if is_one {
+        inner
+    } else {
+        format!("{{{inner}}}")
+    }
 }
 
 pub fn parse_latex(code: &str) -> Option<Row> {
@@ -125,7 +129,9 @@ impl Parser {
     }
 
     fn is_right(&self) -> bool {
-        self.chars[self.at..self.command_end()].iter().eq(&['\\', 'r', 'i', 'g', 'h', 't'])
+        self.chars[self.at..self.command_end()]
+            .iter()
+            .eq(&['\\', 'r', 'i', 'g', 'h', 't'])
     }
 
     fn row(&mut self, end: End) -> Option<Row> {
@@ -144,7 +150,11 @@ impl Parser {
                     continue;
                 }
                 '{' => {
-                    out.extend(self.group()?);
+                    let group = self.group()?;
+                    if matches!(group.last(), Some(Node::Fence(f)) if f.close.is_none()) {
+                        return None;
+                    }
+                    out.extend(group);
                 }
                 '^' | '_' => {
                     self.at += 1;
@@ -325,9 +335,7 @@ impl Parser {
 }
 
 fn attach(out: &mut Row, sign: char, row: Row, separated: bool) {
-    if !separated
-        && let Some(Node::Script { sub, sup }) = out.last_mut()
-    {
+    if !separated && let Some(Node::Script { sub, sup }) = out.last_mut() {
         let free = if sign == '_' { sub } else { sup };
         if free.is_none() {
             *free = Some(row);

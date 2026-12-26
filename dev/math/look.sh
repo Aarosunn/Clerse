@@ -24,4 +24,5 @@ done
 [ -n "$up" ] || { echo "look.sh: no window" >&2; cat "$work/ui.log" >&2; exit 1; }
 sleep 1
 cd "$out"
+pointer_start
 pointer_run "$steps"

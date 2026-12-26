@@ -121,7 +121,10 @@ fn every_name_becomes_its_sign() {
     ] {
         let want = format!("\\(x^2 + \\{name}\\)");
         assert_eq!(typed(&format!("x^2 + {name}")).text(), want);
-        assert_eq!(typed(&format!("x^({name}")).text(), format!("\\(x^{{(\\{name}}}\\)"));
+        assert_eq!(
+            typed(&format!("x^({name}")).text(),
+            format!("\\(x^{{(\\{name}}}\\)")
+        );
     }
 }
 
@@ -251,7 +254,10 @@ fn big_signs_take_limits() {
     check(&[
         ("sum_(i=1)^n i^2", "\\(\\sum_{i=1}^n i^2\\)"),
         ("int_0^1 x^2 dx", "\\(\\int_0^1 x^2 dx\\)"),
-        ("lim_(x->0) sin(x)/x", "\\(\\lim_{x\\to0} \\frac{\\sin(x)}{x}\\)"),
+        (
+            "lim_(x->0) sin(x)/x",
+            "\\(\\lim_{x\\to0} \\frac{\\sin(x)}{x}\\)",
+        ),
         ("y^2 = sum_i=1^n i", "\\(y^2 = \\sum_{i=1}^n i\\)"),
     ]);
 }
@@ -366,7 +372,10 @@ fn cut_takes_a_part_of_a_formula() {
     let mut editor = typed("y^2 = 1/(x + 1)");
     press(&mut editor, "←⇧⇧");
     let cut = editor.cut().unwrap();
-    assert_eq!((cut.as_str(), editor.text().as_str()), ("\\( + 1\\)", "\\(y^2 = \\frac{1}{x}\\)"));
+    assert_eq!(
+        (cut.as_str(), editor.text().as_str()),
+        ("\\( + 1\\)", "\\(y^2 = \\frac{1}{x}\\)")
+    );
 }
 
 #[test]
@@ -383,7 +392,10 @@ fn undo_and_redo_walk_the_same_steps() {
 
 #[test]
 fn a_new_line_leaves_the_formula() {
-    check(&[("x^2\nis", "\\(x^2\\)\nis"), ("y = 1/x^2\n", "\\(y = \\frac{1}{x^2}\\)\n")]);
+    check(&[
+        ("x^2\nis", "\\(x^2\\)\nis"),
+        ("y = 1/x^2\n", "\\(y = \\frac{1}{x^2}\\)\n"),
+    ]);
 }
 
 #[test]
@@ -398,4 +410,87 @@ fn marks_typed_by_hand_become_the_formula_they_would_load_as() {
         ("`\\(a\\)`", "`\\(a\\)`"),
     ]);
     assert!(typed("\\(a\\)").doc().cells[0].math.is_some());
+}
+
+#[test]
+fn a_selection_never_cuts_a_power_off_its_base() {
+    let copied = |text: &str, keys: &str| {
+        let mut editor = Editor::load(text);
+        editor.go(Go::End, false);
+        press(&mut editor, keys);
+        editor.copy().unwrap_or_default()
+    };
+    assert_eq!(copied("\\(x^2\\)", "⇧"), "\\(x^2\\)");
+    assert_eq!(copied("\\(2x^2 + 1\\)", "←←←⇧⇧"), "\\(x^2\\)");
+    assert_eq!(
+        copied("\\(\\sum_{i=1}^n i\\)", "⇧⇧⇧"),
+        "\\(\\sum_{i=1}^n i\\)"
+    );
+    assert_eq!(copied("\\(\\frac{1}{x^2}\\)", "←⇧"), "\\(x^2\\)");
+}
+
+#[test]
+fn a_pasted_formula_joins_the_one_it_continues() {
+    let pasted = |before: &str, keys: &str| {
+        let mut editor = typed(before);
+        press(&mut editor, keys);
+        editor.paste("\\(\\frac{1}{2}\\)");
+        editor.text()
+    };
+    assert_eq!(pasted("y^2 = ", ""), "\\(y^2 = \\frac{1}{2}\\)");
+    assert_eq!(pasted("y^2 + 3", "←"), "\\(y^2 +\\frac{1}{2} 3\\)");
+    assert_eq!(pasted("y^2 ", ""), "\\(y^2\\) \\(\\frac{1}{2}\\)");
+    assert_eq!(pasted("so ", ""), "so \\(\\frac{1}{2}\\)");
+}
+
+#[test]
+fn names_in_code_stay_text() {
+    for name in [
+        "a_stop_behind_a_send",
+        "a_crop",
+        "F_SET",
+        "s_C33",
+        "a_b_c",
+        "x_total = 3",
+        "fn a_note_card()",
+        "the a_token here",
+    ] {
+        assert_eq!(typed(name).text(), name);
+    }
+    check(&[
+        ("x_ij", "\\(x_{ij}\\)"),
+        ("x_max", "\\(x_{\\max}\\)"),
+        ("x_2024", "\\(x_{2024}\\)"),
+        ("x_in", "\\(x_{in}\\)"),
+        ("E_k + 1", "\\(E_k + 1\\)"),
+        ("y^2 = x_total", "\\(y^2 = x_{total}\\)"),
+        ("E_kin⏼", "\\(E_{kin}\\)"),
+    ]);
+}
+
+#[test]
+fn dates_versions_and_labels_stay_text() {
+    for text in ["(2.1.355, 2026-12-22)", "(v1, 1.2.3)", "(D-4)", "(C-10)"] {
+        assert_eq!(typed(text).text(), text);
+    }
+    assert!(!typed("(D-4)").unsure().is_empty());
+    assert_eq!(typed("(n-1)").text(), "\\(n-1\\)");
+    assert_eq!(typed("(A - 1)").text(), "\\(A - 1\\)");
+    assert!(typed("(2026-12-22)").unsure().is_empty());
+    assert!(!typed("(12/25)").unsure().is_empty());
+}
+
+#[test]
+fn rare_ways_in_still_load_as_they_were_saved() {
+    let mut pasted = typed("x^2[");
+    pasted.paste("`\\(x\\)` and \\(\\left(\\frac{a}{b}\\right)^2\\)");
+    press(&mut pasted, "]");
+    let mut toggled = typed("\\sqrt(xx");
+    toggled.select_all();
+    press(&mut toggled, "⏼");
+    let open_tick = typed("`\\(x~\\)(");
+    for editor in [pasted, toggled, open_tick] {
+        let saved = editor.text();
+        assert_eq!(Editor::load(&saved).text(), saved);
+    }
 }

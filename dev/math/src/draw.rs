@@ -8,12 +8,13 @@ use clerse_math::flow::{Area, Look, Page};
 use clerse_math::font::{FAMILY, MathFont, Stroke};
 use clerse_math::math::{Ink, Placed, Ruler};
 use clerse_theme::fonts::{MONO_FAMILY, UI_FAMILY};
-use clerse_theme::tokens::{CONTROL_FILL, TEXT, TEXT_FAINT, TEXT_SECONDARY, color};
+use clerse_theme::tokens::{SEGMENT_SELECTED, TEXT, TEXT_FAINT, TEXT_SECONDARY, color};
 use gpui::{
     App, Bounds, Font, FontId, GlyphId, Hsla, PathBuilder, Pixels, Point, ShapedLine, TextRun,
     Window, WindowTextSystem, fill, font, point, px, size,
 };
 
+const EMPTY_SPOT: u32 = TEXT_FAINT;
 const DOT_EVERY: f32 = 4.;
 const DOT: f32 = 1.5;
 const KEPT_WIDTHS: usize = 20_000;
@@ -77,11 +78,7 @@ impl Pen {
             let run = line.runs.first()?;
             Some((run.font_id, run.glyphs.first()?.id))
         };
-        *self
-            .glyphs
-            .borrow_mut()
-            .entry(letter)
-            .or_insert_with(find)
+        *self.glyphs.borrow_mut().entry(letter).or_insert_with(find)
     }
 }
 
@@ -175,7 +172,7 @@ impl Brush<'_> {
             }
             Ink::Empty { w, h } => {
                 let bounds = Bounds::new(at, size(px(*w), px(*h)));
-                window.paint_quad(fill(bounds, color(CONTROL_FILL)).corner_radii(px(2.)));
+                window.paint_quad(fill(bounds, color(EMPTY_SPOT)).corner_radii(px(2.)));
             }
             Ink::Code {
                 text,
@@ -185,7 +182,7 @@ impl Brush<'_> {
                 down,
             } => {
                 let bounds = Bounds::new(at - point(px(0.), px(*up)), size(px(*w), px(up + down)));
-                window.paint_quad(fill(bounds, color(CONTROL_FILL)).corner_radii(px(4.)));
+                window.paint_quad(fill(bounds, color(SEGMENT_SELECTED)).corner_radii(px(4.)));
                 let line = self
                     .pen
                     .shape(text, MONO_FAMILY, *code_size, color(TEXT_SECONDARY));
@@ -197,7 +194,9 @@ impl Brush<'_> {
                 size: letter_size,
             } => {
                 let letter = letter.to_string();
-                let line = self.pen.shape(&letter, UI_FAMILY, *letter_size, color(TEXT));
+                let line = self
+                    .pen
+                    .shape(&letter, UI_FAMILY, *letter_size, color(TEXT));
                 self.line(&line, placed.x, placed.y, window, cx);
             }
         }

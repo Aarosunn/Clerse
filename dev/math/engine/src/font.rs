@@ -79,9 +79,7 @@ impl MathFont {
 
     pub fn big_sign_height(&self) -> f32 {
         let constants = self.face.tables().math.and_then(|m| m.constants);
-        constants.map_or(0., |c| {
-            f32::from(c.display_operator_min_height()) / self.em
-        })
+        constants.map_or(0., |c| f32::from(c.display_operator_min_height()) / self.em)
     }
 
     pub fn glyph(&self, c: char) -> Option<u16> {
@@ -130,12 +128,10 @@ impl MathFont {
             Corner::BottomLeft => k.bottom_left,
         };
         let step = |k: Kern<'static>| {
-            let below = |i: &u16| {
-                (k.height(*i)).is_none_or(|h| height < f32::from(h.value) / self.em)
-            };
+            let below =
+                |i: &u16| (k.height(*i)).is_none_or(|h| height < f32::from(h.value) / self.em);
             let found = (0..k.count()).find(below).unwrap_or(k.count());
-            k.kern(found)
-                .map_or(0., |v| f32::from(v.value) / self.em)
+            k.kern(found).map_or(0., |v| f32::from(v.value) / self.em)
         };
         kerns.and_then(pick).map_or(0., step)
     }
@@ -171,7 +167,11 @@ impl MathFont {
             largest = variant;
         }
         let built = self.assembled(&construction, height);
-        if built.is_empty() { one(largest) } else { built }
+        if built.is_empty() {
+            one(largest)
+        } else {
+            built
+        }
     }
 
     fn assembled(&self, construction: &GlyphConstruction, height: f32) -> Vec<Part> {

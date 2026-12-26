@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::node::{Kind, Sym, pair, typed_sym};
+use crate::node::{Kind, SYMS, Sym, pair, typed_sym};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Sign {
@@ -30,6 +30,7 @@ pub enum Guess {
     Text,
 }
 
+const LONGEST_INDEX: usize = 2;
 const COMMON_WORDS: &str = " ad ah al am an as at be by do eg eh em er ex go ha he hi hm id ie if is \
 it jr la lo me mr ms my nd no of oh ok on or ox ph pm pp ps qa rd re so st th to tv ug uh um up us ve \
 vs we ya ye yo js ts py rs go db os pc ui ux ai ml io ip pr ci cd vm ";
@@ -210,9 +211,8 @@ fn token(signs: &[Sign], at: usize, c: char) -> (Kinds, usize) {
         '*' | '=' | '<' | '>' => Kinds::Op(Op::Other),
         '/' => Kinds::Slash,
         '_' => Kinds::Under,
-        '.' | ',' | ';' | ':' | '?' | '!' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | '|' => {
-            Kinds::Punct(c)
-        }
+        '.' | ',' | ';' | ':' | '?' | '!' | '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\''
+        | '|' => Kinds::Punct(c),
         c => Kinds::Bad(c),
     };
     (kind, 1)
@@ -375,7 +375,8 @@ fn reads_as_math(tokens: &[Token], signs: &[Sign], care: Care) -> bool {
                     return false;
                 }
                 integral |= tokens[at..end].iter().any(is_integral);
-                takes_next = tokens[at..end].iter().any(Token::is_big) || tokens[end - 1].takes_next();
+                takes_next =
+                    tokens[at..end].iter().any(Token::is_big) || tokens[end - 1].takes_next();
                 wants_operand = false;
                 at = end;
             }
@@ -397,6 +398,14 @@ fn chain_reads(chain: &[Token]) -> bool {
                 Kinds::Word { good: false, .. } | Kinds::Group { good: false }
             )
         })
+}
+
+pub fn is_name(index: &str, goes_on: bool) -> bool {
+    let is_number = index.chars().all(|c| c.is_ascii_digit());
+    let is_known = SYMS
+        .iter()
+        .any(|s| s.is_word() && s.typed.starts_with(index));
+    !is_number && (goes_on || index.chars().count() > LONGEST_INDEX && !is_known)
 }
 
 pub fn guess(signs: &[Sign]) -> Guess {
@@ -424,12 +433,26 @@ pub fn guess(signs: &[Sign]) -> Guess {
         && tokens.iter().any(|t| t.kind == Kinds::Op(Op::Sign))
         && !typed.contains('+')
         && (tokens.iter()).all(|t| t.kind == Kinds::Num || t.kind == Kinds::Op(Op::Sign));
+    let is_date_or_version = typed.split([' ', ',']).any(|part| {
+        let parts_by = |sign: char| {
+            let is_number = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
+            part.split(sign).count() == 3 && part.split(sign).all(is_number)
+        };
+        parts_by('-') || parts_by('.')
+    });
+    let is_label = matches!(typed.split_once('-'), Some((a, b))
+        if a.len() == 1 && a.chars().all(|c| c.is_ascii_uppercase())
+            && !b.is_empty() && b.chars().all(|c| c.is_ascii_digit()));
     let is_letter_range = matches!(tokens[..], [a, op, b]
         if is_word(&a) && op.kind == Kinds::Op(Op::Sign) && is_word(&b)
             && typed.contains('-') && a.sym().is_none() && b.sym().is_none());
+    if is_date_or_version {
+        return Guess::Text;
+    }
     let is_sure = is_evident
         && !is_range
         && !is_letter_range
+        && !is_label
         && reads_as_math(&joined_slashes(&tokens), signs, Care::Strict);
     if is_sure { Guess::Math } else { Guess::Unsure }
 }
@@ -448,11 +471,8 @@ fn joined_slashes(tokens: &[Token]) -> Vec<Token> {
 
 pub fn grow(signs: &[Sign], left: Near, right: Near) -> Growth {
     let tokens = tokens(signs);
-    let chars = |tokens_from_left: usize| {
-        tokens_from_left
-            .checked_sub(1)
-            .map_or(0, |t| tokens[t].end)
-    };
+    let chars =
+        |tokens_from_left: usize| tokens_from_left.checked_sub(1).map_or(0, |t| tokens[t].end);
     if left.is_there {
         let (end, joined) = grow_right(&tokens, signs, left, right.is_there);
         if joined {
@@ -596,7 +616,7 @@ pub fn base_before(signs: &[Sign]) -> Option<usize> {
 pub fn letter_before(signs: &[Sign]) -> bool {
     let is_letter = matches!(signs.last(), Some(Sign::Ch(c)) if c.is_alphabetic());
     let before = signs.len().checked_sub(2).and_then(|at| signs.get(at));
-    let is_alone = !matches!(before, Some(Sign::Ch(c)) if c.is_alphabetic());
+    let is_alone = !matches!(before, Some(Sign::Ch(c)) if c.is_alphabetic() || *c == '_');
     let has_slash = |chars: usize| signs[signs.len() - chars..].contains(&Sign::Ch('/'));
     is_letter && is_alone && base_before(signs).is_some_and(|chars| !has_slash(chars))
 }
@@ -608,7 +628,9 @@ pub fn root_before(signs: &[Sign]) -> bool {
     let before = &signs[..start];
     let is_free = match before.last() {
         Some(Sign::Ch(c)) if c.is_ascii_digit() => base_before(before).is_some(),
-        Some(Sign::Ch(c)) => !c.is_alphanumeric() && !matches!(c, '.' | '_' | '/' | '\\' | '@' | '#'),
+        Some(Sign::Ch(c)) => {
+            !c.is_alphanumeric() && !matches!(c, '.' | '_' | '/' | '\\' | '@' | '#')
+        }
         Some(Sign::Stop) => false,
         Some(Sign::Solid) | None => true,
     };
@@ -646,8 +668,8 @@ pub fn phrase_at(signs: &[Sign], at: usize) -> Option<Range<usize>> {
         from..chain_after(&tokens, found).max(found + 1)
     };
     let (first, last) = (tokens[core.start].start, tokens[core.end - 1].end);
-    let is_plain = !matches!(token.kind, Kinds::Op(_))
-        && !good_chain(&tokens, signs, core.start, core.end);
+    let is_plain =
+        !matches!(token.kind, Kinds::Op(_)) && !good_chain(&tokens, signs, core.start, core.end);
     if is_plain {
         return Some(first..last);
     }

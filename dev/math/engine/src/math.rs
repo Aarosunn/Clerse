@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use ttf_parser::math::Constants;
+
 use crate::cursor::Cursor;
 use crate::font::{Corner, MathFont, Part, Pick};
 use crate::node::{Class, Fence, Kind, Node, Slot};
@@ -161,7 +163,7 @@ impl Setter<'_> {
     }
 
     pub fn axis(&self, size: f32) -> f32 {
-        self.font.constant(|c| c.axis_height()) * size
+        self.font.constant(Constants::axis_height) * size
     }
 
     fn row(&self, row: &[Node], outer: &Cursor, slot: Slot, style: Style) -> Piece {
@@ -307,7 +309,9 @@ impl Setter<'_> {
                     }
                 }
                 Node::Char(',')
-                    if is_digit(row.nodes.get(at + 1)) && at > 0 && is_digit(row.nodes.get(at - 1)) =>
+                    if is_digit(row.nodes.get(at + 1))
+                        && at > 0
+                        && is_digit(row.nodes.get(at - 1)) =>
                 {
                     out.push(Atom {
                         class: Class::Ord,
@@ -403,7 +407,7 @@ impl Setter<'_> {
 
     fn prime(&self, first: usize, style: Style) -> Atom {
         let small = self.size(style.script());
-        let up = self.font.constant(|c| c.superscript_shift_up()) * self.size(style);
+        let up = self.font.constant(Constants::superscript_shift_up) * self.size(style);
         let mut piece = Piece::default();
         if let Some(glyph) = self.font.glyph('′') {
             let lift = if self.font.metrics(glyph).down < -0.2 {
@@ -493,29 +497,30 @@ impl Setter<'_> {
         let is_letter = base.glyph.is_some() && base.class != Class::Op;
         let (mut raise, mut drop) = (0_f32, 0_f32);
         if !is_letter {
-            raise = base.piece.up - k(|c| c.superscript_baseline_drop_max());
-            drop = base.piece.down + k(|c| c.subscript_baseline_drop_min());
+            raise = base.piece.up - k(Constants::superscript_baseline_drop_max);
+            drop = base.piece.down + k(Constants::subscript_baseline_drop_min);
         }
         if let Some(upper) = &upper {
             let shift = if style.cramped {
-                k(|c| c.superscript_shift_up_cramped())
+                k(Constants::superscript_shift_up_cramped)
             } else {
-                k(|c| c.superscript_shift_up())
+                k(Constants::superscript_shift_up)
             };
-            let bottom = upper.down + k(|c| c.superscript_bottom_min());
+            let bottom = upper.down + k(Constants::superscript_bottom_min);
             raise = raise.max(shift).max(bottom);
         }
         if let Some(lower) = &lower {
-            drop = drop.max(k(|c| c.subscript_shift_down()));
+            drop = drop.max(k(Constants::subscript_shift_down));
             if upper.is_none() {
-                drop = drop.max(lower.up - k(|c| c.subscript_top_max()));
+                drop = drop.max(lower.up - k(Constants::subscript_top_max));
             }
         }
         if let (Some(lower), Some(upper)) = (&lower, &upper) {
             let gap = (raise - upper.down) - (lower.up - drop);
-            let missing = k(|c| c.sub_superscript_gap_min()) - gap;
+            let missing = k(Constants::sub_superscript_gap_min) - gap;
             if missing > 0. {
-                let room = k(|c| c.superscript_bottom_max_with_subscript()) - (raise - upper.down);
+                let room =
+                    k(Constants::superscript_bottom_max_with_subscript) - (raise - upper.down);
                 let lift = room.clamp(0., missing);
                 raise += lift;
                 drop += missing - lift;
@@ -542,7 +547,7 @@ impl Setter<'_> {
             end = end.max(x + lower.w);
             piece.add(lower, x, drop);
         }
-        piece.w = end + k(|c| c.space_after_script());
+        piece.w = end + k(Constants::space_after_script);
         Atom {
             piece,
             class: base.class,
@@ -560,14 +565,14 @@ impl Setter<'_> {
         let x = (w - base.piece.w) / 2.;
         piece.add(base.piece, x, 0.);
         if let Some(upper) = upper {
-            let rise = k(|c| c.upper_limit_baseline_rise_min());
-            let rise = rise.max(upper.down + k(|c| c.upper_limit_gap_min()));
+            let rise = k(Constants::upper_limit_baseline_rise_min);
+            let rise = rise.max(upper.down + k(Constants::upper_limit_gap_min));
             let x = (w - upper.w) / 2.;
             piece.add(upper, x, -(top + rise));
         }
         if let Some(lower) = lower {
-            let drop = k(|c| c.lower_limit_baseline_drop_min());
-            let drop = drop.max(lower.up + k(|c| c.lower_limit_gap_min()));
+            let drop = k(Constants::lower_limit_baseline_drop_min);
+            let drop = drop.max(lower.up + k(Constants::lower_limit_gap_min));
             let x = (w - lower.w) / 2.;
             piece.add(lower, x, bottom + drop);
         }
@@ -585,21 +590,21 @@ impl Setter<'_> {
         let inner = style.part_of_fraction();
         let num = self.row(num, here, Slot::Num, inner);
         let den = self.row(den, here, Slot::Den, inner.cramp());
-        let line = k(|c| c.fraction_rule_thickness());
+        let line = k(Constants::fraction_rule_thickness);
         let axis = self.axis(size);
         let [raise, num_gap, drop, den_gap] = if style.is_display() {
             [
-                k(|c| c.fraction_numerator_display_style_shift_up()),
-                k(|c| c.fraction_num_display_style_gap_min()),
-                k(|c| c.fraction_denominator_display_style_shift_down()),
-                k(|c| c.fraction_denom_display_style_gap_min()),
+                k(Constants::fraction_numerator_display_style_shift_up),
+                k(Constants::fraction_num_display_style_gap_min),
+                k(Constants::fraction_denominator_display_style_shift_down),
+                k(Constants::fraction_denom_display_style_gap_min),
             ]
         } else {
             [
-                k(|c| c.fraction_numerator_shift_up()),
-                k(|c| c.fraction_numerator_gap_min()),
-                k(|c| c.fraction_denominator_shift_down()),
-                k(|c| c.fraction_denominator_gap_min()),
+                k(Constants::fraction_numerator_shift_up),
+                k(Constants::fraction_numerator_gap_min),
+                k(Constants::fraction_denominator_shift_down),
+                k(Constants::fraction_denominator_gap_min),
             ]
         };
         let raise = raise.max(axis + line / 2. + num_gap + num.down);
@@ -618,11 +623,11 @@ impl Setter<'_> {
         let size = self.size(style);
         let k = |pick: Pick| self.font.constant(pick) * size;
         let body = self.row(body, here, Slot::Root, style.cramp());
-        let line = k(|c| c.radical_rule_thickness());
+        let line = k(Constants::radical_rule_thickness);
         let gap = if style.is_display() {
-            k(|c| c.radical_display_style_vertical_gap())
+            k(Constants::radical_display_style_vertical_gap)
         } else {
-            k(|c| c.radical_vertical_gap())
+            k(Constants::radical_vertical_gap)
         };
         let needed = body.up + body.down + gap + line;
         let Some(sign) = self.font.glyph('√') else {
@@ -639,7 +644,7 @@ impl Setter<'_> {
         piece.add(sign, 0., sign_y);
         piece.ink(Ink::Rule { w, h: line }, sign_x, -top);
         piece.add(body, sign_x, 0.);
-        piece.up = top + k(|c| c.radical_extra_ascender());
+        piece.up = top + k(Constants::radical_extra_ascender);
         piece
     }
 
@@ -707,7 +712,11 @@ impl Setter<'_> {
         }
         Atom {
             piece,
-            class: if fence.hidden { Class::Ord } else { Class::Open },
+            class: if fence.hidden {
+                Class::Ord
+            } else {
+                Class::Open
+            },
             ends_as: (!fence.hidden).then_some(Class::Close),
             ..self.nothing(first)
         }
@@ -758,7 +767,9 @@ fn settle_classes(atoms: &mut [Atom]) {
         if atoms[i].class != Class::Bin {
             continue;
         }
-        let before = i.checked_sub(1).map(|b| atoms[b].ends_as.unwrap_or(atoms[b].class));
+        let before = i
+            .checked_sub(1)
+            .map(|b| atoms[b].ends_as.unwrap_or(atoms[b].class));
         let after = atoms.get(i + 1).map(|a| a.class);
         let is_sign = matches!(
             before,

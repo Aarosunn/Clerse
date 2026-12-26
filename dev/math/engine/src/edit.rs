@@ -2,15 +2,15 @@ use std::ops::Range;
 
 use crate::cursor::{Cursor, Step, places, selected, step};
 use crate::doc::{Cell, Doc, Hold};
-use crate::latex::to_latex;
+use crate::latex::{parse_latex, to_latex};
 use crate::node::{
-    Fence, Node, Row, Slot, base_of, char_of, pair, push_letter, typed_sym, without_group,
+    Class, Fence, Node, Row, Slot, base_of, char_of, pair, push_letter, typed_sym, without_group,
 };
 use crate::rules::{self, Growth, Guess, Near, Sign};
-use crate::typed::{El, els, parse_typed};
+use crate::typed::{El, els, is_operator, parse_typed};
 
 const LEAVES_SCRIPT: &str = "+-=<>*~";
-const LEAVES_TERM: &str = ".,;:?\"$";
+const LEAVES_TERM: &str = ".,;:?\"$\\";
 const UNDO_STEPS: usize = 1000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -165,8 +165,18 @@ impl Editor {
     }
 
     pub fn selection(&self) -> Option<(Vec<Step>, Range<usize>)> {
-        let (path, range) = selected(self.anchor.as_ref()?, &self.now.cursor);
-        (!range.is_empty()).then_some((path, range))
+        let (path, mut range) = selected(self.anchor.as_ref()?, &self.now.cursor);
+        if range.is_empty() {
+            return None;
+        }
+        let is_script = |at| matches!(self.now.doc.node_at(&path, at), Some(Node::Script { .. }));
+        while range.start > 0 && is_script(range.start) {
+            range.start -= 1;
+        }
+        while is_script(range.end) {
+            range.end += 1;
+        }
+        Some((path, range))
     }
 
     pub fn copy(&self) -> Option<String> {
@@ -211,11 +221,15 @@ impl Editor {
                         *id = *ids.entry(*id).or_insert_with(|| e.now.doc.new_id());
                     }
                 }
-                e.now.cursor.at += pasted.cells.len();
+                let end = at + pasted.cells.len();
+                e.now.cursor.at = end;
                 e.now.doc.cells.splice(at..at, pasted.cells);
+                e.join_formulas(end);
+                e.join_formulas(at);
             } else {
                 let row = if pasted.cells.iter().any(|c| c.math.is_some()) {
-                    pasted.nodes(0..pasted.cells.len())
+                    let nodes = pasted.nodes(0..pasted.cells.len());
+                    parse_latex(&to_latex(&nodes)).unwrap_or(nodes)
                 } else {
                     parse_typed(&els(text), None).row
                 };
@@ -226,6 +240,34 @@ impl Editor {
             }
             e.settle();
         });
+    }
+
+    fn join_formulas(&mut self, at: usize) {
+        let cells = &mut self.now.doc.cells;
+        let is_space = |c: &Cell| c.text_char() == Some(' ');
+        let Some(left) = cells[..at].iter().rposition(|c| !is_space(c)) else {
+            return;
+        };
+        let Some(right) = cells[at..].iter().position(|c| !is_space(c)) else {
+            return;
+        };
+        let right = at + right;
+        let (Some(to), Some(from)) = (cells[left].math, cells[right].math) else {
+            return;
+        };
+        let continues = joins(&cells[left].node) || joins(&cells[right].node);
+        if to == from || (right > left + 1 && !continues) {
+            return;
+        }
+        for cell in &mut cells[left + 1..right] {
+            cell.math = Some(to);
+        }
+        for cell in cells[right..]
+            .iter_mut()
+            .take_while(|c| c.math == Some(from))
+        {
+            cell.math = Some(to);
+        }
     }
 
     pub fn mark(&mut self, text: &str) {
@@ -405,7 +447,8 @@ impl Editor {
         before.doc.cells.insert(at, Cell::text(c, Hold::Free));
         before.cursor.at += 1;
         let (old, new) = (&before.doc.cells, &self.now.doc.cells);
-        let same = |(a, b): &(&Cell, &Cell)| a.node == b.node && a.math.is_some() == b.math.is_some();
+        let same =
+            |(a, b): &(&Cell, &Cell)| a.node == b.node && a.math.is_some() == b.math.is_some();
         let start = old.iter().zip(new).take_while(same).count();
         let most = old.len().min(new.len()) - start;
         let end = (old.iter().rev().zip(new.iter().rev()).take(most))
@@ -413,12 +456,17 @@ impl Editor {
             .count();
         let changed = start..(old.len() - end).max(start);
         let is_other = |i: usize| {
-            i != at && old[i].math.is_none() && matches!(old[i].node, Node::Char(c) if c.is_alphanumeric())
+            i != at
+                && old[i].math.is_none()
+                && matches!(old[i].node, Node::Char(c) if c.is_alphanumeric())
         };
         let is_drawn_anew = |i: usize| i == at && behind.is_some();
         let merged = matches!(
             self.now.cursor.at.checked_sub(1).and_then(|b| new.get(b)),
-            Some(Cell { node: Node::Sym(_), .. })
+            Some(Cell {
+                node: Node::Sym(_),
+                ..
+            })
         );
         let is_noted = changed.clone().any(is_other)
             || (merged && changed.clone().any(is_drawn_anew) && self.now.cursor.path.is_empty());
@@ -584,7 +632,7 @@ impl Editor {
             let letters = if cell.is_solid() {
                 1
             } else {
-                self.to_letters(at)
+                self.turn_to_letters(at)
             };
             to += if at < to { letters - 1 } else { 0 };
             at += letters;
@@ -631,7 +679,7 @@ impl Editor {
         }
     }
 
-    fn to_letters(&mut self, at: usize) -> usize {
+    fn turn_to_letters(&mut self, at: usize) -> usize {
         let cell = &mut self.now.doc.cells[at];
         if cell.math.take().is_none() {
             return 1;
@@ -644,7 +692,10 @@ impl Editor {
         let more = sym.typed.len() - 1;
         self.now.doc.cells.splice(at..=at, letters);
         let cursor = &mut self.now.cursor;
-        let mark = cursor.path.first_mut().map_or(&mut cursor.at, |s| &mut s.node);
+        let mark = cursor
+            .path
+            .first_mut()
+            .map_or(&mut cursor.at, |s| &mut s.node);
         if *mark > at {
             *mark += more;
         }
@@ -737,8 +788,9 @@ impl Editor {
             return false;
         };
         let row = before.slot(slot);
-        let ends_in_digit =
-            row.and_then(|r| r.last()).is_some_and(|n| matches!(n, Node::Char(c) if c.is_ascii_digit()));
+        let ends_in_digit = row
+            .and_then(|r| r.last())
+            .is_some_and(|n| matches!(n, Node::Char(c) if c.is_ascii_digit()));
         if !ends_in_digit {
             return false;
         }
@@ -752,7 +804,9 @@ impl Editor {
     }
 
     fn script_base_is_big(&self, path: &[Step], at: usize) -> bool {
-        let before: Vec<&Node> = (0..at).filter_map(|i| self.now.doc.node_at(path, i)).collect();
+        let before: Vec<&Node> = (0..at)
+            .filter_map(|i| self.now.doc.node_at(path, i))
+            .collect();
         base_of(before.into_iter()).is_some_and(Node::is_big)
     }
 
@@ -827,7 +881,9 @@ impl Editor {
     fn open(&mut self, c: char) {
         let Cursor { path, at } = self.now.cursor.clone();
         if path.is_empty() {
-            let last = self.now.doc.cells[..at].iter().rposition(|c| c.math.is_some());
+            let last = self.now.doc.cells[..at]
+                .iter()
+                .rposition(|c| c.math.is_some());
             if let Some(last) = last {
                 let id = self.now.doc.cells[last].math;
                 for cell in &mut self.now.doc.cells[last..at] {
@@ -848,13 +904,21 @@ impl Editor {
         let mut at = self.now.cursor.at;
         loop {
             let from = if path.is_empty() {
-                let is_math = at.checked_sub(1).is_some_and(|b| self.now.doc.cells[b].math.is_some());
-                if is_math { self.now.doc.run_of(at - 1).start } else { at }
+                let is_math = at
+                    .checked_sub(1)
+                    .is_some_and(|b| self.now.doc.cells[b].math.is_some());
+                if is_math {
+                    self.now.doc.run_of(at - 1).start
+                } else {
+                    at
+                }
             } else {
                 0
             };
             let is_open = |n: Option<&Node>| matches!(n, Some(Node::Fence(f)) if f.close.is_none());
-            let sibling = (from..at).rev().find(|&i| is_open(self.now.doc.node_at(&path, i)));
+            let sibling = (from..at)
+                .rev()
+                .find(|&i| is_open(self.now.doc.node_at(&path, i)));
             if let Some(found) = sibling {
                 let more = self.replace(&path, found + 1..at, vec![]);
                 if let Some(Node::Fence(fence)) = self.now.doc.node_mut(&path, found) {
@@ -918,6 +982,10 @@ impl Editor {
         let cursor = self.now.cursor.clone();
         let (path, at) = (&cursor.path, cursor.at);
         let Some(slot) = cursor.slot() else { return };
+        if !c.is_alphanumeric() && self.name_to_text(c == '_') {
+            self.key(c);
+            return;
+        }
         let row = self.now.doc.row(path).cloned().unwrap_or_default();
         let is_done = at == row.len() && row.last().is_some_and(Node::is_operand);
         let is_limit = slot.is_script() && {
@@ -946,7 +1014,9 @@ impl Editor {
             }
             '^' | '_' => self.script(c),
             '/' => self.fraction(),
-            '(' if at >= 4 && row[at - 4..at] == "sqrt".chars().map(Node::Char).collect::<Row>() => {
+            '(' if at >= 4
+                && row[at - 4..at] == "sqrt".chars().map(Node::Char).collect::<Row>() =>
+            {
                 self.replace(path, at - 4..at, vec![Node::Root(vec![])]);
                 self.now.cursor.at = at - 4;
                 self.now.cursor = self.now.cursor.enter(at - 4, Slot::Root, 0);
@@ -1014,6 +1084,12 @@ impl Editor {
         let both = row.last().and_then(char_of).and_then(|b| pair(b, c));
         if c.is_alphabetic() {
             is_changed = push_letter(row, c);
+            if let [Node::Sym(sym)] = row[..]
+                && !sym.is_operand()
+            {
+                *row = sym.typed.chars().map(Node::Char).collect();
+                is_changed = false;
+            }
         } else if let Some(sym) = both {
             row.pop();
             row.push(Node::Sym(sym));
@@ -1032,7 +1108,37 @@ impl Editor {
             }
             plain.cursor.at += 1;
             self.before_change = Some(plain);
+        } else if c.is_alphanumeric() {
+            self.name_to_text(false);
         }
+    }
+
+    fn name_to_text(&mut self, goes_on: bool) -> bool {
+        let Cursor { path, at } = &self.now.cursor;
+        let [
+            Step {
+                node,
+                slot: Slot::Sub,
+            },
+        ] = path[..]
+        else {
+            return false;
+        };
+        let cells = &self.now.doc.cells;
+        let Some(base) = node.checked_sub(1) else {
+            return false;
+        };
+        let is_only_sign = |i: usize| i == node || !cells[i].is_solid();
+        let is_guess = cells[node].hold == Hold::Free
+            && matches!(cells[base].node, Node::Char(c) if c.is_alphabetic())
+            && matches!(cells[node].node, Node::Script { sup: None, .. })
+            && self.now.doc.run_of(node).all(is_only_sign);
+        let index = self.now.doc.row(path).cloned().unwrap_or_default();
+        if !is_guess || *at != index.len() || !rules::is_name(&letters_of(&index), goes_on) {
+            return false;
+        }
+        self.formula_to_text(base..node + 1, Hold::Free);
+        true
     }
 
     pub fn backspace(&mut self) {
@@ -1205,13 +1311,16 @@ impl Editor {
             if !self.now.doc.cells[run.clone()].iter().any(Cell::is_solid) {
                 let mut at = run.start;
                 for _ in run {
-                    at += self.to_letters(at);
+                    at += self.turn_to_letters(at);
                 }
             }
         }
         let code = self.now.doc.code();
         for run in self.now.doc.runs().into_iter().rev() {
-            if code.iter().any(|span| span.start < run.end && run.start < span.end) {
+            if code
+                .iter()
+                .any(|span| span.start < run.end && run.start < span.end)
+            {
                 self.formula_to_text(run, Hold::Free);
             }
         }
@@ -1230,6 +1339,9 @@ impl Editor {
         while let Some((path, at)) = self.open_fence_with_rest() {
             self.take_rest(&path, at);
         }
+        while let Some((path, at, end)) = self.open_fence_with_its_end() {
+            self.close_at(&path, at, end);
+        }
         for run in self.now.doc.runs() {
             for at in run.clone() {
                 let hidden = self.is_hidden(&run, at);
@@ -1241,7 +1353,13 @@ impl Editor {
         self.dissolve_marks();
         let is_empty = |c: &Cell| {
             matches!(&c.node, Node::Fence(f) if f.hidden && f.body.is_empty())
-                || matches!(&c.node, Node::Script { sub: None, sup: None })
+                || matches!(
+                    &c.node,
+                    Node::Script {
+                        sub: None,
+                        sup: None
+                    }
+                )
         };
         while let Some(at) = self.now.doc.cells.iter().position(is_empty) {
             self.now.doc.cells.remove(at);
@@ -1255,31 +1373,67 @@ impl Editor {
         }
     }
 
-    fn open_fence_with_rest(&self) -> Option<(Vec<Step>, usize)> {
-        let cells = &self.now.doc.cells;
-        let is_open = |n: &Node| matches!(n, Node::Fence(f) if f.close.is_none());
-        for (at, cell) in cells.iter().enumerate() {
-            let goes_on = cells.get(at + 1).is_some_and(|c| c.math.is_some() && c.math == cell.math);
-            if goes_on && is_open(&cell.node) {
-                return Some((vec![], at));
-            }
-            let mut rows: Vec<Vec<Step>> = vec![];
-            let inside = |path: &[Step], at: usize, node: &Node| {
-                let steps = node.slots().iter().map(move |&slot| Step { node: at, slot });
-                steps.map(|step| [path, &[step]].concat()).collect::<Vec<_>>()
-            };
-            rows.extend(inside(&[], at, &cell.node));
-            while let Some(path) = rows.pop() {
-                let row = self.now.doc.row(&path)?;
-                for (at, node) in row.iter().enumerate() {
-                    if at + 1 < row.len() && is_open(node) {
-                        return Some((path, at));
-                    }
-                    rows.extend(inside(&path, at, node));
+    fn open_fences(&self) -> Vec<(Vec<Step>, usize)> {
+        let mut out = vec![];
+        let mut rows: Vec<Vec<Step>> = vec![vec![]];
+        while let Some(path) = rows.pop() {
+            for at in 0..self.now.doc.len_of(&path) {
+                let Some(node) = self.now.doc.node_at(&path, at) else {
+                    continue;
+                };
+                if matches!(node, Node::Fence(f) if f.close.is_none()) {
+                    out.push((path.clone(), at));
                 }
+                let steps = node.slots().iter().map(|&slot| Step { node: at, slot });
+                rows.extend(steps.map(|step| [&path[..], &[step]].concat()));
             }
         }
-        None
+        out
+    }
+
+    fn open_fence_with_rest(&self) -> Option<(Vec<Step>, usize)> {
+        let has_rest = |(path, at): &(Vec<Step>, usize)| self.math_after(path, *at) > at + 1;
+        self.open_fences().into_iter().find(has_rest)
+    }
+
+    fn open_fence_with_its_end(&self) -> Option<(Vec<Step>, usize, usize)> {
+        self.open_fences().into_iter().find_map(|(path, at)| {
+            let Some(Node::Fence(fence)) = self.now.doc.node_at(&path, at) else {
+                return None;
+            };
+            let is_end = |n: &Node| matches!(n, Node::Char(')' | ']'));
+            let end = fence.body.iter().position(is_end)?;
+            Some((path, at, end))
+        })
+    }
+
+    fn close_at(&mut self, path: &[Step], at: usize, end: usize) {
+        let Some(Node::Fence(fence)) = self.now.doc.node_mut(path, at) else {
+            return;
+        };
+        let rest = fence.body.split_off(end + 1);
+        fence.close = fence.body.pop().as_ref().and_then(char_of);
+        let more = rest.len();
+        if more > 0 {
+            self.replace(path, at + 1..at + 1, rest);
+        }
+        let depth = path.len();
+        let cursor = &mut self.now.cursor;
+        if cursor.path.get(..depth) != Some(path) {
+            return;
+        }
+        let is_inside = cursor.path.get(depth).is_some_and(|step| step.node == at);
+        let level = if is_inside { depth + 1 } else { depth };
+        let index = match cursor.path.get_mut(level) {
+            Some(step) => &mut step.node,
+            None => &mut cursor.at,
+        };
+        if is_inside && *index > end {
+            *index = at + *index - end;
+            cursor.path.remove(depth);
+        } else if !is_inside && *index > at {
+            *index += more;
+        }
     }
 
     fn take_rest(&mut self, path: &[Step], at: usize) {
@@ -1344,7 +1498,10 @@ impl Editor {
 
     fn shift_cursor(&mut self, from: usize, by: isize) {
         let cursor = &mut self.now.cursor;
-        let mark = cursor.path.first_mut().map_or(&mut cursor.at, |s| &mut s.node);
+        let mark = cursor
+            .path
+            .first_mut()
+            .map_or(&mut cursor.at, |s| &mut s.node);
         if *mark > from {
             *mark = mark.saturating_add_signed(by);
         }
@@ -1431,7 +1588,9 @@ impl Editor {
             is_chosen(i)
                 || (char_at(i) == Some(' ') && i > 0 && is_chosen(i - 1) && is_chosen(i + 1))
         };
-        let found = [at.wrapping_sub(1), at].into_iter().find(|&i| is_chosen(i))?;
+        let found = [at.wrapping_sub(1), at]
+            .into_iter()
+            .find(|&i| is_chosen(i))?;
         let start = (0..found).rev().take_while(|&i| is_part(i)).last();
         let end = (found..cells.len()).take_while(|&i| is_part(i)).last();
         let is_word = |i: &usize| char_at(*i).is_some_and(|c| !c.is_whitespace());
@@ -1451,7 +1610,11 @@ impl Editor {
             }
             return;
         }
-        if doc.code().iter().any(|s| s.start < range.end && range.start < s.end) {
+        if doc
+            .code()
+            .iter()
+            .any(|s| s.start < range.end && range.start < s.end)
+        {
             return;
         }
         let has_break = |c: &Cell| c.text_char() == Some('\n');
@@ -1533,10 +1696,28 @@ fn on_one_line(node: Node) -> Node {
 }
 
 fn factor(row: Row) -> Row {
-    let is_simple = row.iter().all(|n| n.is_operand() && !matches!(n, Node::Frac(..)));
+    let is_simple = row
+        .iter()
+        .all(|n| n.is_operand() && !matches!(n, Node::Frac(..)));
     if is_simple {
         row
     } else {
         vec![Node::Fence(Fence::closed('(', ')', row))]
     }
+}
+
+fn joins(node: &Node) -> bool {
+    match node {
+        Node::Char(c) => is_operator(*c),
+        Node::Sym(sym) => matches!(sym.class, Class::Bin | Class::Rel),
+        _ => false,
+    }
+}
+
+fn letters_of(row: &[Node]) -> String {
+    let typed = |node: &Node| match node {
+        Node::Sym(sym) => sym.typed.into(),
+        node => char_of(node).map_or_else(String::new, String::from),
+    };
+    row.iter().map(typed).collect()
 }

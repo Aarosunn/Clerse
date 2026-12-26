@@ -9,13 +9,13 @@ use clerse_math::font::MathFont;
 use clerse_theme::fonts::{MONO_FAMILY, UI_FAMILY};
 use clerse_theme::tokens::{
     BUBBLE_LINE, PILL_FOCUS, TEXT, TEXT_HINT, TEXT_PLACEHOLDER, TEXT_PROSE, TITLE_SELECTION_A,
-    TYPE_BUBBLE, WINDOW, WIN_CTL_HOVER, color, color_a,
+    TYPE_BUBBLE, WIN_CTL_HOVER, WINDOW, color, color_a,
 };
 use gpui::{
-    App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
-    FocusHandle, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, SharedString, UTF16Selection, Window, actions, canvas, div, fill, point,
-    prelude::*, px, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, Entity,
+    EntityInputHandler, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, SharedString, UTF16Selection, Window, actions, canvas,
+    div, fill, point, prelude::*, px, size,
 };
 
 use crate::draw::{Brush, Pen, dotted};
@@ -44,9 +44,30 @@ const EXAMPLES: [&str; 8] = [
 actions!(
     board,
     [
-        Backspace, Delete, Left, Right, Up, Down, Home, End, Start, Finish, SelectLeft,
-        SelectRight, SelectUp, SelectDown, SelectHome, SelectEnd, SelectAll, Copy, Cut, Paste,
-        Undo, Redo, NewLine, Toggle
+        Backspace,
+        Delete,
+        Left,
+        Right,
+        Up,
+        Down,
+        Home,
+        End,
+        Start,
+        Finish,
+        SelectLeft,
+        SelectRight,
+        SelectUp,
+        SelectDown,
+        SelectHome,
+        SelectEnd,
+        SelectAll,
+        Copy,
+        Cut,
+        Paste,
+        Undo,
+        Redo,
+        NewLine,
+        Toggle
     ]
 );
 
@@ -90,13 +111,19 @@ pub(crate) struct Board {
     width: f32,
     origin: Point<Pixels>,
     selecting: bool,
+    over_dots: bool,
     examples: Vec<Rc<Page>>,
     focus: FocusHandle,
     shows_times: bool,
 }
 
 impl Board {
-    pub(crate) fn new(math: Rc<MathFont>, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        math: Rc<MathFont>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus);
         Self {
@@ -106,6 +133,7 @@ impl Board {
             width: 0.,
             origin: Point::default(),
             selecting: false,
+            over_dots: false,
             examples: vec![],
             focus,
             shows_times: std::env::var_os("MATH_TIMES").is_some(),
@@ -123,7 +151,10 @@ impl Board {
         let typed = start.elapsed();
         self.page = self.page_of(&self.editor, self.width);
         if self.shows_times {
-            let (typed, all) = (typed.as_secs_f32() * 1e3, start.elapsed().as_secs_f32() * 1e3);
+            let (typed, all) = (
+                typed.as_secs_f32() * 1e3,
+                start.elapsed().as_secs_f32() * 1e3,
+            );
             eprintln!("key {typed:.3} ms, with layout {all:.3} ms");
         }
         cx.notify();
@@ -135,7 +166,9 @@ impl Board {
 
     fn go_line(&mut self, by: isize, select: bool, cx: &mut Context<Self>) {
         let (doc, stops) = (self.editor.doc(), self.editor.stops());
-        let to = self.page.above_or_below(doc, &stops, self.editor.cursor(), by);
+        let to = self
+            .page
+            .above_or_below(doc, &stops, self.editor.cursor(), by);
         if let Some(to) = to {
             self.change(cx, |e| e.place(to, select));
         }
@@ -194,10 +227,18 @@ impl Board {
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let over_dots = self.dotted_at(e.position).is_some();
+        if over_dots != self.over_dots {
+            self.over_dots = over_dots;
+            cx.notify();
+        }
         if !(self.selecting && e.dragging()) {
             return;
         }
-        if let Some(to) = self.cursor_at(e.position).filter(|to| to != self.editor.cursor()) {
+        if let Some(to) = self
+            .cursor_at(e.position)
+            .filter(|to| to != self.editor.cursor())
+        {
             self.change(cx, |editor| editor.place(to, true));
         }
     }
@@ -220,10 +261,11 @@ impl Board {
         }
         brush.page(&self.page, window, cx);
         if let Some((_, spot)) = self.page.spot(self.editor.cursor())
+            && self.editor.selection().is_none()
             && self.focus.is_focused(window)
         {
-            let top = bounds.origin + point(px(spot.x), px(spot.y - 0.9 * spot.size));
-            let caret = Bounds::new(top, size(px(CARET), px(1.18 * spot.size)));
+            let top = bounds.origin + point(px(spot.x - CARET / 3.), px(spot.y - 0.82 * spot.size));
+            let caret = Bounds::new(top, size(px(CARET), px(1.06 * spot.size)));
             window.paint_quad(fill(caret, color(TEXT)));
         }
     }
@@ -250,10 +292,10 @@ impl Render for Board {
         }
         let least = LEAST_LINES * (TYPE_BUBBLE * BUBBLE_LINE).round();
         let me = cx.entity();
-        let paper = canvas(|_, _, _| (), {
-            let me = me.clone();
-            move |bounds, (), window: &mut Window, cx: &mut App| paint_box(&me, bounds, window, cx)
-        })
+        let paper = canvas(
+            |_, _, _| (),
+            move |bounds, (), window: &mut Window, cx: &mut App| paint_box(&me, bounds, window, cx),
+        )
         .h(px(self.page.height().max(least)))
         .w_full();
         let text = self.editor.text();
@@ -289,7 +331,11 @@ impl Render for Board {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .cursor_text()
+            .cursor(if self.over_dots {
+                CursorStyle::PointingHand
+            } else {
+                CursorStyle::IBeam
+            })
             .relative()
             .px(px(PAD.0))
             .py(px(PAD.1))
@@ -314,30 +360,35 @@ impl Render for Board {
             .line_height(px(20.))
             .text_color(color(TEXT_PROSE))
             .child(SharedString::from(text));
-        let examples = self.examples.iter().zip(EXAMPLES).enumerate().map(|(i, (page, text))| {
-            let (page, pen) = (page.clone(), self.pen.clone());
-            let height = page.height();
-            let drawn = canvas(
-                |_, _, _| (),
-                move |bounds, (), window: &mut Window, cx: &mut App| {
-                    let origin = bounds.origin;
-                    Brush { pen: &pen, origin }.page(&page, window, cx);
-                },
-            );
-            div()
-                .id(("example", i))
-                .px(px(10.))
-                .py(px(5.))
-                .mx(px(-10.))
-                .rounded(px(8.))
-                .cursor_pointer()
-                .hover(|s| s.bg(color(WIN_CTL_HOVER)))
-                .child(drawn.h(px(height)).w_full())
-                .on_click(cx.listener(move |b, _, window, cx| {
-                    window.focus(&b.focus);
-                    b.change(cx, |e| e.replace_all(text));
-                }))
-        });
+        let examples = self
+            .examples
+            .iter()
+            .zip(EXAMPLES)
+            .enumerate()
+            .map(|(i, (page, text))| {
+                let (page, pen) = (page.clone(), self.pen.clone());
+                let height = page.height();
+                let drawn = canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window: &mut Window, cx: &mut App| {
+                        let origin = bounds.origin;
+                        Brush { pen: &pen, origin }.page(&page, window, cx);
+                    },
+                );
+                div()
+                    .id(("example", i))
+                    .px(px(10.))
+                    .py(px(5.))
+                    .mx(px(-10.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(color(WIN_CTL_HOVER)))
+                    .child(drawn.h(px(height)).w_full())
+                    .on_click(cx.listener(move |b, _, window, cx| {
+                        window.focus(&b.focus);
+                        b.change(cx, |e| e.replace_all(text));
+                    }))
+            });
         div()
             .id("board")
             .size_full()
