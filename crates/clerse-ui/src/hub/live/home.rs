@@ -165,7 +165,7 @@ pub(super) fn home(cx: &Ctx, cur: bool) -> Home {
 }
 
 fn no_daemon(cx: &Ctx) -> Option<Empty> {
-    cx.live.unreachable.as_ref().map(|no| Empty {
+    cx.live.unreachable.as_deref().map(|no| Empty {
         message: s(no.title()),
         sub: Some(no.why()),
         new_canvas: None,
