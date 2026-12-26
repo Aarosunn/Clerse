@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn the_verdict_warns_from_75_percent() {
         let at = |t| context_data(Some(&snap(t, 100_000, vec![])), None, 0, 200_000, "m");
-        assert_eq!(at(75_000).verdict, "auto-compact soon · 75% used");
+        assert_eq!(at(75_000).verdict, "75% used");
         assert!(at(75_000).warn);
         assert_eq!(at(74_000).verdict, "74% used");
         assert!(!at(74_000).warn);
@@ -312,7 +312,7 @@ mod tests {
                 assert!(!meter(0).warn, "warned early for {limit:?}");
                 let at = meter(1);
                 assert!(at.warn, "missing warning for {limit:?}");
-                assert_eq!(at.verdict, format!("auto-compact soon · {shown}% used"));
+                assert_eq!(at.verdict, format!("{shown}% used"));
             }
         }
     }

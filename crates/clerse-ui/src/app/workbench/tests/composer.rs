@@ -2463,6 +2463,121 @@ fn the_context_meter_shows_the_share_and_what_a_branch_began_with(cx: &mut TestA
     assert!((full - 2. * quarter).abs() < 0.1, "{full} {quarter}");
 }
 
+fn told_context(
+    wb: &gpui::Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    total_tokens: u64,
+    auto_compact_threshold: Option<u64>,
+) {
+    let usage = clerse_protocol::ContextUsage {
+        node_id: 2,
+        captured_at: 0,
+        model: "m".into(),
+        total_tokens,
+        max_tokens: 1_000_000,
+        auto_compact_threshold,
+        categories: None,
+    };
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.context.insert(2, usage);
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+}
+
+fn drawn_in(cx: &mut VisualTestContext, sel: &'static str, ink: u32) -> Vec<(String, f32)> {
+    let at = cx.debug_bounds(sel).unwrap_or_else(|| panic!("{sel}"));
+    let scale = cx.update(|w, _| w.scale_factor());
+    let ink = format!("{:?}", clerse_theme::tokens::color(ink));
+    (cx.scene().iter())
+        .filter(|l| l.contains(&ink))
+        .filter_map(|l| {
+            let kind = l.split(' ').find(|w| ["quad", "sprite"].contains(w))?;
+            let mut words = l.split([' ', 'x']).map(|v| v.parse::<f32>().ok());
+            let [x, y, w, h] = std::array::from_fn(|_| words.next().flatten());
+            let mid = point(px((x? + w? / 2.) / scale), px((y? + h? / 2.) / scale));
+            at.contains(&mid)
+                .then(|| (kind.to_string(), f32::from(mid.x - at.left())))
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn the_context_window_marks_where_claude_shortens_the_chat(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    told_context(&wb, cx, 800_000, None);
+    click_on(cx, "composer-context");
+    draw(cx);
+    assert!(cx.debug_bounds("ctx-panel").is_some());
+    assert_eq!(cx.debug_bounds("ctx-limit"), None, "no limit is known");
+    assert_eq!(cx.debug_bounds("ctx-limit-words"), None);
+    for total in [100_000, 300_000, 400_000] {
+        told_context(&wb, cx, total, Some(367_000));
+        let mark = cx.debug_bounds("ctx-limit").expect("a mark in the bar");
+        let bar = cx.debug_bounds("ctx-bar").unwrap();
+        let at = (mark.center().x - bar.left()) / bar.size.width;
+        assert!((at - 0.367).abs() < 0.005, "{total}: {at}");
+        let words = cx.debug_bounds("ctx-limit-words").expect("what it means");
+        assert!(words.top() >= mark.bottom(), "{words:?} {mark:?}");
+        assert!(words.right() <= bar.right(), "{words:?} {bar:?}");
+    }
+    told_context(&wb, cx, 100_000, Some(1_000_000));
+    let words = cx.debug_bounds("ctx-limit-words").unwrap();
+    let bar = cx.debug_bounds("ctx-bar").unwrap();
+    assert!(words.right() <= bar.right() + px(0.5), "{words:?} {bar:?}");
+}
+
+#[gpui::test]
+fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut TestAppContext) {
+    use clerse_theme::tokens::{TEXT, WARN_AMBER};
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let kinds = |cx: &mut VisualTestContext, ink| {
+        let mut kinds: Vec<_> = (drawn_in(cx, "composer-context", ink).into_iter())
+            .map(|(kind, _)| kind)
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    };
+    told_context(&wb, cx, 275_000, Some(367_000));
+    assert!(kinds(cx, WARN_AMBER).is_empty(), "far from the limit");
+    told_context(&wb, cx, 276_000, Some(367_000));
+    assert_eq!(kinds(cx, WARN_AMBER), ["sprite"], "the number alone");
+    assert_eq!(kinds(cx, TEXT), ["quad"], "the bars stay as they are");
+}
+
+#[gpui::test]
+fn the_context_meter_has_the_mark_of_the_context_window(cx: &mut TestAppContext) {
+    use clerse_theme::tokens::{METER_W, TEXT_SECONDARY};
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let marks = |cx: &mut VisualTestContext| {
+        let zoom = wb.read_with(cx, |t, _| t.camera.zoom);
+        (drawn_in(cx, "composer-context", TEXT_SECONDARY).into_iter())
+            .filter(|(kind, _)| kind == "quad")
+            .map(|(_, mid)| mid / zoom)
+            .collect::<Vec<f32>>()
+    };
+    told_context(&wb, cx, 100_000, None);
+    assert!(marks(cx).is_empty(), "no limit is known");
+    let mut at = |limit| {
+        told_context(&wb, cx, 100_000, Some(limit));
+        let at = marks(cx);
+        assert_eq!(at.len(), 1, "one mark: {at:?}");
+        at[0]
+    };
+    let apart = at(800_000) - at(300_000);
+    assert!((apart - 0.5 * METER_W).abs() < 1., "{apart}");
+}
+
 #[gpui::test]
 fn the_context_meters_bars_are_even(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
