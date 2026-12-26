@@ -1,20 +1,27 @@
 use crate::terminal_text::shown;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use formulas::{Found, MASK};
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::ops::Range;
 
 pub use clerse_theme::components::{Align, Block, Blocks, Inline, ListItem, Place, Table};
 pub use places::{Places, texts};
 
 mod containers;
+mod formulas;
 mod places;
 
 pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     if streaming {
         return read(text).0;
     }
-    let mut b = Builder::default();
-    for ev in Parser::new_ext(text, options()) {
+    let (masked, formulas) = formulas::set_apart(text, false);
+    let mut b = Builder {
+        formulas,
+        ..Builder::default()
+    };
+    for ev in Parser::new_ext(&masked, options()) {
         b.event(ev);
     }
     b.finish_whole(text)
@@ -69,10 +76,14 @@ pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
 }
 
 fn read(text: &str) -> (Vec<Block>, Cut, bool) {
-    let (closed, fresh) = close(text);
+    let (text, formulas) = formulas::set_apart(text, true);
+    let (closed, fresh) = close(&text);
     let parser = Parser::new_ext(&closed, options());
     let defines = parser.reference_definitions().iter().next().is_some();
-    let mut b = Builder::default();
+    let mut b = Builder {
+        formulas,
+        ..Builder::default()
+    };
     let mut depth = 0;
     let mut cut = Cut::default();
     // CommonMark: the next line can still make this one part of the block above it.
@@ -111,7 +122,7 @@ fn fit(blocks: &mut Vec<Block>) {
                 items.iter_mut().for_each(|i| fit(&mut i.blocks));
             }
             Block::Quote(inner) => fit(inner),
-            Block::CodeBlock { text, .. } => text.shrink_to_fit(),
+            Block::CodeBlock { text, .. } | Block::Formula(text) => text.shrink_to_fit(),
             Block::Table(t) => {
                 t.align.shrink_to_fit();
                 t.rows.shrink_to_fit();
@@ -139,7 +150,7 @@ fn without_codes(blocks: &mut [Block]) {
                 items.iter_mut().for_each(|i| without_codes(&mut i.blocks));
             }
             Block::Quote(inner) => without_codes(inner),
-            Block::CodeBlock { text, .. } => clean(text),
+            Block::CodeBlock { text, .. } | Block::Formula(text) => clean(text),
             Block::Table(t) => {
                 (t.rows.iter_mut().flatten().chain(&mut t.header)).for_each(runs);
             }
@@ -157,7 +168,7 @@ fn shows_something(block: &Block) -> bool {
             (items.iter()).any(|i| i.task.is_some() || i.blocks.iter().any(shows_something))
         }
         Block::Quote(inner) => inner.iter().any(shows_something),
-        Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } => true,
+        Block::CodeBlock { .. } | Block::Rule | Block::Table { .. } | Block::Formula(_) => true,
     }
 }
 
@@ -178,7 +189,7 @@ fn flatten<'a>(blocks: impl IntoIterator<Item = &'a Block>, out: &mut Vec<Inline
             Block::Paragraph(v) | Block::Heading { inlines: v, .. } => push(out, v),
             Block::List { items, .. } => items.iter().for_each(|i| flatten(&i.blocks, out)),
             Block::Quote(inner) => flatten(inner, out),
-            Block::CodeBlock { .. } | Block::Rule | Block::Table(_) => {}
+            Block::CodeBlock { .. } | Block::Rule | Block::Table(_) | Block::Formula(_) => {}
         }
     }
 }
@@ -232,9 +243,23 @@ struct Builder {
     link: Vec<String>,
     code: Option<OpenCode>,
     table: Option<OpenTable>,
+    formulas: VecDeque<Found>,
 }
 
 impl Builder {
+    fn take_formula(&mut self) -> Option<Found> {
+        let last = self.inl.last_mut()?;
+        let before = last.text.trim_end_matches(MASK).len();
+        if before == last.text.len() {
+            return None;
+        }
+        last.text.truncate(before);
+        if before == 0 {
+            self.inl.pop();
+        }
+        self.formulas.pop_front()
+    }
+
     fn push_block(&mut self, b: Block) {
         if self.cols.is_empty() {
             self.cols.push(vec![]);
@@ -442,6 +467,14 @@ impl Builder {
             TagEnd::Paragraph | TagEnd::HtmlBlock => self.flush(),
             TagEnd::Heading(level) => {
                 self.in_heading = false;
+                if let Some(found) = self.take_formula() {
+                    self.flush();
+                    self.push_block(match found {
+                        Found::Formula(source) => Block::Formula(source),
+                        Found::Unfinished(source) => Block::Paragraph(vec![Inline::plain(source)]),
+                    });
+                    return;
+                }
                 let inlines = std::mem::take(&mut self.inl);
                 self.push_block(Block::Heading {
                     level: level as u8,

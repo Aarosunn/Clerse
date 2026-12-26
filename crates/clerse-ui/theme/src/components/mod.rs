@@ -36,6 +36,7 @@ mod popover;
 mod radial;
 mod rail;
 mod scrollbar;
+mod reply_formula;
 mod section;
 mod section_grips;
 mod sheet;

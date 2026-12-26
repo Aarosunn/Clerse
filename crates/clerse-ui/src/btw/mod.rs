@@ -174,7 +174,7 @@ pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
     let start = &answer[..cut.map_or(answer.len(), |(i, _)| i)];
     let line = (answer_blocks(start, plain, true).iter())
         .map(|b| match b {
-            Block::CodeBlock { text, .. } => text.clone(),
+            Block::CodeBlock { text, .. } | Block::Formula(text) => text.clone(),
             _ if plain => ui::block_text(b),
             _ => ui::block_text(b).replace('\n', " "),
         })

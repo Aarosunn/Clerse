@@ -11,7 +11,7 @@ pub fn texts(blocks: &[Block]) -> Vec<Vec<&str>> {
             match b {
                 Block::Paragraph(v) | Block::Heading { inlines: v, .. } => out.push(runs(v)),
                 Block::List { items, .. } => items.iter().for_each(|i| walk(&i.blocks, out)),
-                Block::CodeBlock { text, .. } => out.push(vec![text]),
+                Block::CodeBlock { text, .. } | Block::Formula(text) => out.push(vec![text]),
                 Block::Quote(inner) => walk(inner, out),
                 Block::Table(t) => {
                     out.extend(t.header.iter().chain(t.rows.iter().flatten()).map(runs));

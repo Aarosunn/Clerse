@@ -18,7 +18,7 @@ fn text_of(bs: &[Block]) -> String {
             match b {
                 Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inl(v, out),
                 Block::List { items, .. } => items.iter().for_each(|i| go(&i.blocks, out)),
-                Block::CodeBlock { text, .. } => out.push_str(text),
+                Block::CodeBlock { text, .. } | Block::Formula(text) => out.push_str(text),
                 Block::Quote(b) => go(b, out),
                 Block::Rule => {}
                 Block::Table(t) => {

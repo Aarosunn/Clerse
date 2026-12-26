@@ -113,6 +113,15 @@ fn take_block(b: &Block, left: &mut usize) -> Block {
                 text: text[..cut].to_string(),
             }
         }
+        Block::Formula(source) => {
+            let cut = floor(source, *left);
+            if cut == source.len() {
+                *left -= cut;
+                return b.clone();
+            }
+            *left = 0;
+            Block::Paragraph(vec![Inline::plain(&source[..cut])])
+        }
         Block::Quote(inner) => Block::Quote(take_blocks(inner, left)),
         Block::Rule => Block::Rule,
         Block::Table(t) => {
@@ -232,7 +241,7 @@ impl Finder {
                         self.blocks(&i.blocks);
                     }
                 }
-                Block::CodeBlock { text, .. } => self.text(text),
+                Block::CodeBlock { text, .. } | Block::Formula(text) => self.text(text),
                 Block::Quote(inner) => self.blocks(inner),
                 Block::Rule => {}
                 Block::Table(t) => {

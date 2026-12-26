@@ -1,4 +1,5 @@
 use super::md_table::md_table;
+use super::reply_formula::ReplyFormula;
 use super::*;
 use crate::icons::{Icon, icon};
 use gpui::{
@@ -86,6 +87,7 @@ pub enum Block {
     Quote(Vec<Block>),
     Rule,
     Table(Box<Table>),
+    Formula(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -109,7 +111,7 @@ pub fn block_text(b: &Block) -> String {
     match b {
         Block::Paragraph(v) | Block::Heading { inlines: v, .. } => words(v),
         Block::List { items, .. } => (items.first()).map_or(String::new(), |i| first(&i.blocks)),
-        Block::CodeBlock { text, .. } => text.clone(),
+        Block::CodeBlock { text, .. } | Block::Formula(text) => text.clone(),
         Block::Quote(inner) => first(inner),
         Block::Rule => String::new(),
         Block::Table(t) => {
@@ -127,7 +129,7 @@ pub fn block_bytes(b: &Block) -> usize {
     match b {
         Block::Paragraph(v) | Block::Heading { inlines: v, .. } => inlines_bytes(v),
         Block::List { items, .. } => items.iter().map(|i| text_bytes(&i.blocks)).sum(),
-        Block::CodeBlock { text, .. } => text.len(),
+        Block::CodeBlock { text, .. } | Block::Formula(text) => text.len(),
         Block::Quote(inner) => text_bytes(inner),
         Block::Rule => 0,
         Block::Table(t) => {
@@ -646,6 +648,14 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             let prose = |inlines: &[Inline], size| prose_of(inlines, cx, size);
             md_table(id, t, cx.size, cx.growing, prose).into_any_element()
         }
+        Block::Formula(source) => ReplyFormula {
+            source: source.clone().into(),
+            size: cx.size,
+            color: cx.color,
+            id: path.to_string().into(),
+            or_code: code_block(None, source, cx, path),
+        }
+        .into_any_element(),
     }
 }
 

@@ -38,7 +38,7 @@ base64 = "0.22"
 url = "2.5"
 # The composer's thumbnails: decoded and scaled down here, off the UI thread (gpui only decodes whole
 # pictures). The version and formats gpui already builds. MIT/Apache.
-image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 # The Hub reads "Last active" and its Today / This week groups on the local calendar: the
 # system time zone (with its DST rules) from the OS's own tz database.
 jiff.workspace = true
