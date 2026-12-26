@@ -182,25 +182,28 @@ pub(crate) struct Offer {
     pub caller: Arc<Caller>,
 }
 
+impl Offer {
+    fn accounts(&self) -> Vec<Account> {
+        accounts::list(&self.app).unwrap_or_else(|e| {
+            eprintln!(
+                "clerse-daemon: no accounts for the agent tools: {}",
+                e.message
+            );
+            vec![]
+        })
+    }
+}
+
 impl Tools for Offer {
     fn list(&self) -> Value {
-        let may = |action: Action| action.check(&self.app).is_ok();
-        let mut tools = vec![];
-        if may(Action::Start) && max_agents(&self.app).is_ok_and(|most| most > 0) {
-            let accounts = accounts::list(&self.app).unwrap_or_else(|e| {
-                eprintln!(
-                    "clerse-daemon: no accounts for the agent tools: {}",
-                    e.message
-                );
-                vec![]
-            });
-            tools.push(spawn_tool(&accounts));
-        }
-        tools.push(result_tool());
-        if may(Action::Write) {
-            tools.push(send_message::tool());
-        }
-        tools.into()
+        let starts = max_agents(&self.app).is_ok_and(|most| most > 0);
+        let allowed = Action::all_allowed(&self.app).into_iter();
+        let allowed = allowed.filter(|action| *action != Action::Start || starts);
+        let described = allowed.map(|action| match action {
+            Action::Start => spawn_tool(&self.accounts()),
+            Action::Write => send_message::tool(),
+        });
+        described.chain([result_tool()]).collect()
     }
 
     async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
@@ -239,7 +242,8 @@ fn spawn_tool(accounts: &[Account]) -> Value {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    json!({
+    json!(
+        {
             "name": SPAWN,
             "description": spawn,
             "inputSchema": {
@@ -270,7 +274,8 @@ fn spawn_tool(accounts: &[Account]) -> Value {
                 "required": ["name", "task"],
                 "additionalProperties": false,
             },
-    })
+        }
+    )
 }
 
 fn result_tool() -> Value {
@@ -521,14 +526,14 @@ mod tests {
 
     #[test]
     fn the_description_lists_accounts_models_and_levels() {
-        let tools = spawn_tool(&accounts());
-        let said = tools["description"].as_str().unwrap();
+        let tool = spawn_tool(&accounts());
+        let said = tool["description"].as_str().unwrap();
         let (_, list) = said.split_once("Accounts:\n").unwrap();
         assert_eq!(
             list,
             "1: Claude, Claude Code. Models: opus (effort: low, high); haiku\n\
              2: Codex, Codex. Models: not known yet, so leave model and effort out"
         );
-        assert!(!tools.to_string().contains("secret"));
+        assert!(!tool.to_string().contains("secret"));
     }
 }

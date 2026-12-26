@@ -147,6 +147,7 @@ fn reply_for(plan: &mut Plan, method: &str, id: Value) -> Value {
             put_aside: None,
             replaced: false,
             locked: false,
+            pid: 0,
         };
         return json!({"id": id, "result": version});
     }

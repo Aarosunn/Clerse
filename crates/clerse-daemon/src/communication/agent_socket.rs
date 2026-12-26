@@ -329,9 +329,9 @@ mod tests {
         let tools = ask("{\"id\": 1, \"method\": \"tools/list\"}\n").await;
         let tools = tools["result"]["tools"].as_array().unwrap().clone();
         let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["spawn_agent", "agent_result", "send_message"]);
+        assert_eq!(names, ["spawn_agent", "send_message", "agent_result"]);
         let starts = "a stranger cannot start agents";
-        let says = [starts, starts, "a stranger cannot write to other chats"];
+        let says = [starts, "a stranger cannot write to other chats", starts];
         for (name, says) in names.into_iter().zip(says) {
             let call = serde_json::json!({"id": 2, "method": "tools/call", "params":
                 {"name": name, "arguments": {"name": "n", "task": "t"}}});

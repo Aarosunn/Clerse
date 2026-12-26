@@ -310,10 +310,12 @@ async fn a_database_of_a_development_build_is_put_aside_and_told_once() {
     let mut c = env.client().await;
     let kept = env.dir.path().join("data/clerse.db.old");
     assert!(kept.exists());
-    let first = c.first.take().unwrap();
-    assert_eq!(first["put_aside"], json!(kept));
-    let second = c.call("daemon.version", json!({})).await;
-    assert!(second.get("put_aside").is_none(), "{second}");
+    let script = c.first.take().unwrap();
+    assert!(script.get("put_aside").is_none(), "nobody would see it");
+    for told in [json!(kept), json!(null)] {
+        let window = c.call("daemon.version", json!({"tells_user": true})).await;
+        assert_eq!(window["put_aside"], told);
+    }
     let (pid, root) = c.setup(&env.proj()).await;
     let nodes = c.nodes(pid).await;
     assert_eq!(nodes.iter().map(|n| n.id).collect::<Vec<_>>(), [root]);

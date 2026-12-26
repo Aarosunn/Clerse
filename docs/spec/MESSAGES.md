@@ -30,7 +30,7 @@ Clerse itself (helper silent, command done, schedule due) ──────┘
 | Socket | `clerse.sock` | `clerse-agents.sock` |
 | Key | made at each start of the daemon, in `clerse.sock.key` (0600), given with `daemon.version` | made for one CLI session, given to the relay that its CLI starts |
 | Can do | everything in PROTOCOL.md | the actions below, as that one chat |
-| Without the key | the daemon's version and protocol number, so that another release can say "too old"; nothing else, no events | closed without an answer |
+| Without the key | the daemon's version, protocol number and process number, so that another release can say "too old"; nothing else, no events | closed without an answer |
 | Refused also | a process that descends from the daemon, right key or not: that is an agent's shell | a second connection with a key that is in use, a key whose session ended |
 
 **What it stops.** Checked against an agent whose shell runs as the same user:
@@ -41,12 +41,12 @@ Clerse itself (helper silent, command done, schedule due) ──────┘
 - Any other program that does not know of the key.
 
 **What it cannot stop.** Processes of one user are not protected from each other by the system. A hostile agent with a free shell can still:
-- detach from the daemon's process tree (`systemd-run --user`, a double fork) and then use the key file;
+- detach from the daemon's process tree (`systemd-run --user`, a double fork, a shell that outlives the CLI above it) and then use the key file;
 - write into the database file, or replace the `clerse` program;
 - trace the window's process, or press its buttons through the desktop;
 - kill the daemon.
 
-**When in doubt, the door stays shut.** If the daemon cannot see for sure which program asks (one of its parents ended meanwhile, `/proc` is hidden, the program runs in another container, so another PID namespace), it says so and lets nobody in; the window tries again by itself. A container of its own for the daemon alone therefore does not work: window and daemon belong in the same one. Before Linux 6.5 the daemon cannot hold on to the process that asks, only look it up by its number.
+**When in doubt, the door stays shut.** If the daemon cannot see for sure which program asks (one of its parents ended or changed while it looked: it reads the line of parents twice, `/proc` is hidden, the program runs in another container, so another PID namespace), it says so and lets nobody in; the window tries again by itself. A container of its own for the daemon alone therefore does not work: window and daemon belong in the same one. Before Linux 6.5 the daemon cannot hold on to the process that asks, only look it up by its number.
 
 **The recorder** (`clerse-tape record`, for developers) stands between window and daemon. The daemon then sees the recorder and not who is behind it, so while it runs, an agent's shell with the key gets in. Do not record beside agents you do not trust.
 

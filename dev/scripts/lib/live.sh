@@ -191,12 +191,12 @@ live_end() {
 
 q() {
   local t0=${EPOCHREALTIME/./} ans
-  ans=$(rpc 2 "{\"id\":1,\"method\":\"$1\",\"params\":$2}" 2>>"$live_work/rpc.log" | jq -c .result 2>/dev/null)
+  ans=$(rpc 2 "{\"id\":1,\"method\":\"$1\",\"params\":$2}" 2>/dev/null | jq -c .result 2>/dev/null)
   if [ -n "$ans" ]; then printf '%s\n' "$ans"; return; fi
   echo "$(date +%H:%M:%S) $1 ${2:0:80}: no answer after $(((${EPOCHREALTIME/./} - t0) / 1000)) ms, load $(cut -d' ' -f1 /proc/loadavg)" >>"$live_out/unanswered.log"
 }
 q_err() {
-  rpc 2 "{\"id\":1,\"method\":\"$1\",\"params\":$2}" 2>>"$live_work/rpc.log" | jq -c '.error // empty' 2>/dev/null
+  rpc 2 "{\"id\":1,\"method\":\"$1\",\"params\":$2}" 2>/dev/null | jq -c '.error // empty' 2>/dev/null
 }
 nodes() { q node.list "{\"project_id\":${1:-1}}" | jq -c '[.[] | {id, parent_id, role, status, text: .content.text[0:30]}]'; }
 nodes_ok() { q node.list "{\"project_id\":${2:-1}}" | jq -e "$1" >/dev/null 2>&1; }

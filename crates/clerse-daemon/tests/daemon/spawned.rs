@@ -850,7 +850,7 @@ async fn where_no_agent_may_run_a_chat_can_still_write() {
     let tools = mcp.ask("tools/list", json!({})).await.unwrap();
     let names = tools["tools"].as_array().unwrap().iter();
     let names: Vec<_> = names.map(|tool| tool["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["agent_result", "send_message"]);
+    assert_eq!(names, ["send_message", "agent_result"]);
 }
 
 const LATER: &str = "I've started a subagent and report when it is done.";
