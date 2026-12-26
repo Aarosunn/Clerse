@@ -312,7 +312,7 @@ impl Controls {
         let account = pick.account_id.unwrap_or(last.account);
         let asked = last.asked.model.as_deref();
         let other_model = (pick.model.as_deref())
-            .is_some_and(|m| is_other_model(&self.accounts, account, m, asked, Some(&last.model)));
+            .is_some_and(|m| is_other_model(&self.accounts, account, m, asked, &last.model));
         let claude = (self.accounts.iter()).any(|a| a.id == account && a.driver == Driver::Claude);
         let effort_is_free =
             claude && claude_version(&last.model).is_some_and(|v| v >= EFFORT_KEEPS_CACHE_FROM);

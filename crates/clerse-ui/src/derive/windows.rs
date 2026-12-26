@@ -762,24 +762,34 @@ fn said_since(n: &Node) -> Option<context::Since> {
 
 fn same_model_since<'a>(
     accounts: &[clerse_protocol::Account],
-    told: NodeId,
+    report: &clerse_protocol::ContextUsage,
     nodes: &[&'a Node],
     pick: Option<&str>,
     node: impl Fn(NodeId) -> Option<&'a Node>,
 ) -> bool {
-    let (Some(told), Some(tip)) = (node(told), nodes.last()) else {
+    let (Some(told), Some(tip)) = (node(report.node_id), nodes.last()) else {
         return true;
     };
-    let mut answers = (nodes.iter().rev()).filter(|n| n.role == Role::Assistant);
-    let answered = answers.find_map(|n| n.content.model.as_deref());
-    let first = told.content.model.as_deref();
-    let picked_other = |pick| {
+    let account = tip.account_id;
+    let name = |model: &str| model_display(accounts, account, model);
+    let answered = (nodes.iter().rev())
+        .take_while(|n| n.id != told.id)
+        .filter(|n| n.role == Role::Assistant)
+        .find_map(|n| n.content.model.as_deref());
+    let picked_other = |pick: &str| {
         let asked = crate::state::inherited_options(told.id, &node).model;
-        is_other_model(accounts, tip.account_id, pick, asked.as_deref(), first)
+        let asked = asked.as_deref();
+        size_in_brackets(pick) != size_in_brackets(asked.unwrap_or(&report.model))
+            || is_other_model(accounts, account, pick, asked, &report.model)
     };
-    told.account_id == tip.account_id
-        && (first.zip(answered)).is_none_or(|(first, now)| first == now)
+    told.account_id == account
+        && answered.is_none_or(|now| name(now) == name(&report.model))
         && !pick.is_some_and(picked_other)
+}
+
+fn size_in_brackets(model: &str) -> Option<&str> {
+    let (_, size) = model.split_once('[')?;
+    size.split(']').next()
 }
 
 fn composer(
@@ -813,7 +823,7 @@ fn composer(
     let limit = snapshot.and_then(|u| {
         let pick = sent.model.as_deref();
         (u.auto_compact_threshold)
-            .filter(|_| same_model_since(&model.accounts, u.node_id, nodes, pick, node))
+            .filter(|_| same_model_since(&model.accounts, u, nodes, pick, node))
     });
     let fill = since.and_then(|(n, s)| match s {
         context::Since::All(tokens) => Some((n, tokens)),
