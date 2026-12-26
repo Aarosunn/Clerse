@@ -361,6 +361,11 @@ impl NoteEditor {
     pub fn caret(&self) -> usize {
         self.buf.cursor()
     }
+    pub fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        self.buf.replace(Some(range), text);
+        cx.emit(NoteEvent::Edited);
+        cx.notify();
+    }
     pub fn put_caret(&mut self, at: usize, cx: &mut Context<Self>) {
         self.buf.move_to(at, false);
         self.wanted_x = None;
