@@ -1052,12 +1052,13 @@ fn the_oldest_versions_of_a_figure_go_and_the_edit_is_never_refused() {
     let open = ViewState::Open;
     let id = super::create(&f.app, f.pid, None, None, open, figure("now", &["before"]));
     let id = id.unwrap().id;
-    let edit = |item| {
+    let mut seen = Seen::new();
+    let mut edit = |item| {
         let patch = Patch {
             item: Some(item),
             ..Default::default()
         };
-        update(&f.app, id, patch, &mut Seen::new()).unwrap();
+        update(&f.app, id, patch, &mut seen).unwrap();
         f.app.store.get_view(id).unwrap().unwrap().item.versions
     };
     let names: Vec<String> = (0..60).map(|n| n.to_string()).collect();
@@ -1114,4 +1115,63 @@ fn a_linked_figure_goes_with_the_message_as_its_newest_text() {
         .map(|(id, a)| (*id, a.kind, &*a.data))
         .collect();
     assert_eq!(sent, two.map(|id| (id, AttachmentKind::Note, "same")));
+}
+
+#[test]
+fn a_figure_of_the_session_goes_along_once_its_text_was_changed() {
+    let f = Fixture::new();
+    let content = NodeContent {
+        text: "Here:\n```ui\nfirst\n```".into(),
+        ..Default::default()
+    };
+    let head = f.node(None, Role::User, NodeContent::default());
+    let reply = f.node(Some(head.id), Role::Assistant, content);
+    let made_at = Some(reply.id);
+    let of = |text: &str, versions: &[&str]| ViewItem {
+        node_id: made_at,
+        ..figure(text, versions)
+    };
+    let (link, open) = (Some(head.id), ViewState::Open);
+    let card = super::create(&f.app, f.pid, None, link, open, of("first", &[]));
+    let id = card.unwrap().id;
+    let mut chain = vec![head, reply];
+    let mut say = |text: &str, versions: &[&str]| {
+        let written = f.app.view_changes().get(&id).copied().unwrap_or(0);
+        let mut seen = Seen::from([(id, written)]);
+        update(&f.app, id, set_item(of(text, versions)), &mut seen).unwrap();
+        let (linked, user, reply) = f.send_turn(&chain, &chain);
+        chain.extend([user, reply]);
+        let sent = linked.into_iter().map(|(_, a)| a.data);
+        sent.collect::<Vec<_>>()
+    };
+    assert_eq!(say("first", &[]), [""; 0], "the reply holds it");
+    assert_eq!(say("second", &["first"]), ["second"]);
+    assert_eq!(say("second", &["first"]), [""; 0], "it was sent");
+    assert_eq!(
+        say("first", &["first", "second"]),
+        ["first"],
+        "changed back"
+    );
+}
+
+#[test]
+fn an_edit_from_before_an_erase_is_refused() {
+    let f = Fixture::new();
+    let head = f.node(None, Role::User, NodeContent::default());
+    let (on, open) = (Some(head.id), ViewState::Open);
+    let card = super::create(&f.app, f.pid, on, None, open, figure("new", &["old"]));
+    let card = card.unwrap();
+    let mut listed = Seen::new();
+    list(&f.app, f.pid, &mut listed).unwrap();
+    f.app.store.soft_delete_node(head.id).unwrap();
+    assert!(f.app.store.erase_chat(head.id).unwrap());
+    for mut seen in [listed, Seen::new()] {
+        let stale = update(&f.app, card.id, set_item(card.item.clone()), &mut seen);
+        assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+    }
+    let mut now = Seen::new();
+    let views = list(&f.app, f.pid, &mut now).unwrap();
+    let kept = views.iter().find(|v| v.id == card.id).unwrap();
+    assert!(kept.item.versions.is_empty());
+    update(&f.app, card.id, set_item(kept.item.clone()), &mut now).unwrap();
 }
