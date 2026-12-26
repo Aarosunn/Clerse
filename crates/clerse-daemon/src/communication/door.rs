@@ -4,12 +4,8 @@ use crate::errors::bad_request;
 use crate::{App, in_time};
 use clerse_protocol::{
     Call, DaemonVersion, ErrorCode, Outcome, PROTOCOL, Request, Response, RpcError, Work, encode,
-    key_path, read_key,
 };
 use serde_json::json;
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -20,7 +16,6 @@ use tokio::time::{Instant, timeout_at};
 const MAX_FIRST_LINES: usize = 64 * 1024;
 const KEY_WAIT: Duration = Duration::from_secs(10);
 const PLACES: usize = 32;
-const KEY_LEN: usize = 64;
 
 const NO_KEY: &str = "Clerse's window opens this socket with a key (daemon.version). An agent works \
                       with Clerse through its tools.";
@@ -33,39 +28,6 @@ const UNSEEN: &str = "clerse-daemon could not see for sure which program this is
                       clerse-daemon (hidepid).";
 const ELSEWHERE: &str = "clerse-daemon cannot see which program this is, because one of the two runs in \
                          a container of its own (a PID namespace). Run both in the same one.";
-
-pub(crate) fn secret() -> io::Result<String> {
-    let mut bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-pub(crate) fn make_key(socket: &Path) -> io::Result<(PathBuf, String)> {
-    let (path, key) = (key_path(socket), secret()?);
-    let write = || {
-        if let Ok(there) = std::fs::symlink_metadata(&path) {
-            if !is_old_key(&path, &there) {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "it is in the way (it is not a key of Clerse): move it away, then try again",
-                ));
-            }
-            std::fs::remove_file(&path)?;
-        }
-        let mut new = std::fs::OpenOptions::new();
-        let mut file = new.write(true).create_new(true).mode(0o600).open(&path)?;
-        file.write_all(key.as_bytes())
-    };
-    write().map_err(|e| crate::lock::named(&path, e))?;
-    Ok((path, key))
-}
-
-fn is_old_key(path: &Path, there: &std::fs::Metadata) -> bool {
-    let like_ours = |key: String| {
-        [0, KEY_LEN].contains(&key.len()) && key.bytes().all(|b| b.is_ascii_hexdigit())
-    };
-    there.permissions().mode() & 0o777 == 0o600 && read_key(path).is_ok_and(like_ours)
-}
 
 fn why_not(stream: &UnixStream) -> Option<&'static str> {
     if !cfg!(target_os = "linux") {

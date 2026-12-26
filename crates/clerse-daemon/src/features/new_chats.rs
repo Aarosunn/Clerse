@@ -1,14 +1,12 @@
 use crate::App;
 use crate::drivers::Setup;
 use crate::errors::internal;
-use crate::features::actions::Action;
 use crate::features::agent_tools::{BRANCH, OPEN};
-use crate::features::spawned::{Calls, Made};
+use crate::features::spawned::Made;
 use crate::features::{accounts, chat, inbox};
 use clerse_protocol::{ItemState, Node, NodeId, PermissionMode, Project, ProjectId, TurnOptions};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::Arc;
 
 const TEXT: &str = "What its agent has to do. It is a message from you, not from the user.";
 
@@ -54,18 +52,14 @@ pub(crate) fn branch_tool() -> Value {
     })
 }
 
-pub(crate) async fn open(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
-    let made = calls.take(OPEN, input).await?;
-    Action::Open.check(app)?;
+pub(crate) fn open(app: &App, made: &Made) -> Result<Value, String> {
     let project = folder(app, &made.by, &made.input)?.id;
-    begin(app, &made, project, None)
+    begin(app, made, project, None)
 }
 
-pub(crate) async fn branch(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
-    let made = calls.take(BRANCH, input).await?;
-    Action::Branch.check(app)?;
+pub(crate) fn branch(app: &App, made: &Made) -> Result<Value, String> {
     let (project, before) = before(app, made.reply)?;
-    begin(app, &made, project, Some(before))
+    begin(app, made, project, Some(before))
 }
 
 fn begin(

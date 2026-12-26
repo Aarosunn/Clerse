@@ -1,8 +1,7 @@
 use crate::App;
-use crate::features::actions::Action;
 use crate::features::agent_tools::SEND;
 use crate::features::inbox;
-use crate::features::spawned::Calls;
+use crate::features::spawned::Made;
 use clerse_protocol::NodeId;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -31,9 +30,7 @@ pub(crate) fn tool() -> Value {
     })
 }
 
-pub(crate) async fn send(app: &Arc<App>, calls: &Calls, input: &Value) -> Result<Value, String> {
-    let made = calls.take(SEND, input).await?;
-    Action::Write.check(app)?;
+pub(crate) fn send(app: &Arc<App>, made: &Made) -> Result<Value, String> {
     let to = chat(&made.input)?;
     let text = made.input["text"].as_str().unwrap_or_default();
     let message = inbox::write(app, made.reply, to, text).map_err(|e| e.message)?;
