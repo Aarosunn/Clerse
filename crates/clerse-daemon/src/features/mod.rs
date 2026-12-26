@@ -14,6 +14,8 @@ pub(crate) mod files;
 pub(crate) mod folder;
 pub(crate) mod mode;
 pub(crate) mod models;
+#[cfg(test)]
+mod open_sessions;
 pub(crate) mod plan;
 pub(crate) mod projects;
 pub(crate) mod reports;
