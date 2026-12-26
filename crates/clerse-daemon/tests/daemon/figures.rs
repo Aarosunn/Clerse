@@ -139,6 +139,33 @@ async fn a_branch_that_asks_again_takes_the_whole_figure_as_it_is_now() {
 }
 
 #[tokio::test]
+async fn a_question_becomes_a_branch_also_when_its_figure_is_gone() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let reply = c.turn(root, "hi").await;
+    for now_a_note in [false, true] {
+        let mut card = figure_card(&mut c, pid, reply).await;
+        let ask = json!({"node_id": reply, "prompt": "make it blue", "view_id": card["id"]});
+        let a = c.call("aside.ask", ask).await;
+        c.aside_done(a["id"].as_i64().unwrap()).await;
+        if now_a_note {
+            card["item"]["kind"] = json!("note");
+            let edit = json!({"view_id": card["id"], "item": card["item"]});
+            c.call("view.update", edit).await;
+        } else {
+            c.call("view.delete", json!({"view_id": card["id"]})).await;
+        }
+        let branched = c.call("aside.branch", json!({"aside_id": a["id"]})).await;
+        let asked = branched["branch_node_id"].as_i64().unwrap();
+        let nodes = c.nodes(pid).await;
+        let asked = nodes.iter().find(|n| n.id == asked).unwrap();
+        assert_eq!(asked.content.text, "make it blue");
+        assert_eq!(asked.content.attachments, []);
+    }
+}
+
+#[tokio::test]
 async fn a_retry_in_the_branch_of_an_answered_question_still_knows_the_figure() {
     let env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
