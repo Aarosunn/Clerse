@@ -1176,7 +1176,8 @@ fn a_window_that_never_read_a_figure_cannot_write_over_it() {
         ..figure(text, &[])
     };
     let write = |id, item| update(&f.app, id, set_item(item), &mut Seen::new());
-    let kept = made(figure("now", &["before"]));
+    let kept = write(made(figure("before", &[])).id, figure("now", &["before"]));
+    let kept = kept.expect("still as it was made: all who have it have this");
     for item in [figure("stale", &[]), note("stale")] {
         assert_eq!(write(kept.id, item).unwrap_err().code, ErrorCode::Conflict);
     }
@@ -1196,14 +1197,17 @@ fn a_restored_figure_can_be_changed_by_the_window_that_restored_it() {
     let f = Fixture::new();
     let open = ViewState::Open;
     let card = create(&f.app, f.pid, None, None, open, figure("a", &[])).unwrap();
+    let changed = set_item(figure("b", &["a"]));
+    update(&f.app, card.id, changed, &mut Seen::new()).unwrap();
     delete(&f.app, card.id).unwrap();
     let mut seen = Seen::new();
     restore(&f.app, card.id, &mut seen).unwrap();
-    update(&f.app, card.id, set_item(figure("b", &["a"])), &mut seen).unwrap();
+    let changed = set_item(figure("c", &["a", "b"]));
+    update(&f.app, card.id, changed, &mut seen).unwrap();
 }
 
 #[test]
-fn a_card_with_the_id_of_a_purged_one_is_known_only_to_its_maker() {
+fn a_window_that_knew_a_purged_card_cannot_write_over_the_next_one() {
     let f = Fixture::new();
     let (open, mut old) = (ViewState::Open, Seen::new());
     for changes in [0, 2] {
@@ -1225,11 +1229,11 @@ fn a_card_with_the_id_of_a_purged_one_is_known_only_to_its_maker() {
         let mut maker = Seen::new();
         let item = figure("new", &[]);
         let new = super::create(&f.app, f.pid, None, None, open, item, &mut maker).unwrap();
-        assert_eq!(new.id, id, "the id is used again");
+        assert_ne!(new.id, id, "a purged id is not given again");
         let stale = update(&f.app, id, set_item(figure("older", &[])), &mut old);
-        assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
-        update(&f.app, id, set_item(figure("newer", &[])), &mut maker).unwrap();
-        delete(&f.app, id).unwrap();
+        assert_eq!(stale.unwrap_err().code, ErrorCode::NotFound);
+        update(&f.app, new.id, set_item(figure("newer", &[])), &mut maker).unwrap();
+        delete(&f.app, new.id).unwrap();
         f.app.store.purge_deleted(i64::MAX).unwrap();
     }
 }
