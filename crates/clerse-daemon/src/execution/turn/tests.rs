@@ -8,6 +8,7 @@ use crate::drivers::event::{AskId, BackgroundLine, SubagentToolUseLine};
 use crate::drivers::script;
 use crate::execution::start::{own_place, start_own_turn};
 use crate::features::accounts::Cli;
+use crate::features::agent_tools;
 use crate::features::chat::{ChatPatch, update_chat};
 use clerse_protocol::{Allow, Decision, Driver, NodeContent, Role, ShellStatus, ToolStop};
 use clerse_protocol::{Author, ItemState};
@@ -1571,4 +1572,35 @@ fn an_image_does_not_go_again_to_a_cli_that_takes_none() {
         (left_out[0].view_id, left_out[0].name.as_str()),
         (image.id, "shot")
     );
+}
+
+#[tokio::test]
+async fn a_call_of_a_helper_is_no_call_of_the_reply_to_the_user() {
+    let (_dir, _app, mut turn) = new_turn();
+    let calls = Arc::<Calls>::default();
+    calls.begin(turn.node.id, &turn.setup);
+    turn.calls = Some(calls.clone());
+    let input = serde_json::json!({"text": "look at it"});
+    let (name, kind) = (agent_tools::OPEN_ROW.to_owned(), ToolKind::Other);
+    turn.handle(DriverEvent::Agent(AgentLine::ToolUse(Box::new(
+        SubagentToolUseLine {
+            parent_tool_use_id: "toolu_1".into(),
+            tool_use_id: "its".into(),
+            name: name.clone(),
+            kind,
+            input: input.clone(),
+            model: None,
+            agent_id: None,
+            subagent_type: None,
+            task_description: None,
+        },
+    ))));
+    turn.handle(DriverEvent::ToolStart(ToolStart {
+        id: "own".into(),
+        name,
+        kind,
+        input: input.clone(),
+    }));
+    assert_eq!(calls.said("own"), Some((agent_tools::OPEN, input)));
+    assert_eq!(calls.said("its"), None);
 }

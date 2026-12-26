@@ -70,7 +70,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list. `agent_result` stays, for helpers that were started before.
 - Never, whatever a setting says: approvals, permission modes, limits and settings, accounts, delete, wipe.
 - Whatever changes something must be a tool call that the running reply made, not only a line with the right key (`spawned::Calls`). The CLI asks the user about it as about any tool; we never allow it beforehand.
-- A chat opens or branches only in a reply to the user's own words, as a helper starts no helper: else each new chat could open more, and the 10 in a row would not end it. The user is asked each time (never "always allow"). The new chat runs on the account and model of the one that opened it, counts as a message written by that one, and starts in Auto; a branch does not take Bypass along.
+- A chat opens or branches only in a reply to the user's own words, as a helper starts no helper: else each new chat could open more, and the 10 in a row would not end it. What another chat or Clerse wrote does not count, also when it is retried, nor does a call of a helper. The user is asked each time (never "always allow"). The new chat runs on the account and model of the one that opened it, counts as a message written by that one, and starts in Auto; a branch does not take Bypass along.
 - Side questions and helpers see the same list, to keep the prompt cache, and every call of theirs is refused.
 
 ## The inbox (ADR 0041)
