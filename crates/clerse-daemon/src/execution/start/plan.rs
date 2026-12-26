@@ -113,24 +113,28 @@ fn origin(
     last: NodeId,
     session_id: String,
 ) -> Result<Origin, RpcError> {
-    let ends_line = ends_its_line(app, place, last, &session_id)?;
-    let goes_on = Origin::Continue {
-        at: app.store.resume_point(last).map_err(internal)?,
-        after: last,
-        session_id,
+    let at = app.store.resume_point(last).map_err(internal)?;
+    let itself = match drivers::goes_on(driver) {
+        GoesOn::AtItsEnd => ends_its_line(app, place, last, &session_id)?,
+        GoesOn::InACopy => false,
+        GoesOn::Once if at.is_some() && !place.resend => true,
+        GoesOn::Once => return Ok(Origin::New),
     };
-    Ok(match drivers::goes_on(driver) {
-        GoesOn::AtItsEnd if ends_line => goes_on,
-        GoesOn::AtItsEnd | GoesOn::InACopy => goes_on.copied(),
-        GoesOn::Once if goes_on.at().is_some() && !place.resend => goes_on,
-        GoesOn::Once => Origin::New,
+    Ok(match itself {
+        true => Origin::Continue {
+            session_id,
+            at,
+            after: last,
+        },
+        false => Origin::Fork { session_id, at },
     })
 }
 
 fn ends_its_line(app: &App, place: &Place, last: NodeId, session: &str) -> Result<bool, RpcError> {
-    let same_window = place.head == Some(mode::window_head(&app.store, last)?);
-    Ok(!place.resend
-        && same_window
+    let Some(head) = place.head.filter(|_| !place.resend) else {
+        return Ok(false);
+    };
+    Ok(head == mode::window_head(&app.store, last)?
         && (app.store.ends_session(last, session, None)).map_err(internal)?)
 }
 
