@@ -221,14 +221,15 @@ impl ThreadWindow {
         let Shows::Rendered(Rendered { source, .. }) = &s.shows else {
             return;
         };
-        let has_new_text_to_draw = s.editor.read(cx).text() != source;
-        if has_new_text_to_draw {
-            return;
-        }
-        let Some(&at) = Places::read(source).checkboxes().get(nth) else {
+        let Some(at) = Places::read(source).checkboxes().get(nth).copied() else {
             return;
         };
-        let is_ticked = matches!(source.as_bytes()[at], b'x' | b'X');
+        let text = s.editor.read(cx).text();
+        let is_still_there = Places::read(text).checkboxes().contains(&at);
+        if !is_still_there {
+            return;
+        }
+        let is_ticked = matches!(text.as_bytes()[at], b'x' | b'X');
         let mark = if is_ticked { " " } else { "x" };
         s.editor.update(cx, |e, cx| e.replace(at..at + 1, mark, cx));
         cx.notify();
