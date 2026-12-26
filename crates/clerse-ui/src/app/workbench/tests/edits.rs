@@ -228,6 +228,33 @@ fn the_place_that_is_named_follows_the_wheel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_edit_without_lines_beside_a_big_one_is_no_place(cx: &mut TestAppContext) {
+    let (wb, cx) = open(cut(false), cx);
+    let empty_hunk = json!([{"old_start": 9000, "new_start": 9000, "lines": []}]);
+    for hunks in [json!([]), empty_hunk] {
+        let mut bare = edit("b", &json!({"path": "/w/a.rs", "hunks": hunks}), false);
+        bare.input = json!({"file_path": "/w/a.rs"});
+        let last = ToolCall {
+            id: "c".into(),
+            ..cut(false)
+        };
+        for (tools, places) in [
+            (vec![cut(false), bare.clone(), last], 2 * SENT),
+            (vec![cut(false), bare], SENT),
+        ] {
+            change(&wb, cx, |m| m.nodes[1].content.tools = tools);
+            assert_eq!(drawn(&wb, cx).0, places);
+            click(cx, "diff-next");
+            click(cx, "diff-prev");
+            assert_eq!(place_shown(cx), Some(1));
+            click(cx, "diff-prev");
+            assert_eq!(place_shown(cx), Some(places));
+            click(cx, "diff-next");
+        }
+    }
+}
+
+#[gpui::test]
 fn a_small_edit_has_no_way_to_jump(cx: &mut TestAppContext) {
     let file = json!({"path": "/w/a.rs", "hunks": hunks(3)});
     let (wb, cx) = open(edit("a", &file, false), cx);
