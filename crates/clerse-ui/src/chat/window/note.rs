@@ -214,7 +214,7 @@ impl ThreadWindow {
         cx.notify();
     }
 
-    fn tick_note(&mut self, nth: usize, cx: &mut Context<Self>) {
+    pub(crate) fn tick_note(&mut self, nth: usize, cx: &mut Context<Self>) {
         let Some(s) = &self.note else {
             return;
         };

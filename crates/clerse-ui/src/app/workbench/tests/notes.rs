@@ -825,6 +825,35 @@ fn a_double_click_on_a_checkbox_in_a_note_does_not_edit_it(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn clicks_on_a_checkbox_that_come_before_the_next_frame_all_count(cx: &mut TestAppContext) {
+    let text = "- [ ] Quick\n- [ ] more";
+    let (wb, cx) = note_with(text, cx);
+    let note = wb.read_with(cx, |t, _| t.windows[&crate::viewer::view_win(3)].clone());
+    for (clicks, shown) in [(2, text), (3, "- [x] Quick\n- [ ] more")] {
+        note.update(cx, |note, cx| {
+            for _ in 0..clicks {
+                note.tick_note(0, cx);
+            }
+        });
+        draw(cx);
+        assert_eq!(note_shows(&wb, cx), shown, "{clicks} clicks");
+    }
+}
+
+#[gpui::test]
+fn a_click_does_not_tick_what_another_window_moved_before_the_next_frame(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ] Quick\n- [ ] more", cx);
+    let note = wb.read_with(cx, |t, _| t.windows[&crate::viewer::view_win(3)].clone());
+    let theirs = "- [ ] new and long\n- [ ] Quick\n- [ ] more";
+    note.update(cx, |note, cx| {
+        note.follow_note(theirs, cx);
+        note.tick_note(1, cx);
+    });
+    draw(cx);
+    assert_eq!(note_shows(&wb, cx), theirs);
+}
+
+#[gpui::test]
 fn a_checkbox_in_a_chat_message_stays_a_picture(cx: &mut TestAppContext) {
     super::zoom_places::with_fonts(cx);
     let (wb, cx) = open_live(cx);
