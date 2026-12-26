@@ -127,7 +127,10 @@ pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<(
         next_id: 0,
         backlog: VecDeque::new(),
     };
-    let key = std::fs::read_to_string(clerse_protocol::key_path(socket))?;
+    let key = match std::fs::read_to_string(clerse_protocol::key_path(socket)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        key => Some(key?),
+    };
     c.call("daemon.version", json!({"key": key}))?;
     let project = c.call("project.add", json!({"path": project_path}))?;
     let pid = project["id"].clone();
