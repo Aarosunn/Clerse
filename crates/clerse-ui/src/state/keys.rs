@@ -452,6 +452,7 @@ impl Model {
                 }
             }
             "ctrl-n" => self.open_path_field(),
+            "escape" => self.writes_when_loaded = None,
             "[" => self.cycle_chat(-1),
             "]" => self.cycle_chat(1),
             "ctrl-c" => return self.stop_turn(),
