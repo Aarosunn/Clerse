@@ -1,21 +1,24 @@
 use std::f32::consts::TAU;
 
-use crate::build::{Look, reply};
-use crate::lang::split;
+use crate::build::{Look, is_kind, reply};
+use crate::lang::{Block, Stmt, Value, parse, split};
 use crate::motion::{Drawn, Motion};
 use crate::node::{Kind, Measure, Node, P};
 
 const BREATH: f32 = 1.4;
 pub const SEEN: f32 = 0.004;
 
+const MOST_SOURCE: usize = 20_000;
+
 #[derive(Default)]
 pub struct Figure {
-    text: String,
+    blocks: Vec<Block>,
     ended: bool,
     edited: bool,
     width: f32,
     motion: Motion,
     clock: f32,
+    draws: bool,
 }
 
 impl Figure {
@@ -29,14 +32,35 @@ impl Figure {
         }
     }
 
-    pub fn write(&mut self, text: String, ended: bool, edited: bool, m: &dyn Measure) {
-        (self.text, self.ended, self.edited) = (text, ended, edited);
+    pub fn write(&mut self, text: &str, ended: bool, edited: bool, m: &dyn Measure) {
+        self.blocks = split(text, ended);
+        (self.ended, self.edited) = (ended, edited);
+        self.aim(m);
+    }
+
+    pub fn read(&mut self, source: &str, ended: bool, edited: bool, m: &dyn Measure) {
+        self.blocks = match source.len() {
+            ..=MOST_SOURCE => vec![Block::Ui(parse(source, ended))],
+            _ => Vec::new(),
+        };
+        (self.ended, self.edited) = (ended, edited);
         self.aim(m);
     }
 
     pub fn widen(&mut self, width: f32, m: &dyn Measure) {
         self.width = width;
         self.aim(m);
+    }
+
+    pub fn settle(&mut self, width: f32, m: &dyn Measure) {
+        let still = std::mem::replace(&mut self.motion.still, true);
+        self.widen(width, m);
+        self.motion.still = still;
+        self.motion.finish();
+    }
+
+    pub fn draws(&self) -> bool {
+        self.draws
     }
 
     pub fn step(&mut self, seconds: f32) -> bool {
@@ -52,18 +76,43 @@ impl Figure {
         self.motion.size
     }
 
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
     pub fn pulse(&self) -> f32 {
         0.5 - 0.5 * (self.clock / BREATH * TAU).cos()
     }
 
     fn aim(&mut self, m: &dyn Measure) {
-        let blocks = split(&self.text, self.ended);
-        let mut tree = reply(&blocks, self.ended, m, self.width, Look::Drawn);
+        let mut tree = reply(&self.blocks, self.ended, m, self.width, Look::Drawn);
+        self.draws = if self.ended {
+            shows(&tree)
+        } else {
+            self.blocks.iter().any(may_draw)
+        };
         if self.edited {
             at_once(&mut tree);
         }
         self.motion.aim(&tree);
     }
+}
+
+fn shows(n: &Node) -> bool {
+    let frame = n.clip || matches!(n.kind, Kind::Group | Kind::Outline | Kind::Skeleton);
+    let body = |c: &Node| c.key != "title" && shows(c);
+    !n.key.ends_with('!') && (!frame || n.children.iter().any(body))
+}
+
+fn may_draw(b: &Block) -> bool {
+    let Block::Ui(doc) = b else { return true };
+    let kind = |s: &Stmt| match &s.value {
+        Value::Call { name, .. } => Some(is_kind(name)),
+        Value::Null => Some(false),
+        _ => None,
+    };
+    let known = doc.stmts.iter().any(|s| kind(s) == Some(true));
+    known || !doc.stmts.iter().any(|s| s.done && kind(s) == Some(false))
 }
 
 pub fn waits(frame: &[Drawn]) -> bool {

@@ -230,6 +230,10 @@ impl ThreadWindow {
                     let mut md_el = ui::markdown_shared(blocks.clone(), size)
                         .fade(self.fade_of(i))
                         .kept(column.unwrap_or(self.body_width()), *streaming)
+                        .figures(
+                            (self.draws_figures)
+                                .then(|| crate::figures::of_row(&self.figures, row_key)),
+                        )
                         .id(("md", i));
                     if let Some(m) = md {
                         md_el = md_el.span(m.span).on_block_height(m.seen);

@@ -93,6 +93,8 @@ pub fn all_names() -> Vec<&'static str> {
 const DEV: &[&str] = &[
     "canvas-1",
     "canvas-md",
+    "canvas-figures",
+    "canvas-figures-more",
     "canvas-look",
     "canvas-look-full",
     "splash",
@@ -311,6 +313,8 @@ pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
         "canvas-md" => canvas_md(),
+        "canvas-figures" => figures::canvas_figures(),
+        "canvas-figures-more" => figures::canvas_figures_more(),
         "canvas-turns" => canvas_turns(),
         "canvas-look" => canvas_look(),
         "canvas-look-full" => canvas_look_full(),
@@ -423,6 +427,7 @@ mod chats;
 use chats::*;
 mod derived;
 use derived::*;
+pub mod figures;
 pub mod menu;
 mod parts;
 pub(crate) use parts::*;

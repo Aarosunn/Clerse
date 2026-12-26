@@ -290,6 +290,8 @@ pub struct ThreadWindow {
     work: crate::chat::work::Work,
     idle: Rc<std::cell::Cell<clerse_theme::mark::Idle>>,
     now: f64,
+    pub(crate) figures: crate::figures::Shared,
+    pub draws_figures: bool,
 }
 
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
@@ -423,6 +425,8 @@ impl ThreadWindow {
         let scroll = ScrollHandle::new();
         ThreadWindow {
             nodes: vec![],
+            figures: Default::default(),
+            draws_figures: true,
             rows: Default::default(),
             settled: None,
             win: Rc::new(win),

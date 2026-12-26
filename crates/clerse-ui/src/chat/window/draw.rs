@@ -80,6 +80,7 @@ impl ThreadWindow {
             return;
         }
         self.hover.retain(self.rows.ids());
+        self.figures.borrow_mut().retain(self.rows.ids());
         if self.rows.ids().is_empty()
             && let Some(s) = &mut self.settled
         {

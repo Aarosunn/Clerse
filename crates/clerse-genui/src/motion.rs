@@ -472,6 +472,10 @@ impl Motion {
         moving || !self.ghosts.is_empty()
     }
 
+    pub fn finish(&mut self) {
+        self.now = self.now.max(self.busy);
+    }
+
     pub fn frame(&self) -> Vec<Drawn> {
         let mut out: Vec<Drawn> = Vec::with_capacity(self.slots.len() + self.ghosts.len());
         for s in &self.slots {

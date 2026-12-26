@@ -30,8 +30,39 @@ pub enum Look {
     Drawn,
 }
 
+pub const KINDS: [&str; 24] = [
+    "Col",
+    "Column",
+    "Stack",
+    "Row",
+    "Card",
+    "Text",
+    "Markdown",
+    "Stat",
+    "Steps",
+    "Option",
+    "Table",
+    "Bar",
+    "Line",
+    "Plot",
+    "Flow",
+    "Graph",
+    "Logic",
+    "Tree",
+    "Heap",
+    "Array",
+    "LinkedList",
+    "Queue",
+    "HashTable",
+    "Circuit",
+];
+
 fn is_drawn(name: &str) -> bool {
     matches!(name, "Tree" | "Logic" | "Circuit" | "Plot")
+}
+
+pub fn is_kind(name: &str) -> bool {
+    KINDS.contains(&name)
 }
 
 pub struct Cx<'a> {

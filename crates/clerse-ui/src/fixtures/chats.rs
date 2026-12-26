@@ -2,7 +2,7 @@ use super::*;
 use crate::canvas::scene::{After, PlanState, PlanStep, ToolGroup, ToolRow, ToolState};
 use clerse_protocol::{AttachmentId, AttachmentKind, AttachmentRef};
 
-fn chat_of(items: Vec<Item>, scroll_end: bool) -> Scene {
+pub(super) fn chat_of(items: Vec<Item>, scroll_end: bool) -> Scene {
     let mut scene = canvas_1();
     scene.links.clear();
     let w = main_chat(&mut scene);
@@ -22,11 +22,11 @@ pub(super) fn canvas_md() -> Scene {
     chat_of(items, false)
 }
 
-fn said_by_you(text: &str) -> Item {
+pub(super) fn said_by_you(text: &str) -> Item {
     Item::user(markdown::written(text))
 }
 
-fn reply(text: &str) -> Item {
+pub(super) fn reply(text: &str) -> Item {
     Item::Assistant {
         blocks: markdown::parse(text, false).into(),
         attachments: vec![],
