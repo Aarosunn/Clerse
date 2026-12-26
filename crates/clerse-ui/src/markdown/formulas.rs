@@ -20,48 +20,82 @@ pub(super) fn set_apart(text: &str, streaming: bool) -> (Cow<'_, str>, VecDeque<
     if !has_sign || text.contains(MASK) {
         return (text.into(), found);
     }
-    let mut masked = String::with_capacity(text.len() + 1);
+    let mut masked = text.to_owned();
     let mut done = 0;
-    for (from, quotes) in openings(text) {
-        if from < done {
-            continue;
+    let mut block = 0;
+    while let Some(next) = next_in(text, &masked, block, done, streaming) {
+        let len = next.to - next.from;
+        let mask = "# ".chars().chain(repeat_n(MASK, len.saturating_sub(2).max(1)));
+        masked.replace_range(next.from..next.to, &mask.collect::<String>());
+        if ends_in_heading(&masked[next.block..next.from + len.max(3)]) {
+            found.push_back(next.formula);
+        } else {
+            masked.replace_range(next.from.., &text[next.from..]);
         }
-        let Some((to, formula)) = read(text, from, quotes, streaming) else {
-            continue;
-        };
-        found.push_back(formula);
-        masked.push_str(&text[done..from]);
-        masked.push_str("# ");
-        masked.extend(repeat_n(MASK, (to - from).saturating_sub(2).max(1)));
-        done = to;
+        block = next.block;
+        done = next.to;
     }
-    masked.push_str(&text[done..]);
     (masked.into(), found)
 }
 
-fn openings(text: &str) -> Vec<(usize, usize)> {
-    let mut found = vec![];
+fn ends_in_heading(text: &str) -> bool {
+    let mut in_heading = false;
+    let events = Parser::new_ext(text, options()).into_offset_iter();
+    events.into_iter().any(|(ev, range)| {
+        match ev {
+            Event::Start(Tag::Heading { .. }) => in_heading = true,
+            Event::End(TagEnd::Heading(_)) => in_heading = false,
+            _ => {}
+        }
+        in_heading && matches!(ev, Event::Text(_)) && range.end == text.len()
+    })
+}
+
+struct Next {
+    block: usize,
+    from: usize,
+    to: usize,
+    formula: Found,
+}
+
+fn next_in(text: &str, masked: &str, start: usize, done: usize, streaming: bool) -> Option<Next> {
+    let (mut depth, mut block) = (0, start);
     let (mut quotes, mut starts_line) = (0, false);
-    for (ev, range) in Parser::new_ext(text, options()).into_offset_iter() {
+    for (ev, range) in Parser::new_ext(&masked[start..], options()).into_offset_iter() {
+        let at = start + range.start;
         if starts_line && matches!(ev, Event::Text(_)) {
-            let escaped = text[..range.start].ends_with('\\');
-            let from = range.start - usize::from(escaped);
-            if signs_at(&text[from..]).is_some() {
-                found.push((from, quotes));
+            let from = at - usize::from(masked[..at].ends_with('\\'));
+            let read = (from >= done).then(|| read(text, from, quotes, streaming));
+            if let Some((to, formula)) = read.flatten() {
+                return Some(Next {
+                    block,
+                    from,
+                    to,
+                    formula,
+                });
             }
         }
         starts_line = match ev {
             Event::Start(Tag::Paragraph | Tag::Item) | Event::SoftBreak | Event::HardBreak => true,
-            Event::Start(Tag::Heading { .. }) => !text[range.start..].starts_with('#'),
+            Event::Start(Tag::Heading { .. }) => !masked[at..].starts_with('#'),
             _ => false,
         };
         match ev {
-            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
-            Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
+            Event::Start(tag) => {
+                if depth == 0 {
+                    block = at;
+                }
+                depth += 1;
+                quotes += usize::from(matches!(tag, Tag::BlockQuote(_)));
+            }
+            Event::End(tag) => {
+                depth -= 1;
+                quotes -= usize::from(matches!(tag, TagEnd::BlockQuote(_)));
+            }
             _ => {}
         }
     }
-    found
+    None
 }
 
 fn signs_at(text: &str) -> Option<&'static str> {
@@ -89,7 +123,7 @@ fn read(text: &str, from: usize, quotes: usize, streaming: bool) -> Option<(usiz
             source.push_str(&own[..end]);
             let has_code = !source[2..source.len() - 2].trim().is_empty();
             let is_alone = own[end..].trim().is_empty();
-            to += line.len() - own.len() + end;
+            to += line.trim_end_matches(['\n', '\r']).len();
             return (has_code && is_alone).then_some((to, Found::Formula(source)));
         }
         source.push_str(own);

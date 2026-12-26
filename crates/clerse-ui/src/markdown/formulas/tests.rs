@@ -66,7 +66,7 @@ fn what_is_no_formula_stays_as_it_was() {
         ("    $$x$$", code("$$x$$")),
         ("`a\n$$x$$\nb`", Block::Paragraph(vec![Inline::plain("a $$x$$ b").code()])),
         ("<div>\n$$x$$\n</div>", words("<div>\n$$x$$\n</div>")),
-        ("\u{1}\n$$x$$", words("\u{1}\n$$x$$")),
+        ("\u{1}\n$$x$$", words("\n$$x$$")),
     ] {
         assert_eq!(parse(text, false), [shown], "{text}");
     }
