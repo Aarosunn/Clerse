@@ -133,11 +133,12 @@ impl Model {
         id: AgentId,
         record: Option<&clerse_protocol::Agent>,
     ) -> (Vec<NodeId>, Option<AgentId>) {
-        let Some(agent) = record else {
-            return (vec![], Some(id));
-        };
-        let unknown = self.up_from(agent).last().and_then(|a| a.parent_agent_id);
-        (self.replies_above(agent).collect(), unknown)
+        let (mut above, mut unknown) = (vec![], Some(id));
+        for agent in record.into_iter().flat_map(|a| self.up_from(a)) {
+            above.push(agent.parent_node_id);
+            unknown = agent.parent_agent_id;
+        }
+        (above, unknown)
     }
 
     pub fn touches(&self, msg: &EventMsg) -> Option<Vec<NodeId>> {
