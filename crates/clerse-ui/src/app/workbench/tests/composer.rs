@@ -2459,7 +2459,14 @@ fn told_context(
     total_tokens: u64,
     auto_compact_threshold: Option<u64>,
 ) {
-    let usage = clerse_protocol::ContextUsage {
+    told_usage(wb, cx, usage_of(total_tokens, auto_compact_threshold));
+}
+
+fn usage_of(
+    total_tokens: u64,
+    auto_compact_threshold: Option<u64>,
+) -> clerse_protocol::ContextUsage {
+    clerse_protocol::ContextUsage {
         node_id: 2,
         captured_at: 0,
         model: "m".into(),
@@ -2467,8 +2474,35 @@ fn told_context(
         max_tokens: 1_000_000,
         auto_compact_threshold,
         categories: None,
-    };
-    told_usage(wb, cx, usage);
+    }
+}
+
+fn categories_of(total_tokens: u64) -> Vec<clerse_protocol::ContextCategory> {
+    use clerse_protocol::ContextKind::{Buffer, Deferred, Free, Used};
+    [
+        ("system_prompt", "System prompt", 3_500, Used),
+        ("system_tools", "System tools", 8_300, Used),
+        ("skills", "Skills", 2_500, Used),
+        ("messages", "Messages", total_tokens - 14_300, Used),
+        (
+            "system_tools_deferred",
+            "System tools (deferred)",
+            15_800,
+            Deferred,
+        ),
+        ("autocompact_buffer", "Autocompact buffer", 33_000, Buffer),
+        ("free_space", "Free space", 967_000 - total_tokens, Free),
+    ]
+    .map(
+        |(id, name, tokens, kind)| clerse_protocol::ContextCategory {
+            id: Some(id.into()),
+            name: name.into(),
+            tokens,
+            kind,
+            items: vec![],
+        },
+    )
+    .into()
 }
 
 fn told_usage(
@@ -2530,7 +2564,7 @@ fn the_context_window_marks_where_claude_shortens_the_chat(cx: &mut TestAppConte
 
 #[gpui::test]
 fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut TestAppContext) {
-    use clerse_theme::tokens::{TEXT, WARN_AMBER};
+    use clerse_theme::tokens::{CTX_MSG, TEXT, WARN_AMBER};
     super::zoom_places::with_fonts(cx);
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
@@ -2544,17 +2578,27 @@ fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut Test
     for sel in ["composer-context", "ctx-panel"] {
         assert_eq!(drawn(cx, sel, WARN_AMBER), nothing, "{sel}: far");
     }
-    told_context(&wb, cx, 276_000, Some(367_000));
-    for sel in ["composer-context", "ctx-panel"] {
-        assert_eq!(drawn(cx, sel, WARN_AMBER), words, "{sel}: the number");
-    }
-    assert_eq!(drawn(cx, "composer-context", TEXT), bars, "still white");
-    let bar = cx.debug_bounds("ctx-bar").unwrap();
-    let scale = cx.update(|w, _| w.scale_factor());
-    for [x, y, _, h] in drawn_in(cx, "ctx-panel", " sprite ", WARN_AMBER) {
-        let at = point(px(x / scale), px((y + h) / scale));
-        let is_share = at.x > bar.center().x && at.y < bar.top();
-        assert!(is_share, "only \"28% used\" is amber: {at:?} {bar:?}");
+    for categories in [None, Some(categories_of(276_000))] {
+        let has_rows = categories.is_some();
+        let near = clerse_protocol::ContextUsage {
+            categories,
+            ..usage_of(276_000, Some(367_000))
+        };
+        told_usage(&wb, cx, near);
+        for sel in ["composer-context", "ctx-panel"] {
+            assert_eq!(drawn(cx, sel, WARN_AMBER), words, "{sel}: the number");
+        }
+        assert_eq!(drawn(cx, "composer-context", TEXT), bars, "still white");
+        let messages = drawn_in(cx, "ctx-panel", " quad ", CTX_MSG).len();
+        let part_and_row = if has_rows { 2 } else { 0 };
+        assert_eq!(messages, part_and_row, "Messages keeps its colour");
+        let bar = cx.debug_bounds("ctx-bar").unwrap();
+        let scale = cx.update(|w, _| w.scale_factor());
+        for [x, y, _, h] in drawn_in(cx, "ctx-panel", " sprite ", WARN_AMBER) {
+            let at = point(px(x / scale), px((y + h) / scale));
+            let is_share = at.x > bar.center().x && at.y < bar.top();
+            assert!(is_share, "only \"28% used\" is amber: {at:?} {bar:?}");
+        }
     }
 }
 

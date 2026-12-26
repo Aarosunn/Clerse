@@ -416,11 +416,15 @@ fn the_context_meter_and_panel_follow_the_daemons_snapshot() {
 }
 
 fn limit_after(turn_2: impl Fn(&mut Node)) -> (Option<f32>, bool) {
+    limit_from(Some("opus"), turn_2)
+}
+
+fn limit_from(first: Option<&str>, turn_2: impl Fn(&mut Node)) -> (Option<f32>, bool) {
     let mut m = codex_model(chain());
     for n in &mut m.nodes {
         n.account_id = 1;
         match n.role {
-            Role::User => n.content.model = Some("opus".into()),
+            Role::User => n.content.model = first.map(Into::into),
             _ => n.content.model = Some("claude-opus-5-5".into()),
         }
     }
@@ -463,4 +467,27 @@ fn the_limit_of_one_model_is_not_shown_for_the_next() {
     assert_eq!(answers, (None, false), "another model answers");
     let not_yet = limit_after(|n| n.content.model = None);
     assert_eq!(not_yet, (Some(0.367), true), "nothing says it changed");
+}
+
+#[test]
+fn picking_the_model_that_already_runs_keeps_its_limit() {
+    for id in ["opus", "claude-opus-5-5", "claude-opus-5-5[1m]"] {
+        let picked = |answers: Option<&str>| {
+            limit_from(None, |n| {
+                let is = if n.role == Role::User {
+                    Some(id)
+                } else {
+                    answers
+                };
+                n.content.model = is.map(Into::into);
+            })
+        };
+        let kept = (Some(0.367), true);
+        assert_eq!(picked(None), kept, "{id}: the reply has not said its model");
+        assert_eq!(picked(Some("claude-opus-5-5")), kept, "{id}: it has");
+    }
+    let other = limit_from(None, |n| {
+        n.content.model = (n.role == Role::User).then(|| "haiku".into());
+    });
+    assert_eq!(other, (None, false), "another model was picked");
 }
