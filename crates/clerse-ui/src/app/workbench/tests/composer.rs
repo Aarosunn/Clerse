@@ -1937,15 +1937,17 @@ fn a_refused_clear_stays_in_the_box_of_its_chat(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_clear_that_failed_is_not_put_before_words_typed_since(cx: &mut TestAppContext) {
+    use crate::state::Model;
     use clerse_protocol::{ErrorCode, RpcError};
+    type Fail<'a> = (&'a str, &'a dyn Fn(&mut Model));
     let clear = Call::ChatClear { node_id: 2 };
-    let refused = |m: &mut crate::state::Model| {
+    let refused = |m: &mut Model| {
         let busy = RpcError::new(ErrorCode::Busy, "busy");
         m.on_response(&clear, Err(busy));
     };
-    let lost = |m: &mut crate::state::Model| m.on_lost(9, &clear);
-    let never_written = |m: &mut crate::state::Model| m.on_never_written(9, &clear);
-    let fails: [(&str, &dyn Fn(&mut crate::state::Model)); 3] = [
+    let lost = |m: &mut Model| m.on_lost(9, &clear);
+    let never_written = |m: &mut Model| m.on_never_written(9, &clear);
+    let fails: [Fail; 3] = [
         ("refused", &refused),
         ("lost", &lost),
         ("never written", &never_written),
