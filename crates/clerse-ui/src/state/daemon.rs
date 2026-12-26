@@ -53,6 +53,7 @@ impl Model {
             calls.push(Call::UsageLimits {});
             calls.push(Call::UsageCost {
                 days: 30,
+                tz: self.tz.0.iana_name().map(str::to_owned),
                 tz_offset_min: self.tz_offset_min(),
             });
         }

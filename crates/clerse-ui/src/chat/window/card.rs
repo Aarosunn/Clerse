@@ -88,7 +88,7 @@ impl ui::DiffLines for EditRows {
     fn kind(&self, i: usize) -> ui::DiffKind {
         self.rows[i].kind.into()
     }
-    fn number(&self, i: usize) -> (u32, Option<u32>) {
+    fn number(&self, i: usize) -> (Option<u32>, Option<u32>) {
         (self.rows[i].number, self.rows[i].new_number)
     }
 }

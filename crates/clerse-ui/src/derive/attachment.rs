@@ -1,20 +1,26 @@
 use super::*;
 
+fn unnumbered(text: &str, kind: DiffKind) -> impl Iterator<Item = DiffLine> {
+    text.lines().map(move |l| DiffLine {
+        number: None,
+        new_number: None,
+        text: l.to_string(),
+        kind,
+    })
+}
+
 pub(crate) fn unified(old: &str, new: &str) -> Vec<DiffLine> {
-    let rows = |s: &str, kind| {
-        s.lines()
-            .enumerate()
-            .map(|(i, l)| DiffLine {
-                new_number: None,
-                number: i as u32 + 1,
-                text: l.to_string(),
-                kind,
-            })
-            .collect::<Vec<_>>()
-    };
-    let mut v = rows(old, DiffKind::Removed);
-    v.extend(rows(new, DiffKind::Added));
-    v
+    unnumbered(old, DiffKind::Removed)
+        .chain(unnumbered(new, DiffKind::Added))
+        .collect()
+}
+
+fn whole_file(text: &str) -> Vec<DiffLine> {
+    let mut rows: Vec<_> = unnumbered(text, DiffKind::Added).collect();
+    for (row, n) in rows.iter_mut().zip(1..) {
+        row.number = Some(n);
+    }
+    rows
 }
 
 pub(super) fn patch_rows(
@@ -27,7 +33,7 @@ pub(super) fn patch_rows(
         if gap > 0 {
             let s = if gap > 1 { "s" } else { "" };
             rows.push(DiffLine {
-                number: 0,
+                number: None,
                 new_number: None,
                 text: format!("\u{22ef} {gap} unchanged line{s}"),
                 kind: DiffKind::Gap,
@@ -47,7 +53,7 @@ pub(super) fn patch_rows(
             old += u32::from(kind != DiffKind::Added);
             new += u32::from(kind != DiffKind::Removed);
             rows.push(DiffLine {
-                number,
+                number: Some(number),
                 new_number,
                 text,
                 kind,
@@ -65,7 +71,10 @@ fn diff_body(edits: &[&ToolCall]) -> Body {
         if patched(t) == 0 {
             next = None;
             let (old, new) = edit_strings(t);
-            return unified(&old, &new);
+            return match writes_whole_file(t) {
+                true => whole_file(&new),
+                false => unified(&old, &new),
+            };
         }
         let mut rows = vec![];
         for f in &t.files {
@@ -275,13 +284,13 @@ mod tests {
         assert_eq!(
             got,
             [
-                (0, None, Gap, "\u{22ef} 1 unchanged line"),
-                (2, Some(2), Context, "a"),
-                (3, None, Removed, "b"),
-                (3, None, Added, "c"),
-                (4, None, Added, "d"),
-                (0, None, Gap, "\u{22ef} 16 unchanged lines"),
-                (20, None, Removed, "e"),
+                (None, None, Gap, "\u{22ef} 1 unchanged line"),
+                (Some(2), Some(2), Context, "a"),
+                (Some(3), None, Removed, "b"),
+                (Some(3), None, Added, "c"),
+                (Some(4), None, Added, "d"),
+                (None, None, Gap, "\u{22ef} 16 unchanged lines"),
+                (Some(20), None, Removed, "e"),
             ]
         );
         assert_eq!(next, Some(21), "the next edit counts in the new file");
@@ -315,15 +324,58 @@ mod tests {
         assert_eq!(
             text,
             [
-                (1, "a"),
-                (1, "b"),
-                (2, "c"),
-                (0, "\u{22ef} 2 unchanged lines"),
-                (5, "d"),
-                (5, "e"),
+                (Some(1), "a"),
+                (Some(1), "b"),
+                (Some(2), "c"),
+                (None, "\u{22ef} 2 unchanged lines"),
+                (Some(5), "d"),
+                (Some(5), "e"),
             ]
         );
         assert_eq!(hunks, 2);
+    }
+
+    #[test]
+    fn only_lines_whose_place_in_the_file_is_known_have_a_number() {
+        let edit = |input: Value, hunks| ToolCall {
+            name: "Edit".into(),
+            kind: ToolKind::Edit,
+            input,
+            files: vec![clerse_protocol::FilePatch {
+                path: "/w/a.rs".into(),
+                hunks,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let replaced = serde_json::json!({"old_string": "a", "new_string": "b\nc"});
+        let cell = serde_json::json!({"notebook_path": "/w/a.ipynb", "new_source": "b"});
+        let whole = serde_json::json!({"file_path": "/w/a.rs", "content": "a\nb"});
+        let hunk = clerse_protocol::PatchHunk {
+            old_start: 1,
+            new_start: 1,
+            lines: vec!["-a".into(), "+b".into()],
+        };
+        let numbers = |edits: &[&ToolCall]| -> Vec<Option<u32>> {
+            let Body::Unified { rows, .. } = attachment_window(0, edits, None, ZERO).body else {
+                panic!("a diff")
+            };
+            rows.iter().map(|r| r.number).collect()
+        };
+        let known = edit(replaced.clone(), vec![hunk]);
+        let unknown = edit(replaced, vec![]);
+        assert_eq!(numbers(&[&known]), [Some(1), Some(1)]);
+        assert_eq!(numbers(&[&unknown]), [None; 3]);
+        assert_eq!(
+            numbers(&[&known, &unknown]),
+            [Some(1), Some(1), None, None, None]
+        );
+        assert_eq!(numbers(&[&edit(cell, vec![])]), [None]);
+        assert_eq!(
+            numbers(&[&edit(whole, vec![])]),
+            [Some(1), Some(2)],
+            "the text of a whole file starts at its first line"
+        );
     }
 
     #[test]

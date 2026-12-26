@@ -1,4 +1,4 @@
-use super::super::{NewAttachment, Store, now_ms};
+use super::super::{NewAttachment, Store};
 use crate::App;
 use clerse_protocol::{
     Agent, Attachment, CostReport, Event, Node, NodeContent, NodeId, NodeStatus, PermissionMode,
@@ -171,7 +171,7 @@ impl Chat {
     }
 
     fn costs(&self) -> CostReport {
-        self.store().cost_report(30, 0, now_ms()).unwrap()
+        self.store().cost_report(30, &jiff::Zoned::now()).unwrap()
     }
 }
 

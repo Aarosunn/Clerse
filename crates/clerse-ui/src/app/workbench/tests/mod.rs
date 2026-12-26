@@ -145,6 +145,33 @@ fn paste(cx: &mut VisualTestContext, text: &str) {
     cx.simulate_keystrokes("ctrl-v");
 }
 
+fn to_the_ends_of_the_text(
+    cx: &mut VisualTestContext,
+    mut shown: impl FnMut(&mut VisualTestContext) -> String,
+) {
+    for (to, left) in [
+        ("ctrl-home", "Xone\ntwo\nthree"),
+        ("ctrl-end", "one\ntwo\nthreeX"),
+        ("ctrl-shift-home", "Xo\nthree"),
+        ("ctrl-shift-end", "one\ntwX"),
+        ("home", "one\nXtwo\nthree"),
+        ("end", "one\ntwoX\nthree"),
+        ("shift-home", "one\nXo\nthree"),
+        ("shift-end", "one\ntwX\nthree"),
+    ] {
+        cx.simulate_keystrokes("ctrl-a delete");
+        cx.simulate_keystrokes(to);
+        assert_eq!(shown(cx), "", "{to} in an empty text");
+        paste(cx, "one\ntwo\nthree");
+        draw(cx);
+        cx.simulate_keystrokes("up end left");
+        cx.simulate_keystrokes(to);
+        cx.simulate_input("X");
+        draw(cx);
+        assert_eq!(shown(cx), left, "{to}");
+    }
+}
+
 fn click_on(cx: &mut VisualTestContext, sel: &'static str) {
     opened(cx);
     let b = cx

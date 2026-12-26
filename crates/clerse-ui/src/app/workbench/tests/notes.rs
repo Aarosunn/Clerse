@@ -747,3 +747,9 @@ fn the_editor_of_an_emptied_note_begins_where_the_page_does(cx: &mut TestAppCont
     let moved = f32::from(letters(cx, 'W')[0].at.y - page);
     assert!(moved.abs() < 1., "blank room of {moved} is left above");
 }
+
+#[gpui::test]
+fn ctrl_home_and_ctrl_end_go_to_the_ends_of_a_note(cx: &mut TestAppContext) {
+    let (wb, cx) = focused_note(cx);
+    to_the_ends_of_the_text(cx, |cx| note_shows(&wb, cx));
+}

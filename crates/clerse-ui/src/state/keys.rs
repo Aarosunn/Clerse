@@ -89,6 +89,7 @@ impl Model {
             Call::UsageLimits {},
             Call::UsageCost {
                 days: 30,
+                tz: self.tz.0.iana_name().map(str::to_owned),
                 tz_offset_min: self.tz_offset_min(),
             },
         ]
@@ -452,6 +453,7 @@ impl Model {
                 }
             }
             "ctrl-n" => self.open_path_field(),
+            "escape" => self.writes_when_loaded = None,
             "[" => self.cycle_chat(-1),
             "]" => self.cycle_chat(1),
             "ctrl-c" => return self.stop_turn(),
