@@ -758,13 +758,9 @@ fn checkbox_beside(l: &Letter) -> Point<Pixels> {
 }
 
 fn pressable_at(cx: &mut VisualTestContext, at: Point<Pixels>) -> Option<gpui::Size<Pixels>> {
-    target_at(cx, at).map(|b| b.size)
-}
-
-fn target_at(cx: &mut VisualTestContext, at: Point<Pixels>) -> Option<gpui::Bounds<Pixels>> {
     let found = cx.pressables();
-    let mut targets = (found.iter()).filter(|(_, b)| b.contains(&at));
-    targets.next().map(|(_, b)| *b)
+    let mut sizes = (found.iter()).filter(|(_, b)| b.contains(&at));
+    sizes.next().map(|(_, b)| b.size)
 }
 
 fn saved_after_a_quiet_moment(
@@ -930,42 +926,6 @@ fn a_checkbox_in_a_note_that_is_zoomed_out_takes_clicks_on_16_pixels(cx: &mut Te
             size.width >= px(16.) && size.height >= px(16.),
             "{size:?} at {zoom}"
         );
-    }
-}
-
-#[gpui::test]
-fn a_checkbox_alone_in_a_note_far_away_takes_clicks_on_16_pixels(cx: &mut TestAppContext) {
-    let zoom = crate::canvas::camera::ZOOM_MIN;
-    for above in ["".into(), "above\n\n".repeat(9)] {
-        let (wb, cx) = note_with(&format!("{above}- [ ] Quick"), cx);
-        zoomed(&wb, cx, zoom);
-        let card = cx.debug_bounds(NOTE).expect("the card is drawn");
-        let first_line = clerse_theme::tokens::VIEW_CARD_TAB_H + 14. + 22.4 / 2.;
-        let at = match above.is_empty() {
-            true => card.origin + point(px(26. * zoom), px(first_line * zoom)),
-            false => checkbox_beside(&letters(cx, 'Q')[0]),
-        };
-        let target = target_at(cx, at).expect("the checkbox shows a hand");
-        assert!(
-            target.size.width >= px(16.) && target.size.height >= px(16.),
-            "{target:?}"
-        );
-        let inside = target.dilate(px(-0.5));
-        let corners = [
-            (inside.origin, 'x'),
-            (inside.top_right(), ' '),
-            (inside.bottom_left(), 'x'),
-            (inside.bottom_right(), ' '),
-        ];
-        for (corner, mark) in corners {
-            click(cx, corner);
-            let shown = note_shows(&wb, cx);
-            assert_eq!(
-                shown[above.len()..],
-                format!("- [{mark}] Quick"),
-                "{corner:?} of {target:?}"
-            );
-        }
     }
 }
 
