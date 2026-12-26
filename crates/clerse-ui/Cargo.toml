@@ -25,6 +25,7 @@ replay = ["dep:clerse-tape"]
 perf-counters = []
 
 [dependencies]
+clerse-math.workspace = true
 clerse-protocol.workspace = true
 clerse-theme.workspace = true
 clerse-tape = { workspace = true, optional = true }

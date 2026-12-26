@@ -157,12 +157,19 @@ impl ThreadWindow {
                 let bsize = size * TYPE_BUBBLE / TYPE_BODY;
                 let pill = self.attempts_beside(i, attempts);
                 let bubble = self.msg_editor(i, size).unwrap_or_else(|| {
-                    let md = ui::markdown_shared(blocks.clone(), bsize)
-                        .color(if *unsent { UNSENT_TEXT } else { TEXT })
-                        .line(BUBBLE_LINE)
-                        .id(("md", i));
+                    let ink = if *unsent { UNSENT_TEXT } else { TEXT };
+                    let formulas = ui::words_with_formulas(("formulas", i), blocks, bsize, ink);
+                    let md = formulas.map_or_else(
+                        || {
+                            (ui::markdown_shared(blocks.clone(), bsize).color(ink))
+                                .line(BUBBLE_LINE)
+                                .id(("md", i))
+                                .into_any_element()
+                        },
+                        IntoElement::into_any_element,
+                    );
                     let said = match files.is_empty() {
-                        true => md.into_any_element(),
+                        true => md,
                         false => {
                             let pictures = self.pictures.as_ref();
                             let files = crate::chat::pictures::sent_files(files, pictures, drawn);

@@ -425,6 +425,7 @@ pub const QUEUE_EDIT_TIP: &str = "Edit (\u{2191} in an empty box)";
 pub const QUEUE_REMOVE_TIP: &str = "Remove";
 
 fn paragraphs(text: &str) -> Vec<SharedString> {
+    let text = clerse_math::doc::as_typed(text);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let paragraphs = lines.split(|l| l.is_empty()).filter(|p| !p.is_empty());
     paragraphs.map(|p| p.join(" ").into()).collect()
@@ -988,6 +989,12 @@ impl RenderOnce for Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queued_formula_shows_as_it_was_typed() {
+        let rows = paragraphs("so \\(x^2\\)\nis\n\nnext $5");
+        assert_eq!(rows, ["so x^2 is", "next $5"]);
+    }
 
     #[test]
     fn stop_names_what_else_it_ends() {
