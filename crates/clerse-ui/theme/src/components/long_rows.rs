@@ -424,7 +424,8 @@ impl<S: RowSource> Element for LongRows<S> {
                 wrong |= kept.real.insert((i, width.to_bits()), height) != Some(height);
             }
         }
-        if wrong {
+        drop(kept);
+        if wrong || self.stops.as_ref().is_some_and(Stops::wrongly_named) {
             let view = window.current_view();
             cx.defer(move |cx| cx.notify(view));
         }

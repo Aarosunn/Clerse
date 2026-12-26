@@ -19,6 +19,7 @@ pub struct Stops {
     scroll: ScrollHandle,
     drawn: Rc<RefCell<Option<Drawn>>>,
     last_jump: Rc<Cell<Option<usize>>>,
+    named: Rc<Cell<usize>>,
 }
 
 impl Stops {
@@ -27,6 +28,7 @@ impl Stops {
             scroll: scroll.clone(),
             drawn: Rc::default(),
             last_jump: Rc::default(),
+            named: Rc::default(),
         }
     }
 
@@ -36,6 +38,17 @@ impl Stops {
     }
 
     pub fn now(&self) -> usize {
+        let now = self.find();
+        self.named.set(now);
+        now
+    }
+
+    pub(super) fn wrongly_named(&self) -> bool {
+        let now = self.find();
+        self.named.replace(now) != now
+    }
+
+    fn find(&self) -> usize {
         let at = -self.scroll.offset().y;
         self.places(|rows, first| {
             if let Some(stop) = self.last_jump.get()
@@ -66,7 +79,7 @@ impl Stops {
     }
 
     fn go(&self, to: impl Fn(usize, usize) -> usize) {
-        let now = self.now();
+        let now = self.find();
         let place = self.places(|rows, first| {
             let count = rows.count();
             (count > 0).then(|| {
