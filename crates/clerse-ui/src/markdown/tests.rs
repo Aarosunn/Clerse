@@ -563,6 +563,32 @@ fn a_message_of_yours_stands_as_written() {
     assert_eq!(written(" \n"), vec![]);
 }
 
+#[test]
+fn a_text_that_would_show_nothing_stands_as_written() {
+    let shows_nothing = [
+        "![](https://a.b/1.png)\n![](https://a.b/2.png)",
+        "![](https://a.b/1.png) ![](https://a.b/2.png)",
+        "#",
+        "# ![](https://a.b/1.png)",
+        "- ![](https://a.b/1.png)\n-",
+        "> [a]: https://a.b",
+        "&nbsp;",
+    ];
+    for source in shows_nothing {
+        assert_eq!(parse(source, false), vec![p(vec![t(source)])]);
+        let places = Places::read(source);
+        for at in 0..source.len() {
+            let place = Place { text: 0, at };
+            assert_eq!(places.byte(place), at, "{source:?}");
+            assert_eq!(places.place(at), Some(place), "{source:?}");
+        }
+    }
+    for source in ["---", "```\n```", "- [ ] ![](a.png)", "|a|\n|-|", "- a\n-"] {
+        assert_ne!(parse(source, false), vec![p(vec![t(source)])]);
+    }
+    assert_eq!(parse(" \n\u{a0}\n", false), vec![]);
+}
+
 fn shown_texts(source: &str) -> Vec<String> {
     let blocks = parse(source, false);
     texts(&blocks).iter().map(|runs| runs.concat()).collect()

@@ -93,6 +93,7 @@ icons! {
     ChatBubble => "chat-bubble",
     History => "history",
     ViewsPanel => "views-panel",
+    Eye => "eye",
     EyeOff => "eye-off",
 
     Link => "link",
