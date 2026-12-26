@@ -513,6 +513,45 @@ fn of_two_equal_calls_the_later_one_is_the_one_that_was_never_sent() {
     }
 }
 
+fn refuse(m: &mut Model, call: &Call) {
+    let no = RpcError::new(ErrorCode::Internal, "the disk is full");
+    m.on_response(call, Err(no));
+}
+
+fn goes_out_again_after_an_equal_one() -> (Model, Call) {
+    let mut m = with_note();
+    lists(&mut m, cards(&[5, 6], &[]));
+    viewer::apply_note_edits(&mut m, vec![(5, "mine".into()), (6, "mine".into())]);
+    let theirs = |m: &mut Model, id| {
+        let view = card(id, ViewKind::Note, "theirs", "theirs");
+        m.apply(Event::ViewUpdated { view });
+        std::mem::take(&mut m.view_calls)
+    };
+    let first = theirs(&mut m, 5);
+    refuse(&mut m, &first[0]);
+    assert_eq!(theirs(&mut m, 6), first);
+    assert_eq!(lists(&mut m, cards(&[5, 6], &[7])), first, "again");
+    (m, first[0].clone())
+}
+
+#[test]
+fn a_refusal_belongs_to_the_equal_call_that_went_out_first() {
+    let (mut m, call) = goes_out_again_after_an_equal_one();
+    refuse(&mut m, &call);
+    m.on_lost(3, &call);
+    let twice = [(Some(2), Some(1)); 2];
+    assert_eq!(in_both(m, cards(&[5, 6], &[7])), [twice; 2], "7 is older");
+}
+
+#[test]
+fn a_note_that_goes_out_again_and_is_not_written_leaves_the_equal_one_on_its_way() {
+    let (mut m, call) = goes_out_again_after_an_equal_one();
+    m.on_unwritten(&call, None);
+    m.on_lost(2, &call);
+    let once = [(Some(2), Some(1))];
+    assert_eq!(in_both(m, cards(&[5, 6], &[7])), [once; 2], "7 is its note");
+}
+
 #[test]
 fn a_note_made_in_another_workspace_does_not_hide_the_promised_note() {
     let mut m = with_note();
@@ -559,10 +598,7 @@ fn a_note_is_not_the_promised_one_when_that_was_never_sent_or_was_refused() {
         |m, call| {
             m.on_unwritten(call, None);
         },
-        |m, call| {
-            let no = RpcError::new(ErrorCode::Internal, "the disk is full");
-            m.on_response(call, Err(no));
-        },
+        refuse,
     ];
     for fail in fails {
         let mut m = with_note();
