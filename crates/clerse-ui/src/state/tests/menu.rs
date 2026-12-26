@@ -74,16 +74,87 @@ fn the_menu_sees_every_project_and_the_pending_requests() {
 }
 
 #[test]
-fn the_hub_reads_every_projects_messages_without_a_copy() {
-    const LONG: usize = 1 << 20;
+fn the_hubs_view_copies_nothing_of_the_model() {
     let mut m = menu_model();
-    for messages in [&mut m.nodes, m.menu_nodes.get_mut(&2).unwrap()] {
-        messages[0].content.text = "x".repeat(LONG);
+    let written = json!({"file_path": "/w/a", "content": "x".repeat(500 * 1024)});
+    m.apply(Event::ControlRequest(permission("r1", "Write", written)));
+    m.apply(Event::ProjectActivity {
+        project_id: 2,
+        running_since: Some(1),
+    });
+    let on_timeout = Call::SettingsGet {
+        scope: "global".into(),
+        key: "permission_on_timeout".into(),
+    };
+    let cost = Call::UsageCost {
+        days: 30,
+        tz: None,
+        tz_offset_min: 0,
+    };
+    let report = clerse_protocol::CostReport {
+        days: vec![clerse_protocol::CostDay {
+            day: "2026-12-08".into(),
+            usd: 42.5,
+        }],
+        ..Default::default()
+    };
+    let agent = json!({"id": 5, "project_id": 2, "chat_id": 10, "parent_node_id": 10,
+        "tool_call_id": "t5", "description": "d", "status": "running", "asks_folder": true,
+        "started_at": 1});
+    let shell = json!({"id": 1, "project_id": 1, "chat_id": 1, "parent_node_id": 1,
+        "tool_call_id": "t1", "command": "ls", "status": "running", "started_at": 1});
+    for (call, answer) in [
+        (
+            Call::CollectionList {},
+            json!([{"id": 1, "name": "Inbox", "position": 0}]),
+        ),
+        (
+            Call::AccountList {},
+            json!([crate::fixtures::account(1, "Claude Code")]),
+        ),
+        (
+            Call::AllowRuleList {},
+            json!([{"id": 4, "project_id": 1, "tool": "Bash", "created_at": 1}]),
+        ),
+        (
+            Call::FolderList {},
+            json!([{"project_id": 1, "answer": "yes"}]),
+        ),
+        (
+            Call::UsageLimits {},
+            json!([{"account_id": 1, "windows": [], "received_at": 1}]),
+        ),
+        (Call::AgentWaiting {}, json!([agent])),
+        (Call::ShellRunning {}, json!([shell])),
+        (on_timeout, json!("stop")),
+        (cost, json!(report)),
+    ] {
+        m.on_response(&call, Ok(answer));
     }
+    m.home = Some("/home/me".into());
+    m.daemon_paths = ("/run/clerse.sock".into(), "/data".into());
+    m.unreachable = Some(NoDaemon::Down("newer data".into()));
     let (live, held) = crate::app::allocs::held(|| m.menu_live(0));
-    assert_eq!(live.nodes[&1][0].content.text.len(), LONG);
-    assert_eq!(live.nodes[&2][0].content.text.len(), LONG);
-    assert!(held < LONG as isize, "the Hub's view holds {held} bytes");
+    let filled = [
+        ("projects", live.projects.len()),
+        ("collections", live.collections.len()),
+        ("pending", live.pending.len()),
+        ("folder_waits", live.folder_waits.len()),
+        ("activity", live.activity.len()),
+        ("allow_rules", live.allow_rules.len()),
+        ("folders", live.folders.len()),
+        ("accounts", live.accounts.len()),
+        ("usage", live.usage.len()),
+        ("agents", live.agents.len()),
+        ("shells", live.shells.len()),
+        ("cost_report", usize::from(live.cost_report.is_some())),
+        ("on_timeout", usize::from(live.on_timeout.is_some())),
+        ("unreachable", usize::from(live.unreachable.is_some())),
+    ];
+    for (list, len) in filled {
+        assert_ne!(len, 0, "{list} has something that could be copied");
+    }
+    assert_eq!(held, 0, "bytes of copies the Hub's view holds: borrow them");
 }
 
 #[test]
