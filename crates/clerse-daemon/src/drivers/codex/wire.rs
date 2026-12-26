@@ -1036,6 +1036,7 @@ pub(crate) struct TurnStart {
     pub input: Vec<Input>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub context: Option<Value>,
 }
 
 impl TurnStart {
@@ -1046,6 +1047,9 @@ impl TurnStart {
         }
         if let Some(effort) = &self.effort {
             params["effort"] = json!(effort);
+        }
+        if let Some(context) = &self.context {
+            params["additionalContext"] = context.clone();
         }
         params
     }

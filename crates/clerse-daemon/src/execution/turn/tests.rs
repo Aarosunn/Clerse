@@ -70,6 +70,7 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
             },
             chat_key: String::new(),
             agent_tools: false,
+            figures: false,
             own_settings: true,
         },
         mode: Default::default(),

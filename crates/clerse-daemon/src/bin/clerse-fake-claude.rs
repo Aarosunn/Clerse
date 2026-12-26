@@ -161,7 +161,7 @@ fn main() {
         }
     };
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    log(&format!("argv {}", argv.join(" ")));
+    log(&format!("argv {}", argv.join(" ").replace('\n', "\\n")));
     log(&format!("pid {}", std::process::id()));
     log(&format!(
         "task_list {}",

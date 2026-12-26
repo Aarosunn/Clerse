@@ -120,12 +120,10 @@ impl ThreadWindow {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child((div().w_full().p(u(PAD))).child(super::on_card(
-                &self.figures,
-                source,
-                TYPE_BODY,
-                code,
-            )))
+            .child(div().w_full().p(u(PAD)).child(match self.draws_figures {
+                true => super::on_card(&self.figures, source, TYPE_BODY, code),
+                false => code,
+            }))
             .into_any_element()
     }
 }

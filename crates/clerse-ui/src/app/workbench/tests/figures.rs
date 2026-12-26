@@ -145,3 +145,23 @@ fn a_figure_that_still_forms_stays_in_the_chat(cx: &mut TestAppContext) {
     let said = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert_eq!(said, "once this drawing is finished");
 }
+
+#[gpui::test]
+fn switched_off_a_figure_is_its_text(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    let (scope, key) = (String::from("global"), String::from("figures"));
+    let asked = wb.update(cx, |t, _| t.live_mut().unwrap().model.on_connected());
+    let get = Call::SettingsGet { scope, key };
+    assert!(asked.contains(&get), "{asked:?}");
+    let turn = |cx: &mut VisualTestContext, on: bool| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.on_response(&get, Ok(json!(on)));
+            l.dirty = true;
+        });
+        draw(cx);
+        cx.debug_bounds(HERE).is_some()
+    };
+    assert!(!turn(cx, false));
+    assert!(turn(cx, true));
+}

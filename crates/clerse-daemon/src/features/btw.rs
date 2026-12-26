@@ -12,7 +12,7 @@ use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::{new_attachment, text_block};
-use crate::features::{accounts, agent_tools, folder, mode, usage};
+use crate::features::{accounts, agent_tools, figures, folder, mode, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
     AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
@@ -119,6 +119,7 @@ pub(crate) fn ask(
     let forked = fork.resume_node.unwrap_or(node_id);
     let task_list = task_list_id(app, forked, epoch, fork.account)?;
     let agent_tools = agent_tools::offered(app)?;
+    let figures = figures::wanted(app)?;
 
     let cancel = Arc::new(Notify::new());
     let mut running = app
@@ -161,6 +162,7 @@ pub(crate) fn ask(
         chat_key: task_list,
         // Another list of tools than its chat's loses the prompt cache (ADR 0007).
         agent_tools,
+        figures,
         own_settings,
     };
     let run = Run {
@@ -961,6 +963,7 @@ mod tests {
             purpose: Purpose::Aside,
             chat_key: String::new(),
             agent_tools: false,
+            figures: false,
             own_settings: true,
         };
         Run {
@@ -1110,6 +1113,7 @@ read -r more
             purpose: Purpose::Aside,
             chat_key: String::new(),
             agent_tools: false,
+            figures: false,
             own_settings: false,
         };
         let attempt = Attempt {

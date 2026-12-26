@@ -141,6 +141,7 @@ impl Model {
             allow_rules: self.allow_rules.clone(),
             folders: self.folders.clone(),
             questions_wait: self.questions_wait,
+            figures: self.figures,
             on_timeout: self.on_timeout.clone(),
             accounts: self.accounts.clone(),
             usage: self.usage.clone(),

@@ -1373,9 +1373,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             }
             let typed = match (scope.as_str(), key.as_str()) {
                 ("global", permissions::TIMEOUT_KEY) => Some(("a number", value.is_number())),
-                ("global", permissions::QUESTIONS_WAIT_KEY | "context_by_resume") => {
-                    Some(("true, false", value.is_boolean()))
-                }
+                (
+                    "global",
+                    permissions::QUESTIONS_WAIT_KEY
+                    | "context_by_resume"
+                    | crate::features::figures::SETTING,
+                ) => Some(("true, false", value.is_boolean())),
                 ("global", "claude_bin") => Some(("a string", value.is_string())),
                 _ => None,
             };

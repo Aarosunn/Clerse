@@ -65,6 +65,7 @@ pub enum Click {
     Key(KeyBtn),
     Timeout(u64),
     QuestionsWait(bool),
+    Figures(bool),
     When(bool),
     WhenPick(usize),
     RemoveRule(i64),
@@ -216,6 +217,10 @@ pub fn click(st: &mut MenuState, live: &Live, c: Click) -> Option<Action> {
             st.sheet.zone = SheetZone::Page;
             st.row = ROW_TIMEOUT;
             Some(timeout_set(v.clamp(*SLIDER.start(), *SLIDER.end())))
+        }
+        Click::Figures(draws) => {
+            let on_replies = st.layer == Layer::Settings && st.sheet.section == Section::Replies;
+            on_replies.then(|| set_figures(draws))
         }
         Click::QuestionsWait(waits) => on_permissions(st).then(|| set_questions_wait(waits)),
         Click::When(open) => {

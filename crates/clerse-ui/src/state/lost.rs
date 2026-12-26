@@ -592,7 +592,7 @@ impl Model {
             Call::FolderAnswer { .. } => Some(Call::FolderList {}),
             Call::ProjectAdd { .. } => Some(Call::ProjectList {}),
             Call::SettingsSet { scope, key, .. }
-                if [ON_TIMEOUT, QUESTIONS_WAIT].contains(&&**key) =>
+                if [ON_TIMEOUT, QUESTIONS_WAIT, FIGURES].contains(&&**key) =>
             {
                 Some(Call::SettingsGet {
                     scope: scope.clone(),
@@ -684,6 +684,7 @@ impl Model {
             Call::SettingsSet { key, value, .. } if key == QUESTIONS_WAIT => {
                 json!(self.questions_wait) == *value
             }
+            Call::SettingsSet { key, value, .. } if key == FIGURES => json!(self.figures) == *value,
             Call::SettingsSet { value, .. } => json!(self.on_timeout) == *value,
             _ => false,
         }

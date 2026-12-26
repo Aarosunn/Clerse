@@ -535,6 +535,7 @@ impl Workbench {
             Source::Live(l) => l.turn_times(),
             Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
+        let draws_figures = (self.live_ref()).is_none_or(|l| l.model.figures.unwrap_or(true));
         let figures_out =
             Rc::new((self.live_ref()).map_or_default(|l| crate::figures::out(&l.model)));
         for v in window_views(&self.scene, &self.hidden) {
@@ -732,6 +733,7 @@ impl Workbench {
                 t.lines_left = std::time::Duration::from_secs_f64(lines_left);
                 let mut changed = t.apply(v, selected, cursor);
                 changed |= t.figures.borrow_mut().set_out(&figures_out);
+                changed |= std::mem::replace(&mut t.draws_figures, draws_figures) != draws_figures;
                 let muted = selected && self.scene.views_lit;
                 if t.muted != muted {
                     t.muted = muted;

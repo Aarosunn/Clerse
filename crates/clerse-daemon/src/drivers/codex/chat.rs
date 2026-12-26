@@ -16,9 +16,10 @@ use crate::drivers::{Gone, NotSent, Prompt, Purpose, Session, Setup, Stop, Users
 use crate::features::accounts::{self, Cli};
 use crate::features::agent_tools::Given;
 use crate::features::attachments::text_block;
+use crate::features::figures::HOW_TO_DRAW;
 use crate::features::spawned::Calls;
 use clerse_protocol::{AttachmentKind, EndReason, PermissionMode};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::pin::pin;
 use std::sync::Arc;
@@ -115,6 +116,7 @@ pub(crate) struct CodexSession {
     /// Codex said that the turn runs. Before that it refuses a Stop, although its reply to the
     /// message has named the turn already (ADR 0029).
     begun: bool,
+    context: Option<Value>,
     stop_wanted: bool,
     stopping: bool,
     deaf: bool,
@@ -163,7 +165,10 @@ impl CodexSession {
 
     fn replied(&mut self, reply: Result<Option<String>, Error>) {
         match reply {
-            Ok(Some(turn_id)) => self.started(turn_id),
+            Ok(Some(turn_id)) => {
+                self.context = None;
+                self.started(turn_id);
+            }
             Ok(None) => {}
             Err(_) if self.phase != Phase::Starting => {}
             Err(Error::Closed(_)) => {}
@@ -386,6 +391,7 @@ impl Session for CodexSession {
             input: input(prompt, &self.images),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
+            context: self.context.clone(),
         };
         self.work.spawn(async move {
             Done::Started {
@@ -513,6 +519,7 @@ impl Session for CodexSession {
             && was.cwd == wanted.cwd
             && was.purpose == wanted.purpose
             && was.agent_tools == wanted.agent_tools
+            && was.figures == wanted.figures
             && !default_again(&was.model, &wanted.model)
             && !default_again(&was.effort, &wanted.effort)
     }
@@ -527,6 +534,14 @@ impl Session for CodexSession {
 
     fn agent_calls(&self) -> Option<&Arc<Calls>> {
         self.agent_tools.as_ref()?.calls.as_ref()
+    }
+}
+
+fn context(setup: &Setup) -> Value {
+    let how = json!({ "kind": "application", "value": HOW_TO_DRAW });
+    match setup.figures {
+        true => json!({ "clerse_figures": how }),
+        false => json!({}),
     }
 }
 

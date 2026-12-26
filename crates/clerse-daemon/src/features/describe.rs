@@ -95,6 +95,7 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
         purpose: Purpose::Describe,
         chat_key: String::new(),
         agent_tools: false,
+        figures: false,
         own_settings,
     };
     let origin = Origin::from(fork.resume, fork.resume_at);

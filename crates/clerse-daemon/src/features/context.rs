@@ -7,7 +7,7 @@ use crate::drivers::event::ContextNow;
 use crate::drivers::{self, Origin, Purpose, Question, Setup};
 use crate::errors::{internal, not_found};
 use crate::features::usage::{IDLE_LIMIT, START_LIMIT};
-use crate::features::{accounts, btw, folder};
+use crate::features::{accounts, btw, figures, folder};
 use clerse_protocol::{
     ContextCategory, ContextItem, ContextKind, ContextUsage, Driver, Event, Node, NodeId,
     NodeStatus, ProjectId, Role, RpcError,
@@ -278,6 +278,7 @@ fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcEr
         purpose: Purpose::Question,
         chat_key: String::new(),
         agent_tools: false,
+        figures: figures::wanted(app)?,
         own_settings,
     };
     Ok(Some((setup, Origin::from(fork.resume, fork.resume_at))))

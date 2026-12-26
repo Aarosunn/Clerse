@@ -124,6 +124,9 @@ pub(super) fn load(name: &str) -> Option<MenuScene> {
             live::open_settings(&mut st, Some(crate::hub::model::Section::Usage));
             live::click(&mut st, &l, Click::AccountName(2));
         }
+        "hub-settings-replies" => {
+            live::open_settings(&mut st, Some(crate::hub::model::Section::Replies));
+        }
         "hub-settings-cost" | "hub-settings-cost-empty" | "hub-settings-cost-tokens" => {
             live::click(&mut st, &l, Click::Settings);
             keys(&mut st, &["j", "j", "j"]);

@@ -97,7 +97,10 @@ async fn start(connection: &Connection, open: Open) -> Session {
 }
 
 async fn say(connection: &Connection, session: &Session) {
-    connection.prompt(session.session_id(), "hi").await.unwrap();
+    connection
+        .prompt(session.session_id(), "hi", None)
+        .await
+        .unwrap();
 }
 
 async fn next(session: &mut Session) -> Event {
@@ -236,7 +239,7 @@ async fn a_process_that_dies_says_why() {
         panic!("{end:?}");
     };
     assert!(exit.stderr_tail.contains("told to exit"), "{exit:?}");
-    let sent = connection.prompt(ONE, "hi").await;
+    let sent = connection.prompt(ONE, "hi", None).await;
     assert!(matches!(sent, Err(Error::Closed(_))), "{sent:?}");
 }
 

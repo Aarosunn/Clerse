@@ -1,4 +1,4 @@
-use crate::harness::{Client, Env, last_stdin};
+use crate::harness::{Client, Env, init_line, last_stdin, result_line, setting, spawns};
 use clerse_protocol::{Event, NodeStatus};
 use serde_json::{Value, json};
 
@@ -174,4 +174,25 @@ async fn a_figure_cannot_end_its_own_block() {
     let sent = last_stdin(&env);
     let block = format!("{text}\\n</attachment-2>");
     assert!(sent.contains(&block), "{sent}");
+}
+
+const HOW: &str = "--append-system-prompt # Figures in a reply";
+
+#[tokio::test]
+async fn a_chat_is_told_how_to_draw_until_figures_are_switched_off() {
+    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let ask = json!({"node_id": first, "prompt": "why?"});
+    let asked = c.call("aside.ask", ask).await;
+    c.aside_done(asked["id"].as_i64().unwrap()).await;
+    for n in [0, 1] {
+        assert!(env.argv(n).contains(HOW), "{}", env.argv(n));
+    }
+    let before = spawns(&env);
+    setting(&mut c, "figures", json!(false)).await;
+    let other = c.new_chat(pid).await;
+    c.turn(other, "two").await;
+    assert!(!env.argv(before).contains(HOW), "{}", env.argv(before));
 }

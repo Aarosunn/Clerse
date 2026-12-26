@@ -3,6 +3,7 @@ use crate::drivers::process::scrub_inherited_env;
 use crate::execution::start::setting_str;
 use crate::features::accounts::Cli;
 use crate::features::agent_tools::{self, Given, SERVER};
+use crate::features::figures::HOW_TO_DRAW;
 use clerse_protocol::{PermissionMode, RpcError};
 use serde_json::json;
 use std::ffi::OsStr;
@@ -193,6 +194,10 @@ pub(crate) fn give_agent_tools(cmd: &mut Command, given: &Given) {
     server["alwaysLoad"] = true.into();
     let config = json!({"mcpServers": {SERVER: server}});
     cmd.args(["--mcp-config", &config.to_string()]);
+}
+
+pub(crate) fn tell_of_figures(cmd: &mut Command) {
+    cmd.args(["--append-system-prompt", HOW_TO_DRAW]);
 }
 
 /// Always a fork: two branches would write into one transcript (ADR 0001). `resume_at` cuts the

@@ -254,6 +254,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         purpose: Purpose::Chat { mode: AGENT_MODE },
         chat_key: task_list_of(task.id, task.created_at, 0),
         agent_tools: false,
+        figures: false,
         own_settings: own_settings == Some(true),
     };
     let turn = Turn {

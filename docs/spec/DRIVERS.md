@@ -24,6 +24,7 @@ Research and proposal of 2026-12-21: what must change so that a chat can run on 
 | 4.5 | `/compact` | Claude: sent as text. Codex: its own call. Antigravity: not available |
 | 4.6 | Slash commands, skills | Claude's own list. Codex: only Clerse's commands and `/compact`; its skills are not listed |
 | 4.6 | Instruction files | No notice when a folder has only `CLAUDE.md` and the chat runs on Codex |
+| 4.6 | Clerse's own instructions | One: how to draw a figure (`features/figures.md`), while `global/figures` is not `false`. Claude `--append-system-prompt`, Codex `additionalContext` of the first turn, Antigravity a second text block beside the first message. Codex and Antigravity: not tried with the real CLI (T15) |
 | 4.6 | Attachments | Text and images on both |
 | 4.7 | Side question | Both, without approvals, on the account of the newest message; on Codex read-only and without MCP servers |
 | 4.7 | Agents, `spawn_agent` | Both (ADR 0026, 0031) |
@@ -336,6 +337,8 @@ Use the **MCP server for all three**: one piece of code, and no experimental fea
 ## 6. Open tests
 
 Run on 2026-12-21: T1, T3, T4, T5, T6, T11 for Codex and agy without a prompt, and of T2 the usage half (`agy models` has no `--output-format` flag). Their results are in the list at the top, the recordings and the ADRs. T7 in part on 2026-12-22 with agy 1.6.0: a turn with an edit and two commands sent a title (`session_info_update`), no `plan` and no cost, but it was not asked for a plan. **Open: a plan (T7), T8, T9** (agy's quota is used up), and agy's half of T10. T1, T2 and T10 (first half) send no prompt but use the sign-in; the others spend quota. Claude runs must go through `dev/scripts/real/claude-capped.sh` (arguments: binary, dollar cap, process limit, run folder) and be added to `docs/status/cost-ledger.csv`.
+
+**T15, not run:** does Codex draw a figure when it is told through `additionalContext`, and does Antigravity through the second block of the first message? Ask each "Show how a request passes from a client through a cache to a database" and "What does `ls -a` do?": the first should bring one `ui` block that the app draws, the second none. Then switch figures off in Settings and ask both in a new chat: no block. Two short messages for each setting and CLI.
 
 Helper for the two JSON servers. It keeps the input open so that you can paste one line at a time:
 

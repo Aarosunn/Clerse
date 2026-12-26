@@ -197,6 +197,7 @@ async fn archiving_ends_the_chats_process_and_none_of_a_chat_that_cannot_be_read
                 },
                 chat_key: String::new(),
                 agent_tools: false,
+                figures: false,
                 own_settings: true,
             },
         };

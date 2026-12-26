@@ -40,8 +40,8 @@ pub use keys::{key, paste_text};
 use marks::*;
 pub use marks::{update_answered, update_refused};
 use parts::*;
-pub use settings::QUESTIONS;
 use settings::*;
+pub use settings::{FIGURES, QUESTIONS};
 pub use settings::{
     SheetState, SheetZone, account_answered, look_for_folder, open_settings, rename_refused,
     rules_changed,
@@ -76,6 +76,7 @@ pub struct Live {
     pub allow_rules: Vec<AllowRule>,
     pub folders: Vec<clerse_protocol::FolderAnswered>,
     pub questions_wait: Option<bool>,
+    pub figures: Option<bool>,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
     pub usage: Vec<AccountUsage>,

@@ -10,6 +10,7 @@ pub(crate) mod collections;
 pub(crate) mod commands;
 pub(crate) mod context;
 pub(crate) mod describe;
+pub(crate) mod figures;
 pub(crate) mod files;
 pub(crate) mod folder;
 pub(crate) mod mode;

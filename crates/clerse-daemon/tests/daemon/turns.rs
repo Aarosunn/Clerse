@@ -746,7 +746,11 @@ async fn stop_during_the_settle_wait_is_honoured_at_once() {
     assert!(t.elapsed() < Duration::from_secs(1), "{:?}", t.elapsed());
     let n = c.nodes(pid).await.into_iter().find(|n| n.id == a2).unwrap();
     assert_eq!(n.content.end, Some(EndReason::Cancelled), "{n:?}");
-    assert!(!env.log().contains("two"), "never written:\n{}", env.log());
+    assert!(
+        !env.log().contains("\"two\""),
+        "never written:\n{}",
+        env.log()
+    );
     c.turn(a1, "three").await;
 }
 

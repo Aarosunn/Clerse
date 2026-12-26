@@ -22,6 +22,7 @@ fn setup(mode: PermissionMode) -> Setup {
         purpose: Purpose::Chat { mode },
         chat_key: String::new(),
         agent_tools: false,
+        figures: false,
         own_settings: true,
     }
 }

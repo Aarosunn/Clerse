@@ -284,6 +284,20 @@ fn a_click_on_a_choice_is_sent_whatever_is_shown() {
 }
 
 #[test]
+fn one_click_says_whether_figures_are_drawn() {
+    let mut l = live(vec![]);
+    let mut st = opened(Section::Replies);
+    let shown = |l: &Live, st: &MenuState| sheet(l, st).page;
+    assert_eq!(shown(&l, &st), Page::Replies(true), "the default");
+    let off = click(&mut st, &l, Click::Figures(false));
+    assert_eq!(off, Some(set("figures", json!(false))));
+    l.figures = Some(false);
+    assert_eq!(shown(&l, &st), Page::Replies(false));
+    let mut elsewhere = opened(Section::Usage);
+    assert_eq!(click(&mut elsewhere, &l, Click::Figures(true)), None);
+}
+
+#[test]
 fn one_click_says_whether_questions_wait() {
     let mut l = with_rules();
     let mut st = opened(Section::Permissions);
@@ -358,15 +372,18 @@ fn m_on_the_permissions_page_does_nothing_and_leaves_it_the_keys() {
 }
 
 #[test]
-fn the_sheet_has_four_sections_and_opens_on_daemon() {
+fn the_sheet_has_five_sections_and_opens_on_daemon() {
     let l = live(vec![]);
     let mut st = MenuState::default();
     assert_eq!(click(&mut st, &l, Click::Settings), None);
     let s = sheet(&l, &st);
-    assert_eq!(labels(&s), ["Daemon", "Permissions", "Usage", "Cost"]);
+    assert_eq!(
+        labels(&s),
+        ["Daemon", "Permissions", "Usage", "Cost", "Replies"]
+    );
     assert_eq!(
         s.nav.iter().map(|(_, n)| n.current).collect::<Vec<_>>(),
-        [true, false, false, false]
+        [true, false, false, false, false]
     );
     assert_eq!((s.title.as_str(), s.subtitle.as_str()), ("Daemon", ""));
     let st = opened(Section::Cost);
@@ -382,9 +399,9 @@ fn j_and_k_pick_a_section_and_stop_at_the_ends() {
     assert_eq!(st.sheet.section, Section::Daemon);
     keys(&mut st, &l, &["j", "down", "j"]);
     assert_eq!(st.sheet.section, Section::Cost);
-    key(&mut st, &l, "j");
-    assert_eq!(st.sheet.section, Section::Cost);
-    keys(&mut st, &l, &["k", "up"]);
+    keys(&mut st, &l, &["j", "j"]);
+    assert_eq!(st.sheet.section, Section::Replies);
+    keys(&mut st, &l, &["k", "k", "up"]);
     assert_eq!(st.sheet.section, Section::Permissions);
     click(&mut st, &l, Click::Section(Section::Usage));
     assert_eq!(

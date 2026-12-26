@@ -1706,3 +1706,32 @@ async fn two_turns_at_once_in_one_repository_both_name_what_changed_meanwhile() 
     assert_eq!(found[1].paths, [b]);
     assert!(found.iter().all(|f| f.shared));
 }
+
+#[tokio::test]
+async fn codex_is_told_once_how_to_draw_and_that_it_is_over() {
+    let turns = [START, LISTS_FILES, EDITS_A_FILE];
+    let mut chat = chat(&script(&turns)).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    chat.c.turn(first, "now edit it").await;
+    let sent = chat.sent("turn/start");
+    let how = &sent[0]["additionalContext"]["clerse_figures"];
+    assert_eq!(how["kind"], "application");
+    assert!(how["value"].as_str().unwrap().contains("`root` first"));
+    assert_eq!(
+        sent[1].get("additionalContext"),
+        None,
+        "it keeps what it has"
+    );
+    assert_eq!(
+        chat.sent("thread/start")[0].get("developerInstructions"),
+        None
+    );
+
+    let mut chat = self::chat(&script(&[START, LISTS_FILES])).await;
+    setting(&mut chat.c, "figures", json!(false)).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    let sent = chat.sent("turn/start");
+    assert_eq!(sent[0]["additionalContext"], json!({}));
+}

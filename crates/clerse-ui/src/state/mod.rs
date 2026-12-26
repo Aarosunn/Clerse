@@ -425,6 +425,7 @@ pub struct Model {
     pub returned: Vec<(NodeId, Message)>,
     pub(crate) went_on: Vec<(NodeId, Message)>,
     pub questions_wait: Option<bool>,
+    pub figures: Option<bool>,
     pub on_timeout: Option<String>,
     pub accounts: Vec<Account>,
     pub usage: Vec<AccountUsage>,
@@ -435,11 +436,14 @@ const ON_TIMEOUT: &str = "permission_on_timeout";
 
 const QUESTIONS_WAIT: &str = "questions_wait";
 
-const MENU_SETTINGS: [&str; 4] = [
+const FIGURES: &str = "figures";
+
+const MENU_SETTINGS: [&str; 5] = [
     "permission_timeout_secs",
     "model",
     ON_TIMEOUT,
     QUESTIONS_WAIT,
+    FIGURES,
 ];
 
 impl Model {
@@ -586,6 +590,7 @@ impl Model {
             returned: vec![],
             went_on: vec![],
             questions_wait: None,
+            figures: None,
             on_timeout: None,
             accounts: vec![],
             usage: vec![],

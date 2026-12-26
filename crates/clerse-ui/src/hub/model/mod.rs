@@ -329,14 +329,16 @@ pub enum Section {
     Permissions,
     Usage,
     Cost,
+    Replies,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [
+    pub const ALL: [Section; 5] = [
         Section::Daemon,
         Section::Permissions,
         Section::Usage,
         Section::Cost,
+        Section::Replies,
     ];
 }
 
@@ -499,6 +501,7 @@ pub enum Page {
     Permissions(Box<Permissions>),
     Usage(UsagePage),
     Cost(Box<Cost>),
+    Replies(bool),
 }
 
 #[derive(Debug, Clone, PartialEq)]

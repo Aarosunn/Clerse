@@ -129,6 +129,7 @@ pub(crate) struct Setup {
     pub purpose: Purpose,
     pub chat_key: String,
     pub agent_tools: bool,
+    pub figures: bool,
     pub own_settings: bool,
 }
 

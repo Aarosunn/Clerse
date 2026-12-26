@@ -4,7 +4,9 @@ use super::Tx;
 use super::sh;
 use super::shell::icon_of;
 use crate::derive::agent_look;
-use crate::hub::live::{Click, QUESTIONS, SheetAction, SheetUi, slider_value, track_fraction};
+use crate::hub::live::{
+    Click, FIGURES, QUESTIONS, SheetAction, SheetUi, slider_value, track_fraction,
+};
 use crate::hub::model::*;
 use clerse_protocol::AccountId;
 use clerse_theme::components::*;
@@ -273,6 +275,23 @@ fn permissions(p: &Permissions, tx: &Tx, local: &SheetUi) -> Div {
                 .child("Covers the whole tool in that canvas."),
         )
         .children((!p.folders.is_empty()).then(|| folders(&p.folders, tx)))
+}
+
+fn replies(draws: bool, tx: &Tx) -> Div {
+    let now = FIGURES.iter().find(|(_, _, on)| *on == draws);
+    let choice = FIGURES.map(|(name, _, on)| (name, on == draws, Click::Figures(on)));
+    let row = setting_row(
+        "Figures",
+        now.map_or("", |(_, does, _)| does),
+        segments("settings-figures", choice, tx).into_any_element(),
+        false,
+        true,
+    );
+    let card = settings_card().border_color(color(SHEET_CARD_BORDER));
+    column().child(
+        card.mt(u(22.))
+            .child(row.debug_selector(|| "settings-row-figures".into())),
+    )
 }
 
 fn folders(rows: &[FolderRow], tx: &Tx) -> Div {
@@ -933,6 +952,7 @@ fn right(s: &Settings, narrow: bool, tx: &Tx, local: &SheetUi) -> Div {
     let body = match &s.page {
         Page::Daemon(d) => daemon(&d.rows).child(shells(&d.shells, tx)),
         Page::Permissions(p) => permissions(p, tx, local),
+        Page::Replies(draws) => replies(*draws, tx),
         Page::Usage(accounts) => usage(accounts, narrow, tx),
         Page::Cost(c) => cost::cost(c, tx, local),
     };

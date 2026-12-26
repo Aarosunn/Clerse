@@ -4,7 +4,7 @@ use super::super::images::Images;
 use super::super::keep_limits;
 use super::super::session::Session as Thread;
 use super::super::wire::{Open, ThreadOptions};
-use super::{CodexSession, Done, Phase, access};
+use super::{CodexSession, Done, Phase, access, context};
 use crate::App;
 use crate::drivers::{Gone, NotOpen, Origin, Purpose, Setup};
 use crate::features::accounts::Cli;
@@ -103,6 +103,7 @@ impl CodexSession {
             wait_for_turn_id: Vec::new(),
             sent: 0,
             begun: false,
+            context: Some(context(setup)),
             stop_wanted: false,
             stopping: false,
             deaf: false,

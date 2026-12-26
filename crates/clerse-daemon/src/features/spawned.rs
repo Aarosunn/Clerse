@@ -596,6 +596,7 @@ mod tests {
             },
             chat_key: String::new(),
             agent_tools: true,
+            figures: false,
             own_settings: true,
         }
     }

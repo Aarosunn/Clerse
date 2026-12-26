@@ -21,7 +21,8 @@ use crate::drivers::{
 };
 use crate::features::accounts::{self, Cli};
 use crate::features::attachments::text_block;
-use clerse_protocol::{AttachmentKind, EndReason, PermissionMode, ToolKind};
+use crate::features::figures::HOW_TO_DRAW;
+use clerse_protocol::{AttachmentInput, AttachmentKind, EndReason, PermissionMode, ToolKind};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -89,6 +90,7 @@ pub(crate) struct AcpSession {
     phase: Phase,
     sent: u64,
     fresh: Option<bool>,
+    tells_of_figures: bool,
     stop_wanted: bool,
     stopping: bool,
     deaf: bool,
@@ -149,6 +151,7 @@ impl AcpSession {
             phase: Phase::Idle,
             sent: 0,
             fresh: Some(matches!(origin, Origin::Fork { .. })),
+            tells_of_figures: setup.figures && *origin == Origin::New,
             stop_wanted: false,
             stopping: false,
             deaf: false,
@@ -649,11 +652,13 @@ impl Session for AcpSession {
         let (connection, session) = (self.connection.clone(), self.session_id.clone());
         let text = text(prompt);
         (self.worked, self.is_command) = (false, text.starts_with('/'));
+        let tells = !self.is_command && std::mem::take(&mut self.tells_of_figures);
+        let along = tells.then(|| text_block(&about_figures()));
         let now = self.settings.clone();
         self.work.spawn(async move {
             let sent = async {
                 let now = connection.configure(&session, now, &options).await?;
-                connection.prompt(&session, &text).await?;
+                connection.prompt(&session, &text, along).await?;
                 Ok(now)
             };
             Done::Sent(sent.await)
@@ -735,6 +740,15 @@ pub(super) fn explain(app: &App, cli: &Cli, launch: &Launch, error: &Error) -> S
 fn signed_out(app: &App, cli: &Cli) -> String {
     let run = accounts::sign_in_line(app, cli);
     format!("{NAME} is signed out. Run `{run}` in a terminal and sign in there")
+}
+
+fn about_figures() -> AttachmentInput {
+    AttachmentInput {
+        kind: AttachmentKind::Note,
+        name: "Not from the user, but from the app: figures".into(),
+        media_type: None,
+        data: HOW_TO_DRAW.into(),
+    }
 }
 
 fn text(prompt: &Prompt) -> String {

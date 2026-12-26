@@ -245,6 +245,7 @@ async fn the_live_settings_are_checked() {
         ("live_idle_secs", json!(86_401)),
         ("max_agents", json!(4)),
         ("max_agents", json!(-1)),
+        ("figures", json!("no")),
     ] {
         let e = c
             .try_call(

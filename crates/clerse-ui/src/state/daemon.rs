@@ -30,6 +30,10 @@ impl Model {
                 key: "model".into(),
             },
             Call::AccountList {},
+            Call::SettingsGet {
+                scope: "global".into(),
+                key: FIGURES.into(),
+            },
             Call::AgentWaiting {},
         ];
         calls.extend(self.start_call());
@@ -1346,6 +1350,10 @@ impl Model {
                 self.on_timeout = value.as_str().map(str::to_string);
                 vec![]
             }
+            Call::SettingsGet { scope, key } if scope == "global" && key == FIGURES => {
+                self.figures = value.as_bool();
+                vec![]
+            }
             Call::SettingsGet { scope, key } if scope == "global" && key == QUESTIONS_WAIT => {
                 self.questions_wait = value.as_bool();
                 vec![]
@@ -1380,6 +1388,7 @@ impl Model {
                     "permission_timeout_secs" => self.timeout_secs = value.as_u64(),
                     "model" => self.model_name = value.as_str().map(str::to_string),
                     ON_TIMEOUT => self.on_timeout = value.as_str().map(str::to_string),
+                    FIGURES => self.figures = value.as_bool(),
                     QUESTIONS_WAIT => self.questions_wait = value.as_bool(),
                     _ => {}
                 }

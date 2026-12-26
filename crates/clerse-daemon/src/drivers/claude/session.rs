@@ -1,6 +1,6 @@
 use super::command::{
     TASK_LIST_ENV, aside_command, command, describe_command, give_agent_tools, keep_own_settings,
-    leave_out_own_settings, question_command, spawn_error,
+    leave_out_own_settings, question_command, spawn_error, tell_of_figures,
 };
 use super::lines;
 use super::process::{Live, Printed};
@@ -71,6 +71,9 @@ impl ClaudeSession {
             (false, _) => leave_out_own_settings(&mut cmd, cwd),
             (true, Purpose::Question) => {}
             (true, _) => keep_own_settings(&mut cmd),
+        }
+        if setup.figures {
+            tell_of_figures(&mut cmd);
         }
         if let Some(given) = &agent_tools {
             give_agent_tools(&mut cmd, given);
@@ -390,6 +393,7 @@ mod tests {
             purpose: Purpose::Aside,
             chat_key: String::new(),
             agent_tools: false,
+            figures: false,
             own_settings: true,
         };
         let mut session = ClaudeSession::open(&setup, &Origin::New, None, held).unwrap();

@@ -33,6 +33,15 @@ fn chat(text: &str, streaming: bool) -> Win {
     win
 }
 
+fn card(text: &str, _: bool) -> Win {
+    let source = source_of(text).to_string();
+    Win {
+        kind: crate::canvas::scene::WinKind::Figure,
+        body: Body::Figure { source },
+        ..chat("", false)
+    }
+}
+
 fn open(win: Win, cx: &mut TestAppContext) -> (Entity<ThreadWindow>, &mut VisualTestContext) {
     let (chat, cx) = cx
         .add_window_view(|_, _| ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {})));
@@ -145,15 +154,18 @@ fn only_what_moves_is_drawn_while_a_figure_is_finished(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn what_cannot_be_drawn_or_is_switched_off_shows_as_code(cx: &mut TestAppContext) {
-    for text in [BROKEN, TREE] {
-        let (off, cx) = open(chat(text, false), cx);
+    for (text, made) in [BROKEN, TREE]
+        .into_iter()
+        .flat_map(|t| [(t, chat as fn(&str, bool) -> Win), (t, card)])
+    {
+        let (off, cx) = open(made(text, false), cx);
         off.update(cx, |t, cx| {
             t.draws_figures = false;
             cx.notify();
         });
         cx.run_until_parked();
         let code = cx.scene();
-        let (_, cx) = open(chat(text, false), cx);
+        let (_, cx) = open(made(text, false), cx);
         assert_eq!(cx.scene() == code, text == BROKEN);
     }
 }

@@ -86,6 +86,7 @@ fn say(thread_id: &str) -> TurnStart {
         input: vec![Input::Text { text: "hi".into() }],
         model: None,
         effort: None,
+        context: None,
     }
 }
 
