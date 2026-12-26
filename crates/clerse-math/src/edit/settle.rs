@@ -122,7 +122,9 @@ impl Editor {
             let Some(Node::Raw(code)) = self.now.doc.node_at(&path, at) else {
                 continue;
             };
-            let nodes = parse_latex(&code[1..code.len() - 1]).unwrap_or_default();
+            let Some(nodes) = parse_latex(&code[1..code.len() - 1]) else {
+                continue;
+            };
             let more = nodes.len() as isize - 1;
             self.replace(&path, at..at + 1, nodes);
             let cursor = &mut self.now.cursor;

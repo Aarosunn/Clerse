@@ -1,6 +1,3 @@
-use std::rc::Rc;
-use std::time::Instant;
-
 use clerse_math::cursor::Cursor;
 use clerse_math::edit::{Editor, Go};
 use clerse_math::flow::{Look, Sizes, set};
@@ -196,47 +193,4 @@ fn up_and_down_move_between_the_parts_of_a_fraction() {
     assert_eq!(go(&den, -1), num);
     assert!(go(&num, -1).top_index() < 2);
     assert_eq!(go(&den, 1).top_index(), 7);
-}
-
-fn long_message() -> Editor {
-    let line = "The area y = 2x^2 + 1/2 pi of the shape is known, and so is sum_(i=1)^n i^2 for \
-                every n we can think of, which is a rather long sentence about it. ";
-    let mut editor = Editor::default();
-    for _ in 0..10 {
-        editor.type_text(line);
-    }
-    assert_eq!(editor.doc().runs().len(), 20);
-    editor
-}
-
-#[test]
-#[ignore = "a measurement, not a check: run with --release --nocapture"]
-fn time_of_a_key() {
-    let font: Rc<MathFont> = MathFont::new().unwrap();
-    set(long_message().doc(), &font, &Even, &LOOK, &Sizes::default());
-    let (mut keys, mut layouts, mut both) = (vec![], vec![], vec![]);
-    for _ in 0..20 {
-        let mut editor = long_message();
-        for key in "so z = 3x^2 + 1/2 is it".chars() {
-            let start = Instant::now();
-            editor.type_char(key);
-            std::hint::black_box(editor.text());
-            let typed = start.elapsed();
-            std::hint::black_box(set(editor.doc(), &font, &Even, &LOOK, &Sizes::default()));
-            let all = start.elapsed();
-            keys.push(typed);
-            layouts.push(all - typed);
-            both.push(all);
-        }
-    }
-    for (name, mut times) in [("key", keys), ("layout", layouts), ("both", both)] {
-        times.sort();
-        let at = |q: f32| times[((times.len() - 1) as f32 * q) as usize].as_secs_f32() * 1000.;
-        println!(
-            "{name}: median {:.3} ms, 95% {:.3} ms, worst {:.3} ms",
-            at(0.5),
-            at(0.95),
-            at(1.)
-        );
-    }
 }
