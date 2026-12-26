@@ -373,7 +373,7 @@ fn a_silent_running_reply_has_a_quiet_line(cx: &mut TestAppContext) {
             let l = t.live_mut().unwrap();
             l.model.hear_running(0);
             let at = crate::chat::live::unix_ms() - n * 60_000;
-            l.model.hear(&delta(), at);
+            l.model.hear(&delta().into(), at);
             l.dirty = true;
         });
         draw(cx);

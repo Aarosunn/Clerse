@@ -89,11 +89,6 @@ impl Book {
         (self.chats.values().flatten()).find(|a| a.reply_node_id == Some(node))
     }
 
-    pub fn any_running_of(&self, node: NodeId) -> bool {
-        (self.chats.values().flatten())
-            .any(|a| a.parent_node_id == node && a.status == AgentStatus::Running)
-    }
-
     pub fn any_running(&self) -> bool {
         (self.chats.values())
             .flatten()

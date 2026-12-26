@@ -1,51 +1,80 @@
 use super::*;
+use clerse_protocol::{AgentId, EventMsg};
 
 const AGENT_CHAIN_MAX: usize = 17;
 
 #[derive(Default)]
-pub(super) struct Heard(HashMap<NodeId, i64>);
+pub(super) struct Heard {
+    running: HashMap<NodeId, i64>,
+    agents: HashMap<AgentId, i64>,
+}
 
 impl Heard {
     pub(super) fn clear(&mut self) {
-        self.0.clear();
+        *self = Self::default();
     }
 
     pub(super) fn forget(&mut self, ids: impl Iterator<Item = NodeId>) {
         for id in ids {
-            self.0.remove(&id);
+            self.running.remove(&id);
         }
     }
 
-    fn again(&mut self, id: NodeId, now_ms: i64) {
-        if let Some(at) = self.0.get_mut(&id) {
-            *at = now_ms;
+    fn again(&mut self, who: Speaker, now_ms: i64) {
+        match who {
+            Speaker::Agent(id) => {
+                self.agents.insert(id, now_ms);
+            }
+            Speaker::Reply(id) => {
+                if let Some(at) = self.running.get_mut(&id) {
+                    *at = now_ms;
+                }
+            }
         }
+    }
+}
+
+enum Speaker {
+    Agent(AgentId),
+    Reply(NodeId),
+}
+
+impl Speaker {
+    fn of(agent: Option<AgentId>, reply: NodeId) -> Self {
+        agent.map_or(Self::Reply(reply), Self::Agent)
+    }
+
+    fn asks(req: &PermissionRequest) -> Self {
+        Self::of(req.agent_id, req.node_id)
     }
 }
 
 impl Model {
     pub fn heard_at(&self, id: NodeId) -> Option<i64> {
-        self.heard.0.get(&id).copied()
+        let own = *self.heard.running.get(&id)?;
+        let itself = self.message(id).and_then(|n| n.content.agent_id);
+        let under = (self.agents.all())
+            .filter(|a| self.replies_above(a).any(|reply| reply == id))
+            .map(|a| a.id);
+        let agents = under.chain(itself);
+        let heard = agents.filter_map(|a| self.heard.agents.get(&a).copied());
+        Some(heard.fold(own, i64::max))
     }
 
-    pub fn hear(&mut self, ev: &Event, now_ms: i64) {
-        let id = match ev {
+    pub fn hear(&mut self, msg: &EventMsg, now_ms: i64) {
+        let who = match &msg.event {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
-                let agent = node.content.agent_id;
                 if node.status != NodeStatus::Streaming {
-                    self.heard.0.remove(&node.id);
+                    self.heard.running.remove(&node.id);
                 } else if Some(node.project_id) == self.project
-                    && agent.is_none_or(|a| self.agent_chats.keeps(a))
+                    && (node.content.agent_id).is_none_or(|a| self.agent_chats.keeps(a))
                 {
-                    self.heard.0.insert(node.id, now_ms);
+                    self.heard.running.insert(node.id, now_ms);
                 }
-                if agent.is_none() {
-                    return;
-                }
-                node.id
+                Speaker::of(msg.from_agent, node.id)
             }
             Event::Result { node_id, .. } => {
-                self.heard.0.remove(node_id);
+                self.heard.running.remove(node_id);
                 return;
             }
             Event::AssistantDelta { node_id, .. }
@@ -56,46 +85,37 @@ impl Model {
             | Event::ToolUse { node_id, .. }
             | Event::ToolResult { node_id, .. }
             | Event::ToolOutput { node_id, .. }
-            | Event::PlanUpdated { node_id, .. } => *node_id,
-            Event::AgentUpdated { agent } => return self.hear_agent(agent.clone(), now_ms),
-            Event::ShellUpdated { shell } => shell.parent_node_id,
-            Event::ControlRequest(req) => return self.hear_request(&req.clone(), now_ms),
+            | Event::PlanUpdated { node_id, .. } => Speaker::of(msg.from_agent, *node_id),
+            Event::AgentUpdated { agent } => Speaker::Agent(agent.id),
+            Event::ShellUpdated { shell } => self.started(shell),
+            Event::ControlRequest(req) => Speaker::asks(req),
             Event::PermissionResolved { request_id, .. } => {
                 let mut asked = self.permissions.iter().chain(&self.answered);
-                if let Some(req) = asked.find(|r| r.request_id == *request_id).cloned() {
-                    self.hear_request(&req, now_ms);
+                match asked.find(|r| r.request_id == *request_id) {
+                    Some(req) => Speaker::asks(req),
+                    None => return,
                 }
-                return;
             }
             _ => return,
         };
-        self.heard.again(id, now_ms);
-        if self.index_of(id).is_some() {
-            return;
-        }
-        if let Some(agent) = self.agents.of_reply(id).cloned() {
-            return self.hear_agent(agent, now_ms);
-        }
-        for id in self.waiting_for_agents() {
-            self.heard.0.insert(id, now_ms);
-        }
+        self.heard.again(who, now_ms);
     }
 
-    fn waiting_for_agents(&self) -> Vec<NodeId> {
-        let waits = |id: &NodeId| self.agents.any_running_of(*id);
-        self.heard.0.keys().copied().filter(waits).collect()
+    fn started(&self, shell: &clerse_protocol::Shell) -> Speaker {
+        let reply = shell.parent_node_id;
+        Speaker::of(self.agents.of_reply(reply).map(|a| a.id), reply)
     }
 
-    pub fn touches(&self, ev: &Event) -> Option<Vec<NodeId>> {
+    pub fn touches(&self, msg: &EventMsg) -> Option<Vec<NodeId>> {
         let agent = |a: &clerse_protocol::Agent| -> Vec<NodeId> {
             let chat = std::iter::once(a.chat_id);
             chat.chain(self.replies_above(a)).collect()
         };
-        let of = |id: NodeId| match (self.index_of(id), self.agents.of_reply(id)) {
-            (Some(_), _) => vec![id],
-            (None, Some(a)) => agent(a),
-            (None, None) => self.waiting_for_agents(),
+        let chats_of = |who: Speaker| match who {
+            Speaker::Reply(id) => vec![id],
+            Speaker::Agent(id) => self.agents.find(id).map_or(vec![], agent),
         };
+        let of = |id: NodeId| chats_of(Speaker::of(msg.from_agent, id));
         let asked = |req: &PermissionRequest| {
             let mut of = match req.agent_id {
                 None => vec![],
@@ -112,12 +132,9 @@ impl Model {
             });
             of_it.filter_map(|v| v.linked_id).collect()
         };
-        match ev {
+        match &msg.event {
             Event::NodeCreated { node } | Event::NodeUpdated { node } => {
-                let mut chats = match node.content.agent_id {
-                    None => vec![node.id],
-                    Some(_) => of(node.id),
-                };
+                let mut chats = of(node.id);
                 chats.extend(shown(node.id, None));
                 Some(chats)
             }
@@ -156,9 +173,9 @@ impl Model {
             }
             Event::AgentUpdated { agent: a } => Some(agent(a)),
             Event::ShellUpdated { shell } => {
-                let mut of = of(shell.parent_node_id);
-                of.push(shell.chat_id);
-                Some(of)
+                let mut chats = chats_of(self.started(shell));
+                chats.push(shell.chat_id);
+                Some(chats)
             }
             Event::AsideDelta { .. }
             | Event::AsideUpdated { .. }
@@ -180,28 +197,13 @@ impl Model {
         }
     }
 
-    fn hear_agent(&mut self, agent: clerse_protocol::Agent, now_ms: i64) {
-        let own = self.agent_chat(agent.id).iter().map(|n| n.id);
-        let ids: Vec<NodeId> = own.chain(self.replies_above(&agent)).collect();
-        for id in ids {
-            self.heard.again(id, now_ms);
-        }
-    }
-
-    fn hear_request(&mut self, req: &PermissionRequest, now_ms: i64) {
-        match req.agent_id.and_then(|id| self.agents.find(id)).cloned() {
-            Some(agent) => self.hear_agent(agent, now_ms),
-            None => self.heard.again(req.node_id, now_ms),
-        }
-    }
-
     pub fn hear_running(&mut self, now_ms: i64) {
         if !self.connected {
             return;
         }
         for n in self.nodes.iter().chain(self.agent_chats.nodes()) {
             if n.status == NodeStatus::Streaming && n.role == Role::Assistant {
-                self.heard.0.entry(n.id).or_insert(now_ms);
+                self.heard.running.entry(n.id).or_insert(now_ms);
             }
         }
     }

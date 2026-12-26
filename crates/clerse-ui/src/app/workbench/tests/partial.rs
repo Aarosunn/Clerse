@@ -3,9 +3,9 @@ use crate::chat::live::answer_touches;
 use crate::chat::shells::tests::shell;
 use crate::derive::{Scope, WORK, Work, assert_whole, derive_changed};
 use clerse_protocol::{
-    AgentStatus, AllowRule, Aside, Compaction, EndReason, FolderAnswered, FolderChoice, Node,
-    NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus, TaskStatus, ToolCall,
-    ToolKind,
+    Agent, AgentStatus, AllowRule, Aside, Compaction, EndReason, EventMsg, FolderAnswered,
+    FolderChoice, Node, NodeStatus, PermissionMode, PermissionOutcome, PlanTask, ShellStatus,
+    TaskStatus, ToolCall, ToolKind,
 };
 use proptest::prelude::*;
 
@@ -529,7 +529,10 @@ fn what_an_agent_does_touches_its_chat() {
     let mut l = chats();
     let m = &mut l.model;
     m.apply(Event::AgentUpdated {
-        agent: side::agent(AGENT, 4, "Reader"),
+        agent: Agent {
+            reply_node_id: Some(INNER),
+            ..side::agent(AGENT, 4, "Reader")
+        },
     });
     let asks = PermissionRequest {
         node_id: INNER,
@@ -538,7 +541,7 @@ fn what_an_agent_does_touches_its_chat() {
     };
     let asked = Event::ControlRequest(asks);
     let touches = Some(vec![1, 4, INNER]);
-    assert_eq!(m.touches(&asked), touches);
+    assert_eq!(m.touches(&asked.clone().into()), touches);
     m.apply(asked);
     let answered = Event::PermissionResolved {
         request_id: "r".into(),
@@ -551,17 +554,23 @@ fn what_an_agent_does_touches_its_chat() {
         resolved_at: None,
         message: None,
     };
-    assert_eq!(m.touches(&answered), touches);
+    assert_eq!(m.touches(&answered.into()), touches);
+    let word = |from_agent| EventMsg {
+        from_agent: Some(from_agent),
+        event: delta(INNER, "word"),
+    };
+    assert_eq!(m.touches(&word(AGENT)), Some(vec![1, 4]), "it is heard");
     assert_eq!(
-        m.touches(&delta(INNER, "word")),
-        Some(vec![4]),
-        "it is heard"
+        m.touches(&word(AGENT + 1)),
+        Some(vec![]),
+        "of no known chat"
     );
     let shell = clerse_protocol::Shell {
         parent_node_id: INNER,
         ..shell(1, ShellStatus::Done)
     };
-    assert_eq!(m.touches(&Event::ShellUpdated { shell }), Some(vec![4, 1]));
+    let started = Event::ShellUpdated { shell };
+    assert_eq!(m.touches(&started.into()), Some(vec![1, 4, 1]));
 }
 
 #[test]
@@ -618,13 +627,22 @@ fn a_chat_closed_and_opened_again_goes_and_comes_back() {
 
 type Step = (usize, (i64, i64, i64), i64);
 
+fn as_the_daemon_sends(event: Event) -> EventMsg {
+    let v = serde_json::to_value(&event).unwrap();
+    let about = v["node_id"].as_i64().or_else(|| v["node"]["id"].as_i64());
+    let asks = matches!(event, Event::ControlRequest(_));
+    let from_agent = (about == Some(INNER) && !asks).then_some(AGENT);
+    EventMsg { from_agent, event }
+}
+
 fn comes(l: &mut Live, ev: Event, now: i64) {
+    let msg = as_the_daemon_sends(ev);
     let heard = |l: &Live| -> HashMap<NodeId, Option<i64>> {
         let nodes = l.model.nodes.iter();
         nodes.map(|n| (n.id, l.model.heard_at(n.id))).collect()
     };
-    let (touches, before, what) = (l.model.touches(&ev), heard(l), format!("{ev:?}"));
-    l.on_incoming_at(Incoming::msg(ServerMsg::event(ev)), now);
+    let (touches, before, what) = (l.model.touches(&msg), heard(l), format!("{msg:?}"));
+    l.on_incoming_at(Incoming::msg(ServerMsg::event(msg)), now);
     let Some(touches) = touches else { return };
     for (id, at) in heard(l) {
         let same = before.get(&id).copied().flatten() == at;
@@ -711,7 +729,7 @@ fn an_agents_request_touches_the_replies_above_it() {
         agent_id: Some(AGENT + 1),
         ..permission("r", 1)
     };
-    let touches = l.model.touches(&Event::ControlRequest(asks));
+    let touches = l.model.touches(&Event::ControlRequest(asks).into());
     assert_eq!(touches, Some(vec![1, INNER, 4, INNER + 1]));
 }
 

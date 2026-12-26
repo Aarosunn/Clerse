@@ -278,6 +278,8 @@ impl Live {
         match msg {
             Incoming::Msg(m) => match *m {
                 ServerMsg::Event(msg) => {
+                    touched = self.model.touches(&msg);
+                    self.model.hear(&msg, now_ms);
                     let ev = msg.event;
                     if let Some(s) = &mut self.stats {
                         s.event(
@@ -310,8 +312,6 @@ impl Live {
                         }
                         _ => None,
                     };
-                    touched = self.model.touches(&ev);
-                    self.model.hear(&ev, now_ms);
                     if let Event::FolderAnswered(a) = ev {
                         let waited = self.model.folder_answered(a);
                         self.send_all(waited);

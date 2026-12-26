@@ -1018,7 +1018,7 @@ fn a_silent_agent_says_so_in_its_own_window(cx: &mut TestAppContext) {
         let ev = Event::NodeUpdated { node: run.clone() };
         wb.update(cx, |t, _| {
             let l = t.live_mut().unwrap();
-            l.model.hear(&ev, at);
+            l.model.hear(&ev.clone().into(), at);
             l.model.apply(ev);
             l.dirty = true;
         });
