@@ -74,7 +74,7 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
     }
 }
 
-fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
+fn live(ps: Vec<(Project, Vec<Node>)>) -> Live<'static> {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
@@ -90,7 +90,7 @@ fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
         for n in &mut ns {
             n.project_id = p.id;
         }
-        l.nodes.insert(p.id, ns);
+        l.nodes.insert(p.id, ns.into());
         l.projects.push(p);
     }
     l
@@ -130,7 +130,7 @@ fn keys(st: &mut MenuState, l: &Live, ks: &[&str]) -> Vec<Action> {
     ks.iter().filter_map(|k| key(st, l, k)).collect()
 }
 
-fn three() -> Live {
+fn three() -> Live<'static> {
     live(vec![
         (project(1, "alpha", 0), turn(1, None, "a", NOW - 3 * MIN)),
         (project(2, "beta", 0), turn(3, None, "b", NOW - 2 * MIN)),
@@ -148,7 +148,7 @@ fn set(key: &str, value: Value) -> Action {
 
 const WORK: CollectionId = 2;
 
-fn five() -> Live {
+fn five() -> Live<'static> {
     let mut l = live(
         ["a", "b", "c", "d", "e"]
             .into_iter()

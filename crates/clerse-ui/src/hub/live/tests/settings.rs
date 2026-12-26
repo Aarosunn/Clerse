@@ -35,7 +35,7 @@ fn labels(s: &Settings) -> Vec<&str> {
     s.nav.iter().map(|(_, n)| n.label.as_str()).collect()
 }
 
-fn with_rules() -> Live {
+fn with_rules() -> Live<'static> {
     let mut l = live(vec![
         (project(1, "clerse", 0), vec![]),
         (project(2, "dotfiles", 0), vec![]),
@@ -840,7 +840,7 @@ fn expired_usage_windows_show_zero_percent_and_stale_reset_line() {
     }
 }
 
-fn two_accounts() -> Live {
+fn two_accounts() -> Live<'static> {
     let mut l = live(vec![]);
     l.accounts.push(crate::fixtures::account(2, "Work"));
     l.usage = vec![

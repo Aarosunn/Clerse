@@ -108,7 +108,7 @@ pub fn rules_changed(st: &mut MenuState, old: &[AllowRule], new: &[AllowRule]) {
     }
 }
 
-fn folders(live: &Live) -> impl Iterator<Item = &clerse_protocol::FolderAnswered> {
+fn folders<'a>(live: &'a Live<'_>) -> impl Iterator<Item = &'a clerse_protocol::FolderAnswered> {
     (live.folders.iter()).filter(|f| f.driver == Driver::Claude)
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 
-fn filed() -> Live {
+fn filed() -> Live<'static> {
     let mut l = three();
     l.collections.push(Collection {
         id: 2,

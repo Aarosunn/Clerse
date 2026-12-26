@@ -44,7 +44,7 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
         (project(3, "mid", 0), turn(5, None, "c", NOW - 20 * MIN)),
         (project(4, "both", 0), turn(7, None, "d", NOW - 30 * MIN)),
     ]);
-    let mid = l.nodes.get_mut(&3).unwrap();
+    let mid = l.nodes.get_mut(&3).unwrap().to_mut();
     mid[1].status = NodeStatus::Streaming;
     let mut other = mid[1].clone();
     (other.id, other.parent_id, other.created_at) = (100, None, NOW - 30 * MIN);
@@ -54,7 +54,7 @@ fn rows_go_newest_first_with_a_pill_that_counts_up_or_down() {
     l.pending.push(later);
     l.pending
         .push(req("r1", 1, 2, "Bash", json!({"command": "ls"})));
-    l.nodes.get_mut(&4).unwrap()[1].status = NodeStatus::Streaming;
+    l.nodes.get_mut(&4).unwrap().to_mut()[1].status = NodeStatus::Streaming;
     let mut soon = req("r3", 4, 8, "Bash", json!({"command": "make"}));
     soon.deadline_ms = Some(NOW + 5_500);
     l.pending.push(soon);
@@ -101,8 +101,8 @@ fn a_canvas_runs_as_its_last_activity_says_else_as_its_snapshot() {
         (project(2, "started", 0), turn(3, None, "b", NOW - 5 * MIN)),
         (project(3, "snap", 0), turn(5, None, "c", NOW - 20 * MIN)),
     ]);
-    l.nodes.get_mut(&1).unwrap()[1].status = NodeStatus::Streaming;
-    l.nodes.get_mut(&3).unwrap()[1].status = NodeStatus::Streaming;
+    l.nodes.get_mut(&1).unwrap().to_mut()[1].status = NodeStatus::Streaming;
+    l.nodes.get_mut(&3).unwrap().to_mut()[1].status = NodeStatus::Streaming;
     l.activity.insert(1, None);
     l.activity.insert(2, Some(NOW - 65_000));
     let pills: Vec<Option<String>> = home_of(&l, &MenuState::default())
@@ -324,18 +324,18 @@ fn a_branch_is_a_thread_but_no_chat() {
         (workspaces(l)[0].threads.len(), row)
     };
     assert_eq!(counts(&l), (1, 1));
-    let draft = l.nodes.get_mut(&1).unwrap().last_mut().unwrap();
+    let draft = l.nodes.get_mut(&1).unwrap().to_mut().last_mut().unwrap();
     draft.content.branch_head = true;
     assert_eq!(counts(&l), (2, 1));
     let mut side = user(6, Some(2), "side", NOW);
     side.project_id = 1;
-    l.nodes.get_mut(&1).unwrap().push(side);
+    l.nodes.get_mut(&1).unwrap().to_mut().push(side);
     assert_eq!(counts(&l), (3, 1));
     let mut beside = user(7, None, "beside", NOW);
     beside.project_id = 1;
     beside.content.branch_head = true;
     beside.content.branch_of = Some(1);
-    l.nodes.get_mut(&1).unwrap().push(beside);
+    l.nodes.get_mut(&1).unwrap().to_mut().push(beside);
     assert_eq!(counts(&l), (4, 1));
 }
 

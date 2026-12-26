@@ -1,7 +1,7 @@
 use super::*;
 use clerse_protocol::ProjectPatch;
 
-fn busy_five() -> Live {
+fn busy_five() -> Live<'static> {
     let mut l = five();
     l.activity.insert(2, Some(NOW - MIN));
     l.pending

@@ -326,7 +326,7 @@ fn chat_node(id: i64, project_id: i64, text: &str, created_at: i64) -> Node {
 
 fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state: ItemState) {
     let id = l.projects.len() as i64 + 1;
-    let first = l.nodes.values().map(Vec::len).sum::<usize>() as i64 + 1;
+    let first = l.nodes.values().map(|own| own.len()).sum::<usize>() as i64 + 1;
     l.projects.push(Project {
         id,
         path: format!("/home/me/Dev/{name}"),
@@ -345,7 +345,7 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
     l.nodes.insert(id, nodes);
 }
 
-fn list_data() -> Live {
+fn list_data() -> Live<'static> {
     let mut l = Live {
         connected: true,
         now_ms: LIST_NOW,
@@ -370,7 +370,7 @@ fn list_data() -> Live {
         }
     }
     for p in [2, 3] {
-        let ns = l.nodes.get_mut(&p).unwrap();
+        let ns = l.nodes.get_mut(&p).unwrap().to_mut();
         let newest = ns[0].clone();
         ns.push(Node {
             id: 1000 + p,
@@ -406,7 +406,7 @@ fn list_data() -> Live {
     l
 }
 
-fn empty() -> Live {
+fn empty() -> Live<'static> {
     Live {
         connected: true,
         now_ms: LIST_NOW,
@@ -499,7 +499,7 @@ fn no_daemon(name: &str) -> Option<NoDaemon> {
     })
 }
 
-fn without_daemon(no: NoDaemon) -> Live {
+fn without_daemon(no: NoDaemon) -> Live<'static> {
     Live {
         now_ms: LIST_NOW,
         unreachable: Some(no),
@@ -507,7 +507,7 @@ fn without_daemon(no: NoDaemon) -> Live {
     }
 }
 
-fn data() -> Live {
+fn data() -> Live<'static> {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
@@ -783,7 +783,7 @@ curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain nightly
 rustup override set nightly
 cargo clippy --workspace --all-targets -- -D warnings";
 
-fn waiting_data() -> Live {
+fn waiting_data() -> Live<'static> {
     let mut l = data();
     l.home = Some("/home/me".into());
     let asks: [(&str, &str, &str, Value, &str, i64, i64); 6] = [
@@ -857,7 +857,7 @@ fn waiting_data() -> Live {
         let node_id = 1_000 + i as i64;
         let mut node = chat_node(node_id, project_id, chat, NOW - 40 * 24 * HOUR);
         node.content.title = Some(chat.into());
-        l.nodes.entry(project_id).or_default().push(node);
+        l.nodes.entry(project_id).or_default().to_mut().push(node);
         l.pending.push(PermissionRequest {
             driver: clerse_protocol::Driver::Claude,
             request_id: format!("w{i}"),

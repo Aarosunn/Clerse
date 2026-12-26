@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use clerse_protocol::{
@@ -56,10 +57,10 @@ pub const AGENT: &str = "Claude Code";
 pub const TIMEOUT_STEP: u64 = 5;
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Live {
+pub struct Live<'a> {
     pub projects: Vec<Project>,
     pub collections: Vec<Collection>,
-    pub nodes: HashMap<ProjectId, Vec<Node>>,
+    pub nodes: HashMap<ProjectId, Cow<'a, [Node]>>,
     pub pending: Vec<PermissionRequest>,
     pub folder_waits: Vec<Agent>,
     pub timeout_secs: Option<u64>,

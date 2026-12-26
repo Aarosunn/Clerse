@@ -984,8 +984,7 @@ impl Model {
                         Some(p) => *p = project.clone(),
                         None => self.projects.push(project.clone()),
                     }
-                    let live = self.menu_live(0);
-                    menu_live::added(&mut self.menu, &live, &project, before);
+                    self.with_menu(|menu, live| menu_live::added(menu, live, &project, before));
                     return vec![];
                 }
                 if self.start_call().as_ref() == Some(call) {

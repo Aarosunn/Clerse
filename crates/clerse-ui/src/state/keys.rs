@@ -1,6 +1,7 @@
 use super::*;
 use clerse_protocol::{Agent, AgentStatus};
 use lost::Of;
+use std::borrow::Cow;
 use std::path::Path;
 
 fn own_words_in(answers: &Map<String, Value>, req: &PermissionRequest) -> Vec<String> {
@@ -116,10 +117,12 @@ impl Model {
         }
     }
 
-    pub fn menu_live(&self, now_ms: i64) -> menu_live::Live {
-        let mut nodes = self.menu_nodes.clone();
+    pub fn menu_live(&self, now_ms: i64) -> menu_live::Live<'_> {
+        let mut nodes: HashMap<ProjectId, Cow<'_, [Node]>> = (self.menu_nodes.iter())
+            .map(|(p, nodes)| (*p, nodes.into()))
+            .collect();
         if let Some(p) = self.project {
-            nodes.insert(p, self.nodes.clone());
+            nodes.insert(p, (&self.nodes).into());
         }
         menu_live::Live {
             projects: self.projects.clone(),
@@ -150,6 +153,16 @@ impl Model {
         }
     }
 
+    pub fn with_menu<T>(
+        &mut self,
+        change: impl FnOnce(&mut MenuState, &menu_live::Live) -> T,
+    ) -> T {
+        let mut menu = std::mem::take(&mut self.menu);
+        let out = change(&mut menu, &self.menu_live(0));
+        self.menu = menu;
+        out
+    }
+
     pub fn shows_usage(&self) -> bool {
         self.view == View::Menu
             && self.menu.layer == menu_live::Layer::Settings
@@ -171,8 +184,7 @@ impl Model {
     }
 
     pub(super) fn menu_key(&mut self, key: &str) -> Vec<Call> {
-        let live = self.menu_live(0);
-        let calls = match menu_live::key(&mut self.menu, &live, key) {
+        let calls = match self.with_menu(|menu, live| menu_live::key(menu, live, key)) {
             Some(a) => self.perform(a),
             None => vec![],
         };
@@ -213,8 +225,7 @@ impl Model {
     }
 
     pub fn menu_click(&mut self, click: menu_live::Click) -> Vec<Call> {
-        let live = self.menu_live(0);
-        let calls = match menu_live::click(&mut self.menu, &live, click) {
+        let calls = match self.with_menu(|menu, live| menu_live::click(menu, live, click)) {
             Some(a) => self.perform(a),
             None => vec![],
         };
@@ -225,8 +236,7 @@ impl Model {
 
     pub fn add_folder(&mut self, path: String) -> Vec<Call> {
         if self.view == View::Menu {
-            let live = self.menu_live(0);
-            return vec![menu_live::begin_add(&mut self.menu, &live, path)];
+            return vec![self.with_menu(|menu, live| menu_live::begin_add(menu, live, path))];
         }
         vec![Call::ProjectAdd {
             path,

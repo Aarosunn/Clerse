@@ -12,7 +12,7 @@ fn collections(names: &[&str]) -> Vec<Collection> {
         .collect()
 }
 
-fn filed() -> Live {
+fn filed() -> Live<'static> {
     let mut ns = turn(1, None, "a1", NOW - MIN);
     ns.extend(turn(3, None, "a2", NOW - MIN));
     let mut l = live(vec![

@@ -1,6 +1,6 @@
 use super::*;
 
-fn asks() -> Live {
+fn asks() -> Live<'static> {
     let mut l = live(vec![
         (project(1, "here", 0), turn(1, None, "mine", NOW)),
         (
