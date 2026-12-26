@@ -540,6 +540,25 @@ mod tests {
         row
     }
 
+    const REFUSED: &str = "The user doesn't want to proceed with this tool use. The tool use was \
+        rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
+
+    fn rejects(uuid: &str, parent: &str, call: &str, text: &str) -> Value {
+        let mut row = gives(uuid, parent, call, text);
+        row["message"]["content"][0]["is_error"] = json!(true);
+        row["toolUseResult"] = json!("User rejected tool use");
+        row
+    }
+
+    fn stop(uuid: &str, parent: &str) -> Value {
+        let marker = "[Request interrupted by user for tool use]";
+        typed(
+            uuid,
+            Some(parent),
+            json!([{"type": "text", "text": marker}]),
+        )
+    }
+
     fn on_time(mut row: Value, time: &str) -> Value {
         row["timestamp"] = json!(format!("2026-12-25T{time}Z"));
         row
@@ -1234,6 +1253,97 @@ mod tests {
         assert_eq!(results(reply(&read[3])), two);
     }
 
+    fn typed_before_a_late_result(late: Value) -> [Value; 6] {
+        [
+            typed("u1", None, "Fix it"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            calls("a2", "a1", "m1", "c2", "Bash"),
+            gives("r1", "a1", "c1", "one"),
+            queued("q1", "r1", "prompt", "And test it"),
+            late,
+        ]
+    }
+
+    #[test]
+    fn what_was_typed_before_a_late_result_stays_however_the_chat_goes_on() {
+        let rows = typed_before_a_late_result(gives("r2", "a2", "c2", "two"));
+        for (goes_on, then) in [
+            (vec![stop("i1", "r2")], vec![]),
+            (
+                vec![stop("i1", "r2"), typed("u2", Some("i1"), "Go on")],
+                vec!["> Go on"],
+            ),
+            (vec![says("b1", "r2", "m2", "Done")], vec!["Done"]),
+            (vec![typed("u2", Some("r2"), "Go on")], vec!["> Go on"]),
+        ] {
+            let session = Session::of(&[&rows[..], &goes_on].concat());
+            let read = session.read_whole();
+            let texts: Vec<String> = shown(&read).into_iter().map(|(_, text)| text).collect();
+            assert_eq!(
+                texts,
+                [vec!["> Fix it", "", "> And test it"], then].concat()
+            );
+            let both = [("c1", Some("one")), ("c2", Some("two"))];
+            assert_eq!(results(reply(&read[1])), both);
+            assert_ne!(session.after("q1"), SessionRead::AfterNotInChat);
+        }
+    }
+
+    #[test]
+    fn a_stop_counts_for_the_reply_whose_result_it_hangs_from() {
+        let mut rows = typed_before_a_late_result(rejects("r2", "a2", "c2", REFUSED)).to_vec();
+        let skipped = json!({"attachment": {"type": "date"}});
+        rows.push(row("attachment", "x1", Some("r2"), skipped));
+        let without_q1 = [&rows[..4], &rows[5..]].concat();
+        for (rows, messages) in [(rows, 3), (without_q1, 2)] {
+            for hangs_from in ["r2", "x1"] {
+                let read = Session::of(&[&rows[..], &[stop("i1", hangs_from)]].concat());
+                let read = read.read_whole();
+                assert_eq!(read.len(), messages);
+                let content = &reply(&read[1]).content;
+                assert_eq!(content.end, Some(EndReason::Cancelled));
+                assert_eq!(content.error.as_deref(), Some("cancelled"));
+                assert_eq!(content.tools[0].stopped, None);
+                let stopped = &content.tools[1];
+                assert_eq!(stopped.stopped, Some(ToolStop::BeforeRun));
+                assert_eq!(stopped.result.as_deref(), Some(""));
+            }
+        }
+    }
+
+    #[test]
+    fn a_whole_row_behind_a_cut_one_is_read() {
+        let first = [typed("u1", None, "One"), says("a1", "u1", "m1", "First")];
+        let last = [
+            typed("u2", Some("a1"), "Two"),
+            says("a3", "u2", "m3", "Second"),
+        ];
+        let half = says("a2", "a1", "m2", "Lost words").to_string();
+        let four = [
+            ("u1", "> One".to_owned()),
+            ("a1", "First".to_owned()),
+            ("u2", "> Two".to_owned()),
+            ("a3", "Second".to_owned()),
+        ];
+        let cut_in_the_text = half.find("st words").unwrap();
+        for cut in [&half[..cut_in_the_text], "\0\0\0"] {
+            let bytes = lines(&first) + cut + &lines(&last);
+            let session = Session::of_bytes(bytes.as_bytes());
+            let read = session.read();
+            assert_eq!(shown(&read.new), four);
+            assert!(read.something_missing);
+            assert_ne!(session.after("u2"), SessionRead::AfterNotInChat);
+        }
+
+        let one_line = lines(&[first, last].concat()).replace('\n', "");
+        let read = Session::of_bytes(one_line.as_bytes()).read_whole();
+        assert_eq!(shown(&read), four);
+        let and_a_cut = one_line + &half[..cut_in_the_text];
+        let read = Session::of_bytes(and_a_cut.as_bytes()).read();
+        assert_eq!(shown(&read.new), four);
+        assert!(read.something_missing);
+    }
+
     #[test]
     fn a_cut_row_still_says_what_it_hangs_from() {
         let first_field = |row: &Value| {
@@ -1308,30 +1418,21 @@ mod tests {
 
     #[test]
     fn a_tool_that_the_person_stopped_is_no_failed_tool() {
-        let refused = "The user doesn't want to proceed with this tool use. The tool use was \
-            rejected (eg. if it was a file edit, the new_string was NOT written to the file).";
         let running = format!(
-            "{refused} Correction to the text above: this call was stopped while running, not \
+            "{REFUSED} Correction to the text above: this call was stopped while running, not \
              refused before it ran."
         );
-        let rejects = |uuid, parent, call, text: &str| {
-            let mut row = gives(uuid, parent, call, text);
-            row["message"]["content"][0]["is_error"] = json!(true);
-            row["toolUseResult"] = json!("User rejected tool use");
-            row
-        };
-        let marker = "[Request interrupted by user for tool use]";
         let rows = [
             typed("u1", None, "Go"),
             calls("a1", "u1", "m1", "c1", "Bash"),
-            rejects("r1", "a1", "c1", refused),
+            rejects("r1", "a1", "c1", REFUSED),
             calls("a2", "r1", "m2", "c2", "Bash"),
             calls("a3", "a2", "m2", "c3", "Bash"),
             calls("a4", "a3", "m2", "c4", "Bash"),
             rejects("r2", "a2", "c2", &running),
-            rejects("r3", "a3", "c3", refused),
+            rejects("r3", "a3", "c3", REFUSED),
             rejects("r4", "a4", "c4", "exit code 1"),
-            typed("i1", Some("r4"), json!([{"type": "text", "text": marker}])),
+            stop("i1", "r4"),
             typed("u2", Some("i1"), "Go on"),
         ];
         let read = Session::of(&rows).read_whole();
@@ -1343,7 +1444,7 @@ mod tests {
         assert_eq!(
             seen,
             [
-                (true, None, refused),
+                (true, None, REFUSED),
                 (true, Some(ToolStop::DuringRun), ""),
                 (true, Some(ToolStop::BeforeRun), ""),
                 (true, None, "exit code 1"),
