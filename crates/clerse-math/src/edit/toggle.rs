@@ -6,30 +6,56 @@ use crate::doc::{Cell, Hold, touches};
 use crate::node::Node;
 use crate::rules::{self, Guess, Sign};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Math,
+}
+
 impl Editor {
     pub fn toggle(&mut self) {
         self.edit(|e| {
-            let top = e.now.cursor.top_index();
-            let is_nested = !e.now.cursor.path.is_empty();
-            let mut range = match e.selection() {
-                Some((path, range)) if path.is_empty() => range,
-                Some((path, _)) => path[0].node..path[0].node + 1,
-                None if is_nested => top..top + 1,
-                None => match e.phrase(top) {
-                    Some(range) => range,
-                    None => return,
-                },
-            };
-            let cells = &e.now.doc.cells;
-            while range.len() > 1 && cells[range.start].text_char() == Some(' ') {
-                range.start += 1;
+            if let Some(range) = e.range_to_toggle() {
+                e.toggle_range(range);
+                e.settle();
             }
-            while range.len() > 1 && cells[range.end - 1].text_char() == Some(' ') {
-                range.end -= 1;
-            }
-            e.toggle_range(range);
-            e.settle();
         });
+    }
+
+    pub fn selection_turns_into(&self) -> Option<Kind> {
+        self.selection()?;
+        let range = self.range_to_toggle()?;
+        let doc = &self.now.doc;
+        if doc.cells[range.clone()].iter().any(|c| c.math.is_some()) {
+            return Some(Kind::Text);
+        }
+        self.can_be_math(&range).then_some(Kind::Math)
+    }
+
+    fn range_to_toggle(&self) -> Option<Range<usize>> {
+        let top = self.now.cursor.top_index();
+        let is_nested = !self.now.cursor.path.is_empty();
+        let mut range = match self.selection() {
+            Some((path, range)) if path.is_empty() => range,
+            Some((path, _)) => path[0].node..path[0].node + 1,
+            None if is_nested => top..top + 1,
+            None => self.phrase(top)?,
+        };
+        let cells = &self.now.doc.cells;
+        while range.len() > 1 && cells[range.start].text_char() == Some(' ') {
+            range.start += 1;
+        }
+        while range.len() > 1 && cells[range.end - 1].text_char() == Some(' ') {
+            range.end -= 1;
+        }
+        Some(range)
+    }
+
+    fn can_be_math(&self, range: &Range<usize>) -> bool {
+        let doc = &self.now.doc;
+        let chars = || doc.cells[range.clone()].iter().map(Cell::text_char);
+        let is_blank = chars().all(|c| c.is_some_and(char::is_whitespace));
+        !is_blank && !chars().any(|c| c == Some('\n')) && !touches(&doc.code(), range)
     }
 
     fn phrase(&self, at: usize) -> Option<Range<usize>> {
@@ -81,11 +107,7 @@ impl Editor {
             }
             return;
         }
-        if touches(&doc.code(), &range) {
-            return;
-        }
-        let has_break = |c: &Cell| c.text_char() == Some('\n');
-        if range.is_empty() || doc.cells[range.clone()].iter().any(has_break) {
+        if !self.can_be_math(&range) {
             return;
         }
         for cell in &mut self.now.doc.cells[range.clone()] {

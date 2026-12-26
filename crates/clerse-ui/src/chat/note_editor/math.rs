@@ -43,7 +43,7 @@ impl MathField {
         Some(field)
     }
 
-    fn of_plain(text: &str, selection: Range<usize>) -> Self {
+    pub(super) fn of_plain(text: &str, selection: Range<usize>) -> Self {
         let mut editor = Editor::typed(text);
         let place = |byte: usize| Cursor::top(text[..byte].chars().count());
         editor.place(place(selection.start), false);
@@ -200,7 +200,11 @@ impl NoteEditor {
         true
     }
 
-    fn change_if_math(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Editor)) -> bool {
+    pub(super) fn change_if_math(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Editor),
+    ) -> bool {
         if !self.field.is_some_and(|f| f.math) {
             return false;
         }

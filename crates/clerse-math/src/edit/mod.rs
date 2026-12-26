@@ -17,6 +17,7 @@ mod toggle;
 use change::Change;
 pub use keys::may_start;
 pub use moves::Go;
+pub use toggle::Kind;
 
 const UNDO_STEPS: usize = 1000;
 

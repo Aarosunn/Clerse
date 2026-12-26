@@ -3,9 +3,9 @@ use std::cell::RefCell;
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
 
-type Told = Rc<RefCell<Vec<String>>>;
+pub(super) type Told = Rc<RefCell<Vec<String>>>;
 
-fn chat(cx: &mut TestAppContext) -> (Entity<NoteEditor>, Told, &mut VisualTestContext) {
+pub(super) fn chat(cx: &mut TestAppContext) -> (Entity<NoteEditor>, Told, &mut VisualTestContext) {
     let (e, cx) = cx.add_window_view(|w, cx| {
         let e = NoteEditor::composer("Message", chat_box(), w, cx);
         w.focus(&e.focus);
@@ -27,7 +27,7 @@ fn chat(cx: &mut TestAppContext) -> (Entity<NoteEditor>, Told, &mut VisualTestCo
     (e, told, cx)
 }
 
-fn typed(e: &Entity<NoteEditor>, keys: &str, cx: &mut VisualTestContext) {
+pub(super) fn typed(e: &Entity<NoteEditor>, keys: &str, cx: &mut VisualTestContext) {
     e.update_in(cx, |e, w, cx| {
         for key in keys.chars() {
             e.replace_text_in_range(None, &key.to_string(), w, cx);
@@ -36,7 +36,7 @@ fn typed(e: &Entity<NoteEditor>, keys: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn text(e: &Entity<NoteEditor>, cx: &VisualTestContext) -> String {
+pub(super) fn text(e: &Entity<NoteEditor>, cx: &VisualTestContext) -> String {
     e.read_with(cx, |e, _| e.text().to_string())
 }
 

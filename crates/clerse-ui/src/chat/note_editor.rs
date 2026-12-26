@@ -1,6 +1,7 @@
 mod field;
 mod math;
 mod math_text;
+mod switch;
 mod text;
 pub use field::*;
 use math::MathField;
@@ -48,6 +49,7 @@ actions!(
         Paste,
         Undo,
         Redo,
+        SwitchMath,
         NewLine,
         Cancel
     ]
@@ -549,8 +551,10 @@ impl NoteEditor {
             self.mouse_to(e.position, true, cx);
         }
     }
-    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.selecting = false;
+    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.selecting) {
+            cx.notify();
+        }
     }
     fn mouse_to(&mut self, at: Point<Pixels>, select: bool, cx: &mut Context<Self>) {
         if let Some(to) = self.math.as_ref().and_then(|m| m.cursor_at(at)) {
@@ -670,7 +674,7 @@ impl EntityInputHandler for NoteEditor {
 }
 
 impl Render for NoteEditor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lines = match &self.field {
             Some(field) => field.lines(self.roomy),
             None => ui::text(TYPE_BODY, TEXT)
@@ -714,6 +718,7 @@ impl Render for NoteEditor {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::switch_math))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -729,7 +734,8 @@ impl Render for NoteEditor {
             .child(match self.math {
                 Some(_) => MathText(cx.entity()).into_any_element(),
                 None => NoteText(cx.entity()).into_any_element(),
-            });
+            })
+            .children(self.switch_button(window, cx));
         let editor = match self.recalls {
             0 => editor.into_any_element(),
             n => motion::play(editor.relative(), ("recall", n), motion::RECALL, |d, t| {
@@ -753,5 +759,7 @@ impl Focusable for NoteEditor {
 
 #[cfg(test)]
 mod math_tests;
+#[cfg(test)]
+mod switch_tests;
 #[cfg(test)]
 mod tests;
