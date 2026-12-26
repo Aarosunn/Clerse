@@ -1,4 +1,4 @@
-use clerse_math::edit::Editor;
+use clerse_math::doc::Doc;
 use clerse_math::flow::{Look, Sizes, set};
 use clerse_math::font::MathFont;
 use clerse_math::math::Ruler;
@@ -31,11 +31,10 @@ pub(crate) const LOOK: Look = Look {
     least_size: 9.,
 };
 
-pub(crate) fn page_with(editor: &Editor, look: &Look, ruler: &dyn Ruler) -> Page {
-    let font = MathFont::new().unwrap();
-    set(editor.doc(), &font, ruler, look, &Sizes::default())
+pub(crate) fn page_of(doc: &Doc, look: &Look, ruler: &dyn Ruler, sizes: &Sizes) -> Page {
+    set(doc, &MathFont::new().unwrap(), ruler, look, sizes)
 }
 
-pub(crate) fn page(editor: &Editor, look: &Look) -> Page {
-    page_with(editor, look, &Even)
+pub(crate) fn page(doc: &Doc, look: &Look) -> Page {
+    page_of(doc, look, &Even, &Sizes::default())
 }

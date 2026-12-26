@@ -14,6 +14,7 @@ mod keys;
 mod moves;
 mod settle;
 mod toggle;
+mod words;
 
 use change::Change;
 use composing::Composing;

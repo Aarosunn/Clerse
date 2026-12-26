@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -156,7 +157,7 @@ impl Doc {
         let drawn = |row: Vec<Node>| -> Vec<Node> {
             row.into_iter().filter(|node| !node.is_space()).collect()
         };
-        let is_same = parse_latex(&code).is_some_and(|read| drawn(read) == drawn(row));
+        let is_same = read_all(&code).is_some_and(|read| drawn(read) == drawn(row));
         if is_same { code } else { plain }
     }
 
@@ -399,6 +400,35 @@ impl Doc {
         touches(&code, &(at..at + 1)) || ticks.any(|i| !touches(&code, &(i..i + 1)))
     }
 
+    pub(crate) fn is_marked_at(&self, at: usize) -> bool {
+        let start = self.line_of(at).start;
+        let mut depth: Option<usize> = None;
+        let mut before = None;
+        for cell in &self.cells[start..at] {
+            let c = cell.text_char();
+            depth = match (before, c) {
+                (Some('\\'), Some('(')) => Some(0),
+                (_, Some('(')) => depth.map(|open| open + 1),
+                (_, Some(')')) => depth.and_then(|open| open.checked_sub(1)),
+                _ => depth,
+            };
+            before = c;
+        }
+        depth.is_some()
+    }
+
+    pub(crate) fn part_ids(&mut self) {
+        let mut seen = HashSet::new();
+        for run in self.runs() {
+            if !seen.insert(self.cells[run.start].math) {
+                let id = self.new_id();
+                for cell in &mut self.cells[run] {
+                    cell.math = Some(id);
+                }
+            }
+        }
+    }
+
     pub(crate) fn cover(&mut self, run: Range<usize>) -> usize {
         let start = run.start;
         let cells = self.cells[run.clone()].to_vec();
@@ -433,7 +463,7 @@ impl Doc {
         self.put_letters(range, &typed, hold)
     }
 
-    fn put_letters(&mut self, range: Range<usize>, letters: &str, hold: Hold) -> usize {
+    pub(crate) fn put_letters(&mut self, range: Range<usize>, letters: &str, hold: Hold) -> usize {
         let cells: Vec<Cell> = letters.chars().map(|c| Cell::text(c, hold)).collect();
         let len = cells.len();
         self.cells.splice(range, cells);
@@ -477,9 +507,10 @@ fn is_line_blank(mut rest: impl Iterator<Item = char>) -> bool {
     sign.is_none_or(|c| c == '\n')
 }
 
-pub(crate) fn can_be_marked(code: &str) -> bool {
+pub(crate) fn read_all(code: &str) -> Option<Vec<Node>> {
     let chars: Vec<char> = format!("\\({code}\\)").chars().collect();
-    formula_at(&chars).is_some_and(|(_, len)| len == chars.len())
+    let (row, len) = formula_at(&chars)?;
+    (len == chars.len()).then_some(row)
 }
 
 fn formula_at(chars: &[char]) -> Option<(Vec<Node>, usize)> {
