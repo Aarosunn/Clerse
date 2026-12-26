@@ -187,15 +187,17 @@ mod tests {
             let got = io::read_to_string(runs.accept().unwrap().0).unwrap();
             serde_json::from_str::<Value>(&got).unwrap()["params"]["key"].clone()
         };
-        std::thread::scope(|s| {
+        let got = std::thread::scope(|s| {
             s.spawn(|| recorder.run());
-            assert_eq!(shown(&key), new);
-            assert_eq!(shown("wrong"), "wrong");
+            let got = [shown(&key), shown("wrong")];
             std::fs::remove_file(key_path(&daemon)).unwrap();
-            assert_eq!(shown(&key), Value::Null, "one from before the keys");
+            let got = (got, shown(&key));
             std::fs::remove_file(&daemon).unwrap();
             UnixStream::connect(&listen).unwrap();
+            got
         });
+        assert_eq!(got.0, [new.as_str(), "wrong"]);
+        assert_eq!(got.1, Value::Null, "a daemon from before the keys");
         let tape = std::fs::read_to_string(&out).unwrap();
         assert!(!tape.contains(&key) && !tape.contains(&new), "{tape}");
         std::fs::remove_dir_all(dir).unwrap();
