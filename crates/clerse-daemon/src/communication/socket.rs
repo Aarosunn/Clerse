@@ -447,9 +447,7 @@ impl Calls {
                     stopped,
                 })
             }
-            Call::PermissionRespond { .. } if !self.can_go_ahead() => {
-                Some(Job::Call(Box::new(request)))
-            }
+            Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(request)),
             Call::TurnCancel { .. }
             | Call::AsideCancel { .. }
             | Call::ShellStop { .. }
@@ -458,7 +456,7 @@ impl Calls {
                 self.begin_ahead();
                 None
             }
-            _ => Some(Job::Call(Box::new(request))),
+            _ => Some(Job::Call(request)),
         }
     }
 
