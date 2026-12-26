@@ -81,7 +81,7 @@ impl ui::Lines for EditRows {
         syntax_runs(runs, CODE_TEXT)
     }
     fn same(&self, was: &Self) -> bool {
-        self.lang == was.lang && self.rows == was.rows
+        self.lang == was.lang && self.places == was.places && self.rows == was.rows
     }
 }
 

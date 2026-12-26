@@ -35,6 +35,13 @@ fn gap(says: &str) -> DiffLine {
     }
 }
 
+fn add_place(lines: Vec<DiffLine>, rows: &mut Vec<DiffLine>, places: &mut Vec<usize>) {
+    if !lines.is_empty() {
+        places.push(rows.len());
+        rows.extend(lines);
+    }
+}
+
 fn add_patch(
     patch: &[PatchHunk],
     next: &mut Option<u32>,
@@ -47,7 +54,7 @@ fn add_patch(
             let s = if unchanged > 1 { "s" } else { "" };
             rows.push(gap(&format!("{unchanged} unchanged line{s}")));
         }
-        places.push(rows.len());
+        let mut lines = Vec::with_capacity(h.lines.len());
         let (mut old, mut new) = (h.old_start, h.new_start);
         for line in &h.lines {
             let mut chars = line.chars();
@@ -61,13 +68,14 @@ fn add_patch(
             };
             old += u32::from(kind != DiffKind::Added);
             new += u32::from(kind != DiffKind::Removed);
-            rows.push(DiffLine {
+            lines.push(DiffLine {
                 number,
                 new_number,
                 text,
                 kind,
             });
         }
+        add_place(lines, rows, places);
         *next = Some(if i + 1 < patch.len() { old } else { new });
     }
 }
@@ -104,9 +112,8 @@ fn diff_body<'a>(
     for t in edits {
         if patched(t) == 0 {
             next = None;
-            places.push(rows.len());
             let (old, new) = edit_strings(t);
-            rows.extend(unified(&old, &new));
+            add_place(unified(&old, &new), &mut rows, &mut places);
             continue;
         }
         let whole = whole(t).filter(|w| !w.files.is_empty());
