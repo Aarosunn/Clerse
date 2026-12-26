@@ -291,6 +291,7 @@ impl Parser {
         };
         let is_name = match &node {
             Node::Raw(code) => ends_in_command(code),
+            Node::Sym(_) => true,
             node => !node.is_structure() && command.len() > 2,
         };
         out.push(node);

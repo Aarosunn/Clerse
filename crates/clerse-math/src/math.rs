@@ -388,7 +388,7 @@ impl Setter<'_> {
                 class: sym.class,
                 glyph: Some(glyph),
                 italic: self.font.metrics(glyph).italic * size,
-                slanted: sym.kind == Kind::Letter && sym.typed != "inf",
+                slanted: sym.is_slanted(),
                 ..self.nothing(first)
             };
         }

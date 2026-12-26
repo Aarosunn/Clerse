@@ -86,7 +86,8 @@ const fn sym(
     }
 }
 
-pub static SYMS: [Sym; 30] = [
+const LONGEST_NAME: usize = 7;
+pub static SYMS: [Sym; 67] = [
     sym("pi", "\\pi", "𝜋", Class::Ord, Kind::Letter),
     sym("theta", "\\theta", "𝜃", Class::Ord, Kind::Letter),
     sym("alpha", "\\alpha", "𝛼", Class::Ord, Kind::Letter),
@@ -97,6 +98,27 @@ pub static SYMS: [Sym; 30] = [
     sym("mu", "\\mu", "𝜇", Class::Ord, Kind::Letter),
     sym("epsilon", "\\epsilon", "𝜖", Class::Ord, Kind::Letter),
     sym("omega", "\\omega", "𝜔", Class::Ord, Kind::Letter),
+    sym("gamma", "\\gamma", "𝛾", Class::Ord, Kind::Letter),
+    sym("zeta", "\\zeta", "𝜁", Class::Ord, Kind::Letter),
+    sym("eta", "\\eta", "𝜂", Class::Ord, Kind::Letter),
+    sym("iota", "\\iota", "𝜄", Class::Ord, Kind::Letter),
+    sym("kappa", "\\kappa", "𝜅", Class::Ord, Kind::Letter),
+    sym("rho", "\\rho", "𝜌", Class::Ord, Kind::Letter),
+    sym("tau", "\\tau", "𝜏", Class::Ord, Kind::Letter),
+    sym("upsilon", "\\upsilon", "𝜐", Class::Ord, Kind::Letter),
+    sym("phi", "\\phi", "𝜙", Class::Ord, Kind::Letter),
+    sym("chi", "\\chi", "𝜒", Class::Ord, Kind::Letter),
+    sym("psi", "\\psi", "𝜓", Class::Ord, Kind::Letter),
+    sym("Gamma", "\\Gamma", "Γ", Class::Ord, Kind::Letter),
+    sym("Delta", "\\Delta", "Δ", Class::Ord, Kind::Letter),
+    sym("Theta", "\\Theta", "Θ", Class::Ord, Kind::Letter),
+    sym("Lambda", "\\Lambda", "Λ", Class::Ord, Kind::Letter),
+    sym("Xi", "\\Xi", "Ξ", Class::Ord, Kind::Letter),
+    sym("Pi", "\\Pi", "Π", Class::Ord, Kind::Letter),
+    sym("Sigma", "\\Sigma", "Σ", Class::Ord, Kind::Letter),
+    sym("Phi", "\\Phi", "Φ", Class::Ord, Kind::Letter),
+    sym("Psi", "\\Psi", "Ψ", Class::Ord, Kind::Letter),
+    sym("Omega", "\\Omega", "Ω", Class::Ord, Kind::Letter),
     sym("inf", "\\infty", "∞", Class::Ord, Kind::Letter),
     sym("sin", "\\sin", "sin", Class::Op, Kind::Function),
     sym("cos", "\\cos", "cos", Class::Op, Kind::Function),
@@ -117,6 +139,34 @@ pub static SYMS: [Sym; 30] = [
     sym("~=", "\\approx", "≈", Class::Rel, Kind::Operator),
     sym("->", "\\to", "→", Class::Rel, Kind::Operator),
     sym("in", "\\in", "∈", Class::Rel, Kind::Operator),
+    sym("\\nu", "\\nu", "𝜈", Class::Ord, Kind::Letter),
+    sym("\\xi", "\\xi", "𝜉", Class::Ord, Kind::Letter),
+    sym(
+        "\\varepsilon",
+        "\\varepsilon",
+        "𝜀",
+        Class::Ord,
+        Kind::Letter,
+    ),
+    sym("\\vartheta", "\\vartheta", "𝜗", Class::Ord, Kind::Letter),
+    sym("\\varphi", "\\varphi", "𝜑", Class::Ord, Kind::Letter),
+    sym("\\partial", "\\partial", "∂", Class::Ord, Kind::Letter),
+    sym("\\nabla", "\\nabla", "∇", Class::Ord, Kind::Letter),
+    sym("\\ldots", "\\ldots", "…", Class::Ord, Kind::Letter),
+    sym("\\cdots", "\\cdots", "⋯", Class::Ord, Kind::Letter),
+    sym("\\times", "\\times", "×", Class::Bin, Kind::Operator),
+    sym("\\cup", "\\cup", "∪", Class::Bin, Kind::Operator),
+    sym("\\cap", "\\cap", "∩", Class::Bin, Kind::Operator),
+    sym("\\equiv", "\\equiv", "≡", Class::Rel, Kind::Operator),
+    sym("\\propto", "\\propto", "∝", Class::Rel, Kind::Operator),
+    sym("\\subset", "\\subset", "⊂", Class::Rel, Kind::Operator),
+    sym(
+        "\\Rightarrow",
+        "\\Rightarrow",
+        "⇒",
+        Class::Rel,
+        Kind::Operator,
+    ),
 ];
 
 const OTHER_COMMANDS: [(&str, &str); 4] = [
@@ -141,6 +191,12 @@ pub fn latex_sym(command: &str) -> Option<&'static Sym> {
 impl Sym {
     pub fn is_word(&self) -> bool {
         self.typed.starts_with(|c: char| c.is_ascii_alphabetic())
+    }
+    pub fn is_command(&self) -> bool {
+        self.typed.starts_with('\\')
+    }
+    pub fn is_slanted(&self) -> bool {
+        self.drawn.starts_with(|c| ('𝛼'..='𝜛').contains(&c))
     }
     pub fn is_operand(&self) -> bool {
         self.kind != Kind::Operator
@@ -234,7 +290,11 @@ impl Node {
     }
 
     pub fn is_structure(&self) -> bool {
-        !matches!(self, Node::Char(_) | Node::Sym(_))
+        match self {
+            Node::Char(_) => false,
+            Node::Sym(sym) => sym.is_command(),
+            _ => true,
+        }
     }
 
     pub fn is_operand(&self) -> bool {
@@ -287,12 +347,24 @@ pub fn segment(run: &[char]) -> Row {
     out
 }
 
+fn is_in_a_longer_name(before: &[Node], sym: &Sym, letter: char) -> bool {
+    let mut letters: Vec<char> = (before.iter().rev())
+        .map_while(|n| char_of(n).filter(|c| c.is_alphabetic()))
+        .take(LONGEST_NAME)
+        .collect();
+    letters.reverse();
+    (0..=letters.len()).any(|from| {
+        let mut start = String::from_iter(&letters[from..]);
+        start.push_str(sym.typed);
+        start.push(letter);
+        SYMS.iter().any(|longer| longer.typed.starts_with(&start))
+    })
+}
+
 pub fn push_letter(out: &mut Row, letter: char) -> bool {
     if let Some(&Node::Sym(sym)) = out.last()
         && sym.is_word()
-        && SYMS.iter().any(|longer| {
-            (longer.typed.strip_prefix(sym.typed)).is_some_and(|rest| rest.starts_with(letter))
-        })
+        && is_in_a_longer_name(&out[..out.len() - 1], sym, letter)
     {
         out.pop();
         out.extend(sym.typed.chars().map(Node::Char));

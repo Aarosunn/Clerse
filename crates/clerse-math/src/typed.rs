@@ -43,6 +43,9 @@ fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bo
         (Node::Script { .. } | Node::Frac(..) | Node::Raw(_), node) => {
             node.is_operand() && !matches!(node, Node::Script { .. })
         }
+        (Node::Sym(sym), node) if sym.is_command() => {
+            node.is_operand() && !matches!(node, Node::Script { .. })
+        }
         (before, Node::Frac(..)) => before.is_operand(),
         _ => last.zip(first).is_some_and(|(a, b)| pair(a, b).is_some()),
     }

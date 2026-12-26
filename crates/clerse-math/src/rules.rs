@@ -443,7 +443,10 @@ pub fn guess(signs: &[Sign]) -> Guess {
     let typed = text_of(signs);
     let has = |kind: Kinds| tokens.iter().any(|t| t.kind == kind);
     let binary = |t: usize| matches!(tokens[t].kind, Kinds::Op(_)) && !is_unary(&tokens, t);
-    let is_named = |t: &Token| t.sym().is_some_and(|s| s.kind == Kind::Letter);
+    let is_named = |t: &Token| {
+        t.sym()
+            .is_some_and(|s| s.kind == Kind::Letter && !s.typed.starts_with(char::is_uppercase))
+    };
     let is_limit_word = |t: &Token| t.sym().is_some_and(|s| matches!(s.typed, "min" | "max"));
     let is_applied = |t: usize| {
         let next = tokens.get(t + 1).map(|n| n.kind);
