@@ -187,6 +187,7 @@ async fn with_too_many_at_the_door_the_oldest_goes_and_no_open_window() {
         window.ask("daemon.version", json!({"key": KEY})).await;
         windows.push(window);
     }
+    let began = std::time::Instant::now();
     let mut waiting = vec![];
     for _ in 0..=PLACES {
         let mut c = Client::new(&app);
@@ -195,6 +196,10 @@ async fn with_too_many_at_the_door_the_oldest_goes_and_no_open_window() {
     }
     let read = waiting[0].0.read(&mut [0; 8]).await;
     assert_eq!(read.unwrap(), 0, "the oldest is closed");
+    assert!(
+        began.elapsed() < KEY_WAIT,
+        "and not because its time was over"
+    );
     let mut window = Client::new(&app);
     for c in [&mut window, &mut waiting[PLACES], &mut windows[0]] {
         let version = c.ask("daemon.version", json!({"key": KEY})).await;
@@ -241,9 +246,11 @@ fn a_start_replaces_the_key_of_the_last_one_and_nothing_else() {
             "{why}"
         );
     };
-    std::fs::write(&path, "precious").unwrap();
-    refused();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "precious");
+    for theirs in ["precious", "deadbeef"] {
+        std::fs::write(&path, theirs).unwrap();
+        refused();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+    }
     std::fs::write(&path, &second).unwrap();
     private(0o644).unwrap();
     refused();

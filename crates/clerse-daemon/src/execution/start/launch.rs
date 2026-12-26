@@ -28,7 +28,7 @@ pub(super) fn launch(
     let Stored {
         user, assistant, ..
     } = stored;
-    if plan.setup.agent_tools {
+    if plan.setup.agent_tools.is_some() {
         slot.starts_agents();
     }
     let turn = Turn {

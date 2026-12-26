@@ -30,9 +30,7 @@ impl Log {
 
 pub fn record(daemon: &Path, listen: &Path, out: &Path) -> io::Result<()> {
     let _ = std::fs::remove_file(listen);
-    let ours = key_path(listen);
-    let _ = std::fs::remove_file(&ours);
-    std::fs::copy(key_path(daemon), ours)?;
+    share_key(daemon, listen)?;
     let listener = UnixListener::bind(listen)?;
     let log = Arc::new(Mutex::new(Log {
         file: File::create(out)?,
@@ -40,7 +38,24 @@ pub fn record(daemon: &Path, listen: &Path, out: &Path) -> io::Result<()> {
     }));
     for client in listener.incoming() {
         let server = UnixStream::connect(daemon)?;
+        share_key(daemon, listen)?;
         proxy(client?, server, &log)?;
+    }
+    Ok(())
+}
+
+fn share_key(daemon: &Path, listen: &Path) -> io::Result<()> {
+    let ours = key_path(listen);
+    let key = match std::fs::read(key_path(daemon)) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        key => Some(key?),
+    };
+    if std::fs::read(&ours).ok() == key {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&ours);
+    if key.is_some() {
+        std::fs::copy(key_path(daemon), ours)?;
     }
     Ok(())
 }
@@ -108,6 +123,23 @@ fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) -> io:
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_window_finds_the_key_of_the_daemon_that_runs_now() {
+        let dir = std::env::temp_dir().join(format!("clerse-tape-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (daemon, listen) = (dir.join("d.sock"), dir.join("l.sock"));
+        let shared = || std::fs::read_to_string(key_path(&listen)).ok();
+        for key in [Some("first"), Some("second"), None] {
+            let _ = std::fs::remove_file(key_path(&daemon));
+            if let Some(key) = key {
+                std::fs::write(key_path(&daemon), key).unwrap();
+            }
+            share_key(&daemon, &listen).unwrap();
+            assert_eq!(shared().as_deref(), key);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_folders_values_are_not_on_the_tape() {

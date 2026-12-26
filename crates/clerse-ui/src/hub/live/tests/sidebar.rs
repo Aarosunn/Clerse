@@ -104,6 +104,8 @@ fn the_sidebar_lists_collections_in_order_with_their_counts_and_a_new_collection
     assert_eq!(sb.daemon, "Daemon stopped");
     l.unreachable = Some(NoDaemon::Newer { replaced: true });
     assert_eq!(sidebar_of(&l, &st).daemon, "Other version runs");
+    l.unreachable = Some(NoDaemon::Locked("no key".into()));
+    assert_eq!(sidebar_of(&l, &st).daemon, "Daemon running");
     l.unreachable = Some(NoDaemon::Starting(None));
     assert_eq!(sidebar_of(&l, &st).daemon, "Daemon starting");
     l.unreachable = None;
