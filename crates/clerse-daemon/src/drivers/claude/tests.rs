@@ -3,6 +3,7 @@ use super::parser::{AskLine, CliEvent, classify, parse_line};
 use super::process::Live;
 use super::translate::{Out, Translator};
 use crate::drivers::event::{AgentLine, CommandsLine, DriverEvent, End, Said, TurnEnd};
+use crate::execution::pool::Pool;
 use crate::execution::turn::per_turn_cost;
 use clerse_protocol::{Allow, EndReason, RuleSource, ToolKind};
 use serde_json::{Value, json};
@@ -1596,12 +1597,56 @@ fn a_call_is_told_when_claude_begins_to_write_it() {
     );
 }
 
+fn process(script: &str) -> Live {
+    let mut cmd = tokio::process::Command::new("sh");
+    cmd.args(["-c", script]).process_group(0);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+    Live::spawn(cmd.stderr(Stdio::piped())).unwrap()
+}
+
+#[tokio::test]
+async fn a_process_that_ended_by_itself_counts_as_ended_before_we_let_go_of_it() {
+    let mut waited = process("exit 0");
+    waited.child.wait().await.unwrap();
+    assert!(waited.life().has_ended());
+
+    let mut looked_at = process("exit 0");
+    let limit = std::time::Duration::from_secs(10);
+    let exited = async {
+        while !looked_at.exited() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(limit, exited).await.unwrap();
+    assert!(looked_at.life().has_ended());
+}
+
+#[tokio::test]
+async fn a_session_whose_old_process_has_an_unknown_end_is_copied_and_not_waited_for() {
+    let pool = Pool::default();
+    let lost = process("exit 0");
+    let pid = lost.pid().unwrap().cast_signed();
+    pool.writes("lost", lost.life());
+    // SAFETY: a child of ours; without a place for its status none is written.
+    let taken = unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+    assert_eq!(taken, pid);
+    drop(lost);
+
+    let outside = process("exit 0");
+    pool.writes("outside", outside.life());
+    std::thread::spawn(|| drop(outside)).join().unwrap();
+
+    pool.writes("another", process("exit 0").life());
+    let limit = std::time::Duration::from_secs(10);
+    for session in ["lost", "outside"] {
+        let alone = tokio::time::timeout(limit, pool.alone(session)).await;
+        assert_eq!(alone, Ok(false), "{session}");
+    }
+}
+
 #[tokio::test]
 async fn a_process_that_is_being_closed_counts_as_told_to_end() {
-    let mut cmd = tokio::process::Command::new("tail");
-    cmd.args(["-f", "/dev/null"]).process_group(0);
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
-    let live = Live::spawn(cmd.stderr(Stdio::piped())).unwrap();
+    let live = process("exec tail -f /dev/null");
     let life = live.life().clone();
     assert!(!life.is_told_to_end());
     let closing = tokio::spawn(live.close());
@@ -1609,6 +1654,6 @@ async fn a_process_that_is_being_closed_counts_as_told_to_end() {
     assert!(life.is_told_to_end() && !life.has_ended());
     closing.abort();
     let limit = std::time::Duration::from_secs(10);
-    let ended = tokio::time::timeout(limit, life.until_ended()).await;
-    assert!(ended.is_ok(), "the system has taken it back");
+    let ended = tokio::time::timeout(limit, life.surely_ended()).await;
+    assert_eq!(ended, Ok(true), "the system has taken it back");
 }

@@ -677,6 +677,85 @@ async fn a_new_process_waits_for_a_reply_that_settles_and_goes_on_in_its_session
     assert!(!old.open());
 }
 
+fn park_writer(app: &Arc<App>, turn: &Turn, tip: NodeId, session: script::ScriptSession) {
+    let life = drivers::Session::life(&session).unwrap().clone();
+    app.live.writes("s", &life);
+    let whose = Parked {
+        tip,
+        project_id: turn.project_id,
+        chat_root: turn.chat_root,
+        setup: turn.setup.clone(),
+    };
+    pool::park(app, whose, parked(turn, session));
+}
+
+#[tokio::test]
+async fn a_message_that_gets_a_copy_leaves_the_process_of_the_branch_alone() {
+    for while_the_reply_settles in [false, true] {
+        let (dir, app, mut turn) = new_turn();
+        let started;
+        (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+        let after = answered_in_s(&app, turn.project_id, None);
+        let settling = pool::Pool::settling(&app, after);
+        let (session, branchs) = script::session(1);
+        let of_branch = answered_in_s(&app, turn.project_id, Some(after));
+        let is_in = |session: &str| {
+            let mut reply = app.store.get_node(of_branch).unwrap().unwrap();
+            reply.claude_session_id = Some(session.into());
+            app.store.save_node(&reply).unwrap();
+        };
+        is_in(if while_the_reply_settles {
+            "other"
+        } else {
+            "s"
+        });
+        park_writer(&app, &turn, of_branch, session);
+        let planned = Origin::Continue {
+            session_id: "s".into(),
+            at: Some("u".into()),
+            after,
+        };
+        let said = prompt();
+        let goes_on_elsewhere = async {
+            tokio::task::yield_now().await;
+            is_in("s");
+            drop(settling);
+        };
+        tokio::join!(turn.run_once(None, &planned, &said), goes_on_elsewhere);
+        let argv = std::fs::read_to_string(started).unwrap();
+        assert!(argv.contains("--fork-session"), "{argv}");
+        assert!(branchs.open(), "the branch's process was ended for nothing");
+        assert!(app.live.list().iter().any(|(_, tip, _)| *tip == of_branch));
+    }
+}
+
+#[tokio::test]
+async fn a_message_gets_a_copy_when_its_session_went_on_while_the_old_process_ended() {
+    let (dir, app, mut turn) = new_turn();
+    let started;
+    (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+    let project = turn.project_id;
+    let after = answered_in_s(&app, project, None);
+    let (mut session, old) = script::session(1);
+    let (end, ends) = tokio::sync::oneshot::channel();
+    session.ends_after = Some(ends);
+    park_writer(&app, &turn, after, session);
+    let planned = Origin::Continue {
+        session_id: "s".into(),
+        at: Some("u".into()),
+        after,
+    };
+    let said = prompt();
+    let goes_on = async {
+        assert!(within(Duration::from_secs(5), || old.says.is_closed()).await);
+        answered_in_s(&app, project, Some(after));
+        end.send(()).unwrap();
+    };
+    tokio::join!(turn.run_once(None, &planned, &said), goes_on);
+    let argv = std::fs::read_to_string(started).unwrap();
+    assert!(argv.contains("--fork-session"), "{argv}");
+}
+
 #[tokio::test]
 async fn a_message_gets_a_copy_when_a_branch_went_on_in_its_session_after_it_was_planned() {
     for branch_was_faster in [false, true] {

@@ -155,17 +155,13 @@ impl Pool {
         writers.insert(session.to_owned(), life.clone());
     }
 
-    /// `false`: a process that still works writes to `session`, and is not ended (ADR 0045).
+    /// `false`: a process still works in `session`, or its end is not known (ADR 0045).
     pub(crate) async fn alone(&self, session: &str) -> bool {
         let Some(writer) = self.rest().writers.get(session).cloned() else {
             return true;
         };
         self.end_those_resting(|p| (p.life.iter()).any(|life| Arc::ptr_eq(life, &writer)));
-        let ends = writer.is_told_to_end() || writer.has_ended();
-        if ends {
-            writer.until_ended().await;
-        }
-        ends
+        (writer.is_told_to_end() || writer.has_ended()) && writer.surely_ended().await
     }
 
     async fn take(app: &App, tip: NodeId, own: bool, wanted: &Setup) -> Option<Live> {

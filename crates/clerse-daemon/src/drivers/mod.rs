@@ -107,7 +107,6 @@ pub(crate) trait Session {
     fn users(&self) -> Option<Users> {
         None
     }
-    /// Of a process that alone may write to its session.
     fn life(&self) -> Option<&Arc<Life>> {
         None
     }

@@ -32,11 +32,17 @@ impl Waited {
     }
 
     pub(crate) async fn wait(&mut self) -> std::io::Result<ExitStatus> {
-        self.child().wait().await
+        let status = self.child().wait().await?;
+        self.life.end();
+        Ok(status)
     }
 
     fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
-        self.child().try_wait()
+        let status = self.child().try_wait()?;
+        if status.is_some() {
+            self.life.end();
+        }
+        Ok(status)
     }
 
     fn id(&self) -> Option<u32> {
@@ -47,15 +53,19 @@ impl Waited {
 impl Drop for Waited {
     fn drop(&mut self) {
         self.life.tell_to_end();
-        let (child, life) = (self.child.take(), self.life.clone());
-        if let (Some(mut child), Ok(runtime)) = (child, Handle::try_current()) {
-            runtime.spawn(async move {
-                match child.wait().await {
-                    Ok(_) => life.end(),
-                    Err(e) => eprintln!("clerse-daemon: the end of a claude is not known: {e}"),
+        let (Some(mut child), Ok(runtime)) = (self.child.take(), Handle::try_current()) else {
+            return self.life.lose_sight();
+        };
+        let life = self.life.clone();
+        runtime.spawn(async move {
+            match child.wait().await {
+                Ok(_) => life.end(),
+                Err(e) => {
+                    eprintln!("clerse-daemon: the end of a claude is not known: {e}");
+                    life.lose_sight();
                 }
-            });
-        }
+            }
+        });
     }
 }
 

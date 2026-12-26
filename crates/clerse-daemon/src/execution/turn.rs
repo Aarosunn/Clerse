@@ -349,8 +349,9 @@ impl Turn {
             let mine = Some(self.node.id);
             (self.app.store.ends_session(*after, session_id, mine))
                 .inspect_err(|e| eprintln!("clerse-daemon: session {session_id} is copied: {e}"))
+                .unwrap_or(false)
         };
-        match self.app.live.alone(session_id).await && matches!(ends_session(), Ok(true)) {
+        match ends_session() && self.app.live.alone(session_id).await && ends_session() {
             true => origin.clone(),
             false => origin.clone().copied(),
         }

@@ -56,7 +56,13 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
 #[derive(Default)]
 pub(crate) struct Life {
     told_to_end: AtomicBool,
-    ended: watch::Sender<bool>,
+    end: watch::Sender<Option<Ended>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ended {
+    Surely,
+    Unknown,
 }
 
 impl Life {
@@ -69,16 +75,25 @@ impl Life {
     }
 
     pub(crate) fn end(&self) {
-        self.ended.send_replace(true);
+        self.end.send_replace(Some(Ended::Surely));
+    }
+
+    pub(crate) fn lose_sight(&self) {
+        self.end.send_if_modified(|end| {
+            let open = end.is_none();
+            end.get_or_insert(Ended::Unknown);
+            open
+        });
     }
 
     pub(crate) fn has_ended(&self) -> bool {
-        *self.ended.borrow()
+        *self.end.borrow() == Some(Ended::Surely)
     }
 
-    pub(crate) async fn until_ended(&self) {
-        let mut ended = self.ended.subscribe();
-        (ended.wait_for(|ended| *ended).await).expect("its sender is in `self`");
+    pub(crate) async fn surely_ended(&self) -> bool {
+        let mut end = self.end.subscribe();
+        let end = end.wait_for(Option::is_some).await;
+        *end.expect("its sender is in `self`") == Some(Ended::Surely)
     }
 }
 
