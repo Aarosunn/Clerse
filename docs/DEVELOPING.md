@@ -60,7 +60,7 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 |---|---|
 | `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O. |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
-| `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. |
+| `crates/clerse-genui` | The figures an agent draws in a reply: reads the text of a `ui` block, lays it out, forms it and paints it. Knows neither the daemon nor the app; tried out in `dev/genui`. In the app: `crates/clerse-ui/src/figures/` puts them in the place of their code blocks. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |
 | `crates/vendor/{gpui,taffy,blade-graphics}` | gpui 0.2.2, its layout engine taffy 0.9.0 and what it draws through, blade-graphics 0.7.1, with a few patches, listed in the `CLERSE.md` of each. |

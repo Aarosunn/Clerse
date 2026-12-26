@@ -1,5 +1,3 @@
-//! Figures in replies: `clerse-genui` draws them, this puts them in the place of their code blocks.
-
 mod shown;
 #[cfg(test)]
 mod tests;

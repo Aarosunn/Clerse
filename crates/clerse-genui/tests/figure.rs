@@ -151,7 +151,7 @@ fn cut_and_damaged_text_keeps_every_width_sound() {
         for _ in 0..rnd(8) {
             let (i, j) = (rnd(text.len()), rnd(text.len()));
             match rnd(4) {
-                0 => drop(text.remove(i)),
+                0 if text.len() > 1 => drop(text.remove(i)),
                 1 => text.insert(i, text[j]),
                 2 => text[i] = ['"', '[', ')', '(', ',', '\n', '9', '-', '*', 'é'][rnd(10)],
                 _ => text.truncate(i.max(1)),

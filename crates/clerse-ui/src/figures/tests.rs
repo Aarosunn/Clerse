@@ -75,8 +75,10 @@ fn height(chat: &Entity<ThreadWindow>, cx: &VisualTestContext) -> Option<f32> {
 fn an_old_chat_shows_its_figures_whole_and_at_rest(cx: &mut TestAppContext) {
     let (chat, cx) = open(chat(TREE, false), cx);
     assert!(height(&chat, cx).unwrap() > 200.);
-    let first = cx.scene();
+    let rests = |t: &ThreadWindow, _: &_| t.figures.borrow().shown.values().all(Shown::rests);
+    assert!(chat.read_with(cx, rests));
     frames_to_rest(cx);
+    let first = cx.scene();
     cx.executor().advance_clock(Duration::from_secs(5));
     cx.run_until_parked();
     assert_eq!(cx.scene(), first);
