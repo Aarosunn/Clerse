@@ -59,7 +59,7 @@ fn a_failed_reply_has_a_retry_button_that_resends_its_prompt(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn a_row_of_the_tools_list_opens_only_its_own_view(cx: &mut TestAppContext) {
+fn a_margin_icon_opens_only_its_own_tools_view(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     for (id, path) in [("t0", "a.rs"), ("t1", "b.rs")] {
         tool_ran(&wb, cx, id, "Read", json!({"file_path": path}));

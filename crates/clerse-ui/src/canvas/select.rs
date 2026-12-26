@@ -138,6 +138,7 @@ pub fn option_role(o: &PermOption) -> OptionRole {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::scene::Item;
     use crate::fixtures;
 
     #[test]
@@ -208,10 +209,25 @@ mod tests {
     }
 
     #[test]
-    fn window_views_anchor_the_rows_that_lines_start_from() {
+    fn window_views_mark_hidden_attachments_closed_and_anchor_sources() {
         let s = fixtures::load("canvas-1").unwrap();
         let v = window_views(&s);
         let main = v.iter().find(|w| w.win.id == 1).unwrap();
+        let Body::Thread { items, .. } = &main.win.body else {
+            panic!("a thread")
+        };
+        let attached = items.iter().flat_map(|it| match it {
+            Item::Assistant { attachments, .. } => attachments.as_slice(),
+            _ => &[],
+        });
+        let opens: Vec<WinId> = attached.filter_map(|a| a.opens).collect();
+        let closed = |hidden: &HashSet<WinId>| -> Vec<WinId> {
+            let drawn = drawn_rects(&s, hidden);
+            let gone = |t: &WinId| !drawn.iter().any(|(w, _)| w == t);
+            opens.iter().copied().filter(gone).collect()
+        };
+        assert_eq!(closed(&HashSet::new()), Vec::<WinId>::new());
+        assert_eq!(closed(&[7].into()), vec![7]);
         let mut branch_items: Vec<usize> = s
             .links
             .iter()

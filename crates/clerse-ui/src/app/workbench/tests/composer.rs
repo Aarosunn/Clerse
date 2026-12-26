@@ -12,7 +12,7 @@ fn picker(t: &Workbench) -> Option<(usize, PickAt)> {
 }
 
 #[gpui::test]
-fn o_on_a_pressed_reply_closes_and_opens_the_window_of_its_attachment(cx: &mut TestAppContext) {
+fn clicking_a_margin_icon_moves_the_cursor_and_toggles_its_attachment(cx: &mut TestAppContext) {
     let (wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
     let (item, target) = wb.read_with(cx, |t, _| {
         let w = t.scene.windows.iter().find(|w| w.id == 1).unwrap();
