@@ -75,16 +75,23 @@ fn finished() -> Vec<String> {
     .into()
 }
 
+pub(crate) async fn line_where(c: &mut Client, is: impl Fn(&Value) -> bool) -> Value {
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(30), c.lines.next_line()).await;
+        let line = line.expect("an event in time").unwrap().unwrap();
+        let v = serde_json::from_str(&line).unwrap();
+        if is(&v) {
+            return v;
+        }
+    }
+}
+
 pub(crate) async fn told_of_agents(c: &mut Client) -> BTreeMap<i64, BTreeSet<String>> {
     let (mut agent_of, mut told) = (BTreeMap::new(), BTreeMap::<_, BTreeSet<_>>::new());
     let mut ended = false;
     loop {
-        let line = tokio::time::timeout(Duration::from_secs(30), c.lines.next_line()).await;
-        let line = line.expect("an event in time").unwrap().unwrap();
-        let v: Value = serde_json::from_str(&line).unwrap();
-        let Some(kind) = v["event"].as_str() else {
-            continue;
-        };
+        let v = line_where(c, |v| v["event"].is_string()).await;
+        let kind = v["event"].as_str().unwrap();
         let node = &v["node"];
         if let Some(agent) = node["content"]["agent_id"].as_i64() {
             agent_of.insert(node["id"].as_i64().unwrap(), agent);
@@ -92,7 +99,7 @@ pub(crate) async fn told_of_agents(c: &mut Client) -> BTreeMap<i64, BTreeSet<Str
         let about = [&v["node_id"], &node["id"], &v["shell"]["parent_node_id"]];
         let about = about.into_iter().find_map(Value::as_i64);
         let agent = about.and_then(|id| agent_of.get(&id)).copied();
-        assert_eq!(v["from_agent"].as_i64(), agent, "whose event is it: {line}");
+        assert_eq!(v["from_agent"].as_i64(), agent, "whose event is it: {v}");
         if let Some(agent) = agent {
             told.entry(agent).or_default().insert(kind.to_owned());
         }
@@ -134,14 +141,8 @@ async fn an_agents_reply_that_the_user_hides_names_the_agent() {
         "params": {"node_id": agent.reply_node_id, "hidden": true}});
     let sent = c.wr.write_all(format!("{hide}\n").as_bytes()).await;
     sent.unwrap();
-    let told = loop {
-        let line = tokio::time::timeout(Duration::from_secs(30), c.lines.next_line()).await;
-        let line = line.expect("an event in time").unwrap().unwrap();
-        let v: Value = serde_json::from_str(&line).unwrap();
-        if v["event"] == "node_updated" && v["node"]["content"]["hidden"] == true {
-            break v;
-        }
-    };
+    let hidden = |v: &Value| v["event"] == "node_updated" && v["node"]["content"]["hidden"] == true;
+    let told = line_where(&mut c, hidden).await;
     assert_eq!(told["node"]["id"].as_i64(), agent.reply_node_id);
     assert_eq!(told["from_agent"].as_i64(), Some(agent.id), "{told}");
 }

@@ -2,7 +2,7 @@
 //! chat prints the call; the test is that CLI's MCP client: it starts the relay from the chat's own
 //! command line, as Claude does.
 
-use crate::agents::told_of_agents;
+use crate::agents::{line_where, told_of_agents};
 use crate::harness::*;
 use crate::own_turns::{agent_says, call, end, end_as, started};
 use crate::rough::ended as process_ended;
@@ -223,6 +223,10 @@ async fn every_event_of_an_agent_the_daemon_runs_names_the_agent() {
         "tool_use",
     ];
     assert_eq!((told.len(), &kinds[..]), (1, &want[..]));
+    let over = |v: &Value| v["event"] == "shell_updated" && v["shell"]["status"] != "running";
+    let over = line_where(&mut c, over).await;
+    assert_eq!(over["shell"]["status"], "stopped", "it ran on: {over}");
+    assert_eq!(over["from_agent"].as_i64(), Some(id), "{over}");
 }
 
 #[tokio::test]
