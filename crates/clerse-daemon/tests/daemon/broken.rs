@@ -4,6 +4,7 @@ use crate::codex_chats::{
 use crate::harness::*;
 use clerse_protocol::{EndReason, Event, Node, NodeContent, NodeStatus, ServerMsg};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::time::Duration;
 
 const PATIENCE: Duration = Duration::from_millis(300);
@@ -97,6 +98,10 @@ impl Broken {
         }
     }
 
+    fn break_file(&self) -> PathBuf {
+        self.env.dir.path().join("break")
+    }
+
     async fn turn(&mut self, node: i64, silent: bool) -> Node {
         let mut send = json!({ "node_id": node, "prompt": "go" });
         if let Some(account) = self.account {
@@ -118,6 +123,7 @@ impl Broken {
                     match read {
                         Ok(ServerMsg::Event(msg)) => msg.event,
                         Ok(ServerMsg::Response(r)) => panic!("{r:?}"),
+                        Err(_) if self.break_file().exists() => continue,
                         Err(_) => {
                             stops = false;
                             self.c.call("turn.cancel", json!({ "node_id": id })).await;
@@ -152,7 +158,7 @@ impl Broken {
         self.no_cli().await;
         setting(&mut self.c, "live_memory_mb", Value::Null).await;
         let root = self.c.new_chat(self.project).await;
-        let file = self.env.dir.path().join("break");
+        let file = self.break_file();
         std::fs::write(&file, format!("{at} {how}")).unwrap();
         let reply = self.turn(root, silent).await;
         assert!(!file.exists(), "{case}: nothing broke");
