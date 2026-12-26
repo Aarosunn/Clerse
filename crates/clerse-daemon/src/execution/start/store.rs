@@ -149,7 +149,12 @@ struct Attached {
 }
 
 impl Attached {
-    pub(super) fn again(&mut self, app: &App, plan: &Plan, original: &Node) -> Result<(), RpcError> {
+    pub(super) fn again(
+        &mut self,
+        app: &App,
+        plan: &Plan,
+        original: &Node,
+    ) -> Result<(), RpcError> {
         let still_theirs = plan.by.is_some();
         for r in &original.content.attachments {
             if r.kind == AttachmentKind::Note && r.name == WHO_WROTE_IT && !still_theirs {

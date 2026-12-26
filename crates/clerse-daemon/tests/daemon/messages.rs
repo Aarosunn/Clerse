@@ -1,7 +1,7 @@
 use crate::harness::*;
 use clerse_protocol::{
-    AttachmentKind, ChatInbox, ChatMessage, EndReason, Event, MessageState, Node, NodeStatus, Pause,
-    PermissionMode, Role, ServerMsg, Writer,
+    AttachmentKind, ChatInbox, ChatMessage, EndReason, Event, MessageState, Node, NodeStatus,
+    Pause, PermissionMode, Role, ServerMsg, Writer,
 };
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -289,6 +289,19 @@ async fn in_an_archived_chat_only_the_users_messages_go() {
 }
 
 #[tokio::test]
+async fn a_folder_that_is_opened_again_lets_its_messages_go() {
+    let env = Env::synthetic(&[init_line(), result_line("ok")]).await;
+    let mut c = env.client().await;
+    let (project, root) = c.setup(&env.proj()).await;
+    c.turn(root, "hello").await;
+    let archive = json!({"project_id": project, "state": "archived"});
+    c.call("project.update", archive).await;
+    from_another_chat(&env, root, "theirs");
+    c.call("project.add", json!({"path": env.proj()})).await;
+    sent_as(&mut c, "theirs").await;
+}
+
+#[tokio::test]
 async fn a_stop_right_behind_a_message_lets_nothing_run() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
@@ -297,7 +310,9 @@ async fn a_stop_right_behind_a_message_lets_nothing_run() {
         let line = |id, method: &str, params| json!({"id": id, "method": method, "params": params});
         let post = line(900, "message.post", json!({"node_id": root, "text": "go"}));
         let stop = line(901, "turn.cancel", json!({"node_id": root}));
-        c.wr.write_all(format!("{post}\n{stop}\n").as_bytes()).await.unwrap();
+        c.wr.write_all(format!("{post}\n{stop}\n").as_bytes())
+            .await
+            .unwrap();
         loop {
             match c.read().await {
                 ServerMsg::Response(r) if r.id == 901 => break,
@@ -309,7 +324,8 @@ async fn a_stop_right_behind_a_message_lets_nothing_run() {
         match left.waiting.first() {
             Some(waits) => {
                 assert_eq!(left.paused, Some(Pause::Stopped), "round {round}");
-                c.ask("message.delete", json!({"message_id": waits.id})).await;
+                c.ask("message.delete", json!({"message_id": waits.id}))
+                    .await;
             }
             None => {
                 let sent = sent_as(&mut c, "go").await;

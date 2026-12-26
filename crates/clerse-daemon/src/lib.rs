@@ -433,7 +433,9 @@ impl App {
 
     pub(crate) fn is_told_to_end(&self, head: NodeId) -> bool {
         let turns = self.turns();
-        turns.iter().any(|t| t.window_head == Some(head) && t.closed)
+        turns
+            .iter()
+            .any(|t| t.window_head == Some(head) && t.closed)
     }
 
     pub(crate) fn cancel_turn_of(&self, id: NodeId) -> bool {

@@ -18,6 +18,7 @@ enum Ends {
 enum Happens {
     Post(Writer, bool),
     Free(Ends),
+    Stop,
     GoOn,
     Restart,
     Delete(usize),
@@ -36,6 +37,7 @@ fn happens() -> impl Strategy<Value = Happens> {
             Happens::Post(w, along && w == Writer::Clerse)
         }),
         6 => ends.prop_map(Happens::Free),
+        1 => Just(Happens::Stop),
         1 => Just(Happens::GoOn),
         1 => Just(Happens::Restart),
         1 => (0..20usize).prop_map(Happens::Delete),
@@ -105,6 +107,26 @@ impl Chat {
     fn opened(&mut self) {
         inbox::go_on(&self.app, self.head).unwrap();
         (self.in_row, self.shut) = (0, false);
+    }
+
+    fn stop(&mut self) {
+        let starts = |i: &ChatInbox| i.waiting.iter().find(|m| !m.goes_along).map(|m| m.id);
+        let first = starts(&self.inbox());
+        inbox::stop(&self.app, Some(self.head), &[self.head]).unwrap();
+        let Some(id) = first else { return };
+        self.shut = true;
+        assert!(
+            self.inbox().paused.is_some(),
+            "whatever the reply ends with"
+        );
+        let taken = Taken {
+            head: self.head,
+            id,
+            along: vec![],
+            counts: false,
+        };
+        let may_go = inbox::may_go(&self.app, &taken).unwrap();
+        assert!(!may_go, "what was taken before the stop");
     }
 
     fn free(&mut self, ends: Ends) {
@@ -208,6 +230,7 @@ proptest! {
             match now {
                 Happens::Post(writer, along) => chat.post(writer, along),
                 Happens::Free(ends) => chat.free(ends),
+                Happens::Stop => chat.stop(),
                 Happens::GoOn => chat.opened(),
                 Happens::Delete(at) => chat.delete(at),
                 Happens::Restart => {
