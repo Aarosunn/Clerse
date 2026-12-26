@@ -512,7 +512,6 @@ mod tests {
             write_file(root, &format!("aaa/sub/deep/f{i:02}.txt"), "x");
         }
         write_file(root, "src/main.rs", "fn main() {}\n");
-        write_file(root, ".git/info/exclude", "!*\n");
 
         let out = walk_files_bounded(root, "main.rs", 50, 12, MAX_WALK_DURATION).unwrap();
         assert!(out.truncated);
