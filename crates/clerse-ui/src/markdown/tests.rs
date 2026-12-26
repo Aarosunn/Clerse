@@ -889,6 +889,21 @@ fn a_lone_mark_inside_closed_text_stays_while_it_is_written() {
 }
 
 #[test]
+fn a_mark_closed_behind_an_address_is_not_open_for_the_next_one() {
+    let text = "__https://a.b/_x___ _and https://a.b/__init__";
+    for streaming in [false, true] {
+        let links = links_of(&parse(text, streaming));
+        assert_eq!(links[1].1, "https://a.b/__init__", "{streaming}");
+    }
+}
+
+#[test]
+fn a_star_of_an_address_in_code_closes_nothing_while_it_is_written() {
+    let text = "Use the ` key:\n- *See `https://a.b/*.rs` now";
+    assert_eq!(parse(text, true), parse(text, false));
+}
+
+#[test]
 fn an_address_beside_a_lone_backtick_is_never_cut_short_while_it_is_written() {
     for (before, address, after) in [
         ("Type \\` or `", "https://a.b/_next/x", "`"),
