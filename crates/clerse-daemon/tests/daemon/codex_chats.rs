@@ -757,13 +757,8 @@ async fn a_rule_of_codex_does_not_answer_an_agent_of_a_claude_chat() {
     let account = json!({ "driver": "codex", "name": "Codex", "bin": bin });
     assert_eq!(c.call("account.add", account).await["id"], 2);
     let (project, root) = c.setup(&env.proj()).await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute(
-        "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
-         VALUES (?1, 'codex', 'any command outside the sandbox', 1, 'command')",
-        [project],
-    )
-    .unwrap();
+    let tool = "any command outside the sandbox";
+    env.db().allow_rule(project, "codex", tool, "command");
     let reply = spawned::calls(&mut c, root, "go", 1).await;
     let id = (Mcp::start(&env.argv(0)).await.spawn(&input).await).unwrap();
     let asked = c.control_request().await;
@@ -780,14 +775,9 @@ async fn a_rule_of_codex_does_not_answer_an_agent_of_a_claude_chat() {
 #[tokio::test]
 async fn a_rule_of_claude_does_not_answer_codex() {
     let mut chat = chat(&script(&[START, ASKS_AND_IS_DENIED])).await;
-    let db = rusqlite::Connection::open(chat.env.dir.path().join("data/clerse.db")).unwrap();
+    let db = chat.env.db();
     for tool in ["Bash", "shell", "any command outside the sandbox"] {
-        db.execute(
-            "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
-             VALUES (?1, 'claude', ?2, 1, 'command')",
-            rusqlite::params![chat.project, tool],
-        )
-        .unwrap();
+        db.allow_rule(chat.project, "claude", tool, "command");
     }
     let rules = chat.c.call("allow_rule.list", json!({})).await;
     assert_eq!(rules.as_array().unwrap().len(), 3);

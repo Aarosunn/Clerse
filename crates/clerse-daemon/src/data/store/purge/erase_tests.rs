@@ -394,13 +394,18 @@ fn hidden_chat() -> Chat {
         .insert_shell(&shell, &c.word("shellnative"))
         .unwrap();
 
-    let btw = c
-        .store()
-        .insert_aside(project, Some(last.id), None, &c.word("question"));
-    let mut btw = btw.unwrap();
+    let figure = |text, older| json!({"kind": "figure", "title": "f", "node_id": last.id, "text": text, "versions": [older]});
+    let figure = c.card(None, figure(c.stays("figure"), c.word("olderfigure")));
+    let ask = |at, question: &str, told| {
+        let told = (figure.id, &[c.attach(told)][..]);
+        (c.store()).insert_aside_as(None, project, at, None, question, Some(told))
+    };
+    ask(None, "asked elsewhere", "figureasked").unwrap();
+    let mut btw = ask(Some(last.id), &c.word("question"), "figureaskedhere").unwrap();
     btw.status = NodeStatus::Done;
     let answer = NodeContent {
         text: c.word("answer"),
+        attachments: btw.content.attachments.clone(),
         ..Default::default()
     };
     btw.content = paid(answer, 0.75, "small");
@@ -429,8 +434,6 @@ fn hidden_chat() -> Chat {
         .unwrap();
 
     let note = |place| json!({"kind": "note", "title": "n", "text": c.word(place)});
-    let figure = |text, older| json!({"kind": "figure", "title": "f", "node_id": last.id, "text": text, "versions": [older]});
-    let figure = c.card(None, figure(c.stays("figure"), c.word("olderfigure")));
     let linked = json!({"kind": "figure", "title": "f", "text": c.stays("linkedfigure"), "versions": [c.word("olderlinked")]});
     (c.store())
         .insert_view(
@@ -1127,7 +1130,7 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
         figure(there, here, None),
     ];
     for id in others {
-        s.insert_aside_as(None, c.project, here, None, "bluer", Some(id))
+        s.insert_aside_as(None, c.project, here, None, "bluer", Some((id, &[])))
             .unwrap();
     }
     let deleted = [figure(there, here, there), figure(here, None, None)];
@@ -1140,7 +1143,7 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
     assert_eq!(
         s.view_changes().get(&deleted[1]),
         None,
-        "the id may be used again"
+        "a card that is gone has no changes"
     );
     let versions = |id| s.get_view(id).unwrap().unwrap().item.versions;
     let changes = |id| s.view_changes().get(&id).copied();
@@ -1181,7 +1184,7 @@ fn a_purged_reply_leaves_its_figures_to_the_chats_they_are_linked_to() {
     assert_eq!([here, there].map(changes), [Some(1), Some(1)]);
 
     let stranger = node(Role::User);
-    assert_eq!(stranger, gone, "the id is used again");
+    assert_ne!(stranger, gone, "a purged id is not given again");
     delete(stranger);
     assert!(s.erase_chat(stranger).unwrap());
     assert_eq!([here, there].map(|id| item(id).versions.len()), [1, 1]);

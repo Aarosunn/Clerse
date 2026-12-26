@@ -19,12 +19,7 @@ async fn an_aside_that_cannot_be_saved_ends_with_the_reason() {
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let reply = c.turn(root, "hello").await;
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER no_room BEFORE UPDATE OF status ON asides
-         BEGIN SELECT RAISE(ABORT, 'no room'); END",
-    )
-    .unwrap();
+    env.db().refuse("UPDATE OF status ON asides");
     let ask = json!({"node_id": reply, "prompt": "what is 2+2?"});
     let a = c.call("aside.ask", ask).await;
     let done = c.aside_done(a["id"].as_i64().unwrap()).await;
