@@ -578,11 +578,11 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::drivers::Purpose;
 
-    fn setup() -> Setup {
+    pub(crate) fn setup() -> Setup {
         Setup {
             cli: Cli {
                 account: 1,

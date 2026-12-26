@@ -98,7 +98,7 @@ pub(crate) async fn accept_loop<F: Future<Output = ()> + Send + 'static>(
 
 pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
     if let Some((rd, wr, first)) = door::enter(&app, stream).await {
-        serve_open(app, rd, wr, Some(first)).await;
+        serve_open(app, rd, wr, &first).await;
     }
 }
 
@@ -108,15 +108,13 @@ async fn serve_open(
     app: Arc<App>,
     mut rd: BufReader<OwnedReadHalf>,
     mut wr: OwnedWriteHalf,
-    first: Option<String>,
+    first: &str,
 ) {
     let mut buf = Vec::new();
     let mut rx = Some(app.events.subscribe());
     let (late_tx, mut late_rx) = mpsc::unbounded_channel::<Late>();
     let mut calls = Calls::new(app.clone(), late_tx);
-    if let Some(line) = first {
-        calls.take(&line);
-    }
+    calls.take(first);
     let mut end = None;
     loop {
         let (idle, project) = (calls.is_idle(), calls.project());

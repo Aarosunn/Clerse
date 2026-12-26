@@ -21,9 +21,11 @@ fn served(dir: &tempfile::TempDir) -> (Arc<App>, UnixStream, tokio::task::JoinHa
     (app, client, serving)
 }
 
+const FIRST: &str = r#"{"id": 0, "method": "daemon.version", "params": {}}"#;
+
 async fn serve_opened(app: Arc<App>, stream: UnixStream) {
     let (rd, wr) = stream.into_split();
-    serve_open(app, BufReader::new(rd), wr, None).await;
+    serve_open(app, BufReader::new(rd), wr, FIRST).await;
 }
 
 fn piece(text: String) -> Event {
@@ -42,7 +44,6 @@ async fn a_client_that_missed_events_is_disconnected_and_gets_none_after_them() 
     let dir = tempfile::tempdir().unwrap();
     for (events, stays) in [(EVENTS_KEPT, true), (EVENTS_KEPT + 1, false)] {
         let (app, mut client, serving) = served(&dir);
-        client.write_all(b"{\"id\":1}\n").await.unwrap();
         let mut answer = [0; 1024];
         assert!(client.read(&mut answer).await.unwrap() > 0, "it listens");
         for i in 0..events {
@@ -261,12 +262,14 @@ struct Client {
 }
 
 impl Client {
-    fn of(app: &Arc<App>) -> Self {
+    async fn of(app: &Arc<App>) -> Self {
         let (client, server) = UnixStream::pair().unwrap();
         app.spawn(serve_opened(app.clone(), server));
         let (rd, wr) = client.into_split();
         let lines = BufReader::new(rd).lines();
-        Self { lines, wr }
+        let mut client = Self { lines, wr };
+        assert_eq!(client.next().await, "0", "the answer to its first line");
+        client
     }
 
     async fn ask(&mut self, id: u64, method: &str, params: Value) {
@@ -343,7 +346,11 @@ async fn a_stop_and_an_answer_get_through_while_other_calls_are_slow() {
         app.spawn(async move { drop(app_c.clear_changes()) });
     }
     let slow = json!({"project_id": project, "state": "active"});
-    let mut clients = [Client::of(&app), Client::of(&app), Client::of(&app)];
+    let mut clients = [
+        Client::of(&app).await,
+        Client::of(&app).await,
+        Client::of(&app).await,
+    ];
     for client in &mut clients[..2] {
         client.ask(1, "project.update", slow.clone()).await;
     }
@@ -532,7 +539,7 @@ async fn a_stop_behind_a_send_acts_at_once_and_spares_the_turn_of_another_client
     };
     let slot = runs(&app);
     let held = hold(&app);
-    let mut client = Client::of(&app);
+    let mut client = Client::of(&app).await;
     let slow = json!({"project_id": project, "state": "active"});
     client.ask(1, "project.update", slow).await;
     let send = json!({"node_id": 99, "prompt": "go on"});
@@ -557,7 +564,7 @@ async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
     let (app, project, message, reply) = with_chat(&dir);
     let mut session = permissions::Asks::new(&app);
     let request = asks(&app, &mut session, project, reply);
-    let mut client = Client::of(&app);
+    let mut client = Client::of(&app).await;
     client.ask(1, "project.list", json!({})).await;
     assert_eq!(client.next().await, "1");
     let held = hold(&app);
@@ -586,7 +593,7 @@ async fn calls_are_done_in_order_and_each_answer_is_before_the_events_since() {
 async fn an_answer_waits_for_what_was_refused_or_changed_before_it() {
     let dir = tempfile::tempdir().unwrap();
     let (app, project, _, reply) = with_chat(&dir);
-    let mut client = Client::of(&app);
+    let mut client = Client::of(&app).await;
     for (method, params) in [
         (
             "folder.answer",

@@ -242,6 +242,51 @@ fn a_window_without_the_key_says_so_and_goes_on_when_it_can_read_it() {
 }
 
 #[test]
+fn an_open_window_that_is_locked_out_starts_the_daemon_once_when_it_was_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("s.sock");
+    fake_daemon(&socket, Some(PROTOCOL), 0, mpsc::channel().0);
+    let mut finder = Finder::default();
+    let mut find = |may: bool| {
+        let found = finder.find_with(&socket, None, |socket| {
+            assert!(may, "nobody ended it");
+            fake_daemon(socket, Some(PROTOCOL), 0, mpsc::channel().0);
+            Ok(script(dir.path(), "exit 0"))
+        });
+        found.map(|_| ())
+    };
+    assert_eq!(find(false), Ok(()));
+    std::fs::remove_file(&socket).unwrap();
+    daemon_with_key(&socket, PROTOCOL, "k");
+    assert!(matches!(find(false), Err(NoDaemon::Locked(_))));
+    std::fs::remove_file(&socket).unwrap();
+    assert_eq!(find(true), Ok(()));
+    std::fs::remove_file(&socket).unwrap();
+    assert!(matches!(find(false), Err(NoDaemon::Down(_))), "once");
+}
+
+#[test]
+fn a_daemon_that_dies_before_it_answers_is_not_started_again_and_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("s.sock");
+    let mut finder = Finder::default();
+    let first = finder.find_with(&socket, None, |socket| {
+        let (path, listener) = (socket.to_owned(), UnixListener::bind(socket).unwrap());
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            std::fs::remove_file(path).unwrap();
+            drop((listener, stream));
+        });
+        Ok(script(dir.path(), "exit 0"))
+    });
+    assert!(matches!(first.map(|_| ()), Err(NoDaemon::Down(_))));
+    for _ in 0..2 {
+        let next = finder.find_with(&socket, None, |_| panic!("started unasked"));
+        assert!(matches!(next.map(|_| ()), Err(NoDaemon::Down(_))));
+    }
+}
+
+#[test]
 fn an_open_window_takes_the_key_of_the_next_daemon_by_itself() {
     let dir = tempfile::tempdir().unwrap();
     let mut finder = Finder::default();
