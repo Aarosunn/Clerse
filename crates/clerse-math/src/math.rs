@@ -651,7 +651,12 @@ impl Setter<'_> {
         if fence.hidden {
             piece = body;
         } else {
-            let open = self.bracket(fence.open, &body, size);
+            let around = if fence.open == '{' {
+                &Piece::default()
+            } else {
+                &body
+            };
+            let open = self.bracket(fence.open, around, size);
             let close = fence.close.map(|c| self.bracket(c, &body, size));
             let x = open.w;
             piece.add(open, 0., 0.);

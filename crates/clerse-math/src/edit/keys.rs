@@ -49,8 +49,11 @@ impl Editor {
     }
 
     pub(super) fn key(&mut self, c: char) {
-        if matches!(c, ' ' | '/' | ')' | ']' | '\n') {
+        if !c.is_alphanumeric() {
             self.words_to_text(c);
+        }
+        if c == '@' {
+            self.address_to_text();
         }
         if c == '\n' {
             while let Some(outside) = self.now.cursor.after() {
@@ -76,7 +79,7 @@ impl Editor {
 
     fn key_in_text(&mut self, c: char) {
         let at = self.now.cursor.at;
-        if self.is_code(at) {
+        if self.is_code(at) || self.now.doc.is_marked_at(at) {
             self.insert_text(c, Hold::Free);
             return;
         }

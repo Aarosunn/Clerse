@@ -1,14 +1,11 @@
+mod hand;
+
 use clerse_math::cursor::Cursor;
 use clerse_math::doc::Doc;
 use clerse_math::edit::{Editor, Go};
+use hand::typed;
 
 const HALF: &str = "\\(\\dfrac{1}{2}\\)";
-
-fn typed(keys: &str) -> Editor {
-    let mut editor = Editor::typed("");
-    editor.type_text(keys);
-    editor
-}
 
 fn at_start(text: &str) -> Editor {
     let mut editor = Editor::load(text);

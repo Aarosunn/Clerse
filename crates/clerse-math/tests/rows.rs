@@ -2,10 +2,10 @@ mod look;
 
 use clerse_math::cursor::Cursor;
 use clerse_math::edit::{Editor, Go};
-use clerse_math::flow::Look;
+use clerse_math::flow::{Look, Sizes};
 use clerse_math::math::Ruler;
 use clerse_math::node::Slot;
-use look::{Even, LOOK, page, page_with};
+use look::{Even, LOOK, page, page_of};
 
 const SIX: &str = "one two three four five six";
 
@@ -33,7 +33,7 @@ fn wide(width: f32) -> Look {
 #[test]
 fn down_goes_from_row_to_row() {
     let editor = Editor::load(SIX);
-    let page = page(&editor, &wide(100.));
+    let page = page(editor.doc(), &wide(100.));
     let stops = editor.stops();
     let mut stand = page.stand(&Cursor::top(0), None).unwrap();
     let mut seen = vec![stand.line];
@@ -49,7 +49,7 @@ fn down_goes_from_row_to_row() {
 #[test]
 fn a_click_stays_in_the_row_it_was_in() {
     let editor = Editor::load(SIX);
-    let page = page(&editor, &wide(100.));
+    let page = page(editor.doc(), &wide(100.));
     let stops = editor.stops();
     for (line, row) in page.lines.iter().enumerate() {
         for x in [0., 95.] {
@@ -70,12 +70,12 @@ fn the_place_between_a_letter_and_its_power_is_between_them() {
         "\\(\\sum_{i=12345}^n x\\)",
     ] {
         let editor = Editor::load(text);
-        let page = page(&editor, &wide(700.));
+        let page = page(editor.doc(), &wide(700.));
         let x = |at: usize| page.spot(&Cursor::top(at)).unwrap().1.x;
         assert!(x(0) < x(1) && x(1) < x(2), "{text}");
     }
     let editor = Editor::load("\\(x^{12345}\\)");
-    let page = page(&editor, &wide(700.));
+    let page = page(editor.doc(), &wide(700.));
     let x = |c: &Cursor| page.spot(c).unwrap().1.x;
     let in_power = Cursor::top(1).enter(1, Slot::Sup, 0);
     assert!((x(&in_power) - x(&Cursor::top(1))).abs() < 4.);
@@ -86,7 +86,7 @@ fn a_selected_formula_is_marked_in_all_its_rows() {
     let mut editor = Editor::typed("");
     editor.type_text("(x + y + z)");
     editor.select_all();
-    let page = page(&editor, &wide(50.));
+    let page = page(editor.doc(), &wide(50.));
     assert!(page.lines.len() > 1);
     let areas = page.areas(&[], &(0..1));
     assert_eq!(areas.len(), page.lines.len());
@@ -101,7 +101,7 @@ fn a_selected_formula_is_marked_in_all_its_rows() {
 #[test]
 fn nothing_is_marked_in_a_row_that_only_touches_the_selection() {
     let editor = Editor::load(SIX);
-    let page = page(&editor, &wide(100.));
+    let page = page(editor.doc(), &wide(100.));
     let areas = |range| page.areas(&[], &range);
     assert_eq!((areas(0..8).len(), areas(0..9).len()), (1, 2));
     assert_eq!(areas(0..8)[0].w, 64.);
@@ -113,7 +113,7 @@ fn nothing_is_marked_in_a_row_that_only_touches_the_selection() {
 fn no_row_is_empty_when_a_long_word_follows_a_bracket() {
     for text in ["(aaaaaaaaaaaaaaaaaaaaaaaaaaaa", "中aaaaaaaaaaaaaaaaaaaaaa"] {
         let editor = Editor::load(text);
-        let page = page_with(&editor, &wide(100.), &Gpui);
+        let page = page_of(editor.doc(), &wide(100.), &Gpui, &Sizes::default());
         for (line, _) in page.lines.iter().enumerate() {
             let here = page.words.iter().filter(|w| w.line == line);
             let letters: usize = here.map(|w| w.text.chars().count()).sum();
@@ -131,7 +131,7 @@ fn a_formula_wider_than_the_box_is_made_smaller() {
     ] {
         let mut editor = Editor::load(&text);
         editor.go(Go::End, false);
-        let page = page(&editor, &wide(120.));
+        let page = page(editor.doc(), &wide(120.));
         for (_, ink) in &page.inks {
             assert!((0. ..=120.).contains(&ink.x), "{text} {ink:?}");
         }
@@ -147,9 +147,26 @@ fn a_formula_wider_than_the_box_is_made_smaller() {
 fn a_tie_takes_the_room_of_a_space() {
     let end = |text: &str| {
         let editor = Editor::load(text);
-        let page = page(&editor, &wide(700.));
+        let page = page(editor.doc(), &wide(700.));
         page.spot(editor.cursor()).unwrap().1.x
     };
     let room = end("a \\(b~c\\)") - end("a \\(bc\\)");
     assert!((2. ..8.).contains(&room), "{room}");
+}
+
+#[test]
+fn a_formula_cut_by_a_new_line_is_two_with_their_own_sizes() {
+    let mut editor = Editor::typed("");
+    editor.type_text("so y^2 = 1/2 + 3/4");
+    let cut = editor.doc().cells.len() - 1;
+    editor.place(Cursor::top(cut), false);
+    editor.type_char('\n');
+    editor.go(Go::End, false);
+    let mut sizes = Sizes::default();
+    sizes.follow(editor.doc(), Some(&Cursor::top(cut + 2)));
+    let height = |sizes: &Sizes| {
+        let page = page_of(editor.doc(), &LOOK, &Even, sizes);
+        page.lines[0].bottom - page.lines[0].top
+    };
+    assert_eq!(height(&sizes), height(&Sizes::default()));
 }

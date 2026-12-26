@@ -70,13 +70,18 @@ fn piece(node: &Node, after_script: bool) -> String {
         Node::Root(body) => format!("\\sqrt{{{}}}", to_latex(body)),
         Node::Fence(fence) => {
             let body = to_latex(&fence.body);
+            let open = if fence.open == '{' {
+                "\\{".into()
+            } else {
+                fence.open.to_string()
+            };
             match fence.close {
                 _ if fence.hidden => body,
                 Some(close) if node.is_tall() => {
-                    format!("\\left{}{body}\\right{close}", fence.open)
+                    format!("\\left{open}{body}\\right{close}")
                 }
-                Some(close) => format!("{}{body}{close}", fence.open),
-                None => format!("{}{body}", fence.open),
+                Some(close) => format!("{open}{body}{close}"),
+                None => format!("{open}{body}"),
             }
         }
         Node::Group(body) => format!("{{{}}}", to_latex(body)),

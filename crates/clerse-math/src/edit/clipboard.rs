@@ -41,12 +41,7 @@ impl Editor {
             let text = if is_top { text } else { on_one_line(&text) };
             let mut pasted = Doc::load(&text);
             if is_top {
-                let mut ids = std::collections::BTreeMap::new();
-                for cell in &mut pasted.cells {
-                    if let Some(id) = &mut cell.math {
-                        *id = *ids.entry(*id).or_insert_with(|| e.now.doc.new_id());
-                    }
-                }
+                e.now.doc.adopt(&mut pasted.cells);
                 let end = at + pasted.cells.len();
                 e.now.cursor.at = end;
                 e.now.doc.cells.splice(at..at, pasted.cells);

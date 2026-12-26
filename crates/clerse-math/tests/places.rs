@@ -1,6 +1,7 @@
 mod look;
 
 use clerse_math::cursor::Cursor;
+use clerse_math::doc::Doc;
 use clerse_math::edit::{Editor, Go};
 use clerse_math::flow::{Look, Sizes, set};
 use clerse_math::font::MathFont;
@@ -27,7 +28,7 @@ fn rules(page: &Page) -> Vec<(f32, f32, f32)> {
 
 #[test]
 fn a_power_is_smaller_and_higher() {
-    let page = page(&Editor::load("so \\(x^2\\)"), &LOOK);
+    let page = page(&Doc::load("so \\(x^2\\)"), &LOOK);
     let [x, two] = glyphs(&page)[..] else {
         panic!()
     };
@@ -36,7 +37,7 @@ fn a_power_is_smaller_and_higher() {
 
 #[test]
 fn the_bar_is_at_the_height_of_a_minus() {
-    let page = page(&Editor::load("\\(\\frac{a}{b} - 1\\)"), &LOOK);
+    let page = page(&Doc::load("\\(\\frac{a}{b} - 1\\)"), &LOOK);
     let (_, bar, w) = rules(&page)[0];
     let axis = MathFont::new()
         .unwrap()
@@ -47,7 +48,7 @@ fn the_bar_is_at_the_height_of_a_minus() {
 
 #[test]
 fn a_line_grows_only_when_it_must() {
-    let height = |text: &str| page(&Editor::load(text), &LOOK).height();
+    let height = |text: &str| page(&Doc::load(text), &LOOK).height();
     assert_eq!(height("plain"), 22.);
     assert_eq!(height("so \\(x^2 + y_1\\)"), 22.);
     let small = height("so \\(\\frac{1}{2}\\)");
@@ -62,7 +63,7 @@ fn a_line_grows_in_steps_and_text_stays_at_its_place_in_it() {
         "\\(\\frac{\\frac{1}{2}}{3}\\)",
         "a \\(x^{x^{x^x}}\\)",
     ] {
-        let page = page(&Editor::load(text), &LOOK);
+        let page = page(&Doc::load(text), &LOOK);
         let line = page.lines[0];
         for part in [line.text_top - line.top, line.bottom - line.text_top - 22.] {
             assert!(part >= 0. && part % 2.75 == 0., "{text}: {line:?}");
@@ -90,7 +91,7 @@ fn a_formula_keeps_its_size_until_one_leaves_its_line() {
 
 #[test]
 fn a_formula_alone_on_its_line_is_full_size() {
-    let size = |text: &str| glyphs(&page(&Editor::load(text), &LOOK))[0].3;
+    let size = |text: &str| glyphs(&page(&Doc::load(text), &LOOK))[0].3;
     assert_eq!(size("\\(\\frac{1}{2}\\)"), 16.);
     assert!(size("a \\(\\frac{1}{2}\\)") < 12.);
     assert_eq!(size("a\n\\(\\frac{1}{2}\\) \nb"), 16.);
@@ -98,7 +99,7 @@ fn a_formula_alone_on_its_line_is_full_size() {
 
 #[test]
 fn brackets_grow_with_what_they_hold() {
-    let brackets = |text: &str| glyphs(&page(&Editor::load(text), &LOOK));
+    let brackets = |text: &str| glyphs(&page(&Doc::load(text), &LOOK));
     assert_eq!(brackets("a \\((x)\\)")[0].0, '(');
     assert_eq!(brackets("\\((\\frac{a}{b})\\)")[0].0, '?');
     let tall = "\\(\\left(\\frac{\\frac{\\frac{a}{b}}{\\frac{a}{b}}}{\\frac{\\frac{a}{b}}{\\frac{a}{b}}}\\right)\\)";
@@ -111,18 +112,12 @@ fn long_text_and_long_formulas_break_into_lines() {
         width: 100.,
         ..LOOK
     };
-    let words = page(&Editor::load("one two three four five six"), &look);
+    let words = page(&Doc::load("one two three four five six"), &look);
     assert_eq!(words.lines.len(), 3);
-    let formula = page(
-        &Editor::load("\\(x^2 + x^2 + x^2 + x^2 + x^2 = 0\\)"),
-        &look,
-    );
+    let formula = page(&Doc::load("\\(x^2 + x^2 + x^2 + x^2 + x^2 = 0\\)"), &look);
     assert!(formula.lines.len() >= 2);
     assert!(formula.inks.iter().all(|(_, i)| i.x < 100.));
-    let word = page(
-        &Editor::load("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-        &look,
-    );
+    let word = page(&Doc::load("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), &look);
     assert_eq!(word.lines.len(), 4);
 }
 
@@ -130,7 +125,7 @@ fn long_text_and_long_formulas_break_into_lines() {
 fn every_stop_has_a_place_and_a_click_there_finds_it() {
     let text = "so \\(\\frac{x^2 + 1}{\\sqrt{y}} = \\sum_{i=1}^n i\\) is\n\\(\\left(\\frac{a}{b}\\right)^2\\)\n\nend";
     let editor = Editor::load(text);
-    let page = page(&editor, &LOOK);
+    let page = page(editor.doc(), &LOOK);
     let stops = editor.stops();
     for stop in &stops {
         let (_, spot) = page.spot(stop).unwrap();
@@ -146,7 +141,7 @@ fn every_stop_has_a_place_and_a_click_there_finds_it() {
 fn up_and_down_move_between_the_parts_of_a_fraction() {
     let mut editor = Editor::load("a\nso \\(\\frac{x}{y}\\)\nb");
     editor.go(Go::Start, false);
-    let page = page(&editor, &LOOK);
+    let page = page(editor.doc(), &LOOK);
     let stops = editor.stops();
     let num = Cursor::top(5).enter(5, Slot::Num, 1);
     let den = Cursor::top(5).enter(5, Slot::Den, 1);
@@ -160,4 +155,13 @@ fn up_and_down_move_between_the_parts_of_a_fraction() {
     assert_eq!(go(&den, -1), num);
     assert!(go(&num, -1).top_index() < 2);
     assert_eq!(go(&den, 1).top_index(), 7);
+}
+
+#[test]
+fn an_open_brace_is_drawn_like_the_brace_it_is_saved_as() {
+    let mut editor = Editor::typed("");
+    editor.type_text("x^{sqrt(1/2)");
+    let saved = Doc::load(&editor.text());
+    let (now, then) = (page(editor.doc(), &LOOK), page(&saved, &LOOK));
+    assert_eq!(glyphs(&now), glyphs(&then));
 }

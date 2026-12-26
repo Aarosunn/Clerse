@@ -1,12 +1,9 @@
+mod hand;
+
 use clerse_math::cursor::Cursor;
 use clerse_math::edit::{Editor, Go};
 use clerse_math::node::Slot;
-
-fn typed(keys: &str) -> Editor {
-    let mut editor = Editor::typed("");
-    editor.type_text(keys);
-    editor
-}
+use hand::typed;
 
 fn at(text: &str, cursor: Cursor) -> Editor {
     let mut editor = Editor::load(text);

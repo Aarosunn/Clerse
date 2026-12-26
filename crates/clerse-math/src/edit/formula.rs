@@ -1,15 +1,12 @@
-use std::ops::Range;
-
-use super::{Editor, shown};
+use super::Editor;
 use crate::cursor::{Cursor, Step};
-use crate::doc::{Cell, Hold};
+use crate::doc::Hold;
 use crate::node::{
     Fence, Node, Row, Slot, base_of, char_of, pair, push_letter, typed_sym, without_group,
 };
-use crate::rules;
 
 const LEAVES_SCRIPT: &str = "+-=<>*~";
-const LEAVES_TERM: &str = ".,;:?\"$\\";
+const LEAVES_TERM: &str = ".,;:?\"$\\}";
 
 impl Editor {
     pub(super) fn decimal_goes_on(&mut self) -> bool {
@@ -233,11 +230,19 @@ impl Editor {
             let outer = path[..path.len() - 1].to_vec();
             self.script_base_is_big(&outer, path[path.len() - 1].node)
         };
+        let bars = row.iter().filter(|n| **n == Node::Char('|')).count();
+        let has_pairs = bars.is_multiple_of(2);
         match c {
             '$' if row.is_empty() && self.script_to_sign() => self.key(c),
             ' ' if slot.is_term() => {
                 self.leave_while(Slot::is_term);
                 self.key(' ');
+            }
+            '{' if slot.is_term() && row.is_empty() => self.open(c),
+            '}' if self.close_braces() => {}
+            '|' if slot.is_term() && is_done && has_pairs => {
+                self.leave_while(Slot::is_term);
+                self.key(c);
             }
             c if slot.is_term() && is_done && LEAVES_TERM.contains(c) => {
                 self.leave_while(Slot::is_term);
@@ -253,7 +258,7 @@ impl Editor {
                 self.key('!');
                 self.key('=');
             }
-            '(' if slot == Slot::Sub && is_done && !is_limit => {
+            '(' | '[' if slot == Slot::Sub && is_done && !is_limit => {
                 self.leave();
                 self.key(c);
             }
@@ -277,6 +282,36 @@ impl Editor {
             c if c.is_ascii_digit() && self.decimal_goes_on() => self.key(c),
             c => self.letter_in_formula(if c == '`' { '\'' } else { c }),
         }
+    }
+
+    fn close_braces(&mut self) -> bool {
+        let path = self.now.cursor.path.clone();
+        let open = |depth: &usize| {
+            let node = self.now.doc.node_at(&path[..*depth], path[*depth].node);
+            matches!(node, Some(Node::Fence(fence)) if fence.close.is_none())
+        };
+        let Some(depth) = (0..path.len()).rev().find(open) else {
+            return false;
+        };
+        let (row, at) = (path[..depth].to_vec(), path[depth].node);
+        let is_brace = |n: &Node| matches!(n, Node::Fence(f) if f.open == '{');
+        if !self.now.doc.node_at(&row, at).is_some_and(is_brace) {
+            return false;
+        }
+        self.before_change = Some(self.now.clone());
+        let old = self.replace(&row, at..at + 1, vec![]);
+        let Some(Node::Fence(fence)) = old.into_iter().next() else {
+            return false;
+        };
+        let len = fence.body.len();
+        self.replace(&row, at..at, fence.body);
+        let at = at + len;
+        let is_whole = at == len && at == self.now.doc.len_of(&row);
+        self.now.cursor = Cursor { path: row, at };
+        if is_whole {
+            self.leave();
+        }
+        true
     }
 
     fn other_script(&mut self, sign: char, is_limit: bool) -> bool {
@@ -378,99 +413,4 @@ impl Editor {
         self.regrow_here();
         true
     }
-
-    pub(super) fn words_to_text(&mut self, next: char) {
-        let path = &self.now.cursor.path;
-        let Some(top) = path.first().map(|step| step.node) else {
-            return;
-        };
-        let cell = &self.now.doc.cells[top];
-        let is_open = matches!(&cell.node, Node::Fence(f) if f.close.is_none());
-        let is_only_brackets = path.iter().all(|step| step.slot == Slot::Fence);
-        let is_at_end = self.now.cursor.at == self.now.doc.len_of(path);
-        if cell.hold != Hold::Free || !is_open || !is_only_brackets || !is_at_end {
-            return;
-        }
-        if rules::has_words(std::slice::from_ref(&cell.node)) {
-            self.open_bracket(top);
-            return;
-        }
-        let is_empty = matches!(&cell.node, Node::Fence(f) if f.body.is_empty());
-        if is_empty && !matches!(next, ' ' | '/') {
-            let is_named = top > 1 && {
-                let run = self.now.doc.run_of(top).start..top;
-                self.is_guessed_index(top - 1, run)
-            };
-            let from = if is_named { top - 2 } else { top };
-            self.formula_to_text(from..top + 1, Hold::Free);
-            self.regrow_here();
-        }
-    }
-
-    fn open_bracket(&mut self, top: usize) {
-        let mut cells = vec![];
-        let mut rest = vec![self.now.doc.cells[top].node.clone()];
-        while let Some(node) = rest.pop() {
-            match node {
-                Node::Fence(fence) if fence.close.is_none() => {
-                    cells.push(Cell::text(fence.open, Hold::Free));
-                    rest.extend(fence.body.into_iter().rev());
-                }
-                Node::Sym(sym) => {
-                    cells.extend(sym.typed.chars().map(|c| Cell::text(c, Hold::Free)));
-                }
-                Node::Char(c) => cells.push(Cell::text(c, Hold::Free)),
-                node => cells.push(Cell::math(shown(node), self.now.doc.new_id(), Hold::Free)),
-            }
-        }
-        let is_solid = |at: &usize| cells[*at].is_solid();
-        let solid: Vec<usize> = (0..cells.len()).filter(is_solid).collect();
-        self.now.cursor = Cursor::top(top + cells.len());
-        self.now.doc.cells.splice(top..=top, cells);
-        for at in solid.iter().rev().map(|at| top + at + 1) {
-            self.regrow_at(at);
-        }
-        self.regrow_at(top + solid.first().map_or(1, |at| *at));
-    }
-
-    fn is_guessed_index(&self, node: usize, mut run: Range<usize>) -> bool {
-        let cells = &self.now.doc.cells;
-        let is_only_sign = |i: usize| i == node || !cells[i].is_solid();
-        node > 0
-            && cells[node].hold == Hold::Free
-            && matches!(cells[node - 1].node, Node::Char(c) if c.is_alphabetic())
-            && matches!(cells[node].node, Node::Script { sup: None, .. })
-            && run.all(is_only_sign)
-    }
-
-    fn name_to_text(&mut self, goes_on: bool) -> bool {
-        let Cursor { path, at } = &self.now.cursor;
-        let [
-            Step {
-                node,
-                slot: Slot::Sub,
-            },
-        ] = path[..]
-        else {
-            return false;
-        };
-        let run = self.now.doc.run_of(node);
-        let is_guess = self.is_guessed_index(node, run);
-        let Some(index) = self.now.doc.row(path) else {
-            return false;
-        };
-        if !is_guess || *at != index.len() || !rules::is_name(&letters_of(index), goes_on) {
-            return false;
-        }
-        self.formula_to_text(node - 1..node + 1, Hold::Free);
-        true
-    }
-}
-
-fn letters_of(row: &[Node]) -> String {
-    let typed = |node: &Node| match node {
-        Node::Sym(sym) => sym.typed.into(),
-        node => char_of(node).map_or_else(String::new, String::from),
-    };
-    row.iter().map(typed).collect()
 }

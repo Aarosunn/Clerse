@@ -13,6 +13,7 @@ mod keys;
 mod moves;
 mod settle;
 mod toggle;
+mod words;
 
 use change::Change;
 pub use keys::may_start;

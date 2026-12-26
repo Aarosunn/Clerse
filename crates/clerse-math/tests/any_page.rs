@@ -1,50 +1,14 @@
 mod common;
+mod look;
 
 use clerse_math::cursor::places;
 use clerse_math::doc::Doc;
 use clerse_math::edit::Editor;
-use clerse_math::flow::{Look, Sizes, set};
-use clerse_math::font::MathFont;
-use clerse_math::math::{Placed, Ruler};
-use clerse_math::page::Page;
+use clerse_math::flow::Look;
+use clerse_math::math::Placed;
 use common::{TEXTS, keys, press};
+use look::{LOOK, page};
 use proptest::prelude::*;
-
-struct Even;
-
-impl Ruler for Even {
-    fn text(&self, text: &str) -> Vec<f32> {
-        (0..=text.chars().count()).map(|n| n as f32 * 8.).collect()
-    }
-    fn breaks(&self, before: char, _: char) -> bool {
-        before == ' '
-    }
-    fn code(&self, text: &str, size: f32) -> f32 {
-        text.chars().count() as f32 * size * 0.6
-    }
-    fn other(&self, _: char, size: f32) -> f32 {
-        size
-    }
-}
-
-fn page(doc: &Doc, width: f32) -> Page {
-    let look = Look {
-        width,
-        line: 22.,
-        text_up: 14.,
-        text_down: 4.,
-        text_size: 15.,
-        math_size: 16.,
-        least_size: 9.,
-    };
-    set(
-        doc,
-        &MathFont::new().unwrap(),
-        &Even,
-        &look,
-        &Sizes::default(),
-    )
-}
 
 fn is_same((l, a): &(usize, Placed), (m, b): &(usize, Placed)) -> bool {
     l == m && a.ink == b.ink && (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01
@@ -65,7 +29,7 @@ proptest! {
         if saved.contains('`') {
             return Ok(());
         }
-        let (now, then) = (page(editor.doc(), width), page(&Doc::load(&saved), width));
+        let (now, then) = (page(editor.doc(), &Look { width, ..LOOK }), page(&Doc::load(&saved), &Look { width, ..LOOK }));
         prop_assert_eq!(now.lines.len(), then.lines.len(), "{}", saved);
         prop_assert_eq!(now.inks.len(), then.inks.len(), "{}", saved);
         for (a, b) in now.inks.iter().zip(&then.inks) {
@@ -82,7 +46,7 @@ proptest! {
     ) {
         let mut editor = Editor::load(text);
         keys.iter().for_each(|key| press(&mut editor, key));
-        let page = page(editor.doc(), width);
+        let page = page(editor.doc(), &Look { width, ..LOOK });
         let stops = editor.stops();
         prop_assert!(page.spot(editor.cursor()).is_some(), "{:?}", editor.cursor());
         for stop in &stops {

@@ -1,15 +1,12 @@
+mod hand;
+
 use std::ops::Range;
 
 use clerse_math::cursor::Cursor;
 use clerse_math::doc::{Doc, code_spans};
 use clerse_math::edit::{Editor, Go};
+use hand::typed;
 use proptest::prelude::*;
-
-fn typed(keys: &str) -> Editor {
-    let mut editor = Editor::typed("");
-    editor.type_text(keys);
-    editor
-}
 
 fn pasted(text: &str, at: Cursor, paste: &str) -> String {
     let mut editor = Editor::load(text);
@@ -46,8 +43,7 @@ fn a_formula_one_does_not_touch_is_saved_as_it_came() {
 #[test]
 fn brackets_typed_inside_the_marks_stay() {
     assert_eq!(typed("\\((x+1)\\)").text(), "\\((x+1)\\)");
-    let half = typed("\\((1/2)\\)").text();
-    assert_eq!(half, "\\(\\left(\\frac{1}{2}\\right)\\)");
+    assert_eq!(typed("\\((1/2)\\)").text(), "\\((1/2)\\)");
 }
 
 #[test]
@@ -203,4 +199,12 @@ proptest! {
         editor.type_text(&keys);
         prop_assert_eq!(editor.text(), format!("{text}\n\nend{keys}"));
     }
+}
+
+#[test]
+fn a_formula_over_two_lines_keeps_its_code_when_more_is_added() {
+    let mut editor = Editor::load("\\(\\dfrac{1}{2} +\nb\\)");
+    editor.go(Go::End, false);
+    editor.type_text(" + 1");
+    assert_eq!(editor.text(), "\\(\\dfrac{1}{2} +\nb + 1\\)");
 }

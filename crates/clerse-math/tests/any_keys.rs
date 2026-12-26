@@ -17,6 +17,51 @@ fn walk(editor: &mut Editor, go: Go) -> Vec<Cursor> {
     }
 }
 
+const CODE: [&str; 20] = [
+    "x",
+    "2",
+    "x^2",
+    "e^{x+1}",
+    "y_1",
+    "a_{ij}",
+    "{a}",
+    "(x)",
+    "[0]",
+    "+",
+    "/",
+    " ",
+    "|",
+    "(1/2)",
+    "\\frac{x^2}{3}",
+    "\\sqrt{y}",
+    "\\pi ",
+    "\\left(2\\right)",
+    "x_1^{2}",
+    "sqrt(4)",
+];
+const PROSE: [&str; 20] = [
+    "x",
+    " ",
+    "(2024)",
+    "(m/s)",
+    "(a)",
+    "x^2",
+    "x_1",
+    "row_count",
+    "1/2",
+    ", ",
+    ".",
+    " and ",
+    "sqrt(2)",
+    "(y^2)",
+    " / ",
+    "5/(",
+    " + ",
+    "=",
+    "pi",
+    "|",
+];
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 1500, failure_persistence: None, ..ProptestConfig::default() })]
 
@@ -26,6 +71,12 @@ proptest! {
         for key in &keys {
             press(&mut editor, key);
             let is_there = places(editor.doc()).iter().any(|p| p.cursor == *editor.cursor());
+            let runs = editor.doc().runs().into_iter();
+            let mut ids: Vec<_> = runs.map(|run| editor.doc().cells[run.start].math).collect();
+            let all = ids.len();
+            ids.sort_unstable();
+            ids.dedup();
+            prop_assert_eq!(ids.len(), all, "two formulas with one id");
             prop_assert!(is_there, "{key:?} left {:?} in {:?}", editor.cursor(), editor.doc());
             editor.unsure();
         }
@@ -44,6 +95,34 @@ proptest! {
         back.reverse();
         prop_assert_eq!(&back, &forth);
         prop_assert_eq!(forth, editor.stops());
+    }
+
+    #[test]
+    fn what_is_typed_between_marks_is_what_would_be_pasted(
+        parts in prop::collection::vec(prop::sample::select(CODE.to_vec()), 1..12),
+    ) {
+        let code = parts.concat();
+        let text = format!("so \\({code}\\)");
+        let loaded = Doc::load(&text);
+        prop_assume!(loaded.runs().len() == 1 && loaded.runs()[0].end == loaded.cells.len());
+        let mut editor = Editor::typed("");
+        editor.type_text(&text);
+        prop_assert_eq!(editor.text(), text);
+        let nodes = |doc: &Doc| doc.nodes(3..doc.cells.len());
+        prop_assert_eq!(nodes(editor.doc()), nodes(&loaded));
+    }
+
+    #[test]
+    fn words_in_a_bracket_make_it_the_text_it_would_be_alone(
+        parts in prop::collection::vec(prop::sample::select(PROSE.to_vec()), 0..8),
+    ) {
+        let inner = format!("({} words ", parts.join(" "));
+        let text = |keys: &str| {
+            let mut editor = Editor::typed("");
+            editor.type_text(keys);
+            editor.text()
+        };
+        prop_assert_eq!(text(&format!("x^2 - {inner}")), format!("\\(x^2\\) - {}", text(&inner)));
     }
 
     #[test]
