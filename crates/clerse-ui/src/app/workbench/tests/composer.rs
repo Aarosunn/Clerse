@@ -2623,6 +2623,28 @@ fn a_context_meter_with_a_mark_draws_no_more_than_an_empty_one(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn the_context_meter_has_all_its_bars_as_soon_as_its_share_is_gone(cx: &mut TestAppContext) {
+    use clerse_theme::tokens::{METER_TRACK, TEXT};
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    let quads =
+        |cx: &mut VisualTestContext, ink| drawn_in(cx, "composer-context", " quad ", ink).len();
+    told_context(&wb, cx, 0, None);
+    let empty = quads(cx, METER_TRACK);
+    told_context(&wb, cx, 900_000, None);
+    assert_eq!(quads(cx, TEXT), 1, "the fill");
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        l.model.context.remove(&2);
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(quads(cx, TEXT), 0, "no share is known");
+    assert_eq!(quads(cx, METER_TRACK), empty, "no bar is missing");
+}
+
+#[gpui::test]
 fn the_context_panel_stands_on_the_box_when_its_rows_come_and_go(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
