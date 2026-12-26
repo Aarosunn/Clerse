@@ -5,8 +5,8 @@ use crate::execution::pool::Pool;
 use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
-    accounts, actions, agents, chat, clear, collections, commands, context, describe, files,
-    folder, mode, projects, saved_prompts, shells, usage,
+    accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
+    files, folder, mode, projects, saved_prompts, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -297,6 +297,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::NodeList { .. }
         | Call::AsideList { .. }
         | Call::CanvasGet { .. }
+        | Call::CanvasChats { .. }
         | Call::ViewList { .. }
         | Call::AttachmentGet { .. }
         | Call::ContextUsage { .. }
@@ -333,6 +334,8 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ReplyUpdate { .. }
         | Call::BranchDock { .. }
         | Call::CanvasSet { .. }
+        | Call::CanvasShow { .. }
+        | Call::CanvasPin { .. }
         | Call::ViewCreate { .. }
         | Call::ViewUpdate { .. }
         | Call::ViewDelete { .. }
@@ -1089,19 +1092,16 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::ChatCanvas {
             node_id,
             off_canvas,
-        } => to_value(chat::update_chat(
-            app,
+        } => to_value(canvas_chats::set_off(app, node_id, off_canvas)?),
+        Call::CanvasChats { project_id } => {
+            project_exists(project_id)?;
+            to_value(canvas_chats::list(app, project_id)?)
+        }
+        Call::CanvasShow {
+            project_id,
             node_id,
-            chat::ChatPatch {
-                title: None,
-                tab_named: None,
-                description: None,
-                by: clerse_protocol::Author::Owner,
-                collection: None,
-                state: None,
-                off_canvas: Some(off_canvas),
-            },
-        )?),
+        } => to_value(canvas_chats::show(app, project_id, node_id)?),
+        Call::CanvasPin { node_id, pinned } => to_value(canvas_chats::pin(app, node_id, pinned)?),
         Call::ReplyUpdate {
             node_id,
             hidden,

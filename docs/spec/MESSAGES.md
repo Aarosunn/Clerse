@@ -159,6 +159,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | Part | State |
 |---|---|
 | The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start` | built |
+| Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), without the limit of 5; the app does not use it yet | built |
 | Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.

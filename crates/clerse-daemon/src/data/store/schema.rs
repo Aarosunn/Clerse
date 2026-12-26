@@ -9,6 +9,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0004_saved_prompts.sql"),
     include_str!("../../../migrations/0005_whole_edits.sql"),
     include_str!("../../../migrations/0006_figure_asides.sql"),
+    include_str!("../../../migrations/0007_canvas_chats.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -328,5 +329,30 @@ mod tests {
             "INSERT INTO saved_prompts (window_head, sort_order, created_at, updated_at, text)
                    VALUES (5, 0, 1, 1, 'later')";
         assert_eq!(store.db().execute(add, []).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_chat_from_before_was_last_used_when_its_newest_message_was_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..6]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (1, 1, NULL, 'user', 'done', '{"text":""}', 10, 10),
+                        (2, 1, 1, 'assistant', 'done', '{"text":""}', 20, 20),
+                        (3, 1, NULL, 'user', 'done', '{"text":""}', 15, 15),
+                        (4, 1, NULL, 'user', 'done',
+                         '{"text":"","branch_head":true,"branch_of":1}', 30, 30);"#,
+        )
+        .unwrap();
+        drop(conn);
+        let canvas = Store::open(&path).unwrap().canvas_chats(1).unwrap();
+        let used: Vec<_> = (canvas.chats.iter())
+            .map(|c| (c.chat_id, c.used_at))
+            .collect();
+        assert_eq!(used, [(1, 20), (3, 15)], "a branch is no chat");
     }
 }

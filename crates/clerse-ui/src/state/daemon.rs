@@ -1688,7 +1688,9 @@ impl Model {
                     self.turn_ended(node_id);
                 }
             }
-            Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
+            Event::ContextUsage { .. }
+            | Event::SavedPromptsUpdated { .. }
+            | Event::CanvasChatsUpdated { .. } => {}
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);
             }
