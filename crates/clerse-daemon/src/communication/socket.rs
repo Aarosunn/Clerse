@@ -264,7 +264,7 @@ enum Started {
 type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
 
 enum Job {
-    Call(Request),
+    Call(Box<Request>),
     StopStarted {
         id: u64,
         node_id: Option<NodeId>,
@@ -427,7 +427,7 @@ impl Calls {
     fn take(&mut self, line: &str) {
         let size = line.len();
         let job = match serde_json::from_str::<Request>(line) {
-            Ok(request) => match self.go_ahead(request) {
+            Ok(request) => match self.go_ahead(Box::new(request)) {
                 Some(job) => job,
                 None => return,
             },
@@ -436,7 +436,7 @@ impl Calls {
         self.line.push_back(Waiting { job, size });
     }
 
-    fn go_ahead(&mut self, request: Request) -> Option<Job> {
+    fn go_ahead(&mut self, request: Box<Request>) -> Option<Job> {
         match &request.call {
             Call::TurnCancel { node_id } if !self.can_go_ahead() => {
                 let (node_id, stopped) = (*node_id, Stopped::default());
@@ -453,7 +453,7 @@ impl Calls {
             | Call::AsideCancel { .. }
             | Call::ShellStop { .. }
             | Call::PermissionRespond { .. } => {
-                self.ahead.push_back(Ahead::Call(Box::new(request)));
+                self.ahead.push_back(Ahead::Call(request));
                 self.begin_ahead();
                 None
             }
@@ -498,7 +498,7 @@ impl Calls {
         let (app, late) = (self.app.clone(), self.late.clone());
         self.doing = Some(begin(&self.app, move || {
             let out = match job {
-                Job::Call(request) => answer(&app, request, &mut sub, &late),
+                Job::Call(request) => answer(&app, *request, &mut sub, &late),
                 Job::StopStarted {
                     id,
                     node_id,
