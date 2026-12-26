@@ -31,6 +31,10 @@ actions!(
         SelectDown,
         SelectHome,
         SelectEnd,
+        TextStart,
+        TextEnd,
+        SelectTextStart,
+        SelectTextEnd,
         SelectAll,
         Copy,
         Cut,
@@ -478,6 +482,18 @@ impl NoteEditor {
     fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
         self.moved(cx, |b| b.end(true));
     }
+    fn text_start(&mut self, _: &TextStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.text_start(false));
+    }
+    fn text_end(&mut self, _: &TextEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.text_end(false));
+    }
+    fn select_text_start(&mut self, _: &SelectTextStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.text_start(true));
+    }
+    fn select_text_end(&mut self, _: &SelectTextEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.text_end(true));
+    }
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         self.step_row(false, true, cx);
     }
@@ -680,6 +696,10 @@ impl Render for NoteEditor {
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::select_home))
             .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::text_start))
+            .on_action(cx.listener(Self::text_end))
+            .on_action(cx.listener(Self::select_text_start))
+            .on_action(cx.listener(Self::select_text_end))
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
             .on_action(cx.listener(Self::select_all))
