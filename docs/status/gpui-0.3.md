@@ -83,11 +83,11 @@ The layer: Arch package `vulkan-validation-layers` 1.4.370.0-1, sha256
 One step at a time, and after each one `journalctl -k -b` is searched for "forcewake", "GPU HANG" and "Fence expiration". Any hit
 ends it. All work is saved first.
 
-1. `perf.sh --cpu` has passed for exactly this binary (the guard compares its sha256). Done on 26 Dec for ecf9e2eeb, full LTO, sha256
-   of `clerse` eba19096c1ea2d211d3f07e822f802e4715f628d7554f24b505166ff717d99ef. **The first run, for the owner at the laptop,** in
+1. `perf.sh --cpu` has passed for exactly this binary (the guard compares its sha256). Done on 26 Dec for 6f180cfbb, full LTO, sha256
+   of `clerse` 4e6710c30bdc689189c585cc8b72bef69315d70540791e6163c187a1ccab3ad5. **The first run, for the owner at the laptop,** in
    the worktree of this branch:
 
-       PERF_BIN_DIR=../target-gpui03-bins/ecf9e2eeb/release dev/scripts/tools/perf.sh --gpu-i-am-here /tmp/first.json idle
+       PERF_BIN_DIR=../target-gpui03-bins/6f180cfbb/release dev/scripts/tools/perf.sh --gpu-i-am-here /tmp/first.json idle
 
    A newer binary needs a CPU pass of its own.
 2. The NVIDIA chip, as the desktop does not draw on it: `perf.sh --gpu-i-am-here <out> idle` with `CLERSE_GPU_CHECKS=<file>`, then the
@@ -292,7 +292,7 @@ Pictures of all 129 fixtures and gallery pages of both versions, compared with a
 
 ## Work counted (`perf-gate.sh`)
 
-Against the baseline of 0.2.2, which is unchanged. **The gate fails with 8 counts; only the owner takes a new baseline.**
+Against the baseline of 0.2.2, which is unchanged. Counted again on 26 Dec at 6f180cfbb: the same eight, the same numbers. **The gate fails with 8 counts; only the owner takes a new baseline.**
 
 - **Draw calls:** drag 1764 -> 1824 and stream 1290 -> 1430, those of them for paths in drag 692 -> 738, long-chat 480 -> 600 and
   stream 525 -> 595. 0.3.0 gives what overlaps the same place in the order if its kind may stand there, so paths that had one
