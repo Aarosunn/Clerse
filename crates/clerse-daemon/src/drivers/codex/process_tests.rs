@@ -166,15 +166,15 @@ async fn keys_in_our_environment_do_not_reach_codex() {
         "CLERSE_SOCKET",
     ];
     let kept = ["CODEX_CA_CERTIFICATE", "CODEX_SQLITE_HOME"];
-    let mut all = keys.iter().chain(&kept);
-    if all.any(|k| std::env::var_os(k).is_none_or(|v| v != "from-the-test")) {
+    let in_a_child = "CLERSE_TEST_WITH_KEYS";
+    if std::env::var_os(in_a_child).is_none() {
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args([
             "--exact",
             "drivers::codex::process_tests::keys_in_our_environment_do_not_reach_codex",
         ]);
         let set = keys.iter().chain(&kept).map(|k| (k, "from-the-test"));
-        let output = again.envs(set).output().unwrap();
+        let output = again.envs(set).env(in_a_child, "1").output().unwrap();
         let said = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && said.contains("1 passed"),
