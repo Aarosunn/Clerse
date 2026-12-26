@@ -613,6 +613,27 @@ mod tests {
     }
 
     #[test]
+    fn a_purged_chat_stands_on_no_canvas() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("canvas.db")).unwrap();
+        let project = s.add_project("/a", "a").unwrap().id;
+        let chats = [(); 2].map(|()| {
+            let (role, status) = (Role::User, NodeStatus::Done);
+            (s.insert_node(project, None, role, status, Default::default()))
+                .unwrap()
+                .id
+        });
+        for chat in chats {
+            s.use_on_canvas(chat, project).unwrap();
+        }
+        s.soft_delete_node(chats[1]).unwrap();
+        s.purge_deleted(now_ms() + 1).unwrap();
+        let left = "SELECT group_concat(chat_id) FROM canvas_chats";
+        let left: String = s.db().query_row(left, [], |r| r.get(0)).unwrap();
+        assert_eq!(left, chats[0].to_string());
+    }
+
+    #[test]
     fn a_saved_prompt_is_purged_with_its_attachments_when_it_or_its_chat_was_deleted_long_ago() {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::open(&dir.path().join("canvas.db")).unwrap();
