@@ -1717,6 +1717,83 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_for_a_call_that_is_not_in_the_chat_ends_no_other_reply() {
+        let ok = |call| gives("r1", "b1", call, "ok")["message"]["content"][0].clone();
+        let no = |call| rejects("r1", "b1", call, REFUSED)["message"]["content"][0].clone();
+        let marker = || stop("i1", "r1")["message"]["content"][0].clone();
+        let row = |blocks: &[Value]| typed("r1", Some("b1"), blocks);
+        let rewound = || typed("u3", Some("a1"), "Another way");
+        for (rows, is_stopped) in [
+            (vec![row(&[ok("c1"), no("c2"), marker()]), rewound()], false),
+            (vec![row(&[no("c2"), ok("c1"), marker()]), rewound()], false),
+            (vec![row(&[ok("c1"), marker()]), rewound()], false),
+            (vec![row(&[no("c1"), marker()]), rewound()], true),
+            (vec![row(&[ok("c1"), no("c9"), marker()])], false),
+            (vec![row(&[no("c9"), ok("c1"), marker()])], false),
+            (vec![row(&[ok("c1"), no("c9")]), stop("i1", "r1")], false),
+        ] {
+            let all = [&two_replies_with_open_calls()[..], &rows].concat();
+            let read = Session::of(&all).read_whole();
+            let first = &reply(&read[1]).content;
+            assert_eq!(first.end.is_some(), is_stopped, "{rows:?}");
+            assert_eq!(first.tools[0].stopped.is_some(), is_stopped);
+            for other in read.iter().skip(3) {
+                assert_eq!(reply(other).content.end, None, "{rows:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stop_beside_the_line_leaves_the_refused_calls_of_the_line_alone() {
+        let mut beside = gives("r2", "a2", "c2", "ok");
+        let marker = stop("i1", "r2")["message"]["content"][0].clone();
+        let blocks = beside["message"]["content"].as_array_mut().unwrap();
+        blocks.push(marker);
+        let read = Session::of(&[
+            typed("u1", None, "One"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            calls("a2", "a1", "m1", "c2", "Bash"),
+            rejects("r1", "a1", "c1", REFUSED),
+            beside,
+            typed("u2", Some("r1"), "Two"),
+        ])
+        .read_whole();
+        let content = &reply(&read[1]).content;
+        assert_eq!((content.end, content.tools[0].stopped), (None, None));
+        assert_eq!(content.tools[0].result.as_deref(), Some(REFUSED));
+    }
+
+    #[test]
+    fn a_stop_ends_the_reply_whose_refused_call_cannot_be_read() {
+        let read = Session::of(&[
+            typed("u1", None, "One"),
+            says("a1", "u1", "m1", "First"),
+            rejects("r1", "a1", "c9", REFUSED),
+            stop("i1", "r1"),
+        ])
+        .read();
+        let end = reply(&read.new[1]).content.end;
+        assert_eq!(end, Some(EndReason::Cancelled));
+        assert!(read.something_missing);
+    }
+
+    #[test]
+    fn a_stop_before_the_answer_to_a_new_prompt_ends_no_earlier_reply() {
+        let read = Session::of(&[
+            typed("u1", None, "One"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            rejects("r1", "a1", "c1", REFUSED),
+            typed("u2", Some("r1"), "Two"),
+            stop("i1", "u2"),
+        ])
+        .read_whole();
+        assert_eq!(read.len(), 3);
+        let content = &reply(&read[1]).content;
+        assert_eq!((content.end, content.tools[0].stopped), (None, None));
+        assert_eq!(content.tools[0].result.as_deref(), Some(REFUSED));
+    }
+
+    #[test]
     fn after_the_uuid_of_the_last_reply_nothing_is_told_again() {
         let reply = [typed("u1", None, "One"), says("a1", "u1", "m1", "First")];
         for end in [vec![stop("i1", "a1")], compacted("b1", "a1").to_vec()] {
