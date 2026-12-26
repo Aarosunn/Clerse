@@ -358,7 +358,6 @@ fn record(ctx: &Ctx, a: &Agent, mark: SideMark) -> Vec<Item> {
             opens: false,
             also: None,
             background: None,
-            wraps: false,
         }));
     }
     if let Some(answer) = answer_of(model, a) {

@@ -663,7 +663,6 @@ pub struct ToolRow {
     pub opens: bool,
     pub also: Option<AlsoEdited>,
     pub background: Option<SideKind>,
-    pub wraps: bool,
 }
 
 impl ToolRow {
