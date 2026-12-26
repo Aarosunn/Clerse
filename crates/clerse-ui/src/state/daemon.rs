@@ -1,4 +1,5 @@
 use super::*;
+use crate::chat::slash::CLEAR;
 use lost::Of;
 
 pub(super) const READING: &str = "reading the chats again…";
@@ -374,6 +375,7 @@ impl Model {
                 self.first_mode_moves();
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
+            Call::ChatClear { node_id } => self.returned.push((*node_id, CLEAR.into())),
             Call::FolderGet { project_id, driver } => self.drop_folder_ask(*project_id, *driver),
             Call::FolderAnswer {
                 project_id, driver, ..
@@ -767,8 +769,12 @@ impl Model {
                 }
                 return vec![];
             }
-            Err(e) if matches!(call, Call::ChatClear { .. }) && e.code == ErrorCode::Busy => {
-                self.clear_busy = true;
+            Err(e)
+                if e.code == ErrorCode::Busy
+                    && let Call::ChatClear { node_id } = call =>
+            {
+                self.clear_busy = Some(*node_id);
+                self.on_send_failed(call);
                 return vec![];
             }
             Err(e)
@@ -1169,7 +1175,7 @@ impl Model {
                 }
                 if message_id.is_some() {
                     self.status = "a new branch: change the message and send it (u undoes)".into();
-                    self.scope_status(id);
+                    self.scope_status(Some(id));
                 } else {
                     self.status.clear();
                 }
@@ -1637,7 +1643,7 @@ impl Model {
                         true => "no answer in time: the agent decides".into(),
                         false => format!("denied: {reason}"),
                     };
-                    self.scope_status(req.node_id);
+                    self.scope_status(Some(req.node_id));
                 }
             }
             Event::Result {
@@ -1669,9 +1675,9 @@ impl Model {
                     } else {
                         format!("turn failed: {why}")
                     });
-                    self.scope_status(node_id);
+                    self.scope_status(Some(node_id));
                 } else {
-                    self.status.clear();
+                    self.turn_ended(node_id);
                 }
             }
             Event::ContextUsage { .. } | Event::SavedPromptsUpdated { .. } => {}
@@ -1693,6 +1699,7 @@ impl Model {
                                 format!("btw: {words}")
                             }
                         };
+                        self.scope_status(aside.node_id);
                     }
                     self.upsert_aside(aside);
                 }
@@ -1797,10 +1804,13 @@ impl Model {
                     n.content.coming = None;
                     n.content.end = reason.or(n.content.end);
                 }
-                if reason == Some(EndReason::Cancelled) {
-                    self.status.clear();
-                } else {
-                    self.set_error(message);
+                match (node_id, reason) {
+                    (Some(id), Some(EndReason::Cancelled)) => self.turn_ended(id),
+                    (None, Some(EndReason::Cancelled)) => self.status.clear(),
+                    (of, _) => {
+                        self.set_error(message);
+                        self.scope_status(of);
+                    }
                 }
             }
         }

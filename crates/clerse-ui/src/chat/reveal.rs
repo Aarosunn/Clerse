@@ -6,7 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
 
 use clerse_theme::components::{
-    Block, Blocks, FADE_PIECES, Fade, Inline, ListItem, block_bytes, inlines_bytes, text_bytes,
+    Block, Blocks, FADE_PIECES, Fade, Inline, ListItem, Table, block_bytes, inlines_bytes,
+    text_bytes,
 };
 use clerse_theme::motion::WORD_IN;
 
@@ -114,22 +115,23 @@ fn take_block(b: &Block, left: &mut usize) -> Block {
         }
         Block::Quote(inner) => Block::Quote(take_blocks(inner, left)),
         Block::Rule => Block::Rule,
-        Block::Table { header, rows } => {
+        Block::Table(t) => {
             let mut cells =
                 |r: &Vec<Vec<Inline>>| r.iter().map(|c| take_inlines(c, left)).collect();
-            let header = cells(header);
+            let header = cells(&t.header);
             let mut taken = vec![];
-            for r in rows {
+            for r in &t.rows {
                 let r: Vec<_> = cells(r);
                 if r.iter().all(Vec::is_empty) {
                     break;
                 }
                 taken.push(r);
             }
-            Block::Table {
+            Block::Table(Box::new(Table {
+                align: t.align.clone(),
                 header,
                 rows: taken,
-            }
+            }))
         }
     }
 }
@@ -233,8 +235,8 @@ impl Finder {
                 Block::CodeBlock { text, .. } => self.text(text),
                 Block::Quote(inner) => self.blocks(inner),
                 Block::Rule => {}
-                Block::Table { header, rows } => {
-                    for cell in header.iter().chain(rows.iter().flatten()) {
+                Block::Table(t) => {
+                    for cell in t.header.iter().chain(t.rows.iter().flatten()) {
                         if inlines_bytes(cell) > 0 {
                             self.part();
                             self.inlines(cell);
@@ -396,6 +398,7 @@ impl<K: Copy + Eq + Hash> Reveals<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clerse_theme::components::Align;
 
     fn para(t: &str) -> Block {
         Block::Paragraph(vec![Inline::plain(t)])
@@ -491,16 +494,17 @@ mod tests {
     #[test]
     fn a_table_comes_cell_by_cell() {
         let row = |a: &str, b: &str| vec![vec![Inline::plain(a)], vec![Inline::plain(b)]];
-        let table = Block::Table {
+        let table = Block::Table(Box::new(Table {
+            align: vec![Align::Left, Align::Right],
             header: row("Key", "Does"),
             rows: vec![row("j", "down"), row("k", "up")],
-        };
-        let Block::Table { header, rows } = &take_text(&shared(std::slice::from_ref(&table)), 8)[0]
-        else {
+        }));
+        let Block::Table(got) = &take_text(&shared(std::slice::from_ref(&table)), 8)[0] else {
             panic!("a table")
         };
-        assert_eq!(header, &row("Key", "Does"));
-        assert_eq!(rows, &[vec![vec![Inline::plain("j")], vec![]]]);
+        assert_eq!(got.align, [Align::Left, Align::Right]);
+        assert_eq!(got.header, row("Key", "Does"));
+        assert_eq!(got.rows, [vec![vec![Inline::plain("j")], vec![]]]);
         assert_eq!(
             take_text(&shared(std::slice::from_ref(&table)), 100),
             vec![table]

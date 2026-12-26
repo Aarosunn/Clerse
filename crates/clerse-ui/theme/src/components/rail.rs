@@ -476,7 +476,13 @@ impl RenderOnce for Rail {
                 false,
                 &on,
             ))
-            .children(badge_count(self.inbox).map(|n| badge(n).absolute().top(u(2.)).left(u(21.))));
+            .children(badge_count(self.inbox).map(|n| {
+                badge(n)
+                    .debug_selector(move || format!("rail-badge-{n}"))
+                    .absolute()
+                    .top(u(2.))
+                    .left(u(21.))
+            }));
         let button = |a, i| rail_button(a, glyph(i, TEXT_SECONDARY), false, &on);
         div()
             .absolute()

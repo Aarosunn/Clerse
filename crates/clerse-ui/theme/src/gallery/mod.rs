@@ -583,7 +583,8 @@ fn markdown_page() -> impl IntoElement {
             },
         ]),
         Block::Rule,
-        Block::Table {
+        Block::Table(Box::new(Table {
+            align: vec![],
             header: vec![vec![t("Setting")], vec![t("Default")], vec![t("Notes")]],
             rows: vec![
                 vec![
@@ -593,7 +594,7 @@ fn markdown_page() -> impl IntoElement {
                 ],
                 vec![vec![t("on expiry").code()], vec![t("deny")], vec![t("or allow once")]],
             ],
-        },
+        })),
         Block::Heading {
             level: 4,
             inlines: vec![t("Fourth level reads as bold body text")],
