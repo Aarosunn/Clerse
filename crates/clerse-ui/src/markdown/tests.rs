@@ -646,6 +646,38 @@ fn a_plain_address_on_its_way_is_never_more_than_what_was_written() {
 }
 
 #[test]
+fn italic_text_around_an_address_stays_italic_while_it_is_written() {
+    for (written, shown) in [
+        (
+            "_Source: https://a.b/x/__init__.py_",
+            "Source: https://a.b/x/__init__.py",
+        ),
+        ("_See https://a.b/_x_/y now_", "See https://a.b/_x_/y now"),
+        ("_See **https://a.b/_x** now_", "See https://a.b/_x now"),
+        (
+            "*See https://a.b/*x*/y, _z_ now*",
+            "See https://a.b/*x*/y, z now",
+        ),
+    ] {
+        for at in 2..=written.len() {
+            let drawn = parse(&written[..at], true);
+            let [Block::Paragraph(runs)] = &drawn[..] else {
+                panic!("{:?}: {drawn:?}", &written[..at])
+            };
+            assert!(
+                runs.iter().all(|r| r.italic),
+                "{:?}: {runs:?}",
+                &written[..at]
+            );
+            let text = text_of(&drawn);
+            assert!(shown.starts_with(&text), "{:?}: {text:?}", &written[..at]);
+        }
+    }
+    let items = "- _one\n- https://a.b/_x/y";
+    assert_eq!(text_of(&parse(items, true)), "_onehttps://a.b/_x/y");
+}
+
+#[test]
 fn the_text_of_a_link_on_its_way_is_not_taken_for_its_address() {
     let whole = "[https://good.example](https://evil.example/x) now";
     let from = whole.find("](").unwrap() + 2;
