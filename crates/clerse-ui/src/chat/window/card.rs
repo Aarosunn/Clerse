@@ -159,6 +159,11 @@ impl ThreadWindow {
                         count(DiffKind::Removed),
                         (*n).into(),
                     ),
+                    Hunks::RestIsComing {
+                        count,
+                        added,
+                        removed,
+                    } => (None, *added, *removed, (*count).into()),
                     Hunks::Jumps {
                         places,
                         added,

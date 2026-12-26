@@ -340,6 +340,11 @@ impl<'a> IntoIterator for &'a Rows {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hunks {
     Count(usize),
+    RestIsComing {
+        count: usize,
+        added: usize,
+        removed: usize,
+    },
     Jumps {
         places: std::sync::Arc<[usize]>,
         added: usize,

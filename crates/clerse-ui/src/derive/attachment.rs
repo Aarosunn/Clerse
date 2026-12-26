@@ -143,15 +143,24 @@ fn diff_body<'a>(
         0 => (t.input.get("edits").and_then(Value::as_array)).map_or(1, |e| e.len().max(1)),
         n => n,
     };
-    let hunks = if edits.iter().any(|t| size_of_big(t).is_some()) {
-        let (added, removed) = counts_of(edits);
+    let count = edits.iter().map(count).sum();
+    let (added, removed) = counts_of(edits);
+    let rest_is_coming =
+        |t: &&ToolCall| size_of_big(t).is_some_and(|(_, kept)| kept) && whole(t).is_none();
+    let hunks = if edits.iter().any(rest_is_coming) {
+        Hunks::RestIsComing {
+            count,
+            added,
+            removed,
+        }
+    } else if edits.iter().any(|t| size_of_big(t).is_some()) {
         Hunks::Jumps {
             places: places.into(),
             added,
             removed,
         }
     } else {
-        Hunks::Count(edits.iter().map(count).sum())
+        Hunks::Count(count)
     };
     let banner = if rejected(first) {
         Some(DiffBanner {
