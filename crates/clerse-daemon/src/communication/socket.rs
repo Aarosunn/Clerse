@@ -248,7 +248,7 @@ enum Started {
 type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
 
 enum Job {
-    Call(Request),
+    Call(Box<Request>),
     StopStarted {
         id: u64,
         node_id: Option<NodeId>,
@@ -432,7 +432,9 @@ impl Calls {
                     stopped,
                 })
             }
-            Call::PermissionRespond { .. } if !self.can_go_ahead() => Some(Job::Call(request)),
+            Call::PermissionRespond { .. } if !self.can_go_ahead() => {
+                Some(Job::Call(Box::new(request)))
+            }
             Call::TurnCancel { .. }
             | Call::AsideCancel { .. }
             | Call::ShellStop { .. }
@@ -441,7 +443,7 @@ impl Calls {
                 self.begin_ahead();
                 None
             }
-            _ => Some(Job::Call(request)),
+            _ => Some(Job::Call(Box::new(request))),
         }
     }
 
@@ -482,7 +484,7 @@ impl Calls {
         let (app, late) = (self.app.clone(), self.late.clone());
         self.doing = Some(begin(&self.app, move || {
             let out = match job {
-                Job::Call(request) => answer(&app, request, &mut sub, &late),
+                Job::Call(request) => answer(&app, *request, &mut sub, &late),
                 Job::StopStarted {
                     id,
                     node_id,
