@@ -23,7 +23,7 @@ fn every_sign_is_read_drawn_and_written_as_it_came() {
             sym.latex
         );
         let mut editor = Editor::load(&format!("\\(a {} b\\)", sym.latex));
-        let page = page(&editor, &LOOK);
+        let page = page(editor.doc(), &LOOK);
         let is_code = |ink: &Ink| matches!(ink, Ink::Code { .. });
         assert!(
             !page.inks.iter().any(|(_, p)| is_code(&p.ink)),
