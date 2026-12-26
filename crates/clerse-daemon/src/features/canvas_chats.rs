@@ -71,8 +71,9 @@ fn in_words(full: CanvasFull) -> String {
         some(full.looked_at, "is open", "are open"),
     ];
     let why: Vec<_> = why.into_iter().flatten().collect();
+    let ways = if full.pinned > 0 { "unpin or " } else { "" };
     format!(
-        "the canvas is full: {}. Wait, or unpin or close a chat.",
+        "the canvas is full: {}. Wait, or {ways}close a chat.",
         why.join(", ")
     )
 }
@@ -328,10 +329,8 @@ mod tests {
                 pinned: 2,
             };
             assert_eq!(e.full, Some(full));
-            assert!(
-                e.message.contains("2 work, 2 are pinned, 1 is open"),
-                "{e:?}"
-            );
+            let why = "2 work, 2 are pinned, 1 is open. Wait, or unpin or close a chat.";
+            assert_eq!(e.message, format!("the canvas is full: {why}"));
         }
         assert_eq!(list(&app, a).unwrap(), before);
         assert_eq!(on(&app, b), [other].into());
