@@ -1,0 +1,105 @@
+mod common;
+
+use clerse_math::cursor::{Cursor, places};
+use clerse_math::doc::Doc;
+use clerse_math::edit::{Editor, Go};
+use common::{Key, TEXTS, keys, press};
+use proptest::prelude::*;
+
+fn walk(editor: &mut Editor, go: Go) -> Vec<Cursor> {
+    let mut seen = vec![editor.cursor().clone()];
+    loop {
+        editor.go(go, false);
+        if editor.cursor() == seen.last().unwrap() {
+            return seen;
+        }
+        seen.push(editor.cursor().clone());
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 1500, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn the_cursor_is_always_at_a_place(text in prop::sample::select(TEXTS.to_vec()), keys in keys()) {
+        let mut editor = Editor::load(text);
+        for key in &keys {
+            press(&mut editor, key);
+            let is_there = places(editor.doc()).iter().any(|p| p.cursor == *editor.cursor());
+            prop_assert!(is_there, "{key:?} left {:?} in {:?}", editor.cursor(), editor.doc());
+            editor.unsure();
+        }
+    }
+
+    #[test]
+    fn arrows_pass_every_place_and_leave(text in prop::sample::select(TEXTS.to_vec()), keys in keys()) {
+        let mut editor = Editor::load(text);
+        keys.iter().for_each(|key| press(&mut editor, key));
+        editor.place(editor.cursor().clone(), false);
+        walk(&mut editor, Go::Right);
+        prop_assert_eq!(editor.cursor(), &Cursor::top(editor.doc().cells.len()));
+        let mut back = walk(&mut editor, Go::Left);
+        prop_assert_eq!(editor.cursor(), &Cursor::top(0));
+        let forth = walk(&mut editor, Go::Right);
+        back.reverse();
+        prop_assert_eq!(&back, &forth);
+        prop_assert_eq!(forth, editor.stops());
+    }
+
+    #[test]
+    fn undo_gives_back_what_was_there(text in prop::sample::select(TEXTS.to_vec()), keys in keys()) {
+        let mut editor = Editor::load(text);
+        let first = editor.doc().clone();
+        let mut steps = vec![];
+        for key in keys.iter().filter(|k| !matches!(k, Key::Undo | Key::Redo)) {
+            let before = editor.doc().clone();
+            press(&mut editor, key);
+            if *editor.doc() != before {
+                steps.push(before);
+            }
+        }
+        let last = editor.doc().clone();
+        let mut undone = 0;
+        while editor.undo() {
+            undone += 1;
+        }
+        prop_assert_eq!(editor.doc(), &first);
+        prop_assert!(steps.is_empty() || undone > 0);
+        while editor.redo() {}
+        prop_assert_eq!(editor.doc(), &last);
+    }
+
+    #[test]
+    fn saved_text_loads_to_the_same_text(text in prop::sample::select(TEXTS.to_vec()), keys in keys()) {
+        let mut editor = Editor::load(text);
+        for key in &keys {
+            press(&mut editor, key);
+            let saved = editor.text();
+            let loaded = Doc::load(&saved);
+            prop_assert_eq!(loaded.text(), saved);
+        }
+    }
+
+    #[test]
+    fn any_text_survives_loading(text in "[a-c1-3 $`(){}\\[\\]^_\\\\\n+/]{0,30}") {
+        let once = Doc::load(&text).text();
+        prop_assert_eq!(&Doc::load(&once).text(), &once);
+        if !text.contains("\\(") {
+            prop_assert_eq!(once, text);
+        }
+    }
+
+    #[test]
+    fn any_formula_survives_loading(code in "(x|2| |\\+|\\^|_|\\{|\\}|\\(|\\)|\\\\pi|\\\\frac|\\\\sqrt|\\\\left\\(|\\\\right\\)|\\\\foo|\\\\,|\\\\|\\$){1,14}") {
+        let text = format!("a \\({code}\\) b");
+        let once = Doc::load(&text).text();
+        prop_assert_eq!(&Doc::load(&once).text(), &once);
+    }
+
+    #[test]
+    fn typing_is_seen_in_the_text(keys in "[a-z0-9 ,.]{0,30}") {
+        let mut editor = Editor::default();
+        editor.type_text(&keys);
+        prop_assert_eq!(editor.text(), keys);
+    }
+}

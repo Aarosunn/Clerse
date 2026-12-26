@@ -1,0 +1,172 @@
+use super::{Editor, State};
+use crate::doc::{Cell, Hold};
+use crate::node::{Node, Slot};
+use crate::rules;
+
+impl Editor {
+    pub fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.type_char(c);
+        }
+    }
+
+    pub fn type_char(&mut self, c: char) {
+        self.unmark();
+        let before = self.now.clone();
+        self.before_change = None;
+        if self.delete_selection() {
+            self.settle();
+        }
+        self.anchor = None;
+        self.key(c);
+        self.settle();
+        let maths = |s: &State| s.doc.cells.iter().filter(|c| c.math.is_some()).count();
+        let is_word = c.is_alphanumeric()
+            && self.now.cursor.path.is_empty()
+            && self.now.cursor.at == before.cursor.at + 1
+            && self.now.doc.cells.len() == before.doc.cells.len() + 1
+            && maths(&self.now) == maths(&before);
+        if !(is_word && self.typing_word) {
+            self.remember(before);
+        }
+        self.typing_word = is_word;
+    }
+
+    pub(super) fn key(&mut self, c: char) {
+        if c == '\n' || c == '\r' {
+            while let Some(outside) = self.now.cursor.after() {
+                self.now.cursor = outside;
+            }
+            self.insert_text('\n');
+        } else if self.now.cursor.path.is_empty() {
+            self.key_in_text(c);
+        } else {
+            self.key_in_formula(c);
+        }
+    }
+
+    fn insert_text(&mut self, c: char) {
+        let at = self.now.cursor.at;
+        self.now.doc.cells.insert(at, Cell::text(c, Hold::Free));
+        self.now.cursor.at += 1;
+    }
+
+    pub(super) fn is_code(&self, at: usize) -> bool {
+        let line = self.now.doc.line_of(at);
+        let ticks = self.now.doc.cells[line.start..at]
+            .iter()
+            .filter(|c| c.text_char() == Some('`'))
+            .count();
+        ticks % 2 == 1 || self.now.doc.is_code_at(at)
+    }
+
+    fn key_in_text(&mut self, c: char) {
+        let at = self.now.cursor.at;
+        if self.is_code(at) {
+            self.insert_text(c);
+            return;
+        }
+        if matches!(c, '^' | '/') {
+            self.group_to_math(at);
+        }
+        let at = self.now.cursor.at;
+        let before = at.checked_sub(1).map(|b| &self.now.doc.cells[b]);
+        let after_operand = before.is_some_and(|c| c.math.is_some() && c.node.is_operand());
+        match c {
+            '^' | '_' if after_operand || self.free_script(c).is_some() => self.script(c),
+            '^' => match rules::base_before(&self.signs_before(at)) {
+                Some(len) => self.start(c, |e| {
+                    e.start_term(at - len..at);
+                    e.script('^');
+                    e.regrow_new();
+                }),
+                None => self.insert_text(c),
+            },
+            '/' if after_operand => self.fraction(),
+            '(' | '[' if self.goes_on(c) => self.start(c, |e| e.open(c)),
+            '(' if rules::root_before(&self.signs_before(at)) => self.start(c, |e| {
+                e.now.doc.cells.drain(at - 4..at);
+                e.now.cursor.at = at - 4;
+                e.insert_node(Node::Root(vec![]));
+                e.now.cursor = e.now.cursor.enter(at - 4, Slot::Root, 0);
+                e.regrow_new();
+            }),
+            ')' | ']' if self.close(c) => {}
+            c if c.is_ascii_digit() && self.decimal_goes_on() => self.key(c),
+            c => self.plain_key(c),
+        }
+    }
+
+    fn plain_key(&mut self, c: char) {
+        let before = self.now.clone();
+        let at = self.now.cursor.at;
+        self.insert_text(c);
+        let is_index = c.is_alphanumeric()
+            && at > 0
+            && self.now.doc.cells[at - 1].text_char() == Some('_')
+            && self.now.doc.cells[at - 1].hold != Hold::Chosen
+            && rules::letter_before(&self.signs_before(at - 1));
+        if is_index {
+            self.now.doc.cells.drain(at - 1..=at);
+            self.now.cursor.at = at - 1;
+            self.insert_node(Node::Script {
+                sub: Some(vec![Node::Char(c)]),
+                sup: None,
+            });
+            self.now.cursor = self.now.cursor.enter(at - 1, Slot::Sub, 1);
+            self.regrow_new();
+        } else if !(c == ')' && self.brackets(at)) {
+            self.regrow_here();
+        }
+        self.note_change(before, c);
+    }
+
+    pub(super) fn start(&mut self, c: char, change: impl FnOnce(&mut Self)) {
+        let before = self.now.clone();
+        change(self);
+        self.note_change(before, c);
+    }
+
+    fn note_change(&mut self, mut before: State, c: char) {
+        let at = before.cursor.at;
+        let behind = at.checked_sub(1).and_then(|b| before.doc.cells[b].math);
+        before.doc.cells.insert(at, Cell::text(c, Hold::Free));
+        before.cursor.at += 1;
+        let (old, new) = (&before.doc.cells, &self.now.doc.cells);
+        let same =
+            |(a, b): &(&Cell, &Cell)| a.node == b.node && a.math.is_some() == b.math.is_some();
+        let start = old.iter().zip(new).take_while(same).count();
+        let most = old.len().min(new.len()) - start;
+        let end = (old.iter().rev().zip(new.iter().rev()).take(most))
+            .take_while(same)
+            .count();
+        let changed = start..(old.len() - end).max(start);
+        let is_other = |i: usize| {
+            i != at
+                && old[i].math.is_none()
+                && matches!(old[i].node, Node::Char(c) if c.is_alphanumeric())
+        };
+        let is_drawn_anew = |i: usize| i == at && behind.is_some();
+        let merged = matches!(
+            self.now.cursor.at.checked_sub(1).and_then(|b| new.get(b)),
+            Some(Cell {
+                node: Node::Sym(_),
+                ..
+            })
+        );
+        let is_noted = changed.clone().any(is_other)
+            || (merged && changed.clone().any(is_drawn_anew) && self.now.cursor.path.is_empty());
+        if !is_noted {
+            return;
+        }
+        for (i, cell) in before.doc.cells.iter_mut().enumerate() {
+            if changed.contains(&i) && !cell.node.is_space() {
+                cell.hold = Hold::Chosen;
+                if i == at && merged {
+                    cell.math = behind;
+                }
+            }
+        }
+        self.before_change = Some(before);
+    }
+}
