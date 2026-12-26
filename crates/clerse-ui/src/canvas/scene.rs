@@ -407,7 +407,7 @@ impl From<std::sync::Arc<[u8]>> for ImageBytes {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLine {
-    pub number: u32,
+    pub number: Option<u32>,
     pub new_number: Option<u32>,
     pub text: String,
     pub kind: DiffKind,

@@ -155,7 +155,7 @@ pub(crate) fn folded(
     }
 }
 
-pub(crate) fn dl(number: u32, text: &str, kind: DiffKind) -> DiffLine {
+pub(crate) fn dl(number: Option<u32>, text: &str, kind: DiffKind) -> DiffLine {
     DiffLine {
         new_number: None,
         number,

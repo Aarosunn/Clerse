@@ -531,7 +531,7 @@ impl ui::DiffLines for AskRows {
     fn kind(&self, i: usize) -> ui::DiffKind {
         self.row(i).kind.into()
     }
-    fn number(&self, i: usize) -> (u32, Option<u32>) {
+    fn number(&self, i: usize) -> (Option<u32>, Option<u32>) {
         (self.row(i).number, self.row(i).new_number)
     }
 }

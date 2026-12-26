@@ -89,8 +89,11 @@ fn tools_become_tool_lines_and_attachments_and_open_as_windows() {
         .collect();
     let added: Vec<_> = rows.iter().filter(|l| l.kind == DiffKind::Added).collect();
     assert_eq!(removed.len(), 2);
-    assert_eq!((added[2].number, added[2].kind), (3, DiffKind::Added));
-    assert_eq!(removed[1].number, 2);
+    assert_eq!(added.len(), 3);
+    assert!(
+        rows.iter().all(|l| l.number.is_none()),
+        "nobody said where in the file they are"
+    );
     assert!(
         rows[..2].iter().all(|l| l.kind == DiffKind::Removed),
         "removed first"
