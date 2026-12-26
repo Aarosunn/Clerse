@@ -314,6 +314,83 @@ fn a_card_made_while_the_app_was_away_is_not_the_promised_note() {
     assert_eq!(made_in(&lists(&mut m, there())), [(Some(2), Some(1))]);
 }
 
+fn with_older_note(newer: &[i64]) -> Vec<View> {
+    let theirs = |id| card(id, ViewKind::Note, "theirs", "theirs");
+    let older = [card(5, ViewKind::Note, "ours", "ours"), theirs(6)];
+    (older.into_iter())
+        .chain(newer.iter().map(|&id| theirs(id)))
+        .collect()
+}
+
+#[test]
+fn an_older_note_in_a_list_that_comes_late_is_not_the_promised_note() {
+    type Unread = fn(&mut Model);
+    let nodes = |m: &mut Model| {
+        let nodes = model().nodes;
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(json!(nodes)));
+    };
+    let left: Unread = |m| {
+        m.open_project(2);
+        m.open_project(1);
+    };
+    let cut_off: Unread = |m| {
+        m.on_closed("it ended");
+        m.on_connected();
+    };
+    for (unread, chats_first) in [(left, false), (left, true), (cut_off, true)] {
+        let mut m = with_note();
+        write(&mut m, "ours");
+        unread(&mut m);
+        if chats_first {
+            nodes(&mut m);
+        }
+        m.apply(Event::ViewUpdated {
+            view: card(5, ViewKind::Note, "theirs", "theirs"),
+        });
+        for call in std::mem::take(&mut m.view_calls) {
+            m.on_unwritten(&call, None);
+        }
+        nodes(&mut m);
+        let calls = lists(&mut m, with_older_note(&[]));
+        assert_eq!(made_in(&calls), [(Some(2), Some(1))]);
+        m.on_unwritten(&calls[0], None);
+        assert_eq!(lists(&mut m, with_older_note(&[7])), [], "7 is that note");
+    }
+}
+
+#[test]
+fn a_list_that_comes_while_the_promised_note_is_on_its_way_tells_which_are_older() {
+    let mut m = with_note();
+    write(&mut m, "ours");
+    m.on_closed("it ended");
+    m.on_connected();
+    m.apply(Event::ViewUpdated {
+        view: card(5, ViewKind::Note, "theirs", "theirs"),
+    });
+    let calls = std::mem::take(&mut m.view_calls);
+    assert_eq!(made_in(&calls), [(Some(2), Some(1))]);
+    assert_eq!(lists(&mut m, with_older_note(&[])), [], "it is on its way");
+    m.on_unwritten(&calls[0], None);
+    assert_eq!(lists(&mut m, with_older_note(&[])), calls);
+    m.on_unwritten(&calls[0], None);
+    assert_eq!(lists(&mut m, with_older_note(&[7])), [], "7 is that note");
+}
+
+#[test]
+fn a_note_made_before_the_promised_one_was_asked_for_is_not_that_one() {
+    let mut m = with_note();
+    let nodes = m.nodes.clone();
+    write(&mut m, "ours");
+    m.open_project(2);
+    m.open_project(1);
+    let theirs = card(5, ViewKind::Note, "theirs", "theirs");
+    assert_eq!(made_in(&lists(&mut m, vec![theirs])), [], "no chat is read");
+    let list = Call::NodeList { project_id: 1 };
+    m.on_response(&list, Ok(json!(nodes)));
+    let calls = lists(&mut m, with_older_note(&[]));
+    assert_eq!(made_in(&calls), [(Some(2), Some(1))]);
+}
+
 #[test]
 fn a_text_written_over_one_that_was_not_shown_keeps_that_one_in_a_note_of_its_own() {
     let mut m = with_note();

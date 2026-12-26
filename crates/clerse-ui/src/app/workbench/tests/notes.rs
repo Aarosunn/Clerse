@@ -625,6 +625,26 @@ fn a_card_with_the_same_words_is_not_the_promised_note(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_promise_made_before_the_cards_were_read_is_not_kept_by_an_older_note(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    list_views(&wb, cx, vec![linked_note(3, "")]);
+    wb.update(cx, |t, cx| {
+        t.note_saves.edit(3, "ours".into(), 0);
+        t.flush_note_saves(cx);
+    });
+    opens(&wb, cx, 2);
+    opens_with(&wb, cx, 1, chat(NodeStatus::Done));
+    let view = linked_note(3, "theirs");
+    let theirs = ServerMsg::event(Event::ViewUpdated { view });
+    incoming(&wb, cx, Incoming::msg(theirs));
+    let all = left(&wb, cx);
+
+    let there = vec![linked_note(3, "ours"), linked_note(4, "theirs")];
+    let (wb, cx) = next_app(cx, chat(NodeStatus::Done), all, there);
+    assert_eq!(sent(&wb, cx), [other_text_goes_out(Some(2), Some(1))]);
+}
+
+#[gpui::test]
 fn the_same_words_from_two_notes_get_two_notes(cx: &mut TestAppContext) {
     let (wb, cx) = two_windows_wrote_on(linked_note(3, ""), vec![linked_note(5, "")], cx);
     let of_3 = left(&wb, cx);
