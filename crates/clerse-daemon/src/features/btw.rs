@@ -11,7 +11,7 @@ use crate::execution::history::{Replay, Retry};
 use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::attachments::new_attachment;
+use crate::features::attachments::{new_attachment, text_block};
 use crate::features::{accounts, agent_tools, folder, mode, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
@@ -42,7 +42,16 @@ pub(crate) fn check_driver(driver: Driver) -> Result<(), RpcError> {
 pub(crate) const FRAMING: &str = "[Side question from the user while the main chat continues. \
 Answer briefly. Do not continue or change the main task.]";
 
-fn of_the_figure(app: &App, project: ProjectId, view_id: ViewId) -> Result<String, RpcError> {
+const ABOUT_THE_FIGURE: &str = "[The question is about \"The figure\" above: the source, as it is \
+now, of one figure that the user has on the canvas. If the user asks for a change to it, answer with \
+one `ui` block that holds the whole figure with the change, and at most one sentence beside it. \
+Otherwise answer in words.]";
+
+fn of_the_figure(
+    app: &App,
+    project: ProjectId,
+    view_id: ViewId,
+) -> Result<[AttachmentInput; 2], RpcError> {
     let view = app.store.get_view(view_id).map_err(internal)?;
     let view = view
         .filter(|v| v.project_id == project)
@@ -50,14 +59,16 @@ fn of_the_figure(app: &App, project: ProjectId, view_id: ViewId) -> Result<Strin
     let (ViewKind::Figure, Some(text)) = (view.item.kind, view.item.text) else {
         return Err(bad_request(format!("view {view_id} is not a figure")));
     };
-    let inside = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(3.max(inside + 1));
-    Ok(format!(
-        "[The question is about one figure of this chat, which the user has on a card. Its source \
-         now:]\n{fence}ui\n{text}\n{fence}\n[If the user asks for a change to it, answer with one \
-         `ui` block that holds the whole figure with the change, and at most one sentence beside \
-         it. Otherwise answer in words.]"
-    ))
+    let note = |name: &str, data| AttachmentInput {
+        kind: AttachmentKind::Note,
+        name: name.into(),
+        media_type: None,
+        data,
+    };
+    Ok([
+        note("The figure", text),
+        note("How to answer", ABOUT_THE_FIGURE.into()),
+    ])
 }
 
 pub(crate) fn ask(
@@ -91,7 +102,10 @@ pub(crate) fn ask(
         .map(|v| of_the_figure(app, project.id, v))
         .transpose()?;
     let mut ask_prompt = match &figure {
-        Some(figure) => format!("{FRAMING}\n\n{figure}\n\n{prompt}"),
+        Some(notes) => {
+            let [figure, how] = notes.each_ref().map(text_block);
+            format!("{FRAMING}\n\n{figure}\n\n{how}\n\n{prompt}")
+        }
         None => format!("{FRAMING}\n\n{prompt}"),
     };
     if cli.driver == Driver::Claude && crate::features::plan::has_plan(app, node_id, fork.account) {
@@ -266,7 +280,7 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
         NodeStatus::Done => app.store.aside_session(id).map_err(internal)?,
         _ => None,
     };
-    let figure = figure_note(app, &a)?;
+    let figure = figure_notes(app, &a)?;
     let user = match session {
         Some(sid) => {
             let (title, about) = (
@@ -327,20 +341,13 @@ pub(crate) fn branch(app: &Arc<App>, id: AsideId) -> Result<Aside, RpcError> {
     Ok(a)
 }
 
-fn figure_note(app: &App, a: &Aside) -> Result<Vec<NewAttachment>, RpcError> {
-    let figure = match a.view_id.map(|v| of_the_figure(app, a.project_id, v)) {
+fn figure_notes(app: &App, a: &Aside) -> Result<Vec<NewAttachment>, RpcError> {
+    let notes = match a.view_id.map(|v| of_the_figure(app, a.project_id, v)) {
         Some(Err(e)) if matches!(e.code, ErrorCode::NotFound | ErrorCode::BadRequest) => None,
-        figure => figure.transpose()?,
+        notes => notes.transpose()?,
     };
-    let note = |data| AttachmentInput {
-        kind: AttachmentKind::Note,
-        name: "The figure".into(),
-        media_type: None,
-        data,
-    };
-    Ok((figure.map(|f| new_attachment(note(f), None)))
-        .into_iter()
-        .collect())
+    let notes = notes.into_iter().flatten();
+    Ok(notes.map(|n| new_attachment(n, None)).collect())
 }
 
 pub(crate) fn fork_point(chain: &[Step]) -> Option<usize> {
@@ -999,6 +1006,7 @@ mod tests {
         let read = || app.store.get_aside(run.aside.id).unwrap().unwrap();
         assert_eq!((&*read().question, &*read().content.text), ("", ""));
         run.aside.content.text = "the answer".into();
+        run.aside.content.cost_usd = Some(0.5);
         run.finish(EndReason::CliError, Some("could not say the answer".into()));
         let (_, told) = events.try_recv().unwrap();
         let Event::AsideUpdated { aside } = &*told else {
@@ -1009,6 +1017,16 @@ mod tests {
             (aside.status, &aside.content.error),
             (NodeStatus::Error, &None)
         );
+        assert_eq!(aside.content.cost_usd, Some(0.5));
+        let gone = run.aside.id;
+        app.store.purge_deleted(i64::MAX).unwrap();
+        let next = app.store.insert_aside(p, None, None, "and now?").unwrap();
+        assert_eq!(next.id, gone, "SQLite gives the id again");
+        let mut run = run_of(&app, next);
+        say(&mut run, "this");
+        run.finish(EndReason::Completed, None);
+        let kept = app.store.get_aside(gone).unwrap().unwrap();
+        assert_eq!((&*kept.question, &*kept.content.text), ("and now?", "this"));
     }
 
     #[tokio::test]

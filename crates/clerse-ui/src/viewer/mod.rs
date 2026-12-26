@@ -113,8 +113,7 @@ pub fn linked_tokens<'a>(
 
 fn is_as_written(session: &[&Node], v: &View) -> bool {
     let reply = session.iter().find(|n| Some(n.id) == v.item.node_id);
-    let text = v.item.text.as_deref().unwrap_or_default();
-    reply.is_some_and(|n| n.content.text.contains(text.trim()))
+    reply.is_some_and(|n| v.item.is_as_written(&n.content))
 }
 
 fn is_copy(a: &AttachmentRef, v: &View) -> bool {
