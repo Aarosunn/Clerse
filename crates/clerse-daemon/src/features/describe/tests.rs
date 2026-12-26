@@ -11,6 +11,17 @@ fn shorten_cuts_at_a_word() {
 }
 
 #[test]
+fn a_name_from_a_message_shows_its_formula_as_it_was_typed() {
+    let said = "please solve \\(\\frac{1}{2} x^2 = 3\\) for x";
+    let typed = "solve 1/2 x^2 = 3 for x";
+    let branch = auto_branch_title(said).unwrap();
+    assert!(branch.starts_with("please solve 1/2"), "{branch}");
+    assert_eq!(nice_title(said).unwrap(), "Solve 1/2 x^2 = 3 for x");
+    let described = auto_branch_description(said).unwrap();
+    assert_eq!(described, format!("please {typed}"));
+}
+
+#[test]
 fn clean_description_trims_collapses_and_rejects_empty() {
     assert_eq!(clean_description("", MAX_DESCRIPTION), None);
     assert_eq!(clean_description("   \n\t  \r\n ", MAX_DESCRIPTION), None);

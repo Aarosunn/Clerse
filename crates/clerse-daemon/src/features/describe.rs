@@ -9,6 +9,7 @@ use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::{accounts, btw, folder};
+use clerse_math::doc::as_typed;
 use clerse_protocol::{
     Author, ChatDescribed, EndReason, ErrorCode, Event, Node, NodeId, NodeStatus, Role, RpcError,
 };
@@ -235,19 +236,20 @@ pub(crate) fn shorten(s: &str, max: usize) -> String {
 }
 
 pub(crate) fn auto_chat_initial_title(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_TITLE)
+    clean_description(&as_typed(prompt), MAX_TITLE)
 }
 
 pub(crate) fn auto_branch_title(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_BRANCH_AUTO_TITLE)
+    clean_description(&as_typed(prompt), MAX_BRANCH_AUTO_TITLE)
 }
 
 pub(crate) fn auto_branch_description(prompt: &str) -> Option<String> {
-    clean_description(prompt, MAX_DESCRIPTION)
+    clean_description(&as_typed(prompt), MAX_DESCRIPTION)
 }
 
 pub(crate) fn nice_title(prompt: &str) -> Option<String> {
-    let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = as_typed(prompt);
+    let collapsed = collapsed.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.is_empty() {
         return None;
     }

@@ -18,7 +18,7 @@ use super::*;
 use crate::fonts::MONO_FAMILY;
 pub use pen::MathGlyphs;
 use pen::Pen;
-pub use still::FormulaText;
+pub use still::{FormulaText, words_with_formulas};
 
 const LEAST_SIZE: f32 = 9.;
 const DOT_EVERY: f32 = 4.;

@@ -882,4 +882,6 @@ pub use actions::{HoverPart, message_field};
 pub use draw::PillClick;
 
 #[cfg(test)]
+mod formula_tests;
+#[cfg(test)]
 mod tests;
