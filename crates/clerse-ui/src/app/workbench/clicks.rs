@@ -223,12 +223,13 @@ impl Workbench {
         let Some(was) = was else { return };
         let left = self.left.entry(was).or_default();
         (left.picks, left.edit) = (picks, edit);
-        if self.composer_win.take_if(|w| *w == EMPTY_WIN).is_some() {
-            let text = self.input.update(cx, |i, cx| {
-                let text = i.text().to_string();
+        if self.composer_win == Some(EMPTY_WIN) {
+            let text = self.typed(cx);
+            self.history.remove(&EMPTY_WIN);
+            self.composer_win = None;
+            self.input.update(cx, |i, cx| {
                 i.fill(String::new());
                 cx.notify();
-                text
             });
             let files =
                 (self.live_mut()).map_or_default(|l| std::mem::take(&mut l.model.attachments));
@@ -264,6 +265,12 @@ impl Workbench {
             let Some(mut draft) = to.and_then(|w| self.drafts.remove(&w)) else {
                 if let Some(l) = self.live_mut() {
                     l.model.attachments = files;
+                }
+                if self.input.read(cx).text() != text {
+                    self.input.update(cx, |i, cx| {
+                        i.fill(text);
+                        cx.notify();
+                    });
                 }
                 return;
             };
