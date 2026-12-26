@@ -25,13 +25,7 @@ impl Editor {
             self.settle();
         }
         self.anchor = None;
-        if std::mem::take(&mut self.after_marks) {
-            self.pieces = None;
-            self.insert_text(c, Hold::Chosen);
-            self.settle();
-        } else {
-            self.press(Piece::Key(c));
-        }
+        self.press(Piece::Key(c));
         let maths = |s: &State| s.doc.cells.iter().filter(|c| c.math.is_some()).count();
         let is_word = c.is_alphanumeric()
             && self.now.cursor.path.is_empty()
