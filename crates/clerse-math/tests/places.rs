@@ -27,6 +27,18 @@ fn rules(page: &Page) -> Vec<(f32, f32, f32)> {
 }
 
 #[test]
+fn typed_math_signs_have_the_room_of_their_kind() {
+    let place = |sign: char| {
+        let page = page(&Doc::load(&format!("\\(a{sign}b\\)")), &LOOK);
+        glyphs(&page)[1].1
+    };
+    assert!(place('<') > place('+'));
+    for (signs, like) in [("≤≥≠", '<'), ("×÷−", '+')] {
+        assert!(signs.chars().all(|sign| place(sign) == place(like)));
+    }
+}
+
+#[test]
 fn a_power_is_smaller_and_higher() {
     let page = page(&Doc::load("so \\(x^2\\)"), &LOOK);
     let [x, two] = glyphs(&page)[..] else {

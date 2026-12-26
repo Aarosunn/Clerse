@@ -4,7 +4,7 @@ use crate::doc::Hold;
 use crate::node::{
     Fence, Node, Row, Slot, base_of, char_of, pair, push_letter, typed_sym, without_group,
 };
-use crate::typed::ends_term;
+use crate::typed::{MATH_SIGNS, ends_term};
 
 const LEAVES_SCRIPT: &str = "+-=<>*~'`";
 
@@ -166,7 +166,6 @@ impl Editor {
             }
             let Some(step) = path.pop() else { return false };
             if step.slot == Slot::Root {
-                self.open_roots = self.open_roots.saturating_sub(1);
                 self.now.cursor = Cursor {
                     path,
                     at: step.node + 1,
@@ -203,7 +202,7 @@ impl Editor {
         }
     }
 
-    fn leave(&mut self) {
+    pub(super) fn leave(&mut self) {
         if let Some(outside) = self.now.cursor.after() {
             self.now.cursor = outside;
         }
@@ -235,6 +234,10 @@ impl Editor {
         let has_pairs = bars.is_multiple_of(2);
         match c {
             '$' if row.is_empty() && self.script_to_sign() => self.key(c),
+            '`' if slot.is_script() && !row.is_empty() => {
+                self.leave_while(Slot::is_script);
+                self.key(c);
+            }
             ' ' if slot.is_term() => {
                 self.leave_while(Slot::is_term);
                 self.key(' ');
@@ -264,7 +267,11 @@ impl Editor {
                 self.key(c);
             }
             '^' | '_' if slot.is_script() && is_done && self.other_script(c, is_limit) => {}
-            c if slot.is_script() && is_done && !is_limit && LEAVES_SCRIPT.contains(c) => {
+            c if slot.is_script()
+                && is_done
+                && !is_limit
+                && (LEAVES_SCRIPT.contains(c) || MATH_SIGNS.contains(c)) =>
+            {
                 self.leave_while(Slot::is_script);
                 self.key(c);
             }
@@ -276,7 +283,6 @@ impl Editor {
                 self.replace(path, at - 4..at, vec![Node::Root(vec![])]);
                 self.now.cursor.at = at - 4;
                 self.now.cursor = self.now.cursor.enter(at - 4, Slot::Root, 0);
-                self.open_roots += 1;
             }
             '(' | '[' => self.open(c),
             ')' | ']' if self.close(c) => {}

@@ -1093,14 +1093,11 @@ async fn a_saved_prompt_that_could_not_be_stored_leaves_the_session_for_the_next
     let save = json!({ "node_id": first, "text": "Bananas" });
     let prompt = chat.c.ask("inbox.save", save).await;
     let send = json!({ "saved_prompt_id": prompt["id"] });
-    let db = rusqlite::Connection::open(chat.env.dir.path().join("data/clerse.db")).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER fails BEFORE INSERT ON nodes BEGIN SELECT RAISE(ABORT, 'no room'); END",
-    )
-    .unwrap();
+    let db = chat.env.db();
+    db.refuse("INSERT ON nodes");
     let failed = chat.c.try_ask("inbox.send", send.clone()).await;
     assert_eq!(failed.unwrap_err().0, "internal");
-    db.execute_batch("DROP TRIGGER fails").unwrap();
+    db.stop_refusing();
 
     chat.c.ask("inbox.send", send).await;
     chat.c

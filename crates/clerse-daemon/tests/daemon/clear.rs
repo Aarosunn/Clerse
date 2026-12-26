@@ -1,4 +1,4 @@
-use crate::harness::{Client, Env, clerse_now, last_stdin, setting, sid_of, spawns};
+use crate::harness::{Client, Db, Env, clerse_now, last_stdin, setting, sid_of, spawns};
 use crate::resend::last_argv;
 use crate::startup::config;
 use clerse_daemon::{Config, start};
@@ -87,15 +87,10 @@ async fn chat_clear_evicts_live_process_starts_fresh_session_without_resume_and_
         "pre-clear messages must never be re-injected: {t2_stdin}"
     );
 
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let recorded: Vec<String> = db
-        .prepare("SELECT session_id FROM replaced_sessions")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(recorded, vec![s1]);
+    let recorded: Vec<(String,)> = env
+        .db()
+        .rows("SELECT session_id FROM replaced_sessions", []);
+    assert_eq!(recorded, [(s1,)]);
 
     let a3 = c.turn(a2, "follow up").await;
     let n3 = c.nodes(pid).await.into_iter().find(|n| n.id == a3).unwrap();
@@ -427,24 +422,18 @@ async fn daemon_startup_sweep_deletes_expired_replaced_transcript() {
 
     let eight_days_ms = 8 * 24 * 60 * 60 * 1000;
     let old_ts = clerse_now() - eight_days_ms;
-    {
-        let db = rusqlite::Connection::open(dir.path().join("data/clerse.db")).unwrap();
-        db.execute(
-            "INSERT INTO replaced_sessions (session_id, cwd, replaced_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params![sid, proj_str, old_ts],
-        )
-        .unwrap();
-    }
+    Db::open(&cfg().db_path).insert(
+        "INSERT INTO replaced_sessions (session_id, cwd, replaced_at) VALUES (?1, ?2, ?3)",
+        (sid, proj_str, old_ts),
+    );
 
     let h2 = start(cfg()).await.unwrap();
     assert!(
         !tfile.exists(),
         "startup sweep must delete expired replaced transcript"
     );
-    let remaining: i64 = rusqlite::Connection::open(dir.path().join("data/clerse.db"))
-        .unwrap()
-        .query_row("SELECT COUNT(*) FROM replaced_sessions", [], |r| r.get(0))
-        .unwrap();
+    let remaining: i64 =
+        Db::open(&cfg().db_path).value("SELECT COUNT(*) FROM replaced_sessions", []);
     assert_eq!(remaining, 0, "startup sweep must remove handled row");
     h2.shutdown().await;
 }
