@@ -10,6 +10,7 @@ use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext
 use serde_json::json;
 
 mod abroad;
+mod agent_mark;
 mod antigravity;
 mod attempts;
 mod bystanders;
