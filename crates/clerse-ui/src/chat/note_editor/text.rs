@@ -32,7 +32,7 @@ fn shape(
 
 impl Element for NoteText {
     type RequestLayoutState = Shaping;
-    type PrepaintState = Layout;
+    type PrepaintState = Rc<Layout>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -80,7 +80,7 @@ impl Element for NoteText {
         sh: &mut Shaping,
         window: &mut Window,
         cx: &mut App,
-    ) -> Layout {
+    ) -> Rc<Layout> {
         let (text, placeholder) = shown(self.0.read(cx));
         let hint = if self
             .0
@@ -103,12 +103,14 @@ impl Element for NoteText {
                 (s, l)
             })
             .collect();
-        Layout {
+        let layout = Rc::new(Layout {
             origin: bounds.origin,
             line_height: sh.line_height,
             lines,
             placeholder,
-        }
+        });
+        (self.0).update(cx, |e, _| e.layout = Some(layout.clone()));
+        layout
     }
     fn paint(
         &mut self,
@@ -116,7 +118,7 @@ impl Element for NoteText {
         _: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut Shaping,
-        layout: &mut Layout,
+        layout: &mut Rc<Layout>,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -193,15 +195,6 @@ impl Element for NoteText {
                 }
             }
         }
-        let drawn = std::mem::replace(
-            layout,
-            Layout {
-                origin: bounds.origin,
-                line_height: lh,
-                lines: Vec::new(),
-                placeholder: false,
-            },
-        );
         let view = window.current_view();
         self.0.update(cx, |e, _| {
             e.view = Some(view);
@@ -213,7 +206,6 @@ impl Element for NoteText {
                 _ => bounds,
             };
             e.scroll_to_caret = false;
-            e.layout = Some(drawn);
         });
         if moved_scroll {
             // The scroll container read its offset before this paint. A notify inside a draw

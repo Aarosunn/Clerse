@@ -14,6 +14,7 @@ mod clear;
 mod codex_chats;
 mod collections;
 mod describe;
+mod edits;
 mod folder;
 mod fresh;
 mod harness;

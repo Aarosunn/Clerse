@@ -68,7 +68,7 @@ pub(crate) fn group_open(g: &ToolGroup, c: &NodeContent) -> Option<GroupOpen> {
             uses,
             kind: r.verb.clone(),
             target: r.target.clone(),
-            time: r.time.clone().filter(|_| !edits),
+            time: r.time_text().filter(|_| !edits),
             counts,
             opens: r.opens,
         });

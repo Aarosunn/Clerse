@@ -110,6 +110,56 @@ fn children(db: &Connection, parent_id: NodeId) -> DbResult<Vec<Child>> {
         .collect()
 }
 
+fn window_path(db: &Connection, node_id: NodeId) -> DbResult<Option<WindowPath>> {
+    let mut stmt = db.prepare_cached(WINDOW_UP)?;
+    let mut up = stmt.query([node_id])?;
+    let mut path: Option<WindowPath> = None;
+    while let Some(r) = up.next()? {
+        let (parent, id): (Option<NodeId>, NodeId) = (r.get(0)?, r.get(1)?);
+        let (replaced, marked, has_siblings): (bool, bool, bool) =
+            (r.get(2)?, r.get(3)?, r.get(4)?);
+        let forked = match parent {
+            Some(p) if !marked && has_siblings => forked_off(&children(db, p)?, id),
+            _ => false,
+        };
+        path = Some(WindowPath {
+            head: id,
+            stands: !replaced && path.is_none_or(|p| p.stands),
+        });
+        if is_window_boundary(parent, marked, forked) {
+            break;
+        }
+    }
+    Ok(path)
+}
+
+fn window_line_ids(db: &Connection, head: NodeId) -> DbResult<Vec<NodeId>> {
+    let mut down = db.prepare_cached(WINDOW_DOWN)?;
+    let mut line: Vec<NodeId> = Vec::new();
+    let mut next = Some(head);
+    while let Some(first) = next {
+        for id in down.query_map([first], |r| r.get(0))? {
+            line.push(id?);
+        }
+        let last = line.last().expect("the head at least");
+        next = continuation(&children(db, *last)?);
+    }
+    Ok(line)
+}
+
+pub(in crate::data::store) fn line_tip(db: &Connection, id: NodeId) -> DbResult<Option<NodeId>> {
+    let Some(WindowPath { head, .. }) = window_path(db, id)? else {
+        return Ok(None);
+    };
+    let mut is_reply = db.prepare_cached("SELECT role = 'assistant' FROM nodes WHERE id = ?1")?;
+    for id in window_line_ids(db, head)?.into_iter().rev() {
+        if is_reply.query_row([id], |r| r.get(0))? {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
 impl Store {
     pub(crate) fn is_marked_window_head(&self, id: NodeId) -> DbResult<bool> {
         Ok(self
@@ -131,27 +181,7 @@ impl Store {
     }
 
     pub(crate) fn window_path(&self, node_id: NodeId) -> DbResult<Option<WindowPath>> {
-        let db = self.db();
-        let mut stmt = db.prepare_cached(WINDOW_UP)?;
-        let mut up = stmt.query([node_id])?;
-        let mut path: Option<WindowPath> = None;
-        while let Some(r) = up.next()? {
-            let (parent, id): (Option<NodeId>, NodeId) = (r.get(0)?, r.get(1)?);
-            let (replaced, marked, has_siblings): (bool, bool, bool) =
-                (r.get(2)?, r.get(3)?, r.get(4)?);
-            let forked = match parent {
-                Some(p) if !marked && has_siblings => forked_off(&children(&db, p)?, id),
-                _ => false,
-            };
-            path = Some(WindowPath {
-                head: id,
-                stands: !replaced && path.is_none_or(|p| p.stands),
-            });
-            if is_window_boundary(parent, marked, forked) {
-                break;
-            }
-        }
-        Ok(path)
+        window_path(&self.db(), node_id)
     }
 
     pub(crate) fn window_head(&self, node_id: NodeId) -> DbResult<Option<NodeId>> {
@@ -165,18 +195,11 @@ impl Store {
     }
 
     pub(crate) fn window_line_ids(&self, head: NodeId) -> DbResult<Vec<NodeId>> {
-        let db = self.db();
-        let mut down = db.prepare_cached(WINDOW_DOWN)?;
-        let mut line: Vec<NodeId> = Vec::new();
-        let mut next = Some(head);
-        while let Some(first) = next {
-            for id in down.query_map([first], |r| r.get(0))? {
-                line.push(id?);
-            }
-            let last = line.last().expect("the head at least");
-            next = continuation(&children(&db, *last)?);
-        }
-        Ok(line)
+        window_line_ids(&self.db(), head)
+    }
+
+    pub(crate) fn line_tip(&self, id: NodeId) -> DbResult<Option<NodeId>> {
+        line_tip(&self.db(), id)
     }
 
     pub(crate) fn window_nodes(&self, head: NodeId) -> DbResult<Vec<Node>> {

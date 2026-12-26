@@ -21,9 +21,9 @@ fn text_of(bs: &[Block]) -> String {
                 Block::CodeBlock { text, .. } => out.push_str(text),
                 Block::Quote(b) => go(b, out),
                 Block::Rule => {}
-                Block::Table { header, rows } => {
-                    header.iter().for_each(|c| inl(c, out));
-                    rows.iter().flatten().for_each(|c| inl(c, out));
+                Block::Table(t) => {
+                    t.header.iter().for_each(|c| inl(c, out));
+                    t.rows.iter().flatten().for_each(|c| inl(c, out));
                 }
             }
         }
@@ -251,9 +251,10 @@ fn rule() {
 #[test]
 fn table() {
     let bs = parse("| a | b |\n|---|---|\n| **x** | y |\n| z | w |", false);
-    let Block::Table { header, rows } = &bs[0] else {
+    let Block::Table(table) = &bs[0] else {
         panic!("{bs:?}")
     };
+    let (header, rows) = (&table.header, &table.rows);
     assert_eq!(header, &vec![vec![t("a")], vec![t("b")]]);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0][0], vec![t("x").bold()]);
@@ -560,6 +561,32 @@ fn a_message_of_yours_stands_as_written() {
     let ends = "\r\n  a\r\n\tb\n\n";
     assert_eq!(written(ends), vec![p(vec![t("  a\n    b")])]);
     assert_eq!(written(" \n"), vec![]);
+}
+
+#[test]
+fn a_text_that_would_show_nothing_stands_as_written() {
+    let shows_nothing = [
+        "![](https://a.b/1.png)\n![](https://a.b/2.png)",
+        "![](https://a.b/1.png) ![](https://a.b/2.png)",
+        "#",
+        "# ![](https://a.b/1.png)",
+        "- ![](https://a.b/1.png)\n-",
+        "> [a]: https://a.b",
+        "&nbsp;",
+    ];
+    for source in shows_nothing {
+        assert_eq!(parse(source, false), vec![p(vec![t(source)])]);
+        let places = Places::read(source);
+        for at in 0..source.len() {
+            let place = Place { text: 0, at };
+            assert_eq!(places.byte(place), at, "{source:?}");
+            assert_eq!(places.place(at), Some(place), "{source:?}");
+        }
+    }
+    for source in ["---", "```\n```", "- [ ] ![](a.png)", "|a|\n|-|", "- a\n-"] {
+        assert_ne!(parse(source, false), vec![p(vec![t(source)])]);
+    }
+    assert_eq!(parse(" \n\u{a0}\n", false), vec![]);
 }
 
 fn shown_texts(source: &str) -> Vec<String> {

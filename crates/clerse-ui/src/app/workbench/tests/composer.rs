@@ -1891,6 +1891,120 @@ fn a_busy_refusal_of_slash_clear_says_why_and_changes_nothing(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_refused_clear_stays_in_the_box_of_its_chat(cx: &mut TestAppContext) {
+    use clerse_protocol::{ErrorCode, RpcError};
+    for elsewhere in [false, true] {
+        let (wb, cx) = open_live(cx);
+        cx.update(|w, _| w.activate_window());
+        for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+            let e = Event::NodeCreated { node: n };
+            incoming(&wb, cx, Incoming::msg(ServerMsg::event(e)));
+        }
+        let go_to = |cx: &mut VisualTestContext, reply| {
+            wb.update(cx, |t, cx| {
+                let l = t.live_mut().unwrap();
+                l.model.select(Some(reply));
+                l.dirty = true;
+                cx.notify();
+            });
+            draw(cx);
+        };
+        go_to(cx, 2);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_input("/cl");
+        cx.simulate_keystrokes("enter");
+        if elsewhere {
+            go_to(cx, 4);
+        }
+        wb.update_in(cx, |t, w, cx| {
+            t.with_live(w, cx, |l| {
+                let busy = RpcError::new(ErrorCode::Busy, "busy");
+                l.model
+                    .on_response(&Call::ChatClear { node_id: 2 }, Err(busy));
+                l.dirty = true;
+            });
+        });
+        draw(cx);
+        let said = wb.read_with(cx, |t, _| t.slash.message.clone());
+        if elsewhere {
+            assert_eq!((box_text(&wb, cx).as_str(), said), ("", None));
+            go_to(cx, 2);
+        } else {
+            assert_eq!(said.as_deref(), Some(crate::chat::slash::CLEAR_BUSY));
+        }
+        assert_eq!(box_text(&wb, cx), "/clear");
+    }
+}
+
+#[gpui::test]
+fn a_clear_that_failed_is_not_put_before_words_typed_since(cx: &mut TestAppContext) {
+    use crate::state::Model;
+    use clerse_protocol::{ErrorCode, RpcError};
+    type Fail<'a> = (&'a str, &'a dyn Fn(&mut Model));
+    let clear = Call::ChatClear { node_id: 2 };
+    let refused = |m: &mut Model| {
+        let busy = RpcError::new(ErrorCode::Busy, "busy");
+        m.on_response(&clear, Err(busy));
+    };
+    let lost = |m: &mut Model| m.on_lost(9, &clear);
+    let never_written = |m: &mut Model| m.on_never_written(9, &clear);
+    let fails: [Fail; 3] = [
+        ("refused", &refused),
+        ("lost", &lost),
+        ("never written", &never_written),
+    ];
+    for (how, fail) in fails {
+        for (typed, elsewhere) in [("", false), ("and then", false), ("and then", true)] {
+            let (wb, cx) = open_live(cx);
+            cx.update(|w, _| w.activate_window());
+            for n in [node(3, None, Role::User), node(4, Some(3), Role::Assistant)] {
+                let e = Event::NodeCreated { node: n };
+                incoming(&wb, cx, Incoming::msg(ServerMsg::event(e)));
+            }
+            super::unsent::select(&wb, cx, 2);
+            cx.simulate_keystrokes("enter");
+            cx.simulate_input("/clear");
+            sent(&wb, cx);
+            cx.simulate_keystrokes("enter");
+            assert_eq!(sent(&wb, cx), std::slice::from_ref(&clear), "{how}");
+            cx.simulate_input(typed);
+            if elsewhere {
+                super::unsent::select(&wb, cx, 4);
+            }
+            wb.update_in(cx, |t, w, cx| {
+                t.with_live(w, cx, |l| {
+                    fail(&mut l.model);
+                    l.dirty = true;
+                });
+            });
+            draw(cx);
+            if elsewhere {
+                assert_eq!(box_text(&wb, cx), "", "{how}");
+                super::unsent::select(&wb, cx, 2);
+            }
+            let want = if typed.is_empty() { "/clear" } else { typed };
+            assert_eq!(box_text(&wb, cx), want, "{how}, elsewhere: {elsewhere}");
+        }
+    }
+}
+
+#[gpui::test]
+fn enter_sends_a_command_typed_in_full_at_once(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    cx.update(|w, _| w.activate_window());
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("/compact");
+    sent(&wb, cx);
+    cx.simulate_keystrokes("enter");
+    let calls = sent(&wb, cx);
+    let [Call::TurnSend { prompt, .. }] = &calls[..] else {
+        panic!("one Enter sends it: {calls:?}, {:?}", box_text(&wb, cx))
+    };
+    assert_eq!(prompt, "/compact");
+    assert_eq!(box_text(&wb, cx), "");
+}
+
+#[gpui::test]
 fn only_the_last_keystrokes_pause_asks_for_files(cx: &mut TestAppContext) {
     use std::time::Duration;
     let (wb, cx) = open_live(cx);

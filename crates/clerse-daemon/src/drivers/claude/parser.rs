@@ -8,15 +8,14 @@ use crate::drivers::rpc::event::{MAX_OUTPUT_BYTES, MAX_WHOLE_BYTES};
 use crate::drivers::rpc::message::text_at;
 use crate::features::agent_tools;
 use clerse_protocol::{
-    CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchHunk, RuleSource, ShellStatus,
-    ToolKind, ToolStop, UsageWindow,
+    CUT_MARK, EndReason, FileChange, FilePatch, Model, PatchCut, PatchHunk, RuleSource,
+    ShellStatus, ToolKind, ToolStop, UsageWindow,
 };
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-const MAX_PATCH_BYTES: usize = 64 * 1024;
 const UNREADABLE_END: &str =
     "Clerse could not read how Claude ended this reply, so its end may be missing";
 
@@ -983,38 +982,35 @@ fn said(text: Option<String>) -> Option<String> {
 }
 
 fn file_patch(result: &Value) -> Option<FilePatch> {
-    let hunks = result["structuredPatch"].as_array()?;
+    let patch = result.get("structuredPatch").filter(|p| !p.is_null())?;
+    let hunks = patch_hunks(patch);
     Some(FilePatch {
         path: result["filePath"].as_str()?.to_owned(),
         change: match result["type"].as_str() {
             Some("create") => FileChange::Added,
             _ => FileChange::Edited,
         },
-        hunks: patch_hunks(hunks),
+        cut: hunks.is_none().then_some(PatchCut::Unreadable),
+        hunks: hunks.unwrap_or_default(),
     })
 }
 
-fn patch_hunks(patch: &[Value]) -> Vec<PatchHunk> {
+fn patch_hunks(patch: &Value) -> Option<Vec<PatchHunk>> {
     let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok());
-    let mut bytes = 0;
-    let hunks: Option<Vec<PatchHunk>> = (patch.iter())
+    (patch.as_array()?.iter())
         .map(|h| {
             let lines = h["lines"]
                 .as_array()?
                 .iter()
                 .map(|l| l.as_str().map(str::to_owned))
                 .collect::<Option<Vec<_>>>()?;
-            bytes += lines.iter().map(String::len).sum::<usize>();
             Some(PatchHunk {
                 old_start: number(&h["oldStart"])?,
                 new_start: number(&h["newStart"])?,
                 lines,
             })
         })
-        .collect();
-    hunks
-        .filter(|_| bytes <= MAX_PATCH_BYTES)
-        .unwrap_or_default()
+        .collect()
 }
 
 fn result_text(content: &Value) -> String {

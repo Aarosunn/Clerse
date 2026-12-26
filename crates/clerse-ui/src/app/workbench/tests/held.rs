@@ -38,6 +38,37 @@ fn enter_during_a_turn_holds_and_more_sends_append(cx: &mut TestAppContext) {
     assert_eq!(box_text(&wb, cx), "");
 }
 
+pub(super) fn tray_rows(cx: &mut VisualTestContext) -> (usize, bool) {
+    draw(cx);
+    let row = |cx: &mut VisualTestContext, i| cx.debug_bounds(sel(format!("queue-row-{i}")));
+    let rows: Vec<_> = (0..9).map_while(|i| row(cx, i)).collect();
+    for at in &rows {
+        assert!(at.size.height < px(30.), "one line high: {rows:?}");
+    }
+    (rows.len(), cx.debug_bounds("queue-more").is_some())
+}
+
+#[gpui::test]
+fn the_tray_shows_each_paragraph_of_a_held_message_in_a_row_of_its_own(cx: &mut TestAppContext) {
+    let (_, cx) = busy_live(cx);
+    let write = |cx: &mut VisualTestContext, paragraphs: &[&str]| {
+        for (i, text) in paragraphs.iter().enumerate() {
+            if i > 0 {
+                cx.simulate_keystrokes("shift-enter shift-enter");
+            }
+            cx.simulate_input(text);
+        }
+    };
+    write(cx, &["one", "two"]);
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("goes on");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(tray_rows(cx), (2, false));
+    write(cx, &["three", "four"]);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(tray_rows(cx), (3, true));
+}
+
 #[gpui::test]
 fn a_description_is_not_held_while_the_turn_runs(cx: &mut TestAppContext) {
     let (wb, cx) = busy_live(cx);
@@ -786,7 +817,7 @@ fn second_chat(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-fn answer(
+pub(super) fn answer(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     call: &Call,
@@ -868,6 +899,69 @@ fn a_held_message_is_recalled_in_its_own_chat_only(cx: &mut TestAppContext) {
     super::unsent::select(&wb, cx, 2);
     cx.simulate_keystrokes("up");
     assert_eq!(box_text(&wb, cx), "held in A");
+}
+
+fn types_and_goes_up(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, _| t.sent_history(Some(1)).push("sent before"));
+    cx.simulate_input("queued");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("up");
+    assert_eq!(box_text(wb, cx), "sent before");
+}
+
+#[gpui::test]
+fn a_queued_message_that_goes_out_leaves_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    types_and_goes_up(&wb, cx);
+    turn_ends(&wb, cx, done());
+    assert_eq!(turns(&wb, cx).len(), 1);
+    assert_eq!(box_text(&wb, cx), "sent before");
+    cx.simulate_keystrokes("down");
+    assert_eq!(box_text(&wb, cx), "queued");
+    cx.simulate_keystrokes("down");
+    assert_eq!(box_text(&wb, cx), "abc");
+}
+
+#[gpui::test]
+fn a_look_at_another_chat_leaves_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    second_chat(&wb, cx);
+    super::unsent::select(&wb, cx, 2);
+    types_and_goes_up(&wb, cx);
+    super::unsent::select(&wb, cx, 11);
+    super::unsent::select(&wb, cx, 2);
+    assert_eq!(box_text(&wb, cx), "abc");
+}
+
+#[gpui::test]
+fn a_message_that_comes_back_leaves_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    types_and_goes_up(&wb, cx);
+    turn_ends(
+        &wb,
+        cx,
+        Event::Error {
+            node_id: Some(2),
+            message: "boom".into(),
+            reason: None,
+        },
+    );
+    assert_eq!(box_text(&wb, cx), "queued\n\nabc");
+    cx.simulate_keystrokes("down");
+    assert_eq!(box_text(&wb, cx), "queued\n\nabc");
+}
+
+#[gpui::test]
+fn a_text_the_app_puts_in_the_box_leaves_what_is_typed(cx: &mut TestAppContext) {
+    let (wb, cx) = busy_live(cx);
+    types_and_goes_up(&wb, cx);
+    wb.update_in(cx, |t, w, cx| {
+        t.with_live(w, cx, |l| l.model.prompt.set("not sent"));
+    });
+    assert_eq!(box_text(&wb, cx), "not sent\n\nabc");
+    cx.simulate_keystrokes("down");
+    assert_eq!(box_text(&wb, cx), "not sent\n\nabc");
 }
 
 #[gpui::test]

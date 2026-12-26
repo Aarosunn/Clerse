@@ -352,11 +352,13 @@ impl Workbench {
         if let Some(text) = l.model.clipboard.take() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
-        if !l.model.prompt.text.is_empty()
-            && (input.read(cx).text().is_empty() || l.model.desc_armed.is_none())
-        {
+        let comes = !l.model.prompt.text.is_empty()
+            && (input.read(cx).text().is_empty() || l.model.desc_armed.is_none());
+        if comes {
+            let typed = self.typed(cx);
+            self.end_walk();
+            let Some(l) = self.live_mut() else { return };
             let text = l.model.prompt.take();
-            let typed = input.read(cx).text().to_string();
             if !typed.is_empty() {
                 l.model.resend = None;
             }
@@ -365,6 +367,7 @@ impl Workbench {
                 cx.notify();
             });
         }
+        let Some(l) = self.live_mut() else { return };
         let in_input = input.read(cx).focus.is_focused(window);
         let in_path = path_input.read(cx).focus.is_focused(window);
         match l.model.mode {
@@ -425,6 +428,11 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let focused = |w: &&Entity<ThreadWindow>| w.read(cx).note_focused(window, cx);
+        if let Some(note) = self.windows.values().find(focused).cloned() {
+            note.update(cx, ThreadWindow::read_note);
+            return window.focus(&self.focus, cx);
+        }
         if self.perm_reply.is_some() {
             return self.cancel_perm_reply(window, cx);
         }
@@ -442,9 +450,6 @@ impl Workbench {
                 }))
         {
             return self.close_btw(window, cx);
-        }
-        if self.note_focused(window, cx) {
-            return window.focus(&self.focus, cx);
         }
         if self.on_canvas()
             && let Some(win) = self.scene.selected

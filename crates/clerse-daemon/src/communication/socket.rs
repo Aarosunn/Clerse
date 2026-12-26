@@ -11,9 +11,10 @@ use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
     AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
-    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree,
-    ToolOutput, encode,
+    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree, encode,
 };
+use jiff::Timestamp;
+use jiff::tz::{Offset, TimeZone};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -1407,6 +1408,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         }
         Call::UsageCost {
             days,
+            tz,
             tz_offset_min,
         } => {
             if !(1..=365).contains(&days) {
@@ -1415,9 +1417,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if !(-840..=840).contains(&tz_offset_min) {
                 return Err(bad_request("tz_offset_min must be -840..=840"));
             }
-            let report = store
-                .cost_report(days, tz_offset_min, crate::data::store::now_ms())
-                .map_err(internal)?;
+            let zone = match tz.as_deref().map(TimeZone::get) {
+                Some(Ok(zone)) if !zone.is_unknown() => zone,
+                _ => (Offset::from_seconds(tz_offset_min * 60).map_err(internal)?).to_time_zone(),
+            };
+            let now = Timestamp::now().to_zoned(zone);
+            let report = store.cost_report(days, &now).map_err(internal)?;
             to_value(report)
         }
         Call::ChatCommands {
@@ -1456,9 +1461,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         } => {
             let output = app.store.output(node_id, &tool_use_id).map_err(internal)?;
             let none = || not_found(format!("no more output of {tool_use_id} in node {node_id}"));
-            to_value(ToolOutput {
-                text: output.ok_or_else(none)?,
-            })
+            to_value(output.ok_or_else(none)?)
         }
         Call::ShellTell { shell_id } => {
             let shell = shells::tell(app, shell_id)?;

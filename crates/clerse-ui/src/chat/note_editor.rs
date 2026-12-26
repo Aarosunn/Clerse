@@ -1,7 +1,7 @@
 mod text;
 use text::NoteText;
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementId, ElementInputHandler, Entity,
@@ -31,6 +31,10 @@ actions!(
         SelectDown,
         SelectHome,
         SelectEnd,
+        TextStart,
+        TextEnd,
+        SelectTextStart,
+        SelectTextEnd,
         SelectAll,
         Copy,
         Cut,
@@ -71,7 +75,12 @@ pub fn copied_files(held: &gpui::ClipboardItem) -> Option<&[std::path::PathBuf]>
 }
 
 const MIN_H: f32 = 120.;
-const PAGE_PAD: (f32, f32) = (16., 14.);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Room {
+    pub above: f32,
+    pub height: f32,
+}
 
 const RECALL_RISE: f32 = 4.;
 
@@ -172,7 +181,8 @@ pub struct NoteEditor {
     scroll: Option<gpui::ScrollHandle>,
     scroll_to_caret: bool,
     recalls: usize,
-    layout: Option<Layout>,
+    layout: Option<Rc<Layout>>,
+    pub room: Room,
     roomy: Option<f32>,
     field: Option<Field>,
     pub placeholder: SharedString,
@@ -286,10 +296,11 @@ impl NoteEditor {
             scroll,
             scroll_to_caret: false,
             layout: None,
+            room: Room::default(),
             field: None,
             roomy: None,
             recalls: 0,
-            placeholder: "Write a note".into(),
+            placeholder: ui::NOTE_HINT.into(),
             _focus_watch,
         }
     }
@@ -349,6 +360,15 @@ impl NoteEditor {
     }
     pub fn caret(&self) -> usize {
         self.buf.cursor()
+    }
+    pub fn put_caret(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.buf.move_to(at, false);
+        self.wanted_x = None;
+        cx.notify();
+    }
+    pub fn middle_of_line(&self, at: usize) -> Option<Pixels> {
+        let l = self.layout.as_ref()?;
+        Some(l.point_of(at).y + l.line_height / 2.)
     }
     pub fn submit_now(&mut self, cx: &mut Context<Self>) {
         let text = self.buf.text().to_string();
@@ -477,6 +497,18 @@ impl NoteEditor {
     }
     fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
         self.moved(cx, |b| b.end(true));
+    }
+    fn text_start(&mut self, _: &TextStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.text_start(false));
+    }
+    fn text_end(&mut self, _: &TextEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.text_end(false));
+    }
+    fn select_text_start(&mut self, _: &SelectTextStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.text_start(true));
+    }
+    fn select_text_end(&mut self, _: &SelectTextEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.moved(cx, |b| b.text_end(true));
     }
     fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         self.step_row(false, true, cx);
@@ -652,9 +684,9 @@ impl Render for NoteEditor {
         let lines = match &self.field {
             Some(field) => field.lines(self.roomy),
             None => ui::text(TYPE_BODY, TEXT)
-                .line_height(relative(1.6))
+                .line_height(relative(ui::NOTE_LINE))
                 .w_full()
-                .min_h(u(MIN_H))
+                .min_h(u(self.room.height.max(MIN_H)))
                 .whitespace_normal(),
         };
         let context = match self.field.map(|f| f.enter) {
@@ -680,6 +712,10 @@ impl Render for NoteEditor {
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::select_home))
             .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::text_start))
+            .on_action(cx.listener(Self::text_end))
+            .on_action(cx.listener(Self::select_text_start))
+            .on_action(cx.listener(Self::select_text_end))
             .on_action(cx.listener(Self::select_up))
             .on_action(cx.listener(Self::select_down))
             .on_action(cx.listener(Self::select_all))
@@ -693,8 +729,11 @@ impl Render for NoteEditor {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .when(self.field.is_none(), |d| {
-                let (x, y) = PAGE_PAD;
-                d.flex_grow_1().flex_shrink_0().px(u(x)).py(u(y))
+                let (x, y) = ui::NOTE_PAD;
+                (d.flex_grow_1().flex_shrink_0())
+                    .px(u(x))
+                    .pt(u(y + self.room.above))
+                    .pb(u(y))
             })
             .cursor_text()
             .child(NoteText(cx.entity()));

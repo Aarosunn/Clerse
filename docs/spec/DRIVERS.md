@@ -183,7 +183,7 @@ The trait arrived with Codex: `Session` and `AnySession` in `drivers/mod.rs`, ev
 
 **Tool rows.** *Today:* the UI recognises Claude's names ("Bash", "Edit"...) in `crates/clerse-ui/src/derive/items.rs` and `derive/windows.rs`. This is the main place where the UI is tied to Claude. *Codex:* typed items: `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`. *agy:* `tool_call` with a `kind` (read, edit, execute, search, fetch, other). *Change:* add `kind` to tool events and match on it; for old rows without it, derive it from the name. Unknown kinds use the existing plain row.
 
-**Diffs.** *Today:* `patch_hunks` (`drivers/claude/parser.rs`) reads Claude's ready-made hunks. *Codex:* a unified diff per file; one item may hold several files. *agy:* path, old text, new text; we compute the hunks. *Change:* each driver produces our `PatchHunk`, and one tool row must accept several files.
+**Diffs.** *Today:* `patch_hunks` (`drivers/claude/parser.rs`) reads Claude's ready-made hunks. *Codex:* a unified diff per file; one item may hold several files. *agy:* path, old text, new text; we compute the hunks. *Change:* each driver produces our `PatchHunk`, and one tool row must accept several files. A driver hands over every line; `execution/first_part.rs` cuts what a chat gets.
 
 **Command output while running.** Codex streams it (`item/commandExecution/outputDelta`). agy updates the tool call. Claude sends it at the end. *Change:* optional `tool_output` event; without it the row waits, as today.
 

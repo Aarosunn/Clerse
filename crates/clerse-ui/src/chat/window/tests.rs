@@ -300,6 +300,97 @@ fn a_long_tool_status_shrinks_before_the_path(cx: &mut gpui::TestAppContext) {
     assert!(clip.size.width >= text.size.width, "{text:?} in {clip:?}");
 }
 
+struct ItemAt(Item, f32);
+
+impl gpui::Render for ItemAt {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let row = crate::chat::items::tool_view(&self.0, 13., "row", None, false, false);
+        div().w(px(self.1)).flex().flex_col().child(row)
+    }
+}
+
+#[gpui::test]
+fn the_words_of_a_big_edit_stay_and_its_path_gives_up_room(cx: &mut gpui::TestAppContext) {
+    let mut row = |path: usize, words: &str, width: f32| {
+        let path = format!("/{}/note.txt", "p".repeat(path - 10));
+        let item = crate::fixtures::tool("Edit", &path, Some(words));
+        let (_, cx) = cx.add_window_view(|_, _| ItemAt(item, width));
+        cx.run_until_parked();
+        let mut of = |name| cx.debug_bounds(name).unwrap();
+        (of("tool-target-box"), of("tool-note"))
+    };
+    let mark_and_gap = px(14. + 9.);
+    for words in [
+        "3,200 lines in 14 places \u{b7} opens whole",
+        "3,200 lines in 14 places \u{b7} the rest was not kept",
+        "+120 \u{2212}30 \u{b7} a part could not be read",
+    ] {
+        let whole = row(60, words, 1600.).1.size.width;
+        assert!(whole > px(200.));
+        for path in [60, 200] {
+            let (target, note) = row(path, words, 700.);
+            assert_eq!(note.size.width, whole, "{words}, a path of {path}");
+            assert!(target.size.width > px(100.), "{target:?}");
+            assert!(target.right() <= note.left());
+        }
+        let (target, note) = row(60, words, 220.);
+        assert_eq!(target.size.width, px(0.), "the path goes before {words}");
+        assert!(note.right() <= px(220.) - mark_and_gap, "{note:?}");
+        assert!(note.size.width > px(100.), "{note:?}");
+    }
+}
+
+struct Head {
+    width: f32,
+    at: usize,
+}
+
+impl gpui::Render for Head {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let stops = ui::Stops::new(&ScrollHandle::new());
+        let nav = ui::HunkNav {
+            at: self.at,
+            count: 12_000,
+            jumps: Some((stops, Rc::new(|_| {}))),
+        };
+        let path = "crates/clerse-ui/src/large.rs";
+        let head = ui::diff_head(path, self.width, false, 12_000, 12_000, nav);
+        div().w(px(self.width)).child(head)
+    }
+}
+
+#[gpui::test]
+fn nothing_in_the_head_of_a_diff_comes_or_goes_while_one_jumps(cx: &mut gpui::TestAppContext) {
+    const LAST: usize = 11_999;
+    let (view, cx) = cx.add_window_view(|_, _| Head { width: 300., at: 0 });
+    let mut head = |width: f32, at: usize| {
+        view.update(cx, |h, cx| {
+            (h.width, h.at) = (width, at);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let label = format!("diff-place-{}", at + 1);
+        let label = cx.debug_bounds(Box::leak(label.into_boxed_str()));
+        let path = cx.debug_bounds("diff-path");
+        let arrows = ["diff-prev", "diff-next"].map(|a| cx.debug_bounds(a));
+        for arrow in arrows {
+            let right = arrow.expect("an arrow").right();
+            assert!(right <= px(width), "{width}: {arrow:?}");
+        }
+        assert!(label.is_some() || path.is_none(), "{width}: the path first");
+        (path, label.is_some(), arrows)
+    };
+    for at in [0, LAST] {
+        assert!(!head(300., at).1, "no room for the words");
+    }
+    for width in (300..700).step_by(8) {
+        let width = width as f32;
+        assert_eq!(head(width, 0), head(width, LAST), "{width}");
+    }
+    let (path, words, _) = head(699., LAST);
+    assert!(path.is_some() && words);
+}
+
 #[test]
 fn sending_a_message_refollows() {
     let thread = |items: Vec<Item>| Body::Thread {
@@ -935,7 +1026,7 @@ fn the_card_shows_every_line_of_a_change(cx: &mut gpui::TestAppContext) {
     use crate::canvas::scene::{AskFile, DiffKind, DiffLine, PermissionCard};
     let draw = |cx: &mut gpui::TestAppContext, lines: Vec<String>, open| {
         let row = |(i, text)| DiffLine {
-            number: i as u32 + 1,
+            number: Some(i as u32 + 1),
             new_number: None,
             text,
             kind: DiffKind::Added,
@@ -1008,10 +1099,11 @@ fn rows_of_all_kinds() -> Vec<clerse_theme::components::DiffLine> {
     let kinds = [K::Context, K::Removed, K::Added, K::Added];
     let row = |i: usize| {
         if i % 13 == 12 {
-            return diff_line(0, "\u{22ef} 12 unchanged lines", K::Gap);
+            return diff_line(None, "\u{22ef} 12 unchanged lines", K::Gap);
         }
         let text = &texts[i % texts.len()];
-        let mut line = diff_line(i as u32 + 1, text.clone(), kinds[i % 5 % 4]);
+        let number = (!i.is_multiple_of(3)).then_some(i as u32 + 1);
+        let mut line = diff_line(number, text.clone(), kinds[i % 5 % 4]);
         line.runs = vec![CodeRun::new(text.clone(), 0xffffff)];
         line
     };

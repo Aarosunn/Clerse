@@ -2,9 +2,10 @@ use crate::App;
 use crate::control::permissions::PermUpdate;
 use crate::data::store::{end_thinking, now_ms};
 use crate::drivers::event::{Compacting, ToolEnd, ToolStart};
+use crate::execution::first_part::{first_part, rest_is_lost};
 use clerse_protocol::{
     Compaction, Event, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall,
-    ToolKind, ToolPermission,
+    ToolKind, ToolOutput, ToolPermission,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -222,11 +223,8 @@ pub(crate) fn start_tool(
     );
 }
 
-fn keep_whole(app: &App, node: NodeId, tool: &ToolEnd) -> bool {
-    let Some(whole) = &tool.whole else {
-        return false;
-    };
-    let kept = app.store.keep_output(node, &tool.id, whole);
+fn keep_whole(app: &App, node: NodeId, call: &str, whole: &ToolOutput) -> bool {
+    let kept = app.store.keep_output(node, call, whole);
     if let Err(e) = &kept {
         eprintln!("clerse-daemon: could not save an output of node {node}: {e}");
     }
@@ -236,15 +234,23 @@ fn keep_whole(app: &App, node: NodeId, tool: &ToolEnd) -> bool {
 pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
     let now = now_ms();
     let mut finished_at = Some(now);
-    let mut has_more = false;
+    let mut edit = first_part(tool.files);
+    let whole = (tool.whole.is_some() || edit.whole.is_some()).then(|| ToolOutput {
+        text: tool.whole.unwrap_or_else(|| tool.output.clone()),
+        files: edit.whole.unwrap_or_default(),
+    });
+    let known = node.content.tools.iter().any(|t| t.id == tool.id);
+    let has_more = known && whole.is_some_and(|w| keep_whole(app, node.id, &tool.id, &w));
+    if !has_more {
+        rest_is_lost(&mut edit.sent);
+    }
     if let Some(t) = (node.content.tools.iter_mut()).find(|t| t.id == tool.id) {
-        has_more = keep_whole(app, node.id, &tool);
         finished_at = Some(now.max(t.started_at.unwrap_or(now)));
         t.result = Some(tool.output.clone());
         t.has_more = has_more;
         t.is_error = tool.is_error;
         t.stopped = tool.stopped;
-        t.files = tool.files.clone();
+        t.files = edit.sent.clone();
         t.finished_at = finished_at;
     }
     save(app, node);
@@ -258,7 +264,7 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
             is_error: tool.is_error,
             stopped: tool.stopped,
             finished_at,
-            files: tool.files,
+            files: edit.sent,
         },
     );
 }

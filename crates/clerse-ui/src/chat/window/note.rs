@@ -1,13 +1,77 @@
-use gpui::{AnyElement, Context, Entity, IntoElement, Subscription, Window, div, prelude::*};
+use clerse_theme::components::{self as ui, TextShown};
+use gpui::{
+    AnyElement, AvailableSpace, Context, Entity, IntoElement, MouseButton, Pixels, Point,
+    Subscription, Window, div, point, prelude::*, px,
+};
 
 use super::{ThreadWindow, WinEvent};
-use crate::canvas::scene::Body;
-use crate::chat::note_editor::{NoteEditor, NoteEvent};
+use crate::canvas::{paint::scale_of, scene::Body};
+use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
+use crate::markdown::{Places, parse};
 
 pub(super) struct NoteSlot {
     editor: Entity<NoteEditor>,
     agreed: String,
+    shows: Shows,
+    stays: Option<Line>,
     _sub: Subscription,
+}
+
+enum Shows {
+    Rendered(Rendered),
+    Editor,
+}
+
+#[derive(Default)]
+struct Rendered {
+    source: String,
+    blocks: ui::Blocks,
+    texts: ui::DrawnTexts,
+}
+
+impl Rendered {
+    fn follow(&mut self, source: &str) {
+        if self.source != source {
+            *self = Rendered {
+                source: source.into(),
+                blocks: parse(source, false).into(),
+                texts: ui::DrawnTexts::default(),
+            };
+        }
+    }
+
+    fn middle_of_line(&self, byte: usize) -> Option<Pixels> {
+        let place = Places::read(&self.source).place(byte)?;
+        self.texts.middle_of_line(place)
+    }
+}
+
+struct Line {
+    byte: usize,
+    under_top: Pixels,
+}
+
+impl NoteSlot {
+    fn middle_of_line(&self, byte: usize, cx: &gpui::App) -> Option<Pixels> {
+        match &self.shows {
+            Shows::Rendered(r) => r.middle_of_line(byte),
+            Shows::Editor => self.editor.read(cx).middle_of_line(byte),
+        }
+    }
+
+    fn show(&mut self, to: Shows, cx: &mut gpui::App) {
+        self.shows = to;
+        self.editor.update(cx, |e, _| e.room = Room::default());
+    }
+
+    fn turn(&mut self, to: Shows, byte: usize, card_top: Pixels, cx: &mut gpui::App) {
+        let middle = self.middle_of_line(byte, cx);
+        self.stays = middle.map(|y| Line {
+            byte,
+            under_top: y - card_top,
+        });
+        self.show(to, cx);
+    }
 }
 
 impl ThreadWindow {
@@ -28,8 +92,12 @@ impl ThreadWindow {
         if s.agreed == text || (shown != text && shown != s.agreed) {
             return;
         }
+        if shown.is_empty() {
+            s.show(Shows::Rendered(Rendered::default()), cx);
+        }
         s.agreed = text.into();
         s.editor.update(cx, |e, cx| e.set_text(text, cx));
+        cx.notify();
     }
 
     pub fn note_focus(&self, cx: &gpui::App) -> Option<gpui::FocusHandle> {
@@ -61,11 +129,9 @@ impl ThreadWindow {
         window: &Window,
         cx: &gpui::App,
     ) -> bool {
-        matches!(self.win.body, Body::Note { .. })
-            && self
-                .note
-                .as_ref()
-                .is_some_and(|s| s.editor.read(cx).on_screen(window).contains(&p))
+        (self.note.as_ref())
+            .filter(|s| matches!(s.shows, Shows::Editor))
+            .is_some_and(|s| s.editor.read(cx).on_screen(window).contains(&p))
     }
 
     pub(super) fn ensure_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -93,10 +159,123 @@ impl ThreadWindow {
             });
             NoteSlot {
                 editor,
+                shows: match text.is_empty() {
+                    true => Shows::Editor,
+                    false => Shows::Rendered(Rendered::default()),
+                },
                 agreed: text,
+                stays: None,
                 _sub,
             }
         });
+    }
+
+    pub(super) fn note_shown(&self) -> Option<TextShown> {
+        Some(match self.note.as_ref()?.shows {
+            Shows::Rendered(_) => TextShown::Rendered,
+            Shows::Editor => TextShown::Source,
+        })
+    }
+
+    pub(crate) fn turn_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.note_shown() {
+            Some(TextShown::Rendered) => {
+                let first_in_sight = self.scroll.bounds().origin;
+                self.edit_note(first_in_sight, window, cx);
+            }
+            Some(TextShown::Source) => self.read_note(cx),
+            None => {}
+        }
+    }
+
+    pub(crate) fn read_note(&mut self, cx: &mut Context<Self>) {
+        let top = self.scroll.bounds().top();
+        if let Some(s) = &mut self.note {
+            let caret = s.editor.read(cx).caret();
+            s.turn(Shows::Rendered(Rendered::default()), caret, top, cx);
+            cx.notify();
+        }
+    }
+
+    fn edit_note(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let top = self.scroll.bounds().top();
+        let Some(s) = &mut self.note else {
+            return;
+        };
+        let Shows::Rendered(r) = &s.shows else {
+            return;
+        };
+        let byte = (r.texts.nearest(at)).map_or(0, |p| Places::read(&r.source).byte(p));
+        s.turn(Shows::Editor, byte, top, cx);
+        s.editor.update(cx, |e, cx| e.put_caret(byte, cx));
+        let focus = s.editor.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn settle_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.note else {
+            return;
+        };
+        if s.editor.read(cx).focus.is_focused(window) && !matches!(s.shows, Shows::Editor) {
+            s.show(Shows::Editor, cx);
+        }
+        if let Shows::Rendered(r) = &mut s.shows {
+            r.follow(s.editor.read(cx).text());
+        }
+        if let Some(line) = s.stays.take() {
+            self.keep_line(&line, window, cx);
+        }
+    }
+
+    fn keep_line(&mut self, line: &Line, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = &self.note else {
+            return;
+        };
+        let card = self.scroll.bounds();
+        let mut page = (div().w(card.size.width).flex().flex_col())
+            .children(self.note_page())
+            .into_any_element();
+        let space = card.size.map(AvailableSpace::Definite);
+        let middle = window.transact(|window| {
+            page.prepaint_as_root(card.origin, space, window, cx);
+            Err::<(), _>(s.middle_of_line(line.byte, cx))
+        });
+        let Err(Some(middle)) = middle else {
+            return;
+        };
+        let lower = middle - card.top() - line.under_top;
+        let scrolled = lower.max(px(0.));
+        if matches!(s.shows, Shows::Editor) {
+            let k = scale_of(window);
+            s.editor.update(cx, |e, _| {
+                e.room = Room {
+                    above: f32::from(scrolled - lower) / k,
+                    height: f32::from(card.size.height + scrolled) / k,
+                };
+            });
+        }
+        self.scroll.set_offset(point(px(0.), -scrolled));
+    }
+
+    fn note_page(&self) -> Option<AnyElement> {
+        let s = self.note.as_ref()?;
+        let r = match &s.shows {
+            Shows::Rendered(r) => r,
+            Shows::Editor => return Some(s.editor.clone().into_any_element()),
+        };
+        let (me, texts) = (self.me.clone(), r.texts.clone());
+        let page = ui::note_page(&r.blocks, &r.texts);
+        let page = page.on_mouse_down(MouseButton::Left, move |e, window, cx| {
+            if e.click_count == 2
+                && !texts.is_link(e.position)
+                && let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade)
+            {
+                me.update(cx, |t, cx| t.edit_note(e.position, window, cx));
+                cx.stop_propagation();
+            }
+        });
+        Some(page.into_any_element())
     }
 
     pub(super) fn note_body(&self) -> AnyElement {
@@ -107,7 +286,7 @@ impl ThreadWindow {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .children(self.note.as_ref().map(|s| s.editor.clone()))
+            .children(self.note_page())
             .into_any_element()
     }
 }

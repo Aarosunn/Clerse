@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::app::ui_state::ComposerView;
 use crate::canvas::paint::{ZoomScope, scale_of};
-use crate::canvas::scene::{Body, Composer, DiffKind, Item, TabStatus, Want, Win, WinId, WinKind};
+use crate::canvas::scene::{Body, Composer, Item, TabStatus, Want, Win, WinId, WinKind};
 use crate::canvas::select::{OptionRole, WinView, option_role};
 use crate::chat::input::{Submitted, TextInput};
 use crate::chat::items::*;
@@ -140,6 +140,7 @@ pub enum WinEvent {
     NoteEdited(WinId),
     NoteMade(WinId),
     NoteBlurred(WinId),
+    TurnNote(WinId),
     ReplaceImage(WinId),
     DropFiles(WinId, Vec<std::path::PathBuf>),
     PermReplyBack(WinId),
@@ -233,6 +234,7 @@ pub struct ThreadWindow {
     pub queue_stays: bool,
     on_event: EventHandler,
     pub scroll: ScrollHandle,
+    stops: ui::Stops,
     bars: bar::Bars,
     pub(crate) plan_open: bool,
     anchors: Anchors,
@@ -418,6 +420,7 @@ impl ThreadWindow {
 impl ThreadWindow {
     pub fn new(win: Win, anchors: Anchors, on_event: EventHandler) -> Self {
         let follow_tail = streaming(&win.body) || win.scroll_end;
+        let scroll = ScrollHandle::new();
         ThreadWindow {
             nodes: vec![],
             rows: Default::default(),
@@ -453,7 +456,8 @@ impl ThreadWindow {
             queue: vec![],
             queue_stays: false,
             on_event,
-            scroll: ScrollHandle::new(),
+            stops: ui::Stops::new(&scroll),
+            scroll,
             bars: Default::default(),
             plan_open: false,
             anchors,

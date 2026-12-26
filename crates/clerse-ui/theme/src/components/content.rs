@@ -19,6 +19,7 @@ pub struct Prose {
     pad_right: bool,
     parts: Vec<Part>,
     trail: Option<Trail>,
+    slot: Option<TextSlot>,
 }
 
 struct Part {
@@ -40,6 +41,7 @@ pub fn prose(size: f32) -> Prose {
         pad_right: true,
         parts: vec![],
         trail: None,
+        slot: None,
     }
 }
 
@@ -82,6 +84,22 @@ impl Prose {
         self
     }
 
+    pub(super) fn noted(mut self, slot: Option<TextSlot>) -> Self {
+        self.slot = slot;
+        self
+    }
+
+    fn code_edges(&self, runs: &[TextRun]) -> Vec<usize> {
+        let (mut edges, mut end) = (vec![], 0);
+        for (part, run) in self.parts.iter().zip(runs) {
+            if part.code {
+                edges.extend([end, end + run.len - CODE_EDGE.len_utf8()]);
+            }
+            end += run.len;
+        }
+        edges
+    }
+
     pub(super) fn width(&self, window: &Window) -> TextWidth {
         let (text, runs) = self.styled();
         let size = u(self.size).to_pixels(window.rem_size());
@@ -112,7 +130,7 @@ impl Prose {
         let mut runs = vec![];
         for part in &self.parts {
             let t: SharedString = if part.code {
-                format!("\u{202f}{}\u{202f}", part.text).into()
+                format!("{CODE_EDGE}{}{CODE_EDGE}", part.text).into()
             } else {
                 part.text.clone()
             };
@@ -155,6 +173,7 @@ impl Prose {
 impl RenderOnce for Prose {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (mut whole, runs) = self.styled();
+        let code_edges = self.slot.is_some().then(|| self.code_edges(&runs));
         let mut end = 0;
         let links: Vec<_> = (self.parts.iter().zip(&runs))
             .filter_map(|(part, run)| {
@@ -182,6 +201,15 @@ impl RenderOnce for Prose {
         });
         let styled = StyledText::new(whole).with_runs(runs);
         let layout = styled.layout().clone();
+        if let Some((slot, code_edges)) = self.slot.zip(code_edges) {
+            let links = links.iter().map(|(range, _)| range.clone());
+            slot.fill(
+                &layout,
+                window.text_style().text_align,
+                code_edges,
+                links.collect(),
+            );
+        }
         let on_press = cx.try_global::<OnLinkPress>().filter(|_| !links.is_empty());
         let links = on_press.map(|on| LinksAt {
             layout: layout.clone(),
@@ -581,6 +609,12 @@ fn is_path(lead: &str, rest: &str) -> bool {
     }
 }
 
+fn after_counts(note: &str) -> (&str, &str) {
+    let is_count = |w: &&str| w.starts_with(['+', '\u{2212}']);
+    let counts = note.split_inclusive(' ').take_while(is_count);
+    note.split_at(counts.map(str::len).sum())
+}
+
 pub const ASKED: &str = "Asked:";
 
 pub fn tool_row_warned(
@@ -632,6 +666,8 @@ pub fn tool_row_warned(
             .gap(u(size * 0.6))
             .children(words(counts, size))
     });
+    let long = note.chars().count() > SHORT_NOTE;
+    let gives_way = failed && long;
     let row = div()
         .group("tool-line")
         .px(u(8. * k))
@@ -653,6 +689,7 @@ pub fn tool_row_warned(
                 .flex_grow_1()
                 .flex_shrink_1()
                 .min_w_0()
+                .when(!gives_way, |d| d.flex_basis(u(0.)))
                 .flex()
                 .gap(u(9. * k))
                 .children((!rest.is_empty()).then(|| {
@@ -689,14 +726,17 @@ pub fn tool_row_warned(
                 .min_w_0()
                 .overflow_hidden()
                 .map(|mut d| {
-                    let long = note.chars().count() > SHORT_NOTE;
-                    d.style().flex_shrink = Some(if long { 1000. } else { 0. });
-                    if long {
-                        let note = mono(12. * k, TEXT_HINT).min_w_0().truncate().child(s(note));
-                        d.min_w(u(NOTE_LEAST * 12. * k * MONO_ADVANCE)).child(note)
-                    } else {
-                        d.gap(u(size * 0.6)).children(words(note, 12. * k))
+                    let line = |t: &str| mono(12. * k, TEXT_HINT).min_w_0().truncate().child(s(t));
+                    d.style().flex_shrink = Some(if gives_way { 1000. } else { 1. });
+                    if gives_way {
+                        return d
+                            .min_w(u(NOTE_LEAST * 12. * k * MONO_ADVANCE))
+                            .child(line(note));
                     }
+                    let (counts, said) = if long { after_counts(note) } else { (note, "") };
+                    d.gap(u(size * 0.6))
+                        .children(words(counts, 12. * k))
+                        .children((!said.is_empty()).then(|| line(said)))
                 }),
         )
         .child(

@@ -1,5 +1,5 @@
 use super::*;
-use crate::canvas::scene::CodeLang;
+use crate::canvas::scene::{CodeLang, DiffRows, Hunks};
 use crate::viewer::highlight;
 use std::sync::Arc;
 
@@ -65,7 +65,8 @@ fn shift_wheel_sideways(scroll: ScrollHandle) -> impl IntoElement {
 }
 
 struct EditRows {
-    rows: Arc<[crate::canvas::scene::DiffLine]>,
+    rows: DiffRows,
+    places: Option<Arc<[usize]>>,
     lang: CodeLang,
 }
 
@@ -81,15 +82,18 @@ impl ui::Lines for EditRows {
         syntax_runs(runs, CODE_TEXT)
     }
     fn same(&self, was: &Self) -> bool {
-        self.lang == was.lang && self.rows == was.rows
+        self.lang == was.lang && self.places == was.places && self.rows == was.rows
     }
 }
 
 impl ui::DiffLines for EditRows {
+    fn places(&self) -> &[usize] {
+        self.places.as_deref().unwrap_or_default()
+    }
     fn kind(&self, i: usize) -> ui::DiffKind {
         self.rows[i].kind.into()
     }
-    fn number(&self, i: usize) -> (u32, Option<u32>) {
+    fn number(&self, i: usize) -> (Option<u32>, Option<u32>) {
         (self.rows[i].number, self.rows[i].new_number)
     }
 }
@@ -125,24 +129,36 @@ impl ui::Lines for TextRows {
 }
 
 impl ThreadWindow {
+    fn jumps_among(&self, count: usize) -> ui::HunkNav {
+        let me = self.me.clone();
+        let moved = move |cx: &mut App| {
+            if let Some(me) = me.as_ref().and_then(gpui::WeakEntity::upgrade) {
+                me.update(cx, |_, cx| cx.notify());
+            }
+        };
+        ui::HunkNav {
+            at: self.stops.now().min(count.saturating_sub(1)),
+            count,
+            jumps: Some((self.stops.clone(), Rc::new(moved))),
+        }
+    }
+
     pub(super) fn card_body(&self) -> AnyElement {
         match &self.win.body {
             Body::Unified {
                 path,
                 rows,
+                added,
+                removed,
                 banner,
                 new_file,
                 hunks,
             } => {
-                let count = |k| rows.iter().filter(|r| r.kind == k).count();
-                let head = ui::diff_head(
-                    path,
-                    self.win.rect.w,
-                    *new_file,
-                    count(DiffKind::Added),
-                    count(DiffKind::Removed),
-                    *hunks,
-                );
+                let (places, nav) = match hunks {
+                    Hunks::Count(n) => (None, (*n).into()),
+                    Hunks::Jumps(places) => (Some(places.clone()), self.jumps_among(places.len())),
+                };
+                let head = ui::diff_head(path, self.win.rect.w, *new_file, *added, *removed, nav);
                 let mut v: Vec<AnyElement> = banner
                     .iter()
                     .map(|b| ui::diff_banner(&b.text, b.failed).into_any_element())
@@ -150,14 +166,15 @@ impl ThreadWindow {
                 let stacked = diff_stacked(self.win.rect.w, rows);
                 let rows = EditRows {
                     rows: rows.clone(),
+                    places,
                     lang: crate::canvas::scene::CodeLang::of_path(path),
                 };
                 v.push(if stacked {
-                    ui::diff_stacked("rows", rows)
-                        .pad_top(6.)
-                        .into_any_element()
+                    let rows = ui::diff_stacked("rows", rows).pad_top(6.);
+                    rows.stops(&self.stops).into_any_element()
                 } else {
-                    ui::diff_split("rows", rows).pad_top(6.).into_any_element()
+                    let rows = ui::diff_split("rows", rows).pad_top(6.);
+                    rows.stops(&self.stops).into_any_element()
                 });
                 div()
                     .size_full()
@@ -334,10 +351,8 @@ impl ThreadWindow {
     }
 }
 
-fn diff_stacked(width: f32, rows: &[crate::canvas::scene::DiffLine]) -> bool {
-    let no = |kind| rows.iter().all(|r| r.kind != kind);
-    let one_side = no(DiffKind::Context) && (no(DiffKind::Removed) || no(DiffKind::Added));
-    width < VIEW_DIFF_STACK_W || one_side
+fn diff_stacked(width: f32, rows: &DiffRows) -> bool {
+    width < VIEW_DIFF_STACK_W || rows.one_sided()
 }
 
 #[cfg(test)]
@@ -346,7 +361,7 @@ mod tests {
 
     #[test]
     fn a_diff_card_is_side_by_side_from_480_px() {
-        let change = crate::derive::unified("a", "b");
+        let change = crate::derive::unified("a", "b").into();
         assert!(diff_stacked(479., &change));
         assert!(!diff_stacked(480., &change));
     }

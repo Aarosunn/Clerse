@@ -119,11 +119,13 @@ impl SlashMenu {
 
     fn list(&mut self, q: Query, shown: Arc<[Shown]>, suggest: Arc<[SuggestRow]>) {
         let same_kind = self.kind == Some(q.kind);
-        let cursor = match same_kind {
+        let same_query = same_kind && self.listed == q.q;
+        let whole_name = q.kind == Kind::Slash
+            && (shown.first()).is_some_and(|s| s.row.name.eq_ignore_ascii_case(&q.q));
+        let cursor = match same_kind && (same_query || !whole_name) {
             true => self.cursor.min(shown.len().saturating_sub(1)),
             false => 0,
         };
-        let same_query = same_kind && self.listed == q.q;
         let stays = same_query && self.cursor == cursor;
         self.cursor = cursor;
         self.kind = Some(q.kind);
@@ -309,6 +311,7 @@ impl SlashMenu {
         match key {
             "down" => self.cursor = (self.cursor + 1) % n,
             "up" => self.cursor = (self.cursor + n - 1) % n,
+            "enter" if self.shown[self.cursor].label == text => return self.run(text, rows),
             "enter" | "tab" => return Some(self.pick(self.cursor, text, rows)),
             "escape" => self.close(),
             _ => return None,
