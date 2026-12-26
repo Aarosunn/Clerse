@@ -110,3 +110,36 @@ fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
         assert_eq!(with(&paths_of_mark(cx), colour), 1);
     }
 }
+
+#[gpui::test]
+fn a_branch_with_nothing_sent_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    let eyes = |cx: &mut VisualTestContext| {
+        draw(cx);
+        let paths: Vec<_> = (cx.scene().into_iter())
+            .filter(|l| l.contains(" path "))
+            .collect();
+        [CREAM, MARK_CODEX_EYE].map(|eye| with(&paths, eye))
+    };
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.select(Some(3));
+        l.dirty = true;
+    });
+    assert_eq!(eyes(cx), [2, 0]);
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    assert_eq!(eyes(cx), [1, 1], "the chat it left keeps its own");
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.model.nodes[2].status = NodeStatus::Done;
+        l.model.nodes[2].account_id = 4;
+        l.model.nodes.push(clerse_protocol::Node {
+            account_id: 4,
+            ..node(4, Some(3), Role::Assistant)
+        });
+        l.dirty = true;
+    });
+    assert_eq!(eyes(cx), [1, 1]);
+    pick_model(&wb, cx, 1, PickAt::Model(0));
+    assert_eq!(eyes(cx), [1, 1], "nothing was sent to it yet");
+}

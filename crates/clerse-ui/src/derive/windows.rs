@@ -541,7 +541,6 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
         &writing_to,
         items.is_empty() && kind.look().asks_first,
     );
-    let driver = daemon.map_or(Driver::Claude, |w| model.driver_of(w.tip));
     let win = Win {
         section: Some(layout::MAIN),
         meta: chat_root
@@ -555,10 +554,13 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
             .iter()
             .find(|n| n.status == NodeStatus::Streaming)
             .map(|n| ctx.clock.ran(n.created_at)),
-        mode: Some((
-            daemon.map_or_else(|| model.first_mode(), |w| model.permission_mode(w.head)),
-            driver,
+        mode: Some(daemon.map_or_else(
+            || (model.first_mode(), Driver::Claude),
+            |w| (model.permission_mode(w.head), model.driver_of(w.tip)),
         )),
+        unsent: daemon
+            .and_then(|w| model.message(w.tip))
+            .is_some_and(|n| n.status == NodeStatus::Draft),
         scroll_end: true,
         branch: Some(branch),
         pane: Some(kind),

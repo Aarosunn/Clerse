@@ -111,6 +111,7 @@ pub struct Win {
     pub status: TabStatus,
     pub turn_time: Option<String>,
     pub mode: Option<(clerse_protocol::PermissionMode, clerse_protocol::Driver)>,
+    pub unsent: bool,
     pub folded: bool,
     pub dimmed: bool,
     pub clay: bool,
@@ -138,6 +139,7 @@ impl Win {
             status: TabStatus::None,
             turn_time: None,
             mode: None,
+            unsent: false,
             folded: false,
             dimmed: false,
             clay: false,
@@ -165,6 +167,7 @@ impl Win {
             status,
             turn_time,
             mode,
+            unsent,
             folded,
             dimmed,
             clay,
@@ -188,6 +191,7 @@ impl Win {
             && *status == other.status
             && *turn_time == other.turn_time
             && *mode == other.mode
+            && *unsent == other.unsent
             && *folded == other.folded
             && *dimmed == other.dimmed
             && *clay == other.clay
