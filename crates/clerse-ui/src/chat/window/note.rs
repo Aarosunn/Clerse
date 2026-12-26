@@ -1,10 +1,10 @@
 use clerse_theme::components::{self as ui, TextShown};
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, AvailableSpace, Context, Entity, IntoElement, MouseButton, Pixels, Point,
     Subscription, Window, div, point, prelude::*, px,
 };
-
-use std::rc::Rc;
 
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
@@ -215,20 +215,22 @@ impl ThreadWindow {
     }
 
     fn tick_note(&mut self, nth: usize, cx: &mut Context<Self>) {
-        let Some(s) = &mut self.note else {
+        let Some(s) = &self.note else {
             return;
         };
-        let Shows::Rendered(drawn) = &s.shows else {
+        let Shows::Rendered(Rendered { source, .. }) = &s.shows else {
             return;
         };
-        let is_drawn = drawn.source == s.editor.read(cx).text();
-        let places = Places::read(&drawn.source);
-        let Some(&at) = places.checkboxes().get(nth).filter(|_| is_drawn) else {
+        let has_new_text_to_draw = s.editor.read(cx).text() != source;
+        if has_new_text_to_draw {
+            return;
+        }
+        let Some(&at) = Places::read(source).checkboxes().get(nth) else {
             return;
         };
-        let is_ticked = matches!(drawn.source.as_bytes()[at], b'x' | b'X');
+        let is_ticked = matches!(source.as_bytes()[at], b'x' | b'X');
         let mark = if is_ticked { " " } else { "x" };
-        s.editor.update(cx, |e, cx| e.put_mark(at, mark, cx));
+        s.editor.update(cx, |e, cx| e.replace(at..at + 1, mark, cx));
         cx.notify();
     }
 
