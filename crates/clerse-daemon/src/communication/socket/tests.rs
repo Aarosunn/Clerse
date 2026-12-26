@@ -643,7 +643,7 @@ async fn report_begins(app: &App, script: &crate::drivers::script::Script) -> No
     let begun = async {
         let mut told = false;
         loop {
-            if let Event::NodeCreated { node } = &*events.recv().await.unwrap().1 {
+            if let Event::NodeCreated { node } = &events.recv().await.unwrap().1.event {
                 if told {
                     return node.id;
                 }
@@ -659,7 +659,7 @@ fn end_of(app: &App, report: NodeId) -> impl Future<Output = Option<EndReason>> 
     let mut events = app.events.subscribe();
     let end = async move {
         loop {
-            match &*events.recv().await.unwrap().1 {
+            match &events.recv().await.unwrap().1.event {
                 Event::Result {
                     node_id, reason, ..
                 } if *node_id == report => return *reason,

@@ -112,7 +112,7 @@ impl Client {
                 Some(ServerMsg::Response(r)) => {
                     return Err(format!("answer to request {} while waiting for {id}", r.id));
                 }
-                Some(ServerMsg::Event(e)) => self.events.push_back(*e),
+                Some(ServerMsg::Event(e)) => self.events.push_back(e.event),
                 None => return Err(format!("{method}: the daemon closed the connection")),
             }
         }
@@ -185,7 +185,7 @@ impl Client {
                 let event = match self.events.pop_front() {
                     Some(e) => e,
                     None => match self.next().await? {
-                        ServerMsg::Event(e) => *e,
+                        ServerMsg::Event(e) => e.event,
                         ServerMsg::Response(_) => continue,
                     },
                 };

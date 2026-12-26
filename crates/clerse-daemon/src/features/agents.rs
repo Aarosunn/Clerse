@@ -130,7 +130,7 @@ impl Chat {
             Along::default(),
         )?;
         for node in [&task, &reply] {
-            app.emit(agent.project_id, Event::NodeCreated { node: node.clone() });
+            reply::tell(app, node, Event::NodeCreated { node: node.clone() });
         }
         Ok(Self { task, reply })
     }
@@ -172,7 +172,7 @@ impl Chat {
 
 fn store(app: &App, node: &Node) {
     reply::save(app, node);
-    app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+    reply::tell(app, node, Event::NodeUpdated { node: node.clone() });
     crate::features::views::agent_over(app, node);
 }
 
@@ -562,8 +562,9 @@ impl TurnAgents {
                     Said::Text(t) => reply::push_text(app, reply, t),
                     Said::Thinking(t) => reply::push_thinking(app, reply, t),
                     Said::BlockEnd => reply::end_block(app, reply),
-                    Said::ToolOutput { id, text } => app.emit(
-                        reply.project_id,
+                    Said::ToolOutput { id, text } => reply::tell(
+                        app,
+                        reply,
                         Event::ToolOutput {
                             node_id: reply.id,
                             id,

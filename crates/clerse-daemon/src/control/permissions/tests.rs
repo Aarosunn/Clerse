@@ -240,7 +240,7 @@ async fn auto_and_bypass_control_requests_go_through_the_bridge() {
         assert_eq!(pending[0].mode, mode);
 
         let (_, ev) = rx.try_recv().expect("ControlRequest event emitted");
-        match &*ev {
+        match &ev.event {
             Event::ControlRequest(req) => {
                 assert_eq!(req.mode, mode);
                 assert_eq!(req.tool_name, "Bash");
@@ -275,7 +275,7 @@ async fn an_ask_the_cli_takes_back_leaves_no_card_and_gets_no_answer() {
     assert_eq!(update.unwrap().outcome, PermissionOutcome::Cancelled);
     assert_eq!(line, None);
     let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, e)| {
-        matches!(&*e, Event::PermissionResolved { allowed: false, outcome, .. }
+        matches!(&e.event, Event::PermissionResolved { allowed: false, outcome, .. }
             if *outcome == Some(PermissionOutcome::Cancelled))
     });
     assert!(told, "every client drops the card");
@@ -315,7 +315,7 @@ async fn an_answer_is_never_more_than_the_request_takes() {
         let rule = (app.store.is_always_allowed(pid, Driver::Claude, "Bash")).unwrap();
         assert_eq!(rule, always, "{allow:?}");
         let reason = loop {
-            if let Event::PermissionResolved { reason, .. } = &*events.try_recv().unwrap().1 {
+            if let Event::PermissionResolved { reason, .. } = &events.try_recv().unwrap().1.event {
                 break reason.clone();
             }
         };
@@ -474,7 +474,7 @@ async fn an_open_question_follows_the_setting_at_once() {
     let mut events = app.events.subscribe();
     let mut told = || {
         let (_, event) = events.try_recv().ok()?;
-        match &*event {
+        match &event.event {
             Event::PermissionDeadline {
                 request_id,
                 deadline_ms,
@@ -561,7 +561,7 @@ async fn an_always_that_cannot_be_stored_allows_once_and_says_so() {
     assert_eq!(e.code, ErrorCode::Internal);
     assert!(e.message.contains("this once") && e.message.contains("no room"));
     assert!(next(&mut turn_rx).1.unwrap().contains("allow"));
-    let Event::PermissionResolved { reason, .. } = &*events.try_recv().unwrap().1 else {
+    let Event::PermissionResolved { reason, .. } = &events.try_recv().unwrap().1.event else {
         panic!("no rule was made, so none is told");
     };
     assert_eq!(reason, "allowed");
@@ -630,7 +630,7 @@ async fn an_ask_that_nobody_answers_is_never_approved() {
     }
     let mut outcomes = vec![];
     while let Ok((_, event)) = events.try_recv() {
-        if let Event::PermissionResolved { outcome, .. } = &*event {
+        if let Event::PermissionResolved { outcome, .. } = &event.event {
             outcomes.push(*outcome);
         }
     }

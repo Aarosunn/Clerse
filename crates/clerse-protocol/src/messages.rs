@@ -1,5 +1,5 @@
 use crate::accounts::Driver;
-use crate::events::Event;
+use crate::events::EventMsg;
 use crate::records::{
     AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
     CollectionId, Decision, FolderChoice, ItemState, Node, NodeId, PermissionMode, ProjectId,
@@ -565,12 +565,12 @@ pub enum ErrorCode {
 #[serde(untagged)]
 pub enum ServerMsg {
     Response(Response),
-    Event(Box<Event>),
+    Event(Box<EventMsg>),
 }
 
 impl ServerMsg {
-    pub fn event(e: Event) -> Self {
-        ServerMsg::Event(Box::new(e))
+    pub fn event(e: impl Into<EventMsg>) -> Self {
+        ServerMsg::Event(Box::new(e.into()))
     }
 }
 

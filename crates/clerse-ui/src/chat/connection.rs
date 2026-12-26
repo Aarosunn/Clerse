@@ -17,7 +17,7 @@ const BEHIND: usize = 16;
 
 fn is_delta(m: &Incoming) -> bool {
     matches!(m, Incoming::Msg(m) if matches!(&**m, ServerMsg::Event(ev)
-        if matches!(**ev, Event::AssistantDelta { .. } | Event::ThinkingDelta { .. }
+        if matches!(ev.event, Event::AssistantDelta { .. } | Event::ThinkingDelta { .. }
             | Event::ToolOutput { .. } | Event::AsideDelta { .. })))
 }
 
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn only_streamed_text_is_gathered_into_one_batch() {
-        let ev = |e: Event| Incoming::Msg(Box::new(ServerMsg::Event(Box::new(e))));
+        let ev = |e: Event| Incoming::msg(ServerMsg::event(e));
         let delta = ev(Event::AssistantDelta {
             node_id: 2,
             text: "a".into(),

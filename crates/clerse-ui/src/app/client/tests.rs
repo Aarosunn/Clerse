@@ -461,7 +461,7 @@ fn round_trip_over_a_real_socket() {
     }
     assert!(matches!(
         next(&mut rx),
-        Some(Incoming::Msg(m)) if matches!(&*m, ServerMsg::Event(e) if matches!(**e, Event::AssistantDelta { .. }))
+        Some(Incoming::Msg(m)) if matches!(&*m, ServerMsg::Event(e) if matches!(e.event, Event::AssistantDelta { .. }))
     ));
     assert!(matches!(next(&mut rx), Some(Incoming::Closed(_))));
     server.join().unwrap();

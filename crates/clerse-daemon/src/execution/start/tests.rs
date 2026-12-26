@@ -564,11 +564,13 @@ async fn a_reply_whose_task_died_ends_once_it_can_be_read() {
     let mut events = app.events.subscribe();
     app.store.hide_table("nodes", true);
     let turn = async { panic!("on purpose") };
-    in_task(&app, node.project_id, reply, turn);
+    in_task(&app, node, turn);
     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
     let mut told = 0;
     while let Ok((_, e)) = events.try_recv() {
-        told += usize::from(matches!(&*e, Event::Error { node_id, .. } if *node_id == Some(reply)));
+        told += usize::from(
+            matches!(&e.event, Event::Error { node_id, .. } if *node_id == Some(reply)),
+        );
     }
     assert_eq!(told, 1);
     app.store.hide_table("nodes", false);
@@ -596,9 +598,7 @@ async fn a_call_that_was_being_written_goes_with_a_turn_that_panics() {
     app.store.set_coming(reply.id, Some(Default::default()));
     let read = || app.store.get_node(reply.id).unwrap().unwrap();
     assert!(read().content.coming.is_some());
-    in_task(&app, reply.project_id, reply.id, async {
-        panic!("a fault")
-    });
+    in_task(&app, reply.clone(), async { panic!("a fault") });
     let failed = async {
         while read().status != NodeStatus::Error {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;

@@ -11,6 +11,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct EventMsg {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_agent: Option<AgentId>,
+    #[serde(flatten)]
+    pub event: Event,
+}
+
+impl From<Event> for EventMsg {
+    fn from(event: Event) -> Self {
+        Self {
+            from_agent: None,
+            event,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum Event {
     NodeCreated {

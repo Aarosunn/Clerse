@@ -146,7 +146,7 @@ async fn a_deleted_branch_is_not_heard_of_again_by_its_rename() {
 
         let mut gone = false;
         while let Ok((_, ev)) = heard.try_recv() {
-            match &*ev {
+            match &ev.event {
                 Event::NodeDeleted { node_id } if *node_id == branch => gone = true,
                 Event::NodeUpdated { node } if node.id == branch => {
                     renames_after_delete += usize::from(gone);
@@ -279,8 +279,12 @@ async fn nothing_changes_a_branch_before_its_restore_was_told_in_full() {
         let runtime = tokio::runtime::Builder::new_current_thread().build();
         runtime.unwrap().block_on(restore_branch(&other, branch))
     });
-    let created =
-        async { while !matches!(&*heard.recv().await.unwrap().1, Event::NodeCreated { .. }) {} };
+    let created = async {
+        while !matches!(
+            &heard.recv().await.unwrap().1.event,
+            Event::NodeCreated { .. }
+        ) {}
+    };
     tokio::time::timeout(STOP_WAIT, created).await.unwrap();
     let is_held = app.clear_changes.try_lock().is_err();
     drop(views);

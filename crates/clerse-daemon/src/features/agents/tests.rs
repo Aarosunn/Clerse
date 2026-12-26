@@ -523,7 +523,7 @@ fn agents_follow_a_branch_that_becomes_a_chat_while_its_turn_runs() {
 
     let mut next = || loop {
         let (_, event) = told.try_recv().expect("an agent event");
-        if let Event::AgentUpdated { agent } = &*event {
+        if let Event::AgentUpdated { agent } = &event.event {
             return agent.clone();
         }
     };

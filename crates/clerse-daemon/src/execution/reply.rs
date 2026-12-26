@@ -3,8 +3,8 @@ use crate::control::permissions::PermUpdate;
 use crate::data::store::{end_thinking, now_ms};
 use crate::drivers::event::{Compacting, ToolEnd, ToolStart};
 use clerse_protocol::{
-    Compaction, Event, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking, ToolCall,
-    ToolKind, ToolPermission,
+    Compaction, Event, EventMsg, Node, NodeId, PermissionOutcome, ProjectId, RpcError, Thinking,
+    ToolCall, ToolKind, ToolPermission,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +13,11 @@ pub(crate) fn save(app: &App, node: &Node) {
     if let Err(e) = app.store.save_node(node) {
         eprintln!("clerse-daemon: could not save node {}: {e}", node.id);
     }
+}
+
+pub(crate) fn tell(app: &App, node: &Node, event: Event) {
+    let from_agent = node.content.agent_id;
+    app.emit(node.project_id, EventMsg { from_agent, event });
 }
 
 pub(crate) fn thought_over(node: &mut Node) {
@@ -60,8 +65,9 @@ pub(crate) fn push_text(app: &App, node: &mut Node, t: String) {
     let offset = u32::try_from(node.content.text.len()).ok();
     node.content.text.push_str(&t);
     app.store.append_live_text(node.id, &t, &node.content.text);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::AssistantDelta {
             node_id: node.id,
             text: t,
@@ -87,8 +93,9 @@ pub(crate) fn push_thinking(app: &App, node: &mut Node, t: String) {
     open.text.push_str(&t);
     let started_at = new.then_some(open.started_at);
     app.store.append_live_thinking(node.id, index, &t, open);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ThinkingDelta {
             node_id: node.id,
             index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -142,7 +149,7 @@ pub(crate) fn compact(app: &App, node: &mut Node, now: Compacting) {
         c.context_tokens = None;
     }
     save(app, node);
-    app.emit(node.project_id, event);
+    tell(app, node, event);
 }
 
 pub(crate) fn end_block(app: &App, node: &mut Node) {
@@ -173,8 +180,9 @@ pub(crate) fn coming(app: &App, node: &mut Node, tool: Option<ToolStart>) {
     });
     node.content.coming.clone_from(&call);
     app.store.set_coming(node.id, call.clone());
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolComing {
             node_id: node.id,
             call,
@@ -208,8 +216,9 @@ pub(crate) fn start_tool(
         ..Default::default()
     });
     save(app, node);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolUse {
             node_id: node.id,
             id: tool.id,
@@ -248,8 +257,9 @@ pub(crate) fn end_tool(app: &App, node: &mut Node, tool: ToolEnd) {
         t.finished_at = finished_at;
     }
     save(app, node);
-    app.emit(
-        node.project_id,
+    tell(
+        app,
+        node,
         Event::ToolResult {
             node_id: node.id,
             tool_use_id: tool.id,
@@ -324,7 +334,7 @@ pub(crate) fn change_late(app: &App, node_id: NodeId, change: impl FnOnce(&mut N
 pub(crate) fn tell_late(app: &App, node: Node) {
     let _order = app.clear_changes();
     match app.store.is_hidden(node.id) {
-        Ok(false) => app.emit(node.project_id, Event::NodeUpdated { node }),
+        Ok(false) => tell(app, &node, Event::NodeUpdated { node: node.clone() }),
         Ok(true) => {}
         Err(e) => eprintln!("clerse-daemon: could not read node {}: {e}", node.id),
     }

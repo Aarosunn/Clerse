@@ -7,6 +7,7 @@ use crate::drivers::event::Woke;
 use crate::drivers::{Origin, Prompt, Purpose, Setup};
 use crate::errors::{internal, not_found};
 use crate::execution::pool::{Live, Parked};
+use crate::execution::reply;
 use crate::execution::turn::Turn;
 use crate::features::accounts::Cli;
 use crate::features::spawned::Spawned;
@@ -106,7 +107,7 @@ pub(in crate::execution) fn start_own_turn(
         Ok(turn) => turn,
         Err(e) => return Err(Box::new((e, whose, live))),
     };
-    in_task(app, turn.project_id, turn.node.id, turn.go_on(live));
+    in_task(app, turn.node.clone(), turn.go_on(live));
     Ok(())
 }
 
@@ -235,7 +236,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
         (app.store.insert_agent(&agent, task, NodeContent::default())).map_err(internal)?;
     slot.writes(reply.id);
     for node in [&task, &reply] {
-        app.emit(node.project_id, Event::NodeCreated { node: node.clone() });
+        reply::tell(app, node, Event::NodeCreated { node: node.clone() });
     }
     let started = Event::AgentUpdated {
         agent: agent.clone(),

@@ -533,7 +533,7 @@ fn play_tape_drawn(
             }
             let msg: ServerMsg = serde_json::from_value(v["msg"].clone()).unwrap();
             t.with_live(w, cx, |l| match msg {
-                ServerMsg::Event(e) => l.model.apply(*e),
+                ServerMsg::Event(e) => l.model.apply(e.event),
                 ServerMsg::Response(r) => {
                     let res = match r.outcome {
                         clerse_protocol::Outcome::Result(v) => Ok(v),

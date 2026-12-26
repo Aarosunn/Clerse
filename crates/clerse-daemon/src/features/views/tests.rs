@@ -945,7 +945,7 @@ fn a_view_of_an_agents_call_brings_the_call() {
     crate::features::agents::settle(&f.app, starts.id, clerse_protocol::AgentStatus::Done);
     let mut told = vec![];
     while let Ok((_, e)) = events.try_recv() {
-        if let Event::ViewUpdated { view } = &*e {
+        if let Event::ViewUpdated { view } = &e.event {
             told.push(view.calls[0].result.clone());
         }
     }
@@ -980,7 +980,7 @@ fn the_last_word_on_a_deleted_view_is_its_delete() {
     let mut last = HashMap::new();
     loop {
         match events.try_recv().map(|(_, event)| event) {
-            Ok(event) => match &*event {
+            Ok(event) => match &event.event {
                 Event::ViewDeleted { view_id } => drop(last.insert(*view_id, false)),
                 Event::ViewUpdated { view } => drop(last.insert(view.id, true)),
                 _ => {}

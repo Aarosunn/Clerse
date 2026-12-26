@@ -181,7 +181,7 @@ impl Client {
         loop {
             match self.read().await {
                 ServerMsg::Response(r) => return r,
-                ServerMsg::Event(e) => self.events.push_back(*e),
+                ServerMsg::Event(e) => self.events.push_back(e.event),
             }
         }
     }
@@ -260,9 +260,9 @@ impl Client {
         }
         loop {
             if let ServerMsg::Event(e) = self.read().await
-                && pred(&e)
+                && pred(&e.event)
             {
-                return *e;
+                return e.event;
             }
         }
     }

@@ -497,7 +497,7 @@ mod tests {
         let (_, event) = (tokio::time::timeout(limit, events.recv()).await)
             .expect("an event")
             .unwrap();
-        let Event::AccountsUpdated { accounts } = &*event else {
+        let Event::AccountsUpdated { accounts } = &event.event else {
             panic!("{event:?}");
         };
         let shown = accounts.last().unwrap().cli_version.as_deref();

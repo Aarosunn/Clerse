@@ -804,7 +804,7 @@ async fn a_reply_that_cannot_be_saved_ends_with_the_reason() {
         assert!(why.contains(&*dir.path().to_string_lossy()), "{why}");
         assert_eq!(app.store.running_since(turn.project_id).unwrap(), None);
         let told = std::iter::from_fn(|| events.try_recv().ok())
-            .any(|(_, e)| matches!(&*e, Event::Error { message, .. } if *message == why));
+            .any(|(_, e)| matches!(&e.event, Event::Error { message, .. } if *message == why));
         assert!(told);
 
         app.store.fill_disk(false);
@@ -895,7 +895,7 @@ async fn a_call_that_a_stop_cuts_off_is_stored_as_stopped() {
     assert_eq!(stored.content.tools[0].stopped, Some(ToolStop::DuringRun));
     let told = std::iter::from_fn(|| events.try_recv().ok()).any(|(_, e)| {
         let during = Some(ToolStop::DuringRun);
-        matches!(&*e, Event::ToolResult { stopped, .. } if *stopped == during)
+        matches!(&e.event, Event::ToolResult { stopped, .. } if *stopped == during)
     });
     assert!(told);
 }
@@ -918,7 +918,7 @@ async fn the_model_of_a_reply_is_told_while_it_runs() {
     })
     .await;
     let told = std::iter::from_fn(|| events.try_recv().ok()).filter(|(_, e)| {
-        matches!(&**e, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
+        matches!(&e.event, Event::NodeUpdated { node } if node.status == NodeStatus::Streaming
             && node.content.model.as_deref() == Some("m") && node.content.text == "half")
     });
     assert_eq!(told.count(), 1);
@@ -954,7 +954,7 @@ async fn a_stop_lets_the_cli_end_the_turn_and_keeps_what_it_said_and_cost() {
     assert_eq!(turn.node.status, NodeStatus::Error);
     let mut said = vec![];
     while let Ok((_, ev)) = events.try_recv() {
-        match &*ev {
+        match &ev.event {
             Event::Error { reason, .. } => said.push(*reason),
             Event::Result { .. } => panic!("a stopped turn has no result"),
             _ => {}
@@ -1169,7 +1169,7 @@ async fn what_comes_late_for_a_deleted_reply_is_saved_and_brings_it_back_in_no_c
     let mut events = app.events.subscribe();
     let mut updated = || {
         std::iter::from_fn(|| events.try_recv().ok())
-            .any(|(_, e)| matches!(&*e, Event::NodeUpdated { node } if node.id == id))
+            .any(|(_, e)| matches!(&e.event, Event::NodeUpdated { node } if node.id == id))
     };
     let no = PermUpdate {
         tool_use_id: "t1".into(),
@@ -1385,7 +1385,7 @@ async fn the_views_of_an_agents_calls_are_told_anew_when_its_reply_ends() {
         turn.handle(ended(End::Completed));
         let mut told = 0;
         while let Ok((_, e)) = events.try_recv() {
-            told += usize::from(matches!(&*e, Event::ViewUpdated { .. }));
+            told += usize::from(matches!(&e.event, Event::ViewUpdated { .. }));
         }
         assert_eq!(told, usize::from(agent.is_some()));
     }

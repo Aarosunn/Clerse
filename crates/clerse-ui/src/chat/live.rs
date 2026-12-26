@@ -277,8 +277,8 @@ impl Live {
         let mut touched = None;
         match msg {
             Incoming::Msg(m) => match *m {
-                ServerMsg::Event(ev) => {
-                    let ev = *ev;
+                ServerMsg::Event(msg) => {
+                    let ev = msg.event;
                     if let Some(s) = &mut self.stats {
                         s.event(
                             matches!(ev, Event::AssistantDelta { .. }),
@@ -573,7 +573,7 @@ mod tests {
                 files: vec![],
             },
         ] {
-            l.on_incoming(Incoming::Msg(Box::new(ServerMsg::Event(Box::new(ev)))));
+            l.on_incoming(Incoming::msg(ServerMsg::event(ev)));
         }
         assert_eq!(l.outbox, []);
         let tools = &l.model.nodes[1].content.tools;

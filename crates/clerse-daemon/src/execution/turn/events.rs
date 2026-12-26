@@ -77,7 +77,7 @@ impl Turn {
             }
             DriverEvent::Context(now) => {
                 if let Some(now) = now {
-                    context::keep(&self.app, self.project_id, self.node.id, now, None);
+                    context::keep(&self.app, &self.node, now, None);
                 }
                 if self.ctx_deadline.take().is_some() {
                     return Then::Leave;

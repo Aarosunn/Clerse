@@ -27,7 +27,7 @@ pub mod memory;
 mod program;
 
 use clerse_protocol::{
-    AgentStatus, ErrorCode, Event, NodeId, NodeStatus, ProjectId, RpcError, Work,
+    AgentStatus, ErrorCode, Event, EventMsg, NodeId, NodeStatus, ProjectId, RpcError, Work,
 };
 use std::io;
 use std::path::PathBuf;
@@ -64,7 +64,7 @@ pub(crate) struct App {
     /// After `store`: fields drop in order, so the database is closed before the lock goes.
     _data_lock: Option<std::fs::File>,
     pub perms: control::permissions::Permissions,
-    pub events: broadcast::Sender<(ProjectId, Arc<Event>)>,
+    pub events: broadcast::Sender<(ProjectId, Arc<EventMsg>)>,
     workspace_changes: Mutex<()>,
     view_changes: Mutex<std::collections::HashMap<clerse_protocol::ViewId, u64>>,
     account_changes: Mutex<()>,
@@ -170,7 +170,9 @@ impl Drop for TurnSlot {
 }
 
 impl App {
-    pub(crate) fn emit(&self, project_id: ProjectId, event: Event) {
+    pub(crate) fn emit(&self, project_id: ProjectId, msg: impl Into<EventMsg>) {
+        let msg = msg.into();
+        let event = &msg.event;
         // Text deltas are not logged (ADR 0021).
         if !matches!(
             event,
@@ -180,20 +182,20 @@ impl App {
                 | Event::ToolOutput { .. }
                 | Event::AsideDelta { .. }
         ) {
-            self.log_event(&event);
+            self.log_event(event);
             self.worked.notify_one();
         }
         let node_change = matches!(
             event,
             Event::NodeCreated { .. } | Event::NodeUpdated { .. } | Event::NodeDeleted { .. }
         );
-        let goes_on = match &event {
+        let goes_on = match event {
             Event::NodeUpdated { node } if node.status == NodeStatus::Streaming => {
                 Some(node.created_at)
             }
             _ => None,
         };
-        let _ = self.events.send((project_id, Arc::new(event)));
+        let _ = self.events.send((project_id, Arc::new(msg)));
         if node_change && project_id != NO_PROJECT {
             self.note_activity(project_id, goes_on);
         }
@@ -862,7 +864,7 @@ mod tests {
         let mut heard = app.events.subscribe();
         let mut told = || {
             let events = std::iter::from_fn(|| heard.try_recv().ok());
-            let since = events.filter_map(|(_, e)| match *e {
+            let since = events.filter_map(|(_, e)| match e.event {
                 Event::ProjectActivity { running_since, .. } => Some(running_since),
                 _ => None,
             });

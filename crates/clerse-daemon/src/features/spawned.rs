@@ -620,7 +620,7 @@ mod tests {
         reply.status = done;
         Spawned::new(agent.clone(), false).follow(&app, &reply, Path::new("/p"));
         let (_, event) = events.try_recv().expect("it is told");
-        let Event::AgentUpdated { agent: told } = &*event else {
+        let Event::AgentUpdated { agent: told } = &event.event else {
             panic!("{event:?}");
         };
         assert_eq!((told.id, told.status), (agent.id, AgentStatus::Done));

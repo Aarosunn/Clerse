@@ -825,7 +825,7 @@ async fn a_turn_of_the_clis_own_is_stored_once_that_works_again() {
         let mut told = 0;
         while let Ok((_, e)) = events.try_recv() {
             told += usize::from(matches!(
-                &*e,
+                &e.event,
                 Event::Error {
                     node_id: None,
                     reason: Some(EndReason::NotSaved),
@@ -972,7 +972,7 @@ async fn what_the_user_must_know_of_the_last_reply_is_told_and_kept_there() {
     let told = async {
         loop {
             let (_, e) = events.recv().await.unwrap();
-            if let Event::Error { message, .. } = &*e {
+            if let Event::Error { message, .. } = &e.event {
                 return message.clone();
             }
         }

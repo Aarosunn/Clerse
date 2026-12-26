@@ -116,7 +116,7 @@ impl Broken {
                         Ok(read.await)
                     };
                     match read {
-                        Ok(ServerMsg::Event(event)) => *event,
+                        Ok(ServerMsg::Event(msg)) => msg.event,
                         Ok(ServerMsg::Response(r)) => panic!("{r:?}"),
                         Err(_) => {
                             stops = false;

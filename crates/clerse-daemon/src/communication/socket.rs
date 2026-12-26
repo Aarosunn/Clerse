@@ -10,9 +10,9 @@ use crate::features::{
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
 use clerse_protocol::{
-    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, Node, NodeId, Outcome, PROTOCOL,
-    ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId, TileTree,
-    ToolOutput, encode,
+    AwayTile, Call, CanvasLayout, DaemonVersion, ErrorCode, Event, EventMsg, Node, NodeId, Outcome,
+    PROTOCOL, ProjectId, Request, Response, RpcError, SectionLayout, SectionTile, ShellId,
+    TileTree, ToolOutput, encode,
 };
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -228,7 +228,7 @@ pub(super) async fn read_line(
     }
 }
 
-type Events = broadcast::Receiver<(ProjectId, Arc<Event>)>;
+type Events = broadcast::Receiver<(ProjectId, Arc<EventMsg>)>;
 
 #[derive(Default)]
 struct Sub {
@@ -548,7 +548,7 @@ fn forwards(want: Option<ProjectId>, pid: ProjectId, ev: &Event) -> bool {
 }
 
 enum Next {
-    Event(Arc<Event>),
+    Event(Arc<EventMsg>),
     Missed(u64),
     Closed,
 }
@@ -559,7 +559,7 @@ async fn next_event(rx: &mut Option<Events>, project: Option<ProjectId>) -> Next
     };
     loop {
         match rx.recv().await {
-            Ok((pid, ev)) if forwards(project, pid, &ev) => return Next::Event(ev),
+            Ok((pid, ev)) if forwards(project, pid, &ev.event) => return Next::Event(ev),
             Ok(_) => continue,
             Err(broadcast::error::RecvError::Lagged(n)) => return Next::Missed(n),
             Err(broadcast::error::RecvError::Closed) => return Next::Closed,
