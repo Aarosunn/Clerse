@@ -24,9 +24,10 @@ const ERASED: [&str; 12] = [
     "tool_outputs",
     "views",
 ];
-const WITHOUT_WORDS_OF_A_CHAT: [&str; 7] = [
+const WITHOUT_WORDS_OF_A_CHAT: [&str; 8] = [
     "accounts",
     "allow_rules",
+    "canvas_chats",
     "collections",
     "deny_notes",
     "projects",
