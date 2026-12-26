@@ -1,7 +1,9 @@
+use super::session_files::open_regular;
 use crate::drivers::process;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fs::DirEntry;
+use std::io::BufReader;
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -41,10 +43,11 @@ fn read(file: &DirEntry) -> Option<RunningClaude> {
     let is_pid = (name.to_str()?.strip_suffix(".json")?)
         .parse::<u32>()
         .is_ok();
-    if !is_pid || !file.file_type().ok()?.is_file() {
+    if !is_pid {
         return None;
     }
-    serde_json::from_slice(&std::fs::read(file.path()).ok()?).ok()
+    let file = open_regular(&file.path()).ok()?;
+    serde_json::from_reader(BufReader::new(file)).ok()
 }
 
 impl RunningClaude {
