@@ -30,11 +30,16 @@ async fn a_resent_turn_costs_only_its_own_total_and_an_unknown_base_makes_it_unk
     let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
     let n = db
         .execute(
-            "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id IN (?1, ?2)",
+            "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd')
+             WHERE id = ?2
+                OR claude_session_id = (SELECT claude_session_id FROM nodes WHERE id = ?1)",
             [a1, a3],
         )
         .unwrap();
-    assert_eq!(n, 2);
+    assert_eq!(
+        n, 3,
+        "a1 and the second reply share a session, a3 is a copy"
+    );
     let a4 = resend_id(&mut c, u2).await;
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a4))
         .await;

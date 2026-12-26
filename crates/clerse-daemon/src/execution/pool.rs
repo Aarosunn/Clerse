@@ -232,12 +232,20 @@ impl Pool {
     }
 
     pub(crate) async fn settled(&self) {
+        self.until(|settling| settling.is_empty()).await;
+    }
+
+    pub(crate) async fn has_settled(&self, tip: NodeId) {
+        self.until(|settling| !settling.contains_key(&tip)).await;
+    }
+
+    async fn until(&self, is: impl Fn(&HashMap<NodeId, bool>) -> bool) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let none = self.rest().settling.is_empty();
-            if none {
+            let done = is(&self.rest().settling);
+            if done {
                 return;
             }
             changed.await;

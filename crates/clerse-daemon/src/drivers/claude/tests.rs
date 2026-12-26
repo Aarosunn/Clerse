@@ -1,10 +1,12 @@
 use super::command::unlisted_tools;
 use super::parser::{AskLine, CliEvent, classify, parse_line};
+use super::process::Live;
 use super::translate::{Out, Translator};
 use crate::drivers::event::{AgentLine, CommandsLine, DriverEvent, End, Said, TurnEnd};
 use crate::execution::turn::per_turn_cost;
 use clerse_protocol::{Allow, EndReason, RuleSource, ToolKind};
 use serde_json::{Value, json};
+use std::process::Stdio;
 
 fn fixture_text(name: &str) -> String {
     let path = format!(
@@ -1592,4 +1594,21 @@ fn a_call_is_told_when_claude_begins_to_write_it() {
         ["Bash {}", "none"],
         "the message is begun anew"
     );
+}
+
+#[tokio::test]
+async fn a_process_that_is_being_closed_counts_as_told_to_end() {
+    let mut cmd = tokio::process::Command::new("tail");
+    cmd.args(["-f", "/dev/null"]).process_group(0);
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
+    let live = Live::spawn(cmd.stderr(Stdio::piped())).unwrap();
+    let life = live.life().clone();
+    assert!(!life.is_told_to_end());
+    let closing = tokio::spawn(live.close());
+    tokio::task::yield_now().await;
+    assert!(life.is_told_to_end() && !life.has_ended());
+    closing.abort();
+    let limit = std::time::Duration::from_secs(10);
+    let ended = tokio::time::timeout(limit, life.until_ended()).await;
+    assert!(ended.is_ok(), "the system has taken it back");
 }

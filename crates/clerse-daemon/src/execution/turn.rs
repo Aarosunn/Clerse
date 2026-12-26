@@ -344,6 +344,7 @@ impl Turn {
         else {
             return origin.clone();
         };
+        self.app.live.has_settled(*after).await;
         let ends_session = || {
             let mine = Some(self.node.id);
             (self.app.store.ends_session(*after, session_id, mine))

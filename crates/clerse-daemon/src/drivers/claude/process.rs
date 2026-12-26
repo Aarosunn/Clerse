@@ -146,6 +146,7 @@ impl Live {
     }
 
     pub(crate) async fn close(mut self) {
+        self.life().tell_to_end();
         self.tree.note();
         self.writer.0.abort();
         let _ = tokio::time::timeout(CLOSE_LIMIT, self.child.wait()).await;

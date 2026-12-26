@@ -629,28 +629,63 @@ fn cli_that_notes_its_start(dir: &std::path::Path) -> (PathBuf, PathBuf) {
     (bin, started)
 }
 
+fn answered_in_s(app: &App, project: i64, after: Option<NodeId>) -> NodeId {
+    let add = |parent, role| {
+        let (done, content) = (NodeStatus::Done, NodeContent::default());
+        (app.store.insert_node(project, parent, role, done, content)).unwrap()
+    };
+    let message = add(after, Role::User);
+    let mut reply = add(Some(message.id), Role::Assistant);
+    reply.claude_session_id = Some("s".into());
+    app.store.save_node(&reply).unwrap();
+    reply.id
+}
+
+#[tokio::test]
+async fn a_new_process_waits_for_a_reply_that_settles_and_goes_on_in_its_session() {
+    let (dir, app, mut turn) = new_turn();
+    let started;
+    (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
+    let after = answered_in_s(&app, turn.project_id, None);
+    let settling = pool::Pool::settling(&app, after);
+    let (session, old) = script::session(1);
+    let life = drivers::Session::life(&session).unwrap().clone();
+    app.live.writes("s", &life);
+    let whose = Parked {
+        tip: after,
+        project_id: turn.project_id,
+        chat_root: turn.chat_root,
+        setup: turn.setup.clone(),
+    };
+    let live = parked(&turn, session);
+    let planned = Origin::Continue {
+        session_id: "s".into(),
+        at: None,
+        after,
+    };
+    let said = prompt();
+    let settles = async {
+        let early = within(Duration::from_millis(500), || started.exists()).await;
+        assert!(!early && old.open(), "the reply has not settled yet");
+        pool::park(&app, whose, live);
+        drop(settling);
+    };
+    tokio::join!(turn.run_once(None, &planned, &said), settles);
+    let argv = std::fs::read_to_string(&started).unwrap();
+    assert!(argv.contains("--resume s"), "{argv}");
+    assert!(!argv.contains("--fork-session"), "{argv}");
+    assert!(!old.open());
+}
+
 #[tokio::test]
 async fn a_message_gets_a_copy_when_a_branch_went_on_in_its_session_after_it_was_planned() {
     for branch_was_faster in [false, true] {
         let (dir, app, mut turn) = new_turn();
         let started;
         (turn.setup.cli.bin, started) = cli_that_notes_its_start(dir.path());
-        let answer = |after| {
-            let add = |parent, role| {
-                let (done, content) = (NodeStatus::Done, NodeContent::default());
-                (app.store
-                    .insert_node(turn.project_id, parent, role, done, content))
-                .unwrap()
-            };
-            let message = add(after, Role::User);
-            let mut reply = add(Some(message.id), Role::Assistant);
-            reply.claude_session_id = Some("s".into());
-            app.store.save_node(&reply).unwrap();
-            reply.id
-        };
-        let after = answer(None);
+        let after = answered_in_s(&app, turn.project_id, None);
         if branch_was_faster {
-            answer(Some(after));
+            answered_in_s(&app, turn.project_id, Some(after));
         }
         let planned = Origin::Continue {
             session_id: "s".into(),
