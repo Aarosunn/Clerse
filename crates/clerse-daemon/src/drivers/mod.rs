@@ -166,7 +166,7 @@ pub(crate) enum Origin {
     /// The session itself, which ends with the message `at` of our reply `after` (ADR 0045).
     Continue {
         session_id: String,
-        at: Option<String>,
+        at: String,
         after: NodeId,
     },
     /// A copy, up to `at` if that is known.
@@ -186,7 +186,10 @@ impl Origin {
 
     pub(crate) fn copied(self) -> Self {
         match self {
-            Origin::Continue { session_id, at, .. } => Origin::Fork { session_id, at },
+            Origin::Continue { session_id, at, .. } => Origin::Fork {
+                session_id,
+                at: Some(at),
+            },
             Origin::New | Origin::Fork { .. } => self,
         }
     }
@@ -203,7 +206,8 @@ impl Origin {
     pub(crate) fn at(&self) -> Option<&str> {
         match self {
             Origin::New => None,
-            Origin::Continue { at, .. } | Origin::Fork { at, .. } => at.as_deref(),
+            Origin::Continue { at, .. } => Some(at),
+            Origin::Fork { at, .. } => at.as_deref(),
         }
     }
 }

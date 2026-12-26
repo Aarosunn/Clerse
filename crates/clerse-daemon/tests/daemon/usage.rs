@@ -28,15 +28,10 @@ async fn a_resent_turn_costs_only_its_own_total_and_an_unknown_base_makes_it_unk
     );
 
     let n = env.db().change(
-        "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd')
-         WHERE id = ?2
-            OR claude_session_id = (SELECT claude_session_id FROM nodes WHERE id = ?1)",
+        "UPDATE nodes SET content_json = json_remove(content_json, '$.session_cost_usd') WHERE id IN (?1, ?2)",
         [a1, a3],
     );
-    assert_eq!(
-        n, 3,
-        "a1 and the second reply share a session, a3 is a copy"
-    );
+    assert_eq!(n, 2);
     let a4 = resend_id(&mut c, u2).await;
     c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if *node_id == a4))
         .await;

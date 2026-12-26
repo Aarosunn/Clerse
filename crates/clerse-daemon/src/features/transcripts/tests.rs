@@ -77,32 +77,36 @@ fn sweep_deletes_expired_regular_transcript_and_removes_row() {
 }
 
 #[test]
-fn a_session_taken_up_after_the_sweep_had_looked_keeps_its_transcript() {
+fn of_two_expired_sessions_the_one_in_use_again_keeps_its_transcript() {
     let guard = Transcripts::new();
     let store_dir = tempfile::tempdir().unwrap();
     let store = test_store(store_dir.path());
     let cwd = "/tmp/clerse-fixture-proj";
-    let file = write_transcript(&guard.root(), cwd, UUID_A);
-    store
-        .record_replaced_session(1, UUID_A, cwd, 1_000)
-        .unwrap();
-    let rows = store.list_replaced_sessions().unwrap();
-    let before = store.current_window_sessions().unwrap();
-    assert!(before.is_empty());
-
     let project = store.add_project(cwd, "demo").unwrap().id;
     let add = |parent, role| {
         let (done, content) = (NodeStatus::Done, NodeContent::default());
         (store.insert_node(project, parent, role, done, content)).unwrap()
     };
-    let mut reply = add(Some(add(None, Role::User).id), Role::Assistant);
+    let message = add(None, Role::User).id;
+    let mut reply = add(Some(message), Role::Assistant);
     reply.claude_session_id = Some(UUID_A.into());
     store.save_node(&reply).unwrap();
+    assert!(store.soft_delete_node(message).unwrap());
+    let [again, over] = [UUID_A, UUID_B].map(|session| {
+        store
+            .record_replaced_session(1, session, cwd, 1_000)
+            .unwrap();
+        write_transcript(&guard.root(), cwd, session)
+    });
+    assert!(store.current_window_sessions().unwrap().is_empty());
+    assert!(store.restore_node(message).unwrap());
 
-    let late = 1_000 + RETENTION_MS;
-    let report = sweep_rows(&store, &guard.root(), late, rows, &before);
-    assert_eq!((report.protected_current, report.deleted), (1, 0));
-    assert!(file.exists());
+    let report = sweep_replaced_sessions(&store, &guard.root(), 1_000 + RETENTION_MS);
+    assert_eq!((report.protected_current, report.deleted), (1, 1));
+    assert!(again.exists() && !over.exists());
+    let left = store.list_replaced_sessions().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].session_id, UUID_A);
 }
 
 #[test]

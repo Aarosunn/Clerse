@@ -27,15 +27,13 @@ impl CodexSession {
         let mut launch = Launch::new(&cli.bin, &app.data_dir);
         launch.home = cli.config_dir.clone();
         let ephemeral = !matches!(setup.purpose, Purpose::Chat { .. });
-        let open = match origin {
-            Origin::New => Open::New { ephemeral },
-            Origin::Continue { session_id, at, .. } | Origin::Fork { session_id, at } => {
-                Open::Fork {
-                    thread_id: session_id.clone(),
-                    last_turn_id: at.clone(),
-                    ephemeral,
-                }
-            }
+        let open = match origin.session() {
+            None => Open::New { ephemeral },
+            Some(session_id) => Open::Fork {
+                thread_id: session_id.to_owned(),
+                last_turn_id: origin.at().map(str::to_owned),
+                ephemeral,
+            },
         };
         let agent_tools = (!ephemeral)
             .then(|| agent_tools::give(app, setup))

@@ -659,11 +659,7 @@ async fn a_new_process_waits_for_a_reply_that_settles_and_goes_on_in_its_session
         setup: turn.setup.clone(),
     };
     let live = parked(&turn, session);
-    let planned = Origin::Continue {
-        session_id: "s".into(),
-        at: None,
-        after,
-    };
+    let planned = planned_after(after);
     let said = prompt();
     let settles = async {
         let early = within(Duration::from_millis(500), || started.exists()).await;
@@ -692,7 +688,7 @@ fn answers_after(app: &App, turn: &mut Turn, after: NodeId) {
 fn planned_after(after: NodeId) -> Origin {
     Origin::Continue {
         session_id: "s".into(),
-        at: Some("u".into()),
+        at: "u".into(),
         after,
     }
 }

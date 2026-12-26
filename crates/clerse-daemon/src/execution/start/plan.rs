@@ -114,19 +114,20 @@ fn origin(
     session_id: String,
 ) -> Result<Origin, RpcError> {
     let at = app.store.resume_point(last).map_err(internal)?;
-    let itself = match drivers::goes_on(driver) {
-        GoesOn::AtItsEnd => ends_its_line(app, place, last, &session_id)?,
+    let goes_on = drivers::goes_on(driver);
+    let itself = match goes_on {
+        GoesOn::AtItsEnd => at.is_some() && ends_its_line(app, place, last, &session_id)?,
         GoesOn::InACopy => false,
-        GoesOn::Once if at.is_some() && !place.resend => true,
-        GoesOn::Once => return Ok(Origin::New),
+        GoesOn::Once => !place.resend,
     };
-    Ok(match itself {
-        true => Origin::Continue {
+    Ok(match at {
+        Some(at) if itself => Origin::Continue {
             session_id,
             at,
             after: last,
         },
-        false => Origin::Fork { session_id, at },
+        _ if goes_on == GoesOn::Once => Origin::New,
+        at => Origin::Fork { session_id, at },
     })
 }
 

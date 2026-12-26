@@ -1,6 +1,6 @@
 use crate::harness::{
-    Client, Env, command_gone, give_command, init_line, last_stdin, setting, sid_of, spawns,
-    tool_use_line, wire_code,
+    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, sid_of,
+    spawns, tool_use_line, wire_code,
 };
 use clerse_protocol::{EndReason, ErrorCode, Event, Node, NodeStatus, PermissionOutcome};
 use serde_json::{Value, json};
@@ -389,6 +389,28 @@ async fn after_the_last_message_was_deleted_the_next_one_gets_a_copy_without_it(
     let cut = format!("--resume {session} --resume-session-at u-{session}-1 --fork-session");
     assert!(env.argv(1).contains(&cut), "{}", env.argv(1));
     assert_ne!(sid_of(&c.nodes(pid).await, a3), session);
+}
+
+#[tokio::test]
+async fn after_a_reply_without_a_message_the_next_is_a_copy_that_an_edit_does_not_hold() {
+    let env = Env::synthetic(&[init_line(), result_line("done")]).await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "one").await;
+    let (u2, a2) = c.turn_with(a1, "two", json!({})).await;
+    let edit = json!({"node_id": u2, "prompt": "two, better"});
+    let edited = c.call("turn.resend", edit).await["assistant_node"]["id"].clone();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if edited == *node_id))
+        .await;
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, a1);
+    assert_ne!(sid_of(&nodes, a2), session);
+    for n in [1, 2] {
+        let argv = env.argv(n);
+        assert!(argv.contains(&format!("--resume {session} ")), "{argv}");
+        assert!(argv.contains("--fork-session"), "{argv}");
+        assert!(!argv.contains("--resume-session-at"), "no point: {argv}");
+    }
 }
 
 #[tokio::test]

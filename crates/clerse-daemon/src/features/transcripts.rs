@@ -4,7 +4,6 @@
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use clerse_protocol::Driver;
-use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -279,7 +278,7 @@ pub(crate) struct SweepReport {
 }
 
 pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> SweepReport {
-    let report = SweepReport::default();
+    let mut report = SweepReport::default();
     let rows: Vec<ReplacedSession> = match store.list_replaced_sessions() {
         Ok(r) => r,
         Err(e) => {
@@ -287,90 +286,61 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             return report;
         }
     };
-    if rows.is_empty() {
+    let remove = |row: &ReplacedSession| {
+        if let Err(e) = store.remove_replaced_session(row.id) {
+            eprintln!(
+                "clerse-daemon: transcript sweep could not remove row {}: {e}",
+                row.id
+            );
+        }
+    };
+    let mut expired = vec![];
+    for row in rows {
+        if row.replaced_at.saturating_add(RETENTION_MS) > now {
+            report.skipped_retention += 1;
+        } else if row.driver == Driver::Claude {
+            expired.push(row);
+        } else {
+            remove(&row);
+        }
+    }
+    if expired.is_empty() {
         return report;
     }
-    let current = match store.current_window_sessions() {
-        Ok(c) => c,
+    let swept = store.while_current_sessions_stay(|current| {
+        let sweep = |row: &ReplacedSession| {
+            let own = (row.config_dir.as_ref()).map(|d| Path::new(d).join("projects"));
+            let root = own.as_deref().unwrap_or(root);
+            (!current.contains(&row.session_id))
+                .then(|| delete_transcript_in(root, &cwd_key(&row.cwd), &row.session_id))
+        };
+        expired.iter().map(sweep).collect::<Vec<_>>()
+    });
+    let swept = match swept {
+        Ok(swept) => swept,
         Err(e) => {
             eprintln!("clerse-daemon: transcript sweep could not read active window sessions: {e}");
             return report;
         }
     };
-    sweep_rows(store, root, now, rows, &current)
-}
-
-fn sweep_rows(
-    store: &Store,
-    root: &Path,
-    now: i64,
-    rows: Vec<ReplacedSession>,
-    current: &HashSet<String>,
-) -> SweepReport {
-    let mut report = SweepReport::default();
-    for row in rows {
-        if row.replaced_at.saturating_add(RETENTION_MS) > now {
-            report.skipped_retention += 1;
-            continue;
-        }
-        if row.driver != Driver::Claude {
-            if let Err(e) = store.remove_replaced_session(row.id) {
-                eprintln!(
-                    "clerse-daemon: transcript sweep could not remove the row {} of another CLI: {e}",
-                    row.id
-                );
-            }
-            continue;
-        }
-        let key = cwd_key(&row.cwd);
-        let own = (row.config_dir.as_ref()).map(|d| Path::new(d).join("projects"));
-        let delete = || delete_transcript_in(own.as_deref().unwrap_or(root), &key, &row.session_id);
-        let looked = if current.contains(&row.session_id) {
-            Ok(None)
-        } else {
-            store.unless_current(&row.session_id, delete)
-        };
-        let outcome = match looked {
-            Ok(Some(outcome)) => outcome,
-            Ok(None) => {
+    for (row, outcome) in expired.iter().zip(swept) {
+        match outcome {
+            None => {
                 eprintln!(
                     "clerse-daemon: transcript sweep kept current window session {}",
                     row.session_id
                 );
                 report.protected_current += 1;
-                continue;
             }
-            Err(e) => {
-                eprintln!(
-                    "clerse-daemon: transcript sweep kept {}: {e}",
-                    row.session_id
-                );
-                report.refused += 1;
-                continue;
-            }
-        };
-        match outcome {
-            DeleteOutcome::Deleted => {
-                if let Err(e) = store.remove_replaced_session(row.id) {
-                    eprintln!(
-                        "clerse-daemon: transcript sweep could not remove handled row {}: {e}",
-                        row.id
-                    );
-                }
+            Some(DeleteOutcome::Deleted) => {
+                remove(row);
                 report.deleted += 1;
             }
-            DeleteOutcome::AlreadyGone | DeleteOutcome::ParentMissing => {
-                if let Err(e) = store.remove_replaced_session(row.id) {
-                    eprintln!(
-                        "clerse-daemon: transcript sweep could not remove gone row {}: {e}",
-                        row.id
-                    );
-                }
+            Some(DeleteOutcome::AlreadyGone | DeleteOutcome::ParentMissing) => {
+                remove(row);
                 report.already_gone += 1;
             }
-            DeleteOutcome::Refused(_) => {
-                report.refused += 1;
-            }
+            Some(DeleteOutcome::Refused(_)) => report.refused += 1,
         }
     }
     report

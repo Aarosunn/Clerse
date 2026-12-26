@@ -296,7 +296,7 @@ async fn a_turn_in_a_long_chat_needs_no_more_memory_than_in_a_short_one() {
             let (_slot, epoch) = claim(&app, &mut place, wrong).unwrap();
             plan(&app, &place, epoch, &asked).unwrap()
         });
-        assert!(matches!(plan.origin, Origin::Continue { .. }));
+        assert!(matches!(plan.origin, Origin::Fork { .. }));
         let again = plan.retry.unwrap().told(&app, vec![]).unwrap().text;
         assert_eq!(again.matches("Assistant: a word").count(), replies);
         peak

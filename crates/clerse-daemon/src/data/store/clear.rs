@@ -170,19 +170,19 @@ impl Store {
 
     /// What a next turn in any visible window could resume, a restored attempt's session and an
     /// unsent draft's included: the transcript sweep keeps these (ADR 0015, gate 6).
-    pub(crate) fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
-        Self::window_sessions_on(&self.db())
+    /// The database is held meanwhile, so no message takes another session up.
+    pub(crate) fn while_current_sessions_stay<T>(
+        &self,
+        then: impl FnOnce(&HashSet<String>) -> T,
+    ) -> DbResult<T> {
+        let db = self.db();
+        let current = Self::window_sessions_on(&db)?;
+        Ok(then(&current))
     }
 
-    /// Nothing in the database changes meanwhile, so no message can take the session up.
-    pub(crate) fn unless_current<T>(
-        &self,
-        session: &str,
-        then: impl FnOnce() -> T,
-    ) -> DbResult<Option<T>> {
-        let db = self.db();
-        let current = Self::window_sessions_on(&db)?.contains(session);
-        Ok((!current).then(then))
+    #[cfg(test)]
+    pub(crate) fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
+        self.while_current_sessions_stay(HashSet::clone)
     }
 
     fn window_sessions_on(db: &Connection) -> DbResult<HashSet<String>> {
