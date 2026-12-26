@@ -30,7 +30,14 @@ pub struct OtherText {
 pub(super) struct Promised {
     project: ProjectId,
     text: OtherText,
-    call: Option<Call>,
+    making: Making,
+}
+
+#[derive(Debug, Clone)]
+enum Making {
+    NotYet,
+    Sent(Call),
+    Failed(Call),
 }
 
 fn mark(text: &str) -> u64 {
@@ -220,7 +227,7 @@ impl Model {
         self.other_texts.push(Promised {
             project: v.project_id,
             text,
-            call,
+            making: call.map_or(Making::NotYet, Making::Sent),
         });
         self.notice(TWO_WINDOWS.into());
     }
@@ -253,10 +260,10 @@ impl Model {
         while let Some(Promised {
             project,
             text,
-            call,
+            making,
         }) = self.other_texts.get(i)
         {
-            if call.is_some() || Some(*project) != self.project {
+            if matches!(making, Making::Sent(_)) || Some(*project) != self.project {
                 i += 1;
                 continue;
             }
@@ -270,7 +277,7 @@ impl Model {
             }
             let call = self.other_text_call(*project, text);
             self.view_calls.extend(call.clone());
-            self.other_texts[i].call = call;
+            self.other_texts[i].making = call.map_or(Making::NotYet, Making::Sent);
             i += 1;
         }
     }
@@ -286,21 +293,21 @@ impl Model {
             .fold(text.newest, |newest, (_, note)| newest.max(*note))
     }
 
-    fn other_text_sent(&self, call: &Call) -> Option<usize> {
-        (self.other_texts.iter()).position(|p| p.call.as_ref() == Some(call))
-    }
-
     pub(super) fn is_other_text(&self, call: &Call) -> bool {
-        self.other_text_sent(call).is_some()
+        (self.other_texts.iter()).any(|p| match &p.making {
+            Making::NotYet => false,
+            Making::Sent(c) | Making::Failed(c) => c == call,
+        })
     }
 
     pub(super) fn other_text_answered(&mut self, call: &Call, note: Option<ViewId>) {
-        let Some(i) = self.other_text_sent(call) else {
+        let sent = |p: &Promised| matches!(&p.making, Making::Sent(c) if c == call);
+        let Some(i) = self.other_texts.iter().position(sent) else {
             return;
         };
         match note {
             Some(note) => self.other_text_made(i, note),
-            None => self.other_texts[i].call = None,
+            None => self.other_texts[i].making = Making::Failed(call.clone()),
         }
     }
 
@@ -341,7 +348,7 @@ impl Model {
             self.other_texts.push(Promised {
                 project,
                 text,
-                call: None,
+                making: Making::NotYet,
             });
             self.make_other_texts();
         }
