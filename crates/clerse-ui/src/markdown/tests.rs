@@ -863,6 +863,7 @@ proptest! {
         let written = bytes.iter().map(|at| &source[*at..*at + 1]);
         let written: Vec<_> = written.map(|mark| mark.eq_ignore_ascii_case("x")).collect();
         prop_assert_eq!(drawn, written, "{:?}", source);
+        prop_assert_eq!(blocks, parse(&source, false));
     }
 
     #[test]

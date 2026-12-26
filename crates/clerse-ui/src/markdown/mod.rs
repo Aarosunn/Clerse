@@ -13,7 +13,11 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     if streaming {
         return read(text).0;
     }
-    parse_with_checkboxes(text).0
+    let mut b = Builder::default();
+    for ev in Parser::new_ext(text, options()) {
+        b.event(ev);
+    }
+    b.finish_whole(text)
 }
 
 pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
@@ -26,10 +30,7 @@ pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
         }
         b.event(ev);
     }
-    b.show_source_if_blank(text);
-    let mut blocks = b.finish();
-    fit(&mut blocks);
-    (blocks, bytes_of_checkboxes)
+    (b.finish_whole(text), bytes_of_checkboxes)
 }
 
 pub fn written(text: &str) -> Vec<Block> {
@@ -508,6 +509,13 @@ impl Builder {
             }
             _ => {}
         }
+    }
+
+    fn finish_whole(mut self, source: &str) -> Vec<Block> {
+        self.show_source_if_blank(source);
+        let mut blocks = self.finish();
+        fit(&mut blocks);
+        blocks
     }
 
     fn finish(self) -> Vec<Block> {
