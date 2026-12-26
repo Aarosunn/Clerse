@@ -761,6 +761,123 @@ fn italic_text_ends_behind_an_address_and_not_inside_it() {
     );
 }
 
+fn assert_drawn_finished_and_on_its_way(table: &[(&str, Vec<Inline>)]) {
+    for streaming in [false, true] {
+        for (text, want) in table {
+            assert_eq!(
+                parse(text, streaming),
+                vec![p(want.clone())],
+                "{text:?}, {streaming}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_mark_around_an_address_with_shorter_marks_closes_behind_it() {
+    let link = |address: &str| t(address).link(address);
+    assert_drawn_finished_and_on_its_way(&[
+        (
+            "~~https://a.b/~user~~",
+            vec![link("https://a.b/~user").strike()],
+        ),
+        (
+            "**~~See https://a.b/~user/x~~**",
+            vec![
+                t("See ").bold().strike(),
+                link("https://a.b/~user/x").bold().strike(),
+            ],
+        ),
+        (
+            "__Source: https://a.b/_next/data.js__",
+            vec![
+                t("Source: ").bold(),
+                link("https://a.b/_next/data.js").bold(),
+            ],
+        ),
+        (
+            "__See https://a.b/_next/x__ y",
+            vec![
+                t("See ").bold(),
+                link("https://a.b/_next/x").bold(),
+                t(" y"),
+            ],
+        ),
+        (
+            "_See https://a.b/__init___",
+            vec![t("See ").italic(), link("https://a.b/__init__").italic()],
+        ),
+        (
+            "_Source: https://a.b/x/__init__.py_",
+            vec![
+                t("Source: ").italic(),
+                link("https://a.b/x/__init__.py").italic(),
+            ],
+        ),
+    ]);
+    for streaming in [false, true] {
+        let drawn = parse("- ~~Old page: https://a.b/~user/notes.html~~", streaming);
+        let [Block::List { items, .. }] = &drawn[..] else {
+            panic!("{drawn:?}")
+        };
+        let address = link("https://a.b/~user/notes.html");
+        let want = p(vec![t("Old page: ").strike(), address.strike()]);
+        assert_eq!(items[0].blocks, [want], "{streaming}");
+    }
+}
+
+#[test]
+fn a_star_behind_a_slash_is_in_the_address_when_more_of_it_follows() {
+    let link = |address: &str| t(address).link(address);
+    assert_drawn_finished_and_on_its_way(&[
+        (
+            "See https://a.b/*.rs and https://a.b/*.md",
+            vec![
+                t("See "),
+                link("https://a.b/*.rs"),
+                t(" and "),
+                link("https://a.b/*.md"),
+            ],
+        ),
+        (
+            "*See https://a.b/*.rs now*",
+            vec![
+                t("See ").italic(),
+                link("https://a.b/*.rs").italic(),
+                t(" now").italic(),
+            ],
+        ),
+        (
+            "**https://a.b/** now",
+            vec![link("https://a.b/").bold(), t(" now")],
+        ),
+    ]);
+}
+
+#[test]
+fn an_address_beside_a_lone_backtick_is_never_cut_short_while_it_is_written() {
+    for (before, address, after) in [
+        ("Type \\` or `", "https://a.b/_next/x", "`"),
+        ("Use the ` key:\n- `", "https://a.b/*x*/y", "`"),
+    ] {
+        let whole = format!("{before}{address}{after}");
+        for at in before.len()..=whole.len() {
+            let on_its_way = &whole[before.len()..at.min(before.len() + address.len())];
+            for (text, link) in links_of(&parse(&whole[..at], true)) {
+                assert_eq!(text, link);
+                assert!(address.starts_with(&link), "{link}");
+                let ends = ['*', '_', '.'];
+                assert_eq!(
+                    link.trim_end_matches(ends),
+                    on_its_way.trim_end_matches(ends),
+                    "{:?}",
+                    &whole[..at]
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn stars_and_tildes_in_an_address_change_nothing_behind_it() {
     for address in [
