@@ -126,7 +126,8 @@ const DELETE_ATTACHMENTS: &str = "DELETE FROM attachments
 
 const DELETE_DELETED_CARDS: &str = "DELETE FROM views
     WHERE deleted_at IS NOT NULL
-      AND (node_id IN purge OR linked_id IN purge OR item_json ->> '$.node_id' IN purge)";
+      AND CASE item_json ->> '$.kind' WHEN 'figure' THEN id IN figures
+          ELSE node_id IN purge OR linked_id IN purge OR item_json ->> '$.node_id' IN purge END";
 
 const ERASE_AGENTS: &str = "UPDATE agents
     SET native_id = NULL,
@@ -338,9 +339,10 @@ impl Store {
         tx.execute(GATHER_FIGURES, [])?;
         tx.execute(DELETE_EVENTS, [])?;
         tx.execute(FORGET_VERSIONS, [])?;
-        let figures: Vec<ViewId> = ids(&tx, "SELECT id FROM figures")?;
         tx.execute(DELETE_ATTACHMENTS, [])?;
         tx.execute(DELETE_DELETED_CARDS, [])?;
+        let left = "SELECT id FROM figures WHERE id IN (SELECT id FROM views)";
+        let figures: Vec<ViewId> = ids(&tx, left)?;
         keep_plans_of_cards(&mut tx)?;
         let on_cards = calls_on_cards(&tx)?;
         let nodes: Vec<NodeId> = ids(&tx, "SELECT id FROM purge")?;

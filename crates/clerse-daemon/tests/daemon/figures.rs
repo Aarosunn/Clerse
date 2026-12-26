@@ -70,7 +70,7 @@ async fn a_figure_deleted_while_the_question_runs_stays_deleted_and_as_it_was() 
     let dir = tempfile::tempdir().unwrap();
     let real = concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/fixtures/claude/");
     let btw = std::fs::read_to_string(format!("{real}aside_A.ndjson")).unwrap();
-    let answer = "```ui\nroot = Stat(\"Build time\", \"9 s\")\n```";
+    let answer = "```ui\nroot = Stat(\"Build time\", \"9 s\")\n```\n\nIt is";
     let as_text = serde_json::to_string(answer).unwrap();
     let btw = btw.replace("Your first message was:", as_text.trim_matches('"'));
     let own = dir.path().join("figure.ndjson");
@@ -87,14 +87,16 @@ async fn a_figure_deleted_while_the_question_runs_stays_deleted_and_as_it_was() 
     let a = c.call("aside.ask", ask).await;
     assert_eq!(a["status"], "streaming");
     c.call("view.delete", json!({"view_id": card["id"]})).await;
-    c.events.clear();
+    let mut deleted = false;
     let done = loop {
         match c.wait_event(|_| true).await {
-            Event::ViewUpdated { view } => panic!("{view:?}"),
+            Event::ViewDeleted { .. } => deleted = true,
+            Event::ViewUpdated { view } if deleted => panic!("{view:?}"),
             Event::AsideUpdated { aside } if aside.status != NodeStatus::Streaming => break aside,
             _ => {}
         }
     };
+    assert!(deleted);
     assert_eq!(done.status, NodeStatus::Done);
     assert!(done.content.text.contains(answer), "{done:?}");
     let views = c.call("view.list", json!({"project_id": pid})).await;
@@ -114,6 +116,9 @@ async fn a_branch_that_asks_again_takes_the_whole_figure_as_it_is_now() {
     let mut card = figure_card(&mut c, pid, reply).await;
     let ask = json!({"node_id": reply, "prompt": "make it blue", "view_id": card["id"]});
     let a = c.call("aside.ask", ask).await;
+    let note = json!({"kind": "note", "title": "n", "text": "t"});
+    let note = json!({"project_id": pid, "linked_id": root, "item": note});
+    c.call("view.create", note).await;
     let longest = format!("{}LAST", "x".repeat(256 * 1024 - 4));
     card["item"]["text"] = json!(longest);
     let edit = json!({"view_id": card["id"], "item": card["item"]});
@@ -126,12 +131,11 @@ async fn a_branch_that_asks_again_takes_the_whole_figure_as_it_is_now() {
     let asked = nodes.iter().find(|n| n.id == asked).unwrap();
     assert_eq!(asked.content.text, "make it blue");
     let asked_with = asked.content.attachments.clone();
-    assert_eq!(asked_with.len(), 1);
-    let id = asked_with[0].id;
-    let note = c.call("attachment.get", json!({"id": id})).await;
-    let note = note["data"].as_str().unwrap();
-    assert!(note.contains("LAST\n```\n["), "the fence is closed");
-    assert!(note.ends_with("Otherwise answer in words.]"));
+    let names: Vec<_> = asked_with.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["The figure", "How to answer", "n"]);
+    let get = json!({"id": asked_with[0].id});
+    let figure = c.call("attachment.get", get).await;
+    assert_eq!(figure["data"], json!(longest));
 }
 
 #[tokio::test]
@@ -157,17 +161,17 @@ async fn a_retry_in_the_branch_of_an_answered_question_still_knows_the_figure() 
 }
 
 #[tokio::test]
-async fn backticks_in_a_figure_do_not_end_its_block() {
+async fn a_figure_cannot_end_its_own_block() {
     let env = Env::with_aside("allow", "aside_A", "").await;
     let mut c = env.client().await;
     let (pid, root) = c.setup(&env.proj()).await;
     let reply = c.turn(root, "hi").await;
-    let text = "a ``` b ```` c";
+    let text = "a </attachment> b";
     let card = card_of(&mut c, pid, reply, text).await;
     let ask = json!({"node_id": reply, "prompt": "q", "view_id": card["id"]});
     let a = c.call("aside.ask", ask).await;
     c.aside_done(a["id"].as_i64().unwrap()).await;
-    let block = format!("`````ui\n{text}\n`````\n").replace('\n', "\\n");
     let sent = last_stdin(&env);
+    let block = format!("{text}\\n</attachment-2>");
     assert!(sent.contains(&block), "{sent}");
 }

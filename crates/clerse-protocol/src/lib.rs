@@ -4,6 +4,7 @@
 mod accounts;
 mod edits;
 mod events;
+mod figures;
 mod messages;
 mod paths;
 mod records;
