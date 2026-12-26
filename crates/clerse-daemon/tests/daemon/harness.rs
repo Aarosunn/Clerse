@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
-const WAIT: Duration = Duration::from_secs(10);
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) struct Env {
     pub dir: tempfile::TempDir,
@@ -127,6 +127,7 @@ impl Env {
             wr,
             next_id: 1,
             events: VecDeque::new(),
+            wait: WAIT,
         }
     }
 
@@ -235,11 +236,12 @@ pub(crate) struct Client {
     pub wr: OwnedWriteHalf,
     pub next_id: u64,
     pub events: VecDeque<Event>,
+    pub wait: Duration,
 }
 
 impl Client {
     pub(crate) async fn read(&mut self) -> ServerMsg {
-        let line = tokio::time::timeout(WAIT, self.lines.next_line())
+        let line = tokio::time::timeout(self.wait, self.lines.next_line())
             .await
             .expect("daemon answered in time")
             .unwrap()
