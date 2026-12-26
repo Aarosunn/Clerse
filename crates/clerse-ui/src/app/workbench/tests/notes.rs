@@ -537,6 +537,12 @@ fn a_double_click_edits_a_note_at_that_place_and_its_line_stays(cx: &mut TestApp
         ("`code` and `more` then **Quick** word".into(), 0.),
         ("one\ntwo\n\n> three\n> **Quick** word".into(), 0.),
         ("| A | B |\n|---|---|\n| x | **Quick** word |".into(), 0.),
+        ("| A | B |\n|---|:-:|\n| x | **Quick** word |".into(), 0.),
+        (
+            "| A | B |\n|---|--:|\n| x | so many words that they need more than one row **Quick** |"
+                .into(),
+            0.,
+        ),
         (
             format!("{}a **Quick** word\n\n{}", long("first"), long("last")),
             -800.,
@@ -643,10 +649,13 @@ fn an_empty_note_that_is_left_still_says_write_a_note(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_double_click_on_a_link_in_a_note_does_not_edit(cx: &mut TestAppContext) {
-    let (wb, cx) = note_with("see [**Quick**](https://a.b) there", cx);
-    double_click_in(cx, 'Q');
-    assert!(!shows_marks(cx));
-    assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
+    let link = "see [**Quick**](https://a.b) there";
+    for text in [link.into(), format!("| A long head |\n|--:|\n| {link} |")] {
+        let (wb, cx) = note_with(&text, cx);
+        double_click_in(cx, 'Q');
+        assert!(!shows_marks(cx), "{text}");
+        assert!(!cx.update(|w, app| wb.read(app).note_focused(w, app)));
+    }
 }
 
 #[gpui::test]
