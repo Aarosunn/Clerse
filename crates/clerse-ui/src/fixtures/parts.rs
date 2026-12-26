@@ -381,7 +381,6 @@ pub(crate) fn tool_row(verb: &str, target: &str, stat: Option<&str>) -> ToolRow 
         opens: false,
         also: None,
         background: None,
-        wraps: false,
     }
 }
 

@@ -425,7 +425,7 @@ pub(super) fn reply_items<'a>(
         let hidden = plan_pinned || ui.plan_hidden.contains(&n.id);
         plan_note(items, steps, (!hidden).then(|| steps.to_vec()));
     };
-    let about_question = |i: usize, verb: &str, target: String, wraps: bool| {
+    let about_question = |i: usize, verb: &str, target: String| {
         Item::Tool(ToolRow {
             verb: verb.into(),
             target,
@@ -436,7 +436,6 @@ pub(super) fn reply_items<'a>(
             opens: false,
             also: None,
             background: None,
-            wraps,
         })
     };
     let first_left = n.content.tools.iter().position(leaves_question);
@@ -469,8 +468,7 @@ pub(super) fn reply_items<'a>(
                 .or_else(|| answer_from_input(&t.input))
             {
                 flush(&mut run, &mut items);
-                let several = questions_in(&t.input).len() > 1;
-                items.push(about_question(i, "You chose:", chosen, several));
+                items.push(about_question(i, "You chose:", chosen));
                 continue;
             }
             if leaves_question(t) && (*left != Left::Nothing || t.result.is_some()) {
@@ -480,7 +478,7 @@ pub(super) fn reply_items<'a>(
                     _ => continue,
                 };
                 flush(&mut run, &mut items);
-                items.push(about_question(i, row.0, row.1, false));
+                items.push(about_question(i, row.0, row.1));
                 continue;
             }
         }
@@ -646,7 +644,6 @@ pub(super) fn changed_row(n: &Node, folder: &str) -> Option<ChangedRow> {
         opens: false,
         also: None,
         background: None,
-        wraps: false,
     };
     Some(ChangedRow { row, paths })
 }
@@ -825,7 +822,6 @@ mod tests {
                 opens: true,
                 also: None,
                 background: None,
-                wraps: false,
             })
         };
         let words = || {
@@ -1080,7 +1076,6 @@ mod tests {
             opens: true,
             also: None,
             background: None,
-            wraps: false,
         };
         let group = |rows: Vec<ToolRow>| {
             Item::ToolGroup(ToolGroup {
