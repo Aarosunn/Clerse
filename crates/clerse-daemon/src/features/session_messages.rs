@@ -1571,6 +1571,21 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_written_again_after_the_known_row_is_told() {
+        let cut = |uuid: &str| format!("{{\"uuid\":\"{uuid}\",\"message\":{{\"ro\n");
+        let last = lines(&[
+            gives("r1", "a1", "c1", "one"),
+            typed("u1", None, "One"),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+        ]);
+        let bytes = cut("u1") + &cut("a1") + &last;
+        let SessionRead::Messages(read) = Session::of_bytes(bytes.as_bytes()).after("u1") else {
+            panic!("nothing before u1 has changed");
+        };
+        assert_eq!(read.new.len() + read.grown.len(), 1);
+    }
+
+    #[test]
     fn what_is_typed_in_the_row_of_a_result_is_a_message() {
         let source = json!({"type": "base64", "media_type": "image/png", "data": "QUJD"});
         let marker = stop("i1", "a1")["message"]["content"][0].clone();
