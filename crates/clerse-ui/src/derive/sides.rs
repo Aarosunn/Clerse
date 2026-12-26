@@ -146,7 +146,6 @@ pub(super) fn window(
             SideKind::Agents => WindowKind::Agent,
             SideKind::Shells => WindowKind::Shell,
         }),
-        agent: (shown.whose.as_ref()).map_or(AgentLook::Claude, |(look, _)| *look),
         side: Side {
             chips: vec![],
             head: Some(Box::new(Head {
@@ -155,6 +154,7 @@ pub(super) fn window(
                 tabs: open.tabs.iter().filter_map(tab).collect(),
                 shown: open.shown,
                 facts,
+                agent: shown.whose.as_ref().map(|(look, _)| *look),
             })),
         },
         ..Win::new(id, WinKind::Thread, shown.name.clone(), rect, body)
@@ -545,7 +545,7 @@ mod tests {
             ui.sides.open(SideKey { kind, owner }, id);
             let d = derive(&model, &ui, 0);
             let mut side = d.scene.windows.iter().filter(|w| w.side.head.is_some());
-            assert_eq!(side.next().unwrap().agent, look, "helper {id}");
+            assert_eq!(side.next().unwrap().agent(), look, "helper {id}");
         }
     }
 

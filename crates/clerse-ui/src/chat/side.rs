@@ -31,6 +31,7 @@ pub struct Head {
     pub tabs: Vec<Tab>,
     pub shown: SideId,
     pub facts: Facts,
+    pub agent: Option<AgentLook>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
