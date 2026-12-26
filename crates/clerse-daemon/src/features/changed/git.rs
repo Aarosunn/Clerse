@@ -180,6 +180,7 @@ mod tests {
         let sub = repo.root.join("sub");
         repo.init(&sub);
         repo.commit(&repo.root);
+        repo.git(&repo.root, &["config", "diff.ignoreSubmodules", "none"]);
         repo.git(&sub, &["config", "filter.x.clean", &repo.marks()]);
         let listed = repo.runs_only_with_plain_git("sub/kept").await;
         assert_eq!(listed.unwrap(), b"");
@@ -188,6 +189,7 @@ mod tests {
     #[tokio::test]
     async fn a_hook_of_the_folder_does_not_run() {
         let repo = Repo::new();
+        repo.git(&repo.root, &["config", "core.hooksPath", ".git/hooks"]);
         let hook = repo.root.join(".git/hooks/post-index-change");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         std::fs::write(&hook, format!("#!/bin/sh\n{}\n", repo.marks())).unwrap();
