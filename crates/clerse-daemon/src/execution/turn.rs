@@ -1,7 +1,8 @@
 use crate::control::paths;
 use crate::control::permissions::{Asks, PermUpdate};
+use crate::data::store::DbResult;
 use crate::drivers::event::{DriverEvent, End, TurnEnd, Woke};
-use crate::drivers::{self, AnySession, Gone, NotOpen, Origin, Prompt, Setup, Stop};
+use crate::drivers::{self, AnySession, GoesOn, Gone, NotOpen, Origin, Prompt, Setup, Stop};
 use crate::execution::held::SILENT_FOR;
 use crate::execution::history::{Retry, Told};
 use crate::execution::pool::{self, Live, Parked};
@@ -313,7 +314,10 @@ impl Turn {
                     reason: EndReason::Cancelled,
                     message: "cancelled".into(),
                 })),
-                s = AnySession::open(&self.app, &self.setup, origin) => s.map(|mut s| {
+                s = async {
+                    let origin = self.as_it_stands(origin).await;
+                    AnySession::open(&self.app, &self.setup, &origin).await
+                } => s.map(|mut s| {
                     let _ = s.send(prompt, &self.setup);
                     s
                 }),
@@ -327,6 +331,33 @@ impl Turn {
                 let gone = not.into_gone();
                 self.fail(gone.reason, gone.message);
             }
+        }
+    }
+
+    async fn as_it_stands(&self, origin: &Origin) -> Origin {
+        let (
+            Origin::Continue {
+                session_id, after, ..
+            },
+            GoesOn::AtItsEnd,
+        ) = (origin, drivers::goes_on(self.setup.cli.driver))
+        else {
+            return origin.clone();
+        };
+        self.app.live.has_settled(*after).await;
+        let store = &self.app.store;
+        let ends_line = || -> DbResult<bool> {
+            let same_window = store.window_head(self.node.id)? == store.window_head(*after)?;
+            Ok(same_window && store.ends_session(*after, session_id, Some(self.node.id))?)
+        };
+        let stands = || {
+            ends_line()
+                .inspect_err(|e| eprintln!("clerse-daemon: session {session_id} is copied: {e}"))
+                .unwrap_or(false)
+        };
+        match stands() && self.app.live.alone(session_id, *after).await && stands() {
+            true => origin.clone(),
+            false => origin.clone().copied(),
         }
     }
 
@@ -407,6 +438,7 @@ impl Turn {
                         Err(_) if stopping => break Left::Stopped,
                         Err(_) => break Left::Gone,
                     };
+                    self.app.live.hears(&session, &ev);
                     if stopping {
                         match &mut ev {
                             DriverEvent::Ask(_) => continue,

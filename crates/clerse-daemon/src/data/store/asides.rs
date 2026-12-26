@@ -229,7 +229,10 @@ impl Store {
     fn overlay_aside(&self, mut a: Aside) -> Aside {
         if let Some(late) = self.late().asides.get(&a.id) {
             a.status = late.status;
-            a.content.clone_from(&late.content);
+            a.content = NodeContent {
+                attachments: a.content.attachments,
+                ..late.content.clone()
+            };
         }
         if let Some(text) = self.live_asides().get(&a.id) {
             a.content.text.clone_from(text);
@@ -333,7 +336,11 @@ pub(crate) fn without_words(content: &NodeContent) -> NodeContent {
 
 pub(super) fn save_aside_on(db: &Connection, a: &Aside) -> DbResult<()> {
     db.execute(
-        "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4 WHERE id = ?1",
+        "UPDATE asides SET status = ?2, updated_at = ?4,
+             content_json = CASE WHEN content_json -> '$.attachments' IS NULL
+                 THEN json_remove(?3, '$.attachments')
+                 ELSE json_set(?3, '$.attachments', content_json -> '$.attachments') END
+         WHERE id = ?1",
         params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
     )?;
     Ok(())
