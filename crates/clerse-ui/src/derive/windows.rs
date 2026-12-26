@@ -761,20 +761,25 @@ fn said_since(n: &Node) -> Option<context::Since> {
 }
 
 fn same_model_since<'a>(
+    accounts: &[clerse_protocol::Account],
     told: NodeId,
     nodes: &[&'a Node],
+    pick: Option<&str>,
     node: impl Fn(NodeId) -> Option<&'a Node>,
 ) -> bool {
     let (Some(told), Some(tip)) = (node(told), nodes.last()) else {
         return true;
     };
-    let asked = |n: &Node| crate::state::inherited_options(n.id, &node).model;
     let mut answers = (nodes.iter().rev()).filter(|n| n.role == Role::Assistant);
-    let answered = answers.find_map(|n| n.content.model.as_ref());
-    let first = told.content.model.as_ref();
+    let answered = answers.find_map(|n| n.content.model.as_deref());
+    let first = told.content.model.as_deref();
+    let picked_other = |pick| {
+        let asked = crate::state::inherited_options(told.id, &node).model;
+        is_other_model(accounts, tip.account_id, pick, asked.as_deref(), first)
+    };
     told.account_id == tip.account_id
-        && asked(told) == asked(tip)
         && (first.zip(answered)).is_none_or(|(first, now)| first == now)
+        && !pick.is_some_and(picked_other)
 }
 
 fn composer(
@@ -802,8 +807,14 @@ fn composer(
     let now = (snapshot.zip(since)).and_then(|(u, (_, s))| context::brought_up(u, s));
     let snapshot = now.as_ref().or(snapshot);
     let node = |id| ctx.index.get(&id).map(|&i| &model.nodes[i]);
-    let limit = (snapshot.filter(|u| same_model_since(u.node_id, nodes, node)))
-        .and_then(|u| u.auto_compact_threshold);
+    let sent = nodes.last().map_or_else(Default::default, |tip| {
+        crate::state::inherited_options(tip.id, node)
+    });
+    let limit = snapshot.and_then(|u| {
+        let pick = sent.model.as_deref();
+        (u.auto_compact_threshold)
+            .filter(|_| same_model_since(&model.accounts, u.node_id, nodes, pick, node))
+    });
     let fill = since.and_then(|(n, s)| match s {
         context::Since::All(tokens) => Some((n, tokens)),
         context::Since::Chat(_) => None,
@@ -819,9 +830,6 @@ fn composer(
     let window = sized.map_or(CONTEXT_MAX, |u| u.max_tokens as f64);
     let linked = daemon.map_or(0, |w| viewer::linked_tokens(model, node, w.head, w.tip));
     let selected = ctx.selected_win == Some(id);
-    let sent = nodes.last().map_or_else(Default::default, |tip| {
-        crate::state::inherited_options(tip.id, node)
-    });
     let (model_id, label) = thread_model_label(ctx, nodes, sent.model);
     let mut context = context_data(snapshot, limit, tokens, linked, window as u64, &label);
     let passed =

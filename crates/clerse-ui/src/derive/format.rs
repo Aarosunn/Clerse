@@ -56,6 +56,18 @@ pub fn model_display(accounts: &[Account], account: AccountId, raw: &str) -> Str
     name
 }
 
+/// An id and its short word name the same model, so a pick of what already ran is no change.
+pub fn is_other_model(
+    accounts: &[Account],
+    account: AccountId,
+    pick: &str,
+    asked: Option<&str>,
+    answered: Option<&str>,
+) -> bool {
+    let name = |model: &str| model_display(accounts, account, model);
+    asked != Some(pick) && answered.is_none_or(|answered| name(pick) != name(answered))
+}
+
 fn version_parts(rest: &str) -> Vec<&str> {
     rest.split('-')
         .filter(|p| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
