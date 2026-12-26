@@ -42,6 +42,8 @@ const CLI_TAGS_WITH_ATTRIBUTE: &[&str] = &[
     "<terminal name=\"",
 ];
 
+const FILLER_WHEN_A_SESSION_GOES_ON: &str = "No response requested.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionFile {
     pub id: String,
@@ -259,6 +261,21 @@ pub(super) fn is_of_no_chat(row: &Value) -> bool {
     row["isSidechain"] == true || row["type"] == "session-owner"
 }
 
+pub(super) fn is_compaction(row: &Value) -> bool {
+    row["type"] == "system" && row["subtype"] == "compact_boundary"
+}
+
+pub(super) fn is_api_error(row: &Value) -> bool {
+    row["isApiErrorMessage"] == true
+}
+
+fn is_filler(row: &Value) -> bool {
+    let message = &row["message"];
+    message["model"] == "<synthetic>"
+        && !is_api_error(row)
+        && message["content"][0]["text"] == FILLER_WHEN_A_SESSION_GOES_ON
+}
+
 fn is_typed_into_reply(attachment: &Value) -> bool {
     attachment["type"] == "queued_command" && attachment["commandMode"] == "prompt"
 }
@@ -380,6 +397,7 @@ impl Parent {
 
 enum Says {
     Nothing,
+    Compacted,
     Person,
     Reply {
         message: Option<String>,
@@ -400,6 +418,8 @@ impl Says {
                 .collect()
         };
         match row["type"].as_str() {
+            _ if is_compaction(row) => Self::Compacted,
+            Some("assistant") if is_filler(row) => Self::Nothing,
             Some("assistant") => Self::Reply {
                 message: row["message"]["id"].as_str().map(str::to_owned),
                 calls: ids("tool_use", "id"),
@@ -442,6 +462,16 @@ pub(super) struct Message<T> {
     pub rows: Vec<T>,
 }
 
+impl<T> Message<T> {
+    fn begun(at: usize, rows: Vec<T>) -> Self {
+        Self {
+            first: at,
+            last: at,
+            rows,
+        }
+    }
+}
+
 pub(super) struct Chat<T> {
     pub messages: Vec<Message<T>>,
     pub places: HashMap<String, usize>,
@@ -474,17 +504,45 @@ impl<T> Thread<T> {
         let mut in_chat = self.newest_line();
         self.add_tools_beside_the_line(&mut in_chat);
         self.places.retain(|_, at| in_chat[*at]);
-        let message_of = self.messages_of(&in_chat);
+
         let mut messages: Vec<Message<T>> = vec![];
-        for (at, (row, message)) in self.rows.into_iter().zip(message_of).enumerate() {
-            let Some(message) = message else { continue };
-            if message == messages.len() {
-                messages.push(Message {
-                    first: at,
-                    last: at,
-                    rows: vec![],
-                });
-            }
+        let (mut open_reply, mut before_reply) = (None, vec![]);
+        let (mut by_message, mut by_call) = (HashMap::new(), HashMap::new());
+        let rows = self.rows.into_iter().zip(in_chat).enumerate();
+        for (at, (row, _)) in rows.filter(|(_, (_, is_in))| *is_in) {
+            let message = match row.says {
+                Says::Nothing => continue,
+                Says::Compacted => match open_reply {
+                    Some(reply) => reply,
+                    None => {
+                        before_reply.push(row.kept);
+                        continue;
+                    }
+                },
+                Says::Person => {
+                    open_reply = None;
+                    messages.push(Message::begun(at, vec![]));
+                    messages.len() - 1
+                }
+                Says::Reply { message, calls } => {
+                    let begun = message.as_ref().and_then(|m| by_message.get(m).copied());
+                    let reply = begun.or(open_reply).unwrap_or_else(|| {
+                        messages.push(Message::begun(at, std::mem::take(&mut before_reply)));
+                        open_reply = Some(messages.len() - 1);
+                        messages.len() - 1
+                    });
+                    by_message.extend(message.map(|m| (m, reply)));
+                    by_call.extend(calls.into_iter().map(|call| (call, reply)));
+                    reply
+                }
+                Says::Results { calls } => {
+                    let Some(reply) = calls.iter().find_map(|call| by_call.get(call)) else {
+                        self.gaps.push(at);
+                        continue;
+                    };
+                    *reply
+                }
+            };
             messages[message].last = at;
             messages[message].rows.push(row.kept);
         }
@@ -534,41 +592,6 @@ impl<T> Thread<T> {
                 *is_in |= calls.iter().any(|call| called.contains(call));
             }
         }
-    }
-
-    fn messages_of(&mut self, in_chat: &[bool]) -> Vec<Option<usize>> {
-        let (mut count, mut open_reply) = (0, None);
-        let (mut by_message, mut by_call) = (HashMap::new(), HashMap::new());
-        let mut message_of = vec![None; self.rows.len()];
-        for (at, row) in self.rows.iter().enumerate().filter(|(at, _)| in_chat[*at]) {
-            message_of[at] = match &row.says {
-                Says::Nothing => None,
-                Says::Person => {
-                    open_reply = None;
-                    count += 1;
-                    Some(count - 1)
-                }
-                Says::Reply { message, calls } => {
-                    let begun = message.as_ref().and_then(|m| by_message.get(m).copied());
-                    let reply = begun.or(open_reply).unwrap_or_else(|| {
-                        open_reply = Some(count);
-                        count += 1;
-                        count - 1
-                    });
-                    by_message.extend(message.as_ref().map(|m| (m, reply)));
-                    by_call.extend(calls.iter().map(|call| (call, reply)));
-                    Some(reply)
-                }
-                Says::Results { calls } => {
-                    let reply = calls.iter().find_map(|call| by_call.get(call).copied());
-                    if reply.is_none() {
-                        self.gaps.push(at);
-                    }
-                    reply
-                }
-            };
-        }
-        message_of
     }
 }
 

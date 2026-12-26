@@ -1,12 +1,12 @@
 use super::session_files::{
-    Message, Thread, Typed, is_of_no_chat, open_session, timestamp_ms, typed_parts,
-    without_paste_tags,
+    Message, Thread, Typed, is_api_error, is_compaction, is_of_no_chat, open_session, timestamp_ms,
+    typed_parts, without_paste_tags,
 };
-use crate::drivers::claude::{CliEvent, kept_and_whole, session_events, session_row};
+use crate::drivers::claude::{CliEvent, classify, kept_and_whole, session_events, session_row};
 use crate::execution::first_part::first_part;
 use clerse_protocol::{
-    AttachmentInput, AttachmentKind, IMAGE_TYPES, NodeContent, Thinking, ToolCall, ToolKind,
-    ToolOutput, TurnUsage,
+    AttachmentInput, AttachmentKind, Compaction, IMAGE_TYPES, NodeContent, Thinking, ToolCall,
+    ToolKind, ToolOutput, TurnUsage,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -97,9 +97,13 @@ enum Kept {
         message: Option<String>,
         usage: Option<TurnUsage>,
         thought_ms: i64,
-        is_api_error: bool,
         events: Vec<CliEvent>,
     },
+    ApiError {
+        status: Option<u16>,
+        text: String,
+    },
+    Compacted(Compaction),
     Results(Vec<CliEvent>),
 }
 
@@ -119,14 +123,22 @@ impl Kept {
         if !typed.is_empty() {
             return Self::typed(typed);
         }
+        if is_compaction(&row) {
+            return Self::Compacted(compaction(&row));
+        }
+        if is_api_error(&row) {
+            return Self::ApiError {
+                status: (row["apiErrorStatus"].as_u64()).and_then(|n| u16::try_from(n).ok()),
+                text: spoken(session_events(row)),
+            };
+        }
         if row["type"] != "assistant" {
             return Self::Results(session_events(row));
         }
         Self::Answer {
             message: row["message"]["id"].as_str().map(str::to_owned),
             usage: TurnUsage::from_cli_usage(&row["message"]["usage"]),
-            thought_ms: row["thinkingDurationMs"].as_i64().unwrap_or(0),
-            is_api_error: row["isApiErrorMessage"] == true,
+            thought_ms: millis(&row["thinkingDurationMs"]),
             events: session_events(row),
         }
     }
@@ -154,6 +166,31 @@ impl Kept {
     }
 }
 
+fn compaction(row: &Value) -> Compaction {
+    let about = &row["compactMetadata"];
+    let finished_at = timestamp_ms(&row["timestamp"]).unwrap_or(0);
+    Compaction {
+        started_at: finished_at.saturating_sub(millis(&about["durationMs"])),
+        finished_at: Some(finished_at),
+        before_tokens: about["preTokens"].as_u64(),
+        after_tokens: about["postTokens"].as_u64(),
+        ..Default::default()
+    }
+}
+
+fn millis(duration: &Value) -> i64 {
+    let duration = duration.as_u64().unwrap_or(0);
+    i64::try_from(duration).unwrap_or(0)
+}
+
+fn spoken(events: Vec<CliEvent>) -> String {
+    let texts = events.into_iter().filter_map(|event| match event {
+        CliEvent::AssistantText(text) => Some(text),
+        _ => None,
+    });
+    texts.collect::<Vec<_>>().join("\n\n")
+}
+
 fn picture(block: &Value, number: usize) -> Option<AttachmentInput> {
     let source = &block["source"];
     let media_type = source["media_type"].as_str()?;
@@ -168,11 +205,12 @@ fn picture(block: &Value, number: usize) -> Option<AttachmentInput> {
 
 impl SessionMessage {
     fn of(message: Message<KeptRow>) -> Self {
-        let mut rows = message.rows;
+        let is_said = |row: &&KeptRow| !matches!(row.said, Kept::Compacted(_));
+        let said = || message.rows.iter().filter(is_said);
         Self {
-            uuid: rows.last_mut().and_then(|row| row.uuid.take()),
-            at: rows.iter().find_map(|row| row.at),
-            said: SessionSaid::of(rows),
+            uuid: said().next_back().and_then(|row| row.uuid.clone()),
+            at: said().find_map(|row| row.at),
+            said: SessionSaid::of(message.rows),
         }
     }
 }
@@ -183,26 +221,29 @@ impl SessionSaid {
         let mut usage = HashMap::new();
         for KeptRow { at, said, .. } in rows {
             let now = at.max(reply.content.finished_at);
-            reply.content.finished_at = now;
             match said {
                 Kept::Person { text, attachments } => return Self::Person { text, attachments },
                 Kept::Answer {
                     message,
                     usage: used,
                     thought_ms,
-                    is_api_error,
                     events,
                 } => {
                     usage.extend(used.map(|used| (message, used)));
-                    reply.content.error = None;
+                    let content = &mut reply.content;
+                    (content.end, content.api_status, content.error) = (None, None, None);
                     for event in events {
-                        match event {
-                            CliEvent::AssistantText(text) if is_api_error => {
-                                reply.content.error = Some(text);
-                            }
-                            event => reply.add(event, now, thought_ms),
-                        }
+                        reply.add(event, now, thought_ms);
                     }
+                }
+                Kept::ApiError { status, text } => {
+                    reply.content.end = Some(classify(true, status, &text));
+                    reply.content.api_status = status;
+                    reply.content.error = Some(text);
+                }
+                Kept::Compacted(compaction) => {
+                    reply.compact(compaction);
+                    continue;
                 }
                 Kept::Results(events) => {
                     for event in events {
@@ -210,10 +251,15 @@ impl SessionSaid {
                     }
                 }
             }
+            reply.content.finished_at = now;
         }
         reply.content.usage = usage.into_values().reduce(sum);
         Self::Reply(Box::new(reply))
     }
+}
+
+fn length(of: usize) -> u32 {
+    u32::try_from(of).unwrap_or(u32::MAX)
 }
 
 fn sum(a: TurnUsage, b: TurnUsage) -> TurnUsage {
@@ -227,9 +273,19 @@ fn sum(a: TurnUsage, b: TurnUsage) -> TurnUsage {
 }
 
 impl SessionReply {
+    fn compact(&mut self, compaction: Compaction) {
+        let content = &mut self.content;
+        content.context_tokens = None;
+        content.compactions.push(Compaction {
+            text_offset: length(content.text.len()),
+            tools_before: length(content.tools.len()),
+            ..compaction
+        });
+    }
+
     fn add(&mut self, event: CliEvent, now: Option<i64>, thought_ms: i64) {
         let content = &mut self.content;
-        let text_offset = u32::try_from(content.text.len()).ok();
+        let text_offset = length(content.text.len());
         match event {
             CliEvent::AssistantModel(model) => content.model = Some(model),
             CliEvent::Filled(tokens) => content.context_tokens = Some(tokens),
@@ -241,8 +297,8 @@ impl SessionReply {
             }
             CliEvent::AssistantThinking(text) => content.thinking.push(Thinking {
                 text,
-                text_offset: text_offset.unwrap_or(u32::MAX),
-                tools_before: u32::try_from(content.tools.len()).unwrap_or(u32::MAX),
+                text_offset,
+                tools_before: length(content.tools.len()),
                 started_at: now.map_or(0, |now| now.saturating_sub(thought_ms)),
                 finished_at: now,
             }),
@@ -257,7 +313,7 @@ impl SessionReply {
                 kind,
                 input,
                 started_at: now,
-                text_offset,
+                text_offset: Some(text_offset),
                 ..Default::default()
             }),
             CliEvent::ToolResult {
