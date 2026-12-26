@@ -154,7 +154,7 @@ fn why_the_daemon_did_not_start_shows_until_one_answers() {
     m.on_unreachable(down.clone());
     assert_eq!(m.status, "newer data");
     assert!(m.status_is_error());
-    assert_eq!(m.menu_live(0).unreachable, Some(down));
+    assert_eq!(m.menu_live(0).unreachable.as_deref(), Some(&down));
     m.on_connected();
     assert!(!m.status_is_error());
     assert_eq!(m.menu_live(0).unreachable, None);
@@ -190,17 +190,19 @@ fn restart_now_is_taken_by_the_next_try() {
 
 #[test]
 fn try_again_shows_the_start_it_asks_for() {
+    fn shown(m: &Model) -> std::borrow::Cow<'_, NoDaemon> {
+        m.menu_live(0).unreachable.unwrap()
+    }
     let mut m = Model::new("/w");
     m.on_unreachable(NoDaemon::Down("no room".into()));
-    let shown = |m: &Model| m.menu_live(0).unreachable.unwrap();
     assert_eq!(shown(&m).offers().map(Press::label), Some("Try again"));
     m.perform(Action::RestartDaemon(Press::TryAgain));
     assert_eq!(m.pressed, Some(Press::TryAgain));
-    assert_eq!(shown(&m), NoDaemon::Starting(None));
+    assert_eq!(*shown(&m), NoDaemon::Starting(None));
     assert_eq!(shown(&m).offers().map(Press::label), None);
     m.pressed = None;
     m.on_unreachable(NoDaemon::Down("still no room".into()));
-    assert_eq!(shown(&m), NoDaemon::Down("still no room".into()));
+    assert_eq!(*shown(&m), NoDaemon::Down("still no room".into()));
 }
 
 #[test]
