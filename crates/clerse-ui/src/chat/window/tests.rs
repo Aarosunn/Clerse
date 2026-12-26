@@ -9,7 +9,7 @@ fn messages_keep_a_centred_reading_column_and_full_screen_gives_it_80_percent() 
     assert_eq!((n.side, n.column), (30., 420.), "30 on both sides");
     let new = reading_column(860., false);
     assert_eq!((new.side, new.column), (90., 680.), "a new chat");
-    for w in [1000., 2000., 4000.] {
+    for w in [480., 1000., 2000., 4000.] {
         let e = reading_column(w, true);
         assert_eq!((e.side, e.column), (w * 0.1, w * 0.8));
         assert_eq!(full_composer_width(w), w * 0.8 + 32.);

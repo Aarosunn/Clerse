@@ -969,6 +969,39 @@ fn retry_without_a_pick_runs_on_the_chats_own_account(cx: &mut TestAppContext) {
     assert_eq!(resent_on(&wb, cx).account_id, Some(1));
 }
 
+fn card_outside(wb: &Entity<Workbench>, cx: &mut VisualTestContext, tool: usize) {
+    let mut card = a_view(1, tool_item(wb, cx, tool));
+    card.linked_id = Some(2);
+    card.place = Some(clerse_protocol::ViewPlace {
+        x: 2000.,
+        y: 0.,
+        w: 420.,
+        h: 300.,
+    });
+    view_answer(wb, cx, card);
+}
+
+fn fold_ends(cx: &mut VisualTestContext) {
+    let folds = std::time::Duration::from_millis(clerse_theme::motion::TOOL_FOLD.ms + 20);
+    cx.executor().advance_clock(folds);
+}
+
+fn line_painted_at(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Pixels {
+    wb.update(cx, |t, cx| {
+        t.last.borrow_mut().clear();
+        cx.notify();
+    });
+    draw(cx);
+    let chat = drawn(cx, "win-1".into()).expect("the chat");
+    wb.read_with(cx, |t, _| {
+        let last = t.last.borrow();
+        let [from_top] = last.values().copied().collect::<Vec<_>>()[..] else {
+            panic!("one line: {last:?}")
+        };
+        chat.top() + px(from_top * t.camera.zoom)
+    })
+}
+
 #[gpui::test]
 fn the_line_of_a_linked_card_starts_at_the_row_that_made_it(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
@@ -981,15 +1014,7 @@ fn the_line_of_a_linked_card_starts_at_the_row_that_made_it(cx: &mut TestAppCont
         reply.status = clerse_protocol::NodeStatus::Done;
         reply.content.text = "Both ran.".into();
     });
-    let mut card = a_view(1, tool_item(&wb, cx, 1));
-    card.linked_id = Some(2);
-    card.place = Some(clerse_protocol::ViewPlace {
-        x: 2000.,
-        y: 0.,
-        w: 420.,
-        h: 300.,
-    });
-    view_answer(&wb, cx, card);
+    card_outside(&wb, cx, 1);
     let starts_at = |cx: &mut VisualTestContext| {
         draw(cx);
         wb.read_with(cx, |t, _| {
@@ -1009,8 +1034,7 @@ fn the_line_of_a_linked_card_starts_at_the_row_that_made_it(cx: &mut TestAppCont
         l.dirty = true;
     });
     draw(cx);
-    let folds = std::time::Duration::from_millis(clerse_theme::motion::TOOL_FOLD.ms + 20);
-    cx.executor().advance_clock(folds);
+    fold_ends(cx);
     let at = starts_at(cx);
     let reply = drawn(cx, "reply-1-0".into()).expect("the reply");
     assert!(reply.contains(&at), "{at:?} in {reply:?}");
@@ -1104,4 +1128,53 @@ fn a_row_opens_what_its_call_made_in_a_tiled_chat_and_its_branch(cx: &mut TestAp
 #[gpui::test]
 fn a_row_opens_what_its_call_made_in_full_screen(cx: &mut TestAppContext) {
     rows_open_what_their_calls_made(true, cx);
+}
+
+#[gpui::test]
+fn the_line_of_a_folded_call_starts_at_the_words_below_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    for (id, command) in [("t0", "ls"), ("t1", "pwd")] {
+        tool_ran(&wb, cx, id, "Bash", json!({ "command": command }));
+    }
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        l.ui.tools_min = true;
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.status = clerse_protocol::NodeStatus::Done;
+        reply.content.text = "Both ran.".into();
+        for t in &mut reply.content.tools {
+            t.text_offset = Some(0);
+        }
+    });
+    card_outside(&wb, cx, 1);
+    draw(cx);
+    fold_ends(cx);
+    let y = line_painted_at(&wb, cx);
+    let words = drawn(cx, "reply-1-1".into()).expect("the words under the wrenches");
+    assert!(words.top() < y && y < words.bottom(), "{y:?} in {words:?}");
+}
+
+#[gpui::test]
+fn the_line_of_a_call_in_an_open_group_starts_at_its_own_row(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    wb.update(cx, |t, _| {
+        let nodes = &mut t.live_mut().unwrap().model.nodes;
+        nodes.iter_mut().find(|n| n.id == 2).unwrap().status =
+            clerse_protocol::NodeStatus::Streaming;
+    });
+    tool_runs(&wb, cx, "t0", "Read", json!({"file_path": "a.rs"}));
+    tool_ran(&wb, cx, "t1", "Read", json!({"file_path": "b.rs"}));
+    card_outside(&wb, cx, 1);
+    let y = line_painted_at(&wb, cx);
+    let row = drawn(cx, "tool-1-1-1".into()).expect("the row of b.rs");
+    assert!(row.top() < y && y < row.bottom(), "{y:?} in {row:?}");
+}
+
+#[gpui::test]
+fn a_chat_with_a_small_text_box_has_the_same_room_on_both_sides(cx: &mut TestAppContext) {
+    let (_wb, cx) = open(fixtures::load("canvas-1").unwrap(), cx);
+    let chat = drawn(cx, "win-3".into()).expect("a chat that is not selected");
+    let text = drawn(cx, "reply-3-0".into()).expect("its reply");
+    let (left, right) = (text.left() - chat.left(), chat.right() - text.right());
+    assert!((left - right).abs() < px(1.), "{left} left, {right} right");
 }

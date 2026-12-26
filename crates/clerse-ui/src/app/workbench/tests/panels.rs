@@ -142,6 +142,65 @@ fn an_open_list_counts_the_last_edit_of_its_only_file(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_press_on_a_list_that_moved_opens_no_other_call(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    reply_runs(&wb, cx);
+    for (id, file) in [("t0", "a.rs"), ("t1", "b.rs")] {
+        tool_runs(&wb, cx, id, "Read", json!({ "file_path": file }));
+    }
+    tool_ends(&wb, cx, "t1");
+    draw(cx);
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    super::opened(cx);
+    let at = cx.debug_bounds("tools-row-0").expect("b.rs").center();
+    sent(&wb, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    tool_ends(&wb, cx, "t0");
+    draw(cx);
+    assert_eq!(listed(&wb, cx), ["a.rs", "b.rs"], "a.rs took its place");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    let calls = sent(&wb, cx);
+    assert!(!opened(&calls).contains(&Some("t0")), "{calls:?}");
+    click(cx, at);
+    assert!(
+        opened(&sent(&wb, cx)).contains(&Some("t0")),
+        "a whole click does"
+    );
+}
+
+#[gpui::test]
+fn an_open_list_goes_with_its_group(cx: &mut TestAppContext) {
+    let (wb, cx) = open_live(cx);
+    reply_runs(&wb, cx);
+    tool_ran(&wb, cx, "t0", "Read", json!({"file_path": "a.rs"}));
+    let comes = |call: serde_json::Value, cx: &mut VisualTestContext| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+            reply.content.coming = serde_json::from_value(call).unwrap();
+            l.dirty = true;
+        });
+        draw(cx);
+    };
+    comes(
+        json!({"id": "t1", "name": "Read", "kind": "read", "input": {}}),
+        cx,
+    );
+    let line = group_line(&wb, cx);
+    click_on(cx, line);
+    assert_eq!(listed(&wb, cx), ["a.rs"]);
+    comes(serde_json::Value::Null, cx);
+    draw(cx);
+    wb.read_with(cx, |t, _| {
+        assert!(t.tools.panel.is_none(), "a.rs is a row of its own again");
+        assert!(!t.live_ref().unwrap().model.tools_open());
+    });
+}
+
+#[gpui::test]
 fn an_edit_that_did_not_apply_has_a_row_of_its_own(cx: &mut TestAppContext) {
     let (wb, cx) = open_live(cx);
     ran(&wb, cx, &edits());
