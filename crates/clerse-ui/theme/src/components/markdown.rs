@@ -220,7 +220,10 @@ impl NoteParts {
                     cx.stop_propagation();
                 }
             })
-            .on_click(move |_, window, cx| on(nth, window, cx));
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                on(nth, window, cx);
+            });
         let around = (div().absolute().inset_0().flex())
             .items_center()
             .justify_center()
