@@ -187,6 +187,7 @@ pub struct WindowFrame {
     on_close: Option<(Icon, ClickHandler)>,
     side_chips: Vec<(SideChip, RingHandler)>,
     on_owner: Option<(SharedString, ClickHandler)>,
+    on_edit: Option<(TextShown, ClickHandler)>,
     head_tips: Option<(&'static str, &'static str)>,
     mode_pill: Option<(ModePill, RingHandler)>,
     chain: Option<bool>,
@@ -230,6 +231,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
         on_close: None,
         side_chips: vec![],
         on_owner: None,
+        on_edit: None,
         head_tips: None,
         mode_pill: None,
         chain: None,
@@ -356,6 +358,14 @@ impl WindowFrame {
         f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_owner = Some((tip.into(), Rc::new(f)));
+        self
+    }
+    pub fn on_edit(
+        mut self,
+        shows: TextShown,
+        f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_edit = Some((shows, Rc::new(f)));
         self
     }
     pub fn head_tips(mut self, dash: &'static str, close: &'static str) -> Self {
@@ -579,6 +589,7 @@ impl RenderOnce for WindowFrame {
                 max: self.on_max.take(),
                 close: self.on_close.as_ref().map(|c| c.1.clone()),
                 owner: self.on_owner.as_ref().map(|o| o.1.clone()),
+                edit: self.on_edit.as_ref().map(|t| t.1.clone()),
                 mode: self.mode_pill.as_ref().map(|m| m.1.clone()),
                 chips: chips.iter().map(|c| c.1.clone()).collect(),
             },
@@ -592,6 +603,7 @@ impl RenderOnce for WindowFrame {
             chips: chips.iter().map(|c| c.0.clone()).collect(),
             pill,
             owner: (self.on_owner.take().filter(|_| named)).map(|o| o.0),
+            shows: self.on_edit.filter(|_| named).map(|t| t.0),
             chain: self.chain.filter(|_| self.id.is_some()),
             tiled_view: self.tiled_view,
             close,
