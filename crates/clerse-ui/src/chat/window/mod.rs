@@ -738,7 +738,7 @@ fn asked(b: &Body) -> Vec<(&str, &str, &[String])> {
     let texts = items.iter().filter_map(|i| match i {
         Item::Permission(p) => Some((&p.title[..], &p.command[..], &p.details[..])),
         Item::Question { question, .. } => Some((&question[..], "", &[][..])),
-        Item::Folder(f, _) => Some((&f.question[..], "", &[][..])),
+        Item::Folder(f, ..) => Some((&f.question[..], "", &[][..])),
         _ => None,
     });
     texts.collect()
@@ -845,7 +845,7 @@ fn text_rows(it: &Item, chars_per_line: usize) -> usize {
         Item::Failed { why, .. } => rows(why),
         Item::Permission(_) => 4,
         Item::Question { options, .. } => options.len() + 2,
-        Item::Folder(f, _) => {
+        Item::Folder(f, ..) => {
             f.parts
                 .iter()
                 .map(|p| 1 + p.texts.iter().map(|t| rows(t)).sum::<usize>())

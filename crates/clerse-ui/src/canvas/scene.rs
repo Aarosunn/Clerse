@@ -526,7 +526,7 @@ pub enum Item {
         more: Option<String>,
     },
     Permission(PermissionCard),
-    Folder(std::sync::Arc<FolderCard>, bool),
+    Folder(std::sync::Arc<FolderCard>, Option<String>, bool),
     Question {
         question: String,
         options: Vec<String>,

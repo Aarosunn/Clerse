@@ -1,5 +1,5 @@
 use super::*;
-use clerse_protocol::{CanvasChat, CanvasChats, Driver, ProjectId};
+use clerse_protocol::{CanvasChat, CanvasChats, Driver, ProjectId, RpcError};
 
 type Bench<'a> = (Entity<Workbench>, &'a mut VisualTestContext);
 
@@ -246,4 +246,54 @@ fn the_line_at_the_top_names_the_folder_of_the_chat_that_is_shown(cx: &mut TestA
     assert_eq!(top(cx), ["beta", "the guest"]);
     change(&wb, cx, |m| m.select(Some(2)));
     assert_eq!(top(cx), own);
+}
+
+#[gpui::test]
+fn the_question_about_a_folders_settings_names_a_guests_folder(cx: &mut TestAppContext) {
+    let says = [
+        (Driver::Claude, "has its own Claude settings"),
+        (
+            Driver::Antigravity,
+            "has files that Antigravity reads by itself",
+        ),
+    ];
+    for (driver, says) in says {
+        let (wb, cx) = two_folders(cx);
+        stands(&wb, cx, &[(1, 1), (20, 2)]);
+        listed(&wb, cx);
+        for (project_id, node_id) in [(1, 2), (2, 21)] {
+            let send = Call::TurnSend {
+                node_id,
+                prompt: "go".into(),
+                options: Default::default(),
+                attachments: vec![],
+                goes_on: true,
+            };
+            let record = json!({"project_id": project_id, "driver": driver, "seen": "x",
+                "files": [".mcp.json"], "found": [], "problems": []});
+            change(&wb, cx, |m| {
+                let get = m.on_response(&send, Err(RpcError::folder_question(driver, "ask")));
+                m.on_response(&get[0], Ok(record));
+            });
+        }
+        let shown = wb.read_with(cx, |t, _| {
+            [1, 20].map(|id| {
+                let win = t.scene.windows.iter().find(|w| w.id == id).unwrap();
+                let Body::Thread { items, .. } = &win.body else {
+                    panic!("no thread");
+                };
+                let title = |i: &Item| match i {
+                    Item::Folder(f, guests, _) => {
+                        Some(crate::derive::folder_title(f.driver, guests.as_deref()))
+                    }
+                    _ => None,
+                };
+                items.iter().find_map(title).expect("the card")
+            })
+        });
+        assert_eq!(
+            shown,
+            ["This folder", "beta"].map(|f| format!("{f} {says}"))
+        );
+    }
 }

@@ -474,7 +474,8 @@ pub(super) fn thread_win(ctx: &Ctx, head: Option<NodeId>) -> Made {
     if let Some((from, card, later)) = folder {
         waiting = true;
         nodes_of.push(from);
-        items.push(Item::Folder(card.clone(), later));
+        let guests = model.guests_folder(from).map(str::to_string);
+        items.push(Item::Folder(card.clone(), guests, later));
     }
     for req in &model.permissions {
         if !shown(req.node_id) || !model.request_is_here(req) {

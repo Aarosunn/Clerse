@@ -412,7 +412,7 @@ pub fn permission_card_reply(
 }
 
 pub fn folder_card(
-    title: &'static str,
+    title: impl Into<SharedString>,
     parts: impl Iterator<Item = (SharedString, Vec<SharedString>)>,
     question: SharedString,
     buttons: impl IntoIterator<Item = AnyElement>,

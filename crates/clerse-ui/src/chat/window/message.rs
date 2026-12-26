@@ -295,22 +295,21 @@ impl ThreadWindow {
                     .collect();
                 ui::question_card(question, None, "", false, rows).into_any_element()
             }
-            Item::Folder(f, later) => {
+            Item::Folder(f, guests, later) => {
                 use clerse_protocol::{
                     Driver,
                     FolderChoice::{No, Yes},
                 };
                 let later_answer = ("Not now", "later", None);
-                let (title, answers, note) = match f.driver {
+                let title = crate::derive::folder_title(f.driver, guests.as_deref());
+                let (answers, note) = match f.driver {
                     Driver::Antigravity => (
-                        "This folder has files that Antigravity reads by itself",
                         vec![("Start anyway", "yes", Some(Yes)), later_answer],
                         "What you sent waits for the answer. Not now sends nothing and puts it back in \
                          its text box. Asked again only when one of these files is new or changed; an \
                          AGENTS.md or GEMINI.md, only when it is new.",
                     ),
                     _ => (
-                        crate::derive::FOLDER_TITLE,
                         vec![
                             ("Yes, use them", "yes", Some(Yes)),
                             ("No, leave them out", "no", Some(No)),
@@ -455,7 +454,7 @@ impl ThreadWindow {
                 let asked = ElementId::NamedInteger(p.request_id.clone().into(), p.question as u64);
                 div().id(asked).child(content).into_any_element()
             }
-            Item::Folder(f, _) => {
+            Item::Folder(f, ..) => {
                 let asked = ElementId::Name(format!("{:?} {}", f.driver, f.seen).into());
                 div().id(asked).child(content).into_any_element()
             }

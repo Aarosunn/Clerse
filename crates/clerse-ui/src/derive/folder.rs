@@ -8,6 +8,14 @@ use crate::canvas::scene::{FolderCard, FolderPart};
 
 pub(crate) const FOLDER_TITLE: &str = "This folder has its own Claude settings";
 
+pub(crate) fn folder_title(driver: Driver, guests: Option<&str>) -> String {
+    let folder = guests.map_or("This folder".into(), plain_line);
+    match driver {
+        Driver::Antigravity => format!("{folder} has files that Antigravity reads by itself"),
+        _ => format!("{folder} has its own Claude settings"),
+    }
+}
+
 pub(crate) fn folder_card(f: &FolderSettings) -> FolderCard {
     use FolderItemKind::*;
     let of = |kind: FolderItemKind| f.found.iter().filter(move |i| i.kind == kind);
