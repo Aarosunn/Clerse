@@ -106,6 +106,22 @@ pub(crate) fn pause(
     Ok(())
 }
 
+/// The user's Stop. `waited`: the windows where something waited before anything was stopped; what was
+/// taken from there meanwhile is stopped too.
+pub(crate) fn stop(app: &App, node: Option<NodeId>, waited: &[NodeId]) -> Result<(), RpcError> {
+    let _order = app.clear_changes();
+    let only = node.map(|id| mode::window_head(&app.store, id));
+    let only = only.transpose()?;
+    for &head in waited.iter().filter(|h| only.is_none_or(|o| o == **h)) {
+        let inbox = app.store.chat_inbox(head).map_err(internal)?;
+        if inbox.paused.is_none() && inbox.waiting.iter().any(|m| !m.goes_along) {
+            pause(app, head, Pause::Stopped, None)?;
+        }
+        app.cancel_turns(Some(head));
+    }
+    Ok(())
+}
+
 pub(crate) fn owner_spoke(app: &App, head: NodeId) {
     let told = app.store.open_inbox(head, None).map_err(internal);
     let told = told.and_then(|changed| match changed {
@@ -122,7 +138,8 @@ pub(crate) fn owner_spoke(app: &App, head: NodeId) {
 
 fn open(app: &App, head: NodeId) -> Result<(), RpcError> {
     let last = last_reply(app, head)?;
-    let ended = last.filter(|n| n.status != NodeStatus::Streaming);
+    let told_to_end = app.is_told_to_end(head);
+    let ended = last.filter(|n| told_to_end || n.status != NodeStatus::Streaming);
     (app.store.open_inbox(head, ended.map(|n| n.id))).map_err(internal)?;
     Ok(())
 }
@@ -158,8 +175,8 @@ fn window(app: &App, id: NodeId) -> Result<Node, RpcError> {
     (app.store.get_node(head).map_err(internal)?).ok_or_else(no_chat)
 }
 
-pub(crate) fn all_wait(app: &App, taken: &Taken) -> Result<bool, RpcError> {
-    let waiting = app.store.chat_inbox(taken.head).map_err(internal)?.waiting;
-    let waits = |id: &MessageId| waiting.iter().any(|m| m.id == *id);
-    Ok(waits(&taken.id) && taken.along.iter().all(waits))
+pub(crate) fn may_go(app: &App, taken: &Taken) -> Result<bool, RpcError> {
+    let inbox = app.store.chat_inbox(taken.head).map_err(internal)?;
+    let waits = |id: &MessageId| inbox.waiting.iter().any(|m| m.id == *id);
+    Ok(inbox.paused.is_none() && waits(&taken.id) && taken.along.iter().all(waits))
 }

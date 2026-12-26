@@ -1,3 +1,4 @@
+use super::message::WHO_WROTE_IT;
 use super::{DENY_NOTE, Place, Plan, not_hidden, one_time_notes, root_of, went_on};
 use crate::data::store::{Along, NewAttachment, NewBranch};
 use crate::errors::{bad_request, internal, not_found};
@@ -38,7 +39,7 @@ pub(super) fn store(
     };
     if let Some(taken) = &plan.taken {
         let line = app.store.window_line_ids(taken.head).map_err(internal)?;
-        if line.last() != Some(&place.target.id) || !inbox::all_wait(app, taken)? {
+        if line.last() != Some(&place.target.id) || !inbox::may_go(app, taken)? {
             return Err(went_on());
         }
     }
@@ -52,7 +53,7 @@ pub(super) fn store(
     let project = place.project.id;
     let mut with = Attached::default();
     if place.resend {
-        with.again(app, &place.target)?;
+        with.again(app, &plan, &place.target)?;
     }
     for a in new {
         with.add(a);
@@ -148,8 +149,12 @@ struct Attached {
 }
 
 impl Attached {
-    pub(super) fn again(&mut self, app: &App, original: &Node) -> Result<(), RpcError> {
+    pub(super) fn again(&mut self, app: &App, plan: &Plan, original: &Node) -> Result<(), RpcError> {
+        let still_theirs = plan.by.is_some();
         for r in &original.content.attachments {
+            if r.kind == AttachmentKind::Note && r.name == WHO_WROTE_IT && !still_theirs {
+                continue;
+            }
             if let Some(a) = app.store.get_attachment(r.id).map_err(internal)? {
                 self.again.push(input_of(a));
                 self.refs.push(r.clone());

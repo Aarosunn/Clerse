@@ -257,6 +257,7 @@ struct Sub {
 enum Started {
     Reply(NodeId),
     Telling(ShellId),
+    Inbox(NodeId),
 }
 
 type Stopped = Arc<OnceLock<Result<(), RpcError>>>;
@@ -994,6 +995,16 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
 }
 
 fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
+    let waited = app.store.windows_with_messages().map_err(internal);
+    let running = stop_running(app, node_id);
+    let waited = waited?;
+    if !waited.is_empty() {
+        inbox::stop(app, node_id, &waited)?;
+    }
+    running
+}
+
+fn stop_running(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     let stopped = node_id.is_some_and(|id| app.cancel_turn_of(id));
     shells::untell(app, node_id, None)?;
     let Some(id) = node_id else {
@@ -1020,6 +1031,9 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
         if let Started::Telling(shell) = one {
             shells::untell(app, node_id, Some(*shell))?;
         }
+        if let Started::Inbox(head) = one {
+            inbox::stop(app, node_id, &[*head])?;
+        }
     }
     let _order = app.clear_changes();
     let window = |id| mode::window_head(&app.store, id);
@@ -1029,6 +1043,7 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
         let reply = match one {
             Started::Reply(reply) => Some(*reply),
             Started::Telling(shell) => shells::reply_telling(app, *shell)?,
+            Started::Inbox(_) => None,
         };
         if let Some(reply) = reply
             && (head.is_none() || head == Some(window(reply)?))
@@ -1294,12 +1309,20 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             text,
             options,
             attachments,
-        } => to_value(inbox::post(app, node_id, &text, &options, attachments)?),
+        } => {
+            let posted = inbox::post(app, node_id, &text, &options, attachments)?;
+            sub.started.push(Started::Inbox(posted.node_id));
+            to_value(posted)
+        }
         Call::MessageDelete { message_id } => {
             inbox::delete(app, message_id)?;
             Ok(Value::Null)
         }
-        Call::MessageGoOn { node_id } => to_value(inbox::go_on(app, node_id)?),
+        Call::MessageGoOn { node_id } => {
+            let open = inbox::go_on(app, node_id)?;
+            sub.started.push(Started::Inbox(open.node_id));
+            to_value(open)
+        }
         Call::MessageReceive { node_id, on } => to_value(inbox::receive(app, node_id, on)?),
         Call::PermissionRespond {
             request_id,

@@ -1,9 +1,10 @@
 use crate::harness::*;
 use clerse_protocol::{
-    AttachmentKind, ChatInbox, ChatMessage, Event, MessageState, Node, NodeStatus, Pause,
-    PermissionMode, Role, Writer,
+    AttachmentKind, ChatInbox, ChatMessage, EndReason, Event, MessageState, Node, NodeStatus, Pause,
+    PermissionMode, Role, ServerMsg, Writer,
 };
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
 
 async fn post(c: &mut Client, node: i64, text: &str) -> ChatMessage {
     let said = c
@@ -215,6 +216,7 @@ async fn what_another_chat_wrote_runs_in_auto_in_a_chat_with_bypass() {
     let mine = &nodes.iter().find(|n| n.id == mine.0).unwrap().content;
     assert_eq!(mine.permission_mode, Some(PermissionMode::Bypass));
     assert_eq!(mine.written_by, None, "edited, it is the user's");
+    assert!(mine.attachments.is_empty(), "{:?}", mine.attachments);
     let _ = reply;
 }
 
@@ -284,4 +286,53 @@ async fn in_an_archived_chat_only_the_users_messages_go() {
     )
     .await;
     sent_as(&mut c, "theirs").await;
+}
+
+#[tokio::test]
+async fn a_stop_right_behind_a_message_lets_nothing_run() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    for round in 0..8 {
+        let line = |id, method: &str, params| json!({"id": id, "method": method, "params": params});
+        let post = line(900, "message.post", json!({"node_id": root, "text": "go"}));
+        let stop = line(901, "turn.cancel", json!({"node_id": root}));
+        c.wr.write_all(format!("{post}\n{stop}\n").as_bytes()).await.unwrap();
+        loop {
+            match c.read().await {
+                ServerMsg::Response(r) if r.id == 901 => break,
+                ServerMsg::Response(_) => {}
+                ServerMsg::Event(e) => c.events.push_back(*e),
+            }
+        }
+        let left = inbox(&mut c, root).await;
+        match left.waiting.first() {
+            Some(waits) => {
+                assert_eq!(left.paused, Some(Pause::Stopped), "round {round}");
+                c.ask("message.delete", json!({"message_id": waits.id})).await;
+            }
+            None => {
+                let sent = sent_as(&mut c, "go").await;
+                let reply = |n: &Node| n.parent_id == Some(sent.id);
+                let ended = |e: &Event| {
+                    matches!(e, Event::NodeUpdated { node } if reply(node)
+                        && node.content.end == Some(EndReason::Cancelled))
+                };
+                c.wait_event(ended).await;
+            }
+        }
+        c.events.clear();
+    }
+}
+
+#[tokio::test]
+async fn what_is_written_after_a_stop_is_sent_when_the_stopped_reply_has_ended() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "run").await.unwrap();
+    c.control_request().await;
+    c.call("turn.cancel", json!({"node_id": root})).await;
+    post(&mut c, root, "I meant this").await;
+    sent_as(&mut c, "I meant this").await;
 }

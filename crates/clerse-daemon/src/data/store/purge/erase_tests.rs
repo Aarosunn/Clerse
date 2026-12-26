@@ -452,7 +452,7 @@ fn hidden_chat() -> Chat {
         c.store().add_message(&new).unwrap();
     }
     let why = c.word("pausederror");
-    (c.store().pause_inbox(c.head, Pause::Failed, Some(&why))).unwrap();
+    crate::features::inbox::pause(&c.app, c.head, Pause::Failed, Some(&why)).unwrap();
 
     let note = |place| json!({"kind": "note", "title": "n", "text": c.word(place)});
     let figure = |text, older| json!({"kind": "figure", "title": "f", "node_id": last.id, "text": text, "versions": [older]});

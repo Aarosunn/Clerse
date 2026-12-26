@@ -116,6 +116,7 @@ const DELETE_EVENTS: &str = "DELETE FROM events
        OR payload_json ->> '$.agent.parent_node_id' IN purge
        OR payload_json ->> '$.shell.parent_node_id' IN purge
        OR payload_json ->> '$.view.node_id' IN purge
+       OR payload_json ->> '$.inbox.node_id' IN purge
        OR CAST(payload_json ->> '$.request_id' AS INTEGER) IN purge
        OR EXISTS (SELECT 1 FROM json_each(payload_json, '$.view.calls') shown
                   WHERE shown.value ->> '$.id' IN (

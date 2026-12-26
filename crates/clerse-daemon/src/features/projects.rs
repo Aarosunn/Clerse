@@ -102,6 +102,7 @@ pub(crate) fn restore(app: &Arc<App>, id: ProjectId) -> Result<Project, RpcError
         .ok_or_else(|| not_found("workspace", id))?;
     if changed {
         app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
+        app.inbox_changed.notify_waiters();
     }
     Ok(p)
 }
