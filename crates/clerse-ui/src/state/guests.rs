@@ -21,14 +21,6 @@ impl Stands {
 
     fn told(&mut self, canvas: &CanvasChats) {
         let on = canvas.project_id;
-        let was = |chat: &NodeId| self.at.get(chat) == Some(&on);
-        let listed = |chat: &NodeId| canvas.chats.iter().any(|c| c.chat_id == *chat);
-        if self
-            .awaited
-            .is_some_and(|chat| was(&chat) && !listed(&chat))
-        {
-            self.awaited = None;
-        }
         self.at.retain(|_, was| *was != on);
         let here = canvas.chats.iter().map(|c| (c.chat_id, on));
         self.at.extend(here);
@@ -127,6 +119,11 @@ impl Model {
         });
         if let Some(root) = leaves {
             self.leave_chat(root);
+        }
+        let stays = |chat| canvas.chats.iter().any(|c| c.chat_id == chat);
+        let here = |chat| self.stands.on(chat) == self.project;
+        if own && (self.stands.awaited).is_some_and(|chat| here(chat) && !stays(chat)) {
+            self.stands.awaited = None;
         }
         self.stands.told(canvas);
     }

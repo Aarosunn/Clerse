@@ -177,12 +177,14 @@ fn a_chat_of_this_folder_on_another_canvas_does_not_stand_here_too() {
 fn a_chat_of_another_folder_that_is_opened_here_gets_the_view_when_it_is_there() {
     let mut m = with_guest();
     m.select(Some(2));
+    told(&mut m, 2, &[(30, 2)]);
     let show = Call::CanvasShow {
         project_id: 1,
         node_id: 30,
     };
     assert_eq!(m.open_here(30), std::slice::from_ref(&show));
     assert_eq!(m.live_selected(), Some(2));
+    told(&mut m, 2, &[]);
     told(&mut m, 1, &[(1, 1), (20, 2), (30, 2)]);
     assert_eq!(m.canvas_requests(), [Call::NodeList { project_id: 2 }]);
     listed(&mut m);
