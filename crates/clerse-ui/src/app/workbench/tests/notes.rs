@@ -987,6 +987,48 @@ fn checkboxes_in_a_note_far_away_each_take_their_own_clicks(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn a_press_far_away_does_not_tick_what_scrolls_under_it(cx: &mut TestAppContext) {
+    let text = "above\n\n".repeat(9) + &"- [ ] Quick\n".repeat(40);
+    let (wb, cx) = note_with(&text, cx);
+    zoomed(&wb, cx, 0.2);
+    let boxes: Vec<_> = letters(cx, 'Q').iter().map(checkbox_beside).collect();
+    let (second, none) = (boxes[1], Modifiers::default());
+    cx.simulate_mouse_move(second, None, none);
+    cx.simulate_mouse_down(second, MouseButton::Left, none);
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: second,
+        delta: ScrollDelta::Pixels(point(px(0.), second.y - boxes[2].y)),
+        ..Default::default()
+    });
+    let third = checkbox_beside(&letters(cx, 'Q')[2]);
+    let off = (third.y - second.y).abs();
+    assert!(off <= px(1.), "the third is under the pointer: {off:?}");
+    cx.simulate_mouse_up(second, MouseButton::Left, none);
+    cx.run_until_parked();
+    assert_eq!(note_shows(&wb, cx), text);
+}
+
+#[gpui::test]
+fn a_click_beside_a_checkbox_far_away_does_not_tick_it(cx: &mut TestAppContext) {
+    let text = "above\n\n".repeat(9) + "- [ ] Quick\n- [ ] Quiet";
+    let (wb, cx) = note_with(&text, cx);
+    zoomed(&wb, cx, 0.2);
+    let second = checkbox_beside(&letters(cx, 'Q')[1]);
+    click(cx, second + point(px(8.), px(0.)));
+    assert_eq!(note_shows(&wb, cx), text);
+}
+
+#[gpui::test]
+fn a_double_click_on_the_first_letter_beside_a_checkbox_edits_the_note(cx: &mut TestAppContext) {
+    let (wb, cx) = note_with("- [ ] Quick", cx);
+    zoomed(&wb, cx, 0.61);
+    let left_edge = letters(cx, 'Q')[0].at - point(px(0.), px(3.));
+    double_click(cx, left_edge);
+    assert_eq!(note_shows(&wb, cx), "- [ ] Quick");
+    assert!(cx.update(|w, app| wb.read(app).note_focused(w, app)));
+}
+
+#[gpui::test]
 fn a_checkbox_in_a_chat_message_stays_a_picture(cx: &mut TestAppContext) {
     super::zoom_places::with_fonts(cx);
     let (wb, cx) = open_live(cx);
