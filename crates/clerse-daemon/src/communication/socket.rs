@@ -1152,7 +1152,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         } => {
             project_exists(project_id)?;
             to_value(chat::create_branch(
-                app, project_id, parent_id, message_id, options,
+                app, project_id, parent_id, message_id, options, None,
             )?)
         }
         Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),

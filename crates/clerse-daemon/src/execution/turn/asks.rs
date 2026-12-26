@@ -5,7 +5,7 @@ use crate::data::store::{cancel_pending, now_ms};
 use crate::drivers::event::{Ask, AskId};
 use crate::execution::reply;
 use crate::features::spawned::Spawned;
-use crate::features::{agent_tools, send_message, spawned};
+use crate::features::{agent_tools, new_chats, send_message, spawned};
 use clerse_protocol::{PermissionOutcome, ToolPermission};
 use serde_json::Value;
 
@@ -85,7 +85,13 @@ impl Turn {
                 a.without_rules();
                 (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
             }
-            Some((_, input)) => a.details.push(send_message::goes_to(&self.app, &input)),
+            Some((agent_tools::SEND, input)) => {
+                a.details.push(send_message::goes_to(&self.app, &input));
+            }
+            Some((tool, input)) => {
+                a.without_rules();
+                (a.details).push(new_chats::says(&self.app, &self.setup, tool, &input));
+            }
             None => {}
         }
     }

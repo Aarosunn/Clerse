@@ -22,6 +22,7 @@ mod fresh;
 mod harness;
 mod messages;
 mod models;
+mod new_chats;
 mod outputs;
 mod own_turns;
 mod permissions;

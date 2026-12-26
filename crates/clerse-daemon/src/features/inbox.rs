@@ -75,19 +75,28 @@ pub(crate) fn write(
     to: NodeId,
     text: &str,
 ) -> Result<ChatMessage, RpcError> {
+    write_to(app, from, text, || window(app, to))
+}
+
+pub(crate) fn write_to(
+    app: &App,
+    from: NodeId,
+    text: &str,
+    to: impl FnOnce() -> Result<Node, RpcError>,
+) -> Result<ChatMessage, RpcError> {
     check_prompt(text)?;
     let _order = app.clear_changes();
     let writer = window(app, from)?.id;
-    let head = window(app, to)?.id;
-    if writer == head {
-        return Err(bad_request("a chat cannot write to itself"));
-    }
     let most = most_in_row(app)?;
     if app.store.chat_inbox(writer).map_err(internal)?.in_row >= most {
         return Err(bad_request(format!(
             "{most} messages in a row without a word of the user: this chat writes no more until \
              the user has said something here. End your turn and say what you wanted to send"
         )));
+    }
+    let head = to()?.id;
+    if writer == head {
+        return Err(bad_request("a chat cannot write to itself"));
     }
     if !app.store.chat_inbox(head).map_err(internal)?.receives {
         return Err(bad_request(

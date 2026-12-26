@@ -17,6 +17,7 @@ pub(crate) mod folder;
 pub(crate) mod inbox;
 pub(crate) mod mode;
 pub(crate) mod models;
+pub(crate) mod new_chats;
 pub(crate) mod open_sessions;
 pub(crate) mod plan;
 pub(crate) mod projects;

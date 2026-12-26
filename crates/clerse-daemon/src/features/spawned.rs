@@ -8,7 +8,7 @@ use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
 use crate::features::actions::Action;
-use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, SEND, SPAWN, check_choice};
+use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, SPAWN, check_choice};
 use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
@@ -61,11 +61,13 @@ pub(crate) struct Starts {
     model: Option<String>,
 }
 
-const SAYS: [&str; 7] = ["name", "task", "account", "model", "effort", "to", "text"];
+const SAYS: [&str; 8] = [
+    "name", "task", "account", "model", "effort", "to", "text", "folder",
+];
 
 pub(crate) struct Made {
     pub(crate) reply: NodeId,
-    by: Setup,
+    pub(crate) by: Setup,
     call: String,
     pub(crate) input: Value,
     shown: Option<Option<Starts>>,
@@ -173,8 +175,8 @@ impl Calls {
             return Some(Err(NOT_MADE));
         };
         let says = match tool {
-            SEND => "text",
-            _ => "task",
+            SPAWN => "task",
+            _ => "text",
         };
         let words = input[says].as_str()?;
         let free = |(id, made, said): &(String, &str, Value)| {
@@ -587,6 +589,7 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::drivers::Purpose;
+    use crate::features::agent_tools::SEND;
 
     fn setup() -> Setup {
         Setup {

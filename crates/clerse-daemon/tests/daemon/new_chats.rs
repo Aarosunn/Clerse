@@ -1,0 +1,174 @@
+use crate::harness::*;
+use crate::messages::{inbox, sent_as};
+use crate::send_message::{asks_of, call_of};
+use crate::spawned::{HOLD, Mcp, calls, chat, until};
+use clerse_protocol::{Allow, Event, Node, PermissionMode, Writer};
+use serde_json::{Value, json};
+
+const OURS: &str = "a chat opens others only in a reply to the user's own words";
+
+fn text(text: &str) -> Value {
+    json!({"text": text})
+}
+
+async fn mode_of(c: &mut Client, node: i64) -> Value {
+    c.call("chat.get_mode", json!({"node_id": node})).await["mode"].clone()
+}
+
+async fn made_with(c: &mut Client, words: &str) -> Node {
+    let sent = sent_as(c, words).await;
+    assert_eq!(sent.content.permission_mode, Some(PermissionMode::Auto));
+    sent
+}
+
+#[tokio::test]
+async fn an_agent_opens_a_chat_in_a_folder_that_is_known() {
+    let other = tempfile::tempdir().unwrap();
+    let other = other.path().canonicalize().unwrap();
+    let there = json!({"text": "look at it", "folder": other});
+    let nowhere = json!({"text": "look", "folder": "/not/there"});
+    let archived = json!({"text": "look", "folder": other.join("old")});
+    std::fs::create_dir(other.join("old")).unwrap();
+    let env = chat(
+        &[
+            init_line(),
+            call_of("open_chat", "a", &there),
+            call_of("open_chat", "b", &nowhere),
+            call_of("open_chat", "c", &text("here")),
+            call_of("open_chat", "d", &archived),
+        ],
+        HOLD,
+    )
+    .await;
+    let mut c = env.client().await;
+    let added = c.call("project.add", json!({"path": other})).await;
+    let old = json!({"path": other.join("old")});
+    let old = c.call("project.add", old).await["id"].clone();
+    let archive = json!({"project_id": old, "state": "archived"});
+    c.call("project.update", archive).await;
+    let (project, root) = c.setup(&env.proj()).await;
+    let with = json!({"node_id": root, "prompt": "go", "model": "opus", "effort": "low"});
+    let reply = c.call("turn.send", with).await["assistant_node"]["id"].clone();
+    for _ in 0..4 {
+        c.wait_event(|e| matches!(e, Event::ToolUse { node_id, .. } if reply == *node_id))
+            .await;
+    }
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    for closed in [nowhere, archived] {
+        let why = mcp.call("open_chat", closed).await.unwrap_err();
+        assert!(why.contains("Clerse has no folder /"), "{why}");
+    }
+    let said = mcp.call("open_chat", text("here")).await.unwrap();
+    let sent = made_with(&mut c, "here").await;
+    assert_eq!((&said["chat"], sent.project_id), (&json!(sent.id), project));
+    assert!(sent.is_chat());
+    let picks = (
+        sent.content.model.as_deref(),
+        sent.content.effort.as_deref(),
+    );
+    assert_eq!(
+        picks,
+        (Some("opus"), Some("low")),
+        "as the chat that opened it"
+    );
+    let by = sent.content.written_by.unwrap();
+    assert_eq!((by.writer, by.chat), (Writer::Chat, Some(root)));
+    assert_eq!(inbox(&mut c, root).await.in_row, 1);
+
+    let said = mcp.call("open_chat", there.clone()).await.unwrap();
+    until("both work", || spawns(&env) == 3).await;
+    let nodes = c
+        .call("node.list", json!({"project_id": added["id"]}))
+        .await;
+    assert_eq!(nodes[0]["id"], said["chat"]);
+    let mut its = Mcp::start(&env.argv(2)).await;
+    let why = its.call("open_chat", there).await.unwrap_err();
+    assert!(why.starts_with(OURS), "no chain without the user: {why}");
+}
+
+#[tokio::test]
+async fn a_branch_knows_what_was_said_before_and_never_takes_bypass() {
+    let env = chat(&[init_line(), result_line("the plan")], HOLD).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.call("chat.set_mode", json!({"node_id": root, "mode": "bypass"}))
+        .await;
+    let first = c.turn(root, "make a plan").await;
+    let lines = [init_line(), call_of("branch_chat", "b", &text("try it"))];
+    std::fs::write(env.dir.path().join("fixture.ndjson"), lines.join("\n")).unwrap();
+    let with = json!({"node_id": first, "prompt": "and now", "model": "opus"});
+    let reply = c.call("turn.send", with).await["assistant_node"]["id"].clone();
+    c.wait_event(|e| matches!(e, Event::ToolUse { node_id, .. } if reply == *node_id))
+        .await;
+    let mut mcp = Mcp::start(&env.argv(1)).await;
+    let said = mcp.call("branch_chat", text("try it")).await.unwrap();
+    let sent = made_with(&mut c, "try it").await;
+    assert_eq!(
+        (&said["chat"], sent.parent_id),
+        (&json!(sent.id), Some(first))
+    );
+    assert!(sent.content.branch_head);
+    assert_eq!(mode_of(&mut c, root).await, "bypass");
+    assert_eq!(
+        mode_of(&mut c, sent.id).await,
+        "auto",
+        "also for the user's words"
+    );
+}
+
+#[tokio::test]
+async fn where_nothing_was_said_before_there_is_no_branch() {
+    let lines = [init_line(), call_of("branch_chat", "b", &text("try it"))];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    let (project, root) = c.setup(&env.proj()).await;
+    let reply = calls(&mut c, root, "go", 1).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let why = mcp.call("branch_chat", text("try it")).await.unwrap_err();
+    assert!(why.contains("open a chat instead"), "{why}");
+    let nodes = c.call("node.list", json!({"project_id": project})).await;
+    assert_eq!(nodes.as_array().unwrap().len(), 2, "no empty chat is left");
+
+    c.call("turn.cancel", json!({"node_id": root})).await;
+    c.finished(reply).await;
+    c.call("chat.clear", json!({"node_id": root})).await;
+    let cleared = json!({"node_id": reply, "prompt": "anew", "model": "opus"});
+    let reply = c.call("turn.send", cleared).await["assistant_node"]["id"].clone();
+    c.wait_event(|e| matches!(e, Event::ToolUse { node_id, .. } if reply == *node_id))
+        .await;
+    let mut mcp = Mcp::start(&env.argv(1)).await;
+    let why = mcp.call("branch_chat", text("try it")).await.unwrap_err();
+    assert!(why.contains("open a chat instead"), "cleared: {why}");
+}
+
+#[tokio::test]
+async fn the_card_says_where_a_chat_opens_and_on_which_account() {
+    let nowhere = json!({"text": "t", "folder": "/not/there"});
+    let cases = [
+        ("open_chat", text("t"), "a new chat in "),
+        ("branch_chat", text("t"), "a branch of this chat opens"),
+        (
+            "open_chat",
+            nowhere,
+            "nothing will open: Clerse has no folder",
+        ),
+    ];
+    for (tool, input, says) in cases {
+        let lines = [
+            init_line(),
+            call_of(tool, "t1", &input),
+            asks_of(tool, "t1", &input),
+        ];
+        let env = chat(&lines, HOLD).await;
+        let mut c = env.client().await;
+        let (_, root) = c.setup(&env.proj()).await;
+        c.start(root, "go").await.unwrap();
+        let ask = c.control_request().await;
+        assert_eq!(ask.allow, Allow::Once, "each is asked for");
+        let details = ask.details.join("; ");
+        assert!(details.contains(says), "{details}");
+        let quota = "in Auto mode on the account \u{201c}Claude\u{201d}, and uses its quota";
+        let opens = !says.starts_with("nothing");
+        assert_eq!(details.contains(quota), opens, "{details}");
+    }
+}

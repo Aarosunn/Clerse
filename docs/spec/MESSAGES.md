@@ -62,14 +62,15 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 |---|---|---|
 | list | `list_chats` | `agents_may_list` |
 | read | `read_chat` | `agents_may_read` |
-| open | `open_chat`: a new chat with a first message, in a folder that Clerse knows already | `agents_may_open` |
-| branch | `branch_chat`: a branch with a first message | `agents_may_branch` |
+| open | `open_chat {text, folder?}`: a new chat with a first message, in a folder that Clerse knows already | `agents_may_open` |
+| branch | `branch_chat {text}`: a branch with a first message; it knows what was said before the user's last message | `agents_may_branch` |
 | write | `send_message` | `agents_may_write` |
 | start | `spawn_agent`, `agent_result` | `agents_may_start` |
 
 - All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list. `agent_result` stays, for helpers that were started before.
 - Never, whatever a setting says: approvals, permission modes, limits and settings, accounts, delete, wipe.
 - Whatever changes something must be a tool call that the running reply made, not only a line with the right key (`spawned::Calls`). The CLI asks the user about it as about any tool; we never allow it beforehand.
+- A chat opens or branches only in a reply to the user's own words, as a helper starts no helper: else each new chat could open more, and the 10 in a row would not end it. The user is asked each time (never "always allow"). The new chat runs on the account and model of the one that opened it, counts as a message written by that one, and starts in Auto; a branch does not take Bypass along.
 - Side questions and helpers see the same list, to keep the prompt cache, and every call of theirs is refused.
 
 ## The inbox (ADR 0041)
@@ -159,7 +160,7 @@ All `global`, `null` = default, checked by `settings.set`.
 
 | Part | State |
 |---|---|
-| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write` | built |
+| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat` and `branch_chat` with theirs | built |
 | Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), without the limit of 5; the app does not use it yet | built |
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user and other chats write into it; the app does not show it yet | built |
 | Everything else on this page | designed |

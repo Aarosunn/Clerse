@@ -6,8 +6,8 @@ use crate::drivers::{self, Purpose, Setup};
 use crate::execution::start::{AGENT_MODE, MAX_AGENTS, max_agents};
 use crate::features::accounts;
 use crate::features::actions::Action;
-use crate::features::send_message;
 use crate::features::spawned::{self, Calls};
+use crate::features::{new_chats, send_message};
 use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -16,9 +16,13 @@ pub(crate) const SERVER: &str = "clerse";
 pub(crate) const SPAWN: &str = "spawn_agent";
 pub(crate) const RESULT: &str = "agent_result";
 pub(crate) const SEND: &str = "send_message";
+pub(crate) const OPEN: &str = "open_chat";
+pub(crate) const BRANCH: &str = "branch_chat";
 pub(crate) const SPAWN_ROW: &str = "Start an agent";
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
 pub(crate) const SEND_ROW: &str = "Write to a chat";
+pub(crate) const OPEN_ROW: &str = "Open a chat";
+pub(crate) const BRANCH_ROW: &str = "Branch this chat";
 
 pub(crate) fn ours(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?
@@ -44,6 +48,8 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
         }
         RESULT => Some((RESULT_ROW, ToolKind::Other, input)),
         SEND => Some((SEND_ROW, ToolKind::Other, input)),
+        OPEN => Some((OPEN_ROW, ToolKind::Other, input)),
+        BRANCH => Some((BRANCH_ROW, ToolKind::Other, input)),
         _ => None,
     }
 }
@@ -56,6 +62,8 @@ pub(crate) fn acting_tool_of(row: &str) -> Option<&'static str> {
     match row {
         SPAWN_ROW => Some(SPAWN),
         SEND_ROW => Some(SEND),
+        OPEN_ROW => Some(OPEN),
+        BRANCH_ROW => Some(BRANCH),
         _ => None,
     }
 }
@@ -200,6 +208,12 @@ impl Tools for Offer {
         if may(Action::Write) {
             tools.push(send_message::tool());
         }
+        if may(Action::Open) {
+            tools.push(new_chats::open_tool());
+        }
+        if may(Action::Branch) {
+            tools.push(new_chats::branch_tool());
+        }
         tools.into()
     }
 
@@ -219,6 +233,14 @@ impl Tools for Offer {
             SEND => {
                 Action::Write.check(&self.app)?;
                 send_message::send(&self.app, calls, input).await
+            }
+            OPEN => {
+                Action::Open.check(&self.app)?;
+                new_chats::open(&self.app, calls, input).await
+            }
+            BRANCH => {
+                Action::Branch.check(&self.app)?;
+                new_chats::branch(&self.app, calls, input).await
             }
             RESULT => spawned::wait(&self.app, calls, input).await,
             _ => Err(format!("no tool {tool:?}")),
