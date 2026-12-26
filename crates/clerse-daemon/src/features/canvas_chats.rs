@@ -520,7 +520,7 @@ mod tests {
     fn a_canvas_that_goes_gives_its_chats_back_to_their_folder() {
         let (dir, app, [a, b]) = canvases();
         let one = chat(&app, a);
-        show(&app, b, one).unwrap();
+        show(&app, b, one, &mut Looks::default()).unwrap();
         let db = rusqlite::Connection::open(dir.path().join("a.db")).unwrap();
         db.pragma_update(None, "foreign_keys", "ON").unwrap();
         db.execute("DELETE FROM projects WHERE id = ?1", [b])
