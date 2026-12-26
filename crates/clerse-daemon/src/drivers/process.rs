@@ -1,9 +1,11 @@
 pub(crate) mod guard;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant};
 
@@ -48,6 +50,50 @@ fn scrub_env(cmd: &mut Command, inherited: impl Iterator<Item = std::ffi::OsStri
         if SCRUBBED_ENV_PREFIXES.iter().any(|p| name.starts_with(p)) {
             cmd.env_remove(&k);
         }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Life {
+    told_to_end: AtomicBool,
+    end: watch::Sender<Option<Ended>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ended {
+    Surely,
+    Unknown,
+}
+
+impl Life {
+    pub(crate) fn tell_to_end(&self) {
+        self.told_to_end.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_told_to_end(&self) -> bool {
+        self.told_to_end.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn end(&self) {
+        self.end.send_replace(Some(Ended::Surely));
+    }
+
+    pub(crate) fn lose_sight(&self) {
+        self.end.send_if_modified(|end| {
+            let open = end.is_none();
+            end.get_or_insert(Ended::Unknown);
+            open
+        });
+    }
+
+    pub(crate) fn has_ended(&self) -> bool {
+        *self.end.borrow() == Some(Ended::Surely)
+    }
+
+    pub(crate) async fn surely_ended(&self) -> bool {
+        let mut end = self.end.subscribe();
+        let end = end.wait_for(Option::is_some).await;
+        *end.expect("its sender is in `self`") == Some(Ended::Surely)
     }
 }
 

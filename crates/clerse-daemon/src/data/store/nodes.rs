@@ -11,6 +11,14 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.session_cost_usd'))
      FROM nodes WHERE claude_session_id = ?1";
 
+const ENDS_SESSION: &str = "SELECT
+    NOT EXISTS (SELECT 1 FROM nodes WHERE claude_session_id = ?2 AND id > ?1)
+    AND NOT EXISTS (SELECT 1 FROM asides WHERE claude_session_id = ?2)
+    AND NOT EXISTS (SELECT 1 FROM nodes message JOIN nodes answer ON answer.parent_id = message.id
+                    WHERE message.parent_id = ?1 AND answer.role = 'assistant'
+                      AND answer.claude_session_id IS NULL AND answer.id IS NOT ?3
+                      AND answer.account_id = (SELECT account_id FROM nodes WHERE id = ?1))";
+
 impl Store {
     #[cfg(test)]
     pub(crate) fn insert_node(
@@ -145,6 +153,18 @@ impl Store {
             )
             .optional()?
             .flatten())
+    }
+
+    /// Nothing of ours came after `reply` in `session`, for all we know (ADR 0045).
+    pub(crate) fn ends_session(
+        &self,
+        reply: NodeId,
+        session: &str,
+        but_for: Option<NodeId>,
+    ) -> DbResult<bool> {
+        self.db()
+            .prepare_cached(ENDS_SESSION)?
+            .query_row(params![reply, session, but_for], |r| r.get(0))
     }
 
     /// The CLI's `total_cost_usd` is the session's, and a fork takes it over (ADR 0009).
@@ -600,6 +620,82 @@ mod tests {
             [(first.id, String::new()), (second.id, "so far".into())]
         );
         assert_eq!(s.list_visible_nodes(p).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_reply_ends_its_session_unless_something_may_have_been_said_there_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("ends.db")).unwrap();
+        let p = s.add_project("/x", "x").unwrap().id;
+        let add = |parent, role, session: Option<&str>| {
+            let mut n =
+                (s.insert_node(p, parent, role, NodeStatus::Done, Default::default())).unwrap();
+            n.claude_session_id = session.map(str::to_owned);
+            s.save_node(&n).unwrap();
+            n.id
+        };
+        let answered = |after, session| {
+            let message = add(after, Role::User, None);
+            add(Some(message), Role::Assistant, session)
+        };
+        let first = answered(None, Some("s"));
+        assert!(s.ends_session(first, "s", None).unwrap());
+        answered(Some(first), Some("copy"));
+        add(Some(first), Role::User, None);
+        assert!(
+            s.ends_session(first, "s", None).unwrap(),
+            "a copy and a draft"
+        );
+
+        let second = answered(Some(first), Some("s"));
+        s.soft_delete_node(second).unwrap();
+        assert!(
+            !s.ends_session(first, "s", None).unwrap(),
+            "though it is deleted"
+        );
+        assert!(s.ends_session(second, "s", None).unwrap());
+        let lost = answered(Some(second), None);
+        assert!(s.ends_session(second, "s", Some(lost)).unwrap());
+        assert!(
+            !s.ends_session(second, "s", None).unwrap(),
+            "an answer that was lost"
+        );
+
+        let third = answered(Some(second), Some("s"));
+        let others = answered(Some(third), None);
+        let of = |account| {
+            (s.db().execute(
+                "UPDATE nodes SET account_id = ?1 WHERE id = ?2",
+                [account, others],
+            ))
+            .unwrap();
+        };
+        let codex = crate::data::store::AccountRow {
+            id: 0,
+            driver: clerse_protocol::Driver::Codex,
+            name: "b".into(),
+            bin: None,
+            config_dir: None,
+        };
+        let another = s.add_account(&codex).unwrap();
+        of(another);
+        assert!(
+            s.ends_session(third, "s", None).unwrap(),
+            "another account never writes there"
+        );
+        of(clerse_protocol::FIRST_ACCOUNT);
+        assert!(!s.ends_session(third, "s", None).unwrap());
+
+        let aside = s.insert_aside(p, None, None, "why?").unwrap();
+        s.set_aside_session(aside.id, "asked").unwrap();
+        let (message, reply) = (NodeContent::default(), NodeContent::default());
+        let mode = clerse_protocol::PermissionMode::default();
+        let (_, reply) =
+            (s.insert_aside_branch(&aside, first, message, reply, "asked".into(), mode)).unwrap();
+        assert!(
+            !s.ends_session(reply.id, "asked", None).unwrap(),
+            "a side question's, also in its own branch"
+        );
     }
 
     fn query_plan(db: &Connection, sql: &str, arg: &dyn rusqlite::ToSql) -> Vec<String> {
