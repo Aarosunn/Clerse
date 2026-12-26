@@ -114,25 +114,9 @@ impl Workbench {
             all: all.then_some(w.all),
         };
         let now = crate::chat::live::unix_ms();
+        let on = |id| open.is_some_and(|o| o.tabs.contains(&id));
         let rows = (of.iter())
-            .map(|e| SideRow {
-                id: e.id,
-                depth: e.depth,
-                mark: e.mark,
-                name: e.name.clone().into(),
-                icon: e.whose.clone().map(|(look, tip)| (look.icon(), tip.into())),
-                mono: s.key.kind == SideKind::Shells,
-                now: match e.since {
-                    None => e.now.clone().into(),
-                    Some(at) => {
-                        let ran = crate::derive::run_time((now - at) / 1000);
-                        format!("{} \u{b7} {ran}", e.now).into()
-                    }
-                },
-                stop: e.since.is_some(),
-                nums: e.nums.clone().into(),
-                on: open.is_some_and(|o| o.tabs.contains(&e.id)),
-            })
+            .map(|e| row(e, s.key.kind, on(e.id), now))
             .collect();
         let ids: Vec<_> = of.iter().map(|e| e.id).collect();
         let (this, key) = (cx.entity().downgrade(), s.key);
@@ -176,5 +160,47 @@ impl Workbench {
                 .debug_selector(|| "side-panel".into())
                 .into_any_element(),
         ]
+    }
+}
+
+fn row(e: &Entry, kind: SideKind, on: bool, now: i64) -> SideRow {
+    SideRow {
+        id: e.id,
+        depth: e.depth,
+        mark: e.mark,
+        name: e.name.clone().into(),
+        icon: e.whose.clone().map(|(look, tip)| (look.icon(), tip.into())),
+        mono: kind == SideKind::Shells,
+        now: match e.since {
+            None => e.now.clone().into(),
+            Some(at) => {
+                let ran = crate::derive::run_time((now - at) / 1000);
+                format!("{} \u{b7} {ran}", e.now).into()
+            }
+        },
+        stop: e.since.is_some(),
+        nums: e.nums.clone().into(),
+        on,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::derive::{UiState, derive};
+    use clerse_theme::icons::Icon;
+
+    #[test]
+    fn a_row_shows_the_icon_of_its_helpers_cli() {
+        let kind = SideKind::Agents;
+        let d = derive(&crate::fixtures::sides::any_model(), &UiState::default(), 0);
+        let of = &d.sides[&SideKey { kind, owner: 1 }];
+        let icon = |id| {
+            let e = of.iter().find(|e| e.id == id).unwrap();
+            row(e, kind, false, 0).icon.unwrap().0
+        };
+        let icons = [1, 3, 4, 6].map(icon);
+        let (claude, codex) = (Icon::AgentClaude, Icon::AgentCodex);
+        assert_eq!(icons, [claude, claude, codex, codex]);
     }
 }

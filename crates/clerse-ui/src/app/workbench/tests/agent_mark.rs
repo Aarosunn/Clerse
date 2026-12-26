@@ -28,6 +28,11 @@ fn with(paths: &[String], colour: u32) -> usize {
     paths.iter().filter(|l| l.contains(&colour)).count()
 }
 
+fn hue_of(path: &str) -> f32 {
+    let from = path.split("h: ").nth(1).unwrap();
+    from.split(',').next().unwrap().parse().unwrap()
+}
+
 fn answered_by(account: i64) -> Vec<clerse_protocol::Node> {
     let mut nodes = chat(NodeStatus::Done);
     nodes.truncate(2);
@@ -61,6 +66,12 @@ fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
         let eyes = [claude, codex, agy].map(|of| with(&drawn, of));
         assert_eq!(eyes, [claude, codex, agy].map(|of| usize::from(of == eye)));
         assert_eq!(with(&drawn, BRICK), usize::from(eye == claude));
+        let of = |hues: std::ops::Range<f32>| {
+            let hues = drawn.iter().filter(|l| hues.contains(&hue_of(l)));
+            hues.count() > 5
+        };
+        let blue_red_green = [of(0.55..0.75), of(0.0..0.1), of(0.2..0.45)];
+        assert_eq!(blue_red_green, [eye != claude, eye == agy, eye == agy]);
     }
 }
 
