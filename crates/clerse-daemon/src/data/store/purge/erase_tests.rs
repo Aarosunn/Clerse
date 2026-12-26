@@ -791,6 +791,19 @@ impl Family {
             .unwrap();
     }
 
+    fn progress_card_linked_to_another_chat(&self) {
+        let [other, _] = self.turn(None, json!({}));
+        let item = from_json(json!({"kind": "progress", "title": "p"}));
+        let (on, open) = (Some(self.branch), ViewState::Open);
+        (self.s)
+            .insert_view(self.project, on, Some(other), open, item)
+            .unwrap();
+    }
+
+    fn linked_card_sends_the_old_plan(&self) -> bool {
+        self.shows_the_old_plan(self.s.line_tip(self.branch).unwrap().unwrap())
+    }
+
     fn cut_loose(&self, chat: NodeId, branch: NodeId) {
         (self.s)
             .clear_window(chat, 1, "/p", &[], &[branch], 1)
@@ -860,6 +873,54 @@ fn an_erased_plan_stays_when_undoing_a_deleted_branch_shows_it_again() {
     f.wipe(f.head);
     f.s.restore_node(deleted).unwrap();
     assert!(f.shows_the_old_plan(newest));
+}
+
+#[test]
+fn a_linked_progress_card_sends_the_same_plan_after_an_erase() {
+    for branch_is_at_the_first_message in [true, false] {
+        let f = chat_with_a_plan_and_a_loose_branch();
+        f.progress_card_linked_to_another_chat();
+        if branch_is_at_the_first_message {
+            f.turn(None, json!({"branch_head": true, "branch_of": f.branch}));
+        } else {
+            let [inner, reply] = f.turn(Some(f.branch_reply), json!({"branch_head": true}));
+            let mode = json!("auto");
+            (f.s)
+                .set_setting(&format!("window:{inner}"), "permission_mode", &mode)
+                .unwrap();
+            f.plan(reply, "newplan");
+        }
+        assert!(f.linked_card_sends_the_old_plan());
+        f.wipe(f.head);
+        assert!(
+            f.linked_card_sends_the_old_plan(),
+            "{branch_is_at_the_first_message}"
+        );
+    }
+}
+
+#[test]
+fn a_linked_progress_card_sends_the_same_plan_when_an_undo_follows_an_erase() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card_linked_to_another_chat();
+    let [deleted, _] = f.turn(Some(f.branch_reply), json!({}));
+    f.s.soft_delete_node(deleted).unwrap();
+    let [_, newer] = f.turn(Some(f.branch_reply), json!({}));
+    f.plan(newer, "newplan");
+    assert!(!f.linked_card_sends_the_old_plan());
+    f.wipe(f.head);
+    f.s.restore_node(deleted).unwrap();
+    assert!(f.linked_card_sends_the_old_plan(), "a deletion undone");
+
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card_linked_to_another_chat();
+    let [first, _] = f.turn(Some(f.branch_reply), json!({}));
+    let [_, newer] = f.turn(Some(f.branch_reply), json!({"resend_of": first}));
+    f.plan(newer, "newplan");
+    assert!(!f.linked_card_sends_the_old_plan());
+    f.wipe(f.head);
+    f.s.stand(first).unwrap();
+    assert!(f.linked_card_sends_the_old_plan(), "a retry undone");
 }
 
 #[test]
