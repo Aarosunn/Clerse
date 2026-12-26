@@ -277,6 +277,12 @@ fn show_splash(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.next_frame();
 }
 
+fn drawn_at(line: &str) -> Option<([f32; 4], &str)> {
+    let (place, look) = line.split_once(" seen ")?;
+    let n: Vec<f32> = place.split([' ', 'x']).flat_map(str::parse).collect();
+    Some((n.try_into().ok()?, look))
+}
+
 fn draw(cx: &mut VisualTestContext) {
     cx.update(|w, _| w.refresh());
     cx.run_until_parked();
