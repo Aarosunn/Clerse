@@ -58,7 +58,7 @@ On 25 Dec 2026 a test of new drawing code hung the laptop's Intel chip, and the 
 
 | Path | What it is |
 |---|---|
-| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but `read_key`, which daemon and app share. |
+| `crates/clerse-protocol` | Every message, record and event of the socket (serde types), socket and data paths. No I/O but the key file (`key.rs`), which whoever opens or shares the socket uses. |
 | `crates/clerse-daemon` | SQLite store, permission bridge, session pool, socket server, the drivers for `claude`, `codex` and `agy`, features (side questions, chat, plan, context, views, …), and the stand-in CLIs. |
 | `crates/clerse-ui` | The window (GPUI, program `clerse`), one folder per feature. State logic is kept apart from drawing so that it can be unit tested. |
 | `crates/clerse-ui/theme` | Design tokens, bundled Geist fonts, components, shape painters. |

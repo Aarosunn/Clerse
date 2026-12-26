@@ -73,7 +73,7 @@ impl Client {
             next_id: 1,
             events: VecDeque::new(),
         };
-        let key = std::fs::read_to_string(clerse_protocol::key_path(socket));
+        let key = clerse_protocol::read_key(&clerse_protocol::key_path(socket));
         let key = key.expect("the key of the daemon");
         c.call("daemon.version", json!({"key": key})).await;
         c

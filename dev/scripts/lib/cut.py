@@ -8,11 +8,12 @@ answer): at the next such call the connection closes, once, and the file goes. <
 """
 import json
 import os
-import shutil
 import socket
 import sys
 import threading
 import time
+
+from window_key import window_key
 
 work = sys.argv[1]
 order = f"{work}/cut"
@@ -73,7 +74,8 @@ class Link:
         self.close()
 
 
-shutil.copy(f"{work}/clerse.sock.key", f"{work}/cut.sock.key")
+with open(os.open(f"{work}/cut.sock.key", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as key:
+    key.write(window_key(f"{work}/clerse.sock"))
 server = socket.socket(socket.AF_UNIX)
 server.bind(f"{work}/cut.sock")
 server.listen()

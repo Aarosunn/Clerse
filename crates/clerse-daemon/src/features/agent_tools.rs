@@ -97,7 +97,7 @@ fn hello(params: &Value) -> Value {
 
 async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)> {
     let name = params["name"].as_str().unwrap_or_default();
-    if Action::of(name).is_none() {
+    if Action::of(name).is_none() && name != RESULT {
         return Err((BAD_PARAMS, format!("no tool {name:?}")));
     }
     let text = |text: String| json!([{"type": "text", "text": text}]);
@@ -118,7 +118,7 @@ pub(crate) fn offered(app: &App) -> Result<Option<Vec<Action>>, RpcError> {
     if app.agent_server.is_none() || max_agents(app)? == 0 {
         return Ok(None);
     }
-    Action::all_allowed(app).map(Some)
+    Ok(Some(Action::all_allowed(app)))
 }
 
 pub(crate) struct Given {
@@ -182,10 +182,14 @@ impl Tools for Offer {
             Caller::Refused(why) => return Err((*why).to_owned()),
             Caller::Chat(calls) => calls,
         };
-        match tool {
-            SPAWN => spawned::start(&self.app, calls, input).await,
-            RESULT => spawned::wait(&self.app, calls, input).await,
-            _ => Err(format!("no tool {tool:?}")),
+        if tool == RESULT {
+            return spawned::wait(&self.app, calls, input).await;
+        }
+        let action = Action::of(tool).ok_or_else(|| format!("no tool {tool:?}"))?;
+        let made = calls.take(input).await?;
+        action.check(&self.app)?;
+        match action {
+            Action::Start => spawned::start(&self.app, &made),
         }
     }
 }

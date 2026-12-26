@@ -1,7 +1,7 @@
 //! Records what a client and the daemon say. Not beside agents: MESSAGES.md, "The recorder".
 
 use crate::{Dir, Entry};
-use clerse_protocol::key_path;
+use clerse_protocol::{key_path, make_key, read_key};
 use serde_json::Value;
 use std::{
     fs::File,
@@ -29,44 +29,79 @@ impl Log {
 }
 
 pub fn record(daemon: &Path, listen: &Path, out: &Path) -> io::Result<()> {
-    let _ = std::fs::remove_file(listen);
-    share_key(daemon, listen)?;
-    let listener = UnixListener::bind(listen)?;
-    let log = Arc::new(Mutex::new(Log {
-        file: File::create(out)?,
-        start: None,
-    }));
-    for client in listener.incoming() {
-        let server = UnixStream::connect(daemon)?;
-        share_key(daemon, listen)?;
-        proxy(client?, server, &log)?;
-    }
-    Ok(())
+    Recorder::new(daemon, listen, out)?.run()
 }
 
-fn share_key(daemon: &Path, listen: &Path) -> io::Result<()> {
-    let ours = key_path(listen);
-    let key = match std::fs::read(key_path(daemon)) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        key => Some(key?),
-    };
-    if std::fs::read(&ours).ok() == key {
-        return Ok(());
-    }
-    let _ = std::fs::remove_file(&ours);
-    if key.is_some() {
-        std::fs::copy(key_path(daemon), ours)?;
-    }
-    Ok(())
+struct Recorder<'a> {
+    daemon: &'a Path,
+    listener: UnixListener,
+    key: String,
+    log: Arc<Mutex<Log>>,
 }
 
-fn proxy(client: UnixStream, server: UnixStream, log: &Arc<Mutex<Log>>) -> io::Result<()> {
+impl Recorder<'_> {
+    fn new<'a>(daemon: &'a Path, listen: &Path, out: &Path) -> io::Result<Recorder<'a>> {
+        let path = key_path(listen);
+        let named = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+        let key = make_key(&path).map_err(named)?;
+        let _ = std::fs::remove_file(listen);
+        let listener = UnixListener::bind(listen)?;
+        let (file, start) = (File::create(out)?, None);
+        let log = Arc::new(Mutex::new(Log { file, start }));
+        Ok(Recorder {
+            daemon,
+            listener,
+            key,
+            log,
+        })
+    }
+
+    fn run(&self) -> io::Result<()> {
+        for client in self.listener.incoming() {
+            let server = UnixStream::connect(self.daemon)?;
+            let theirs = match read_key(&key_path(self.daemon)) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                key => Some(key?),
+            };
+            let keys = Keys {
+                ours: &self.key,
+                theirs,
+            };
+            proxy(client?, server, &keys, &self.log)?;
+        }
+        Ok(())
+    }
+}
+
+struct Keys<'a> {
+    ours: &'a str,
+    theirs: Option<String>,
+}
+
+impl Keys<'_> {
+    fn exchange(&self, line: &mut String) {
+        if let Ok(mut msg) = serde_json::from_str::<Value>(line)
+            && msg["method"] == "daemon.version"
+            && msg["params"]["key"] == self.ours
+        {
+            msg["params"]["key"] = self.theirs.clone().into();
+            *line = clerse_protocol::encode(&msg);
+        }
+    }
+}
+
+fn proxy(
+    client: UnixStream,
+    server: UnixStream,
+    keys: &Keys,
+    log: &Arc<Mutex<Log>>,
+) -> io::Result<()> {
     let (client_w, server_w) = (client.try_clone()?, server.try_clone()?);
     let d2c = {
         let log = Arc::clone(log);
-        std::thread::spawn(move || pump(server, client_w, Dir::DaemonToClient, &log))
+        std::thread::spawn(move || pump(server, client_w, Dir::DaemonToClient, None, &log))
     };
-    let c2d = pump(client, server_w, Dir::ClientToDaemon, log);
+    let c2d = pump(client, server_w, Dir::ClientToDaemon, Some(keys), log);
     let d2c = d2c
         .join()
         .map_err(|_| io::Error::other("the pump from the daemon panicked"))?;
@@ -89,13 +124,22 @@ fn leave_out_values(msg: &mut Value) {
     }
 }
 
-fn pump(from: UnixStream, mut to: UnixStream, dir: Dir, log: &Mutex<Log>) -> io::Result<()> {
+fn pump(
+    from: UnixStream,
+    mut to: UnixStream,
+    dir: Dir,
+    keys: Option<&Keys>,
+    log: &Mutex<Log>,
+) -> io::Result<()> {
     let mut lines = BufReader::new(from);
     let mut line = String::new();
     loop {
         line.clear();
         if !matches!(lines.read_line(&mut line), Ok(n) if n > 0) {
             break;
+        }
+        if let Some(keys) = keys {
+            keys.exchange(&mut line);
         }
         if to
             .write_all(line.as_bytes())
@@ -125,19 +169,48 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_window_finds_the_key_of_the_daemon_that_runs_now() {
+    fn a_window_that_read_the_key_before_the_daemon_began_anew_gets_in() {
         let dir = std::env::temp_dir().join(format!("clerse-tape-keys-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let (daemon, listen) = (dir.join("d.sock"), dir.join("l.sock"));
-        let shared = || std::fs::read_to_string(key_path(&listen)).ok();
-        for key in [Some("first"), Some("second"), None] {
-            let _ = std::fs::remove_file(key_path(&daemon));
-            if let Some(key) = key {
-                std::fs::write(key_path(&daemon), key).unwrap();
-            }
-            share_key(&daemon, &listen).unwrap();
-            assert_eq!(shared().as_deref(), key);
-        }
+        let (daemon, listen, out) = (dir.join("d.sock"), dir.join("l.sock"), dir.join("tape"));
+        let runs = UnixListener::bind(&daemon).unwrap();
+        make_key(&key_path(&daemon)).unwrap();
+        let recorder = Recorder::new(&daemon, &listen, &out).unwrap();
+        let key = read_key(&key_path(&listen)).unwrap();
+        let new = make_key(&key_path(&daemon)).unwrap();
+
+        let shown = |sent: &str| {
+            let opens = json!({"id": 1, "method": "daemon.version", "params": {"key": sent}});
+            let mut window = UnixStream::connect(&listen).unwrap();
+            window.write_all(format!("{opens}\n").as_bytes()).unwrap();
+            window.shutdown(Shutdown::Write).unwrap();
+            let got = io::read_to_string(runs.accept().unwrap().0).unwrap();
+            serde_json::from_str::<Value>(&got).unwrap()["params"]["key"].clone()
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| recorder.run());
+            assert_eq!(shown(&key), new);
+            assert_eq!(shown("wrong"), "wrong");
+            std::fs::remove_file(key_path(&daemon)).unwrap();
+            assert_eq!(shown(&key), Value::Null, "one from before the keys");
+            std::fs::remove_file(&daemon).unwrap();
+            UnixStream::connect(&listen).unwrap();
+        });
+        let tape = std::fs::read_to_string(&out).unwrap();
+        assert!(!tape.contains(&key) && !tape.contains(&new), "{tape}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_in_the_place_of_the_key_stays() {
+        let dir = std::env::temp_dir().join(format!("clerse-tape-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let listen = dir.join("l.sock");
+        std::fs::write(key_path(&listen), "somebody's own").unwrap();
+        let why = record(&dir.join("d.sock"), &listen, &dir.join("tape")).unwrap_err();
+        assert!(why.to_string().contains("l.sock.key"), "{why}");
+        let there = std::fs::read_to_string(key_path(&listen)).unwrap();
+        assert_eq!(there, "somebody's own");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -159,7 +232,7 @@ mod tests {
         let (to, client) = UnixStream::pair().unwrap();
         daemon.write_all(sent.as_bytes()).unwrap();
         drop(daemon);
-        pump(from, to, Dir::DaemonToClient, &log).unwrap();
+        pump(from, to, Dir::DaemonToClient, None, &log).unwrap();
         assert_eq!(io::read_to_string(client).unwrap(), sent);
         let tape = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
@@ -182,7 +255,7 @@ mod tests {
             .write_all(b"{\"id\": 1, \"result\": null}\n")
             .unwrap();
         drop(daemon);
-        let err = pump(from, to, Dir::DaemonToClient, &log).unwrap_err();
+        let err = pump(from, to, Dir::DaemonToClient, None, &log).unwrap_err();
         std::fs::remove_file(&path).unwrap();
         assert!(
             err.to_string().contains("the tape could not be written"),

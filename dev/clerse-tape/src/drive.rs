@@ -1,5 +1,6 @@
 //! Scripted client for recording tapes: run it through `clerse-tape record`.
 
+use clerse_protocol::{key_path, read_key};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -127,7 +128,7 @@ pub fn drive(socket: &Path, scenario: &str, project_path: &Path) -> io::Result<(
         next_id: 0,
         backlog: VecDeque::new(),
     };
-    let key = match std::fs::read_to_string(clerse_protocol::key_path(socket)) {
+    let key = match read_key(&key_path(socket)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         key => Some(key?),
     };

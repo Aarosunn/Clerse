@@ -648,7 +648,8 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     let data_dir = (config.db_path.parent()).map_or_else(PathBuf::new, PathBuf::from);
     create_private_dir(&data_dir, 0o700)?;
     let data_lock = lock::claim_data(&config.db_path, &config.socket).await?;
-    let (key_file, window_key) = communication::door::make_key(&config.socket)?;
+    let key_file = clerse_protocol::key_path(&config.socket);
+    let window_key = clerse_protocol::make_key(&key_file).map_err(|e| lock::named(&key_file, e))?;
     let store = open_store(&config)?;
     let agents = config.agent_tools.and_then(|program| {
         communication::agent_socket::open(&program, &config.socket)
