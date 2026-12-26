@@ -83,3 +83,5 @@ date,test,model,total_cost_usd
 2026-12-23T13:56:49,v0.2.0 real checks of the changed files; line breaks; deny words (59 processes),haiku,0.90
 2026-12-23T13:56:49,v0.2.0 third round: four testers in the real app (155 processes),haiku,0.99
 2026-12-25T22:03:17,real_capture_resume_in_place,haiku,0.021576
+2026-12-26T05:35:19,genui replies (haiku),haiku,0.013904
+2026-12-26T05:36:29,genui replies (haiku),haiku,0.003887
