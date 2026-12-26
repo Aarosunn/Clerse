@@ -49,6 +49,7 @@ impl Editor {
         let from = std::mem::replace(&mut self.now.cursor, to);
         self.before_change = None;
         self.typing_word = false;
+        self.after_marks = false;
         self.anchor = if select {
             Some(self.anchor.take().unwrap_or(from))
         } else {
@@ -67,10 +68,14 @@ impl Editor {
             return None;
         }
         let is_script = |at| matches!(self.now.doc.node_at(&path, at), Some(Node::Script { .. }));
-        while range.start > 0 && is_script(range.start) {
+        let is_joined = |at: usize| {
+            let cells = &self.now.doc.cells;
+            at > 0 && (!path.is_empty() || cells[at - 1].math == cells[at].math)
+        };
+        while is_script(range.start) && is_joined(range.start) {
             range.start -= 1;
         }
-        while is_script(range.end) {
+        while is_script(range.end) && is_joined(range.end) {
             range.end += 1;
         }
         Some((path, range))

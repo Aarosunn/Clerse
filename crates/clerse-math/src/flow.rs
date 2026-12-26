@@ -129,7 +129,10 @@ impl Strip {
             if doc.cells[at].text_char().is_none() {
                 let run = doc.run_of(at);
                 let style = Style::new(look.math_size, sizes.is_large(doc, &line, &run));
-                for (i, piece) in pieces(doc, &run, setter, style).into_iter().enumerate() {
+                for (i, mut piece) in pieces(doc, &run, setter, style).into_iter().enumerate() {
+                    if piece.w > look.width && look.width > 0. {
+                        piece.shrink(look.width / piece.w);
+                    }
                     let x = self.w;
                     self.w += piece.w + piece.after;
                     self.items.push(Item {
@@ -186,11 +189,14 @@ impl Strip {
         let text_top = top + look.growth(up, above);
         let base = text_top + above;
         let line = page.lines.len();
+        let from = page.spots.len();
         page.lines.push(Line {
             top,
             text_top,
             base,
             bottom: text_top + look.line + look.growth(down, below),
+            spots: (from, from),
+            cells: (0, 0),
         });
         let spot = |at: usize, x: f32| Spot {
             cursor: Cursor::top(at),
@@ -229,6 +235,7 @@ impl Strip {
         if let Some(words) = words {
             place(&self.runs, words, doc, row_x, line, &spot, page);
         }
+        page.end_line(from);
     }
 }
 
@@ -291,11 +298,11 @@ fn place(
 fn rows(items: &[Item], width: f32) -> Vec<Range<usize>> {
     let (mut out, mut from, mut candidate) = (vec![], 0, None);
     for (at, item) in items.iter().enumerate() {
-        if item.may_break {
+        if item.may_break && at > from {
             candidate = Some(at);
         }
-        let is_over = item.x + item.w - items[from].x > width;
-        if is_over && at > from && !item.hangs {
+        let is_over = |from: usize| item.x + item.w - items[from].x > width;
+        while at > from && !item.hangs && is_over(from) {
             let to = candidate.take().unwrap_or(at);
             out.push(from..to);
             from = to;

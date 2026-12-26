@@ -47,7 +47,7 @@ const WORDS: [&str; 28] = [
     "\n",
     "か\u{3099}",
 ];
-pub(crate) const TEXTS: [&str; 14] = [
+pub(crate) const TEXTS: [&str; 17] = [
     "",
     "so \\(y = 2x^2 + \\pi\\) is",
     "\\(\\frac{1}{2}\\)",
@@ -61,6 +61,9 @@ pub(crate) const TEXTS: [&str; 14] = [
     "```\nprint(\"```\") \\(\\dfrac{1}{2}\\)\n```\n\\(x^2\\)",
     "- one\n  - \\(x^2\\) two\n    ```\n    \\(y\\)\n    ```\n> \\((a]c)\\)",
     "か\u{3099}か\u{3099} \\(Я_1 + か\\) (А-10)",
+    "so \\({}^{14}C +\nx~y\\) `a` \\({a \\over b} + {x+y}^2\\)",
+    "\\({x + {a+b}^2}_1^{{c+d}^e}\\) \\({} \\) ``a`b`` \\(\\foo b\\)",
+    "\\(a\\) \\(\\dfrac{1}{2}\\)\\(\\pi\\) `\\(x\\)",
     "\\(\\left(a]c\\right)\\) and \\(\\sqrt{\\left(\\frac{a+b}{c}\\right)} + (x+y)\\)",
 ];
 

@@ -1,3 +1,4 @@
+use crate::doc::can_be_marked;
 use crate::latex::{parse_latex, raw_command};
 use crate::node::{DEEPEST, Fence, Node, Row, pair, segment, typed_sym, without_group};
 
@@ -74,6 +75,7 @@ fn piece(node: &Node) -> String {
             let close = fence.close.map_or_else(String::new, String::from);
             format!("{}{}{close}", fence.open, to_typed(&fence.body))
         }
+        Node::Group(body) => format!("({})", to_typed(body)),
         Node::Raw(code) => code.clone(),
     }
 }
@@ -191,7 +193,8 @@ impl Parser<'_> {
                         .collect();
                     let len = raw_command(&code);
                     let command: String = code[..len].iter().collect();
-                    let known = parse_latex(&command).filter(|row| row.len() == 1);
+                    let known = parse_latex(&command)
+                        .filter(|row| row.len() == 1 && can_be_marked(&command));
                     self.at += if known.is_some() { len } else { 1 };
                     let node = known.and_then(|mut row| row.pop());
                     out.push(from, node.unwrap_or(Node::Char('\\')));
@@ -299,6 +302,7 @@ fn apart(node: Node) -> Row {
             let close = fence.close.map(Node::Char).into_iter().collect();
             [vec![Node::Char(fence.open)], fence.body, close].concat()
         }
+        Node::Group(body) => [signs("("), body, signs(")")].concat(),
         Node::Script { sub, sup } => {
             let slot = |sign: &str, row: Option<Row>| {
                 row.map_or(vec![], |row| [signs(sign), row].concat())

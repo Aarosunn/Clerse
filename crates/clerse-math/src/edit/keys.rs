@@ -24,7 +24,13 @@ impl Editor {
             self.settle();
         }
         self.anchor = None;
-        self.key(c);
+        let is_outside =
+            std::mem::take(&mut self.after_marks) && matches!(c, '/' | '^' | '_' | '(');
+        if is_outside {
+            self.insert_text(c, Hold::Chosen);
+        } else {
+            self.key(c);
+        }
         self.settle();
         let maths = |s: &State| s.doc.cells.iter().filter(|c| c.math.is_some()).count();
         let is_word = c.is_alphanumeric()
@@ -44,11 +50,14 @@ impl Editor {
     }
 
     pub(super) fn key(&mut self, c: char) {
+        if matches!(c, ' ' | ')' | ']' | '\n') {
+            self.words_to_text(c);
+        }
         if c == '\n' || c == '\r' {
             while let Some(outside) = self.now.cursor.after() {
                 self.now.cursor = outside;
             }
-            self.insert_text('\n');
+            self.insert_text('\n', Hold::Free);
         } else if self.now.cursor.path.is_empty() {
             self.key_in_text(c);
         } else {
@@ -56,25 +65,20 @@ impl Editor {
         }
     }
 
-    fn insert_text(&mut self, c: char) {
+    pub(super) fn insert_text(&mut self, c: char, hold: Hold) {
         let at = self.now.cursor.at;
-        self.now.doc.cells.insert(at, Cell::text(c, Hold::Free));
+        self.now.doc.cells.insert(at, Cell::text(c, hold));
         self.now.cursor.at += 1;
     }
 
     pub(super) fn is_code(&self, at: usize) -> bool {
-        let line = self.now.doc.line_of(at);
-        let ticks = self.now.doc.cells[line.start..at]
-            .iter()
-            .filter(|c| c.text_char() == Some('`'))
-            .count();
-        ticks % 2 == 1 || self.now.doc.is_code_at(at)
+        self.now.doc.is_code_at(at)
     }
 
     fn key_in_text(&mut self, c: char) {
         let at = self.now.cursor.at;
         if self.is_code(at) {
-            self.insert_text(c);
+            self.insert_text(c, Hold::Free);
             return;
         }
         if matches!(c, '^' | '/') {
@@ -91,7 +95,7 @@ impl Editor {
                     e.script('^');
                     e.regrow_new();
                 }),
-                None => self.insert_text(c),
+                None => self.insert_text(c, Hold::Free),
             },
             '/' if after_operand => self.fraction(),
             '(' | '[' if self.goes_on(c) => self.start(c, |e| e.open(c)),
@@ -111,7 +115,7 @@ impl Editor {
     fn plain_key(&mut self, c: char) {
         let before = self.now.clone();
         let at = self.now.cursor.at;
-        self.insert_text(c);
+        self.insert_text(c, Hold::Free);
         let is_index = c.is_alphanumeric()
             && at > 0
             && self.now.doc.cells[at - 1].text_char() == Some('_')

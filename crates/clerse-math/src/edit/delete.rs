@@ -25,20 +25,29 @@ impl Editor {
     }
 
     pub fn delete(&mut self) {
-        let before = self.now.cursor.clone();
         self.edit(|e| {
             if e.delete_selection() {
                 e.settle();
                 return;
             }
-            let Cursor { path, at } = e.now.cursor.clone();
-            let next = e.now.doc.node_at(&path, at);
+            let before = e.now.cursor.clone();
+            let mut here = before.clone();
+            while here.at == e.now.doc.len_of(&here.path)
+                && let Some(outside) = here.after()
+            {
+                here = outside;
+            }
+            let is_outside = here != before;
+            let next = e.now.doc.node_at(&here.path, here.at);
             if matches!(next, Some(Node::Frac(..))) {
-                e.take_apart(&path, at);
+                e.take_apart(&here.path, here.at);
                 e.now.cursor = before;
-            } else if let Some(next) = step(&e.now.doc, &e.now.cursor, 1) {
+            } else if let Some(next) = step(&e.now.doc, &here, 1) {
                 e.now.cursor = next;
                 e.delete_back();
+                if is_outside {
+                    e.now.cursor = before;
+                }
             }
             e.settle();
             if e.now.cursor.path.is_empty() && !e.is_code(e.now.cursor.at) {
@@ -97,7 +106,7 @@ impl Editor {
                 }
                 self.now.cursor = self.now.cursor.enter(last, Slot::Fence, len);
             }
-            Node::Script { .. } | Node::Root(_) | Node::Fence(_) => {
+            Node::Script { .. } | Node::Root(_) | Node::Fence(_) | Node::Group(_) => {
                 let Some(&slot) = node.slots().last() else {
                     self.replace(&path, last..at, vec![]);
                     self.now.cursor.at = last;
@@ -115,7 +124,9 @@ impl Editor {
         let Some(node) = self.now.doc.node_at(&path, step.node).cloned() else {
             return;
         };
-        let body = node.slot(step.slot).cloned().unwrap_or_default();
+        let Some(body) = node.slot(step.slot).cloned() else {
+            return;
+        };
         let at = step.node;
         self.now.cursor = Cursor {
             path: path.clone(),

@@ -10,6 +10,7 @@ pub enum Node {
     Frac(Row, Row),
     Root(Row),
     Fence(Fence),
+    Group(Row),
     Raw(String),
 }
 
@@ -157,11 +158,12 @@ pub enum Slot {
     Den,
     Root,
     Fence,
+    Group,
 }
 
 impl Slot {
     pub fn is_term(self) -> bool {
-        !matches!(self, Slot::Root | Slot::Fence)
+        !matches!(self, Slot::Root | Slot::Fence | Slot::Group)
     }
     pub fn is_script(self) -> bool {
         matches!(self, Slot::Sub | Slot::Sup)
@@ -181,6 +183,7 @@ impl Node {
             Node::Frac(..) => &[Slot::Num, Slot::Den],
             Node::Root(_) => &[Slot::Root],
             Node::Fence(_) => &[Slot::Fence],
+            Node::Group(_) => &[Slot::Group],
         }
     }
 
@@ -192,6 +195,7 @@ impl Node {
             (Node::Frac(_, den), Slot::Den) => Some(den),
             (Node::Root(body), Slot::Root) => Some(body),
             (Node::Fence(fence), Slot::Fence) => Some(&fence.body),
+            (Node::Group(body), Slot::Group) => Some(body),
             _ => None,
         }
     }
@@ -204,6 +208,7 @@ impl Node {
             (Node::Frac(_, den), Slot::Den) => Some(den),
             (Node::Root(body), Slot::Root) => Some(body),
             (Node::Fence(fence), Slot::Fence) => Some(&mut fence.body),
+            (Node::Group(body), Slot::Group) => Some(body),
             _ => None,
         }
     }
@@ -244,7 +249,7 @@ impl Node {
         match self {
             Node::Frac(..) => true,
             Node::Sym(sym) => matches!(sym.typed, "sum" | "int"),
-            Node::Root(body) => body.iter().any(Node::is_tall),
+            Node::Root(body) | Node::Group(body) => body.iter().any(Node::is_tall),
             Node::Fence(fence) => fence.body.iter().any(Node::is_tall),
             _ => false,
         }

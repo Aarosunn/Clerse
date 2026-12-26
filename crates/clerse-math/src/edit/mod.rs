@@ -35,6 +35,7 @@ pub struct Editor {
     before_change: Option<State>,
     marked: Option<(State, String)>,
     typing_word: bool,
+    after_marks: bool,
 }
 
 impl Editor {
@@ -69,17 +70,11 @@ impl Editor {
         self.now.doc.text()
     }
 
-    pub fn replace_all(&mut self, text: &str) {
-        self.edit(|e| {
-            let loaded = Self::load(text);
-            e.now = loaded.now;
-        });
-    }
-
     fn edit(&mut self, change: impl FnOnce(&mut Self)) {
         self.unmark();
         let before = self.now.clone();
         self.typing_word = false;
+        self.after_marks = false;
         self.before_change = None;
         change(self);
         self.anchor = None;
@@ -127,6 +122,7 @@ impl Editor {
         self.anchor = None;
         self.before_change = None;
         self.typing_word = false;
+        self.after_marks = false;
     }
 
     pub fn mark(&mut self, text: &str) {

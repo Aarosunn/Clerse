@@ -1,47 +1,13 @@
+mod look;
+
 use clerse_math::cursor::Cursor;
 use clerse_math::edit::{Editor, Go};
 use clerse_math::flow::{Look, Sizes, set};
 use clerse_math::font::MathFont;
-use clerse_math::math::{Ink, Placed, Ruler};
+use clerse_math::math::{Ink, Placed};
 use clerse_math::node::Slot;
 use clerse_math::page::Page;
-
-struct Even;
-
-impl Ruler for Even {
-    fn text(&self, text: &str) -> Vec<f32> {
-        (0..=text.chars().count()).map(|n| n as f32 * 8.).collect()
-    }
-    fn breaks(&self, before: char, _: char) -> bool {
-        before == ' '
-    }
-    fn code(&self, text: &str, size: f32) -> f32 {
-        text.chars().count() as f32 * size * 0.6
-    }
-    fn other(&self, _: char, size: f32) -> f32 {
-        size
-    }
-}
-
-const LOOK: Look = Look {
-    width: 700.,
-    line: 22.,
-    text_up: 14.,
-    text_down: 4.,
-    text_size: 15.,
-    math_size: 16.,
-    least_size: 9.,
-};
-
-fn page(editor: &Editor, look: &Look) -> Page {
-    set(
-        editor.doc(),
-        &MathFont::new().unwrap(),
-        &Even,
-        look,
-        &Sizes::default(),
-    )
-}
+use look::{Even, LOOK, page};
 
 fn glyphs(page: &Page) -> Vec<(char, f32, f32, f32)> {
     let glyph = |(_, p): &(usize, Placed)| match p.ink {
@@ -166,15 +132,14 @@ fn every_stop_has_a_place_and_a_click_there_finds_it() {
     let editor = Editor::load(text);
     let page = page(&editor, &LOOK);
     let stops = editor.stops();
-    let mut missed = 0;
     for stop in &stops {
         let (_, spot) = page.spot(stop).unwrap();
         let found = page.hit(&stops, spot.x, spot.y - spot.size * 0.25).unwrap();
-        let (_, there) = page.spot(&found).unwrap();
+        let there = page.spot_at(&found).unwrap();
         assert!((there.x - spot.x).abs() < 0.1, "{stop:?} {found:?}");
-        missed += usize::from(found != *stop);
+        let is_same_place = there.y == spot.y && there.size == spot.size;
+        assert!(found.cursor == *stop || is_same_place, "{stop:?} {found:?}");
     }
-    assert!(missed <= stops.len() / 5, "{missed} of {}", stops.len());
 }
 
 #[test]
@@ -186,8 +151,10 @@ fn up_and_down_move_between_the_parts_of_a_fraction() {
     let num = Cursor::top(5).enter(5, Slot::Num, 1);
     let den = Cursor::top(5).enter(5, Slot::Den, 1);
     let go = |from: &Cursor, by| {
-        page.above_or_below(editor.doc(), &stops, from, by, 0.)
+        let from = page.stand(from, None).unwrap();
+        page.above_or_below(editor.doc(), &stops, &from, by, 0.)
             .unwrap()
+            .cursor
     };
     assert_eq!(go(&num, 1), den);
     assert_eq!(go(&den, -1), num);
