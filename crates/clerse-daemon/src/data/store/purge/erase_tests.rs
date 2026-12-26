@@ -1153,6 +1153,34 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
 }
 
 #[test]
+fn an_erase_finds_a_figure_whose_own_reply_was_purged_before() {
+    let c = hidden_chat();
+    let s = c.store();
+    let node = |role| {
+        let made = s.insert_node(c.project, None, role, NodeStatus::Done, Default::default());
+        made.unwrap().id
+    };
+    let [gone, other, _last] = [Role::Assistant, Role::User, Role::User].map(node);
+    let figure = |linked| {
+        let item = json!({"kind": "figure", "title": "f", "text": "new", "versions": ["old"],
+            "node_id": gone});
+        let made = s.insert_view(c.project, None, linked, ViewState::Open, from_json(item));
+        made.unwrap().id
+    };
+    let [here, there] = [figure(Some(c.last_reply)), figure(Some(other))];
+    s.db()
+        .execute("UPDATE nodes SET deleted_at = 1 WHERE id = ?1", [gone])
+        .unwrap();
+    s.purge_deleted(2).unwrap();
+    assert!(s.get_node(gone).unwrap().is_none());
+    assert!(s.erase_chat(c.head).unwrap());
+    let versions = |id| s.get_view(id).unwrap().unwrap().item.versions;
+    assert_eq!(versions(here), Vec::<String>::new());
+    assert_eq!(versions(there), ["old"], "it stands in another chat");
+    assert_eq!(s.view_changes().get(&here), Some(&1));
+}
+
+#[test]
 fn an_erase_says_when_the_log_could_not_be_emptied() {
     let c = hidden_chat();
     let reader = rusqlite::Connection::open(&c.db as &Path).unwrap();
