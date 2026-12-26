@@ -212,7 +212,8 @@ pub(super) fn plan(
         (None, _) => None,
     };
 
-    let linked = if place.resend {
+    let own_views = || asked.attachments.iter().filter_map(|a| a.view);
+    let mut linked = if place.resend {
         vec![]
     } else {
         let path = app.store.path(target.id).map_err(internal)?;
@@ -220,6 +221,7 @@ pub(super) fn plan(
         let known = if resume.is_some() { epoch_chain } else { &[] };
         crate::features::views::linked_context(app, project.id, &windows, known)?
     };
+    linked.retain(|(v, _)| own_views().all(|own| own != *v));
     if !linked.is_empty() {
         let own = asked.attachments.iter().map(|a| &a.input);
         check_attachments(own.chain(linked.iter().map(|(_, a)| a))).map_err(|e| {
@@ -245,7 +247,8 @@ pub(super) fn plan(
     } else {
         let own = target.content.attachments.iter().filter(|_| place.resend);
         let own = own.filter_map(|a| a.view_id);
-        let along = linked.iter().map(|(v, _)| *v).chain(own).collect();
+        let along = linked.iter().map(|(v, _)| *v).chain(own).chain(own_views());
+        let along = along.collect();
         history.along(along).afresh(&prompt)?
     };
 

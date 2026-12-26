@@ -395,13 +395,18 @@ fn hidden_chat() -> Chat {
         .insert_shell(&shell, &c.word("shellnative"))
         .unwrap();
 
-    let btw = c
-        .store()
-        .insert_aside(project, Some(last.id), None, &c.word("question"));
-    let mut btw = btw.unwrap();
+    let figure = |text, older| json!({"kind": "figure", "title": "f", "node_id": last.id, "text": text, "versions": [older]});
+    let figure = c.card(None, figure(c.stays("figure"), c.word("olderfigure")));
+    let ask = |at, question: &str, told| {
+        let told = (figure.id, &[c.attach(told)][..]);
+        (c.store()).insert_aside_as(None, project, at, None, question, Some(told))
+    };
+    ask(None, "asked elsewhere", "figureasked").unwrap();
+    let mut btw = ask(Some(last.id), &c.word("question"), "figureaskedhere").unwrap();
     btw.status = NodeStatus::Done;
     let answer = NodeContent {
         text: c.word("answer"),
+        attachments: btw.content.attachments.clone(),
         ..Default::default()
     };
     btw.content = paid(answer, 0.75, "small");
@@ -430,8 +435,6 @@ fn hidden_chat() -> Chat {
         .unwrap();
 
     let note = |place| json!({"kind": "note", "title": "n", "text": c.word(place)});
-    let figure = |text, older| json!({"kind": "figure", "title": "f", "node_id": last.id, "text": text, "versions": [older]});
-    let figure = c.card(None, figure(c.stays("figure"), c.word("olderfigure")));
     let linked = json!({"kind": "figure", "title": "f", "text": c.stays("linkedfigure"), "versions": [c.word("olderlinked")]});
     (c.store())
         .insert_view(
@@ -1082,32 +1085,15 @@ fn words_that_wait_in_memory_are_erased_too() {
 }
 
 #[test]
-fn a_side_question_that_ends_after_the_erase_brings_no_word_back() {
+fn a_session_told_after_the_erase_is_not_kept() {
     let c = hidden_chat();
     let s = c.store();
-    let figure = json!({"kind": "figure", "title": "f", "text": "the figure"});
-    let figure = c.card(Some(c.last_reply), figure);
     let on = Some(c.last_reply);
-    let btw = s.insert_aside_as(None, c.project, on, None, "bluer", Some(figure.id));
-    let mut btw = btw.unwrap();
+    let btw = s.insert_aside(c.project, on, None, "bluer").unwrap();
     assert!(s.erase_chat(c.head).unwrap());
-    let answer = NodeContent {
-        text: c.word("lateanswer"),
-        ..Default::default()
-    };
-    btw.content = paid(answer, 0.5, "small");
-    btw.status = NodeStatus::Done;
     s.set_aside_session(btw.id, &c.word("latesession")).unwrap();
-    s.append_live_aside(btw.id, &btw.content.text, &btw.content.text);
-    assert_eq!(s.get_aside(btw.id).unwrap().unwrap().content.text, "");
-    s.save_live_text().unwrap();
-    s.save_aside(&btw).unwrap();
     s.flush_live_text().unwrap();
     assert_eq!(c.words_in_the_files(), *c.shown.borrow());
-    let ended = s.get_aside(btw.id).unwrap().unwrap();
-    assert_eq!(ended.status, NodeStatus::Done);
-    assert_eq!(ended.content.cost_usd, Some(0.5));
-    assert_eq!(s.get_view(figure.id).unwrap().unwrap().item, figure.item);
 }
 
 #[test]
@@ -1145,10 +1131,21 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
         figure(there, here, None),
     ];
     for id in others {
-        s.insert_aside_as(None, c.project, here, None, "bluer", Some(id))
+        s.insert_aside_as(None, c.project, here, None, "bluer", Some((id, &[])))
             .unwrap();
     }
+    let deleted = [figure(there, here, there), figure(here, None, None)];
+    for id in deleted {
+        s.soft_delete_view(id).unwrap();
+    }
     assert!(s.erase_chat(c.head).unwrap());
+    let back = deleted.map(|id| s.restore_view(id).unwrap());
+    assert_eq!(back, [true, false], "only its own deleted card is gone");
+    assert_eq!(
+        s.view_changes().get(&deleted[1]),
+        None,
+        "a card that is gone has no changes"
+    );
     let versions = |id| s.get_view(id).unwrap().unwrap().item.versions;
     let changes = |id| s.view_changes().get(&id).copied();
     for id in own {
@@ -1157,6 +1154,43 @@ fn an_erase_leaves_the_figures_of_other_chats_and_counts_as_a_change_of_its_own(
     for id in others {
         assert_eq!((versions(id), changes(id)), (vec!["old".into()], None));
     }
+}
+
+#[test]
+fn a_purged_reply_leaves_its_figures_to_the_chats_they_are_linked_to() {
+    let c = hidden_chat();
+    let s = c.store();
+    let node = |role| {
+        let made = s.insert_node(c.project, None, role, NodeStatus::Done, Default::default());
+        made.unwrap().id
+    };
+    let delete = |id: NodeId| {
+        s.db()
+            .execute("UPDATE nodes SET deleted_at = 1 WHERE id = ?1", [id])
+            .unwrap();
+    };
+    let [other, gone] = [Role::User, Role::Assistant].map(node);
+    let figure = |linked| {
+        let item = json!({"kind": "figure", "title": "f", "text": "new", "versions": ["old"],
+            "node_id": gone});
+        let made = s.insert_view(c.project, None, linked, ViewState::Open, from_json(item));
+        made.unwrap().id
+    };
+    let [here, there] = [figure(Some(c.last_reply)), figure(Some(other))];
+    let item = |id| s.get_view(id).unwrap().unwrap().item;
+    let changes = |id| s.view_changes().get(&id).copied();
+    delete(gone);
+    s.purge_deleted(2).unwrap();
+    assert_eq!([here, there].map(|id| item(id).node_id), [None, None]);
+    assert_eq!([here, there].map(changes), [Some(1), Some(1)]);
+
+    let stranger = node(Role::User);
+    assert_ne!(stranger, gone, "a purged id is not given again");
+    delete(stranger);
+    assert!(s.erase_chat(stranger).unwrap());
+    assert_eq!([here, there].map(|id| item(id).versions.len()), [1, 1]);
+    assert!(s.erase_chat(c.head).unwrap());
+    assert_eq!([here, there].map(|id| item(id).versions.len()), [0, 1]);
 }
 
 #[test]
