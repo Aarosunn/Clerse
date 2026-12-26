@@ -639,7 +639,6 @@ mod tests {
         calls.begin(7, &setup());
         let input = json!({"name": "n", "task": "count"});
         let user = async {
-            tokio::time::sleep(Duration::from_secs(1)).await;
             let off = app
                 .store
                 .set_setting("global", "agents_may_start", &json!(false));

@@ -163,7 +163,7 @@ async fn only_who_shows_the_key_may_stay() {
     open.ask("daemon.version", json!({"key": KEY})).await;
     let mut asked = Client::new(&app);
     for _ in 0..3 {
-        tokio::time::sleep(KEY_WAIT * 9 / 10).await;
+        tokio::time::advance(KEY_WAIT * 9 / 10).await;
         let version = asked.ask("daemon.version", json!({})).await;
         assert_eq!(version["result"]["locked"], true, "each time it has asked");
     }
@@ -173,7 +173,7 @@ async fn only_who_shows_the_key_may_stay() {
     for c in [&mut asked, &mut silent, &mut slow] {
         assert_eq!(c.0.read(&mut [0; 8]).await.unwrap(), 0, "closed");
     }
-    tokio::time::sleep(KEY_WAIT * 10).await;
+    tokio::time::advance(KEY_WAIT * 10).await;
     let list = open.ask("project.list", json!({})).await;
     assert_eq!(list, json!({"id": 7, "result": []}));
 }
