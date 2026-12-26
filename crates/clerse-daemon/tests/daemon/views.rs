@@ -115,23 +115,14 @@ async fn view_events_are_logged_without_their_image_bytes() {
         unreachable!()
     };
     assert_eq!(view.item.data.as_deref(), Some(PNG_B64));
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let (rows, with_bytes): (i64, i64) = db
-        .query_row(
-            "SELECT COUNT(*), COUNT(*) FILTER (WHERE instr(payload_json, ?1) > 0)
-             FROM events WHERE kind = 'view_updated'",
-            [PNG_B64],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((rows, with_bytes), (4, 0));
-    let stray: i64 = db
-        .query_row(
-            "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"item\":null') > 0",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
+    let db = env.db();
+    let logged = db.events("view_updated");
+    assert_eq!(logged.len(), 4);
+    assert!(!json!(logged).to_string().contains(PNG_B64), "{logged:?}");
+    let stray: i64 = db.value(
+        "SELECT COUNT(*) FROM events WHERE instr(payload_json, '\"item\":null') > 0",
+        [],
+    );
     assert_eq!(stray, 0);
 }
 

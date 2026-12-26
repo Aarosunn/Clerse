@@ -102,7 +102,7 @@ impl Env {
         let agy = self.agy_bin.clone();
         let config = Config {
             socket: d.join("run/clerse.sock"),
-            db_path: d.join("data/clerse.db"),
+            db_path: self.db_path(),
             claude_bin: d.join("claude.sh"),
             codex_bin: self.codex_bin.clone(),
             find_agy: Arc::new(move || agy.clone().filter(|bin| bin.is_file())),
@@ -143,12 +143,83 @@ impl Env {
         ready
     }
 
+    fn db_path(&self) -> PathBuf {
+        self.dir.path().join("data/clerse.db")
+    }
+
+    pub(crate) fn db(&self) -> Db {
+        Db::open(&self.db_path())
+    }
+
     pub(crate) fn proj(&self) -> PathBuf {
         self.dir.path().join("proj")
     }
 
     pub(crate) fn log(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("fake.log")).unwrap_or_default()
+    }
+}
+
+pub(crate) struct Db(rusqlite::Connection);
+
+impl Db {
+    pub(crate) fn open(path: &Path) -> Db {
+        Db(rusqlite::Connection::open(path).unwrap())
+    }
+
+    pub(crate) fn run(&self, statements: &str) {
+        self.0.execute_batch(statements).unwrap();
+    }
+
+    pub(crate) fn change(&self, sql: &str, params: impl rusqlite::Params) -> usize {
+        self.0.execute(sql, params).unwrap()
+    }
+
+    pub(crate) fn insert(&self, sql: &str, params: impl rusqlite::Params) -> i64 {
+        assert_eq!(self.change(sql, params), 1, "{sql}");
+        self.0.last_insert_rowid()
+    }
+
+    pub(crate) fn value<T: rusqlite::types::FromSql>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> T {
+        self.0.query_row(sql, params, |r| r.get(0)).unwrap()
+    }
+
+    pub(crate) fn rows<T>(&self, sql: &str, params: impl rusqlite::Params) -> Vec<T>
+    where
+        T: for<'r> TryFrom<&'r rusqlite::Row<'r>, Error = rusqlite::Error>,
+    {
+        let mut stmt = self.0.prepare(sql).unwrap();
+        let rows = stmt.query_map(params, |r| T::try_from(r)).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
+
+    pub(crate) fn events(&self, kind: &str) -> Vec<Value> {
+        let sql = "SELECT payload_json FROM events WHERE kind = ?1 ORDER BY id";
+        let rows = self.rows::<(String,)>(sql, [kind]).into_iter();
+        rows.map(|(payload,)| serde_json::from_str(&payload).unwrap())
+            .collect()
+    }
+
+    pub(crate) fn refuse(&self, write: &str) {
+        self.run(&format!(
+            "CREATE TRIGGER refused BEFORE {write} BEGIN SELECT RAISE(ABORT, 'no room'); END"
+        ));
+    }
+
+    pub(crate) fn stop_refusing(&self) {
+        self.run("DROP TRIGGER refused");
+    }
+
+    pub(crate) fn allow_rule(&self, project: i64, driver: &str, tool: &str, kind: &str) {
+        self.insert(
+            "INSERT INTO allow_rules (project_id, driver, tool, created_at, kind)
+             VALUES (?1, ?2, ?3, 1, ?4)",
+            (project, driver, tool, kind),
+        );
     }
 }
 
@@ -495,16 +566,11 @@ impl Client {
 }
 
 pub(crate) fn decided_in_log(env: &Env) -> Vec<(String, String)> {
-    let db = rusqlite::Connection::open(env.dir.path().join("data/clerse.db")).unwrap();
-    let mut stmt = db
-        .prepare(
-            "SELECT payload_json FROM events WHERE kind = 'permission_resolved' ORDER BY id DESC",
-        )
-        .unwrap();
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0)).unwrap();
+    let events = env.db().events("permission_resolved").into_iter();
     let mut seen = std::collections::HashSet::new();
-    let rows = rows.map(|r| serde_json::from_str::<Value>(&r.unwrap()).unwrap());
-    let last = rows.filter(|v| seen.insert(v["request_id"].to_string()));
+    let last = events
+        .rev()
+        .filter(|v| seen.insert(v["request_id"].to_string()));
     let last = last.map(|v| {
         (
             v["request_id"].as_str().unwrap().to_owned(),
