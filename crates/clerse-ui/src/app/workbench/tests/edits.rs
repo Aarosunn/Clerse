@@ -148,6 +148,20 @@ fn an_edit_over_the_limit_says_that_the_rest_was_not_kept(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_change_of_which_no_place_was_kept_has_no_arrows(cx: &mut TestAppContext) {
+    let size = json!({"added": 1, "removed": 0, "places": 1});
+    let cut = json!({"kind": "first_part", "size": size, "kept": false});
+    let file = json!({"path": "/w/a.rs", "hunks": [], "cut": cut});
+    let (wb, cx) = open(edit("a", &file, false), cx);
+    let said = "\u{22ef} 1 more changed line was not kept";
+    assert_eq!(drawn(&wb, cx), (0, vec![said.to_string()]));
+    for arrow in ["diff-prev", "diff-next"] {
+        assert!(cx.debug_bounds(arrow).is_none(), "{arrow}");
+    }
+    assert!(cx.debug_bounds("diff-hunks").is_some());
+}
+
+#[gpui::test]
 fn every_big_edit_of_one_diff_is_asked_for(cx: &mut TestAppContext) {
     let (wb, cx) = open(cut(true), cx);
     asked(&wb, cx);
