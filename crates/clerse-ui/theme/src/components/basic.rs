@@ -256,6 +256,7 @@ impl RenderOnce for ContextMeter {
         let share = self.share.map(|s| s.clamp(0., 1.));
         let to = share.unwrap_or(0.);
         let now = motion::glide("context-meter", to, motion::CONTEXT_METER, window, cx);
+        let filled = share.map(|_| (now * METER_W).max(METER_BAR));
         let base = self.inherited.map(|s| s.clamp(0., 1.));
         let limit = self.limit;
         let (number, hovered) = (self.number_ink(false), self.number_ink(true));
@@ -272,13 +273,13 @@ impl RenderOnce for ContextMeter {
                 let mut bar = |x: f32, w: f32, c: u32| stripe(x, w, 0., c);
                 let whole = |v: f32| (v * dot).round() / dot;
                 let wide = whole(METER_BAR).max(1. / dot);
-                let under_the_fill = (now * METER_W / METER_STEP) as usize;
+                let under_the_fill = (filled.unwrap_or(0.) / METER_STEP) as usize;
                 for i in under_the_fill..(METER_W / METER_STEP).ceil() as usize {
                     let x = whole(i as f32 * METER_STEP);
                     bar(x, wide.min(METER_W - x), METER_TRACK);
                 }
-                if share.is_some() {
-                    bar(0., (now * METER_W).max(METER_BAR), TEXT);
+                if let Some(filled) = filled {
+                    bar(0., filled, TEXT);
                 }
                 if let Some(base) = base {
                     bar(0., (base * METER_W).max(METER_BASE_MIN), METER_BASE);
