@@ -3,9 +3,7 @@ use super::unsent::{app, chat};
 use super::*;
 use clerse_protocol::NodeStatus;
 use clerse_theme::components::PickAt;
-
-const VIOLET: u32 = 0x5552E2;
-const GREEN: u32 = 0x63BE8A;
+use clerse_theme::tokens::{MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE};
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
     let mark = ["tail-mark", "idle-mark"].map(|m| cx.debug_bounds(m));
@@ -37,14 +35,32 @@ fn answered_by(account: i64) -> Vec<clerse_protocol::Node> {
     nodes
 }
 
+fn draw_orders(paths: &[String]) -> usize {
+    let order = |l: &String| {
+        l.split(" path ")
+            .nth(1)?
+            .split(' ')
+            .next()?
+            .parse::<u32>()
+            .ok()
+    };
+    let orders: HashSet<_> = paths.iter().map(|l| order(l).unwrap()).collect();
+    orders.len()
+}
+
 #[gpui::test]
 fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
-    for (account, paths, violet, green) in [(1, 2, 0, 0), (4, 6, 2, 0), (3, 6, 0, 2)] {
+    for (account, paths, orders, violet, blue) in
+        [(1, 2, 2, 0, 0), (4, 31, 1, 1, 0), (3, 31, 1, 0, 1)]
+    {
         let (_, cx) = app(cx, answered_by(account));
         let drawn = paths_of_mark(cx);
-        assert_eq!(drawn.len(), paths, "account {account}: {drawn:#?}");
-        let colours = (with(&drawn, VIOLET), with(&drawn, GREEN));
-        assert_eq!(colours, (violet, green), "account {account}: {drawn:#?}");
+        let cost = (drawn.len(), draw_orders(&drawn));
+        assert_eq!(cost, (paths, orders), "account {account}: {drawn:#?}");
+        let plain = drawn.iter().filter(|l| l.contains("Solid(")).count();
+        assert_eq!(plain, paths, "a gradient moves with the part in sight");
+        let eyes = [MARK_CODEX_EYE, MARK_ANTIGRAVITY_EYE].map(|eye| with(&drawn, eye));
+        assert_eq!(eyes, [violet, blue], "account {account}: {drawn:#?}");
     }
 }
 
@@ -66,16 +82,16 @@ fn a_chat_that_goes_on_with_another_cli_changes_its_mark(cx: &mut TestAppContext
     });
     draw(cx);
     draw(cx);
-    assert_eq!(with(&paths_of_mark(cx), VIOLET), 2);
+    assert_eq!(with(&paths_of_mark(cx), MARK_CODEX_EYE), 1);
 }
 
 #[gpui::test]
 fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, vec![]);
     assert_eq!(paths_of_mark(cx).len(), 2);
-    for (account, colour) in [(2, GREEN), (3, VIOLET)] {
+    for (account, colour) in [(2, MARK_ANTIGRAVITY_EYE), (3, MARK_CODEX_EYE)] {
         pick_model(&wb, cx, account, PickAt::Model(0));
         draw(cx);
-        assert_eq!(with(&paths_of_mark(cx), colour), 2);
+        assert_eq!(with(&paths_of_mark(cx), colour), 1);
     }
 }

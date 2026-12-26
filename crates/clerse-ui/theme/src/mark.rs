@@ -813,6 +813,19 @@ impl Mark {
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, cut: &mut Option<Triangles>, window: &mut Window) {
+        if self.body.is_sliced() {
+            window.paint_layer(bounds, |window| self.paint_pieces(bounds, cut, window));
+        } else {
+            self.paint_pieces(bounds, cut, window);
+        }
+    }
+
+    fn paint_pieces(
+        &self,
+        bounds: Bounds<Pixels>,
+        cut: &mut Option<Triangles>,
+        window: &mut Window,
+    ) {
         let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
         let c = bounds.center();
         let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
@@ -835,18 +848,17 @@ impl Mark {
                 }
             }
         };
-        let placed = |turn, lift| Placed {
-            centre: c,
-            half: k,
-            lift,
-            turn,
-        };
         match &self.pose {
             Some(p) => {
                 if p.body_alpha > 0.
                     && let Some(path) = body(&p.body, k, c, cut)
                 {
-                    let at = placed(p.turn, p.lift);
+                    let at = Placed {
+                        centre: c,
+                        half: k,
+                        lift: p.lift,
+                        turn: p.turn,
+                    };
                     self.body.paint(path, at, p.body_alpha, window);
                 }
                 for outline in std::iter::once(&p.pane).chain(&p.panes) {
@@ -866,7 +878,7 @@ impl Mark {
                     &[(Piece::Body, self.body), (Piece::Pane, eye)]
                 };
                 for &(piece, fill) in pieces {
-                    fill.paint_resting(|k, c| resting(piece, k, c), placed(0., 0.), window);
+                    fill.paint_resting(|k, c| resting(piece, k, c), c, k, window);
                 }
             }
         }
