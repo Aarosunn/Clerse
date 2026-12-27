@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use clerse_theme::tokens::*;
 
-use super::diagram::{Net, actor, outside};
+use super::diagram::{Net, actor, arrow, outside};
 use super::text::paragraph;
 use super::{Cx, PANEL, WIRE, marked, strings};
 use crate::lang::Value;
@@ -37,34 +37,40 @@ impl Message {
     }
 }
 
-fn messages(net: &mut Net, lines: &[Value]) -> Vec<Message> {
-    let mut out = Vec::new();
+fn read(cx: &Cx, lines: &[Value]) -> Option<(Net, Vec<Message>)> {
+    let mut net = Net {
+        labels_are_names: true,
+        ..Net::default()
+    };
     for line in strings(lines) {
-        let (who, note) = match outside(&line, |s| s.starts_with(':')) {
-            Some(i) => (&line[..i], line[i + 1..].trim()),
-            None => (line.as_str(), ""),
-        };
-        let (note, hot) = marked(note);
+        let after = arrow(&line).map_or(0, |a| a.1);
+        let colon = outside(&line[after..], |s| s.starts_with(':')).map(|i| after + i);
         let had = net.edges.len();
-        net.line(&who.replace("->>", "->"));
-        out.extend(net.edges[had..].iter().map(|e| Message {
+        net.line(&line[..colon.unwrap_or(line.len())]);
+        if let (Some(i), Some(e)) = (colon, net.edges[had..].last_mut()) {
+            e.2 = line[i + 1..].trim().into();
+        }
+        if !cx.room.spend(net.nodes.len()) {
+            return None;
+        }
+    }
+    let message = |e: &(usize, usize, String, bool, bool)| {
+        let (note, hot) = marked(&e.2);
+        Message {
             from: e.0,
             to: e.1,
-            note: if e.2.is_empty() { note } else { &e.2 }.into(),
+            note: note.into(),
             hot,
             ends: (e.3, e.4),
-        }));
-    }
-    out
+        }
+    };
+    let messages = net.edges.iter().map(message).collect();
+    (!net.nodes.is_empty()).then_some((net, messages))
 }
 
 pub(super) fn sequence(cx: &Cx, lines: &[Value]) -> Option<Node> {
     let m = cx.m;
-    let mut net = Net::default();
-    let messages = messages(&mut net, lines);
-    if net.nodes.is_empty() {
-        return None;
-    }
+    let (net, messages) = read(cx, lines)?;
     let heads: Vec<Node> = (net.nodes.iter().map(|n| actor(m, n, 150.))).collect();
     let head_h = heads.iter().map(|h| h.h).fold(0., f32::max);
     let mut gaps: Vec<f32> = (heads.windows(2))

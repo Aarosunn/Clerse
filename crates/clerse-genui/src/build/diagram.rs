@@ -18,6 +18,7 @@ pub(super) const HOT: u32 = FOCUS_PILL;
 pub(super) struct Net {
     pub(super) nodes: Vec<Named>,
     pub(super) edges: Vec<(usize, usize, String, bool, bool)>,
+    pub(super) labels_are_names: bool,
 }
 
 impl Net {
@@ -44,6 +45,10 @@ impl Net {
             .nodes
             .iter()
             .position(|n| n.0 == id)
+            .or_else(|| {
+                let known = self.labels_are_names && label.is_empty();
+                self.nodes.iter().position(|n| known && n.1 == id)
+            })
             .unwrap_or_else(|| {
                 self.nodes.push((id.into(), id.into(), false));
                 self.nodes.len() - 1
@@ -103,13 +108,15 @@ pub(super) fn outside(s: &str, hit: impl Fn(&str) -> bool) -> Option<usize> {
     None
 }
 
-fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
-    const FORMS: [(&str, bool, bool); 13] = [
+pub(super) fn arrow(s: &str) -> Option<(usize, usize, bool, bool)> {
+    const FORMS: [(&str, bool, bool); 15] = [
         ("<-->", true, true),
         ("<->", true, true),
         ("↔", true, true),
         ("-.->", true, false),
         ("--->", true, false),
+        ("-->>", true, false),
+        ("->>", true, false),
         ("-->", true, false),
         ("==>", true, false),
         ("->", true, false),
