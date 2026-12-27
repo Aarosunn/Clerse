@@ -50,7 +50,11 @@ impl Shown {
     pub(super) fn read(&mut self, source: &str, ended: bool, still: bool, m: &dyn Measure) {
         let source = without_open_fence(source);
         let grew = source.starts_with(&self.source) && (ended || !self.ended);
-        if !grew || still != self.still {
+        if ended && self.ended && !still && !self.still && source != self.source {
+            self.source.replace_range(.., source);
+            self.figure.read(source, true, true, m);
+            (self.moving, self.at) = (true, clerse_theme::motion::now());
+        } else if !grew || still != self.still {
             *self = Self::new(source, ended, still, self.figure.width(), m);
         } else if source.len() > self.source.len() || ended != self.ended {
             self.source.replace_range(.., source);

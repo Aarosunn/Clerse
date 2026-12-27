@@ -3,7 +3,7 @@ use std::f32::consts::TAU;
 use crate::build::{Look, is_kind, reply};
 use crate::lang::{Block, Stmt, Value, parse, split};
 use crate::motion::{Drawn, Motion};
-use crate::node::{Kind, Measure, Node, P};
+use crate::node::{Font, Kind, Measure, Node, P};
 
 const BREATH: f32 = 1.4;
 pub const SEEN: f32 = 0.004;
@@ -96,6 +96,20 @@ impl Figure {
         }
         self.motion.aim(&tree);
     }
+}
+
+struct Plain;
+
+impl Measure for Plain {
+    fn width(&self, text: &str, f: Font) -> f32 {
+        text.chars().count() as f32 * f.size * 0.5
+    }
+}
+
+pub fn draws(source: &str) -> bool {
+    let mut figure = Figure::new(640., true);
+    figure.read(source, true, false, &Plain);
+    figure.draws()
 }
 
 pub fn name_of(source: &str) -> Option<String> {

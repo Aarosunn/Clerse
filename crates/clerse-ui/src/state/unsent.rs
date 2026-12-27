@@ -8,10 +8,16 @@ pub use super::lost::Of;
 pub use super::lost_answers::LostAnswer;
 pub use super::notes::OtherText;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Made {
     pub id: i64,
     pub at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Card {
+    pub project: Made,
+    pub view: Made,
 }
 
 impl From<&Node> for Made {
@@ -74,6 +80,8 @@ pub enum What {
     Question {
         text: String,
         open: bool,
+        #[serde(default)]
+        view: Option<Made>,
     },
     About {
         text: String,
@@ -105,6 +113,8 @@ pub enum What {
         request: u64,
         stood: Option<NodeId>,
         newest: NodeId,
+        #[serde(default)]
+        card: Option<Card>,
     },
     Answer {
         request: String,
@@ -139,6 +149,7 @@ impl Unsent {
             self.what,
             What::Note { .. }
                 | What::OtherText(_)
+                | What::Question { view: Some(_), .. }
                 | What::Step { .. }
                 | What::Name {
                     of: Card { .. } | Step { .. },
@@ -180,6 +191,15 @@ impl Model {
         Some((project.into(), node.into()))
     }
 
+    pub(crate) fn figure_card(&self, view: ViewId) -> Option<Card> {
+        let view = self.figure(view)?;
+        let project = self.projects.iter().find(|p| p.id == view.project_id)?;
+        Some(Card {
+            project: project.into(),
+            view: view.into(),
+        })
+    }
+
     pub(crate) fn has(&self, m: Made) -> bool {
         (self.index_of(m.id)).is_some_and(|i| self.nodes[i].created_at == m.at)
     }
@@ -190,11 +210,11 @@ impl Model {
     ) -> Vec<(NodeId, What)> {
         let wire = wire.filter_map(|(request, call)| {
             let from = says_from(call)?;
-            let out = match call {
-                Call::AsideAsk { .. } => &self.asks_out,
-                _ => &self.turns_out,
+            let (out, view) = match call {
+                Call::AsideAsk { view_id, .. } => (&self.asks_out, *view_id),
+                _ => (&self.turns_out, None),
             };
-            let out = *out.iter().find(|o| o.from == from)?;
+            let out = *out.iter().find(|o| o.from == from && o.view == view)?;
             Some((TurnOut { request, ..out }, call))
         });
         let lost = self.lost_sends.iter().map(|(out, call)| (*out, call));
@@ -205,6 +225,7 @@ impl Model {
                     request: out.request,
                     stood: out.stood,
                     newest: out.newest,
+                    card: out.card,
                 };
                 Some((says_from(call)?, what))
             })
@@ -256,13 +277,19 @@ impl Model {
         request: u64,
         stood: Option<NodeId>,
         newest: NodeId,
+        card: Option<Card>,
     ) {
         let (Some(from), Some(project_id)) = (says_from(&call), self.project) else {
             return;
         };
-        let ask = matches!(call, Call::AsideAsk { .. });
+        let (ask, view) = match call {
+            Call::AsideAsk { view_id, .. } => (true, view_id),
+            _ => (false, None),
+        };
         let out = TurnOut {
             from,
+            view,
+            card,
             stood,
             newest,
             request,

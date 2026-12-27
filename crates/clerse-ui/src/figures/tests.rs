@@ -37,7 +37,10 @@ fn card(text: &str, _: bool) -> Win {
     let source = source_of(text).to_string();
     Win {
         kind: crate::canvas::scene::WinKind::Figure,
-        body: Body::Figure { source },
+        body: Body::Figure {
+            source,
+            takes_btw: false,
+        },
         ..chat("", false)
     }
 }
@@ -150,6 +153,25 @@ fn only_what_moves_is_drawn_while_a_figure_is_finished(cx: &mut TestAppContext) 
         kept += u32::from(after.draws > before.draws && after.layouts == before.layouts);
     }
     assert!(kept > 20, "{kept} frames drew the figure alone");
+}
+
+#[gpui::test]
+fn a_changed_figure_moves_into_its_new_form(cx: &mut TestAppContext) {
+    let new = TREE.replace("\"5*\", null", "null, \"7*\"");
+    let (shown, cx) = open(card(TREE, false), cx);
+    let rests = |t: &ThreadWindow, _: &_| t.figures.borrow().shown.values().all(Shown::rests);
+    assert!(shown.read_with(cx, rests));
+    cx.executor().advance_clock(Duration::from_secs(5));
+    say(&shown, card(&new, false), cx);
+    assert!(!shown.read_with(cx, rests), "it moves");
+    let first = cx.scene();
+    frames_to_rest(cx);
+    assert!(shown.read_with(cx, rests));
+    let end = cx.scene();
+    assert!(first != end);
+    let (_, cx) = open(card(&new, false), cx);
+    frames_to_rest(cx);
+    assert_eq!(end, cx.scene());
 }
 
 #[gpui::test]

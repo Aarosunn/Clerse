@@ -11,6 +11,7 @@ use futures::StreamExt;
 use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::{Keeper, Said};
+use crate::btw::AskOn;
 use crate::chat::attach;
 use crate::chat::queue::{Held, Message, Until};
 use crate::state::BtwMode;
@@ -374,11 +375,23 @@ impl Workbench {
                 }),
             }
         }
-        if let Some((win, text)) = self.btw.typed(cx) {
-            at(win as NodeId, What::Question { text, open: true }, &mut all);
-        }
-        for (&win, text) in &self.btw.unsent {
-            at(win as NodeId, asked(text.clone()), &mut all);
+        let typed = self.btw.typed_on(cx).map(|(on, text)| (on, text, true));
+        let put_away = self.btw.unsent.iter();
+        let put_away = put_away.map(|(&on, text)| (on, text.clone(), false));
+        let refused = m.refused_asks.iter().map(|(node, card, text)| {
+            let on = card.map_or(AskOn::Chat(*node as WinId), AskOn::Card);
+            (on, text.clone(), false)
+        });
+        for (on, text, open) in typed.into_iter().chain(put_away).chain(refused) {
+            let question = |view| What::Question { text, open, view };
+            match on {
+                AskOn::Chat(win) => at(win as NodeId, question(None), &mut all),
+                AskOn::Card(card) => all.push(Unsent {
+                    project: Some(card.project),
+                    node: None,
+                    what: question(Some(card.view)),
+                }),
+            }
         }
         for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
@@ -488,6 +501,15 @@ impl Workbench {
                     l.send_all(calls);
                 }
                 What::Step { .. } => self.kept.steps.push(u),
+                What::Question {
+                    text,
+                    open,
+                    view: Some(view),
+                } if m.card(view).is_some() => {
+                    if let Some(card) = m.figure_card(view.id) {
+                        self.question_back(AskOn::Card(card), &text, open);
+                    }
+                }
                 What::Name { of, text } => save_typed(l, None, of, &text),
                 _ => {}
             }
@@ -568,10 +590,8 @@ impl Workbench {
             }
             What::Edit { .. } => self.kept.edits.push(u),
             What::AboutInBox { .. } => self.kept.abouts.push(u),
-            What::Question { text, open } => {
-                let unsent = self.btw.unsent.entry(line).or_default();
-                *unsent = Message::in_front(&text, unsent);
-                self.kept.btw = open.then_some(line).or(self.kept.btw);
+            What::Question { text, open, .. } => {
+                self.question_back(AskOn::Chat(line), &text, open);
             }
             What::About { text } => {
                 let calls = m.save_description(node.id, &text);
@@ -588,6 +608,7 @@ impl Workbench {
                 request,
                 stood,
                 newest,
+                card,
             } => {
                 let mut late = None;
                 if let Call::TurnSend {
@@ -604,7 +625,7 @@ impl Workbench {
                         request: Some(request),
                     });
                 }
-                m.sent_before(call, request, stood, newest);
+                m.sent_before(call, request, stood, newest, card);
                 self.kept.late.extend(late);
                 self.take_returned(cx);
             }
@@ -620,6 +641,11 @@ impl Workbench {
                 self.take_returned(cx);
             }
         }
+    }
+
+    fn question_back(&mut self, on: AskOn, text: &str, open: bool) {
+        self.btw.put_back(on, text);
+        self.kept.btw = open.then(|| on.win()).or(self.kept.btw);
     }
 
     fn late_messages(&mut self, cx: &mut Context<Self>) {
@@ -858,8 +884,4 @@ fn edited(text: String) -> What {
 
 fn about_in_box(text: String) -> What {
     What::AboutInBox { text }
-}
-
-fn asked(text: String) -> What {
-    What::Question { text, open: false }
 }

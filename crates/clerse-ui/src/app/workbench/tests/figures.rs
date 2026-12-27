@@ -6,13 +6,13 @@ const HERE: &str = "figure-4-0.1";
 const TREE_BLOCK: &str = "1a89a2a552c0d941.0";
 const ADDER_BLOCK: &str = "b86e2b42c71214cc.0";
 
-fn source(reply: &str) -> &str {
+pub(super) fn source(reply: &str) -> &str {
     let from = reply.find("```ui\n").unwrap() + 6;
     let end = reply[from..].find("\n```").unwrap();
     &reply[from..from + end]
 }
 
-fn open_with<'a>(
+pub(super) fn open_with<'a>(
     text: &str,
     streaming: bool,
     cx: &'a mut TestAppContext,
@@ -33,7 +33,7 @@ fn open_with<'a>(
     (wb, cx)
 }
 
-fn pull_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+pub(super) fn pull_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     let at = cx.debug_bounds(HERE).expect("the figure in the chat");
     drag_by(
         cx,
@@ -43,7 +43,7 @@ fn pull_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     sent(wb, cx)
 }
 
-fn made(wb: &Entity<Workbench>, cx: &mut VisualTestContext, create: &Call) -> ViewItem {
+pub(super) fn made(wb: &Entity<Workbench>, cx: &mut VisualTestContext, create: &Call) -> ViewItem {
     let Call::ViewCreate { item, node_id, .. } = create else {
         panic!("{create:?}")
     };
@@ -329,7 +329,7 @@ fn the_card_of_a_deleted_reply_stays_and_the_reply_comes_back_without_it(cx: &mu
         let card = crate::viewer::view_win(9);
         let win = t.scene.windows.iter().find(|w| w.id == card);
         match win.map(|w| &w.body) {
-            Some(Body::Figure { source }) => source.trim().to_string(),
+            Some(Body::Figure { source, .. }) => source.trim().to_string(),
             other => panic!("{other:?}"),
         }
     });
