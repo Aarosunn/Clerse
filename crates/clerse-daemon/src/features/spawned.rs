@@ -7,7 +7,7 @@ use crate::drivers::Setup;
 use crate::execution::held::Held;
 use crate::execution::start::{AgentTask, start_agent_turn};
 use crate::features::accounts::Cli;
-use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, check_choice};
+use crate::features::agent_tools::{MAX_NAME, MAX_WAIT_SECS, SPAWN, check_choice};
 use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
@@ -27,7 +27,7 @@ use tokio::time::Instant;
 
 const REPLY_WAIT: Duration = Duration::from_secs(2);
 const LINE_WAIT: Duration = Duration::from_secs(30);
-const NOT_MADE: &str = "no running reply of this chat made this call: nothing was started";
+const NOT_MADE: &str = "no running reply of this chat made this call: nothing was done";
 const MAX_ANSWER: usize = 20_000;
 pub(crate) const ASKS_FOLDER: &str =
     "Waits for the user's answer about this folder's own settings.";
@@ -43,7 +43,7 @@ pub(crate) struct Calls {
 struct Now {
     reply: NodeId,
     setup: Setup,
-    made: VecDeque<(String, Value)>,
+    made: VecDeque<(String, &'static str, Value)>,
     cards: HashMap<String, Card>,
     told: HashSet<AgentId>,
 }
@@ -60,13 +60,15 @@ pub(crate) struct Starts {
     model: Option<String>,
 }
 
-const SAYS: [&str; 5] = ["name", "task", "account", "model", "effort"];
+const SAYS: [&str; 8] = [
+    "name", "task", "account", "model", "effort", "to", "text", "folder",
+];
 
 pub(crate) struct Made {
-    reply: NodeId,
-    by: Setup,
+    pub(crate) reply: NodeId,
+    pub(crate) by: Setup,
     call: String,
-    input: Value,
+    pub(crate) input: Value,
     shown: Option<Option<Starts>>,
 }
 
@@ -88,22 +90,22 @@ impl Calls {
         self.changed.notify_waiters();
     }
 
-    pub(crate) fn made(&self, id: &str, input: &Value) {
+    pub(crate) fn made(&self, id: &str, tool: &'static str, input: &Value) {
         if let Some(now) = &mut *self.now()
             && (now.cards.get(id)).is_none_or(|card| card.allowed != Some(false))
         {
-            now.made.push_back((id.to_owned(), input.clone()));
+            now.made.push_back((id.to_owned(), tool, input.clone()));
         }
         self.changed.notify_waiters();
     }
 
-    pub(crate) fn said(&self, id: &str) -> Option<Value> {
+    pub(crate) fn said(&self, id: &str) -> Option<(&'static str, Value)> {
         let now = self.now();
-        let (_, input) = (now.as_ref()?.made.iter()).find(|(made, _)| made == id)?;
+        let (_, tool, input) = (now.as_ref()?.made.iter()).find(|(made, ..)| made == id)?;
         let parts = SAYS
             .iter()
             .filter_map(|key| Some((*key, input.get(*key)?.clone())));
-        Some(parts.collect())
+        Some((*tool, parts.collect()))
     }
 
     pub(crate) fn asked(&self, id: &str, shown: Value, starts: Option<Starts>) {
@@ -135,7 +137,7 @@ impl Calls {
 
     pub(crate) fn ended(&self, id: &str) {
         if let Some(now) = &mut *self.now() {
-            now.made.retain(|(made, _)| made != id);
+            now.made.retain(|(made, ..)| made != id);
         }
     }
 
@@ -144,11 +146,11 @@ impl Calls {
         self.changed.notify_waiters();
     }
 
-    pub(crate) async fn take(&self, input: &Value) -> Result<Made, &'static str> {
+    pub(crate) async fn take(&self, tool: &str, input: &Value) -> Result<Made, &'static str> {
         let called = Instant::now();
         let reply = self.seen_by(called + REPLY_WAIT, || self.reply()).await;
         let reply = reply.ok_or(NOT_MADE)?;
-        let made = self.seen_by(called + LINE_WAIT, || self.find(reply, input));
+        let made = self.seen_by(called + LINE_WAIT, || self.find(reply, tool, input));
         made.await.unwrap_or(Err(NOT_MADE))
     }
 
@@ -166,28 +168,34 @@ impl Calls {
         tokio::time::timeout_at(deadline, found).await.ok()
     }
 
-    fn find(&self, reply: NodeId, input: &Value) -> Option<Result<Made, &'static str>> {
+    fn find(&self, reply: NodeId, tool: &str, input: &Value) -> Option<Result<Made, &'static str>> {
         let mut now = self.now();
         let Some(now) = now.as_mut().filter(|now| now.reply == reply) else {
             return Some(Err(NOT_MADE));
         };
-        let task = input["task"].as_str()?;
-        let free = |(id, made): &(String, Value)| {
+        let says = match tool {
+            SPAWN => "task",
+            _ => "text",
+        };
+        let words = input[says].as_str()?;
+        let free = |(id, made, said): &(String, &str, Value)| {
             let card = now.cards.get(id);
-            made["task"].as_str() == Some(task) && card.is_none_or(|c| c.allowed == Some(true))
+            *made == tool
+                && said[says].as_str() == Some(words)
+                && card.is_none_or(|c| c.allowed == Some(true))
         };
         let same = |made: &Value| {
             (input.as_object()).is_some_and(|keys| keys.iter().all(|(k, v)| made.get(k) == Some(v)))
         };
-        let at = (now.made.iter().position(|m| free(m) && same(&m.1)))
+        let at = (now.made.iter().position(|m| free(m) && same(&m.2)))
             .or_else(|| now.made.iter().position(free))?;
-        let (call, input) = now.made.remove(at)?;
+        let (call, _, input) = now.made.remove(at)?;
         // A hook of the CLI can change a call before the user is asked (ADR 0031).
         let other = |card: &Card| SAYS.iter().any(|key| card.shown[*key] != input[*key]);
         let card = now.cards.get(&call);
         if card.is_some_and(other) {
             return Some(Err(
-                "the user was shown something else than this reply asked for: nothing was started",
+                "the user was shown something else than this reply asked for: nothing was done",
             ));
         }
         Some(Ok(Made {
@@ -578,7 +586,7 @@ fn stuck(tools: &[ToolCall]) -> Option<String> {
 pub(crate) mod tests {
     use super::*;
     use crate::drivers::Purpose;
-    use crate::features::agent_tools::{Caller, Offer, SPAWN, Tools};
+    use crate::features::agent_tools::{Caller, Offer, SEND, SPAWN, Tools};
 
     pub(crate) fn setup() -> Setup {
         Setup {
@@ -646,7 +654,7 @@ pub(crate) mod tests {
                 .store
                 .set_setting("global", "agents_may_start", &json!(false));
             off.unwrap();
-            calls.made("t1", &input);
+            calls.made("t1", SPAWN, &input);
         };
         let (said, ()) = tokio::join!(offer.call(SPAWN, &input), user);
         assert!(said.unwrap_err().contains("switched this off"));
@@ -657,30 +665,39 @@ pub(crate) mod tests {
         let calls = Arc::new(Calls::default());
         let input = |name: &str| json!({"name": name, "task": "count"});
         let count = json!({"task": "count"});
-        assert!(calls.take(&count).await.is_err(), "no reply runs");
-        calls.made("early", &input("early"));
+        assert!(calls.take(SPAWN, &count).await.is_err(), "no reply runs");
+        calls.made("early", SPAWN, &input("early"));
         calls.begin(7, &setup());
-        assert!(calls.take(&count).await.is_err(), "it was none of its own");
+        assert!(
+            calls.take(SPAWN, &count).await.is_err(),
+            "it was none of its own"
+        );
 
-        calls.made("a", &input("first"));
-        calls.made("b", &input("second"));
-        assert!(calls.take(&json!({"task": "coun"})).await.is_err());
-        assert!(calls.take(&json!({})).await.is_err());
-        let made = calls.take(&count).await.unwrap();
+        calls.made("a", SPAWN, &input("first"));
+        calls.made("b", SPAWN, &input("second"));
+        assert!(calls.take(SPAWN, &json!({"task": "coun"})).await.is_err());
+        assert!(calls.take(SPAWN, &json!({})).await.is_err());
+        let made = calls.take(SPAWN, &count).await.unwrap();
         assert_eq!((made.reply, &made.call[..]), (7, "a"));
         assert_eq!(made.input, input("first"));
-        assert_eq!(calls.take(&count).await.unwrap().call, "b");
-        assert!(calls.take(&count).await.is_err(), "each starts one agent");
+        assert_eq!(calls.take(SPAWN, &count).await.unwrap().call, "b");
+        assert!(
+            calls.take(SPAWN, &count).await.is_err(),
+            "each starts one agent"
+        );
 
         let (waiting, task) = (calls.clone(), count.clone());
-        let taken = tokio::spawn(async move { waiting.take(&task).await });
+        let taken = tokio::spawn(async move { waiting.take(SPAWN, &task).await });
         tokio::task::yield_now().await;
-        calls.made("c", &input("third"));
+        calls.made("c", SPAWN, &input("third"));
         assert_eq!(taken.await.unwrap().unwrap().call, "c");
 
-        calls.made("d", &input("fourth"));
+        calls.made("d", SPAWN, &input("fourth"));
         calls.over();
-        assert!(calls.take(&count).await.is_err(), "the reply is over");
+        assert!(
+            calls.take(SPAWN, &count).await.is_err(),
+            "the reply is over"
+        );
     }
 
     async fn pass(secs: u64) {
@@ -693,7 +710,7 @@ pub(crate) mod tests {
         let count = json!({"task": "count"});
         let since = Instant::now();
         let take = async {
-            let made = calls.take(&count).await;
+            let made = calls.take(SPAWN, &count).await;
             (made.ok().map(|made| made.call), since.elapsed().as_secs())
         };
         tokio::join!(take, then).0
@@ -705,7 +722,7 @@ pub(crate) mod tests {
         calls.begin(7, &setup());
         let late = async {
             pass(5).await;
-            calls.made("a", &json!({"name": "n", "task": "count"}));
+            calls.made("a", SPAWN, &json!({"name": "n", "task": "count"}));
         };
         assert_eq!(taken_while(&calls, late).await, (Some("a".into()), 5));
     }
@@ -733,7 +750,7 @@ pub(crate) mod tests {
                 calls.over();
                 if next_begins {
                     calls.begin(8, &setup());
-                    calls.made("b", &json!({"name": "n", "task": "count"}));
+                    calls.made("b", SPAWN, &json!({"name": "n", "task": "count"}));
                 }
             };
             assert_eq!(taken_while(&calls, ends).await, (None, 5), "{next_begins}");
@@ -748,35 +765,49 @@ pub(crate) mod tests {
         calls.begin(7, &setup());
         calls.asked("a", on(1), None);
         for (id, account) in [("a", 1), ("b", 2), ("c", 3), ("d", 4)] {
-            calls.made(id, &on(account));
+            calls.made(id, SPAWN, &on(account));
         }
         calls.asked("b", on(2), None);
         assert_eq!(
-            calls.take(&on(4)).await.unwrap().call,
+            calls.take(SPAWN, &on(4)).await.unwrap().call,
             "d",
             "not the oldest"
         );
-        assert_eq!(calls.take(&on(1)).await.unwrap().call, "c", "a waits");
-        assert!(calls.take(&any).await.is_err(), "both wait for the user");
+        assert_eq!(
+            calls.take(SPAWN, &on(1)).await.unwrap().call,
+            "c",
+            "a waits"
+        );
+        assert!(
+            calls.take(SPAWN, &any).await.is_err(),
+            "both wait for the user"
+        );
         calls.answered("a", false);
         calls.answered("b", true);
-        assert_eq!(calls.take(&any).await.unwrap().call, "b");
-        assert!(calls.take(&any).await.is_err(), "a was denied");
+        assert_eq!(calls.take(SPAWN, &any).await.unwrap().call, "b");
+        assert!(calls.take(SPAWN, &any).await.is_err(), "a was denied");
 
-        calls.made("e", &on(1));
+        calls.made("e", SPAWN, &on(1));
         calls.ended("e");
-        assert!(calls.take(&any).await.is_err());
+        assert!(calls.take(SPAWN, &any).await.is_err());
 
         calls.asked("f", on(1), None);
         calls.answered("f", false);
-        calls.made("f", &on(1));
-        assert!(calls.take(&any).await.is_err(), "denied before its line");
+        calls.made("f", SPAWN, &on(1));
+        assert!(
+            calls.take(SPAWN, &any).await.is_err(),
+            "denied before its line"
+        );
 
-        calls.made("g", &on(1));
+        calls.made("g", SPAWN, &on(1));
         calls.asked_of_one();
-        assert!(calls.take(&any).await.is_err(), "it may be that one");
-        calls.made("h", &on(1));
-        assert_eq!(calls.take(&any).await.unwrap().call, "h", "a later one");
+        assert!(calls.take(SPAWN, &any).await.is_err(), "it may be that one");
+        calls.made("h", SPAWN, &on(1));
+        assert_eq!(
+            calls.take(SPAWN, &any).await.unwrap().call,
+            "h",
+            "a later one"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -791,21 +822,28 @@ pub(crate) mod tests {
         ] {
             let mut card = line.clone();
             card[key] = shown;
-            calls.made(id, &line);
+            calls.made(id, SPAWN, &line);
             calls.asked(id, card, None);
             calls.answered(id, true);
-            let why = calls.take(&line).await.err().unwrap();
+            let why = calls.take(SPAWN, &line).await.err().unwrap();
             assert!(why.contains("something else"), "{key}: {why}");
-            let again = calls.take(&line).await.err().unwrap();
+            let again = calls.take(SPAWN, &line).await.err().unwrap();
             assert!(again.contains("no running reply"), "it is gone: {again}");
         }
+        let to = |chat: i64| json!({"to": chat, "text": "count", "task": "count"});
+        calls.made("m", SEND, &to(1));
+        assert!(calls.take(SPAWN, &line).await.is_err(), "another tool");
+        calls.asked("m", to(2), None);
+        calls.answered("m", true);
+        let why = calls.take(SEND, &to(1)).await.err().unwrap();
+        assert!(why.contains("something else"), "{why}");
         let mut row = line.clone();
         row["prompt"] = "count".into();
-        calls.made("d", &row);
-        assert_eq!(calls.said("d"), Some(line.clone()));
+        calls.made("d", SPAWN, &row);
+        assert_eq!(calls.said("d"), Some((SPAWN, line.clone())));
         calls.asked("d", line.clone(), None);
         calls.answered("d", true);
-        assert_eq!(calls.take(&line).await.unwrap().call, "d");
+        assert_eq!(calls.take(SPAWN, &line).await.unwrap().call, "d");
     }
 
     #[tokio::test]
@@ -844,11 +882,11 @@ pub(crate) mod tests {
             ),
         ];
         for (what, input, change, goes) in changes {
-            calls.made("a", input);
+            calls.made("a", SPAWN, input);
             calls.asked("a", input.clone(), starts(&app, &by, input).ok());
             calls.answered("a", true);
             change();
-            let made = calls.take(input).await.unwrap();
+            let made = calls.take(SPAWN, input).await.unwrap();
             match asked(&app, &made) {
                 Ok(task) => assert!(goes && task.cli.account == id, "{what}"),
                 Err(why) => assert!(!goes && why.contains("Call again"), "{what}: {why}"),

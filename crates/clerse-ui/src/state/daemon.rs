@@ -1692,6 +1692,7 @@ impl Model {
             }
             Event::ContextUsage { .. }
             | Event::SavedPromptsUpdated { .. }
+            | Event::ChatInboxUpdated { .. }
             | Event::CanvasChatsUpdated { .. } => {}
             Event::PlanUpdated { node_id, tasks } => {
                 self.plans.insert(node_id, tasks);

@@ -3,6 +3,8 @@ use crate::execution::pool;
 use clerse_protocol::EndReason;
 use std::time::Duration;
 
+mod inbox;
+
 #[test]
 fn a_no_project_event_reaches_every_connection_and_nothing_else_an_unsubscribed_one() {
     let any = Event::NodeDeleted { node_id: 1 };

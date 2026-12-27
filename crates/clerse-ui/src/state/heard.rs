@@ -168,6 +168,7 @@ impl Model {
             | Event::ProjectActivity { .. }
             | Event::ChatCommandsUpdated { .. }
             | Event::SavedPromptsUpdated { .. }
+            | Event::ChatInboxUpdated { .. }
             | Event::CanvasChatsUpdated { .. } => Some(vec![]),
             Event::NodeDeleted { .. }
             | Event::ChatCleared { .. }

@@ -1,6 +1,6 @@
 # Clerse spec
 
-Wire contract: `PROTOCOL.md`. Messages between chats: `MESSAGES.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
+Wire contract: `PROTOCOL.md`. Messages between chats: `MESSAGES.md`. Five chats on a canvas: `CANVAS.md`. Repos of a chat: `REPOS.md`. Why a rule changed: `DECISIONS.md` (ADRs). Changing a §4 decision needs an ADR entry there.
 
 ## 1. What Clerse is and is not
 

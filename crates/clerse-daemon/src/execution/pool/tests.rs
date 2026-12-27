@@ -3,6 +3,7 @@ use crate::data::store::Store;
 use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
 use crate::drivers::script::{self, Script};
 use crate::features::accounts::Cli;
+use crate::features::canvas_chats;
 use clerse_protocol::{
     Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
 };
@@ -1233,4 +1234,32 @@ async fn a_process_that_nobody_lets_end_has_no_known_end() {
         let alone = tokio::time::timeout(Duration::from_secs(2), app.live.alone("s", 5)).await;
         assert_eq!(alone, Ok(lets));
     }
+}
+
+#[tokio::test]
+async fn a_chat_whose_agents_work_or_ask_after_its_reply_stays_on_the_canvas() {
+    let (_dir, app) = app(&[("max_canvas_chats", 2)]);
+    let (works, works_tip) = chat(&app);
+    let (asks, asks_tip) = chat(&app);
+    let (mut session, script) = script::session(1);
+    session.agents_open = true;
+    let whose = Parked {
+        tip: works_tip,
+        project_id: 1,
+        chat_root: works,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(&app, whose, live(&app, session));
+    let asking = parked(&app, asks_tip, 2);
+    asking.says.send(asks_for("a")).unwrap();
+    until(|| !app.perms.pending().is_empty()).await;
+
+    let full = canvas_chats::with_room(&app, 1, || Ok(())).unwrap_err();
+    assert_eq!(full.full.unwrap().busy, 2);
+    let on: Vec<_> = (canvas_chats::list(&app, 1).unwrap().chats.iter())
+        .map(|c| c.chat_id)
+        .collect();
+    assert_eq!(on, [asks, works]);
+    drop((script, asking));
+    until(|| canvas_chats::with_room(&app, 1, || Ok(())).is_ok()).await;
 }

@@ -7,6 +7,7 @@ use crate::execution::start::{AGENT_MODE, MAX_AGENTS, max_agents};
 use crate::features::accounts;
 use crate::features::actions::Action;
 use crate::features::spawned::{self, Calls};
+use crate::features::{new_chats, send_message};
 use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -14,8 +15,14 @@ use std::sync::Arc;
 pub(crate) const SERVER: &str = "clerse";
 pub(crate) const SPAWN: &str = "spawn_agent";
 pub(crate) const RESULT: &str = "agent_result";
+pub(crate) const SEND: &str = "send_message";
+pub(crate) const OPEN: &str = "open_chat";
+pub(crate) const BRANCH: &str = "branch_chat";
 pub(crate) const SPAWN_ROW: &str = "Start an agent";
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
+pub(crate) const SEND_ROW: &str = "Write to a chat";
+pub(crate) const OPEN_ROW: &str = "Open a chat";
+pub(crate) const BRANCH_ROW: &str = "Branch this chat";
 
 pub(crate) fn ours(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?
@@ -40,6 +47,23 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
             Some((SPAWN_ROW, ToolKind::Agent, input))
         }
         RESULT => Some((RESULT_ROW, ToolKind::Other, input)),
+        SEND => Some((SEND_ROW, ToolKind::Other, input)),
+        OPEN => Some((OPEN_ROW, ToolKind::Other, input)),
+        BRANCH => Some((BRANCH_ROW, ToolKind::Other, input)),
+        _ => None,
+    }
+}
+
+pub(crate) fn acting(full_name: &str) -> Option<&'static str> {
+    row(ours(full_name)?, &Value::Null).and_then(|(row, ..)| acting_tool_of(row))
+}
+
+pub(crate) fn acting_tool_of(row: &str) -> Option<&'static str> {
+    match row {
+        SPAWN_ROW => Some(SPAWN),
+        SEND_ROW => Some(SEND),
+        OPEN_ROW => Some(OPEN),
+        BRANCH_ROW => Some(BRANCH),
         _ => None,
     }
 }
@@ -110,15 +134,19 @@ async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)
 pub(crate) enum Caller {
     Chat(Arc<Calls>),
     /// It has the tools only so that its CLI sees the same list as its chat's (another list loses
-    /// the prompt cache, ADR 0007). Whatever it calls is refused with these words.
+    /// the prompt cache, ADR 0007). Whatever it calls is refused; the words say who it is.
     Refused(&'static str),
 }
 
 pub(crate) fn offered(app: &App) -> Result<Option<Vec<Action>>, RpcError> {
-    if app.agent_server.is_none() || max_agents(app)? == 0 {
+    if app.agent_server.is_none() {
         return Ok(None);
     }
-    Ok(Some(Action::all_allowed(app)))
+    let starts_none = max_agents(app)? == 0;
+    let mut actions = Action::all_allowed(app);
+    actions.retain(|a| *a != Action::Start || !starts_none);
+    let nothing = starts_none && actions.is_empty();
+    Ok((!nothing).then_some(actions))
 }
 
 pub(crate) struct Given {
@@ -138,7 +166,7 @@ pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
             (Caller::Chat(calls.clone()), Some(calls))
         }
         Purpose::Aside | Purpose::Describe | Purpose::Question => {
-            (Caller::Refused("a side question cannot start agents"), None)
+            (Caller::Refused("a side question"), None)
         }
     };
     let key = (app.agent_keys.make(caller))
@@ -176,26 +204,37 @@ impl Offer {
 
 impl Tools for Offer {
     fn list(&self) -> Value {
+        let starts = max_agents(&self.app).is_ok_and(|most| most > 0);
         let allowed = Action::all_allowed(&self.app).into_iter();
+        let allowed = allowed.filter(|action| *action != Action::Start || starts);
         let described = allowed.map(|action| match action {
             Action::Start => spawn_tool(&self.accounts()),
+            Action::Write => send_message::tool(),
+            Action::Open => new_chats::open_tool(),
+            Action::Branch => new_chats::branch_tool(),
         });
         described.chain([result_tool()]).collect()
     }
 
     async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
         let calls = match &*self.caller {
-            Caller::Refused(why) => return Err((*why).to_owned()),
+            Caller::Refused(who) => {
+                let what = Action::of(tool).unwrap_or(Action::Start).words();
+                return Err(format!("{who} cannot {what}"));
+            }
             Caller::Chat(calls) => calls,
         };
         if tool == RESULT {
             return spawned::wait(&self.app, calls, input).await;
         }
         let action = Action::of(tool).ok_or_else(|| format!("no tool {tool:?}"))?;
-        let made = calls.take(input).await?;
+        let made = calls.take(tool, input).await?;
         action.check(&self.app)?;
         match action {
             Action::Start => spawned::start(&self.app, &made),
+            Action::Write => send_message::send(&self.app, &made),
+            Action::Open => new_chats::open(&self.app, &made),
+            Action::Branch => new_chats::branch(&self.app, &made),
         }
     }
 }

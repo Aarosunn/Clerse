@@ -590,7 +590,8 @@ A window never draws messages as grey placeholder bars; text is real text at eve
 - **The window's door** is `clerse.sock`. The daemon makes a key of 32 random bytes at each start and writes it to `clerse.sock.key` beside it (0600, a new file, before it listens). A client gives it with its first call, `daemon.version {key}`. Until then that call is the only one answered, with release and protocol number and nothing about the user's work, and no event goes out.
 - **No new first call:** an older daemon ignores the extra field, so a new app can still ask an old one for its version and stop it, and an old app hears from a new daemon that it is too old. The protocol number is raised to 4, because an old app cannot go on.
 - **A process below the daemon is refused, with the right key too** (Linux: `SO_PEERCRED`, then the parents in `/proc`). Everything the daemon starts is a CLI or a helper program, so whoever descends from it is an agent's shell. It is told to use its tools. The daemon holds the peer while it looks (`SO_PEERPIDFD`), and what it cannot tell for sure counts as a no.
-- **The agents' door** is `clerse-agents.sock` as since ADR 0031, one key per CLI session. What it offers is a list of its own (`list`, `read`, `open`, `branch`, `write`, `start`; only `start` is built), with one switch each. A switch that is off takes the tools away and refuses the call, one that was still waiting for the user's yes too; `agent_result` stays, so that what was started can be collected. Approvals, permission modes, settings, accounts, delete and wipe have no action there.
+- **The agents' door** is `clerse-agents.sock` as since ADR 0031, one key per CLI session. What it offers is a list of its own (`list`, `read`, `open`, `branch`, `write`, `start`; `MESSAGES.md` says which are built), with one switch each. A switch that is off takes the tools away and refuses the call, one that was still waiting for the user's yes too; `agent_result` stays, so that what was started can be collected. Approvals, permission modes, settings, accounts, delete and wipe have no action there.
+- **A chat opens and branches others only in a reply to the user's own words.** A chat that another chat opened cannot open more until the user writes there, so one message of the user leads to 10 new chats at most. A branch made by an agent starts in Auto, also where its chat is in Bypass.
 - **What it is worth:** it stops the plain way, an accident, and text that talks an agent into it. It does not stop a hostile program of the same user that leaves the process tree, edits the database or traces the window (`MESSAGES.md` has the list). That needs another user or a container.
 - Rejected: one socket with a role per key (a method missing in the filter would be open; here a missing action is closed). The key in the environment of the app or passed on by it (the daemon outlives the window, so a later window would have none). `PR_SET_CHILD_SUBREAPER`, so that detached processes stay below the daemon: it would have to clean up after processes of others, and `systemd-run` goes round it all the same. Checking that the client's program is `clerse`: a preloaded library passes it, and our own scripts would not.
 
@@ -648,3 +649,27 @@ Before, every new process copied the session. So the terminal listed old copies,
 - Copies made before this stay as they are. A chat that has one goes on in it.
 - Codex copies as before (ADR 0029). Antigravity went on in its session already, and only once from each reply (ADR 0035); it now shares the case `Origin::Continue`.
 - Rejected: one copy for each side, Clerse and the terminal (two conversations that part with the first message).
+
+## ADR 0046: Five chats stand as a plus, each with a number
+2026-12-27 · accepted (owner, in a talk; the owner likes the page "Five chats on a canvas", with the chats further apart and faster motion). Changes ADR 0043 ("that the user is in" as a use, "the view does not jump", 1-20 chats, nothing moves after the upgrade) and SPEC §7. Design: `CANVAS.md`; what is marked [C] there is Claude's choice.
+
+- **The chat in use is in the middle,** up to four others around it. A send swaps the chat with the middle one, and the view goes along, so nothing seems to move under the user's eyes. A click only moves the view.
+- **A number, 1 to 5, belongs to the chat** as long as it is on the canvas, so it can be learned. It stands in the left bar and on the map.
+- **Used means sent in, or just opened.** Looking no longer counts: else a look around would decide who leaves.
+- **The daemon stores number and place, never coordinates.** Each window works out where the places are, for its own size.
+- `global/max_canvas_chats` becomes 1-5: the plus has five places.
+- The other chats are out of sight until the user is zoomed far out. Then each shows its number, name and repo large instead of its text; for a whole chat this changes ADR 0022 (text is text at every zoom).
+- Open: whether a chat can still be moved by hand. Until the owner decides, it glides back to its place.
+- Rejected: numbers by place; a click that swaps; a swap at the first typed letter; stored coordinates; more than five in a second ring.
+
+## ADR 0047: Repos belong to a chat, the project lives in Clerse
+2026-12-27 · accepted (owner, in a talk). Changes SPEC §4.3 (chats of a workspace share its directory), §7 (a workspace is a folder), ADR 0032 and 0035 (the answer about a folder's own settings went by workspace), ADR 0034 (what `clerse` in a folder makes), ADR 0045 (the same session: not for the first message in another folder), ADR 0043 ("the chat's project stays its folder"). Design: `REPOS.md`; what is marked [C] there is Claude's choice.
+
+- **A project has a folder of its own,** `~/.clerse/<project>/`, for its rules, skills and notes. The repo stays clean.
+- **A chat has a list of repos,** changed at any time, counting from its next message. The agent works inside the first, not in the Clerse folder: only then do the repo's hooks run, and only then does the plain CLI find the chat there.
+- **A move is a copy of the session, opened in the new folder.** All three CLIs can do it and keep the history (tried 2026-12-27: about 50 small runs with Claude, a few with Codex and Antigravity; what was not proved is in `REPOS.md`).
+- **Each message notes the repos it ran with.** From that follow the quiet lines in the chat, the move, and where an old session file is deleted.
+- **Per project the user picks where new rules and skills go:** Clerse, Clerse with a link in the repo, or the repo. The agent is told in one line; nothing is forbidden.
+- **The answers about a folder's own settings go by its path,** because a repo is no workspace. The Clerse folder is asked about too: agents write there.
+- **Projects from before keep their folder as an added repo,** and their CLIs start with the same arguments as before.
+- Rejected: the agent in the Clerse folder with the repo added; a link to the session file, or moving it; one repo per canvas; a deny rule; a list per branch.

@@ -74,11 +74,13 @@ pub(crate) struct App {
     commands_changes: Mutex<()>,
     mode_changes: Mutex<()>,
     clear_changes: Mutex<()>,
+    pub(crate) looked_at: features::canvas_chats::LookedAt,
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
     pub(crate) undo_order: tokio::sync::Mutex<()>,
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
     turns: Mutex<Vec<ActiveTurn>>,
     turn_ended: Notify,
+    pub(crate) inbox_changed: Notify,
     pub(crate) asides: Mutex<std::collections::HashMap<clerse_protocol::AsideId, Arc<Notify>>>,
     pub(crate) describing: Mutex<std::collections::HashSet<NodeId>>,
     pub(crate) stop: Notify,
@@ -433,6 +435,31 @@ impl App {
         self.cancel(|t| head.is_none() || t.window_head == head)
     }
 
+    pub(crate) fn windows_replying_at(&self, node: Option<NodeId>) -> Vec<NodeId> {
+        let replying = |node: Option<NodeId>| -> Vec<NodeId> {
+            let turns = self.turns();
+            let own = turns.iter().filter(|t| t.parent.is_none());
+            own.filter(|t| node.is_none() || t.reply == node || t.window_head == node)
+                .filter_map(|t| t.window_head)
+                .collect()
+        };
+        let found = replying(node);
+        match node {
+            Some(id) if found.is_empty() => {
+                let head = crate::features::mode::window_head(&self.store, id);
+                head.map_or(vec![], |head| replying(Some(head)))
+            }
+            _ => found,
+        }
+    }
+
+    pub(crate) fn is_told_to_end(&self, head: NodeId) -> bool {
+        let turns = self.turns();
+        turns
+            .iter()
+            .any(|t| t.window_head == Some(head) && t.closed)
+    }
+
     pub(crate) fn cancel_turn_of(&self, id: NodeId) -> bool {
         self.cancel(|t| t.reply == Some(id) || t.window_head == Some(id))
     }
@@ -526,6 +553,11 @@ impl App {
         })
     }
 
+    pub(crate) fn working_nodes(&self) -> Vec<NodeId> {
+        let turns = self.turns();
+        (turns.iter().filter_map(|t| t.window_head.or(t.reply))).collect()
+    }
+
     pub(crate) fn busy_windows(&self, nodes: &std::collections::HashSet<NodeId>) -> Vec<NodeId> {
         let turns = self.turns();
         (turns.iter().filter_map(|t| t.window_head))
@@ -555,11 +587,13 @@ impl App {
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
+            looked_at: Default::default(),
             canvases_stored: Default::default(),
             undo_order: Default::default(),
             activity: Mutex::new(Default::default()),
             turns: Mutex::new(Default::default()),
             turn_ended: Notify::new(),
+            inbox_changed: Notify::new(),
             asides: Mutex::new(Default::default()),
             describing: Mutex::new(Default::default()),
             stop: Notify::new(),
@@ -676,6 +710,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
     app.spawn(execution::reply::keep_on_disk(app.clone()));
+    app.spawn(execution::inbox::run(app.clone()));
     app.worked.notify_one();
     drivers::codex::remove_old_files(&app);
     features::accounts::add_found(&app);
@@ -741,6 +776,7 @@ fn open_store(config: &Config) -> io::Result<data::store::Store> {
     let now = data::store::now_ms();
     (store.end_agents(None, AgentStatus::Stopped, now)).map_err(failed)?;
     features::shells::settle(&store, now).map_err(failed)?;
+    store.pause_waiting_inboxes().map_err(failed)?;
     let ended = store.fail_streaming_asides().map_err(failed)?;
     if ended > 0 {
         eprintln!("clerse-daemon: marked {ended} interrupted side question(s) as error");
@@ -781,7 +817,8 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 9] = [
+const STORED_ELSEWHERE: [(&str, &str); 10] = [
+    ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
