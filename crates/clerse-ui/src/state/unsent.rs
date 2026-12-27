@@ -260,9 +260,13 @@ impl Model {
         let (Some(from), Some(project_id)) = (says_from(&call), self.project) else {
             return;
         };
-        let ask = matches!(call, Call::AsideAsk { .. });
+        let (ask, view) = match call {
+            Call::AsideAsk { view_id, .. } => (true, view_id),
+            _ => (false, None),
+        };
         let out = TurnOut {
             from,
+            view,
             stood,
             newest,
             request,

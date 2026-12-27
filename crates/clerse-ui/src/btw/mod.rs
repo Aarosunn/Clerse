@@ -449,7 +449,7 @@ impl Workbench {
         if q.is_empty() {
             return;
         }
-        if self.figure_is_busy(win, cx) {
+        if self.figure_waits(win, cx) {
             return self.fill_btw(q, cx);
         }
         let Some(node) = self.btw_node(win) else {

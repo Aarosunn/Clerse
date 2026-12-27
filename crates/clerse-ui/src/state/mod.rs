@@ -385,7 +385,7 @@ pub struct Model {
     pub resend: Option<NodeId>,
     pub in_place: HashMap<NodeId, NodeId>,
     turns_out: Vec<TurnOut>,
-    asks_out: Vec<TurnOut>,
+    pub(crate) asks_out: Vec<TurnOut>,
     lost_sends: Vec<(TurnOut, Call)>,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
@@ -900,8 +900,9 @@ impl Model {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TurnOut {
+pub(crate) struct TurnOut {
     from: NodeId,
+    pub(crate) view: Option<ViewId>,
     stood: Option<NodeId>,
     newest: NodeId,
     request: u64,

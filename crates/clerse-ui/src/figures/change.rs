@@ -67,8 +67,8 @@ impl Model {
     }
 
     pub(crate) fn figure_is_asked(&self, view: ViewId) -> bool {
-        let mut asides = self.asides.iter();
-        asides.any(|a| a.view_id == Some(view) && a.status == NodeStatus::Streaming)
+        let runs = |a: &Aside| a.view_id == Some(view) && a.status == NodeStatus::Streaming;
+        self.asks_out.iter().any(|o| o.view == Some(view)) || self.asides.iter().any(runs)
     }
 
     pub(super) fn change_figure(&mut self, view: ViewId, to: ViewItem) -> Vec<Call> {

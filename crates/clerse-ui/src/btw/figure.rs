@@ -22,6 +22,7 @@ const NOT_DRAWN: (&str, &str) = (
     "This change cannot be drawn. The figure stays as it was.",
 );
 
+const OFF: &str = "figures are switched off in Settings";
 pub(super) const EMPTY: &str = "No btw yet on this figure.";
 
 pub(super) fn is_drawing(b: &Block) -> bool {
@@ -47,18 +48,19 @@ impl Workbench {
         }
     }
 
-    pub(super) fn figure_is_busy(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
-        let Some(l) = self.live_mut() else {
+    pub(super) fn figure_waits(&mut self, win: WinId, cx: &mut Context<Self>) -> bool {
+        let Some((view, l)) = view_of_win(win).zip(self.live_mut()) else {
             return false;
         };
-        let busy = view_of_win(win).is_some_and(|v| l.model.figure_is_asked(v));
-        if busy {
-            l.model
-                .notice("this figure still waits for an answer".into());
-            l.dirty = true;
-            cx.notify();
-        }
-        busy
+        let why = match l.model.figure_is_asked(view) {
+            true => "this figure still waits for an answer",
+            false if l.model.figures == Some(false) => OFF,
+            false => return false,
+        };
+        l.model.notice(why.into());
+        l.dirty = true;
+        cx.notify();
+        true
     }
 
     pub(crate) fn change_figures(&mut self) {
