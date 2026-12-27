@@ -13,15 +13,22 @@ pub(crate) const MOST_AWAY: usize = 30;
 fn chats_of(nodes: &[Node], is_away: impl Fn(&Node) -> bool) -> Vec<AwayChat> {
     let up: HashMap<NodeId, Option<NodeId>> =
         nodes.iter().map(|n| (n.id, n.toward_chat())).collect();
-    let chat = |mut at: NodeId| {
-        while let Some(Some(next)) = up.get(&at) {
-            at = *next;
-        }
-        at
-    };
+    let mut chat_of: HashMap<NodeId, NodeId> = HashMap::new();
     let mut newest: HashMap<NodeId, NodeId> = HashMap::new();
     for n in nodes {
-        let last = newest.entry(chat(n.id)).or_default();
+        let (mut at, mut walked) = (n.id, vec![]);
+        let chat = loop {
+            if let Some(chat) = chat_of.get(&at) {
+                break *chat;
+            }
+            walked.push(at);
+            match up.get(&at) {
+                Some(Some(next)) => at = *next,
+                _ => break at,
+            }
+        };
+        chat_of.extend(walked.into_iter().map(|id| (id, chat)));
+        let last = newest.entry(chat).or_default();
         *last = n.id.max(*last);
     }
     let mut all: Vec<AwayChat> = (nodes.iter())

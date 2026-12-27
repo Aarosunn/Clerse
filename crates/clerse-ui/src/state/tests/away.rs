@@ -26,3 +26,18 @@ fn closed_chats_are_listed_the_last_used_first() {
     let says: Vec<_> = (listed.iter()).map(|c| (c.chat, &c.title[..])).collect();
     assert_eq!(says, [(3, "used last"), (4, "New chat"), (2, "older")]);
 }
+
+#[test]
+fn a_long_chat_does_not_hold_up_the_list() {
+    let mut m = Model::new("/p");
+    for id in 1..=20_000 {
+        let role = if id == 1 { Role::User } else { Role::Assistant };
+        m.nodes
+            .push(node(id, Some(id - 1).filter(|p| *p > 0), role));
+    }
+    m.nodes[0].content.off_canvas = true;
+    let start = std::time::Instant::now();
+    assert_eq!(m.closed_here()[0].newest, 20_000);
+    let took = start.elapsed();
+    assert!(took.as_millis() < 1000, "{took:?}");
+}
