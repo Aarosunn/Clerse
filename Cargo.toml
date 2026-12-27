@@ -24,6 +24,16 @@ jiff = "0.2"
 futures = "0.3"
 tempfile = "3"
 tokio = "1"
+image = { version = "0.25.10", default-features = false }
+
+# Formulas in replies: RaTeX (MIT, its fonts OFL), a young library, so pinned to one version.
+ratex-font = "=0.1.16"
+ratex-layout = { version = "=0.1.16", default-features = false }
+ratex-parser = { version = "=0.1.16", default-features = false }
+ratex-svg = { version = "=0.1.16", default-features = false, features = ["embed-fonts"] }
+ratex-types = "=0.1.16"
+# The version gpui draws icons with.
+resvg = { version = "0.45", default-features = false }
 
 [workspace.lints.rust]
 redundant_lifetimes = "warn"

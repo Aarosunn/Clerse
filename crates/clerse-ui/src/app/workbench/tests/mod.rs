@@ -28,6 +28,7 @@ mod expand;
 mod figures;
 mod fold;
 mod folder;
+mod formulas;
 mod held;
 mod hub_tapes;
 mod items;
