@@ -27,6 +27,7 @@ perf-counters = []
 [dependencies]
 clerse-protocol.workspace = true
 clerse-theme.workspace = true
+clerse-genui.workspace = true
 clerse-tape = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
