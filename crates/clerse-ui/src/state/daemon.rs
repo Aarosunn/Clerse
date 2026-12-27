@@ -179,6 +179,7 @@ impl Model {
                 self.asks_out.push(TurnOut {
                     from: *node_id,
                     view: *view_id,
+                    card: view_id.and_then(|v| self.figure_card(v)),
                     stood: None,
                     newest: self.asides.iter().map(|a| a.id).max().unwrap_or(0),
                     request: 0,
@@ -190,6 +191,7 @@ impl Model {
             self.turns_out.push(TurnOut {
                 from,
                 view: None,
+                card: None,
                 stood,
                 newest,
                 request: 0,
@@ -256,9 +258,9 @@ impl Model {
         self.undo.never_written(req);
         self.other_text_never_sent(call);
         self.refused.push(call.clone());
-        self.turn_answered(call);
+        let out = self.turn_answered(call);
         self.path_back(call);
-        self.on_send_failed(call);
+        self.send_failed(call, out);
         if !self.figure_not_stored(call) {
             self.lost_click(call, false);
         }
@@ -305,7 +307,8 @@ impl Model {
                 self.lost_sends.push((out, call));
                 continue;
             };
-            if self.index_of(*node_id).is_none() {
+            let not_placed = view_id.is_some() && out.card.is_none() && !self.views_read();
+            if self.index_of(*node_id).is_none() || not_placed {
                 self.lost_sends.push((out, call));
                 continue;
             }
@@ -316,7 +319,7 @@ impl Model {
                     && a.question.trim() == prompt.trim()
             });
             match there.map(|a| a.id) {
-                None => self.on_send_failed(&call),
+                None => self.send_failed(&call, Some(out)),
                 Some(id) if view_id.is_some() && !self.figure_answers.contains_key(&id) => {
                     self.figure_asks.entry(id).or_default();
                 }
@@ -338,14 +341,18 @@ impl Model {
             self.undo.unwritten(t);
         }
         self.other_text_never_sent(call);
-        self.turn_answered(call);
+        let out = self.turn_answered(call);
         self.path_back(call);
-        self.on_send_failed(call);
+        self.send_failed(call, out);
         self.figure_not_stored(call);
         false
     }
 
     pub fn on_send_failed(&mut self, call: &Call) {
+        self.send_failed(call, None);
+    }
+
+    fn send_failed(&mut self, call: &Call, out: Option<TurnOut>) {
         match call {
             Call::TurnSend {
                 node_id, prompt, ..
@@ -367,7 +374,9 @@ impl Model {
                 prompt,
                 view_id,
             } => {
-                self.refused_asks.push((*node_id, *view_id, prompt.clone()));
+                let card = out.and_then(|o| o.card);
+                let card = card.or_else(|| self.figure_card((*view_id)?));
+                self.refused_asks.push((*node_id, card, prompt.clone()));
             }
             Call::TurnResend {
                 node_id,
@@ -565,11 +574,23 @@ impl Model {
         }
         if ok {
             self.settle_lost_steps(call);
+            self.settle_asks_after_cards(call);
             self.tell_lost_clicks(call);
             self.settle_lost_answers();
         }
         next.append(&mut self.view_calls);
         next
+    }
+
+    fn settle_asks_after_cards(&mut self, call: &Call) {
+        if let Call::ViewList { project_id } = call
+            && let list = (Call::AsideList {
+                project_id: *project_id,
+            })
+            && self.listed.contains(&list)
+        {
+            self.settle_lost_asks();
+        }
     }
 
     fn settle_lost_steps(&mut self, call: &Call) {
@@ -847,7 +868,7 @@ impl Model {
                 self.set_refused(call);
                 self.other_text_refused(call);
                 self.figure_refused(call);
-                self.on_send_failed(call);
+                self.send_failed(call, turn);
                 match call {
                     Call::NodeList { .. }
                     | Call::ViewList { .. }

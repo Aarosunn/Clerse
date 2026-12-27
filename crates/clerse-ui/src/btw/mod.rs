@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use clerse_math::doc::as_typed;
 use clerse_protocol::{
-    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewId, ViewItem, ViewKind, ViewState,
+    Aside, AsideId, Call, Node, NodeId, NodeStatus, Role, ViewItem, ViewKind, ViewState,
 };
 use clerse_theme::components::{self as ui, BtwAction, RingHandler};
 use clerse_theme::motion::FLASH_MS;
@@ -26,10 +26,27 @@ use crate::figures::Change;
 use crate::markdown::{Block, Inline};
 use crate::popups::after_close;
 use crate::state::BtwMode;
+use crate::state::unsent::Card;
 use crate::viewer::{view_of_win, view_win};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum AskOn {
+    Chat(WinId),
+    Card(Card),
+}
+
+impl AskOn {
+    pub(crate) fn win(self) -> WinId {
+        match self {
+            AskOn::Chat(win) => win,
+            AskOn::Card(card) => view_win(card.view.id),
+        }
+    }
+}
 
 pub(crate) struct Panel {
     pub win: WinId,
+    on: AskOn,
     pub input: Entity<NoteEditor>,
     pub asked: Option<(NodeId, String)>,
     serial: usize,
@@ -59,21 +76,31 @@ pub(crate) struct Btw {
     leaving: Option<Panel>,
     serial: usize,
     fixture: Option<Fixture>,
-    pub unsent: HashMap<WinId, String>,
+    pub unsent: HashMap<AskOn, String>,
 }
 
 impl Btw {
+    #[cfg(test)]
     pub(crate) fn typed(&self, cx: &App) -> Option<(WinId, String)> {
+        self.typed_on(cx).map(|(on, text)| (on.win(), text))
+    }
+
+    pub(crate) fn typed_on(&self, cx: &App) -> Option<(AskOn, String)> {
         let p = self.panel.as_ref().filter(|p| p.asked.is_none())?;
         let text = p.input.read(cx).text();
-        (!text.trim().is_empty()).then(|| (p.win, text.to_string()))
+        (!text.trim().is_empty()).then(|| (p.on, text.to_string()))
     }
 
     fn put_typed_away(&mut self, cx: &App) {
-        if let Some((win, text)) = self.typed(cx) {
-            let unsent = self.unsent.entry(win).or_default();
+        if let Some((on, text)) = self.typed_on(cx) {
+            let unsent = self.unsent.entry(on).or_default();
             *unsent = Message::in_front(unsent, &text);
         }
+    }
+
+    pub(crate) fn put_back(&mut self, on: AskOn, text: &str) {
+        let unsent = self.unsent.entry(on).or_default();
+        *unsent = Message::in_front(text, unsent);
     }
 
     #[cfg(test)]
@@ -312,18 +339,24 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.live_ref().is_none() {
+        let Some(l) = self.live_ref() else {
             return;
-        }
+        };
+        let on = match view_of_win(win) {
+            None => Some(AskOn::Chat(win)),
+            Some(view) => l.model.figure_card(view).map(AskOn::Card),
+        };
+        let Some(on) = on else {
+            return;
+        };
         self.leave_box(window, cx);
         let about = match view_of_win(win) {
             Some(_) => "Ask about this figure, or for a change",
             None => "Ask something about this chat",
         };
         let input = cx.new(|cx| NoteEditor::composer(about, btw_box(), window, cx));
-        self.know_card(win);
         self.btw.put_typed_away(cx);
-        if let Some(text) = self.btw.unsent.remove(&win) {
+        if let Some(text) = self.btw.unsent.remove(&on) {
             input.update(cx, |i, _| i.fill(text));
         }
         cx.observe(&input, |t, _, _| t.kept.changed = true).detach();
@@ -334,6 +367,7 @@ impl Workbench {
         self.btw.leaving = None;
         self.btw.panel = Some(Panel {
             win,
+            on,
             input,
             asked: None,
             serial: self.btw.serial,
@@ -416,25 +450,27 @@ impl Workbench {
 
     fn return_ask(
         &mut self,
-        (node, view, q): (NodeId, Option<ViewId>, String),
+        (node, card, q): (NodeId, Option<Card>, String),
         cx: &mut Context<Self>,
     ) {
+        let on = card.map(AskOn::Card);
+        let same = |p: &Panel| match p.on {
+            AskOn::Chat(_) => on.is_none(),
+            AskOn::Card(_) => on == Some(p.on),
+        };
         match &mut self.btw.panel {
-            Some(p)
-                if p.asked.as_ref() == Some(&(node, q.clone())) && view == view_of_win(p.win) =>
-            {
+            Some(p) if p.asked.as_ref() == Some(&(node, q.clone())) && same(p) => {
                 p.asked = None;
                 p.input.update(cx, |i, _| i.fill(q));
             }
-            Some(p) if p.asked.is_none() && view.is_some() && view == view_of_win(p.win) => {
+            Some(p) if p.asked.is_none() && on == Some(p.on) => {
                 p.input.update(cx, |i, _| {
                     let both = Message::in_front(&q, i.text());
                     i.fill(both);
                 });
             }
-            _ if let Some(view) = view => {
-                let unsent = self.btw.unsent.entry(view_win(view)).or_default();
-                *unsent = Message::in_front(&q, unsent);
+            _ if let Some(on) = on => {
+                self.btw.put_back(on, &q);
                 self.kept.changed = true;
             }
             _ => {

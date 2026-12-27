@@ -11,6 +11,7 @@ use futures::StreamExt;
 use super::rename::save_typed;
 use super::*;
 use crate::app::unsent::{Keeper, Said};
+use crate::btw::AskOn;
 use crate::chat::attach;
 use crate::chat::queue::{Held, Message, Until};
 use crate::state::BtwMode;
@@ -36,7 +37,6 @@ pub(crate) struct Kept {
     late: Vec<Late>,
     steps: Vec<Unsent>,
     cards: HashMap<WinId, (Made, Made)>,
-    asked_cards: HashMap<WinId, (Made, Made)>,
     btw: Option<WinId>,
     look: bool,
     places: HashMap<NodeId, (Made, Made)>,
@@ -375,23 +375,22 @@ impl Workbench {
                 }),
             }
         }
-        let typed = self.btw.typed(cx).map(|(win, text)| (win, text, true));
+        let typed = self.btw.typed_on(cx).map(|(on, text)| (on, text, true));
         let put_away = self.btw.unsent.iter();
-        let put_away = put_away.map(|(&win, text)| (win, text.clone(), false));
-        for (win, text, open) in typed.into_iter().chain(put_away) {
+        let put_away = put_away.map(|(&on, text)| (on, text.clone(), false));
+        let refused = m.refused_asks.iter().map(|(node, card, text)| {
+            let on = card.map_or(AskOn::Chat(*node as WinId), AskOn::Card);
+            (on, text.clone(), false)
+        });
+        for (on, text, open) in typed.into_iter().chain(put_away).chain(refused) {
             let question = |view| What::Question { text, open, view };
-            match crate::viewer::view_of_win(win) {
-                None => at(win as NodeId, question(None), &mut all),
-                Some(view) => {
-                    let known = self.kept.asked_cards.get(&win).copied();
-                    if let Some((project, card)) = known.or_else(|| m.place_of_figure(view)) {
-                        all.push(Unsent {
-                            project: Some(project),
-                            node: None,
-                            what: question(Some(card)),
-                        });
-                    }
-                }
+            match on {
+                AskOn::Chat(win) => at(win as NodeId, question(None), &mut all),
+                AskOn::Card(card) => all.push(Unsent {
+                    project: Some(card.project),
+                    node: None,
+                    what: question(Some(card.view)),
+                }),
             }
         }
         for (node, what) in m.sent_unanswered(wire()) {
@@ -507,7 +506,9 @@ impl Workbench {
                     open,
                     view: Some(view),
                 } if m.card(view).is_some() => {
-                    self.question_back(crate::viewer::view_win(view.id), &text, open);
+                    if let Some(card) = m.figure_card(view.id) {
+                        self.question_back(AskOn::Card(card), &text, open);
+                    }
                 }
                 What::Name { of, text } => save_typed(l, None, of, &text),
                 _ => {}
@@ -589,7 +590,9 @@ impl Workbench {
             }
             What::Edit { .. } => self.kept.edits.push(u),
             What::AboutInBox { .. } => self.kept.abouts.push(u),
-            What::Question { text, open, .. } => self.question_back(line, &text, open),
+            What::Question { text, open, .. } => {
+                self.question_back(AskOn::Chat(line), &text, open);
+            }
             What::About { text } => {
                 let calls = m.save_description(node.id, &text);
                 l.send_all(calls);
@@ -605,6 +608,7 @@ impl Workbench {
                 request,
                 stood,
                 newest,
+                card,
             } => {
                 let mut late = None;
                 if let Call::TurnSend {
@@ -621,7 +625,7 @@ impl Workbench {
                         request: Some(request),
                     });
                 }
-                m.sent_before(call, request, stood, newest);
+                m.sent_before(call, request, stood, newest, card);
                 self.kept.late.extend(late);
                 self.take_returned(cx);
             }
@@ -639,19 +643,9 @@ impl Workbench {
         }
     }
 
-    fn question_back(&mut self, win: WinId, text: &str, open: bool) {
-        self.know_card(win);
-        let unsent = self.btw.unsent.entry(win).or_default();
-        *unsent = Message::in_front(text, unsent);
-        self.kept.btw = open.then_some(win).or(self.kept.btw);
-    }
-
-    pub(crate) fn know_card(&mut self, win: WinId) {
-        let place = crate::viewer::view_of_win(win)
-            .and_then(|view| self.live_ref()?.model.place_of_figure(view));
-        if let Some(place) = place {
-            self.kept.asked_cards.insert(win, place);
-        }
+    fn question_back(&mut self, on: AskOn, text: &str, open: bool) {
+        self.btw.put_back(on, text);
+        self.kept.btw = open.then(|| on.win()).or(self.kept.btw);
     }
 
     fn late_messages(&mut self, cx: &mut Context<Self>) {
