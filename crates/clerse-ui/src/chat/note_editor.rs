@@ -340,7 +340,7 @@ impl NoteEditor {
         cx.notify();
     }
     fn moved(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
-        let settled = self.buf.settle();
+        let settled = self.settle();
         f(&mut self.buf);
         self.wanted_x = None;
         self.scroll_to_caret = true;
@@ -664,7 +664,7 @@ impl EntityInputHandler for NoteEditor {
     ) -> Option<usize> {
         let at = match &self.math {
             Some(m) => m.byte_of(&m.stand_under(p)?.cursor),
-            None => self.layout.as_ref()?.index_at(p),
+            None => floor_boundary(self.text(), self.layout.as_ref()?.index_at(p)),
         };
         Some(self.utf16(at))
     }
@@ -752,6 +752,8 @@ impl Focusable for NoteEditor {
     }
 }
 
+#[cfg(test)]
+mod math_any_tests;
 #[cfg(test)]
 mod math_tests;
 #[cfg(test)]

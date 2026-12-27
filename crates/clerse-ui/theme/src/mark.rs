@@ -12,9 +12,10 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use crate::components::AgentLook;
 use crate::mark_data::{BODY, PANE, RING};
+use crate::mark_look::{BodyFill, LastSliced};
 use crate::shapes::kept::Kept;
-use crate::tokens::{BRICK, CREAM, color};
 
 pub type Pt = [f32; 2];
 
@@ -25,6 +26,20 @@ pub struct MarkPose {
     pub body_alpha: f32,
     pub panes: Vec<Vec<Pt>>,
     pub glow: f32,
+    pub colours: Carried,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Carried {
+    pub turn: f32,
+    pub ring: Pt,
+}
+
+impl Carried {
+    pub(crate) fn round_the_ring(turn: f32, lift: f32) -> Self {
+        let ring = [RING[0], RING[1] + lift];
+        Self { turn, ring }
+    }
 }
 
 impl MarkPose {
@@ -41,6 +56,10 @@ impl MarkPose {
             body_alpha: 1.,
             panes: Vec::new(),
             glow: 0.,
+            colours: Carried {
+                turn: deg,
+                ring: place(RING, [0., 0.], deg, k, [0., 0.]),
+            },
         }
     }
 }
@@ -314,6 +333,7 @@ fn posed(k: &Frame, t: f32, (deg, size): (f32, f32), hover: f32) -> MarkPose {
         body_alpha: k.alpha,
         panes: Vec::new(),
         glow: 0.,
+        colours: Carried::round_the_ring(k.rot - TILT * hover, -BOB * hover),
     }
 }
 
@@ -542,6 +562,7 @@ fn about_eye(outline: Vec<Pt>, deg: f32, k: f32) -> Vec<Pt> {
 
 fn eye_pose(
     body: Vec<Pt>,
+    colours: Carried,
     body_alpha: f32,
     panes: Vec<Vec<Pt>>,
     deg: f32,
@@ -556,6 +577,7 @@ fn eye_pose(
         body_alpha,
         panes: panes.collect(),
         glow,
+        colours,
     }
 }
 
@@ -576,7 +598,8 @@ pub fn work_pose(t: f32) -> MarkPose {
             .iter()
             .map(|&p| place(p, RING, BACK_TURN * e, 1., [0., BACK_DIP * e / SVG]))
             .collect();
-        return eye_pose(body, 1., panes, w.deg, size * turning, grown);
+        let colours = Carried::round_the_ring(BACK_TURN * e, BACK_DIP * e / SVG);
+        return eye_pose(body, colours, 1., panes, w.deg, size * turning, grown);
     }
     let c = clamp01((t - W_STILL - W_BACK) / W_OUT);
     let e = c * c;
@@ -591,7 +614,8 @@ pub fn work_pose(t: f32) -> MarkPose {
     };
     let dy = BACK_DIP * (1. - smooth(clamp01(c / 0.35))) / SVG;
     let body = body_points(&k, &k.grow, |p| [p[0], p[1] + dy]);
-    eye_pose(body, k.alpha, panes, w.deg, size * turning, grown)
+    let colours = Carried::round_the_ring(k.rot, dy);
+    eye_pose(body, colours, k.alpha, panes, w.deg, size * turning, grown)
 }
 
 pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
@@ -600,6 +624,7 @@ pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
     let k = appear((tb - BODY_AFTER).max(0.), -180., 0., 0.6);
     let body = body_points(&k, &k.grow, |p| p);
     let alpha = if tb < BODY_AFTER { 0. } else { k.alpha };
+    let colours = Carried::round_the_ring(k.rot, 0.);
     let glow = 1. - glide((tb - BODY_AFTER - GLOW_HOLD) / GLOW_FADE);
     if e >= 1. {
         return MarkPose {
@@ -608,40 +633,47 @@ pub fn back_pose(tb: f32, end: &WorkEnd) -> MarkPose {
             body_alpha: alpha,
             panes: Vec::new(),
             glow,
+            colours,
         };
     }
     let home = (end.deg / 90.).round() * 90.;
     let panes = split_panes(end.splits.map(|v| v * (1. - e)), 0., 0.);
-    eye_pose(
-        body,
-        alpha,
-        panes,
-        end.deg + (home - end.deg) * e,
-        end.size + (1. - end.size) * e,
-        glow,
-    )
+    let deg = end.deg + (home - end.deg) * e;
+    let size = end.size + (1. - end.size) * e;
+    eye_pose(body, colours, alpha, panes, deg, size, glow)
+}
+
+#[derive(Default)]
+struct Cuts {
+    body: Option<Triangles>,
+    sliced: LastSliced,
 }
 
 #[derive(IntoElement, Clone)]
 pub struct Mark {
     size: Rems,
-    body: Hsla,
+    body: BodyFill,
     pane: Hsla,
     pose: Option<MarkPose>,
 }
 
 pub fn mark(size: Rems) -> Mark {
+    let (body, pane) = BodyFill::of(AgentLook::Claude);
     Mark {
         size,
-        body: color(BRICK),
-        pane: color(CREAM),
+        body,
+        pane,
         pose: None,
     }
 }
 
 impl Mark {
+    pub fn of(mut self, agent: AgentLook) -> Self {
+        (self.body, self.pane) = BodyFill::of(agent);
+        self
+    }
     pub fn body(mut self, c: Hsla) -> Self {
-        self.body = c;
+        self.body = BodyFill::Plain(c);
         self
     }
     pub fn pane(mut self, c: Hsla) -> Self {
@@ -662,7 +694,7 @@ impl RenderOnce for Mark {
         let size = self.size;
         canvas(
             |_, _, _| {},
-            move |bounds, _, window, _| self.paint(bounds, &mut None, window),
+            move |bounds, _, window, _| self.paint(bounds, &mut Cuts::default(), window),
         )
         .size(size)
         .flex_none()
@@ -690,7 +722,7 @@ impl Piece {
     }
 }
 
-const CUT_AT: f32 = 64.;
+pub(crate) const CUT_AT: f32 = 64.;
 
 fn resting(piece: Piece, k: f32, c: Point<Pixels>) -> Option<Path<Pixels>> {
     RESTING.with_borrow_mut(|kept| {
@@ -710,7 +742,7 @@ fn bulges(outline: &[Pt]) -> bool {
     least > -1e-6 || most < 1e-6
 }
 
-fn body(
+pub(crate) fn body(
     outline: &[Pt],
     k: f32,
     c: Point<Pixels>,
@@ -759,10 +791,10 @@ impl Mark {
     pub fn moving(self, pose: impl Fn(f64) -> (Option<MarkPose>, bool) + 'static) -> Live {
         let size = self.size;
         let start = Instant::now();
-        let cut = RefCell::new(None);
+        let cuts = RefCell::new(Cuts::default());
         live(move |bounds, window, _| {
             let (pose, moves) = pose(start.elapsed().as_secs_f64());
-            (self.clone().pose(pose)).paint(bounds, &mut cut.borrow_mut(), window);
+            (self.clone().pose(pose)).paint(bounds, &mut cuts.borrow_mut(), window);
             if moves {
                 window.request_animation_frame();
             }
@@ -773,13 +805,13 @@ impl Mark {
 
     pub fn idling(self, idle: Rc<Cell<Idle>>) -> Live {
         let size = self.size;
-        let cut = RefCell::new(None);
+        let cuts = RefCell::new(Cuts::default());
         live(move |bounds, window, _| {
             let now = crate::motion::now_ms() / 1e3;
             let step = idle.get().step(now, window.untouched_for());
             idle.set(step);
             let pose = idle_pose(step.moved as f32);
-            (self.clone().pose(Some(pose))).paint(bounds, &mut cut.borrow_mut(), window);
+            (self.clone().pose(Some(pose))).paint(bounds, &mut cuts.borrow_mut(), window);
             if step.rests {
                 window.animate_after_input();
             } else {
@@ -790,7 +822,15 @@ impl Mark {
         .flex_none()
     }
 
-    fn paint(&self, bounds: Bounds<Pixels>, cut: &mut Option<Triangles>, window: &mut Window) {
+    fn paint(&self, bounds: Bounds<Pixels>, cuts: &mut Cuts, window: &mut Window) {
+        if matches!(self.body, BodyFill::Sliced(_)) {
+            window.paint_layer(bounds, |window| self.paint_pieces(bounds, cuts, window));
+        } else {
+            self.paint_pieces(bounds, cuts, window);
+        }
+    }
+
+    fn paint_pieces(&self, bounds: Bounds<Pixels>, cuts: &mut Cuts, window: &mut Window) {
         let k = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
         let c = bounds.center();
         let at = |p: &Pt| point(c.x + px(p[0] * k), c.y + px(p[1] * k));
@@ -815,12 +855,20 @@ impl Mark {
         };
         match &self.pose {
             Some(p) => {
-                let mut colour = self.body;
-                colour.a *= p.body_alpha;
-                if colour.a > 0.
-                    && let Some(path) = body(&p.body, k, c, cut)
-                {
-                    window.paint_path(path, colour);
+                let Cuts { body: cut, sliced } = cuts;
+                match self.body {
+                    _ if p.body_alpha <= 0. => {}
+                    BodyFill::Plain(colour) => {
+                        if let Some(path) = body(&p.body, k, c, cut) {
+                            window.paint_path(path, colour.opacity(p.body_alpha));
+                        }
+                    }
+                    BodyFill::Sliced(look) => {
+                        for slice in sliced.slices(look, &p.body, p.colours) {
+                            let (path, colour) = slice.placed(c, k);
+                            window.paint_path(path, colour.opacity(p.body_alpha));
+                        }
+                    }
                 }
                 for outline in std::iter::once(&p.pane).chain(&p.panes) {
                     halo(outline, p.glow, window);
@@ -832,14 +880,21 @@ impl Mark {
                 }
             }
             None => {
-                let pieces: &[(Piece, Hsla)] = if self.body == self.pane {
-                    &[(Piece::Whole, self.body)]
-                } else {
-                    &[(Piece::Body, self.body), (Piece::Pane, self.pane)]
+                let pieces: &[(Piece, Hsla)] = match self.body {
+                    BodyFill::Plain(body) if body == self.pane => &[(Piece::Whole, body)],
+                    BodyFill::Plain(body) => &[(Piece::Body, body), (Piece::Pane, self.pane)],
+                    BodyFill::Sliced(look) => {
+                        look.resting(|slices| {
+                            for (path, colour) in slices.iter().map(|s| s.placed(c, k)) {
+                                window.paint_path(path, colour);
+                            }
+                        });
+                        &[(Piece::Pane, self.pane)]
+                    }
                 };
-                for &(piece, col) in pieces {
+                for &(piece, colour) in pieces {
                     if let Some(path) = resting(piece, k, c) {
-                        window.paint_path(path, col);
+                        window.paint_path(path, colour);
                     }
                 }
             }
@@ -859,6 +914,7 @@ mod tests {
                 body_alpha: 1.,
                 panes: Vec::new(),
                 glow: 0.,
+                colours: Carried::round_the_ring(0., 0.),
             }
         }
     }
@@ -883,7 +939,6 @@ mod tests {
 
     #[test]
     fn the_resting_mark_is_cut_once_for_all_sizes() {
-        // gpui shows a path's corners no other way than as text.
         let corners = |p: Path<Pixels>| -> Vec<f32> {
             (p.corners())
                 .flat_map(|p| [p.x.into(), p.y.into()])

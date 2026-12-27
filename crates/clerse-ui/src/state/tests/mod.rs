@@ -86,6 +86,7 @@ fn aside(id: i64, node: Option<NodeId>, status: NodeStatus) -> Aside {
         created_at: id,
         account_id: 1,
         branch_node_id: None,
+        view_id: None,
     }
 }
 

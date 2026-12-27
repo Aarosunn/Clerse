@@ -156,18 +156,22 @@ pub(crate) fn unread(start: &[u8], end: &[u8]) -> Line {
 }
 
 pub(crate) fn text_at(line: &[u8], path: &[&str]) -> Option<String> {
-    struct Find<'a> {
+    value_at(line, path)
+}
+
+pub(crate) fn value_at<T: DeserializeOwned>(line: &[u8], path: &[&str]) -> Option<T> {
+    struct Find<'a, T> {
         path: &'a [&'a str],
-        found: &'a mut Option<String>,
+        found: &'a mut Option<T>,
     }
-    impl<'de> DeserializeSeed<'de> for Find<'_> {
+    impl<'de, T: DeserializeOwned> DeserializeSeed<'de> for Find<'_, T> {
         type Value = ();
 
         fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
             d.deserialize_map(self)
         }
     }
-    impl<'de> Visitor<'de> for Find<'_> {
+    impl<'de, T: DeserializeOwned> Visitor<'de> for Find<'_, T> {
         type Value = ();
 
         fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

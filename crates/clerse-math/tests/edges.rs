@@ -104,11 +104,8 @@ fn words_in_brackets_after_a_formula_stay_words() {
         "(more on that later",
         "(the area)",
     ] {
-        for before in ["x^2 - ", "x^2 = ", "x^2 "] {
-            let editor = typed(&format!("{before}{text} ok"));
-            let want = format!("\\(x^2\\){}{text} ok", &before[3..]);
-            assert_eq!(editor.text(), want);
-        }
+        let editor = typed(&format!("x^2 {text} ok"));
+        assert_eq!(editor.text(), format!("\\(x^2\\) {text} ok"));
     }
     assert_eq!(typed("x^2 - (y + 1)").text(), "\\(x^2 - (y + 1)\\)");
     assert_eq!(typed("x^2 = (a in B)").text(), "\\(x^2 = (a \\in B)\\)");

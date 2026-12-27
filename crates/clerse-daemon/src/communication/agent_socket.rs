@@ -6,7 +6,7 @@ use super::socket::{Line, listen, read_line};
 use crate::App;
 use crate::features::agent_tools::{Caller, Offer, answer};
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -79,9 +79,7 @@ pub(crate) struct Key {
 
 impl Keys {
     pub(crate) fn make(self: &Arc<Self>, caller: Caller) -> io::Result<Key> {
-        let mut bytes = [0u8; 32];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let secret = clerse_protocol::new_key()?;
         let (_alive, alive) = watch::channel(());
         let entry = Entry {
             caller: Arc::new(caller),
@@ -153,7 +151,7 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
     let mut rd = BufReader::new(rd);
     let mut buf = Vec::new();
     let first = tokio::time::timeout(KEY_WAIT, read_line(&mut rd, &mut buf, MAX_KEY)).await;
-    let Ok(Line::Got(secret)) = first else {
+    let Ok(Line::Got(secret, _)) = first else {
         return;
     };
     let Some(mut peer) = app.agent_keys.connect(&secret) else {
@@ -174,7 +172,7 @@ pub(crate) async fn serve(app: Arc<App>, stream: UnixStream) {
             _ = peer.over() => return,
             Some(said) = calls.join_next() => said.ok().flatten(),
             line = read_line(&mut rd, &mut buf, MAX_LINE), if calls.len() < MAX_CALLS => match line {
-                Line::Got(line) => {
+                Line::Got(line, _) => {
                     let tools = tools.clone();
                     calls.spawn(async move { answer(&line, &*tools).await });
                     None
@@ -318,7 +316,9 @@ mod tests {
     #[tokio::test]
     async fn a_refused_caller_sees_the_tools_and_can_call_none() {
         let (_dir, app) = app();
-        let key = (app.agent_keys).make(Caller::Refused("not here")).unwrap();
+        let key = (app.agent_keys)
+            .make(Caller::Refused("a stranger"))
+            .unwrap();
         let mut c = connect(&app, &format!("{}\n", key.secret())).await;
         let mut ask = async |line: &str| {
             c.get_mut().write_all(line.as_bytes()).await.unwrap();
@@ -329,13 +329,30 @@ mod tests {
         let tools = ask("{\"id\": 1, \"method\": \"tools/list\"}\n").await;
         let tools = tools["result"]["tools"].as_array().unwrap().clone();
         let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["spawn_agent", "agent_result"]);
-        for name in names {
+        assert_eq!(
+            names,
+            [
+                "spawn_agent",
+                "send_message",
+                "open_chat",
+                "branch_chat",
+                "agent_result"
+            ]
+        );
+        let starts = "a stranger cannot start agents";
+        let says = [
+            starts,
+            "a stranger cannot write to other chats",
+            "a stranger cannot open chats",
+            "a stranger cannot branch a chat",
+            starts,
+        ];
+        for (name, says) in names.into_iter().zip(says) {
             let call = serde_json::json!({"id": 2, "method": "tools/call", "params":
                 {"name": name, "arguments": {"name": "n", "task": "t"}}});
             let said = ask(&format!("{call}\n")).await;
             assert_eq!(said["result"]["isError"], true);
-            assert_eq!(said["result"]["content"][0]["text"], "not here");
+            assert_eq!(said["result"]["content"][0]["text"], says);
         }
     }
 

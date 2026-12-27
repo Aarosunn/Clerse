@@ -108,16 +108,21 @@ impl Editor {
         let Some(last) = cells.iter().rposition(|c| c.text_char() != Some(' ')) else {
             return false;
         };
+        if self.is_ended_behind(last) {
+            return false;
+        }
         let cell = &cells[last];
         let is_operator = !cell.node.is_operand() || self.near(last).takes_next;
         cell.math.is_some() && (is_operator || (last + 1 == at && c == '('))
     }
 
-    pub(super) fn regrow_here(&mut self) {
-        self.regrow_at(self.now.cursor.at);
+    pub(super) fn is_ended_behind(&self, last: usize) -> bool {
+        let between = &self.now.doc.cells[last + 1..self.now.cursor.at];
+        between.iter().any(|c| c.hold == Hold::Chosen)
     }
 
-    pub(super) fn regrow_at(&mut self, at: usize) {
+    pub(super) fn regrow_here(&mut self) {
+        let at = self.now.cursor.at;
         self.regrow_between(at, at, New::None);
     }
 

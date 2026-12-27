@@ -337,6 +337,8 @@ fn the_selection_is_told_in_whole_formulas(cx: &mut TestAppContext) {
         "é \\(\\dfrac12x + é\\) 中",
         "\\(\\frac12x\\)",
         "\\(x^2 + 中\\)é",
+        "\\(\\dfrac12 + 1\\)",
+        "\\(x^2 + é\\)",
     ] {
         at(&e, text, 0, cx);
         e.update_in(cx, |e, w, cx| {
@@ -588,4 +590,72 @@ fn what_was_typed_is_forgotten_with_its_text(cx: &mut TestAppContext) {
     });
     typed(&e, "^2", cx);
     assert_eq!(text(&e, cx), "\\(x^2\\)");
+}
+
+#[gpui::test]
+fn a_kept_composition_is_an_edit_that_ends_the_redo_line(cx: &mut TestAppContext) {
+    let (e, _, cx) = chat(cx);
+    type Keep = fn(&mut NoteEditor, &mut Window, &mut Context<NoteEditor>);
+    let ways: [Keep; 2] = [
+        |e, w, cx| e.left(&Left, w, cx),
+        |e, w, cx| e.unmark_text(w, cx),
+    ];
+    for keep in ways {
+        at(&e, "", 0, cx);
+        typed(&e, "x^2", cx);
+        e.update_in(cx, |e, w, cx| {
+            while !e.text().is_empty() {
+                e.undo(&Undo, w, cx);
+            }
+            e.replace_and_mark_text_in_range(None, "ni", None, w, cx);
+            keep(e, w, cx);
+            e.redo(&Redo, w, cx);
+            assert_eq!(e.text(), "ni");
+        });
+    }
+}
+
+#[gpui::test]
+fn commands_and_names_are_sent_as_they_were_typed(cx: &mut TestAppContext) {
+    let (e, told, cx) = chat(cx);
+    let all = [
+        r"sed 's/\(foo\)/\1/' a.txt",
+        r"grep '\(a\)(b)'",
+        r"grep '\(foo\|bar\)/baz' f",
+        "t_1_start",
+        "p_2_name",
+        "a_1()",
+        "c_12_chats() {",
+    ];
+    for keys in all {
+        typed(&e, keys, cx);
+        e.update_in(cx, |e, w, cx| e.enter(&Submit, w, cx));
+    }
+    assert_eq!(*told.borrow(), all);
+}
+
+#[gpui::test]
+fn a_cancelled_composition_leaves_the_words_behind_a_typed_formula(cx: &mut TestAppContext) {
+    let (e, _, cx) = chat(cx);
+    typed(&e, "so x^2 abc", cx);
+    e.update_in(cx, |e, w, cx| {
+        for _ in 0..3 {
+            e.left(&Left, w, cx);
+        }
+        e.replace_and_mark_text_in_range(None, "ni", None, w, cx);
+        e.replace_text_in_range(marked(e), "", w, cx);
+        let text = "so \\(x^2\\) abc";
+        assert_eq!((e.text(), e.caret()), (text, text.len() - 3));
+    });
+}
+
+#[gpui::test]
+fn a_point_is_answered_before_the_new_text_is_drawn(cx: &mut TestAppContext) {
+    let (e, _, cx) = chat(cx);
+    typed(&e, "several wörds", cx);
+    e.update_in(cx, |e, w, cx| {
+        let end = e.layout.as_ref().unwrap().point_of(e.text().len());
+        e.fill("wö".into());
+        assert_eq!(e.character_index_for_point(end, w, cx), Some(2));
+    });
 }

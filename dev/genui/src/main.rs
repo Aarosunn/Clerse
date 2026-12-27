@@ -5,7 +5,7 @@ use clerse_genui::build::{Look, reply};
 use clerse_genui::lang::split;
 use clerse_genui::motion::{Motion, Spring};
 use clerse_genui::pace::Pace;
-use clerse_genui::paint::{Ruler, paint};
+use clerse_genui::paint::{Place, Ruler, paint};
 use clerse_theme::motion::breath;
 use clerse_theme::tokens::*;
 use gpui::{
@@ -292,8 +292,11 @@ impl Render for Player {
                     let x = f32::from(b.left()) + ((f32::from(b.size.width) - width) / 2.).round();
                     let y = f32::from(b.top()) + 16. - scroll;
                     let mask = gpui::ContentMask { bounds: b };
-                    window
-                        .with_content_mask(Some(mask), |w| paint(&frame, (x, y), b, pulse, w, cx));
+                    let place = Place {
+                        at: (x, y),
+                        scale: 1.,
+                    };
+                    window.with_content_mask(Some(mask), |w| paint(&frame, place, b, pulse, w, cx));
                     let ms = start.elapsed().as_secs_f32() * 1000.;
                     me.update(cx, |p, _| p.stats.paint.push(ms));
                 },

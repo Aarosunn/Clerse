@@ -405,8 +405,8 @@ c_permission_timeout() {
 attach_send() {
   local data
   data=$(head -c "$2" /dev/zero | tr '\0' 'a')
-  printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"%s","attachments":[{"kind":"file","name":"big.txt","data":"%s"}]}}\n' "$1" "$3" "$data" |
-    socat -t5 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -r 'select(.id == 1) | if .error then (.error | tostring) else "ok \(.result.assistant_node)" end'
+  rpc 5 "$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"%s","attachments":[{"kind":"file","name":"big.txt","data":"%s"}]}}' "$1" "$3" "$data")" |
+    jq -r 'if .error then (.error | tostring) else "ok \(.result.assistant_node)" end'
 }
 c_oversize_attachment() {
   profile default
@@ -432,8 +432,7 @@ c_long_thread() {
   last=$(q node.list '{"project_id":1}' | jq '[.[] | select(.role == "assistant")] | last | .id')
   for i in $(seq 400); do
     for try in $(seq 20); do
-      ans=$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"thread %s"}}\n' "$last" "$i" |
-        socat -t5 - "UNIX-CONNECT:$CLERSE_SOCKET" | jq -c 'select(.id == 1)')
+      ans=$(rpc 5 "$(printf '{"id":1,"method":"turn.send","params":{"node_id":%s,"prompt":"thread %s"}}' "$last" "$i")")
       [ "$(jq -r '.error.code // empty' <<<"$ans")" = busy ] || break
       sleep 0.5
     done

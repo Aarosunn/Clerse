@@ -5,6 +5,8 @@ mod structures;
 mod table;
 mod text;
 
+use std::cell::{Cell, RefCell};
+
 use clerse_theme::tokens::*;
 
 use crate::lang::{Block, Doc, Value};
@@ -18,6 +20,7 @@ const PAD: f32 = 16.;
 const GAP: f32 = 12.;
 pub const HOLD: &str = "hold";
 const HOLD_H: f32 = 150.;
+const MOST_COST_OF_A_BLOCK: usize = 60_000;
 
 pub const TITLE: Font = Font::semi(14.);
 pub const BODY: Font = Font::ui(14.);
@@ -30,14 +33,62 @@ pub enum Look {
     Drawn,
 }
 
+pub const KINDS: [&str; 24] = [
+    "Col",
+    "Column",
+    "Stack",
+    "Row",
+    "Card",
+    "Text",
+    "Markdown",
+    "Stat",
+    "Steps",
+    "Option",
+    "Table",
+    "Bar",
+    "Line",
+    "Plot",
+    "Flow",
+    "Graph",
+    "Logic",
+    "Tree",
+    "Heap",
+    "Array",
+    "LinkedList",
+    "Queue",
+    "HashTable",
+    "Circuit",
+];
+
 fn is_drawn(name: &str) -> bool {
     matches!(name, "Tree" | "Logic" | "Circuit" | "Plot")
+}
+
+pub fn is_kind(name: &str) -> bool {
+    KINDS.contains(&name)
 }
 
 pub struct Cx<'a> {
     pub doc: &'a Doc,
     pub m: &'a dyn Measure,
     pub look: Look,
+    room: Room,
+    open: RefCell<Vec<&'a str>>,
+}
+
+pub struct Room(Cell<usize>);
+
+impl Default for Room {
+    fn default() -> Self {
+        Room(Cell::new(MOST_COST_OF_A_BLOCK))
+    }
+}
+
+impl Room {
+    pub fn spend(&self, cost: usize) -> bool {
+        self.0.set(self.0.get().saturating_sub(cost));
+        self.0.get() > 0
+    }
 }
 
 pub struct Args<'a> {
@@ -87,7 +138,16 @@ pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look)
     for (i, b) in blocks.iter().enumerate() {
         let n = match b {
             Block::Markdown(t) => Some(text::markdown(m, &format!("md{i}"), t, w)),
-            Block::Ui(doc) => ui(&Cx { doc, m, look }, &format!("ui{i}"), w, ended),
+            Block::Ui(doc) => {
+                let cx = Cx {
+                    doc,
+                    m,
+                    look,
+                    room: Room::default(),
+                    open: RefCell::default(),
+                };
+                ui(&cx, &format!("ui{i}"), w, ended).filter(|_| cx.room.spend(0))
+            }
         };
         if let Some(n) = n {
             let n = n.at(0., y);
@@ -169,13 +229,21 @@ fn named(cx: &Cx, name: &str, w: f32, inside: bool, depth: usize) -> Option<Node
         return None;
     }
     match cx.doc.get(name) {
-        Some(s) => match value(cx, name, &s.value, w, inside, depth) {
-            Some(n) => Some(n),
-            None if s.done && (cx.doc.done || whole(cx, &s.value, &mut 1500)) => {
-                Some(text::source(cx.m, name, &s.src, w))
+        Some(s) if cx.open.borrow().contains(&s.name.as_str()) || !cx.room.spend(s.src.len()) => {
+            None
+        }
+        Some(s) => {
+            cx.open.borrow_mut().push(&s.name);
+            let built = value(cx, name, &s.value, w, inside, depth);
+            cx.open.borrow_mut().pop();
+            match built {
+                Some(n) => Some(n),
+                None if s.done && (cx.doc.done || whole(cx, &s.value, &mut 1500)) => {
+                    Some(text::source(cx.m, name, &s.src, w))
+                }
+                None => Some(hold(cx, name, w)),
             }
-            None => Some(hold(cx, name, w)),
-        },
+        }
         None if cx.doc.done => None,
         None => Some(hold(cx, name, w)),
     }
@@ -203,11 +271,10 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
     let args = if is_box(name, &args) {
         args
     } else {
-        let mut room = 1500;
         inline = args
             .all
             .iter()
-            .map(|v| inlined(cx, v, &mut Vec::new(), &mut room))
+            .map(|v| inlined(cx, v, &mut Vec::new()))
             .collect::<Vec<_>>();
         Args {
             all: &inline,
@@ -258,14 +325,17 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
         }
         "Plot" => {
             let (title, a) = args.titled();
-            figure(title, stage(cx, name, ready, chart::plot(cx.m, &a, fw), fw))
+            figure(
+                title,
+                stage(cx, name, ready, || chart::plot(cx.m, &a, fw), fw),
+            )
         }
         "Flow" | "Graph" | "Logic" => {
             let (title, a) = args.titled();
-            let body = match name {
-                "Flow" => diagram::flow(cx.m, a.list(0)),
-                "Graph" => diagram::graph(cx.m, a.list(0)),
-                _ => diagram::logic(cx.m, a.list(0)),
+            let body = || match name {
+                "Flow" => diagram::flow(cx, a.list(0)),
+                "Graph" => diagram::graph(cx, a.list(0)),
+                _ => diagram::logic(cx, a.list(0)),
             };
             figure(title, stage(cx, name, ready, body, fw))
         }
@@ -273,15 +343,23 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
             let (title, a) = args.titled();
             figure(
                 title,
-                stage(cx, name, ready, structures::build(cx.m, name, &a, fw), fw),
+                stage(
+                    cx,
+                    name,
+                    ready,
+                    || structures::build(cx.m, name, &a, fw),
+                    fw,
+                ),
             )
         }
         "Circuit" => {
             let (title, a) = args.titled();
-            figure(
-                title,
-                stage(cx, name, ready, circuit::build(cx.m, a.list(0)), fw),
-            )
+            let body = || {
+                let parts = circuit::parts(a.list(0));
+                let room = cx.room.spend(parts * parts);
+                room.then(|| circuit::build(cx.m, a.list(0)))?
+            };
+            figure(title, stage(cx, name, ready, body, fw))
         }
         _ => None,
     }
@@ -291,29 +369,28 @@ fn is_box(name: &str, a: &Args) -> bool {
     matches!(name, "Col" | "Column" | "Row" | "Card") || name == "Stack" && is_layout(a)
 }
 
-fn inlined<'a>(cx: &'a Cx, v: &'a Value, open: &mut Vec<&'a str>, room: &mut usize) -> Value {
-    if *room == 0 {
-        return Value::Null;
-    }
-    *room -= 1;
+fn inlined<'a>(cx: &'a Cx, v: &'a Value, open: &mut Vec<&'a str>) -> Value {
     match v {
         Value::Ref(n) if open.contains(&n.as_str()) => Value::Null,
         Value::Ref(n) => {
             let Some(s) = cx.doc.get(n) else {
                 return v.clone();
             };
+            if !cx.room.spend(s.src.len()) {
+                return Value::Null;
+            }
             open.push(n);
-            let v = inlined(cx, &s.value, open, room);
+            let v = inlined(cx, &s.value, open);
             open.pop();
             v
         }
         Value::List { items, done } => Value::List {
-            items: items.iter().map(|v| inlined(cx, v, open, room)).collect(),
+            items: items.iter().map(|v| inlined(cx, v, open)).collect(),
             done: *done,
         },
         Value::Call { name, args, done } => Value::Call {
             name: name.clone(),
-            args: args.iter().map(|v| inlined(cx, v, open, room)).collect(),
+            args: args.iter().map(|v| inlined(cx, v, open)).collect(),
             done: *done,
         },
         v => v.clone(),
@@ -438,17 +515,23 @@ fn panel(
     n.size(w, y + pad)
 }
 
-fn stage(cx: &Cx, name: &str, ready: bool, body: Option<Node>, w: f32) -> Option<Node> {
+fn stage(
+    cx: &Cx,
+    name: &str,
+    ready: bool,
+    body: impl FnOnce() -> Option<Node>,
+    w: f32,
+) -> Option<Node> {
     let plain = |n| if name == "Plot" { n } else { fit(n, w) };
     if cx.look == Look::Direct || !is_drawn(name) {
-        return body.map(plain);
+        return body().map(plain);
     }
     let mut g = Node::group("stage");
     if !ready {
         g.push(outline(HOLD, w, HOLD_H));
         return Some(g.size(w, HOLD_H));
     }
-    let mut n = body?;
+    let mut n = body()?;
     g.play = Some(score::cues(&mut n, name));
     let n = plain(n);
     let mut o = outline(HOLD, w, n.h);
