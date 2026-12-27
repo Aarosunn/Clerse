@@ -173,6 +173,7 @@ fn btw(cx: &mut TestAppContext, open: i64) -> World<'_> {
         created_at: id,
         account_id: 1,
         branch_node_id,
+        view_id: None,
     };
     let all = json!([
         aside(5, NodeStatus::Done, None),

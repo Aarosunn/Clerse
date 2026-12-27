@@ -121,6 +121,7 @@ pub(crate) fn start_branch_turn(
     parent_id: NodeId,
     prompt: String,
     options: TurnOptions,
+    attachments: Vec<NewAttachment>,
     branch: NewBranch,
 ) -> Result<TurnStarted, RpcError> {
     check_prompt(&prompt)?;
@@ -133,7 +134,7 @@ pub(crate) fn start_branch_turn(
         new_window: Some(branch),
         shell: None,
         options,
-        attachments: vec![],
+        attachments,
         send_id: None,
         goes_on: false,
     };

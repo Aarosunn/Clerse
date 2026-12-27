@@ -370,6 +370,52 @@ mod tests {
     }
 
     #[test]
+    fn a_btw_that_waits_to_be_saved_has_the_figure_of_its_row() {
+        for purged in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("t.db");
+            let s = Store::open(&path).unwrap();
+            let p = s.add_project("/p", "p").unwrap().id;
+            let item = r#"{"kind": "figure", "title": "f", "text": "a"}"#;
+            let item = serde_json::from_str(item).unwrap();
+            let card = s.insert_view(p, None, None, clerse_protocol::ViewState::Open, item);
+            let card = card.unwrap().id;
+            let told = super::super::NewAttachment {
+                input: serde_json::from_str(r#"{"kind": "note", "name": "f", "data": "a"}"#)
+                    .unwrap(),
+                size: 1,
+                view: Some(card),
+            };
+            let btw = s.insert_aside_as(None, p, None, None, "why?", Some((card, &[told])));
+            let mut btw = btw.unwrap();
+            let told = match purged {
+                true => vec![],
+                false => btw.content.attachments.clone(),
+            };
+            btw.content.text = "because".into();
+            s.hide_table("asides", true);
+            assert!(s.save_aside(&btw).is_err());
+            s.hide_table("asides", false);
+            if purged {
+                s.soft_delete_view(card).unwrap();
+                s.purge_deleted(i64::MAX).unwrap();
+            }
+            let holds = |s: &Store| {
+                let [read] = &s.list_asides(p).unwrap()[..] else {
+                    panic!("one side question")
+                };
+                assert_eq!(read.content.attachments, told);
+                assert_eq!(read.content.text, "because");
+            };
+            assert!(!s.late().asides.is_empty());
+            holds(&s);
+            s.flush_live_text().unwrap();
+            drop(s);
+            holds(&Store::open(&path).unwrap());
+        }
+    }
+
+    #[test]
     fn a_btw_that_could_not_be_saved_whole_is_saved_with_the_text_since() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("t.db");

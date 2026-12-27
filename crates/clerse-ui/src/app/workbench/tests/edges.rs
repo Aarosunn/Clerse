@@ -51,6 +51,7 @@ fn everything_open(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTe
             path: Some("/w/wide.txt".into()),
             media_type: None,
             data: None,
+            versions: vec![],
         };
         view_answer(&wb, cx, a_view(id, item));
     }

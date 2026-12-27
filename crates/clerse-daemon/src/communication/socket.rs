@@ -1143,9 +1143,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             sub.started.push(Started::Reply(turn.assistant_node.id));
             to_value(turn)
         }
-        Call::AsideAsk { node_id, prompt } => {
-            to_value(crate::features::btw::ask(app, node_id, prompt)?)
-        }
+        Call::AsideAsk {
+            node_id,
+            prompt,
+            view_id,
+        } => to_value(crate::features::btw::ask(app, node_id, prompt, view_id)?),
         Call::AsideList { project_id } => {
             project_exists(project_id)?;
             to_value(store.list_asides(project_id).map_err(internal)?)
@@ -1179,12 +1181,15 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             linked_id,
             state,
             item,
-        } => {
-            let made =
-                crate::features::views::create(app, project_id, node_id, linked_id, state, item)?;
-            sub.views_seen.insert(made.id, 0);
-            to_value(made)
-        }
+        } => to_value(crate::features::views::create(
+            app,
+            project_id,
+            node_id,
+            linked_id,
+            state,
+            item,
+            &mut sub.views_seen,
+        )?),
         Call::ViewUpdate {
             view_id,
             state,
@@ -1210,7 +1215,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             crate::features::views::delete(app, view_id)?;
             Ok(Value::Null)
         }
-        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(app, view_id)?),
+        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(
+            app,
+            view_id,
+            &mut sub.views_seen,
+        )?),
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),

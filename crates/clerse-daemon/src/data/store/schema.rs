@@ -8,6 +8,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0003_tool_outputs.sql"),
     include_str!("../../../migrations/0004_saved_prompts.sql"),
     include_str!("../../../migrations/0005_whole_edits.sql"),
+    include_str!("../../../migrations/0006_figure_asides.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -261,6 +262,80 @@ mod tests {
         assert_eq!(rows, [(2, None), (3, Some(5))]);
         let old = conn.prepare("SELECT deny_note FROM asides");
         assert!(old.is_err(), "the old columns are gone");
+    }
+
+    #[test]
+    fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..5]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+             INSERT INTO nodes VALUES
+                 (5, 1, NULL, NULL, 'user', 'done', '{}', 1, NULL, NULL, 0, NULL, 1, NULL, 0.5, 2, 3,
+                  4, NULL, NULL),
+                 (7, 1, 5, 5, 'user', 'done', '{}', 1, 's', 'u', 6, 5, 0, 1, 0, 0, 7, 8, 9, 10);
+             INSERT INTO agents (id, project_id, chat_id, parent_node_id, tool_call_id, status,
+                                 info_json, started_at)
+                 VALUES (1, 1, 5, 5, 't', 'done', '{}', 1);
+             INSERT INTO asides VALUES
+                 (3, 1, NULL, 'done', 'why?', '{\"text\":\"so\"}', 1, NULL, NULL, NULL, 1, 1, NULL),
+                 (6, 1, 5, 'done', 'q', '{}', 1, 's', 5, 7, 2, 3, 4);
+             INSERT INTO views VALUES
+                 (4, 1, NULL, NULL, 'open', '{\"kind\":\"note\",\"title\":\"n\",\"text\":\"t\"}',
+                  NULL, 1, 1, NULL),
+                 (8, 1, 5, 7, 'closed', '{}', '{}', 2, 3, 4);",
+        )
+        .unwrap();
+        let rows = |db: &Connection| -> Vec<Vec<rusqlite::types::Value>> {
+            let mut all = vec![];
+            for (table, columns) in [("nodes", 20), ("views", 10), ("asides", 13)] {
+                let mut stmt = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+                let row = |r: &rusqlite::Row| (0..columns).map(|i| r.get(i)).collect();
+                all.extend(stmt.query_map([], row).unwrap().map(Result::unwrap));
+            }
+            all
+        };
+        let indexes = |db: &Connection| -> Vec<String> {
+            let all = "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql NOT NULL
+                       ORDER BY name";
+            let mut stmt = db.prepare(all).unwrap();
+            let all = stmt.query_map([], |r| r.get(0)).unwrap();
+            all.map(Result::unwrap).collect()
+        };
+        let before = (rows(&conn), indexes(&conn));
+        assert_eq!(before.0.len(), 6);
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let after = |db: &Connection| (rows(db), indexes(db));
+        assert!(after(&store.db()) == before);
+        let old = store.get_aside(3).unwrap().unwrap();
+        assert_eq!((old.question.as_str(), old.view_id), ("why?", None));
+        assert_eq!(old.content.text, "so");
+        let card = store.get_view(4).unwrap().unwrap();
+        assert_eq!(card.item.text.as_deref(), Some("t"));
+        assert!(card.item.versions.is_empty());
+        let new = store.insert_aside_as(None, 1, None, None, "bluer", Some((4, &[])));
+        let new = new.unwrap();
+        assert_eq!(store.get_aside(new.id).unwrap().unwrap(), new);
+        assert_eq!(new.view_id, Some(4));
+    }
+
+    #[test]
+    fn no_id_of_a_purged_row_is_given_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("canvas.db")).unwrap();
+        let db = store.db();
+        let given_again = "SELECT t.name FROM sqlite_schema t, pragma_table_info(t.name) c
+            WHERE t.type = 'table' AND c.name = 'id' AND c.pk
+              AND t.sql NOT LIKE '%PRIMARY KEY AUTOINCREMENT%' ORDER BY t.name";
+        let mut stmt = db.prepare(given_again).unwrap();
+        let tables = stmt.query_map([], |r| r.get(0)).unwrap();
+        let tables: Vec<String> = tables.map(Result::unwrap).collect();
+        let (named_nowhere, never_deleted) = ("events", "projects");
+        assert_eq!(tables, [named_nowhere, never_deleted]);
     }
 
     #[test]
