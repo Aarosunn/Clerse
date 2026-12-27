@@ -59,6 +59,7 @@ fn called(model: &Model, n: &Node, t: &ToolCall) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::client::Incoming;
     use crate::state::tests::{node, project};
     use clerse_protocol::{AgentStatus, Call, Event};
     use serde_json::json;
@@ -179,6 +180,62 @@ mod tests {
         );
         let two = "2 tools have run for 5 min without output";
         assert_eq!(at(&m, 19 * MIN).as_deref(), Some(two));
+    }
+
+    fn two_chats() -> Model {
+        let mut m = Model::new("/w");
+        m.on_connected();
+        m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
+        let streaming = |id, parent| {
+            let mut n = node(id, Some(parent), Role::Assistant);
+            n.status = NodeStatus::Streaming;
+            n
+        };
+        let (first, second) = (node(1, None, Role::User), node(5, None, Role::User));
+        let nodes = json!([first, streaming(2, 1), second, streaming(6, 5)]);
+        m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
+        m.hear_running(0);
+        m
+    }
+
+    fn agent_of(id: &str, chat_id: i64, reply: i64, own: i64) -> clerse_protocol::Agent {
+        clerse_protocol::Agent {
+            chat_id,
+            parent_node_id: reply,
+            reply_node_id: Some(own),
+            ..crate::chat::agents::tests::agent(id, AgentStatus::Running, 0)
+        }
+    }
+
+    #[test]
+    fn of_two_chats_that_wait_for_agents_only_the_silent_one_says_so() {
+        let (works, silent) = (agent_of("a", 1, 2, 60), agent_of("b", 5, 6, 70));
+        let inner = clerse_protocol::Agent {
+            parent_agent_id: Some(works.id),
+            ..agent_of("c", 1, 60, 80)
+        };
+        let words = json!({"event": "assistant_delta", "node_id": 60, "text": "a",
+            "from_agent": works.id});
+        let command = json!({"event": "shell_updated", "from_agent": works.id, "shell": {
+            "id": 1, "project_id": 1, "chat_id": 1, "parent_node_id": 60, "tool_call_id": "t",
+            "command": "ls", "status": "done", "started_at": 0}});
+        let of_its_agent = json!({"event": "agent_updated", "agent": inner});
+        for event in [words, command, of_its_agent] {
+            let mut l = crate::chat::live::Live::new("/w");
+            l.model = two_chats();
+            let agent = silent.clone();
+            comes(&mut l.model, 0, Event::AgentUpdated { agent });
+            let msg = Incoming::msg(serde_json::from_value(event.clone()).unwrap());
+            l.on_incoming_at(msg, 4 * MIN);
+            let list = Call::AgentList { node_id: 1 };
+            l.model.on_response(&list, Ok(json!([works, inner])));
+            let says = |id| {
+                let n = l.model.nodes.iter().find(|n| n.id == id).unwrap();
+                line(&l.model, n, &Clock::at(5 * MIN))
+            };
+            let silence = Some("Nothing from Claude for 5 min".to_string());
+            assert_eq!([says(2), says(6)], [None, silence], "{event}");
+        }
     }
 
     #[test]
