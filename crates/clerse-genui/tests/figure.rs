@@ -139,6 +139,96 @@ fn text_that_is_no_figure_is_not_drawn() {
     assert!(!f.draws(), "far too long");
 }
 
+fn drawn(source: &str, ended: bool) -> bool {
+    let mut f = Figure::new(600., true);
+    f.read(source, ended, false, &Rough);
+    f.draws()
+}
+
+fn eight(name: &str) -> String {
+    format!("Col([{}])", [name; 8].join(", "))
+}
+
+#[test]
+fn a_name_that_refers_to_itself_is_refused() {
+    assert!(!drawn(&format!("root = {}", eight("root")), true));
+    assert!(!drawn("root = Col([a, a])\na = Col([root, root])", true));
+    let mut f = Figure::new(600., true);
+    let source = "root = Col([a, root, a])\na = Text(\"b\")";
+    f.read(source, true, false, &Rough);
+    let texts = |f: &Figure| {
+        f.frame()
+            .iter()
+            .filter(|d| matches!(d.kind, Kind::Text { .. }))
+            .count()
+    };
+    assert_eq!(texts(&f), 2);
+}
+
+#[test]
+fn names_that_repeat_too_often_stay_code() {
+    let mut chain = String::new();
+    for pair in ["root", "b", "c", "d", "e", "f"].windows(2) {
+        chain += &format!("{} = {}\n", pair[0], eight(pair[1]));
+    }
+    chain += "f = Text(\"a\")";
+    let long = format!("t = Text(\"{}\")\n", "word ".repeat(2000));
+    let texts = format!("{long}root = Col([{}])", ["t"; 2000].join(", "));
+    let cells = ["t"; 1400].join(", ");
+    let cells = format!("{long}root = Table(\"a\", [\"b\"], [[{cells}]])");
+    for source in [chain, texts, cells] {
+        assert!(!drawn(&source, true), "{source:.80}");
+        assert!(!drawn(&source, false), "{source:.80}");
+    }
+    assert!(drawn(
+        &format!("root = {}\nb = Text(\"a\")", eight("b")),
+        true
+    ));
+}
+
+fn adder(bits: usize) -> String {
+    let mut lines = Vec::new();
+    for i in 0..bits {
+        lines.push(format!("\"P{i} = XOR(A{i}, B{i})\""));
+        lines.push(format!("\"S{i} = XOR(P{i}, C{i})\""));
+        lines.push(format!("\"G{i} = AND(A{i}, B{i})\""));
+        lines.push(format!("\"T{i} = AND(P{i}, C{i})\""));
+        lines.push(format!("\"C{} = OR(G{i}, T{i})\"", i + 1));
+    }
+    format!("root = Logic(\"Adder\", [{}])", lines.join(", "))
+}
+
+fn mesh(kind: &str, edges: usize) -> String {
+    let edge = |i: usize| format!("\"n{} -> n{}\"", i * 7 % 101, i * 31 % 103);
+    let edges: Vec<String> = (0..edges).map(edge).collect();
+    format!("root = {kind}(\"a\", [{}])", edges.join(", "))
+}
+
+fn resistors(n: usize) -> String {
+    let row = vec![r#"R("b", "1")"#; n].join(", ");
+    format!("root = Circuit(\"a\", [{row}])")
+}
+
+#[test]
+fn a_large_drawing_is_drawn_and_a_huge_one_stays_code() {
+    for source in [
+        adder(32),
+        mesh("Flow", 60),
+        mesh("Graph", 60),
+        resistors(100),
+    ] {
+        assert!(drawn(&source, true), "{source:.80}");
+    }
+    for source in [
+        resistors(1300),
+        mesh("Flow", 1000),
+        mesh("Graph", 1000),
+        adder(120),
+    ] {
+        assert!(!drawn(&source, true), "{source:.80}");
+    }
+}
+
 #[test]
 fn a_settled_figure_stands_in_its_new_width_at_once() {
     let mut f = Figure::new(600., false);
