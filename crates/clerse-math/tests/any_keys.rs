@@ -5,6 +5,7 @@ use clerse_math::doc::Doc;
 use clerse_math::edit::{Editor, Go, may_start};
 use clerse_math::latex::to_latex;
 use clerse_math::node::{Node, Slot};
+use clerse_math::typed::to_typed;
 use common::{Key, TEXTS, keys, press};
 use proptest::prelude::*;
 
@@ -121,6 +122,27 @@ impl Piece {
         }
     }
 }
+
+const STARTS: [&str; 7] = [
+    "x^2 = (",
+    "x^2 = (a + ",
+    "x^2 = (y^2 + ",
+    "x^2 = 5/",
+    "x^2 - (1/2 + ",
+    "y = x^2 + sqrt(",
+    "x_1 = (lo",
+];
+const WRONG: [&str; 12] = [
+    "cos", "log", "pi", "int", "1/2", "x_1", "y^2", "ab", "r", " ", "sin", "!=",
+];
+const RESTS: [&str; 6] = [
+    "cost of items)",
+    "load of items)",
+    "point of it)",
+    "number of items",
+    "g is it) ",
+    " and more",
+];
 
 const LEFT: [&str; 17] = [
     "", "", "", "y^2", "x_1", "/3", "(a)", "^{2}", "_{1}", "^(n+1)", " + ", "1/2", "sqrt(2) ", "b",
@@ -266,17 +288,44 @@ proptest! {
         editor.place(Cursor::top(0), false);
         editor.type_text("x^2 - ");
         keys.iter().for_each(|key| key.press(&mut editor));
+        let drawn = |keys: &[Piece]| {
+            let mut editor = Editor::typed("");
+            editor.type_text("x^2 - ");
+            keys.iter().for_each(|key| key.press(&mut editor));
+            editor.state().clone()
+        };
         let alone = |ends: usize| {
             let mut typed = vec![];
-            for key in &keys[..ends] {
-                match key {
-                    Piece::Key('~') => drop(typed.pop()),
-                    _ => typed.push(*key),
+            for (at, key) in keys[..ends].iter().enumerate() {
+                if !matches!(key, Piece::Key('~')) {
+                    typed.push(*key);
+                    continue;
+                }
+                let stands = drawn(&keys[..=at]);
+                match (0..=typed.len()).rev().find(|&left| drawn(&typed[..left]) == stands) {
+                    Some(left) => typed.truncate(left),
+                    None => typed.push(*key),
                 }
             }
-            let mut alone = Editor::typed("");
-            typed.iter().chain(&keys[ends..]).for_each(|key| key.press(&mut alone));
-            alone
+            let straight = |keys: &[Piece]| {
+                let mut alone = Editor::typed("");
+                keys.iter().for_each(|key| key.press(&mut alone));
+                alone
+            };
+            let signs = |editor: &Editor| {
+                let doc = editor.doc();
+                to_typed(&doc.nodes(0..doc.cells.len())).replace(' ', "")
+            };
+            let mut left: Vec<Piece> = vec![];
+            for key in typed {
+                left.push(key);
+                let is_back = matches!(key, Piece::Key('~'));
+                if is_back && signs(&straight(&left)) != signs(&straight(&left[..left.len() - 1])) {
+                    left.pop();
+                }
+            }
+            left.extend(&keys[ends..]);
+            straight(&left)
         };
         let (text, typed) = (editor.text(), keys.iter().map(Piece::text).collect::<String>());
         let text = text.strip_suffix(below).unwrap();
@@ -293,6 +342,37 @@ proptest! {
         if !is_undone && !has_paste && !alone.doc().has_math() {
             prop_assert_eq!(alone.text(), typed);
         }
+    }
+
+    #[test]
+    fn a_wrong_part_taken_away_again_leaves_no_trace(
+        start in prop::sample::select(STARTS.to_vec()),
+        wrong in prop::collection::vec(prop::sample::select(WRONG.to_vec()), 1..3),
+        rest in prop::sample::select(RESTS.to_vec()),
+    ) {
+        let typed = |text: &str| {
+            let mut editor = Editor::typed("");
+            editor.type_text(text);
+            editor
+        };
+        let stands = |editor: &Editor| {
+            let doc = editor.doc();
+            (doc.nodes(0..doc.cells.len()), editor.cursor().clone())
+        };
+        let start_stands = stands(&typed(start));
+        let mut editor = typed(start);
+        editor.type_text(&wrong.concat());
+        if editor.cursor().path.first() != start_stands.1.path.first() {
+            return Ok(());
+        }
+        let mut backs = 0;
+        while stands(&editor) != start_stands {
+            editor.backspace();
+            backs += 1;
+            prop_assert!(backs < 60, "{start}{wrong:?} is never taken back");
+        }
+        editor.type_text(rest);
+        prop_assert_eq!(editor.text(), typed(&format!("{start}{rest}")).text(), "{}{:?}", start, wrong);
     }
 
     #[test]

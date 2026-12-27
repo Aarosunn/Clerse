@@ -11,6 +11,7 @@ pub(super) enum Piece {
     Key(char),
     Paste(String),
     Right,
+    Undone,
 }
 
 #[derive(Clone, Debug)]
@@ -22,12 +23,18 @@ pub(super) struct TypedSince {
 impl Editor {
     pub(super) fn press(&mut self, piece: Piece) {
         let is_after_marks = std::mem::take(&mut self.after_marks);
+        let plain = self.before_change.take();
         let before = self.pieces.is_none().then(|| self.now.clone());
         match &piece {
             Piece::Key(c) if is_after_marks => self.insert_text(*c, Hold::Chosen),
             Piece::Key(c) => self.key(*c),
             Piece::Paste(text) => self.put_text(text),
             Piece::Right => self.leave(),
+            Piece::Undone => {
+                if let Some(plain) = plain {
+                    self.now = plain;
+                }
+            }
         }
         self.settle();
         if self.is_past_formula() {
@@ -55,6 +62,26 @@ impl Editor {
         };
         list.iter().for_each(|piece| editor.press(piece.clone()));
         editor
+    }
+
+    pub(super) fn forget_deleted(&mut self, is_undone: bool) {
+        let Some(TypedSince { before, list }) = &mut self.pieces else {
+            return;
+        };
+        let mut editor = Self::with_pressed(before, &[]);
+        let mut stood = is_same(before, &self.now).then_some((0, false));
+        for (at, piece) in list.iter().enumerate() {
+            editor.press(piece.clone());
+            if is_same(&editor.now, &self.now) {
+                stood = Some((at + 1, editor.after_marks));
+            }
+        }
+        if let Some((left, is_after_marks)) = stood {
+            list.truncate(left);
+            self.after_marks = is_after_marks;
+        } else if is_undone {
+            list.push(Piece::Undone);
+        }
     }
 
     pub(super) fn type_again_as_text(&mut self, level: usize) -> bool {

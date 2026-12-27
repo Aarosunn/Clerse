@@ -20,7 +20,6 @@ impl Editor {
         self.unmark();
         let c = if c == '\r' { '\n' } else { c };
         let before = self.now.clone();
-        self.before_change = None;
         if self.delete_selection() {
             self.settle();
         }

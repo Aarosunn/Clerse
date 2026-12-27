@@ -5,28 +5,27 @@ use crate::node::{Fence, Node, Row, Slot};
 
 impl Editor {
     pub fn backspace(&mut self) {
-        if let Some(plain) = self.before_change.take() {
-            self.edit(|e| {
-                e.now = plain;
-                e.settle();
-            });
-            return;
-        }
-        let pieces = self.pieces.take();
+        let (pieces, plain) = (self.pieces.take(), self.before_change.take());
         self.edit(|e| {
-            if !e.delete_selection() {
-                e.delete_back();
+            let is_undone = plain.is_some();
+            match plain {
+                Some(plain) => e.now = plain,
+                None => e.take_back(),
             }
             e.settle();
-            if e.now.cursor.path.is_empty() && !e.is_code(e.now.cursor.at) {
-                e.regrow_here();
-            }
-            e.settle();
+            e.pieces = pieces;
+            e.forget_deleted(is_undone);
         });
-        self.pieces = pieces.and_then(|mut pieces| {
-            pieces.list.pop()?;
-            Some(pieces)
-        });
+    }
+
+    fn take_back(&mut self) {
+        if !self.delete_selection() {
+            self.delete_back();
+        }
+        self.settle();
+        if self.now.cursor.path.is_empty() && !self.is_code(self.now.cursor.at) {
+            self.regrow_here();
+        }
     }
 
     pub fn delete(&mut self) {

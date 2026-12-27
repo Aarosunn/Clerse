@@ -77,6 +77,83 @@ fn a_word_corrected_with_backspace_is_the_corrected_word() {
 }
 
 #[test]
+fn a_backspace_that_takes_a_whole_sign_or_only_undoes_it_leaves_words() {
+    for (wrong, backs, more, saved) in [
+        (
+            "\\(y\\)-",
+            1,
+            " = (number of items)",
+            "\\(y\\) = (number of items)",
+        ),
+        ("\\(y\\),", 1, " = 3", "\\(y\\) = 3"),
+        ("x^2 = (pi", 1, "e of items)", "\\(x^2\\) = (pie of items)"),
+        (
+            "x^2 = (1/2",
+            4,
+            " is the area)",
+            "\\(x^2\\) = ( is the area)",
+        ),
+        ("x^2 = (a/{b}", 1, " and more", "\\(x^2\\) = (a/{b and more"),
+        ("x^2 = (/{}", 1, " some words", "\\(x^2\\) = (/{ some words"),
+        (
+            "x^2 = (cosr",
+            2,
+            "cost of items)",
+            "\\(x^2\\) = (cost of items)",
+        ),
+        (
+            "x^2 = (log",
+            2,
+            "ad of items)",
+            "\\(x^2\\) = (load of items)",
+        ),
+        ("x^2 = (log", 1, " of items)", "\\(x^2\\) = (log of items)"),
+        ("x^2 = (pir", 2, "int of it)", "\\(x^2\\) = (int of it)"),
+        ("x^2 = 5/logr", 2, "load of it", "\\(x^2\\) = 5/load of it"),
+        ("x^2 = (cosr", 3, "[the items]", "\\(x^2\\) = [the items]"),
+        (
+            "x^2 = (a + b)",
+            1,
+            " for all of it)",
+            "\\(x^2\\) = (a + b for all of it)",
+        ),
+        (
+            "\\(y\\),",
+            1,
+            " = (number of items)",
+            "\\(y\\) = (number of items)",
+        ),
+        (
+            "\\(y\\) ",
+            1,
+            " = 5/number of items",
+            "\\(y\\) = 5/number of items",
+        ),
+        (
+            "x^2 = (\\(y\\),",
+            1,
+            " = 5 and more)",
+            "\\(x^2\\) = (\\(y\\) = 5 and more)",
+        ),
+    ] {
+        let mut editor = typed(wrong);
+        (0..backs).for_each(|_| editor.backspace());
+        editor.type_text(more);
+        assert_eq!(editor.text(), saved, "{wrong}");
+    }
+    for (first, more, saved) in [
+        ("", "3 = (number of items)", "\\(a^3\\) = (number of items)"),
+        (" ", " = (number of items)", "\\(a^2\\) = (number of items)"),
+    ] {
+        let mut editor = Editor::load("\\(a^2\\)");
+        editor.type_text(first);
+        editor.backspace();
+        editor.type_text(more);
+        assert_eq!(editor.text(), saved);
+    }
+}
+
+#[test]
 fn a_bracket_one_goes_back_into_stays_a_formula_and_loses_no_sign() {
     for (keys, more, saved) in [
         ("y^2 = (pont", "i", "point where"),
@@ -107,7 +184,7 @@ fn a_bracket_one_goes_back_into_stays_a_formula_and_loses_no_sign() {
     editor.go(Go::Right, false);
     editor.backspace();
     editor.type_text("3 words ");
-    assert_eq!(editor.text(), "\\(x^2 = (y^3 words \\)");
+    assert_eq!(editor.text(), "\\(x^2\\) = (\\(y^3\\) words ");
     let mut editor = Editor::load("\\(x^2 = y + 1\\)");
     editor.place(Cursor::top(5), false);
     editor.type_char('(');
