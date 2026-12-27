@@ -2,10 +2,11 @@ use clerse_theme::components::{self as ui, TextShown};
 use std::{collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, AvailableSpace, Context, Entity, IntoElement, MouseButton, Pixels, Point,
-    Subscription, Window, div, point, prelude::*, px,
+    AnyElement, Context, Entity, IntoElement, MouseButton, Pixels, Point, Subscription, Window,
+    div, point, prelude::*, px,
 };
 
+use super::in_sight::redraw_when_out;
 use super::{ThreadWindow, WinEvent};
 use crate::canvas::{paint::scale_of, scene::Body};
 use crate::chat::note_editor::{NoteEditor, NoteEvent, Room};
@@ -24,6 +25,7 @@ pub(super) struct NoteSlot {
 struct Rendered {
     source: String,
     blocks: ui::Blocks,
+    new: ui::NewParts,
     bytes_of_checkboxes: Vec<usize>,
     marks_before_a_click: HashMap<usize, String>,
     texts: ui::DrawnTexts,
@@ -76,6 +78,9 @@ impl NoteSlot {
 
     fn show(&mut self, to: TextShown, cx: &mut gpui::App) {
         self.shows = to;
+        if to == TextShown::Rendered {
+            self.rendered.follow(self.editor.read(cx).text());
+        }
         self.editor.update(cx, |e, _| e.room = Room::default());
     }
 
@@ -172,13 +177,15 @@ impl ThreadWindow {
                 let on = on.clone();
                 w.defer(cx, move |w, cx| on(event, w, cx));
             });
+            let mut rendered = Rendered::default();
+            rendered.follow(&text);
             NoteSlot {
                 editor,
                 shows: match text.is_empty() {
                     true => TextShown::Source,
                     false => TextShown::Rendered,
                 },
-                rendered: Rendered::default(),
+                rendered,
                 agreed: text,
                 stays: None,
                 _sub,
@@ -252,11 +259,45 @@ impl ThreadWindow {
         if s.editor.read(cx).focus.is_focused(window) && s.shows == TextShown::Rendered {
             s.show(TextShown::Source, cx);
         }
-        if s.shows == TextShown::Rendered {
-            s.rendered.follow(s.editor.read(cx).text());
-        }
         if let Some(line) = s.stays.take() {
             self.keep_line(&line, window, cx);
+        }
+        self.follow_theirs(window, cx);
+    }
+
+    fn follow_theirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rendered = |s: &&NoteSlot| s.shows == TextShown::Rendered;
+        let Some(s) = self.note.as_ref().filter(rendered) else {
+            return;
+        };
+        let theirs = s.editor.read(cx).text();
+        if s.rendered.source == theirs {
+            return;
+        }
+        let theirs = theirs.to_string();
+        let is_scrolled = self.is_scrolled();
+        if is_scrolled {
+            self.laid_out(self.note_page(), |_| (), window, cx);
+        }
+        let Some(s) = &mut self.note else {
+            return;
+        };
+        let (was, texts) = (s.rendered.blocks.clone(), s.rendered.texts.clone());
+        let new = s.rendered.new.clone();
+        s.rendered.follow(&theirs);
+        let now = s.rendered.blocks.clone();
+        s.rendered.new = new.after(&was, &now);
+        redraw_when_out(&s.rendered.new, cx);
+        if !is_scrolled {
+            return;
+        }
+        let texts_now = s.rendered.texts.clone();
+        let Some(line) = self.line_that_stays(&was, &now, |p| texts.middle_of_line(p)) else {
+            return;
+        };
+        let middle = |_: &gpui::App| texts_now.middle_of_line(line.place);
+        if let Some(middle) = self.laid_out(self.note_page(), middle, window, cx) {
+            self.scroll_back_to(&line, middle);
         }
     }
 
@@ -265,15 +306,8 @@ impl ThreadWindow {
             return;
         };
         let card = self.scroll.bounds();
-        let mut page = (div().w(card.size.width).flex().flex_col())
-            .children(self.note_page())
-            .into_any_element();
-        let space = card.size.map(AvailableSpace::Definite);
-        let middle = window.transact(|window| {
-            page.prepaint_as_root(card.origin, space, window, cx);
-            Err::<(), _>(s.middle_of_line(line.byte, cx))
-        });
-        let Err(Some(middle)) = middle else {
+        let middle = |cx: &gpui::App| s.middle_of_line(line.byte, cx);
+        let Some(middle) = self.laid_out(self.note_page(), middle, window, cx) else {
             return;
         };
         let lower = middle - card.top() - line.under_top;
@@ -290,10 +324,12 @@ impl ThreadWindow {
         self.scroll.set_offset(point(px(0.), -scrolled));
     }
 
-    fn note_page(&self) -> Option<AnyElement> {
-        let s = self.note.as_ref()?;
+    fn note_page(&self) -> AnyElement {
+        let Some(s) = &self.note else {
+            return div().into_any_element();
+        };
         if s.shows == TextShown::Source {
-            return Some(s.editor.clone().into_any_element());
+            return s.editor.clone().into_any_element();
         }
         let r = &s.rendered;
         let (me, texts) = (self.me.clone(), r.texts.clone());
@@ -303,13 +339,7 @@ impl ThreadWindow {
                 note.update(cx, |t, cx| t.tick_note(nth, cx));
             }
         });
-        let page = ui::note_page(
-            &r.blocks,
-            &ui::NewParts::default(),
-            &r.texts,
-            r.edition,
-            on_tick,
-        );
+        let page = ui::note_page(&r.blocks, &r.new, &r.texts, r.edition, on_tick);
         let page = page.on_mouse_down(MouseButton::Left, move |e, window, cx| {
             if e.click_count == 2
                 && !texts.is_link(e.position)
@@ -319,7 +349,7 @@ impl ThreadWindow {
                 cx.stop_propagation();
             }
         });
-        Some(page.into_any_element())
+        page.into_any_element()
     }
 
     pub(super) fn note_body(&self) -> AnyElement {
@@ -330,7 +360,7 @@ impl ThreadWindow {
             .flex_col()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .children(self.note_page())
+            .child(self.note_page())
             .into_any_element()
     }
 }

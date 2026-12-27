@@ -1,6 +1,8 @@
 use std::ops::Range;
 
-use clerse_theme::components::{Block, BlockSpan, Blocks, NOTE_BLOCK_GAP, NOTE_LINE, block_bytes};
+use clerse_theme::components::{
+    BlockSpan, Blocks, NOTE_BLOCK_GAP, NOTE_LINE, block_bytes, same_ends,
+};
 use clerse_theme::tokens::TYPE_BODY;
 
 use super::heights::MEASURE_BUDGET;
@@ -11,6 +13,12 @@ const LETTER_W: f32 = 0.5;
 struct Row {
     height: f32,
     laid: bool,
+}
+
+impl Row {
+    fn step(&self) -> f64 {
+        f64::from(self.height) + f64::from(NOTE_BLOCK_GAP)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -28,11 +36,7 @@ impl PageRows {
     }
 
     pub(super) fn follow(&mut self, was: &Blocks, now: &Blocks) {
-        let same = |(a, b): &(&Block, &Block)| a == b;
-        let head = was.iter().zip(now).take_while(same).count();
-        let most = was.len().min(now.len()) - head;
-        let ends = was.iter().rev().zip(now.iter().rev());
-        let tail = ends.take(most).take_while(same).count();
+        let (head, tail) = same_ends(was.iter(), now.iter());
         let letters = (self.width / (TYPE_BODY * LETTER_W)).max(1.);
         let new = now.iter().take(now.len() - tail).skip(head).map(|b| Row {
             height: (block_bytes(b) as f32 / letters).ceil().max(1.) * TYPE_BODY * NOTE_LINE,
@@ -46,9 +50,13 @@ impl PageRows {
         height - was.height
     }
 
+    pub(super) fn top(&self, i: usize) -> f64 {
+        self.rows[..i].iter().map(Row::step).sum()
+    }
+
     pub(super) fn span(&self, seen: Range<f64>) -> BlockSpan {
         let gap = f64::from(NOTE_BLOCK_GAP);
-        let step = |r: &Row| f64::from(r.height) + gap;
+        let step = Row::step;
         let mut above = 0.;
         let start = (self.rows.iter())
             .take_while(|r| {
@@ -88,7 +96,7 @@ impl PageRows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clerse_theme::components::Inline;
+    use clerse_theme::components::{Block, Inline};
 
     const LINE: f32 = TYPE_BODY * NOTE_LINE;
     const GAP: f32 = NOTE_BLOCK_GAP;
