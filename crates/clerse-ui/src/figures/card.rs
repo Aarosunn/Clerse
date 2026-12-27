@@ -25,11 +25,11 @@ pub(crate) fn title(source: &str) -> String {
     viewer::cut(name.as_deref().unwrap_or("figure"), 200)
 }
 
-fn card_of<'a>(model: &'a Model, node: NodeId, place: &str) -> Option<&'a View> {
+fn card_of<'a>(model: &'a Model, node: NodeId, block: &str) -> Option<&'a View> {
     let made_from = |v: &&View| {
         v.item.kind == ViewKind::Figure
             && v.item.node_id == Some(node)
-            && v.item.path.as_deref() == Some(place)
+            && v.item.path.as_deref() == Some(block)
     };
     model.views.iter().rev().find(made_from)
 }
@@ -42,17 +42,17 @@ pub(crate) fn out(model: &Model) -> Out {
 }
 
 impl Model {
-    pub(crate) fn figure_text<'a>(&'a self, node: NodeId, place: &str, now: &'a str) -> &'a str {
-        let card = card_of(self, node, place);
+    pub(crate) fn figure_text<'a>(&'a self, node: NodeId, block: &str, now: &'a str) -> &'a str {
+        let card = card_of(self, node, block);
         card.and_then(|v| v.item.text.as_deref()).unwrap_or(now)
     }
 
-    pub(crate) fn figure_out(&mut self, node: NodeId, place: &str, source: &str) -> Vec<Call> {
+    pub(crate) fn figure_out(&mut self, node: NodeId, block: &str, source: &str) -> Vec<Call> {
         if !self.connected {
             self.status = "not connected".into();
             return vec![];
         }
-        if let Some(v) = card_of(self, node, place).map(|v| v.id) {
+        if let Some(v) = card_of(self, node, block).map(|v| v.id) {
             let Some((undo, _)) = viewer::state_step(self, v, ViewState::Open) else {
                 return vec![];
             };
@@ -80,7 +80,7 @@ impl Model {
                 title: title(source),
                 node_id: Some(node),
                 tool_use_id: None,
-                path: Some(place.to_string()),
+                path: Some(block.to_string()),
                 text: Some(source.to_string()),
                 media_type: None,
                 data: None,
@@ -99,8 +99,8 @@ impl Model {
         }
     }
 
-    pub(crate) fn figure_there(&self, node: NodeId, place: &str) -> Option<(i64, Call)> {
-        let v = card_of(self, node, place).filter(|v| v.state == ViewState::Open)?;
+    pub(crate) fn figure_there(&self, node: NodeId, block: &str) -> Option<(i64, Call)> {
+        let v = card_of(self, node, block).filter(|v| v.state == ViewState::Open)?;
         let undo = [
             Call::ViewDelete { view_id: v.id },
             viewer::state_call(v.id, ViewState::Closed),
