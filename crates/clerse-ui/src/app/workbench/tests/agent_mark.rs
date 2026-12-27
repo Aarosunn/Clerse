@@ -167,3 +167,34 @@ fn a_cleared_branch_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext)
         assert_eq!(eyes(cx), picked, "cleared: {is_cleared}");
     }
 }
+
+fn bar_of(cx: &mut VisualTestContext, tab: &'static str) -> String {
+    later(cx, 2000);
+    let tab = cx.debug_bounds(tab).expect("the window has a bar");
+    let scale = cx.update(|w, _| w.scale_factor());
+    let near = |a: f32, b: Pixels| (a / scale - f32::from(b)).abs() < 2.;
+    let scene = cx.scene();
+    let fills = scene.iter().filter_map(|line| {
+        let ([x, y, _, h], look) = drawn_at(line)?;
+        let is_bar = near(x, tab.left()) && near(y, tab.top()) && near(h, tab.size.height);
+        look.split_once(" path ").filter(|_| is_bar)
+    });
+    let fills: Vec<_> = fills.map(|(_, look)| look).collect();
+    let [bar] = fills[..] else {
+        panic!("a bar is one shape: {fills:?}")
+    };
+    let first = bar.split_once("Hsla {").expect("a bar has a colour").1;
+    format!("Hsla {{{}}}", first.split_once('}').unwrap().0)
+}
+
+#[gpui::test]
+fn the_bar_of_the_picked_chat_has_the_colour_of_its_cli(cx: &mut TestAppContext) {
+    let [claude, codex, agy] = [1, 4, 3].map(|account| {
+        let (_, cx) = app(cx, answered_by(account));
+        bar_of(cx, "win-tab-frame-1")
+    });
+    assert_eq!(claude, format!("{:?}", color(BRICK)));
+    assert_ne!(codex, claude);
+    assert_ne!(agy, claude);
+    assert_ne!(agy, codex);
+}
