@@ -969,11 +969,11 @@
   };
   PREVIEWS.unshift({ id: "drop", name: "Dragging a window", sub: "where it lands: A or B", note: "Drag Branch, Views or Test runner by its tab. Switch between A and B above. The chat stays top left.", mount: mountDrop });
 
-  /* ---- Add a repo to a chat (idea 2026-12-27, not approved): a folder pill in the composer's tool row. The agent works in the first repo; "+1" counts the others.
+  /* ---- Add a repo to a chat (idea 2026-12-27, not approved): a folder pill in the composer's tool row. All repos of a chat look equal (owner 2026-12-27).
      The composer, the popup and the quiet line take v3's measured sizes and colours; the window frame is the Subagents preview's (.sg-*). Fake data. ---- */
   const mountFolder = host => {
-    const { IC, CSS } = SG, START = ["projectexample", "api-server"], SEEN = [...START, "website", "mobile-app"], PICKED = ["docs-site", "load-tests"];   /* PICKED: what "Choose folder" finds, in turn */
-    let repos = [], seen = SEEN, tOut = 0;
+    const { IC, CSS } = SG, DISK = ["projectexample", "api-server", "docs-site", "website", "mobile-app", "load-tests"];   /* what "Add folder" finds, in turn */
+    let repos = [], tOut = 0;
     host.innerHTML = `<style>${CSS}
       .fp { --bg: #221E1D; --bd: #3B3634; --comp: #2C2725; --tx: #F0EAE1; --mut: #7B7570; --sub: #ACA69F; --on: #35302E; --line: #3C3735; --brick: #B4473A; --cream: #F1E3C8; --mono: "Geist Mono", ui-monospace, monospace; }
       .fp .sg-win { width: min(760px, 100%); height: min(560px, calc(100vh - 170px)); min-height: 340px; } .fp .sg-ctl { color: var(--mut); } .fp .sg-pm.dot::before { width: 6px; height: 6px; opacity: .8; }
@@ -993,17 +993,16 @@
       .fp-snd { width: 34px; height: 34px; margin-left: 6px; display: grid; place-items: center; border-radius: 11px; background: var(--brick); color: var(--cream); } .fp-snd svg { width: 17px; height: 17px; }
       .fp-at { position: relative; } .fp-at button { all: unset; box-sizing: border-box; cursor: pointer; } .fp-at button:focus-visible { outline: 2px solid var(--cream); outline-offset: 2px; }
       .fp-at .fp-pill { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; color: var(--tx); font-size: 13px; line-height: 19.5px; } .fp-pill:hover, .fp-pill[aria-expanded="true"] { background: var(--on); } .fp-at .fp-pill.none { color: var(--sub); }
-      .fp-pill svg { width: 14px; height: 14px; margin-top: 1px; color: var(--sub); } .fp-pill em { font-style: normal; color: var(--sub); }
+      .fp-pill svg { width: 14px; height: 14px; margin-top: 1px; color: var(--sub); }
       .fp-tip { position: absolute; left: 16px; bottom: calc(100% + 8px); z-index: 5; display: flex; flex-direction: column; gap: 3px; padding: 6px 10px; border-radius: 8px; background: #38322F; box-shadow: 0 6px 16px rgba(0, 0, 0, .45); color: var(--tx); font-size: 12.5px; line-height: 1.3; opacity: 0; pointer-events: none; transition: opacity .12s; }
       .fp-tip:empty { display: none; } .fp-pill[aria-expanded="false"]:is(:hover, :focus-visible) + .fp-tip { opacity: 1; }
-      .fp-pop { position: absolute; left: -8px; bottom: calc(100% + 6px); z-index: 5; box-sizing: border-box; width: 290px; padding: 5px; display: flex; flex-direction: column; background: var(--comp); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 26px rgba(0, 0, 0, .55); font-size: 13px; line-height: 19.5px; color: var(--tx); animation: fpIn .3s cubic-bezier(.16, 1, .3, 1) backwards; }
+      .fp-pop { position: absolute; left: -8px; bottom: calc(100% + 6px); z-index: 5; box-sizing: border-box; width: 215px; padding: 5px; display: flex; flex-direction: column; background: var(--comp); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 26px rgba(0, 0, 0, .55); font-size: 13px; line-height: 19.5px; color: var(--tx); animation: fpIn .3s cubic-bezier(.16, 1, .3, 1) backwards; }
       .fp-pop[hidden] { display: none; } .fp-pop.out { animation: fpOut .16s ease-in both; pointer-events: none; }
       .fp-in { flex: none; max-height: 167.5px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #45403D transparent; }
       .fp-r, .fp-at .fp-pop > button { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; padding: 7px 10px; border-radius: 6px; } .fp-r { height: 33.5px; box-sizing: border-box; align-items: center; gap: 8px; padding: 0 5px 0 10px; }
       .fp-at .fp-pop > button:hover { background: var(--on); } .fp-at .fp-pop > button:disabled { color: var(--mut); background: none; cursor: default; }
-      .fp-pop small { color: var(--mut); font: 11px var(--mono); } .fp-r small { margin-left: auto; } .fp-r:first-child small { color: #E0A08C; }
       .fp-at .fp-x { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 5px; color: #908983; font-size: 15px; } .fp-at .fp-x:hover { background: var(--on); color: var(--tx); }
-      .fp-pop hr { width: auto; margin: 5px 4px; border: 0; border-top: 1px solid var(--line); } .fp-h { padding: 5px 10px 3px; color: var(--mut); font-size: 12px; line-height: 16px; }
+      .fp-pop hr { width: auto; margin: 5px 4px; border: 0; border-top: 1px solid var(--line); }
       @keyframes fpIn { from { opacity: 0; clip-path: inset(0 0 100% 0 round 12px); transform: translateY(-4px); } 40% { opacity: 1; } to { clip-path: inset(0 0 0 0 round 12px); } }
       @keyframes fpOut { from { clip-path: inset(0 0 0 0 round 12px); } to { opacity: 0; clip-path: inset(0 0 100% 0 round 12px); transform: translateY(-3px); } }
       @keyframes fpLine { from { opacity: 0; } }
@@ -1019,26 +1018,25 @@
                 <div class="fp-tip" id="fp-tip" role="tooltip"></div><div class="fp-pop" role="group" aria-label="Repos of this chat" hidden></div></div>
               <span class="fp-ctx"><i></i>11.8k</span><span class="fp-model">Opus 5.5<em>High</em> &#8964;</span><span class="fp-snd">${IC.send}</span></div></div></div></div></div>`;
     const q = s => host.querySelector(s), msgs = q(".fp-msgs"), pill = q(".fp-pill"), pop = q(".fp-pop"), isOpen = () => pill.getAttribute("aria-expanded") === "true";
-    const free = () => seen.filter(r => !repos.includes(r)), folder = () => PICKED.find(r => !seen.includes(r)) || free()[0];
-    const drawPop = () => { const left = free().slice(0, 3);
-      pop.innerHTML = (repos.length ? `<div class="fp-in">${repos.map((r, i) => `<div class="fp-r"><span>${r}</span><small>${i ? "attached" : "agent works here"}</small><button type="button" class="fp-x" data-rm="${r}" aria-label="Remove ${r}">&times;</button></div>`).join("")}</div><hr>` : "")
-        + (left.length ? `<div class="fp-h">Recent</div>${left.map(r => `<button type="button" data-add="${r}"><span>${r}</span><small>~/code/${r}</small></button>`).join("")}<hr>` : "")
-        + `<button type="button" data-pick${folder() ? "" : " disabled"}>Choose folder\u2026</button>`; };
+    const folder = () => DISK.find(r => !repos.includes(r));
+    const drawPop = () => {
+      pop.innerHTML = (repos.length ? `<div class="fp-in">${repos.map(r => `<div class="fp-r"><span>${r}</span><button type="button" class="fp-x" data-rm="${r}" aria-label="Remove ${r}">&times;</button></div>`).join("")}</div><hr>` : "")
+        + `<button type="button" data-pick${folder() ? "" : " disabled"}>Add folder\u2026</button>`; };
     const show = on => { if (on === isOpen()) return; clearTimeout(tOut); if (!on && pop.contains(document.activeElement)) pill.focus({ preventScroll: true });
       pill.setAttribute("aria-expanded", String(on)); pop.classList.toggle("out", !on); if (on) { drawPop(); pop.hidden = false; } else tOut = setTimeout(() => { pop.hidden = true; }, 160); };
-    const set = to => { const was = repos[0], more = to.length - 1; repos = to;
-      if (to[0] !== was) { const l = document.createElement("div"); l.className = "fp-line"; l.textContent = to[0] ? "Now working in " + to[0] : "Now working without a repo"; msgs.insertBefore(l, msgs.lastElementChild); msgs.scrollTop = msgs.scrollHeight; }
-      pill.classList.toggle("none", !to.length); q(".fp-name").innerHTML = (to[0] || "No repo") + (more > 0 ? ` <em>+${more}</em>` : ""); q(".fp-tip").innerHTML = more > 0 ? to.map(r => `<span>${r}</span>`).join("") : "";
+    const set = to => { const came = to.filter(r => !repos.includes(r)), gone = repos.filter(r => !to.includes(r)); repos = to;
+      if (came.length || gone.length) { const l = document.createElement("div"); l.className = "fp-line"; l.textContent = came.length ? "Added " + came.join(" and ") : "Removed " + gone.join(" and "); msgs.insertBefore(l, msgs.lastElementChild); msgs.scrollTop = msgs.scrollHeight; }
+      pill.classList.toggle("none", !to.length); q(".fp-name").textContent = to.length > 1 ? to.length + " repos" : to[0] || "No repo"; q(".fp-tip").innerHTML = to.length > 1 ? to.map(r => `<span>${r}</span>`).join("") : "";
       host.querySelectorAll("[data-n]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.n === to.length))); if (isOpen()) drawPop(); };
-    const jump = n => { show(false); msgs.querySelectorAll(".fp-line").forEach(l => l.remove()); seen = SEEN; repos = []; set(START.slice(0, n)); };
+    const jump = n => { show(false); msgs.querySelectorAll(".fp-line").forEach(l => l.remove()); repos = []; set(DISK.slice(0, n)); };
     host.addEventListener("click", e => { const b = e.target.closest("button"), d = b && b.dataset; if (!b) return;
       if (b === pill) show(!isOpen()); else if (d.n) jump(+d.n); else if (d.rm) { set(repos.filter(r => r !== d.rm)); pop.querySelector("button").focus({ preventScroll: true }); }
-      else { const r = d.add || folder(); if (!seen.includes(r)) seen = [r, ...seen]; show(false); set([...repos, r]); } });
+      else { show(false); set([...repos, folder()]); } });
     const away = e => { if (!e.target.closest(".fp-at")) show(false); }; document.addEventListener("pointerdown", away);
     jump(2);
     return { key: k => { if (k === "Escape") show(false); else if (k === "r") return "reset"; }, stop: () => { clearTimeout(tOut); document.removeEventListener("pointerdown", away); } };
   };
-  PREVIEWS.unshift({ id: "repo", name: "Add a repo to a chat", sub: "folder pill: +1 = one more repo", note: "Click the folder pill to add or remove repos, and hover it to see all their names.", mount: mountFolder });
+  PREVIEWS.unshift({ id: "repo", name: "Add a repo to a chat", sub: "folder pill in the message box", note: "Click the folder pill to add or remove repos, and hover it to see all their names.", mount: mountFolder });
 
   const items = document.getElementById("pv-items"), stage = document.getElementById("pv-stage");
   let live = null, curP = null;
