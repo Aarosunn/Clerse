@@ -25,6 +25,7 @@ mod drawer;
 mod edges;
 mod edits;
 mod expand;
+mod figures;
 mod fold;
 mod folder;
 mod held;

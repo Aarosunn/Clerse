@@ -98,6 +98,17 @@ impl Figure {
     }
 }
 
+pub fn name_of(source: &str) -> Option<String> {
+    let title = |s: &Stmt| match &s.value {
+        Value::Call { name, args, .. } if is_kind(name) => {
+            let title = args.first().and_then(Value::str)?.trim();
+            (!title.is_empty()).then(|| title.to_string())
+        }
+        _ => None,
+    };
+    parse(source, true).stmts.iter().find_map(title)
+}
+
 fn shows(n: &Node) -> bool {
     let frame = n.clip || matches!(n.kind, Kind::Group | Kind::Outline | Kind::Skeleton);
     let body = |c: &Node| c.key != "title" && shows(c);
