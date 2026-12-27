@@ -267,6 +267,50 @@ mod tests {
     }
 
     #[test]
+    fn the_answers_about_a_folder_move_to_its_path_as_they_were() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..8]).unwrap();
+        let object = r#"{"claude":"yes",  "seen":{".mcp.json":"ab"},"at":5,"later":[1.50]}"#;
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at)
+                 VALUES (1, '/a', 'a', 1), (2, '/b', 'b', 1), (12, '/c', 'c', 1);
+             INSERT INTO settings VALUES ('project:1', 'folder_antigravity', '\"yes\"'),
+                 ('project:2', 'folder_claude', '\"no\"'), ('project:2', 'other', '\"no\"'),
+                 ('project:99', 'folder_claude', '\"yes\"'), ('global', 'model', '\"m\"');",
+        )
+        .unwrap();
+        let add = "INSERT INTO settings VALUES (?1, 'folder_claude', ?2)";
+        for project in ["project:1", "project:12"] {
+            conn.execute(add, [project, object]).unwrap();
+        }
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let rows = |sql: &str| -> Vec<[String; 3]> {
+            let db = store.db();
+            let mut stmt = db.prepare(sql).unwrap();
+            let row = |r: &rusqlite::Row| Ok([r.get(0)?, r.get(1)?, r.get(2)?]);
+            let all = stmt.query_map([], row).unwrap();
+            all.map(Result::unwrap).collect()
+        };
+        let answers = "SELECT path, driver, answer_json FROM folder_answers ORDER BY 1, 2";
+        let want = [
+            ["/a", "antigravity", r#""yes""#],
+            ["/a", "claude", object],
+            ["/b", "claude", r#""no""#],
+            ["/c", "claude", object],
+        ];
+        assert_eq!(rows(answers), want);
+        let kept = [
+            ["global", "model", r#""m""#],
+            ["project:2", "other", r#""no""#],
+        ];
+        assert_eq!(rows("SELECT * FROM settings ORDER BY 1"), kept);
+    }
+
+    #[test]
     fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
