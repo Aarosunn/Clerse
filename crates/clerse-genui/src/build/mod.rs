@@ -132,7 +132,8 @@ pub fn strings(v: &[Value]) -> Vec<String> {
 
 pub fn marked(s: &str) -> (&str, bool) {
     let t = s.trim();
-    t.strip_suffix('*').map_or((t, false), |x| (x.trim(), true))
+    let one = t.strip_suffix('*').filter(|x| !x.ends_with('*'));
+    one.map_or((t, false), |x| (x.trim(), true))
 }
 
 pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look) -> Node {
