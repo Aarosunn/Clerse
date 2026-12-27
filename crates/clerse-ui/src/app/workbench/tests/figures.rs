@@ -160,6 +160,43 @@ fn a_button_that_leads_nowhere_does_not_take_a_walkthrough_out(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn the_buttons_work_on_a_card_at_every_zoom_and_do_not_move_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(SEARCH, false, cx);
+    let calls = pull_out(&wb, cx);
+    made(&wb, cx, &calls[0]);
+    let card = crate::viewer::view_win(9);
+    let row = crate::chat::window::RowId::new(0, crate::chat::window::RowKind::Other, 0);
+    let mut leads = vec![];
+    for zoom in [1., 0.5, 2.] {
+        wb.update(cx, |t, cx| {
+            (t.glide, t.camera_auto) = (None, false);
+            t.camera.zoom = zoom;
+            let r = t.scene.windows.iter().find(|w| w.id == card).unwrap().rect;
+            t.camera.pan = point(-r.x * zoom + 100., -r.y * zoom + 100.);
+            cx.notify();
+        });
+        draw(cx);
+        sent(&wb, cx);
+        let before = rect_of(&wb, cx, card);
+        let button = |cx: &mut VisualTestContext, side: &str| {
+            let name = sel(format!("{side}-{row}--0"));
+            cx.debug_bounds(name)
+        };
+        let on = button(cx, "on").expect("a way on");
+        drag_by(cx, on.center(), point(px(200.), px(120.)));
+        assert_eq!(rect_of(&wb, cx, card), before, "{zoom}");
+        click(cx, on.origin + point(px(1.), px(1.)));
+        draw(cx);
+        assert_eq!(sent(&wb, cx), [], "{zoom}");
+        leads.push((button(cx, "back").is_some(), on.size.width));
+        let back = button(cx, "back").unwrap();
+        click(cx, back.center());
+        draw(cx);
+    }
+    assert!(leads.iter().all(|l| l.0) && leads[1].1 < leads[0].1 && leads[0].1 < leads[2].1);
+}
+
+#[gpui::test]
 fn a_figure_that_still_forms_stays_in_the_chat(cx: &mut TestAppContext) {
     let end = TREE.find("tree = ").unwrap();
     let (wb, cx) = open_with(&TREE[..end], true, cx);

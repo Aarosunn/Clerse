@@ -319,6 +319,42 @@ fn the_frame_stays_when_the_text_changes_also_without_motion() {
 }
 
 #[gpui::test]
+fn two_equal_walkthroughs_in_a_reply_are_turned_by_themselves(cx: &mut TestAppContext) {
+    let (shown, cx) = open(chat(&format!("{SEARCH}\n\n{SEARCH}"), false), cx);
+    let on = button(&shown, "on", cx);
+    cx.simulate_click(on, Default::default());
+    frames_to_rest(cx);
+    let mut all = shown.read_with(cx, |t, _| {
+        let figures = t.figures.borrow();
+        figures.shown.values().map(leads).collect::<Vec<_>>()
+    });
+    all.sort();
+    assert_eq!(all, [vec![("back", 0), ("on", 2)], vec![("on", 1)]]);
+}
+
+#[gpui::test]
+fn a_turned_walkthrough_keeps_its_frame_while_figures_are_off_and_rests(cx: &mut TestAppContext) {
+    let (shown, cx) = open(chat(SEARCH, false), cx);
+    let on = button(&shown, "on", cx);
+    cx.simulate_click(on, Default::default());
+    frames_to_rest(cx);
+    let scene = cx.scene();
+    for on in [false, true] {
+        shown.update(cx, |t, cx| {
+            t.draws_figures = on;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.scene() == scene, on);
+    }
+    let before = draws(cx);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    cx.next_frame();
+    assert_eq!(draws(cx), before, "at rest nothing is drawn");
+}
+
+#[gpui::test]
 fn what_cannot_be_drawn_or_is_switched_off_shows_as_code(cx: &mut TestAppContext) {
     for (text, made) in [BROKEN, TREE]
         .into_iter()
