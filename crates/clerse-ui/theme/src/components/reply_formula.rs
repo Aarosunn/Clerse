@@ -1,8 +1,7 @@
 use super::*;
 use gpui::{
     AnyElement, App, Bounds, Context, ElementId, Global, IntoElement, ParentElement, Pixels, Point,
-    RenderImage, RenderOnce, SharedString, Styled, Task, Window, canvas, div,
-    px,
+    RenderImage, RenderOnce, SharedString, Styled, Task, Window, canvas, div, px,
 };
 use image::{Frame, RgbaImage};
 use ratex_font::{FontId, get_char_metrics};

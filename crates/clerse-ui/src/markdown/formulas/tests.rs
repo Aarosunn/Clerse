@@ -33,14 +33,26 @@ fn a_formula_on_lines_of_its_own_is_one_block() {
         (long, vec![formula(long)]),
         (
             "So\n$$a$$\nand\n\n\\[\nb\n\\]  \nend",
-            vec![words("So"), formula("$$a$$"), words("and"), formula("\\[\nb\n\\]"), words("end")],
+            vec![
+                words("So"),
+                formula("$$a$$"),
+                words("and"),
+                formula("\\[\nb\n\\]"),
+                words("end"),
+            ],
         ),
-        ("- so\n  $$\n  a\n    b\n  $$\n\nend", vec![
-            list(vec![words("so"), formula("$$\na\n  b\n$$")]),
-            words("end"),
-        ]),
+        (
+            "- so\n  $$\n  a\n    b\n  $$\n\nend",
+            vec![
+                list(vec![words("so"), formula("$$\na\n  b\n$$")]),
+                words("end"),
+            ],
+        ),
         ("- $$a$$", vec![list(vec![formula("$$a$$")])]),
-        ("> \\[\n> a\n>   > b\n> \\]", vec![Block::Quote(vec![formula("\\[\na\n  > b\n\\]")])]),
+        (
+            "> \\[\n> a\n>   > b\n> \\]",
+            vec![Block::Quote(vec![formula("\\[\na\n  > b\n\\]")])],
+        ),
         ("> $$\n> a$$", vec![Block::Quote(vec![formula("$$\na$$")])]),
         ("$$\na\\$$\n$$", vec![formula("$$\na\\$$\n$$")]),
         ("\\[a \\\\]\n\\]", vec![formula("\\[a \\\\]\n\\]")]),
@@ -64,7 +76,10 @@ fn what_is_no_formula_stays_as_it_was() {
         ("\\\\[2pt]", words("\\[2pt]")),
         ("```\n$$x$$\n```", code("$$x$$\n")),
         ("    $$x$$", code("$$x$$")),
-        ("`a\n$$x$$\nb`", Block::Paragraph(vec![Inline::plain("a $$x$$ b").code()])),
+        (
+            "`a\n$$x$$\nb`",
+            Block::Paragraph(vec![Inline::plain("a $$x$$ b").code()]),
+        ),
         ("<div>\n$$x$$\n</div>", words("<div>\n$$x$$\n</div>")),
         ("\u{1}\n$$x$$", words("\n$$x$$")),
     ] {

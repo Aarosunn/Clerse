@@ -25,7 +25,9 @@ pub(super) fn set_apart(text: &str, streaming: bool) -> (Cow<'_, str>, VecDeque<
     let mut block = 0;
     while let Some(next) = next_in(text, &masked, block, done, streaming) {
         let len = next.to - next.from;
-        let mask = "# ".chars().chain(repeat_n(MASK, len.saturating_sub(2).max(1)));
+        let mask = "# "
+            .chars()
+            .chain(repeat_n(MASK, len.saturating_sub(2).max(1)));
         masked.replace_range(next.from..next.to, &mask.collect::<String>());
         if ends_in_heading(&masked[next.block..next.from + len.max(3)]) {
             found.push_back(next.formula);
