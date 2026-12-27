@@ -173,6 +173,10 @@ mod tests {
             trash_session_file(trash, &root, "-tmp-demo", SESSION, &needed, &now())
         }
 
+        fn take(&self, file: &Path, rename: fn(&Path, &Path) -> io::Result<()>) -> Trashed {
+            self.trash.take(file, SESSION, &now(), rename)
+        }
+
         fn in_trash(&self, folder: &str) -> Vec<String> {
             let mut names: Vec<_> = fs::read_dir(self.at("Trash").join(folder))
                 .unwrap()
@@ -347,7 +351,75 @@ mod tests {
     fn a_session_file_that_goes_after_the_checks_was_gone_and_leaves_nothing_in_the_trash() {
         let place = Place::new(Trash::Freedesktop);
         let gone = place.at(NAME);
-        assert_eq!(place.trash.take(&gone, SESSION, &now()), Trashed::WasGone);
+        assert_eq!(
+            place.take(&gone, |from, to| fs::rename(from, to)),
+            Trashed::WasGone
+        );
+        assert!(place.in_trash("files").is_empty() && place.in_trash("info").is_empty());
+    }
+
+    #[test]
+    fn a_move_that_was_done_but_reported_as_failed_keeps_the_file_and_its_info() {
+        for holds in [SAID, b""] {
+            for (trash, files) in [
+                (Trash::Freedesktop as fn(PathBuf) -> Trash, "Trash/files"),
+                (Trash::MacOs, "Trash"),
+            ] {
+                let place = Place::new(trash);
+                fs::create_dir(place.at("Trash")).unwrap();
+                let file = place.session_file("projects", holds);
+                let trashed = place.take(&file, |from, to| {
+                    fs::rename(from, to)?;
+                    Err(ErrorKind::NotFound.into())
+                });
+                assert_eq!(trashed, Trashed::Moved, "{files}");
+                assert_eq!(fs::read(place.at(files).join(NAME)).unwrap(), holds);
+                if files == "Trash/files" {
+                    assert_eq!(place.in_trash("info"), [format!("{NAME}.trashinfo")]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_begun_anew_after_such_a_move_stays_beside_the_one_in_the_trash() {
+        let place = Place::new(Trash::Freedesktop);
+        let file = place.session_file("projects", SAID);
+        let trashed = place.take(&file, |from, to| {
+            fs::rename(from, to)?;
+            fs::write(from, "anew")?;
+            Err(ErrorKind::TimedOut.into())
+        });
+        assert!(matches!(trashed, Trashed::Stays(_)), "{trashed:?}");
+        assert_eq!(fs::read(file).unwrap(), b"anew");
+        assert_eq!(fs::read(place.at("Trash/files").join(NAME)).unwrap(), SAID);
+        assert_eq!(place.in_trash("info"), [format!("{NAME}.trashinfo")]);
+    }
+
+    #[test]
+    fn after_a_failed_move_only_our_own_empty_file_is_removed_from_the_trash() {
+        let place = Place::new(Trash::Freedesktop);
+        let file = place.session_file("projects", SAID);
+        let trashed = place.take(&file, |_, to| {
+            fs::write(to, "of somebody else")?;
+            Err(ErrorKind::TimedOut.into())
+        });
+        assert!(matches!(trashed, Trashed::Stays(_)), "{trashed:?}");
+        let kept = fs::read_to_string(place.at("Trash/files").join(NAME)).unwrap();
+        assert_eq!(kept, "of somebody else");
+        assert_eq!(fs::read(file).unwrap(), SAID);
+    }
+
+    #[test]
+    fn a_trash_emptied_during_a_failed_move_keeps_no_info_file() {
+        let place = Place::new(Trash::Freedesktop);
+        let file = place.session_file("projects", SAID);
+        let trashed = place.take(&file, |_, to| {
+            fs::remove_file(to)?;
+            Err(ErrorKind::TimedOut.into())
+        });
+        assert!(matches!(trashed, Trashed::Stays(_)), "{trashed:?}");
+        assert_eq!(fs::read(file).unwrap(), SAID);
         assert!(place.in_trash("files").is_empty() && place.in_trash("info").is_empty());
     }
 
