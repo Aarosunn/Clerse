@@ -10,6 +10,7 @@ use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext
 use serde_json::json;
 
 mod abroad;
+mod agent_mark;
 mod antigravity;
 mod attempts;
 mod bystanders;
@@ -424,6 +425,7 @@ fn open_with_viewer(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualT
         text: Some("one".into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     view_answer(&wb, cx, a_view(1, item));
     windows::stand_free(&wb, cx, FILE_CARD, 1100., 124.);

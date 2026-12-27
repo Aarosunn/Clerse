@@ -401,6 +401,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
                 content: Default::default(),
                 created_at: now,
                 branch_node_id: None,
+                view_id: None,
             },
         },
         13 => Event::ProjectUpdated {

@@ -101,7 +101,20 @@ fn note_item(title: &str, text: Option<&str>) -> ViewItem {
         text: text.map(str::to_owned),
         media_type: None,
         data: None,
+        versions: vec![],
     }
+}
+
+fn create(
+    app: &App,
+    project_id: ProjectId,
+    node_id: Option<NodeId>,
+    linked_id: Option<NodeId>,
+    state: ViewState,
+    item: ViewItem,
+) -> Result<View, RpcError> {
+    let seen = &mut Seen::new();
+    super::create(app, project_id, node_id, linked_id, state, item, seen)
 }
 
 #[test]
@@ -135,6 +148,7 @@ fn self_made_tab_is_skipped_on_own_chain_sent_on_other_chat_and_after_clear() {
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let views = [tool_tab, note_item("idea", Some("keep me"))].map(|item| {
         create(
@@ -184,6 +198,7 @@ fn progress_item_signature_includes_plan_items_and_user_items() {
         text: text.map(str::to_owned),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let v = create(
         &f.app,
@@ -296,6 +311,7 @@ fn progress_item_is_skipped_on_its_own_chat_and_does_not_fall_back_to_linked_id(
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     };
 
     let v_own = create(
@@ -377,6 +393,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
         ViewItem {
             kind: ViewKind::File,
@@ -387,6 +404,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             text: Some(String::new()),
             media_type: None,
             data: None,
+            versions: vec![],
         },
         ViewItem {
             kind: ViewKind::Image,
@@ -397,6 +415,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
         ViewItem {
             kind: ViewKind::File,
@@ -407,6 +426,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
         ViewItem {
             kind: ViewKind::File,
@@ -417,6 +437,7 @@ fn empty_tabs_and_deleted_tool_tabs_are_skipped() {
             text: Some("pub fn ok() {}".into()),
             media_type: None,
             data: None,
+            versions: vec![],
         },
     ];
     for item in items {
@@ -594,6 +615,7 @@ fn branch_window_progress_item_linked_to_main_window_is_sent_to_main() {
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     };
 
     create(
@@ -665,6 +687,7 @@ fn a_draft_branchs_first_turn_receives_the_main_windows_progress_linked_to_it() 
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
     )
     .unwrap();
@@ -688,6 +711,7 @@ mod blank_note {
             text: text.map(str::to_owned),
             media_type: None,
             data: None,
+            versions: vec![],
         }
     }
 
@@ -733,6 +757,7 @@ fn file_edit(path: &str, call: &str, a1: NodeId) -> ViewItem {
         text: None,
         media_type: None,
         data: None,
+        versions: vec![],
     }
 }
 
@@ -925,7 +950,7 @@ fn a_view_of_an_agents_call_brings_the_call() {
             ..serde_json::from_value(json!({"kind": "note", "title": "card"})).unwrap()
         };
         let (at, open) = (Some(starts.id), ViewState::Open);
-        super::create(&f.app, f.pid, at, None, open, item).unwrap()
+        create(&f.app, f.pid, at, None, open, item).unwrap()
     };
     let chats = f.node(Some(starts.id), Role::Assistant, call(None));
     assert_eq!(view(&chats).calls, [], "it is in `node.list`");
@@ -1022,6 +1047,263 @@ fn a_diff_of_an_agents_edits_brings_all_of_them() {
         ..serde_json::from_value(json!({"kind": "note", "title": "a.rs"})).unwrap()
     };
     let (at, open) = (Some(starts.id), ViewState::Open);
-    let made = super::create(&f.app, f.pid, at, None, open, item).unwrap();
+    let made = create(&f.app, f.pid, at, None, open, item).unwrap();
     assert_eq!(made.calls, said.content.tools);
+}
+
+fn figure(text: &str, versions: &[&str]) -> ViewItem {
+    serde_json::from_value(json!({
+        "kind": "figure", "title": "f", "text": text, "versions": versions,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn the_oldest_versions_of_a_figure_go_and_the_edit_is_never_refused() {
+    let f = Fixture::new();
+    let open = ViewState::Open;
+    let mut seen = Seen::new();
+    let first = figure("now", &["before"]);
+    let id = super::create(&f.app, f.pid, None, None, open, first, &mut seen);
+    let id = id.unwrap().id;
+    let mut edit = |item| {
+        let patch = Patch {
+            item: Some(item),
+            ..Default::default()
+        };
+        update(&f.app, id, patch, &mut seen).unwrap();
+        f.app.store.get_view(id).unwrap().unwrap().item.versions
+    };
+    let names: Vec<String> = (0..60).map(|n| n.to_string()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert_eq!(edit(figure("new", &names)), names[10..]);
+
+    let half = "x".repeat(MAX_TEXT_BYTES as usize / 2);
+    let (old, less) = (half.as_str(), &half[1..]);
+    assert_eq!(edit(figure(old, &["first", old, "a"])), ["a"]);
+    assert_eq!(edit(figure(old, &["first", less, "a"])), [less, "a"]);
+    let whole = "x".repeat(MAX_TEXT_BYTES as usize);
+    assert!(edit(figure(&whole, &["first", "a"])).is_empty());
+
+    let kept = edit(figure("new", &["a"]));
+    let patch = Patch {
+        state: Some(ViewState::Minimised),
+        ..Default::default()
+    };
+    let moved = update(&f.app, id, patch, &mut Seen::new()).unwrap();
+    assert_eq!(moved.item.versions, kept);
+}
+
+#[test]
+fn a_figure_needs_its_text_and_nothing_else_has_versions() {
+    let f = Fixture::new();
+    let refused = |item| {
+        let made = create(&f.app, f.pid, None, None, ViewState::Open, item);
+        made.unwrap_err().code
+    };
+    assert_eq!(refused(figure(" ", &[])), ErrorCode::BadRequest);
+    let without = ViewItem {
+        text: None,
+        ..figure("", &[])
+    };
+    assert_eq!(refused(without), ErrorCode::BadRequest);
+    let note = ViewItem {
+        kind: ViewKind::Note,
+        ..figure("t", &["before"])
+    };
+    assert_eq!(refused(note), ErrorCode::BadRequest);
+}
+
+#[test]
+fn a_linked_figure_goes_with_the_message_as_its_newest_text() {
+    let f = Fixture::new();
+    let head = f.node(None, Role::User, NodeContent::default());
+    let (link, open) = (Some(head.id), ViewState::Open);
+    let of = || create(&f.app, f.pid, None, link, open, figure("same", &["old"]));
+    let two = [of().unwrap().id, of().unwrap().id];
+    assert_ne!(two[0], two[1], "each block is a card of its own");
+    let (linked, ..) = f.send_turn(&[head], &[]);
+    let sent: Vec<_> = linked
+        .iter()
+        .map(|(id, a)| (*id, a.kind, &*a.data))
+        .collect();
+    assert_eq!(sent, two.map(|id| (id, AttachmentKind::Note, "same")));
+}
+
+#[test]
+fn a_figure_of_the_session_goes_along_once_its_text_was_changed() {
+    let f = Fixture::new();
+    let content = NodeContent {
+        text: "Here:\n```ui\nfirst\n```\nor\n```ui\nsecond\n```".into(),
+        ..Default::default()
+    };
+    let head = f.node(None, Role::User, NodeContent::default());
+    let reply = f.node(Some(head.id), Role::Assistant, content);
+    let made_at = Some(reply.id);
+    let of = |text: &str, versions: &[&str]| ViewItem {
+        node_id: made_at,
+        ..figure(text, versions)
+    };
+    let (link, open) = (Some(head.id), ViewState::Open);
+    let card = create(&f.app, f.pid, None, link, open, of("first", &[]));
+    let id = card.unwrap().id;
+    let mut chain = vec![head, reply];
+    let mut say = |text: &str, versions: &[&str]| {
+        let written = f.app.view_changes().get(&id).copied().unwrap_or(0);
+        let mut seen = Seen::from([(id, written)]);
+        update(&f.app, id, set_item(of(text, versions)), &mut seen).unwrap();
+        let (linked, user, reply) = f.send_turn(&chain, &chain);
+        chain.extend([user, reply]);
+        let sent = linked.into_iter().map(|(_, a)| a.data);
+        sent.collect::<Vec<_>>()
+    };
+    assert_eq!(say("first", &[]), [""; 0], "the reply holds it");
+    assert_eq!(say("second", &["first"]), ["second"]);
+    assert_eq!(say("second", &["first"]), [""; 0], "it was sent");
+    assert_eq!(
+        say("first", &["first", "second"]),
+        ["first"],
+        "changed back"
+    );
+}
+
+#[test]
+fn a_window_that_never_read_a_figure_cannot_write_over_it() {
+    let f = Fixture::new();
+    let made = |item| create(&f.app, f.pid, None, None, ViewState::Open, item).unwrap();
+    let note = |text: &str| ViewItem {
+        kind: ViewKind::Note,
+        ..figure(text, &[])
+    };
+    let write = |id, item| update(&f.app, id, set_item(item), &mut Seen::new());
+    let kept = write(made(figure("before", &[])).id, figure("now", &["before"]));
+    let kept = kept.expect("still as it was made: all who have it have this");
+    for item in [figure("stale", &[]), note("stale")] {
+        assert_eq!(write(kept.id, item).unwrap_err().code, ErrorCode::Conflict);
+    }
+    let stored = f.app.store.get_view(kept.id).unwrap().unwrap();
+    assert_eq!(stored.item, kept.item);
+    let deleted = made(figure("gone", &[]));
+    delete(&f.app, deleted.id).unwrap();
+    for id in [deleted.id, 999] {
+        let gone = write(id, figure("x", &[])).unwrap_err();
+        assert_eq!(gone.code, ErrorCode::NotFound);
+    }
+    write(made(note("a")).id, note("b")).unwrap();
+}
+
+#[test]
+fn a_restored_figure_can_be_changed_by_the_window_that_restored_it() {
+    let f = Fixture::new();
+    let open = ViewState::Open;
+    let card = create(&f.app, f.pid, None, None, open, figure("a", &[])).unwrap();
+    let changed = set_item(figure("b", &["a"]));
+    update(&f.app, card.id, changed, &mut Seen::new()).unwrap();
+    delete(&f.app, card.id).unwrap();
+    let mut seen = Seen::new();
+    restore(&f.app, card.id, &mut seen).unwrap();
+    let changed = set_item(figure("c", &["a", "b"]));
+    update(&f.app, card.id, changed, &mut seen).unwrap();
+}
+
+#[test]
+fn a_window_that_knew_a_purged_card_cannot_write_over_the_next_one() {
+    let f = Fixture::new();
+    let (open, mut old) = (ViewState::Open, Seen::new());
+    for changes in [0, 2] {
+        let first = super::create(
+            &f.app,
+            f.pid,
+            None,
+            None,
+            open,
+            figure("old", &[]),
+            &mut old,
+        );
+        let id = first.unwrap().id;
+        for _ in 0..changes {
+            update(&f.app, id, set_item(figure("older", &[])), &mut old).unwrap();
+        }
+        delete(&f.app, id).unwrap();
+        f.app.store.purge_deleted(i64::MAX).unwrap();
+        let mut maker = Seen::new();
+        let item = figure("new", &[]);
+        let new = super::create(&f.app, f.pid, None, None, open, item, &mut maker).unwrap();
+        assert_ne!(new.id, id, "a purged id is not given again");
+        let stale = update(&f.app, id, set_item(figure("older", &[])), &mut old);
+        assert_eq!(stale.unwrap_err().code, ErrorCode::NotFound);
+        update(&f.app, new.id, set_item(figure("newer", &[])), &mut maker).unwrap();
+        delete(&f.app, new.id).unwrap();
+        f.app.store.purge_deleted(i64::MAX).unwrap();
+    }
+}
+
+#[test]
+fn a_card_made_again_counts_as_changed_only_with_another_item() {
+    let f = Fixture::new();
+    let output = |text: &str| ViewItem {
+        kind: ViewKind::Output,
+        ..figure(text, &[])
+    };
+    let made = |text: &str, seen: &mut Seen| {
+        let open = ViewState::Open;
+        super::create(&f.app, f.pid, None, None, open, output(text), seen).unwrap()
+    };
+    let (mut a, mut b) = (Seen::new(), Seen::new());
+    let id = made("one", &mut a).id;
+    assert_eq!(made("one", &mut b).id, id);
+    update(&f.app, id, set_item(output("two")), &mut a).unwrap();
+    assert_eq!(made("three", &mut b).id, id);
+    let stale = update(&f.app, id, set_item(output("four")), &mut a);
+    assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+    update(&f.app, id, set_item(output("five")), &mut b).unwrap();
+}
+
+#[test]
+fn an_edit_from_before_an_erase_is_refused() {
+    let f = Fixture::new();
+    let head = f.node(None, Role::User, NodeContent::default());
+    let (on, open) = (Some(head.id), ViewState::Open);
+    let card = create(&f.app, f.pid, on, None, open, figure("new", &["old"]));
+    let card = card.unwrap();
+    let mut listed = Seen::new();
+    list(&f.app, f.pid, &mut listed).unwrap();
+    f.app.store.soft_delete_node(head.id).unwrap();
+    assert!(f.app.store.erase_chat(head.id).unwrap());
+    for mut seen in [listed, Seen::new()] {
+        let stale = update(&f.app, card.id, set_item(card.item.clone()), &mut seen);
+        assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+    }
+    let mut now = Seen::new();
+    let views = list(&f.app, f.pid, &mut now).unwrap();
+    let kept = views.iter().find(|v| v.id == card.id).unwrap();
+    assert!(kept.item.versions.is_empty());
+    update(&f.app, card.id, set_item(kept.item.clone()), &mut now).unwrap();
+
+    let restarted = &mut Seen::new();
+    f.app.view_changes().clear();
+    let stale = update(&f.app, card.id, set_item(card.item), restarted);
+    assert_eq!(stale.unwrap_err().code, ErrorCode::Conflict);
+}
+
+#[test]
+fn a_figure_can_be_changed_when_its_reply_is_deleted() {
+    let f = Fixture::new();
+    let head = f.node(None, Role::User, NodeContent::default());
+    let reply = f.node(Some(head.id), Role::Assistant, NodeContent::default());
+    let of = |text: &str, reply: &Node| ViewItem {
+        node_id: Some(reply.id),
+        ..figure(text, &[])
+    };
+    let open = ViewState::Open;
+    let mut seen = Seen::new();
+    let first = of("a", &reply);
+    let card = super::create(&f.app, f.pid, None, None, open, first, &mut seen).unwrap();
+    f.app.store.soft_delete_node(head.id).unwrap();
+    let changed = update(&f.app, card.id, set_item(of("b", &reply)), &mut seen).unwrap();
+    assert_eq!(changed.item.text.as_deref(), Some("b"));
+    let other = f.node(None, Role::User, NodeContent::default());
+    f.app.store.soft_delete_node(other.id).unwrap();
+    let moved = update(&f.app, card.id, set_item(of("b", &other)), &mut seen);
+    assert_eq!(moved.unwrap_err().code, ErrorCode::NotFound);
 }

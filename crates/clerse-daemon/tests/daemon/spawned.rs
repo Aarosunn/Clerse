@@ -396,6 +396,46 @@ async fn a_denied_call_starts_nothing_later_either() {
 }
 
 #[tokio::test]
+async fn a_yes_starts_nothing_once_the_user_has_switched_it_off() {
+    let input = json!({"name": "n", "task": "t"});
+    let lines = [
+        init_line(),
+        spawn_line("t1", input.clone()),
+        asks_line("t1", input.clone()),
+    ];
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    c.start(root, "go").await.unwrap();
+    let ask = c.control_request().await;
+    setting(&mut c, "agents_may_start", json!(false)).await;
+    let yes = json!({"request_id": ask.request_id, "decision": "allow"});
+    c.call("permission.respond", yes).await;
+    let why = Mcp::start(&env.argv(0)).await.spawn(&input).await;
+    assert!(why.unwrap_err().contains("switched this off"));
+    assert!(agents(&mut c, root).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_switch_reaches_a_chat_whose_process_waits() {
+    let env = Env::new("resume").await;
+    let mut c = env.client().await;
+    let (_, root) = c.setup(&env.proj()).await;
+    let mut last = c.turn(root, "one").await;
+    let steps = [(json!(false), 1), (Value::Null, 2)];
+    for (turn, (set, tools)) in steps.into_iter().enumerate() {
+        setting(&mut c, "agents_may_start", set).await;
+        last = c.turn(last, "next").await;
+        assert_eq!(spawns(&env), turn + 2, "its list is another one");
+        let mut mcp = Mcp::start(&env.argv(turn + 1)).await;
+        let list = mcp.ask("tools/list", json!({})).await.unwrap();
+        assert_eq!(list["tools"].as_array().unwrap().len(), tools);
+    }
+    c.turn(last, "and on").await;
+    assert_eq!(spawns(&env), 3, "nothing changed");
+}
+
+#[tokio::test]
 async fn every_start_is_asked_for_and_names_its_account() {
     let input = json!({"name": "n", "task": "t", "account": 2});
     let lines = [
@@ -778,9 +818,17 @@ async fn with_no_agents_allowed_no_chat_has_the_tools() {
     let first = c.turn(root, "one").await;
     assert!(env.argv(0).contains("--mcp-config"));
     setting(&mut c, "max_agents", json!(0)).await;
-    c.turn(first, "two").await;
+    let second = c.turn(first, "two").await;
     assert_eq!(spawns(&env), 2, "the process that has them is not used");
     assert!(!env.argv(1).contains("--mcp-config"));
+    setting(&mut c, "max_agents", Value::Null).await;
+    setting(&mut c, "agents_may_start", json!(false)).await;
+    c.turn(second, "three").await;
+    let mut mcp = Mcp::start(&env.argv(2)).await;
+    let tools = mcp.ask("tools/list", json!({})).await.unwrap();
+    let tools = tools["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1, "what was started before can be collected");
+    assert_eq!(tools[0]["name"], "agent_result");
 }
 
 const LATER: &str = "I've started a subagent and report when it is done.";

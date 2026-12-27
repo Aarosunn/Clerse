@@ -18,6 +18,7 @@ fn card(id: i64, kind: ViewKind, title: &str, text: &str) -> View {
             text: Some(text.into()),
             media_type: None,
             data: None,
+            versions: vec![],
         },
         place: None,
         calls: vec![],
@@ -96,6 +97,24 @@ fn undo_and_redo_of_a_rename_keep_what_was_written_since() {
     done(&mut m, &calls);
     let calls = m.redo();
     assert_eq!(stored(&calls), pair("Ideas", "A\nB\nC"));
+}
+
+#[test]
+fn undo_and_redo_of_a_rename_keep_the_older_texts_of_a_figure() {
+    let mut m = model();
+    let mut figure = card(5, ViewKind::Figure, "f", "new");
+    figure.item.versions = vec!["old".into()];
+    lists(&mut m, vec![figure]);
+    let versions = |calls: &[Call]| match calls {
+        [Call::ViewUpdate { item: Some(i), .. }] => (i.title.clone(), i.versions.clone()),
+        _ => panic!("{calls:?}"),
+    };
+    let calls = viewer::place::rename(&mut m, 5, "Ideas");
+    done(&mut m, &calls);
+    let calls = m.undo();
+    assert_eq!(versions(&calls), ("f".into(), vec!["old".into()]));
+    done(&mut m, &calls);
+    assert_eq!(versions(&m.redo()), ("Ideas".into(), vec!["old".into()]));
 }
 
 #[test]

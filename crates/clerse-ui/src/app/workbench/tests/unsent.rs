@@ -318,6 +318,7 @@ fn a_side_question_without_an_answer_is_there_or_back(cx: &mut TestAppContext) {
     let ask = Call::AsideAsk {
         node_id: 2,
         prompt: "why?".into(),
+        view_id: None,
     };
     for arrived in [true, false] {
         let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -609,6 +610,7 @@ fn what_was_typed_on_a_card_comes_back_to_it(cx: &mut TestAppContext) {
         text: Some(text.into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let cards = [a_view(3, item(Note, "x")), a_view(4, item(List, ""))];
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -793,6 +795,7 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let answers = |cx: &mut VisualTestContext, project_id: i64, nodes, views: serde_json::Value| {
