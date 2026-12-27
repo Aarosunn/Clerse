@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9258c7d097cb2e525664877f52d5a49373a1e748ef0c178536e865ea8e5613b3 # shrinks to all = [Post(Owner, false), Post(Owner, false), Post(Owner, false), Stop]
+cc 311bb3cf5ce1c4b861c7924c636791287b3e24a768858aa004c8deb17e7e4d63 # shrinks to all = [Post(Owner, false), Stop]

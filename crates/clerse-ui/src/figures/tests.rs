@@ -185,6 +185,19 @@ fn a_figure_keeps_to_the_width_it_has(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn the_next_figure_is_first_laid_out_at_the_width_of_the_last(cx: &mut TestAppContext) {
+    let (chat, cx) = open(chat(TREE, false), cx);
+    chat.update_in(cx, |t, w, _| {
+        let mut figures = t.figures.borrow_mut();
+        let ruler = figures.ruler(w);
+        let width = figures.shown.values().next().unwrap().figure().width();
+        let key = (super::CARD, "next".to_string());
+        figures.show(&key, source_of(ADDER), true, &ruler);
+        assert_eq!(figures.shown[&key].figure().width(), width);
+    });
+}
+
 struct Rough;
 impl Measure for Rough {
     fn width(&self, text: &str, f: Font) -> f32 {

@@ -858,6 +858,14 @@ impl Workbench {
                 .is_some_and(|c| c.pulled.is_some() && c.small.is_some() && c.landing_kept())
     }
 
+    pub(crate) fn figure_is_asked_for(&self, node: NodeId, place: &str) -> bool {
+        let makes = |c: &Call| {
+            matches!(c, Call::ViewCreate { item, .. }
+                if item.node_id == Some(node) && item.path.as_deref() == Some(place))
+        };
+        (self.arriving.as_ref()).is_some_and(|a| a.asked.iter().any(makes))
+    }
+
     pub(crate) fn place_arrived(&mut self) {
         let (now, waits_for_note) = (self.now_ms(), self.waits_for_note());
         let Source::Live(l) = &mut self.source else {
@@ -871,7 +879,9 @@ impl Workbench {
         {
             c.go_home(now);
         }
-        if refused {
+        let lost = !l.model.connected
+            && (self.arriving.as_ref()).is_some_and(|a| matches!(a.what, Comes::Figure { .. }));
+        if refused || lost {
             self.arriving = None;
         }
         let Some(a) = &self.arriving else {

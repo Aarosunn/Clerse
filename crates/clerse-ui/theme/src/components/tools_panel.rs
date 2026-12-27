@@ -7,9 +7,10 @@ use gpui::{
 use std::rc::Rc;
 
 pub struct ToolsRow {
+    pub call: usize,
     pub kind: SharedString,
     pub target: SharedString,
-    pub time: Option<SharedString>,
+    pub note: Option<SharedString>,
     pub counts: Option<(usize, usize)>,
     pub open: bool,
 }
@@ -52,9 +53,9 @@ pub fn tools_list(
         );
     let list = rows.into_iter().enumerate().map(|(i, r)| {
         let on = on_row.clone();
-        let lit = selected == Some(i);
+        let (call, lit) = (r.call, selected == Some(i));
         div()
-            .id(("tools-row", i))
+            .id(("tools-row", call))
             .debug_selector(move || format!("tools-row-{i}"))
             .flex()
             .flex_col()
@@ -77,7 +78,8 @@ pub fn tools_list(
                             if r.open { ACCENT_TEXT } else { TEXT_PROSE },
                         )
                         .font_weight(WEIGHT_SEMIBOLD)
-                        .flex_1()
+                        .flex_grow()
+                        .flex_shrink_0()
                         .child(r.kind),
                     )
                     .children(r.counts.map(|(add, del)| {
@@ -89,10 +91,13 @@ pub fn tools_list(
                             .child(n(SUCCESS, format!("+{add}")))
                             .child(n(DANGER, format!("\u{2212}{del}")))
                     }))
-                    .children(
-                        r.time
-                            .map(|t| mono(TYPE_TOOL_PANEL * 0.95, TEXT_HINT).flex_none().child(t)),
-                    ),
+                    .children(r.note.map(|note| {
+                        mono(TYPE_TOOL_PANEL * 0.95, TEXT_HINT)
+                            .debug_selector(move || format!("tools-note-{i}"))
+                            .min_w_0()
+                            .truncate()
+                            .child(note)
+                    })),
             )
             .child(
                 mono(
@@ -104,7 +109,7 @@ pub fn tools_list(
                 .group_hover("tools-row", |s| s.text_color(color(CODE_TEXT)))
                 .child(r.target),
             )
-            .on_click(move |_, w, cx| on(i, w, cx))
+            .on_click(move |_, w, cx| on(call, w, cx))
     });
     div()
         .relative()

@@ -1197,7 +1197,7 @@ mod tests {
                 effort: None,
                 purpose,
                 chat_key: String::new(),
-                agent_tools: false,
+                agent_tools: None,
                 figures: false,
                 own_settings: true,
             };

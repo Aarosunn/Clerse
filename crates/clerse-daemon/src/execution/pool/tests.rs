@@ -3,6 +3,7 @@ use crate::data::store::Store;
 use crate::drivers::event::{Ask, AskId, BackgroundLine, End, TurnEnd};
 use crate::drivers::script::{self, Script};
 use crate::features::accounts::Cli;
+use crate::features::canvas_chats;
 use clerse_protocol::{
     Allow, NodeStatus, PermissionMode, Role, ShellStatus, ToolKind, UsageWindow,
 };
@@ -21,7 +22,7 @@ fn setup(mode: PermissionMode) -> Setup {
         effort: None,
         purpose: Purpose::Chat { mode },
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
         figures: false,
         own_settings: true,
     }
@@ -1185,4 +1186,81 @@ async fn a_process_whose_window_cannot_be_read_does_not_stay_behind_a_clear_or_a
     parent(other, "NULL");
     bypass().unwrap();
     until(|| !script.open()).await;
+}
+
+fn writer(app: &Arc<App>, tip: NodeId) -> (Script, oneshot::Sender<()>) {
+    let (mut session, script) = script::session(1);
+    let (end, ends) = oneshot::channel();
+    session.ends_after = Some(ends);
+    let live = live(app, session);
+    app.live.writes("s", live.session.life().unwrap());
+    let whose = Parked {
+        tip,
+        project_id: 1,
+        chat_root: 1,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(app, whose, live);
+    (script, end)
+}
+
+#[tokio::test]
+async fn only_the_process_of_the_reply_we_go_on_from_is_ended_for_its_session() {
+    let (_dir, app) = app(&[]);
+    let (branchs, _end) = writer(&app, 6);
+    assert!(!app.live.alone("s", 5).await);
+    assert!(branchs.open() && tips(&app) == [6]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_process_that_does_not_end_is_waited_for_a_few_seconds_only() {
+    let (_dir, app) = app(&[]);
+    let (script, _end) = writer(&app, 5);
+    let limit = Duration::from_secs(60);
+    let alone = tokio::time::timeout(limit, app.live.alone("s", 5)).await;
+    assert_eq!(alone, Ok(false));
+    assert!(script.open() && tips(&app).is_empty());
+}
+
+#[tokio::test]
+async fn a_process_that_nobody_lets_end_has_no_known_end() {
+    let (_dir, app) = app(&[]);
+    for lets in [true, false] {
+        let (_script, end) = writer(&app, 5);
+        if lets {
+            end.send(()).unwrap();
+        } else {
+            drop(end);
+        }
+        let alone = tokio::time::timeout(Duration::from_secs(2), app.live.alone("s", 5)).await;
+        assert_eq!(alone, Ok(lets));
+    }
+}
+
+#[tokio::test]
+async fn a_chat_whose_agents_work_or_ask_after_its_reply_stays_on_the_canvas() {
+    let (_dir, app) = app(&[("max_canvas_chats", 2)]);
+    let (works, works_tip) = chat(&app);
+    let (asks, asks_tip) = chat(&app);
+    let (mut session, script) = script::session(1);
+    session.agents_open = true;
+    let whose = Parked {
+        tip: works_tip,
+        project_id: 1,
+        chat_root: works,
+        setup: setup(PermissionMode::Auto),
+    };
+    park(&app, whose, live(&app, session));
+    let asking = parked(&app, asks_tip, 2);
+    asking.says.send(asks_for("a")).unwrap();
+    until(|| !app.perms.pending().is_empty()).await;
+
+    let full = canvas_chats::with_room(&app, 1, || Ok(())).unwrap_err();
+    assert_eq!(full.full.unwrap().busy, 2);
+    let on: Vec<_> = (canvas_chats::list(&app, 1).unwrap().chats.iter())
+        .map(|c| c.chat_id)
+        .collect();
+    assert_eq!(on, [asks, works]);
+    drop((script, asking));
+    until(|| canvas_chats::with_room(&app, 1, || Ok(())).is_ok()).await;
 }

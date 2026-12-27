@@ -628,6 +628,11 @@ pub fn length(pts: &[P]) -> f32 {
         .sum()
 }
 
+pub fn length_in_common(a: &[P], b: &[P]) -> f32 {
+    let same = a.iter().zip(b).take_while(|(p, q)| p == q).count();
+    length(&a[..same]).floor()
+}
+
 fn resample(pts: &[P], n: usize) -> Vec<P> {
     let total = length(pts);
     (0..n)

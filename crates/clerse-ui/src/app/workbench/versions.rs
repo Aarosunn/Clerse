@@ -108,6 +108,9 @@ impl Workbench {
             cx.notify();
             return;
         }
+        if self.figure_is_asked_for(node, &grab.place) {
+            return;
+        }
         let zoom = self.drawn_camera().zoom;
         let source = self.live_ref().map_or(String::new(), |l| {
             (l.model.figure_text(node, &grab.place, &grab.source)).to_string()

@@ -155,7 +155,7 @@ pub(super) fn activate(st: &mut MenuState, live: &Live, item: SideFocus) -> Opti
             None
         }
         SideFocus::Canvas => {
-            if live.canvas.is_none() {
+            if live.nodes.on_canvas.is_none() {
                 st.say("No canvas yet: + New adds one");
                 return None;
             }
@@ -199,11 +199,11 @@ pub(super) fn add(st: &mut MenuState, live: &Live) -> Option<Action> {
 }
 
 pub(super) fn daemon_state(live: &Live) -> (&'static str, &'static str) {
-    match &live.unreachable {
+    match live.unreachable.as_deref() {
         _ if live.connected => ("Daemon running", "Running"),
         None | Some(NoDaemon::Down(_)) => ("Daemon stopped", "Stopped"),
         Some(NoDaemon::Starting(_)) => ("Daemon starting", "Starting"),
-        Some(NoDaemon::PutAside(_)) => ("Daemon running", "Running"),
+        Some(NoDaemon::PutAside(_) | NoDaemon::Locked(_)) => ("Daemon running", "Running"),
         Some(_) => ("Other version runs", "Other version runs"),
     }
 }
@@ -348,7 +348,7 @@ pub(super) fn sidebar(cx: &Ctx) -> Sidebar {
             )
         },
         canvas_label: s("Canvas"),
-        canvas_off: live.canvas.is_none(),
+        canvas_off: live.nodes.on_canvas.is_none(),
         collapsed: st.sidebar_collapsed,
         wide_anyway: st.wide_anyway,
         focus: focus_item(live, st),

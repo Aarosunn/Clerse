@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use clerse_theme::tokens::*;
 
-use super::{PANEL, WIRE, marked, strings, text::paragraph};
+use super::{Cx, PANEL, WIRE, marked, strings, text::paragraph};
 use crate::lang::Value;
 use crate::layered::{Edge, Layout, Options, layout};
-use crate::motion::{along, length};
+use crate::motion::{along, length, length_in_common};
 use crate::node::{Enter, Font, Kind, Measure, Node, P, centered};
 
 const BOX: u32 = PILL;
@@ -140,7 +140,8 @@ fn margin(g: Node, m: f32) -> Node {
     o.size(w, h)
 }
 
-pub(super) fn flow(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
+pub(super) fn flow(cx: &Cx, lines: &[Value]) -> Option<Node> {
+    let m = cx.m;
     const NAME: Font = Font::medium(13.5);
     const NOTE: Font = Font::ui(12.);
     let net = net(lines)?;
@@ -167,11 +168,12 @@ pub(super) fn flow(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
         &sizes,
         &edges,
         &Options {
+            room: &cx.room,
             gap: 28.,
             channel: 18.,
             ties: true,
         },
-    );
+    )?;
     let mut g = Node::group("flow");
     wires(&mut g, &net, &l);
     for (i, e) in net.edges.iter().enumerate() {
@@ -233,7 +235,8 @@ fn wires(g: &mut Node, net: &Net, l: &Layout) {
     }
 }
 
-pub(super) fn graph(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
+pub(super) fn graph(cx: &Cx, lines: &[Value]) -> Option<Node> {
+    let m = cx.m;
     const NAME: Font = Font::medium(13.5);
     const NOTE: Font = Font::medium(12.);
     let net = net(lines)?;
@@ -257,11 +260,12 @@ pub(super) fn graph(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
         &sizes,
         &edges,
         &Options {
+            room: &cx.room,
             gap: 34.,
             channel: 30.,
             ties: true,
         },
-    );
+    )?;
     let mut g = Node::group("graph");
     let mut notes = Vec::new();
     for (i, e) in net.edges.iter().enumerate() {
@@ -590,7 +594,8 @@ fn pin_at(pin: usize, pins: usize) -> f32 {
     (pin as f32 - (pins as f32 - 1.) / 2.) * 18.
 }
 
-pub(super) fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
+pub(super) fn logic(cx: &Cx, lines: &[Value]) -> Option<Node> {
+    let m = cx.m;
     const NAME: Font = Font::medium(13.5);
     let mut names: HashMap<String, Expr> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
@@ -629,6 +634,12 @@ pub(super) fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
             b.parts.push((format!("o:{n}"), Part::Output(n)));
             b.wires.push((at, b.parts.len() - 1, 0));
         }
+    }
+    let mut fans = vec![0; b.parts.len()];
+    b.wires.iter().for_each(|w| fans[w.0] += 1);
+    let pairs: usize = fans.iter().map(|n| n * n / 2).sum();
+    if !cx.room.spend(b.wires.len().pow(2) / 10 + pairs * 10) {
+        return None;
     }
     let rank = |p: &Part| usize::from(!matches!(p, Part::Input(_)));
     let mut perm: Vec<usize> = (0..b.parts.len()).collect();
@@ -673,6 +684,7 @@ pub(super) fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
             &sizes,
             &edges,
             &Options {
+                room: &cx.room,
                 gap: 20.,
                 channel: 16.,
                 ties: false,
@@ -680,7 +692,7 @@ pub(super) fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
         )
     };
     let mut wires = wires;
-    let mut l = place(&wires);
+    let mut l = place(&wires)?;
     for _ in 0..2 {
         let before = wires.clone();
         for (at, (_, p)) in parts.iter().enumerate() {
@@ -707,7 +719,7 @@ pub(super) fn logic(m: &dyn Measure, lines: &[Value]) -> Option<Node> {
         if wires == before {
             break;
         }
-        l = place(&wires);
+        l = place(&wires)?;
     }
     let mut g = Node::group("logic");
     let mut bottom = l.size.1;
@@ -793,7 +805,7 @@ fn box_w(m: &dyn Measure, op: &str) -> f32 {
 
 fn part_ways(a: &[P], b: &[P]) -> P {
     let most = length(a).min(length(b));
-    let mut d = 0.;
+    let mut d = length_in_common(a, b);
     while d < most {
         let (p, q) = (along(a, d), along(b, d));
         if (p.0 - q.0).hypot(p.1 - q.1) > 0.8 {

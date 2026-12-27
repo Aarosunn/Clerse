@@ -94,7 +94,7 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
         effort: None,
         purpose: Purpose::Describe,
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
         figures: false,
         own_settings,
     };

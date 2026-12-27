@@ -14,6 +14,7 @@ pub mod icons;
 pub mod mark;
 #[expect(clippy::approx_constant, reason = "generated outline points")]
 pub mod mark_data;
+mod mark_look;
 pub mod motion;
 pub mod shapes;
 pub mod tokens;
