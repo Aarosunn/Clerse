@@ -50,7 +50,7 @@ pub(crate) async fn reply_to(c: &mut Client, message: i64) -> i64 {
     node.id
 }
 
-fn from_another_chat(env: &Env, to: i64, text: &str) {
+pub(crate) fn from_another_chat(env: &Env, to: i64, text: &str) {
     not_from_the_user(env, to, "chat", text);
 }
 
@@ -208,6 +208,7 @@ async fn what_another_chat_wrote_runs_in_auto_in_a_chat_with_bypass() {
     let of = |id: i64| &nodes.iter().find(|n| n.id == id).unwrap().content;
     assert_eq!(of(again.0).permission_mode, Some(PermissionMode::Auto));
     assert_eq!(of(again.0).written_by, Some(by), "again as it was");
+    assert_eq!(of(again.0).attachments, theirs.content.attachments);
     let edit = json!({"node_id": theirs.id, "prompt": "list everything"});
     let mine = c.resent(edit).await;
     let nodes = c.nodes(theirs.project_id).await;
@@ -319,9 +320,9 @@ async fn a_stop_right_behind_a_message_lets_nothing_run() {
             }
         }
         let left = inbox(&mut c, root).await;
+        assert_eq!(left.paused, Some(Pause::Stopped), "round {round}");
         match left.waiting.first() {
             Some(waits) => {
-                assert_eq!(left.paused, Some(Pause::Stopped), "round {round}");
                 c.ask("message.delete", json!({"message_id": waits.id}))
                     .await;
             }

@@ -12,6 +12,8 @@ use clerse_protocol::{
 
 pub(crate) const MOST_IN_ROW: u64 = 100;
 const IN_ROW: u32 = 10;
+pub(crate) const MOST_WORDS: usize = 20_000;
+const MOST_FROM_CHATS: usize = 20;
 
 pub(crate) fn most_in_row(app: &App) -> Result<u32, RpcError> {
     let set: Option<u32> = (app.store.global("agent_messages_in_row")).map_err(internal)?;
@@ -85,6 +87,12 @@ pub(crate) fn write_to(
     to: impl FnOnce() -> Result<Node, RpcError>,
 ) -> Result<ChatMessage, RpcError> {
     check_prompt(text)?;
+    if text.chars().count() > MOST_WORDS {
+        return Err(bad_request(format!(
+            "a message to another chat has at most {MOST_WORDS} characters: write the rest to a \
+             file and name its path"
+        )));
+    }
     let _order = app.clear_changes();
     let writer = window(app, from)?.id;
     let most = most_in_row(app)?;
@@ -98,10 +106,18 @@ pub(crate) fn write_to(
     if writer == head {
         return Err(bad_request("a chat cannot write to itself"));
     }
-    if !app.store.chat_inbox(head).map_err(internal)?.receives {
+    let there = app.store.chat_inbox(head).map_err(internal)?;
+    if !there.receives {
         return Err(bad_request(
             "that chat takes no messages of other chats: the user has switched it off there",
         ));
+    }
+    let from_chats = there.waiting.iter().filter(|m| m.by.writer == Writer::Chat);
+    if from_chats.count() >= MOST_FROM_CHATS {
+        return Err(bad_request(format!(
+            "{MOST_FROM_CHATS} messages of other chats wait there already: it takes no more until \
+             it has read some"
+        )));
     }
     let new = NewMessage {
         head,
@@ -177,11 +193,24 @@ pub(crate) fn stop(
         .iter()
         .filter(|h| only.is_none_or(|o| o == **h))
     {
+        let replied = app.cancel_turns(Some(head));
         let inbox = app.store.chat_inbox(head).map_err(internal)?;
-        if inbox.paused.is_none() && inbox.waiting.iter().any(|m| !m.goes_along) {
+        let waits = inbox.waiting.iter().any(|m| !m.goes_along);
+        if inbox.paused.is_none() && (replied || waits) {
             pause(app, head, Pause::Stopped, None)?;
         }
-        app.cancel_turns(Some(head));
+    }
+    Ok(())
+}
+
+pub(crate) fn reply_stopped(app: &App, heads: &[NodeId]) -> Result<(), RpcError> {
+    for &head in heads {
+        let paused = app.store.stop_inbox(head).map_err(internal)?;
+        let inbox = app.store.chat_inbox(head).map_err(internal)?;
+        if paused && !inbox.waiting.is_empty() {
+            let _order = app.clear_changes();
+            announce(app, head)?;
+        }
     }
     Ok(())
 }

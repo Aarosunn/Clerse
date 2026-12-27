@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
+members = ["crates/clerse-protocol", "crates/clerse-daemon", "crates/clerse-genui", "crates/clerse-ui", "dev/clerse-tape", "crates/clerse-ui/theme", "dev/genui"]
 resolver = "3"
 # Vendored dependencies, not members (their own lints and tests stay out of the workspace checks).
 exclude = ["crates/vendor/blade-graphics", "crates/vendor/gpui", "crates/vendor/taffy"]
@@ -10,6 +10,7 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+clerse-genui = { path = "crates/clerse-genui" }
 clerse-protocol = { path = "crates/clerse-protocol" }
 clerse-tape = { path = "dev/clerse-tape" }
 clerse-theme = { path = "crates/clerse-ui/theme" }

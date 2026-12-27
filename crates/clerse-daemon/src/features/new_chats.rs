@@ -8,7 +8,14 @@ use clerse_protocol::{ItemState, Node, NodeId, PermissionMode, Project, ProjectI
 use serde_json::{Value, json};
 use std::path::Path;
 
-const TEXT: &str = "What its agent has to do. It is a message from you, not from the user.";
+fn text() -> Value {
+    json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": inbox::MOST_WORDS,
+        "description": "What its agent has to do. It is a message from you, not from the user.",
+    })
+}
 
 pub(crate) fn open_tool() -> Value {
     json!({
@@ -21,7 +28,7 @@ pub(crate) fn open_tool() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "text": {"type": "string", "minLength": 1, "description": TEXT},
+                "text": text(),
                 "folder": {
                     "type": "string",
                     "description": "The path of a folder that Clerse knows. Left out: this one.",
@@ -44,7 +51,7 @@ pub(crate) fn branch_tool() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "text": {"type": "string", "minLength": 1, "description": TEXT},
+                "text": text(),
             },
             "required": ["text"],
             "additionalProperties": false,

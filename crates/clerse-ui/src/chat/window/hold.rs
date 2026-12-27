@@ -55,6 +55,7 @@ pub(super) struct Hold {
     pub change: Change,
     pub pending: Win,
     pub nodes: Vec<Option<clerse_protocol::NodeId>>,
+    pub anchored: Vec<LineStart>,
     pub serial: u64,
     pub heights: HashMap<RowId, f32>,
     pub since: f64,
@@ -95,6 +96,7 @@ impl ThreadWindow {
                 change: c,
                 pending: new.clone(),
                 nodes: self.nodes.clone(),
+                anchored: self.anchored.clone(),
                 serial: self.hold_serial,
                 heights,
                 since: self.clock(),
@@ -206,6 +208,7 @@ impl ThreadWindow {
     pub(super) fn end_hold(&mut self) {
         if let Some(h) = self.hold.take() {
             self.swap_win(&h.pending);
+            self.anchored = h.anchored;
         }
     }
 

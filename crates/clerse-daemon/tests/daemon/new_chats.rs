@@ -87,6 +87,33 @@ async fn an_agent_opens_a_chat_in_a_folder_that_is_known() {
 }
 
 #[tokio::test]
+async fn what_an_agent_opens_counts_and_what_is_refused_leaves_no_chat() {
+    let long = text(&"x".repeat(20_001));
+    let tries = [("a", text("one")), ("b", long), ("c", text("two"))];
+    let mut lines = vec![init_line()];
+    lines.extend(
+        tries
+            .iter()
+            .map(|(id, with)| call_of("open_chat", id, with)),
+    );
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    let (project, root) = c.setup(&env.proj()).await;
+    setting(&mut c, "agent_messages_in_row", json!(1)).await;
+    calls(&mut c, root, "go", tries.len()).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let [(_, one), (_, long), (_, two)] = tries;
+    let why = mcp.call("open_chat", long).await.unwrap_err();
+    assert!(why.contains("20000 characters"), "{why}");
+    mcp.call("open_chat", one).await.unwrap();
+    let why = mcp.call("open_chat", two).await.unwrap_err();
+    assert!(why.contains("1 messages in a row"), "{why}");
+    let nodes = c.call("node.list", json!({"project_id": project})).await;
+    let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
+    assert_eq!(nodes.iter().filter(|n| n.is_chat()).count(), 2);
+}
+
+#[tokio::test]
 async fn a_branch_knows_what_was_said_before_and_never_takes_bypass() {
     let env = chat(&[init_line(), result_line("the plan")], HOLD).await;
     let mut c = env.client().await;

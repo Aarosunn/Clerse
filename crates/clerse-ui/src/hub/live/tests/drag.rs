@@ -92,7 +92,7 @@ fn only_a_started_drag_on_a_draggable_row_drops() {
         "one drop per drag"
     );
 
-    l.projects[3].state = ItemState::Archived;
+    l.projects.to_mut()[3].state = ItemState::Archived;
     click(&mut st, &l, Click::Nav(1));
     assert!(!home_of(&l, &st).table.draggable);
     click(&mut st, &l, Click::DragStart(0));

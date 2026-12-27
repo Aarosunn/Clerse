@@ -9,7 +9,6 @@ use clerse_protocol::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 
-const ERASED: &str = "question = ''";
 const NOT_ERASED: &str = "question <> ''";
 
 const DENY_NOTE_OWED: &str = "aside_id IN (
@@ -53,11 +52,16 @@ impl Store {
         node_id: Option<NodeId>,
         fork_node_id: Option<NodeId>,
         question: &str,
-        view_id: Option<ViewId>,
+        figure: Option<(ViewId, &[NewAttachment])>,
     ) -> DbResult<Aside> {
         let now = now_ms();
-        let content = NodeContent::default();
-        let db = self.db();
+        let (view_id, told) = figure.unzip();
+        let mut db = self.db();
+        let db = db.transaction()?;
+        let content = NodeContent {
+            attachments: attachments::insert_on(&db, project_id, told.unwrap_or_default())?,
+            ..Default::default()
+        };
         let account_id = match (account, fork_node_id.or(node_id)) {
             (Some(a), _) => a,
             (None, Some(n)) => account_of(&db, n)?,
@@ -77,8 +81,10 @@ impl Store {
                 view_id,
             ],
         )?;
+        let id = db.last_insert_rowid();
+        db.commit()?;
         Ok(Aside {
-            id: db.last_insert_rowid(),
+            id,
             project_id,
             node_id,
             question: question.into(),
@@ -221,12 +227,12 @@ impl Store {
     }
 
     fn overlay_aside(&self, mut a: Aside) -> Aside {
-        if a.question.is_empty() {
-            return a;
-        }
         if let Some(late) = self.late().asides.get(&a.id) {
             a.status = late.status;
-            a.content.clone_from(&late.content);
+            a.content = NodeContent {
+                attachments: a.content.attachments,
+                ..late.content.clone()
+            };
         }
         if let Some(text) = self.live_asides().get(&a.id) {
             a.content.text.clone_from(text);
@@ -329,18 +335,14 @@ pub(crate) fn without_words(content: &NodeContent) -> NodeContent {
 }
 
 pub(super) fn save_aside_on(db: &Connection, a: &Aside) -> DbResult<()> {
-    let save = |content: &NodeContent, only: &str| {
-        db.execute(
-            &format!(
-                "UPDATE asides SET status = ?2, content_json = ?3, updated_at = ?4
-                 WHERE id = ?1 AND {only}"
-            ),
-            params![a.id, enum_str(&a.status), to_json(content), now_ms()],
-        )
-    };
-    if save(&a.content, NOT_ERASED)? == 0 {
-        save(&without_words(&a.content), ERASED)?;
-    }
+    db.execute(
+        "UPDATE asides SET status = ?2, updated_at = ?4,
+             content_json = CASE WHEN content_json -> '$.attachments' IS NULL
+                 THEN json_remove(?3, '$.attachments')
+                 ELSE json_set(?3, '$.attachments', content_json -> '$.attachments') END
+         WHERE id = ?1",
+        params![a.id, enum_str(&a.status), to_json(&a.content), now_ms()],
+    )?;
     Ok(())
 }
 
