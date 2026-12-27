@@ -9,6 +9,7 @@ mod agy_chats;
 mod attachments;
 mod broken;
 mod btw;
+mod canvases;
 mod chats;
 mod clear;
 mod codex_chats;

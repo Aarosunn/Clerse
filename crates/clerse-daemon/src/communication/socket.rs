@@ -248,6 +248,7 @@ struct Sub {
     project: Option<ProjectId>,
     canvases_seen: HashMap<ProjectId, u64>,
     views_seen: crate::features::views::Seen,
+    looks: canvas_chats::Looks,
     stop: bool,
     started: Vec<Started>,
 }
@@ -1101,10 +1102,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             by,
             collection,
             state,
-        } => to_value(chat::update_chat(
-            app,
-            node_id,
-            chat::ChatPatch {
+        } => {
+            let patch = chat::ChatPatch {
                 title,
                 tab_named,
                 description,
@@ -1112,8 +1111,14 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 collection,
                 state,
                 off_canvas: None,
-            },
-        )?),
+            };
+            to_value(match state {
+                Some(clerse_protocol::ItemState::Active) => {
+                    canvas_chats::restore(app, node_id, patch)?
+                }
+                _ => chat::update_chat(app, node_id, patch)?,
+            })
+        }
         Call::ChatCanvas {
             node_id,
             off_canvas,
@@ -1125,7 +1130,12 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::CanvasShow {
             project_id,
             node_id,
-        } => to_value(canvas_chats::show(app, project_id, node_id)?),
+        } => to_value(canvas_chats::show(
+            app,
+            project_id,
+            node_id,
+            &mut sub.looks,
+        )?),
         Call::CanvasPin { node_id, pinned } => to_value(canvas_chats::pin(app, node_id, pinned)?),
         Call::ReplyUpdate {
             node_id,
@@ -1154,9 +1164,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             options,
         } => {
             project_exists(project_id)?;
-            to_value(chat::create_branch(
-                app, project_id, parent_id, message_id, options,
-            )?)
+            let make = || chat::create_branch(app, project_id, parent_id, message_id, options);
+            to_value(match (parent_id, message_id) {
+                (None, None) => canvas_chats::with_room(app, project_id, make)?,
+                _ => make()?,
+            })
         }
         Call::BranchDock { node_id, docked } => to_value(chat::dock_branch(app, node_id, docked)?),
         Call::TurnSend {
@@ -1458,6 +1470,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
                 ("global", "live_memory_mb") => Some(0..=execution::pool::MAX_MEMORY_MB),
                 ("global", "live_idle_secs") => Some(1..=86_400),
                 ("global", "max_agents") => Some(0..=MAX_AGENTS),
+                ("global", "max_canvas_chats") => Some(canvas_chats::MAX_CHATS),
                 ("global", "agent_messages_in_row") => Some(1..=inbox::MOST_IN_ROW),
                 _ => None,
             };
@@ -1478,6 +1491,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             store.set_setting(&scope, &key, &value).map_err(internal)?;
             if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
                 app.live.trim(app);
+            }
+            if key == "max_canvas_chats" {
+                app.inbox_changed.notify_waiters();
             }
             Ok(Value::Null)
         }
