@@ -38,6 +38,7 @@ mod keys_at;
 mod live_files;
 mod motion_off;
 mod new_canvas;
+mod new_parts;
 mod notes;
 mod outputs;
 mod panels;
