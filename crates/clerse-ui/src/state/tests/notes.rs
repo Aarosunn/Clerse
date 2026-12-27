@@ -723,6 +723,156 @@ fn a_name_or_file_refused_after_another_windows_change_is_told_and_works_when_do
     }
 }
 
+fn image(title: &str, data: &str) -> View {
+    let mut v = card(5, ViewKind::Image, title, "");
+    (v.item.text, v.item.data) = (None, Some(data.into()));
+    v
+}
+
+fn with_image() -> Model {
+    let mut m = model();
+    lists(&mut m, vec![image("old", "old")]);
+    m
+}
+
+fn fill(m: &mut Model, name: &str) -> Vec<Call> {
+    viewer::fill_card_with(m, 5, image(name, name).item).unwrap()
+}
+
+fn conflict(m: &mut Model, call: &Call) -> Vec<Call> {
+    m.on_response(call, Err(RpcError::new(ErrorCode::Conflict, "")))
+}
+
+fn names_and_data(calls: &[Call]) -> Vec<(&str, &str)> {
+    let mut of = vec![];
+    for c in calls {
+        let Call::ViewUpdate { item: Some(i), .. } = c else {
+            panic!("{c:?}")
+        };
+        of.push((i.title.as_str(), i.data.as_deref().unwrap_or_default()));
+    }
+    of
+}
+
+#[test]
+fn a_file_for_a_card_that_another_window_filled_goes_in_and_undo_brings_theirs_back() {
+    let mut m = with_image();
+    let calls = fill(&mut m, "ours");
+    assert_eq!(conflict(&mut m, &calls[0]), [LIST]);
+    let calls = lists(&mut m, vec![image("theirs", "theirs")]);
+    assert_eq!(names_and_data(&calls), [("ours", "ours")]);
+    done(&mut m, &calls);
+    assert_eq!(m.status, "");
+    let calls = m.undo();
+    assert_eq!(names_and_data(&calls), [("theirs", "theirs")]);
+    done(&mut m, &calls);
+    assert_eq!(names_and_data(&m.redo()), [("ours", "ours")]);
+}
+
+#[test]
+fn a_file_and_a_name_refused_together_both_go_again_in_their_order() {
+    let mut m = with_image();
+    let file = fill(&mut m, "file");
+    let name = viewer::place::rename(&mut m, 5, "name");
+    assert_eq!(conflict(&mut m, &file[0]), [LIST]);
+    assert_eq!(conflict(&mut m, &name[0]), [LIST]);
+    let theirs = || vec![image("theirs", "theirs")];
+    let calls = lists(&mut m, theirs());
+    assert_eq!(names_and_data(&calls), [("file", "file"), ("name", "file")]);
+    assert!(lists(&mut m, theirs()).is_empty(), "once");
+    done(&mut m, &calls);
+    for before in [("file", "file"), ("theirs", "theirs")] {
+        let calls = m.undo();
+        assert_eq!(names_and_data(&calls), [before]);
+        done(&mut m, &calls);
+    }
+}
+
+#[test]
+fn a_name_given_while_a_refused_one_is_read_again_stays_the_last() {
+    let mut m = with_image();
+    let first = viewer::place::rename(&mut m, 5, "first");
+    assert_eq!(conflict(&mut m, &first[0]), [LIST]);
+    let second = viewer::place::rename(&mut m, 5, "second");
+    let calls = lists(&mut m, vec![image("theirs", "theirs")]);
+    assert_eq!(
+        names_and_data(&calls),
+        [("first", "theirs"), ("second", "theirs")]
+    );
+    done(&mut m, &second);
+    done(&mut m, &calls);
+    assert_eq!(m.views[0].item.title, "second");
+    assert_eq!(names_and_data(&m.undo()), [("first", "theirs")]);
+}
+
+#[test]
+fn a_refused_name_goes_again_beside_a_text_that_is_not_saved_yet() {
+    let mut m = with_note();
+    m.wrote(5, "A and");
+    let theirs = card(5, ViewKind::Note, "their name", "A");
+    m.apply(Event::ViewUpdated {
+        view: theirs.clone(),
+    });
+    let calls = viewer::place::rename(&mut m, 5, "Ideas");
+    assert_eq!(conflict(&mut m, &calls[0]), [LIST]);
+    let calls = lists(&mut m, vec![theirs]);
+    assert_eq!(stored(&calls), pair("Ideas", "A and"));
+    m.wrote(5, "A and more");
+    done(&mut m, &calls);
+    assert_eq!(shown(&m), "A and more");
+    assert_eq!(m.other_texts_unsaved().count(), 0, "no other window wrote");
+    assert_eq!(m.status, "");
+}
+
+#[test]
+fn a_refused_name_that_goes_again_is_undone_only_after_that() {
+    let mut m = with_image();
+    let calls = viewer::place::rename(&mut m, 5, "ours");
+    assert_eq!(conflict(&mut m, &calls[0]), [LIST]);
+    assert!(m.undo().is_empty());
+    assert_eq!(m.status, "still loading");
+    let calls = lists(&mut m, vec![image("theirs", "theirs")]);
+    done(&mut m, &calls);
+    assert_eq!(names_and_data(&m.undo()), [("theirs", "theirs")]);
+}
+
+#[test]
+fn a_name_undone_before_it_was_refused_does_not_go_again() {
+    let mut m = with_image();
+    let name = viewer::place::rename(&mut m, 5, "ours");
+    let undo = m.undo();
+    m.status.clear();
+    assert_eq!(conflict(&mut m, &name[0]), [LIST]);
+    assert_eq!(m.status, "");
+    assert_eq!(conflict(&mut m, &undo[0]), [LIST]);
+    assert!(lists(&mut m, vec![image("theirs", "theirs")]).is_empty());
+    assert_eq!(m.views[0].item.title, "theirs");
+}
+
+#[test]
+fn a_refused_name_is_told_when_its_card_is_not_in_the_next_list() {
+    let mut m = with_image();
+    let calls = viewer::place::rename(&mut m, 5, "ours");
+    assert_eq!(conflict(&mut m, &calls[0]), [LIST]);
+    assert_eq!(m.status, "");
+    assert!(lists(&mut m, vec![]).is_empty());
+    assert!(m.status.starts_with("not saved: "), "{}", m.status);
+    assert!(m.undo().is_empty());
+    assert_eq!(m.status, "nothing to undo");
+}
+
+#[test]
+fn a_refused_name_goes_again_when_the_connection_broke_before_the_list_came() {
+    let mut m = with_image();
+    let calls = viewer::place::rename(&mut m, 5, "ours");
+    assert_eq!(conflict(&mut m, &calls[0]), [LIST]);
+    m.on_lost(2, &LIST);
+    m.on_disconnected("it ended");
+    connect_again(&mut m);
+    let calls = lists(&mut m, vec![image("theirs", "theirs")]);
+    assert_eq!(names_and_data(&calls), [("ours", "theirs")]);
+}
+
 #[test]
 fn an_undo_refused_after_another_windows_change_does_not_ask_to_do_it_again() {
     let mut m = model();
