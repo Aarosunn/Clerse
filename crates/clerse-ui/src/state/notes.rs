@@ -222,23 +222,37 @@ impl Model {
         if other.trim().is_empty() {
             return;
         }
+        let item = ViewItem {
+            title: crate::viewer::note_name(&other),
+            text: Some(other),
+            ..v.item.clone()
+        };
+        self.note_beside(v.project_id, v.into(), Some(v), item);
+        self.notice(TWO_WINDOWS.into());
+    }
+
+    pub(super) fn note_beside(
+        &mut self,
+        project: ProjectId,
+        card: Made,
+        still_there: Option<&View>,
+        item: ViewItem,
+    ) {
         let made = |id: NodeId| Some(self.made(id)?.1);
-        let chat = v.node_id.and_then(|node| self.root_of(node));
-        let section = crate::derive::kept_in(self.layout.as_ref(), v.id);
-        let stands = [v.node_id, v.linked_id, chat, section, self.selected];
+        let node = still_there.and_then(|v| v.node_id);
+        let linked = still_there.and_then(|v| v.linked_id);
+        let chat = node.and_then(|node| self.root_of(node));
+        let section = crate::derive::kept_in(self.layout.as_ref(), card.id);
+        let stands = [node, linked, chat, section, self.selected];
         let text = OtherText {
-            note: v.into(),
+            note: card,
             stands: (stands.into_iter().flatten().filter_map(made)).collect(),
-            linked: v.linked_id.and_then(made),
-            item: ViewItem {
-                title: crate::viewer::note_name(&other),
-                text: Some(other),
-                ..v.item.clone()
-            },
+            linked: linked.and_then(made),
+            item,
             asked: None,
         };
         self.other_texts.push(Promised {
-            project: v.project_id,
+            project,
             text,
             making: Making::NotYet,
         });
@@ -247,7 +261,6 @@ impl Model {
         if self.views_read() {
             self.older_than_other_text(i);
         }
-        self.notice(TWO_WINDOWS.into());
     }
 
     fn ask_for_other_text(&mut self, i: usize) -> bool {
