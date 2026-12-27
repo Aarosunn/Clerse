@@ -199,8 +199,15 @@ impl Workbench {
             }
         }
         let held = l.ui.section_hold.is_some() || !l.ui.peeked.is_empty();
+        if l.model.layout.is_some() && !held {
+            l.ui.keep_laid(&l.model, &d);
+            let changed = l.ui.changed_since_laid(&d.sections);
+            let calls = l.model.restore_sections(changed);
+            l.send_all(calls);
+        }
         if l.canvas_shown && !held {
             let changed: Vec<SectionLayout> = (d.sections.iter())
+                .filter(|s| !l.ui.laid.contains_key(&s.layout.root))
                 .filter(|s| {
                     let was = l.sections.iter().find(|w| w.layout.root == s.layout.root);
                     was.is_some_and(|w| w.open != s.open && w.layout != s.layout)
@@ -215,7 +222,6 @@ impl Workbench {
             if !calls.is_empty() {
                 l.send_all(calls);
             }
-            l.ui.keep_laid(&l.model, &d);
         }
         l.canvas_shown = l.model.layout.is_some();
         let tiles_changed = (d.sections.iter()).any(|s| {

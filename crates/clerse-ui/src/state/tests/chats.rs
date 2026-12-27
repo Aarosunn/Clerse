@@ -438,8 +438,11 @@ fn a_first_save_that_was_refused_goes_again_unless_the_other_window_has_that_sec
     let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
     let (ours, theirs) = (placed(1, 50.), placed(1, 70.));
     for (stored, again) in [
-        (canvas(&[], 5.), Some(canvas(&[ours.clone()], 5.))),
-        (canvas(&[theirs.clone()], 5.), None),
+        (
+            canvas(&[], 5.),
+            Some(canvas(std::slice::from_ref(&ours), 5.)),
+        ),
+        (canvas(std::slice::from_ref(&theirs), 5.), None),
     ] {
         let mut m = model();
         m.on_response(&get, Ok(json!(canvas(&[], 0.))));

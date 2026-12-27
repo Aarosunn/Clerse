@@ -92,3 +92,70 @@ fn windows_nobody_dragged_stand_where_they_were_when_the_app_opens_again(cx: &mu
         assert_eq!(places(&wb, cx), left, "the card came first: {card_first}");
     }
 }
+
+fn frames(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<(i64, Rect)> {
+    wb.read_with(cx, |t, _| {
+        let all = &t.live_ref().unwrap().sections;
+        all.iter().map(|s| (s.layout.root, s.frame())).collect()
+    })
+}
+
+#[gpui::test]
+fn the_first_card_after_a_start_does_not_widen_the_section(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let nodes = [
+        node(1, None, Role::User),
+        node(2, Some(1), Role::Assistant),
+        heads_branch(node(3, Some(2), Role::User)),
+    ];
+    let (wb, cx) = opened(&nodes, &[], &CanvasLayout::default(), cx);
+    let before = frames(&wb, cx);
+    assert_eq!(
+        sections_saved(&sent(&wb, cx)).len(),
+        0,
+        "a start saves nothing"
+    );
+    happens(&wb, cx, Event::ViewUpdated { view: card() });
+    assert_eq!(places(&wb, cx).len(), 3);
+    assert_eq!(frames(&wb, cx), before);
+    assert_eq!(sections_saved(&sent(&wb, cx)).len(), 1);
+    draw(cx);
+    assert_eq!(sections_saved(&sent(&wb, cx)).len(), 0, "saved once");
+}
+
+#[gpui::test]
+fn chats_nobody_dragged_keep_clear_of_one_that_was_closed_and_opened(cx: &mut TestAppContext) {
+    cx.update(crate::app::bind_keys);
+    let nodes: Vec<Node> = [1, 11, 21]
+        .into_iter()
+        .flat_map(|root| {
+            [
+                node(root, None, Role::User),
+                node(root + 1, Some(root), Role::Assistant),
+            ]
+        })
+        .collect();
+    let closed = |closed| {
+        let mut node = nodes[0].clone();
+        node.content.off_canvas = closed;
+        Event::NodeUpdated { node }
+    };
+    for branch_first in [true, false] {
+        let (wb, cx) = opened(&nodes, &[], &CanvasLayout::default(), cx);
+        for branch_now in [branch_first, !branch_first] {
+            match branch_now {
+                true => branch_comes(&wb, cx, 13, 12),
+                false => happens(&wb, cx, closed(true)),
+            }
+        }
+        happens(&wb, cx, closed(false));
+        let all = frames(&wb, cx);
+        assert_eq!(all.iter().map(|(r, _)| *r).collect::<Vec<_>>(), [1, 11, 21]);
+        for (i, (a, ra)) in all.iter().enumerate() {
+            for (b, rb) in &all[..i] {
+                let clear = !crate::canvas::paint::intersects(*ra, *rb);
+                assert!(clear, "{a} at {ra:?}, {b} at {rb:?}, {branch_first}");
+            }
+        }
+    }
+}

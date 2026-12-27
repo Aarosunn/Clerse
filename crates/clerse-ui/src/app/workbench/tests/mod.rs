@@ -265,6 +265,12 @@ fn sent(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
     calls
 }
 
+fn goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = sent(wb, cx);
+    calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
+    calls
+}
+
 fn camera_saved(wb: &Entity<Workbench>, cx: &mut VisualTestContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(1));
