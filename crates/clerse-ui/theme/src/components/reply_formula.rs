@@ -1,7 +1,8 @@
 use super::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Global, IntoElement, ParentElement, Pixels, Point,
-    RenderImage, RenderOnce, SharedString, Styled, Task, Window, canvas, div, px,
+    AnyElement, App, Bounds, Context, ElementId, Global, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Point, RenderImage, RenderOnce, SharedString, Styled, Task, Window,
+    canvas, div, px,
 };
 use image::{Frame, RgbaImage};
 use ratex_font::{FontId, get_char_metrics};
@@ -12,6 +13,7 @@ use ratex_types::display_item::{DisplayItem, DisplayList};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg::{Options, Tree};
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 /// KaTeX sets its letters this much larger than the text, as they are smaller at the same size.
@@ -19,7 +21,26 @@ const LETTERS: f32 = 1.21;
 const EDGE: f32 = 0.2;
 const LONGEST_SOURCE: usize = 4_000;
 const LARGEST_PICTURE: f32 = 8. * 1024. * 1024.;
+/// Every desktop graphics card takes a texture this wide, not every one a wider one.
+const LONGEST_SIDE: f32 = 8192.;
+/// Letters drawn at fewer pixels than this and enlarged are hard to read.
+const SMALLEST_EM: f32 = 16.;
 const KEPT_BYTES: usize = 24 * 1024 * 1024;
+
+fn caught<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(work)).ok().flatten()
+}
+
+fn size_in_ems(list: &DisplayList) -> (f32, f32) {
+    let around = |side: f64| side as f32 + 2. * EDGE;
+    (around(list.width), around(list.total_height()))
+}
+
+fn largest_em(list: &DisplayList) -> f32 {
+    let (width, height) = size_in_ems(list);
+    let by_side = LONGEST_SIDE / width.max(height);
+    (LARGEST_PICTURE / 4. / width / height).sqrt().min(by_side)
+}
 
 fn lay_out(source: &str, color: u32) -> Option<DisplayList> {
     if source.len() > LONGEST_SOURCE {
@@ -37,7 +58,8 @@ fn lay_out(source: &str, color: u32) -> Option<DisplayList> {
     validate_layout(&laid).ok()?;
     let list = to_display_list(&laid);
     let has_size = list.width > 0. && list.total_height() > 0.;
-    (has_size && list.items.iter().all(has_letter)).then_some(list)
+    let is_sharp = largest_em(&list) >= SMALLEST_EM;
+    (has_size && is_sharp && list.items.iter().all(has_letter)).then_some(list)
 }
 
 fn has_letter(item: &DisplayItem) -> bool {
@@ -103,7 +125,7 @@ impl Shown {
         match &self.laid {
             Some((s, c, list)) if s == source && *c == color => list.clone(),
             _ => {
-                let list = lay_out(source, color).map(Arc::new);
+                let list = caught(|| lay_out(source, color)).map(Arc::new);
                 *self = Shown {
                     laid: Some((source.clone(), color, list.clone())),
                     ..Shown::default()
@@ -127,7 +149,7 @@ impl Shown {
             return;
         }
         let (list, em) = (list.clone(), look.em);
-        let made = (cx.background_executor()).spawn(async move { picture(&list, em) });
+        let made = (cx.background_executor()).spawn(async move { caught(|| picture(&list, em)) });
         let wanted = look.clone();
         let task = cx.spawn(async move |this, cx| {
             let made = made.await;
@@ -160,7 +182,12 @@ fn picture(list: &DisplayList, em: f32) -> Option<RenderImage> {
         ..SvgOptions::default()
     };
     let svg = render_to_svg_with_color_syntax(list, &options, SvgColorSyntax::Rgb);
-    let tree = Tree::from_str(&svg, &Options::default()).ok()?;
+    // The library writes its sizes in points: this many to the inch makes one a pixel.
+    let points = Options {
+        dpi: 72.,
+        ..Options::default()
+    };
+    let tree = Tree::from_str(&svg, &points).ok()?;
     let (width, height) = tree.size().to_int_size().dimensions();
     let mut drawn = Pixmap::new(width, height)?;
     resvg::render(&tree, Transform::identity(), &mut drawn.as_mut());
@@ -198,14 +225,12 @@ impl RenderOnce for ReplyFormula {
             return self.or_code;
         };
         let em = self.size * LETTERS;
-        let (width, height) = (list.width as f32, list.total_height() as f32);
-        let around = (width + 2. * EDGE, height + 2. * EDGE);
+        let (width, height) = size_in_ems(&list);
         let on_screen = f32::from(u(em).to_pixels(window.rem_size())) * window.scale_factor();
-        let most = (LARGEST_PICTURE / 4. / around.0 / around.1).sqrt();
         let look = Look {
             source: self.source,
             color: self.color,
-            em: on_screen.min(most),
+            em: on_screen.min(largest_em(&list)),
         };
         let is_zooming = window.glyph_zoom() != 1.;
         let picture = shown.update(cx, |shown, cx| {
@@ -222,13 +247,17 @@ impl RenderOnce for ReplyFormula {
                 }
             },
         )
-        .flex_none()
-        .w(u(around.0 * em))
-        .h(u(around.1 * em));
+        .size_full();
+        let formula = div()
+            .debug_selector(|| "formula".into())
+            .flex_none()
+            .w(u(width * em))
+            .h(u(height * em))
+            .child(drawing);
         let line = div().flex_none().min_w_full().flex().justify_center();
         let frame = div().w_full().min_w_0();
         let id = SharedString::from(format!("formula{}", self.id));
-        sideways(id, frame, line.child(drawing)).into_any_element()
+        sideways(id, frame, line.child(formula)).into_any_element()
     }
 }
 

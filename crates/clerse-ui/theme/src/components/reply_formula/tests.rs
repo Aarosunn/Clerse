@@ -67,6 +67,27 @@ fn a_formula_too_large_to_be_drawn_sharply_is_not_laid_out() {
 }
 
 #[test]
+fn a_graphics_card_takes_the_picture_of_any_formula() {
+    for source in [
+        format!("$${}$$", "a+".repeat(250)),
+        format!(
+            "$$\\begin{{matrix}}{}\\end{{matrix}}$$",
+            "a\\\\".repeat(300)
+        ),
+        "$$\\rule{70em}{70em}$$".to_owned(),
+    ] {
+        let list = lay_out(&source, WHITE).expect("it fits");
+        let em = largest_em(&list);
+        assert!(em >= SMALLEST_EM, "{em}");
+        let sides = picture(&list, em).unwrap().size(0);
+        let (width, height) = (i32::from(sides.width), i32::from(sides.height));
+        assert!(width.max(height) <= LONGEST_SIDE as i32, "{sides:?}");
+        let bytes = (width * height * 4) as f32;
+        assert!(bytes <= LARGEST_PICTURE * 1.01, "{sides:?}");
+    }
+}
+
+#[test]
 fn a_picture_is_as_large_as_its_place() {
     for em in [7.3, 20., 61.7] {
         let sides = drawn("$$\\rule{3em}{2em}$$", WHITE, em).size(0);
@@ -91,6 +112,13 @@ fn a_formula_has_the_color_of_the_text_and_the_ones_it_names() {
         20.,
     );
     assert_eq!(colors(&two), [[0, 0xFF, 0], red]);
+}
+
+#[test]
+fn a_panic_of_the_library_is_no_formula() {
+    assert_eq!(caught(|| Some(1)), Some(1));
+    assert_eq!(caught(|| None::<i32>), None);
+    assert_eq!(caught(|| -> Option<i32> { panic!("in the library") }), None);
 }
 
 #[test]
