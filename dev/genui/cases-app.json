@@ -1,0 +1,12 @@
+{
+  "0-undo-commit": "How do I undo my last git commit but keep the changes?",
+  "0-question-mark": "What does the ? operator do in Rust?",
+  "0-names": "Give me three names for a notes app.",
+  "0-map": "Should I use a HashMap or a BTreeMap when I only look keys up?",
+  "0-fix": "This panics on an empty list, fix it: fn mean(v: &[f64]) -> f64 { v.iter().sum::<f64>() / v.len() as f64 }",
+  "2-numbers": "My Rust build takes 74 s: codegen 31, type checking 17, linking 14, build scripts 8, proc macros 4. Last month it was 96 s. Where should I look first?",
+  "4-system": "Explain how this app works: a GPUI desktop client talks to a Rust daemon over a unix socket, the daemon keeps the conversation tree in SQLite and starts the claude CLI, whose streamed JSON it parses and sends back to the client as events.",
+  "6a-bst": "Show me how inserting 5 into a binary search tree with 8, 3, 10, 1, 6, 14 works.",
+  "6e-growth": "Compare how n, n log n and n^2 grow.",
+  "7b-lowpass": "Show me an RC low-pass filter and how its output falls with frequency."
+}

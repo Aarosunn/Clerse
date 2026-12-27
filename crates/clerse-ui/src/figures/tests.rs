@@ -33,6 +33,15 @@ fn chat(text: &str, streaming: bool) -> Win {
     win
 }
 
+fn card(text: &str, _: bool) -> Win {
+    let source = source_of(text).to_string();
+    Win {
+        kind: crate::canvas::scene::WinKind::Figure,
+        body: Body::Figure { source },
+        ..chat("", false)
+    }
+}
+
 fn open(win: Win, cx: &mut TestAppContext) -> (Entity<ThreadWindow>, &mut VisualTestContext) {
     let (chat, cx) = cx
         .add_window_view(|_, _| ThreadWindow::new(win, Default::default(), Rc::new(|_, _, _| {})));
@@ -145,15 +154,18 @@ fn only_what_moves_is_drawn_while_a_figure_is_finished(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn what_cannot_be_drawn_or_is_switched_off_shows_as_code(cx: &mut TestAppContext) {
-    for text in [BROKEN, TREE] {
-        let (off, cx) = open(chat(text, false), cx);
+    for (text, made) in [BROKEN, TREE]
+        .into_iter()
+        .flat_map(|t| [(t, chat as fn(&str, bool) -> Win), (t, card)])
+    {
+        let (off, cx) = open(made(text, false), cx);
         off.update(cx, |t, cx| {
             t.draws_figures = false;
             cx.notify();
         });
         cx.run_until_parked();
         let code = cx.scene();
-        let (_, cx) = open(chat(text, false), cx);
+        let (_, cx) = open(made(text, false), cx);
         assert_eq!(cx.scene() == code, text == BROKEN);
     }
 }
@@ -171,6 +183,19 @@ fn a_figure_keeps_to_the_width_it_has(cx: &mut TestAppContext) {
         });
         assert!(figure <= column && figure > 200., "{figure} in {column}");
     }
+}
+
+#[gpui::test]
+fn the_text_of_a_figure_on_a_card_breaks_its_lines_at_the_edge(cx: &mut TestAppContext) {
+    let (off, cx) = open(card(TREE, false), cx);
+    off.update(cx, |t, _| t.draws_figures = false);
+    let mut height = |w: f32| {
+        cx.simulate_resize(size(px(w), px(900.)));
+        cx.run_until_parked();
+        cx.debug_bounds("figure-text").unwrap().size.height
+    };
+    let (wide, narrow) = (height(2400.), height(420.));
+    assert!(narrow > wide * 2., "{narrow:?} against {wide:?}");
 }
 
 #[gpui::test]

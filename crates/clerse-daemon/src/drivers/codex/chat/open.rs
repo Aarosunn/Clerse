@@ -103,6 +103,7 @@ impl CodexSession {
             wait_for_turn_id: Vec::new(),
             sent: 0,
             begun: false,
+            told_figures: None,
             stop_wanted: false,
             stopping: false,
             deaf: false,

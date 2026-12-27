@@ -947,6 +947,7 @@ async fn a_turn_that_starts_after_its_chat_closed_is_interrupted() {
         input: Vec::new(),
         model: None,
         effort: None,
+        context: None,
     };
     let started = codex.connection.start_turn(&message).await;
     assert!(

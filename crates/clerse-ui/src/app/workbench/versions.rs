@@ -297,7 +297,12 @@ impl Workbench {
             Pull::Reply { .. } | Pull::Figure { .. } | Pull::Stays(_) => {}
         }
         mini.pictures = Some(self.pictures.clone());
+        mini.draws_figures = self.draws_figures();
         Some(mini)
+    }
+
+    pub(super) fn draws_figures(&self) -> bool {
+        (self.live_ref()).is_none_or(|l| l.model.figures.unwrap_or(true))
     }
 
     fn shown_there(&self, p: &Pulled, head: clerse_protocol::NodeId, items: &[Item]) -> Vec<Item> {

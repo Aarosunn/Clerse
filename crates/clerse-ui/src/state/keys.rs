@@ -35,6 +35,7 @@ macro_rules! view_beside_menu {
             allow_rules: (&$model.allow_rules).into(),
             folders: (&$model.folders).into(),
             questions_wait: $model.questions_wait,
+            figures: $model.figures,
             on_timeout: $model.on_timeout.as_deref().map(Cow::Borrowed),
             accounts: (&$model.accounts).into(),
             usage: (&$model.usage).into(),
