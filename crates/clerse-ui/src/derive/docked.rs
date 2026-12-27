@@ -14,6 +14,7 @@ pub struct Dock {
 pub(crate) struct Stretch {
     pub head: NodeId,
     pub nodes: Vec<usize>,
+    pub cleared: Vec<usize>,
     pub instead_of: Option<NodeId>,
 }
 
@@ -113,7 +114,7 @@ pub(crate) fn line(
     threads: &[Thread],
     picks: &HashMap<NodeId, NodeId>,
     head: NodeId,
-    seen: impl Fn(&Thread) -> Vec<usize>,
+    seen_and_cleared: impl Fn(&Thread) -> (Vec<usize>, Vec<usize>),
 ) -> Vec<Stretch> {
     let mut out = vec![];
     let mut at = Some((head, None));
@@ -121,7 +122,7 @@ pub(crate) fn line(
         let Some(t) = threads.iter().find(|t| t.head == head) else {
             break;
         };
-        let mut nodes = seen(t);
+        let (mut nodes, cleared) = seen_and_cleared(t);
         let next = (docks.iter())
             .filter(|d| d.owner == head && picks.get(&d.on) == Some(&d.head))
             .filter(|d| {
@@ -137,6 +138,7 @@ pub(crate) fn line(
         out.push(Stretch {
             head,
             nodes,
+            cleared,
             instead_of,
         });
     }

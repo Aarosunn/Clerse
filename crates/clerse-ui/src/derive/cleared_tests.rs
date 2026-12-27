@@ -139,6 +139,25 @@ fn what_runs_or_waits_stays_in_sight_after_a_clear_and_what_ended_does_not() {
 }
 
 #[test]
+fn a_message_after_the_clear_keeps_its_own_that_ended() {
+    let mut m = holding(vec![
+        cleared(said(1, None, 0)),
+        said(2, Some(1), 0),
+        said(3, Some(2), 1),
+        said(4, Some(3), 1),
+    ]);
+    for (id, reply) in [(10, 2), (11, 4)] {
+        runs_agent(&mut m, agent(id, reply, None, AgentStatus::Done));
+        runs_shell(&mut m, id, reply, ShellStatus::Done);
+    }
+    let d = run(&m, &UiState::default());
+    assert_eq!(
+        (listed(&d, AGENTS, 1), listed(&d, SHELLS, 1)),
+        (vec![11], vec![11])
+    );
+}
+
+#[test]
 fn an_open_window_keeps_what_ends_in_it_after_a_clear() {
     let mut m = holding(vec![cleared(said(1, None, 0)), said(2, Some(1), 0)]);
     let mut ui = UiState::default();
