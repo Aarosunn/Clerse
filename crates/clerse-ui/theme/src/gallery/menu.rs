@@ -44,6 +44,7 @@ fn context_sample() -> ContextData {
         window: "1M".into(),
         age: "2 min ago".into(),
         verdict: "11% used".into(),
+        limit: Some(0.967),
         warn: false,
         old: false,
         bar: vec![
@@ -114,7 +115,10 @@ pub(super) fn menu_page() -> impl IntoElement {
         )
         .child(meter(0.06, None, "11.8k"))
         .child(meter(0.5, Some(0.2), "100k"))
-        .child(meter(0.8, None, "160k"))
+        .child(ContextMeter {
+            limit: Some(0.92),
+            ..meter(0.8, None, "160k")
+        })
         .child(
             row()
                 .gap(u(14.))

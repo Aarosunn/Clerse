@@ -689,25 +689,28 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
             d.title_key.insert(id, TitleKey::Card(v.id));
         }
         let linked = v.linked_id.and_then(|n| d.win_of_node.get(&n).copied());
+        let made_by = viewer::tool_of(model, &v.item);
         if let Some(lw) = linked {
-            let from_item = v
-                .node_id
-                .and_then(|n| first_item(&d, lw, shown_as(n)))
-                .or_else(|| last_item(&d, lw));
-            if let Some(from_item) = from_item {
+            let from = made_by
+                .and_then(|(n, tool)| row_of_call(&d, lw, n.id, tool))
+                .or_else(|| Some((words_item(&d, lw, made_by?.0.id)?, None)))
+                .or_else(|| Some((first_item(&d, lw, shown_as(v.node_id?))?, None)))
+                .or_else(|| Some((last_item(&d, lw)?, None)));
+            if let Some((from_item, from_call)) = from {
                 d.scene.links.push(Link {
                     kind: LinkKind::ViewLinked,
                     from_win: lw,
                     from_item,
                     from_attachment: None,
+                    from_call,
                     to_win: id,
                 });
             }
         }
-        if let Some((n, tool)) = viewer::tool_of(model, &v.item)
+        if let Some((n, tool)) = made_by
             && let Some(chat) = (d.win_of_node.get(&n.id).copied())
                 .or_else(|| Some(side_win(SideKind::Agents, n.content.agent_id?)))
-            && let Some(from_item) = icons_item(&d, chat, n.id)
+            && let Some(from_item) = reply_item(&d, chat, n.id)
         {
             let slot = |tool: usize| {
                 n.content.tools[..tool]
@@ -722,7 +725,6 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 for i in n.content.diff_of(tool) {
                     if let Some(a) = attachments.get_mut(slot(i)) {
                         a.opens = Some(id);
-                        a.active = true;
                     }
                 }
                 let slot = slot(tool);
@@ -732,6 +734,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                         from_win: chat,
                         from_item,
                         from_attachment: Some(slot),
+                        from_call: None,
                         to_win: id,
                     });
                 }
@@ -767,6 +770,7 @@ fn derive_scene(model: &Model, ui: &UiState, now_ms: i64, scope: &Scope) -> Deri
                 from_win,
                 from_item,
                 from_attachment: None,
+                from_call: None,
                 to_win: t.head as WinId,
             });
         }
@@ -906,15 +910,40 @@ fn first_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
         .min()
 }
 
-fn icons_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
-    let w = d.scene.windows.iter().find(|w| w.id == win)?;
-    let Body::Thread { items, .. } = &w.body else {
-        return None;
-    };
-    (items.iter().enumerate())
-        .filter(|(_, it)| matches!(it, Item::Assistant { .. }))
+fn items_of_node(d: &Derived, win: WinId, node: NodeId) -> impl Iterator<Item = (usize, &Item)> {
+    let w = d.scene.windows.iter().find(|w| w.id == win);
+    let items = w.map_or(&[][..], |w| match &w.body {
+        Body::Thread { items, .. } => items,
+        _ => &[],
+    });
+    (items.iter().enumerate()).filter(move |&(i, _)| d.node_of_item.get(&(win, i)) == Some(&node))
+}
+
+fn row_of_call(
+    d: &Derived,
+    win: WinId,
+    node: NodeId,
+    tool: usize,
+) -> Option<(usize, Option<usize>)> {
+    items_of_node(d, win, node).find_map(|(i, it)| match it {
+        Item::Tool(r) if r.index == tool => Some((i, None)),
+        Item::ToolGroup(g) if g.rows.iter().any(|r| r.index == tool) => {
+            Some((i, g.open.then_some(tool)))
+        }
+        _ => None,
+    })
+}
+
+fn words_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
+    items_of_node(d, win, node)
+        .find(|(_, it)| matches!(it, Item::Assistant { blocks, .. } if !blocks.is_empty()))
         .map(|(i, _)| i)
-        .find(|&i| d.node_of_item.get(&(win, i)) == Some(&node))
+}
+
+fn reply_item(d: &Derived, win: WinId, node: NodeId) -> Option<usize> {
+    items_of_node(d, win, node)
+        .find(|(_, it)| matches!(it, Item::Assistant { .. }))
+        .map(|(i, _)| i)
 }
 
 fn last_item(d: &Derived, win: WinId) -> Option<usize> {

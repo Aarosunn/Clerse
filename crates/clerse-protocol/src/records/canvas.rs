@@ -51,6 +51,8 @@ pub struct ViewItem {
     pub media_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +66,7 @@ pub enum ViewKind {
     Progress,
     /// A checklist the user keeps: `text` holds `- [ ] step` / `- [x] step` lines.
     List,
+    Figure,
     #[serde(other)]
     Unknown,
 }

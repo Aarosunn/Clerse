@@ -72,7 +72,6 @@ impl ThreadWindow {
                 metas: &self.reply_meta,
                 times: &self.turn_times,
                 anchored: &self.anchored,
-                closed: &self.closed,
             },
         );
         self.rows = rows;
@@ -80,6 +79,7 @@ impl ThreadWindow {
             return;
         }
         self.hover.retain(self.rows.ids());
+        self.figures.borrow_mut().retain(self.rows.ids());
         if self.rows.ids().is_empty()
             && let Some(s) = &mut self.settled
         {

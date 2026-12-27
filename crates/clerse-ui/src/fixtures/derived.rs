@@ -68,6 +68,7 @@ pub(super) fn note(id: ViewId, node_id: NodeId, title: &str, text: &str) -> View
             text: Some(text.into()),
             media_type: None,
             data: None,
+            versions: vec![],
         },
         place: None,
         calls: vec![],

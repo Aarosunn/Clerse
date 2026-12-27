@@ -260,6 +260,7 @@ struct Ctx<'a> {
     growing: bool,
     measures: &'static Measures,
     note: Option<&'a NoteParts>,
+    figures: Option<&'a DrawFigure>,
 }
 
 impl Ctx<'static> {
@@ -271,6 +272,7 @@ impl Ctx<'static> {
             growing,
             measures,
             note: _,
+            figures: _,
         } = self;
         (size, color, line, growing, measures)
     }
@@ -306,6 +308,7 @@ pub struct Markdown {
     seen: Option<BlockSeen>,
     trail: Option<Trail>,
     kept: Option<Kept>,
+    figures: Option<DrawFigure>,
 }
 
 #[derive(Clone, Copy)]
@@ -319,11 +322,13 @@ struct BlockShows {
     i: usize,
     cx: Ctx<'static>,
     path: SharedString,
+    figures: Option<DrawFigure>,
 }
 
 impl PartialEq for BlockShows {
     fn eq(&self, other: &Self) -> bool {
         (self.i, self.cx.look(), &self.path) == (other.i, other.cx.look(), &other.path)
+            && same_figures(self.figures.as_ref(), other.figures.as_ref())
             && same_block(&self.blocks[self.i], &other.blocks[self.i])
     }
 }
@@ -342,6 +347,7 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
             growing: false,
             measures: &REPLY,
             note: None,
+            figures: None,
         },
         note: None,
         fade: None,
@@ -350,6 +356,7 @@ pub fn markdown_shared(blocks: Blocks, size: f32) -> Markdown {
         seen: None,
         trail: None,
         kept: None,
+        figures: None,
     }
 }
 
@@ -382,6 +389,10 @@ impl Markdown {
         self.kept = Some(Kept { within, growing });
         self
     }
+    pub fn figures(mut self, draw: Option<DrawFigure>) -> Self {
+        self.figures = draw;
+        self
+    }
     pub fn trail(mut self, t: Option<Trail>) -> Self {
         self.trail = t;
         self
@@ -403,6 +414,7 @@ impl RenderOnce for Markdown {
                 i,
                 cx: self.cx,
                 path: base.clone(),
+                figures: self.figures.clone(),
             };
             let within = self.kept.map_or(0., |kept| kept.within);
             let within = u(within).to_pixels(rem);
@@ -420,6 +432,7 @@ impl RenderOnce for Markdown {
         let cx = Ctx {
             growing: self.fade.is_some() || self.kept.is_some_and(|kept| kept.growing),
             note: self.note.as_ref(),
+            figures: self.figures.as_ref(),
             ..self.cx
         };
         if let Some(note) = &self.note {
@@ -456,7 +469,11 @@ type Place<'a> = &'a dyn Fn(usize, bool, &mut dyn FnMut() -> AnyElement) -> AnyE
 fn kept_block(shows: &BlockShows, _: &mut Window, _: &mut App) -> AnyElement {
     let path = format!("{}.{}", shows.path, shows.i);
     let b = &shows.blocks[shows.i];
-    block(b, shows.cx, None, shows.i == 0, &path, None)
+    let cx = Ctx {
+        figures: shows.figures.as_ref(),
+        ..shows.cx
+    };
+    block(b, cx, None, shows.i == 0, &path, None)
 }
 
 fn spanned(
@@ -622,7 +639,19 @@ fn block_of(b: &Block, cx: Ctx, fade: Option<Fade>, first: bool, path: &str) -> 
             start,
             items,
         } => list(*ordered, *start, items, cx, fade, path).into_any_element(),
-        Block::CodeBlock { lang, text } => code_block(lang.as_deref(), text, cx, path),
+        Block::CodeBlock { lang, text } => {
+            let code = code_block(lang.as_deref(), text, cx, path);
+            match (cx.figures).filter(|_| is_figure(lang.as_deref())) {
+                Some(draw) => draw(FigureBlock {
+                    path,
+                    source: text,
+                    ended: !cx.growing,
+                    size: cx.size,
+                    code,
+                }),
+                None => code,
+            }
+        }
         Block::Quote(inner) => div()
             .pl(u(cx.size * 0.9))
             .border_l(u(2.))

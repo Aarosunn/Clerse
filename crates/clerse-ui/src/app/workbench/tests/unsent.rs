@@ -32,7 +32,7 @@ pub(super) fn left(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Un
     serde_json::from_value(json!(all)).unwrap()
 }
 
-fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
+pub(super) fn finds(wb: &Entity<Workbench>, cx: &mut VisualTestContext, all: Vec<Unsent>) {
     wb.update(cx, |t, cx| t.unsent_found(all, cx));
     draw(cx);
     draw(cx);
@@ -318,6 +318,7 @@ fn a_side_question_without_an_answer_is_there_or_back(cx: &mut TestAppContext) {
     let ask = Call::AsideAsk {
         node_id: 2,
         prompt: "why?".into(),
+        view_id: None,
     };
     for arrived in [true, false] {
         let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -609,6 +610,7 @@ fn what_was_typed_on_a_card_comes_back_to_it(cx: &mut TestAppContext) {
         text: Some(text.into()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let cards = [a_view(3, item(Note, "x")), a_view(4, item(List, ""))];
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
@@ -793,6 +795,7 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
         text: Some(String::new()),
         media_type: None,
         data: None,
+        versions: vec![],
     };
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     let answers = |cx: &mut VisualTestContext, project_id: i64, nodes, views: serde_json::Value| {
@@ -845,10 +848,19 @@ fn half_a_step_waits_for_its_workspace(cx: &mut TestAppContext) {
     assert_eq!(left(&wb, cx).len(), 1);
 }
 
-fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
+pub(super) fn opens(wb: &Entity<Workbench>, cx: &mut VisualTestContext, project_id: i64) {
     let mut there = said(9, None, Role::User, "elsewhere");
     there.project_id = 2;
     let nodes = if project_id == 2 { vec![there] } else { vec![] };
+    opens_with(wb, cx, project_id, nodes);
+}
+
+pub(super) fn opens_with(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    project_id: i64,
+    nodes: Vec<clerse_protocol::Node>,
+) {
     wb.update_in(cx, |t, w, cx| {
         t.with_live(w, cx, |l| {
             let m = &mut l.model;

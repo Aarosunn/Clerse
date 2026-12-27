@@ -120,6 +120,8 @@ pub const METER_STEP: f32 = 5.2;
 pub const METER_TRACK: u32 = 0x45403D;
 pub const METER_BASE: u32 = 0x8D8A85;
 pub const METER_BASE_MIN: f32 = 2.;
+pub const METER_MARK: f32 = 1.5;
+pub const METER_MARK_OVER: f32 = 2.;
 pub const TAG_FILL: u32 = 0x3B3634;
 pub const MODE_INSERT_TEXT: u32 = 0xF7EEEA;
 pub const MODE_REQUEST: u32 = 0xD7754F;
@@ -220,8 +222,6 @@ pub const ATTEMPTS_ROOM: f32 = 118.0;
 pub const RMARK_ON: u32 = 0xC9A27E;
 pub const RMARK_ON_FILL: u32 = 0x2A2624;
 pub const RMARK_HOVER: u32 = 0x35302E;
-pub const ATTACH_SIZE: f32 = 26.0;
-pub const ATTACH_GAP: f32 = 4.0;
 
 pub const TYPE_CRUMB: f32 = 15.0;
 pub const TYPE_WINDOW_TITLE: f32 = 18.5;
@@ -440,6 +440,11 @@ pub const ANTIGRAVITY_BLUE: u32 = 0x4285F4;
 pub const ANTIGRAVITY_GREEN: u32 = 0x34A853;
 pub const ANTIGRAVITY_YELLOW: u32 = 0xFBBC05;
 pub const ANTIGRAVITY_RED: u32 = 0xEA4335;
+
+pub const MARK_CODEX: [u32; 6] = [0xDCD6FF, 0x8F8AF2, 0x5552E2, 0x8C9CF4, 0x4A4FE6, 0x2A26C8];
+pub const MARK_CODEX_EYE: u32 = 0xF5F4FF;
+pub const MARK_ANTIGRAVITY: [u32; 6] = [0x4189F7, 0x009CDE, 0x5BBD8F, 0xAEBF56, 0xED8E27, 0xEF6149];
+pub const MARK_ANTIGRAVITY_EYE: u32 = 0xEEF4FF;
 
 pub const AGENTS_PILL_MARK: f32 = 13.;
 pub const AGENTS_PILL_GAP: f32 = 7.;

@@ -472,6 +472,10 @@ impl Motion {
         moving || !self.ghosts.is_empty()
     }
 
+    pub fn finish(&mut self) {
+        self.now = self.now.max(self.busy);
+    }
+
     pub fn frame(&self) -> Vec<Drawn> {
         let mut out: Vec<Drawn> = Vec::with_capacity(self.slots.len() + self.ghosts.len());
         for s in &self.slots {
@@ -622,6 +626,11 @@ pub fn length(pts: &[P]) -> f32 {
     pts.windows(2)
         .map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1))
         .sum()
+}
+
+pub fn length_in_common(a: &[P], b: &[P]) -> f32 {
+    let same = a.iter().zip(b).take_while(|(p, q)| p == q).count();
+    length(&a[..same]).floor()
 }
 
 fn resample(pts: &[P], n: usize) -> Vec<P> {

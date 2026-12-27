@@ -1,6 +1,6 @@
 use super::*;
 
-fn asks() -> Live {
+fn asks() -> Live<'static> {
     let mut l = live(vec![
         (project(1, "here", 0), turn(1, None, "mine", NOW)),
         (
@@ -13,7 +13,7 @@ fn asks() -> Live {
     let b = req("b", 1, 2, "Bash", json!({"command": "make"}));
     let mut z = req("z", 9, 99, "WebFetch", json!({"url": "https://e.x/a"}));
     z.deadline_ms = Some(NOW + 125_000);
-    l.pending = vec![b, z, a];
+    l.pending = vec![b, z, a].into();
     l
 }
 
@@ -98,7 +98,7 @@ fn the_sidebar_badge_counts_what_still_waits() {
     key(&mut st, &l, "n");
     assert_eq!(home_badge(&l, &st), Some(2));
     let none = Live {
-        pending: vec![],
+        pending: vec![].into(),
         ..asks()
     };
     assert_eq!(home_badge(&none, &MenuState::default()), None);
@@ -241,8 +241,9 @@ fn c_copies_the_request_as_asked() {
     let script = "set -e\ncargo test";
     let mut l = asks();
     l.pending
+        .to_mut()
         .push(req("s", 1, 2, "Bash", json!({"command": script})));
-    l.pending.last_mut().unwrap().deadline_ms = Some(NOW + 200_000);
+    l.pending.to_mut().last_mut().unwrap().deadline_ms = Some(NOW + 200_000);
     let mut st = opened(&l);
     assert_eq!(key(&mut st, &l, "c"), Some(Action::Copy("/x/y.rs".into())));
     let first = open_row(&waiting_of(&l, &st))
@@ -278,7 +279,7 @@ fn a_copied_command_still_runs_as_it_was_asked() {
         ),
     ] {
         let l = Live {
-            pending: vec![req("r", 1, 2, "Bash", json!({ "command": asked }))],
+            pending: vec![req("r", 1, 2, "Bash", json!({ "command": asked }))].into(),
             ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
         };
         let mut st = opened(&l);
@@ -324,7 +325,7 @@ fn c_copies_what_the_card_shows_in_place_of_hidden_characters() {
     ] {
         let said = format!("{ask:?}");
         let l = Live {
-            pending: vec![ask],
+            pending: vec![ask].into(),
             ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
         };
         let mut st = opened(&l);
@@ -350,7 +351,7 @@ fn questions_are_only_denied_or_opened_here() {
     let q = json!({"questions": [{"question": "Which DB?", "header": "DB",
         "options": [{"label": "SQLite", "description": ""}]}]});
     let l = Live {
-        pending: vec![req("q", 1, 2, "AskUserQuestion", q)],
+        pending: vec![req("q", 1, 2, "AskUserQuestion", q)].into(),
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
     let mut st = opened(&l);
@@ -374,7 +375,7 @@ fn questions_are_only_denied_or_opened_here() {
 #[test]
 fn the_bar_is_the_share_of_the_requests_span_left() {
     let mut l = asks();
-    l.pending.retain(|r| r.request_id == "b");
+    l.pending.to_mut().retain(|r| r.request_id == "b");
     let st = opened(&l);
     let bar = |l: &Live| open_row(&waiting_of(l, &st)).1.bar;
     let b = bar(&l).unwrap();
@@ -393,7 +394,7 @@ fn the_bar_is_the_share_of_the_requests_span_left() {
             left_ms: 0
         })
     );
-    l.pending[0].requested_at = None;
+    l.pending.to_mut()[0].requested_at = None;
     assert_eq!(bar(&l), None);
 }
 
@@ -412,7 +413,7 @@ fn nothing_waiting_says_so() {
 #[test]
 fn e_shows_all_of_a_long_request_and_less_again() {
     let mut l = asks();
-    l.pending.retain(|r| r.request_id == "b");
+    l.pending.to_mut().retain(|r| r.request_id == "b");
     let mut st = opened(&l);
     let expanded = |st: &MenuState| open_row(&waiting_of(&l, st)).1.code.expanded;
     assert!(!expanded(&st));
@@ -426,7 +427,7 @@ fn e_shows_all_of_a_long_request_and_less_again() {
 fn e_shows_what_an_edit_changes() {
     let mut l = asks();
     let write = json!({"file_path": "/x/y.rs", "content": "fn a() {}\nlet \u{202e}b = 1;"});
-    l.pending = vec![req("a", 2, 4, "Write", write)];
+    l.pending = vec![req("a", 2, 4, "Write", write)].into();
     let mut st = opened(&l);
     let shown = |st: &MenuState| {
         let code = open_row(&waiting_of(&l, st)).1.code;
@@ -444,7 +445,8 @@ fn e_shows_what_an_edit_changes() {
         4,
         "Edit",
         json!({"file_path": "/x/\u{202e}y.rs"}),
-    )];
+    )]
+    .into();
     let w = waiting_of(&l, &opened(&l));
     let open = open_row(&w).1;
     assert!(!open.code.change);
@@ -457,8 +459,8 @@ fn e_shows_what_an_edit_changes() {
 fn a_request_of_claudes_says_all_of_its_input() {
     let mut l = asks();
     let mut open = |tool: &str, input: Value| {
-        l.pending = vec![req("a", 2, 4, tool, input)];
-        l.pending[0].allow = clerse_protocol::Allow::Once;
+        l.pending = vec![req("a", 2, 4, tool, input)].into();
+        l.pending.to_mut()[0].allow = clerse_protocol::Allow::Once;
         let o = open_row(&waiting_of(&l, &opened(&l))).1;
         let text = |line: &Vec<Tok>| line.iter().map(|t| t.text.as_str()).collect::<String>();
         let code: Vec<_> = o.code.lines.iter().map(text).collect();
@@ -537,12 +539,12 @@ fn a_key_for_a_request_that_left_answers_nothing() {
     let mut l = asks();
     let mut st = opened(&l);
     assert_eq!(st.request.as_deref(), Some("a"));
-    l.pending.retain(|r| r.request_id != "a");
+    l.pending.to_mut().retain(|r| r.request_id != "a");
     assert_eq!(key(&mut st, &l, "y"), None);
     assert!(st.held.is_empty());
     assert_eq!(st.request.as_deref(), Some("b"));
     keys(&mut st, &l, &["N", "n", "o"]);
-    l.pending.retain(|r| r.request_id != "b");
+    l.pending.to_mut().retain(|r| r.request_id != "b");
     assert_eq!(key(&mut st, &l, "enter"), None);
     assert!(st.held.is_empty());
 }
@@ -578,8 +580,9 @@ fn a_command_opens_one_step_per_line_and_paths_read_from_home() {
             "Write",
             json!({"file_path": "/home/me/.config/a/b/c.toml"}),
         ),
-    ];
-    l.pending[1].deadline_ms = l.pending[1].deadline_ms.map(|at| at + 1);
+    ]
+    .into();
+    l.pending.to_mut()[1].deadline_ms = l.pending[1].deadline_ms.map(|at| at + 1);
     let mut st = opened(&l);
     let text = |toks: &[Tok]| toks.iter().map(|t| t.text.as_str()).collect::<String>();
     let code = open_row(&waiting_of(&l, &st)).1.code;
@@ -628,13 +631,13 @@ fn u_skips_answers_whose_request_left() {
     let mut st = opened(&l);
     keys(&mut st, &l, &["y", "j", "y"]);
     assert_eq!(st.held.len(), 2);
-    l.pending.retain(|r| r.request_id != "z");
+    l.pending.to_mut().retain(|r| r.request_id != "z");
     key(&mut st, &l, "u");
     assert_eq!(st.toast_text(), Some("undid allowed once: Edit /x/y.rs"));
     assert!(st.held.is_empty());
     assert_eq!((st.request.as_deref(), st.row), (Some("a"), 0));
     key(&mut st, &l, "y");
-    l.pending.retain(|r| r.request_id != "a");
+    l.pending.to_mut().retain(|r| r.request_id != "a");
     st.toast = None;
     assert_eq!(key(&mut st, &l, "u"), None);
     assert_eq!(st.toast_text(), Some("Nothing to undo"));
@@ -647,7 +650,7 @@ fn the_reply_box_leaves_with_its_request() {
     let mut st = opened(&l);
     let leaves = |l: &mut Live, st: &mut MenuState, id: &str| {
         let at = l.pending.iter().position(|r| r.request_id == id).unwrap();
-        request_left(st, &l.pending.remove(at), None);
+        request_left(st, &l.pending.to_mut().remove(at), None);
     };
     keys(&mut st, &l, &["N", "n", "o"]);
     leaves(&mut l, &mut st, "a");
@@ -664,7 +667,7 @@ fn the_reply_box_leaves_with_its_request() {
     assert_eq!(st.toast_text(), Some("Allowed once: Bash make · u undoes"));
 
     let mut l = asks();
-    l.pending.retain(|r| r.request_id == "b");
+    l.pending.to_mut().retain(|r| r.request_id == "b");
     let mut st = opened(&l);
     keys(&mut st, &l, &["N", "x"]);
     leaves(&mut l, &mut st, "b");
@@ -691,7 +694,7 @@ fn selecting_another_request_keeps_what_was_typed() {
 fn a_question_with_no_text_shows_and_copies_its_input() {
     let input = json!({"questions": []});
     let l = Live {
-        pending: vec![req("q", 1, 2, "AskUserQuestion", input.clone())],
+        pending: vec![req("q", 1, 2, "AskUserQuestion", input.clone())].into(),
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
     let mut st = opened(&l);
@@ -710,7 +713,7 @@ fn a_question_with_no_text_shows_and_copies_its_input() {
 #[test]
 fn a_request_with_only_its_tool_is_named_once() {
     let l = Live {
-        pending: vec![req("b", 1, 2, "Bash", json!({"command": ""}))],
+        pending: vec![req("b", 1, 2, "Bash", json!({"command": ""}))].into(),
         ..live(vec![(project(1, "p", 0), turn(1, None, "go", NOW))])
     };
     let mut st = opened(&l);
@@ -726,7 +729,7 @@ fn another_clis_request_says_what_it_is_and_hides_nothing() {
         r.deadline_ms = Some(NOW + 1_000);
         r.driver = clerse_protocol::Driver::Codex;
         r.kind = kind;
-        l.pending = vec![r];
+        l.pending = vec![r].into();
         let (_, o) = open_row(&waiting_of(&l, &opened(&l)));
         let lines = o.code.lines.iter();
         let lines: Vec<String> = lines
@@ -761,7 +764,7 @@ fn a_request_that_a_rule_raised_says_whose_and_offers_no_always() {
     r.deadline_ms = Some(NOW + 1_000);
     r.allow = clerse_protocol::Allow::Once;
     r.ask_rule = Some(clerse_protocol::RuleSource::Project);
-    l.pending = vec![r];
+    l.pending = vec![r].into();
     let mut st = opened(&l);
     let (_, o) = open_row(&waiting_of(&l, &st));
     let [why] = &o.details[..] else {
@@ -787,7 +790,7 @@ fn an_ask_of_several_files_names_each_and_what_else_it_covers() {
         .to_vec();
     r.details = vec!["opens /srv for writing".into()];
     r.allow = clerse_protocol::Allow::Once;
-    l.pending = vec![r];
+    l.pending = vec![r].into();
     let st = opened(&l);
     let w = waiting_of(&l, &st);
     assert_eq!(w.rows[0].text, "2 files: /w/a.rs, /w/b.rs");
@@ -833,7 +836,7 @@ fn a_paste_after_the_request_left_goes_with_the_words() {
     let mut st = opened(&l);
     keys(&mut st, &l, &["N", "o", "n"]);
     let gone = l.pending.iter().position(|r| r.request_id == "a").unwrap();
-    let gone = l.pending.remove(gone);
+    let gone = l.pending.to_mut().remove(gone);
     request_left(&mut st, &gone, None);
     assert!(paste_text(&mut st, " ice\nnow"));
     assert_eq!(st.toast_text(), Some("In the chat\u{2019}s box: onice now"));
@@ -851,7 +854,7 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
     let mut l = asks();
     let mut q = req("q", 1, 2, "AskUserQuestion", json!({}));
     (q.deadline_ms, q.requested_at) = (None, Some(NOW - 20 * MIN));
-    l.pending.insert(0, q);
+    l.pending.to_mut().insert(0, q);
     let mut st = opened(&l);
     click(&mut st, &l, Click::Row(3));
     let w = waiting_of(&l, &st);
@@ -873,7 +876,7 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
     assert_eq!((i, open.bar, w.rows[3].soon), (3, None, false));
     key(&mut st, &l, "n");
     assert_eq!(due(&mut st, &l.pending, NOW), []);
-    let q = &mut l.pending[0];
+    let q = &mut l.pending.to_mut()[0];
     (q.deadline_ms, q.counts_from) = (Some(NOW + 60_000), Some(NOW));
     assert_eq!(countdown(&l.pending[0], NOW).unwrap().fraction, 1.);
     let mut st = opened(&l);
@@ -883,7 +886,7 @@ fn a_question_that_waits_shows_since_when_and_no_countdown() {
         says.starts_with("No answer in time, the agent decides: "),
         "{says}"
     );
-    l.pending[0].allow = clerse_protocol::Allow::No;
+    l.pending.to_mut()[0].allow = clerse_protocol::Allow::No;
     let mut st = opened(&l);
     timed_out(&mut st, &l.pending[0], None);
     let says = st.toast_text().unwrap();
@@ -903,7 +906,8 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     l.folder_waits = vec![
         folder_wait(1, 2, 4, NOW - 60_000),
         folder_wait(2, 2, 3, NOW - 30_000),
-    ];
+    ]
+    .into();
     let mut st = opened(&l);
     let texts = |l: &Live, st: &MenuState| -> Vec<String> {
         let w = waiting_of(l, st);
@@ -934,10 +938,10 @@ fn a_folder_that_agents_wait_for_is_one_row_that_leads_to_its_chat() {
     };
     assert_eq!(keys(&mut st, &l, &["enter"]), [there]);
 
-    l.pending.clear();
+    l.pending.to_mut().clear();
     let ws = workspaces(&l);
     let there = ws.iter().find(|w| w.p.id == 2).unwrap();
     assert_eq!(there.busy, Some(Busy::Waiting { deadline_ms: None }));
-    l.folder_waits.clear();
+    l.folder_waits.to_mut().clear();
     assert!(texts(&l, &st).is_empty());
 }

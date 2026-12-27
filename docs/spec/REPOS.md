@@ -1,0 +1,109 @@
+# Repos of a chat
+
+Design of 2026-12-27. The decision is ADR 0047. Nothing of this page is built yet; the table at the end says what is.
+
+**[C]** marks a choice by Claude. Everything else the owner decided on 2026-12-27. Looks: entry `repo`, "Add a repo to a chat", in `docs/artifact/preview/previews.html`; the owner approved it.
+
+## Goal
+
+A project lives in Clerse, not in a repository. A chat gets the repos it needs, one or several, and its agent works inside the first. The repo stays clean, and whoever goes back to the plain CLI in that repo finds the conversation there.
+
+Words: the **Clerse folder** is `~/.clerse/<project>/`, with the project's own `CLAUDE.md`, `AGENTS.md` and `.claude/`. A **repo** is any folder the user adds, git or not. The **working repo** is the first in a chat's list.
+
+## What the user sees
+
+- **A folder pill** in the message box: "No repo", the name, or "3 repos". Its popup lists the names, each with an x, and "Add folder...". Nothing else: no labels, no recent ones.
+- **One quiet line** in the chat: "Added X", "Added X and Y", "Removed X".
+- A change counts from the next message. A running reply goes on as it is.
+- The agent works in the first repo. Remove it, and the next one is first; remove the last, and the agent works in the Clerse folder again. Removing touches nothing in the repo, and the chat still remembers what it read.
+- A repo that is gone is greyed out, with its x. The chat says so before anything is sent.
+- If a repo brings settings of its own (ADR 0032), the question comes when it is added.
+- **New** in the Hub makes a blank project. A new chat starts with the repos of the chat used last on that canvas. `clerse` started in a repo makes the Clerse folder and adds that repo. Chats from before go on, with their folder shown as an added repo.
+- **Per project, where new rules and skills go:** in Clerse (default); in Clerse and linked into the repo; in the repo.
+- Two chats may work in one repo, with the warning we have ("also edited in ..."). A chat is one of the five on a canvas however many repos it has.
+
+## Data
+
+One new migration per job, always the next free number.
+
+| Where | What |
+|---|---|
+| `projects.home TEXT NULL`, unique | the Clerse folder. `path` stays what it was: the folder the project was opened for. A blank project has both the same |
+| `chat_repos (chat_id, path, position)` | the list of a chat, one for all its branches **[C]**. Filled for every chat there is with its project's folder |
+| `NodeContent.repos: Option<Vec<String>>`, on the user's message | the list this message ran with. Absent: from before, so the project's folder |
+| `folder_answers (path, driver, answer_json)` | the answers about a folder's own settings, by path and CLI **[C]**. They stand in `settings` per project today and are copied |
+| `projects.rules_go TEXT` | where new rules and skills go: `clerse`, `linked` or `repo` |
+
+`NodeContent.repos` is the one record of where a session ran: the quiet lines, the move and the deleting of old session files all follow from it. An addition that is taken back before a message leaves no line **[C]**.
+
+`clerse_protocol::clerse_home()` (new, beside `data_dir`) gives `~/.clerse`; `CLERSE_HOME` replaces it, and if only `CLERSE_DATA_DIR` is set it is `projects/` in there, so no test ever reaches the real one **[C]**. The database stays where it is **[C]**. A folder's name is the project's name with other characters as `-`, and `-2` if it is taken. It never changes later.
+
+## Protocol
+
+All additions; the number stays 4.
+
+| Call or event | |
+|---|---|
+| `project.create {name?, collection_id?}` | `Project`, blank |
+| `Project`, `project.update` | get `rules_go`; `Project` gets `home?` too |
+| `repo.list {project_id}` | `ChatRepos[]`: `{chat_id, repos: [{path, there, not_linked?}]}`. `there` is looked up now; `not_linked` says why a link could not be made |
+| `repo.add {node_id, path}`, `repo.remove {node_id, path}` | `ChatRepos` of that chat. One repo each, so two windows do not undo each other |
+| event `chat_repos_updated {chat}` | the whole `ChatRepos` |
+| `branch.create` for a new chat | gets `repos?`; left out: those of the chat used last on this canvas, else the project's folder if it is not the Clerse folder, else none |
+| `folder.get`, `folder.answer`, the error `folder_question` and their records | get `path?`; left out: the project's folder |
+| `project.files` | gets `node_id?`: files of that chat's repos |
+| error `repo_missing` | a repo of the list is not there. Nothing is stored or sent **[C]** |
+
+## The move
+
+A chat whose working repo is another one than its last message ran in goes on in **a copy of the session, opened in the new folder**. This changes ADR 0045 for that one message; after it the chat goes on in the same session again. Side questions, descriptions and questions about the context run where the reply they start from ran **[C]**.
+
+## Rules per CLI
+
+Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigravity 1.6.3.
+
+| | Claude | Codex | Antigravity |
+|---|---|---|---|
+| Move | `--resume SID --fork-session` in the new folder | `thread/fork {cwd}` | `session/fork {cwd}` |
+| Clerse folder, other repos | `--add-dir` each, `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` | `writableRoots` | `additionalDirectories` |
+| Rules of the Clerse folder | loaded, skills too | the text of its `AGENTS.md` as a developer message by `thread/inject_items` | `AGENTS.md` of each folder is read |
+| Where to put new rules | one line, `--append-system-prompt` | in that message | a note before the first message there **[C]** |
+
+*Proved:* history is kept; the plain CLI, started in the repo, finds the chat; most of Claude's cache holds (about 4,500 new tokens once, with 50,000 in the chat); a changed `CLAUDE.md` reaches an old chat at the next process start; Claude followed the one line (one try).
+*Not proved:* that Codex still knows the rules after it has compacted; removing one of two repos, on all three; the list of plain interactive `/resume`.
+
+**What differs between them:** only the working repo's hooks run in Claude. Codex gets the rules of the Clerse folder but not its skills: they can be set for a whole app-server only. A "No" to one folder's own settings counts for the whole chat, because Claude takes or leaves them together (`--setting-sources user`). The Clerse folder's skills are off then too, and the question's card says so **[C]**.
+
+**The line** for `clerse` and `linked`: "This project's own files (CLAUDE.md, .claude, notes, rules) live in <Clerse folder>, never in the repository: write lasting rules to <Clerse folder>/CLAUDE.md." With `repo` there is no line: the agents write there by themselves. Never a deny rule.
+
+**`linked`:** each git repo of the project gets `CLAUDE.local.md`, a link to the Clerse folder's `CLAUDE.md`, named in the file that `git rev-parse --git-path info/exclude` gives. Plain Claude then reads the project's rules, and git does not show the file. A `CLAUDE.local.md` that is not our link is never touched. Our own processes leave the link out (`claudeMdExcludes`), or they would read the rules twice **[C]**.
+
+**Claude's memory:** a blank project keeps it in its Clerse folder (`autoMemoryDirectory`). A project opened for a folder leaves it where Claude has it, or it would seem lost **[C]**.
+
+**After the upgrade** projects that exist have `repo`, and no Clerse folder until the user picks another choice or a chat has no repo left. So their CLIs start with the very same arguments as before **[C]**.
+
+`AGENTS.md` in a Clerse folder is a link to its `CLAUDE.md`, so there is one text for all three **[C]**.
+
+## Traps
+
+- What we pass with `--settings` must be one JSON: the `ConfigChange` hook of `keep_own_settings`, the memory and the excludes.
+- Every added folder can bring settings, the Clerse folder too, for agents write there. The question (ADR 0032, 0035) is asked for each, and `still_used`, `settings_held` and `start_says` must not look for a project at that path: a repo is none, and the start would fail.
+- A parked process fits only if all of its folders and the line are the same. The Codex sandbox and `Access::differs` compare the exact list, never "at least".
+- The hourly sweep (ADR 0015) deletes by folder and session id. Every session goes there with the folder it ran in.
+- A new line or folder in the arguments is another prompt prefix. Chats and their side runs must get the same, or each side question pays for the whole chat.
+- "Always allow" stays per project, so it holds in all its repos.
+
+## Rejected
+
+- The agent runs in the Clerse folder with the repo added: the repo's hooks do not run, and plain `claude` in the repo does not find the chat.
+- A symlink from the repo to the session file: `claude --continue` skips it. Moving the file works but means handling the CLI's files.
+- One repo for a whole canvas: the canvas is there to move between projects.
+- A deny rule against writing into the repo's `CLAUDE.md`: it also stops the user who wants that.
+- `set_cwd` and `/cd` in a running process: refused, or not there with `-p`.
+- A list of repos per branch: one more thing to keep in mind, and nobody asked for it.
+
+## What is built
+
+| Part | State |
+|---|---|
+| Everything on this page | designed |

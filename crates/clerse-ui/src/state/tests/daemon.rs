@@ -19,6 +19,7 @@ fn a_note_goes_by_the_answer_to_its_own_call() {
             text: None,
             media_type: None,
             data: None,
+            versions: vec![],
         },
     };
     let note = json!({"id": 7, "project_id": 1, "state": "open", "created_at": 0, "updated_at": 0,
@@ -154,7 +155,7 @@ fn why_the_daemon_did_not_start_shows_until_one_answers() {
     m.on_unreachable(down.clone());
     assert_eq!(m.status, "newer data");
     assert!(m.status_is_error());
-    assert_eq!(m.menu_live(0).unreachable, Some(down));
+    assert_eq!(m.menu_live(0).unreachable.as_deref(), Some(&down));
     m.on_connected();
     assert!(!m.status_is_error());
     assert_eq!(m.menu_live(0).unreachable, None);
@@ -190,17 +191,19 @@ fn restart_now_is_taken_by_the_next_try() {
 
 #[test]
 fn try_again_shows_the_start_it_asks_for() {
+    fn shown(m: &Model) -> std::borrow::Cow<'_, NoDaemon> {
+        m.menu_live(0).unreachable.unwrap()
+    }
     let mut m = Model::new("/w");
     m.on_unreachable(NoDaemon::Down("no room".into()));
-    let shown = |m: &Model| m.menu_live(0).unreachable.unwrap();
     assert_eq!(shown(&m).offers().map(Press::label), Some("Try again"));
     m.perform(Action::RestartDaemon(Press::TryAgain));
     assert_eq!(m.pressed, Some(Press::TryAgain));
-    assert_eq!(shown(&m), NoDaemon::Starting(None));
+    assert_eq!(*shown(&m), NoDaemon::Starting(None));
     assert_eq!(shown(&m).offers().map(Press::label), None);
     m.pressed = None;
     m.on_unreachable(NoDaemon::Down("still no room".into()));
-    assert_eq!(shown(&m), NoDaemon::Down("still no room".into()));
+    assert_eq!(*shown(&m), NoDaemon::Down("still no room".into()));
 }
 
 #[test]
@@ -1363,6 +1366,7 @@ fn a_side_question_whose_answer_was_lost_comes_back_only_if_the_daemon_does_not_
     let ask = Call::AsideAsk {
         node_id: 2,
         prompt: "why?".into(),
+        view_id: None,
     };
     let asked = |id| {
         let mut a = aside(id, Some(2), NodeStatus::Streaming);
@@ -2004,6 +2008,7 @@ fn u_takes_back_a_new_note() {
             text: text.map(Into::into),
             media_type: None,
             data: None,
+            versions: vec![],
         };
         if text == Some("fn main() {}") {
             item.kind = clerse_protocol::ViewKind::File;

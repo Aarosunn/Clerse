@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
-const WAIT: Duration = Duration::from_secs(10);
+pub(crate) const WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) struct Env {
     pub dir: tempfile::TempDir,
@@ -117,7 +117,18 @@ impl Env {
         self.start().await;
     }
 
+    pub(crate) fn key(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("run/clerse.sock.key")).unwrap()
+    }
+
     pub(crate) async fn client(&self) -> Client {
+        let mut c = self.stranger().await;
+        let key = json!({"key": self.key()});
+        c.first = Some(c.ask("daemon.version", key).await);
+        c
+    }
+
+    pub(crate) async fn stranger(&self) -> Client {
         let s = UnixStream::connect(self.dir.path().join("run/clerse.sock"))
             .await
             .unwrap();
@@ -127,6 +138,8 @@ impl Env {
             wr,
             next_id: 1,
             events: VecDeque::new(),
+            first: None,
+            wait: WAIT,
         }
     }
 
@@ -235,11 +248,13 @@ pub(crate) struct Client {
     pub wr: OwnedWriteHalf,
     pub next_id: u64,
     pub events: VecDeque<Event>,
+    pub first: Option<Value>,
+    pub wait: Duration,
 }
 
 impl Client {
     pub(crate) async fn read(&mut self) -> ServerMsg {
-        let line = tokio::time::timeout(WAIT, self.lines.next_line())
+        let line = tokio::time::timeout(self.wait, self.lines.next_line())
             .await
             .expect("daemon answered in time")
             .unwrap()

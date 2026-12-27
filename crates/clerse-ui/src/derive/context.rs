@@ -70,34 +70,29 @@ pub(super) fn brought_up(u: &ContextUsage, since: Since) -> Option<ContextUsage>
 
 pub fn context_data(
     snapshot: Option<&ContextUsage>,
+    limit: Option<u64>,
     tokens: Option<u64>,
     linked: u64,
     window: u64,
     model: &str,
 ) -> ContextData {
     let window = snapshot.map_or(window, |u| u.max_tokens).max(1);
-    let limit = snapshot
-        .and_then(|u| u.auto_compact_threshold)
-        .filter(|&t| t > 0 && t <= window)
-        .unwrap_or(window);
+    let limit = limit.filter(|&t| t > 0 && t <= window);
     let tokens = snapshot.map(|u| u.total_tokens).or(tokens);
     let used_total = tokens.unwrap_or(0) + linked;
-    let warn = used_total as f64 >= limit as f64 * WARN_AT;
+    let warn = used_total as f64 >= limit.unwrap_or(window) as f64 * WARN_AT;
     let pct = used_total as f64 / window as f64;
-    let header = |pct: f64| {
-        let shown = (pct * 100.).round();
-        ContextData {
-            model: model.to_string(),
-            used: format_tokens(used_total),
-            window: format_window(window),
-            verdict: match tokens {
-                None => "no turn yet".into(),
-                Some(_) if warn => format!("auto-compact soon · {shown}% used"),
-                Some(_) => format!("{shown}% used"),
-            },
-            warn,
-            ..ContextData::default()
-        }
+    let header = |pct: f64| ContextData {
+        model: model.to_string(),
+        used: format_tokens(used_total),
+        window: format_window(window),
+        verdict: match tokens {
+            None => "no turn yet".into(),
+            Some(_) => format!("{}% used", (pct * 100.).round()),
+        },
+        warn,
+        limit: limit.map(|t| (t as f64 / window as f64) as f32),
+        ..ContextData::default()
     };
     let Some(categories) = snapshot.and_then(|u| u.categories.as_ref()) else {
         let pct = pct.clamp(0., 1.);
@@ -280,7 +275,7 @@ mod tests {
     fn a_snapshot_without_categories_is_its_totals_and_says_so() {
         let mut s = snap(20_000, 100_000, vec![]);
         s.categories = None;
-        let d = context_data(Some(&s), Some(5), 0, 200_000, "m");
+        let d = context_data(Some(&s), None, Some(5), 0, 200_000, "m");
         assert_eq!((d.used.as_str(), d.window.as_str()), ("20k", "100k"));
         assert_eq!(d.verdict, "20% used");
         assert!(d.rows.is_empty() && d.dim.is_empty());
@@ -289,8 +284,8 @@ mod tests {
 
     #[test]
     fn the_verdict_warns_from_75_percent() {
-        let at = |t| context_data(Some(&snap(t, 100_000, vec![])), None, 0, 200_000, "m");
-        assert_eq!(at(75_000).verdict, "auto-compact soon · 75% used");
+        let at = |t| context_data(Some(&snap(t, 100_000, vec![])), None, None, 0, 200_000, "m");
+        assert_eq!(at(75_000).verdict, "75% used");
         assert!(at(75_000).warn);
         assert_eq!(at(74_000).verdict, "74% used");
         assert!(!at(74_000).warn);
@@ -298,21 +293,21 @@ mod tests {
 
     #[test]
     fn compact_warning_uses_the_reported_limit_within_the_window() {
-        for (limit, warn_at, shown) in [
-            (Some(367_000), 275_250, 28),
-            (Some(967_000), 725_250, 73),
-            (None, 750_000, 75),
-            (Some(1_200_000), 750_000, 75),
+        for (limit, warn_at, shown, mark) in [
+            (Some(367_000), 275_250, 28, Some(0.367)),
+            (Some(967_000), 725_250, 73, Some(0.967)),
+            (None, 750_000, 75, None),
+            (Some(1_200_000), 750_000, 75, None),
         ] {
             let mut s = snap(warn_at - 1, 1_000_000, vec![]);
-            s.auto_compact_threshold = limit;
             for categories in [Some(vec![]), None] {
                 s.categories = categories;
-                let meter = |linked| context_data(Some(&s), None, linked, 200_000, "m");
+                let meter = |linked| context_data(Some(&s), limit, None, linked, 200_000, "m");
                 assert!(!meter(0).warn, "warned early for {limit:?}");
                 let at = meter(1);
                 assert!(at.warn, "missing warning for {limit:?}");
-                assert_eq!(at.verdict, format!("auto-compact soon · {shown}% used"));
+                assert_eq!(at.limit, mark, "the mark for {limit:?}");
+                assert_eq!(at.verdict, format!("{shown}% used"));
             }
         }
     }
@@ -335,7 +330,7 @@ mod tests {
                 ),
             ],
         );
-        let d = context_data(Some(&s), None, 2_500, 100_000, "Opus 5.5");
+        let d = context_data(Some(&s), None, None, 2_500, 100_000, "Opus 5.5");
         assert_eq!(names(&d), ["Messages", LINKED_ROW, "Skills"]);
         assert_eq!(d.used, "22.5k", "the linked Views ride the next turn");
         assert_eq!((d.model.as_str(), d.window.as_str()), ("Opus 5.5", "100k"));
@@ -375,7 +370,7 @@ mod tests {
                 cat("memory_files", "Memory files", 2_000, ContextKind::Used),
             ],
         );
-        let d = context_data(Some(&s), None, 0, 100_000, "m");
+        let d = context_data(Some(&s), None, None, 0, 100_000, "m");
         assert_eq!(
             (d.rows[0].color, d.rows[0].icon),
             (CTX_SKILLS, Icon::CtxSkills)
@@ -392,12 +387,12 @@ mod tests {
 
     #[test]
     fn without_a_snapshot_the_header_stands_alone_and_a_new_chat_says_so() {
-        let h = context_data(None, Some(11_800), 0, 200_000, "Sonnet 5.5");
+        let h = context_data(None, None, Some(11_800), 0, 200_000, "Sonnet 5.5");
         assert_eq!((h.used.as_str(), h.window.as_str()), ("11.8k", "200k"));
         assert_eq!(h.verdict, "6% used");
         assert!(h.rows.is_empty() && h.note.as_deref() == Some("The breakdown is not available."));
         assert_eq!(h.bar[0].kind, CtxBarKind::Used);
-        let none = context_data(None, None, 0, 200_000, "Sonnet 5.5");
+        let none = context_data(None, None, None, 0, 200_000, "Sonnet 5.5");
         assert_eq!(
             (none.used.as_str(), none.verdict.as_str()),
             ("0", "no turn yet")

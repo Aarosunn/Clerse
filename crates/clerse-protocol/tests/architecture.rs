@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-const UI: [&str; 3] = ["clerse-ui", "clerse-theme", "gpui"];
+const UI: [&str; 4] = ["clerse-ui", "clerse-theme", "clerse-genui", "gpui"];
 const DAEMON: [&str; 1] = ["clerse-daemon"];
 
 const WHAT_TO_DO: &str = "\
@@ -68,6 +68,7 @@ fn architecture_the_daemon_and_the_ui_do_not_depend_on_each_other() {
         ("crates/clerse-daemon", &UI[..]),
         ("crates/clerse-protocol", &[UI.as_slice(), &DAEMON].concat()),
         ("dev/clerse-tape", &DAEMON),
+        ("crates/clerse-genui", &DAEMON),
         ("crates/clerse-ui", &DAEMON),
         ("crates/clerse-ui/theme", &DAEMON),
     ] {

@@ -304,7 +304,7 @@ impl ThreadWindow {
         if !big {
             return Pads {
                 left: 15.,
-                right: 44.,
+                right: 15.,
                 top: LIST_BAND + 14.,
                 bottom: 12.,
                 gap,
@@ -315,8 +315,8 @@ impl ThreadWindow {
         let plan = matches!(&self.win.body, Body::Thread { items, .. }
             if items.iter().any(|i| i.plan_card().is_some()));
         Pads {
-            left: c.left,
-            right: c.right,
+            left: c.side,
+            right: c.side,
             top: LIST_BAND + if plan { PLAN_FLOAT_ROOM } else { 14. },
             bottom: 30.,
             gap,
@@ -328,7 +328,7 @@ impl ThreadWindow {
         self.look().is_some_and(|l| l.rows == r)
     }
 
-    pub(super) fn body_width(&self) -> f32 {
+    pub(crate) fn body_width(&self) -> f32 {
         self.rect().w / self.win.scale - 2. * WINDOW_BORDER
     }
 

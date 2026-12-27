@@ -137,7 +137,11 @@ async fn a_turn_with_an_ask() {
             text(ONE, "Done."),
             ended(3, "end_turn"),
         ],
-        &[("GEMINI_API_KEY", "set after the scrub")],
+        &[
+            ("GEMINI_API_KEY", "set after the scrub"),
+            ("AGY_CLI_DISABLE_AUTO_UPDATE", "1"),
+            ("AGY_CLI_AUTO_COMPACT_OVERRIDE", "1"),
+        ],
     );
     let connection = fake.open(Limits::default()).await;
     let options = self::options();
@@ -158,7 +162,8 @@ async fn a_turn_with_an_ask() {
     drop(session);
     Arc::into_inner(connection).unwrap().close().await;
     let log = fake.log();
-    assert!(log.starts_with("argv acp\nenv GEMINI_API_KEY\n"), "{log}");
+    let env = "env AGY_CLI_AUTO_COMPACT_OVERRIDE AGY_CLI_DISABLE_AUTO_UPDATE GEMINI_API_KEY";
+    assert!(log.starts_with(&format!("argv acp\n{env}\n")), "{log}");
     assert!(log.ends_with("exit\n"), "its stdin was closed: {log}");
     let hello = r#""clientCapabilities":{"elicitation":{"form":{}}}"#;
     assert!(log.contains(hello), "{log}");

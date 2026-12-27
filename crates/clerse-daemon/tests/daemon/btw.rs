@@ -4,7 +4,7 @@ use crate::harness::{
 };
 use crate::own_turns::{call, end, end_as, started};
 use crate::rough::no_cli_left;
-use crate::sessions::fake_pids;
+use crate::sessions::{fake_pids, goes_on_in};
 use crate::spawned::{kill, until};
 use clerse_protocol::{Event, Node, NodeStatus};
 use serde_json::json;
@@ -675,6 +675,30 @@ async fn a_btw_turns_into_one_branch_that_resumes_its_own_session() {
     assert_eq!(list[0]["branch_node_id"], user);
     let gone = c.try_call("aside.branch", json!({"aside_id": 999})).await;
     assert_eq!(gone.unwrap_err().0, "not_found");
+}
+
+#[tokio::test]
+async fn the_first_message_in_a_btws_branch_is_a_copy_that_an_edit_of_it_does_not_hold() {
+    let env = Env::with_aside("allow", "aside_A", "").await;
+    let mut c = env.client().await;
+    let Branched { project, reply, .. } = btw_branch(&mut c, &env, "quick one").await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let btws = reply.claude_session_id.clone().unwrap();
+    let before = env.log().matches("argv ").count();
+    let (first, answer) = c.turn_with(reply.id, "go on", json!({})).await;
+    c.turn(answer, "and on").await;
+    let edit = json!({"node_id": first, "prompt": "go on, better"});
+    let edited = c.call("turn.resend", edit).await["assistant_node"]["id"].clone();
+    c.wait_event(|e| matches!(e, Event::Result { node_id, .. } if edited == *node_id))
+        .await;
+    let copy = sid_of(&c.nodes(project).await, answer);
+    assert_ne!(copy, btws);
+    for n in [before, before + 2] {
+        let argv = env.argv(n);
+        assert!(argv.contains(&format!("--resume {btws} ")), "{argv}");
+        assert!(argv.contains("--fork-session"), "{argv}");
+    }
+    goes_on_in(&env.argv(before + 1), &copy);
 }
 
 #[tokio::test]
