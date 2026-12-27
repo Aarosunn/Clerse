@@ -162,5 +162,16 @@ module.exports = async page => {
   { const m = await here((el, q) => { const r = q(".prose.md-r").pop().getBoundingClientRect(); return [r.x + 30, r.bottom - 20]; }), c2 = await cards(); await page.keyboard.down("Control"); await page.mouse.move(...m); await page.mouse.down(); await page.mouse.move(...open, { steps: 12 }); await wait(300); await page.mouse.up(); await page.keyboard.up("Control"); await wait(700);
     const out = await page.evaluate(() => { const v = [...document.querySelectorAll('.tview[aria-label^="View: note"]')].pop(), t = v && v.querySelector(".md-t table"); return t && { text: t.innerText, align: [...t.rows[1].cells].map(c => getComputedStyle(c).textAlign).join() }; }); add("the table's reply, dragged out, is a card with that table", (await cards()) === c2 + 1 && !!out && out.text === tables.two[0].text && out.align === "left,right,right,left", [c2, await cards(), out]); }
   }
+  /* the section's outline goes round an open left popup, 14 px clear, and a section in the way makes room until it closes */
+  await reload();
+  const hug = () => page.evaluate(() => { const c = window.__chats.cur, sec = [...document.querySelectorAll(".psection")].find(s => Math.abs(parseFloat(s.style.left) - c.sect.x) < 1 && Math.abs(parseFloat(s.style.top) - c.sect.y) < 1), path = sec.querySelector(".spath path"), z = path.getScreenCTM().a, e = [...document.querySelectorAll(".vlib")].find(x => x.offsetWidth);
+    return { gap: e ? (e.getBoundingClientRect().x - path.getBoundingClientRect().x) / z : null, out: (sec.getBoundingClientRect().x - path.getBoundingClientRect().x) / z, w: c.sect.w, xs: window.__chats.list.map(t => t.sect.x) }; });
+  await page.evaluate(() => { const [a, b] = window.__chats.list; b.shift(a.sect.x - 80 - b.sect.w - b.sect.x, a.sect.y - b.sect.y); }); await wait(700);
+  const h0 = await hug(), list = () => page.evaluate(() => document.querySelector('.radial[data-side="l"] .rbtn[data-k="art"]') && window.__chats.cur.el && [...document.querySelectorAll('.radial[data-side="l"]')].map(r => [r, Math.abs(parseFloat(r.style.left) - window.__chats.cur.box.x)]).sort((p, q) => p[1] - q[1])[0][0].querySelector('[data-k="art"]').click());
+  await list(); await wait(700); const h1 = await hug();
+  add("an open Views list: the section's outline goes round it, 14 px clear", h1.gap > 13 && h1.gap < 16 && h1.out > 280, h1);
+  add("and the section keeps its size, the one beside it moves away", h1.w === h0.w && h1.xs[0] === h0.xs[0] && h1.xs[1] < h0.xs[1] - 100, [h0, h1]);
+  await list(); await wait(700); const h2 = await hug();
+  add("closed: the outline is the box again and the section beside it is back", Math.abs(h2.out) < 2 && Math.abs(h2.xs[1] - h0.xs[1]) < .5, h2);
   return out;
 };
