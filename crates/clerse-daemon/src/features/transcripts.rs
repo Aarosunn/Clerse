@@ -199,32 +199,48 @@ pub(crate) fn validated_project_dir(root: &Path, key: &str) -> Result<PathBuf, N
     Ok(canon_parent)
 }
 
-pub(crate) enum NoTranscript {
+#[derive(Clone, Copy)]
+pub(crate) enum SessionPart {
+    File,
+    Folder,
+}
+
+impl SessionPart {
+    pub(crate) fn name(self, session_id: &str) -> String {
+        match self {
+            Self::File => format!("{session_id}.jsonl"),
+            Self::Folder => session_id.to_owned(),
+        }
+    }
+}
+
+pub(crate) enum NoSessionPath {
     Gone,
     ParentMissing,
     Needed,
     Refused { code: &'static str, why: String },
 }
 
-pub(crate) fn checked_transcript(
+pub(crate) fn checked_session_path(
     root: &Path,
     key: &str,
     session_id: &str,
+    part: SessionPart,
     needed: &HashSet<String>,
-) -> Result<PathBuf, NoTranscript> {
-    let refused = |code, why| Err(NoTranscript::Refused { code, why });
+) -> Result<PathBuf, NoSessionPath> {
+    let refused = |code, why| Err(NoSessionPath::Refused { code, why });
     if needed.contains(session_id) {
-        return Err(NoTranscript::Needed);
+        return Err(NoSessionPath::Needed);
     }
     let Some(canonical_uuid) = parse_canonical_uuid(session_id) else {
         return refused("invalid_uuid", "refused: not a canonical UUID".into());
     };
-    let expected_name = format!("{canonical_uuid}.jsonl");
+    let expected_name = part.name(&canonical_uuid);
 
     let parent = match validated_project_dir(root, key) {
         Ok(p) => p,
-        Err(NoProjectDir::RootMissing) => return Err(NoTranscript::Gone),
-        Err(NoProjectDir::ParentMissing) => return Err(NoTranscript::ParentMissing),
+        Err(NoProjectDir::RootMissing) => return Err(NoSessionPath::Gone),
+        Err(NoProjectDir::ParentMissing) => return Err(NoSessionPath::ParentMissing),
         Err(NoProjectDir::Refused { code, why }) => return refused(code, why),
     };
 
@@ -236,9 +252,9 @@ pub(crate) fn checked_transcript(
         );
     }
 
-    let file_meta = match std::fs::symlink_metadata(&candidate) {
+    let meta = match std::fs::symlink_metadata(&candidate) {
         Ok(m) => m,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Err(NoTranscript::Gone),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Err(NoSessionPath::Gone),
         Err(e) => {
             return refused(
                 "file_stat_failed",
@@ -246,19 +262,15 @@ pub(crate) fn checked_transcript(
             );
         }
     };
-    if file_meta.file_type().is_symlink() {
-        return refused(
-            "symlinked_file",
-            format!("refused symlinked file {}", candidate.display()),
-        );
-    }
-    if !file_meta.file_type().is_file() {
-        return refused(
-            "not_regular_file",
-            format!("refused non-regular file {}", candidate.display()),
-        );
-    }
-    Ok(candidate)
+    let kind = meta.file_type();
+    let (code, what) = match part {
+        SessionPart::File if kind.is_symlink() => ("symlinked_file", "symlinked file"),
+        SessionPart::File if !kind.is_file() => ("not_regular_file", "non-regular file"),
+        SessionPart::Folder if kind.is_symlink() => ("symlinked_folder", "symlinked folder"),
+        SessionPart::Folder if !kind.is_dir() => ("not_a_folder", "non-folder"),
+        SessionPart::File | SessionPart::Folder => return Ok(candidate),
+    };
+    refused(code, format!("refused {what} {}", candidate.display()))
 }
 
 pub(crate) fn delete_transcript_in(
@@ -271,10 +283,10 @@ pub(crate) fn delete_transcript_in(
         eprintln!("clerse-daemon: transcript sweep of {session_id:?} {why}; kept");
         DeleteOutcome::Refused(code)
     };
-    let transcript = match checked_transcript(root, key, session_id, needed) {
+    let transcript = match checked_session_path(root, key, session_id, SessionPart::File, needed) {
         Ok(path) => path,
-        Err(NoTranscript::Gone) => return DeleteOutcome::AlreadyGone,
-        Err(NoTranscript::ParentMissing) => {
+        Err(NoSessionPath::Gone) => return DeleteOutcome::AlreadyGone,
+        Err(NoSessionPath::ParentMissing) => {
             eprintln!(
                 "clerse-daemon: transcript sweep parent dir missing for {session_id}: {} \
                  (already gone or cwd_key mismatch/shortened hash suffix); dropping row",
@@ -282,11 +294,11 @@ pub(crate) fn delete_transcript_in(
             );
             return DeleteOutcome::ParentMissing;
         }
-        Err(NoTranscript::Needed) => {
+        Err(NoSessionPath::Needed) => {
             eprintln!("clerse-daemon: transcript sweep kept current window session {session_id}");
             return DeleteOutcome::Needed;
         }
-        Err(NoTranscript::Refused { code, why }) => return kept(code, why),
+        Err(NoSessionPath::Refused { code, why }) => return kept(code, why),
     };
     match std::fs::remove_file(&transcript) {
         Ok(()) => DeleteOutcome::Deleted,

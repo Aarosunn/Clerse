@@ -1,4 +1,4 @@
-use super::transcripts::{NoTranscript, checked_transcript};
+use super::transcripts::{NoSessionPath, SessionPart, checked_session_path};
 use jiff::Zoned;
 use std::collections::HashSet;
 use std::fs::{DirBuilder, File, Metadata};
@@ -20,25 +20,39 @@ pub enum Trashed {
     Stays(String),
 }
 
-pub fn trash_session_file(
+#[derive(Debug, PartialEq, Eq)]
+pub struct TrashedSession {
+    pub file: Trashed,
+    pub folder: Trashed,
+}
+
+pub fn trash_session(
     trash: Option<&Trash>,
     transcripts_dir: &Path,
     cwd_key: &str,
     session_id: &str,
     needed: &HashSet<String>,
     now: &Zoned,
-) -> Trashed {
-    let file = match checked_transcript(transcripts_dir, cwd_key, session_id, needed) {
-        Ok(file) => file,
-        Err(NoTranscript::Gone | NoTranscript::ParentMissing) => return Trashed::WasGone,
-        Err(NoTranscript::Needed) => {
-            return Trashed::Stays("a chat or a branch still needs it".into());
+) -> TrashedSession {
+    let move_part = |part| {
+        let path = match checked_session_path(transcripts_dir, cwd_key, session_id, part, needed) {
+            Ok(path) => path,
+            Err(NoSessionPath::Gone | NoSessionPath::ParentMissing) => return Trashed::WasGone,
+            Err(NoSessionPath::Needed) => {
+                return Trashed::Stays("a chat or a branch still needs it".into());
+            }
+            Err(NoSessionPath::Refused { why, .. }) => return Trashed::Stays(why),
+        };
+        match trash {
+            Some(trash) => trash.take(&path, part, session_id, now, |from, to| {
+                fs::rename(from, to)
+            }),
+            None => Trashed::Stays("this system has no trash".into()),
         }
-        Err(NoTranscript::Refused { why, .. }) => return Trashed::Stays(why),
     };
-    match trash {
-        Some(trash) => trash.take(&file, session_id, now, |from, to| fs::rename(from, to)),
-        None => Trashed::Stays("this system has no trash".into()),
+    TrashedSession {
+        file: move_part(SessionPart::File),
+        folder: move_part(SessionPart::Folder),
     }
 }
 
@@ -54,22 +68,26 @@ impl Trash {
 
     fn take(
         &self,
-        file: &Path,
+        old_place: &Path,
+        part: SessionPart,
         session_id: &str,
         now: &Zoned,
         rename: impl Fn(&Path, &Path) -> io::Result<()>,
     ) -> Trashed {
-        self.move_in(file, session_id, now, rename)
+        self.move_in(old_place, part, session_id, now, rename)
             .unwrap_or_else(|e| {
                 let (Self::Freedesktop(trash) | Self::MacOs(trash)) = self;
-                let (file, trash) = (file.display(), trash.display());
-                Trashed::Stays(format!("could not move {file} to the trash {trash}: {e}"))
+                let (old_place, trash) = (old_place.display(), trash.display());
+                Trashed::Stays(format!(
+                    "could not move {old_place} to the trash {trash}: {e}"
+                ))
             })
     }
 
     fn move_in(
         &self,
-        file: &Path,
+        old_place: &Path,
+        part: SessionPart,
         session_id: &str,
         now: &Zoned,
         rename: impl Fn(&Path, &Path) -> io::Result<()>,
@@ -81,25 +99,25 @@ impl Trash {
                 only_the_users.create(trash.join(folder))?;
             }
         }
-        let mut name = format!("{session_id}.jsonl");
+        let mut name = part.name(session_id);
         let mut others = 1;
         let (info, place) = loop {
-            match self.reserve(&name, file, now) {
+            match self.reserve(&name, old_place, part, now) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                     others += 1;
-                    name = format!("{session_id}.{others}.jsonl");
+                    name = part.name(&format!("{session_id}.{others}"));
                 }
                 reserved => break reserved?,
             }
         };
-        let Err(e) = rename(file, &place.path) else {
+        let Err(e) = rename(old_place, &place.path) else {
             return Ok(Trashed::Moved);
         };
         let place_is_free = place.take_back();
         if place_is_free && let Some(info) = info {
             info.take_back();
         }
-        match (is_gone(file), place_is_free) {
+        match (is_gone(old_place), place_is_free) {
             (false, _) => Err(e),
             (true, true) => Ok(Trashed::WasGone),
             (true, false) => Ok(Trashed::Moved),
@@ -109,14 +127,19 @@ impl Trash {
     fn reserve(
         &self,
         name: &str,
-        file: &Path,
+        old_place: &Path,
+        part: SessionPart,
         now: &Zoned,
-    ) -> io::Result<(Option<NewFile>, NewFile)> {
+    ) -> io::Result<(Option<NewEntry>, NewEntry)> {
+        let hold = |path| match part {
+            SessionPart::File => NewEntry::file(path, ""),
+            SessionPart::Folder => NewEntry::folder(path),
+        };
         match self {
             Self::Freedesktop(trash) => {
                 let info = trash.join("info").join(format!("{name}.trashinfo"));
-                let info = NewFile::create(info, &trash_info(file, now))?;
-                match NewFile::create(trash.join("files").join(name), "") {
+                let info = NewEntry::file(info, &trash_info(old_place, now))?;
+                match hold(trash.join("files").join(name)) {
                     Ok(place) => Ok((Some(info), place)),
                     Err(e) => {
                         info.take_back();
@@ -124,19 +147,19 @@ impl Trash {
                     }
                 }
             }
-            Self::MacOs(trash) => Ok((None, NewFile::create(trash.join(name), "")?)),
+            Self::MacOs(trash) => Ok((None, hold(trash.join(name))?)),
         }
     }
 }
 
-struct NewFile {
+struct NewEntry {
     path: PathBuf,
     created: Metadata,
     text_len: usize,
 }
 
-impl NewFile {
-    fn create(path: PathBuf, text: &str) -> io::Result<Self> {
+impl NewEntry {
+    fn file(path: PathBuf, text: &str) -> io::Result<Self> {
         let mut file = File::create_new(&path)?;
         let new = Self {
             path,
@@ -150,9 +173,20 @@ impl NewFile {
         Ok(new)
     }
 
+    fn folder(path: PathBuf) -> io::Result<Self> {
+        fs::create_dir(&path)?;
+        let created = fs::symlink_metadata(&path)?;
+        Ok(Self {
+            path,
+            created,
+            text_len: 0,
+        })
+    }
+
     /// A failed rename may be done (rename(2), BUGS); NFS asks its server on open (nfs(5)).
     fn take_back(&self) -> bool {
         let removed = match File::open(&self.path).and_then(|there| there.metadata()) {
+            Ok(there) if self.is(&there) && there.is_dir() => fs::remove_dir(&self.path),
             Ok(there) if self.is(&there) => fs::remove_file(&self.path),
             Ok(_) => Err(io::Error::other("it holds something else now")),
             Err(e) => Err(e),
@@ -169,7 +203,7 @@ impl NewFile {
 
     fn is(&self, there: &Metadata) -> bool {
         (there.dev(), there.ino()) == (self.created.dev(), self.created.ino())
-            && there.len() <= self.text_len as u64
+            && (there.is_dir() || there.len() <= self.text_len as u64)
     }
 }
 
