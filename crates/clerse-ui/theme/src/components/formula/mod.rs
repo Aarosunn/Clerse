@@ -56,6 +56,7 @@ pub struct FormulaPage {
     glyphs: Rc<MathGlyphs>,
     ascent: Pixels,
     descent: Pixels,
+    width: Pixels,
 }
 
 impl FormulaPage {
@@ -89,18 +90,19 @@ impl FormulaPage {
             },
             sizes,
         );
+        let width = px(width_of(&page, doc, f32::from(width)));
         Self {
             page,
             look,
             glyphs,
             ascent,
             descent,
+            width,
         }
     }
 
     pub fn width(&self) -> Pixels {
-        let xs = self.page.spots.iter().map(|(_, s)| s.x);
-        px(xs.fold(0., f32::max))
+        self.width
     }
 
     pub fn height(&self) -> Pixels {
@@ -174,6 +176,17 @@ impl FormulaPage {
             }
         }
     }
+}
+
+/// Without the space at the end of a line that hangs over the room.
+fn width_of(page: &Page, doc: &Doc, room: f32) -> f32 {
+    let is_after_a_space = |cursor: &Cursor| {
+        let before = cursor.at.checked_sub(1).and_then(|at| doc.cells.get(at));
+        cursor.path.is_empty() && before.is_some_and(|cell| cell.text_char() == Some(' '))
+    };
+    let spots = page.spots.iter().map(|(_, spot)| spot);
+    let inside = spots.filter(|spot| spot.x <= room || !is_after_a_space(&spot.cursor));
+    inside.map(|spot| spot.x).fold(0., f32::max)
 }
 
 struct Brush<'a> {

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use clerse_math::doc::Doc;
+use clerse_math::doc::{Doc, Hold};
 use clerse_math::flow::Sizes;
 use gpui::{
     App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
@@ -12,6 +12,7 @@ use gpui::{
 use super::*;
 
 const PAGES_KEPT: usize = 2;
+const LEAST_READABLE: f32 = 7.;
 
 struct Kept {
     laid_out: Pixels,
@@ -92,9 +93,7 @@ impl Read {
         if let Some(known) = kept.iter().find(|k| k.fits(look, width, slack)) {
             return known.page.clone();
         }
-        let sizes = Sizes::default();
-        let page = FormulaPage::new(&self.doc, &sizes, look.clone(), width, window, cx);
-        let page = Rc::new(page);
+        let page = Rc::new(self.lay_out(look, width, window, cx));
         if kept.len() == PAGES_KEPT {
             kept.remove(0);
         }
@@ -114,6 +113,43 @@ impl Read {
         let kept = self.kept.borrow();
         kept.iter().rev().find(is_it).map(|k| k.page.clone())
     }
+
+    /// A formula that would have to be too small for this width is laid out as it was typed.
+    fn lay_out(
+        &self,
+        look: &TextLook,
+        width: Pixels,
+        window: &Window,
+        cx: &mut App,
+    ) -> FormulaPage {
+        let mut set = |doc: &Doc| {
+            let sizes = Sizes::default();
+            FormulaPage::new(doc, &sizes, look.clone(), width, window, cx)
+        };
+        let page = set(&self.doc);
+        let tiny = tiny_formulas(&self.doc, &page, look.px(LEAST_READABLE));
+        if tiny.is_empty() {
+            return page;
+        }
+        let mut doc = Doc::clone(&self.doc);
+        for run in tiny.into_iter().rev() {
+            doc.make_text(run, Hold::Free);
+        }
+        set(&doc)
+    }
+}
+
+fn tiny_formulas(doc: &Doc, page: &FormulaPage, least: f32) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = vec![];
+    for (_, spot) in page.page.spots.iter().filter(|(_, s)| s.size < least) {
+        let at = spot.cursor.top_index();
+        let is_known = out.last().is_some_and(|run| run.contains(&at));
+        let is_math = (doc.cells.get(at)).is_some_and(|cell| cell.text_char().is_none());
+        if is_math && !is_known {
+            out.push(doc.run_of(at));
+        }
+    }
+    out
 }
 
 fn whole(width: Pixels, window: &Window) -> Pixels {
