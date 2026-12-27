@@ -502,6 +502,32 @@ fn two_equal_blocks_of_a_reply_are_told_apart(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn equal_blocks_in_a_list_and_a_quote_are_told_apart(cx: &mut TestAppContext) {
+    const SMALL: &str = "```ui\nroot = Stat(\"Crates\", 128)\n```";
+    let within = |by: &str| SMALL.replace('\n', &format!("\n{by}"));
+    let text = format!(
+        "Look:\n\n{SMALL}\n\n- one\n\n  {}\n\n> {}\n",
+        within("  "),
+        within("> ")
+    );
+    let (wb, cx) = open_with(&text, false, cx);
+    for (sel, nth) in [
+        ("figure-4-0.3.0", ".2"),
+        ("figure-4-0.2.0.1", ".1"),
+        (HERE, ".0"),
+    ] {
+        drag_from(sel, (1500., 120.), Modifiers::default(), cx);
+        let calls = sent(&wb, cx);
+        let [Call::ViewCreate { item, .. }] = creates(&calls)[..] else {
+            panic!("{sel}: {calls:?}")
+        };
+        let path = item.path.as_deref().unwrap();
+        assert!(path.ends_with(nth), "{sel}: {path}");
+        advance_chats(cx, 1.);
+    }
+}
+
+#[gpui::test]
 fn copying_a_reply_gives_all_its_text_while_a_figure_is_out(cx: &mut TestAppContext) {
     let (wb, cx) = open_with(TREE, false, cx);
     let calls = pull_out(&wb, cx);
