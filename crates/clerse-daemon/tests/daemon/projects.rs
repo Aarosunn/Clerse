@@ -477,6 +477,38 @@ async fn canvas_layout_is_kept_per_project_across_restarts() {
 }
 
 #[tokio::test]
+async fn a_canvas_with_the_old_window_list_still_opens() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let scope = format!("project:{pid}");
+    let layout = json!({"camera": {"x": -5.0, "y": 3.0, "zoom": 0.5},
+        "sections": [{"root": root, "x": 5.0, "y": 0.0, "w": 900.0, "h": 700.0,
+            "chat_w": 872.0, "col": {"leaf": "chat"}}]});
+    let mut old = layout.clone();
+    old["windows"] = json!([
+        {"kind": "terminal", "id": 1, "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0},
+        {"kind": "view", "id": 2, "x": 0.0, "y": 0.0, "w": -1.0, "h": 1.0}]);
+    let stored = json!({"scope": scope, "key": "canvas_layout", "value": old});
+    c.call("settings.set", stored).await;
+    let get = json!({"project_id": pid});
+    assert_eq!(c.call("canvas.get", get.clone()).await, layout);
+    let unread: i64 = env.db().value(
+        "SELECT count(*) FROM settings WHERE scope = ?1 AND key LIKE 'canvas_layout_unread:%'",
+        [&scope],
+    );
+    assert_eq!(unread, 0, "it was not set aside");
+
+    let set = json!({"project_id": pid, "layout": old});
+    assert_eq!(c.call("canvas.set", set).await, json!(null));
+    let kept: String = env.db().value(
+        "SELECT value_json FROM settings WHERE scope = ?1 AND key = 'canvas_layout'",
+        [&scope],
+    );
+    assert_eq!(serde_json::from_str::<Value>(&kept).unwrap(), layout);
+}
+
+#[tokio::test]
 async fn a_canvas_made_from_an_older_one_is_refused() {
     let env = Env::new("allow").await;
     let (mut a, mut b) = (env.client().await, env.client().await);
