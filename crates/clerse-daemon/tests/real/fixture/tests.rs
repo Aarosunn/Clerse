@@ -462,6 +462,12 @@ fn keys_that_may_name_the_account_are_found() {
         "uuid",
         "user_message_uuid",
         "report_message_uuids",
+        "logical_parent_uuid",
+        "anchor_uuid",
+        "head_uuid",
+        "tail_uuid",
+        "uuids",
+        "all_uuids",
         "session_id",
     ] {
         assert_eq!(found(json!({ k: "x" })), Vec::<String>::new(), "{k}");
