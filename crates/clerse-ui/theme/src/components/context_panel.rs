@@ -73,7 +73,7 @@ pub fn bar_tip(d: &ContextData, kind: CtxBarKind) -> Option<String> {
 
 fn limit_words(d: &ContextData) -> Option<String> {
     d.limit
-        .map(|limit| format!("Shortens at {}%", (limit * 100.).round()))
+        .map(|limit| format!("Autocompacts at {}%", (limit * 100.).round()))
 }
 
 const BAR_H: f32 = 10.;
@@ -164,7 +164,6 @@ impl RenderOnce for ContextPanel {
                 });
             }
         };
-        let accent = if d.warn { WARN_AMBER } else { TEXT_SECONDARY };
 
         let close = {
             let on = self.on_close.clone();
@@ -242,7 +241,9 @@ impl RenderOnce for ContextPanel {
                             .child(SharedString::from(format!("· {}", d.age)))
                     })),
             )
-            .child(text(TYPE_BTW_ACTION, accent).child(SharedString::from(d.verdict.clone())));
+            .child(
+                text(TYPE_BTW_ACTION, TEXT_SECONDARY).child(SharedString::from(d.verdict.clone())),
+            );
 
         let row_color = |i: usize| d.rows.get(i).map_or(CTX_TRACK, |r| r.color);
         let segment = |si: usize, share: f32| {
