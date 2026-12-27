@@ -1124,3 +1124,19 @@ async fn antigravity_is_told_how_to_draw_beside_the_first_message() {
     assert!(along.contains("`root` first"), "{along}");
     assert_eq!(sent[1]["prompt"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn after_a_restart_antigravity_is_not_told_again() {
+    let mut script = start();
+    script.extend(turn(ONE, 3, "PINEAPPLE"));
+    script.extend(opens("session/resume", ONE));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    chat.restart().await;
+    let second = chat.says(first, chat.account, "again").await;
+    chat.reply(second).await;
+    let sent = chat.sent("session/prompt");
+    let blocks = |n: usize| sent[n]["prompt"].as_array().unwrap().len();
+    assert_eq!((blocks(0), blocks(1)), (2, 1));
+}
