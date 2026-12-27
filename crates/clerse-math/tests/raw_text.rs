@@ -260,6 +260,14 @@ fn a_word_below_a_line_corrected_with_backspace_is_the_corrected_word() {
 }
 
 #[test]
+fn a_decimal_behind_typed_marks_stays_out_of_the_formula() {
+    for text in ["\\(a^2\\).1", "\\(x_1\\).5 is", "\\(a^2\\).1/2"] {
+        assert_eq!(typed(text).text(), text);
+    }
+    assert_eq!(typed("x^2.5").text(), "\\(x^{2.5}\\)");
+}
+
+#[test]
 fn words_below_a_line_can_be_undone() {
     let mut editor = typed("x^2 = 5/number ");
     let after = editor.state().clone();
