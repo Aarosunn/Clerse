@@ -297,6 +297,12 @@ pub(super) fn ends_in_address(text: &str) -> bool {
 }
 
 pub(super) fn link_addresses(runs: &mut Vec<Inline>) {
+    let needs_work = |run: &Inline| {
+        run.text.is_empty() || run.text.contains(SCHEME) || run.link.as_deref() == Some("")
+    };
+    if !runs.iter().any(needs_work) {
+        return;
+    }
     for mut style in std::mem::take(runs) {
         let text = std::mem::take(&mut style.text);
         let mut rest = text.as_str();
