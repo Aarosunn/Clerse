@@ -114,10 +114,7 @@ impl Editor {
     }
 
     pub(super) fn regrow_here(&mut self) {
-        self.regrow_at(self.now.cursor.at);
-    }
-
-    pub(super) fn regrow_at(&mut self, at: usize) {
+        let at = self.now.cursor.at;
         self.regrow_between(at, at, New::None);
     }
 

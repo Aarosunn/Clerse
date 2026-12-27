@@ -17,18 +17,23 @@ pub fn els(text: &str) -> Vec<El> {
 }
 
 pub fn to_typed(row: &[Node]) -> String {
+    spelled(row, true)
+}
+
+fn spelled(row: &[Node], is_end: bool) -> String {
     let mut out = String::new();
     let mut at = 0;
     while at < row.len() {
         let before = at.checked_sub(1).map(|i| &row[i]);
         let is_word = |n: &Node| n.is_letter() || matches!(n, Node::Sym(s) if s.is_word());
         let word = row[at..].iter().take_while(|n| is_word(n)).count();
+        let is_last = is_end && at + 1 == row.len();
         let piece = if word > 0 {
-            letters(&row[at..at + word])
+            letters(&row[at..at + word], at == 0)
         } else if is_powered_fraction(&row[at], row.get(at + 1)) {
-            format!("({})", piece(&row[at]))
+            format!("({})", piece(&row[at], false))
         } else {
-            piece(&row[at])
+            piece(&row[at], is_last)
         };
         if needs_space(before, &row[at], &out, &piece) {
             out.push(' ');
@@ -56,46 +61,60 @@ fn needs_space(before: Option<&Node>, node: &Node, out: &str, piece: &str) -> bo
     }
 }
 
-fn letters(run: &[Node]) -> String {
-    let typed: Vec<String> = run.iter().map(piece).collect();
+fn letters(run: &[Node], is_first: bool) -> String {
+    let typed: Vec<String> = run.iter().map(|n| piece(n, false)).collect();
     let joined = typed.concat();
     let chars: Vec<char> = joined.chars().collect();
-    if segment(&chars) == run {
+    if segment(&chars, is_first) == run {
         joined
     } else {
         typed.join(" ")
     }
 }
 
-fn piece(node: &Node) -> String {
+fn piece(node: &Node, is_end: bool) -> String {
     match node {
         Node::Char(c) => c.to_string(),
         Node::Sym(sym) => sym.typed.into(),
-        Node::Script { sub, sup } => script('_', sub.as_ref()) + &script('^', sup.as_ref()),
+        Node::Script { sub, sup } => {
+            let is_last = is_end && sup.is_none();
+            script('_', sub.as_ref(), is_last) + &script('^', sup.as_ref(), is_end)
+        }
         Node::Frac(num, den) if num.is_empty() && den.is_empty() => "/".into(),
-        Node::Frac(num, den) => format!("{}/{}", term(num), term(den)),
-        Node::Root(body) => format!("sqrt({})", to_typed(body)),
+        Node::Frac(num, den) => format!("{}/{}", term(num, false), term(den, is_end)),
+        Node::Root(body) => format!("sqrt({})", spelled(body, false)),
         Node::Fence(fence) => {
             let close = fence.close.map_or_else(String::new, String::from);
-            format!("{}{}{close}", fence.open, to_typed(&fence.body))
+            let body = spelled(&fence.body, is_end && fence.close.is_none());
+            format!("{}{body}{close}", fence.open)
         }
-        Node::Group(body) => format!("({})", to_typed(body)),
+        Node::Group(body) => format!("({})", spelled(body, false)),
         Node::Raw(code) => code.clone(),
     }
 }
 
-fn script(sign: char, row: Option<&Row>) -> String {
-    let typed = |row: &Row| format!("{sign}{}", in_brackets(row, is_bare_script(sign, row)));
+fn script(sign: char, row: Option<&Row>, is_end: bool) -> String {
+    let typed = |row: &Row| {
+        format!(
+            "{sign}{}",
+            in_brackets(row, is_bare_script(sign, row), is_end)
+        )
+    };
     row.map_or_default(typed)
 }
 
-fn term(row: &[Node]) -> String {
-    in_brackets(row, is_bare_term(row))
+fn term(row: &[Node], is_end: bool) -> String {
+    in_brackets(row, is_bare_term(row), is_end)
 }
 
-fn in_brackets(row: &[Node], is_bare: bool) -> String {
-    let typed = to_typed(row);
-    if is_bare { typed } else { format!("({typed})") }
+fn in_brackets(row: &[Node], is_bare: bool, is_end: bool) -> String {
+    let is_unfinished = is_end && matches!(row, [Node::Fence(fence)] if fence.close.is_none());
+    let typed = spelled(row, is_unfinished);
+    if is_bare || is_unfinished {
+        typed
+    } else {
+        format!("({typed})")
+    }
 }
 
 fn is_bare_script(sign: char, row: &[Node]) -> bool {
@@ -258,7 +277,7 @@ impl Parser<'_> {
             len -= 4;
         }
         let mut at = from;
-        for node in segment(&word[..len]) {
+        for node in segment(&word[..len], out.row.is_empty()) {
             let typed = if let Node::Sym(sym) = &node {
                 sym.typed.len()
             } else {
@@ -303,7 +322,7 @@ impl Parser<'_> {
             && self.depth <= DEEPEST
             && let Some(open @ ('(' | '{')) = self.char_at(self.at)
         {
-            return self.bracket(open).body;
+            return without_group(vec![Node::Fence(self.bracket(open))]);
         }
         if out.is_empty() && self.char_at(self.at) == Some('*') {
             self.at += 1;

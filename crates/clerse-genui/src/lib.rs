@@ -1,4 +1,5 @@
 pub mod build;
+pub mod figure;
 pub mod lang;
 pub mod layered;
 pub mod motion;

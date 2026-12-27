@@ -477,6 +477,35 @@ pub(super) fn canvas_codex() -> Scene {
     drawn(&m, &ui_of(size))
 }
 
+pub(super) fn canvas_three_clis() -> Scene {
+    let mut nodes = [
+        you(1, None, "Should Bash get a different timeout from Edit?"),
+        agent(2, Some(1), "Probably: a diff needs reading."),
+        you(10, None, "Should Bash get a different timeout from Edit?"),
+        agent(11, Some(10), "Probably: a diff needs reading."),
+        you(20, None, "Should Bash get a different timeout from Edit?"),
+        agent(21, Some(20), "Probably: a diff needs reading."),
+    ];
+    let mut accounts = super::accounts();
+    accounts.retain(|a| a.id != 2);
+    let by_cli = [1, 4, 3];
+    for (two, account) in nodes.chunks_mut(2).zip(by_cli) {
+        two.iter_mut().for_each(|n| n.account_id = account);
+    }
+    let mut m = model_of(&nodes);
+    m.on_response(&Call::AccountList {}, Ok(json!(accounts)));
+    let size = (440., 420.);
+    let home = crate::canvas::section::Home::new(size, true);
+    let at = [(1, 0.), (10, 660.), (20, 1320.)];
+    let saved = CanvasLayout {
+        sections: at.map(|(root, x)| home.layout(root, (x, 100.))).into(),
+        ..Default::default()
+    };
+    laid_out(&mut m, saved);
+    m.select(Some(2));
+    drawn(&m, &ui_of(size))
+}
+
 pub(crate) fn card_abroad() -> (crate::state::Model, crate::derive::UiState) {
     let mut nodes = [
         you(1, None, "Fix the retry timeout."),

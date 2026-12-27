@@ -1,77 +1,82 @@
 use std::ops::Range;
 
-use super::Editor;
+use super::{Editor, State};
 use crate::cursor::{Cursor, Step};
-use crate::doc::{Cell, Hold};
+use crate::doc::{Cell, Doc, Hold};
 use crate::node::{Node, Slot, char_of};
 use crate::rules;
 
 impl Editor {
-    pub(super) fn words_to_text(&mut self, next: char) {
-        let path = &self.now.cursor.path;
-        let Some(top) = path.first().map(|step| step.node) else {
+    pub(super) fn words_below_line_to_text(&mut self) {
+        let Cursor { path, .. } = &self.now.cursor;
+        let is_in_bracket = !path.iter().all(|step| step.slot.is_term());
+        let is_below = self.now.cursor.slot() == Some(Slot::Den);
+        if is_in_bracket || !is_below || !self.is_at_every_end() {
+            return;
+        }
+        let is_free = self.now.doc.cells[self.now.cursor.top_index()].hold == Hold::Free;
+        let row = self.now.doc.row(path).filter(|row| rules::has_words(row));
+        let words = row.filter(|_| is_free).and_then(|row| letters_of(row));
+        let Some(words) = words else { return };
+        let Some(before) = self.before_line() else {
             return;
         };
-        let cell = &self.now.doc.cells[top];
-        if cell.hold != Hold::Free || !self.is_at_every_end() {
-            return;
+        self.now = before;
+        self.leave_all();
+        for c in std::iter::once('/').chain(words.chars()) {
+            self.insert_text(c, Hold::Free);
         }
-        let level = self.level_with_words(path);
-        if level.is_some_and(|level| self.type_again_as_text(level)) {
-            self.words_to_text(next);
-            return;
+        self.regrow_here();
+    }
+
+    fn before_line(&mut self) -> Option<State> {
+        let mut begun = self.now.clone();
+        begun.doc.row_mut(&begun.cursor.path)?.clear();
+        begun.cursor.at = 0;
+        let nodes = |doc: &Doc| doc.nodes(0..doc.cells.len());
+        while let Some(before) = self.before_lines.pop() {
+            let mut editor = Self {
+                now: before.clone(),
+                ..Self::default()
+            };
+            editor.key('/');
+            editor.settle();
+            let State { doc, cursor } = &editor.now;
+            if *cursor == begun.cursor && nodes(doc) == nodes(&begun.doc) {
+                return Some(before);
+            }
         }
+        None
+    }
+
+    pub(super) fn empty_bracket_to_text(&mut self) {
+        let Some(top) = self.now.cursor.path.first().map(|step| step.node) else {
+            return;
+        };
         let cell = &self.now.doc.cells[top];
         let is_empty =
             matches!(&cell.node, Node::Fence(f) if f.close.is_none() && f.body.is_empty());
-        if is_empty && matches!(next, ')' | ']' | '\n') {
-            let is_named = top > 1 && {
-                let run = self.now.doc.run_of(top).start..top;
-                self.is_guessed_index(top - 1, run)
-            };
-            let from = if is_named { top - 2 } else { top };
-            self.formula_to_text(from..top + 1, Hold::Free);
-            self.regrow_here();
+        if cell.hold != Hold::Free || !is_empty {
+            return;
         }
+        let is_named = top > 1 && {
+            let run = self.now.doc.run_of(top).start..top;
+            self.is_guessed_index(top - 1, run)
+        };
+        let from = if is_named { top - 2 } else { top };
+        self.formula_to_text(from..top + 1, Hold::Free);
+        self.regrow_here();
     }
 
-    fn first_bracket(path: &[Step]) -> Option<usize> {
-        let is_bracket = |step: &Step| matches!(step.slot, Slot::Fence | Slot::Root);
-        path.iter().position(is_bracket)
-    }
-
-    fn level_with_words(&self, path: &[Step]) -> Option<usize> {
-        let fence_at = |level: usize| match self.now.doc.node_at(&path[..level], path[level].node) {
-            Some(Node::Fence(fence)) => Some(fence.open),
-            _ => None,
-        };
-        let whole_script = |level: usize| {
-            let is_first = path[level].node == 0 && path[level - 1].slot.is_script();
-            fence_at(level).filter(|_| is_first)
-        };
-        let has_words = |level: &usize| {
-            let Some(row) = self.now.doc.row(&path[..=*level]) else {
-                return false;
-            };
-            let wholes: Vec<char> = (1..=*level).filter_map(whole_script).collect();
-            match wholes[..] {
-                [] => !path[*level].slot.is_script() && rules::has_words(row),
-                _ => !wholes.contains(&'{') && rules::has_phrase(row),
-            }
-        };
-        let words = (0..path.len()).rev().find(has_words)?;
-        Some(Self::first_bracket(&path[..=words]).unwrap_or(words))
-    }
-
-    fn is_at_every_end(&self) -> bool {
+    pub(super) fn is_at_every_end(&self) -> bool {
         let Cursor { path, at } = &self.now.cursor;
-        let is_begun = |depth: usize| {
-            let node = self.now.doc.node_at(&path[..depth], path[depth].node);
-            matches!(node, Some(Node::Frac(_, den)) if den.is_empty())
-        };
         let is_last = |depth: usize| {
-            (path[depth].slot != Slot::Num || is_begun(depth))
-                && (depth == 0 || path[depth].node + 1 == self.now.doc.len_of(&path[..depth]))
+            let row = &path[..depth];
+            let node = self.now.doc.node_at(row, path[depth].node);
+            let is_closed = matches!(node, Some(Node::Fence(fence)) if fence.close.is_some());
+            path[depth].slot != Slot::Num
+                && !is_closed
+                && (depth == 0 || path[depth].node + 1 == self.now.doc.len_of(row))
         };
         *at == self.now.doc.len_of(path) && (0..path.len()).all(is_last)
     }
@@ -91,12 +96,7 @@ impl Editor {
         let Node::Script { sub: Some(row), .. } = &self.now.doc.cells[node].node else {
             return None;
         };
-        let typed = |node: &Node| match node {
-            Node::Sym(sym) => Some(sym.typed.into()),
-            node => char_of(node).map(String::from),
-        };
-        let letters: Option<String> = row.iter().map(typed).collect();
-        letters.filter(|_| self.is_guessed_index(node, run))
+        letters_of(row).filter(|_| self.is_guessed_index(node, run))
     }
 
     pub(super) fn name_to_text(&mut self, goes_on: bool) -> bool {
@@ -147,4 +147,12 @@ impl Editor {
             }
         }
     }
+}
+
+fn letters_of(row: &[Node]) -> Option<String> {
+    let typed = |node: &Node| match node {
+        Node::Sym(sym) => Some(sym.typed.into()),
+        node => char_of(node).map(String::from),
+    };
+    row.iter().map(typed).collect()
 }

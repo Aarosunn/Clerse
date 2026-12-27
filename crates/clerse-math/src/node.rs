@@ -279,12 +279,25 @@ pub fn without_group(mut row: Row) -> Row {
     row
 }
 
-pub fn segment(run: &[char]) -> Row {
+pub fn segment(run: &[char], is_first: bool) -> Row {
     let mut out: Row = vec![];
     for &letter in run {
         push_letter(&mut out, letter);
     }
+    if is_first {
+        spell_lone_operator(&mut out);
+    }
     out
+}
+
+pub fn spell_lone_operator(row: &mut Row) -> bool {
+    let [Node::Sym(sym)] = row[..] else {
+        return false;
+    };
+    if !sym.is_operand() {
+        *row = sym.typed.chars().map(Node::Char).collect();
+    }
+    !sym.is_operand()
 }
 
 pub fn push_letter(out: &mut Row, letter: char) -> bool {

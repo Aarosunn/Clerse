@@ -4,6 +4,7 @@ pub mod btw;
 pub mod canvas;
 pub mod chat;
 pub mod derive;
+pub(crate) mod figures;
 pub mod fixtures;
 pub mod hub;
 pub mod markdown;

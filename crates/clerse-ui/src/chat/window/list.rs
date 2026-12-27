@@ -328,7 +328,7 @@ impl ThreadWindow {
         self.look().is_some_and(|l| l.rows == r)
     }
 
-    pub(super) fn body_width(&self) -> f32 {
+    pub(crate) fn body_width(&self) -> f32 {
         self.rect().w / self.win.scale - 2. * WINDOW_BORDER
     }
 

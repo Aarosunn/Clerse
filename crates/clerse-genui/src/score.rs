@@ -3,7 +3,7 @@ use std::sync::Arc;
 use clerse_theme::tokens::TEXT;
 
 use crate::build::PANEL;
-use crate::motion::{along, cut, length, smooth};
+use crate::motion::{along, cut, length, length_in_common, smooth};
 use crate::node::{Cue, Kind, Node, P, Play};
 
 pub const TEMPO: f32 = 1.;
@@ -769,7 +769,7 @@ fn gates(g: &mut Node) {
 
 fn shared(a: &[P], b: &[P]) -> f32 {
     let most = length(a).min(length(b));
-    let mut d = 0.;
+    let mut d = length_in_common(a, b);
     while d < most && dist(along(a, d), along(b, d)) < 0.8 {
         d += 1.;
     }

@@ -205,6 +205,7 @@ fn a_link_in_a_btw_answer_opens_the_same_popup(cx: &mut TestAppContext) {
             created_at: 0,
             account_id: 1,
             branch_node_id: None,
+            view_id: None,
         }];
         t.toggle_btw_history(1, w, cx);
     });

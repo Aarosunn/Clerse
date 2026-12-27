@@ -12,7 +12,6 @@ mod formula;
 mod grow;
 mod keys;
 mod moves;
-mod pieces;
 mod settle;
 mod toggle;
 mod words;
@@ -21,7 +20,6 @@ use change::Change;
 use composing::Composing;
 pub use keys::may_start;
 pub use moves::Go;
-use pieces::{Piece, TypedSince};
 
 const UNDO_STEPS: usize = 1000;
 
@@ -41,8 +39,8 @@ pub struct Editor {
     composing: Option<Composing>,
     limit: Option<usize>,
     typing_word: bool,
-    after_marks: bool,
-    pieces: Option<TypedSince>,
+    marked_by_hand: Option<u32>,
+    before_lines: Vec<State>,
 }
 
 impl Editor {
@@ -89,9 +87,9 @@ impl Editor {
         self.unmark();
         let before = self.now.clone();
         self.typing_word = false;
-        self.after_marks = false;
+        self.marked_by_hand = None;
         self.before_change = None;
-        self.pieces = None;
+        self.before_lines.clear();
         change(self);
         self.anchor = None;
         self.remember(before);
@@ -148,8 +146,8 @@ impl Editor {
         self.anchor = None;
         self.before_change = None;
         self.typing_word = false;
-        self.after_marks = false;
-        self.pieces = None;
+        self.marked_by_hand = None;
+        self.before_lines.clear();
     }
 
     fn insert_literally(&mut self, text: &str) -> usize {

@@ -287,6 +287,14 @@ impl Pool {
             .collect()
     }
 
+    pub(crate) fn at_work(&self) -> Vec<NodeId> {
+        let at_work =
+            |p: &&Idle| p.agents.load(Ordering::Relaxed) || p.owes_turn.load(Ordering::Relaxed);
+        (self.rest().idle.iter().filter(at_work))
+            .map(|p| p.tip)
+            .collect()
+    }
+
     pub(crate) fn expire(&self, id: u64) {
         let gone = {
             let idle = &mut self.rest().idle;
@@ -586,6 +594,7 @@ async fn watch(
         let works =
             busy.is() || has_agents.load(Ordering::Relaxed) || owes_turn.load(Ordering::Relaxed);
         if worked && !works {
+            app.inbox_changed.notify_waiters();
             if app.live.is_retired(id) || chat::is_put_away(&app, whose.tip) == Some(true) {
                 break;
             }
@@ -754,6 +763,7 @@ fn over(app: &App, id: u64, mut live: Live) {
     drop(live.session);
     live.agents.settle(app, AgentStatus::Stopped);
     app.live.remove(id);
+    app.inbox_changed.notify_waiters();
 }
 
 fn tell_own_turn(

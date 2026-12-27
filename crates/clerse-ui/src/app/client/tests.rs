@@ -82,7 +82,7 @@ fn fake_daemon_with(
                 let stops = matches!(req.call, Call::DaemonStop { force } if force || turns == 0);
                 let outcome = match (protocol, req.call) {
                     (None, _) => error(ErrorCode::BadRequest),
-                    (Some(protocol), Call::DaemonVersion {}) => {
+                    (Some(protocol), Call::DaemonVersion { .. }) => {
                         let v = DaemonVersion {
                             version: env!("CARGO_PKG_VERSION").into(),
                             protocol,
@@ -90,6 +90,8 @@ fn fake_daemon_with(
                             work: work(turns),
                             put_aside: aside.take(),
                             replaced,
+                            locked: false,
+                            pid: 4321,
                         };
                         Outcome::Result(serde_json::to_value(v).unwrap())
                     }
@@ -131,7 +133,10 @@ fn found(
     (found, calls.try_iter().collect())
 }
 
-const VERSION: Call = Call::DaemonVersion {};
+const VERSION: Call = Call::DaemonVersion {
+    key: None,
+    tells_user: true,
+};
 const OLD: Option<u32> = Some(PROTOCOL - 1);
 
 fn stop(force: bool) -> Call {
@@ -162,6 +167,155 @@ fn only_an_older_daemon_is_stopped_and_only_when_idle_or_told_to() {
             found(OLD, turns, restart, PROTOCOL),
             (Ok(()), vec![VERSION, stop(restart), VERSION])
         );
+    }
+}
+
+fn daemon_with_key(socket: &Path, protocol: u32, key: &'static str) {
+    daemon_of(env!("CARGO_PKG_VERSION"), socket, protocol, key);
+}
+
+fn daemon_of(version: &'static str, socket: &Path, protocol: u32, key: &'static str) {
+    let listener = UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+                let Ok(line) = line else { break };
+                let req: Request = serde_json::from_str(&line).unwrap();
+                let given = match req.call {
+                    Call::DaemonVersion { key, .. } => key,
+                    other => panic!("before the door is open: {other:?}"),
+                };
+                let outcome = match given {
+                    Some(given) if given != key => {
+                        Outcome::Error(RpcError::new(ErrorCode::NotAllowed, "a wrong key"))
+                    }
+                    given => {
+                        let version = DaemonVersion {
+                            version: version.into(),
+                            protocol,
+                            started_at: 1,
+                            work: work(0),
+                            put_aside: None,
+                            replaced: false,
+                            locked: given.is_none(),
+                            pid: 4321,
+                        };
+                        Outcome::Result(serde_json::to_value(version).unwrap())
+                    }
+                };
+                let id = req.id;
+                let answer = encode(&Response { id, outcome });
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn a_window_without_the_key_says_so_and_goes_on_when_it_can_read_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("s.sock");
+    let file = clerse_protocol::key_path(&socket);
+    daemon_with_key(&socket, PROTOCOL, "right");
+    let mut finder = Finder::default();
+    let mut find = || {
+        let found = finder.find_with(&socket, None, |_| panic!("one runs"));
+        match found.map(|_| ()) {
+            Err(NoDaemon::Locked(why)) => Some(why),
+            Ok(()) => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    let missing = find().expect("no key file");
+    assert!(missing.contains("s.sock.key") && missing.contains("`kill 4321`"));
+    assert_eq!(find(), Some(missing), "it asks once a look and starts none");
+    let fifo = std::process::Command::new("mkfifo").arg(&file).status();
+    assert!(fifo.unwrap().success());
+    assert!(find().expect("no key").contains("not a file"));
+    std::fs::remove_file(&file).unwrap();
+
+    std::fs::write(&file, "right").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(find().expect("unreadable").contains("ermission denied"));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&file, "of the daemon before").unwrap();
+    assert!(find().expect("a wrong key").contains("a wrong key"));
+    std::fs::write(&file, "right").unwrap();
+    assert_eq!(find(), None);
+}
+
+#[test]
+fn an_open_window_that_is_locked_out_starts_the_daemon_once_when_it_was_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("s.sock");
+    fake_daemon(&socket, Some(PROTOCOL), 0, mpsc::channel().0);
+    let mut finder = Finder::default();
+    let mut find = |may: bool| {
+        let found = finder.find_with(&socket, None, |socket| {
+            assert!(may, "nobody ended it");
+            fake_daemon(socket, Some(PROTOCOL), 0, mpsc::channel().0);
+            Ok(script(dir.path(), "exit 0"))
+        });
+        found.map(|_| ())
+    };
+    assert_eq!(find(false), Ok(()));
+    std::fs::remove_file(&socket).unwrap();
+    daemon_with_key(&socket, PROTOCOL, "k");
+    assert!(matches!(find(false), Err(NoDaemon::Locked(_))));
+    std::fs::remove_file(&socket).unwrap();
+    assert_eq!(find(true), Ok(()));
+    std::fs::remove_file(&socket).unwrap();
+    assert!(matches!(find(false), Err(NoDaemon::Down(_))), "once");
+}
+
+#[test]
+fn a_daemon_that_dies_before_it_answers_is_not_started_again_and_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("s.sock");
+    let mut finder = Finder::default();
+    let first = finder.find_with(&socket, None, |socket| {
+        let (path, listener) = (socket.to_owned(), UnixListener::bind(socket).unwrap());
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            std::fs::remove_file(path).unwrap();
+            drop((listener, stream));
+        });
+        Ok(script(dir.path(), "exit 0"))
+    });
+    assert!(matches!(first.map(|_| ()), Err(NoDaemon::Down(_))));
+    for _ in 0..2 {
+        let next = finder.find_with(&socket, None, |_| panic!("started unasked"));
+        assert!(matches!(next.map(|_| ()), Err(NoDaemon::Down(_))));
+    }
+}
+
+#[test]
+fn an_open_window_takes_the_key_of_the_next_daemon_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut finder = Finder::default();
+    let socket = dir.path().join("s.sock");
+    for key in ["first", "second"] {
+        let _ = std::fs::remove_file(&socket);
+        std::fs::write(clerse_protocol::key_path(&socket), key).unwrap();
+        daemon_with_key(&socket, PROTOCOL, key);
+        let found = finder.find_with(&socket, None, |_| panic!("one runs"));
+        assert_eq!(found.map(|_| ()), Ok(()), "{key}");
+    }
+}
+
+#[test]
+fn a_newer_daemon_that_gives_no_key_is_still_known_as_newer() {
+    for (version, protocol) in [
+        (env!("CARGO_PKG_VERSION"), PROTOCOL + 1),
+        ("99.0.0", PROTOCOL),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("s.sock");
+        daemon_of(version, &socket, protocol, "k");
+        let found = Finder::default().find_with(&socket, None, |_| panic!("one runs"));
+        assert_eq!(found.map(|_| ()), Err(NoDaemon::Newer { replaced: false }));
     }
 }
 
@@ -362,6 +516,8 @@ fn runs(socket: &Path, started_at: i64, put_aside: Option<String>) -> mpsc::Send
             work: work(0),
             put_aside,
             replaced: false,
+            locked: false,
+            pid: 4321,
         };
         let answer = encode(&Response {
             id: serde_json::from_str::<Request>(&line).unwrap().id,

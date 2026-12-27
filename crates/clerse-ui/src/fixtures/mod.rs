@@ -93,6 +93,8 @@ pub fn all_names() -> Vec<&'static str> {
 const DEV: &[&str] = &[
     "canvas-1",
     "canvas-md",
+    "canvas-figures",
+    "canvas-figures-more",
     "canvas-look",
     "canvas-look-full",
     "splash",
@@ -134,6 +136,7 @@ const DEV: &[&str] = &[
     "canvas-folder-question",
     "canvas-codex-secret",
     "canvas-codex",
+    "canvas-three-clis",
     "canvas-tiles-column",
     "canvas-tiles-drag",
     "canvas-tiles-views",
@@ -173,6 +176,8 @@ const MENU: &[&str] = &[
     "hub-list-starting",
     "hub-list-old-daemon",
     "hub-list-old-daemon-rows",
+    "hub-list-locked-daemon",
+    "hub-list-locked-daemon-unseen",
     "hub-list-newer-daemon",
     "hub-list-old-window",
     "hub-list-filter",
@@ -311,6 +316,8 @@ pub fn load(name: &str) -> Option<Scene> {
     let mut scene = match name {
         "canvas-1" => canvas_1(),
         "canvas-md" => canvas_md(),
+        "canvas-figures" => figures::canvas_figures(),
+        "canvas-figures-more" => figures::canvas_figures_more(),
         "canvas-turns" => canvas_turns(),
         "canvas-look" => canvas_look(),
         "canvas-look-full" => canvas_look_full(),
@@ -370,6 +377,7 @@ pub fn load(name: &str) -> Option<Scene> {
         "canvas-codex-run" => canvas_tiles(Tiles::Command).0,
         "canvas-codex-secret" => canvas_tiles(Tiles::Secret).0,
         "canvas-codex" => canvas_codex(),
+        "canvas-three-clis" => canvas_three_clis(),
         "canvas-tiles-column" => canvas_tiles(Tiles::Column).0,
         "canvas-tiles-drag" => canvas_tiles(Tiles::Drag).0,
         "canvas-tiles-views" => canvas_tiles(Tiles::Views).0,
@@ -423,6 +431,7 @@ mod chats;
 use chats::*;
 mod derived;
 use derived::*;
+pub mod figures;
 pub mod menu;
 mod parts;
 pub(crate) use parts::*;

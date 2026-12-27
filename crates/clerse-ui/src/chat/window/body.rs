@@ -15,7 +15,7 @@ fn first_prompt(mark: gpui::AnyElement, since_clear: Option<f32>) -> gpui::Div {
         .justify_center()
         .gap(u(FIRST_PROMPT_GAP))
         .pb(u(FIRST_PROMPT_BELOW))
-        .child(mark)
+        .child(div().debug_selector(|| "idle-mark".into()).child(mark))
         .child(
             ui::text(FIRST_PROMPT_TYPE, TEXT)
                 .line_height(gpui::relative(1.25))

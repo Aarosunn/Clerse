@@ -283,6 +283,8 @@ pub struct ThreadWindow {
     work: crate::chat::work::Work,
     idle: Rc<std::cell::Cell<clerse_theme::mark::Idle>>,
     now: f64,
+    pub(crate) figures: crate::figures::Shared,
+    pub draws_figures: bool,
 }
 
 pub type EventHandler = Rc<dyn Fn(WinEvent, &mut Window, &mut App)>;
@@ -416,6 +418,8 @@ impl ThreadWindow {
         let scroll = ScrollHandle::new();
         ThreadWindow {
             nodes: vec![],
+            figures: Default::default(),
+            draws_figures: true,
             rows: Default::default(),
             settled: None,
             win: Rc::new(win),
@@ -614,8 +618,13 @@ impl ThreadWindow {
         };
     }
 
+    fn picked_agent(&self) -> Option<clerse_theme::components::AgentLook> {
+        self.modes.map(|m| crate::derive::agent_look(m.driver))
+    }
+
     pub(super) fn tail_mark(&self) -> gpui::AnyElement {
-        let mark = clerse_theme::mark::mark(u(TAIL_MARK));
+        let picked = self.picked_agent().filter(|_| self.win.unsent);
+        let mark = clerse_theme::mark::mark(u(TAIL_MARK)).of(picked.unwrap_or(self.win.agent()));
         if !self.work.moving() {
             return mark.into_any_element();
         }
@@ -625,7 +634,8 @@ impl ThreadWindow {
     }
 
     pub(super) fn idle_mark(&self) -> gpui::AnyElement {
-        let mark = clerse_theme::mark::mark(u(46.));
+        let picked = self.picked_agent().unwrap_or(self.win.agent());
+        let mark = clerse_theme::mark::mark(u(46.)).of(picked);
         if clerse_theme::motion::disabled() {
             return mark.into_any_element();
         }

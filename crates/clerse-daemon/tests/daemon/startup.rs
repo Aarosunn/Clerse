@@ -310,10 +310,12 @@ async fn a_database_of_a_development_build_is_put_aside_and_told_once() {
     let mut c = env.client().await;
     let kept = env.dir.path().join("data/clerse.db.old");
     assert!(kept.exists());
-    let first = c.call("daemon.version", json!({})).await;
-    assert_eq!(first["put_aside"], json!(kept));
-    let second = c.call("daemon.version", json!({})).await;
-    assert!(second.get("put_aside").is_none(), "{second}");
+    let script = c.first.take().unwrap();
+    assert!(script.get("put_aside").is_none(), "nobody would see it");
+    for told in [json!(kept), json!(null)] {
+        let window = c.call("daemon.version", json!({"tells_user": true})).await;
+        assert_eq!(window["put_aside"], told);
+    }
     let (pid, root) = c.setup(&env.proj()).await;
     let nodes = c.nodes(pid).await;
     assert_eq!(nodes.iter().map(|n| n.id).collect::<Vec<_>>(), [root]);
@@ -432,6 +434,7 @@ async fn files_and_dirs_are_private() {
     let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(d.join("run")), 0o700);
     assert_eq!(mode(d.join("run/clerse.sock")), 0o600);
+    assert_eq!(mode(d.join("run/clerse.sock.key")), 0o600);
     assert_eq!(mode(d.join("data")), 0o700);
     assert_eq!(mode(d.join("data/clerse.db")), 0o600);
 }
@@ -458,6 +461,10 @@ async fn a_request_line_over_32_mb_is_refused_and_the_connection_closed() {
         .await
         .unwrap();
     let (rd, mut wr) = s.into_split();
+    let mut lines = BufReader::new(rd).lines();
+    let opens = json!({"id": 1, "method": "daemon.version", "params": {"key": env.key()}});
+    wr.write_all(format!("{opens}\n").as_bytes()).await.unwrap();
+    lines.next_line().await.unwrap().expect("the version");
     let chunk = vec![b'x'; 1 << 20];
     for _ in 0..33 {
         if wr.write_all(&chunk).await.is_err() {
@@ -465,7 +472,6 @@ async fn a_request_line_over_32_mb_is_refused_and_the_connection_closed() {
         }
     }
     let _ = wr.shutdown().await;
-    let mut lines = BufReader::new(rd).lines();
     let answer = lines.next_line().await.unwrap().expect("an error line");
     assert!(
         answer.contains("bad_request") && answer.contains("32 MB"),

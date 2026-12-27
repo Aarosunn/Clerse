@@ -691,7 +691,8 @@ mod tests {
         let (message, reply) = (NodeContent::default(), NodeContent::default());
         let mode = clerse_protocol::PermissionMode::default();
         let (_, reply) =
-            (s.insert_aside_branch(&aside, first, message, reply, "asked".into(), mode)).unwrap();
+            (s.insert_aside_branch(&aside, first, (message, &[]), reply, "asked".into(), mode))
+                .unwrap();
         assert!(
             !s.ends_session(reply.id, "asked", None).unwrap(),
             "a side question's, also in its own branch"

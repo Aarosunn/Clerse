@@ -305,7 +305,7 @@ fn lines(
         all().fold(f64::MIN, f64::max),
         all().fold(f64::MAX, f64::min),
     );
-    let from = if min.is_finite() && min > 0. && min > max * 0.6 && max < f64::MAX {
+    let from = if min > max * 0.6 && 0. < min && min < max {
         min - (max - min) * 0.2
     } else {
         min.min(0.)

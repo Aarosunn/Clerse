@@ -1,12 +1,13 @@
-//! The two tools the daemon gives the CLI of a chat (ADR 0031), as an MCP server: JSON-RPC, one
-//! message per line. Who may say it is `communication/agent_socket.rs`.
+//! The tools the daemon gives the CLI of a chat, as an MCP server (ADR 0031, ADR 0040).
 
 use crate::App;
 use crate::communication::agent_socket::{KEY_ENV, Key, RELAY_ARG, SOCKET_ENV, Server};
 use crate::drivers::{self, Purpose, Setup};
 use crate::execution::start::{AGENT_MODE, MAX_AGENTS, max_agents};
 use crate::features::accounts;
+use crate::features::actions::Action;
 use crate::features::spawned::{self, Calls};
+use crate::features::{new_chats, send_message};
 use clerse_protocol::{Account, AccountId, Driver, Model, RpcError, ToolKind};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -14,8 +15,14 @@ use std::sync::Arc;
 pub(crate) const SERVER: &str = "clerse";
 pub(crate) const SPAWN: &str = "spawn_agent";
 pub(crate) const RESULT: &str = "agent_result";
+pub(crate) const SEND: &str = "send_message";
+pub(crate) const OPEN: &str = "open_chat";
+pub(crate) const BRANCH: &str = "branch_chat";
 pub(crate) const SPAWN_ROW: &str = "Start an agent";
 pub(crate) const RESULT_ROW: &str = "Wait for agents";
+pub(crate) const SEND_ROW: &str = "Write to a chat";
+pub(crate) const OPEN_ROW: &str = "Open a chat";
+pub(crate) const BRANCH_ROW: &str = "Branch this chat";
 
 pub(crate) fn ours(name: &str) -> Option<&str> {
     name.strip_prefix("mcp__")?
@@ -40,6 +47,23 @@ pub(crate) fn row(tool: &str, input: &Value) -> Option<(&'static str, ToolKind, 
             Some((SPAWN_ROW, ToolKind::Agent, input))
         }
         RESULT => Some((RESULT_ROW, ToolKind::Other, input)),
+        SEND => Some((SEND_ROW, ToolKind::Other, input)),
+        OPEN => Some((OPEN_ROW, ToolKind::Other, input)),
+        BRANCH => Some((BRANCH_ROW, ToolKind::Other, input)),
+        _ => None,
+    }
+}
+
+pub(crate) fn acting(full_name: &str) -> Option<&'static str> {
+    row(ours(full_name)?, &Value::Null).and_then(|(row, ..)| acting_tool_of(row))
+}
+
+pub(crate) fn acting_tool_of(row: &str) -> Option<&'static str> {
+    match row {
+        SPAWN_ROW => Some(SPAWN),
+        SEND_ROW => Some(SEND),
+        OPEN_ROW => Some(OPEN),
+        BRANCH_ROW => Some(BRANCH),
         _ => None,
     }
 }
@@ -97,7 +121,7 @@ fn hello(params: &Value) -> Value {
 
 async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)> {
     let name = params["name"].as_str().unwrap_or_default();
-    if ![SPAWN, RESULT].contains(&name) {
+    if Action::of(name).is_none() && name != RESULT {
         return Err((BAD_PARAMS, format!("no tool {name:?}")));
     }
     let text = |text: String| json!([{"type": "text", "text": text}]);
@@ -110,12 +134,19 @@ async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)
 pub(crate) enum Caller {
     Chat(Arc<Calls>),
     /// It has the tools only so that its CLI sees the same list as its chat's (another list loses
-    /// the prompt cache, ADR 0007). Whatever it calls is refused with these words.
+    /// the prompt cache, ADR 0007). Whatever it calls is refused; the words say who it is.
     Refused(&'static str),
 }
 
-pub(crate) fn offered(app: &App) -> Result<bool, RpcError> {
-    Ok(app.agent_server.is_some() && max_agents(app)? > 0)
+pub(crate) fn offered(app: &App) -> Result<Option<Vec<Action>>, RpcError> {
+    if app.agent_server.is_none() {
+        return Ok(None);
+    }
+    let starts_none = max_agents(app)? == 0;
+    let mut actions = Action::all_allowed(app);
+    actions.retain(|a| *a != Action::Start || !starts_none);
+    let nothing = starts_none && actions.is_empty();
+    Ok((!nothing).then_some(actions))
 }
 
 pub(crate) struct Given {
@@ -125,14 +156,17 @@ pub(crate) struct Given {
 }
 
 pub(crate) fn give(app: &App, setup: &Setup) -> Option<Given> {
-    let server = app.agent_server.clone().filter(|_| setup.agent_tools)?;
+    let server = app
+        .agent_server
+        .clone()
+        .filter(|_| setup.agent_tools.is_some())?;
     let (caller, calls) = match setup.purpose {
         Purpose::Chat { .. } => {
             let calls = Arc::<Calls>::default();
             (Caller::Chat(calls.clone()), Some(calls))
         }
         Purpose::Aside | Purpose::Describe | Purpose::Question => {
-            (Caller::Refused("a side question cannot start agents"), None)
+            (Caller::Refused("a side question"), None)
         }
     };
     let key = (app.agent_keys.make(caller))
@@ -156,31 +190,56 @@ pub(crate) struct Offer {
     pub caller: Arc<Caller>,
 }
 
-impl Tools for Offer {
-    fn list(&self) -> Value {
-        let accounts = accounts::list(&self.app).unwrap_or_else(|e| {
+impl Offer {
+    fn accounts(&self) -> Vec<Account> {
+        accounts::list(&self.app).unwrap_or_else(|e| {
             eprintln!(
                 "clerse-daemon: no accounts for the agent tools: {}",
                 e.message
             );
             vec![]
+        })
+    }
+}
+
+impl Tools for Offer {
+    fn list(&self) -> Value {
+        let starts = max_agents(&self.app).is_ok_and(|most| most > 0);
+        let allowed = Action::all_allowed(&self.app).into_iter();
+        let allowed = allowed.filter(|action| *action != Action::Start || starts);
+        let described = allowed.map(|action| match action {
+            Action::Start => spawn_tool(&self.accounts()),
+            Action::Write => send_message::tool(),
+            Action::Open => new_chats::open_tool(),
+            Action::Branch => new_chats::branch_tool(),
         });
-        list_for(&accounts)
+        described.chain([result_tool()]).collect()
     }
 
     async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
         let calls = match &*self.caller {
-            Caller::Refused(why) => return Err((*why).to_owned()),
+            Caller::Refused(who) => {
+                let what = Action::of(tool).unwrap_or(Action::Start).words();
+                return Err(format!("{who} cannot {what}"));
+            }
             Caller::Chat(calls) => calls,
         };
-        match tool {
-            SPAWN => spawned::start(&self.app, calls, input).await,
-            _ => spawned::wait(&self.app, calls, input).await,
+        if tool == RESULT {
+            return spawned::wait(&self.app, calls, input).await;
+        }
+        let action = Action::of(tool).ok_or_else(|| format!("no tool {tool:?}"))?;
+        let made = calls.take(tool, input).await?;
+        action.check(&self.app)?;
+        match action {
+            Action::Start => spawned::start(&self.app, &made),
+            Action::Write => send_message::send(&self.app, &made),
+            Action::Open => new_chats::open(&self.app, &made),
+            Action::Branch => new_chats::branch(&self.app, &made),
         }
     }
 }
 
-fn list_for(accounts: &[Account]) -> Value {
+fn spawn_tool(accounts: &[Account]) -> Value {
     let spawn = format!(
         "Starts an agent: a second chat that does one task in this folder and gives one answer. \
          Returns at once; collect the answer with {RESULT}. At most {MAX_AGENTS} run at once, over \
@@ -195,12 +254,7 @@ fn list_for(accounts: &[Account]) -> Value {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let result = format!(
-        "Waits until one of the agents you started with {SPAWN} has ended, or until wait_secs are \
-         over, and says how each stands: its answer if it is done, what it does if it still runs. \
-         Call it again for those that still run."
-    );
-    json!([
+    json!(
         {
             "name": SPAWN,
             "description": spawn,
@@ -232,27 +286,35 @@ fn list_for(accounts: &[Account]) -> Value {
                 "required": ["name", "task"],
                 "additionalProperties": false,
             },
-        },
-        {
-            "name": RESULT,
-            "description": result,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "agents": {
-                        "type": "array", "items": {"type": "integer"},
-                        "description": format!("The numbers {SPAWN} gave. Left out: all whose \
-                                                answer you do not have yet."),
-                    },
-                    "wait_secs": {
-                        "type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECS,
-                        "description": format!("Left out: {MAX_WAIT_SECS}. 0: only look."),
-                    },
+        }
+    )
+}
+
+fn result_tool() -> Value {
+    let result = format!(
+        "Waits until one of the agents you started with {SPAWN} has ended, or until wait_secs are \
+         over, and says how each stands: its answer if it is done, what it does if it still runs. \
+         Call it again for those that still run."
+    );
+    json!({
+        "name": RESULT,
+        "description": result,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agents": {
+                    "type": "array", "items": {"type": "integer"},
+                    "description": format!("The numbers {SPAWN} gave. Left out: all whose \
+                                            answer you do not have yet."),
                 },
-                "additionalProperties": false,
+                "wait_secs": {
+                    "type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECS,
+                    "description": format!("Left out: {MAX_WAIT_SECS}. 0: only look."),
+                },
             },
+            "additionalProperties": false,
         },
-    ])
+    })
 }
 
 fn can_run_agents(a: &Account) -> bool {
@@ -476,14 +538,14 @@ mod tests {
 
     #[test]
     fn the_description_lists_accounts_models_and_levels() {
-        let tools = list_for(&accounts());
-        let said = tools[0]["description"].as_str().unwrap();
+        let tool = spawn_tool(&accounts());
+        let said = tool["description"].as_str().unwrap();
         let (_, list) = said.split_once("Accounts:\n").unwrap();
         assert_eq!(
             list,
             "1: Claude, Claude Code. Models: opus (effort: low, high); haiku\n\
              2: Codex, Codex. Models: not known yet, so leave model and effort out"
         );
-        assert!(!tools.to_string().contains("secret"));
+        assert!(!tool.to_string().contains("secret"));
     }
 }

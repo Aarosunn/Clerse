@@ -28,9 +28,9 @@ Clerse itself (helper silent, command done, schedule due) ──────┘
 | | The window's door | The agents' door |
 |---|---|---|
 | Socket | `clerse.sock` | `clerse-agents.sock` |
-| Key | made at each start of the daemon, in `clerse.sock.key` (0600), shown in `daemon.version` | made for one CLI session, given to the relay that its CLI starts |
+| Key | made at each start of the daemon, in `clerse.sock.key` (0600), given with `daemon.version` | made for one CLI session, given to the relay that its CLI starts |
 | Can do | everything in PROTOCOL.md | the actions below, as that one chat |
-| Without the key | the daemon's version and protocol number, so that another release can say "too old"; nothing else, no events | closed without an answer |
+| Without the key | the daemon's version, protocol number and process number, so that another release can say "too old"; nothing else, no events | closed without an answer |
 | Refused also | a process that descends from the daemon, right key or not: that is an agent's shell | a second connection with a key that is in use, a key whose session ended |
 
 **What it stops.** Checked against an agent whose shell runs as the same user:
@@ -41,9 +41,14 @@ Clerse itself (helper silent, command done, schedule due) ──────┘
 - Any other program that does not know of the key.
 
 **What it cannot stop.** Processes of one user are not protected from each other by the system. A hostile agent with a free shell can still:
-- detach from the daemon's process tree (`systemd-run --user`, a double fork) and then use the key file;
+- detach from the daemon's process tree (`systemd-run --user`, a double fork) and then use the key file. A shell whose CLI has ended is outside of it as well, also when that happens just before the daemon looks at the shell's parent: Linux gives such a process a new parent, and the daemon cannot tell it from a program that was never below it;
 - write into the database file, or replace the `clerse` program;
-- trace the window's process, or press its buttons through the desktop.
+- trace the window's process, or press its buttons through the desktop;
+- kill the daemon.
+
+**When in doubt, the door stays shut.** If the daemon cannot see for sure which program asks (one of its parents is gone when the daemon looks it up, or its number belongs to a younger process by then, `/proc` is hidden, the program runs in another container, so another PID namespace), it says so and lets nobody in; the window tries again by itself. A container of its own for the daemon alone therefore does not work: window and daemon belong in the same one. Before Linux 6.5 the daemon cannot hold on to the process that asks, only look it up by its number.
+
+**The recorder** (`clerse-tape record`, for developers) stands between window and daemon. The daemon then sees the recorder and not who is behind it, so while it runs, an agent's shell with the key gets in. Do not record beside agents you do not trust.
 
 So the doors stop the obvious and the accidental way, and text that talks an agent into it; they are not a sandbox. What protects against a hostile command is the permission bridge *before* the command runs, and in Bypass nothing does. A real wall needs another user or a container per agent. On macOS the check of the process tree is not built: there the key alone counts.
 
@@ -57,14 +62,15 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 |---|---|---|
 | list | `list_chats` | `agents_may_list` |
 | read | `read_chat` | `agents_may_read` |
-| open | `open_chat`: a new chat with a first message, in a folder that Clerse knows already | `agents_may_open` |
-| branch | `branch_chat`: a branch with a first message | `agents_may_branch` |
+| open | `open_chat {text, folder?}`: a new chat with a first message, in a folder that Clerse knows already | `agents_may_open` |
+| branch | `branch_chat {text}`: a branch with a first message; it knows what was said before the user's last message | `agents_may_branch` |
 | write | `send_message` | `agents_may_write` |
 | start | `spawn_agent`, `agent_result` | `agents_may_start` |
 
-- All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list.
+- All switches are on unless set to `false`. One that is off takes its tools off the list, and a call is refused as well, since a CLI may hold an older list. `agent_result` stays, for helpers that were started before.
 - Never, whatever a setting says: approvals, permission modes, limits and settings, accounts, delete, wipe.
 - Whatever changes something must be a tool call that the running reply made, not only a line with the right key (`spawned::Calls`). The CLI asks the user about it as about any tool; we never allow it beforehand.
+- A chat opens or branches only in a reply to the user's own words, as a helper starts no helper: else each new chat could open more, and the 10 in a row would not end it. What another chat or Clerse wrote does not count, also when it is retried, nor does a call of a helper. The user is asked each time (never "always allow"). The new chat runs on the account and model of the one that opened it, counts as a message written by that one, and starts in Auto; a branch does not take Bypass along.
 - Side questions and helpers see the same list, to keep the prompt cache, and every call of theirs is refused.
 
 ## The inbox (ADR 0041)
@@ -86,8 +92,11 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 | The user sends something in that chat, or presses "Go on" | open again, and the count starts anew |
 
 - **10 in a row** (`global/agent_messages_in_row`): counted per chat, over messages it took and messages it wrote that were not the user's, notes that start a reply included. Two chats that talk to each other stop after 10, a round of three after 15; no circle can go on for ever. A chat that has written 10 is told so instead of writing an eleventh.
+- **A text of another chat has at most 20,000 characters, and at most 20 of them wait in one inbox.** Every change of an inbox tells each connection all that waits there, and a paused chat reads nothing. More is refused, and the sender told. The user's own messages do not count.
 - **Receiving can be off per chat.** Then a new message from another chat is refused, and its sender told. The user's own and Clerse's notes still come.
-- **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
+- **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. So does what Clerse itself sends there afterwards (a note, the end of a command), until the user speaks again. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
+- **A command in it is only words.** `/clear`, `/compact` or a skill that another chat wrote is not run: a sentence that it is not from the user stands before the text in what the CLI gets, also when it is sent again. The stored text stays as it was written.
+- **In an archived chat or folder** the user's own messages go as ever; the others wait until it is back.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
 **Notes.** A note is stored as a message of `clerse`, with a key that says what it is about (`helper:12:quiet:300`), unique per chat: so it is sent once, also over a restart. Most only go along with the next turn; those about helpers and commands start a reply. The app does not draw notes in the normal chat; they can be looked up (`message.sent`).
@@ -110,8 +119,10 @@ A schedule is a message of the user with a time: once, repeating, or when an acc
 
 ## The canvas (ADR 0043)
 
+ADR 0046 changes some of this: looking is no longer using, a send moves the chat to the middle, five is the most (`CANVAS.md`). Until that is built, the following holds.
+
 - A canvas holds at most 5 chats (`global/max_canvas_chats`); a chat, its branches and its cards count as one, helpers not at all.
-- A sixth sends away the idle one that was used longest ago. Looking at a chat is using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user is answered with the reason.
+- A sixth sends away the idle one that was used longest ago. Looking at a chat is using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user or an agent that opens a chat is answered with the reason.
 - A chat that left is in the chat list as before. A message to it brings it back; the view does not jump.
 - A canvas can hold chats of several folders. The chat keeps its folder: working directory, rules and the answer about the folder's settings go by the chat, never by the canvas.
 - After the upgrade nothing moves. The limit counts from the next chat that is added.
@@ -153,6 +164,9 @@ All `global`, `null` = default, checked by `settings.set`.
 
 | Part | State |
 |---|---|
-| Everything on this page but `spawn_agent` and `agent_result` | designed |
+| The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat` and `branch_chat` with theirs | built |
+| Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, and `max_canvas_chats`; the app does not use it yet | built |
+| The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user and other chats write into it; the app does not show it yet | built |
+| Everything else on this page | designed |
 
 Not planned here: remote control, messages into a running reply, questions answered by a copy of a chat.
