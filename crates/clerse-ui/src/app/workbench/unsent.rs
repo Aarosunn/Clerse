@@ -335,7 +335,7 @@ impl Workbench {
                 });
             }
         };
-        for (project, what) in m.notes_unsaved() {
+        for (project, what) in m.notes_unsaved().chain(m.other_texts_unsaved()) {
             on_card(Some(project), what, &mut all);
         }
         for (&win, w) in &self.windows {
@@ -483,6 +483,10 @@ impl Workbench {
                     let calls = m.note_again(view, text, known);
                     l.send_all(calls);
                 }
+                What::OtherText(text) => {
+                    let calls = m.other_text_again(text);
+                    l.send_all(calls);
+                }
                 What::Step { .. } => self.kept.steps.push(u),
                 What::Name { of, text } => save_typed(l, None, of, &text),
                 _ => {}
@@ -574,7 +578,11 @@ impl Workbench {
                 l.send_all(calls);
             }
             What::Name { of, text } => save_typed(l, Some(node.id), of, &text),
-            What::Note { .. } | What::Step { .. } | What::Again { .. } | What::Pick { .. } => {}
+            What::Note { .. }
+            | What::OtherText(_)
+            | What::Step { .. }
+            | What::Again { .. }
+            | What::Pick { .. } => {}
             What::Sent {
                 call,
                 request,

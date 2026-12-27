@@ -168,11 +168,24 @@ pub(crate) fn stop(
         .iter()
         .filter(|h| only.is_none_or(|o| o == **h))
     {
+        let replied = app.cancel_turns(Some(head));
         let inbox = app.store.chat_inbox(head).map_err(internal)?;
-        if inbox.paused.is_none() && inbox.waiting.iter().any(|m| !m.goes_along) {
+        let waits = inbox.waiting.iter().any(|m| !m.goes_along);
+        if inbox.paused.is_none() && (replied || waits) {
             pause(app, head, Pause::Stopped, None)?;
         }
-        app.cancel_turns(Some(head));
+    }
+    Ok(())
+}
+
+pub(crate) fn reply_stopped(app: &App, heads: &[NodeId]) -> Result<(), RpcError> {
+    for &head in heads {
+        let paused = app.store.stop_inbox(head).map_err(internal)?;
+        let inbox = app.store.chat_inbox(head).map_err(internal)?;
+        if paused && !inbox.waiting.is_empty() {
+            let _order = app.clear_changes();
+            announce(app, head)?;
+        }
     }
     Ok(())
 }

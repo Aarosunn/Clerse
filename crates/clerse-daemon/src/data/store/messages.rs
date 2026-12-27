@@ -141,6 +141,15 @@ impl Store {
         Ok(())
     }
 
+    pub(crate) fn stop_inbox(&self, head: NodeId) -> DbResult<bool> {
+        let paused = self.db().execute(
+            "INSERT INTO inboxes (window_head, paused) VALUES (?1, 'stopped')
+             ON CONFLICT (window_head) DO UPDATE SET paused = 'stopped' WHERE paused IS NULL",
+            [head],
+        )?;
+        Ok(paused > 0)
+    }
+
     pub(crate) fn pause_waiting_inboxes(&self) -> DbResult<usize> {
         self.db().execute(
             "INSERT INTO inboxes (window_head, paused)

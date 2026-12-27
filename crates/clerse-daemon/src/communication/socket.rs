@@ -994,7 +994,9 @@ fn read_layout(app: &App, project: ProjectId) -> Result<CanvasLayout, RpcError> 
 
 fn stop(app: &Arc<App>, node_id: Option<NodeId>) -> Result<(), RpcError> {
     let waited = app.store.windows_with_messages().map_err(internal);
+    let replied = app.windows_replying_at(node_id);
     let running = stop_running(app, node_id);
+    inbox::reply_stopped(app, &replied)?;
     let waited = waited?;
     if !waited.is_empty() {
         inbox::stop(app, node_id, &waited)?;
@@ -1033,10 +1035,11 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
             inbox::stop(app, node_id, &[*head])?;
         }
     }
-    let _order = app.clear_changes();
+    let order = app.clear_changes();
     let window = |id| mode::window_head(&app.store, id);
     let head = node_id.map(window).transpose()?;
     let mut agents = Ok(());
+    let mut replied = vec![];
     for one in started {
         let reply = match one {
             Started::Reply(reply) => Some(*reply),
@@ -1046,13 +1049,15 @@ fn stop_started(app: &App, node_id: Option<NodeId>, started: &[Started]) -> Resu
         if let Some(reply) = reply
             && (head.is_none() || head == Some(window(reply)?))
         {
+            replied.extend(app.windows_replying_at(Some(reply)));
             agents = agents.and(match app.cancel_turn_of(reply) {
                 true => Pool::stop_agents(app, reply),
                 false => Pool::stop_what_follows(app, reply),
             });
         }
     }
-    agents
+    drop(order);
+    inbox::reply_stopped(app, &replied).and(agents)
 }
 
 fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value, RpcError> {
@@ -1203,12 +1208,15 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             linked_id,
             state,
             item,
-        } => {
-            let made =
-                crate::features::views::create(app, project_id, node_id, linked_id, state, item)?;
-            sub.views_seen.insert(made.id, 0);
-            to_value(made)
-        }
+        } => to_value(crate::features::views::create(
+            app,
+            project_id,
+            node_id,
+            linked_id,
+            state,
+            item,
+            &mut sub.views_seen,
+        )?),
         Call::ViewUpdate {
             view_id,
             state,
@@ -1234,7 +1242,11 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             crate::features::views::delete(app, view_id)?;
             Ok(Value::Null)
         }
-        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(app, view_id)?),
+        Call::ViewRestore { view_id } => to_value(crate::features::views::restore(
+            app,
+            view_id,
+            &mut sub.views_seen,
+        )?),
         Call::AttachmentGet { id } => match store.get_attachment(id).map_err(internal)? {
             Some(a) => to_value(a),
             None => Err(not_found(format!("no attachment {id}"))),

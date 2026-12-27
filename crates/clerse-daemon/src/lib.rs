@@ -42,6 +42,9 @@ pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
 pub use features::open_sessions::others_with_session_open;
 pub use features::session_files::{SessionFile, SessionFiles};
+pub use features::session_messages::{
+    SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid, read_session_messages,
+};
 pub use features::transcripts::transcripts_dir;
 
 pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
@@ -429,6 +432,24 @@ impl App {
 
     pub(crate) fn cancel_turns(&self, head: Option<NodeId>) -> bool {
         self.cancel(|t| head.is_none() || t.window_head == head)
+    }
+
+    pub(crate) fn windows_replying_at(&self, node: Option<NodeId>) -> Vec<NodeId> {
+        let replying = |node: Option<NodeId>| -> Vec<NodeId> {
+            let turns = self.turns();
+            let own = turns.iter().filter(|t| t.parent.is_none());
+            own.filter(|t| node.is_none() || t.reply == node || t.window_head == node)
+                .filter_map(|t| t.window_head)
+                .collect()
+        };
+        let found = replying(node);
+        match node {
+            Some(id) if found.is_empty() => {
+                let head = crate::features::mode::window_head(&self.store, id);
+                head.map_or(vec![], |head| replying(Some(head)))
+            }
+            _ => found,
+        }
     }
 
     pub(crate) fn is_told_to_end(&self, head: NodeId) -> bool {

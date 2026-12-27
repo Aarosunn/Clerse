@@ -102,9 +102,19 @@ fn delete_beside_messages(tx: &Connection, prompts_deleted_before: Option<i64>) 
     Ok(())
 }
 
+fn delete_figures_asked_about(tx: &Connection, asides_deleted_before: Option<i64>) -> DbResult<()> {
+    tx.execute(DELETE_FIGURES_ASKED_ABOUT, [asides_deleted_before])?;
+    tx.execute(FORGET_FIGURES_ASKED_ABOUT, [])?;
+    Ok(())
+}
+
 const GATHER_FIGURES: &str = "INSERT INTO figures SELECT id FROM views
     WHERE item_json ->> '$.kind' = 'figure'
       AND coalesce(item_json ->> '$.node_id', node_id, linked_id) IN purge";
+
+const FORGET_REPLIES_OF_FIGURES: &str =
+    "UPDATE views SET item_json = json_remove(item_json, '$.node_id')
+    WHERE item_json ->> '$.kind' = 'figure' AND item_json ->> '$.node_id' IN purge RETURNING id";
 
 const FORGET_VERSIONS: &str =
     "UPDATE views SET item_json = json_remove(item_json, '$.versions') WHERE id IN figures";
@@ -133,9 +143,19 @@ const DELETE_ATTACHMENTS: &str = "DELETE FROM attachments
       AND id NOT IN (SELECT attachment_id FROM saved_prompt_attachments)
       AND id NOT IN (SELECT attachment_id FROM message_attachments)";
 
+const DELETE_FIGURES_ASKED_ABOUT: &str = "DELETE FROM attachments
+    WHERE id IN (SELECT a.value ->> '$.id'
+                 FROM asides s, json_each(s.content_json, '$.attachments') a
+                 WHERE s.node_id IN purge OR s.view_id IN figures OR s.deleted_at < ?1)";
+
+const FORGET_FIGURES_ASKED_ABOUT: &str =
+    "UPDATE asides SET content_json = json_remove(content_json, '$.attachments')
+    WHERE view_id IN figures";
+
 const DELETE_DELETED_CARDS: &str = "DELETE FROM views
     WHERE deleted_at IS NOT NULL
-      AND (node_id IN purge OR linked_id IN purge OR item_json ->> '$.node_id' IN purge)";
+      AND CASE item_json ->> '$.kind' WHEN 'figure' THEN id IN figures
+          ELSE node_id IN purge OR linked_id IN purge OR item_json ->> '$.node_id' IN purge END";
 
 const ERASE_AGENTS: &str = "UPDATE agents
     SET native_id = NULL,
@@ -347,9 +367,11 @@ impl Store {
         tx.execute(GATHER_FIGURES, [])?;
         tx.execute(DELETE_EVENTS, [])?;
         tx.execute(FORGET_VERSIONS, [])?;
-        let figures: Vec<ViewId> = ids(&tx, "SELECT id FROM figures")?;
+        delete_figures_asked_about(&tx, None)?;
         tx.execute(DELETE_ATTACHMENTS, [])?;
         tx.execute(DELETE_DELETED_CARDS, [])?;
+        let left = "SELECT id FROM figures WHERE id IN (SELECT id FROM views)";
+        let figures: Vec<ViewId> = ids(&tx, left)?;
         keep_plans_of_cards(&mut tx)?;
         let on_cards = calls_on_cards(&tx)?;
         let nodes: Vec<NodeId> = ids(&tx, "SELECT id FROM purge")?;
@@ -404,6 +426,7 @@ impl Store {
     }
 
     pub(crate) fn purge_deleted(&self, cutoff: i64) -> DbResult<usize> {
+        let mut view_changes = self.view_changes();
         let mut db = self.db();
         let tx = db.transaction()?;
         tx.execute_batch(MARK_FORKED_OFF_HEADS)?;
@@ -420,7 +443,11 @@ impl Store {
              DELETE FROM agents WHERE parent_node_id IN purge OR chat_id IN purge;
              UPDATE agents SET child_node_id = NULL WHERE child_node_id IN purge;",
         )?;
-        tx.execute("DELETE FROM views WHERE deleted_at < ?1", [cutoff])?;
+        let cards = "INSERT INTO figures SELECT id FROM views WHERE deleted_at < ?1";
+        tx.execute(cards, [cutoff])?;
+        delete_figures_asked_about(&tx, Some(cutoff))?;
+        tx.execute("DELETE FROM views WHERE id IN figures", [])?;
+        let figures: Vec<ViewId> = ids(&tx, FORGET_REPLIES_OF_FIGURES)?;
         tx.execute(
             "DELETE FROM deny_notes WHERE aside_id IN (
                  SELECT id FROM asides WHERE deleted_at < ?1 OR node_id IN purge)",
@@ -432,6 +459,9 @@ impl Store {
         )?;
         let nodes = tx.execute("DELETE FROM nodes WHERE id IN purge", [])?;
         tx.commit()?;
+        for id in figures {
+            *view_changes.entry(id).or_default() += 1;
+        }
         Ok(nodes + asides)
     }
 }
@@ -441,7 +471,7 @@ mod erase_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::super::now_ms;
+    use super::super::{NewAttachment, now_ms};
     use super::*;
     use clerse_protocol::{NodeContent, NodeStatus, Role, ViewItem, ViewState};
 
@@ -536,7 +566,13 @@ mod tests {
                 .id
         };
         let ask = |view_id| {
-            s.insert_aside_as(None, p, None, None, "q", Some(view_id))
+            let told = NewAttachment {
+                input: serde_json::from_str(r#"{"kind": "note", "name": "f", "data": "a"}"#)
+                    .unwrap(),
+                size: 1,
+                view: Some(view_id),
+            };
+            s.insert_aside_as(None, p, None, None, "q", Some((view_id, &[told])))
                 .unwrap()
         };
         let (gone, stays) = (card(), card());
@@ -547,6 +583,15 @@ mod tests {
         let about = |id| s.get_aside(id).unwrap().unwrap().view_id;
         assert_eq!(about(about_gone.id), None);
         assert_eq!(about(about_stays.id), Some(stays));
+        let told = |a: &clerse_protocol::Aside| {
+            let id = a.content.attachments[0].id;
+            s.get_attachment(id).unwrap().map(|told| told.data)
+        };
+        assert_eq!(told(&about_gone), None);
+        assert_eq!(told(&about_stays).as_deref(), Some("a"));
+        s.soft_delete_aside(about_stays.id).unwrap();
+        s.purge_deleted(now_ms() + 1).unwrap();
+        assert_eq!(told(&about_stays), None);
     }
 
     #[test]
@@ -607,7 +652,7 @@ mod tests {
             Some(serde_json::json!("auto"))
         );
 
-        let reused = s
+        let next = s
             .insert_node(
                 p.id,
                 Some(root.id),
@@ -616,9 +661,9 @@ mod tests {
                 Default::default(),
             )
             .unwrap();
-        assert_eq!(reused.id, branch.id, "SQLite reuses purged max node id");
+        assert_ne!(next.id, branch.id, "a purged id is not given again");
         assert!(
-            s.get_setting(&format!("window:{}", reused.id), "permission_mode")
+            s.get_setting(&format!("window:{}", next.id), "permission_mode")
                 .unwrap()
                 .is_none()
         );
