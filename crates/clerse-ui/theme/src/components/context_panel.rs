@@ -302,7 +302,7 @@ impl RenderOnce for ContextPanel {
             .mb(u(10.))
             .child(bar)
             .children(d.limit.map(limit_mark))
-            .children(d.limit.zip(limit_words(&d)).map(limit_label));
+            .children(limit_words(&d).map(limit_label));
 
         let biggest = d.rows.iter().map(|r| r.share).fold(0., f32::max).max(0.001);
         let rows =
@@ -542,24 +542,12 @@ fn limit_mark(limit: f32) -> Div {
         .bg(color(TEXT_SECONDARY))
 }
 
-fn limit_label((limit, words): (f32, String)) -> Div {
-    let side_of_the_mark = |share: f32| {
-        let gives_as_much_as_the_other = 1. / share.max(f32::EPSILON);
-        let mut side = div().flex_basis(gpui::relative(share)).min_w_0();
-        side.style().flex_shrink = Some(gives_as_much_as_the_other);
-        side
-    };
-    div()
-        .flex()
-        .mt(u(6.))
-        .child(side_of_the_mark(limit))
-        .child(
-            text(TYPE_BTW_ACTION, TEXT_SECONDARY)
-                .debug_selector(|| "ctx-limit-words".into())
-                .flex_none()
-                .child(SharedString::from(words)),
-        )
-        .child(side_of_the_mark(1. - limit))
+fn limit_label(words: String) -> Div {
+    div().flex().justify_center().mt(u(6.)).child(
+        text(TYPE_BTW_ACTION, TEXT_SECONDARY)
+            .debug_selector(|| "ctx-limit-words".into())
+            .child(SharedString::from(words)),
+    )
 }
 
 fn panel_shadow() -> Vec<gpui::BoxShadow> {
