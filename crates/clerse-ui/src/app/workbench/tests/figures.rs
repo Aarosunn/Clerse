@@ -145,3 +145,212 @@ fn a_figure_that_still_forms_stays_in_the_chat(cx: &mut TestAppContext) {
     let said = wb.read_with(cx, |t, _| t.live_ref().unwrap().model.status.clone());
     assert_eq!(said, "once this drawing is finished");
 }
+
+fn drag_from(sel: &'static str, by: (f32, f32), m: Modifiers, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(sel).expect("the figure in the chat").origin + point(px(40.), px(20.));
+    let to = at + point(px(by.0), px(by.1));
+    cx.simulate_mouse_move(at, None, m);
+    cx.simulate_mouse_down(at, MouseButton::Left, m);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), m);
+    cx.simulate_mouse_up(to, MouseButton::Left, m);
+    cx.run_until_parked();
+}
+
+fn creates(calls: &[Call]) -> Vec<&Call> {
+    let made = |c: &&Call| matches!(c, Call::ViewCreate { .. });
+    calls.iter().filter(made).collect()
+}
+
+#[gpui::test]
+fn ctrl_dragging_on_a_figure_still_takes_the_whole_reply(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    drag_from(HERE, (1500., 120.), Modifiers::control(), cx);
+    let calls = sent(&wb, cx);
+    let [Call::ViewCreate { item, .. }] = creates(&calls)[..] else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(
+        (item.kind, item.text.as_deref()),
+        (ViewKind::Note, Some(TREE))
+    );
+}
+
+#[gpui::test]
+fn a_block_dragged_again_before_the_daemon_answers_has_one_card(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    assert_eq!(creates(&pull_out(&wb, cx)).len(), 1);
+    advance_chats(cx, 1.);
+    assert_eq!(creates(&pull_out(&wb, cx)).len(), 0);
+    incoming(&wb, cx, Incoming::Closed("gone".into()));
+    draw(cx);
+    wb.update(cx, |t, _| t.live_mut().unwrap().model.on_connected());
+    draw(cx);
+    sent(&wb, cx);
+    assert_eq!(creates(&pull_out(&wb, cx)).len(), 1, "the answer is lost");
+}
+
+#[gpui::test]
+fn each_block_of_a_reply_has_a_card_of_its_own(cx: &mut TestAppContext) {
+    const SECOND: &str = "figure-4-0.4";
+    let text = format!("{TREE}\n\n{ADDER}");
+    let (wb, cx) = open_with(&text, false, cx);
+    wb.update(cx, |t, _| t.camera.pan.y = -300.);
+    land_rows(&wb, cx);
+    drag_from(SECOND, (1500., 120.), Modifiers::default(), cx);
+    let calls = sent(&wb, cx);
+    let item = made(&wb, cx, &calls[0]);
+    assert_eq!(item.path.as_deref(), Some("0.4"));
+    assert_eq!(item.text.as_deref().map(str::trim), Some(source(ADDER)));
+    assert!(
+        cx.debug_bounds(SECOND).is_none(),
+        "the second is on its card"
+    );
+    assert!(!is_out(cx), "the first stays");
+}
+
+#[gpui::test]
+fn after_a_restart_the_card_and_the_empty_place_are_there(cx: &mut TestAppContext) {
+    let item = ViewItem {
+        kind: ViewKind::Figure,
+        title: "Insert 5".into(),
+        node_id: Some(4),
+        tool_use_id: None,
+        path: Some("0.1".into()),
+        text: Some(source(TREE).into()),
+        media_type: None,
+        data: None,
+        versions: vec![],
+    };
+    for (state, out) in [(ViewState::Open, true), (ViewState::Closed, false)] {
+        let (wb, cx) = open_with(TREE, false, cx);
+        assert!(!is_out(cx));
+        let view = clerse_protocol::View {
+            state,
+            node_id: Some(4),
+            ..a_view(9, item.clone())
+        };
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model
+                .on_response(&Call::ViewList { project_id: 1 }, Ok(json!([view])));
+            l.dirty = true;
+        });
+        draw(cx);
+        let card = crate::viewer::view_win(9);
+        let stands = |t: &Workbench, _: &_| t.scene.windows.iter().any(|w| w.id == card);
+        assert_eq!((is_out(cx), wb.read_with(cx, stands)), (out, out));
+        assert_eq!(sent(&wb, cx), [], "nothing opens by itself");
+    }
+}
+
+#[gpui::test]
+fn a_finished_figure_of_a_reply_that_goes_on_can_be_taken_out(cx: &mut TestAppContext) {
+    let end = TREE.find("one step").unwrap();
+    let (wb, cx) = open_with(&TREE[..end], true, cx);
+    advance_chats(cx, 5.);
+    let calls = pull_out(&wb, cx);
+    made(&wb, cx, creates(&calls)[0]);
+    assert!(is_out(cx));
+    for (text, status) in [
+        (&TREE[..end + 8], clerse_protocol::NodeStatus::Streaming),
+        (TREE, clerse_protocol::NodeStatus::Done),
+    ] {
+        let mut node = said(4, Some(3), Role::Assistant, text);
+        node.status = status;
+        let ev = ServerMsg::event(Event::NodeUpdated { node });
+        incoming(&wb, cx, Incoming::msg(ev));
+        advance_chats(cx, 2.);
+        assert!(is_out(cx), "{status:?}");
+    }
+}
+
+#[gpui::test]
+fn undoing_the_close_of_a_figure_takes_it_out_of_its_reply_again(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    let calls = pull_out(&wb, cx);
+    let item = made(&wb, cx, &calls[0]);
+    let state = |state| clerse_protocol::View {
+        state,
+        node_id: Some(4),
+        ..a_view(9, item.clone())
+    };
+    let closes = wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        crate::viewer::set_state(m, 9, ViewState::Closed, "close")
+    });
+    view_answer(&wb, cx, state(ViewState::Closed));
+    assert!(!closes.is_empty() && !is_out(cx));
+    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
+    let opens = crate::viewer::state_call(9, ViewState::Open);
+    assert_eq!(undo, [opens]);
+    view_answer(&wb, cx, state(ViewState::Open));
+    assert!(is_out(cx));
+}
+
+#[gpui::test]
+fn a_figure_dropped_beside_its_chat_stands_in_its_section(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    let chat = rect_of(&wb, cx, 1);
+    let figure = cx.debug_bounds(HERE).unwrap();
+    let beside = wb.read_with(cx, |t, _| {
+        t.camera.pan.x + (chat.x + chat.w + 60.) * t.camera.zoom
+    });
+    let by = beside - f32::from(figure.origin.x) - 40.;
+    drag_from(HERE, (by, 60.), Modifiers::default(), cx);
+    let calls = sent(&wb, cx);
+    made(&wb, cx, &calls[0]);
+    super::sections::settle(&wb, cx);
+    let placed = sent(&wb, cx);
+    assert_eq!(sections_saved(&placed).len(), 1, "{placed:?}");
+    let tiled = wb.read_with(cx, |t, _| {
+        let card = crate::viewer::view_win(9);
+        (t.scene.windows.iter()).any(|w| w.id == card && w.section.is_some())
+    });
+    assert!(tiled && is_out(cx));
+    let undo = wb.update(cx, |t, _| t.live_mut().unwrap().model.undo());
+    assert!(undo.contains(&Call::ViewDelete { view_id: 9 }), "{undo:?}");
+    assert_eq!(sections_saved(&undo).len(), 1, "one step");
+}
+
+#[gpui::test]
+fn the_card_of_a_deleted_reply_stays_and_the_reply_comes_back_without_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    let calls = pull_out(&wb, cx);
+    made(&wb, cx, &calls[0]);
+    let gone = ServerMsg::event(Event::NodeDeleted { node_id: 3 });
+    incoming(&wb, cx, Incoming::msg(gone));
+    draw(cx);
+    let shown = wb.read_with(cx, |t, _| {
+        let card = crate::viewer::view_win(9);
+        let win = t.scene.windows.iter().find(|w| w.id == card);
+        match win.map(|w| &w.body) {
+            Some(Body::Figure { source }) => source.trim().to_string(),
+            other => panic!("{other:?}"),
+        }
+    });
+    assert_eq!(shown, source(TREE));
+    for node in [
+        said(3, Some(2), Role::User, "draw it"),
+        said(4, Some(3), Role::Assistant, TREE),
+    ] {
+        let ev = ServerMsg::event(Event::NodeCreated { node });
+        incoming(&wb, cx, Incoming::msg(ev));
+    }
+    land_rows(&wb, cx);
+    assert!(is_out(cx));
+}
+
+#[gpui::test]
+fn copying_a_reply_gives_all_its_text_while_a_figure_is_out(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    let calls = pull_out(&wb, cx);
+    made(&wb, cx, &calls[0]);
+    let reply = wb.read_with(cx, |t, _| {
+        let l = t.live_ref().unwrap();
+        let of = l.node_of_item.iter().find(|(_, n)| **n == 4).unwrap();
+        of.0.1
+    });
+    wb.update(cx, |t, cx| t.copy_message(1, reply, cx));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some(TREE));
+}
