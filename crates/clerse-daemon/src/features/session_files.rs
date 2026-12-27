@@ -2,7 +2,7 @@ use super::describe::auto_chat_initial_title;
 use super::transcripts::{self, NoProjectDir};
 use crate::App;
 use crate::data::store::{DbResult, Store};
-use crate::drivers::claude::{RowRead, SessionRow, is_refused, session_rows};
+use crate::drivers::claude::{ENTRYPOINT, RowRead, SessionRow, is_refused, session_rows};
 use crate::errors::{internal, not_found};
 use clerse_protocol::{AccountId, Driver, ProjectId, RpcError, Session};
 use serde_json::Value;
@@ -361,6 +361,20 @@ fn replace(title: &mut Option<String>, new: &Value) {
 
 pub(super) fn entrypoint(row: &SessionRow) -> Option<String> {
     row.entrypoint.as_str().map(str::to_owned)
+}
+
+pub(super) fn has_message_of_another_program(path: &Path) -> io::Result<bool> {
+    let file = open_regular(path)?;
+    read_rows(BufReader::new(file), |found, row| {
+        *found |= is_message_of_another_program(&row);
+    })
+}
+
+fn is_message_of_another_program(row: &SessionRow) -> bool {
+    let is_message = matches!(row.kind.as_str(), Some("user" | "assistant"))
+        || is_typed_into_reply(&row.attachment);
+    let is_another = (row.entrypoint.as_str()).is_some_and(|program| program != ENTRYPOINT);
+    is_another && (is_message || row.read == RowRead::Broken)
 }
 
 pub(super) fn timestamp_ms(v: &Value) -> Option<i64> {

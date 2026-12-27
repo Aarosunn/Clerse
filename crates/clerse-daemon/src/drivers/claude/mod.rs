@@ -14,9 +14,7 @@ mod talk;
 mod tests;
 mod translate;
 
-#[cfg(test)]
-pub(crate) use command::ENTRYPOINT;
-pub(crate) use command::{CONFIG_DIR_ENV, build_of, claude_bin, installed};
+pub(crate) use command::{CONFIG_DIR_ENV, ENTRYPOINT, build_of, claude_bin, installed};
 #[cfg(test)]
 pub(crate) use lines::answer_line;
 pub(crate) use parser::{

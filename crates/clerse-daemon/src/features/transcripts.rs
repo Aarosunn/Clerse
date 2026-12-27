@@ -1,5 +1,7 @@
 //! What is checked before a transcript is touched, and the sweep after `/clear` (ADR 0015).
 
+use super::open_sessions::others_with_session_open;
+use super::session_files::has_message_of_another_program;
 use crate::App;
 use crate::data::store::{ReplacedSession, Store, now_ms};
 use clerse_protocol::Driver;
@@ -101,6 +103,8 @@ pub(crate) enum DeleteOutcome {
     /// Gone already, or a CLI that shortens long keys with a hash (ADR 0015).
     ParentMissing,
     Needed,
+    OpenInAnotherProgram,
+    WrittenByAnotherProgram,
     Refused(&'static str),
 }
 
@@ -300,6 +304,21 @@ pub(crate) fn delete_transcript_in(
         }
         Err(NoSessionPath::Refused { code, why }) => return kept(code, why),
     };
+    let is_open = (root.parent())
+        .is_some_and(|login| !others_with_session_open(login, session_id, &[]).is_empty());
+    if is_open {
+        return DeleteOutcome::OpenInAnotherProgram;
+    }
+    match has_message_of_another_program(&transcript) {
+        Ok(false) => {}
+        Ok(true) => return DeleteOutcome::WrittenByAnotherProgram,
+        Err(e) => {
+            return kept(
+                "unreadable",
+                format!("could not read {}: {e}", transcript.display()),
+            );
+        }
+    }
     match std::fs::remove_file(&transcript) {
         Ok(()) => DeleteOutcome::Deleted,
         Err(e) if e.kind() == ErrorKind::NotFound => DeleteOutcome::AlreadyGone,
@@ -316,6 +335,8 @@ pub(crate) struct SweepReport {
     pub already_gone: usize,
     pub skipped_retention: usize,
     pub protected_current: usize,
+    pub open_in_another_program: usize,
+    pub written_by_another_program: usize,
     pub refused: usize,
 }
 
@@ -336,42 +357,41 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
             );
         }
     };
-    let mut expired = vec![];
     for row in rows {
         if row.replaced_at.saturating_add(RETENTION_MS) > now {
             report.skipped_retention += 1;
-        } else if row.driver == Driver::Claude {
-            expired.push(row);
-        } else {
+            continue;
+        }
+        if row.driver != Driver::Claude {
             remove(&row);
+            continue;
         }
-    }
-    if expired.is_empty() {
-        return report;
-    }
-    let swept = store.while_current_sessions_stay(|current| {
-        let sweep = |row: &ReplacedSession| {
-            let root = projects_dir(root, row.config_dir.as_deref());
+        let root = projects_dir(root, row.config_dir.as_deref());
+        let outcome = store.while_current_sessions_stay(|current| {
             delete_transcript_in(&root, &cwd_key(&row.cwd), &row.session_id, current)
+        });
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(e) => {
+                eprintln!(
+                    "clerse-daemon: transcript sweep could not read active window sessions: {e}"
+                );
+                return report;
+            }
         };
-        expired.iter().map(sweep).collect::<Vec<_>>()
-    });
-    let swept = match swept {
-        Ok(swept) => swept,
-        Err(e) => {
-            eprintln!("clerse-daemon: transcript sweep could not read active window sessions: {e}");
-            return report;
-        }
-    };
-    for (row, outcome) in expired.iter().zip(swept) {
         match outcome {
             DeleteOutcome::Needed => report.protected_current += 1,
+            DeleteOutcome::OpenInAnotherProgram => report.open_in_another_program += 1,
+            DeleteOutcome::WrittenByAnotherProgram => {
+                remove(&row);
+                report.written_by_another_program += 1;
+            }
             DeleteOutcome::Deleted => {
-                remove(row);
+                remove(&row);
                 report.deleted += 1;
             }
             DeleteOutcome::AlreadyGone | DeleteOutcome::ParentMissing => {
-                remove(row);
+                remove(&row);
                 report.already_gone += 1;
             }
             DeleteOutcome::Refused(_) => report.refused += 1,

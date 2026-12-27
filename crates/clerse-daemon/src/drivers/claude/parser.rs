@@ -346,6 +346,7 @@ impl SessionRow {
             uuid: value("uuid").unwrap_or_default(),
             parent_uuid: value("parentUuid"),
             logical_parent_uuid: value("logicalParentUuid").unwrap_or_default(),
+            entrypoint: value("entrypoint").unwrap_or_default(),
             ..Default::default()
         }
     }
