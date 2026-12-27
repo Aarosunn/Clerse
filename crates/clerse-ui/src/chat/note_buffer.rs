@@ -61,6 +61,11 @@ impl NoteBuffer {
         self.composing.as_ref().and_then(|c| c.marked.clone())
     }
 
+    #[cfg(test)]
+    pub fn is_composing(&self) -> bool {
+        self.composing.is_some()
+    }
+
     pub fn by_hand(&self) -> Range<usize> {
         self.by_hand.clone()
     }

@@ -753,6 +753,8 @@ impl Focusable for NoteEditor {
 }
 
 #[cfg(test)]
+mod math_any_tests;
+#[cfg(test)]
 mod math_tests;
 #[cfg(test)]
 mod tests;
