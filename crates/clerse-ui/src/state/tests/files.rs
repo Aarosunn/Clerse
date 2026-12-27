@@ -1,0 +1,127 @@
+use super::*;
+use crate::state::unsent::{TypedInFile, What};
+use clerse_protocol::{View, ViewItem, ViewKind, ViewState};
+use std::path::Path;
+
+const LIST: Call = Call::ViewList { project_id: 1 };
+
+fn file_card() -> View {
+    View {
+        id: 5,
+        project_id: 1,
+        node_id: Some(2),
+        linked_id: Some(1),
+        state: ViewState::Open,
+        item: ViewItem {
+            kind: ViewKind::File,
+            title: "a.md".into(),
+            node_id: None,
+            tool_use_id: None,
+            path: Some("/w/a.md".into()),
+            text: None,
+            media_type: None,
+            data: None,
+            versions: vec![],
+        },
+        place: None,
+        calls: vec![],
+        created_at: 0,
+        updated_at: 0,
+    }
+}
+
+fn with_card() -> Model {
+    let mut m = model();
+    m.on_response(&LIST, Ok(json!([file_card()])));
+    m
+}
+
+fn type_in(m: &mut Model, path: &str, text: &str) -> Vec<Call> {
+    m.type_in_file(5, Path::new(path), "was", text)
+}
+
+fn unsaved(m: &Model) -> Vec<(String, String, String)> {
+    let file = |what| match what {
+        What::File(TypedInFile {
+            path, base, text, ..
+        }) => (path.display().to_string(), base, text),
+        other => panic!("{other:?}"),
+    };
+    m.files_unsaved().map(|(_, what)| file(what)).collect()
+}
+
+fn one(path: &str, base: &str, text: &str) -> Vec<(String, String, String)> {
+    vec![(path.into(), base.into(), text.into())]
+}
+
+fn notes(calls: &[Call]) -> Vec<(Option<NodeId>, String)> {
+    let note = |c: &Call| match c {
+        Call::ViewCreate { node_id, item, .. } if item.kind == ViewKind::Note => {
+            (*node_id, item.text.clone().unwrap())
+        }
+        other => panic!("{other:?}"),
+    };
+    calls.iter().map(note).collect()
+}
+
+#[test]
+fn what_is_typed_while_a_file_is_saved_is_typed_on_what_was_sent() {
+    let mut m = with_card();
+    type_in(&mut m, "/w/a.md", "sent");
+    assert_eq!(m.begin_save_unless_one_runs(5).unwrap().text, "sent");
+    assert_eq!(m.begin_save_unless_one_runs(5), None);
+    type_in(&mut m, "/w/a.md", "sent and more");
+    m.file_has(5, "sent".into());
+    assert_eq!(unsaved(&m), one("/w/a.md", "sent", "sent and more"));
+    assert!(m.begin_save_unless_one_runs(5).is_some());
+    m.file_has(5, "sent and more".into());
+    assert_eq!(unsaved(&m), []);
+}
+
+#[test]
+fn what_is_typed_while_the_same_lines_change_is_in_the_note_too() {
+    let mut m = with_card();
+    type_in(&mut m, "/w/a.md", "sent");
+    m.begin_save_unless_one_runs(5);
+    type_in(&mut m, "/w/a.md", "sent and more");
+    assert_eq!(m.same_lines_in_file(5, "sent"), []);
+    assert_eq!(unsaved(&m), one("/w/a.md", "was", "sent and more"));
+    assert!(m.begin_save_unless_one_runs(5).is_some());
+    let calls = m.same_lines_in_file(5, "sent and more");
+    assert_eq!(notes(&calls), [(Some(2), "sent and more".into())]);
+    assert_eq!(unsaved(&m), []);
+}
+
+#[test]
+fn a_note_of_typed_text_waits_until_the_cards_are_read() {
+    let mut m = with_card();
+    type_in(&mut m, "/w/a.md", "typed");
+    m.begin_save_unless_one_runs(5);
+    m.on_disconnected("gone");
+    assert_eq!(m.same_lines_in_file(5, "typed"), []);
+    assert_eq!(unsaved(&m), one("/w/a.md", "was", "typed"));
+}
+
+#[test]
+fn text_typed_in_another_file_of_the_card_goes_into_a_note() {
+    let mut m = with_card();
+    type_in(&mut m, "/w/a.md", "of a");
+    let calls = type_in(&mut m, "/w/b.md", "of b");
+    assert_eq!(notes(&calls), [(Some(2), "of a".into())]);
+    assert_eq!(unsaved(&m), one("/w/b.md", "was", "of b"));
+}
+
+#[test]
+fn of_two_texts_kept_for_one_card_the_second_goes_into_a_note() {
+    let mut m = with_card();
+    let kept = |text: &str| TypedInFile {
+        card: (&file_card()).into(),
+        path: "/w/a.md".into(),
+        base: "was".into(),
+        text: text.into(),
+    };
+    assert_eq!(m.type_in_file_again(kept("first")), []);
+    let calls = m.type_in_file_again(kept("second"));
+    assert_eq!(notes(&calls), [(Some(2), "second".into())]);
+    assert_eq!(unsaved(&m), one("/w/a.md", "was", "first"));
+}
