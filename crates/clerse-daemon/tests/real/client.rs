@@ -167,6 +167,19 @@ impl Client {
         .await
     }
 
+    pub(crate) async fn wrote(&mut self, id: i64, bytes: usize, wait: Duration) -> bool {
+        let mut seen = 0;
+        self.wait_for(wait, |e| match e {
+            Event::AssistantDelta { node_id, text, .. } if node_id == id => {
+                seen += text.len();
+                (seen >= bytes).then_some(())
+            }
+            _ => None,
+        })
+        .await
+        .is_some()
+    }
+
     pub(crate) async fn aside_ended(&mut self, id: i64, wait: Duration) -> Option<Aside> {
         self.wait_for(wait, |e| match e {
             Event::AsideUpdated { aside }
