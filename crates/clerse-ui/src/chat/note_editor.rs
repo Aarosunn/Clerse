@@ -664,7 +664,7 @@ impl EntityInputHandler for NoteEditor {
     ) -> Option<usize> {
         let at = match &self.math {
             Some(m) => m.byte_of(&m.stand_under(p)?.cursor),
-            None => self.layout.as_ref()?.index_at(p),
+            None => floor_boundary(self.text(), self.layout.as_ref()?.index_at(p)),
         };
         Some(self.utf16(at))
     }
