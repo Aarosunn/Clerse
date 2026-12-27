@@ -59,7 +59,7 @@ fn draw_orders(paths: &[String]) -> usize {
 #[gpui::test]
 fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
     let (claude, codex, agy) = (CREAM, MARK_CODEX_EYE, MARK_ANTIGRAVITY_EYE);
-    for (account, eye, paths, orders) in [(1, claude, 2, 2), (4, codex, 2, 2), (3, agy, 31, 1)] {
+    for (account, eye, paths, orders) in [(1, claude, 2, 2), (4, codex, 31, 1), (3, agy, 31, 1)] {
         let (_, cx) = app(cx, answered_by(account));
         let drawn = paths_of_mark(cx);
         let cost = (drawn.len(), draw_orders(&drawn));
@@ -68,17 +68,13 @@ fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
         assert_eq!(plain, paths, "a gradient moves with the part in sight");
         let eyes = [claude, codex, agy].map(|of| with(&drawn, of));
         assert_eq!(eyes, [claude, codex, agy].map(|of| usize::from(of == eye)));
-        let bodies = [BRICK, CODEX_BODY].map(|of| with(&drawn, of));
-        assert_eq!(bodies, [claude, codex].map(|of| usize::from(of == eye)));
+        assert_eq!(with(&drawn, BRICK), usize::from(eye == claude));
         let of = |hues: std::ops::Range<f32>| {
             let hues = drawn.iter().filter(|l| hues.contains(&hue_of(l)));
-            hues.count()
+            hues.count() > 5
         };
-        if eye == agy {
-            let (blue, green) = (of(0.5..0.6), of(0.35..0.5));
-            assert!(blue > 5 && green > 5, "{blue} blue, {green} green");
-            assert_eq!(blue + green, paths - 1, "all but the eye");
-        }
+        let blue_red_green = [of(0.55..0.75), of(0.0..0.1), of(0.2..0.45)];
+        assert_eq!(blue_red_green, [eye != claude, eye == agy, eye == agy]);
     }
 }
 
@@ -215,7 +211,7 @@ fn the_bar_of_a_branch_with_nothing_sent_has_the_colour_of_the_picked_cli(cx: &m
     let (marks, bar) = (2, 1);
     assert_eq!(all_with(cx, [BRICK, CODEX_BODY]), [marks + bar, 0]);
     pick_model(&wb, cx, 3, PickAt::Model(0));
-    assert_eq!(all_with(cx, [BRICK, CODEX_BODY]), [marks - 1, 1 + bar]);
+    assert_eq!(all_with(cx, [BRICK, CODEX_BODY]), [marks - 1, bar]);
 }
 
 fn colours_in(look: &str) -> Vec<String> {

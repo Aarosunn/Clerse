@@ -6,10 +6,13 @@ use gpui::{FillOptions, Hsla, Path, PathBuilder, PathStyle, Pixels, Point, Rgba,
 
 use crate::components::AgentLook;
 use crate::mark::{CUT_AT, Carried, Pt};
-use crate::mark_data::BODY;
+use crate::mark_data::{BODY, RING};
 use crate::tokens::*;
 
-const ANTIGRAVITY_DEG: [f32; 6] = [150., 166., 184., 204., 228., 255.];
+const TOP: f32 = (45. - 256.) / 218.;
+const FOOT: f32 = (466. - 256.) / 218.;
+const CODEX_AT: [f32; 6] = [0., 0.22, 0.42, 0.56, 0.74, 1.];
+const ANTIGRAVITY_DEG: [f32; 6] = [149., 158., 179., 196., 226., 271.];
 const PER_PAIR: usize = 6;
 const SLICES: usize = 5 * PER_PAIR;
 const FINE: FillOptions = FillOptions::DEFAULT.with_tolerance(0.01);
@@ -17,18 +20,23 @@ const FINE: FillOptions = FillOptions::DEFAULT.with_tolerance(0.01);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum BodyFill {
     Plain(Hsla),
+    Sliced(Sliced),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Sliced {
+    Bands,
     Sweep,
 }
 
 impl BodyFill {
     pub(crate) fn of(look: AgentLook) -> (BodyFill, Hsla) {
-        match look {
-            AgentLook::Antigravity => (BodyFill::Sweep, color(MARK_ANTIGRAVITY_EYE)),
-            AgentLook::Codex => (BodyFill::Plain(color(look.colour())), color(MARK_CODEX_EYE)),
-            AgentLook::Claude | AgentLook::Other => {
-                (BodyFill::Plain(color(look.colour())), color(CREAM))
-            }
-        }
+        let (body, eye) = match look {
+            AgentLook::Codex => (BodyFill::Sliced(Sliced::Bands), MARK_CODEX_EYE),
+            AgentLook::Antigravity => (BodyFill::Sliced(Sliced::Sweep), MARK_ANTIGRAVITY_EYE),
+            AgentLook::Claude | AgentLook::Other => (BodyFill::Plain(color(BRICK)), CREAM),
+        };
+        (body, color(eye))
     }
 }
 
@@ -48,16 +56,17 @@ impl Slice {
 
 #[derive(Default)]
 pub(crate) struct LastSliced {
-    of: Option<(Vec<Pt>, Carried)>,
+    of: Option<(Sliced, Vec<Pt>, Carried)>,
     slices: Vec<Slice>,
 }
 
 impl LastSliced {
-    pub(crate) fn slices(&mut self, outline: &[Pt], colours: Carried) -> &[Slice] {
-        let same = |(o, c): &(Vec<Pt>, Carried)| (&o[..], *c) == (outline, colours);
+    pub(crate) fn slices(&mut self, look: Sliced, outline: &[Pt], colours: Carried) -> &[Slice] {
+        let same =
+            |(l, o, c): &(Sliced, Vec<Pt>, Carried)| (*l, &o[..], *c) == (look, outline, colours);
         if !self.of.as_ref().is_some_and(same) {
-            self.slices = slices(outline, colours);
-            self.of = Some((outline.to_vec(), colours));
+            self.slices = look.slices(outline, colours);
+            self.of = Some((look, outline.to_vec(), colours));
         }
         &self.slices
     }
@@ -80,44 +89,71 @@ fn at([x, y]: Pt) -> Point<Pixels> {
     point(px(x * CUT_AT), px(y * CUT_AT))
 }
 
-pub(crate) fn resting<R>(paint: impl FnOnce(&[Slice]) -> R) -> R {
-    thread_local! {
-        static KEPT: OnceCell<Vec<Slice>> = const { OnceCell::new() };
-    }
-    let slice = || slices(&BODY, Carried::round_the_ring(0., 0.));
-    KEPT.with(|kept| paint(kept.get_or_init(slice)))
-}
-
-fn cut(deg: f32, Carried { turn, ring }: Carried) -> Cut {
-    let (sin, cos) = (deg + turn).to_radians().sin_cos();
-    Cut {
-        through: at(ring),
-        ahead: point(-sin, cos),
-    }
-}
-
-fn slices(outline: &[Pt], carried: Carried) -> Vec<Slice> {
-    let cuts: [Cut; SLICES + 1] = std::array::from_fn(|i| match i {
-        0 | SLICES => cut(0., carried),
-        i => cut(stop(ANTIGRAVITY_DEG, i), carried),
-    });
-    let outline: Vec<_> = outline.iter().copied().map(at).collect();
-    let (mut half, mut part) = (vec![], vec![]);
-    let slice = |i: usize| {
-        kept_side(&outline, |p| cuts[i].how_far_ahead(p), &mut half);
-        kept_side(&half, |p| -cuts[i + 1].how_far_ahead(p), &mut part);
-        if part.is_empty() {
-            return None;
+impl Sliced {
+    pub(crate) fn resting<R>(self, paint: impl FnOnce(&[Slice]) -> R) -> R {
+        thread_local! {
+            static BANDS: OnceCell<Vec<Slice>> = const { OnceCell::new() };
+            static SWEEP: OnceCell<Vec<Slice>> = const { OnceCell::new() };
         }
-        let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FINE));
-        path.add_polygon(&part, true);
-        let (pair, share) = (i / PER_PAIR, share_of_pair(i) + 0.5 / PER_PAIR as f32);
-        Some(Slice {
-            path: path.build().ok()?,
-            colour: mixed(MARK_ANTIGRAVITY[pair], MARK_ANTIGRAVITY[pair + 1], share),
-        })
-    };
-    (0..SLICES).filter_map(slice).collect()
+        let slice = || self.slices(&BODY, Carried::round_the_ring(0., 0.));
+        let kept = match self {
+            Sliced::Bands => &BANDS,
+            Sliced::Sweep => &SWEEP,
+        };
+        kept.with(|kept| paint(kept.get_or_init(slice)))
+    }
+
+    fn cut(self, place: f32, Carried { turn, ring }: Carried) -> Cut {
+        match self {
+            Sliced::Bands => Cut {
+                through: at([0., place + (ring[1] - RING[1])]),
+                ahead: point(0., 1.),
+            },
+            Sliced::Sweep => {
+                let (sin, cos) = (place + turn).to_radians().sin_cos();
+                Cut {
+                    through: at(ring),
+                    ahead: point(-sin, cos),
+                }
+            }
+        }
+    }
+
+    fn slices(self, outline: &[Pt], carried: Carried) -> Vec<Slice> {
+        let (stops, colours, opening) = match self {
+            Sliced::Bands => (CODEX_AT.map(|s| TOP + (FOOT - TOP) * s), MARK_CODEX, None),
+            Sliced::Sweep => {
+                let opening = Some(self.cut(0., carried));
+                (ANTIGRAVITY_DEG, MARK_ANTIGRAVITY, opening)
+            }
+        };
+        let cuts: [Option<Cut>; SLICES + 1] = std::array::from_fn(|i| match i {
+            0 | SLICES => opening,
+            i => Some(self.cut(stop(stops, i), carried)),
+        });
+        let outline: Vec<_> = outline.iter().copied().map(at).collect();
+        let (mut half, mut part) = (vec![], vec![]);
+        let slice = |i: usize| {
+            kept_side(
+                &outline,
+                |p| cuts[i].map_or(1., |c| c.how_far_ahead(p)),
+                &mut half,
+            );
+            let before = |p| cuts[i + 1].map_or(1., |c| -c.how_far_ahead(p));
+            kept_side(&half, before, &mut part);
+            if part.is_empty() {
+                return None;
+            }
+            let mut path = PathBuilder::fill().with_style(PathStyle::Fill(FINE));
+            path.add_polygon(&part, true);
+            let (pair, share) = (i / PER_PAIR, share_of_pair(i) + 0.5 / PER_PAIR as f32);
+            Some(Slice {
+                path: path.build().ok()?,
+                colour: mixed(colours[pair], colours[pair + 1], share),
+            })
+        };
+        (0..SLICES).filter_map(slice).collect()
+    }
 }
 
 fn stop(stops: [f32; 6], slice: usize) -> f32 {
@@ -176,9 +212,18 @@ mod tests {
     };
     type Corners = [Point<Pixels>; 3];
 
-    fn degrees_of(p: Point<Pixels>, Carried { turn, ring }: Carried) -> f32 {
-        let d = (p - at(ring)).map(f32::from);
-        (d.y.atan2(d.x).to_degrees() - turn).rem_euclid(360.)
+    const LOOKS: [Sliced; 2] = [Sliced::Bands, Sliced::Sweep];
+
+    impl Sliced {
+        fn place_of(self, p: Point<Pixels>, Carried { turn, ring }: Carried) -> f32 {
+            match self {
+                Sliced::Bands => f32::from(p.y) / CUT_AT - (ring[1] - RING[1]),
+                Sliced::Sweep => {
+                    let d = (p - at(ring)).map(f32::from);
+                    (d.y.atan2(d.x).to_degrees() - turn).rem_euclid(360.)
+                }
+            }
+        }
     }
 
     fn body_of(pose: &MarkPose) -> Path<Pixels> {
@@ -221,40 +266,57 @@ mod tests {
         for (i, pose) in poses.enumerate() {
             let body = body_of(&pose);
             let whole = size([&body]);
-            let slices = slices(&pose.body, pose.colours);
-            let cut = size(slices.iter().map(|s| &s.path));
-            assert!((whole - cut).abs() < 1., "{i}: {cut}, not {whole}");
+            for look in LOOKS {
+                let slices = look.slices(&pose.body, pose.colours);
+                let cut = size(slices.iter().map(|s| &s.path));
+                assert!((whole - cut).abs() < 1., "{i} {look:?}: {cut}, not {whole}");
+            }
         }
     }
 
-    fn strays(pose: &MarkPose) -> Vec<f32> {
+    fn strays(pose: &MarkPose) -> Vec<[f32; 2]> {
         let rest = Carried::round_the_ring(0., 0.);
+        let Carried { turn, ring } = pose.colours;
+        let (sin, cos) = (-turn).to_radians().sin_cos();
+        let level = |[x, y]: Pt| {
+            let (x, y) = (x - ring[0], y - ring[1]);
+            [ring[0] + x * cos - y * sin, ring[1] + x * sin + y * cos]
+        };
         let still = MarkPose::turned(0., 1.);
         let points = pose.body.iter().zip(&still.body);
-        let stray =
-            |(is, was): (&Pt, &Pt)| degrees_of(at(*is), pose.colours) - degrees_of(at(*was), rest);
-        points.map(|two| stray(two).abs()).collect()
+        let stray = |(is, was): (&Pt, &Pt)| {
+            let sweep = |p: &Pt, c| Sliced::Sweep.place_of(at(*p), c);
+            let bands = |p: Pt, c| Sliced::Bands.place_of(at(p), c);
+            [
+                (sweep(is, pose.colours) - sweep(was, rest)).abs(),
+                (bands(level(*is), pose.colours) - bands(*was, rest)).abs(),
+            ]
+        };
+        points.map(stray).collect()
     }
 
     #[test]
     fn a_body_that_moves_takes_its_colours_along() {
-        let near = |pose: &MarkPose| strays(pose).iter().all(|deg| *deg < 0.05);
-        assert!(near(&MarkPose::turned(40., 0.8)));
+        let near = |pose: &MarkPose, y_too: bool| {
+            let near = |[deg, y]: &[f32; 2]| *deg < 0.05 && (!y_too || *y < 1e-3);
+            strays(pose).iter().all(near)
+        };
+        assert!(near(&MarkPose::turned(40., 0.8), false));
         for t in [0., 0.4, 1.1] {
-            assert!(near(&idle_pose(t)), "idle {t}");
+            assert!(near(&idle_pose(t), false), "idle {t}");
         }
         for t in [0.3, 0.8, 1., 1.25] {
-            assert!(near(&work_pose(t)), "work {t}");
+            assert!(near(&work_pose(t), true), "work {t}");
         }
         let end = work_end(9.3);
         let coming = [0.5, 0.8, 1.2, 1.9].map(|t| back_pose(t, &end));
         let going = [1.35, 1.45, 1.55].map(work_pose);
         let launch = [0.3, 0.6, 1.].map(|t| launch_pose(t, t));
         for (i, pose) in coming.iter().chain(&going).chain(&launch).enumerate() {
-            let sweep = |p: &Pt| degrees_of(at(*p), pose.colours);
+            let sweep = |p: &Pt| Sliced::Sweep.place_of(at(*p), pose.colours);
             let strays = strays(pose);
             let (with_it, eaten): (Vec<_>, Vec<_>) =
-                (strays.iter().zip(&pose.body)).partition(|(deg, _)| **deg < 0.05);
+                (strays.iter().zip(&pose.body)).partition(|([deg, _], _)| *deg < 0.05);
             assert!(with_it.len() > 20, "pose {i}: {}", with_it.len());
             let mut tips: Vec<_> = eaten.iter().map(|(_, p)| sweep(p)).collect();
             tips.sort_by(f32::total_cmp);
@@ -266,31 +328,35 @@ mod tests {
     #[test]
     fn a_slice_holds_what_is_between_its_cuts() {
         let pose = idle_pose(0.4);
-        let mut from = f32::MIN;
-        for s in slices(&pose.body, pose.colours) {
-            let places: Vec<_> = (middles(&s.path).into_iter())
-                .map(|p| degrees_of(p, pose.colours))
-                .collect();
-            assert!(places.iter().all(|place| *place > from - 1e-3));
-            from = places.into_iter().fold(from, f32::max);
+        for look in LOOKS {
+            let mut from = f32::MIN;
+            for s in look.slices(&pose.body, pose.colours) {
+                let places: Vec<_> = (middles(&s.path).into_iter())
+                    .map(|p| look.place_of(p, pose.colours))
+                    .collect();
+                assert!(places.iter().all(|place| *place > from - 1e-3), "{look:?}");
+                from = places.into_iter().fold(from, f32::max);
+            }
         }
     }
 
     #[test]
     fn a_body_that_rests_is_not_sliced_again() {
-        let first = resting(<[Slice]>::as_ptr);
-        assert_eq!(resting(<[Slice]>::as_ptr), first);
+        for look in LOOKS {
+            let first = look.resting(<[Slice]>::as_ptr);
+            assert_eq!(look.resting(<[Slice]>::as_ptr), first);
 
-        let mut last = LastSliced::default();
-        let mut slices = |pose: &MarkPose| {
-            let of = last.slices(&pose.body, pose.colours);
-            let first = of[0].path.corners().next().unwrap();
-            (of.as_ptr(), of.len(), first)
-        };
-        let (parked, moved) = (idle_pose(2.), idle_pose(2.3));
-        let was = slices(&parked);
-        assert_eq!(slices(&parked), was);
-        assert_ne!(slices(&moved).2, was.2);
+            let mut last = LastSliced::default();
+            let mut slices = |pose: &MarkPose| {
+                let of = last.slices(look, &pose.body, pose.colours);
+                let first = of[0].path.corners().next().unwrap();
+                (of.as_ptr(), of.len(), first)
+            };
+            let (parked, moved) = (idle_pose(2.), idle_pose(2.3));
+            let was = slices(&parked);
+            assert_eq!(slices(&parked), was);
+            assert_ne!(slices(&moved).2, was.2, "{look:?}");
+        }
     }
 
     fn corners<'a>(paths: impl IntoIterator<Item = &'a Path<Pixels>>) -> f32 {
@@ -303,14 +369,17 @@ mod tests {
         let still = corners([&body_of(&MarkPose::turned(0., 1.))]);
         let turns = (0..40).map(|i| i as f32 / 10.);
         let poses = (turns.clone().map(idle_pose)).chain(turns.map(|t| launch_pose(t, t)));
-        let rest = resting(|s| corners(s.iter().map(|s| &s.path))) / still;
-        let moving = poses.map(|pose| {
-            let slices = slices(&pose.body, pose.colours);
-            corners(slices.iter().map(|s| &s.path)) / corners([&body_of(&pose)])
-        });
-        let moving = moving.fold(0., f32::max);
-        assert!(rest < 1.25, "at rest: {rest}");
-        assert!(moving < 1.35, "moving: {moving}");
+        let poses: Vec<_> = poses.collect();
+        for look in LOOKS {
+            let rest = look.resting(|s| corners(s.iter().map(|s| &s.path))) / still;
+            let moving = poses.iter().map(|pose| {
+                let slices = look.slices(&pose.body, pose.colours);
+                corners(slices.iter().map(|s| &s.path)) / corners([&body_of(pose)])
+            });
+            let moving = moving.fold(0., f32::max);
+            assert!(rest < 1.25, "{look:?} at rest: {rest}");
+            assert!(moving < 1.35, "{look:?} moving: {moving}");
+        }
     }
 
     fn oklch([l, c, h]: [f32; 3]) -> [f32; 3] {
@@ -332,13 +401,16 @@ mod tests {
 
     fn sweep_of_the_page(deg: f32) -> Hsla {
         let stops = [
-            (10., [0.52, 0.1, 240.]),
-            (150., [0.52, 0.1, 240.]),
-            (190., [0.57, 0.085, 195.]),
-            (255., [0.66, 0.1, 150.]),
-            (348., [0.66, 0.1, 150.]),
+            (10., [0.64, 0.19, 259.]),
+            (150., [0.64, 0.18, 259.]),
+            (168., [0.68, 0.1, 210.]),
+            (182., [0.74, 0.12, 148.]),
+            (206., [0.79, 0.14, 95.]),
+            (230., [0.72, 0.16, 55.]),
+            (258., [0.67, 0.18, 32.]),
+            (348., [0.66, 0.18, 30.]),
         ];
-        let i = stops.partition_point(|(at, _)| *at < deg).clamp(1, 4);
+        let i = stops.partition_point(|(at, _)| *at < deg).clamp(1, 7);
         let ((from, a), (to, b)) = (stops[i - 1], stops[i]);
         let share = ((deg - from) / (to - from)).clamp(0., 1.);
         let [r, g, b] = oklch(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * share));
@@ -349,12 +421,12 @@ mod tests {
     fn the_antigravity_mark_has_the_colours_and_as_much_blue_as_the_pages() {
         let (mut all, mut ours, mut pages, mut off) = (0., 0., 0., 0.);
         let is_blue = |c: Hsla| (0.55..0.75).contains(&c.h);
-        let slices = slices(&BODY, Carried::round_the_ring(0., 0.));
+        let slices = Sliced::Sweep.slices(&BODY, Carried::round_the_ring(0., 0.));
         for s in &slices {
             let corners: Vec<_> = s.path.corners().collect();
             for t in corners.as_chunks::<3>().0 {
                 let middle = t[0] + (t[1] - t[0] + (t[2] - t[0])) * (1. / 3.);
-                let deg = degrees_of(middle, Carried::round_the_ring(0., 0.));
+                let deg = Sliced::Sweep.place_of(middle, Carried::round_the_ring(0., 0.));
                 let page = sweep_of_the_page(deg);
                 let far = apart(s.colour, page);
                 assert!(far < 24., "{far} at {deg}: {:?}, not {page:?}", s.colour);
@@ -376,29 +448,39 @@ mod tests {
     #[test]
     fn a_slice_is_placed_in_every_size() {
         let whole = size([&body_of(&MarkPose::turned(0., 1.))]);
-        for half in [5.5, 14., 90.] {
-            let centre = point(px(310.), px(42.));
-            let placed = resting(|s| {
-                let paths = s.iter().map(|s| s.placed(centre, half).0);
-                paths.collect::<Vec<_>>()
-            });
-            let grown = size(&placed) / (half / CUT_AT).powi(2);
-            assert!((grown / whole - 1.).abs() < 1e-3, "{half}");
-            let near = |p: Point<Pixels>| (p - centre).magnitude() < f64::from(half) * 1.5;
-            assert!(placed.iter().flat_map(Path::corners).all(near));
+        for look in LOOKS {
+            for half in [5.5, 14., 90.] {
+                let centre = point(px(310.), px(42.));
+                let placed = look.resting(|s| {
+                    let paths = s.iter().map(|s| s.placed(centre, half).0);
+                    paths.collect::<Vec<_>>()
+                });
+                let grown = size(&placed) / (half / CUT_AT).powi(2);
+                assert!((grown / whole - 1.).abs() < 1e-3, "{look:?}, {half}");
+                let near = |p: Point<Pixels>| (p - centre).magnitude() < f64::from(half) * 1.5;
+                assert!(placed.iter().flat_map(Path::corners).all(near));
+            }
         }
     }
 
     #[test]
     fn the_colours_go_from_the_first_of_the_page_to_its_last_in_small_steps() {
-        let mut all = vec![color(MARK_ANTIGRAVITY[0])];
-        resting(|slices| {
-            assert_eq!(slices.len(), 5 * PER_PAIR);
-            all.extend(slices.iter().map(|s| s.colour));
-        });
-        all.push(color(MARK_ANTIGRAVITY[5]));
-        for two in all.windows(2) {
-            assert!(apart(two[0], two[1]) < 18., "{two:?}");
+        for (look, ends) in [
+            (AgentLook::Codex, MARK_CODEX),
+            (AgentLook::Antigravity, MARK_ANTIGRAVITY),
+        ] {
+            let (BodyFill::Sliced(sliced), _) = BodyFill::of(look) else {
+                panic!("{look:?} has one colour")
+            };
+            let mut all = vec![color(ends[0])];
+            sliced.resting(|slices| {
+                assert_eq!(slices.len(), 5 * PER_PAIR);
+                all.extend(slices.iter().map(|s| s.colour));
+            });
+            all.push(color(ends[5]));
+            for two in all.windows(2) {
+                assert!(apart(two[0], two[1]) < 18., "{look:?}: {two:?}");
+            }
         }
     }
 }

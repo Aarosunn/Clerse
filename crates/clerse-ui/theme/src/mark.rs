@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::components::AgentLook;
 use crate::mark_data::{BODY, PANE, RING};
-use crate::mark_look::{self, BodyFill, LastSliced};
+use crate::mark_look::{BodyFill, LastSliced};
 use crate::shapes::kept::Kept;
 
 pub type Pt = [f32; 2];
@@ -823,7 +823,7 @@ impl Mark {
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, cuts: &mut Cuts, window: &mut Window) {
-        if self.body == BodyFill::Sweep {
+        if matches!(self.body, BodyFill::Sliced(_)) {
             window.paint_layer(bounds, |window| self.paint_pieces(bounds, cuts, window));
         } else {
             self.paint_pieces(bounds, cuts, window);
@@ -863,8 +863,8 @@ impl Mark {
                             window.paint_path(path, colour.opacity(p.body_alpha));
                         }
                     }
-                    BodyFill::Sweep => {
-                        for slice in sliced.slices(&p.body, p.colours) {
+                    BodyFill::Sliced(look) => {
+                        for slice in sliced.slices(look, &p.body, p.colours) {
                             let (path, colour) = slice.placed(c, k);
                             window.paint_path(path, colour.opacity(p.body_alpha));
                         }
@@ -883,8 +883,8 @@ impl Mark {
                 let pieces: &[(Piece, Hsla)] = match self.body {
                     BodyFill::Plain(body) if body == self.pane => &[(Piece::Whole, body)],
                     BodyFill::Plain(body) => &[(Piece::Body, body), (Piece::Pane, self.pane)],
-                    BodyFill::Sweep => {
-                        mark_look::resting(|slices| {
+                    BodyFill::Sliced(look) => {
+                        look.resting(|slices| {
                             for (path, colour) in slices.iter().map(|s| s.placed(c, k)) {
                                 window.paint_path(path, colour);
                             }
