@@ -357,7 +357,7 @@ pub struct Model {
     pub left_popup: Option<LeftPopup>,
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
-    pub refused_asks: Vec<(NodeId, Option<ViewId>, String)>,
+    pub refused_asks: Vec<(NodeId, Option<unsent::Card>, String)>,
     pub(crate) figure_asks: HashMap<AsideId, crate::figures::Ask>,
     pub(crate) figure_answers: HashMap<AsideId, crate::figures::Change>,
     pub(crate) figures_caught_up: HashSet<ProjectId>,
@@ -905,6 +905,7 @@ impl Model {
 pub(crate) struct TurnOut {
     from: NodeId,
     pub(crate) view: Option<ViewId>,
+    card: Option<unsent::Card>,
     stood: Option<NodeId>,
     newest: NodeId,
     request: u64,

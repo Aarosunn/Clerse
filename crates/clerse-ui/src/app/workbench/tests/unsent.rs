@@ -286,6 +286,7 @@ fn went_out(call: Call) -> What {
         request: 77,
         stood: None,
         newest: 3,
+        card: None,
     }
 }
 
