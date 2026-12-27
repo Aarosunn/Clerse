@@ -60,7 +60,9 @@ impl Editor {
             return None;
         };
         let is_free = if sign == '_' { sub } else { sup }.is_none();
-        let is_near = last + 1 == cursor.at || self.script_base_is_big(&cursor.path, last);
+        let is_ended = cursor.path.is_empty() && self.is_ended_behind(last);
+        let is_near =
+            last + 1 == cursor.at || (!is_ended && self.script_base_is_big(&cursor.path, last));
         (is_free && is_near).then_some(last)
     }
 
