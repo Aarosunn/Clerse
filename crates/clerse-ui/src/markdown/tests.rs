@@ -829,7 +829,7 @@ fn a_mark_around_an_address_with_shorter_marks_closes_behind_it() {
 }
 
 #[test]
-fn a_star_behind_a_slash_is_in_the_address_when_more_of_it_follows() {
+fn a_star_behind_a_slash_or_an_equals_sign_is_in_the_address_when_more_of_it_follows() {
     let link = |address: &str| t(address).link(address);
     assert_drawn_finished_and_on_its_way(&[
         (
@@ -852,6 +852,30 @@ fn a_star_behind_a_slash_is_in_the_address_when_more_of_it_follows() {
         (
             "**https://a.b/** now",
             vec![link("https://a.b/").bold(), t(" now")],
+        ),
+        (
+            "https://a.b/s?q=*.rs and https://a.b/s?q=*.md",
+            vec![
+                link("https://a.b/s?q=*.rs"),
+                t(" and "),
+                link("https://a.b/s?q=*.md"),
+            ],
+        ),
+        (
+            "See https://a.b/s?q=*.rs now",
+            vec![t("See "), link("https://a.b/s?q=*.rs"), t(" now")],
+        ),
+        (
+            "*See https://a.b/s?q=*.rs now*",
+            vec![
+                t("See ").italic(),
+                link("https://a.b/s?q=*.rs").italic(),
+                t(" now").italic(),
+            ],
+        ),
+        (
+            "**https://a.b/s?q=** now",
+            vec![link("https://a.b/s?q=").bold(), t(" now")],
         ),
     ]);
 }
