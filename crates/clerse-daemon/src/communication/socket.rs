@@ -1492,6 +1492,9 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             if matches!(key.as_str(), "live_memory_mb" | "live_idle_secs") {
                 app.live.trim(app);
             }
+            if key == "max_canvas_chats" {
+                app.inbox_changed.notify_waiters();
+            }
             Ok(Value::Null)
         }
         Call::UsageCost {

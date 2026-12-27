@@ -1,5 +1,6 @@
 use super::*;
 use crate::data::store::{Along, NewMessage, Store};
+use crate::features::canvas_chats;
 use clerse_protocol::{
     ChatInbox, MessageId, MessageState, NodeContent, Role, TurnOptions, Writer, WrittenBy,
 };
@@ -241,4 +242,39 @@ proptest! {
             chat.check();
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_to_a_chat_that_left_waits_until_another_can_leave() {
+    let mut chat = Chat::new();
+    let (app, head) = (chat.app.clone(), chat.head);
+    let one = serde_json::json!(1);
+    (app.store.set_setting("global", "max_canvas_chats", &one)).unwrap();
+    let project = app.store.get_node(head).unwrap().unwrap().project_id;
+    canvas_chats::set_off(&app, head, true).unwrap();
+    let draft = NodeStatus::Draft;
+    let other = (app.store).insert_node(project, None, Role::User, draft, NodeContent::default());
+    let other = other.unwrap().id;
+    canvas_chats::pin(&app, other, true).unwrap();
+    chat.post(Writer::Owner, false);
+    let mut a_turn_ended = std::pin::pin!(app.turn_ended.notified());
+    a_turn_ended.as_mut().enable();
+    try_next(&app, head);
+    let inbox = chat.inbox();
+    assert_eq!((inbox.paused, inbox.waiting.len()), (None, 1));
+    let tried_a_turn = tokio::time::timeout(std::time::Duration::ZERO, a_turn_ended).await;
+    assert!(tried_a_turn.is_err(), "it would look again without end");
+
+    let changed = app.inbox_changed.notified();
+    canvas_chats::pin(&app, other, false).unwrap();
+    changed.await;
+    assert!(canvas_chats::may_come(&app, head).unwrap());
+
+    let mut looks = canvas_chats::Looks::default();
+    canvas_chats::show(&app, project, other, &mut looks).unwrap();
+    assert!(!canvas_chats::may_come(&app, head).unwrap());
+    let changed = app.inbox_changed.notified();
+    drop(looks);
+    changed.await;
+    assert!(canvas_chats::may_come(&app, head).unwrap());
 }

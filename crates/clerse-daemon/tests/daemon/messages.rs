@@ -351,3 +351,20 @@ async fn what_is_written_after_a_stop_is_sent_when_the_stopped_reply_has_ended()
     post(&mut c, root, "I meant this").await;
     sent_as(&mut c, "I meant this").await;
 }
+
+#[tokio::test]
+async fn a_message_to_a_chat_that_left_goes_when_its_canvas_has_room() {
+    let env = Env::new("deny").await;
+    let mut c = env.client().await;
+    let (pid, first) = c.setup(&env.proj()).await;
+    let set = |n: u32| json!({"scope": "global", "key": "max_canvas_chats", "value": n});
+    c.call("settings.set", set(1)).await;
+    let other = c.new_chat(pid).await;
+    c.call("canvas.pin", json!({"node_id": other, "pinned": true}))
+        .await;
+    post(&mut c, first, "are you there?").await;
+    let waits = inbox(&mut c, first).await;
+    assert_eq!((waits.paused, waits.waiting.len()), (None, 1));
+    c.call("settings.set", set(2)).await;
+    assert_eq!(sent_as(&mut c, "are you there?").await.id, first);
+}
