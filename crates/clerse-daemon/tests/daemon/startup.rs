@@ -1,4 +1,5 @@
 use crate::harness::{Db, Env, perm_of, wire_code};
+use crate::spawned::until;
 use clerse_daemon::{Config, start};
 use clerse_protocol::{EndReason, ErrorCode, Event, NodeStatus, PermissionOutcome};
 use serde_json::json;
@@ -549,4 +550,47 @@ fn an_argument_is_answered_without_a_daemon() {
         assert_eq!(err.lines().count(), 1, "{err}");
     }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn the_clerse_folders_are_where_the_variables_say() {
+    let (data, home) = ("CLERSE_DATA_DIR", "CLERSE_HOME");
+    for (set, folder) in [
+        (vec![], ".clerse/x"),
+        (vec![(home, "")], ".clerse/x"),
+        (vec![(data, "data")], "data/projects/x"),
+        (vec![(data, "data"), (home, "mine")], "mine/x"),
+    ] {
+        let env = Env {
+            dir: tempfile::tempdir().unwrap(),
+            daemon: None,
+            codex_bin: None,
+            agy_bin: None,
+        };
+        let d = env.dir.path().canonicalize().unwrap();
+        let mut daemon = tokio::process::Command::new(env!("CARGO_BIN_EXE_clerse-daemon"))
+            .current_dir(&d)
+            .env_clear()
+            .env("HOME", &d)
+            .env("CLERSE_SOCKET", d.join("run/clerse.sock"))
+            .env("CLERSE_CLAUDE_BIN", "none")
+            .env("CLERSE_CODEX_BIN", "none")
+            .env("CLERSE_AGY_BIN", "none")
+            .envs(set.clone())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        until("it is up", || {
+            std::os::unix::net::UnixStream::connect(d.join("run/clerse.sock")).is_ok()
+        })
+        .await;
+        let mut c = env.client().await;
+        let p = c.ask("project.create", json!({"name": "x"})).await;
+        assert_eq!(p["home"], json!(d.join(folder)), "{set:?}");
+        assert!(d.join(folder).join("CLAUDE.md").is_file());
+        assert_eq!(d.join(".clerse").exists(), folder == ".clerse/x");
+        c.call("daemon.stop", json!({})).await;
+        let ended = timeout(Duration::from_secs(30), daemon.wait()).await;
+        assert!(ended.expect("it stops").unwrap().success());
+    }
 }

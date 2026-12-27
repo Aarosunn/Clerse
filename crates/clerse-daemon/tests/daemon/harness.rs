@@ -168,6 +168,10 @@ impl Env {
         self.dir.path().join("proj")
     }
 
+    pub(crate) fn clerse_home(&self) -> PathBuf {
+        self.dir.path().canonicalize().unwrap().join("clerse-home")
+    }
+
     pub(crate) fn log(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("fake.log")).unwrap_or_default()
     }

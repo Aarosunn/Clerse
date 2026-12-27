@@ -1,6 +1,8 @@
 use crate::harness::{Client, Env, wire_code};
 use clerse_protocol::{ErrorCode, Event};
 use serde_json::{Value, json};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 #[tokio::test]
 async fn project_update_collects_and_archives_softly() {
@@ -522,4 +524,202 @@ async fn a_canvas_made_from_an_older_one_is_refused() {
     b.call("canvas.set", set(&now)).await;
     assert!(a.try_call("canvas.set", set(&section)).await.is_err());
     assert_eq!(a.call("canvas.get", get).await, now);
+}
+
+fn names_in(folder: &Path) -> Vec<String> {
+    let all = std::fs::read_dir(folder).into_iter().flatten();
+    let mut names: Vec<_> = all
+        .map(|f| f.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_blank_project_has_a_folder_of_its_own() {
+    let env = Env::new("allow").await;
+    let (mut c, mut hub) = (env.client().await, env.client().await);
+    let work = c.call("collection.add", json!({"name": "Work"})).await["id"].clone();
+    for (n, folder) in ["x", "x-2"].into_iter().enumerate() {
+        let home = env.clerse_home().join(folder);
+        let new = json!({"name": " x ", "collection_id": work});
+        let mut p = c.ask("project.create", new).await;
+        assert!(p["created_at"].is_i64(), "{p}");
+        let made = p["created_at"].take();
+        let want = json!({"id": n + 1, "name": "x", "path": home, "home": home,
+            "rules_go": "clerse", "collection_id": work, "created_at": null});
+        assert_eq!(p, want);
+        p["created_at"] = made;
+        let told = hub
+            .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
+            .await;
+        assert_eq!(serde_json::to_value(told).unwrap()["project"], p);
+        assert_eq!(names_in(&home), ["AGENTS.md", "CLAUDE.md"]);
+        assert_eq!(std::fs::read_to_string(home.join("CLAUDE.md")).unwrap(), "");
+        let link = std::fs::read_link(home.join("AGENTS.md")).unwrap();
+        assert_eq!(link, Path::new("CLAUDE.md"));
+    }
+    let mode = std::fs::metadata(env.clerse_home()).unwrap().permissions();
+    assert_eq!(mode.mode() & 0o777, 0o700, "only its user reads the rules");
+    let away = json!({"project_id": 1, "state": "archived"});
+    c.call("project.update", away).await;
+    assert_eq!(names_in(&env.clerse_home()), ["x", "x-2"]);
+}
+
+#[tokio::test]
+async fn a_blank_project_without_a_name_gets_the_first_free_number() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    c.ask("project.create", json!({"name": "Project 2"})).await;
+    let mut names = vec![];
+    for new in [json!({}), json!({"name": "  "}), json!({})] {
+        let p = c.ask("project.create", new).await;
+        let away = json!({"project_id": p["id"], "state": "archived"});
+        c.call("project.update", away).await;
+        names.push(p["name"].clone());
+    }
+    assert_eq!(names, ["Project 1", "Project 3", "Project 4"]);
+    let folders = ["Project-1", "Project-2", "Project-3", "Project-4"];
+    assert_eq!(names_in(&env.clerse_home()), folders);
+}
+
+#[tokio::test]
+async fn a_projects_name_makes_a_plain_folder_name() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    for (name, folder) in [
+        ("../x", "-x".to_owned()),
+        ("...", "project".into()),
+        (".git", "git".into()),
+        ("a/b", "a-b".into()),
+        ("My notes: v1.2_b", "My-notes--v1.2_b".into()),
+        ("日本語のメモ", "日本語のメモ".into()),
+        (&"n".repeat(300), "n".repeat(100)),
+        (&"あ".repeat(300), "あ".repeat(33)),
+    ] {
+        let p = c.ask("project.create", json!({"name": name})).await;
+        assert_eq!(p["name"], name);
+        assert_eq!(p["home"], json!(env.clerse_home().join(folder)), "{name}");
+    }
+    assert_eq!(names_in(&env.clerse_home()).len(), 8);
+}
+
+#[tokio::test]
+async fn a_new_folder_gets_one_clerse_folder_and_stays_as_it_is() {
+    let env = Env::new("allow").await;
+    let (mut a, mut b) = (env.client().await, env.client().await);
+    let add = json!({"path": env.proj()});
+    let (p, same) = tokio::join!(
+        a.ask("project.add", add.clone()),
+        b.ask("project.add", add.clone())
+    );
+    assert_eq!(p, same);
+    let home = env.clerse_home().join("proj");
+    assert_eq!(p["path"], json!(env.proj().canonicalize().unwrap()));
+    assert_eq!(p["home"], json!(home));
+    assert_eq!(p["rules_go"], "clerse");
+    assert_eq!(names_in(&home), ["AGENTS.md", "CLAUDE.md"]);
+    assert_eq!(names_in(&env.proj()), Vec::<String>::new());
+    assert_eq!(a.ask("project.add", json!({"path": home})).await, p);
+    assert_eq!(a.call("project.list", json!({})).await, json!([p]));
+    assert_eq!(names_in(&env.clerse_home()), ["proj"]);
+}
+
+#[tokio::test]
+async fn a_clerse_folder_is_never_one_that_was_there() {
+    let env = Env::new("allow").await;
+    let real = env.dir.path().canonicalize().unwrap().join("other-drive");
+    std::fs::create_dir_all(real.join("x")).unwrap();
+    std::os::unix::fs::symlink(&real, env.clerse_home()).unwrap();
+    let mut c = env.client().await;
+    let x = json!({"name": "x"});
+    let p = c.ask("project.create", x.clone()).await;
+    assert_eq!(p["home"], json!(real.join("x-2")), "its links are resolved");
+    assert_eq!(names_in(&real.join("x")), Vec::<String>::new());
+    std::fs::remove_dir_all(real.join("x-2")).unwrap();
+    let p = c.ask("project.create", x).await;
+    assert_eq!(p["home"], json!(real.join("x-3")), "x-2 is a project's");
+}
+
+#[tokio::test]
+async fn a_project_that_cannot_be_made_leaves_no_row_and_no_folder() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let calls = [
+        ("project.create", json!({"name": "x"})),
+        ("project.add", json!({"path": env.proj()})),
+    ];
+    for (method, params) in &calls {
+        let mut params = params.clone();
+        params["collection_id"] = json!(99);
+        let e = c.try_ask(method, params).await.unwrap_err();
+        assert_eq!(e, ("not_found".into(), "no collection 99".into()));
+    }
+    env.db().refuse("INSERT ON projects");
+    for (method, params) in &calls {
+        let e = c.try_ask(method, params.clone()).await.unwrap_err();
+        assert_eq!(e, ("internal".into(), "no room".into()));
+    }
+    env.db().stop_refusing();
+    assert_eq!(names_in(&env.clerse_home()), Vec::<String>::new());
+    let locked = std::fs::Permissions::from_mode(0o500);
+    std::fs::set_permissions(env.clerse_home(), locked).unwrap();
+    for (method, params) in &calls {
+        let e = c.try_ask(method, params.clone()).await.unwrap_err();
+        let said = format!(
+            "Clerse can't use {}: Permission denied (os error 13). Give your account the right to \
+             read and write it, then try again.",
+            env.clerse_home().display()
+        );
+        assert_eq!(e, ("internal".into(), said));
+    }
+    assert_eq!(names_in(&env.clerse_home()), Vec::<String>::new());
+    assert_eq!(c.call("project.list", json!({})).await, json!([]));
+}
+
+#[tokio::test]
+async fn a_project_from_before_gets_its_folder_with_another_choice() {
+    let mut env = Env::new("allow").await;
+    let insert = "INSERT INTO projects (path, name, created_at) VALUES ('/old', 'old', 5)";
+    env.db().insert(insert, ());
+    env.restart().await;
+    let mut c = env.client().await;
+    let before = json!({"id": 1, "path": "/old", "name": "old", "created_at": 5});
+    let list = c.call("project.list", json!({})).await;
+    assert_eq!(list, json!([before]));
+
+    let set = |to: &str| json!({"project_id": 1, "rules_go": to});
+    let same = c.ask("project.update", set("repo")).await;
+    assert_eq!(same, before);
+    let e = c.try_ask("project.update", set("nowhere")).await;
+    let said = "rules_go is \"clerse\", \"linked\" or \"repo\"";
+    assert_eq!(e.unwrap_err(), ("bad_request".into(), said.into()));
+    let mut wrong = set("linked");
+    wrong["collection_id"] = json!(99);
+    let e = c.try_ask("project.update", wrong).await.unwrap_err();
+    assert_eq!(e.0, "not_found");
+    assert_eq!(names_in(&env.clerse_home()), Vec::<String>::new());
+    assert_eq!(c.call("project.list", json!({})).await, list);
+
+    let home = env.clerse_home().join("old");
+    let mut want = before.clone();
+    want["home"] = json!(home);
+    for to in ["linked", "clerse", "repo"] {
+        let p = c.ask("project.update", set(to)).await;
+        want["rules_go"] = json!(to);
+        if to == "repo" {
+            want.as_object_mut().unwrap().remove("rules_go");
+        }
+        assert_eq!(p, want);
+        let told = c
+            .wait_event(|e| matches!(e, Event::ProjectUpdated { .. }))
+            .await;
+        assert_eq!(serde_json::to_value(told).unwrap()["project"], want);
+        assert_eq!(names_in(&home), ["AGENTS.md", "CLAUDE.md"]);
+    }
+    assert_eq!(names_in(&env.clerse_home()), ["old"]);
+    drop(c);
+    env.restart().await;
+    let list = env.client().await.call("project.list", json!({})).await;
+    assert_eq!(list, json!([want]));
 }

@@ -312,6 +312,39 @@ mod tests {
     }
 
     #[test]
+    fn the_projects_of_before_keep_their_rules_in_the_repo_and_have_no_folder_of_clerse() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..9]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, path, name, created_at, state)
+                 VALUES (1, '/a', 'a', 1, 'active'), (2, '/b', 'b', 1, 'archived');",
+        )
+        .unwrap();
+        drop(conn);
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.put_aside(), None);
+        let db = store.db();
+        let mut stmt = db
+            .prepare("SELECT path, home, rules_go FROM projects ORDER BY id")
+            .unwrap();
+        let rows: Vec<(String, Option<String>, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let row = |path: &str| (path.to_owned(), None, "repo".to_owned());
+        assert_eq!(rows, [row("/a"), row("/b")]);
+        for wrong in [
+            "UPDATE projects SET rules_go = 'clerse' WHERE id = 1",
+            "UPDATE projects SET home = '/h'",
+        ] {
+            assert!(db.execute(wrong, []).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_database_from_before_figures_keeps_its_side_questions_and_takes_new_ones() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("canvas.db");
