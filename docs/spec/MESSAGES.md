@@ -160,7 +160,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | Part | State |
 |---|---|
 | The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start` | built |
-| Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), without the limit of 5; the app does not use it yet | built |
+| Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, and `max_canvas_chats`; the app does not use it yet | built |
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. Nothing but the user writes into it yet, and the app does not show it | built |
 | Everything else on this page | designed |
 

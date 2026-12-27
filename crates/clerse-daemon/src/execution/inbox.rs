@@ -3,7 +3,7 @@ use crate::App;
 use crate::data::store::Taken;
 use crate::errors::internal;
 use crate::execution::start::start_message_turn;
-use crate::features::{chat, inbox};
+use crate::features::{canvas_chats, chat, inbox};
 use crate::in_time::in_place;
 use clerse_protocol::{EndReason, ErrorCode, Node, NodeId, NodeStatus, Pause, RpcError, Writer};
 use queue::{LastReply, Next, Waits, next};
@@ -29,6 +29,7 @@ pub(crate) async fn run(app: Arc<App>) {
 fn try_next(app: &Arc<App>, head: NodeId) {
     let done = look(app, head).and_then(|next| match next {
         Next::Nothing | Next::Pause(..) => Ok(()),
+        Next::Take { .. } if !canvas_chats::may_come(app, head)? => Ok(()),
         Next::Take { id, along, counts } => {
             let taken = Taken {
                 head,
@@ -49,7 +50,10 @@ fn try_next(app: &Arc<App>, head: NodeId) {
 }
 
 fn goes_later(code: ErrorCode) -> bool {
-    matches!(code, ErrorCode::Busy | ErrorCode::WentOn)
+    matches!(
+        code,
+        ErrorCode::Busy | ErrorCode::WentOn | ErrorCode::CanvasFull
+    )
 }
 
 fn look(app: &App, head: NodeId) -> Result<Next, RpcError> {
