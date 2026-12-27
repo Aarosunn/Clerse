@@ -45,10 +45,31 @@ fn the_text_of_a_formula_gives_the_formula_when_it_is_selected_again() {
         "x^2 - (y^2 and z_1)",
         "x^2 = 1/2(see it)",
         "x^2 = 1/(2 + a) + b",
+        "x^2 = (a b)/2(see it) + 1",
+        "y = x_1^2 + 10^(-(pH))",
+        "x^(2(number of items))",
+        "x^(n(mod p))",
     ] {
         let mut editor = typed(keys);
         let formula = editor.text();
         for want in [keys, &formula, keys] {
+            editor.select_all();
+            editor.toggle();
+            assert_eq!(editor.text(), want);
+        }
+    }
+}
+
+#[test]
+fn a_formula_that_was_read_keeps_the_brackets_of_its_exponent() {
+    for (text, want) in [
+        ("\\(e^{-E(kin)}\\)", "e^(-E(kin))"),
+        ("\\(x^{2(see it)}\\)", "x^(2(see it))"),
+        ("\\(x_{n(mod p)}\\)", "x_(n(mod p))"),
+        ("\\(x^2(see it)\\)", "x^2(see it)"),
+    ] {
+        let mut editor = Editor::load(text);
+        for want in [want, text] {
             editor.select_all();
             editor.toggle();
             assert_eq!(editor.text(), want);
