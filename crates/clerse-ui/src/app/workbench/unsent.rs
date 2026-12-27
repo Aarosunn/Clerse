@@ -374,11 +374,19 @@ impl Workbench {
                 }),
             }
         }
-        if let Some((win, text)) = self.btw.typed(cx) {
-            at(win as NodeId, What::Question { text, open: true }, &mut all);
-        }
-        for (&win, text) in &self.btw.unsent {
-            at(win as NodeId, asked(text.clone()), &mut all);
+        let typed = self.btw.typed(cx).map(|(win, text)| (win, text, true));
+        let put_away = self.btw.unsent.iter();
+        let put_away = put_away.map(|(&win, text)| (win, text.clone(), false));
+        for (win, text, open) in typed.into_iter().chain(put_away) {
+            let question = |view| What::Question { text, open, view };
+            match crate::viewer::view_of_win(win) {
+                None => at(win as NodeId, question(None), &mut all),
+                Some(view) => {
+                    if let Some(card) = m.figure(view) {
+                        on_card(m.project, question(Some(card.into())), &mut all);
+                    }
+                }
+            }
         }
         for (node, what) in m.sent_unanswered(wire()) {
             at(node, what, &mut all);
@@ -488,6 +496,13 @@ impl Workbench {
                     l.send_all(calls);
                 }
                 What::Step { .. } => self.kept.steps.push(u),
+                What::Question {
+                    text,
+                    open,
+                    view: Some(view),
+                } if m.card(view).is_some() => {
+                    self.question_back(crate::viewer::view_win(view.id), &text, open);
+                }
                 What::Name { of, text } => save_typed(l, None, of, &text),
                 _ => {}
             }
@@ -568,11 +583,7 @@ impl Workbench {
             }
             What::Edit { .. } => self.kept.edits.push(u),
             What::AboutInBox { .. } => self.kept.abouts.push(u),
-            What::Question { text, open } => {
-                let unsent = self.btw.unsent.entry(line).or_default();
-                *unsent = Message::in_front(&text, unsent);
-                self.kept.btw = open.then_some(line).or(self.kept.btw);
-            }
+            What::Question { text, open, .. } => self.question_back(line, &text, open),
             What::About { text } => {
                 let calls = m.save_description(node.id, &text);
                 l.send_all(calls);
@@ -620,6 +631,12 @@ impl Workbench {
                 self.take_returned(cx);
             }
         }
+    }
+
+    fn question_back(&mut self, win: WinId, text: &str, open: bool) {
+        let unsent = self.btw.unsent.entry(win).or_default();
+        *unsent = Message::in_front(text, unsent);
+        self.kept.btw = open.then_some(win).or(self.kept.btw);
     }
 
     fn late_messages(&mut self, cx: &mut Context<Self>) {
@@ -858,8 +875,4 @@ fn edited(text: String) -> What {
 
 fn about_in_box(text: String) -> What {
     What::AboutInBox { text }
-}
-
-fn asked(text: String) -> What {
-    What::Question { text, open: false }
 }

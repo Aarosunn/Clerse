@@ -172,9 +172,13 @@ impl Model {
     pub fn batch_tokens(&mut self, calls: &[Call]) -> Vec<Option<Token>> {
         self.sending(calls);
         for c in calls {
-            if let Call::AsideAsk { node_id, .. } = c {
+            if let Call::AsideAsk {
+                node_id, view_id, ..
+            } = c
+            {
                 self.asks_out.push(TurnOut {
                     from: *node_id,
+                    view: *view_id,
                     stood: None,
                     newest: self.asides.iter().map(|a| a.id).max().unwrap_or(0),
                     request: 0,
@@ -185,6 +189,7 @@ impl Model {
             let newest = self.nodes.iter().map(|n| n.id).max().unwrap_or(from);
             self.turns_out.push(TurnOut {
                 from,
+                view: None,
                 stood,
                 newest,
                 request: 0,
@@ -198,11 +203,13 @@ impl Model {
     }
 
     fn turn_answered(&mut self, call: &Call) -> Option<TurnOut> {
-        let (out, from) = match call {
-            Call::AsideAsk { node_id, .. } => (&mut self.asks_out, *node_id),
-            _ => (&mut self.turns_out, turn_from(call)?),
+        let (out, from, view) = match call {
+            Call::AsideAsk {
+                node_id, view_id, ..
+            } => (&mut self.asks_out, *node_id, *view_id),
+            _ => (&mut self.turns_out, turn_from(call)?, None),
         };
-        let i = out.iter().position(|o| o.from == from)?;
+        let i = (out.iter()).position(|o| o.from == from && o.view == view)?;
         Some(out.remove(i))
     }
 
@@ -298,14 +305,18 @@ impl Model {
                 self.lost_sends.push((out, call));
                 continue;
             }
-            let there = self.asides.iter().any(|a| {
+            let there = self.asides.iter().find(|a| {
                 a.id > out.newest
                     && a.node_id == Some(*node_id)
                     && a.view_id == *view_id
                     && a.question.trim() == prompt.trim()
             });
-            if !there {
-                self.on_send_failed(&call);
+            match there.map(|a| a.id) {
+                None => self.on_send_failed(&call),
+                Some(id) if view_id.is_some() && !self.figure_answers.contains_key(&id) => {
+                    self.figure_asks.insert(id);
+                }
+                Some(_) => {}
             }
         }
     }
@@ -347,9 +358,11 @@ impl Model {
                 },
             )),
             Call::AsideAsk {
-                node_id, prompt, ..
+                node_id,
+                prompt,
+                view_id,
             } => {
-                self.refused_asks.push((*node_id, prompt.clone()));
+                self.refused_asks.push((*node_id, *view_id, prompt.clone()));
             }
             Call::TurnResend {
                 node_id,
@@ -1024,6 +1037,9 @@ impl Model {
             }
             Call::AsideAsk { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
+                    if a.view_id.is_some() {
+                        self.figure_asks.insert(a.id);
+                    }
                     self.upsert_aside(a);
                     self.status.clear();
                 }

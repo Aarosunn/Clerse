@@ -10,7 +10,7 @@ use clerse_protocol::{
     Call, CanvasLayout, Collection, CostReport, Decision, Driver, EndReason, ErrorCode, Event,
     FolderAnswered, Inbox, Node, NodeId, NodeStatus, PermissionOutcome, PermissionRequest,
     PlanTask, Project, ProjectId, Role, RpcError, SectionLayout, Thinking, ToolCall, ToolKind,
-    ToolPermission, TurnOptions, TurnStarted, preorder,
+    ToolPermission, TurnOptions, TurnStarted, ViewId, preorder,
 };
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -321,7 +321,7 @@ pub struct Model {
     commands_asked: BTreeSet<(NodeId, AccountId)>,
     commands_rev: u64,
     heard: heard::Heard,
-    listed: Vec<Call>,
+    pub(crate) listed: Vec<Call>,
     lists_again: Vec<Call>,
     lists_failed: Vec<Call>,
     agents: crate::chat::agents::Book,
@@ -357,7 +357,10 @@ pub struct Model {
     pub left_popup: Option<LeftPopup>,
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
-    pub refused_asks: Vec<(NodeId, String)>,
+    pub refused_asks: Vec<(NodeId, Option<ViewId>, String)>,
+    pub(crate) figure_asks: HashSet<AsideId>,
+    pub(crate) figure_answers: HashMap<AsideId, crate::figures::Change>,
+    pub(crate) figures_caught_up: HashSet<ProjectId>,
     lost_reasons: HashMap<String, Words>,
     sent_words: HashMap<String, Words>,
     lost_answers: HashMap<String, lost_answers::LostAnswer>,
@@ -383,7 +386,7 @@ pub struct Model {
     pub resend: Option<NodeId>,
     pub in_place: HashMap<NodeId, NodeId>,
     turns_out: Vec<TurnOut>,
-    asks_out: Vec<TurnOut>,
+    pub(crate) asks_out: Vec<TurnOut>,
     lost_sends: Vec<(TurnOut, Call)>,
     pub(crate) keys_to_box: bool,
     pub(crate) coming: coming::AllComing,
@@ -519,6 +522,9 @@ impl Model {
             undo: Undo::default(),
             local_steps: Vec::new(),
             refused_asks: vec![],
+            figure_asks: Default::default(),
+            figure_answers: Default::default(),
+            figures_caught_up: Default::default(),
             lost_reasons: HashMap::new(),
             sent_words: HashMap::new(),
             lost_answers: HashMap::new(),
@@ -896,8 +902,9 @@ impl Model {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct TurnOut {
+pub(crate) struct TurnOut {
     from: NodeId,
+    pub(crate) view: Option<ViewId>,
     stood: Option<NodeId>,
     newest: NodeId,
     request: u64,

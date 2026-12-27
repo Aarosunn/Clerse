@@ -74,6 +74,8 @@ pub enum What {
     Question {
         text: String,
         open: bool,
+        #[serde(default)]
+        view: Option<Made>,
     },
     About {
         text: String,
@@ -139,6 +141,7 @@ impl Unsent {
             self.what,
             What::Note { .. }
                 | What::OtherText(_)
+                | What::Question { view: Some(_), .. }
                 | What::Step { .. }
                 | What::Name {
                     of: Card { .. } | Step { .. },
@@ -260,9 +263,13 @@ impl Model {
         let (Some(from), Some(project_id)) = (says_from(&call), self.project) else {
             return;
         };
-        let ask = matches!(call, Call::AsideAsk { .. });
+        let (ask, view) = match call {
+            Call::AsideAsk { view_id, .. } => (true, view_id),
+            _ => (false, None),
+        };
         let out = TurnOut {
             from,
+            view,
             stood,
             newest,
             request,

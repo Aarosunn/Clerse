@@ -429,6 +429,7 @@ pub enum Body {
     },
     Figure {
         source: String,
+        takes_btw: bool,
     },
     Empty,
 }
