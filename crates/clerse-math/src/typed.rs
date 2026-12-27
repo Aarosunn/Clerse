@@ -21,6 +21,8 @@ pub fn to_typed(row: &[Node]) -> String {
 }
 
 fn spelled(row: &[Node], is_end: bool) -> String {
+    #[cfg(test)]
+    crate::work::add(1);
     let mut out = String::new();
     let mut at = 0;
     while at < row.len() {

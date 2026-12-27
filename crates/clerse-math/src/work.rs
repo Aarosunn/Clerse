@@ -28,6 +28,7 @@ mod tests {
     use crate::latex::to_latex;
     use crate::math::Ruler;
     use crate::node::Node;
+    use crate::typed::to_typed;
 
     struct Even;
 
@@ -67,6 +68,28 @@ mod tests {
     #[test]
     fn a_long_formula_is_written_in_one_pass() {
         grows_as_the_text(|n| of(|| drop(to_latex(&vec![Node::Char('a'); n]))));
+    }
+
+    #[test]
+    fn a_formula_nested_twice_as_deep_is_typed_in_twice_the_steps() {
+        let nested = |sign: fn(Vec<Node>) -> Node, depth: usize| {
+            (0..depth).fold(vec![Node::Char('a')], |row, _| vec![sign(row)])
+        };
+        let signs: [fn(Vec<Node>) -> Node; 3] = [
+            |row| Node::Script {
+                sub: None,
+                sup: Some(row),
+            },
+            |row| Node::Script {
+                sub: Some(row),
+                sup: None,
+            },
+            |row| Node::Frac(vec![Node::Char('b')], vec![Node::Root(row)]),
+        ];
+        for sign in signs {
+            let work = |depth| of(|| drop(to_typed(&nested(sign, depth))));
+            assert!(work(12) <= 2 * work(6), "{} {}", work(6), work(12));
+        }
     }
 
     #[test]
