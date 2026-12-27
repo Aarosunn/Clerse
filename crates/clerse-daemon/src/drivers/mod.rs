@@ -41,11 +41,16 @@ pub(crate) fn capabilities(driver: Driver) -> Capabilities {
     }
 }
 
-pub(crate) fn no_command(driver: Driver, prompt: &str) -> Option<String> {
+pub(crate) fn no_command(driver: Driver, prompt: &str, attached: bool) -> Option<String> {
     match driver {
         Driver::Antigravity => acp::no_command(prompt),
-        Driver::Claude | Driver::Codex | Driver::Unknown => None,
+        Driver::Codex => codex::no_command(prompt, attached),
+        Driver::Claude | Driver::Unknown => None,
     }
+}
+
+pub(crate) fn takes_views(driver: Driver, prompt: &str) -> bool {
+    driver != Driver::Codex || !codex::is_compact(prompt)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

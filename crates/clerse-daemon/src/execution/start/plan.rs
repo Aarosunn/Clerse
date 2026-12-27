@@ -211,7 +211,11 @@ pub(super) fn plan(
     let task_list = task_list_after(app, &place.chain, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
-    if let Some(why) = drivers::no_command(cli.driver, &typed) {
+    let attached = match place.resend {
+        true => !target.content.attachments.is_empty(),
+        false => !asked.attachments.is_empty(),
+    };
+    if let Some(why) = drivers::no_command(cli.driver, &typed, attached) {
         return Err(bad_request(why));
     }
     let own_settings = folder::for_turn(app, project, cli.driver)?;
@@ -267,7 +271,7 @@ pub(super) fn plan(
     };
 
     let own_views = || asked.attachments.iter().filter_map(|a| a.view);
-    let mut linked = if place.resend {
+    let mut linked = if place.resend || !drivers::takes_views(cli.driver, &typed) {
         vec![]
     } else {
         let path = app.store.path(target.id).map_err(internal)?;
