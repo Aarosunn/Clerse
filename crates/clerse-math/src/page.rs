@@ -38,6 +38,7 @@ pub struct Page {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
+    pub line: usize,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -174,6 +175,7 @@ impl Page {
                 (first.y - first.row_up, first.y + first.row_down)
             };
             Some(Area {
+                line,
                 x: ends.0,
                 y,
                 w: ends.1 - ends.0,

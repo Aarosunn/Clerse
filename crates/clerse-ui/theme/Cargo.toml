@@ -12,6 +12,7 @@ workspace = true
 test-support = []
 
 [dependencies]
+clerse-math.workspace = true
 gpui.workspace = true
 futures.workspace = true
 

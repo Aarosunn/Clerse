@@ -220,6 +220,23 @@ fn words_typed_ahead_of_other_signs_take_nothing_away() {
 }
 
 #[test]
+fn a_letter_in_brackets_that_is_made_math_keeps_its_brackets() {
+    for (text, saved) in [
+        ("(n)", "\\((n)\\)"),
+        ("(a]", "\\((a]\\)"),
+        ("()", "\\(()\\)"),
+        ("(pi)", "\\(\\pi\\)"),
+    ] {
+        let mut editor = Editor::load(text);
+        editor.select_all();
+        editor.toggle();
+        assert_eq!(editor.text(), saved);
+        editor.undo();
+        assert_eq!(editor.text(), text);
+    }
+}
+
+#[test]
 fn a_closed_bracket_keeps_its_end_when_words_are_typed_in_it() {
     let after = |keys: &str, lefts: usize, more: &str| {
         let mut editor = typed(keys);

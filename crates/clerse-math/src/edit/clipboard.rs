@@ -36,6 +36,19 @@ impl Editor {
         });
     }
 
+    pub fn put_in_front(&mut self, text: &str) {
+        self.edit(|e| {
+            let front = Doc::load(text);
+            let len = front.cells.len();
+            e.now.doc.put_in(0, front);
+            match e.now.cursor.path.first_mut() {
+                Some(step) => step.node += len,
+                None => e.now.cursor.at += len,
+            }
+            e.settle();
+        });
+    }
+
     fn put_text(&mut self, text: &str) {
         let is_outside = |c: &Cell| c.text_char().is_some_and(|c| ENDS_FORMULA.contains(c));
         if self.is_at_every_end() && Doc::load(text).cells.iter().any(is_outside) {
@@ -47,11 +60,10 @@ impl Editor {
         } else if self.is_code(at) {
             self.now.cursor.at += self.insert_literally(text);
         } else {
-            let mut pasted = Doc::load(text);
-            self.now.doc.adopt(&mut pasted.cells);
+            let pasted = Doc::load(text);
             let end = at + pasted.cells.len();
             self.now.cursor.at = end;
-            self.now.doc.cells.splice(at..at, pasted.cells);
+            self.now.doc.put_in(at, pasted);
             self.join_formulas(end);
             self.join_formulas(at);
         }

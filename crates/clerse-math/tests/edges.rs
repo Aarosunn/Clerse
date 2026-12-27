@@ -14,7 +14,7 @@ fn at(text: &str, cursor: Cursor) -> Editor {
 #[test]
 fn delete_with_unfinished_input_keeps_the_cursor_in_the_text() {
     let mut editor = at("\\(\\frac{1}{2}\\)", Cursor::top(0));
-    editor.mark("abcdef");
+    editor.mark("abcdef", None);
     editor.delete();
     assert_eq!(editor.text(), "\\(1/2\\)");
     assert_eq!(editor.cursor(), &Cursor::top(0));
@@ -115,13 +115,13 @@ fn words_in_brackets_after_a_formula_stay_words() {
 fn a_click_on_the_dots_during_unfinished_input_is_safe() {
     let mut editor = typed("(12/25)");
     editor.go(Go::Start, false);
-    editor.mark("ni");
+    editor.mark("ni", None);
     let unsure = editor.unsure();
     editor.toggle_at(unsure[0].clone());
     assert_eq!(editor.text(), "ni\\(\\frac{12}{25}\\)");
     let mut editor = typed("a (12/25)");
     editor.go(Go::Start, false);
-    editor.mark("(");
+    editor.mark("(", None);
     let unsure = editor.unsure();
     editor.toggle_at(unsure[0].clone());
     assert_eq!(editor.text(), "(a \\(\\frac{12}{25}\\)");
@@ -136,10 +136,24 @@ fn a_dollar_in_an_empty_power_makes_it_text_again() {
 
 #[test]
 fn a_name_with_numbers_in_it_is_a_name() {
-    for name in ["t_1_start", "p_2_name", "a_1()", "c_12_chats()", "x_1_2"] {
+    for name in ["t_1_start", "p_2_name", "a_1()", "c_12_chats() {", "x_1_2"] {
         assert_eq!(typed(name).text(), name);
         let sentence = format!("so {name} is");
         assert_eq!(typed(&sentence).text(), sentence);
     }
     assert_eq!(typed("f_1(x)").text(), "\\(f_1(x)\\)");
+}
+
+#[test]
+fn an_equals_sign_makes_unequal_only_right_behind_the_sign() {
+    for (lefts, saved) in [
+        (0, "\\(x^2\\neq\\)"),
+        (1, "\\(x^{2=!}\\)"),
+        (2, "\\(x^{=2!}\\)"),
+    ] {
+        let mut editor = typed("x^2!");
+        (0..lefts).for_each(|_| editor.go(Go::Left, false));
+        editor.type_char('=');
+        assert_eq!(editor.text(), saved);
+    }
 }

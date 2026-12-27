@@ -11,6 +11,7 @@ license = "MIT"
 
 [workspace.dependencies]
 clerse-genui = { path = "crates/clerse-genui" }
+clerse-math = { path = "crates/clerse-math" }
 clerse-protocol = { path = "crates/clerse-protocol" }
 clerse-tape = { path = "dev/clerse-tape" }
 clerse-theme = { path = "crates/clerse-ui/theme" }

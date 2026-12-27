@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -32,7 +33,6 @@ pub(crate) struct Covered {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Source {
     code: String,
-    is_typed: bool,
     nodes: Vec<Node>,
 }
 
@@ -93,7 +93,6 @@ impl Doc {
                     let id = doc.new_id();
                     let source = Source {
                         code: chars[at..at + len].iter().collect(),
-                        is_typed: false,
                         nodes: row.clone(),
                     };
                     let first = doc.cells.len();
@@ -166,8 +165,12 @@ impl Doc {
         runs
     }
 
-    pub fn typed(text: &str) -> Self {
-        let cells = text.chars().map(|c| Cell::text(c, Hold::Free));
+    pub(crate) fn typed_in(text: &str, by_hand: &Range<usize>) -> Self {
+        let cell = |(at, c)| match by_hand.contains(&at) {
+            true => Cell::text(c, Hold::Free),
+            false => Cell::text(c, Hold::Loaded),
+        };
+        let cells = text.chars().enumerate().map(cell);
         Self {
             cells: cells.collect(),
             ids: 0,
@@ -185,10 +188,12 @@ impl Doc {
     pub fn place_at(&self, byte: usize) -> usize {
         let (mut at, mut here) = (0, 0);
         while at < self.cells.len() && here < byte {
-            let end = match self.cells[at].math {
-                Some(_) => self.run_of(at).end,
-                None => at + 1,
-            };
+            if let Some(c) = self.cells[at].text_char() {
+                here += c.len_utf8();
+                at += 1;
+                continue;
+            }
+            let end = self.run_of(at).end;
             here += self.text_of(at..end).len();
             at = end;
         }
@@ -256,13 +261,7 @@ impl Doc {
         }
         let chars: Vec<char> = text.chars().collect();
         formula_at(&chars).filter(|(_, len)| *len == chars.len())?;
-        let mut cells = Self::load(&text).cells;
-        let source = cells.first_mut().and_then(|c| c.source.as_mut())?;
-        *source = Rc::new(Source {
-            is_typed: true,
-            ..Source::clone(source)
-        });
-        Some(cells)
+        Some(Self::load(&text).cells)
     }
 
     fn add_text(&mut self, chars: &[char]) {
@@ -273,6 +272,14 @@ impl Doc {
     pub fn new_id(&mut self) -> u32 {
         self.ids += 1;
         self.ids
+    }
+
+    pub(crate) fn put_in(&mut self, at: usize, mut other: Self) {
+        let ids = self.ids;
+        let maths = other.cells.iter_mut().filter_map(|c| c.math.as_mut());
+        maths.for_each(|id| *id += ids);
+        self.ids += other.ids;
+        self.cells.splice(at..at, other.cells);
     }
 
     pub fn text(&self) -> String {
@@ -406,13 +413,6 @@ impl Doc {
         depth.is_some()
     }
 
-    pub(crate) fn adopt(&mut self, cells: &mut [Cell]) {
-        let mut ids = HashMap::new();
-        for id in cells.iter_mut().filter_map(|cell| cell.math.as_mut()) {
-            *id = *ids.entry(*id).or_insert_with(|| self.new_id());
-        }
-    }
-
     pub(crate) fn part_ids(&mut self) {
         let mut seen = HashSet::new();
         for run in self.runs() {
@@ -428,7 +428,7 @@ impl Doc {
     pub(crate) fn cover(&mut self, run: Range<usize>) -> usize {
         let start = run.start;
         let cells = self.cells[run.clone()].to_vec();
-        let code = self.source(&run).filter(|source| source.is_typed);
+        let code = self.source(&run);
         let len = match code.map(|source| source.code.clone()) {
             Some(code) => self.put_letters(run, &code, Hold::Loaded),
             None => self.make_text(run, Hold::Loaded),
@@ -465,6 +465,17 @@ impl Doc {
         self.cells.splice(range, cells);
         len
     }
+}
+
+pub fn as_typed(text: &str) -> Cow<'_, str> {
+    if !text.contains("\\(") {
+        return Cow::Borrowed(text);
+    }
+    let mut doc = Doc::load(text);
+    for run in doc.runs().into_iter().rev() {
+        doc.make_text(run, Hold::Free);
+    }
+    Cow::Owned(doc.text())
 }
 
 const FORMULA: char = '\u{fffc}';

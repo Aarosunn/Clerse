@@ -150,6 +150,37 @@ fn every_stop_has_a_place_and_a_click_there_finds_it() {
 }
 
 #[test]
+fn a_click_behind_a_script_goes_on_behind_it() {
+    for (keys, saved) in [
+        ("x^2", "\\(x^2 + 1\\)"),
+        ("x_1", "\\(x_1 + 1\\)"),
+        ("x^2 + y^2", "\\(x^2 + y^2 + 1\\)"),
+    ] {
+        let mut editor = Editor::typed("");
+        editor.type_text(keys);
+        let written = editor.text();
+        for right in [0., 1., 5., 300.] {
+            let mut editor = Editor::load(&written);
+            let page = page(editor.doc(), &LOOK);
+            let stops = editor.stops();
+            let (_, end) = page.spot(stops.last().unwrap()).unwrap();
+            let hit = page.hit(&stops, end.x + right, end.y - 5.).unwrap();
+            editor.place(hit.cursor, false);
+            editor.type_text(" + 1");
+            assert_eq!(editor.text(), saved, "{right}");
+        }
+        let page = page(editor.doc(), &LOOK);
+        let x = |editor: &Editor| page.spot(editor.cursor()).unwrap().1.x;
+        editor.go(Go::End, false);
+        while editor.cursor() != &Cursor::top(0) {
+            let before = x(&editor);
+            editor.go(Go::Left, false);
+            assert!(x(&editor) <= before + 0.1, "{keys}: {:?}", editor.cursor());
+        }
+    }
+}
+
+#[test]
 fn up_and_down_move_between_the_parts_of_a_fraction() {
     let mut editor = Editor::load("a\nso \\(\\frac{x}{y}\\)\nb");
     editor.go(Go::Start, false);

@@ -819,6 +819,7 @@ name = "clerse-theme"
 version = "0.2.1"
 dependencies = [
  "ashpd 0.11.1",
+ "clerse-math",
  "futures",
  "gpui",
 ]
@@ -831,6 +832,7 @@ dependencies = [
  "base64",
  "clerse-daemon",
  "clerse-genui",
+ "clerse-math",
  "clerse-protocol",
  "clerse-tape",
  "clerse-theme",

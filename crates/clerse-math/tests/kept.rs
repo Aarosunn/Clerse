@@ -140,7 +140,7 @@ fn nesting_by_keys_ends_before_it_is_too_deep_to_read() {
 #[test]
 fn unfinished_input_goes_when_the_text_is_replaced() {
     let mut editor = Editor::load("old");
-    editor.mark("é");
+    editor.mark("é", None);
     editor.select_all();
     editor.paste("new");
     editor.type_char('!');
@@ -184,6 +184,13 @@ fn a_long_text_with_much_code_opens_at_once() {
     let mut editor = Editor::load(&text);
     editor.type_char('a');
     assert_eq!(editor.text(), format!("{text}a"));
+}
+
+#[test]
+fn a_text_can_be_shown_as_it_was_typed() {
+    let shown = |text| clerse_math::doc::as_typed(text).into_owned();
+    assert_eq!(shown("so \\(x^2\\) is \\(\\frac{1}{2}\\)"), "so x^2 is 1/2");
+    assert_eq!(shown("`\\(x\\)` costs $5"), "`\\(x\\)` costs $5");
 }
 
 proptest! {

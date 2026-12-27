@@ -26,6 +26,11 @@ impl Editor {
         }
         self.anchor = None;
         self.press(c);
+        if self.is_too_much(&before) {
+            self.now = before;
+            self.rest();
+            return;
+        }
         let maths = |s: &State| s.doc.cells.iter().filter(|c| c.math.is_some()).count();
         let is_word = c.is_alphanumeric()
             && self.now.cursor.path.is_empty()
