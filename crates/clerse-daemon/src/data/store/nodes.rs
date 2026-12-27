@@ -145,15 +145,7 @@ impl Store {
     }
 
     pub(crate) fn resume_point(&self, id: NodeId) -> DbResult<Option<String>> {
-        Ok(self
-            .db()
-            .query_row(
-                "SELECT last_message_uuid FROM nodes WHERE id = ?1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten())
+        resume_point_on(&self.db(), id)
     }
 
     /// Nothing of ours came after `reply` in `session`, for all we know (ADR 0045).
@@ -163,9 +155,7 @@ impl Store {
         session: &str,
         but_for: Option<NodeId>,
     ) -> DbResult<bool> {
-        self.db()
-            .prepare_cached(ENDS_SESSION)?
-            .query_row(params![reply, session, but_for], |r| r.get(0))
+        ends_session_on(&self.db(), reply, session, but_for)
     }
 
     /// The CLI's `total_cost_usd` is the session's, and a fork takes it over (ADR 0009).
@@ -309,6 +299,22 @@ pub(super) const NODE_SELECT: &str = "SELECT id, project_id, parent_id, role, st
 const GONE: &str = "WITH RECURSIVE gone(id) AS (
     SELECT id FROM nodes WHERE project_id = ?1 AND deleted_at IS NOT NULL
     UNION SELECT n.id FROM nodes n JOIN gone g ON n.parent_id = g.id)";
+
+pub(super) fn resume_point_on(db: &Connection, id: NodeId) -> DbResult<Option<String>> {
+    let point = "SELECT last_message_uuid FROM nodes WHERE id = ?1";
+    let point = db.query_row(point, [id], |r| r.get(0)).optional()?;
+    Ok(point.flatten())
+}
+
+pub(super) fn ends_session_on(
+    db: &Connection,
+    reply: NodeId,
+    session: &str,
+    but_for: Option<NodeId>,
+) -> DbResult<bool> {
+    db.prepare_cached(ENDS_SESSION)?
+        .query_row(params![reply, session, but_for], |r| r.get(0))
+}
 
 pub(crate) fn cancel_pending(c: &mut NodeContent) {
     let now = now_ms();

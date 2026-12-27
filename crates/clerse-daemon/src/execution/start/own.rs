@@ -119,7 +119,7 @@ fn own_turn(
 ) -> Result<Turn, RpcError> {
     let OwnPlace { slot, head, epoch } = place;
     let (project, mode) = (whose.project_id, whose.mode());
-    let text = woke_words(woke);
+    let text = woke.words();
     let mut content = NodeContent {
         text: text.clone(),
         woken: true,
@@ -170,21 +170,6 @@ fn own_turn(
         cost_base,
         ..new_turn(app, slot, reply, whose.chat_root, whose.setup.clone(), mode)
     })
-}
-
-fn woke_words(woke: &Woke) -> String {
-    match woke {
-        Woke::Task {
-            shell,
-            title,
-            failed,
-        } => {
-            let what = if *shell { "Command" } else { "Agent" };
-            let end = if *failed { "failed" } else { "finished" };
-            format!("{what} \u{201c}{title}\u{201d} {end}")
-        }
-        Woke::Unknown => "Claude went on by itself".into(),
-    }
 }
 
 pub(crate) struct AgentTask {

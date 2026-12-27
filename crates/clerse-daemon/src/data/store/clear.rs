@@ -11,7 +11,9 @@ use std::collections::{HashMap, HashSet};
 mod window;
 use window::{Child, continuation, forked_off, is_window_boundary, line_epoch};
 #[cfg(test)]
-pub(super) use window::{WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, line_tip};
+pub(super) use window::{
+    WINDOW_CHILDREN, WINDOW_DOWN, WINDOW_UP, line_tip, window_epoch, window_head,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReplacedSession {

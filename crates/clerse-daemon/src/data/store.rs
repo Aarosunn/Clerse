@@ -31,6 +31,8 @@ mod purge;
 mod reports;
 mod saved_prompts;
 mod schema;
+#[cfg(test)]
+mod sessions;
 mod settings;
 mod shape;
 mod shells;
