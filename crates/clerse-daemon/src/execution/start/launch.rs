@@ -10,7 +10,7 @@ use crate::features::shells::Running;
 use crate::features::{agents, spawned};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
-    AgentStatus, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode, ProjectId, TurnStarted,
+    AgentStatus, EndReason, Event, Node, NodeId, NodeStatus, PermissionMode, TurnStarted,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -95,22 +95,21 @@ pub(super) fn new_turn(
 }
 
 pub(super) fn run(app: &Arc<App>, turn: Turn, origin: Origin, prompt: Prompt) {
-    let (project, reply) = (turn.project_id, turn.node.id);
-    in_task(app, project, reply, turn.run(origin, prompt));
+    in_task(app, turn.node.clone(), turn.run(origin, prompt));
 }
 
 pub(super) fn in_task(
     app: &Arc<App>,
-    project: ProjectId,
-    reply: NodeId,
+    started: Node,
     turn: impl Future<Output = ()> + Send + 'static,
 ) {
     let run = AbortOnDrop(tokio::spawn(turn));
-    app.spawn(supervise(app.clone(), project, reply, run));
+    app.spawn(supervise(app.clone(), started, run));
 }
 
-async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut run: AbortOnDrop) {
+async fn supervise(app: Arc<App>, started: Node, mut run: AbortOnDrop) {
     let Err(e) = (&mut run.0).await else { return };
+    let node_id = started.id;
     eprintln!("clerse-daemon: turn task for node {node_id} died: {e}");
     app.stop_agents(node_id);
     let msg = format!("turn task failed: {e}");
@@ -127,7 +126,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
             Err(e) => {
                 eprintln!("clerse-daemon: could not read node {node_id}: {e}");
                 if !std::mem::replace(&mut told, true) {
-                    app.emit(project_id, failed.clone());
+                    reply::tell(&app, &started, failed.clone());
                 }
                 tokio::time::sleep(READ_AGAIN).await;
             }
@@ -154,7 +153,7 @@ async fn supervise(app: Arc<App>, project_id: ProjectId, node_id: NodeId, mut ru
     app.store.to_disk().notify_one();
     spawned::settle(&app, &n);
     if !told {
-        app.emit(project_id, failed);
+        reply::tell(&app, &started, failed);
     }
     reply::tell_late(&app, n);
 }

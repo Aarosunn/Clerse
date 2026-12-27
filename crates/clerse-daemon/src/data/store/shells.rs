@@ -1,5 +1,5 @@
-use super::{DbResult, Store, chat_of, enum_str};
-use clerse_protocol::{NodeId, Shell, ShellId, ShellStatus};
+use super::{DbResult, Store, agent_of, chat_of, enum_str};
+use clerse_protocol::{AgentId, NodeId, Shell, ShellId, ShellStatus};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
 use std::ffi::OsStr;
@@ -69,6 +69,10 @@ impl Store {
                 from_row,
             )
             .optional()
+    }
+
+    pub(crate) fn agent_of_shell(&self, s: &Shell) -> DbResult<Option<AgentId>> {
+        agent_of(&self.db(), s.parent_node_id)
     }
 
     pub(crate) fn shells(&self, chat_id: NodeId) -> DbResult<Vec<Shell>> {
