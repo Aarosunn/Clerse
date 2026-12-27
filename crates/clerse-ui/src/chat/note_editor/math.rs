@@ -57,12 +57,7 @@ impl MathField {
         Some(field)
     }
 
-    pub(super) fn of_plain(
-        text: &str,
-        selection: Range<usize>,
-        by_hand: Range<usize>,
-        most: usize,
-    ) -> Self {
+    fn of_plain(text: &str, selection: Range<usize>, by_hand: Range<usize>, most: usize) -> Self {
         let count = |byte: usize| text[..byte].chars().count();
         let mut editor = Editor::typed_in(text, count(by_hand.start)..count(by_hand.end));
         limit(&mut editor, most);
