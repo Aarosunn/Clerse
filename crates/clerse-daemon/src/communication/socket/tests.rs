@@ -448,6 +448,7 @@ fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers
         },
         chat_key: String::new(),
         agent_tools: None,
+        figures: false,
         own_settings: true,
     };
     let whose = pool::Parked {

@@ -604,6 +604,7 @@ pub(crate) mod tests {
             },
             chat_key: String::new(),
             agent_tools: Some(vec![]),
+            figures: false,
             own_settings: true,
         }
     }

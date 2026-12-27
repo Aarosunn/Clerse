@@ -1106,3 +1106,37 @@ async fn a_saved_prompt_that_could_not_be_stored_leaves_the_session_for_the_next
     assert_eq!(chat.sent("session/resume").len(), 1);
     assert_eq!(chat.prompts().last().unwrap(), "Bananas", "no history");
 }
+
+#[tokio::test]
+async fn antigravity_is_told_how_to_draw_beside_the_first_message() {
+    let mut script = start();
+    script.extend(turn(ONE, 51, "a"));
+    script.extend(turn(ONE, 52, "b"));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    let next = chat.says(first, chat.account, "more").await;
+    chat.reply(next).await;
+    assert_eq!(chat.prompts(), ["hi", "more"]);
+    let sent = chat.sent("session/prompt");
+    let along = sent[0]["prompt"][1]["text"].as_str().unwrap();
+    assert!(along.contains("Not from the user"), "{along}");
+    assert!(along.contains("`root` first"), "{along}");
+    assert_eq!(sent[1]["prompt"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn after_a_restart_antigravity_is_not_told_again() {
+    let mut script = start();
+    script.extend(turn(ONE, 3, "PINEAPPLE"));
+    script.extend(opens("session/resume", ONE));
+    let mut chat = chat(&script).await;
+    let first = chat.start().await;
+    chat.reply(first).await;
+    chat.restart().await;
+    let second = chat.says(first, chat.account, "again").await;
+    chat.reply(second).await;
+    let sent = chat.sent("session/prompt");
+    let blocks = |n: usize| sent[n]["prompt"].as_array().unwrap().len();
+    assert_eq!((blocks(0), blocks(1)), (2, 1));
+}

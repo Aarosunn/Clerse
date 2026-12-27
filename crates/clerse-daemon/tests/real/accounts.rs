@@ -94,7 +94,7 @@ async fn two_logins_run_in_their_own_folders() {
     let at = |name: &str| scratch.path().join(name);
     std::fs::write(at("ledger.csv"), "date,test,model,total_cost_usd\n").unwrap();
     let script = format!(
-        "#!/bin/sh\necho \"${{CLAUDE_CONFIG_DIR-none}} $*\" >>'{}'\nFAKE_CLAUDE_FIXTURE='{}/multiturn.ndjson' exec '{}' \"$@\"\n",
+        "#!/bin/sh\necho \"${{CLAUDE_CONFIG_DIR-none}} $(echo \"$*\" | tr '\\n' ' ')\" >>'{}'\nFAKE_CLAUDE_FIXTURE='{}/multiturn.ndjson' exec '{}' \"$@\"\n",
         at("log").display(),
         record::fixtures_dir().display(),
         env!("CARGO_BIN_EXE_clerse-fake-claude"),

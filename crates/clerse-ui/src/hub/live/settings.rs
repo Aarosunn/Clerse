@@ -53,6 +53,27 @@ pub(super) fn set_questions_wait(waits: bool) -> Action {
     })
 }
 
+pub const FIGURES: [(&str, &str, bool); 2] = [
+    (
+        "Draw them",
+        "Agents may draw a figure where it explains better than text. They learn it at the start of a chat.",
+        true,
+    ),
+    (
+        "Show the text",
+        "New chats are not told about figures, and every figure shows as its text.",
+        false,
+    ),
+];
+
+pub(super) fn set_figures(draws: bool) -> Action {
+    Action::Send(Call::SettingsSet {
+        scope: s("global"),
+        key: s("figures"),
+        value: json!(draws),
+    })
+}
+
 pub(super) fn when_index(live: &Live) -> usize {
     usize::from(live.on_timeout.as_deref() == Some(WHEN[1].2))
 }
@@ -141,6 +162,7 @@ impl Section {
             Section::Permissions => "Permissions",
             Section::Usage => "Usage",
             Section::Cost => "Cost",
+            Section::Replies => "Replies",
         }
     }
 
@@ -150,6 +172,7 @@ impl Section {
             Section::Permissions => Glyph::Alert,
             Section::Usage => Glyph::Gauge,
             Section::Cost => Glyph::Coins,
+            Section::Replies => Glyph::Message,
         }
     }
 
@@ -272,6 +295,10 @@ pub(super) fn settings(cx: &Ctx) -> Settings {
             let (range, c) = cost_section(live, st);
             (range, Page::Cost(Box::new(c)))
         }
+        Section::Replies => (
+            s("What agents may put into their answers."),
+            Page::Replies(live.figures.unwrap_or(true)),
+        ),
     };
     Settings {
         nav: Section::ALL
@@ -1047,7 +1074,7 @@ pub(super) fn settings_key(st: &mut MenuState, live: &Live, key: &str) -> Option
         SheetZone::Page => match st.sheet.section {
             Section::Usage => usage_key(st, live, key),
             Section::Permissions => permissions_key(st, live, key, armed),
-            Section::Daemon | Section::Cost => None,
+            Section::Daemon | Section::Cost | Section::Replies => None,
         },
     }
 }

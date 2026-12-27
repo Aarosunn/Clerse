@@ -145,6 +145,7 @@ pub(crate) struct Setup {
     pub purpose: Purpose,
     pub chat_key: String,
     pub agent_tools: Option<Vec<Action>>,
+    pub figures: bool,
     pub own_settings: bool,
 }
 
