@@ -25,9 +25,34 @@ fn a_second_press_gives_back_what_was_there() {
         let mut editor = Editor::load(text);
         editor.select_all();
         editor.toggle();
-        assert_ne!(editor.text(), text);
-        editor.toggle();
-        assert_eq!(editor.text(), text);
+        let switched = editor.text();
+        assert_ne!(switched, text);
+        for _ in 0..2 {
+            editor.toggle();
+            assert_eq!(editor.text(), text);
+            editor.toggle();
+            assert_eq!(editor.text(), switched);
+        }
+    }
+}
+
+#[test]
+fn the_text_of_a_formula_gives_the_formula_when_it_is_selected_again() {
+    for keys in [
+        "x^2 = (number of items)",
+        "x^2 = 5/(number of items)",
+        "x^2 = (this / that)",
+        "x^2 - (y^2 and z_1)",
+        "x^2 = 1/2(see it)",
+        "x^2 = 1/(2 + a) + b",
+    ] {
+        let mut editor = typed(keys);
+        let formula = editor.text();
+        for want in [keys, &formula, keys] {
+            editor.select_all();
+            editor.toggle();
+            assert_eq!(editor.text(), want);
+        }
     }
 }
 

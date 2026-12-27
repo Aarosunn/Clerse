@@ -380,7 +380,11 @@ impl Doc {
     }
 
     pub fn code(&self) -> Vec<Range<usize>> {
-        code_spans(&self.cells.iter().map(char_of).collect::<Vec<_>>())
+        code_spans(&self.chars())
+    }
+
+    pub(crate) fn chars(&self) -> Vec<char> {
+        self.cells.iter().map(char_of).collect()
     }
 
     pub fn is_code_at(&self, at: usize) -> bool {

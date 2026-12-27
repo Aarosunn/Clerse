@@ -20,7 +20,8 @@ use change::Change;
 use composing::Composing;
 pub use keys::may_start;
 pub use moves::Go;
-pub use toggle::Kind;
+use toggle::Switched;
+pub use toggle::{Kind, can_be_math};
 
 const UNDO_STEPS: usize = 1000;
 
@@ -42,6 +43,7 @@ pub struct Editor {
     typing_word: bool,
     marked_by_hand: Option<u32>,
     before_lines: Vec<State>,
+    switched: Option<Switched>,
 }
 
 impl Editor {
