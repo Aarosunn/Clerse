@@ -213,7 +213,7 @@ fn add_project_in_files_only_a_new_workspace() {
     let (_d, s) = store();
     let work = add(&s, "Work");
     let p = s
-        .add_project_in("/p", "p", work, "/home/p")
+        .add_project_in("/p", "p", work, Some("/home/p"))
         .unwrap()
         .unwrap();
     assert_eq!(p.collection_id, work);
@@ -223,7 +223,7 @@ fn add_project_in_files_only_a_new_workspace() {
         .unwrap()
         .unwrap();
     let again = s
-        .add_project_in("/old", "old", work, "/home/old")
+        .add_project_in("/old", "old", work, Some("/home/old"))
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -234,12 +234,15 @@ fn add_project_in_files_only_a_new_workspace() {
     s.delete_collection(gone).unwrap().unwrap();
     for c in [gone, 99] {
         assert_eq!(
-            s.add_project_in("/q", "q", c, "/home/q").unwrap(),
+            s.add_project_in("/q", "q", c, Some("/home/q")).unwrap(),
             Err(Refusal::NoCollection(c))
         );
     }
     assert_eq!(s.list_projects().unwrap().len(), 2);
-    assert_eq!(s.add_project_in("/p", "p", 99, "/home/p").unwrap(), Ok(p));
+    assert_eq!(
+        s.add_project_in("/p", "p", 99, Some("/home/p")).unwrap(),
+        Ok(p)
+    );
 }
 
 #[test]

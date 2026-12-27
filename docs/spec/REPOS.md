@@ -36,7 +36,7 @@ One new migration per job, always the next free number.
 
 `NodeContent.repos` is the one record of where a session ran: the quiet lines, the move and the deleting of old session files all follow from it. An addition that is taken back before a message leaves no line **[C]**.
 
-`clerse_protocol::clerse_home()` (new, beside `data_dir`) gives `~/.clerse`; `CLERSE_HOME` replaces it, and if only `CLERSE_DATA_DIR` is set it is `projects/` in there, so no test ever reaches the real one **[C]**. The database stays where it is **[C]**. A folder's name is the project's name with other characters as `-`, and `-2` if it is taken. It never changes later.
+`clerse_protocol::clerse_home()` (new, beside `data_dir`) gives `~/.clerse`; `CLERSE_HOME` replaces it, and if only `CLERSE_DATA_DIR` is set it is `projects/` in there, so no test ever reaches the real one **[C]**. The database stays where it is **[C]**. A folder's name is the project's name with other characters as `-`, and `-2` if it is taken. It never changes later. An added folder in which `clerse_home()` itself lies gets none until the user picks where rules go, so nothing is written into it **[C]**.
 
 ## Protocol
 

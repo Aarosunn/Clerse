@@ -170,7 +170,7 @@ impl Store {
         path: &str,
         name: &str,
         id: CollectionId,
-        home: &str,
+        home: Option<&str>,
     ) -> Outcome<Project> {
         let db = self.db();
         let sql = format!("SELECT {PROJECT_COLS} FROM projects WHERE path = ?1");
@@ -180,10 +180,14 @@ impl Store {
         if !is_live(&db, id)? {
             return Ok(Err(Refusal::NoCollection(id)));
         }
+        let rules_go = match home {
+            Some(_) => RulesGo::Clerse,
+            None => RulesGo::Repo,
+        };
         db.execute(
             "INSERT INTO projects (path, name, created_at, collection_id, home, rules_go)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![path, name, now_ms(), id, home, enum_str(&RulesGo::Clerse)],
+            params![path, name, now_ms(), id, home, enum_str(&rules_go)],
         )?;
         Ok(Ok(db.query_row(&sql, [path], project_from_row)?))
     }

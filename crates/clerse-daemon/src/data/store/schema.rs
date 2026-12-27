@@ -390,19 +390,21 @@ mod tests {
                 let all = "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql NOT NULL";
                 texts(db, &format!("{all} AND tbl_name = '{table}' ORDER BY name"))
             };
-            old_tables.iter().flat_map(of).collect()
+            let mut all: Vec<_> = old_tables.iter().flat_map(of).collect();
+            all.sort();
+            all
         };
-        let before = (rows(&conn), indexes(&conn));
+        let mut before = (rows(&conn), indexes(&conn));
         assert_eq!(before.0.len(), 6);
         assert!(before.1.len() > 3, "{:?}", before.1);
-        migrate(&conn, &MIGRATIONS[..6]).unwrap();
-        assert!((rows(&conn), indexes(&conn)) == before);
         drop(conn);
+        let new = "CREATE UNIQUE INDEX projects_by_home ON projects(home)";
+        before.1.push(new.into());
+        before.1.sort();
         let store = Store::open(&path).unwrap();
         assert_eq!(store.put_aside(), None);
-        assert!(rows(&store.db()) == before.0);
-        let after = indexes(&store.db());
-        assert!(before.1.iter().all(|index| after.contains(index)));
+        let after = |db: &Connection| (rows(db), indexes(db));
+        assert!(after(&store.db()) == before);
         let old = store.get_aside(3).unwrap().unwrap();
         assert_eq!((old.question.as_str(), old.view_id), ("why?", None));
         assert_eq!(old.content.text, "so");

@@ -1,5 +1,3 @@
-//! The commands for a run with a fake CLI never reach the user's own projects.
-
 use std::path::Path;
 
 fn text(file: &str) -> String {

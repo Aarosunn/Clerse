@@ -71,7 +71,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 - Daemon logs go to stderr; a daemon the app started writes them to `<data_dir>/daemon.log` (cut
   to its newest half at 1 MB, `log.rs`). The DB is plain SQLite: `sqlite3 <data_dir>/canvas.db 'select kind,
   payload_json from events order by id desc limit 20'`.
-- Drive it by hand: `CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
+- Drive it by hand: `env -u CLERSE_HOME CLERSE_SOCKET=/tmp/c.sock CLERSE_DATA_DIR=/tmp/cd
   CLERSE_CLAUDE_BIN=.target/debug/clerse-fake-claude cargo run -p clerse-daemon`, then
   `socat - UNIX-CONNECT:/tmp/c.sock`, type `{"id":1,"method":"daemon.version","params":{"key":"…"}}`
   with the text of `/tmp/c.sock.key`, then `{"id":2,"method":"project.list","params":{}}`.

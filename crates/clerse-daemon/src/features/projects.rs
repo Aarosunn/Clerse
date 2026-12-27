@@ -1,5 +1,5 @@
 use super::chat::not_found;
-use super::clerse_folder::with_folder;
+use super::clerse_folder::{are_all_in, with_folder};
 use crate::App;
 use crate::errors::{bad_request, internal};
 use crate::features::collections;
@@ -120,13 +120,16 @@ fn add_row(
     name: &str,
     collection_id: Option<CollectionId>,
 ) -> Result<Project, RpcError> {
-    let p = with_folder(app, name, |home| {
-        let (path, collection) = (path.unwrap_or(home), collection_id.unwrap_or(INBOX));
+    let add = |path: &str, home: Option<&str>| {
         (app.store)
-            .add_project_in(path, name, collection, home)
+            .add_project_in(path, name, collection_id.unwrap_or(INBOX), home)
             .map_err(internal)?
             .map_err(collections::refused)
-    })?;
+    };
+    let p = match path {
+        Some(path) if are_all_in(app, path)? => add(path, None)?,
+        _ => with_folder(app, name, |home| add(path.unwrap_or(home), Some(home)))?,
+    };
     app.emit_to_all(Event::ProjectUpdated { project: p.clone() });
     Ok(p)
 }

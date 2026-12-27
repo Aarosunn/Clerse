@@ -16,11 +16,11 @@ Stand-in CLIs replay recorded or scripted output: `clerse-fake-claude`, `clerse-
 
 ```sh
 cargo build
-CLERSE_SOCKET=/tmp/clerse-fake.sock CLERSE_DATA_DIR=$PWD/.runs/fake \
+env -u CLERSE_HOME CLERSE_SOCKET=/tmp/clerse-fake.sock CLERSE_DATA_DIR=$PWD/.runs/fake \
 CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN=$PWD/.target/debug/clerse-fake-claude FAKE_CLAUDE_DELAY_MS=20 .target/debug/clerse
 ```
 
-These variables only reach a daemon that the window starts. If one is already running, stop it (`pkill -x clerse-daemon`) before you switch between fake and real. `CLERSE_SOCKET` and `CLERSE_DATA_DIR` leave your own data alone. The projects' own folders are then in `projects/` of the data folder; `CLERSE_HOME`, if set, wins, and without both they are in `~/.clerse`.
+These variables only reach a daemon that the window starts. If one is already running, stop it (`pkill -x clerse-daemon`) before you switch between fake and real. `CLERSE_SOCKET` and `CLERSE_DATA_DIR` leave your own data alone. The projects' own folders are then in `projects/` of the data folder; `CLERSE_HOME`, if set, wins (so the command drops it), and without both they are in `~/.clerse`.
 
 ## Checks
 
