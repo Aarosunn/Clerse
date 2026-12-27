@@ -458,20 +458,20 @@ pub const CLAUDE_COLOURS: AgentColours = AgentColours {
     alone_line: SECTION_ALONE_LINE,
 };
 pub const CODEX_COLOURS: AgentColours = AgentColours {
-    solid: 0x2942C2,
-    solid_hover: 0x3351D1,
-    section_a: 0x1B2A5C38,
-    section_line: 0x4C5A7D,
-    alone_a: 0x1B2A5C42,
-    alone_line: 0x384C86,
+    solid: 0x6E32A8,
+    solid_hover: 0x7B41B7,
+    section_a: 0x38205438,
+    section_line: 0x625377,
+    alone_a: 0x38205442,
+    alone_line: 0x5B417C,
 };
 pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
-    solid: 0x117034,
-    solid_hover: 0x257E41,
-    section_a: 0x12402A38,
-    section_line: 0x45634D,
-    alone_a: 0x12402A42,
-    alone_line: 0x2D5C3B,
+    solid: 0x1860AD,
+    solid_hover: 0x286EBC,
+    section_a: 0x042E5B38,
+    section_line: 0x435D7C,
+    alone_a: 0x042E5B42,
+    alone_line: 0x245185,
 };
 
 pub const MARK_CODEX: [u32; 6] = [0xDCD6FF, 0x8F8AF2, 0x5552E2, 0x8C9CF4, 0x4A4FE6, 0x2A26C8];
