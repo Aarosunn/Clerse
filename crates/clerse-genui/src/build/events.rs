@@ -11,6 +11,7 @@ use crate::node::{Enter, Font, Kind, Measure, Node, P};
 const NOTE: Font = Font::ui(12.);
 const LOOP: P = (26., 16.);
 const BESIDE: f32 = 8.;
+const AROUND: P = (4., 3.);
 
 struct Widest {
     name: f32,
@@ -32,6 +33,7 @@ const TIGHT: Widest = Widest {
 struct Message {
     from: usize,
     to: usize,
+    key: String,
     note: String,
     hot: bool,
     ends: (bool, bool),
@@ -71,11 +73,15 @@ fn read(cx: &Cx, lines: &[Value]) -> Option<(Net, Vec<Message>)> {
             return None;
         }
     }
+    let mut twins: HashMap<(usize, usize), usize> = HashMap::new();
     let message = |e: &(usize, usize, String, bool, bool)| {
+        let nth = twins.entry((e.0, e.1)).or_default();
+        *nth += 1;
         let (note, hot) = marked(&e.2);
         Message {
             from: e.0,
             to: e.1,
+            key: format!("{}>{}#{nth}", net.nodes[e.0].0, net.nodes[e.1].0),
             note: note.into(),
             hot,
             ends: (e.3, e.4),
@@ -131,15 +137,16 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value], w: f32) -> Option<Node> {
     let mut at = vec![heads[0].w / 2.];
     gaps.iter().for_each(|g| at.push(at[at.len() - 1] + g));
 
-    let mut drawn = Vec::new();
+    let (mut arrows, mut labels) = (Vec::new(), Vec::new());
     let mut y = head_h + 14.;
-    for (i, x) in messages.iter().enumerate() {
+    for x in &messages {
         let (a, b) = (at[x.from], at[x.to]);
         let (label, pts) = if x.is_loop() {
             let label = x.label(m, note_w);
             let tall = label.h.max(LOOP.1);
             let (top, right) = (y + (tall - LOOP.1) / 2., a + LOOP.0);
-            let label = label.at(right + BESIDE, y);
+            let down = (tall - label.h) / 2.;
+            let label = label.at(right + BESIDE, y + down);
             y += tall;
             let low = top + LOOP.1;
             (label, vec![(a, top), (right, top), (right, low), (a, low)])
@@ -151,7 +158,8 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value], w: f32) -> Option<Node> {
             (label, vec![(a, y), (b, y)])
         };
         y += 16.;
-        let mut line = Node::line("l", pts, if x.hot { ACCENT_OUTLINE } else { WIRE }, 1.5);
+        let color = if x.hot { ACCENT_OUTLINE } else { WIRE };
+        let mut line = Node::line(format!("e:{}", x.key), pts, color, 1.5);
         if let Kind::Line {
             arrow,
             arrow_back,
@@ -161,32 +169,28 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value], w: f32) -> Option<Node> {
         {
             (*arrow, *arrow_back, *radius) = (x.ends.0, x.ends.1, 5.);
         }
-        let mut g = Node::group(format!("m{i}"));
+        arrows.push(line);
         if !label.children.is_empty() {
-            let back = Node::rect("back", PANEL, 4.);
-            let back = back.at(label.x - 4., label.y);
-            g.push(back.size(label.w + 8., label.h));
+            let back = Node::rect(format!("n:{}", x.key), PANEL, 4.);
+            let mut back = back
+                .at(label.x - AROUND.0, label.y - AROUND.1)
+                .size(label.w + 2. * AROUND.0, label.h + 2. * AROUND.1);
+            back.push(label.at(AROUND.0, AROUND.1));
+            labels.push(back);
         }
-        g.push(line);
-        g.push(label);
-        drawn.push(g);
     }
     let mut g = Node::group("sequence");
-    for (i, x) in at[..heads.len()].iter().enumerate() {
-        let h = heads[i].h;
-        let life = vec![(*x, (head_h + h) / 2.), (*x, y)];
-        g.push(Node::line(
-            format!("life{i}"),
-            life,
-            MINIMAP_TILE_IN_VIEW,
-            1.,
-        ));
+    let mut boxes = Vec::new();
+    for ((h, x), (id, ..)) in heads.into_iter().zip(&at).zip(&net.nodes) {
+        let (left, top) = (x - h.w / 2., (head_h - h.h) / 2.);
+        let life = vec![(*x, top + h.h), (*x, y)];
+        let key = format!("life:{id}");
+        g.push(Node::line(key, life, MINIMAP_TILE_IN_VIEW, 1.));
+        boxes.push(h.at(left, top));
     }
-    g.children.extend(drawn);
-    for (i, h) in heads.into_iter().enumerate() {
-        let (left, top) = (at[i] - h.w / 2., (head_h - h.h) / 2.);
-        g.push(h.at(left, top));
-    }
+    g.children.extend(arrows);
+    g.children.extend(labels);
+    g.children.extend(boxes);
     Some(g.size(at[at.len() - 1], y))
 }
 
