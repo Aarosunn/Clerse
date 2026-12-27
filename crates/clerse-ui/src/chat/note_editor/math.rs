@@ -57,7 +57,12 @@ impl MathField {
         Some(field)
     }
 
-    pub(super) fn of_plain(text: &str, selection: Range<usize>, by_hand: Range<usize>, most: usize) -> Self {
+    pub(super) fn of_plain(
+        text: &str,
+        selection: Range<usize>,
+        by_hand: Range<usize>,
+        most: usize,
+    ) -> Self {
         let count = |byte: usize| text[..byte].chars().count();
         let mut editor = Editor::typed_in(text, count(by_hand.start)..count(by_hand.end));
         limit(&mut editor, most);
@@ -253,7 +258,11 @@ impl NoteEditor {
         true
     }
 
-    pub(super) fn change_if_math(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Editor)) -> bool {
+    pub(super) fn change_if_math(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Editor),
+    ) -> bool {
         let Some(of) = self.field.filter(|f| f.math) else {
             return false;
         };
