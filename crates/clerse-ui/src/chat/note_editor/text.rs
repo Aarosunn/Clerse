@@ -154,12 +154,16 @@ impl Element for NoteText {
                 ));
             }
         }
+        let in_sight = window.content_mask().bounds;
         let mut top = px(0.);
         for (_, line) in &layout.lines {
             let origin = bounds.origin + point(px(0.), top);
-            line.paint(origin, lh, TextAlign::Left, Some(bounds), window, cx)
-                .ok();
-            top += line.size(lh).height;
+            let height = line.size(lh).height;
+            if origin.y < in_sight.bottom() && origin.y + height > in_sight.top() {
+                line.paint(origin, lh, TextAlign::Left, Some(bounds), window, cx)
+                    .ok();
+            }
+            top += height;
         }
         if let Some(m) = marked
             && !m.is_empty()
