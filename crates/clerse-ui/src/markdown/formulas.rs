@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::iter::repeat_n;
 
 pub(super) const MASK: char = '\u{1}';
-const PART: usize = 2048;
+const LEAST_READ: usize = 2048;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Found {
@@ -13,9 +13,10 @@ pub(super) enum Found {
     Unfinished(String),
 }
 
-/// Puts a heading of the same length in the place of each formula on lines of its own, so that
-/// Markdown leaves its signs alone and every byte behind it stays where it was.
-pub(super) fn set_apart(text: &str, streaming: bool) -> (Cow<'_, str>, VecDeque<Found>) {
+pub(super) fn headings_for_formulas(
+    text: &str,
+    streaming: bool,
+) -> (Cow<'_, str>, VecDeque<Found>) {
     let has_sign = text.contains("$$") || text.contains("\\[");
     if !has_sign || text.contains(MASK) {
         return (text.into(), VecDeque::new());
@@ -30,11 +31,9 @@ pub(super) fn set_apart(text: &str, streaming: bool) -> (Cow<'_, str>, VecDeque<
 struct Reader<'a> {
     text: &'a str,
     streaming: bool,
-    /// How much is read at once at least: what is behind it is not read again for each formula.
-    part: usize,
+    least_read: usize,
     masked: String,
-    /// Where the outermost block starts that `done` lies in.
-    block: usize,
+    outermost_block: usize,
     done: usize,
     found: VecDeque<Found>,
 }
@@ -45,7 +44,6 @@ struct Next {
     formula: Found,
 }
 
-/// The lines of text a formula was found in.
 #[derive(Clone, Copy)]
 struct Lines {
     from: usize,
@@ -57,25 +55,25 @@ impl<'a> Reader<'a> {
         Reader {
             text,
             streaming,
-            part: PART,
+            least_read: LEAST_READ,
             masked: text.to_owned(),
-            block: 0,
+            outermost_block: 0,
             done: 0,
             found: VecDeque::new(),
         }
     }
 
     fn read_on(&mut self) {
-        let start = self.block;
-        let end = next_gap(self.text, self.done + (self.done - start) + self.part);
+        let start = self.outermost_block;
+        let end =
+            end_of_next_empty_line(self.text, self.done + (self.done - start) + self.least_read);
         let mut settled = vec![];
         let mut unsettled = None;
         let mut depth = 0;
-        let (mut quotes, mut starts_line, mut unclosed) = (0, false, 0);
+        let (mut quotes, mut starts_line, mut no_bracket_before) = (0, false, 0);
         let mut lines: Option<Lines> = None;
         let mut starts_lines = None;
         let parser = Parser::new_ext(&self.masked[start..end], options());
-        // Link definitions are no event, and what the line below them is depends on them.
         let defines = parser.reference_definitions().iter().next().is_some();
         for (ev, range) in parser.into_offset_iter() {
             let at = start + range.start;
@@ -86,10 +84,18 @@ impl<'a> Reader<'a> {
             if starts_line
                 && from >= self.done
                 && matches!(ev, Event::Text(_))
-                && let Some(next) = self.formula_at(from, quotes, &mut unclosed)
+                && let Some(next) = read(
+                    self.text,
+                    from,
+                    quotes,
+                    self.streaming,
+                    &mut no_bracket_before,
+                )
             {
                 self.done = next.to;
-                if !defines && lines.is_some_and(|lines| self.leaves_the_rest(lines, &next)) {
+                if !defines
+                    && lines.is_some_and(|lines| self.leaves_what_is_around_as_it_is(lines, &next))
+                {
                     settled.push(next);
                 } else {
                     unsettled = Some((next, depth == 1));
@@ -105,7 +111,7 @@ impl<'a> Reader<'a> {
             match ev {
                 Event::Start(tag) => {
                     if depth == 0 && !defines {
-                        self.block = line_start(self.text, at);
+                        self.outermost_block = line_start(self.text, at);
                     }
                     depth += 1;
                     quotes += usize::from(matches!(tag, Tag::BlockQuote(_)));
@@ -127,16 +133,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn formula_at(&self, from: usize, quotes: usize, unclosed: &mut usize) -> Option<Next> {
-        read(self.text, from, quotes, self.streaming, unclosed).map(|(to, formula)| Next {
-            from,
-            to,
-            formula,
-        })
-    }
-
-    /// Whether Markdown reads what is around the formula the same with a heading in its place.
-    fn leaves_the_rest(&self, lines: Lines, next: &Next) -> bool {
+    fn leaves_what_is_around_as_it_is(&self, lines: Lines, next: &Next) -> bool {
         let before = |at: usize| &self.text[line_start(self.text, at)..at];
         let mut margin = before(lines.from).to_owned();
         margin = margin.replace(|c| c != '>', " ");
@@ -150,8 +147,9 @@ impl<'a> Reader<'a> {
         };
         let own = rest.strip_prefix(&margin).unwrap_or_default();
         let is_text = own.starts_with(char::is_alphabetic) || signs_at(own).is_some();
-        // A code span, a tag or a table could reach from one into the other.
-        is_text && !rest.contains('|') && !self.text[next.from..next.to].contains(['`', '<'])
+        let may_reach_out =
+            rest.contains('|') || self.text[next.from..next.to].contains(['`', '<']);
+        is_text && !may_reach_out
     }
 
     fn mask(&mut self, next: &Next) -> usize {
@@ -163,10 +161,10 @@ impl<'a> Reader<'a> {
 
     fn settle(&mut self, next: Next, is_outermost: bool) {
         let end = self.mask(&next);
-        if ends_in_heading(&self.masked[self.block..end]) {
+        if ends_in_heading(&self.masked[self.outermost_block..end]) {
             self.found.push_back(next.formula);
             if is_outermost {
-                self.block = next.to;
+                self.outermost_block = next.to;
             }
         } else {
             let source = &self.text[next.from..next.to];
@@ -175,8 +173,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Whether a text right behind the event is at the start of a line. In a list without empty lines
-/// a text has no paragraph around it.
 fn starts_line_behind(ev: &Event, from: &str) -> bool {
     match ev {
         Event::Start(Tag::Paragraph | Tag::Item) | Event::SoftBreak | Event::HardBreak => true,
@@ -194,8 +190,7 @@ fn line_start(text: &str, at: usize) -> usize {
     text[..at].rfind('\n').map_or(0, |at| at + 1)
 }
 
-/// The end of the first empty line from `at` on. No formula and no line of text goes past it.
-fn next_gap(text: &str, at: usize) -> usize {
+fn end_of_next_empty_line(text: &str, at: usize) -> usize {
     let Some(rest) = text.as_bytes().get(at..) else {
         return text.len();
     };
@@ -231,16 +226,15 @@ fn signs_at(text: &str) -> Option<&'static str> {
         .find_map(|(open, close)| text.starts_with(open).then_some(close))
 }
 
-/// `unclosed`: how far the text is known to have no `\]`.
 fn read(
     text: &str,
     from: usize,
     quotes: usize,
     streaming: bool,
-    unclosed: &mut usize,
-) -> Option<(usize, Found)> {
+    no_bracket_before: &mut usize,
+) -> Option<Next> {
     let close = signs_at(&text[from..])?;
-    if close == "\\]" && from < *unclosed {
+    if close == "\\]" && from < *no_bracket_before {
         return None;
     }
     let column = from - line_start(text, from);
@@ -261,21 +255,22 @@ fn read(
             let has_code = !source[2..source.len() - 2].trim().is_empty();
             let is_alone = own[end..].trim().is_empty();
             to += line.trim_end_matches(['\n', '\r']).len();
-            let found = match streaming && !line.ends_with('\n') {
+            let formula = match streaming && !line.ends_with('\n') {
                 true => Found::Unfinished(source),
                 false => Found::Formula(source),
             };
-            return (has_code && is_alone).then_some((to, found));
+            return (has_code && is_alone).then_some(Next { from, to, formula });
         }
         source.push_str(own);
         to += line.len();
     }
     if streaming && to == text.len() {
         source.truncate(source.trim_end().len());
-        return Some((to, Found::Unfinished(source)));
+        let formula = Found::Unfinished(source);
+        return Some(Next { from, to, formula });
     }
     if close == "\\]" {
-        *unclosed = to;
+        *no_bracket_before = to;
     }
     None
 }

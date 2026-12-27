@@ -16,7 +16,7 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
     if streaming {
         return read(text).0;
     }
-    let (masked, formulas) = formulas::set_apart(text, false);
+    let (masked, formulas) = formulas::headings_for_formulas(text, false);
     let mut b = Builder {
         formulas,
         ..Builder::default()
@@ -76,7 +76,7 @@ pub fn parse_on(text: &str, before: Option<(&Blocks, Cut)>) -> (Blocks, Cut) {
 }
 
 fn read(text: &str) -> (Vec<Block>, Cut, bool) {
-    let (text, formulas) = formulas::set_apart(text, true);
+    let (text, formulas) = formulas::headings_for_formulas(text, true);
     let (closed, fresh) = close(&text);
     let parser = Parser::new_ext(&closed, options());
     let defines = parser.reference_definitions().iter().next().is_some();

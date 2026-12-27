@@ -16,15 +16,14 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-/// KaTeX sets its letters this much larger than the text, as they are smaller at the same size.
-const LETTERS: f32 = 1.21;
+const KATEX_LETTERS_TO_TEXT: f32 = 1.21;
 const EDGE: f32 = 0.2;
 const LONGEST_SOURCE: usize = 4_000;
 const LARGEST_PICTURE: f32 = 8. * 1024. * 1024.;
-/// Every desktop graphics card takes a texture this wide, not every one a wider one.
-const LONGEST_SIDE: f32 = 8192.;
-/// Letters drawn at fewer pixels than this and enlarged are hard to read.
-const SMALLEST_EM: f32 = 16.;
+const LONGEST_TEXTURE_SIDE: f32 = 8192.;
+const SMALLEST_READABLE_EM: f32 = 16.;
+const POINTS_PER_INCH: f32 = 72.;
+const KEEPS_A_WHOLE_SIDE_FROM_ROUNDING_UP: f32 = 0.99999;
 const KEPT_BYTES: usize = 24 * 1024 * 1024;
 
 fn caught<T>(work: impl FnOnce() -> Option<T>) -> Option<T> {
@@ -38,7 +37,7 @@ fn size_in_ems(list: &DisplayList) -> (f32, f32) {
 
 fn largest_em(list: &DisplayList) -> f32 {
     let (width, height) = size_in_ems(list);
-    let by_side = LONGEST_SIDE / width.max(height);
+    let by_side = LONGEST_TEXTURE_SIDE / width.max(height);
     (LARGEST_PICTURE / 4. / width / height).sqrt().min(by_side)
 }
 
@@ -58,7 +57,7 @@ fn lay_out(source: &str, color: u32) -> Option<DisplayList> {
     validate_layout(&laid).ok()?;
     let list = to_display_list(&laid);
     let has_size = list.width > 0. && list.total_height() > 0.;
-    let is_sharp = largest_em(&list) >= SMALLEST_EM;
+    let is_sharp = largest_em(&list) >= SMALLEST_READABLE_EM;
     (has_size && is_sharp && list.items.iter().all(has_letter)).then_some(list)
 }
 
@@ -95,8 +94,11 @@ impl Pictures {
         Some(picture)
     }
 
-    /// Gives back what is over the limit and on no screen, the oldest first.
-    fn put(&mut self, look: Look, picture: Arc<RenderImage>) -> Vec<Arc<RenderImage>> {
+    fn put_and_take_old_ones(
+        &mut self,
+        look: Look,
+        picture: Arc<RenderImage>,
+    ) -> Vec<Arc<RenderImage>> {
         self.kept.push_back((look, picture));
         let bytes = |p: &RenderImage| p.as_bytes(0).map_or(0, <[u8]>::len);
         let mut held: usize = self.kept.iter().map(|(_, p)| bytes(p)).sum();
@@ -163,7 +165,10 @@ impl Shown {
             Some(picture) => {
                 let picture = Arc::new(picture);
                 self.picture = Some((look.clone(), picture.clone()));
-                for gone in cx.default_global::<Pictures>().put(look, picture) {
+                for gone in cx
+                    .default_global::<Pictures>()
+                    .put_and_take_old_ones(look, picture)
+                {
                     cx.defer(move |cx| cx.drop_image(gone, None));
                 }
             }
@@ -182,12 +187,11 @@ fn picture(list: &DisplayList, em: f32) -> Option<RenderImage> {
         ..SvgOptions::default()
     };
     let svg = render_to_svg_with_color_syntax(list, &options, SvgColorSyntax::Rgb);
-    // The library writes its sizes in points: this many to the inch makes one a pixel.
-    let points = Options {
-        dpi: 72.,
+    let a_point_is_a_pixel = Options {
+        dpi: POINTS_PER_INCH,
         ..Options::default()
     };
-    let tree = Tree::from_str(&svg, &points).ok()?;
+    let tree = Tree::from_str(&svg, &a_point_is_a_pixel).ok()?;
     let (width, height) = tree.size().to_int_size().dimensions();
     let mut drawn = Pixmap::new(width, height)?;
     resvg::render(&tree, Transform::identity(), &mut drawn.as_mut());
@@ -200,8 +204,7 @@ fn picture(list: &DisplayList, em: f32) -> Option<RenderImage> {
 }
 
 fn paint(at: Point<Pixels>, scale: f32, picture: Arc<RenderImage>, window: &mut Window) {
-    // `paint_image` rounds a side up: one that is whole already must not get a pixel more.
-    let side = scale * 0.99999 / window.scale_factor();
+    let side = scale * KEEPS_A_WHOLE_SIDE_FROM_ROUNDING_UP / window.scale_factor();
     let drawn = picture.size(0).map(|n| px(i32::from(n) as f32 * side));
     let painted = window.paint_image(Bounds::new(at, drawn), px(0.).into(), picture, 0, false);
     debug_assert!(painted.is_ok(), "{painted:?}");
@@ -224,7 +227,7 @@ impl RenderOnce for ReplyFormula {
         let Some(list) = laid else {
             return self.or_code;
         };
-        let em = self.size * LETTERS;
+        let em = self.size * KATEX_LETTERS_TO_TEXT;
         let (width, height) = size_in_ems(&list);
         let on_screen = f32::from(u(em).to_pixels(window.rem_size())) * window.scale_factor();
         let look = Look {

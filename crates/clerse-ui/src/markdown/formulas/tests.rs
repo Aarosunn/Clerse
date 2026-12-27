@@ -178,9 +178,9 @@ fn parsed_bytes(text: &str) -> usize {
     let mut reader = Reader::new(text, false);
     let mut parsed = 0;
     while reader.done < text.len() {
-        let from = reader.block;
+        let from = reader.outermost_block;
         reader.read_on();
-        parsed += reader.done - from + PART;
+        parsed += reader.done - from + LEAST_READ;
     }
     parsed
 }
@@ -199,23 +199,22 @@ fn the_work_grows_with_the_text_and_not_with_its_square() {
         "- \\[ a\n",
     ] {
         let work = parsed_bytes(&piece.repeat(2_000)) / 2_000;
-        assert!(work <= 4 * piece.len() + PART, "{piece}: {work}");
+        assert!(work <= 4 * piece.len() + LEAST_READ, "{piece}: {work}");
     }
 }
 
 #[test]
 fn a_sign_that_nothing_closes_is_looked_for_once() {
     let text = "\\[ a\n".repeat(40);
-    let mut unclosed = 0;
-    assert!(read(&text, 0, 0, false, &mut unclosed).is_none());
-    assert_eq!(unclosed, text.len());
+    let mut no_bracket_before = 0;
+    assert!(read(&text, 0, 0, false, &mut no_bracket_before).is_none());
+    assert_eq!(no_bracket_before, text.len());
     let closed = format!("{text}\n\\[b\\]");
     let from = text.len() + 1;
-    assert!(read(&closed, from, 0, false, &mut unclosed).is_some());
+    assert!(read(&closed, from, 0, false, &mut no_bracket_before).is_some());
 }
 
-/// The formulas found the plain way: the whole text is read again for each one.
-fn one_by_one(text: &str, streaming: bool) -> (String, Vec<Found>) {
+fn read_again_for_each(text: &str, streaming: bool) -> (String, Vec<Found>) {
     let mut masked = text.to_owned();
     let mut found = vec![];
     let mut done = 0;
@@ -238,9 +237,9 @@ fn first_from(text: &str, masked: &str, done: usize, streaming: bool) -> Option<
     for (ev, range) in Parser::new_ext(masked, options()).into_offset_iter() {
         let from = range.start - usize::from(masked[..range.start].ends_with('\\'));
         if starts_line && from >= done && matches!(ev, Event::Text(_)) {
-            let read = read(text, from, quotes, streaming, &mut 0);
-            if let Some((to, formula)) = read {
-                return Some(Next { from, to, formula });
+            let next = read(text, from, quotes, streaming, &mut 0);
+            if next.is_some() {
+                return next;
             }
         }
         starts_line = starts_line_behind(&ev, &masked[range.start..]);
@@ -312,15 +311,15 @@ proptest! {
     fn formulas_read_in_parts_are_the_ones_read_one_by_one(
         pieces in prop::collection::vec(prop::sample::select(PIECES), 1..50),
         streaming: bool,
-        part in 0usize..40,
+        least_read in 0usize..40,
     ) {
         let text = pieces.concat();
         let mut reader = Reader::new(&text, streaming);
-        reader.part = part;
+        reader.least_read = least_read;
         while reader.done < text.len() {
             reader.read_on();
         }
-        let (masked, found) = one_by_one(&text, streaming);
+        let (masked, found) = read_again_for_each(&text, streaming);
         prop_assert_eq!(&reader.masked, &masked, "{:?}", text);
         prop_assert_eq!(Vec::from(reader.found), found, "{:?}", text);
     }

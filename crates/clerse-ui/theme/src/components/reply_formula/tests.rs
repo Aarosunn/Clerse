@@ -78,10 +78,13 @@ fn a_graphics_card_takes_the_picture_of_any_formula() {
     ] {
         let list = lay_out(&source, WHITE).expect("it fits");
         let em = largest_em(&list);
-        assert!(em >= SMALLEST_EM, "{em}");
+        assert!(em >= SMALLEST_READABLE_EM, "{em}");
         let sides = picture(&list, em).unwrap().size(0);
         let (width, height) = (i32::from(sides.width), i32::from(sides.height));
-        assert!(width.max(height) <= LONGEST_SIDE as i32, "{sides:?}");
+        assert!(
+            width.max(height) <= LONGEST_TEXTURE_SIDE as i32,
+            "{sides:?}"
+        );
         let bytes = (width * height * 4) as f32;
         assert!(bytes <= LARGEST_PICTURE * 1.01, "{sides:?}");
     }
@@ -134,12 +137,25 @@ fn old_pictures_that_are_on_no_screen_make_room() {
     };
     let mut pictures = Pictures::default();
     let on_screen = picture();
-    assert!(pictures.put(look(0), on_screen.clone()).is_empty());
-    assert!(pictures.put(look(1), picture()).is_empty());
-    assert!(pictures.put(look(2), picture()).is_empty());
+    assert!(
+        pictures
+            .put_and_take_old_ones(look(0), on_screen.clone())
+            .is_empty()
+    );
+    assert!(
+        pictures
+            .put_and_take_old_ones(look(1), picture())
+            .is_empty()
+    );
+    assert!(
+        pictures
+            .put_and_take_old_ones(look(2), picture())
+            .is_empty()
+    );
     assert!(pictures.get(&look(1)).is_some());
-    let gone = pictures.put(look(3), picture());
+    let gone = pictures.put_and_take_old_ones(look(3), picture());
     assert_eq!(gone.len(), 1);
     let kept: Vec<_> = pictures.kept.iter().map(|(look, _)| look.color).collect();
     assert_eq!(kept, [0, 1, 3]);
+    assert_eq!(Arc::strong_count(&on_screen), 2);
 }
