@@ -173,7 +173,7 @@ impl KeysGrid {
     };
     pub const CANVAS: KeysGrid = KeysGrid {
         rows: 5,
-        key_w: 104.,
+        key_w: 126.,
     };
 }
 
