@@ -29,11 +29,14 @@ fn without_open_fence(source: &str) -> &str {
 
 impl Shown {
     pub(super) fn new(source: &str, ended: bool, still: bool, width: f32, m: &dyn Measure) -> Self {
+        Self::of(Figure::new(width, still), source, ended, still, m)
+    }
+
+    fn of(mut figure: Figure, source: &str, ended: bool, still: bool, m: &dyn Measure) -> Self {
         let source = without_open_fence(source);
-        let mut figure = Figure::new(width, still);
         figure.read(source, ended, false, m);
         if ended {
-            figure.settle(width, m);
+            figure.settle(figure.width(), m);
         }
         Shown {
             height: figure.size().1,
@@ -47,6 +50,11 @@ impl Shown {
         }
     }
 
+    fn anew(&mut self, source: &str, ended: bool, still: bool, width: f32, m: &dyn Measure) {
+        let figure = std::mem::take(&mut self.figure).anew(width, still);
+        *self = Self::of(figure, source, ended, still, m);
+    }
+
     pub(super) fn read(&mut self, source: &str, ended: bool, still: bool, m: &dyn Measure) {
         let source = without_open_fence(source);
         let grew = source.starts_with(&self.source) && (ended || !self.ended);
@@ -55,7 +63,7 @@ impl Shown {
             self.figure.read(source, true, true, m);
             (self.moving, self.at) = (true, clerse_theme::motion::now());
         } else if !grew || still != self.still {
-            *self = Self::new(source, ended, still, self.figure.width(), m);
+            self.anew(source, ended, still, self.figure.width(), m);
         } else if source.len() > self.source.len() || ended != self.ended {
             self.source.replace_range(.., source);
             self.ended = ended;
@@ -73,15 +81,19 @@ impl Shown {
         if (width - self.figure.width()).abs() <= SAME_WIDTH {
             return;
         }
-        if self.age == 0. && !self.figure.is_turned() {
+        if self.age == 0. {
             let source = std::mem::take(&mut self.source);
-            *self = Self::new(&source, self.ended, self.still, width, m);
+            self.anew(&source, self.ended, self.still, width, m);
         } else if self.moving {
             self.figure.widen(width, m);
         } else {
             self.figure.settle(width, m);
             self.height = self.figure.size().1;
         }
+    }
+
+    pub(super) fn hold_buttons(&mut self, held: bool, m: &dyn Measure) {
+        self.figure.hold_buttons(held, m);
     }
 
     pub(super) fn turn(&mut self, walk: usize, on: bool, m: &dyn Measure) {

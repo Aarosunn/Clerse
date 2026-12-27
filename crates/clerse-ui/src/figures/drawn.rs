@@ -23,6 +23,7 @@ pub(super) struct InPlace {
     pub name: String,
     pub source: String,
     pub ended: bool,
+    pub goes_on: bool,
     pub size: f32,
     pub on_grab: Option<OnGrab>,
     pub held: bool,
@@ -77,33 +78,34 @@ impl InPlace {
         let scale = f32::from(bounds.size.width) / figure.width().max(1.);
         let button = |(at, button): &([f32; 4], Button)| {
             let &Button { walk, on, to } = button;
-            let to = to?;
             let [x, y, w, h] = at.map(|v| px(v * scale));
             let side = if on { "on" } else { "back" };
             let name = format!("{side}-{}-{}-{walk}", self.key.0, self.key.1);
             let (figures, key) = (self.figures.clone(), self.key.clone());
             let area = div()
-                .id(SharedString::from(format!("{name}-{to}")))
-                .debug_selector(|| name)
+                .id(SharedString::from(name.clone()))
                 .absolute()
                 .left(x)
                 .top(y)
                 .w(w)
                 .h(h)
+                .keeps_press();
+            if to.is_none() {
+                return area.cursor_default();
+            }
+            area.debug_selector(|| name)
                 .rounded(px(7. * scale))
                 .cursor_pointer()
                 .border_1()
                 .border_color(gpui::transparent_black())
                 .hover(|s| s.border_color(color(FIGURE_LINE_HOVER)))
-                .keeps_press()
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     figures.borrow_mut().turn(&key, walk, on, window);
                     cx.notify(view);
-                });
-            Some(area)
+                })
         };
-        figure.buttons().iter().filter_map(button).collect()
+        figure.buttons().iter().map(button).collect()
     }
 
     fn to_grab(&self, bounds: Bounds<Pixels>, window: &Window) -> Div {
@@ -188,6 +190,7 @@ impl Element for InPlace {
     ) -> (LayoutId, ()) {
         let ruler = self.figures.borrow_mut().ruler(window);
         let draws = (self.figures.borrow_mut()).show(&self.key, &self.source, self.ended, &ruler);
+        (self.figures.borrow_mut()).hold_buttons(&self.key, self.goes_on, &ruler);
         if !draws && let Some(code) = &mut self.code {
             return (code.request_layout(window, cx), ());
         }
