@@ -72,6 +72,23 @@ pub(crate) enum Woke {
     Unknown,
 }
 
+impl Woke {
+    pub(crate) fn words(&self) -> String {
+        match self {
+            Woke::Task {
+                shell,
+                title,
+                failed,
+            } => {
+                let what = if *shell { "Command" } else { "Agent" };
+                let end = if *failed { "failed" } else { "finished" };
+                format!("{what} \u{201c}{title}\u{201d} {end}")
+            }
+            Woke::Unknown => "Claude went on by itself".into(),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum BackgroundLine {
     Started {

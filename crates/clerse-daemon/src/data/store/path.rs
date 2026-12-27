@@ -25,8 +25,11 @@ impl Store {
     /// [`Self::path`], and above a chat that `/clear` made of a branch what that branch was made
     /// from (ADR 0015): only for what the CLI is told.
     pub(crate) fn context(&self, id: NodeId) -> DbResult<Vec<Step>> {
-        let db = self.db();
-        let mut chain = self.path_on(&db, id)?;
+        self.context_on(&self.db(), id)
+    }
+
+    pub(super) fn context_on(&self, db: &Connection, id: NodeId) -> DbResult<Vec<Step>> {
+        let mut chain = self.path_on(db, id)?;
         while let Some(root) = chain.first() {
             let above: Option<NodeId> = db
                 .prepare_cached("SELECT made_from FROM nodes WHERE id = ?1")?
@@ -34,7 +37,7 @@ impl Store {
             let Some(above) = above else {
                 break;
             };
-            chain.splice(0..0, self.path_on(&db, above)?);
+            chain.splice(0..0, self.path_on(db, above)?);
         }
         Ok(chain)
     }
