@@ -253,7 +253,11 @@ impl NoteEditor {
         true
     }
 
-    fn change_if_math(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Editor)) -> bool {
+    pub(super) fn change_if_math(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Editor),
+    ) -> bool {
         let Some(of) = self.field.filter(|f| f.math) else {
             return false;
         };

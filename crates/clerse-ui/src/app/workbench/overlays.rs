@@ -540,6 +540,7 @@ pub(crate) fn canvas_keys() -> crate::hub::model::KeysSheet {
                         "\u{2191} \u{2193}",
                         "Earlier messages, or edit the queued one",
                     ),
+                    ("ctrl shift m", "Text to math, or back"),
                 ],
             ),
             group(

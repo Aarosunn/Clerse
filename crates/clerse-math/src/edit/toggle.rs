@@ -1,35 +1,96 @@
 use std::ops::Range;
 
-use super::Editor;
+use super::{Editor, State};
 use crate::cursor::Cursor;
-use crate::doc::{Cell, Hold, touches};
+use crate::doc::{Cell, Hold, code_spans, touches};
 use crate::node::Node;
 use crate::rules::{self, Guess, Sign};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Math,
+}
+
+pub(super) struct Switched {
+    before: State,
+    after: State,
+}
+
+pub fn can_be_math(chars: &[char], range: &Range<usize>) -> bool {
+    let chosen = &chars[range.clone()];
+    let is_blank = chosen.iter().all(|c| c.is_whitespace());
+    let has_barrier = chosen.iter().any(|c| matches!(c, '\n' | '`'));
+    !is_blank && !has_barrier && !touches(&code_spans(chars), range)
+}
+
 impl Editor {
     pub fn toggle(&mut self) {
+        if self.is_composing() {
+            return;
+        }
+        let is_selected = self.selection().is_some();
+        let switched = self.switched.take();
+        let last = switched.filter(|last| !is_selected && last.after == self.now);
+        if let Some(Switched { before, after }) = last {
+            self.edit(|e| e.now = before.clone());
+            self.switched = Some(Switched {
+                before: after,
+                after: before,
+            });
+        } else if let Some(range) = self.range_to_toggle()
+            && self.turns_into(&range).is_some()
+        {
+            self.switch(range, is_selected);
+        }
+    }
+
+    fn switch(&mut self, range: Range<usize>, is_caret_behind: bool) {
+        let before = self.now.clone();
         self.edit(|e| {
-            let top = e.now.cursor.top_index();
-            let is_nested = !e.now.cursor.path.is_empty();
-            let mut range = match e.selection() {
-                Some((path, range)) if path.is_empty() => range,
-                Some((path, _)) => path[0].node..path[0].node + 1,
-                None if is_nested => top..top + 1,
-                None => match e.phrase(top) {
-                    Some(range) => range,
-                    None => return,
-                },
-            };
-            let cells = &e.now.doc.cells;
-            while range.len() > 1 && cells[range.start].text_char() == Some(' ') {
-                range.start += 1;
-            }
-            while range.len() > 1 && cells[range.end - 1].text_char() == Some(' ') {
-                range.end -= 1;
+            if is_caret_behind {
+                e.now.cursor = Cursor::top(range.end);
             }
             e.toggle_range(range);
             e.settle();
         });
+        let after = self.now.clone();
+        self.switched = Some(Switched { before, after });
+    }
+
+    pub fn selection_turns_into(&self) -> Option<Kind> {
+        if self.is_composing() {
+            return None;
+        }
+        self.selection()?;
+        self.turns_into(&self.range_to_toggle()?)
+    }
+
+    fn turns_into(&self, range: &Range<usize>) -> Option<Kind> {
+        let doc = &self.now.doc;
+        if doc.cells[range.clone()].iter().any(|c| c.math.is_some()) {
+            return Some(Kind::Text);
+        }
+        can_be_math(&doc.chars(), range).then_some(Kind::Math)
+    }
+
+    fn range_to_toggle(&self) -> Option<Range<usize>> {
+        let top = self.now.cursor.top_index();
+        let is_nested = !self.now.cursor.path.is_empty();
+        let mut range = match self.selection() {
+            Some((path, range)) if path.is_empty() => range,
+            Some((path, _)) => path[0].node..path[0].node + 1,
+            None if is_nested => top..top + 1,
+            None => self.phrase(top)?,
+        };
+        let cells = &self.now.doc.cells;
+        while range.len() > 1 && cells[range.start].text_char() == Some(' ') {
+            range.start += 1;
+        }
+        while range.len() > 1 && cells[range.end - 1].text_char() == Some(' ') {
+            range.end -= 1;
+        }
+        Some(range)
     }
 
     fn phrase(&self, at: usize) -> Option<Range<usize>> {
@@ -81,11 +142,7 @@ impl Editor {
             }
             return;
         }
-        if touches(&doc.code(), &range) {
-            return;
-        }
-        let is_barrier = |c: &Cell| matches!(c.text_char(), Some('\n' | '`'));
-        if range.is_empty() || doc.cells[range.clone()].iter().any(is_barrier) {
+        if !can_be_math(&doc.chars(), &range) {
             return;
         }
         for cell in &mut self.now.doc.cells[range.clone()] {
@@ -141,10 +198,6 @@ impl Editor {
         if self.keep_marked() && !self.unsure().contains(&range) {
             return;
         }
-        self.edit(|e| {
-            e.now.cursor = Cursor::top(range.end);
-            e.toggle_range(range);
-            e.settle();
-        });
+        self.switch(range, true);
     }
 }
