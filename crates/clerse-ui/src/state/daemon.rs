@@ -666,14 +666,8 @@ impl Model {
             self.show_front();
         }
         if self.selected_index().is_none() {
-            let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
-            let left = (self.project.and_then(|p| self.left_selection.get(&p)))
-                .copied()
-                .filter(|id| shown.contains(id));
-            self.select(left.or(shown.iter().copied().max()));
-            if left.is_none() {
-                self.opened_on = start::OpenedOn::Newest;
-            }
+            let left = self.project.and_then(|p| self.left_selection.get(&p));
+            self.select_shown(left.copied());
         }
         calls.extend(self.plan_calls());
         calls.extend(self.abouts_again());

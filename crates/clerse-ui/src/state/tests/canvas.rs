@@ -101,3 +101,31 @@ fn a_chat_that_finds_no_room_leaves_the_user_where_he_was() {
         assert_eq!(m.status, "The canvas is full");
     }
 }
+
+#[test]
+fn a_chat_of_another_workspace_that_finds_no_room_leaves_the_user_in_one_of_its_chats() {
+    let list = Call::NodeList { project_id: 2 };
+    let mut closed = node(30, None, Role::User);
+    closed.content.off_canvas = true;
+    let nodes = [
+        node(40, None, Role::User),
+        node(50, None, Role::User),
+        closed,
+    ];
+    for (left, lands_in) in [(None, 50), (Some(40), 40)] {
+        let mut m = two_chats();
+        m.open_project(2);
+        m.left_selection.extend(left.map(|chat| (2, chat)));
+        m.select_after_load = Some(30);
+        let calls = m.on_response(&list, Ok(json!(nodes)));
+        let open = Call::ChatCanvas {
+            node_id: 30,
+            off_canvas: false,
+        };
+        assert!(calls.contains(&open), "{calls:?}");
+        let full = RpcError::new(ErrorCode::CanvasFull, "the canvas is full");
+        m.on_response(&open, Err(full));
+        assert_eq!(m.live_selected(), Some(lands_in));
+        assert_eq!(m.status, "The canvas is full");
+    }
+}

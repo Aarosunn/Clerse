@@ -72,6 +72,15 @@ impl Model {
         }
     }
 
+    pub(super) fn select_shown(&mut self, wanted: Option<NodeId>) {
+        let shown: Vec<NodeId> = self.shown().iter().map(|&i| self.nodes[i].id).collect();
+        let wanted = wanted.filter(|id| shown.contains(id));
+        self.select(wanted.or(shown.iter().copied().max()));
+        if wanted.is_none() {
+            self.opened_on = start::OpenedOn::Newest;
+        }
+    }
+
     pub(super) fn select_named(&mut self, id: NodeId) {
         self.select(Some(id));
         self.named = Some(id);

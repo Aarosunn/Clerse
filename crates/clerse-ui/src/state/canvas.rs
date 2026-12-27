@@ -6,7 +6,7 @@ pub(crate) struct Canvas {
     chats: Option<CanvasChats>,
     asked: bool,
     told: Option<NodeId>,
-    opened: Option<(NodeId, NodeId)>,
+    opened: Option<(NodeId, Option<NodeId>)>,
     no_room: String,
 }
 
@@ -79,7 +79,7 @@ impl Model {
     }
 
     pub(super) fn opens(&mut self, chat: NodeId, from: Option<NodeId>) {
-        self.canvas.opened = from.map(|from| (chat, from));
+        self.canvas.opened = Some((chat, from));
     }
 
     pub(super) fn canvas_full(&mut self, call: &Call, why: &str) {
@@ -90,7 +90,14 @@ impl Model {
                 .selected
                 .is_some_and(|at| self.chat_of(at) == Some(chat))
         {
-            self.select(Some(from));
+            let stands = |id: &NodeId| self.index_of(*id).is_some() && !self.is_off_canvas(*id);
+            match from.filter(stands) {
+                Some(from) => self.select(Some(from)),
+                None => {
+                    let left = self.project.and_then(|p| self.left_selection.get(&p));
+                    self.select_shown(left.copied());
+                }
+            }
         }
         self.on_send_failed(call);
         self.canvas.no_room = sentence(why);
