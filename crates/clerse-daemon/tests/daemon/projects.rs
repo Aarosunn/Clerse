@@ -723,3 +723,45 @@ async fn a_project_from_before_gets_its_folder_with_another_choice() {
     let list = env.client().await.call("project.list", json!({})).await;
     assert_eq!(list, json!([want]));
 }
+
+#[tokio::test]
+async fn a_new_folder_never_becomes_the_folder_of_a_second_project() {
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let old = c.ask("project.create", json!({"name": "Notes"})).await;
+    let folder = env.clerse_home().join("Notes");
+    std::fs::remove_dir_all(&folder).unwrap();
+    let other_spelling = env.clerse_home().join("notes");
+    std::os::unix::fs::symlink(&other_spelling, &folder).unwrap();
+    let new = c.ask("project.create", json!({"name": "notes"})).await;
+    assert_eq!(old["home"], json!(folder));
+    assert_eq!(new["home"], json!(env.clerse_home().join("notes-2")));
+    assert!(!other_spelling.exists());
+}
+
+#[tokio::test]
+async fn nothing_is_written_into_an_added_folder_that_holds_the_clerse_folders() {
+    for inside in ["clerse", "a/b"] {
+        let env = Env::new("allow").await;
+        let mut c = env.client().await;
+        let all = env.proj().canonicalize().unwrap().join(inside);
+        std::fs::create_dir_all(&all).unwrap();
+        std::os::unix::fs::symlink(&all, env.clerse_home()).unwrap();
+        let before = names_in(&env.proj());
+        let p = c.ask("project.add", json!({"path": env.proj()})).await;
+        assert_eq!((&p["home"], &p["rules_go"]), (&Value::Null, &Value::Null));
+        assert_eq!(names_in(&env.proj()), before);
+        assert_eq!(names_in(&all), Vec::<String>::new());
+        let own = json!({"project_id": p["id"], "rules_go": "clerse"});
+        let p = c.ask("project.update", own).await;
+        assert_eq!(p["home"], json!(all.join("proj")), "the user's own choice");
+    }
+    let env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let whole = env.dir.path();
+    let p = c.ask("project.add", json!({"path": whole})).await;
+    assert_eq!(p["home"], Value::Null);
+    assert!(!env.clerse_home().exists());
+    let p = c.ask("project.add", json!({"path": env.proj()})).await;
+    assert_eq!(p["home"], json!(env.clerse_home().join("proj")));
+}
