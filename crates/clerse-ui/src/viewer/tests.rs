@@ -72,6 +72,7 @@ fn view(id: ViewId, state: ViewState, item: ViewItem) -> View {
         item,
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -719,6 +720,7 @@ fn note_saves_next_wait_and_applied_edits() {
             item: item_of_kind(ViewKind::Note, Some("old"), None),
             place: None,
             calls: vec![],
+            plan: vec![],
             created_at: 0,
             updated_at: 0,
         });

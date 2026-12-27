@@ -821,17 +821,19 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 10] = [
+const STORED_ELSEWHERE: [(&str, &str); 12] = [
     ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
     ("/view", "call"),
+    ("/view", "plan"),
     ("", "text"),
     ("", "input"),
     ("", "content"),
     ("", "files"),
     ("", "prompts"),
+    ("", "tasks"),
 ];
 
 #[cfg(test)]

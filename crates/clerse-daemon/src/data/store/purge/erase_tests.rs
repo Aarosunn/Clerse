@@ -922,7 +922,7 @@ impl Family {
     }
 
     fn linked_card_sends_the_old_plan(&self) -> bool {
-        self.shows_the_old_plan(self.s.line_tip(self.branch).unwrap().unwrap())
+        self.shows_the_old_plan(self.s.newest_reply_in_chat(self.branch).unwrap())
     }
 
     fn cut_loose(&self, chat: NodeId, branch: NodeId) {
@@ -1011,6 +1011,7 @@ fn a_linked_progress_card_sends_the_same_plan_after_an_erase() {
                 .unwrap();
             f.plan(reply, "newplan");
         }
+        f.turn(Some(f.branch_reply), json!({}));
         assert!(f.linked_card_sends_the_old_plan());
         f.wipe(f.head);
         assert!(
@@ -1024,10 +1025,10 @@ fn a_linked_progress_card_sends_the_same_plan_after_an_erase() {
 fn a_linked_progress_card_sends_the_same_plan_when_an_undo_follows_an_erase() {
     let f = chat_with_a_plan_and_a_loose_branch();
     f.progress_card_linked_to_another_chat();
+    let [_, goes_on] = f.turn(Some(f.branch_reply), json!({}));
+    f.plan(goes_on, "newplan");
     let [deleted, _] = f.turn(Some(f.branch_reply), json!({}));
     f.s.soft_delete_node(deleted).unwrap();
-    let [_, newer] = f.turn(Some(f.branch_reply), json!({}));
-    f.plan(newer, "newplan");
     assert!(!f.linked_card_sends_the_old_plan());
     f.wipe(f.head);
     f.s.restore_node(deleted).unwrap();
@@ -1041,7 +1042,7 @@ fn a_linked_progress_card_sends_the_same_plan_when_an_undo_follows_an_erase() {
     assert!(!f.linked_card_sends_the_old_plan());
     f.wipe(f.head);
     f.s.stand(first).unwrap();
-    assert!(f.linked_card_sends_the_old_plan(), "a retry undone");
+    assert!(!f.linked_card_sends_the_old_plan(), "a retry undone");
 }
 
 #[test]

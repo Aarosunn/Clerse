@@ -81,6 +81,7 @@ fn with_view(m: &mut Model, tools: &[(NodeId, usize)]) {
                 item,
                 place: None,
                 calls: vec![],
+                plan: vec![],
                 created_at: 0,
                 updated_at: 0,
             },

@@ -1,3 +1,4 @@
+use super::views::keep_newest_for_cards_under;
 use super::{
     DbResult, LiveText, Snapshot, Store, Unsaved, attempts, enum_from_row, enum_str, mark_head_on,
     now_ms, overlaid, to_json, why_unsaved,
@@ -254,12 +255,17 @@ impl Store {
     }
 
     pub(crate) fn soft_delete_node(&self, id: NodeId) -> DbResult<bool> {
-        Ok(self.db().execute(
+        let mut db = self.db();
+        let tx = db.transaction()?;
+        keep_newest_for_cards_under(&tx, id)?;
+        let deleted = tx.execute(
             "UPDATE nodes SET deleted_at = ?2, deleted_seq = (SELECT MAX(id) FROM nodes)
              WHERE COALESCE(resend_of, id) = (SELECT COALESCE(resend_of, id) FROM nodes WHERE id = ?1)
                AND deleted_at IS NULL",
             params![id, now_ms()],
-        )? > 0)
+        )?;
+        tx.commit()?;
+        Ok(deleted > 0)
     }
 
     pub(crate) fn restore_node(&self, id: NodeId) -> DbResult<bool> {
