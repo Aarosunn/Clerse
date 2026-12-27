@@ -1,6 +1,5 @@
 use super::*;
-
-const WHITE: u32 = 0xFFFFFF;
+use crate::tokens::{BRICK, TEXT};
 
 fn drawn(source: &str, color: u32, em: f32) -> RenderImage {
     let list = lay_out(source, color).unwrap_or_else(|| panic!("not read: {source}"));
@@ -29,7 +28,7 @@ fn what_models_write_is_read() {
         "$$\\boxed{\\sum_{i=1}^{n} \\hat{y}_i \\cdot \\mathbf{w}^\\top} \\qquad \\alpha \\leq \\beta$$",
         "$$a\\ b % why\n\\text{größe} → ∞$$",
     ] {
-        let picture = drawn(source, WHITE, 20.);
+        let picture = drawn(source, TEXT, 20.);
         assert!(!colors(&picture).is_empty(), "nothing in it: {source}");
     }
 }
@@ -44,25 +43,25 @@ fn what_cannot_be_read_or_has_no_letter_is_not_laid_out() {
         "$$\\text{\u{4f60}\u{597d}}$$",
         "$$\\def\\a{\\a\\a}\\a$$",
     ] {
-        assert!(lay_out(source, WHITE).is_none(), "{source}");
+        assert!(lay_out(source, TEXT).is_none(), "{source}");
     }
     let nested = |n| format!("$${}x{}$$", "\\sqrt{".repeat(n), "}".repeat(n));
-    assert!(lay_out(&nested(20), WHITE).is_some());
-    assert!(lay_out(&nested(500), WHITE).is_none());
+    assert!(lay_out(&nested(20), TEXT).is_some());
+    assert!(lay_out(&nested(500), TEXT).is_none());
     let long = |n| format!("$$x{}$$", " ".repeat(n - 5));
-    assert!(lay_out(&long(LONGEST_SOURCE), WHITE).is_some());
-    assert!(lay_out(&long(LONGEST_SOURCE + 1), WHITE).is_none());
+    assert!(lay_out(&long(LONGEST_SOURCE), TEXT).is_some());
+    assert!(lay_out(&long(LONGEST_SOURCE + 1), TEXT).is_none());
 }
 
 #[test]
 fn a_formula_too_large_to_be_drawn_sharply_is_not_laid_out() {
     let wide = |n| format!("$${}$$", "a+".repeat(n));
     let tall = |n| format!("$$\\begin{{matrix}}{}\\end{{matrix}}$$", "a\\\\".repeat(n));
-    assert!(lay_out(&wide(250), WHITE).is_some() && lay_out(&tall(300), WHITE).is_some());
-    assert!(lay_out(&wide(400), WHITE).is_none());
-    assert!(lay_out(&tall(600), WHITE).is_none());
+    assert!(lay_out(&wide(250), TEXT).is_some() && lay_out(&tall(300), TEXT).is_some());
+    assert!(lay_out(&wide(400), TEXT).is_none());
+    assert!(lay_out(&tall(600), TEXT).is_none());
     for source in ["$$\\rule{99999999em}{1em}$$", "$$\\rule{1em}{99999999em}$$"] {
-        assert!(lay_out(source, WHITE).is_none(), "{source}");
+        assert!(lay_out(source, TEXT).is_none(), "{source}");
     }
 }
 
@@ -76,7 +75,7 @@ fn a_graphics_card_takes_the_picture_of_any_formula() {
         ),
         "$$\\rule{70em}{70em}$$".to_owned(),
     ] {
-        let list = lay_out(&source, WHITE).expect("it fits");
+        let list = lay_out(&source, TEXT).expect("it fits");
         let em = largest_em(&list);
         assert!(em >= SMALLEST_READABLE_EM, "{em}");
         let sides = picture(&list, em).unwrap().size(0);
@@ -93,7 +92,7 @@ fn a_graphics_card_takes_the_picture_of_any_formula() {
 #[test]
 fn a_picture_is_as_large_as_its_place() {
     for em in [7.3, 20., 61.7] {
-        let sides = drawn("$$\\rule{3em}{2em}$$", WHITE, em).size(0);
+        let sides = drawn("$$\\rule{3em}{2em}$$", TEXT, em).size(0);
         let sides = (i32::from(sides.width), i32::from(sides.height));
         assert_eq!(
             sides,
@@ -104,17 +103,18 @@ fn a_picture_is_as_large_as_its_place() {
 
 #[test]
 fn a_formula_has_the_color_of_the_text_and_the_ones_it_names() {
-    let red = [0xFF, 0, 0];
+    let red = [255, 0, 0];
+    let parts = |color: u32| [16, 8, 0].map(|shift| (color >> shift) as u8);
     assert_eq!(
-        colors(&drawn("$$\\rule{1em}{1em}$$", 0xDED8CF, 20.)),
-        [[0xDE, 0xD8, 0xCF]]
+        colors(&drawn("$$\\rule{1em}{1em}$$", TEXT, 20.)),
+        [parts(TEXT)]
     );
     let two = drawn(
         "$$\\rule{1em}{1em}\\textcolor{red}{\\rule{1em}{1em}}$$",
-        0x00FF00,
+        BRICK,
         20.,
     );
-    assert_eq!(colors(&two), [[0, 0xFF, 0], red]);
+    assert_eq!(colors(&two), [parts(BRICK), red]);
 }
 
 #[test]
