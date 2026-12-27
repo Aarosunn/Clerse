@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+clerse-math.workspace = true
 clerse-protocol.workspace = true
 directories.workspace = true
 serde.workspace = true

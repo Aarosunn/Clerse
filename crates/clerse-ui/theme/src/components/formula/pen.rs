@@ -92,20 +92,8 @@ impl Ruler for Pen<'_> {
     fn text(&self, text: &str) -> Vec<f32> {
         let font = self.look.font.clone();
         let line = self.text_line(text, font, self.look.size, Hsla::default());
-        let mut ahead: Vec<(usize, Pixels)> = vec![];
-        for glyph in line.runs.iter().flat_map(|run| &run.glyphs) {
-            if ahead.last().is_none_or(|(index, _)| *index < glyph.index) {
-                ahead.push((glyph.index, glyph.position.x));
-            }
-        }
-        let mut ahead = ahead.into_iter().peekable();
-        let starts = text.char_indices().map(|(at, _)| at);
-        let ends = starts.chain([text.len()]);
-        ends.map(|at| {
-            while ahead.next_if(|(index, _)| *index < at).is_some() {}
-            f32::from(ahead.peek().map_or(line.width, |(_, x)| *x))
-        })
-        .collect()
+        let glyphs = line.runs.iter().flat_map(|run| &run.glyphs);
+        places(text, glyphs.map(|g| (g.index, g.position.x)), line.width)
     }
 
     fn breaks(&self, before: char, next: char) -> bool {
@@ -118,5 +106,53 @@ impl Ruler for Pen<'_> {
 
     fn other(&self, letter: char, size: f32) -> f32 {
         self.width(&letter.to_string(), self.look.font.clone(), size)
+    }
+}
+
+fn places(
+    text: &str,
+    glyphs: impl Iterator<Item = (usize, Pixels)> + Clone,
+    width: Pixels,
+) -> Vec<f32> {
+    let mut ahead: Vec<(usize, Pixels)> = vec![];
+    for (index, x) in glyphs {
+        if ahead.last().is_none_or(|(last, _)| *last < index) {
+            ahead.push((index, x));
+        }
+    }
+    let mut ahead = ahead.into_iter().peekable();
+    let starts = text.char_indices().map(|(at, _)| at);
+    let ends = starts.chain([text.len()]);
+    ends.map(|at| {
+        while ahead.next_if(|(index, _)| *index < at).is_some() {}
+        f32::from(ahead.peek().map_or(width, |(_, x)| *x))
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn the_places_of_a_long_line_are_read_in_one_pass_over_its_glyphs() {
+        for letters in [10, 20_000] {
+            let read = Cell::new(0);
+            let glyphs = (0..letters).map(|n| {
+                read.set(read.get() + 1);
+                (n * 'é'.len_utf8(), px(n as f32))
+            });
+            let places = places(&"é".repeat(letters), glyphs, px(letters as f32));
+            assert_eq!(read.get(), letters);
+            assert_eq!(places, Vec::from_iter((0..=letters).map(|n| n as f32)));
+        }
+    }
+
+    #[test]
+    fn a_letter_without_a_glyph_of_its_own_is_where_the_next_one_begins() {
+        let glyphs = [(0, px(0.)), (3, px(20.))].into_iter();
+        assert_eq!(places("ffix", glyphs, px(30.)), [0., 20., 20., 20., 30.]);
     }
 }

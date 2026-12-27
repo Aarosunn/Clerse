@@ -760,6 +760,7 @@ name = "clerse-daemon"
 version = "0.2.1"
 dependencies = [
  "base64",
+ "clerse-math",
  "clerse-protocol",
  "directories",
  "ignore",

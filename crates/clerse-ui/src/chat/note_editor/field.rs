@@ -54,7 +54,7 @@ impl Field {
         roomy: Option<f32>,
         scroll: &gpui::ScrollHandle,
     ) -> gpui::Stateful<gpui::Div> {
-        let drawn = match ui::FormulaText::of(&words).filter(|_| self.math) {
+        let drawn = match ui::FormulaText::of("still-words", &words).filter(|_| self.math) {
             Some(formulas) => formulas.into_any_element(),
             None => words.into_any_element(),
         };
