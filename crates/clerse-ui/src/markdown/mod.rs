@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::ops::Range;
 
-pub use clerse_theme::components::{Align, Block, Blocks, Inline, ListItem, Place, Table};
+pub use clerse_theme::components::{
+    Align, Block, Blocks, Inline, ListItem, PartsBefore, Place, Table,
+};
 pub use places::{Places, texts};
 
 mod containers;
@@ -28,7 +30,18 @@ pub fn parse(text: &str, streaming: bool) -> Vec<Block> {
 }
 
 pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
-    let mut b = Builder::default();
+    whole_with_checkboxes(text, Builder::default())
+}
+
+pub fn parse_file(text: &str) -> (Vec<Block>, Vec<usize>) {
+    let b = Builder {
+        soft_breaks_are_spaces: true,
+        ..Builder::default()
+    };
+    whole_with_checkboxes(text, b)
+}
+
+fn whole_with_checkboxes(text: &str, mut b: Builder) -> (Vec<Block>, Vec<usize>) {
     let mut bytes_of_checkboxes = vec![];
     for (ev, range) in Parser::new_ext(text, options()).into_offset_iter() {
         if matches!(ev, Event::TaskListMarker(_)) && b.mark_to_write(&ev).is_none() {
@@ -40,15 +53,52 @@ pub fn parse_with_checkboxes(text: &str) -> (Vec<Block>, Vec<usize>) {
     (b.finish_whole(text), bytes_of_checkboxes)
 }
 
-pub fn parse_file(text: &str) -> Vec<Block> {
-    let mut b = Builder {
-        soft_breaks_are_spaces: true,
-        ..Builder::default()
-    };
-    for ev in Parser::new_ext(text, options()) {
-        b.event(ev);
+pub type Parse = fn(&str) -> (Vec<Block>, Vec<usize>);
+
+#[derive(Debug, Default)]
+pub struct Parsed {
+    pub source: String,
+    pub blocks: Blocks,
+    pub bytes_of_checkboxes: Vec<usize>,
+    pub before_each: Vec<PartsBefore>,
+}
+
+impl Parsed {
+    pub fn of(source: String, parse: Parse) -> Parsed {
+        let (blocks, bytes_of_checkboxes) = parse(&source);
+        Parsed {
+            source,
+            before_each: parts_before_each(&blocks),
+            blocks: blocks.into(),
+            bytes_of_checkboxes,
+        }
     }
-    b.finish_whole(text)
+}
+
+fn parts_before_each(blocks: &[Block]) -> Vec<PartsBefore> {
+    fn checkboxes(b: &Block) -> usize {
+        match b {
+            Block::List { items, .. } => (items.iter())
+                .map(|i| {
+                    usize::from(i.task.is_some()) + i.blocks.iter().map(checkboxes).sum::<usize>()
+                })
+                .sum(),
+            Block::Quote(inner) => inner.iter().map(checkboxes).sum(),
+            _ => 0,
+        }
+    }
+    let mut before = PartsBefore::default();
+    let all = blocks.iter().map(|b| PartsBefore {
+        texts: texts(std::slice::from_ref(b)).len(),
+        checkboxes: checkboxes(b),
+    });
+    all.map(|own| {
+        let here = before;
+        before.texts += own.texts;
+        before.checkboxes += own.checkboxes;
+        here
+    })
+    .collect()
 }
 
 pub fn written(text: &str) -> Vec<Block> {

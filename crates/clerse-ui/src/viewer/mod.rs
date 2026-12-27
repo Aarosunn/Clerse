@@ -8,6 +8,7 @@ use clerse_protocol::{
 
 mod bodies;
 pub mod highlight;
+pub(crate) mod lines;
 mod note;
 pub mod on_disk;
 pub mod panel;

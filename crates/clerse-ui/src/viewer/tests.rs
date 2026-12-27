@@ -720,6 +720,17 @@ fn note_saves_wait_for_a_quiet_moment_after_the_last_edit() {
 }
 
 #[test]
+fn a_save_that_is_tried_later_waits_and_gives_way_to_a_newer_edit() {
+    let mut s = NoteSaves::default();
+    s.try_later(5, "a".into(), 6000);
+    assert_eq!(s.next_wait_ms(1000), Some(5000));
+    assert_eq!(s.take_due(5999), vec![]);
+    s.edit(5, "ab".into(), 5999);
+    s.try_later(5, "a".into(), 11_000);
+    assert_eq!(s.take_due(6499), vec![(5, "ab".into())]);
+}
+
+#[test]
 fn note_saves_next_wait_and_applied_edits() {
     let mut s = NoteSaves::default();
     s.edit(5, "first".into(), 1000);

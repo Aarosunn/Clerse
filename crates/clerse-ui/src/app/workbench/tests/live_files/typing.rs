@@ -1,6 +1,7 @@
 use super::super::unsent::{Heard, finds, left};
 use super::*;
 use crate::state::unsent::What;
+use clerse_protocol::ViewId;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use std::os::unix::fs::PermissionsExt;
@@ -384,6 +385,98 @@ fn what_was_typed_just_before_the_app_closed_is_saved_by_the_next(cx: &mut TestA
     }
     assert_eq!(on_disk(&path), both);
     assert_eq!(rows_without_blanks(cx), ["zerooneQZuickword"]);
+}
+
+fn write_in_card(t: &mut Workbench, card: ViewId, text: &str, cx: &mut Context<Workbench>) {
+    let window = t.windows[&view_win(card)].clone();
+    window.update(cx, |w, cx| w.fill_note(text.into(), cx));
+    t.note_edited(view_win(card), cx);
+}
+
+fn shown_in(wb: &Entity<Workbench>, cx: &mut VisualTestContext, card: ViewId) -> String {
+    let window = wb.read_with(cx, |t, _| t.windows[&view_win(card)].clone());
+    let text = window.read_with(cx, ThreadWindow::note_text);
+    text.unwrap()
+}
+
+#[gpui::test]
+fn text_typed_while_the_file_is_being_saved_is_saved_after_it(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("one\ntwo\nthree");
+    let (wb, cx) = open_typable(&path, cx);
+    wb.update(cx, |t, cx| {
+        write_in_card(t, 1, "ONE\ntwo\nthree", cx);
+        t.flush_note_saves(cx);
+        write_in_card(t, 1, "ONE!\ntwo\nthree", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(on_disk(&path), "ONE\ntwo\nthree");
+    assert_eq!(shown_in(&wb, cx, 1), "ONE!\ntwo\nthree");
+    replaced(&path, "ONE\ntwo\nTHREE");
+    pass(&wb, cx, HALF_A_SECOND);
+    assert_eq!(on_disk(&path), "ONE!\ntwo\nTHREE");
+    assert_eq!(shown_in(&wb, cx, 1), on_disk(&path));
+}
+
+#[gpui::test]
+fn two_cards_of_one_file_save_one_after_the_other(cx: &mut TestAppContext) {
+    let (_dir, path) = file_with("one\ntwo\nthree");
+    let (wb, cx) = open_typable(&path, cx);
+    let (item, pan) = wb.read_with(cx, |t, _| {
+        let card = &t.live_ref().unwrap().model.views[0];
+        (card.item.clone(), t.camera.pan)
+    });
+    view_answer(&wb, cx, a_view(2, item));
+    super::super::windows::stand_free(&wb, cx, view_win(2), 4500., 124.);
+    wb.update(cx, |t, _| {
+        t.glide = None;
+        t.camera.pan = pan;
+    });
+    draw(cx);
+    pass(&wb, cx, SECOND);
+    assert_eq!(shown_in(&wb, cx, 2), on_disk(&path));
+    wb.update(cx, |t, cx| {
+        write_in_card(t, 1, "ONE\ntwo\nthree", cx);
+        write_in_card(t, 2, "one\ntwo\nTHREE", cx);
+        t.flush_note_saves(cx);
+    });
+    pass(&wb, cx, SECOND);
+    pass(&wb, cx, SECOND);
+    assert_eq!(on_disk(&path), "ONE\ntwo\nTHREE");
+    assert_eq!(shown_in(&wb, cx, 1), on_disk(&path));
+    assert_eq!(shown_in(&wb, cx, 2), on_disk(&path));
+}
+
+#[gpui::test]
+fn a_file_is_written_only_when_something_is_typed(cx: &mut TestAppContext) {
+    use std::os::unix::fs::MetadataExt;
+    let (_dir, path) = file_with("one\r\n**Quick** word");
+    let written = |path: &Path| {
+        let meta = std::fs::metadata(path).unwrap();
+        (meta.ino(), meta.mtime_nsec(), on_disk(path))
+    };
+    let was = written(&path);
+    let (wb, cx) = open_typable(&path, cx);
+    edit_at(cx, 'Q');
+    cx.simulate_keystrokes("right");
+    pass(&wb, cx, SECOND);
+    cx.simulate_keystrokes("escape");
+    pass(&wb, cx, SECOND * 6);
+    assert_eq!(rows_without_blanks(cx), ["oneQuickword"]);
+    assert_eq!(written(&path), was);
+}
+
+#[gpui::test]
+fn a_file_that_is_not_markdown_is_only_read(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, OLD).unwrap();
+    let (wb, cx) = open_typable(&path, cx);
+    assert!(cx.debug_bounds(TURN).is_none());
+    let middle = cx.debug_bounds(CARD).unwrap().center();
+    double_click(cx, middle);
+    cx.simulate_input("Z");
+    pass(&wb, cx, SECOND);
+    assert_eq!(on_disk(&path), OLD);
 }
 
 #[derive(Debug, Clone)]
