@@ -303,7 +303,13 @@ impl ThreadWindow {
                 note.update(cx, |t, cx| t.tick_note(nth, cx));
             }
         });
-        let page = ui::note_page(&r.blocks, &r.texts, r.edition, on_tick);
+        let page = ui::note_page(
+            &r.blocks,
+            &ui::NewParts::default(),
+            &r.texts,
+            r.edition,
+            on_tick,
+        );
         let page = page.on_mouse_down(MouseButton::Left, move |e, window, cx| {
             if e.click_count == 2
                 && !texts.is_link(e.position)
