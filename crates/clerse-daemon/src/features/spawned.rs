@@ -1039,6 +1039,75 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_row_of_codex_is_worded_by_what_the_tool_does() {
+        let row = |name: &str, kind, input: Value| {
+            let tool = ToolCall {
+                name: name.into(),
+                kind,
+                input,
+                ..Default::default()
+            };
+            let reply = Node {
+                id: 2,
+                project_id: 1,
+                parent_id: Some(1),
+                role: Role::Assistant,
+                status: NodeStatus::Streaming,
+                content: NodeContent {
+                    tools: vec![tool],
+                    ..Default::default()
+                },
+                account_id: 1,
+                claude_session_id: None,
+                created_at: 0,
+            };
+            let agent = Agent::started(1, 1, "a", 1);
+            record(&agent, &[], &reply, 0, Path::new("/p")).recent_tools
+        };
+        let lines = "\n  cargo test\necho done";
+        for (name, kind, input, want) in [
+            (
+                "shell",
+                ToolKind::Command,
+                json!({"command": "cargo test\necho done", "raw": "bash -lc x", "cwd": "/p"}),
+                "shell cargo test",
+            ),
+            (
+                "shell",
+                ToolKind::Command,
+                json!({"command": lines}),
+                "shell cargo test",
+            ),
+            (
+                "shell",
+                ToolKind::Read,
+                json!({"command": "cat src/a.rs", "cwd": "/p", "file_path": "/p/src/a.rs"}),
+                "shell src/a.rs",
+            ),
+            (
+                "shell",
+                ToolKind::Search,
+                json!({"command": "rg pending", "cwd": "/p", "pattern": "pending"}),
+                "shell \"pending\"",
+            ),
+            (
+                "edit",
+                ToolKind::Edit,
+                json!({"file_path": "/p/b.rs", "files": ["/p/b.rs"]}),
+                "edit b.rs",
+            ),
+            (
+                "web_search",
+                ToolKind::Web,
+                json!({"query": "", "url": "https://a.b/c"}),
+                "web_search https://a.b/c",
+            ),
+        ] {
+            assert_eq!(row(name, kind, input), [want]);
+        }
+    }
+
+    #[test]
     fn a_long_answer_is_cut_and_says_so() {
         assert_eq!(cut("short"), "short");
         let long = "ü".repeat(MAX_ANSWER);
