@@ -1,4 +1,6 @@
 use super::super::{Align, Block, Cut, Inline, ListItem, Table, parse, parse_on};
+use super::*;
+use proptest::prelude::*;
 
 fn words(text: &str) -> Block {
     Block::Paragraph(vec![Inline::plain(text)])
@@ -170,4 +172,156 @@ fn a_formula_below_the_deepest_level_has_the_marks_above_it() {
         inner = blocks.clone();
     }
     assert_eq!(inner, [words("> "), formula("$$a$$")]);
+}
+
+fn parsed_bytes(text: &str) -> usize {
+    let mut reader = Reader::new(text, false);
+    let mut parsed = 0;
+    while reader.done < text.len() {
+        let from = reader.block;
+        reader.read_on();
+        parsed += reader.done - from + PART;
+    }
+    parsed
+}
+
+#[test]
+fn the_work_grows_with_the_text_and_not_with_its_square() {
+    for piece in [
+        "Some words about it.\n\n$$\na = b\n$$\n\nMore of it.\n\n",
+        "Some words about it.\n$$\na < b\n$$\nwhere $|a|$ is\n\n",
+        "- Some words about it.\n\n  $$\n  a = b\n  $$\n\n",
+        "- Some words about it:\n  \\[\n  a = b\n  \\]\n  and so on\n",
+        "> $$a$$\n>\n",
+        "$$a$$\n",
+        "- $$a$$\n",
+        "$$ a\n",
+        "- \\[ a\n",
+    ] {
+        let work = parsed_bytes(&piece.repeat(2_000)) / 2_000;
+        assert!(work <= 4 * piece.len() + PART, "{piece}: {work}");
+    }
+}
+
+#[test]
+fn a_sign_that_nothing_closes_is_looked_for_once() {
+    let text = "\\[ a\n".repeat(40);
+    let mut unclosed = 0;
+    assert!(read(&text, 0, 0, false, &mut unclosed).is_none());
+    assert_eq!(unclosed, text.len());
+    let closed = format!("{text}\n\\[b\\]");
+    let from = text.len() + 1;
+    assert!(read(&closed, from, 0, false, &mut unclosed).is_some());
+}
+
+/// The formulas found the plain way: the whole text is read again for each one.
+fn one_by_one(text: &str, streaming: bool) -> (String, Vec<Found>) {
+    let mut masked = text.to_owned();
+    let mut found = vec![];
+    let mut done = 0;
+    while let Some(next) = first_from(text, &masked, done, streaming) {
+        let marks = (next.to - next.from).saturating_sub(2).max(1);
+        let mask = format!("# {}", MASK.to_string().repeat(marks));
+        let mut with = masked.clone();
+        with.replace_range(next.from..next.to, &mask);
+        if ends_in_heading(&with[..next.from + mask.len()]) {
+            masked = with;
+            found.push(next.formula);
+        }
+        done = next.to;
+    }
+    (masked, found)
+}
+
+fn first_from(text: &str, masked: &str, done: usize, streaming: bool) -> Option<Next> {
+    let (mut quotes, mut starts_line) = (0, false);
+    for (ev, range) in Parser::new_ext(masked, options()).into_offset_iter() {
+        let from = range.start - usize::from(masked[..range.start].ends_with('\\'));
+        if starts_line && from >= done && matches!(ev, Event::Text(_)) {
+            let read = read(text, from, quotes, streaming, &mut 0);
+            if let Some((to, formula)) = read {
+                return Some(Next { from, to, formula });
+            }
+        }
+        starts_line = starts_line_behind(&ev, &masked[range.start..]);
+        match ev {
+            Event::Start(Tag::BlockQuote(_)) => quotes += 1,
+            Event::End(TagEnd::BlockQuote(_)) => quotes -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+const PIECES: &[&str] = &[
+    "\n",
+    "\n",
+    "\n",
+    "\n\n",
+    "\n\n",
+    "  ",
+    "    ",
+    " ",
+    "$$",
+    "$$",
+    "$$x$$",
+    "$$x$$\n",
+    "$$\na\n$$",
+    "\\[",
+    "\\]",
+    "\\[a\\]\n",
+    "\n  $$b$$\n",
+    "$$`$$\n",
+    "$$a<b$$\n",
+    "`",
+    "```",
+    "\n```\n",
+    "> ",
+    "> ",
+    "- ",
+    "- ",
+    "1. ",
+    "2. ",
+    "- [ ] ",
+    "# ",
+    "---\n",
+    "===\n",
+    "|",
+    "|a|b|\n|---|---|\n",
+    "<div>\n",
+    "<a ",
+    "<!--",
+    "-->",
+    "[a]: b\n",
+    "[",
+    "](u)",
+    "*",
+    "**",
+    "\\",
+    "word",
+    "wo rd\n",
+    "\t",
+    "\r\n",
+    "é",
+];
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+    #[test]
+    fn formulas_read_in_parts_are_the_ones_read_one_by_one(
+        pieces in prop::collection::vec(prop::sample::select(PIECES), 1..50),
+        streaming: bool,
+        part in 0usize..40,
+    ) {
+        let text = pieces.concat();
+        let mut reader = Reader::new(&text, streaming);
+        reader.part = part;
+        while reader.done < text.len() {
+            reader.read_on();
+        }
+        let (masked, found) = one_by_one(&text, streaming);
+        prop_assert_eq!(&reader.masked, &masked, "{:?}", text);
+        prop_assert_eq!(Vec::from(reader.found), found, "{:?}", text);
+    }
 }
