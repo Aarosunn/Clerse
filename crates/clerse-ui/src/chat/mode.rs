@@ -117,6 +117,11 @@ fn words(
             PillTone::Quiet,
             "safe actions are approved, risky ones ask",
         ),
+        (PermissionMode::Bypass, Driver::Claude) => (
+            "bypass",
+            PillTone::ApprovalsOff,
+            "no permission prompts, except for ask rules in Claude's settings",
+        ),
         (PermissionMode::Bypass, _) => (
             "bypass",
             PillTone::ApprovalsOff,
