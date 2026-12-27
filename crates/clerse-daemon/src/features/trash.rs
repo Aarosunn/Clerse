@@ -1,3 +1,139 @@
+use super::transcripts::{NoTranscript, checked_transcript};
+use jiff::Zoned;
+use std::collections::HashSet;
+use std::fs::{DirBuilder, File};
+use std::io::{ErrorKind, Write as _};
+use std::os::unix::{ffi::OsStrExt, fs::DirBuilderExt};
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+pub enum Trash {
+    /// <https://specifications.freedesktop.org/trash-spec/latest/>
+    Freedesktop(PathBuf),
+    MacOs(PathBuf),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Trashed {
+    Moved,
+    WasGone,
+    Stays(String),
+}
+
+pub fn trash_session_file(
+    trash: Option<&Trash>,
+    transcripts_dir: &Path,
+    cwd_key: &str,
+    session_id: &str,
+    needed: &HashSet<String>,
+    now: &Zoned,
+) -> Trashed {
+    let file = match checked_transcript(transcripts_dir, cwd_key, session_id, needed) {
+        Ok(file) => file,
+        Err(NoTranscript::Gone | NoTranscript::ParentMissing) => return Trashed::WasGone,
+        Err(NoTranscript::Needed) => {
+            return Trashed::Stays("a chat or a branch still needs it".into());
+        }
+        Err(NoTranscript::Refused { why, .. }) => return Trashed::Stays(why),
+    };
+    match trash {
+        Some(trash) => trash.take(&file, session_id, now),
+        None => Trashed::Stays("this system has no trash".into()),
+    }
+}
+
+impl Trash {
+    pub fn of_this_system() -> Option<Self> {
+        let dirs = directories::BaseDirs::new()?;
+        Some(if cfg!(target_os = "macos") {
+            Self::MacOs(dirs.home_dir().join(".Trash"))
+        } else {
+            Self::Freedesktop(dirs.data_dir().join("Trash"))
+        })
+    }
+
+    fn take(&self, file: &Path, session_id: &str, now: &Zoned) -> Trashed {
+        match self.move_in(file, session_id, now) {
+            Ok(()) => Trashed::Moved,
+            Err(_) if is_gone(file) => Trashed::WasGone,
+            Err(e) => {
+                let (Self::Freedesktop(trash) | Self::MacOs(trash)) = self;
+                let (file, trash) = (file.display(), trash.display());
+                Trashed::Stays(format!("could not move {file} to the trash {trash}: {e}"))
+            }
+        }
+    }
+
+    fn move_in(&self, file: &Path, session_id: &str, now: &Zoned) -> io::Result<()> {
+        if let Self::Freedesktop(trash) = self {
+            for folder in ["files", "info"] {
+                let mut only_the_users = DirBuilder::new();
+                only_the_users.recursive(true).mode(0o700);
+                only_the_users.create(trash.join(folder))?;
+            }
+        }
+        let mut name = format!("{session_id}.jsonl");
+        let mut others = 1;
+        loop {
+            match self.move_in_as(&name, file, now) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    others += 1;
+                    name = format!("{session_id}.{others}.jsonl");
+                }
+                done => return done,
+            }
+        }
+    }
+
+    fn move_in_as(&self, name: &str, file: &Path, now: &Zoned) -> io::Result<()> {
+        match self {
+            Self::Freedesktop(trash) => {
+                let info = trash.join("info").join(format!("{name}.trashinfo"));
+                let place = trash.join("files").join(name);
+                with_new_file(&info, &trash_info(file, now), || {
+                    rename_without_replacing(file, &place)
+                })
+            }
+            Self::MacOs(trash) => rename_without_replacing(file, &trash.join(name)),
+        }
+    }
+}
+
+fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    with_new_file(to, "", || fs::rename(from, to))
+}
+
+fn with_new_file(path: &Path, text: &str, then: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let mut new = File::create_new(path)?;
+    let done = new.write_all(text.as_bytes()).and_then(|()| then());
+    if done.is_err()
+        && let Err(e) = fs::remove_file(path)
+    {
+        eprintln!("clerse-daemon: could not remove {}: {e}", path.display());
+    }
+    done
+}
+
+fn is_gone(file: &Path) -> bool {
+    fs::symlink_metadata(file).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+}
+
+fn trash_info(old_place: &Path, now: &Zoned) -> String {
+    let path = percent_encoded(old_place);
+    let date = now.strftime("%Y-%m-%dT%H:%M:%S");
+    format!("[Trash Info]\nPath={path}\nDeletionDate={date}\n")
+}
+
+fn percent_encoded(path: &Path) -> String {
+    let encoded = |&byte: &u8| match byte {
+        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+            char::from(byte).to_string()
+        }
+        _ => format!("%{byte:02X}"),
+    };
+    path.as_os_str().as_bytes().iter().map(encoded).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
