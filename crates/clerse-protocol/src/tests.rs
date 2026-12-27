@@ -122,6 +122,21 @@ fn server_messages_are_told_apart() {
 }
 
 #[test]
+fn an_event_names_the_agent_it_is_from_beside_its_own_fields() {
+    let fill = json!({"event": "context_fill", "node_id": 4, "tokens": 9});
+    let of_agent = json!({"event": "context_fill", "node_id": 4, "tokens": 9, "from_agent": 7});
+    let asks = json!({"event": "control_request", "request_id": "r", "project_id": 1, "node_id": 4,
+        "agent_id": 7, "tool_name": "Bash", "input": {}, "deadline_ms": 5});
+    for sent in [fill, of_agent, asks] {
+        let msg: ServerMsg = serde_json::from_value(sent.clone()).unwrap();
+        let back = serde_json::to_value(&msg).unwrap();
+        for key in ["event", "from_agent", "agent_id", "node_id", "tokens"] {
+            assert_eq!(back.get(key), sent.get(key), "{key} of {sent}");
+        }
+    }
+}
+
+#[test]
 fn error_codes_are_typed_and_an_unknown_one_reads() {
     let e: RpcError =
         serde_json::from_value(json!({"code": "not_found", "message": "no node 3"})).unwrap();

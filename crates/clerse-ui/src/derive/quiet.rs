@@ -61,7 +61,7 @@ mod tests {
     use super::*;
     use crate::app::client::Incoming;
     use crate::state::tests::{node, project};
-    use clerse_protocol::{AgentStatus, Call, Event};
+    use clerse_protocol::{AgentStatus, Call, Event, EventMsg};
     use serde_json::json;
 
     const MIN: i64 = 60_000;
@@ -83,9 +83,21 @@ mod tests {
         line(m, n, &Clock::at(now_ms))
     }
 
-    fn comes(m: &mut Model, now_ms: i64, ev: Event) {
-        m.hear(&ev, now_ms);
-        m.apply(ev);
+    fn comes(m: &mut Model, now_ms: i64, msg: impl Into<EventMsg>) {
+        let msg = msg.into();
+        m.hear(&msg, now_ms);
+        m.apply(msg.event);
+    }
+
+    fn agent_says(agent: i64, own: i64) -> EventMsg {
+        EventMsg {
+            from_agent: Some(agent),
+            event: Event::AssistantDelta {
+                node_id: own,
+                text: "a".into(),
+                offset: None,
+            },
+        }
     }
 
     fn tool(id: &str, name: &str, input: Value) -> Event {
@@ -160,18 +172,10 @@ mod tests {
             tool_call_id: "t".into(),
             ..crate::chat::agents::tests::agent("a", AgentStatus::Running, 0)
         };
+        let works = agent.id;
         comes(&mut m, 6 * MIN, Event::AgentUpdated { agent });
         assert_eq!(at(&m, 7 * MIN), None);
-        let text = "a".to_string();
-        comes(
-            &mut m,
-            9 * MIN,
-            Event::AssistantDelta {
-                node_id: 90,
-                text,
-                offset: None,
-            },
-        );
+        comes(&mut m, 9 * MIN, agent_says(works, 90));
         assert_eq!(at(&m, 13 * MIN), None);
         comes(
             &mut m,
@@ -240,35 +244,30 @@ mod tests {
 
     #[test]
     fn an_agents_own_words_are_heard_by_its_chat_only() {
-        let mut m = Model::new("/w");
-        m.on_connected();
-        m.on_response(&Call::ProjectList {}, Ok(json!([project(1, "a")])));
-        let streaming = |id, parent| {
-            let mut n = node(id, Some(parent), Role::Assistant);
-            n.status = NodeStatus::Streaming;
-            n
-        };
-        let (first, second) = (node(1, None, Role::User), node(5, None, Role::User));
-        let nodes = json!([first, streaming(2, 1), second, streaming(6, 5)]);
-        m.on_response(&Call::NodeList { project_id: 1 }, Ok(nodes));
-        m.hear_running(0);
-        for (id, chat, from, reply) in [("a", 1, 2, 60), ("b", 5, 6, 70)] {
-            let agent = clerse_protocol::Agent {
-                chat_id: chat,
-                parent_node_id: from,
-                reply_node_id: Some(reply),
-                ..crate::chat::agents::tests::agent(id, AgentStatus::Running, 0)
-            };
+        let mut m = two_chats();
+        let (works, silent) = (agent_of("a", 1, 2, 60), agent_of("b", 5, 6, 70));
+        let words = agent_says(works.id, 60);
+        for agent in [works, silent] {
             comes(&mut m, 0, Event::AgentUpdated { agent });
         }
-        let words = Event::AssistantDelta {
-            node_id: 60,
-            text: "a".into(),
-            offset: None,
-        };
         assert_eq!(m.touches(&words), Some(vec![1, 2]));
         comes(&mut m, 4 * MIN, words);
         assert_eq!((m.heard_at(2), m.heard_at(6)), (Some(4 * MIN), Some(0)));
+    }
+
+    #[test]
+    fn an_agent_that_moves_to_another_reply_is_heard_there_only() {
+        let mut m = two_chats();
+        let before = agent_of("a", 5, 6, 60);
+        let after = clerse_protocol::Agent {
+            chat_id: 1,
+            parent_node_id: 2,
+            ..before.clone()
+        };
+        comes(&mut m, MIN, Event::AgentUpdated { agent: before });
+        assert_eq!((m.heard_at(2), m.heard_at(6)), (Some(0), Some(MIN)));
+        comes(&mut m, 4 * MIN, Event::AgentUpdated { agent: after });
+        assert_eq!((m.heard_at(2), m.heard_at(6)), (Some(4 * MIN), Some(MIN)));
     }
 
     #[test]
@@ -308,16 +307,7 @@ mod tests {
         );
         comes(&mut m, 4 * MIN, Event::AgentUpdated { agent: other });
         assert_eq!(at(&m, 5 * MIN), said);
-        let text = "a".to_string();
-        comes(
-            &mut m,
-            5 * MIN,
-            Event::AssistantDelta {
-                node_id: 51,
-                text,
-                offset: None,
-            },
-        );
+        comes(&mut m, 5 * MIN, agent_says(a, 51));
         assert_eq!(at(&m, 9 * MIN), None);
         for (from, agent) in [(9, outer), (14, under.clone())] {
             comes(&mut m, from * MIN, Event::AgentUpdated { agent });

@@ -1022,7 +1022,7 @@ mod tests {
         };
         say(&mut run, "the ");
         let (_, told) = events.try_recv().unwrap();
-        assert!(matches!(&*told, Event::AsideDelta { text, .. } if text == "the "));
+        assert!(matches!(&told.event, Event::AsideDelta { text, .. } if text == "the "));
         assert!(app.store.erase_chat(head).unwrap());
         say(&mut run, "answer");
         assert!(events.try_recv().is_err());
@@ -1032,7 +1032,7 @@ mod tests {
         run.aside.content.cost_usd = Some(0.5);
         run.finish(EndReason::CliError, Some("could not say the answer".into()));
         let (_, told) = events.try_recv().unwrap();
-        let Event::AsideUpdated { aside } = &*told else {
+        let Event::AsideUpdated { aside } = &told.event else {
             panic!("{told:?}")
         };
         assert_eq!((&*aside.question, &*aside.content.text), ("", ""));
@@ -1076,7 +1076,7 @@ mod tests {
         let mut events = app.events.subscribe();
         run.finish(EndReason::Completed, None);
         let (_, told) = events.try_recv().unwrap();
-        let Event::AsideUpdated { aside } = &*told else {
+        let Event::AsideUpdated { aside } = &told.event else {
             panic!("{told:?}")
         };
         let kept = app.store.get_aside(run.aside.id).unwrap().unwrap();
