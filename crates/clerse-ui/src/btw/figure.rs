@@ -29,13 +29,16 @@ pub(super) fn is_drawing(b: &Block) -> bool {
     matches!(b, Block::CodeBlock { lang, .. } if ui::is_figure(lang.as_deref()))
 }
 
+fn as_block(source: &str) -> String {
+    format!("```ui\n{}\n```", source.trim())
+}
+
 fn as_attachment(item: &ViewItem) -> AttachmentInput {
-    let source = item.text.as_deref().unwrap_or_default().trim();
     AttachmentInput {
         kind: AttachmentKind::Note,
         name: item.title.clone(),
         media_type: None,
-        data: format!("```ui\n{source}\n```"),
+        data: as_block(item.text.as_deref().unwrap_or_default()),
     }
 }
 
@@ -88,7 +91,7 @@ impl Workbench {
         let Some(&chat) = l.win_of_node.get(&node) else {
             return;
         };
-        let Some(figure) = l.model.figure(view).map(|v| as_attachment(&v.item)) else {
+        let Some(item) = l.model.figure(view).map(|v| v.item.clone()) else {
             return;
         };
         self.close_btw(window, cx);
@@ -97,11 +100,13 @@ impl Workbench {
             return;
         }
         self.with_live(window, cx, |l| {
-            let older = |a: &AttachmentInput| {
-                a.kind == figure.kind && a.name == figure.name && a.data.starts_with("```ui\n")
-            };
-            l.model.attachments.retain(|a| !older(a));
-            l.model.attach(figure);
+            let mine: Vec<String> = (item.versions.iter().chain(&item.text))
+                .map(|text| as_block(text))
+                .collect();
+            let is_mine =
+                |a: &AttachmentInput| a.kind == AttachmentKind::Note && mine.contains(&a.data);
+            l.model.attachments.retain(|a| !is_mine(a));
+            l.model.attach(as_attachment(&item));
             l.dirty = true;
         });
         self.kept.changed = true;
