@@ -7,7 +7,7 @@ use crate::execution::turn::{Reuse, has_begun};
 use crate::features::attachments::check_attachments;
 use crate::features::plan::PlanNote;
 use crate::features::saved_prompts::ReadPrompt;
-use crate::features::{accounts, agent_tools, clear, folder, mode};
+use crate::features::{accounts, agent_tools, clear, figures, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
     AccountId, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode, NodeContent,
@@ -317,6 +317,7 @@ pub(super) fn plan(
             true => agent_tools::offered(app)?,
             false => None,
         },
+        figures: figures::wanted(app)?,
         own_settings,
     };
     Ok(Plan {

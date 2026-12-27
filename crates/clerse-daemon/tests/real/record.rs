@@ -68,6 +68,8 @@ fn held_settings() -> String {
     json!({"hooks": {"ConfigChange": [hook]}}).to_string()
 }
 
+const HOW_TO_DRAW: &str = include_str!("../../src/features/figures.md");
+
 pub(crate) fn chat_args(mode: &str, model: &str) -> Vec<String> {
     [
         "-p",
@@ -90,6 +92,8 @@ pub(crate) fn chat_args(mode: &str, model: &str) -> Vec<String> {
         model,
         "--settings",
         &held_settings(),
+        "--append-system-prompt",
+        HOW_TO_DRAW,
     ]
     .map(str::to_owned)
     .to_vec()

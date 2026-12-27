@@ -255,17 +255,25 @@ impl Connection {
         })
     }
 
-    pub(super) async fn prompt(&self, session: &str, text: &str) -> Result<(), Error> {
-        self.say(session, text, false).await
+    pub(super) async fn prompt(
+        &self,
+        session: &str,
+        text: &str,
+        along: Option<String>,
+    ) -> Result<(), Error> {
+        let mut message = prompt(session, text);
+        if let (Some(along), Some(blocks)) = (along, message["prompt"].as_array_mut()) {
+            blocks.push(json!({ "type": "text", "text": along }));
+        }
+        self.say(session, message, false).await
     }
 
     pub(super) async fn steer(&self, session: &str, text: &str) -> Result<(), Error> {
-        self.say(session, text, true).await
+        self.say(session, prompt(session, text), true).await
     }
 
-    async fn say(&self, session: &str, text: &str, steers: bool) -> Result<(), Error> {
+    async fn say(&self, session: &str, message: Value, steers: bool) -> Result<(), Error> {
         let link = &self.shared.link;
-        let message = prompt(session, text);
         let place = self.shared.heed(link.place(link.limits.request).await)?;
         {
             let mut state = self.shared.state();
@@ -766,7 +774,7 @@ pub(super) mod tests {
         }
 
         async fn prompted(&mut self, session: &str) -> Value {
-            self.connection.prompt(session, "hi").await.unwrap();
+            self.connection.prompt(session, "hi", None).await.unwrap();
             let sent = self.sent().await;
             assert_eq!(sent["method"], "session/prompt");
             sent["id"].clone()
