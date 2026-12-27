@@ -135,26 +135,38 @@ fn chats_nobody_dragged_keep_clear_of_one_that_was_closed_and_opened(cx: &mut Te
             ]
         })
         .collect();
-    let closed = |closed| {
-        let mut node = nodes[0].clone();
+    let closed = |root: i64, closed| {
+        let mut node = nodes.iter().find(|n| n.id == root).unwrap().clone();
         node.content.off_canvas = closed;
         Event::NodeUpdated { node }
     };
-    for branch_first in [true, false] {
+    #[derive(Debug, Clone, Copy)]
+    enum Step {
+        Branch(i64),
+        Close(i64),
+        Open(i64),
+    }
+    use Step::*;
+    let orders: [&[Step]; 3] = [
+        &[Branch(11), Close(1), Open(1)],
+        &[Close(1), Branch(11), Open(1)],
+        &[Close(1), Close(11), Branch(21), Open(1), Open(11)],
+    ];
+    for steps in orders {
         let (wb, cx) = opened(&nodes, &[], &CanvasLayout::default(), cx);
-        for branch_now in [branch_first, !branch_first] {
-            match branch_now {
-                true => branch_comes(&wb, cx, 13, 12),
-                false => happens(&wb, cx, closed(true)),
+        for step in steps {
+            match *step {
+                Branch(root) => branch_comes(&wb, cx, root + 2, root + 1),
+                Close(root) => happens(&wb, cx, closed(root, true)),
+                Open(root) => happens(&wb, cx, closed(root, false)),
             }
         }
-        happens(&wb, cx, closed(false));
         let all = frames(&wb, cx);
         assert_eq!(all.iter().map(|(r, _)| *r).collect::<Vec<_>>(), [1, 11, 21]);
         for (i, (a, ra)) in all.iter().enumerate() {
             for (b, rb) in &all[..i] {
                 let clear = !crate::canvas::paint::intersects(*ra, *rb);
-                assert!(clear, "{a} at {ra:?}, {b} at {rb:?}, {branch_first}");
+                assert!(clear, "{a} at {ra:?}, {b} at {rb:?}: {steps:?}");
             }
         }
     }
