@@ -139,6 +139,9 @@ impl Model {
         step: Option<&str>,
     ) -> Option<Vec<Call>> {
         card_changed(call, result)?;
+        if self.figure_not_stored(call) {
+            return Some(self.read_cards_again(call));
+        }
         self.notice(match step {
             Some(what) => format!("cannot {what}: this card was changed in another window"),
             None => CARD_CHANGED.into(),
@@ -291,6 +294,7 @@ impl Model {
             }
         }
         self.views_rev += 1;
+        self.figures_read();
         self.make_other_texts();
     }
 
