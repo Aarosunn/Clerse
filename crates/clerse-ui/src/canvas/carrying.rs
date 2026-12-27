@@ -61,7 +61,7 @@ pub(crate) enum Pull {
     },
     Figure {
         node: NodeId,
-        place: String,
+        block: String,
         source: String,
     },
 }
@@ -123,7 +123,7 @@ enum Comes {
     Branch(NodeId),
     NewBranch { message: NodeId, after: NodeId },
     Note { reply: NodeId, after: ViewId },
-    Figure { node: NodeId, place: String },
+    Figure { node: NodeId, block: String },
 }
 
 fn standing(scene: &Scene, chat: NodeId, held: Held) -> Option<(Rect, Vec<WinId>)> {
@@ -513,7 +513,7 @@ impl Workbench {
         if let Some(w) = self.windows.get(&p.win) {
             let item = on.then_some(p.item);
             let figure = match &p.what {
-                Pull::Figure { node, place, .. } => Some((*node, place.clone())),
+                Pull::Figure { node, block, .. } => Some((*node, block.clone())),
                 _ => None,
             };
             w.update(cx, |w, cx| {
@@ -858,6 +858,14 @@ impl Workbench {
                 .is_some_and(|c| c.pulled.is_some() && c.small.is_some() && c.landing_kept())
     }
 
+    pub(crate) fn figure_is_asked_for(&self, node: NodeId, block: &str) -> bool {
+        let makes = |c: &Call| {
+            matches!(c, Call::ViewCreate { item, .. }
+                if item.node_id == Some(node) && item.path.as_deref() == Some(block))
+        };
+        (self.arriving.as_ref()).is_some_and(|a| a.asked.iter().any(makes))
+    }
+
     pub(crate) fn place_arrived(&mut self) {
         let (now, waits_for_note) = (self.now_ms(), self.waits_for_note());
         let Source::Live(l) = &mut self.source else {
@@ -871,7 +879,9 @@ impl Workbench {
         {
             c.go_home(now);
         }
-        if refused {
+        let lost = !l.model.connected
+            && (self.arriving.as_ref()).is_some_and(|a| matches!(a.what, Comes::Figure { .. }));
+        if refused || lost {
             self.arriving = None;
         }
         let Some(a) = &self.arriving else {
@@ -911,8 +921,8 @@ impl Workbench {
                 };
                 (Held::Card(v.id), Call::ViewDelete { view_id: v.id })
             }
-            Comes::Figure { node, place } => {
-                let Some((v, made_by)) = l.model.figure_there(*node, place) else {
+            Comes::Figure { node, block } => {
+                let Some((v, made_by)) = l.model.figure_there(*node, block) else {
                     return;
                 };
                 (Held::Card(v), made_by)
@@ -1145,14 +1155,14 @@ fn pull_out(l: &mut Live, what: &Pull) -> Option<(Comes, Vec<Call>)> {
         }
         Pull::Figure {
             node,
-            place,
+            block,
             source,
         } => {
             let comes = Comes::Figure {
                 node: *node,
-                place: place.clone(),
+                block: block.clone(),
             };
-            (l.model.figure_out(*node, place, source), comes)
+            (l.model.figure_out(*node, block, source), comes)
         }
         Pull::Stays(_) => return None,
     };

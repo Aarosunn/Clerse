@@ -18,6 +18,7 @@ const HELD_OPACITY: f32 = 0.35;
 pub(super) struct InPlace {
     pub figures: Shared,
     pub key: Key,
+    pub name: String,
     pub source: String,
     pub ended: bool,
     pub size: f32,
@@ -72,9 +73,9 @@ impl InPlace {
         };
         let group = SharedString::from(format!("figure-{}-{}", self.key.0, self.key.1));
         let row = self.key.0;
-        let name = format!("figure-{}-{}", row.node, self.key.1);
+        let name = format!("figure-{}-{}.{}", row.node, row.n, self.key.1);
         let grab = FigureGrab {
-            place: self.key.1.clone(),
+            block: self.name.clone(),
             source: self.source.clone(),
             ended: self.ended,
             seen: bounds.intersect(&window.content_mask().bounds),
@@ -94,6 +95,9 @@ impl InPlace {
             .when(self.ended, |d| d.cursor_grab().child(outline))
             .when(self.held, |d| d.opacity(HELD_OPACITY))
             .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                if e.modifiers.control {
+                    return;
+                }
                 let at = e.position;
                 on_grab(row, FigureGrab { at, ..grab.clone() }, w, cx);
                 cx.stop_propagation();

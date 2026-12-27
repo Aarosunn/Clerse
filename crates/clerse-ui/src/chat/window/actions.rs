@@ -94,6 +94,7 @@ pub fn message_field(mode: EditMode) -> Field {
         max_h: None,
         enter: Enter::Save,
         caret: ACCENT_TEXT,
+        math: mode == EditMode::Ask,
     }
 }
 

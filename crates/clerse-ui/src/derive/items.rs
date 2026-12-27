@@ -1,5 +1,6 @@
 use super::*;
 use crate::state::sentence;
+use clerse_math::doc::as_typed;
 use clerse_protocol::{Agent, Shell};
 
 pub(crate) fn plan_steps(tasks: &[PlanTask]) -> Vec<PlanStep> {
@@ -568,7 +569,8 @@ fn answer_from_input(input: &Value) -> Option<String> {
 }
 
 pub(crate) fn title_of(prompt: &str) -> String {
-    let line = shown(prompt.trim().lines().next().unwrap_or("").trim());
+    let line = as_typed(prompt.trim().lines().next().unwrap_or("").trim());
+    let line = shown(&line);
     if line.chars().count() > 40 {
         let cut: String = line.chars().take(39).collect();
         format!("{}…", cut.trim_end())
@@ -1050,6 +1052,7 @@ mod tests {
             from_win: 1,
             from_item: 2,
             from_attachment: None,
+            from_call: None,
             to_win: 5,
         }];
         assert_eq!(

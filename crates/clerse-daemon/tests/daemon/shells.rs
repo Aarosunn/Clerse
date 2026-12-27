@@ -1,6 +1,6 @@
 use crate::harness::{
-    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, spawns,
-    tool_result_line,
+    Client, Env, command_gone, give_command, init_line, last_stdin, result_line, setting, sid_of,
+    spawns, tool_result_line,
 };
 use crate::sessions::{fake_pids, is_dead, until};
 use clerse_protocol::{EndReason, Event, Node, NodeStatus, Shell, ShellStatus};
@@ -451,6 +451,22 @@ async fn a_branch_gets_a_process_of_its_own_while_the_chats_runs_a_shell() {
     c.finished(started["assistant_node"]["id"].as_i64().unwrap())
         .await;
     assert_eq!(spawns(&env), 2, "{}", env.log());
+}
+
+#[tokio::test]
+async fn another_model_leaves_a_process_that_runs_a_command_alone_and_gets_a_copy() {
+    let env = env(&["b1"], "resume", "").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let a1 = c.turn(root, "start one").await;
+    c.parked().await;
+    let (_, a2) = c.turn_with(a1, "two", json!({"model": "opus"})).await;
+    assert!(env.argv(1).contains("--fork-session"), "{}", env.argv(1));
+    let nodes = c.nodes(pid).await;
+    assert_ne!(sid_of(&nodes, a1), sid_of(&nodes, a2));
+    assert!(!is_dead(fake_pids(&env)[0]), "{}", env.log());
+    let running = shells(&mut c, a1).await;
+    assert_eq!(running[0].status, ShellStatus::Running);
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 mod card;
 mod change;
 mod drawn;
+mod name;
 mod shown;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,8 @@ use crate::chat::window::{RowId, RowKind};
 pub(crate) use card::{card_size, out, title};
 pub(crate) use change::{Change, change_in, has_been};
 use drawn::InPlace;
+pub(crate) use name::repeats;
+use name::{Repeats, name};
 use shown::Shown;
 
 const MOST_AT_REST: usize = 48;
@@ -31,7 +34,7 @@ pub(crate) type Out = HashSet<(NodeId, String)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FigureGrab {
-    pub place: String,
+    pub block: String,
     pub source: String,
     pub ended: bool,
     pub seen: Bounds<Pixels>,
@@ -46,6 +49,8 @@ pub(crate) struct Figures {
     shown: HashMap<Key, Shown>,
     of_row: HashMap<RowId, DrawFigure>,
     ruler: Option<Rc<Ruler>>,
+    width: Option<f32>,
+    repeats: Repeats,
     out: Rc<Out>,
     held: Option<(NodeId, String)>,
     on_grab: Option<OnGrab>,
@@ -68,22 +73,21 @@ fn in_place_of(figures: &Weak<RefCell<Figures>>, row: RowId, block: FigureBlock)
         return block.code;
     };
     let within = block.path.split_once('.').map_or(block.path, |p| p.1);
-    let place = format!("{}.{within}", row.n);
-    let of = (row.node, place);
-    let (out, held, on_grab) = {
+    let key = (row, within.to_string());
+    let (of, out, held, on_grab) = {
         let f = figures.borrow();
-        (
-            f.out.contains(&of),
-            f.held.as_ref() == Some(&of),
-            f.on_grab.clone(),
-        )
+        let nth = f.repeats.get(&key).copied().unwrap_or(0);
+        let of = (row.node, name(block.source, nth));
+        let (out, held) = (f.out.contains(&of), f.held.as_ref() == Some(&of));
+        (of, out, held, f.on_grab.clone())
     };
     if out {
         return gpui::div().into_any_element();
     }
     InPlace {
         figures,
-        key: (row, of.1),
+        key,
+        name: of.1,
         source: block.source.to_string(),
         ended: block.ended,
         size: block.size,
@@ -99,6 +103,7 @@ pub(crate) fn on_card(figures: &Shared, source: &str, size: f32, code: AnyElemen
     InPlace {
         figures: figures.clone(),
         key: (CARD, String::new()),
+        name: String::new(),
         source: source.to_string(),
         ended: true,
         size,
@@ -119,6 +124,16 @@ impl Figures {
         let changed: HashSet<NodeId> = was.symmetric_difference(out).map(|o| o.0).collect();
         self.of_row.retain(|row, _| !changed.contains(&row.node));
         true
+    }
+
+    pub(crate) fn set_repeats(&mut self, repeats: Repeats) {
+        let was = std::mem::replace(&mut self.repeats, repeats);
+        let now = &self.repeats;
+        let keys = was.keys().chain(now.keys());
+        let changed: HashSet<RowId> = (keys.filter(|k| was.get(k) != now.get(k)))
+            .map(|k| k.0)
+            .collect();
+        self.of_row.retain(|row, _| !changed.contains(row));
     }
 
     pub(crate) fn set_held(&mut self, held: Option<(NodeId, String)>) {
@@ -158,7 +173,8 @@ impl Figures {
             return shown.figure().draws();
         }
         self.make_room();
-        let shown = Shown::new(source, ended, still, FIRST_WIDTH, ruler);
+        let width = self.width.unwrap_or(FIRST_WIDTH);
+        let shown = Shown::new(source, ended, still, width, ruler);
         let draws = shown.figure().draws();
         self.shown.insert(key.clone(), shown);
         draws
@@ -179,7 +195,9 @@ impl Figures {
         let Some(shown) = self.shown.get_mut(key) else {
             return 0.;
         };
-        shown.fit(width.max(1.), ruler);
+        let width = width.max(1.);
+        shown.fit(width, ruler);
+        self.width = Some(width);
         shown.height()
     }
 }

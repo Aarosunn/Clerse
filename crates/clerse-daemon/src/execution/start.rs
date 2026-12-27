@@ -2,6 +2,7 @@ use crate::data::store::{NewAttachment, NewBranch, Step};
 use crate::errors::{bad_request, internal, not_found};
 use crate::features::agents;
 use crate::features::attachments::checked;
+use crate::features::canvas_chats;
 use crate::features::mode;
 use crate::features::saved_prompts::{self, ReadPrompt, ToSend};
 use crate::{App, STOP_WAIT, TurnSlot};
@@ -13,6 +14,7 @@ use std::sync::Arc;
 
 mod checks;
 mod launch;
+mod message;
 mod own;
 mod plan;
 mod store;
@@ -20,6 +22,8 @@ pub(crate) use checks::check_model;
 use checks::{check_effort, check_mode};
 pub(crate) use checks::{check_options, check_prompt};
 use launch::{in_task, launch, new_turn, run};
+use message::Written;
+pub(crate) use message::start_message_turn;
 pub(crate) use own::{AgentTask, start_agent_turn};
 pub(in crate::execution) use own::{NoPlace, OwnPlace, own_place, start_own_turn};
 use plan::{DENY_NOTE, Plan, one_time_notes, plan, task_list_of};
@@ -240,6 +244,7 @@ enum Words {
     Send(String),
     Saved(String, ReadPrompt),
     Resend(Option<String>),
+    Message(String, Written),
 }
 
 struct Request {
@@ -257,6 +262,7 @@ fn begin_turn(app: &Arc<App>, asked: Request) -> Result<TurnStarted, RpcError> {
     let (mut place, wrong) = find(app, &asked)?;
     let (slot, epoch) = claim(app, &mut place, wrong)?;
     let mut plan = plan(app, &place, epoch, &asked)?;
+    canvas_chats::turn_starts(app, place.root, asked.shell.is_some())?;
     let stored = store_planned(app, &mut place, &mut plan, asked, &slot)?;
     Ok(launch(app, place, plan, stored, slot))
 }

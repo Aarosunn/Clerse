@@ -74,24 +74,25 @@ fn req(id: &str, project: ProjectId, node: NodeId, tool: &str, input: Value) -> 
     }
 }
 
-fn live(ps: Vec<(Project, Vec<Node>)>) -> Live {
+fn live(ps: Vec<(Project, Vec<Node>)>) -> Live<'static> {
     let mut l = Live {
         connected: true,
         now_ms: NOW,
-        accounts: vec![crate::fixtures::account(1, "Claude Code")],
+        accounts: vec![crate::fixtures::account(1, "Claude Code")].into(),
         collections: vec![Collection {
             id: INBOX,
             name: "Inbox".into(),
             position: 0,
-        }],
+        }]
+        .into(),
         ..Live::default()
     };
     for (p, mut ns) in ps {
         for n in &mut ns {
             n.project_id = p.id;
         }
-        l.nodes.insert(p.id, ns);
-        l.projects.push(p);
+        l.nodes.snapshots.to_mut().insert(p.id, ns);
+        l.projects.to_mut().push(p);
     }
     l
 }
@@ -130,7 +131,7 @@ fn keys(st: &mut MenuState, l: &Live, ks: &[&str]) -> Vec<Action> {
     ks.iter().filter_map(|k| key(st, l, k)).collect()
 }
 
-fn three() -> Live {
+fn three() -> Live<'static> {
     live(vec![
         (project(1, "alpha", 0), turn(1, None, "a", NOW - 3 * MIN)),
         (project(2, "beta", 0), turn(3, None, "b", NOW - 2 * MIN)),
@@ -148,7 +149,7 @@ fn set(key: &str, value: Value) -> Action {
 
 const WORK: CollectionId = 2;
 
-fn five() -> Live {
+fn five() -> Live<'static> {
     let mut l = live(
         ["a", "b", "c", "d", "e"]
             .into_iter()
@@ -161,13 +162,13 @@ fn five() -> Live {
             })
             .collect(),
     );
-    l.collections.push(Collection {
+    l.collections.to_mut().push(Collection {
         id: WORK,
         name: "Work".into(),
         position: 1,
     });
-    l.projects[2].collection_id = WORK;
-    l.projects[4].collection_id = WORK;
+    l.projects.to_mut()[2].collection_id = WORK;
+    l.projects.to_mut()[4].collection_id = WORK;
     l
 }
 

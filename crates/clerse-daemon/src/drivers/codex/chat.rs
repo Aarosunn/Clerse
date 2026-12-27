@@ -116,7 +116,7 @@ pub(crate) struct CodexSession {
     /// Codex said that the turn runs. Before that it refuses a Stop, although its reply to the
     /// message has named the turn already (ADR 0029).
     begun: bool,
-    context: Option<Value>,
+    told_figures: Option<bool>,
     stop_wanted: bool,
     stopping: bool,
     deaf: bool,
@@ -164,11 +164,11 @@ impl CodexSession {
     }
 
     fn replied(&mut self, reply: Result<Option<String>, Error>) {
+        if reply.is_err() {
+            self.told_figures = None;
+        }
         match reply {
-            Ok(Some(turn_id)) => {
-                self.context = None;
-                self.started(turn_id);
-            }
+            Ok(Some(turn_id)) => self.started(turn_id),
             Ok(None) => {}
             Err(_) if self.phase != Phase::Starting => {}
             Err(Error::Closed(_)) => {}
@@ -386,12 +386,13 @@ impl Session for CodexSession {
         if setup.model.is_some() {
             self.model = setup.model.clone();
         }
+        let was_told = self.told_figures.replace(setup.figures) == Some(setup.figures);
         let turn = TurnStart {
             thread_id: self.thread_id.clone(),
             input: input(prompt, &self.images),
             model: setup.model.clone(),
             effort: setup.effort.clone(),
-            context: self.context.clone(),
+            context: (!was_told).then(|| context(setup.figures)),
         };
         self.work.spawn(async move {
             Done::Started {
@@ -519,7 +520,6 @@ impl Session for CodexSession {
             && was.cwd == wanted.cwd
             && was.purpose == wanted.purpose
             && was.agent_tools == wanted.agent_tools
-            && was.figures == wanted.figures
             && !default_again(&was.model, &wanted.model)
             && !default_again(&was.effort, &wanted.effort)
     }
@@ -537,10 +537,9 @@ impl Session for CodexSession {
     }
 }
 
-fn context(setup: &Setup) -> Value {
-    let how = json!({ "kind": "application", "value": HOW_TO_DRAW });
-    match setup.figures {
-        true => json!({ "clerse_figures": how }),
+fn context(figures: bool) -> Value {
+    match figures {
+        true => json!({ "clerse_figures": { "kind": "application", "value": HOW_TO_DRAW } }),
         false => json!({}),
     }
 }

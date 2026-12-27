@@ -15,9 +15,19 @@ pub use play::serve;
 pub use record::record;
 pub use synth::synth;
 
+use clerse_protocol::{key_path, read_key};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{io, path::Path};
+
+fn key_of(daemon: &Path) -> io::Result<Option<String>> {
+    match read_key(&key_path(daemon)) {
+        Err(from_before_the_keys) if from_before_the_keys.kind() == io::ErrorKind::NotFound => {
+            Ok(None)
+        }
+        key => key.map(Some),
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {

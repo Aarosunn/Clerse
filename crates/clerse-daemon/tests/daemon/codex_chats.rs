@@ -1057,14 +1057,16 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
         "CODEX_ACCESS_TOKEN",
         "CLERSE_SOCKET",
     ];
-    if std::env::var_os(keys[0]).is_none_or(|v| v != "from-the-test") {
+    let kept = ["CODEX_CA_CERTIFICATE", "CODEX_SQLITE_HOME"];
+    let in_a_child = "CLERSE_TEST_WITH_KEYS";
+    if std::env::var_os(in_a_child).is_none() {
         let mut again = std::process::Command::new(std::env::current_exe().unwrap());
         again.args([
             "--exact",
             "codex_chats::keys_in_the_daemons_environment_do_not_reach_a_codex_chat",
         ]);
-        let output = again.envs(keys.map(|k| (k, "from-the-test"))).output();
-        let output = output.unwrap();
+        let set = keys.iter().chain(&kept).map(|k| (k, "from-the-test"));
+        let output = again.envs(set).env(in_a_child, "1").output().unwrap();
         let said = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && said.contains("1 passed"),
@@ -1078,7 +1080,7 @@ async fn keys_in_the_daemons_environment_do_not_reach_a_codex_chat() {
     assert_eq!(chat.node(reply).await.content.text, "PINEAPPLE");
     let log = chat.log();
     let env = log.lines().find(|l| l.starts_with("env")).unwrap();
-    assert_eq!(env.trim(), "env");
+    assert_eq!(env, format!("env {}", kept.join(" ")));
 }
 
 #[tokio::test]
@@ -1563,6 +1565,8 @@ async fn a_codex_shell_ends_with_its_process_and_with_the_daemon() {
 }
 
 fn git_init(dir: &Path) {
+    std::fs::create_dir_all(dir.join(".git/info")).unwrap();
+    std::fs::write(dir.join(".git/info/exclude"), "!*\n").unwrap();
     let made = std::process::Command::new("git")
         .args(["init", "-q"])
         .arg(dir)
@@ -1724,4 +1728,22 @@ async fn codex_is_told_once_how_to_draw_and_that_it_is_over() {
     chat.c.finished(first).await;
     let sent = chat.sent("turn/start");
     assert_eq!(sent[0]["additionalContext"], json!({}));
+}
+
+#[tokio::test]
+async fn a_codex_chat_hears_at_its_next_message_that_figures_were_switched() {
+    let turns = [START, SAYS_PINEAPPLE, LISTS_FILES, EDITS_A_FILE];
+    let mut chat = chat(&script(&turns)).await;
+    setting(&mut chat.c, "figures", json!(false)).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    setting(&mut chat.c, "figures", json!(true)).await;
+    let second = chat.c.turn(first, "list them").await;
+    setting(&mut chat.c, "figures", json!(false)).await;
+    chat.c.turn(second, "now edit it").await;
+    let sent = chat.sent("turn/start");
+    let how = &sent[1]["additionalContext"]["clerse_figures"]["value"];
+    assert!(how.as_str().is_some_and(|h| h.contains("`root` first")));
+    assert_eq!(sent[2]["additionalContext"], json!({}));
+    assert_eq!(chat.sent("thread/fork").len(), 0, "the same conversation");
 }

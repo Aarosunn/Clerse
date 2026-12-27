@@ -308,3 +308,20 @@ async fn a_chat_is_told_how_to_draw_until_figures_are_switched_off() {
     c.turn(other, "two").await;
     assert!(!env.argv(before).contains(HOW), "{}", env.argv(before));
 }
+
+#[tokio::test]
+async fn switching_figures_leaves_the_process_of_an_open_chat_alone() {
+    let mut env = Env::new("allow").await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    setting(&mut c, "figures", json!(false)).await;
+    let second = c.turn(first, "two").await;
+    assert_eq!(spawns(&env), 1, "log:\n{}", env.log());
+    env.restart().await;
+    let mut c = env.client().await;
+    c.call("events.subscribe", json!({"project_id": pid})).await;
+    c.turn(second, "three").await;
+    assert_eq!(spawns(&env), 2);
+    assert!(!env.argv(1).contains(HOW), "{}", env.argv(1));
+}

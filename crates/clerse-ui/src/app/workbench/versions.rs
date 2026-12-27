@@ -108,15 +108,18 @@ impl Workbench {
             cx.notify();
             return;
         }
+        if self.figure_is_asked_for(node, &grab.block) {
+            return;
+        }
         let zoom = self.drawn_camera().zoom;
         let source = self.live_ref().map_or(String::new(), |l| {
-            (l.model.figure_text(node, &grab.place, &grab.source)).to_string()
+            (l.model.figure_text(node, &grab.block, &grab.source)).to_string()
         });
         let size = crate::figures::card_size((grab.size.0 / zoom, grab.size.1 / zoom));
         let from = self.world_rect(grab.seen);
         let what = Pull::Figure {
             node,
-            place: grab.place,
+            block: grab.block,
             source,
         };
         self.pull_from(win, item, what, grab.at, (from, Some(size)), cx);
@@ -295,7 +298,12 @@ impl Workbench {
             Pull::Reply { .. } | Pull::Figure { .. } | Pull::Stays(_) => {}
         }
         mini.pictures = Some(self.pictures.clone());
+        mini.draws_figures = self.draws_figures();
         Some(mini)
+    }
+
+    pub(super) fn draws_figures(&self) -> bool {
+        (self.live_ref()).is_none_or(|l| l.model.figures.unwrap_or(true))
     }
 
     fn shown_there(&self, p: &Pulled, head: clerse_protocol::NodeId, items: &[Item]) -> Vec<Item> {

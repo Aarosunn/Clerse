@@ -1,6 +1,6 @@
 use super::{Place, Request, Words, check_effort, check_mode, check_model, check_prompt};
-use crate::data::store::Step;
-use crate::drivers::{Origin, Purpose, Setup};
+use crate::data::store::{Step, Taken};
+use crate::drivers::{GoesOn, Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal, not_found};
 use crate::execution::history::{Replay, Retry, Told, other_agents_last};
 use crate::execution::turn::{Reuse, has_begun};
@@ -10,8 +10,9 @@ use crate::features::saved_prompts::ReadPrompt;
 use crate::features::{accounts, agent_tools, clear, figures, folder, mode};
 use crate::{App, drivers};
 use clerse_protocol::{
-    AccountId, AsideId, AttachmentInput, AttachmentKind, EndReason, ErrorCode, NodeId, NodeStatus,
-    PermissionMode, RpcError, ShellId, TurnOptions, ViewId,
+    AccountId, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode, NodeContent,
+    NodeId, NodeStatus, PermissionMode, Role, RpcError, ShellId, TurnOptions, ViewId, Writer,
+    WrittenBy,
 };
 use std::path::{Path, PathBuf};
 
@@ -87,6 +88,8 @@ pub(super) struct Plan {
     pub(super) aside: Option<AsideId>,
     pub(super) send_id: Option<u64>,
     pub(super) saved: Option<ReadPrompt>,
+    pub(super) by: Option<WrittenBy>,
+    pub(super) taken: Option<Taken>,
     pub(super) account: AccountId,
     pub(super) last: Option<NodeId>,
     pub(super) linked: Vec<(ViewId, AttachmentInput)>,
@@ -100,10 +103,43 @@ pub(super) struct Plan {
 
 impl Plan {
     pub(super) fn uses_up(&self) -> Option<NodeId> {
-        let resumes = matches!(self.origin, Origin::Fork { .. });
-        let by_itself = resumes && !drivers::copies_sessions(self.setup.cli.driver);
-        self.last.filter(|_| by_itself)
+        let once = drivers::goes_on(self.setup.cli.driver) == GoesOn::Once;
+        let continues = matches!(self.origin, Origin::Continue { .. });
+        self.last.filter(|_| once && continues)
     }
+}
+
+fn origin(
+    app: &App,
+    place: &Place,
+    driver: Driver,
+    last: NodeId,
+    session_id: String,
+) -> Result<Origin, RpcError> {
+    let at = app.store.resume_point(last).map_err(internal)?;
+    let goes_on = drivers::goes_on(driver);
+    let itself = match goes_on {
+        GoesOn::AtItsEnd => at.is_some() && ends_its_line(app, place, last, &session_id)?,
+        GoesOn::InACopy => false,
+        GoesOn::Once => !place.resend,
+    };
+    Ok(match at {
+        Some(at) if itself => Origin::Continue {
+            session_id,
+            at,
+            after: last,
+        },
+        _ if goes_on == GoesOn::Once => Origin::New,
+        at => Origin::Fork { session_id, at },
+    })
+}
+
+fn ends_its_line(app: &App, place: &Place, last: NodeId, session: &str) -> Result<bool, RpcError> {
+    let Some(head) = place.head.filter(|_| !place.resend) else {
+        return Ok(false);
+    };
+    Ok(head == mode::window_head(&app.store, last)?
+        && (app.store.ends_session(last, session, None)).map_err(internal)?)
 }
 
 pub(super) fn plan(
@@ -129,14 +165,16 @@ pub(super) fn plan(
             };
             (prompt, options)
         }
-        Words::Send(_) | Words::Saved(..) if target.status == NodeStatus::Streaming => {
+        Words::Send(_) | Words::Saved(..) | Words::Message(..)
+            if target.status == NodeStatus::Streaming =>
+        {
             return Err(RpcError::new(
                 ErrorCode::Busy,
                 "that reply is still being written",
             ));
         }
         Words::Send(prompt) => (prompt.clone(), asked.options.clone()),
-        Words::Saved(text, _) => (text.clone(), asked.options.clone()),
+        Words::Saved(text, _) | Words::Message(text, _) => (text.clone(), asked.options.clone()),
     };
     if let Some(e) = &options.effort {
         check_effort(e)?;
@@ -149,10 +187,31 @@ pub(super) fn plan(
             None => mode::for_account(&app.store, target.id, account)?,
         },
     };
+    let by = match &asked.words {
+        Words::Message(_, written) => Some(written.by).filter(|by| by.writer != Writer::Owner),
+        Words::Resend(None) => target.content.written_by,
+        Words::Send(_) | Words::Saved(..) | Words::Resend(Some(_)) => None,
+    };
+    let typed = never_a_command_of_another(by, &prompt);
+    let shell = if place.resend {
+        target.content.shell_id
+    } else {
+        asked.shell
+    };
+    let writer = by.map(|by| by.writer);
+    let writer = if shell.is_some() || writer == Some(Writer::Clerse) {
+        last_writer(app, &place.chain)?
+    } else {
+        writer
+    };
+    let mode = match writer {
+        Some(Writer::Chat | Writer::Unknown) => PermissionMode::Auto,
+        Some(Writer::Owner | Writer::Clerse) | None => mode,
+    };
     let task_list = task_list_after(app, &place.chain, target.id, epoch, account)?;
     let cli = accounts::cli(app, account)?;
     check_mode(cli.driver, mode)?;
-    if let Some(why) = drivers::no_command(cli.driver, &prompt) {
+    if let Some(why) = drivers::no_command(cli.driver, &typed) {
         return Err(bad_request(why));
     }
     let own_settings = folder::for_turn(app, project, cli.driver)?;
@@ -175,21 +234,13 @@ pub(super) fn plan(
     let tip = (last.map(|id| app.store.get_node(id)).transpose())
         .map_err(internal)?
         .flatten();
-    let resume = match (history.session(tip.as_ref()), last) {
-        (Some(sid), Some(last)) if !drivers::copies_sessions(cli.driver) => {
-            // agy continues a session itself: the first message that goes on from there uses it up
-            // (ADR 0035).
-            let point = app.store.resume_point(last).map_err(internal)?;
-            (!place.resend && point.is_some()).then_some(sid)
-        }
-        (resume, _) => resume,
+    let origin = match (history.session(tip.as_ref()), last) {
+        (Some(session), Some(last)) => origin(app, place, cli.driver, last, session)?,
+        _ => Origin::New,
     };
-    let retry = resume.is_some().then(|| history.again(&prompt)).flatten();
-    let resume_at = match (&resume, last) {
-        (Some(_), Some(id)) => app.store.resume_point(id).map_err(internal)?,
-        _ => None,
-    };
-    let cost_base = match resume.as_deref() {
+    let resumes = origin.session().is_some();
+    let retry = resumes.then(|| history.again(&typed)).flatten();
+    let cost_base = match origin.session() {
         Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
         None => Some(0.0),
     };
@@ -200,13 +251,16 @@ pub(super) fn plan(
     });
     let reuse = match (last, stopped) {
         _ if place.resend => None,
-        (Some(tip), None) => resume_at.is_some().then_some(Reuse { tip, stopped: None }),
+        (Some(tip), None) => origin
+            .at()
+            .is_some()
+            .then_some(Reuse { tip, stopped: None }),
         (Some(tip), Some(n)) => {
             let base = match n.claude_session_id.as_deref() {
                 Some(sid) => app.store.session_cost_base(sid).map_err(internal)?,
                 None => None,
             };
-            let stopped = Some((prompt.clone(), base));
+            let stopped = Some((typed.clone(), base));
             Some(Reuse { tip, stopped })
         }
         (None, _) => None,
@@ -218,7 +272,7 @@ pub(super) fn plan(
     } else {
         let path = app.store.path(target.id).map_err(internal)?;
         let windows: Vec<NodeId> = path.iter().map(|s| s.first).collect();
-        let known = if resume.is_some() { epoch_chain } else { &[] };
+        let known = if resumes { epoch_chain } else { &[] };
         crate::features::views::linked_context(app, project.id, &windows, known)?
     };
     linked.retain(|(v, _)| own_views().all(|own| own != *v));
@@ -242,14 +296,14 @@ pub(super) fn plan(
         ));
     }
 
-    let told = if resume.is_some() {
-        Told::just(&prompt)
+    let told = if resumes {
+        Told::just(&typed)
     } else {
         let own = target.content.attachments.iter().filter(|_| place.resend);
         let own = own.filter_map(|a| a.view_id);
         let along = linked.iter().map(|(v, _)| *v).chain(own).chain(own_views());
         let along = along.collect();
-        history.along(along).afresh(&prompt)?
+        history.along(along).afresh(&typed)?
     };
 
     let setup = Setup {
@@ -259,7 +313,10 @@ pub(super) fn plan(
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },
         chat_key: task_list,
-        agent_tools: can.agents && agent_tools::offered(app)?,
+        agent_tools: match can.agents {
+            true => agent_tools::offered(app)?,
+            false => None,
+        },
         figures: figures::wanted(app)?,
         own_settings,
     };
@@ -272,23 +329,51 @@ pub(super) fn plan(
         send_id: asked.send_id,
         saved: match &asked.words {
             Words::Saved(_, read) => Some(*read),
-            Words::Send(_) | Words::Resend(_) => None,
+            Words::Send(_) | Words::Resend(_) | Words::Message(..) => None,
+        },
+        by,
+        taken: match &asked.words {
+            Words::Message(_, written) => Some(written.taken.clone()),
+            _ => None,
         },
         aside: asked.new_window.and_then(|branch| branch.aside),
-        shell: if place.resend {
-            target.content.shell_id
-        } else {
-            asked.shell
-        },
+        shell,
         last,
         linked,
         setup,
-        origin: Origin::from(resume, resume_at),
+        origin,
         told,
         retry,
         cost_base,
         reuse,
     })
+}
+
+fn never_a_command_of_another(by: Option<WrittenBy>, text: &str) -> String {
+    match by {
+        None => text.to_owned(),
+        Some(_) => format!("This message is not from the user:\n\n{text}"),
+    }
+}
+
+fn last_writer(app: &App, chain: &[Step]) -> Result<Option<Writer>, RpcError> {
+    for step in chain.iter().rev().filter(|s| s.role == Role::User) {
+        let message = app.store.get_node(step.id).map_err(internal)?;
+        let Some(NodeContent {
+            woken: false,
+            shell_id: None,
+            written_by,
+            ..
+        }) = message.map(|m| m.content)
+        else {
+            continue;
+        };
+        let writer = written_by.map(|by| by.writer);
+        if writer != Some(Writer::Clerse) {
+            return Ok(writer);
+        }
+    }
+    Ok(None)
 }
 
 pub(crate) fn setting_str(app: &App, key: &str) -> Result<Option<String>, RpcError> {

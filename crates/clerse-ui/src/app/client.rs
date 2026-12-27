@@ -173,7 +173,10 @@ impl Finder {
             let Some(mut link) = self.open(socket, &start)? else {
                 continue;
             };
-            let age = match link.age().map_err(Down)? {
+            let age = link.age().inspect_err(|e| {
+                self.may_start |= matches!(e, NoDaemon::Locked(_));
+            });
+            let age = match age? {
                 Age::Replaced { .. } if self.connected => Age::Same,
                 Age::Replaced { work } => Age::Older { work },
                 age => age,
@@ -262,6 +265,14 @@ impl Finder {
         self.failure = Some(failed.clone());
         Err(NoDaemon::Down(failed))
     }
+}
+
+pub(crate) fn locked_out(why: Option<&String>, daemon: u32) -> String {
+    let why = why.map_or("the key was not taken", String::as_str);
+    format!(
+        "clerse-daemon runs, but this window can't get its key ({why}). If it stays so, run \
+         `kill {daemon}` (it saves and exits): this window then starts it again."
+    )
 }
 
 pub(crate) fn cant_reach(socket: &Path, e: &std::io::Error) -> String {
@@ -358,6 +369,7 @@ fn first_id() -> u64 {
 }
 
 struct Link {
+    key: Result<String, String>,
     reader: BufReader<UnixStream>,
     writer: UnixStream,
     next_id: u64,
@@ -369,7 +381,10 @@ impl Link {
     fn open(socket: &Path) -> std::io::Result<Link> {
         let writer = UnixStream::connect(socket)?;
         writer.set_read_timeout(Some(ANSWER_WAIT))?;
+        let path = clerse_protocol::key_path(socket);
+        let key = clerse_protocol::read_key(&path).map_err(|e| format!("{}: {e}", path.display()));
         Ok(Link {
+            key,
             reader: BufReader::new(writer.try_clone()?),
             writer,
             next_id: first_id(),
@@ -401,18 +416,33 @@ impl Link {
         }
     }
 
-    fn age(&mut self) -> Result<Age, String> {
-        let answer = match self.ask(Call::DaemonVersion {})? {
+    fn age(&mut self) -> Result<Age, NoDaemon> {
+        use NoDaemon::{Down, Locked};
+        let key = self.key.as_ref().ok().cloned();
+        let mut locked = None;
+        let asks = Call::DaemonVersion {
+            key,
+            tells_user: true,
+        };
+        let answer = match self.ask(asks).map_err(Down)? {
             Ok(v) => {
                 let mut version: DaemonVersion = serde_json::from_value(v)
-                    .map_err(|e| format!("clerse-daemon gives no readable version: {e}"))?;
+                    .map_err(|e| Down(format!("clerse-daemon gives no readable version: {e}")))?;
+                locked = version.locked.then_some(version.pid);
                 self.put_aside = version.put_aside.take();
                 self.started_at = version.started_at;
                 Ok(version)
             }
+            Err(e) if e.code == ErrorCode::NotAllowed => {
+                return Err(Locked(e.message));
+            }
             Err(e) => Err(e),
         };
-        age_of(answer)
+        match (age_of(answer).map_err(Down)?, locked) {
+            (Age::Newer, _) => Ok(Age::Newer),
+            (_, Some(daemon)) => Err(Locked(locked_out(self.key.as_ref().err(), daemon))),
+            (age, None) => Ok(age),
+        }
     }
 
     fn stop(&mut self, force: bool) -> Result<bool, String> {
@@ -572,6 +602,7 @@ fn spawn_daemon(log: &Path, note: &Path) -> Result<Child, String> {
 pub(crate) fn pair() -> (Connection, UnixStream) {
     let (mine, daemon) = UnixStream::pair().unwrap();
     let link = Link {
+        key: Err(String::new()),
         reader: BufReader::new(mine.try_clone().unwrap()),
         writer: mine,
         next_id: 0,

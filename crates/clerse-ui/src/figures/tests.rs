@@ -207,6 +207,32 @@ fn a_figure_keeps_to_the_width_it_has(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn the_text_of_a_figure_on_a_card_breaks_its_lines_at_the_edge(cx: &mut TestAppContext) {
+    let (off, cx) = open(card(TREE, false), cx);
+    off.update(cx, |t, _| t.draws_figures = false);
+    let mut height = |w: f32| {
+        cx.simulate_resize(size(px(w), px(900.)));
+        cx.run_until_parked();
+        cx.debug_bounds("figure-text").unwrap().size.height
+    };
+    let (wide, narrow) = (height(2400.), height(420.));
+    assert!(narrow > wide * 2., "{narrow:?} against {wide:?}");
+}
+
+#[gpui::test]
+fn the_next_figure_is_first_laid_out_at_the_width_of_the_last(cx: &mut TestAppContext) {
+    let (chat, cx) = open(chat(TREE, false), cx);
+    chat.update_in(cx, |t, w, _| {
+        let mut figures = t.figures.borrow_mut();
+        let ruler = figures.ruler(w);
+        let width = figures.shown.values().next().unwrap().figure().width();
+        let key = (super::CARD, "next".to_string());
+        figures.show(&key, source_of(ADDER), true, &ruler);
+        assert_eq!(figures.shown[&key].figure().width(), width);
+    });
+}
+
 struct Rough;
 impl Measure for Rough {
     fn width(&self, text: &str, f: Font) -> f32 {

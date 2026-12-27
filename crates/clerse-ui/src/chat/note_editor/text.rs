@@ -15,7 +15,24 @@ pub(super) struct Shaping {
     line_height: Pixels,
 }
 
-fn shape(
+impl Shaping {
+    pub(super) fn of(look: &ui::TextLook) -> Self {
+        Self {
+            font: look.font.clone(),
+            font_size: look.size,
+            line_height: look.line,
+        }
+    }
+}
+
+pub(super) fn hint_color(field: Option<Field>) -> u32 {
+    match field.is_some_and(|f| f.enter == Enter::Send) {
+        true => TEXT_PLACEHOLDER,
+        false => NOTE_PLACEHOLDER,
+    }
+}
+
+pub(super) fn shape(
     text: &SharedString,
     sh: &Shaping,
     c: gpui::Hsla,
@@ -89,16 +106,7 @@ impl Element for NoteText {
         cx: &mut App,
     ) -> Rc<Layout> {
         let (text, placeholder) = shown(self.0.read(cx));
-        let hint = if self
-            .0
-            .read(cx)
-            .field
-            .is_some_and(|f| f.enter == Enter::Send)
-        {
-            TEXT_PLACEHOLDER
-        } else {
-            NOTE_PLACEHOLDER
-        };
+        let hint = hint_color(self.0.read(cx).field);
         let c = color(if placeholder { hint } else { TEXT });
         let shaped = shape(&text, sh, c, Some(bounds.size.width), window);
         let mut start = 0;
@@ -129,16 +137,13 @@ impl Element for NoteText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (focus, sel, marked, cursor, caret, scroll, scroll_to_caret) = {
+        let (focus, sel, marked, cursor) = {
             let e = self.0.read(cx);
             (
                 e.focus.clone(),
                 e.buf.selection(),
                 e.buf.marked(),
                 e.buf.cursor(),
-                e.field.map_or(TEXT, |f| f.caret),
-                e.scroll.clone(),
-                e.scroll_to_caret,
             )
         };
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.0.clone()), cx);
@@ -181,46 +186,66 @@ impl Element for NoteText {
                 ));
             }
         }
-        let mut moved_scroll = false;
-        if focus.is_focused(window) {
-            let k = f32::from(window.rem_size()) / 16.;
-            let p = layout.point_of(cursor);
-            window.paint_quad(fill(Bounds::new(p, size(px(1.5 * k), lh)), color(caret)));
-            if scroll_to_caret && let Some(scroll) = &scroll {
-                let vp = scroll.bounds();
-                if vp.size.height > px(0.) {
-                    let mut off = scroll.offset();
-                    if p.y < vp.top() {
-                        off.y = (off.y + (vp.top() - p.y)).min(px(0.));
-                        scroll.set_offset(off);
-                        moved_scroll = true;
-                    } else if p.y + lh > vp.bottom() {
-                        off.y -= (p.y + lh) - vp.bottom();
-                        scroll.set_offset(off);
-                        moved_scroll = true;
-                    }
+        let caret = Bounds::new(layout.point_of(cursor), size(px(0.), lh));
+        follow_caret(&self.0, bounds, Some(caret), window, cx);
+    }
+}
+
+pub(super) fn follow_caret(
+    editor: &Entity<NoteEditor>,
+    bounds: Bounds<Pixels>,
+    caret: Option<Bounds<Pixels>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (focus, ink, scroll, scroll_to_caret) = {
+        let e = editor.read(cx);
+        (
+            e.focus.clone(),
+            e.field.map_or(TEXT, |f| f.caret),
+            e.scroll.clone(),
+            e.scroll_to_caret,
+        )
+    };
+    let mut moved_scroll = false;
+    if let Some(caret) = caret.filter(|_| focus.is_focused(window)) {
+        let k = f32::from(window.rem_size()) / 16.;
+        let (p, lh) = (caret.origin, caret.size.height);
+        window.paint_quad(fill(Bounds::new(p, size(px(1.5 * k), lh)), color(ink)));
+        if scroll_to_caret && let Some(scroll) = &scroll {
+            let vp = scroll.bounds();
+            if vp.size.height > px(0.) {
+                let mut off = scroll.offset();
+                if p.y < vp.top() {
+                    off.y = (off.y + (vp.top() - p.y)).min(px(0.));
+                    scroll.set_offset(off);
+                    moved_scroll = true;
+                } else if p.y + lh > vp.bottom() {
+                    off.y -= (p.y + lh) - vp.bottom();
+                    scroll.set_offset(off);
+                    moved_scroll = true;
                 }
             }
         }
-        let view = window.current_view();
-        self.0.update(cx, |e, _| {
-            e.view = Some(view);
-            e.bounds = match (&e.scroll, e.field.map(|f| f.max_h)) {
-                (Some(s), None) if s.bounds().size.height > px(0.) => s.bounds(),
-                (Some(s), Some(Some(_))) if s.bounds().size.height > px(0.) => {
-                    bounds.intersect(&s.bounds())
-                }
-                _ => bounds,
-            };
-            e.scroll_to_caret = false;
-        });
-        if moved_scroll {
-            // The scroll container read its offset before this paint. A notify inside a draw
-            // reaches no observer (gpui `invalidate_view`), so ask for the next frame once this one
-            // is done.
-            let editor = self.0.clone();
-            window.defer(cx, move |_, cx| editor.update(cx, |_, cx| cx.notify()));
-        }
+    }
+    let view = window.current_view();
+    editor.update(cx, |e, _| {
+        e.view = Some(view);
+        e.bounds = match (&e.scroll, e.field.map(|f| f.max_h)) {
+            (Some(s), None) if s.bounds().size.height > px(0.) => s.bounds(),
+            (Some(s), Some(Some(_))) if s.bounds().size.height > px(0.) => {
+                bounds.intersect(&s.bounds())
+            }
+            _ => bounds,
+        };
+        e.scroll_to_caret = false;
+    });
+    if moved_scroll {
+        // The scroll container read its offset before this paint. A notify inside a draw
+        // reaches no observer (gpui `invalidate_view`), so ask for the next frame once this one
+        // is done.
+        let editor = editor.clone();
+        window.defer(cx, move |_, cx| editor.update(cx, |_, cx| cx.notify()));
     }
 }
 

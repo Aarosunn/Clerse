@@ -1,5 +1,6 @@
 use clerse_genui::build::KINDS;
 use clerse_genui::figure::draws;
+use std::collections::BTreeSet;
 
 const TOLD: &str = include_str!("../../clerse-daemon/src/features/figures.md");
 
@@ -36,5 +37,56 @@ fn what_agents_are_told_can_be_drawn() {
     assert_eq!(circuits.len(), 2);
     for parts in circuits {
         assert!(draws(&format!("root = Circuit(\"t\", {parts})")), "{parts}");
+    }
+}
+
+const PARTS: [&str; 17] = [
+    "AND", "C", "DUp", "Down", "In", "L", "NMOS", "NPN", "Out", "Par", "R", "Series", "Step",
+    "Tap", "V", "XOR", "log2",
+];
+
+fn block() -> &'static str {
+    let rest = TOLD.split("```ui\n").nth(1).unwrap();
+    rest.split("```").next().unwrap()
+}
+
+#[test]
+fn every_name_that_is_called_is_a_kind_or_a_part_of_one() {
+    let code = quoted().chain([block()]);
+    let called = code.flat_map(|c| {
+        let before = c.split('(').rev().skip(1);
+        before.map(|b| b.rsplit(|c: char| !c.is_alphanumeric()).next().unwrap())
+    });
+    let called: BTreeSet<_> = called.filter(|n| !n.is_empty()).collect();
+    let parts: Vec<_> = called.into_iter().filter(|n| !KINDS.contains(n)).collect();
+    assert_eq!(parts, PARTS);
+}
+
+#[test]
+fn the_patterns_agents_are_told_can_be_drawn_once_filled_in() {
+    let fill = |pattern: &str| {
+        [
+            (", \u{2026}", ""),
+            ("[\u{2026}]", "[\"7\", \"8*\"]"),
+            ("[numbers]", "[1, 2]"),
+            ("[items]", "[Text(\"a\"), Text(\"b\")]"),
+            (
+                "[parts]",
+                "[Down([V(\"V1\", \"5 V\")]), R(\"R1\", \"1 k\")]",
+            ),
+            ("value", "42"),
+        ]
+        .iter()
+        .fold(pattern.to_string(), |s, (blank, with)| {
+            s.replace(blank, with)
+        })
+    };
+    let is_kind = |q: &&str| q.split_once('(').is_some_and(|(k, _)| KINDS.contains(&k));
+    let patterns: Vec<_> = quoted().filter(is_kind).collect();
+    let shown = |k: &&&str| patterns.iter().any(|p| p.starts_with(&format!("{k}(")));
+    let left: Vec<_> = KINDS.iter().filter(|k| !shown(k)).collect();
+    assert_eq!(left, [&"Column", &"Markdown", &"Line"], "Line is as Bar");
+    for p in patterns {
+        assert!(draws(&format!("root = {}", fill(p))), "{}", fill(p));
     }
 }

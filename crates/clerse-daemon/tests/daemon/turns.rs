@@ -445,14 +445,10 @@ async fn model_and_effort_ride_the_turn_and_are_kept_on_the_user_node() {
         .turn_with(a1, "second", json!({"model": "opus", "effort": "high"}))
         .await;
     let line = env.argv(1);
-    for want in [
-        "--resume",
-        "--fork-session",
-        "--model opus",
-        "--effort high",
-    ] {
+    for want in ["--resume", "--model opus", "--effort high"] {
         assert!(line.contains(want), "{want} missing in {line}");
     }
+    assert!(!line.contains("--fork-session"), "{line}");
     assert!(!env.argv(0).contains("--effort"), "no choice, no flag");
     let check = |nodes: &[Node]| {
         let u = nodes.iter().find(|n| n.id == u2).unwrap();
@@ -977,6 +973,8 @@ async fn the_concurrent_turn_cap_is_a_setting_defaulting_to_ten() {
     let env = Env::new("deny").await;
     let mut c = env.client().await;
     let (pid, a) = c.setup(&env.proj()).await;
+    let room = json!({"scope": "global", "key": "max_canvas_chats", "value": 12});
+    c.call("settings.set", room).await;
     c.start(a, "1").await.unwrap();
     for n in 2..=10 {
         let chat = c.new_chat(pid).await;
