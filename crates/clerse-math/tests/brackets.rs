@@ -54,6 +54,24 @@ fn whatever_follows_typed_marks_is_text_as_when_it_is_read() {
 }
 
 #[test]
+fn a_space_behind_typed_marks_ends_the_formula_for_brackets_and_powers() {
+    for text in [
+        "\\(\\to\\) (maps to) is",
+        "\\(\\sum\\) (the sum)",
+        "\\(\\in\\) (element of)",
+        "\\(\\sin\\)  (sine)",
+        "\\(\\in\\) [0, 1]",
+        "\\(a +\\) (b) + 1",
+        "\\(\\sum_{i=1}\\) ^n",
+        "\\(\\sum^n\\) _i",
+    ] {
+        assert_eq!(typed(text).text(), text);
+    }
+    assert_eq!(typed("x^2 = (a) + 1").text(), "\\(x^2 = (a) + 1\\)");
+    assert_eq!(typed("sum_(i=1) ^n").text(), "\\(\\sum_{i=1}^n\\) ");
+}
+
+#[test]
 fn two_powers_side_by_side_stay_apart_in_latex() {
     let after = |text: &str, keys: &str| {
         let mut editor = Editor::load(text);

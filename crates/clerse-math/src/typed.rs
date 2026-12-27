@@ -21,6 +21,8 @@ pub fn to_typed(row: &[Node]) -> String {
 }
 
 fn spelled(row: &[Node], is_end: bool) -> String {
+    #[cfg(test)]
+    crate::work::add(1);
     let mut out = String::new();
     let mut at = 0;
     while at < row.len() {
@@ -94,43 +96,37 @@ fn piece(node: &Node, is_end: bool) -> String {
 }
 
 fn script(sign: char, row: Option<&Row>, is_end: bool) -> String {
-    let typed = |row: &Row| {
-        format!(
-            "{sign}{}",
-            in_brackets(row, is_bare_script(sign, row), is_end)
-        )
-    };
-    row.map_or_default(typed)
+    let is_bare = |typed: &str| is_bare_script(sign, typed);
+    row.map_or_default(|row| format!("{sign}{}", in_brackets(row, is_bare, is_end)))
 }
 
 fn term(row: &[Node], is_end: bool) -> String {
-    in_brackets(row, is_bare_term(row), is_end)
+    in_brackets(row, |typed| is_bare_term(row, typed), is_end)
 }
 
-fn in_brackets(row: &[Node], is_bare: bool, is_end: bool) -> String {
+fn in_brackets(row: &[Node], is_bare: impl Fn(&str) -> bool, is_end: bool) -> String {
     let is_unfinished = is_end && matches!(row, [Node::Fence(fence)] if fence.close.is_none());
     let typed = spelled(row, is_unfinished);
-    if is_bare || is_unfinished {
+    if is_unfinished || is_bare(&typed) {
         typed
     } else {
         format!("({typed})")
     }
 }
 
-fn is_bare_script(sign: char, row: &[Node]) -> bool {
-    let typed = to_typed(row);
+fn is_bare_script(sign: char, typed: &str) -> bool {
     let body = typed.strip_prefix(['+', '-']).filter(|_| sign == '^');
-    let body = body.unwrap_or(&typed);
+    let body = body.unwrap_or(typed);
     let is_number = |part: &str| part.chars().all(|c| c.is_ascii_digit()) && !part.is_empty();
     let is_decimal = (body.split_once('.')).is_some_and(|(a, b)| is_number(a) && is_number(b));
     let is_word = !body.is_empty() && body.chars().all(char::is_alphanumeric);
-    is_word || is_decimal || matches!(&*typed, "*" | "+" | "-")
+    is_word || is_decimal || matches!(typed, "*" | "+" | "-")
 }
 
-fn is_bare_term(row: &[Node]) -> bool {
+fn is_bare_term(row: &[Node], typed: &str) -> bool {
     let is_group = matches!(row, [Node::Fence(_)]);
     let is_part = |n: &Node| n.is_operand() && !matches!(n, Node::Frac(..));
-    !row.is_empty() && !is_group && row.iter().all(is_part) && !to_typed(row).contains(' ')
+    !row.is_empty() && !is_group && row.iter().all(is_part) && !typed.contains(' ')
 }
 
 pub struct Parsed {

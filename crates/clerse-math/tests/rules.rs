@@ -1,4 +1,5 @@
 use clerse_math::edit::{Editor, Go};
+use clerse_math::node::DEEPEST;
 
 fn typed(keys: &str) -> Editor {
     let mut editor = Editor::default();
@@ -451,6 +452,14 @@ fn a_pasted_formula_joins_the_one_it_continues() {
     assert_eq!(pasted("y^2 + 3", "←"), "\\(y^2 +\\frac{1}{2} 3\\)");
     assert_eq!(pasted("y^2 ", ""), "\\(y^2\\) \\(\\frac{1}{2}\\)");
     assert_eq!(pasted("so ", ""), "so \\(\\frac{1}{2}\\)");
+}
+
+#[test]
+fn powers_as_deep_as_they_may_be_go_back_to_their_keys() {
+    let mut editor = typed(&format!("x{}", "^".repeat(DEEPEST)));
+    press(&mut editor, "⏼");
+    let brackets = ["^(".repeat(DEEPEST), ")".repeat(DEEPEST)];
+    assert_eq!(editor.text(), format!("x{}", brackets.concat()));
 }
 
 #[test]
