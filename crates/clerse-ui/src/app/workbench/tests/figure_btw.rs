@@ -1,4 +1,5 @@
 use super::figures::{made, open_with, pull_out, source};
+use super::unsent::{app, finds, left};
 use super::*;
 use crate::fixtures::figures::TREE;
 use crate::viewer::view_win;
@@ -36,14 +37,17 @@ fn ask(wb: &Entity<Workbench>, cx: &mut VisualTestContext, words: &str) -> Vec<C
     goes_out(wb, cx)
 }
 
+fn on_canvas(wb: &Entity<Workbench>, cx: &mut VisualTestContext, x: f32, y: f32) -> Point<Pixels> {
+    wb.read_with(cx, |t, _| {
+        let (pan, zoom) = (t.camera.pan, t.camera.zoom);
+        point(px(x * zoom + pan.x), px(y * zoom + pan.y))
+    })
+}
+
 fn pill(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> bool {
     let card = rect_of(wb, cx, view_win(9));
-    let at = wb.read_with(cx, |t, _| {
-        let (pan, zoom) = (t.camera.pan, t.camera.zoom);
-        let of = |v: f32, by: f32| v * zoom + by;
-        (of(card.x + 60., pan.x), of(card.y + 90., pan.y))
-    });
-    cx.simulate_mouse_move(point(px(at.0), px(at.1)), None, Modifiers::default());
+    let at = on_canvas(wb, cx, card.x + 60., card.y + 90.);
+    cx.simulate_mouse_move(at, None, Modifiers::default());
     draw(cx);
     cx.debug_bounds(PILL).is_some()
 }
@@ -126,8 +130,13 @@ fn stored(wb: &Entity<Workbench>, cx: &mut VisualTestContext, calls: &[Call]) ->
     else {
         panic!("{calls:?}")
     };
-    let view = a_view(9, item.clone());
-    model(wb, cx, |m| m.apply(Event::ViewUpdated { view }));
+    model(wb, cx, |m| {
+        let view = clerse_protocol::View {
+            item: item.clone(),
+            ..m.figure(9).unwrap().clone()
+        };
+        m.apply(Event::ViewUpdated { view });
+    });
     item.clone()
 }
 
@@ -278,6 +287,7 @@ fn a_changed_figure_goes_into_the_message_only_by_its_button(cx: &mut TestAppCon
 
     let newer = ViewItem {
         text: new.text.as_deref().map(|t| t.replace("\"14\"", "\"15\"")),
+        versions: new.versions.iter().chain(&new.text).cloned().collect(),
         ..new
     };
     let view = a_view(9, newer.clone());
@@ -324,4 +334,322 @@ fn a_card_lists_its_own_questions(cx: &mut TestAppContext) {
     let rows = wb.read_with(cx, |t, _| t.history_of(view_win(9)).0);
     let rows: Vec<_> = rows.iter().map(|r| &*r.question).collect();
     assert_eq!(rows, [ASKED]);
+}
+
+fn block(figure: &str) -> String {
+    format!("```ui\n{figure}\n```")
+}
+
+#[gpui::test]
+fn the_new_figure_is_found_among_other_blocks(cx: &mut TestAppContext) {
+    let (old, new) = (block(source(TREE)), block(source(&seven())));
+    let broken = block("root = Canvas([circle)");
+    let in_a_list = format!("- like this:\n\n  {}", new.replace('\n', "\n  "));
+    for text in [
+        format!("{broken}\n\nRather:\n\n{new}"),
+        format!("It was:\n\n{old}\n\nNow:\n\n{new}"),
+        format!("{new}\n\nIt was:\n\n{old}"),
+        in_a_list,
+    ] {
+        let (wb, cx) = with_card(cx);
+        asked(&wb, cx);
+        let calls = says(&wb, cx, answer(5, NodeStatus::Done, &text));
+        assert_eq!(calls.len(), 1, "{text}");
+        assert_eq!(stored(&wb, cx, &calls).title, "Insert 7");
+    }
+}
+
+#[gpui::test]
+fn an_open_panel_sends_nothing_once_figures_are_switched_off(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    open_btw(&wb, cx);
+    model(&wb, cx, |m| m.figures = Some(false));
+    cx.simulate_input(ASKED);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(goes_out(&wb, cx), []);
+    let text = wb.read_with(cx, |t, cx| t.btw.typed(cx));
+    assert_eq!(text, Some((view_win(9), ASKED.into())));
+}
+
+#[gpui::test]
+fn a_second_question_waits_while_the_first_is_on_its_way(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    let first = ask(&wb, cx, ASKED);
+    model(&wb, cx, |m| m.batch_tokens(&first));
+    wb.update_in(cx, Workbench::close_btw);
+    assert_eq!(ask(&wb, cx, "and blue"), []);
+    let busy = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Busy, "2 run");
+    model(&wb, cx, |m| m.on_response(&first[0], Err(busy)));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(goes_out(&wb, cx).len(), 1);
+}
+
+#[gpui::test]
+fn figures_of_one_name_go_into_the_message_side_by_side(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    wb.update(cx, |t, cx| {
+        t.input.update(cx, |i, _| i.fill("why \\(n^2\\)?".into()));
+    });
+    let new = changed(&wb, cx);
+    let other = clerse_protocol::AttachmentInput {
+        kind: clerse_protocol::AttachmentKind::Note,
+        name: new.title,
+        media_type: None,
+        data: block("root = Stat(\"Insert 7\", 1)"),
+    };
+    model(&wb, cx, |m| m.attach(other));
+    click_on(cx, "figure-to-message");
+    assert_eq!(files(&wb, cx).len(), 2);
+    assert_eq!(box_text(&wb, cx), "why \\(n^2\\)?");
+}
+
+fn restarted<'a>(
+    a: &Aside,
+    view: &clerse_protocol::View,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    let nodes = vec![
+        said(3, None, Role::User, "draw it"),
+        said(4, Some(3), Role::Assistant, TREE),
+    ];
+    let (wb, cx) = app(cx, nodes);
+    let (asides, views) = (
+        Call::AsideList { project_id: 1 },
+        Call::ViewList { project_id: 1 },
+    );
+    model(&wb, cx, |m| m.on_response(&asides, Ok(json!([a]))));
+    model(&wb, cx, |m| m.on_response(&views, Ok(json!([view]))));
+    (wb, cx)
+}
+
+fn card_since(updated_at: i64) -> clerse_protocol::View {
+    let item = ViewItem {
+        kind: clerse_protocol::ViewKind::Figure,
+        title: "Insert 5".into(),
+        node_id: Some(4),
+        tool_use_id: None,
+        path: None,
+        text: Some(source(TREE).into()),
+        media_type: None,
+        data: None,
+        versions: vec![],
+    };
+    clerse_protocol::View {
+        updated_at,
+        node_id: Some(4),
+        ..a_view(9, item)
+    }
+}
+
+#[gpui::test]
+fn an_answer_that_came_around_a_restart_of_the_app_still_changes_the_card(cx: &mut TestAppContext) {
+    let mut done = answer(5, NodeStatus::Done, &seven());
+    done.content.finished_at = Some(20);
+    {
+        let (wb, cx) = restarted(&answer(5, NodeStatus::Streaming, ""), &card_since(10), cx);
+        assert_eq!(goes_out(&wb, cx), []);
+        let calls = says(&wb, cx, done.clone());
+        assert_eq!(stored(&wb, cx, &calls).title, "Insert 7");
+    }
+    {
+        let (wb, cx) = restarted(&done, &card_since(10), cx);
+        let calls = goes_out(&wb, cx);
+        assert_eq!(stored(&wb, cx, &calls).title, "Insert 7");
+        let again = Call::AsideList { project_id: 1 };
+        model(&wb, cx, |m| m.on_response(&again, Ok(json!([done]))));
+        assert_eq!(goes_out(&wb, cx), [], "once");
+    }
+    let (wb, cx) = restarted(&done, &card_since(20), cx);
+    assert_eq!(goes_out(&wb, cx), [], "changed or undone since");
+}
+
+#[gpui::test]
+fn a_question_typed_on_a_card_comes_back_on_it_after_a_restart(cx: &mut TestAppContext) {
+    let (wb, cx_) = with_card(cx);
+    open_btw(&wb, cx_);
+    cx_.simulate_input(ASKED);
+    let all = left(&wb, cx_);
+    let none = answer(5, NodeStatus::Error, "");
+    let (wb, cx) = restarted(&none, &card_since(10), cx);
+    finds(&wb, cx, all);
+    let text = wb.read_with(cx, |t, cx| t.btw.typed(cx));
+    assert_eq!(text, Some((view_win(9), ASKED.into())));
+}
+
+#[gpui::test]
+fn the_panel_says_what_an_answer_did(cx: &mut TestAppContext) {
+    for (text, selector, pin) in [
+        (seven(), "figure-changed", false),
+        (block(source(TREE)), "figure-same", false),
+        (block("root = Canvas([circle)"), "figure-not-drawn", false),
+        ("It is balanced.".into(), "btw-pin", true),
+    ] {
+        let (wb, cx) = with_card(cx);
+        asked(&wb, cx);
+        let calls = says(&wb, cx, answer(5, NodeStatus::Done, &text));
+        if !calls.is_empty() {
+            stored(&wb, cx, &calls);
+        }
+        settle(cx);
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+        assert_eq!(cx.debug_bounds("btw-pin").is_some(), pin, "{text}");
+        if selector == "figure-changed" {
+            let undo = model(&wb, cx, crate::state::Model::undo);
+            stored(&wb, cx, &undo);
+            settle(cx);
+            assert!(cx.debug_bounds("figure-as-before").is_some());
+        }
+    }
+}
+
+#[gpui::test]
+fn an_answer_in_words_on_a_changed_figure_can_be_pinned(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    changed(&wb, cx);
+    let call = ask(&wb, cx, "why 7?");
+    let waits = Aside {
+        question: "why 7?".into(),
+        ..answer(6, NodeStatus::Streaming, "")
+    };
+    model(&wb, cx, |m| m.on_response(&call[0], Ok(json!(waits))));
+    let words = Aside {
+        question: "why 7?".into(),
+        ..answer(6, NodeStatus::Done, "You asked for it.")
+    };
+    assert_eq!(says(&wb, cx, words), []);
+    settle(cx);
+    assert!(cx.debug_bounds("btw-pin").is_some());
+    let buttons: Vec<String> = cx.pressables().into_iter().map(|b| b.0).collect();
+    assert!(!buttons.iter().any(|b| b == "figure-before"), "{buttons:?}");
+}
+
+#[gpui::test]
+fn undo_goes_back_change_by_change_also_while_the_next_question_runs(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    let first = item(&wb, cx);
+    let second = changed(&wb, cx);
+    let waits = answer(6, NodeStatus::Streaming, "");
+    let call = ask(&wb, cx, ASKED);
+    model(&wb, cx, |m| m.on_response(&call[0], Ok(json!(waits))));
+    let undo = model(&wb, cx, crate::state::Model::undo);
+    assert_eq!(stored(&wb, cx, &undo), first);
+    let nine = seven().replace('7', "9");
+    let calls = says(&wb, cx, answer(6, NodeStatus::Done, &nine));
+    let third = stored(&wb, cx, &calls);
+    assert_eq!(third.versions, [first.text.clone().unwrap()]);
+    let undo = model(&wb, cx, crate::state::Model::undo);
+    assert_eq!(stored(&wb, cx, &undo), first);
+    assert_ne!(second.text, third.text);
+
+    let redo = model(&wb, cx, crate::state::Model::redo);
+    assert_eq!(stored(&wb, cx, &redo), third);
+    click_on(cx, "figure-before");
+    let calls = goes_out(&wb, cx);
+    assert_eq!(stored(&wb, cx, &calls), first);
+    let undo = model(&wb, cx, crate::state::Model::undo);
+    assert_eq!(
+        stored(&wb, cx, &undo),
+        third,
+        "Undo change is a step as well"
+    );
+}
+
+#[gpui::test]
+fn two_cards_asked_at_once_get_their_own_answers(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    let first = asked(&wb, cx);
+    let other = clerse_protocol::View {
+        node_id: Some(4),
+        ..a_view(10, item(&wb, cx))
+    };
+    view_answer(&wb, cx, other);
+    wb.update_in(cx, |t, w, cx| t.open_btw_on(view_win(10), w, cx));
+    cx.simulate_input(ASKED);
+    cx.simulate_keystrokes("enter");
+    let calls = goes_out(&wb, cx);
+    let [
+        second @ Call::AsideAsk {
+            view_id: Some(10), ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?} after {first:?}")
+    };
+    let of_the_other = |status, text: &str| Aside {
+        view_id: Some(10),
+        ..answer(6, status, text)
+    };
+    let waits = of_the_other(NodeStatus::Streaming, "");
+    model(&wb, cx, |m| m.on_response(second, Ok(json!(waits))));
+    assert_eq!(says(&wb, cx, of_the_other(NodeStatus::Done, "No.")), []);
+    let calls = says(&wb, cx, answer(5, NodeStatus::Done, &seven()));
+    assert_eq!(stored(&wb, cx, &calls).title, "Insert 7");
+    let kept = model(&wb, cx, |m| m.figure(10).unwrap().item.title.clone());
+    assert_eq!(kept, "Insert 5");
+}
+
+#[gpui::test]
+fn a_card_that_was_put_away_meanwhile_is_changed_and_stays_away(cx: &mut TestAppContext) {
+    use clerse_protocol::ViewState;
+    for state in [ViewState::Minimised, ViewState::Closed] {
+        let (wb, cx) = with_card(cx);
+        asked(&wb, cx);
+        let away = clerse_protocol::View {
+            state,
+            node_id: Some(4),
+            ..a_view(9, item(&wb, cx))
+        };
+        view_answer(&wb, cx, away);
+        goes_out(&wb, cx);
+        let calls = says(&wb, cx, answer(5, NodeStatus::Done, &seven()));
+        assert!(
+            matches!(&calls[..], [Call::ViewUpdate { state: None, item: Some(i), .. }] if i.title == "Insert 7"),
+            "{calls:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_card_whose_reply_is_gone_offers_no_btw(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    asked(&wb, cx);
+    model(&wb, cx, |m| {
+        m.apply(Event::AsideDeleted { aside_id: 5 });
+        m.apply(Event::NodeDeleted { node_id: 3 });
+    });
+    let card = item(&wb, cx);
+    let of_the_reply = clerse_protocol::View {
+        node_id: Some(4),
+        ..a_view(9, card)
+    };
+    view_answer(&wb, cx, of_the_reply);
+    assert!(!pill(&wb, cx));
+}
+
+#[gpui::test]
+fn a_card_that_is_dragged_changes_under_the_pointer(cx: &mut TestAppContext) {
+    let drag = |changes: bool, cx: &mut TestAppContext| {
+        let (wb, cx) = with_card(cx);
+        asked(&wb, cx);
+        wb.update_in(cx, Workbench::close_btw);
+        settle(cx);
+        let card = rect_of(&wb, cx, view_win(9));
+        let head = on_canvas(&wb, cx, card.x + 90., card.y + 16.);
+        let to = |by: f32| head + point(px(by), px(by));
+        let m = Modifiers::default();
+        cx.simulate_mouse_move(head, None, m);
+        cx.simulate_mouse_down(head, MouseButton::Left, m);
+        cx.simulate_mouse_move(to(40.), Some(MouseButton::Left), m);
+        if changes {
+            let calls = says(&wb, cx, answer(5, NodeStatus::Done, &seven()));
+            assert_eq!(stored(&wb, cx, &calls).title, "Insert 7");
+        }
+        cx.simulate_mouse_move(to(80.), Some(MouseButton::Left), m);
+        cx.simulate_mouse_up(to(80.), MouseButton::Left, m);
+        settle(cx);
+        (card, rect_of(&wb, cx, view_win(9)))
+    };
+    let (still, moving) = (drag(false, cx), drag(true, cx));
+    assert_eq!(still, moving);
+    assert_ne!(still.0, still.1);
 }
