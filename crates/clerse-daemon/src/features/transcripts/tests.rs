@@ -5,6 +5,18 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+fn delete_transcript_in(
+    root: &Path,
+    key: &str,
+    session_id: &str,
+    needed: &HashSet<String>,
+) -> DeleteOutcome {
+    only_our_transcript(root, key, session_id, needed).map_or_else(
+        |outcome| outcome,
+        |seen| delete_unchanged_transcript(root, key, session_id, needed, seen),
+    )
+}
+
 struct Transcripts(tempfile::TempDir);
 
 impl Transcripts {
@@ -1113,4 +1125,22 @@ fn the_sweep_leaves_a_session_that_is_taken_up_after_it_read_it() {
         assert!(file.exists(), "{by}");
         assert_eq!(waiting(&store), [UUID_A], "{by}");
     }
+}
+
+#[test]
+fn a_changed_file_goes_back_to_its_name_but_never_over_a_new_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let [path, aside] = ["session.jsonl", "session.jsonl.swept"].map(|name| dir.path().join(name));
+    std::fs::write(&aside, "changed").unwrap();
+    put_back(&aside, &path).unwrap();
+    let back = BTreeMap::from([(path.clone(), b"changed".to_vec())]);
+    assert_eq!(all_in(dir.path()), back);
+
+    std::fs::write(&aside, "changed again").unwrap();
+    assert!(put_back(&aside, &path).is_err());
+    let both = BTreeMap::from([
+        (path, b"changed".to_vec()),
+        (aside, b"changed again".to_vec()),
+    ]);
+    assert_eq!(all_in(dir.path()), both);
 }

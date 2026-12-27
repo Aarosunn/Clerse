@@ -18,8 +18,8 @@ pub(crate) use command::{CONFIG_DIR_ENV, ENTRYPOINT, build_of, claude_bin, insta
 #[cfg(test)]
 pub(crate) use lines::answer_line;
 pub(crate) use parser::{
-    CliEvent, RowRead, SessionRow, classify, is_refused, kept_and_whole, session_events,
-    session_rows, stopped_by_words, truncate,
+    CliEvent, RowOrigin, RowRead, SessionRow, classify, is_refused, kept_and_whole, row_origins,
+    session_events, session_rows, stopped_by_words, truncate,
 };
 pub(crate) use session::{CHANGED_AT_START, ClaudeSession, Held};
 
