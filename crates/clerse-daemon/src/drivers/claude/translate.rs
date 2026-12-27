@@ -7,7 +7,7 @@ use super::parser::{
 };
 use crate::drivers::Question;
 use crate::drivers::event::{
-    AgentLine, Ask, AskId, BackgroundLine, CommandsLine, ContextNow, DriverEvent, End,
+    AgentLine, Ask, AskId, BackgroundLine, CommandsLine, Compacting, ContextNow, DriverEvent, End,
     TaskStartedLine, ToolEnd, ToolStart, TurnEnd, Woke,
 };
 use clerse_protocol::{Allow, ShellStatus, ToolKind};
@@ -53,6 +53,7 @@ enum Turn {
         opened: bool,
         unsure: Option<Vec<CliEvent>>,
         sure: bool,
+        past_boundary: bool,
     },
     Woken,
     Own,
@@ -106,6 +107,7 @@ impl Translator {
                 opened: false,
                 unsure: None,
                 sure: false,
+                past_boundary: false,
             },
             tools_checked: self.tools_checked,
             ask_context: self.ask_context,
@@ -382,6 +384,7 @@ impl Translator {
                 opened: false,
                 unsure,
                 sure,
+                past_boundary: false,
             },
             Turn::Idle | Turn::Woken | Turn::Own | Turn::Begun(_) => Turn::Idle,
         };
@@ -433,6 +436,22 @@ impl Translator {
             CliEvent::Compacting(now) => {
                 if self.running() {
                     out.events.push_back(DriverEvent::Compaction(now));
+                }
+            }
+            CliEvent::CompactBoundary { before, after } => {
+                if let Turn::User { past_boundary, .. } = &mut self.turn {
+                    *past_boundary = true;
+                }
+                let done = Compacting::Done { before, after };
+                self.push(CliEvent::Compacting(done), out);
+            }
+            CliEvent::CompactDone { uuid } => {
+                if let Turn::User {
+                    past_boundary: true,
+                    ..
+                } = self.turn
+                {
+                    out.events.push_back(DriverEvent::ResumeAt(uuid));
                 }
             }
             CliEvent::Filled(tokens) => {
@@ -831,6 +850,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
     match ev {
         CliEvent::Init { .. }
         | CliEvent::MessageUuid(_)
+        | CliEvent::CompactDone { .. }
         | CliEvent::AssistantModel(_)
         | CliEvent::ThinkingStart
         | CliEvent::ThinkingDelta(_)
@@ -864,6 +884,7 @@ fn starts_a_turn(ev: &CliEvent) -> bool {
         | CliEvent::TaskEnded { .. }
         | CliEvent::Requesting
         | CliEvent::Compacting(_)
+        | CliEvent::CompactBoundary { .. }
         | CliEvent::Filled(_)
         | CliEvent::SubagentResult(_) => false,
     }

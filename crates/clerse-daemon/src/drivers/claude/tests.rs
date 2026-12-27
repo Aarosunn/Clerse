@@ -582,6 +582,112 @@ fn a_recorded_compaction_has_its_place_and_both_sizes() {
     assert!(sessions.iter().all(|id| *id == sessions[0]), "{sessions:?}");
 }
 
+const COMPACTED: &str = "e15926bc-9671-48fe-ae1b-a3b63ee56f0c";
+
+fn resume_points(events: &[DriverEvent]) -> Vec<&str> {
+    let points = events.iter().filter_map(|e| match e {
+        DriverEvent::ResumeAt(at) => Some(at.as_str()),
+        _ => None,
+    });
+    points.collect()
+}
+
+#[test]
+fn a_recorded_compaction_is_resumed_at_its_compacted_line_and_other_turns_at_their_messages() {
+    let told = told_all("compact");
+    let turns: Vec<Vec<&str>> = told
+        .split_inclusive(|e| matches!(e, DriverEvent::TurnEnd(_)))
+        .map(resume_points)
+        .collect();
+    let lines = raw("compact");
+    let mut messages: Vec<Vec<&str>> = lines
+        .split_inclusive(|v| v["type"] == "result")
+        .map(|turn| {
+            let said = turn.iter().filter(|v| v["type"] == "assistant");
+            said.map(|v| v["uuid"].as_str().unwrap()).collect()
+        })
+        .collect();
+    assert_eq!(messages[4], [""; 0], "a compaction prints no message");
+    messages[4] = vec![COMPACTED];
+    assert_eq!(turns, messages);
+}
+
+#[test]
+fn only_the_compacted_line_after_a_boundary_of_the_same_turn_is_a_place_to_resume() {
+    let lines = raw("compact");
+    let of = |field: &str, value: &str| lines.iter().find(|v| v[field] == value).unwrap().clone();
+    let (init, boundary) = (of("subtype", "init"), of("subtype", "compact_boundary"));
+    let (success, compacted) = (of("compact_result", "success"), of("uuid", COMPACTED));
+    let (message, result) = (of("type", "assistant"), of("local_command", "compact"));
+    let but = |line: &Value, pointer: &str, value: Value| {
+        let mut line = line.clone();
+        *line.pointer_mut(pointer).unwrap() = value;
+        line
+    };
+    let words = "/message/content";
+    let text = compacted.pointer(words).unwrap();
+    let other = "<local-command-stdout>Current model: `Haiku 5.5`</local-command-stdout>";
+    let block = json!([{"type": "text", "text": text}]);
+    let tool = json!([{"type": "tool_result", "tool_use_id": "t1", "content": text}]);
+    let failed = but(&success, "/compact_result", "failed".into());
+    let of_another = but(&compacted, words, other.into());
+    let by_a_person = but(&compacted, words, block);
+    let by_a_tool = but(&compacted, words, tool);
+    let not_replayed = but(&compacted, "/isReplay", false.into());
+    let of_an_agent = but(&compacted, "/parent_tool_use_id", "t1".into());
+    let mut own_result = result.clone();
+    own_result["origin"] = json!({"kind": "task-notification"});
+    let message_at = message["uuid"].as_str().unwrap();
+
+    let cases: [(&str, Vec<&Value>, &[&str]); 12] = [
+        ("compact", vec![&init, &boundary, &compacted], &[COMPACTED]),
+        (
+            "a message after it",
+            vec![&init, &boundary, &compacted, &message],
+            &[COMPACTED, message_at],
+        ),
+        (
+            "in the middle of a reply",
+            vec![&init, &boundary, &message],
+            &[message_at],
+        ),
+        ("no boundary", vec![&init, &success, &compacted], &[]),
+        (
+            "the boundary of the turn before",
+            vec![&init, &boundary, &result, &init, &compacted],
+            &[],
+        ),
+        (
+            "the boundary of a turn of the CLI's own",
+            vec![&init, &boundary, &own_result, &init, &compacted],
+            &[],
+        ),
+        ("failed", vec![&failed, &init, &compacted], &[]),
+        ("another command", vec![&init, &boundary, &of_another], &[]),
+        (
+            "not from the CLI",
+            vec![&init, &boundary, &not_replayed],
+            &[],
+        ),
+        ("a person", vec![&init, &boundary, &by_a_person], &[]),
+        ("a tool", vec![&init, &boundary, &by_a_tool], &[]),
+        ("an agent", vec![&init, &boundary, &of_an_agent], &[]),
+    ];
+    for (name, lines, want) in cases {
+        let (mut t, mut out) = (chat(), Out::default());
+        t.begin();
+        for line in lines {
+            if t.idle() {
+                t.begin();
+            }
+            for ev in parse_line(&line.to_string()) {
+                t.push(ev, &mut out);
+            }
+        }
+        assert_eq!(resume_points(&Vec::from(out.events)), want, "{name}");
+    }
+}
+
 #[test]
 fn task_tools_are_never_asked_under_the_daemons_flags() {
     let chat = fixture("tasks_chat");

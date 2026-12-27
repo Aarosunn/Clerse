@@ -1,7 +1,9 @@
 use crate::harness::{
     Client, Db, Env, ask_line, assistant_text_line, clerse_now, delta_line, init_line, last_stdin,
-    result_line, setting, text_start_line, tool_result_line, tool_use_line, wire_code,
+    result_line, setting, sid_of, spawns, text_start_line, tool_result_line, tool_use_line,
+    wire_code,
 };
+use crate::sessions::goes_on_in;
 use crate::{agy_chats, codex_chats};
 use clerse_protocol::{
     Account, Driver, EndReason, ErrorCode, Event, Node, NodeStatus, Outcome, Response, Role,
@@ -1391,6 +1393,69 @@ async fn a_compaction_is_told_as_it_runs_and_kept_in_its_place() {
         [(3, 1, false, Some(67_590)), (8, 1, true, None)],
         "the database has it"
     );
+}
+
+const COMPACTED: &str = "e15926bc-9671-48fe-ae1b-a3b63ee56f0c";
+
+async fn env_whose_process_compacts_at_every_message_but_the_first() -> Env {
+    let recorded = |name: &str| {
+        let root = env!("CARGO_MANIFEST_DIR");
+        format!("{root}/../../dev/fixtures/claude/{name}.ndjson")
+    };
+    let compact = std::fs::read_to_string(recorded("compact")).unwrap();
+    let turn = (compact.split_inclusive('\n'))
+        .skip_while(|line| !line.contains(r#""status":"compacting""#));
+    let end = turn
+        .clone()
+        .position(|line| line.contains(r#""type":"result""#));
+    let turn: String = turn.take(end.unwrap() + 1).collect();
+    assert!(turn.contains(COMPACTED));
+    let dir = tempfile::tempdir().unwrap();
+    let later = dir.path().join("compact.ndjson");
+    std::fs::write(&later, turn).unwrap();
+    let later = format!("FAKE_CLAUDE_LATER_FIXTURE='{}'", later.display());
+    Env::build(dir, &recorded("allow"), &later).await
+}
+
+#[tokio::test]
+async fn after_compact_the_next_message_goes_to_the_same_process_and_session() {
+    let env = env_whose_process_compacts_at_every_message_but_the_first().await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let compact = c.turn(first, "/compact").await;
+    let next = c.turn(compact, "two").await;
+    assert_eq!(spawns(&env), 1, "log:\n{}", env.log());
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, first);
+    assert_eq!(
+        [compact, next].map(|reply| sid_of(&nodes, reply)),
+        [&*session, &*session]
+    );
+    let of = |id| nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(of(compact).content.compactions.len(), 1);
+}
+
+#[tokio::test]
+async fn after_compact_a_new_process_resumes_the_session_and_a_branch_is_cut_at_the_compaction() {
+    let env = env_whose_process_compacts_at_every_message_but_the_first().await;
+    let mut c = env.client().await;
+    let (pid, root) = c.setup(&env.proj()).await;
+    let first = c.turn(root, "one").await;
+    let compact = c.turn(first, "/compact").await;
+    c.parked().await;
+    setting(&mut c, "live_memory_mb", json!(0)).await;
+    let next = c.turn(compact, "two").await;
+    assert_eq!(spawns(&env), 2, "log:\n{}", env.log());
+    let nodes = c.nodes(pid).await;
+    let session = sid_of(&nodes, first);
+    goes_on_in(&env.argv(1), &session);
+    assert_eq!(sid_of(&nodes, next), session);
+
+    let branch = c.turn(compact, "another way").await;
+    let cut = format!("--resume {session} --resume-session-at {COMPACTED} --fork-session");
+    assert!(env.argv(2).contains(&cut), "{}", env.argv(2));
+    assert_ne!(sid_of(&c.nodes(pid).await, branch), session);
 }
 
 #[tokio::test]
