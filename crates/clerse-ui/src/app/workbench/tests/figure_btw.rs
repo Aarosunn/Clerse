@@ -1,5 +1,5 @@
 use super::figures::{made, open_with, pull_out, source};
-use super::unsent::{app, finds, left, opens};
+use super::unsent::{app, finds, left, opens, opens_with};
 use super::*;
 use crate::fixtures::figures::TREE;
 use crate::state::unsent::{Unsent, What};
@@ -723,6 +723,7 @@ fn a_question_typed_on_a_card_waits_for_its_workspace(cx: &mut TestAppContext) {
 fn a_question_refused_while_another_workspace_is_open_is_kept(cx: &mut TestAppContext) {
     let (wb, cx) = with_card(cx);
     let calls = ask(&wb, cx, ASKED);
+    model(&wb, cx, |m| m.batch_tokens(&calls));
     opens(&wb, cx, 2);
     let busy = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Busy, "3 run");
     model(&wb, cx, |m| m.on_response(&calls[0], Err(busy)));
@@ -888,4 +889,125 @@ fn undo_change_is_offered_only_while_the_answer_is_on_the_card(cx: &mut TestAppC
     in_another_window(&wb, cx, "15");
     assert!(!offers(cx, "figure-before"), "it would take back theirs");
     assert!(offers(cx, "figure-to-message"));
+}
+
+fn drawn_reply() -> Vec<clerse_protocol::Node> {
+    vec![
+        said(3, None, Role::User, "draw it"),
+        said(4, Some(3), Role::Assistant, TREE),
+    ]
+}
+
+fn never_arrived(cx: &mut TestAppContext) -> Vec<Unsent> {
+    let (wb, cx) = with_card(cx);
+    let calls = ask(&wb, cx, ASKED);
+    model(&wb, cx, |m| {
+        m.batch_tokens(&calls);
+        m.on_lost(77, &calls[0]);
+    });
+    left(&wb, cx)
+}
+
+fn as_the_version_before_wrote_it() -> Vec<Unsent> {
+    let ask = Call::AsideAsk {
+        node_id: 4,
+        prompt: ASKED.into(),
+        view_id: Some(9),
+    };
+    let what = json!({"is": "sent", "call": ask, "request": 77, "stood": null, "newest": 0});
+    let of_the_reply = json!({"id": 4, "at": 0});
+    let project = json!({"id": 1, "at": 0});
+    let one = json!({"project": project, "node": of_the_reply, "what": what});
+    serde_json::from_value(json!([one])).unwrap()
+}
+
+#[gpui::test]
+fn a_question_that_never_arrived_keeps_its_card_after_a_restart(cx: &mut TestAppContext) {
+    let asides = (Call::AsideList { project_id: 1 }, json!([]));
+    let views = (Call::ViewList { project_id: 1 }, json!([card_since(10)]));
+    for old in [false, true] {
+        for lists in [[&asides, &views], [&views, &asides]] {
+            let all = match old {
+                true => as_the_version_before_wrote_it(),
+                false => never_arrived(cx),
+            };
+            let (wb, cx_) = app(cx, drawn_reply());
+            finds(&wb, cx_, all);
+            for (list, there) in lists {
+                model(&wb, cx_, |m| m.on_response(list, Ok(there.clone())));
+            }
+            draw(cx_);
+            opens(&wb, cx_, 2);
+            let all = left(&wb, cx_);
+            assert_eq!(questions(&all), [(1, 9, ASKED)], "{old} {lists:?}");
+
+            let none = answer(5, NodeStatus::Error, "");
+            let (wb, cx_) = restarted(&none, &card_since(10), cx);
+            finds(&wb, cx_, all);
+            open_btw(&wb, cx_);
+            let text = wb.read_with(cx_, |t, cx| t.btw.typed(cx));
+            assert_eq!(text, Some((view_win(9), ASKED.into())));
+        }
+    }
+}
+
+#[gpui::test]
+fn a_question_that_never_arrived_waits_for_the_list_of_cards(cx: &mut TestAppContext) {
+    let asides = Call::AsideList { project_id: 1 };
+    for old in [false, true] {
+        let all = match old {
+            true => as_the_version_before_wrote_it(),
+            false => never_arrived(cx),
+        };
+        let (wb, cx) = app(cx, drawn_reply());
+        finds(&wb, cx, all);
+        model(&wb, cx, |m| m.on_response(&asides, Ok(json!([]))));
+        opens(&wb, cx, 2);
+        let all = json!(left(&wb, cx)).to_string();
+        assert!(all.contains(ASKED), "{old} {all}");
+
+        opens_with(&wb, cx, 1, drawn_reply());
+        lists(&wb, cx, &[card_since(10)]);
+        model(&wb, cx, |m| m.on_response(&asides, Ok(json!([]))));
+        assert_eq!(questions(&left(&wb, cx)), [(1, 9, ASKED)], "{old}");
+    }
+}
+
+#[gpui::test]
+fn questions_on_their_way_are_kept_each_with_its_own_card(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    let about = |view_id| Call::AsideAsk {
+        node_id: 4,
+        prompt: ASKED.into(),
+        view_id,
+    };
+    let calls = [about(None), about(Some(9))];
+    let kept = model(&wb, cx, |m| {
+        m.batch_tokens(&calls);
+        json!(m.sent_unanswered((7..).zip(&calls)))
+    });
+    assert_eq!(kept[0][1]["card"], json!(null));
+    assert_eq!(kept[1][1]["card"]["view"]["id"], 9);
+}
+
+#[gpui::test]
+fn a_refused_question_is_kept_from_the_first_moment(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    for view_id in [Some(9), None] {
+        let ask = Call::AsideAsk {
+            node_id: 4,
+            prompt: ASKED.into(),
+            view_id,
+        };
+        let all = wb.update(cx, |t, cx| {
+            let m = &mut t.live_mut().unwrap().model;
+            m.batch_tokens(std::slice::from_ref(&ask));
+            let busy = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Busy, "3 run");
+            m.on_response(&ask, Err(busy));
+            let all = t.unsent(cx);
+            t.live_mut().unwrap().model.refused_asks.clear();
+            all
+        });
+        assert!(json!(all).to_string().contains(ASKED), "{view_id:?}");
+    }
 }
