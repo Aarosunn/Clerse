@@ -93,8 +93,7 @@ impl Model {
         self.on_stuck(false);
         self.lost_said.clear();
         if let (Some(own), Some(stored)) = (&self.layout, &self.layout_stored) {
-            self.layout_refused |=
-                (&own.windows, &own.sections) != (&stored.windows, &stored.sections);
+            self.layout_refused |= own.sections != stored.sections;
         }
         self.layout_old = self.layout.is_some();
         self.describing.clear();

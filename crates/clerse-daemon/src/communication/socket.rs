@@ -779,21 +779,13 @@ fn answer(
 
 fn check_layout(l: &CanvasLayout) -> Result<(), RpcError> {
     let bad = |m: &str| Err(bad_request(m));
-    if l.windows.len() > 4096 || l.sections.len() > 4096 {
-        return bad("at most 4096 windows and 4096 sections");
+    if l.sections.len() > 4096 {
+        return bad("at most 4096 sections");
     }
     if let Some(c) = l.camera
         && !(c.x.is_finite() && c.y.is_finite() && c.zoom.is_finite() && c.zoom > 0.0)
     {
         return bad("camera needs finite x, y and a zoom > 0");
-    }
-    for w in &l.windows {
-        if w.kind == clerse_protocol::WindowKind::Unknown {
-            return bad("window kind must be chat, branch or view");
-        }
-        if ![w.x, w.y, w.w, w.h].iter().all(|n| n.is_finite()) || w.w < 0.0 || w.h < 0.0 {
-            return bad("window needs finite x, y and a size >= 0");
-        }
     }
     let mut roots = std::collections::HashSet::new();
     for s in &l.sections {

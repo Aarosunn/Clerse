@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use clerse_protocol::{
     AgentStatus, Author, Driver, EndReason, FIRST_ACCOUNT, FileChange, FilePatch, Node, NodeId,
     NodeStatus, PermissionOutcome, PermissionRequest, PlanTask, ProjectId, Role, RuleSource,
-    SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop, WindowKind,
+    SectionLayout, SectionTile, TaskStatus, ToolCall, ToolKind, ToolStop,
 };
 use serde_json::Value;
 
@@ -874,17 +874,7 @@ fn stored_section(model: &Model, ui: &UiState, root: NodeId) -> Option<SectionLa
         NO_CHAT => ui.new_chat_boxes.get(&model.project?),
         _ => saved?.sections.iter().find(|s| s.root == root),
     };
-    if let Some(s) = held.or_else(stored) {
-        return Some(s.clone());
-    }
-    let p = (saved?.windows.iter()).find(|p| p.kind == WindowKind::Chat && p.id == root)?;
-    let size = if p.w > 0. && p.h > 0. {
-        (p.w as f32, p.h as f32)
-    } else {
-        ui.new_chat_size()
-    };
-    let at = (p.x - section::PAD, p.y - section::HEAD);
-    Some(Home::new(size, false).layout(root, at))
+    held.or_else(stored).cloned()
 }
 
 fn section_state(main: &Win, branches: &[Win]) -> clerse_theme::components::SectionState {

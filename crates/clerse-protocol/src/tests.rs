@@ -1114,14 +1114,6 @@ fn canvas_get_set_and_layout_round_trip() {
             zoom: 1.25,
         }),
         selected: Some(3),
-        windows: vec![WindowPlacement {
-            kind: WindowKind::View,
-            id: 7,
-            x: 1.0,
-            y: 2.0,
-            w: 300.0,
-            h: 200.0,
-        }],
         sections: vec![],
     };
     let r = parse(
@@ -1140,11 +1132,6 @@ fn canvas_get_set_and_layout_round_trip() {
         serde_json::from_value::<CanvasLayout>(json!({})).unwrap(),
         CanvasLayout::default()
     );
-    let w: WindowPlacement = serde_json::from_value(
-        json!({"kind": "terminal", "id": 1, "x": 0, "y": 0, "w": 1, "h": 1}),
-    )
-    .unwrap();
-    assert_eq!(w.kind, WindowKind::Unknown);
     let v = serde_json::to_value(&layout).unwrap();
     assert_eq!(serde_json::from_value::<CanvasLayout>(v).unwrap(), layout);
 }
