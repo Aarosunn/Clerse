@@ -159,7 +159,7 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value], w: f32) -> Option<Node> {
         };
         y += 16.;
         let color = if x.hot { ACCENT_OUTLINE } else { WIRE };
-        let mut line = Node::line(format!("e:{}", x.key), pts, color, 1.5);
+        let mut line = Node::line(format!("e:{}", x.key), pts, color, 1.5).level();
         if let Kind::Line {
             arrow,
             arrow_back,
@@ -171,7 +171,7 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value], w: f32) -> Option<Node> {
         }
         arrows.push(line);
         if !label.children.is_empty() {
-            let back = Node::rect(format!("n:{}", x.key), PANEL, 4.);
+            let back = Node::rect(format!("n:{}", x.key), PANEL, 4.).level();
             let mut back = back
                 .at(label.x - AROUND.0, label.y - AROUND.1)
                 .size(label.w + 2. * AROUND.0, label.h + 2. * AROUND.1);

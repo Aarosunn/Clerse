@@ -368,6 +368,30 @@ fn a_message_holds_on_to_its_parties_while_they_move() {
 }
 
 #[test]
+fn a_message_is_level_and_below_its_text_from_the_start() {
+    for width in [NARROW, WIDTH] {
+        let mut f = Figure::new(width, false);
+        for end in 1..=FORMING[0].len() {
+            f.read(&FORMING[0][..end], false, false, &Rough);
+            f.step(1. / 60.);
+            let frame = f.frame();
+            let texts = |d: &&Drawn| matches!(d.kind, Kind::Text { .. }) && d.alpha > 0.05;
+            let texts: Vec<&Drawn> = frame.iter().filter(texts).collect();
+            for (pts, _) in arrows(&frame) {
+                let [a, b] = pts[..] else { continue };
+                assert!((a.1 - b.1).abs() < 1., "{a:?} to {b:?} at {end}");
+                let (left, right) = (a.0.min(b.0), a.0.max(b.0));
+                let on = |d: &&&Drawn| {
+                    d.x > left && d.x + d.w < right && d.y + 4. < a.1 && d.y + d.h - 4. > a.1
+                };
+                let on = texts.iter().find(on);
+                assert!(on.is_none(), "{on:?} on the line at {end}");
+            }
+        }
+    }
+}
+
+#[test]
 fn what_stays_after_an_edit_moves_there() {
     let pairs = [
         (
