@@ -339,7 +339,7 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
             let body = || match name {
                 "Flow" => diagram::flow(cx, a.list(0)),
                 "Graph" => diagram::graph(cx, a.list(0)),
-                "Sequence" => events::sequence(cx, a.list(0)),
+                "Sequence" => events::sequence(cx, a.list(0), fw),
                 _ => diagram::logic(cx, a.list(0)),
             };
             figure(title, stage(cx, name, ready, body, fw))

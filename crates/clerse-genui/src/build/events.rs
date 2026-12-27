@@ -9,8 +9,25 @@ use crate::lang::Value;
 use crate::node::{Enter, Font, Kind, Measure, Node, P};
 
 const NOTE: Font = Font::ui(12.);
-const NOTE_W: f32 = 200.;
 const LOOP: P = (26., 16.);
+const BESIDE: f32 = 8.;
+
+struct Widest {
+    name: f32,
+    note: f32,
+    apart: f32,
+}
+
+const ROOMY: Widest = Widest {
+    name: 150.,
+    note: 200.,
+    apart: 120.,
+};
+const TIGHT: Widest = Widest {
+    name: 90.,
+    note: 90.,
+    apart: 72.,
+};
 
 struct Message {
     from: usize,
@@ -68,21 +85,17 @@ fn read(cx: &Cx, lines: &[Value]) -> Option<(Net, Vec<Message>)> {
     (!net.nodes.is_empty()).then_some((net, messages))
 }
 
-pub(super) fn sequence(cx: &Cx, lines: &[Value]) -> Option<Node> {
-    let m = cx.m;
-    let (net, messages) = read(cx, lines)?;
-    let heads: Vec<Node> = (net.nodes.iter().map(|n| actor(m, n, 150.))).collect();
-    let head_h = heads.iter().map(|h| h.h).fold(0., f32::max);
+fn columns(m: &dyn Measure, heads: &[Node], messages: &[Message], widest: &Widest) -> Vec<f32> {
     let mut gaps: Vec<f32> = (heads.windows(2))
-        .map(|h| ((h[0].w + h[1].w) / 2. + 24.).max(120.))
+        .map(|h| ((h[0].w + h[1].w) / 2. + 16.).max(widest.apart))
         .collect();
     gaps.push(heads.last().map_or(0., |h| h.w / 2.));
     let mut by_span: Vec<&Message> = messages.iter().collect();
     by_span.sort_by_key(|x| x.span().len());
     for x in by_span {
-        let w = x.label(m, NOTE_W).w;
+        let w = x.label(m, widest.note).w;
         if x.is_loop() {
-            gaps[x.from] = gaps[x.from].max(LOOP.0 + w + 20.);
+            gaps[x.from] = gaps[x.from].max(LOOP.0 + BESIDE + w + 12.);
         } else {
             let between = &mut gaps[x.span()];
             let more = w + 28. - between.iter().sum::<f32>();
@@ -90,6 +103,31 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value]) -> Option<Node> {
             between.iter_mut().for_each(|g| *g += each);
         }
     }
+    gaps
+}
+
+pub(super) fn sequence(cx: &Cx, lines: &[Value], w: f32) -> Option<Node> {
+    let m = cx.m;
+    let (net, messages) = read(cx, lines)?;
+    let place = |widest: &Widest| {
+        let heads: Vec<Node> = (net.nodes.iter())
+            .map(|n| actor(m, n, widest.name))
+            .collect();
+        let gaps = columns(m, &heads, &messages, widest);
+        let left = w - heads[0].w / 2. - gaps.iter().sum::<f32>();
+        (heads, gaps, left)
+    };
+    let mut note_w = ROOMY.note;
+    let (mut heads, mut gaps, left) = place(&ROOMY);
+    if left < 0. {
+        let left;
+        (heads, gaps, left) = place(&TIGHT);
+        note_w = TIGHT.note;
+        let between = heads.len() - 1;
+        let each = left.max(0.) / between.max(1) as f32;
+        gaps[..between].iter_mut().for_each(|g| *g += each);
+    }
+    let head_h = heads.iter().map(|h| h.h).fold(0., f32::max);
     let mut at = vec![heads[0].w / 2.];
     gaps.iter().for_each(|g| at.push(at[at.len() - 1] + g));
 
@@ -98,10 +136,10 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value]) -> Option<Node> {
     for (i, x) in messages.iter().enumerate() {
         let (a, b) = (at[x.from], at[x.to]);
         let (label, pts) = if x.is_loop() {
-            let label = x.label(m, NOTE_W);
+            let label = x.label(m, note_w);
             let tall = label.h.max(LOOP.1);
             let (top, right) = (y + (tall - LOOP.1) / 2., a + LOOP.0);
-            let label = label.at(right + 8., y);
+            let label = label.at(right + BESIDE, y);
             y += tall;
             let low = top + LOOP.1;
             (label, vec![(a, top), (right, top), (right, low), (a, low)])
@@ -135,7 +173,8 @@ pub(super) fn sequence(cx: &Cx, lines: &[Value]) -> Option<Node> {
     }
     let mut g = Node::group("sequence");
     for (i, x) in at[..heads.len()].iter().enumerate() {
-        let life = vec![(*x, head_h), (*x, y)];
+        let h = heads[i].h;
+        let life = vec![(*x, (head_h + h) / 2.), (*x, y)];
         g.push(Node::line(
             format!("life{i}"),
             life,
