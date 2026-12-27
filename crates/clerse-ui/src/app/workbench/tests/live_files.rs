@@ -434,3 +434,142 @@ fn a_long_file_costs_a_frame_only_what_is_near_and_comes_to_rest(cx: &mut TestAp
     let built = card.read_with(cx, |t, _| t.blocks_built());
     assert!((10..30).contains(&built), "{built} of 1000");
 }
+
+#[gpui::test]
+fn the_meter_counts_a_docked_md_file_as_it_is_on_the_disk(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    std::fs::write(&path, "x".repeat(400)).unwrap();
+    let (wb, cx) = open_live(cx);
+    let card = clerse_protocol::View {
+        linked_id: Some(1),
+        state: ViewState::Minimised,
+        ..a_view(1, dropped(&path.display().to_string()))
+    };
+    view_answer(&wb, cx, card);
+    wb.update_in(cx, |t, w, cx| {
+        t._tasks.push(crate::chat::connection::run_ticker(w, cx));
+    });
+    let counted = |cx: &mut VisualTestContext| {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            let m = &l.model;
+            let count = crate::viewer::linked_tokens(m, |id| m.message(id), 1, 2);
+            (std::mem::take(&mut l.derives), count)
+        })
+    };
+    let held = OLD.len().div_ceil(4) as u64 + 12;
+    assert_eq!(counted(cx).1, held, "not looked yet");
+    let mut after = |change: &dyn Fn()| {
+        change();
+        wait(cx, SECOND);
+        draw(cx);
+        counted(cx)
+    };
+    let (drawn, count) = after(&|| {});
+    assert_eq!(count, 100 + 12);
+    assert!(drawn > 0, "the chat shows it");
+    assert_eq!(after(&|| {}).1, 100 + 12);
+    let write = |bytes: usize| std::fs::write(&path, "x".repeat(bytes)).unwrap();
+    assert_eq!(after(&|| write(800)).1, 200 + 12);
+    let most = clerse_protocol::MAX_TEXT_BYTES;
+    assert_eq!(after(&|| write(most as usize + 9)).1, most / 4 + 12);
+    assert_eq!(after(&|| write(0)).1, 0, "nothing goes along");
+    assert_eq!(
+        after(&|| write(1024 * 1024 + 1)).1,
+        held,
+        "it cannot be shown"
+    );
+    assert_eq!(after(&|| write(8)).1, 2 + 12);
+    assert_eq!(after(&|| std::fs::remove_file(&path).unwrap()).1, held);
+
+    std::fs::write(&path, "tan").unwrap();
+    let mut had = |text: &str| {
+        wb.update(cx, |t, _| {
+            let m = &mut t.live_mut().unwrap().model;
+            m.views[0].item.text = Some(text.into());
+            m.nodes[0].content.attachments = vec![clerse_protocol::AttachmentRef {
+                id: 1,
+                kind: clerse_protocol::AttachmentKind::File,
+                name: "a file".into(),
+                media_type: None,
+                size: text.len() as u64,
+                view_id: Some(1),
+            }];
+        });
+        wait(cx, SECOND);
+        counted(cx).1
+    };
+    assert_eq!(had("tan"), 0, "the chat has it");
+    assert_eq!(had("red"), 1 + 12, "as long, but another text");
+    assert_eq!(had(OLD), 1 + 12, "what was there before");
+}
+
+#[gpui::test]
+fn a_message_brings_what_its_docked_card_shows_and_not_what_was_saved_since(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.md");
+    std::fs::write(&path, "one").unwrap();
+    let (wb, cx) = open_read(&path, cx);
+    wb.update(cx, |t, _| {
+        let m = &mut t.live_mut().unwrap().model;
+        (m.views[0].linked_id, m.views[0].item.node_id) = (Some(1), None);
+    });
+    std::fs::write(&path, "saved since").unwrap();
+    assert_eq!(rows_without_blanks(cx), ["one"]);
+    let calls = sent_from_the_reply(&wb, cx);
+    let [
+        update @ Call::ViewUpdate {
+            item: Some(item), ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(item.text.as_deref(), Some("one"));
+
+    let minimised = clerse_protocol::View {
+        linked_id: Some(1),
+        state: ViewState::Minimised,
+        ..a_view(1, item.clone())
+    };
+    view_made(&wb, cx, update, minimised);
+    let calls = sent_from_the_reply(&wb, cx);
+    let [
+        Call::ViewUpdate {
+            item: Some(item), ..
+        },
+    ] = &calls[..]
+    else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(
+        item.text.as_deref(),
+        Some("saved since"),
+        "it shows nothing"
+    );
+}
+
+fn sent_from_the_reply(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let go = Call::TurnSend {
+        node_id: 2,
+        prompt: "go".into(),
+        options: Default::default(),
+        attachments: vec![],
+        goes_on: true,
+    };
+    wb.update_in(cx, |t, w, cx| {
+        t.live_mut().unwrap().outbox.clear();
+        t.with_live(w, cx, |l| l.send_all(vec![go]));
+    });
+    cx.run_until_parked();
+    sent_but_the_layout(wb, cx)
+}
+
+fn sent_but_the_layout(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
+    let mut calls = wb.update(cx, |t, _| std::mem::take(&mut t.live_mut().unwrap().outbox));
+    calls.retain(|c| !matches!(c, Call::CanvasSet { .. }));
+    calls
+}

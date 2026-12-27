@@ -140,6 +140,50 @@ fn a_file_edited_twice_has_one_view_with_both_edits() {
     assert!(open_tool(&m, 2, 0).is_empty(), "it is open");
 }
 
+fn with_a_card_of_its_own_text() -> Model {
+    let mut m = model();
+    let call = |id: &str, kind, path: &str| ToolCall {
+        id: id.into(),
+        kind,
+        input: json!({ "file_path": path }),
+        ..Default::default()
+    };
+    use clerse_protocol::ToolKind::{Edit, Read};
+    m.nodes[1].content.tools = vec![
+        call("a", Read, "/w/a.md"),
+        call("b", Edit, "/w/a.md"),
+        call("c", Read, "/w/b.md"),
+        call("d", Read, "/w/a.md"),
+    ];
+    let mut item = item_for_tool(&m.nodes[1], 0).unwrap();
+    (item.tool_use_id, item.text) = (None, Some("own".into()));
+    m.apply(Event::ViewUpdated {
+        view: view_of(5, item),
+    });
+    m
+}
+
+#[test]
+fn a_card_that_holds_the_text_itself_is_found_from_every_read_of_its_file_in_that_reply() {
+    let mut m = with_a_card_of_its_own_text();
+    let found = |m: &Model| [0, 1, 2, 3].map(|t| find_tool(m, 2, t));
+    assert_eq!(found(&m), [Some(5), None, None, Some(5)]);
+    m.views[0].item.node_id = Some(4);
+    assert_eq!(found(&m), [None; 4], "another reply made it");
+}
+
+#[test]
+fn a_card_claude_made_is_no_pinned_file_when_it_holds_the_text_itself() {
+    let mut m = with_a_card_of_its_own_text();
+    let paths = ["/w/a.md".to_string()];
+    assert!(matches!(plan_pin(&mut m, &paths, |_| true), Pin::Read(_)));
+    m.views[0].item.node_id = None;
+    let Pin::Done(calls) = plan_pin(&mut m, &paths, |_| true) else {
+        panic!("a pinned one is closed")
+    };
+    assert_eq!(calls, [state_call(5, ViewState::Closed)]);
+}
+
 fn view_of(id: ViewId, item: ViewItem) -> View {
     view(id, ViewState::Open, item)
 }
