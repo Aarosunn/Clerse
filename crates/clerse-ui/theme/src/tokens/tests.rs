@@ -30,6 +30,24 @@ fn colours_match_handoff_table() {
 }
 
 #[test]
+fn codex_is_purple_and_antigravity_is_blue_in_every_colour() {
+    let hues = |of: AgentColours| {
+        let plain = [of.solid, of.solid_hover, of.section_line, of.alone_line].map(color);
+        let clear = [of.section_a, of.alone_a].map(color_a);
+        [&plain[..], &clear[..]]
+            .concat()
+            .into_iter()
+            .map(|c| (c.h * 360.).round())
+    };
+    let codex: Vec<_> = hues(CODEX_COLOURS).collect();
+    let is_purple = |hue: &f32| (262. ..=285.).contains(hue);
+    assert!(codex.iter().all(is_purple), "{codex:?}");
+    let antigravity: Vec<_> = hues(ANTIGRAVITY_COLOURS).collect();
+    let is_blue = |hue: &f32| (200. ..=225.).contains(hue);
+    assert!(antigravity.iter().all(is_blue), "{antigravity:?}");
+}
+
+#[test]
 fn window_metrics_match_the_artifact() {
     assert_eq!(TAB_SELECTED, 50.);
     assert_eq!(WINDOW_RADIUS, 12.);
