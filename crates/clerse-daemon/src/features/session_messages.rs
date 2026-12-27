@@ -1,5 +1,5 @@
 use super::session_files::{
-    Message, Says, Thread, Typed, open_session, read_rows, timestamp_ms, what_it_says,
+    Message, Says, Thread, Typed, entrypoint, open_session, read_rows, timestamp_ms, what_it_says,
     without_paste_tags,
 };
 use crate::drivers::claude::{
@@ -33,6 +33,7 @@ pub struct SessionMessages {
 pub struct SessionMessage {
     pub uuid: Option<String>,
     pub at: Option<i64>,
+    pub entrypoint: Option<String>,
     pub said: SessionSaid,
 }
 
@@ -91,6 +92,7 @@ impl Reading {
             uuid: row.uuid.as_str().map(str::to_owned),
             written: row.written,
             at: timestamp_ms(&row.timestamp),
+            entrypoint: entrypoint(&row),
             said: self.edits.said(&row, says, &mut results),
         });
     }
@@ -101,6 +103,7 @@ struct KeptRow {
     uuid: Option<String>,
     written: usize,
     at: Option<i64>,
+    entrypoint: Option<String>,
     said: Kept,
 }
 
@@ -270,9 +273,11 @@ impl SessionMessage {
     fn of(message: Message<KeptRow>) -> Self {
         let is_said = |row: &&KeptRow| !matches!(row.said, Kept::Compacted(_) | Kept::Interrupted);
         let newest = message.rows.iter().max_by_key(|row| row.written);
+        let mut said = message.rows.iter().filter(is_said);
         Self {
             uuid: newest.and_then(|row| row.uuid.clone()),
-            at: message.rows.iter().filter(is_said).find_map(|row| row.at),
+            at: said.clone().find_map(|row| row.at),
+            entrypoint: said.find_map(|row| row.entrypoint.clone()),
             said: SessionSaid::of(message.rows),
         }
     }
