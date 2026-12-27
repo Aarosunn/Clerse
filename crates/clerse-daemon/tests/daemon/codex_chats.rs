@@ -1729,3 +1729,21 @@ async fn codex_is_told_once_how_to_draw_and_that_it_is_over() {
     let sent = chat.sent("turn/start");
     assert_eq!(sent[0]["additionalContext"], json!({}));
 }
+
+#[tokio::test]
+async fn a_codex_chat_hears_at_its_next_message_that_figures_were_switched() {
+    let turns = [START, SAYS_PINEAPPLE, LISTS_FILES, EDITS_A_FILE];
+    let mut chat = chat(&script(&turns)).await;
+    setting(&mut chat.c, "figures", json!(false)).await;
+    let first = chat.start().await;
+    chat.c.finished(first).await;
+    setting(&mut chat.c, "figures", json!(true)).await;
+    let second = chat.c.turn(first, "list them").await;
+    setting(&mut chat.c, "figures", json!(false)).await;
+    chat.c.turn(second, "now edit it").await;
+    let sent = chat.sent("turn/start");
+    let how = &sent[1]["additionalContext"]["clerse_figures"]["value"];
+    assert!(how.as_str().is_some_and(|h| h.contains("`root` first")));
+    assert_eq!(sent[2]["additionalContext"], json!({}));
+    assert_eq!(chat.sent("thread/fork").len(), 0, "the same conversation");
+}
