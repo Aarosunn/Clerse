@@ -291,7 +291,9 @@ fn only_one_star_at_the_end_marks() {
 }
 
 fn step(f: &mut Figure, seconds: f32) {
-    (0..(seconds * 60.) as usize).for_each(|_| drop(f.step(1. / 60.)));
+    for _ in 0..(seconds * 60.) as usize {
+        f.step(1. / 60.);
+    }
 }
 
 const FORMING: [&str; 2] = [
