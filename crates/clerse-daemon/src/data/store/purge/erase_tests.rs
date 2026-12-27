@@ -546,6 +546,61 @@ fn the_cards_of_an_erased_chat_show_what_they_did() {
 }
 
 #[test]
+fn a_progress_card_on_an_erased_message_keeps_its_plan_until_it_is_deleted() {
+    for deleted in ["never", "before the erase", "after it"] {
+        let c = hidden_chat();
+        let s = c.store();
+        let shows = json!({"kind": "progress", "title": "p", "node_id": c.last_reply});
+        let card = c.card(Some(c.unsent), shows);
+        c.emit(json!({"event": "view_updated", "view": card}));
+        let plan = || json!(s.get_view(card.id).unwrap().unwrap())["plan"].take();
+        let before = plan();
+        assert_eq!(before[0]["subject"], c.stays("lastplan"));
+        if deleted == "before the erase" {
+            assert!(s.soft_delete_view(card.id).unwrap());
+            c.shown.borrow_mut().remove("lastplan");
+        }
+        assert!(s.erase_chat(c.head).unwrap());
+        assert_eq!(c.words_in_the_files(), *c.shown.borrow(), "{deleted}");
+        if deleted == "after it" {
+            let another = c.card(None, json!({"kind": "note", "title": "n"}));
+            assert!(s.soft_delete_view(another.id).unwrap());
+            assert_eq!(plan(), before);
+            assert!(s.soft_delete_view(card.id).unwrap());
+            c.shown.borrow_mut().remove("lastplan");
+            assert_eq!(c.words_in_the_files(), *c.shown.borrow(), "{deleted}");
+        }
+        if deleted == "never" {
+            assert_eq!(plan(), before);
+        }
+    }
+}
+
+#[test]
+fn nothing_is_kept_of_a_progress_card_that_is_gone_for_good() {
+    let kept = |f: &Family| -> i64 {
+        let sql = "SELECT COUNT(*) FROM settings WHERE scope LIKE 'view:%'";
+        f.s.db().query_row(sql, [], |r| r.get(0)).unwrap()
+    };
+    for erased in [true, false] {
+        let f = chat_with_a_plan_and_a_loose_branch();
+        let [gone, _] = [(); 2].map(|()| f.progress_card(f.branch));
+        f.s.soft_delete_node(f.branch).unwrap();
+        assert_eq!(kept(&f), 2);
+        f.s.soft_delete_view(gone).unwrap();
+        if erased {
+            assert!(f.s.erase_chat(f.branch).unwrap());
+        } else {
+            let later = super::super::now_ms() + 1;
+            let sql = "UPDATE nodes SET deleted_at = ?1 WHERE id = ?2";
+            (f.s.db()).execute(sql, [later + 1, f.branch]).unwrap();
+            f.s.purge_deleted(later).unwrap();
+        }
+        assert_eq!(kept(&f), 1, "of the living card");
+    }
+}
+
+#[test]
 fn diffs_that_words_or_calls_kept_apart_stay_apart() {
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open(&dir.path().join("canvas.db")).unwrap();
@@ -840,11 +895,21 @@ impl Family {
         set.unwrap();
     }
 
-    fn progress_card(&self, node: NodeId) {
+    fn progress_card(&self, node: NodeId) -> ViewId {
         let item = from_json(json!({"kind": "progress", "title": "p"}));
         (self.s)
             .insert_view(self.project, Some(node), None, ViewState::Open, item)
-            .unwrap();
+            .unwrap()
+            .id
+    }
+
+    fn delete_the_card_that_keeps_the_old_plan(&self, card: ViewId) {
+        let view = json!(self.s.get_view(card).unwrap().unwrap());
+        assert_eq!(view["plan"][0]["subject"], format!("{MARK}oldplan "));
+        assert!(words_in_the_files(&self.s).contains("oldplan"));
+        assert!(self.s.soft_delete_view(card).unwrap());
+        assert!(!words_in_the_files(&self.s).contains("oldplan"));
+        self.wipe(self.head);
     }
 
     fn progress_card_linked_to_another_chat(&self) {
@@ -980,6 +1045,43 @@ fn a_linked_progress_card_sends_the_same_plan_when_an_undo_follows_an_erase() {
 }
 
 #[test]
+fn an_erased_plan_stays_while_the_newest_reply_of_a_cards_chat_has_it() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    let card = f.progress_card(f.branch);
+    let [_, goes_on] = f.turn(Some(f.branch_reply), json!({}));
+    f.plan(goes_on, "newplan");
+    let [_, newest] = f.turn(Some(f.branch_reply), json!({"branch_head": true}));
+    let (user, draft) = (Role::User, NodeStatus::Draft);
+    let empty = from_json(json!({"branch_head": true}));
+    (f.s)
+        .insert_node(f.project, Some(goes_on), user, draft, empty)
+        .unwrap();
+    f.wipe(f.head);
+    assert!(f.shows_the_old_plan(newest), "after the erase");
+
+    let another = f.progress_card(f.branch);
+    assert!(f.s.soft_delete_view(another).unwrap());
+    assert!(f.shows_the_old_plan(newest), "after another card went");
+    assert!(f.s.soft_delete_view(card).unwrap());
+    assert!(!words_in_the_files(&f.s).contains("oldplan"));
+}
+
+#[test]
+fn an_erase_leaves_no_plan_that_only_an_older_reply_of_a_cards_chat_has() {
+    let f = chat_with_a_plan_and_a_loose_branch();
+    f.progress_card(f.branch);
+    let [inner, newest] = f.turn(Some(f.branch_reply), json!({"branch_head": true}));
+    let mode = json!("auto");
+    (f.s)
+        .set_setting(&format!("window:{inner}"), "permission_mode", &mode)
+        .unwrap();
+    f.plan(newest, "newplan");
+    f.wipe(f.head);
+    let left = ["newplan", "oldsession"].map(str::to_owned);
+    assert_eq!(words_in_the_files(&f.s), left.into());
+}
+
+#[test]
 fn a_chat_with_many_retries_does_not_hold_up_an_erase() {
     let f = chat_with_a_plan_and_a_loose_branch();
     f.progress_card(f.branch);
@@ -1030,14 +1132,15 @@ fn an_erase_does_not_read_chats_that_have_nothing_to_do_with_it() {
 #[test]
 fn an_erased_branch_holds_nothing_of_the_chat_it_came_from() {
     let f = chat_with_a_plan_and_a_loose_branch();
-    f.progress_card(f.branch);
+    let card = f.progress_card(f.branch);
     f.wipe(f.branch);
     f.wipe(f.head);
+    f.delete_the_card_that_keeps_the_old_plan(card);
     assert_eq!(words_in_the_files(&f.s), BTreeSet::new());
 
     let f = chat_with_a_plan_and_a_loose_branch();
     let [inner, inner_reply] = f.turn(Some(f.branch_reply), json!({"branch_head": true}));
-    f.progress_card(inner);
+    let card = f.progress_card(inner);
     f.cut_loose(f.branch, inner);
     f.wipe(f.branch);
     f.wipe(f.head);
@@ -1045,6 +1148,7 @@ fn an_erased_branch_holds_nothing_of_the_chat_it_came_from() {
     for chat in [inner, f.branch, f.head] {
         f.wipe(chat);
     }
+    f.delete_the_card_that_keeps_the_old_plan(card);
     assert_eq!(words_in_the_files(&f.s), BTreeSet::new());
 }
 
@@ -1072,6 +1176,8 @@ const ORDERS: [&[&str]; 3] = [
 fn a_card_of_an_erased_branch_keeps_no_plan_while_a_branch_of_it_lives() {
     for order in ORDERS {
         let (f, living) = wiped_between_an_older_chat_and_a_living_branch(order);
+        let card = f.s.list_views(f.project).unwrap()[0].id;
+        f.delete_the_card_that_keeps_the_old_plan(card);
         let left = words_in_the_files(&f.s);
         assert!(!left.contains("oldplan"), "{order:?}: {left:?}");
         let goes_on_from = f.s.context(living).unwrap()[0].id;
