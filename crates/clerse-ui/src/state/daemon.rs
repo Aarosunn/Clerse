@@ -229,7 +229,9 @@ impl Model {
             return self.set_again(call, entry);
         }
         self.undo.lost(req);
-        self.lost_click(call, true);
+        if !self.figure_not_stored(call) {
+            self.lost_click(call, true);
+        }
         self.other_text_lost(call);
         self.path_back(call);
         match self.turn_answered(call) {
@@ -257,7 +259,9 @@ impl Model {
         self.turn_answered(call);
         self.path_back(call);
         self.on_send_failed(call);
-        self.lost_click(call, false);
+        if !self.figure_not_stored(call) {
+            self.lost_click(call, false);
+        }
     }
 
     pub(super) fn settle_lost_sends(&mut self, project: ProjectId) {
@@ -314,7 +318,7 @@ impl Model {
             match there.map(|a| a.id) {
                 None => self.on_send_failed(&call),
                 Some(id) if view_id.is_some() && !self.figure_answers.contains_key(&id) => {
-                    self.figure_asks.insert(id);
+                    self.figure_asks.entry(id).or_default();
                 }
                 Some(_) => {}
             }
@@ -337,6 +341,7 @@ impl Model {
         self.turn_answered(call);
         self.path_back(call);
         self.on_send_failed(call);
+        self.figure_not_stored(call);
         false
     }
 
@@ -841,6 +846,7 @@ impl Model {
                 self.hub_refused(call);
                 self.set_refused(call);
                 self.other_text_refused(call);
+                self.figure_refused(call);
                 self.on_send_failed(call);
                 match call {
                     Call::NodeList { .. }
@@ -1038,7 +1044,7 @@ impl Model {
             Call::AsideAsk { .. } => {
                 if let Some(a) = parse::<Aside>(value) {
                     if a.view_id.is_some() {
-                        self.figure_asks.insert(a.id);
+                        self.figure_asks.entry(a.id).or_default();
                     }
                     self.upsert_aside(a);
                     self.status.clear();
@@ -1094,6 +1100,7 @@ impl Model {
                 vec![]
             }
             Call::ViewCreate { .. } | Call::ViewUpdate { .. } | Call::ViewRestore { .. } => {
+                self.figure_stored(call);
                 if let Some(v) = parse::<clerse_protocol::View>(value) {
                     self.other_text_answered(call, (&v).into());
                     if let Call::ViewCreate { item, .. } = call {

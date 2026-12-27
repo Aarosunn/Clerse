@@ -18,7 +18,7 @@ use gpui::{AnyElement, App, Bounds, IntoElement as _, Pixels, Point, Window};
 
 use crate::chat::window::{RowId, RowKind};
 pub(crate) use card::{card_size, out, title};
-pub(crate) use change::{Change, has_been};
+pub(crate) use change::{Ask, Change, has_been};
 use drawn::InPlace;
 pub(crate) use name::repeats;
 use name::{Repeats, name};

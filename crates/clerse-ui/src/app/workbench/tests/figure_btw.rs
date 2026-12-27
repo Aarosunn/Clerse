@@ -1,7 +1,8 @@
 use super::figures::{made, open_with, pull_out, source};
-use super::unsent::{app, finds, left};
+use super::unsent::{app, finds, left, opens};
 use super::*;
 use crate::fixtures::figures::TREE;
+use crate::state::unsent::{Unsent, What};
 use crate::viewer::view_win;
 use clerse_protocol::{Aside, NodeStatus, ViewItem};
 
@@ -135,7 +136,8 @@ fn stored(wb: &Entity<Workbench>, cx: &mut VisualTestContext, calls: &[Call]) ->
             item: item.clone(),
             ..m.figure(9).unwrap().clone()
         };
-        m.apply(Event::ViewUpdated { view });
+        m.apply(Event::ViewUpdated { view: view.clone() });
+        m.on_response(&calls[0], Ok(json!(view)));
     });
     item.clone()
 }
@@ -652,4 +654,238 @@ fn a_card_that_is_dragged_changes_under_the_pointer(cx: &mut TestAppContext) {
     let (still, moving) = (drag(false, cx), drag(true, cx));
     assert_eq!(still, moving);
     assert_ne!(still.0, still.1);
+}
+
+fn conflict() -> clerse_protocol::RpcError {
+    clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Conflict, "another window")
+}
+
+fn lists(wb: &Entity<Workbench>, cx: &mut VisualTestContext, views: &[clerse_protocol::View]) {
+    let list = Call::ViewList { project_id: 1 };
+    model(wb, cx, |m| m.on_response(&list, Ok(json!(views))));
+    settle(cx);
+}
+
+fn offers(cx: &mut VisualTestContext, button: &str) -> bool {
+    settle(cx);
+    cx.pressables().iter().any(|b| b.0 == button)
+}
+
+fn in_another_window(
+    wb: &Entity<Workbench>,
+    cx: &mut VisualTestContext,
+    number: &str,
+) -> clerse_protocol::View {
+    let was = model(wb, cx, |m| m.figure(9).unwrap().clone());
+    let text = was.item.text.clone().unwrap();
+    let mut versions = was.item.versions.clone();
+    versions.push(text.clone());
+    let item = ViewItem {
+        text: Some(text.replace("\"14\"", &format!("\"{number}\""))),
+        versions,
+        ..was.item.clone()
+    };
+    let view = clerse_protocol::View { item, ..was };
+    view_answer(wb, cx, view.clone());
+    view
+}
+
+fn questions(all: &[Unsent]) -> Vec<(i64, i64, &str)> {
+    all.iter()
+        .filter_map(|u| match &u.what {
+            What::Question { text, view, .. } => Some((u.project?.id, (*view)?.id, &**text)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_question_typed_on_a_card_waits_for_its_workspace(cx: &mut TestAppContext) {
+    let all = {
+        let (wb, cx) = with_card(cx);
+        open_btw(&wb, cx);
+        cx.simulate_input(ASKED);
+        opens(&wb, cx, 2);
+        let all = left(&wb, cx);
+        assert_eq!(questions(&all), [(1, 9, ASKED)]);
+        assert_eq!(questions(&left(&wb, cx)), [(1, 9, ASKED)], "every time");
+        all
+    };
+    let none = answer(5, NodeStatus::Error, "");
+    let (wb, cx) = restarted(&none, &card_since(10), cx);
+    finds(&wb, cx, all);
+    open_btw(&wb, cx);
+    let text = wb.read_with(cx, |t, cx| t.btw.typed(cx));
+    assert_eq!(text, Some((view_win(9), ASKED.into())));
+}
+
+#[gpui::test]
+fn a_question_refused_while_another_workspace_is_open_is_kept(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    let calls = ask(&wb, cx, ASKED);
+    opens(&wb, cx, 2);
+    let busy = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Busy, "3 run");
+    model(&wb, cx, |m| m.on_response(&calls[0], Err(busy)));
+    assert_eq!(questions(&left(&wb, cx)), [(1, 9, ASKED)]);
+}
+
+#[gpui::test]
+fn a_question_that_comes_back_leaves_what_is_typed_meanwhile(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    let calls = ask(&wb, cx, ASKED);
+    wb.update_in(cx, Workbench::close_btw);
+    open_btw(&wb, cx);
+    cx.simulate_input("and blue");
+    let busy = clerse_protocol::RpcError::new(clerse_protocol::ErrorCode::Busy, "3 run");
+    model(&wb, cx, |m| m.on_response(&calls[0], Err(busy)));
+    let both = Some((view_win(9), format!("{ASKED}\n\nand blue")));
+    assert_eq!(wb.read_with(cx, |t, cx| t.btw.typed(cx)), both);
+    wb.update_in(cx, Workbench::close_btw);
+    open_btw(&wb, cx);
+    assert_eq!(wb.read_with(cx, |t, cx| t.btw.typed(cx)), both);
+}
+
+#[gpui::test]
+fn a_question_of_the_last_run_does_not_replace_what_is_typed(cx: &mut TestAppContext) {
+    let all = {
+        let (wb, cx) = with_card(cx);
+        open_btw(&wb, cx);
+        cx.simulate_input(ASKED);
+        left(&wb, cx)
+    };
+    let none = answer(5, NodeStatus::Error, "");
+    let (wb, cx) = restarted(&none, &card_since(10), cx);
+    open_btw(&wb, cx);
+    cx.simulate_input("and blue");
+    finds(&wb, cx, all);
+    wb.update_in(cx, Workbench::close_btw);
+    open_btw(&wb, cx);
+    let text = wb.read_with(cx, |t, cx| t.btw.typed(cx));
+    assert_eq!(text, Some((view_win(9), format!("{ASKED}\n\nand blue"))));
+}
+
+#[gpui::test]
+fn an_answer_goes_on_top_of_what_another_window_changed(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    asked(&wb, cx);
+    let theirs = in_another_window(&wb, cx, "15");
+    let calls = says(&wb, cx, answer(5, NodeStatus::Done, &seven()));
+    let next = model(&wb, cx, |m| m.on_response(&calls[0], Err(conflict())));
+    assert_eq!(next, [Call::ViewList { project_id: 1 }]);
+    assert_eq!(goes_out(&wb, cx), [], "not before the list was read");
+    assert!(!offers(cx, "figure-before"), "it would take back theirs");
+
+    lists(&wb, cx, std::slice::from_ref(&theirs));
+    let calls = goes_out(&wb, cx);
+    let new = stored(&wb, cx, &calls);
+    assert_eq!(new.title, "Insert 7");
+    assert_eq!(new.versions.last(), theirs.item.text.as_ref());
+    assert!(offers(cx, "figure-before"));
+    let undo = model(&wb, cx, crate::state::Model::undo);
+    assert_eq!(stored(&wb, cx, &undo), theirs.item);
+}
+
+#[gpui::test]
+fn a_change_that_is_refused_again_and_again_is_given_up(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    asked(&wb, cx);
+    let mut calls = says(&wb, cx, answer(5, NodeStatus::Done, &seven()));
+    let mut tries = 0;
+    let mut theirs = item(&wb, cx);
+    while let [call] = &calls[..] {
+        tries += 1;
+        assert!(tries < 10, "it does not end");
+        model(&wb, cx, |m| m.on_response(call, Err(conflict())));
+        let view = in_another_window(&wb, cx, &format!("{}", 20 + tries));
+        theirs = view.item.clone();
+        lists(&wb, cx, &[view]);
+        calls = goes_out(&wb, cx);
+    }
+    assert_eq!((tries, &calls[..]), (3, &[][..]));
+    assert_eq!(item(&wb, cx), theirs);
+    assert!(model(&wb, cx, |m| m.figure_asks.is_empty()));
+    assert!(offers(cx, "btw-pin"), "the answer is paid for");
+    assert!(!offers(cx, "figure-before"));
+    assert!(cx.debug_bounds("figure-not-saved").is_some());
+}
+
+#[gpui::test]
+fn a_refused_change_of_a_card_that_is_gone_is_forgotten(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    asked(&wb, cx);
+    let calls = says(&wb, cx, answer(5, NodeStatus::Done, &seven()));
+    model(&wb, cx, |m| m.on_response(&calls[0], Err(conflict())));
+    lists(&wb, cx, &[]);
+    assert_eq!(goes_out(&wb, cx), []);
+    assert!(model(&wb, cx, |m| m.figure_asks.is_empty()));
+}
+
+#[gpui::test]
+fn a_change_lost_with_the_connection_is_made_when_the_card_is_read(cx: &mut TestAppContext) {
+    for arrived in [false, true] {
+        let (wb, cx) = with_card(cx);
+        let old = model(&wb, cx, |m| m.figure(9).unwrap().clone());
+        asked(&wb, cx);
+        let calls = says(&wb, cx, answer(5, NodeStatus::Done, &seven()));
+        let Call::ViewUpdate {
+            item: Some(new), ..
+        } = calls[0].clone()
+        else {
+            panic!("{calls:?}")
+        };
+        model(&wb, cx, |m| m.on_lost(77, &calls[0]));
+        assert_eq!(goes_out(&wb, cx), []);
+        let item = if arrived {
+            new.clone()
+        } else {
+            old.item.clone()
+        };
+        lists(
+            &wb,
+            cx,
+            &[clerse_protocol::View {
+                item,
+                ..old.clone()
+            }],
+        );
+        let calls = goes_out(&wb, cx);
+        if arrived {
+            assert_eq!(calls, []);
+        } else {
+            assert_eq!(stored(&wb, cx, &calls), new);
+        }
+        assert!(offers(cx, "figure-before"));
+        let said = status(&wb, cx);
+        assert!(!said.contains("connection lost"), "{said}");
+        let undo = model(&wb, cx, crate::state::Model::undo);
+        assert_eq!(stored(&wb, cx, &undo), old.item);
+        let next = model(&wb, cx, crate::state::Model::undo);
+        assert!(
+            !matches!(&next[..], [Call::ViewUpdate { item: Some(_), .. }]),
+            "one step"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_change_undone_on_its_way_is_not_made_again(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    let old = model(&wb, cx, |m| m.figure(9).unwrap().clone());
+    asked(&wb, cx);
+    let calls = says(&wb, cx, answer(5, NodeStatus::Done, &seven()));
+    let undo = model(&wb, cx, crate::state::Model::undo);
+    assert_eq!(undo.len(), 1);
+    model(&wb, cx, |m| m.on_response(&calls[0], Err(conflict())));
+    lists(&wb, cx, &[old]);
+    assert_eq!(goes_out(&wb, cx), []);
+}
+
+#[gpui::test]
+fn undo_change_is_offered_only_while_the_answer_is_on_the_card(cx: &mut TestAppContext) {
+    let (wb, cx) = with_card(cx);
+    changed(&wb, cx);
+    assert!(offers(cx, "figure-before"));
+    in_another_window(&wb, cx, "15");
+    assert!(!offers(cx, "figure-before"), "it would take back theirs");
+    assert!(offers(cx, "figure-to-message"));
 }

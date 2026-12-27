@@ -124,6 +124,7 @@ impl Model {
             return vec![];
         };
         let mut e = e.clone();
+        self.figure_undone(&e);
         match back {
             true => self.onto_cards_now(&mut e.undo, &e.redo),
             false => self.onto_cards_now(&mut e.redo, &e.undo),

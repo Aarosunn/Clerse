@@ -358,7 +358,7 @@ pub struct Model {
     pub undo: Undo,
     pub local_steps: Vec<crate::undo::Local>,
     pub refused_asks: Vec<(NodeId, Option<ViewId>, String)>,
-    pub(crate) figure_asks: HashSet<AsideId>,
+    pub(crate) figure_asks: HashMap<AsideId, crate::figures::Ask>,
     pub(crate) figure_answers: HashMap<AsideId, crate::figures::Change>,
     pub(crate) figures_caught_up: HashSet<ProjectId>,
     lost_reasons: HashMap<String, Words>,

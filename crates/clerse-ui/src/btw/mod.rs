@@ -22,6 +22,7 @@ use crate::chat::input::Submitted;
 use crate::chat::live::unix_ms;
 use crate::chat::note_editor::{NoteEditor, btw_box};
 use crate::chat::queue::Message;
+use crate::figures::Change;
 use crate::markdown::{Block, Inline};
 use crate::popups::after_close;
 use crate::state::BtwMode;
@@ -66,6 +67,13 @@ impl Btw {
         let p = self.panel.as_ref().filter(|p| p.asked.is_none())?;
         let text = p.input.read(cx).text();
         (!text.trim().is_empty()).then(|| (p.win, text.to_string()))
+    }
+
+    fn put_typed_away(&mut self, cx: &App) {
+        if let Some((win, text)) = self.typed(cx) {
+            let unsent = self.unsent.entry(win).or_default();
+            *unsent = Message::in_front(unsent, &text);
+        }
     }
 
     #[cfg(test)]
@@ -313,7 +321,8 @@ impl Workbench {
             None => "Ask something about this chat",
         };
         let input = cx.new(|cx| NoteEditor::composer(about, btw_box(), window, cx));
-        self.btw.unsent.extend(self.btw.typed(cx));
+        self.know_card(win);
+        self.btw.put_typed_away(cx);
         if let Some(text) = self.btw.unsent.remove(&win) {
             input.update(cx, |i, _| i.fill(text));
         }
@@ -385,7 +394,7 @@ impl Workbench {
     }
 
     fn drop_btw_panel(&mut self, cx: &mut Context<Self>) {
-        self.btw.unsent.extend(self.btw.typed(cx));
+        self.btw.put_typed_away(cx);
         let Some(p) = self.btw.panel.take() else {
             return;
         };
@@ -417,9 +426,16 @@ impl Workbench {
                 p.asked = None;
                 p.input.update(cx, |i, _| i.fill(q));
             }
+            Some(p) if p.asked.is_none() && view.is_some() && view == view_of_win(p.win) => {
+                p.input.update(cx, |i, _| {
+                    let both = Message::in_front(&q, i.text());
+                    i.fill(both);
+                });
+            }
             _ if let Some(view) = view => {
                 let unsent = self.btw.unsent.entry(view_win(view)).or_default();
                 *unsent = Message::in_front(&q, unsent);
+                self.kept.changed = true;
             }
             _ => {
                 if let Some(l) = self.live_mut() {
@@ -719,7 +735,7 @@ impl Workbench {
                         .text_color(color(TEXT))
                         .child(p.input.clone()),
                 );
-                body = body.children(self.figure_buttons(p, this));
+                body = body.children(self.figure_buttons(p, None, this));
             }
             (Some((_, q)), a) => {
                 let shown = |a: &Aside| {
@@ -770,9 +786,10 @@ impl Workbench {
                         .child(answer)
                         .children(a.and_then(|a| self.figure_said(a))),
                 ));
-                if a.is_some_and(|a| self.figure_change(a).is_some()) {
-                    body = body.children(self.figure_buttons(p, this));
-                } else if let Some(a) = a.filter(|a| a.status == NodeStatus::Done) {
+                let change = a.and_then(|a| self.figure_change(a));
+                if change.is_some_and(|c| *c != Change::NotSaved) {
+                    body = body.children(self.figure_buttons(p, change, this));
+                } else if let Some(a) = a.filter(|a| self.can_be_pinned(a)) {
                     let id = a.id;
                     body = body.child(div().flex().gap(u(8.)).child(ui::popout_button(
                         "btw-pin",

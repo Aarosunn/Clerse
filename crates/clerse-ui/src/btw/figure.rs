@@ -9,10 +9,11 @@ use gpui::{
 use super::{Panel, handler};
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::WinId;
+use crate::chat::live::Live;
 use crate::figures::{Change, has_been};
 use crate::markdown::Block;
 use crate::viewer::view_of_win;
-use clerse_protocol::{Aside, NodeId};
+use clerse_protocol::{Aside, NodeId, NodeStatus};
 
 const CHANGED: (&str, &str) = ("figure-changed", "The figure changed.");
 const AS_BEFORE: (&str, &str) = ("figure-as-before", "The figure is as it was before.");
@@ -20,6 +21,10 @@ const SAME: (&str, &str) = ("figure-same", "This is the same figure.");
 const NOT_DRAWN: (&str, &str) = (
     "figure-not-drawn",
     "This change cannot be drawn. The figure stays as it was.",
+);
+const NOT_SAVED: (&str, &str) = (
+    "figure-not-saved",
+    "This change could not be saved. The figure stays as it was.",
 );
 
 const OFF: &str = "figures are switched off in Settings";
@@ -116,12 +121,18 @@ impl Workbench {
         self.live_ref()?.model.figure_answers.get(&a.id)
     }
 
+    pub(super) fn can_be_pinned(&self, a: &Aside) -> bool {
+        let changes = |l: &Live| l.model.figure_asks.contains_key(&a.id);
+        a.status == NodeStatus::Done && !self.live_ref().is_some_and(changes)
+    }
+
     pub(super) fn figure_said(&self, a: &Aside) -> Option<AnyElement> {
         let card = self.live_ref()?.model.figure(a.view_id?)?;
         let touched_since = Some(card.updated_at) > a.content.finished_at;
         let (name, said) = match self.figure_change(a)? {
             Change::CannotBeDrawn => NOT_DRAWN,
             Change::Same => SAME,
+            Change::NotSaved => NOT_SAVED,
             Change::To(text) if has_been(&card.item, text) => CHANGED,
             Change::To(_) if touched_since => AS_BEFORE,
             Change::To(_) => return None,
@@ -133,12 +144,22 @@ impl Workbench {
         Some(said.into_any_element())
     }
 
-    pub(super) fn figure_buttons(&self, p: &Panel, this: &WeakEntity<Self>) -> Option<AnyElement> {
+    pub(super) fn figure_buttons(
+        &self,
+        p: &Panel,
+        answer: Option<&Change>,
+        this: &WeakEntity<Self>,
+    ) -> Option<AnyElement> {
         let view = view_of_win(p.win)?;
         let model = &self.live_ref()?.model;
-        if model.figure(view)?.item.versions.is_empty() || model.figure_is_asked(view) {
+        let item = &model.figure(view)?.item;
+        let waits = model.figure_is_asked(view) || model.figure_changes(view);
+        if item.versions.is_empty() || waits {
             return None;
         }
+        let is_last = answer.is_none_or(
+            |a| matches!(a, Change::To(text) if Some(text.as_str()) == item.text.as_deref()),
+        );
         let button =
             |id, label, first, f: fn(&mut Self, ViewId, &mut Window, &mut Context<Self>)| {
                 let on = handler(this.clone(), move |t, w, cx| f(t, view, w, cx));
@@ -153,12 +174,9 @@ impl Workbench {
                 true,
                 Self::figure_to_message,
             ))
-            .child(button(
-                "figure-before",
-                "Undo change",
-                false,
-                Self::figure_before,
-            ));
+            .children(
+                is_last.then(|| button("figure-before", "Undo change", false, Self::figure_before)),
+            );
         Some(row.into_any_element())
     }
 }
