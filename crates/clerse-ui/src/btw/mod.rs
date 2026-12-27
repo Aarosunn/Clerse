@@ -68,6 +68,13 @@ impl Btw {
         (!text.trim().is_empty()).then(|| (p.win, text.to_string()))
     }
 
+    fn put_typed_away(&mut self, cx: &App) {
+        if let Some((win, text)) = self.typed(cx) {
+            let unsent = self.unsent.entry(win).or_default();
+            *unsent = Message::in_front(unsent, &text);
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn is_drawn(&self) -> bool {
         self.panel.is_some() || self.leaving.is_some()
@@ -313,7 +320,8 @@ impl Workbench {
             None => "Ask something about this chat",
         };
         let input = cx.new(|cx| NoteEditor::composer(about, btw_box(), window, cx));
-        self.btw.unsent.extend(self.btw.typed(cx));
+        self.know_card(win);
+        self.btw.put_typed_away(cx);
         if let Some(text) = self.btw.unsent.remove(&win) {
             input.update(cx, |i, _| i.fill(text));
         }
@@ -385,7 +393,7 @@ impl Workbench {
     }
 
     fn drop_btw_panel(&mut self, cx: &mut Context<Self>) {
-        self.btw.unsent.extend(self.btw.typed(cx));
+        self.btw.put_typed_away(cx);
         let Some(p) = self.btw.panel.take() else {
             return;
         };
@@ -417,9 +425,16 @@ impl Workbench {
                 p.asked = None;
                 p.input.update(cx, |i, _| i.fill(q));
             }
+            Some(p) if p.asked.is_none() && view.is_some() && view == view_of_win(p.win) => {
+                p.input.update(cx, |i, _| {
+                    let both = Message::in_front(&q, i.text());
+                    i.fill(both);
+                });
+            }
             _ if let Some(view) = view => {
                 let unsent = self.btw.unsent.entry(view_win(view)).or_default();
                 *unsent = Message::in_front(&q, unsent);
+                self.kept.changed = true;
             }
             _ => {
                 if let Some(l) = self.live_mut() {

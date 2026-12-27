@@ -36,6 +36,7 @@ pub(crate) struct Kept {
     late: Vec<Late>,
     steps: Vec<Unsent>,
     cards: HashMap<WinId, (Made, Made)>,
+    asked_cards: HashMap<WinId, (Made, Made)>,
     btw: Option<WinId>,
     look: bool,
     places: HashMap<NodeId, (Made, Made)>,
@@ -382,8 +383,13 @@ impl Workbench {
             match crate::viewer::view_of_win(win) {
                 None => at(win as NodeId, question(None), &mut all),
                 Some(view) => {
-                    if let Some(card) = m.figure(view) {
-                        on_card(m.project, question(Some(card.into())), &mut all);
+                    let known = self.kept.asked_cards.get(&win).copied();
+                    if let Some((project, card)) = known.or_else(|| m.place_of_figure(view)) {
+                        all.push(Unsent {
+                            project: Some(project),
+                            node: None,
+                            what: question(Some(card)),
+                        });
                     }
                 }
             }
@@ -634,9 +640,18 @@ impl Workbench {
     }
 
     fn question_back(&mut self, win: WinId, text: &str, open: bool) {
+        self.know_card(win);
         let unsent = self.btw.unsent.entry(win).or_default();
         *unsent = Message::in_front(text, unsent);
         self.kept.btw = open.then_some(win).or(self.kept.btw);
+    }
+
+    pub(crate) fn know_card(&mut self, win: WinId) {
+        let place = crate::viewer::view_of_win(win)
+            .and_then(|view| self.live_ref()?.model.place_of_figure(view));
+        if let Some(place) = place {
+            self.kept.asked_cards.insert(win, place);
+        }
     }
 
     fn late_messages(&mut self, cx: &mut Context<Self>) {

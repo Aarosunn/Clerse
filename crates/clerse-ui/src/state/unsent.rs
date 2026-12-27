@@ -183,6 +183,12 @@ impl Model {
         Some((project.into(), node.into()))
     }
 
+    pub(crate) fn place_of_figure(&self, view: ViewId) -> Option<(Made, Made)> {
+        let card = self.figure(view)?;
+        let project = self.projects.iter().find(|p| p.id == card.project_id)?;
+        Some((project.into(), card.into()))
+    }
+
     pub(crate) fn has(&self, m: Made) -> bool {
         (self.index_of(m.id)).is_some_and(|i| self.nodes[i].created_at == m.at)
     }
