@@ -3,6 +3,8 @@ use crate::fixtures::figures::{ADDER, TREE};
 use clerse_protocol::{ViewItem, ViewKind, ViewState};
 
 const HERE: &str = "figure-4-0.1";
+const TREE_BLOCK: &str = "1a89a2a552c0d941.0";
+const ADDER_BLOCK: &str = "b86e2b42c71214cc.0";
 
 fn source(reply: &str) -> &str {
     let from = reply.find("```ui\n").unwrap() + 6;
@@ -78,7 +80,10 @@ fn a_figure_pulled_out_of_a_reply_is_a_card_and_undo_puts_it_back(cx: &mut TestA
     };
     let item = made(&wb, cx, create);
     assert_eq!((item.kind, &*item.title), (ViewKind::Figure, "Insert 5"));
-    assert_eq!((item.node_id, item.path.as_deref()), (Some(4), Some("0.1")));
+    assert_eq!(
+        (item.node_id, item.path.as_deref()),
+        (Some(4), Some(TREE_BLOCK))
+    );
     assert_eq!(item.text.as_deref().map(str::trim), Some(source(TREE)));
     assert!(is_out(cx), "it is on the card, not in the chat");
     let card = rect_of(&wb, cx, crate::viewer::view_win(9));
@@ -199,7 +204,7 @@ fn each_block_of_a_reply_has_a_card_of_its_own(cx: &mut TestAppContext) {
     drag_from(SECOND, (1500., 120.), Modifiers::default(), cx);
     let calls = sent(&wb, cx);
     let item = made(&wb, cx, &calls[0]);
-    assert_eq!(item.path.as_deref(), Some("0.4"));
+    assert_eq!(item.path.as_deref(), Some(ADDER_BLOCK));
     assert_eq!(item.text.as_deref().map(str::trim), Some(source(ADDER)));
     assert!(
         cx.debug_bounds(SECOND).is_none(),
@@ -215,7 +220,7 @@ fn after_a_restart_the_card_and_the_empty_place_are_there(cx: &mut TestAppContex
         title: "Insert 5".into(),
         node_id: Some(4),
         tool_use_id: None,
-        path: Some("0.1".into()),
+        path: Some(TREE_BLOCK.into()),
         text: Some(source(TREE).into()),
         media_type: None,
         data: None,
@@ -338,6 +343,162 @@ fn the_card_of_a_deleted_reply_stays_and_the_reply_comes_back_without_it(cx: &mu
     }
     land_rows(&wb, cx);
     assert!(is_out(cx));
+}
+
+fn in_two_pieces(first: &str, then: &str) -> clerse_protocol::Node {
+    let mut reply = said(4, Some(3), Role::Assistant, &format!("{first}{then}"));
+    let tool =
+        json!({"id": "t", "name": "Read", "input": {}, "result": "ok", "text_offset": first.len()});
+    reply.content.tools = vec![serde_json::from_value(tool).unwrap()];
+    reply
+}
+
+fn open_reply<'a>(
+    reply: &clerse_protocol::Node,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    let (wb, cx) = open_with("", false, cx);
+    now_says(&wb, reply, None, cx);
+    (wb, cx)
+}
+
+fn now_says(
+    wb: &Entity<Workbench>,
+    reply: &clerse_protocol::Node,
+    edited: Option<&str>,
+    cx: &mut VisualTestContext,
+) {
+    let mut node = reply.clone();
+    node.content.display_text = edited.map(str::to_owned);
+    let ev = ServerMsg::event(Event::NodeUpdated { node });
+    incoming(wb, cx, Incoming::msg(ev));
+    land_rows(wb, cx);
+}
+
+fn show_original(wb: &Entity<Workbench>, on: bool, cx: &mut VisualTestContext) {
+    wb.update(cx, |t, _| {
+        let l = t.live_mut().unwrap();
+        match on {
+            true => l.ui.reply_show_orig.insert(4),
+            false => l.ui.reply_show_orig.remove(&4),
+        };
+        l.dirty = true;
+    });
+    land_rows(wb, cx);
+}
+
+fn closed(wb: &Entity<Workbench>, item: &ViewItem, cx: &mut VisualTestContext) {
+    let view = clerse_protocol::View {
+        state: ViewState::Closed,
+        node_id: Some(4),
+        ..a_view(9, item.clone())
+    };
+    view_answer(wb, cx, view);
+    land_rows(wb, cx);
+    sent(wb, cx);
+}
+
+fn places(cx: &mut VisualTestContext) -> Vec<&'static str> {
+    const ALL: [&str; 8] = [
+        HERE,
+        "figure-4-0.2",
+        "figure-4-0.3",
+        "figure-4-0.4",
+        "figure-4-0.5",
+        "figure-4-1.0",
+        "figure-4-1.1",
+        "figure-4-1.2",
+    ];
+    draw(cx);
+    let shown = |p: &&'static str| cx.debug_bounds(p).is_some();
+    ALL.into_iter().filter(shown).collect()
+}
+
+#[gpui::test]
+fn a_card_keeps_its_block_when_the_reply_is_edited_elsewhere(cx: &mut TestAppContext) {
+    let reply = in_two_pieces("I look at the tree first.\n\n", TREE);
+    let edited = reply.content.text.replace("first", "now");
+    let (wb, cx) = open_reply(&reply, cx);
+    assert_eq!(places(cx), ["figure-4-1.1"]);
+    drag_from("figure-4-1.1", (1500., 120.), Modifiers::default(), cx);
+    let calls = sent(&wb, cx);
+    let item = made(&wb, cx, creates(&calls)[0]);
+    assert!(places(cx).is_empty());
+    now_says(&wb, &reply, Some(&edited), cx);
+    for original in [false, true, false] {
+        show_original(&wb, original, cx);
+        assert!(places(cx).is_empty(), "original: {original}");
+    }
+    closed(&wb, &item, cx);
+    for (original, place) in [(true, "figure-4-1.1"), (false, "figure-4-0.2")] {
+        show_original(&wb, original, cx);
+        assert_eq!(places(cx), [place]);
+    }
+    drag_from("figure-4-0.2", (1500., 120.), Modifiers::default(), cx);
+    let again = sent(&wb, cx);
+    assert!(creates(&again).is_empty(), "{again:?}");
+    let same = |c: &Call| matches!(c, Call::ViewUpdate { view_id: 9, .. });
+    assert!(again.iter().any(same), "{again:?}");
+}
+
+#[gpui::test]
+fn another_figure_in_the_place_of_one_that_is_out_is_its_own(cx: &mut TestAppContext) {
+    let reply = said(4, Some(3), Role::Assistant, &format!("{TREE}\n\n{ADDER}"));
+    let only_adder = &ADDER[..ADDER.rfind("\n\n").unwrap()];
+    let (wb, cx) = open_with(TREE, false, cx);
+    let calls = pull_out(&wb, cx);
+    let item = made(&wb, cx, &calls[0]);
+    now_says(&wb, &reply, Some(only_adder), cx);
+    assert_eq!(places(cx), [HERE], "the adder was never taken out");
+    closed(&wb, &item, cx);
+    let calls = pull_out(&wb, cx);
+    let [Call::ViewCreate { item, .. }] = creates(&calls)[..] else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(item.text.as_deref().map(str::trim), Some(source(ADDER)));
+}
+
+#[gpui::test]
+fn a_figure_whose_own_text_was_edited_is_a_new_one(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    let calls = pull_out(&wb, cx);
+    made(&wb, cx, &calls[0]);
+    let reply = said(4, Some(3), Role::Assistant, TREE);
+    now_says(
+        &wb,
+        &reply,
+        Some(&TREE.replace("Insert 5", "Insert five")),
+        cx,
+    );
+    assert_eq!(places(cx), [HERE]);
+    show_original(&wb, true, cx);
+    assert!(places(cx).is_empty());
+}
+
+#[gpui::test]
+fn two_equal_blocks_of_a_reply_are_told_apart(cx: &mut TestAppContext) {
+    const SMALL: &str = "Look:\n\n```ui\nroot = Stat(\"Crates\", 128)\n```\n\n";
+    let reply = in_two_pieces(SMALL, SMALL);
+    let edited = reply.content.text.replacen("Look", "See", 1);
+    let (wb, cx) = open_reply(&reply, cx);
+    assert_eq!(places(cx), [HERE, "figure-4-1.1"]);
+    drag_from("figure-4-1.1", (1500., 120.), Modifiers::default(), cx);
+    let calls = sent(&wb, cx);
+    let second = made(&wb, cx, creates(&calls)[0]);
+    assert_eq!(places(cx), [HERE], "the other one stays");
+    now_says(&wb, &reply, Some(&edited), cx);
+    assert_eq!(
+        places(cx),
+        [HERE],
+        "the second is out in the edited text too"
+    );
+    drag_from(HERE, (1500., 120.), Modifiers::default(), cx);
+    let calls = sent(&wb, cx);
+    let [Call::ViewCreate { item: first, .. }] = creates(&calls)[..] else {
+        panic!("{calls:?}")
+    };
+    assert_eq!(first.text, second.text);
+    assert_ne!(first.path, second.path);
 }
 
 #[gpui::test]
