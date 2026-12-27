@@ -827,6 +827,7 @@ fn ctrl_dragging_a_reply_makes_a_note_view_and_hides_it_in_one_undo_step(cx: &mu
         item: item.clone(),
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     };

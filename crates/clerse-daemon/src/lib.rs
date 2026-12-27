@@ -821,17 +821,19 @@ pub async fn run(config: Config) -> io::Result<()> {
     Ok(())
 }
 
-const STORED_ELSEWHERE: [(&str, &str); 10] = [
+const STORED_ELSEWHERE: [(&str, &str); 12] = [
     ("/inbox", "waiting"),
     ("/node", "content"),
     ("/aside", "content"),
     ("/view", "item"),
     ("/view", "call"),
+    ("/view", "plan"),
     ("", "text"),
     ("", "input"),
     ("", "content"),
     ("", "files"),
     ("", "prompts"),
+    ("", "tasks"),
 ];
 
 #[cfg(test)]
@@ -899,6 +901,24 @@ mod tests {
             .unwrap();
         assert!(!logged.contains("long output"), "{logged}");
         assert!(logged.contains("t1"), "{logged}");
+    }
+
+    #[test]
+    fn the_log_does_not_repeat_the_steps_of_a_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = data::store::Store::open(&dir.path().join("e.db")).unwrap();
+        let app = App::for_test(store);
+        let mut events = app.events.subscribe();
+        let plan = serde_json::json!({
+            "event": "plan_updated",
+            "node_id": 7,
+            "tasks": [{"id": "1", "subject": "a step", "status": "pending"}],
+        });
+        app.emit(1, serde_json::from_value::<Event>(plan.clone()).unwrap());
+        let (_, told) = events.try_recv().unwrap();
+        assert_eq!(serde_json::to_value(&told.event).unwrap(), plan);
+        let logged = app.store.logged("plan_updated").unwrap();
+        assert_eq!(logged, [r#"{"event":"plan_updated","node_id":7}"#]);
     }
 
     #[test]

@@ -72,6 +72,7 @@ fn view(id: ViewId, state: ViewState, item: ViewItem) -> View {
         item,
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }
@@ -719,6 +720,7 @@ fn note_saves_next_wait_and_applied_edits() {
             item: item_of_kind(ViewKind::Note, Some("old"), None),
             place: None,
             calls: vec![],
+            plan: vec![],
             created_at: 0,
             updated_at: 0,
         });
@@ -1274,6 +1276,119 @@ fn a_card_keeps_its_content_when_its_branch_is_deleted() {
     assert!(tool_of(&m, &v.item).is_none());
     assert_eq!(view_window(&m, &v, &cache), before);
     assert_eq!(view_tokens(&m, &v), tokens);
+}
+
+fn step(id: &str, status: &str) -> serde_json::Value {
+    json!({"id": id, "subject": format!("step {id}"), "status": status})
+}
+
+fn with_plan(v: &View, plan: &[serde_json::Value]) -> View {
+    let mut v = json!(v);
+    v["plan"] = json!(plan);
+    serde_json::from_value(v).unwrap()
+}
+
+fn chat_with_a_plan(steps: &[serde_json::Value]) -> Model {
+    let mut m = model();
+    m.nodes[1].content.tools.push(ToolCall {
+        name: "TaskCreate".into(),
+        ..Default::default()
+    });
+    let tasks = json!({"event": "plan_updated", "node_id": 2, "tasks": steps});
+    m.apply(serde_json::from_value(tasks).unwrap());
+    m
+}
+
+fn card_shows(m: &Model) -> (Body, String) {
+    (
+        progress_body(m, &m.views[0]),
+        progress_title(m, &m.views[0]),
+    )
+}
+
+#[test]
+fn a_progress_card_keeps_its_steps_when_its_chat_is_hidden() {
+    let steps = [step("1", "completed"), step("2", "in_progress")];
+    let mut m = chat_with_a_plan(&steps);
+    let mut v = view(7, ViewState::Open, progress_item());
+    v.item.text = Some("- [ ] mine\n".into());
+    m.apply(Event::ViewUpdated { view: v.clone() });
+    let before = card_shows(&m);
+    assert_eq!(before.1, "progress 1/3");
+    let told = with_plan(&v, &steps);
+    m.apply(Event::ViewUpdated { view: told });
+    assert_eq!(card_shows(&m), before, "told before its chat goes");
+    m.apply(Event::NodeDeleted { node_id: 1 });
+    assert_eq!(card_shows(&m), before);
+    let tick = toggle_item(&mut m, 7, 0);
+    v.item.text = Some("- [x] mine\n".into());
+    assert_eq!(tick, [item_call(7, v.item)]);
+    assert_eq!(card_shows(&m).1, "progress 2/3");
+}
+
+#[test]
+fn a_new_branch_without_a_reply_leaves_the_progress_card_as_it_is() {
+    let steps = [step("1", "completed"), step("2", "in_progress")];
+    let mut m = chat_with_a_plan(&steps);
+    let view = view(7, ViewState::Open, progress_item());
+    m.apply(Event::ViewUpdated { view });
+    let before = card_shows(&m);
+    assert_eq!(before.1, "progress 1/2");
+    for (id, parent) in [(8, 1), (9, 2)] {
+        let mut node = m.nodes[0].clone();
+        (node.id, node.parent_id) = (id, Some(parent));
+        node.status = clerse_protocol::NodeStatus::Draft;
+        m.apply(Event::NodeCreated { node });
+        assert_eq!(card_shows(&m), before, "a branch at {parent}");
+    }
+    let list = Call::NodeList { project_id: 1 };
+    let nodes = json!(m.nodes);
+    m.plans.clear();
+    let calls = m.on_response(&list, Ok(nodes));
+    assert!(calls.contains(&Call::PlanGet { node_id: 2 }), "{calls:?}");
+    m.on_response(&Call::PlanGet { node_id: 2 }, Ok(json!(steps)));
+    assert_eq!(card_shows(&m), before, "after a restart");
+}
+
+#[test]
+fn a_progress_card_handed_to_another_chat_is_not_the_card_of_that_chat() {
+    let mut m = chat_with_a_plan(&[step("1", "completed")]);
+    let mut handed = view(7, ViewState::Open, progress_item());
+    handed.item.node_id = Some(90);
+    let old = [step("1", "pending"), step("2", "pending")];
+    for (plan, title) in [(&old[..], "progress 0/2"), (&[], "progress")] {
+        let view = with_plan(&handed, plan);
+        m.apply(Event::ViewUpdated { view });
+        assert_eq!(card_shows(&m).1, title);
+    }
+    assert!(!plan_pinned(&m, 2));
+    let (calls, shown) = open_progress(&m, 2);
+    assert_eq!(calls, [create_call(1, 2, None, progress_item())]);
+    assert_eq!(shown, None);
+
+    let own = view(8, ViewState::Open, progress_item());
+    m.apply(Event::ViewUpdated { view: own });
+    assert!(plan_pinned(&m, 2));
+    assert_eq!(open_progress(&m, 2), (vec![], Some(8)));
+}
+
+#[test]
+fn a_branch_that_comes_back_brings_its_steps_to_the_card_of_its_parent() {
+    let steps = [step("1", "completed"), step("2", "pending")];
+    let mut m = chat_with_a_plan(&steps);
+    let mut on_the_parent = view(7, ViewState::Open, progress_item());
+    on_the_parent.node_id = Some(1);
+    let view = on_the_parent;
+    m.apply(Event::ViewUpdated { view });
+    let before = card_shows(&m);
+    assert_eq!(before.1, "progress 1/2");
+    let reply = m.nodes[1].clone();
+    m.apply(Event::NodeDeleted { node_id: 2 });
+    assert_eq!(card_shows(&m).1, "progress");
+    m.apply(Event::NodeCreated { node: reply });
+    let told = json!({"event": "plan_updated", "node_id": 2, "tasks": steps});
+    m.apply(serde_json::from_value(told).unwrap());
+    assert_eq!(card_shows(&m), before);
 }
 
 #[test]

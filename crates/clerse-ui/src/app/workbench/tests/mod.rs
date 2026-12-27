@@ -483,6 +483,7 @@ fn a_view(id: i64, item: clerse_protocol::ViewItem) -> clerse_protocol::View {
         item,
         place: None,
         calls: vec![],
+        plan: vec![],
         created_at: 0,
         updated_at: 0,
     }

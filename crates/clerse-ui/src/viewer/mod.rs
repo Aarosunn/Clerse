@@ -712,14 +712,16 @@ pub fn add_item(model: &mut Model, id: ViewId, text: &str) -> Vec<Call> {
 }
 
 pub fn progress_body(model: &Model, v: &View) -> Body {
-    let tip = v
-        .node_id
-        .filter(|_| v.item.kind == ViewKind::Progress)
-        .and_then(|n| model.chat_newest(root_of(model, n)));
+    let chat = (v.node_id)
+        .filter(|_| v.item.node_id.is_none())
+        .and_then(|n| model.root_of(n));
+    let plan = match chat {
+        _ if v.item.kind != ViewKind::Progress => None,
+        Some(chat) => (model.newest_reply_in_chat(chat)).and_then(|newest| model.plan_at(newest)),
+        None => Some(v.plan.as_slice()),
+    };
     Body::Progress {
-        plan: tip
-            .and_then(|t| model.plan_at(t))
-            .map_or_default(crate::derive::plan_steps),
+        plan: plan.map_or_default(crate::derive::plan_steps),
         mine: own_items(v.item.text.as_deref().unwrap_or("")),
     }
 }
@@ -740,21 +742,22 @@ pub fn progress_title(model: &Model, v: &View) -> String {
     format!("progress {done}/{total}")
 }
 
-pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
+fn progress_cards_of_chat(model: &Model, node: NodeId) -> impl Iterator<Item = &View> {
     let chat = root_of(model, node);
-    model.views.iter().any(|v| {
-        matches!(v.state, ViewState::Open | ViewState::Minimised)
-            && v.item.kind == ViewKind::Progress
+    model.views.iter().filter(move |v| {
+        v.item.kind == ViewKind::Progress
+            && v.item.node_id.is_none()
             && v.node_id.is_some_and(|n| root_of(model, n) == chat)
     })
 }
 
+pub fn plan_pinned(model: &Model, node: NodeId) -> bool {
+    progress_cards_of_chat(model, node)
+        .any(|v| matches!(v.state, ViewState::Open | ViewState::Minimised))
+}
+
 pub fn open_progress(model: &Model, node: NodeId) -> (Vec<Call>, Option<ViewId>) {
-    let chat = root_of(model, node);
-    let has = model.views.iter().find(|v| {
-        v.item.kind == ViewKind::Progress && v.node_id.is_some_and(|n| root_of(model, n) == chat)
-    });
-    if let Some(v) = has {
+    if let Some(v) = progress_cards_of_chat(model, node).next() {
         let calls = match v.state {
             ViewState::Open => vec![],
             _ => vec![state_call(v.id, ViewState::Open)],
