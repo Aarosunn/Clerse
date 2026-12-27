@@ -240,10 +240,13 @@ impl Motion {
                         v: f.v.0,
                         to: at.0,
                     },
-                    Spring {
-                        at: at.1 + f.off.1,
-                        v: f.v.1,
-                        to: at.1,
+                    match n.level {
+                        true => Spring::rest(at.1),
+                        false => Spring {
+                            at: at.1 + f.off.1,
+                            v: f.v.1,
+                            to: at.1,
+                        },
                     },
                 ),
                 None => (Spring::rest(at.0), Spring::rest(at.1)),

@@ -78,7 +78,7 @@ fn a_figure_waits_only_while_its_text_is_on_the_way() {
     assert!(!waits(&f.frame()));
 }
 
-const EACH: [&str; 24] = [
+const EACH: [&str; 26] = [
     r#"Col([Text("a")])"#,
     r#"Column([Text("a")])"#,
     r#"Stack([Text("a")])"#,
@@ -96,6 +96,8 @@ const EACH: [&str; 24] = [
     r#"Flow("a", ["b -> c"])"#,
     r#"Graph("a", ["b -> c"])"#,
     r#"Logic("a", ["S = XOR(A, B)"])"#,
+    r#"Sequence("a", ["b -> c: d", "c -> c", "c -->> b*: e"])"#,
+    r#"Timeline("a", ["1969: b", "c*"])"#,
     r#"Tree("a", ["8", "3", "9"])"#,
     r#"Heap("a", ["9", "7"])"#,
     r#"Array("a", ["1", "2"])"#,
