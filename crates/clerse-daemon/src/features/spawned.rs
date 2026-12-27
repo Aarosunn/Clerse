@@ -546,7 +546,7 @@ fn record(agent: &Agent, steps: &[PlanTask], reply: &Node, from: usize, folder: 
         _ => AgentStatus::Failed,
     };
     let runs = status == AgentStatus::Running;
-    let label = |t: &ToolCall| format_tool_label(&t.name, &t.input, Some(folder));
+    let label = |t: &ToolCall| format_tool_label(&t.name, t.kind, &t.input, Some(folder));
     Agent {
         status,
         model: c.model.clone().or_else(|| agent.model.clone()),

@@ -1105,6 +1105,19 @@ pub(crate) fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
+pub(crate) fn task_change(name: &str, input: &Value) -> Option<String> {
+    if name != "TaskUpdate" {
+        return None;
+    }
+    let task = match &input["taskId"] {
+        Value::Number(n) => Some(n.to_string()),
+        text => id(text),
+    };
+    let task = task.map(|id| format!("#{id}"));
+    let words: Vec<_> = task.into_iter().chain(said(s(&input["status"]))).collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 pub(super) fn call_row(name: String, input: Value) -> (String, ToolKind, Value) {
     match agent_tools::ours(&name).and_then(|tool| agent_tools::row(tool, &input)) {
         Some((name, kind, input)) => (name.into(), kind, input),
