@@ -27,7 +27,7 @@ impl NoteEditor {
             return None;
         }
         let (text, selection) = self.buf.settled()?;
-        MathField::of_plain(text, selection)
+        MathField::of_plain(text, selection, 0..0, usize::MAX)
             .editor
             .selection_turns_into()
     }
@@ -42,7 +42,7 @@ impl NoteEditor {
             path,
             at: range.start,
         };
-        Some(field.drawn()?.caret(&at)?.origin)
+        Some(field.drawn()?.caret(&at, None)?.origin)
     }
 
     pub(super) fn switch_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
