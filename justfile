@@ -51,7 +51,7 @@ daemon *args:
 # the daemon alone, driving clerse-fake-claude (fixture replay, no quota)
 fake *args:
     cargo build -p clerse-daemon
-    CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN='{{fake_claude}}' cargo run -p clerse-daemon --bin clerse-daemon -- "$@"
+    env -u CLERSE_HOME CLERSE_DATA_DIR='{{justfile_directory()}}/.runs/fake' CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none CLERSE_CLAUDE_BIN='{{fake_claude}}' cargo run -p clerse-daemon --bin clerse-daemon -- "$@"
 
 # end-to-end run of the app against fake Claude: `just e2e [out-dir] [part...]`
 e2e *args:

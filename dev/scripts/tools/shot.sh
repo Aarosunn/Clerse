@@ -46,7 +46,7 @@ motion=CLERSE_NO_MOTION=1
 case ${SHOT_POINTER:-} in *film\ *) motion= ;; esac
 mkdir -p "$work/transcripts"
 claude_bin=${CLERSE_CLAUDE_BIN:-$(dirname "$bin")/clerse-fake-claude}
-swaymsg -q exec "env $motion CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data CLERSE_TRANSCRIPTS_DIR=$work/transcripts CLERSE_CLAUDE_BIN=$claude_bin CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none $fixture $stats $bin $args >$work/ui.log 2>&1"
+swaymsg -q exec "env -u CLERSE_HOME $motion CLERSE_SOCKET=$work/clerse.sock CLERSE_DATA_DIR=$work/data CLERSE_TRANSCRIPTS_DIR=$work/transcripts CLERSE_CLAUDE_BIN=$claude_bin CLERSE_CODEX_BIN=none CLERSE_AGY_BIN=none $fixture $stats $bin $args >$work/ui.log 2>&1"
 for _ in $(seq 100); do
   swaymsg -t get_tree | grep -q '"app_id": "clerse"' && break
   sleep 0.1
