@@ -1,5 +1,5 @@
 use super::*;
-use crate::fixtures::figures::{ADDER, TREE};
+use crate::fixtures::figures::{ADDER, SEARCH, TREE};
 use clerse_protocol::{ViewItem, ViewKind, ViewState};
 
 const HERE: &str = "figure-4-0.1";
@@ -137,6 +137,63 @@ fn a_closed_figure_is_back_in_its_reply_and_comes_out_as_the_same_card(cx: &mut 
     };
     assert!(again.iter().any(opens), "{again:?}");
     assert!(!again.iter().any(|c| matches!(c, Call::ViewCreate { .. })));
+}
+
+#[gpui::test]
+fn the_buttons_of_a_walkthrough_do_not_take_it_out(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(SEARCH, false, cx);
+    let next = cx.debug_bounds("on-4-1-0-1-0").expect("a way on");
+    drag_by(cx, next.center(), point(px(1500.), px(120.)));
+    assert_eq!(sent(&wb, cx), []);
+    assert!(!is_out(cx));
+    assert_eq!(pull_out(&wb, cx).len(), 1, "the rest of it does");
+}
+
+#[gpui::test]
+fn a_button_that_leads_nowhere_does_not_take_a_walkthrough_out(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(SEARCH, false, cx);
+    let [figure, on] = [HERE, "on-4-1-0-1-0"].map(|s| cx.debug_bounds(s).unwrap());
+    let back = point(figure.left() + on.size.width, on.center().y);
+    drag_by(cx, back, point(px(1500.), px(120.)));
+    assert_eq!(sent(&wb, cx), []);
+    assert!(!is_out(cx));
+}
+
+#[gpui::test]
+fn the_buttons_work_on_a_card_at_every_zoom_and_do_not_move_it(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(SEARCH, false, cx);
+    let calls = pull_out(&wb, cx);
+    made(&wb, cx, &calls[0]);
+    let card = crate::viewer::view_win(9);
+    let row = crate::chat::window::RowId::new(0, crate::chat::window::RowKind::Other, 0);
+    let mut leads = vec![];
+    for zoom in [1., 0.5, 2.] {
+        wb.update(cx, |t, cx| {
+            (t.glide, t.camera_auto) = (None, false);
+            t.camera.zoom = zoom;
+            let r = t.scene.windows.iter().find(|w| w.id == card).unwrap().rect;
+            t.camera.pan = point(-r.x * zoom + 100., -r.y * zoom + 100.);
+            cx.notify();
+        });
+        draw(cx);
+        sent(&wb, cx);
+        let before = rect_of(&wb, cx, card);
+        let button = |cx: &mut VisualTestContext, side: &str| {
+            let name = sel(format!("{side}-{row}--0"));
+            cx.debug_bounds(name)
+        };
+        let on = button(cx, "on").expect("a way on");
+        drag_by(cx, on.center(), point(px(200.), px(120.)));
+        assert_eq!(rect_of(&wb, cx, card), before, "{zoom}");
+        click(cx, on.origin + point(px(1.), px(1.)));
+        draw(cx);
+        assert_eq!(sent(&wb, cx), [], "{zoom}");
+        leads.push((button(cx, "back").is_some(), on.size.width));
+        let back = button(cx, "back").unwrap();
+        click(cx, back.center());
+        draw(cx);
+    }
+    assert!(leads.iter().all(|l| l.0) && leads[1].1 < leads[0].1 && leads[0].1 < leads[2].1);
 }
 
 #[gpui::test]

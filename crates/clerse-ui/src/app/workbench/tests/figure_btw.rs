@@ -1,7 +1,7 @@
 use super::figures::{made, open_with, pull_out, source};
 use super::unsent::{app, finds, left, opens, opens_with};
 use super::*;
-use crate::fixtures::figures::TREE;
+use crate::fixtures::figures::{SEARCH, TREE};
 use crate::state::unsent::{Unsent, What};
 use crate::viewer::view_win;
 use clerse_protocol::{Aside, NodeStatus, ViewItem};
@@ -20,7 +20,14 @@ fn goes_out(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> Vec<Call> {
 }
 
 fn with_card(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
-    let (wb, cx) = open_with(TREE, false, cx);
+    with_card_of(TREE, cx)
+}
+
+fn with_card_of<'a>(
+    reply: &str,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workbench>, &'a mut VisualTestContext) {
+    let (wb, cx) = open_with(reply, false, cx);
     let calls = pull_out(&wb, cx);
     made(&wb, cx, &calls[0]);
     wb.update(cx, |t, _| {
@@ -784,6 +791,40 @@ fn an_answer_goes_on_top_of_what_another_window_changed(cx: &mut TestAppContext)
     assert!(offers(cx, "figure-before"));
     let undo = model(&wb, cx, crate::state::Model::undo);
     assert_eq!(stored(&wb, cx, &undo), theirs.item);
+}
+
+#[gpui::test]
+fn a_walkthrough_keeps_its_frame_when_a_refused_change_is_made_again(cx: &mut TestAppContext) {
+    const SIDES: [&str; 2] = ["back-0-6-0--0", "on-0-6-0--0"];
+    let leads = |cx: &mut VisualTestContext| SIDES.map(|s| cx.debug_bounds(s).is_some());
+    let (wb, cx) = with_card_of(SEARCH, cx);
+    settle(cx);
+    assert_eq!(leads(cx), [false, true], "the first of three");
+    for _ in 0..2 {
+        click_on(cx, SIDES[1]);
+        settle(cx);
+    }
+    let last = [true, false];
+    assert_eq!(leads(cx), last);
+    asked(&wb, cx);
+    let mine = SEARCH.replace("\"72\"]", "\"91\"]");
+    let calls = says(&wb, cx, answer(5, NodeStatus::Done, &mine));
+    model(&wb, cx, |m| m.on_response(&calls[0], Err(conflict())));
+    assert_eq!(leads(cx), last, "refused");
+
+    let mut theirs = model(&wb, cx, |m| m.figure(9).unwrap().clone());
+    theirs.item.text = Some(source(&SEARCH.replace("\"72\"]", "\"80\"]")).into());
+    lists(&wb, cx, &[theirs]);
+    assert_eq!(leads(cx), last, "changed in another window");
+    let calls = goes_out(&wb, cx);
+    let new = stored(&wb, cx, &calls);
+    settle(cx);
+    assert_eq!(new.text.as_deref().map(str::trim), Some(source(&mine)));
+    assert_eq!(leads(cx), last, "made again");
+    let undo = model(&wb, cx, crate::state::Model::undo);
+    stored(&wb, cx, &undo);
+    settle(cx);
+    assert_eq!(leads(cx), last, "undone");
 }
 
 #[gpui::test]

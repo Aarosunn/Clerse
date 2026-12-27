@@ -1,12 +1,14 @@
+use clerse_genui::node::Button;
 use clerse_genui::paint::{Place, paint};
+use clerse_theme::components::KeepsPress as _;
 use clerse_theme::motion;
 use clerse_theme::tokens::{FIGURE_LINE_HOVER, TYPE_BODY, color, u};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, GlobalElementId,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, EntityId, GlobalElementId,
     InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, MouseButton,
-    ParentElement as _, Pixels, SharedString, Style, Styled as _, Window, canvas, div, px,
-    relative, size,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Style, Styled as _,
+    Window, canvas, div, px, relative, size,
 };
 
 use super::shown::Shown;
@@ -21,6 +23,7 @@ pub(super) struct InPlace {
     pub name: String,
     pub source: String,
     pub ended: bool,
+    pub goes_on: bool,
     pub size: f32,
     pub on_grab: Option<OnGrab>,
     pub held: bool,
@@ -64,6 +67,45 @@ impl InPlace {
             }
         })
         .size_full()
+    }
+
+    fn buttons(&self, bounds: Bounds<Pixels>, view: EntityId) -> Vec<impl IntoElement + use<>> {
+        let shared = self.figures.borrow();
+        let Some(shown) = shared.shown.get(&self.key) else {
+            return vec![];
+        };
+        let figure = shown.figure();
+        let scale = f32::from(bounds.size.width) / figure.width().max(1.);
+        let button = |(at, button): &([f32; 4], Button)| {
+            let &Button { walk, on, to } = button;
+            let [x, y, w, h] = at.map(|v| px(v * scale));
+            let side = if on { "on" } else { "back" };
+            let name = format!("{side}-{}-{}-{walk}", self.key.0, self.key.1);
+            let (figures, key) = (self.figures.clone(), self.key.clone());
+            let area = div()
+                .id(SharedString::from(name.clone()))
+                .absolute()
+                .left(x)
+                .top(y)
+                .w(w)
+                .h(h)
+                .keeps_press();
+            if to.is_none() {
+                return area.cursor_default();
+            }
+            area.debug_selector(|| name)
+                .rounded(px(7. * scale))
+                .cursor_pointer()
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .hover(|s| s.border_color(color(FIGURE_LINE_HOVER)))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    figures.borrow_mut().turn(&key, walk, on, window);
+                    cx.notify(view);
+                })
+        };
+        figure.buttons().iter().map(button).collect()
     }
 
     fn to_grab(&self, bounds: Bounds<Pixels>, window: &Window) -> Div {
@@ -148,6 +190,7 @@ impl Element for InPlace {
     ) -> (LayoutId, ()) {
         let ruler = self.figures.borrow_mut().ruler(window);
         let draws = (self.figures.borrow_mut()).show(&self.key, &self.source, self.ended, &ruler);
+        (self.figures.borrow_mut()).hold_buttons(&self.key, self.goes_on, &ruler);
         if !draws && let Some(code) = &mut self.code {
             return (code.request_layout(window, cx), ());
         }
@@ -192,6 +235,7 @@ impl Element for InPlace {
         let mut drawn = self
             .to_grab(bounds, window)
             .child(figure)
+            .children(self.buttons(bounds, window.current_view()))
             .into_any_element();
         let room = bounds.size.map(AvailableSpace::Definite);
         drawn.prepaint_as_root(bounds.origin, room, window, cx);

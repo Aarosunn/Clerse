@@ -47,7 +47,7 @@ pub(crate) type OnGrab = Rc<dyn Fn(RowId, FigureGrab, &mut Window, &mut App)>;
 #[derive(Default)]
 pub(crate) struct Figures {
     shown: HashMap<Key, Shown>,
-    of_row: HashMap<RowId, DrawFigure>,
+    of_row: HashMap<RowId, (bool, DrawFigure)>,
     ruler: Option<Rc<Ruler>>,
     width: Option<f32>,
     repeats: Repeats,
@@ -58,17 +58,22 @@ pub(crate) struct Figures {
 
 pub(crate) type Shared = Rc<RefCell<Figures>>;
 
-pub(crate) fn of_row(figures: &Shared, row: RowId) -> DrawFigure {
-    if let Some(draw) = figures.borrow().of_row.get(&row) {
+pub(crate) fn of_row(figures: &Shared, row: RowId, goes_on: bool) -> DrawFigure {
+    if let Some((_, draw)) = (figures.borrow().of_row.get(&row)).filter(|of| of.0 == goes_on) {
         return draw.clone();
     }
     let shared = Rc::downgrade(figures);
-    let draw: DrawFigure = Rc::new(move |block| in_place_of(&shared, row, block));
-    figures.borrow_mut().of_row.insert(row, draw.clone());
+    let draw: DrawFigure = Rc::new(move |block| in_place_of(&shared, row, goes_on, block));
+    (figures.borrow_mut().of_row).insert(row, (goes_on, draw.clone()));
     draw
 }
 
-fn in_place_of(figures: &Weak<RefCell<Figures>>, row: RowId, block: FigureBlock) -> AnyElement {
+fn in_place_of(
+    figures: &Weak<RefCell<Figures>>,
+    row: RowId,
+    goes_on: bool,
+    block: FigureBlock,
+) -> AnyElement {
     let Some(figures) = figures.upgrade() else {
         return block.code;
     };
@@ -90,6 +95,7 @@ fn in_place_of(figures: &Weak<RefCell<Figures>>, row: RowId, block: FigureBlock)
         name: of.1,
         source: block.source.to_string(),
         ended: block.ended,
+        goes_on,
         size: block.size,
         on_grab,
         held,
@@ -106,6 +112,7 @@ pub(crate) fn on_card(figures: &Shared, source: &str, size: f32, code: AnyElemen
         name: String::new(),
         source: source.to_string(),
         ended: true,
+        goes_on: false,
         size,
         on_grab: None,
         held: false,
@@ -180,12 +187,25 @@ impl Figures {
         draws
     }
 
+    fn hold_buttons(&mut self, key: &Key, held: bool, ruler: &Ruler) {
+        if let Some(shown) = self.shown.get_mut(key) {
+            shown.hold_buttons(held, ruler);
+        }
+    }
+
+    fn turn(&mut self, key: &Key, walk: usize, on: bool, window: &Window) {
+        let ruler = self.ruler(window);
+        if let Some(shown) = self.shown.get_mut(key) {
+            shown.turn(walk, on, &*ruler);
+        }
+    }
+
     fn make_room(&mut self) {
         if self.shown.len() < MOST_AT_REST {
             return;
         }
         let at_rest = self.shown.iter().filter(|(_, s)| s.rests());
-        if let Some((key, _)) = at_rest.min_by_key(|(_, s)| s.at) {
+        if let Some((key, _)) = at_rest.min_by_key(|(_, s)| (s.figure().is_turned(), s.at)) {
             let key = key.clone();
             self.shown.remove(&key);
         }
