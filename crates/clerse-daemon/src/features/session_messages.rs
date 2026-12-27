@@ -666,6 +666,17 @@ mod tests {
             .collect()
     }
 
+    fn by(program: impl Into<Value>, mut row: Value) -> Value {
+        row["entrypoint"] = program.into();
+        row
+    }
+
+    fn programs(messages: &[SessionMessage]) -> Vec<(&str, Option<&str>)> {
+        (messages.iter())
+            .map(|m| (m.uuid.as_deref().unwrap(), m.entrypoint.as_deref()))
+            .collect()
+    }
+
     #[test]
     fn a_reply_reads_as_one_that_clerse_ran() {
         let thinking = json!({"type": "thinking", "thinking": "Look first."});
@@ -2171,6 +2182,122 @@ mod tests {
             results(reply(&read.grown[0])),
             [("c1", Some("one")), ("c2", Some("two"))]
         );
+    }
+
+    #[test]
+    fn each_message_names_the_program_of_its_own_row() {
+        let session = Session::of(&[
+            by("cli", typed("u1", None, "One")),
+            by("cli", says("a1", "u1", "m1", "First")),
+            by("clerse", typed("u2", Some("a1"), "Two")),
+            by("clerse", says("a2", "u2", "m2", "Second")),
+            by("cli", typed("u3", Some("a2"), "Three")),
+            by("sdk-cli", says("a3", "u3", "m3", "Third")),
+            typed("u4", Some("a3"), "Four"),
+            says("a4", "u4", "m4", "Fourth"),
+            by(7, typed("u5", Some("a4"), "Five")),
+            by(7, says("a5", "u5", "m5", "Fifth")),
+            by("clerse", typed("u6", Some("a5"), "Six")),
+        ]);
+        assert_eq!(
+            programs(&session.read_whole()),
+            [
+                ("u1", Some("cli")),
+                ("a1", Some("cli")),
+                ("u2", Some("clerse")),
+                ("a2", Some("clerse")),
+                ("u3", Some("cli")),
+                ("a3", Some("sdk-cli")),
+                ("u4", None),
+                ("a4", None),
+                ("u5", None),
+                ("a5", None),
+                ("u6", Some("clerse")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reply_with_tools_side_by_side_names_the_program_of_its_first_row_that_has_one() {
+        let session = Session::of(&[
+            by("sdk-cli", typed("u1", None, "Fix it")),
+            calls("a1", "u1", "m1", "c1", "Bash"),
+            by(7, calls("a2", "a1", "m1", "c2", "Bash")),
+            by("clerse", gives("r1", "a1", "c1", "one")),
+            by("cli", gives("r2", "a2", "c2", "two")),
+            by("cli", says("a3", "r2", "m2", "Both done")),
+        ]);
+        let read = session.read_whole();
+        assert_eq!(
+            programs(&read),
+            [("u1", Some("sdk-cli")), ("a3", Some("clerse"))]
+        );
+        assert_eq!(
+            results(reply(&read[1])),
+            [("c1", Some("one")), ("c2", Some("two"))]
+        );
+    }
+
+    #[test]
+    fn a_message_typed_into_a_running_reply_names_its_own_program() {
+        let session = Session::of(&[
+            by("cli", typed("u1", None, "Fix it")),
+            by("cli", calls("a1", "u1", "m1", "c1", "Bash")),
+            by("cli", gives("r1", "a1", "c1", "one")),
+            by("clerse", queued("q1", "r1", "prompt", "And test it")),
+            by("cli", says("a2", "q1", "m2", "Done")),
+        ]);
+        assert_eq!(
+            programs(&session.read_whole()),
+            [
+                ("u1", Some("cli")),
+                ("r1", Some("cli")),
+                ("q1", Some("clerse")),
+                ("a2", Some("cli")),
+            ]
+        );
+    }
+
+    #[test]
+    fn after_a_known_row_new_and_grown_messages_name_their_programs() {
+        let session = Session::of(&[
+            by("cli", typed("u1", None, "One")),
+            by("clerse", calls("a1", "u1", "m1", "c1", "Bash")),
+            by("cli", gives("r1", "a1", "c1", "ok")),
+            by("cli", says("a2", "r1", "m2", "First")),
+            by("cli", typed("u2", Some("a2"), "Two")),
+            by("sdk-cli", says("a3", "u2", "m3", "Second")),
+        ]);
+        let SessionRead::Messages(read) = session.after("a1") else {
+            panic!("a1 is in the chat");
+        };
+        assert_eq!(programs(&read.grown), [("a2", Some("clerse"))]);
+        assert_eq!(
+            programs(&read.new),
+            [("u2", Some("cli")), ("a3", Some("sdk-cli"))]
+        );
+    }
+
+    #[test]
+    fn a_compaction_in_the_terminal_does_not_name_the_program_of_the_reply_after_it() {
+        let [boundary, summary] = compacted("b1", "u1");
+        let session = Session::of(&[
+            by("cli", typed("u1", None, "/compact")),
+            by("cli", boundary),
+            by("cli", summary),
+            by("clerse", typed("u2", Some("b1-summary"), "Go on")),
+            by("clerse", says("a1", "u2", "m1", "Done")),
+        ]);
+        let read = session.read_whole();
+        assert_eq!(
+            programs(&read),
+            [
+                ("u1", Some("cli")),
+                ("u2", Some("clerse")),
+                ("a1", Some("clerse")),
+            ]
+        );
+        assert_eq!(reply(&read[2]).content.compactions.len(), 1);
     }
 
     #[test]
