@@ -120,7 +120,7 @@ impl Turn {
             let folder = Folder::of(&app, &self.setup.cwd);
             match folder::for_agent(&app, &folder, self.setup.cli.driver) {
                 Ok(Some(own)) => {
-                    self.setup.own_settings = own;
+                    (self.setup.folder, self.setup.own_settings) = (folder, own);
                     if let Some(agent) = &mut self.spawned {
                         agent.folder_answered(&app);
                     }
@@ -510,10 +510,8 @@ impl Turn {
             let still_current_epoch = epoch == Some(self.node.content.session_epoch);
             let failed = self.node.status == NodeStatus::Error && !stopped;
             // The process has the folder's files from before the user's answer (ADR 0032).
-            let old_files = (session.files_since()).is_some_and(|at| {
-                let folder = Folder::of(&self.app, &self.setup.cwd);
-                folder::answered_since(&self.app, &folder, at)
-            });
+            let old_files = (session.files_since())
+                .is_some_and(|at| folder::answered_since(&self.app, &self.setup.folder, at));
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);

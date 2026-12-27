@@ -80,10 +80,50 @@ impl Store {
     ) -> DbResult<()> {
         self.db().execute(
             "INSERT INTO folder_answers (path, driver, answer_json) VALUES (?1, ?2, ?3)
-             ON CONFLICT (path, driver) DO UPDATE SET answer_json = excluded.answer_json",
+             ON CONFLICT (path, driver) DO UPDATE SET answer_json = excluded.answer_json, unresolved = 0",
             params![path, enum_str(&driver), answer.to_string()],
         )?;
         Ok(())
+    }
+
+    pub(crate) fn has_unresolved_folders(&self) -> DbResult<bool> {
+        let any = "SELECT EXISTS (SELECT 1 FROM folder_answers WHERE unresolved)";
+        self.db().query_row(any, [], |r| r.get(0))
+    }
+
+    pub(crate) fn resolve_folder(&self, named: &str, real: &str) -> DbResult<()> {
+        let mut db = self.db();
+        let waits: bool = (db.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM folder_answers WHERE path = ?1 AND unresolved)",
+        )?)
+        .query_row([named], |r| r.get(0))?;
+        if !waits {
+            return Ok(());
+        }
+        let tx = db.transaction()?;
+        if named != real {
+            let says = |json: &str| {
+                format!(
+                    "iif(json_valid({json}), coalesce({json} ->> '$.claude', {json} ->> '$'), NULL)"
+                )
+            };
+            let (moved, there) = (
+                says("excluded.answer_json"),
+                says("folder_answers.answer_json"),
+            );
+            let copy = format!(
+                "INSERT INTO folder_answers (path, driver, answer_json)
+                 SELECT ?2, driver, answer_json FROM folder_answers WHERE path = ?1 AND unresolved
+                 ON CONFLICT (path, driver) DO UPDATE SET answer_json = excluded.answer_json
+                 WHERE {moved} IS 'no' AND {there} IS NOT 'no'"
+            );
+            tx.execute(&copy, [named, real])?;
+            let named_rows = "DELETE FROM folder_answers WHERE path = ?1 AND unresolved";
+            tx.execute(named_rows, [named])?;
+        }
+        let is_real = "UPDATE folder_answers SET unresolved = 0 WHERE path = ?1";
+        tx.execute(is_real, [real])?;
+        tx.commit()
     }
 }
 

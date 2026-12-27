@@ -397,7 +397,7 @@ fn two_folders_of_a_project_have_a_question_each() {
     assert_eq!(at, "/repo");
     assert_eq!(m.on_response(call, Ok(taken("yes"))), [send(4, "there")]);
     assert_eq!(
-        m.folder_answered(told(1, "/repo")),
+        m.folder_answered(told(0, "/repo")),
         [],
         "it is of another folder"
     );
@@ -425,11 +425,12 @@ fn an_answer_counts_in_every_project_with_that_folder() {
     for id in [1, 3, 4] {
         m.apply(Event::AgentUpdated { agent: waits(id) });
     }
-    assert_eq!(m.folder_answered(no.clone()), [send(2, "go")]);
     let of = |project_id| FolderAnswered {
         project_id,
         ..no.clone()
     };
+    let sent: Vec<Call> = (1..=3).flat_map(|id| m.folder_answered(of(id))).collect();
+    assert_eq!(sent, [send(2, "go")]);
     assert_eq!(m.folders, [of(1), of(2), of(3), told(4, "/tmp/c")]);
     assert_eq!(m.folder_waits, [waits(4)]);
 }
@@ -442,6 +443,7 @@ fn an_answer_for_the_folder_behind_a_link_reaches_the_question_about_the_link() 
     behind["path"] = json!("/moved");
     m.on_response(&get(), Ok(behind));
     assert_eq!(m.folder_answered(told(9, "/elsewhere")), []);
+    assert_eq!(m.folders, [told(9, "/elsewhere")]);
     assert_eq!(m.folder_answered(told(9, "/moved")), [send(2, "go")]);
 
     m.connected = true;
@@ -510,4 +512,40 @@ fn a_question_that_could_not_be_read_again_is_read_anew_for_the_next_message() {
     assert_eq!(m.folder_request(0), None);
     let again = refuse_at(&mut m, &send(2, "go"), "/repo");
     assert_eq!(again, [get_at("/repo")], "not the old card");
+}
+
+#[test]
+fn an_answer_goes_to_the_folder_that_the_card_showed() {
+    let mut m = model();
+    m.projects.push(project(2, "b"));
+    refuse(&mut m, &send(2, "go"));
+    let mut behind = record();
+    behind["path"] = json!("/moved");
+    m.on_response(&get(), Ok(behind.clone()));
+    let sent = click(&mut m, FolderChoice::Yes);
+    let [call @ Call::FolderAnswer { path, .. }] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(
+        path.as_deref(),
+        Some("/moved"),
+        "not where the link leads by now"
+    );
+
+    behind["seen"] = json!("cd");
+    assert_eq!(m.on_response(call, Ok(behind)), [], "it changed meanwhile");
+    let again = click(&mut m, FolderChoice::Yes);
+    let disk = RpcError::new(ErrorCode::Internal, "disk");
+    assert_eq!(m.on_response(&again[0], Err(disk)), []);
+    let again = click(&mut m, FolderChoice::Yes);
+    let [Call::FolderAnswer { seen, .. }] = &again[..] else {
+        panic!("{again:?}");
+    };
+    assert_eq!(seen.as_deref(), Some("cd"));
+    assert_eq!(m.on_response(&again[0], Ok(taken("yes"))), [send(2, "go")]);
+    assert_eq!(m.folders, [], "whose folder it is comes with the events");
+    for id in [1, 2] {
+        assert_eq!(m.folder_answered(told(id, "/moved")), []);
+    }
+    assert_eq!(m.folders, [told(1, "/moved"), told(2, "/moved")]);
 }

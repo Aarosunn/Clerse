@@ -215,7 +215,8 @@ pub(super) fn plan(
     if let Some(why) = drivers::no_command(cli.driver, &typed) {
         return Err(bad_request(why));
     }
-    let own_settings = folder::for_turn(app, &Folder::of(app, project.path.as_ref()), cli.driver)?;
+    let folder = Folder::of(app, project.path.as_ref());
+    let own_settings = folder::for_turn(app, &folder, cli.driver)?;
     let model = match &options.model {
         Some(m) => Some(m.clone()),
         None => accounts::default_model(app, account)?,
@@ -310,6 +311,7 @@ pub(super) fn plan(
     let setup = Setup {
         cli,
         cwd: PathBuf::from(&project.path),
+        folder,
         model,
         effort: options.effort.clone(),
         purpose: Purpose::Chat { mode },

@@ -601,8 +601,14 @@ pub enum FolderChoice {
     No,
 }
 
+fn is_no_project(id: &ProjectId) -> bool {
+    *id == 0
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderAnswered {
+    /// 0, and left out on the wire: no workspace has this folder.
+    #[serde(default, skip_serializing_if = "is_no_project")]
     pub project_id: ProjectId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,

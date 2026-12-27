@@ -88,11 +88,12 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
     };
     let cli = accounts::cli(app, fork.account)?;
     btw::check_driver(cli.driver)?;
-    let own_settings =
-        folder::for_side_run(app, &Folder::of(app, project.path.as_ref()), cli.driver)?;
+    let folder = Folder::of(app, project.path.as_ref());
+    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
     let setup = Setup {
         cli,
         cwd: project.path.into(),
+        folder,
         model: fork.model,
         effort: None,
         purpose: Purpose::Describe,

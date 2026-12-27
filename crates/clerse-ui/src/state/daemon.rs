@@ -1461,12 +1461,7 @@ impl Model {
                 Some(record @ clerse_protocol::FolderSettings { answer: None, .. }) => {
                     self.folder_read(*project_id, path.as_deref(), &record)
                 }
-                _ => self.folder_answered(FolderAnswered {
-                    project_id: *project_id,
-                    path: path.clone(),
-                    driver: *driver,
-                    answer: *answer,
-                }),
+                _ => self.folder_said(*project_id, path.as_deref(), *driver, *answer),
             },
             Call::FolderList {} => {
                 match parse(value) {

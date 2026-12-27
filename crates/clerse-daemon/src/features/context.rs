@@ -263,11 +263,12 @@ fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcEr
     let project = (app.store.get_project(node.project_id).map_err(internal)?)
         .ok_or_else(|| internal("the chat's project is missing"))?;
     let cli = accounts::cli(app, fork.account)?;
-    let own_settings =
-        folder::for_side_run(app, &Folder::of(app, project.path.as_ref()), cli.driver)?;
+    let folder = Folder::of(app, project.path.as_ref());
+    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
     let setup = Setup {
         cli,
         cwd: project.path.into(),
+        folder,
         model: fork.model,
         effort: fork.effort,
         purpose: Purpose::Question,

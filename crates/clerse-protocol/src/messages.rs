@@ -328,7 +328,6 @@ pub enum Call {
     #[serde(rename = "folder.get")]
     FolderGet {
         project_id: ProjectId,
-        /// Absolute, a workspace or not. `None`: the folder of `project_id`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
         #[serde(default, skip_serializing_if = "Driver::is_claude")]

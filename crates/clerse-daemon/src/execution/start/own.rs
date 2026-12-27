@@ -48,11 +48,9 @@ pub(in crate::execution) fn own_place(
     };
     let store = &app.store;
     let setup = &whose.setup;
-    let its_own = setup.cli.driver == Driver::Claude && setup.own_settings;
-    let its_own = its_own.then(|| Folder::of(app, &setup.cwd));
     let _clear_order = app.clear_changes();
-    if let Some(folder) = its_own {
-        let no = folder::is_no(app, &folder);
+    if setup.cli.driver == Driver::Claude && setup.own_settings {
+        let no = folder::is_no(app, &setup.folder);
         if no.inspect_err(not_known).unwrap_or(true) {
             return Err(NoPlace::Never);
         }
@@ -199,7 +197,8 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     let parent = (app.store.get_node(asked.reply).map_err(internal)?)
         .ok_or_else(|| not_found("the reply that asked for it is gone"))?;
     agents::refuse_agents_chat(&parent)?;
-    let own_settings = folder::for_agent(app, &Folder::of(app, &asked.by.cwd), cli.driver)?;
+    let folder = Folder::of(app, &asked.by.cwd);
+    let own_settings = folder::for_agent(app, &folder, cli.driver)?;
     let slot = app.claim_agent(parent.id, max_agents(app)?)?;
 
     let agent = Agent {
@@ -236,6 +235,7 @@ pub(crate) fn start_agent_turn(app: &Arc<App>, asked: AgentTask) -> Result<Agent
     let setup = Setup {
         cli,
         cwd: asked.by.cwd,
+        folder,
         model: asked.model,
         effort: asked.effort,
         purpose: Purpose::Chat { mode: AGENT_MODE },

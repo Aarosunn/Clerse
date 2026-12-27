@@ -711,6 +711,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         data_dir,
         ..App::idle(store)
     });
+    features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;
     features::transcripts::sweep_now(&app);
     features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));

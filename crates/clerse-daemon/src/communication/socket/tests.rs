@@ -482,6 +482,7 @@ fn with_agent(app: &Arc<App>, project: ProjectId, tip: NodeId) -> crate::drivers
             config_dir: None,
         },
         cwd: "/p".into(),
+        folder: Default::default(),
         model: None,
         effort: None,
         purpose: crate::drivers::Purpose::Chat {

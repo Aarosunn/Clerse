@@ -481,10 +481,12 @@ async fn projects_that_share_a_folder_share_one_answer_and_every_client_hears_it
             (&said["answer"], &said["path"]),
             (&answer.into(), &json!(path))
         );
-        let told = json!({"event": "folder_answered", "project_id": whose, "path": path,
-            "answer": answer});
-        assert_eq!(heard(&mut c).await, told);
-        assert_eq!(heard(&mut watcher).await, told);
+        for project in [first, second] {
+            let told = json!({"event": "folder_answered", "project_id": project, "path": path,
+                "answer": answer});
+            assert_eq!(heard(&mut c).await, told);
+            assert_eq!(heard(&mut watcher).await, told);
+        }
         let same = c.ask("folder.get", json!({"project_id": other})).await;
         assert_eq!(
             (&same["answer"], &same["path"]),
@@ -542,6 +544,8 @@ async fn a_folder_that_is_no_project_has_an_answer_of_its_own_for_each_cli() {
         (&said["answer"], &said["path"]),
         (&json!("yes"), &json!(repo))
     );
+    let told = json!({"event": "folder_answered", "path": repo, "answer": "yes"});
+    assert_eq!(heard(&mut c).await, told, "it is of no workspace");
     for whose in [&by_name, &by_link] {
         let same = c.ask("folder.get", whose.clone()).await;
         assert_eq!(same["answer"], "yes", "{whose}");

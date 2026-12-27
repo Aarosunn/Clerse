@@ -66,6 +66,7 @@ fn new_turn() -> (tempfile::TempDir, Arc<App>, Turn) {
                 config_dir: None,
             },
             cwd: PathBuf::from(&proj.path),
+            folder: Folder::of(&app, proj.path.as_ref()),
             model: None,
             effort: None,
             purpose: Purpose::Chat {

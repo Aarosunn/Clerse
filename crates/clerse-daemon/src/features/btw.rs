@@ -101,8 +101,8 @@ pub(crate) fn ask(
     let fork = resolve_fork(app, epoch_chain)?;
     let cli = accounts::cli(app, fork.account)?;
     check_driver(cli.driver)?;
-    let own_settings =
-        folder::for_side_run(app, &Folder::of(app, project.path.as_ref()), cli.driver)?;
+    let folder = Folder::of(app, project.path.as_ref());
+    let own_settings = folder::for_side_run(app, &folder, cli.driver)?;
     let figure = view_id
         .map(|v| of_the_figure(app, project.id, v))
         .transpose()?;
@@ -161,6 +161,7 @@ pub(crate) fn ask(
     let setup = Setup {
         cli,
         cwd: project.path.into(),
+        folder,
         model: fork.model,
         effort: fork.effort,
         purpose: Purpose::Aside,
@@ -980,6 +981,7 @@ mod tests {
         let setup = Setup {
             cli,
             cwd: "/tmp/btw".into(),
+            folder: Default::default(),
             model: None,
             effort: None,
             purpose: Purpose::Aside,
@@ -1221,6 +1223,7 @@ read -r more
                 config_dir: None,
             },
             cwd: dir.path().into(),
+            folder: Default::default(),
             model: None,
             effort: None,
             purpose: Purpose::Aside,
