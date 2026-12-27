@@ -1,9 +1,9 @@
-use clerse_protocol::{AsideId, Call, NodeId, NodeStatus, View, ViewId, ViewItem, ViewKind};
-use clerse_theme::components::is_figure;
+use clerse_protocol::{Aside, Call, NodeId, NodeStatus, View, ViewId, ViewItem, ViewKind};
+use clerse_theme::components::figures_in;
 
 use super::title;
 use crate::derive::Lack;
-use crate::markdown::{Block, parse};
+use crate::markdown::parse;
 use crate::state::Model;
 use crate::undo::{Entry, Surface};
 use crate::viewer::item_call;
@@ -13,18 +13,23 @@ const CHANGE: &str = "change a figure";
 #[derive(Debug, PartialEq)]
 pub(crate) enum Change {
     To(String),
+    Same,
     CannotBeDrawn,
 }
 
-pub(crate) fn change_in(answer: &str) -> Option<Change> {
-    let block = parse(answer, false).into_iter().find_map(|b| match b {
-        Block::CodeBlock { lang, text } if is_figure(lang.as_deref()) => Some(text),
-        _ => None,
-    })?;
-    Some(match clerse_genui::figure::draws(&block) {
-        true => Change::To(block),
-        false => Change::CannotBeDrawn,
-    })
+fn change_in(answer: &str, now: &str) -> Option<Change> {
+    let blocks = parse(&crate::terminal_text::shown(answer), false);
+    let figures = figures_in(&blocks);
+    let mut last = figures.first().map(|_| Change::CannotBeDrawn);
+    for (_, text) in figures {
+        if clerse_genui::figure::draws(text) {
+            if text.trim() != now.trim() {
+                return Some(Change::To(text.to_string()));
+            }
+            last = Some(Change::Same);
+        }
+    }
+    last
 }
 
 fn with_text(item: &ViewItem, text: String, versions: Vec<String>) -> ViewItem {
@@ -78,45 +83,51 @@ impl Model {
     }
 
     pub(crate) fn figures_answered(&mut self) -> Vec<Call> {
-        if self.figure_asks.is_empty() || !self.connected {
+        if !self.connected {
             return vec![];
         }
-        let done: Vec<(AsideId, ViewId, Option<Change>)> = (self.asides.iter())
+        let done: Vec<Aside> = (self.asides.iter())
             .filter(|a| a.status != NodeStatus::Streaming && self.figure_asks.contains(&a.id))
-            .filter_map(|a| {
-                let change = match a.status {
-                    NodeStatus::Done => change_in(&a.content.text),
-                    _ => None,
-                };
-                Some((a.id, a.view_id?, change))
-            })
+            .cloned()
             .collect();
-        let mut calls = vec![];
-        for (aside, view, change) in done {
-            let Some(item) = self.figure(view).map(|v| v.item.clone()) else {
-                let known = self.project.map(|project_id| Call::ViewList { project_id });
-                if known.is_some_and(|list| self.listed.contains(&list)) {
-                    self.figure_asks.remove(&aside);
-                }
-                continue;
-            };
-            self.figure_asks.remove(&aside);
-            let was = item.text.clone().unwrap_or_default();
-            match change {
-                None => {}
-                Some(Change::CannotBeDrawn) => {
-                    self.status = "the change cannot be drawn: the figure stays as it was".into();
-                }
-                Some(Change::To(text)) if text.trim() == was.trim() => {
-                    self.status = "the answer is the same figure".into();
-                }
-                Some(Change::To(text)) => {
-                    let versions = item.versions.iter().cloned().chain([was]).collect();
-                    calls.extend(self.change_figure(view, with_text(&item, text, versions)));
-                    self.status = "the figure changed: u undoes it".into();
-                }
+        done.into_iter()
+            .flat_map(|a| self.figure_answered(&a))
+            .collect()
+    }
+
+    fn figure_answered(&mut self, a: &Aside) -> Vec<Call> {
+        let Some((view, item)) = (a.view_id).and_then(|v| Some((v, self.figure(v)?.item.clone())))
+        else {
+            if self.views_read() {
+                self.figure_asks.remove(&a.id);
             }
-        }
+            return vec![];
+        };
+        self.figure_asks.remove(&a.id);
+        let was = item.text.clone().unwrap_or_default();
+        let change = match a.status {
+            NodeStatus::Done => change_in(&a.content.text, &was),
+            _ => None,
+        };
+        let Some(change) = change else {
+            return vec![];
+        };
+        let calls = match &change {
+            Change::CannotBeDrawn => {
+                self.status = "the change cannot be drawn: the figure stays as it was".into();
+                vec![]
+            }
+            Change::Same => {
+                self.status = "the answer is the same figure".into();
+                vec![]
+            }
+            Change::To(text) => {
+                self.status = "the figure changed: u undoes it".into();
+                let versions = item.versions.iter().cloned().chain([was]).collect();
+                self.change_figure(view, with_text(&item, text.clone(), versions))
+            }
+        };
+        self.figure_answers.insert(a.id, change);
         calls
     }
 

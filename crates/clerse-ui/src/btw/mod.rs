@@ -768,13 +768,10 @@ impl Workbench {
                                 }),
                         )
                         .child(answer)
-                        .children(a.and_then(|a| self.figure_said(p, a))),
+                        .children(a.and_then(|a| self.figure_said(a))),
                 ));
-                let buttons = (a.is_some())
-                    .then(|| self.figure_buttons(p, this))
-                    .flatten();
-                if let Some(buttons) = buttons {
-                    body = body.child(buttons);
+                if a.is_some_and(|a| self.figure_change(a).is_some()) {
+                    body = body.children(self.figure_buttons(p, this));
                 } else if let Some(a) = a.filter(|a| a.status == NodeStatus::Done) {
                     let id = a.id;
                     body = body.child(div().flex().gap(u(8.)).child(ui::popout_button(

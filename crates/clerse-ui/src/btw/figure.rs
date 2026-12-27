@@ -1,18 +1,26 @@
-use clerse_protocol::{AttachmentInput, AttachmentKind, NodeStatus, ViewId, ViewItem};
+use clerse_protocol::{AttachmentInput, AttachmentKind, ViewId, ViewItem};
 use clerse_theme::components as ui;
 use clerse_theme::tokens::*;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, WeakEntity, Window, div};
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, WeakEntity,
+    Window, div,
+};
 
 use super::{Panel, handler};
 use crate::app::workbench::Workbench;
 use crate::canvas::scene::WinId;
-use crate::figures::{Change, change_in, has_been};
+use crate::figures::{Change, has_been};
 use crate::markdown::Block;
 use crate::viewer::view_of_win;
 use clerse_protocol::{Aside, NodeId};
 
-const CHANGED: &str = "The figure changed.";
-const CANNOT: &str = "This change cannot be drawn. The figure stays as it was.";
+const CHANGED: (&str, &str) = ("figure-changed", "The figure changed.");
+const AS_BEFORE: (&str, &str) = ("figure-as-before", "The figure is as it was before.");
+const SAME: (&str, &str) = ("figure-same", "This is the same figure.");
+const NOT_DRAWN: (&str, &str) = (
+    "figure-not-drawn",
+    "This change cannot be drawn. The figure stays as it was.",
+);
 
 pub(super) const EMPTY: &str = "No btw yet on this figure.";
 
@@ -97,17 +105,24 @@ impl Workbench {
         self.kept.changed = true;
     }
 
-    pub(super) fn figure_said(&self, p: &Panel, a: &Aside) -> Option<AnyElement> {
-        let item = &self.live_ref()?.model.figure(view_of_win(p.win)?)?.item;
-        if a.status != NodeStatus::Done {
-            return None;
-        }
-        let said = match change_in(&a.content.text)? {
-            Change::CannotBeDrawn => CANNOT,
-            Change::To(text) if has_been(item, &text) => CHANGED,
+    pub(super) fn figure_change(&self, a: &Aside) -> Option<&Change> {
+        self.live_ref()?.model.figure_answers.get(&a.id)
+    }
+
+    pub(super) fn figure_said(&self, a: &Aside) -> Option<AnyElement> {
+        let card = self.live_ref()?.model.figure(a.view_id?)?;
+        let touched_since = Some(card.updated_at) > a.content.finished_at;
+        let (name, said) = match self.figure_change(a)? {
+            Change::CannotBeDrawn => NOT_DRAWN,
+            Change::Same => SAME,
+            Change::To(text) if has_been(&card.item, text) => CHANGED,
+            Change::To(_) if touched_since => AS_BEFORE,
             Change::To(_) => return None,
         };
-        let said = ui::text(14., BTW_ANSWER).whitespace_normal().child(said);
+        let said = ui::text(14., BTW_ANSWER)
+            .whitespace_normal()
+            .debug_selector(|| name.into())
+            .child(said);
         Some(said.into_any_element())
     }
 
