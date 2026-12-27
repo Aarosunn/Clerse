@@ -171,6 +171,35 @@ mod tests {
     }
 
     #[test]
+    fn only_claudes_bypass_names_the_ask_rules_and_the_running_reply_decides() {
+        let claude = "bypass: no permission prompts, except for ask rules in Claude's settings";
+        let codex = "bypass: no permission prompts at all";
+        let tip = |next: Driver, runs: Option<Driver>| {
+            let runs = runs.map(|driver| Runs {
+                mode: Bypass,
+                driver,
+                asks: false,
+            });
+            let of = Modes {
+                runs,
+                ..Modes::all(next)
+            };
+            pill(Bypass, of).tip
+        };
+        for (next, runs, says) in [
+            (Driver::Claude, None, claude),
+            (Driver::Codex, None, codex),
+            (Driver::Claude, Some(Driver::Codex), codex),
+            (Driver::Codex, Some(Driver::Claude), claude),
+        ] {
+            assert_eq!(
+                tip(next, runs).as_ref(),
+                format!("{says} \u{b7} click to change")
+            );
+        }
+    }
+
+    #[test]
     fn a_login_without_auto_says_ask() {
         let mut agy = crate::fixtures::account(3, "Antigravity");
         agy.driver = Driver::Antigravity;

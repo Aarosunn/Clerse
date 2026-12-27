@@ -292,6 +292,16 @@ mod tests {
     }
 
     #[test]
+    fn the_texts_about_a_folders_settings_name_all_three_kinds_of_permission_rules() {
+        for text in [FOLDER_NOTE, FOLDERS_LINE] {
+            assert!(
+                text.contains("MCP servers, permission rules (allow, ask, deny), "),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn empty_files_still_ask() {
         let c = card(vec![], &[]);
         assert_eq!(c.question.as_ref(), "Use them?");
