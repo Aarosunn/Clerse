@@ -1164,7 +1164,8 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             options,
         } => {
             project_exists(project_id)?;
-            let make = || chat::create_branch(app, project_id, parent_id, message_id, options);
+            let make =
+                || chat::create_branch(app, project_id, parent_id, message_id, options, None);
             to_value(match (parent_id, message_id) {
                 (None, None) => canvas_chats::with_room(app, project_id, make)?,
                 _ => make()?,

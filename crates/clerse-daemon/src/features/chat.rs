@@ -308,6 +308,7 @@ pub(crate) fn create_branch(
     parent_id: Option<NodeId>,
     message_id: Option<NodeId>,
     options: TurnOptions,
+    mode: Option<clerse_protocol::PermissionMode>,
 ) -> Result<Node, RpcError> {
     check_options(app, &options)?;
     let visible = |id: NodeId| {
@@ -345,7 +346,10 @@ pub(crate) fn create_branch(
     };
     let account = (options.account_id.or(account)).or(parent.as_ref().map(|p| p.account_id));
     let mode = (parent_id.or(message_id))
-        .map(|id| mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)))
+        .map(|id| match mode {
+            Some(mode) => Ok(mode),
+            None => mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)),
+        })
         .transpose()?;
     let content = NodeContent {
         session_epoch: epoch,
