@@ -8,7 +8,9 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
 |---|---|
 | `lib.rs` | `Config`, `start`/`run`/`Handle::shutdown`, shared `App` state, `emit` (persist + broadcast), `emit_to_all` (events about no one project) |
 | `communication/socket.rs` | socket bind (`<socket>.lock` flock, stale-socket check), one task per connection, request → handler dispatch |
+| `communication/door.rs`, `drivers/process/peer.rs` | the way in for a window (ADR 0040): the key file, how long and how many may wait without the key, and whether a process descends from the daemon |
 | `communication/agent_socket.rs`, `features/agent_tools.rs` | the tools a chat's CLI gets to start agents (ADR 0031): a second socket (`clerse-agents.sock`), a key per CLI session, `clerse-daemon agent-tools` (the relay a CLI starts), and the MCP messages themselves |
+| `features/actions.rs` | what agents may do here, with the setting that switches each action off |
 | `features/spawned.rs` | the agents those tools start: which call may start one (only one the running reply was seen to make), what `agent_result` answers, and the record that follows the agent's reply. Their turns are ordinary ones (`start_agent_turn` in `execution/start/own.rs`) in slots of their own (`App::claim_agent`) |
 | `execution/pool.rs` | persistent `claude` processes (ADR 0009): `Live` (child + stdin/stdout tasks), `Pool` (idle, LRU cap, idle timer, settle wait) |
 | `drivers/claude/` | `command.rs` (command builder + env scrub), `parser.rs` (`parse_line`: stdout → `CliEvent`), `turn.rs` (`start_turn`, `Turn` runner) |
@@ -39,7 +41,7 @@ prompts, and serves the `clerse-protocol` API as NDJSON on a Unix socket.
    a `done` turn's process is parked in the pool after the context answer (ADR 0009), anything else is killed.
 6. `turn.cancel` → `App::cancel_turns` notifies the turn's reader: kill the group, pending permissions
    resolve ("turn cancelled"), node `error` "cancelled", turn slot released before the events go out.
-7. Each connection listens from the moment it connects: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, `allow_rules_updated`, `usage_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_deadline`/`permission_resolved`/`project_updated` events (any project) — `communication::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
+7. Each connection listens from the moment it has shown the key (`communication/door.rs`), and gets nothing before: events tagged `NO_PROJECT` (`App::emit_to_all`: `collections_updated`, `allow_rules_updated`, `usage_updated`, and `project_activity`, which `App::emit` sends after a node event when the workspace's oldest streaming node changed) always; once subscribed, also the events of its project plus all `control_request`/`permission_deadline`/`permission_resolved`/`project_updated` events (any project) — `communication::socket::forwards`. Workspace and collection changes emit under `App::workspace_changes`, so their events go out in store order.
 
 ## Failure modes (and where to look)
 - **`claude` won't start** (bad path, `global/claude_bin` setting): node `error`, `error` event with

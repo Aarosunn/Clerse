@@ -97,7 +97,7 @@ fn hello(params: &Value) -> Value {
 
 async fn call(params: &Value, tools: &impl Tools) -> Result<Value, (i64, String)> {
     let name = params["name"].as_str().unwrap_or_default();
-    if Action::of(name).is_none() {
+    if Action::of(name).is_none() && name != RESULT {
         return Err((BAD_PARAMS, format!("no tool {name:?}")));
     }
     let text = |text: String| json!([{"type": "text", "text": text}]);
@@ -118,7 +118,7 @@ pub(crate) fn offered(app: &App) -> Result<Option<Vec<Action>>, RpcError> {
     if app.agent_server.is_none() || max_agents(app)? == 0 {
         return Ok(None);
     }
-    Action::all_allowed(app).map(Some)
+    Ok(Some(Action::all_allowed(app)))
 }
 
 pub(crate) struct Given {
@@ -162,19 +162,25 @@ pub(crate) struct Offer {
     pub caller: Arc<Caller>,
 }
 
-impl Tools for Offer {
-    fn list(&self) -> Value {
-        if Action::Start.check(&self.app).is_err() {
-            return json!([result_tool()]);
-        }
-        let accounts = accounts::list(&self.app).unwrap_or_else(|e| {
+impl Offer {
+    fn accounts(&self) -> Vec<Account> {
+        accounts::list(&self.app).unwrap_or_else(|e| {
             eprintln!(
                 "clerse-daemon: no accounts for the agent tools: {}",
                 e.message
             );
             vec![]
+        })
+    }
+}
+
+impl Tools for Offer {
+    fn list(&self) -> Value {
+        let allowed = Action::all_allowed(&self.app).into_iter();
+        let described = allowed.map(|action| match action {
+            Action::Start => spawn_tool(&self.accounts()),
         });
-        list_for(&accounts)
+        described.chain([result_tool()]).collect()
     }
 
     async fn call(&self, tool: &str, input: &Value) -> Result<Value, String> {
@@ -182,18 +188,19 @@ impl Tools for Offer {
             Caller::Refused(why) => return Err((*why).to_owned()),
             Caller::Chat(calls) => calls,
         };
-        match tool {
-            SPAWN => {
-                Action::Start.check(&self.app)?;
-                spawned::start(&self.app, calls, input).await
-            }
-            RESULT => spawned::wait(&self.app, calls, input).await,
-            _ => Err(format!("no tool {tool:?}")),
+        if tool == RESULT {
+            return spawned::wait(&self.app, calls, input).await;
+        }
+        let action = Action::of(tool).ok_or_else(|| format!("no tool {tool:?}"))?;
+        let made = calls.take(input).await?;
+        action.check(&self.app)?;
+        match action {
+            Action::Start => spawned::start(&self.app, &made),
         }
     }
 }
 
-fn list_for(accounts: &[Account]) -> Value {
+fn spawn_tool(accounts: &[Account]) -> Value {
     let spawn = format!(
         "Starts an agent: a second chat that does one task in this folder and gives one answer. \
          Returns at once; collect the answer with {RESULT}. At most {MAX_AGENTS} run at once, over \
@@ -208,7 +215,7 @@ fn list_for(accounts: &[Account]) -> Value {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    json!([
+    json!(
         {
             "name": SPAWN,
             "description": spawn,
@@ -240,9 +247,8 @@ fn list_for(accounts: &[Account]) -> Value {
                 "required": ["name", "task"],
                 "additionalProperties": false,
             },
-        },
-        result_tool(),
-    ])
+        }
+    )
 }
 
 fn result_tool() -> Value {
@@ -493,14 +499,14 @@ mod tests {
 
     #[test]
     fn the_description_lists_accounts_models_and_levels() {
-        let tools = list_for(&accounts());
-        let said = tools[0]["description"].as_str().unwrap();
+        let tool = spawn_tool(&accounts());
+        let said = tool["description"].as_str().unwrap();
         let (_, list) = said.split_once("Accounts:\n").unwrap();
         assert_eq!(
             list,
             "1: Claude, Claude Code. Models: opus (effort: low, high); haiku\n\
              2: Codex, Codex. Models: not known yet, so leave model and effort out"
         );
-        assert!(!tools.to_string().contains("secret"));
+        assert!(!tool.to_string().contains("secret"));
     }
 }

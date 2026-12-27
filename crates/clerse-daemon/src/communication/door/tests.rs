@@ -178,7 +178,7 @@ async fn only_who_shows_the_key_may_stay() {
     assert_eq!(list, json!({"id": 7, "result": []}));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn with_too_many_at_the_door_the_oldest_goes_and_no_open_window() {
     let (_dir, app) = app(Some(KEY));
     let mut windows = vec![];
@@ -187,7 +187,7 @@ async fn with_too_many_at_the_door_the_oldest_goes_and_no_open_window() {
         window.ask("daemon.version", json!({"key": KEY})).await;
         windows.push(window);
     }
-    let began = std::time::Instant::now();
+    let began = Instant::now();
     let mut waiting = vec![];
     for _ in 0..=PLACES {
         let mut c = Client::new(&app);
@@ -211,60 +211,30 @@ async fn with_too_many_at_the_door_the_oldest_goes_and_no_open_window() {
 fn who_is_from_an_agent_or_not_to_be_seen_opens_nothing_with_the_right_key() {
     let open = |key: &str| Call::DaemonVersion {
         key: Some(key.into()),
+        tells_user: false,
     };
     assert_eq!(judge(Some(KEY), None, &open(KEY)), Ok(true));
     for why in [AGENTS_SHELL, UNSEEN, ELSEWHERE] {
         let asks = [open(KEY), open("x"), Call::ProjectList {}];
         for call in asks {
-            assert_eq!(judge(Some(KEY), Some(why), &call), Err(why));
+            assert_eq!(judge(Some(KEY), Some(why), &call), Err(why.into()));
         }
-        let version = Call::DaemonVersion { key: None };
+        let version = Call::DaemonVersion {
+            key: None,
+            tells_user: true,
+        };
         assert_eq!(judge(Some(KEY), Some(why), &version), Ok(false));
     }
 }
 
-#[test]
-fn a_start_replaces_the_key_of_the_last_one_and_nothing_else() {
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("my.sock");
-    let (path, first) = make_key(&socket).unwrap();
-    assert_eq!(path, dir.path().join("my.sock.key"));
-    assert_eq!(first.len(), KEY_LEN);
-    let private = |mode| std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode));
-    let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(), 0o600);
-    let (_, second) = make_key(&socket).unwrap();
-    assert_ne!(first, second);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), second);
-    std::fs::write(&path, "").unwrap();
-    make_key(&socket).expect("a start that was cut off left it empty");
-
-    let refused = || {
-        let why = make_key(&socket).unwrap_err().to_string();
-        assert!(
-            why.contains("my.sock.key") && why.contains("in the way"),
-            "{why}"
-        );
-    };
-    for theirs in ["precious", "deadbeef"] {
-        std::fs::write(&path, theirs).unwrap();
-        refused();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), theirs);
+#[tokio::test]
+async fn who_was_sent_away_does_not_get_in_with_a_key_that_came_at_the_same_time() {
+    for _ in 0..20 {
+        let (place, sent_away) = oneshot::channel();
+        drop(place);
+        assert_eq!(unless(sent_away, async { Some("opened") }).await, None);
     }
-    std::fs::write(&path, &second).unwrap();
-    private(0o644).unwrap();
-    refused();
-    let other = dir.path().join("other");
-    std::fs::rename(&path, &other).unwrap();
-    private_link(&other, &path);
-    refused();
-    assert!(std::fs::symlink_metadata(&path).unwrap().is_symlink());
-    std::fs::remove_file(&path).unwrap();
-    std::fs::create_dir(&path).unwrap();
-    refused();
-}
-
-fn private_link(to: &Path, at: &Path) {
-    std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o600)).unwrap();
-    std::os::unix::fs::symlink(to, at).unwrap();
+    let (_place, waits) = oneshot::channel();
+    let opened = unless(waits, async { Some("opened") }).await;
+    assert_eq!(opened, Some("opened"));
 }

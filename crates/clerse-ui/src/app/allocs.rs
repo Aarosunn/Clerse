@@ -7,9 +7,16 @@ pub fn count() -> Option<u64> {
 
 #[cfg(test)]
 pub(crate) fn held<T>(f: impl FnOnce() -> T) -> (T, isize) {
-    let before = counting::HELD.get();
+    let before = counting::HERE.get().held;
     let out = f();
-    (out, counting::HELD.get() - before)
+    (out, counting::HERE.get().held - before)
+}
+
+#[cfg(test)]
+pub(crate) fn made_here<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let before = counting::HERE.get().made;
+    let out = f();
+    (out, counting::HERE.get().made - before)
 }
 
 #[cfg(test)]
@@ -28,16 +35,33 @@ mod counting {
     pub(super) static COUNT: AtomicU64 = AtomicU64::new(0);
 
     #[cfg(test)]
-    thread_local! {
-        pub static HELD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    #[derive(Clone, Copy)]
+    pub(super) struct Here {
+        pub(super) made: u64,
+        pub(super) held: isize,
     }
 
     #[cfg(test)]
-    fn hold(bytes: isize) {
-        let _ = HELD.try_with(|h| h.set(h.get() + bytes));
+    thread_local! {
+        pub(super) static HERE: std::cell::Cell<Here> =
+            const { std::cell::Cell::new(Here { made: 0, held: 0 }) };
+    }
+
+    #[cfg(test)]
+    fn here(made: u64, bytes: isize) {
+        let before = HERE.get();
+        HERE.set(Here {
+            made: before.made + made,
+            held: before.held + bytes,
+        });
     }
     #[cfg(not(test))]
-    fn hold(_: isize) {}
+    fn here(_: u64, _: isize) {}
+
+    fn made(bytes: isize) {
+        COUNT.fetch_add(1, Ordering::Relaxed);
+        here(1, bytes);
+    }
 
     struct Counting;
 
@@ -50,22 +74,19 @@ mod counting {
     )]
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            COUNT.fetch_add(1, Ordering::Relaxed);
-            hold(layout.size() as isize);
+            made(layout.size() as isize);
             unsafe { System.alloc(layout) }
         }
         unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            COUNT.fetch_add(1, Ordering::Relaxed);
-            hold(layout.size() as isize);
+            made(layout.size() as isize);
             unsafe { System.alloc_zeroed(layout) }
         }
         unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-            COUNT.fetch_add(1, Ordering::Relaxed);
-            hold(size as isize - layout.size() as isize);
+            made(size as isize - layout.size() as isize);
             unsafe { System.realloc(ptr, layout, size) }
         }
         unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            hold(-(layout.size() as isize));
+            here(0, -(layout.size() as isize));
             unsafe { System.dealloc(ptr, layout) }
         }
     }

@@ -456,17 +456,19 @@ mod tests {
     fn what_a_clear_cuts_loose_stays_on_the_canvas() {
         let (_dir, app, [a, b]) = canvases();
         let one = chat(&app, a);
-        let node = |parent, role, branch_head| {
+        let node = |parent, role, branch_head, docked| {
             let content = NodeContent {
                 branch_head,
+                docked,
                 ..Default::default()
             };
             let made = (app.store).insert_node(a, Some(parent), role, NodeStatus::Done, content);
             made.unwrap().id
         };
-        let reply = node(one, Role::Assistant, false);
-        node(reply, Role::User, false);
-        let branch = node(reply, Role::User, true);
+        let reply = node(one, Role::Assistant, false, false);
+        node(reply, Role::User, false, false);
+        let branch = node(reply, Role::User, true, false);
+        let docked = node(reply, Role::User, true, true);
         look(&app, b, one).unwrap();
         pin(&app, one, true).unwrap();
         let mut events = app.events.subscribe();
@@ -482,6 +484,9 @@ mod tests {
             }
         }
         assert_eq!(told, [now]);
+        set_off(&app, docked, false).unwrap();
+        let opened = ids(&list(&app, b).unwrap());
+        assert!(opened.contains(&docked), "{opened:?}");
     }
 
     fn made_at(dir: &tempfile::TempDir, node: NodeId, at: i64) {
@@ -505,13 +510,14 @@ mod tests {
             made_at(&dir, *id, 10 + at as i64);
         }
         assert_eq!(order(), [2, 1, 0]);
+        let before = list(&app, a).unwrap();
         pin(&app, all[0], true).unwrap();
-        pin(&app, all[0], false).unwrap();
-        assert_eq!(order(), [2, 1, 0]);
+        assert_eq!(pin(&app, all[0], false).unwrap(), before);
         let (role, done) = (Role::Assistant, NodeStatus::Done);
         let reply = (app.store).insert_node(a, Some(all[0]), role, done, NodeContent::default());
         made_at(&dir, reply.unwrap().id, 20);
         assert_eq!(order(), [0, 2, 1]);
+        assert_eq!(list(&app, a).unwrap().chats[0].used_at, 20);
         look(&app, a, all[1]).unwrap();
         assert_eq!(order(), [1, 0, 2]);
     }

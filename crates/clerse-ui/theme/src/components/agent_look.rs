@@ -90,8 +90,7 @@ impl BarPiece {
     }
 }
 
-/// The colours span the whole bar and the fill cuts them. gpui's gradient has two stops, so there
-/// is a piece per pair of them.
+/// The colours span the whole bar and the fill cuts them. gpui's gradient takes two: a piece per pair.
 fn bar_pieces(stops: &[(f32, u32)], fill_w: f32) -> impl Iterator<Item = BarPiece> + '_ {
     stops
         .windows(2)
