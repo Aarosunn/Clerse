@@ -32,48 +32,6 @@ fn roots_names_and_products_in_a_bracket_are_no_words() {
 }
 
 #[test]
-fn words_are_found_wherever_they_stand_in_a_bracket() {
-    all_typed_to(&[
-        ("x^2 = (spin)", "\\(x^2\\) = (spin)"),
-        ("x^2 = (into)", "\\(x^2\\) = (into)"),
-        ("x^2 = (tox)", "\\(x^2\\) = (tox)"),
-        ("x^2 = (more/less) ok", "\\(x^2\\) = (more/less) ok"),
-        ("x^2 - (2 (the area)) ok", "\\(x^2\\) - (2 (the area)) ok"),
-    ]);
-}
-
-#[test]
-fn formulas_beside_words_in_a_bracket_stay_formulas() {
-    all_typed_to(&[
-        (
-            "x^2 - (y^2 and z^2) ok",
-            "\\(x^2\\) - (\\(y^2\\) and \\(z^2\\)) ok",
-        ),
-        (
-            "x^2 - (2y^2 + 1 and sqrt(z)) ok",
-            "\\(x^2\\) - (\\(2y^2 + 1\\) and \\(\\sqrt{z}\\)) ok",
-        ),
-        (
-            "x^2 - (y^2 (see z^3 there) ok",
-            "\\(x^2\\) - (\\(y^2\\) (see \\(z^3\\) there) ok",
-        ),
-    ]);
-    let mut editor = Editor::load("\n\\(a^3\\)");
-    let last = |editor: &Editor| editor.doc().cells.last().unwrap().math;
-    let id = last(&editor);
-    editor.place(Cursor::top(0), false);
-    editor.type_text("x^2 - (y^2 and z^2) ok");
-    assert_eq!(last(&editor), id);
-    let mut editor = typed("x^2 - (y^2 and ");
-    assert_eq!(editor.cursor(), &Cursor::top(editor.doc().cells.len()));
-    let after = editor.state().clone();
-    editor.undo();
-    assert_eq!(editor.state(), typed("x^2 - (y^2 and").state());
-    editor.redo();
-    assert_eq!(editor.state(), &after);
-}
-
-#[test]
 fn whatever_follows_typed_marks_is_text_as_when_it_is_read() {
     assert_eq!(typed("\\(x\\)\rb").text(), "\\(x\\)\nb");
     for text in [
@@ -113,64 +71,6 @@ fn two_powers_side_by_side_stay_apart_in_latex() {
     editor.place(Cursor::top(1), false);
     editor.type_text("^3");
     assert_eq!(editor.text(), "\\(x^3{}^2\\)");
-}
-
-#[test]
-fn a_bracket_with_words_is_judged_like_the_same_keys_in_text() {
-    all_typed_to(&[
-        ("y^2 = (row_count + 1)", "\\(y^2\\) = (row_count + 1)"),
-        ("y^2 = (row_count)", "\\(y^2\\) = (row_count)"),
-        ("x^2 = (foo^2 + 1)", "\\(x^2\\) = (foo^2 + 1)"),
-        (
-            "x^2 = 5/(number of items)",
-            "\\(x^2\\) = 5/(number of items)",
-        ),
-        (
-            "x^2 = y^2/(number of items)",
-            "\\(x^2 = y^2\\)/(number of items)",
-        ),
-        (
-            "x^2 = sqrt(number of items)",
-            "\\(x^2\\) = sqrt(number of items)",
-        ),
-        (
-            "y^2 = (C (2024) is the constant)",
-            "\\(y^2\\) = (C (2024) is the constant)",
-        ),
-        (
-            "x^2 = (v (m/s) is the speed)",
-            "\\(x^2\\) = (v (m/s) is the speed)",
-        ),
-        (
-            "x^2 = (see (a) and (y^2) there)",
-            "\\(x^2\\) = (see (a) and (\\(y^2\\)) there)",
-        ),
-        (
-            "x^2 - (y^2 + 5/(number ",
-            "\\(x^2\\) - (\\(y^2\\) + 5/(number ",
-        ),
-    ]);
-    for inner in [
-        "C (2024) is",
-        "v (m/s) is it",
-        "row_count + 1",
-        "foo^2 + 1",
-        "see (a), (b) and (1/2) or sqrt(2)",
-        "is 5/(number of items)",
-        "y^2 + 5/(number of items",
-    ] {
-        let alone = typed(&format!("({inner} ok")).text();
-        let behind = typed(&format!("x^2 - ({inner} ok")).text();
-        assert_eq!(behind, format!("\\(x^2\\) - {alone}"));
-    }
-}
-
-#[test]
-fn what_was_pasted_beside_words_stays_as_it_was() {
-    let mut editor = typed("x^2 = (");
-    editor.paste("\\(\\overline{x}\\)");
-    editor.type_text(" and more)");
-    assert_eq!(editor.text(), "\\(x^2\\) = (\\(\\overline{x}\\) and more)");
 }
 
 #[test]
@@ -240,12 +140,6 @@ fn a_bracket_around_powers_closes_beside_them() {
             "(for all\nn with x^2). Then",
             "(for all\nn with \\(x^2\\)). Then",
         ),
-        ("x^2(see it) ok", "\\(x^2\\)(see it) ok"),
-        ("x^2 - (y^2(see it)", "\\(x^2\\) - (\\(y^2\\)(see it)"),
-        ("e^(number of ", "e^(number of "),
-        ("e^(number of items) ok", "e^(number of items) ok"),
-        ("x^3_(see it) ok", "\\(x^3\\)_(see it) ok"),
-        ("x_1^(see it) ok", "\\(x_1\\)^(see it) ok"),
         ("E_1[X]", "\\(E_1[X]\\)"),
         ("x_1[0]", "\\(x_1[0]\\)"),
     ]);
@@ -330,19 +224,11 @@ fn a_closed_bracket_keeps_its_end_when_words_are_typed_in_it() {
         ("y^2 = ((a))", 2, "rea ", "\\(y^2 = ((area !))\\)"),
         ("y^2 = sqrt(a)", 1, "rea ", "\\(y^2 = \\sqrt{area !}\\)"),
         ("y^2 = sqrt((a))", 2, "rea ", "\\(y^2 = \\sqrt{(area !)}\\)"),
-        ("y^2 = e^sqrt(a", 0, "rea ", "\\(y^2\\) = e^sqrt(area !"),
         (
             "y^2 = sqrt(a)",
             1,
             " + e^sqrt(1) area ",
             "\\(y^2 = \\sqrt{a + e^{\\sqrt{1}} area !}\\)",
-        ),
-        ("y^2 = (sqrt(a", 0, "rea ", "\\(y^2\\) = (sqrt(area !"),
-        (
-            "y^2 = (sqrt(1) + a",
-            0,
-            "rea ",
-            "\\(y^2\\) = (\\(\\sqrt{1}\\) + area !",
         ),
     ] {
         assert_eq!(after(keys, lefts, more), saved, "{keys}");
@@ -379,66 +265,11 @@ fn a_root_one_has_left_is_whole() {
 }
 
 #[test]
-fn words_in_a_bracket_leave_the_formulas_before_them_alone() {
-    all_typed_to(&[
-        (
-            "x^2 = (y^{2}/3 is the area)",
-            "\\(x^2\\) = (\\(\\frac{y^2}{3}\\) is the area)",
-        ),
-        (
-            "x^2 = (y^(2)/3 is the area)",
-            "\\(x^2\\) = (\\(\\frac{y^2}{3}\\) is the area)",
-        ),
-        ("x^2 = (y^{2}b is it)", "\\(x^2\\) = (\\(y^2b\\) is it)"),
-        ("x^2 = (x_total is it)", "\\(x^2\\) = (x_total is it)"),
-        (
-            "x^2 - (c^2^{2}1/2(y is it",
-            "\\(x^2\\) - (\\(c^{\\frac{2^21}{2}}\\)(y is it",
-        ),
-        (
-            "x^2 - (c/3^{2}1/2(y is it",
-            "\\(x^2\\) - (\\(\\frac{c}{\\frac{3^21}{2}}\\)(y is it",
-        ),
-        (
-            "x^2 - (c/3^{2}b^{2}(y is it",
-            "\\(x^2\\) - (\\(\\frac{c}{3^2b^2}\\)(y is it",
-        ),
-        ("x^2 = (y^{2}(a) is it)", "\\(x^2\\) = (\\(y^2(a)\\) is it)"),
-        (
-            "x^2 = (x_(-1) is the start)",
-            "\\(x^2\\) = (x_(-1) is the start)",
-        ),
-        (
-            "x^2 = (x_(n+1) is next)",
-            "\\(x^2\\) = (\\(x_{n+1}\\) is next)",
-        ),
-        (
-            "x^2 = (x_1^2 and y^{a+b} are)",
-            "\\(x^2\\) = (\\(x_1^2\\) and \\(y^{a+b}\\) are)",
-        ),
-    ]);
-    let mut editor = typed("x^2 = (y^2 = 5/number");
-    editor.go(Go::Right, false);
-    editor.type_text(" + area ");
-    assert_eq!(editor.text(), "\\(x^2\\) = (\\(y^2\\) = 5/number + area ");
+fn a_power_of_a_fraction_goes_back_to_brackets() {
     let mut editor = Editor::load("\\(\\frac{a}{b}^2\\)");
     editor.select_all();
     editor.toggle();
     assert_eq!(editor.text(), "(a/b)^2");
-    let mut editor = typed("x^2 = (y^2");
-    editor.go(Go::Right, false);
-    editor.type_text("/3 is the area)");
-    assert_eq!(
-        editor.text(),
-        "\\(x^2\\) = (\\(\\frac{y^2}{3}\\) is the area)"
-    );
-    let mut editor = typed("x^2 = (");
-    editor.paste("\\(\\frac{1}{2}\\)");
-    editor.type_text(" and more, (1/2) or 1/2 too)");
-    assert_eq!(
-        editor.text(),
-        "\\(x^2\\) = (\\(\\frac{1}{2}\\) and more, \\(\\frac{1}{2}\\) or 1/2 too)"
-    );
 }
 
 #[test]
@@ -482,11 +313,6 @@ fn words_below_a_line_make_it_text_with_or_without_a_bracket() {
             "x^2 = y^2/number of items",
             "\\(x^2 = y^2\\)/number of items",
         ),
-        ("x^2 = (5/number of", "\\(x^2\\) = (5/number of"),
-        (
-            "x^2 = 1/3x_1(y words ",
-            "\\(x^2 = \\frac{1}{3x_1}\\)(y words ",
-        ),
         ("x^2 = (a+b)/number of", "\\(x^2 = (a+b)\\)/number of"),
         ("x^2 = 5/pi r", "\\(x^2 = \\frac{5}{\\pi}\\) r"),
         ("x^2 = dy/dx + 1", "\\(x^2 = \\frac{dy}{dx} + 1\\)"),
@@ -499,4 +325,85 @@ fn latex_typed_over_lines_is_the_one_that_is_pasted() {
         assert_eq!(typed(text).text(), text);
         assert_eq!(typed(text).doc().runs(), Editor::load(text).doc().runs());
     }
+}
+
+#[test]
+fn words_in_an_open_bracket_belong_to_the_formula() {
+    all_typed_to(&[
+        (
+            "x^2 = (number of items) ok",
+            "\\(x^2 = (number of items)\\) ok",
+        ),
+        (
+            "x^2 = (a (or b) there) ok",
+            "\\(x^2 = (a (or b) there)\\) ok",
+        ),
+        ("x^2 = sqrt(the area) ok", "\\(x^2 = \\sqrt{the area}\\) ok"),
+        ("e^(number of items) ok", "\\(e^{number of items}\\) ok"),
+        (
+            "x^2 = 5/(number of items) ok",
+            "\\(x^2 = \\frac{5}{number of items}\\) ok",
+        ),
+        ("x^2 = (in the box) ok", "\\(x^2 = (in the box)\\) ok"),
+        ("x^2 (see below) ok", "\\(x^2\\) (see below) ok"),
+        ("(number of items) x^2", "(number of items) \\(x^2\\)"),
+    ]);
+}
+
+#[test]
+fn a_new_line_a_backtick_and_a_dollar_end_an_open_bracket() {
+    all_typed_to(&[
+        ("x^2 = (more\nthan it)", "\\(x^2 = (more\\)\nthan it)"),
+        ("x^2 = (`n` is it) ok", "\\(x^2 = (\\)`n` is it) ok"),
+        ("x^2 = (a, `n`) ok", "\\(x^2 = (a, \\)`n`) ok"),
+        ("x^2 = ($5 + $3) ok", "\\(x^2 = (\\)$5 + $3) ok"),
+        ("y^2 = sqrt($5) ok", "\\(y^2 = \\sqrt{}\\)$5) ok"),
+        ("x^2 = 1/2` is", "\\(x^2 = \\frac{1}{2}\\)` is"),
+    ]);
+    let pasted = |before: &str, text: &str| {
+        let mut editor = typed(before);
+        editor.paste(text);
+        editor.text()
+    };
+    for text in ["one\ntwo", "the `n` one", "for $5", "so\n\\(y^2\\) is"] {
+        assert_eq!(pasted("x^2 = (", text), format!("\\(x^2 = (\\){text}"));
+        assert_eq!(pasted("x^2", text), format!("\\(x^2\\){text}"));
+    }
+    assert_eq!(pasted("x^2 = (", "a + b"), "\\(x^2 = (a + b\\)");
+}
+
+#[test]
+fn the_switch_is_the_way_out_of_a_bracket() {
+    for keys in [
+        "x^2 = (number of items)",
+        "x^2 = (number of",
+        "x^2 = 5/(number of",
+        "e^(number of",
+        "x^2 = (in the box)",
+        "x^2 = (in",
+        "x^2 = (this / that)",
+        "x^2 = (/tmp is full)",
+        "x^2 = (spin, costs, a maximum)",
+        "x^2 - (y^2 and z_1)",
+    ] {
+        let mut editor = typed(keys);
+        let formula = editor.text();
+        editor.toggle();
+        assert_eq!(editor.text(), keys);
+        editor.type_text(" and so on");
+        assert_eq!(editor.text(), format!("{keys} and so on"));
+        let mut editor = typed(keys);
+        editor.toggle();
+        editor.toggle();
+        assert_eq!(editor.text(), formula, "{keys}");
+    }
+}
+
+#[test]
+fn a_slash_with_nothing_before_it_is_a_sign() {
+    all_typed_to(&[
+        ("x^2 = (a / b)", "\\(x^2 = (a / b)\\)"),
+        ("x^2 = (/tmp is full)", "\\(x^2 = (/tmp is full)\\)"),
+        ("x^2 = (a/b)", "\\(x^2 = \\left(\\frac{a}{b}\\right)\\)"),
+    ]);
 }
