@@ -44,6 +44,12 @@ struct Next {
     formula: Found,
 }
 
+#[derive(Default)]
+struct FailedSearch {
+    quotes: usize,
+    to: usize,
+}
+
 #[derive(Clone, Copy)]
 struct Lines {
     from: usize,
@@ -70,7 +76,8 @@ impl<'a> Reader<'a> {
         let mut settled = vec![];
         let mut unsettled = None;
         let mut depth = 0;
-        let (mut quotes, mut starts_line, mut no_bracket_before) = (0, false, 0);
+        let (mut quotes, mut starts_line) = (0, false);
+        let mut no_bracket = FailedSearch::default();
         let mut lines: Option<Lines> = None;
         let mut starts_lines = None;
         let parser = Parser::new_ext(&self.masked[start..end], options());
@@ -84,13 +91,7 @@ impl<'a> Reader<'a> {
             if starts_line
                 && from >= self.done
                 && matches!(ev, Event::Text(_))
-                && let Some(next) = read(
-                    self.text,
-                    from,
-                    quotes,
-                    self.streaming,
-                    &mut no_bracket_before,
-                )
+                && let Some(next) = read(self.text, from, quotes, self.streaming, &mut no_bracket)
             {
                 self.done = next.to;
                 if !defines
@@ -231,10 +232,10 @@ fn read(
     from: usize,
     quotes: usize,
     streaming: bool,
-    no_bracket_before: &mut usize,
+    no_bracket: &mut FailedSearch,
 ) -> Option<Next> {
     let close = signs_at(&text[from..])?;
-    if close == "\\]" && from < *no_bracket_before {
+    if close == "\\]" && from < no_bracket.to && quotes >= no_bracket.quotes {
         return None;
     }
     let column = from - line_start(text, from);
@@ -270,7 +271,7 @@ fn read(
         return Some(Next { from, to, formula });
     }
     if close == "\\]" {
-        *no_bracket_before = to;
+        *no_bracket = FailedSearch { quotes, to };
     }
     None
 }

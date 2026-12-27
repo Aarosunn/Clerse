@@ -206,12 +206,23 @@ fn the_work_grows_with_the_text_and_not_with_its_square() {
 #[test]
 fn a_sign_that_nothing_closes_is_looked_for_once() {
     let text = "\\[ a\n".repeat(40);
-    let mut no_bracket_before = 0;
-    assert!(read(&text, 0, 0, false, &mut no_bracket_before).is_none());
-    assert_eq!(no_bracket_before, text.len());
+    let mut no_bracket = FailedSearch::default();
+    assert!(read(&text, 0, 0, false, &mut no_bracket).is_none());
+    assert_eq!(no_bracket.to, text.len());
     let closed = format!("{text}\n\\[b\\]");
     let from = text.len() + 1;
-    assert!(read(&closed, from, 0, false, &mut no_bracket_before).is_some());
+    assert!(read(&closed, from, 0, false, &mut no_bracket).is_some());
+}
+
+#[test]
+fn a_search_that_ended_in_a_quote_says_nothing_about_the_text_around_it() {
+    let text = "> \\[ a\n- \\[ b\n>\n\\]";
+    let mut reader = Reader::new(text, false);
+    while reader.done < text.len() {
+        reader.read_on();
+    }
+    let source = "\\[ b\n>\n\\]".to_owned();
+    assert_eq!(reader.found, [Found::Formula(source)]);
 }
 
 fn read_again_for_each(text: &str, streaming: bool) -> (String, Vec<Found>) {
@@ -237,7 +248,7 @@ fn first_from(text: &str, masked: &str, done: usize, streaming: bool) -> Option<
     for (ev, range) in Parser::new_ext(masked, options()).into_offset_iter() {
         let from = range.start - usize::from(masked[..range.start].ends_with('\\'));
         if starts_line && from >= done && matches!(ev, Event::Text(_)) {
-            let next = read(text, from, quotes, streaming, &mut 0);
+            let next = read(text, from, quotes, streaming, &mut FailedSearch::default());
             if next.is_some() {
                 return next;
             }
