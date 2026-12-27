@@ -6,7 +6,7 @@ use crate::data::store::{Step, now_ms};
 use crate::errors::{internal, not_found};
 use crate::execution::start::not_hidden;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::mode;
+use crate::features::{canvas_chats, mode};
 use clerse_protocol::{ChatCleared, ErrorCode, Event, Node, NodeId, NodeStatus, RpcError};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -35,6 +35,7 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .map_err(internal)?
         .ok_or_else(|| internal("node's project is missing"))?;
 
+    let _canvas_order = app.canvases_stored();
     let _order = app.clear_changes();
     let head = mode::window_head(&app.store, node_id)?;
     if app.is_window_busy(head)? {
@@ -107,6 +108,9 @@ pub(crate) fn clear_window(app: &Arc<App>, node_id: NodeId) -> Result<ChatCleare
         .map_err(internal)?;
     for node in changed {
         app.emit(node.project_id, Event::NodeUpdated { node });
+    }
+    if !branch_heads.is_empty() {
+        canvas_chats::announce_around(app, head)?;
     }
 
     app.emit(

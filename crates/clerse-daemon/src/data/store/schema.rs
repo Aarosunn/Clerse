@@ -9,6 +9,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0004_saved_prompts.sql"),
     include_str!("../../../migrations/0005_whole_edits.sql"),
     include_str!("../../../migrations/0006_figure_asides.sql"),
+    include_str!("../../../migrations/0007_canvas_chats.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -297,15 +298,23 @@ mod tests {
             }
             all
         };
-        let indexes = |db: &Connection| -> Vec<String> {
-            let all = "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql NOT NULL
-                       ORDER BY name";
-            let mut stmt = db.prepare(all).unwrap();
+        let texts = |db: &Connection, sql: &str| -> Vec<String> {
+            let mut stmt = db.prepare(sql).unwrap();
             let all = stmt.query_map([], |r| r.get(0)).unwrap();
             all.map(Result::unwrap).collect()
         };
+        let tables = "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name";
+        let old_tables = texts(&conn, tables);
+        let indexes = |db: &Connection| -> Vec<String> {
+            let of = |table: &String| {
+                let all = "SELECT sql FROM sqlite_schema WHERE type = 'index' AND sql NOT NULL";
+                texts(db, &format!("{all} AND tbl_name = '{table}' ORDER BY name"))
+            };
+            old_tables.iter().flat_map(of).collect()
+        };
         let before = (rows(&conn), indexes(&conn));
         assert_eq!(before.0.len(), 6);
+        assert!(before.1.len() > 3, "{:?}", before.1);
         drop(conn);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.put_aside(), None);
@@ -372,5 +381,39 @@ mod tests {
             "INSERT INTO saved_prompts (window_head, sort_order, created_at, updated_at, text)
                    VALUES (5, 0, 1, 1, 'later')";
         assert_eq!(store.db().execute(add, []).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_chat_from_before_was_last_used_when_its_newest_message_was_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("canvas.db");
+        let conn = Connection::open(&path).unwrap();
+        migrate(&conn, &MIGRATIONS[..6]).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO projects (id, path, name, created_at) VALUES (1, '/a', 'a', 1);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (1, 1, NULL, 'user', 'done', '{"text":""}', 10, 10),
+                        (2, 1, 1, 'assistant', 'done', '{"text":""}', 20, 20),
+                        (3, 1, NULL, 'user', 'done', '{"text":""}', 15, 15),
+                        (4, 1, NULL, 'user', 'done',
+                         '{"text":"","branch_head":true,"branch_of":1}', 30, 30),
+                        (5, 1, 4, 'assistant', 'done', '{"text":""}', 31, 31);
+             UPDATE nodes SET replaced = 1 WHERE id = 3;
+             INSERT INTO nodes (id, project_id, resend_of, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (6, 1, 3, 'user', 'done', '{"text":""}', 40, 40);
+             INSERT INTO nodes (id, project_id, parent_id, role, status, content_json, created_at,
+                                updated_at)
+                 VALUES (7, 1, 6, 'assistant', 'done', '{"text":""}', 41, 41);"#,
+        )
+        .unwrap();
+        drop(conn);
+        let canvas = Store::open(&path).unwrap().canvas_chats(1).unwrap();
+        let used: Vec<_> = (canvas.chats.iter())
+            .map(|c| (c.chat_id, c.used_at))
+            .collect();
+        let all = "a branch and an edit belong to their chat";
+        assert_eq!(used, [(3, 41), (1, 31)], "{all}");
     }
 }

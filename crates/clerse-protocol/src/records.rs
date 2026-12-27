@@ -3,10 +3,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod canvas;
+mod canvas_chats;
 mod permissions;
 mod tools;
 mod usage;
 pub use canvas::*;
+pub use canvas_chats::*;
 use permissions::some_mode;
 pub use permissions::*;
 pub use tools::*;

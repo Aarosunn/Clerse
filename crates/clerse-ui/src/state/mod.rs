@@ -333,9 +333,8 @@ pub struct Model {
     pub asides: Vec<Aside>,
     pub views: Vec<clerse_protocol::View>,
     unsaved: std::collections::BTreeMap<clerse_protocol::ViewId, notes::Unsaved>,
-    /// The `view.create`s of texts by another window that ours went over; whether each is on its
-    /// way.
-    other_texts: Vec<(Call, bool)>,
+    other_texts: Vec<notes::Promised>,
+    other_notes: Vec<unsent::Made>,
     pub(crate) view_calls: Vec<Call>,
     again: Vec<lost::Again>,
     lost_clicks: Vec<lost::LostClick>,
@@ -499,6 +498,7 @@ impl Model {
             views: vec![],
             unsaved: Default::default(),
             other_texts: vec![],
+            other_notes: vec![],
             view_calls: vec![],
             abouts: Default::default(),
             views_rev: 0,
