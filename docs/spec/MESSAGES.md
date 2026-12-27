@@ -119,6 +119,8 @@ A schedule is a message of the user with a time: once, repeating, or when an acc
 
 ## The canvas (ADR 0043)
 
+ADR 0046 changes some of this: looking is no longer using, a send moves the chat to the middle, five is the most (`CANVAS.md`). Until that is built, the following holds.
+
 - A canvas holds at most 5 chats (`global/max_canvas_chats`); a chat, its branches and its cards count as one, helpers not at all.
 - A sixth sends away the idle one that was used longest ago. Looking at a chat is using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user or an agent that opens a chat is answered with the reason.
 - A chat that left is in the chat list as before. A message to it brings it back; the view does not jump.
