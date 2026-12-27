@@ -1,18 +1,19 @@
-//! gpui's layers (`crates/vendor/gpui/src/layer.rs`): a cached view that moves is not rendered
+//! gpui's layers (`crates/vendor/gpui-0.3/gpui/src/layer.rs`): a cached view that moves is not rendered
 //! again, and still looks, reacts and forgets exactly as if it were.
 
 use gpui::prelude::*;
 use gpui::{
     AnyView, App, Asset, Bounds, Context, Entity, EntityInputHandler, FocusHandle, KeyBinding,
-    Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
-    SharedString, StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext, WeakEntity,
-    Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative, rems, size,
+    Mark, Modifiers, MouseButton, MouseMoveEvent, Pixels, Point, RenderImage, ScrollDelta,
+    ScrollEvent, SharedString, StyleRefinement, TestAppContext, UTF16Selection, VisualTestContext,
+    WeakEntity, Window, actions, canvas, deferred, div, fill, kept, live, point, px, relative,
+    rems, size,
 };
 use std::{
     cell::{Cell, RefCell},
     ops::Range,
     rc::{Rc, Weak},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -103,7 +104,7 @@ impl Render for Tile {
             .track_focus(&self.focus)
             .on_action(cx.listener(|t, _: &Poke, _, _| t.pokes += 1))
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, _| t.moves.push(e.position)))
-            .on_scroll_wheel(cx.listener(move |t, _, _, _| {
+            .on_scroll(cx.listener(move |t, _, _, _| {
                 let _held = &of_layer;
                 t.wheels += 1;
             }))
@@ -145,7 +146,7 @@ impl Render for Tile {
                         bounds.size.width *= dial.turn.get();
                         let hand = fill(bounds, gpui::black());
                         match dial.as_text.get() {
-                            true => window.paint_layer(bounds, |w| w.paint_quad(hand)),
+                            true => window.paint_layer(|w| w.paint_quad(hand)),
                             false => window.paint_quad(hand),
                         }
                         if dial.spins.get() {
@@ -379,6 +380,18 @@ fn a_view_that_moves_is_not_rendered_again(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_screen_reader_costs_no_render_where_accessibility_is_off(cx: &mut TestAppContext) {
+    cx.disable_accessibility();
+    let (board, tiles, cx) = open(cx);
+    cx.simulate_accessibility_activation();
+    let before = renders(&tiles, cx);
+    for _ in 0..10 {
+        pan(&board, point(px(3.), px(2.)), cx);
+    }
+    assert_eq!(renders(&tiles, cx), before);
+}
+
+#[gpui::test]
 fn a_live_painter_runs_in_every_frame_of_a_view_that_is_kept(cx: &mut TestAppContext) {
     let (board, tiles, cx) = open(cx);
     let dial = tiles[0].read_with(cx, |t, _| t.dial.clone());
@@ -524,7 +537,7 @@ fn moves_and_wheels_reach_a_moved_view_without_rendering_it(cx: &mut TestAppCont
     let at = cx.debug_bounds("a-button").unwrap().center() + point(px(60.), px(0.));
     cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
     assert_eq!(tiles[0].read_with(cx, |t, _| t.moves.clone()), [at - by]);
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), px(5.))),
         ..Default::default()
@@ -561,7 +574,7 @@ fn keys_and_text_reach_the_focused_view_wherever_it_moves(cx: &mut TestAppContex
     let (board, tiles, cx) = open(cx);
     cx.update(|window, cx| {
         let focus = tiles[1].read(cx).focus.clone();
-        window.focus(&focus);
+        window.focus(&focus, cx);
     });
     cx.run_until_parked();
     for round in 1..=3 {
@@ -589,7 +602,7 @@ fn a_layer_goes_when_its_view_is_rendered_again(cx: &mut TestAppContext) {
     };
     cx.update(|window, cx| {
         let focus = tiles[1].read(cx).focus.clone();
-        window.focus(&focus);
+        window.focus(&focus, cx);
     });
     cx.run_until_parked();
     let typed = renders(&tiles, cx)[1];
@@ -916,17 +929,54 @@ fn kept_layers_always_look_like_fresh_ones(cx: &mut TestAppContext) {
     }
 }
 
+struct Pictured(Option<Arc<RenderImage>>);
+
+impl Render for Pictured {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let picture = self.0.clone();
+        div()
+            .size_full()
+            .children(picture.map(|p| gpui::img(p).w(px(9.)).h(px(9.))))
+    }
+}
+
+struct Around(Entity<Pictured>);
+
+impl Render for Around {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let view = AnyView::from(self.0.clone());
+        div()
+            .size_full()
+            .child(view.cached(StyleRefinement::default().size_full()))
+    }
+}
+
 #[gpui::test]
-fn dropping_an_image_draws_the_window_again_from_its_layers(cx: &mut TestAppContext) {
-    let (_, _, cx) = open(cx);
-    let before = cx.update(|w, _| w.draw_counters());
+fn a_dropped_picture_stays_until_no_layer_shows_it(cx: &mut TestAppContext) {
     let pixel = image::Frame::new(image::RgbaImage::new(1, 1));
-    let picture = std::sync::Arc::new(gpui::RenderImage::new(vec![pixel]));
-    cx.cx.update(|cx| cx.drop_image(picture, None));
+    let picture = Arc::new(RenderImage::new(vec![pixel]));
+    let shown = picture.clone();
+    let (around, cx) = cx.add_window_view(|_, cx| Around(cx.new(|_| Pictured(Some(shown)))));
+    cx.run_until_parked();
+    let there = |cx: &mut VisualTestContext| cx.update(|w, _| w.has_image_atlas_entry(&picture));
+    assert!(there(cx));
+
+    cx.cx.update(|cx| cx.drop_image(picture.clone(), None));
+    assert!(there(cx), "the last frame shows it");
+    let before = cx.update(|w, _| w.draw_counters());
+    around.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
     let after = cx.update(|w, _| w.draw_counters());
-    assert_eq!(after.draws, before.draws + 1);
-    assert_eq!(after.views, before.views);
-    assert_eq!(after.reused_views, before.reused_views + 2);
+    assert_eq!(after.reused_views, before.reused_views + 1);
+    assert!(there(cx), "a layer that was not rendered again shows it");
+
+    let pictured = around.read_with(cx, |a, _| a.0.clone());
+    pictured.update(cx, |p, cx| {
+        p.0 = None;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(!there(cx));
 }
 
 #[gpui::test]
@@ -1402,7 +1452,7 @@ fn a_list_in_a_kept_element_stays_scrolled(cx: &mut TestAppContext) {
         };
         let position = middle(cx, "in the list") - point(px(0.), px(40.));
         assert_eq!(place(cx), px(0.));
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position,
             delta: ScrollDelta::Pixels(point(px(0.), px(-25.))),
             ..Default::default()
@@ -1559,7 +1609,7 @@ impl Render for Sheet {
                 .h(rems(h))
         };
         (div().size_full().overflow_hidden().bg(gpui::white()))
-            .on_scroll_wheel(cx.listener(|t, _, _, _| t.wheels += 1))
+            .on_scroll(cx.listener(|t, _, _, _| t.wheels += 1))
             .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, _| t.moves.push(e.position)))
             .child("Some words")
             .child(
@@ -1742,7 +1792,7 @@ fn the_pointer_reaches_a_scaled_view_where_it_is_drawn(cx: &mut TestAppContext) 
     cx.simulate_mouse_move(at, MouseButton::Middle, Modifiers::default());
     let told = sheet.read_with(cx, |s, _| s.moves[0]);
     assert!((told - button.center()).magnitude() < 0.01, "{told:?}");
-    let wheel = |modifiers: Modifiers| ScrollWheelEvent {
+    let wheel = |modifiers: Modifiers| ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), px(5.))),
         modifiers,

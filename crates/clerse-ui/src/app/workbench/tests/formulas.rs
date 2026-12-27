@@ -46,7 +46,7 @@ fn a_formula_wider_than_the_chat_is_seen_to_its_end(cx: &mut TestAppContext) {
         "{image:?}, not {place}"
     );
     let mut wheel = |x: f32, y: f32| {
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: point(px(300.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(x), px(y))),
             ..Default::default()

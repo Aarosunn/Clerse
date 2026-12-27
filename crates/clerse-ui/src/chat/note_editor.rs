@@ -538,7 +538,7 @@ impl NoteEditor {
     }
 
     fn mouse_down(&mut self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(w);
+        self.focus.focus(w, cx);
         cx.stop_propagation();
         if self.press_dots(e.position, w, cx) {
             return;
@@ -726,7 +726,7 @@ impl Render for NoteEditor {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .when(self.field.is_none(), |d| {
                 let (x, y) = ui::NOTE_PAD;
-                (d.flex_grow().flex_shrink_0())
+                (d.flex_grow_1().flex_shrink_0())
                     .px(u(x))
                     .pt(u(y + self.room.above))
                     .pb(u(y))

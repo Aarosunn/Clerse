@@ -600,7 +600,7 @@ fn a_message_sent_early_is_the_same_as_one_sent_in_the_branch(cx: &mut TestAppCo
     assert_eq!(send(false, true), at_once);
 }
 
-fn press(cx: &mut VisualTestContext, keys: &str) {
+fn press(cx: &mut VisualTestContext, keys: &'static str) {
     for key in keys.split(' ') {
         let key = gpui::Keystroke::parse(key).unwrap();
         cx.update(|w, cx| w.dispatch_keystroke(key, cx));

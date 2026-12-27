@@ -86,7 +86,7 @@ fn there_is_no_button_where_it_could_do_nothing(cx: &mut TestAppContext) {
 fn a_note_has_no_button(cx: &mut TestAppContext) {
     let (e, cx) = cx.add_window_view(|w, cx| {
         let e = NoteEditor::new("a/b", None, w, cx);
-        w.focus(&e.focus);
+        w.focus(&e.focus, cx);
         e
     });
     e.update_in(cx, |e, w, cx| e.select_all(&SelectAll, w, cx));
@@ -116,7 +116,7 @@ fn low_box<'a>(
     });
     let (page, cx) = cx.add_window_view(|w, cx| {
         let e = cx.new(|cx| NoteEditor::field(text, chat_box(), w, cx));
-        w.focus(&e.read(cx).focus);
+        w.focus(&e.read(cx).focus.clone(), cx);
         Page(e)
     });
     cx.update(|_, cx| crate::app::bind_keys(cx));
@@ -326,7 +326,7 @@ fn a_second_press_and_every_undo_give_the_same_text(cx: &mut TestAppContext) {
 fn the_key_does_nothing_in_a_note_and_in_a_plain_line(cx: &mut TestAppContext) {
     let (e, cx) = cx.add_window_view(|w, cx| {
         let e = NoteEditor::new("a/b", None, w, cx);
-        w.focus(&e.focus);
+        w.focus(&e.focus, cx);
         e
     });
     cx.update(|_, cx| crate::app::bind_keys(cx));
@@ -335,7 +335,7 @@ fn the_key_does_nothing_in_a_note_and_in_a_plain_line(cx: &mut TestAppContext) {
     assert_eq!(e.read_with(cx, |e, _| e.selected()), "a/b");
     let (line, cx) = cx.add_window_view(|w, cx| crate::chat::input::TextInput::new("", w, cx));
     line.update_in(cx, |line, w, cx| {
-        w.focus(&line.focus_handle(cx));
+        w.focus(&line.focus_handle(cx), cx);
         line.replace_text_in_range(None, "a/b", w, cx);
     });
     cx.simulate_keystrokes("ctrl-shift-m");

@@ -49,7 +49,7 @@ fn follow_state(wb: &Entity<Workbench>, cx: &mut VisualTestContext) -> (bool, Pi
     wb.read_with(cx, |t, cx| {
         let w = t.windows[&1].read(cx);
         let s = &w.scroll;
-        (w.follow_tail, s.offset().y, s.max_offset().height)
+        (w.follow_tail, s.offset().y, s.max_offset().y)
     })
 }
 
@@ -353,7 +353,10 @@ fn a_window_that_is_behind_catches_up_in_a_few_derives(cx: &mut TestAppContext) 
         })
     });
     cx.run_until_parked();
-    assert!(cx.executor().block(pumped), "the window is still there");
+    assert!(
+        cx.foreground_executor().block_test(pumped),
+        "the window is still there"
+    );
     wb.read_with(cx, |t, _| {
         let derives = t.live_ref().unwrap().derives - before;
         assert!(derives <= 8, "{derives} derives for 1000 messages");
@@ -594,7 +597,7 @@ fn a_growing_reply_looks_like_one_drawn_anew(cx: &mut TestAppContext) {
         advance_chats(cx, 0.2);
         if i > 40 {
             let by = if i % 3 == 0 { -31. } else { 40.4 };
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: over,
                 delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
                 ..Default::default()
@@ -706,7 +709,7 @@ fn moved_as_one(was: &Marks, now: &Marks, by: f32) -> Result<usize, String> {
 }
 
 pub(super) fn wheel(cx: &mut VisualTestContext, by: f32) {
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: point(px(800.), px(400.)),
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
         ..Default::default()

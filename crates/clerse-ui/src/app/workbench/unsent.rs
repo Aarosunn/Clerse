@@ -1,12 +1,12 @@
 //! ADR 0036: what is typed or queued and not sent is collected here, and what an earlier app left
 //! goes back.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use clerse_protocol::{AttachmentKind, Call, Node, NodeStatus, ProjectId, Role, TurnOptions};
 use clerse_theme::components::EditMode;
 use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
 
 use super::rename::save_typed;
 use super::*;
@@ -51,8 +51,12 @@ struct Late {
 }
 
 impl Workbench {
-    pub(crate) fn keep_unsent_in(&mut self, dir: PathBuf, window: &Window, cx: &mut Context<Self>) {
-        let (keeper, mut said) = Keeper::start(dir);
+    pub(crate) fn keep_unsent_with(
+        &mut self,
+        (keeper, mut said): (Keeper, UnboundedReceiver<Said>),
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.kept.keeper = Some(keeper);
         let task = cx.spawn(async move |this, cx| {
             while let Some(said) = said.next().await {
@@ -745,7 +749,7 @@ impl Workbench {
             let keys = window.focused(cx);
             self.open_panel(win, BtwMode::Ask, window, cx);
             if let Some(keys) = keys {
-                window.focus(&keys);
+                window.focus(&keys, cx);
             }
         }
     }

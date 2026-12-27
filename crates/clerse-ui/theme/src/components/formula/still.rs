@@ -5,8 +5,8 @@ use clerse_math::doc::{Doc, Hold};
 use clerse_math::flow::Sizes;
 use gpui::{
     App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    InteractiveElement, IntoElement, LayoutId, ParentElement, Pixels, SharedString, Size, Style,
-    Styled, Window, size,
+    InteractiveElement, LayoutId, ParentElement, Pixels, SharedString, Size, Style, Styled, Window,
+    size,
 };
 
 use super::*;
@@ -75,13 +75,6 @@ pub fn words_with_formulas(
     let text = text(size, ink).line_height(gpui::relative(BUBBLE_LINE));
     let words = text.whitespace_normal().pr(u(3.)).child(drawn);
     Some(words.debug_selector(|| "formulas".into()))
-}
-
-impl IntoElement for FormulaText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Read {

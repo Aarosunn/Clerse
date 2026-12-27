@@ -94,7 +94,7 @@ impl Stops {
     }
 
     fn lands_at(&self, top: Pixels) -> Pixels {
-        top.max(px(0.)).min(self.scroll.max_offset().height)
+        top.max(px(0.)).min(self.scroll.max_offset().y)
     }
 
     fn places<T>(&self, of: impl FnOnce(&dyn StopRows, Pixels) -> T) -> Option<T> {

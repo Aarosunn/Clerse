@@ -48,7 +48,7 @@ impl Workbench {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        w.focus(&self.focus);
+        w.focus(&self.focus, cx);
         if clicks >= 2 {
             self.rename_chat(w, cx);
         } else {

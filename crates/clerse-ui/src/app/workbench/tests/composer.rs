@@ -251,11 +251,12 @@ fn the_context_panel_ends_at_its_chats_foot_and_scrolls(cx: &mut TestAppContext)
         "{grown:?} {foot:?}"
     );
     assert!(cx.debug_bounds("ctx-dim").unwrap().top() > grown.bottom());
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: grown.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(-5000.))),
         modifiers: Modifiers::default(),
         touch_phase: TouchPhase::Moved,
+        source: Default::default(),
     });
     cx.run_until_parked();
     let free = cx.debug_bounds("ctx-dim").unwrap();
@@ -2555,20 +2556,24 @@ fn names_after_picks(
     wb: &Entity<Workbench>,
     cx: &mut VisualTestContext,
     picks: [usize; 2],
-) -> [[Vec<String>; 2]; 2] {
-    picks.map(|model| {
+) -> ([[Vec<String>; 2]; 2], [[bool; 2]; 2]) {
+    let mut heads = picks.map(|_| [false; 2]);
+    let mut seen = heads.iter_mut();
+    let names = picks.map(|model| {
         pick_model(wb, cx, 0, PickAt::Model(model));
         click_on(cx, "composer-context");
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         draw(cx);
         let drawn = ["ctx-panel", "composer-model-name"].map(|sel| glyphs_in(cx, sel));
+        *seen.next().unwrap() = HEADS.map(|sel| cx.debug_bounds(sel).is_some());
         click_on(cx, "composer-context");
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
         draw(cx);
         drawn
-    })
+    });
+    (names, heads)
 }
 
 const HEADS: [&str; 2] = [
@@ -2587,9 +2592,13 @@ fn the_context_window_names_the_model_of_its_numbers(cx: &mut TestAppContext) {
         nodes[1].content.model = Some("claude-haiku-5-5".into());
     });
     told_context(&wb, cx, 100_000, Some(367_000));
-    let [[of_haiku, haiku], [window, button]] = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
-    let heads = HEADS.map(|sel| cx.debug_bounds(sel).is_some());
-    assert_eq!(heads, [true, false], "Haiku heads the window, never Sonnet");
+    let ([[of_haiku, haiku], [window, button]], heads) =
+        names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
+    assert_eq!(
+        heads,
+        [[true, false]; 2],
+        "Haiku heads the window, never Sonnet"
+    );
     let picked = wb.read_with(cx, |t, cx| t.windows[&1].read(cx).composer_ui.clone());
     assert_eq!(picked.unwrap().model, "Sonnet 5.5");
     assert_ne!(button, haiku, "the button names the pick");
@@ -2602,9 +2611,9 @@ fn the_context_window_names_the_model_of_its_numbers(cx: &mut TestAppContext) {
         ..usage_of(100_000, Some(367_000))
     };
     told_usage(&wb, cx, sonnet);
-    let [[of_sonnet, _], _] = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
+    let ([[of_sonnet, _], _], heads) = names_after_picks(&wb, cx, [haiku_row, sonnet_row]);
     assert_ne!(of_sonnet, of_haiku, "the drawn name is the report's");
-    assert!(cx.debug_bounds(HEADS[1]).is_some(), "Sonnet heads its own");
+    assert_eq!(heads, [[false, true]; 2], "Sonnet heads its own");
 }
 
 #[gpui::test]
@@ -2619,7 +2628,7 @@ fn the_context_window_of_a_new_chat_names_the_picked_model(cx: &mut TestAppConte
             accounts: crate::fixtures::accounts(),
         })),
     );
-    let [[one, _], [other, _]] = names_after_picks(&wb, cx, [2, 3]);
+    let ([[one, _], [other, _]], _) = names_after_picks(&wb, cx, [2, 3]);
     assert_ne!(one, other, "no numbers: the window follows the pick");
 }
 

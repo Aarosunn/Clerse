@@ -15,7 +15,7 @@ One entry per decision, numbered; code cites them ("ADR 0013", "D6", "#2", "amen
 ## ADR 0002: Canvas is a thin viewport on gpui, no canvas library
 2026-11-26, spike 2026-11-27 · accepted (pending owner review)
 
-Our own layer on gpui 0.2.2 (patched copy: `crates/vendor/gpui/CLERSE.md`): positioned elements in a clipped, pannable, zoomable world plus painted lines (`canvas/paint.rs`). Custom maths stays in pure `canvas/layout.rs`, `app/route.rs` and the zoom element. The spike rejected bezel-canvas (takes Enter, Tab, arrows, Esc, ctrl-z/c/v/x; its gpui fork cannot host a 0.2.2 view), gpui-flow (pans on every wheel event, zoom never scales content) and gpui-node-graph (another fork).
+Our own layer on gpui 0.3.0 (patched copy: `crates/vendor/gpui-0.3/CLERSE.md`; 0.2.2 until 2026-12-25, ADR 0048): positioned elements in a clipped, pannable, zoomable world plus painted lines (`canvas/paint.rs`). Custom maths stays in pure `canvas/layout.rs`, `app/route.rs` and the zoom element. The spike rejected bezel-canvas (takes Enter, Tab, arrows, Esc, ctrl-z/c/v/x; its gpui fork cannot host a 0.2.2 view), gpui-flow (pans on every wheel event, zoom never scales content) and gpui-node-graph (another fork).
 - **Zoom**: sizes in rems; one custom element overrides the rem for the world (`Window::with_rem_size`, only inside element phases), quantised to whole zoom percents (`quantize_rem`). Range 0.2-2. Keys bind in context `"Canvas && !TextInput"`.
 - **Anchors**: `canvas()` probes record bounds in prepaint; the line layer is the world's last child and reads them the same frame. Lines run in gutter lanes, not through windows. **Anchor fallback**: a culled window has no probes, so its link uses the layout rect (source: the window edge at the message's last measured offset, else the edge's middle; target: the layout rect); no link disappears because an end is off screen.
 - **Perf**: off-screen windows are culled; a thread builds only messages near its view (`chat/window/heights.rs`). Text is real text at every zoom (ADR 0022).
@@ -675,3 +675,19 @@ Before, every new process copied the session. So the terminal listed old copies,
 - **The answers about a folder's own settings go by its path,** because a repo is no workspace. The Clerse folder is asked about too: agents write there.
 - **Projects from before keep their folder as an added repo,** and their CLIs start with the same arguments as before.
 - Rejected: the agent in the Clerse folder with the repo added; a link to the session file, or moving it; one repo per canvas; a deny rule; a list per branch.
+
+## ADR 0048: The app is built with gpui 0.3.0
+2026-12-25 · accepted by the owner for `cruise` and Linux, once it is updated and tested. `main` stays on 0.2.2 until they are back.
+
+**Rule.** `crates/vendor/gpui-0.3` holds gpui 0.3.0, its Linux part, its renderer and wgpu-hal, with our patches (`CLERSE.md` there). It replaces 0.2.2 in SPEC §4.5 and ADR 0002. The copy of 0.2.2 stays in `crates/vendor/gpui`, unused, as the way back; database and protocol are the same for both.
+
+**Why.** 0.3.0 is gpui's newer version and draws through wgpu instead of blade. An empty window at rest took 151 MB in all instead of 215 on the Intel chip, and 0.04 % of a core instead of 0.60. Outlines are filled on the GPU, so the pictures they were painted into are gone.
+
+**What it costs.**
+- The program file is about 10 MB larger, and the copy holds four crates to keep up to date instead of one.
+- Eight counts of `perf-gate.sh` are worse than with 0.2.2, accepted by the owner on 2026-12-27: more draw calls in three scenarios, a few more lines shaped in two, one more glyph picture. The causes are in `docs/status/gpui-0.3.md`. Allocations in it are fewer by 8 to 38 %, in idle none as before.
+- Only Linux is ported. A screen reader gets nothing, as before: accessibility is switched off.
+
+**Open.**
+- The first run of the newest build on the chips, NVIDIA first. An older build hung the Intel chip on 25 December; 200 dragging runs with a later one went well, but the cause is not proven.
+- The owner's word on `gpu-guard.sh`, which takes every build with 0.3 as a new one.

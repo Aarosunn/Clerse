@@ -2,8 +2,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels, Style, TextRun, Window,
-    breaks_before, font, px, size,
+    InspectorElementId, LayoutId, LineLayout, Pixels, Style, TextRun, Window, breaks_before, font,
+    px, size,
 };
 
 use crate::tokens::mono_font;
@@ -304,13 +304,6 @@ impl<S: RowSource> LongRows<S> {
 
     pub fn stops(mut self, stops: &Stops) -> Self {
         self.stops = Some(stops.clone());
-        self
-    }
-}
-
-impl<S: RowSource> IntoElement for LongRows<S> {
-    type Element = Self;
-    fn into_element(self) -> Self {
         self
     }
 }

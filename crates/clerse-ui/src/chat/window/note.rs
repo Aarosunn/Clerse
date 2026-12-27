@@ -222,7 +222,8 @@ impl ThreadWindow {
         let byte = (r.texts.nearest(at)).map_or(0, |p| Places::read(&r.source).byte(p));
         s.turn(TextShown::Source, byte, top, cx);
         s.editor.update(cx, |e, cx| e.put_caret(byte, cx));
-        window.focus(&s.editor.read(cx).focus);
+        let focus = s.editor.read(cx).focus.clone();
+        window.focus(&focus, cx);
         cx.notify();
     }
 

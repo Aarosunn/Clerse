@@ -39,13 +39,6 @@ pub struct TrailAt {
     pub child: AnyElement,
 }
 
-impl IntoElement for TrailAt {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for TrailAt {
     type RequestLayoutState = ();
     type PrepaintState = ();
