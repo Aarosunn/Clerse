@@ -543,17 +543,23 @@ fn limit_mark(limit: f32) -> Div {
 }
 
 fn limit_label((limit, words): (f32, String)) -> Div {
-    let up_to_the_mark = div().flex_basis(gpui::relative(limit)).flex_shrink();
+    let side_of_the_mark = |share: f32| {
+        let gives_as_much_as_the_other = 1. / share.max(f32::EPSILON);
+        let mut side = div().flex_basis(gpui::relative(share)).min_w_0();
+        side.style().flex_shrink = Some(gives_as_much_as_the_other);
+        side
+    };
     div()
         .flex()
         .mt(u(6.))
-        .child(up_to_the_mark.min_w_0())
+        .child(side_of_the_mark(limit))
         .child(
             text(TYPE_BTW_ACTION, TEXT_SECONDARY)
                 .debug_selector(|| "ctx-limit-words".into())
                 .flex_none()
                 .child(SharedString::from(words)),
         )
+        .child(side_of_the_mark(1. - limit))
 }
 
 fn panel_shadow() -> Vec<gpui::BoxShadow> {
