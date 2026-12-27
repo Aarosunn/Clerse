@@ -2650,6 +2650,36 @@ fn the_context_window_marks_where_claude_shortens_the_chat(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn the_words_about_the_limit_are_centered_under_its_mark_and_stay_in_the_bar(
+    cx: &mut TestAppContext,
+) {
+    super::zoom_places::with_fonts(cx);
+    let (wb, cx) = open_live(cx);
+    cx.simulate_resize(gpui::size(px(1600.), px(1000.)));
+    told_context(&wb, cx, 100_000, None);
+    click_on(cx, "composer-context");
+    let mut places = |limit| {
+        told_context(&wb, cx, 100_000, Some(limit));
+        ["ctx-limit-words", "ctx-limit", "ctx-bar"].map(|sel| cx.debug_bounds(sel).unwrap())
+    };
+    let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+    for limit in [300_000, 367_000, 500_000, 700_000] {
+        let [words, mark, _] = places(limit);
+        let centered = near(words.center().x, mark.center().x);
+        assert!(centered, "{limit}: {words:?} {mark:?}");
+    }
+    for limit in [1, 20_000] {
+        let [words, _, bar] = places(limit);
+        assert!(near(words.left(), bar.left()), "{limit}: {words:?} {bar:?}");
+    }
+    for limit in [967_000, 1_000_000] {
+        let [words, _, bar] = places(limit);
+        let at_the_end = near(words.right(), bar.right());
+        assert!(at_the_end, "{limit}: {words:?} {bar:?}");
+    }
+}
+
+#[gpui::test]
 fn near_the_limit_only_the_number_of_the_context_meter_turns_amber(cx: &mut TestAppContext) {
     use clerse_theme::tokens::{CTX_MSG, TEXT, TEXT_SECONDARY, WARN_AMBER};
     super::zoom_places::with_fonts(cx);
