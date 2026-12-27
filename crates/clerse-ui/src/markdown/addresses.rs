@@ -91,7 +91,7 @@ fn add_marks_of_address(
         let is_last = rest.is_empty() || rest.starts_with(['*', '~']);
         let begins_a_part = match c {
             '_' => text[next..].starts_with(char::is_alphanumeric),
-            _ => before == Some('/') && !is_last,
+            _ => matches!(before, Some('/' | '=')) && !is_last,
         };
         if begins_a_part {
             if !before.is_some_and(char::is_alphanumeric) {
