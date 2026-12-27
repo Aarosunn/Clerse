@@ -1,6 +1,7 @@
 use super::*;
 use crate::features::trash::{Trash, Trashed, TrashedSession, trash_session};
 use clerse_protocol::{NodeContent, NodeStatus, Role};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
@@ -689,5 +690,263 @@ fn the_sweep_and_the_trash_find_nothing_where_the_file_its_folder_or_the_root_is
         let (file, folder) = (Trashed::WasGone, Trashed::WasGone);
         assert_eq!(both, (sweep, TrashedSession { file, folder }), "{gone}");
         assert!(!dir.path().join("Trash").exists(), "{gone}");
+    }
+}
+
+const CWD: &str = "/tmp/clerse-fixture-proj";
+const EIGHT_DAYS_LATER: i64 = 1_000 + 8 * 24 * 60 * 60 * 1000;
+
+fn said_by(program: &str, kind: &str, text: &str) -> Value {
+    json!({
+        "type": kind,
+        "uuid": text,
+        "isSidechain": false,
+        "message": {"role": kind, "content": text},
+        "entrypoint": program,
+    })
+}
+
+fn with(mut row: Value, key: &str, value: Value) -> Value {
+    row[key] = value;
+    row
+}
+
+fn without_program(mut row: Value) -> Value {
+    row.as_object_mut().unwrap().remove("entrypoint").unwrap();
+    row
+}
+
+fn lines(rows: &[Value]) -> String {
+    rows.iter().map(|row| format!("{row}\n")).collect()
+}
+
+fn write_session(root: &Path, session: &str, text: &str) -> PathBuf {
+    let file = write_transcript(root, CWD, session);
+    std::fs::write(&file, text).unwrap();
+    file
+}
+
+fn waiting(store: &Store) -> Vec<String> {
+    let rows = store.list_replaced_sessions().unwrap();
+    rows.into_iter().map(|row| row.session_id).collect()
+}
+
+fn account_in(store: &Store, folder: &Path) -> clerse_protocol::AccountId {
+    let row = crate::data::store::AccountRow {
+        id: 0,
+        driver: Driver::Claude,
+        name: "Second".into(),
+        bin: None,
+        config_dir: Some(folder.to_string_lossy().into_owned()),
+    };
+    store.add_account(&row).unwrap()
+}
+
+#[test]
+fn the_sweep_keeps_a_session_that_another_program_wrote_a_message_to() {
+    let ours = || said_by("clerse", "user", "u1");
+    let our_reply = || said_by("clerse", "assistant", "a1");
+    let after = |row, parent: &str| with(row, "parentUuid", json!(parent));
+    let queued = json!({"type": "queued_command", "commandMode": "prompt", "prompt": "And this"});
+    let listed = json!({"type": "skill_listing", "content": "review"});
+    let attachment = |what| with(said_by("cli", "attachment", "x1"), "attachment", what);
+    let cut = |text: &str, at: &str| text.split_once(at).unwrap().0.to_owned();
+    let broken = cut(&our_reply().to_string(), "\"uuid\"");
+    let cut_after_its_program =
+        r#"{"type":"user","message":{"content":"Typed"},"entrypoint":"cli","cwd":"/tm"#;
+    let old_line = [
+        ours(),
+        after(said_by("cli", "user", "u2"), "u1"),
+        after(said_by("clerse", "user", "u3"), "u1"),
+        after(our_reply(), "u3"),
+    ];
+    for (case, text, stays) in [
+        ("only ours", lines(&[ours(), our_reply()]), false),
+        (
+            "no row names its program",
+            lines(&[ours(), our_reply()].map(without_program)),
+            false,
+        ),
+        ("an empty file", String::new(), false),
+        (
+            "one message of the terminal",
+            lines(&[ours(), our_reply(), said_by("cli", "user", "u2")]),
+            true,
+        ),
+        (
+            "one reply of a script",
+            lines(&[ours(), said_by("sdk-cli", "assistant", "a1")]),
+            true,
+        ),
+        (
+            "the first row is the terminal's",
+            lines(&[said_by("cli", "user", "u1"), our_reply()]),
+            true,
+        ),
+        ("on an old line, before a rewind", lines(&old_line), true),
+        (
+            "typed in the terminal into a running reply",
+            lines(&[ours(), attachment(queued)]),
+            true,
+        ),
+        (
+            "an attachment nobody typed",
+            lines(&[ours(), attachment(listed)]),
+            false,
+        ),
+        (
+            "a subagent of the terminal",
+            lines(&[
+                ours(),
+                with(said_by("cli", "user", "s1"), "isSidechain", json!(true)),
+            ]),
+            false,
+        ),
+        (
+            "another kind of row",
+            lines(&[ours(), said_by("cli", "system", "x1")]),
+            false,
+        ),
+        (
+            "a broken line of ours",
+            format!("{}{broken}\n{}", lines(&[ours()]), lines(&[our_reply()])),
+            false,
+        ),
+        (
+            "a broken line, then the terminal",
+            format!(
+                "{}{broken}\n{}",
+                lines(&[ours()]),
+                lines(&[said_by("cli", "user", "u2")])
+            ),
+            true,
+        ),
+        (
+            "a line of the terminal, cut after its program",
+            format!("{}{cut_after_its_program}", lines(&[ours()])),
+            true,
+        ),
+    ] {
+        let guard = Transcripts::new();
+        let store = test_store(guard.temp_path());
+        let file = write_session(&guard.root(), UUID_A, &text);
+        (store.record_replaced_session(1, UUID_A, CWD, 1_000)).unwrap();
+        sweep_replaced_sessions(&store, &guard.root(), EIGHT_DAYS_LATER);
+        let left = std::fs::read_to_string(&file).ok();
+        assert_eq!(left, stays.then_some(text), "{case}");
+        assert!(waiting(&store).is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn the_sweep_reads_the_session_in_the_folder_of_its_account() {
+    let guard = Transcripts::new();
+    let store = test_store(guard.temp_path());
+    let own = guard.temp_path().join("second");
+    let second = account_in(&store, &own);
+    let ours = lines(&[said_by("clerse", "user", "u1")]);
+    let foreign = lines(&[said_by("cli", "user", "u1")]);
+    let projects = own.join("projects");
+    let kept = write_session(&projects, UUID_A, &foreign);
+    let deleted = write_session(&projects, UUID_B, &ours);
+    write_session(&guard.root(), UUID_A, &ours);
+    write_session(&guard.root(), UUID_B, &foreign);
+    for session in [UUID_A, UUID_B] {
+        (store.record_replaced_session(second, session, CWD, 1_000)).unwrap();
+    }
+    sweep_replaced_sessions(&store, &guard.root(), EIGHT_DAYS_LATER);
+    assert!(kept.exists() && !deleted.exists());
+    assert!(waiting(&store).is_empty());
+}
+
+#[test]
+fn the_sweep_leaves_a_session_it_cannot_read_for_a_later_round() {
+    let guard = Transcripts::new();
+    let store = test_store(guard.temp_path());
+    let text = lines(&[said_by("clerse", "user", "u1")]);
+    let file = write_session(&guard.root(), UUID_A, &text);
+    (store.record_replaced_session(1, UUID_A, CWD, 1_000)).unwrap();
+    let set = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode));
+
+    set(0o200).unwrap();
+    sweep_replaced_sessions(&store, &guard.root(), EIGHT_DAYS_LATER);
+    assert!(file.exists());
+    assert_eq!(waiting(&store), [UUID_A]);
+
+    set(0o600).unwrap();
+    sweep_replaced_sessions(&store, &guard.root(), EIGHT_DAYS_LATER);
+    assert!(!file.exists());
+    assert!(waiting(&store).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+struct OtherProgram(std::process::Child);
+
+#[cfg(target_os = "linux")]
+impl OtherProgram {
+    fn start() -> Self {
+        let mut program = std::process::Command::new("sleep");
+        Self(program.arg("600").spawn().unwrap())
+    }
+
+    fn opens(&self, login_folder: &Path, session: &str) {
+        let pid = self.0.id();
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        let (_, after_name) = stat.rsplit_once(')').unwrap();
+        let namespace = std::fs::read_link("/proc/self/ns/pid").unwrap();
+        let row = json!({
+            "pid": pid,
+            "sessionId": session,
+            "procStart": after_name.split_whitespace().nth(19).unwrap(),
+            "pidDomain": format!("linux:0123456789abcdef:{}", namespace.display()),
+        });
+        let sessions = login_folder.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(sessions.join(format!("{pid}.json")), row.to_string()).unwrap();
+    }
+
+    fn end(&mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for OtherProgram {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_sweep_waits_until_no_other_program_has_the_session_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = test_store(dir.path());
+    let [first, second] = ["first", "second"].map(|name| dir.path().join(name));
+    let second_account = account_in(&store, &second);
+    for (account, login, other_login) in [(1, &first, &second), (second_account, &second, &first)] {
+        let ours = lines(&[said_by("clerse", "user", "u1")]);
+        let foreign = lines(&[said_by("cli", "user", "u1")]);
+        let projects = login.join("projects");
+        let files = [(UUID_A, &ours), (UUID_B, &foreign)]
+            .map(|(session, text)| write_session(&projects, session, text));
+        let mut programs = [UUID_A, UUID_B].map(|session| {
+            (store.record_replaced_session(account, session, CWD, 1_000)).unwrap();
+            let program = OtherProgram::start();
+            program.opens(login, session);
+            program
+        });
+        let sweep = || {
+            sweep_replaced_sessions(&store, &first.join("projects"), EIGHT_DAYS_LATER);
+            (files.each_ref().map(|file| file.exists()), waiting(&store))
+        };
+        let both = vec![UUID_A.to_owned(), UUID_B.to_owned()];
+        assert_eq!(sweep(), ([true, true], both), "account {account}");
+
+        programs.iter_mut().for_each(OtherProgram::end);
+        let elsewhere = OtherProgram::start();
+        elsewhere.opens(other_login, UUID_A);
+        assert_eq!(sweep(), ([false, true], vec![]), "account {account}");
     }
 }
