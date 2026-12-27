@@ -957,6 +957,8 @@ mod ask;
 mod attachment;
 mod attempts;
 #[cfg(test)]
+mod cleared_tests;
+#[cfg(test)]
 mod compacted_tests;
 mod context;
 mod docked;

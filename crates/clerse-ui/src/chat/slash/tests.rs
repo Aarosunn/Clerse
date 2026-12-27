@@ -73,6 +73,24 @@ fn an_antigravity_chat_does_not_list_compact_and_explains_it_when_typed() {
     }
 }
 
+#[test]
+fn codex_takes_compact_only_without_words() {
+    let rows = super::slash_rows(&[], Driver::Codex, "Codex");
+    let why = "Codex takes /compact only without words behind it";
+    for typed in ["/compact keep the tests", " /compact now ", "/compact\nnow"] {
+        assert_eq!(run(typed, &rows), Run::Explain(why.into()), "{typed:?}");
+    }
+    for sent in ["/compact", " /compact\n", "/compacted", "about /compact"] {
+        assert_eq!(run(sent, &rows), Run::Send, "{sent:?}");
+    }
+    let claude = slash_rows(&[]);
+    assert_eq!(run("/compact keep the tests", &claude), Run::Send);
+    let mut m = SlashMenu::default();
+    let (typed, handled) = ("/compact now", Some(Outcome::Handled));
+    assert_eq!(m.key("enter", typed, &rows), handled, "it stays in the box");
+    assert_eq!(m.message.as_deref(), Some(why));
+}
+
 const NATIVES: [&str; 4] = ["model", "effort", "context", "usage"];
 
 #[test]
