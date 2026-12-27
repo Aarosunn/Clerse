@@ -893,10 +893,7 @@ impl Run {
                 self.finish(EndReason::CliError, Some(why.into()));
                 return;
             };
-            self.aside.content = NodeContent {
-                attachments: std::mem::take(&mut self.aside.content.attachments),
-                ..Default::default()
-            };
+            self.aside.content = Default::default();
             self.cost_base = Some(0.0);
             self.attempt(Origin::New, told.text).await;
         }
@@ -955,7 +952,8 @@ impl Run {
             save(&self.app, a);
         }
         if let Ok(kept) = self.app.store.get_aside(a.id) {
-            a.view_id = kept.and_then(|kept| kept.view_id);
+            (a.view_id, a.content.attachments) =
+                kept.map_or_default(|kept| (kept.view_id, kept.content.attachments));
         }
         self.app.store.to_disk().notify_one();
         self.app
@@ -982,7 +980,7 @@ mod tests {
             effort: None,
             purpose: Purpose::Aside,
             chat_key: String::new(),
-            agent_tools: false,
+            agent_tools: None,
             own_settings: true,
         };
         Run {
@@ -1054,36 +1052,91 @@ mod tests {
         assert_eq!((&*kept.question, &*kept.content.text), ("and now?", "this"));
     }
 
+    fn figure_in(app: &App, project: ProjectId, chat: Option<NodeId>) -> ViewId {
+        let item = r#"{"kind": "figure", "title": "f", "text": "a"}"#;
+        let item = serde_json::from_str(item).unwrap();
+        let open = clerse_protocol::ViewState::Open;
+        let card = app.store.insert_view(project, chat, None, open, item);
+        card.unwrap().id
+    }
+
+    fn asked_about(app: &App, project: ProjectId, chat: Option<NodeId>, card: ViewId) -> Aside {
+        let told = of_the_figure(app, project, card).unwrap();
+        let about = Some((card, &told[..]));
+        let aside = (app.store).insert_aside_as(None, project, chat, None, "why?", about);
+        let aside = aside.unwrap();
+        assert_eq!(aside.content.attachments.len(), 2);
+        aside
+    }
+
+    fn end(app: &App, run: &mut Run) -> [Aside; 2] {
+        let mut events = app.events.subscribe();
+        run.finish(EndReason::Completed, None);
+        let (_, told) = events.try_recv().unwrap();
+        let Event::AsideUpdated { aside } = &*told else {
+            panic!("{told:?}")
+        };
+        let kept = app.store.get_aside(run.aside.id).unwrap().unwrap();
+        [aside.clone(), kept]
+    }
+
     #[tokio::test]
     async fn the_end_of_a_side_question_names_no_figure_that_was_purged_meanwhile() {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
         let app = App::for_test(store);
         let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
-        let item = r#"{"kind": "figure", "title": "f", "text": "a"}"#;
-        let card = app.store.insert_view(
-            p,
-            None,
-            None,
-            clerse_protocol::ViewState::Open,
-            serde_json::from_str(item).unwrap(),
-        );
-        let card = card.unwrap().id;
+        let card = figure_in(&app, p, None);
         for purged in [false, true] {
-            let about = Some((card, &[][..]));
-            let aside = (app.store).insert_aside_as(None, p, None, None, "why?", about);
-            let mut run = run_of(&app, aside.unwrap());
+            let asked = asked_about(&app, p, None, card);
+            let mut run = run_of(&app, asked.clone());
             if purged {
                 app.store.soft_delete_view(card).unwrap();
                 app.store.purge_deleted(i64::MAX).unwrap();
             }
-            let mut events = app.events.subscribe();
-            run.finish(EndReason::Completed, None);
-            let (_, told) = events.try_recv().unwrap();
-            let Event::AsideUpdated { aside } = &*told else {
-                panic!("{told:?}")
+            let told = match purged {
+                true => vec![],
+                false => asked.content.attachments,
             };
-            assert_eq!(aside.view_id, (!purged).then_some(card));
+            for aside in end(&app, &mut run) {
+                assert_eq!(aside.view_id, (!purged).then_some(card));
+                assert_eq!(aside.content.attachments, told);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_side_question_that_runs_while_its_figures_chat_is_erased_brings_no_figure_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::data::store::Store::open(&dir.path().join("btw.db")).unwrap();
+        let app = App::for_test(store);
+        let p = app.store.add_project("/tmp/btw", "demo").unwrap().id;
+        let chat = || {
+            let (user, done) = (Role::User, NodeStatus::Done);
+            let head = app
+                .store
+                .insert_node(p, None, user, done, Default::default());
+            head.unwrap().id
+        };
+        let (a, b) = (chat(), chat());
+        let card = figure_in(&app, p, Some(a));
+        let mut run = run_of(&app, asked_about(&app, p, Some(b), card));
+        app.store.soft_delete_node(a).unwrap();
+        assert!(app.store.erase_chat(a).unwrap());
+        let mut sink = BtwSink {
+            app: &app,
+            aside: &mut run.aside,
+            forked: None,
+        };
+        sink.on_text("because".into());
+        sink.on_block_end();
+        let running = app.store.get_aside(run.aside.id).unwrap().unwrap();
+        for aside in [running].into_iter().chain(end(&app, &mut run)) {
+            assert_eq!(aside.content.attachments, []);
+            assert_eq!(
+                (&*aside.question, &*aside.content.text),
+                ("why?", "because")
+            );
         }
     }
 
@@ -1167,7 +1220,7 @@ read -r more
             effort: None,
             purpose: Purpose::Aside,
             chat_key: String::new(),
-            agent_tools: false,
+            agent_tools: None,
             own_settings: false,
         };
         let attempt = Attempt {

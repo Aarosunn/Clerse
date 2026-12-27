@@ -92,6 +92,7 @@ mod tests {
         None,
         None,
         None,
+        None,
     ];
 
     /// FNV-1a: std's hasher may change between releases (std's `DefaultHasher` docs).

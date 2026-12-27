@@ -2,7 +2,7 @@
 
 use super::accounts::driver;
 use super::attempts::ATTEMPTS;
-use super::{DbResult, Store, chat_of, is_hidden_db, save_node_on};
+use super::{DbResult, Store, canvas_chats, chat_of, is_hidden_db, save_node_on};
 use clerse_protocol::{AccountId, Driver, Node, NodeId, NodeStatus, Role};
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -100,6 +100,7 @@ impl Store {
              WHERE id = ?1",
             [id, cleared],
         )?;
+        canvas_chats::stays_beside(tx, id, left)?;
         for table in ["agents", "shells"] {
             let replies: Vec<NodeId> = tx
                 .prepare(&format!(
@@ -170,7 +171,22 @@ impl Store {
 
     /// What a next turn in any visible window could resume, a restored attempt's session and an
     /// unsent draft's included: the transcript sweep keeps these (ADR 0015, gate 6).
+    /// The database is held meanwhile, so no message takes another session up.
+    pub(crate) fn while_current_sessions_stay<T>(
+        &self,
+        then: impl FnOnce(&HashSet<String>) -> T,
+    ) -> DbResult<T> {
+        let db = self.db();
+        let current = Self::window_sessions_on(&db)?;
+        Ok(then(&current))
+    }
+
+    #[cfg(test)]
     pub(crate) fn current_window_sessions(&self) -> DbResult<HashSet<String>> {
+        self.while_current_sessions_stay(HashSet::clone)
+    }
+
+    fn window_sessions_on(db: &Connection) -> DbResult<HashSet<String>> {
         struct MiniNode {
             id: NodeId,
             parent_id: Option<NodeId>,
@@ -182,7 +198,6 @@ impl Store {
             replaced: bool,
         }
 
-        let db = self.db();
         let mut stmt = db.prepare(
             "WITH RECURSIVE gone(id) AS (
                  SELECT id FROM nodes WHERE deleted_at IS NOT NULL

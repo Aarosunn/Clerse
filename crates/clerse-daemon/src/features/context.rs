@@ -253,11 +253,8 @@ async fn ask(app: &Arc<App>, node: &Node) -> Option<(ContextNow, Option<Value>)>
 }
 
 fn resumed_as(setup: &Setup, origin: &Origin) -> Value {
-    let (session, at) = match origin {
-        Origin::New => (None, None),
-        Origin::Fork { session_id, at } => (Some(session_id), at.as_ref()),
-    };
-    json!({"account": setup.cli.account, "model": setup.model, "session": session, "at": at})
+    json!({"account": setup.cli.account, "model": setup.model, "session": origin.session(),
+        "at": origin.at()})
 }
 
 fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcError> {
@@ -277,7 +274,7 @@ fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcEr
         effort: fork.effort,
         purpose: Purpose::Question,
         chat_key: String::new(),
-        agent_tools: false,
+        agent_tools: None,
         own_settings,
     };
     Ok(Some((setup, Origin::from(fork.resume, fork.resume_at))))

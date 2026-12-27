@@ -1,8 +1,10 @@
 pub(crate) mod accounts;
+pub(crate) mod actions;
 pub(crate) mod agent_tools;
 pub(crate) mod agents;
 pub(crate) mod attachments;
 pub(crate) mod btw;
+pub(crate) mod canvas_chats;
 pub(crate) mod changed;
 pub(crate) mod chat;
 pub(crate) mod clear;
@@ -20,6 +22,7 @@ pub(crate) mod projects;
 pub(crate) mod reports;
 pub(crate) mod saved_prompts;
 pub(crate) mod session_files;
+pub(crate) mod session_messages;
 pub(crate) mod shells;
 pub(crate) mod spawned;
 pub(crate) mod transcripts;
