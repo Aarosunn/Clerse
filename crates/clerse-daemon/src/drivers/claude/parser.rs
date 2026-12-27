@@ -112,6 +112,13 @@ pub(crate) enum CliEvent {
     },
     Requesting,
     Compacting(Compacting),
+    CompactBoundary {
+        before: Option<u64>,
+        after: Option<u64>,
+    },
+    CompactDone {
+        uuid: String,
+    },
     Filled(u64),
     SubagentResult(SubagentResultLine),
     Result {
@@ -217,6 +224,8 @@ const HAND_BACK: &str = "SubagentHandback";
 
 /// The CLI gives no API status then (recorded: `not_logged_in.ndjson`).
 const NOT_LOGGED_IN: &str = "Not logged in";
+
+const COMPACT_IS_DONE: &str = "<local-command-stdout>Compacted";
 
 fn filled(usage: &Value) -> Option<CliEvent> {
     let n = |k: &str| usage[k].as_u64();
@@ -716,10 +725,10 @@ fn system_line(v: &Value) -> Vec<CliEvent> {
         },
         "compact_boundary" => {
             let sizes = &v["compact_metadata"];
-            out.push(CliEvent::Compacting(Compacting::Done {
+            out.push(CliEvent::CompactBoundary {
                 before: sizes["pre_tokens"].as_u64(),
                 after: sizes["post_tokens"].as_u64(),
-            }));
+            });
         }
         _ => {}
     }
@@ -823,7 +832,16 @@ fn user_line(v: &Value) -> Vec<CliEvent> {
         out.push(CliEvent::BackgroundOutput { task, path });
     }
     out.extend(parse_subagent_result(result, first_tool_use_id).map(CliEvent::SubagentResult));
+    out.extend(compact_done(v));
     out
+}
+
+fn compact_done(v: &Value) -> Option<CliEvent> {
+    let words = v["message"]["content"].as_str()?;
+    if v["isReplay"] != true || !words.starts_with(COMPACT_IS_DONE) {
+        return None;
+    }
+    s(&v["uuid"]).map(|uuid| CliEvent::CompactDone { uuid })
 }
 
 fn control_request(v: &Value) -> CliEvent {

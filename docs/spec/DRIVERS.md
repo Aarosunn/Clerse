@@ -261,7 +261,7 @@ So one file holds rows of both marks, and after a kill it has none of the words 
 
 | Question | Answer |
 |---|---|
-| Lines on stdout | `system:status` (`compacting`), `system:status` (`compact_result: "success"`), `system:init`, `system:compact_boundary` (24981 tokens before, 7511 after), `user` (the summary), `user` (`Compacted`), `result` with an empty text. Each has a `uuid`; no `assistant` line comes, so we store no cut point |
+| Lines on stdout | `system:status` (`compacting`), `system:status` (`compact_result: "success"`), `system:init`, `system:compact_boundary` (24981 tokens before, 7511 after), `user` (the summary), `user` (`Compacted`), `result` with an empty text. Each has a `uuid`; no `assistant` line comes, so the reply of `/compact` stores the `uuid` of `Compacted` as its cut point (`CompactDone` in `drivers/claude/translate.rs`, only after a `compact_boundary` of the same turn) |
 | New rows in the file | In a chain: `system:compact_boundary` (`parentUuid` null, `logicalParentUuid` = the last reply), `user` with `isCompactSummary`, `user` with `isMeta`, `user` (the command), `user` (`Compacted`), 7 `attachment`. The boundary, the summary and `Compacted` have the same `uuid` as on stdout. The last reply before the compaction is kept word for word (`preserved_segment`) |
 | Session id | the same before, during and after |
 | The same process goes on | yes, same session; it knows the word from before and the one from after |
