@@ -113,6 +113,8 @@ impl Model {
 impl ThreadWindow {
     pub(crate) fn figure_body(&self, source: &str) -> AnyElement {
         let code = ui::text(TYPE_BODY, clerse_theme::tokens::TEXT_PROSE)
+            .whitespace_normal()
+            .debug_selector(|| "figure-text".into())
             .child(source.to_string())
             .into_any_element();
         div()
