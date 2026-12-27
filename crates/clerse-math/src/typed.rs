@@ -129,7 +129,19 @@ fn is_bare_script(sign: char, typed: &str) -> bool {
 fn is_bare_term(row: &[Node], typed: &str) -> bool {
     let is_group = matches!(row, [Node::Fence(_)]);
     let is_part = |n: &Node| n.is_operand() && !matches!(n, Node::Frac(..));
-    !row.is_empty() && !is_group && row.iter().all(is_part) && !typed.contains(' ')
+    !row.is_empty() && !is_group && row.iter().all(is_part) && !has_space_outside_brackets(typed)
+}
+
+fn has_space_outside_brackets(typed: &str) -> bool {
+    let mut depth = 0;
+    typed.chars().any(|c| {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ => {}
+        }
+        c == ' ' && depth <= 0
+    })
 }
 
 pub struct Parsed {
