@@ -79,7 +79,7 @@ impl NoteEditor {
                 return None;
             }
             let at = point(rows.start.x, rows.start.y.max(seen.top()));
-            let above = gpui::anchored().anchor(gpui::Corner::BottomLeft);
+            let above = gpui::anchored().anchor(gpui::Anchor::BottomLeft);
             let above = above.snap_to_window();
             let above = above.child(gpui::div().pb(u(GAP)).child(button));
             let mut above = deferred(above).into_any_element();

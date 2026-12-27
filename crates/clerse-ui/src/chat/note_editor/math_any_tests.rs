@@ -146,7 +146,7 @@ fn any_steps_leave_a_whole_text_and_its_history(cx: &mut TestAppContext) {
                 ..chat_box()
             };
             let e = NoteEditor::field("", field, w, cx);
-            w.focus(&e.focus);
+            w.focus(&e.focus, cx);
             e
         });
         cx.simulate_resize(size(px(200.), px(400.)));
@@ -218,7 +218,7 @@ fn down_and_up_pass_every_row_of_any_text(cx: &mut TestAppContext) {
     );
     let (e, cx) = cx.add_window_view(|w, cx| {
         let e = NoteEditor::composer("Message", chat_box(), w, cx);
-        w.focus(&e.focus);
+        w.focus(&e.focus, cx);
         e
     });
     let shared = std::cell::RefCell::new(cx);

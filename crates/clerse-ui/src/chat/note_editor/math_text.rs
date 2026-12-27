@@ -8,13 +8,6 @@ pub(super) enum Drawn {
     Page(Rc<ui::FormulaPage>),
 }
 
-impl IntoElement for MathText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 fn drawn(
     editor: &Entity<NoteEditor>,
     look: &ui::TextLook,

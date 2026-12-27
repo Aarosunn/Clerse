@@ -704,15 +704,16 @@ fn the_wheel_while_a_tab_is_held_scrolls_the_chat_under_it(cx: &mut TestAppConte
         })
     };
     let wheel = |cx: &mut VisualTestContext, at| {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(point(px(0.), px(60.))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            source: Default::default(),
         });
         cx.run_until_parked();
     };
-    for (tab, scrolls) in [("views-tab-2", true), ("views-tab-1", false)] {
+    for (tab, scrolls) in [("views-tab-2", true), ("views-win-label", false)] {
         draw(cx);
         let tab = cx.debug_bounds(tab).expect("the tab").center();
         let chat = rect_of(&wb, cx, 1);
@@ -1100,6 +1101,14 @@ fn pull_reply_over_free_space(
     cx: &mut VisualTestContext,
     now: &mut f64,
 ) -> Point<Pixels> {
+    wb.update(cx, |t, cx| {
+        let l = t.live_mut().unwrap();
+        let reply = l.model.nodes.iter_mut().find(|n| n.id == 2).unwrap();
+        reply.content.text = "Done".into();
+        l.dirty = true;
+        cx.notify();
+    });
+    draw(cx);
     let f = wb.read_with(cx, |t, _| t.scene.sections[0].rect);
     let open = super::sections::screen(wb, cx, (f.x + 120., f.y + f.h + 120.));
     let item = wb.read_with(cx, |t, _| {
@@ -1349,7 +1358,7 @@ fn a_scrolled_card_keeps_its_first_line_when_moved_over_free_space(cx: &mut Test
     };
     let scroll_y =
         |wb: &Entity<Workbench>, cx: &mut VisualTestContext| f32::from(scroll(wb, cx).offset().y);
-    let max_y = f32::from(scroll(&wb, cx).max_offset().height);
+    let max_y = f32::from(scroll(&wb, cx).max_offset().y);
     assert!(max_y > 200., "card is scrollable: {max_y}");
     let mid = -(max_y / 2.).round();
     scroll(&wb, cx).set_offset(point(px(0.), px(mid)));

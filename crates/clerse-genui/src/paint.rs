@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use clerse_theme::fonts::{MONO_FAMILY, UI_FAMILY};
 use clerse_theme::tokens::color;
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, FontWeight, Hsla, PathBuilder, Pixels, Point,
-    SharedString, TextRun, Window, WindowTextSystem, point, px, quad, size, transparent_black,
+    SharedString, TextAlign, TextRun, Window, WindowTextSystem, point, px, quad, size,
+    transparent_black,
 };
 
 use crate::lang::num;
@@ -33,7 +34,7 @@ fn run(len: usize, f: Font, color: Hsla) -> TextRun {
 type Seen = HashMap<(String, u32, Weight, bool), f32>;
 
 pub struct Ruler {
-    text: Arc<WindowTextSystem>,
+    text: Rc<WindowTextSystem>,
     seen: RefCell<Seen>,
 }
 
@@ -343,7 +344,7 @@ fn words(
     if center {
         from.x -= line.width / 2.;
     }
-    let _ = line.paint(from, place.len(h), window, cx);
+    let _ = line.paint(from, place.len(h), TextAlign::Left, None, window, cx);
 }
 
 #[cfg(test)]

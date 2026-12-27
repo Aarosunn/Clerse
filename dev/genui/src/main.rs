@@ -9,10 +9,9 @@ use clerse_genui::paint::{Place, Ruler, paint};
 use clerse_theme::motion::breath;
 use clerse_theme::tokens::*;
 use gpui::{
-    AnyElement, App, AppContext, Application, Bounds, Context, FocusHandle, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, ScrollWheelEvent, SharedString,
-    StatefulInteractiveElement, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    canvas, div, px, size,
+    AnyElement, App, AppContext, Bounds, Context, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, ScrollEvent, SharedString, StatefulInteractiveElement,
+    Styled, TitlebarOptions, Window, WindowBounds, WindowOptions, canvas, div, px, size,
 };
 
 const COLUMN: f32 = 760.;
@@ -222,7 +221,7 @@ impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.ruler.is_none() {
             self.ruler = Some(Ruler::new(window));
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         let view = window.viewport_size();
         let (vw, vh) = (f32::from(view.width), f32::from(view.height));
@@ -404,7 +403,7 @@ impl Render for Player {
                 }
                 cx.notify();
             }))
-            .on_scroll_wheel(cx.listener(move |p, e: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(move |p, e: &ScrollEvent, _, cx| {
                 let dy = f32::from(e.delta.pixel_delta(px(40.)).y);
                 let most = (p.motion.size.1 - view_h).max(0.);
                 let to = (p.scroll.to - dy).clamp(0., most);
@@ -463,7 +462,7 @@ fn main() {
         eprintln!("genui: no samples to play");
         std::process::exit(2);
     }
-    Application::new()
+    gpui_platform::application()
         .with_assets(clerse_theme::Assets)
         .run(move |cx: &mut App| {
             clerse_theme::init(cx);
@@ -480,7 +479,7 @@ fn main() {
                 app_id: Some("clerse-genui".into()),
                 ..Default::default()
             };
-            let opened = cx.open_window(options, |_, cx| {
+            let opened = cx.open_window(options, move |_, cx| {
                 cx.new(|cx| {
                     let mut p = Player {
                         samples,
@@ -512,10 +511,13 @@ fn main() {
                     p
                 })
             });
-            if let Err(e) = opened {
-                eprintln!("genui: no window: {e}");
-                cx.quit();
-            }
-            cx.on_window_closed(|cx| cx.quit()).detach();
+            cx.spawn(async move |cx| {
+                if let Err(e) = opened.await {
+                    eprintln!("genui: no window: {e}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| cx.quit()).detach();
         });
 }

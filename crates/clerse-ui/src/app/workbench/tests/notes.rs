@@ -1,4 +1,4 @@
-use super::unsent::{app, chat, finds, left, opens, opens_with};
+use super::unsent::{Heard, app, chat, finds, left, opens, opens_with};
 use super::*;
 use crate::state::unsent::Unsent;
 use clerse_protocol::{NodeStatus, ViewItem, ViewKind, ViewState};
@@ -285,14 +285,14 @@ fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = focused_note(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let _heard = Heard::keeping(&wb, cx, &root);
     cx.simulate_input("last words");
     drop(wb);
     cx.update(|w, _| w.remove_window());
     cx.run_until_parked();
 
     let (wb, cx) = open_live(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let mut heard = Heard::keeping(&wb, cx, &root);
     list_views(&wb, cx, vec![a_view(3, note_item(""))]);
     let text = |cx: &mut VisualTestContext| {
         wb.read_with(cx, |t, _| {
@@ -303,6 +303,7 @@ fn the_last_words_in_a_note_are_there_in_the_next_app(cx: &mut TestAppContext) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while text(cx).is_empty() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(10));
+        heard.pass_on(cx);
         draw(cx);
     }
     assert_eq!(text(cx), "last words");
@@ -317,7 +318,7 @@ fn a_saved_note_is_in_the_kept_file_at_once(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = focused_note(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let _heard = Heard::keeping(&wb, cx, &root);
     cx.simulate_input("abcd");
     wb.update(cx, |t, _| t.frozen_ms = Some(1600.));
     cx.executor()
@@ -518,8 +519,9 @@ fn next_app_on_disk<'a>(
     views: Vec<clerse_protocol::View>,
 ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.into(), w, cx));
+    let mut heard = Heard::keeping(&wb, cx, root);
     assert!(cx.simulate_close(), "it has looked at what is on the disk");
+    heard.pass_on(cx);
     draw(cx);
     sent(&wb, cx);
     list_views(&wb, cx, views);
@@ -547,7 +549,7 @@ fn another_windows_text_gets_its_own_note_from_the_next_app(cx: &mut TestAppCont
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = two_windows_wrote(cx);
-    wb.update_in(cx, |t, w, cx| t.keep_unsent_in(root.clone(), w, cx));
+    let _heard = Heard::keeping(&wb, cx, &root);
     incoming(&wb, cx, Incoming::Closed("it ended".into()));
     ends(wb, cx, &root);
 
@@ -578,8 +580,8 @@ fn a_promised_note_is_written_and_taken_off_without_a_key(cx: &mut TestAppContex
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("unsent");
     let (wb, cx) = two_windows_wrote(cx);
+    let _heard = Heard::keeping(&wb, cx, &root);
     wb.update_in(cx, |t, w, cx| {
-        t.keep_unsent_in(root.clone(), w, cx);
         t._tasks.push(crate::chat::connection::run_ticker(w, cx));
     });
     let a_second_later = |cx: &mut VisualTestContext, promised: bool| {
@@ -787,7 +789,7 @@ fn note_with<'a>(
         t.camera.pan = point(500. - r.x, 300. - r.y);
     });
     cx.update(|w, _| w.activate_window());
-    draw(cx);
+    opened(cx);
     sent(&wb, cx);
     (wb, cx)
 }
@@ -902,7 +904,7 @@ fn a_double_click_edits_a_note_at_that_place_and_its_line_stays(cx: &mut TestApp
     for (text, wheel) in table {
         let (wb, cx) = note_with(&text, cx);
         let middle = cx.debug_bounds(NOTE).unwrap().center();
-        cx.simulate_event(gpui::ScrollWheelEvent {
+        cx.simulate_event(gpui::ScrollEvent {
             position: middle,
             delta: ScrollDelta::Pixels(point(px(0.), px(wheel))),
             ..Default::default()
@@ -957,7 +959,7 @@ fn a_line_stays_when_a_note_is_shown_rendered_again(cx: &mut TestAppContext) {
     let (_wb, cx) = note_with(&text, cx);
     assert!(!shows_marks(cx));
     let middle = cx.debug_bounds(NOTE).unwrap().center();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: middle,
         delta: ScrollDelta::Pixels(point(px(0.), px(-1050.))),
         ..Default::default()
@@ -1302,7 +1304,7 @@ fn a_press_far_away_does_not_tick_what_scrolls_under_it(cx: &mut TestAppContext)
     let (second, none) = (boxes[1], Modifiers::default());
     cx.simulate_mouse_move(second, None, none);
     cx.simulate_mouse_down(second, MouseButton::Left, none);
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: second,
         delta: ScrollDelta::Pixels(point(px(0.), second.y - boxes[2].y)),
         ..Default::default()

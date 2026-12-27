@@ -2,13 +2,6 @@ use super::*;
 
 pub(super) struct NoteText(pub(super) Entity<NoteEditor>);
 
-impl IntoElement for NoteText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 pub(super) struct Shaping {
     font: gpui::Font,
     font_size: Pixels,

@@ -118,12 +118,7 @@ pub fn card_tab_outline(w: f32, h: f32) -> CurvePath {
 }
 
 impl CurvePath {
-    fn kept(
-        &self,
-        pen: Option<Pixels>,
-        bounds: Bounds<Pixels>,
-        k: f32,
-    ) -> Option<gpui::Path<Pixels>> {
+    fn kept(&self, pen: Option<Pixels>, bounds: Bounds<Pixels>, k: f32) -> Option<gpui::Path> {
         CURVES.with_borrow_mut(|kept| {
             let cut = || {
                 let b = pen.map_or_else(PathBuilder::fill, PathBuilder::stroke);
@@ -135,7 +130,7 @@ impl CurvePath {
         })
     }
 
-    fn path(&self, mut b: PathBuilder, at: Point<Pixels>, k: f32) -> Option<gpui::Path<Pixels>> {
+    fn path(&self, mut b: PathBuilder, at: Point<Pixels>, k: f32) -> Option<gpui::Path> {
         let q = |p: P| at + point(px(p.x * k), px(p.y * k));
         b.move_to(q(self.start));
         for c in &self.curves {

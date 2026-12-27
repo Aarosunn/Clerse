@@ -122,7 +122,7 @@ pub fn section_reach(s: &crate::canvas::scene::Section, rect: Rect) -> Rect {
 }
 
 /// The size of the glyph pictures over the `drawn` zoom's (`with_glyph_zoom`,
-/// `crates/vendor/gpui/CLERSE.md`). One scaled to under half loses parts of its strokes. `glide`:
+/// `crates/vendor/gpui-0.3/gpui/src/layer.rs`). One scaled to under half loses parts of its strokes. `glide`:
 /// its ends. At rest: 1.
 pub(crate) fn picture_zoom(drawn: f32, glide: Option<(f32, f32)>, by_hand: bool) -> f32 {
     let pictures = match glide {
@@ -170,13 +170,6 @@ impl ZoomScope {
             nested_zoom(around * outer * self.scale) / nested_zoom(around * self.scale)
         });
         window.with_glyph_zoom(zoom, f)
-    }
-}
-
-impl IntoElement for ZoomScope {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 
@@ -521,9 +514,7 @@ fn in_hand(
     })
     .debug_selector(|| "in-hand".into())
     .when(h.pose.opacity < 1., |d| d.opacity(h.pose.opacity))
-    .when(!h.small, |d| {
-        d.on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-    })
+    .when(!h.small, |d| d.on_scroll(|_, _, cx| cx.stop_propagation()))
     .child(ZoomScope {
         scale: s,
         glyphs: None,

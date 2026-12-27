@@ -8,7 +8,7 @@ pub(super) struct Bars {
 }
 
 impl ThreadWindow {
-    pub(super) fn wheeled(&mut self, e: &gpui::ScrollWheelEvent, window: &Window) {
+    pub(super) fn wheeled(&mut self, e: &gpui::ScrollEvent, window: &Window) {
         self.bars.down.stop_glide();
         self.bars.across.stop_glide();
         let by = e.delta.pixel_delta(window.line_height()).y;

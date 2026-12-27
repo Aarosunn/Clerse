@@ -8,7 +8,7 @@ pub(super) type Told = Rc<RefCell<Vec<String>>>;
 pub(super) fn chat(cx: &mut TestAppContext) -> (Entity<NoteEditor>, Told, &mut VisualTestContext) {
     let (e, cx) = cx.add_window_view(|w, cx| {
         let e = NoteEditor::composer("Message", chat_box(), w, cx);
-        w.focus(&e.focus);
+        w.focus(&e.focus, cx);
         e
     });
     let told = Told::default();
@@ -420,7 +420,7 @@ fn a_full_field_takes_what_replaces_its_selection(cx: &mut TestAppContext) {
     let start = "\\(x^2\\) hello";
     let (e, cx) = cx.add_window_view(|w, cx| NoteEditor::field(&start[..12], field, w, cx));
     e.update_in(cx, |e, w, cx| {
-        w.focus(&e.focus);
+        w.focus(&e.focus, cx);
         e.select_all(&SelectAll, w, cx);
         cx.write_to_clipboard(ClipboardItem::new_string("abcdefghijklmn".into()));
         e.paste(&Paste, w, cx);

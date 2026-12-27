@@ -615,6 +615,7 @@ pub fn menu_toast(msg: &str) -> Div {
             offset: point(px(0.), px(10.)),
             blur_radius: px(24.),
             spread_radius: px(0.),
+            inset: false,
         }])
         .child(SharedString::from(msg.to_string()))
 }

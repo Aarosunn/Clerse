@@ -51,8 +51,7 @@ fn let_go(image: Arc<Image>, cx: &mut App) {
                 held.remove(&image.id());
                 image.free(cx);
             }
-        })
-        .ok();
+        });
     })
     .detach();
 }

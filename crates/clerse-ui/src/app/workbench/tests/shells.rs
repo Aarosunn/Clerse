@@ -138,7 +138,7 @@ fn scrolled_up_it_stays_and_counts_new_lines(cx: &mut TestAppContext) {
 }
 
 fn at_end(w: &crate::chat::window::ThreadWindow) -> bool {
-    (w.scroll.offset().y + w.scroll.max_offset().height).abs() < px(1.)
+    (w.scroll.offset().y + w.scroll.max_offset().y).abs() < px(1.)
 }
 
 #[gpui::test]

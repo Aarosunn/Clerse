@@ -26,7 +26,7 @@ pub fn quit_when_told(cx: &mut App) {
         .detach();
     cx.spawn(async move |cx| {
         if told.await.is_ok() {
-            cx.update(|cx| cx.quit()).ok();
+            cx.update(|cx| cx.quit());
         }
     })
     .detach();

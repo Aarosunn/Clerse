@@ -113,7 +113,7 @@ impl Workbench {
         };
         if self.keys_at == Some((field, true)) {
             self.keys_at = None;
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
             self.adopt_focus(window, cx);
         } else {
             self.keys_at = Some((field, false));

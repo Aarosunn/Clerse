@@ -161,14 +161,6 @@ fn draw(shown: &Shown, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App
     paint(&figure.frame(), place, bounds, figure.pulse(), window, cx);
 }
 
-impl IntoElement for InPlace {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for InPlace {
     type RequestLayoutState = ();
     type PrepaintState = ();

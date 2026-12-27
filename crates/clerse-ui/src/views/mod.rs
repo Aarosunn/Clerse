@@ -218,7 +218,7 @@ impl Workbench {
             self.files_back(&c, words.files, cx);
             cx.notify();
         }
-        window.focus(&focus);
+        window.focus(&focus, cx);
     }
 
     pub(crate) fn turn_note(&mut self, win: WinId, window: &mut Window, cx: &mut Context<Self>) {
@@ -226,7 +226,7 @@ impl Workbench {
             return;
         };
         if note.read(cx).note_focused(window, cx) {
-            window.focus(&self.focus);
+            window.focus(&self.focus, cx);
         }
         note.update(cx, |w, cx| w.turn_note(window, cx));
     }
