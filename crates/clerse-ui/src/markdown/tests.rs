@@ -913,6 +913,37 @@ fn a_lone_mark_inside_closed_text_stays_while_it_is_written() {
 }
 
 #[test]
+fn an_address_is_a_link_in_a_note_and_below_a_formula_too() {
+    let address = "https://a.b/_x_/y";
+    let link = || t(address).link(address);
+    let note = format!("- [ ] {address} and _b_");
+    let (drawn, bytes_of_checkboxes) = parse_with_checkboxes(&note);
+    let runs = vec![link(), t(" and "), t("b").italic()];
+    let items = vec![ListItem {
+        task: Some(false),
+        blocks: vec![p(runs)],
+    }];
+    let list = Block::List {
+        ordered: false,
+        start: 1,
+        items,
+    };
+    assert_eq!((drawn, bytes_of_checkboxes), (vec![list], vec![3]));
+    for streaming in [false, true] {
+        let drawn = parse(&format!("$$x_1$$\n\n{address}"), streaming);
+        let want = vec![Block::Formula("$$x_1$$".into()), p(vec![link()])];
+        assert_eq!(drawn, want, "{streaming}");
+    }
+}
+
+#[test]
+fn a_mark_left_open_above_a_list_is_drawn_the_same_while_it_is_written() {
+    for text in ["*first\n- second", "**first\n- second"] {
+        assert_eq!(parse(text, true), parse(text, false), "{text:?}");
+    }
+}
+
+#[test]
 fn a_mark_closed_behind_an_address_is_not_open_for_the_next_one() {
     let text = "__https://a.b/_x___ _and https://a.b/__init__";
     for streaming in [false, true] {
