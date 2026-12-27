@@ -1,8 +1,12 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
+use clerse_math::font::MathFont;
+use clerse_math::math::Ink;
 use clerse_theme::components as ui;
 use gpui::{
-    AvailableSpace, Bounds, Pixels, Size, TestAppContext, VisualTestContext, point, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    Pixels, Size, TestAppContext, VisualTestContext, Window, point, px, size,
 };
 
 use super::tests::{draw_alone, found, one_turn};
@@ -58,6 +62,187 @@ fn a_formula_wider_than_the_bubble_stays_inside(cx: &mut TestAppContext) {
         cx.add_empty_window(),
     );
     assert!(page.width() <= px(300.1), "{:?}", page.width());
+}
+
+type Painted = Rc<RefCell<Option<(Bounds<Pixels>, Rc<ui::FormulaPage>)>>>;
+
+/// Tells which page of the text in it was painted, and the box it was painted in.
+struct Watched {
+    text: ui::FormulaText,
+    painted: Painted,
+}
+
+impl IntoElement for Watched {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Watched {
+    type RequestLayoutState = <ui::FormulaText as Element>::RequestLayoutState;
+    type PrepaintState = Rc<ui::FormulaPage>;
+
+    fn id(&self) -> Option<ElementId> {
+        self.text.id()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspected: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        self.text.request_layout(id, inspected, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspected: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let page = (self.text).prepaint(id, inspected, bounds, state, window, cx);
+        *self.painted.borrow_mut() = Some((bounds, page.clone()));
+        page
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+}
+
+fn in_a_bubble(
+    text: &str,
+    chat: f32,
+    cx: &mut VisualTestContext,
+) -> (Bounds<Pixels>, Rc<ui::FormulaPage>) {
+    let painted = Painted::default();
+    let text = Watched {
+        text: ui::FormulaText::of("watched", text).unwrap(),
+        painted: painted.clone(),
+    };
+    cx.draw(point(px(0.), px(0.)), room(chat), |_, _| {
+        let bubble = ui::bubble_fit(text, TYPE_BUBBLE, None);
+        gpui::div().w_full().flex().justify_end().child(bubble)
+    });
+    painted.take().unwrap()
+}
+
+#[gpui::test]
+fn a_bubble_paints_the_page_it_was_measured_for(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    for scale in [1., 2.] {
+        cx.simulate_scale(scale);
+        for text in [
+            "\\(x^3 + y = 9\\) ok",
+            "\\(\\frac{a}{b} x\\) and words",
+            "so \\(x^2\\) is fine",
+        ] {
+            let mut lines = vec![];
+            for step in 0..1600 {
+                let (bounds, page) = in_a_bubble(text, 80. + step as f32 / 8., cx);
+                let off = bounds.size.height - page.height();
+                assert!(off.abs() <= px(0.5), "{text} at {scale}, {step}: {off:?}");
+                lines.push(page.page.lines.len());
+            }
+            assert_eq!(lines.last(), Some(&1), "{text}");
+            assert!(lines[0] > 1, "{text}");
+        }
+    }
+}
+
+fn end_of_ink(page: &ui::FormulaPage, cx: &mut VisualTestContext) -> f32 {
+    let font = MathFont::new().unwrap();
+    let signs = page.page.inks.iter().map(|(_, placed)| {
+        let w = match &placed.ink {
+            Ink::Glyph { glyph, size, .. } => font.metrics(*glyph).advance * size,
+            Ink::Rule { w, .. } | Ink::Empty { w, .. } | Ink::Code { w, .. } => *w,
+            Ink::Other { size, .. } => *size,
+        };
+        placed.x + w
+    });
+    let words = page.page.words.iter().map(|words| {
+        let text = words.text.trim_end().to_owned();
+        let run = gpui::TextStyle {
+            font_family: clerse_theme::fonts::UI_FAMILY.into(),
+            ..Default::default()
+        };
+        let runs = [run.to_run(text.len())];
+        let system = cx.update(|window, _| window.text_system().clone());
+        let line = system.shape_line(text.into(), px(TYPE_BUBBLE), &runs, None);
+        words.x + f32::from(line.width)
+    });
+    signs.chain(words).fold(0., f32::max)
+}
+
+fn least_letter(page: &ui::FormulaPage) -> f32 {
+    let letters = (page.page.inks.iter()).filter_map(|(_, placed)| match placed.ink {
+        Ink::Glyph { size, .. } | Ink::Code { size, .. } | Ink::Other { size, .. } => Some(size),
+        Ink::Rule { .. } | Ink::Empty { .. } => None,
+    });
+    letters.fold(f32::MAX, f32::min)
+}
+
+#[gpui::test]
+fn a_formula_wider_than_a_narrow_bubble_is_inside_it_and_can_be_read(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let words = "the speed of the car in metres";
+    for text in [
+        format!("\\(\\frac{{\\text{{{words}}}}}{{t}}\\)"),
+        format!("\\(\\frac{{\\text{{{words}, {words}, {words}}}}}{{t}}\\)"),
+        format!(
+            "so \\(\\frac{{{}1}}{{2}}\\) and \\(y^2\\)",
+            "x + ".repeat(90)
+        ),
+        format!("\\(\\operatorname{{{}}}\\)", "abcdefgh".repeat(20)),
+        format!("\\(\\sqrt{{{}1}}\\)", "x^{2} + ".repeat(20)),
+    ] {
+        for chat in [200., 390., 700.] {
+            let (bounds, page) = in_a_bubble(&text, chat, cx);
+            let (end, letter) = (end_of_ink(&page, cx), least_letter(&page));
+            let width = f32::from(bounds.size.width);
+            assert!(width < chat * 0.9, "{text}: {width} of {chat}");
+            assert!(end <= width + 1., "{text} at {chat}: {end} of {width}");
+            assert!(letter >= 6., "{text} at {chat}: letters of {letter}");
+        }
+    }
+}
+
+#[gpui::test]
+fn code_that_cannot_be_read_is_shown_whole(cx: &mut TestAppContext) {
+    let cx = cx.add_empty_window();
+    let matrix = "\\begin{matrix} 1 & 2 \\end{matrix}";
+    for (text, shown) in [
+        ("so \\(a is", "so \\(a is".to_owned()),
+        ("so \\(\\frac{1\\) is", "so \\(\\frac{1\\) is".to_owned()),
+        ("`\\(x\\)` is", "`\\(x\\)` is".to_owned()),
+        (&format!("so \\({matrix}\\) is"), format!("so  is{matrix}")),
+    ] {
+        let (_, page) = in_a_bubble(text, 900., cx);
+        let words = page.page.words.iter().map(|w| w.text.as_str());
+        let code = page.page.inks.iter().filter_map(|(_, p)| match &p.ink {
+            Ink::Code { text, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        assert_eq!(String::from_iter(words.chain(code)), shown);
+    }
 }
 
 fn room(width: f32) -> Size<AvailableSpace> {
