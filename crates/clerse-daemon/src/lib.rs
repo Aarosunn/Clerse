@@ -41,7 +41,6 @@ pub use drivers::process::guard::{GUARD_ARG, guard_with, run as guard};
 pub use drivers::process::scrub_inherited_env as scrub_claude_env;
 pub use drivers::{acp::command::found as find_agy, codex::command::found as find_codex};
 pub use features::open_sessions::others_with_session_open;
-pub use features::session_files::{SessionFile, SessionFiles};
 pub use features::session_messages::{
     SessionMessage, SessionMessages, SessionRead, SessionReply, SessionSaid, read_session_messages,
 };
@@ -92,6 +91,7 @@ pub(crate) struct App {
     pub(crate) folder_files: features::folder::Known,
     pub(crate) changing: features::changed::Running,
     pub(crate) looking: in_time::Late,
+    pub(crate) session_files: Arc<tokio::sync::Mutex<features::session_files::SessionFiles>>,
     pub(crate) folder_answered: Notify,
     pub(crate) limits_asked: features::usage::Asked,
     pub(crate) models_asked: features::models::Asked,
@@ -607,6 +607,7 @@ impl App {
             folder_files: Default::default(),
             changing: Default::default(),
             looking: Default::default(),
+            session_files: Default::default(),
             folder_answered: Notify::new(),
             limits_asked: Default::default(),
             models_asked: Default::default(),

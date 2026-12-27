@@ -7,6 +7,7 @@ use clerse_protocol::{
     PermissionOutcome, ProjectId, Role,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::collections::HashSet;
 
 const SESSION_COST_BASE: &str = "SELECT MAX(json_extract(content_json, '$.session_cost_usd'))
      FROM nodes WHERE claude_session_id = ?1";
@@ -170,6 +171,16 @@ impl Store {
     /// The CLI's `total_cost_usd` is the session's, and a fork takes it over (ADR 0009).
     pub(crate) fn session_cost_base(&self, sid: &str) -> DbResult<Option<f64>> {
         self.db().query_row(SESSION_COST_BASE, [sid], |r| r.get(0))
+    }
+
+    pub(crate) fn known_sessions(&self) -> DbResult<HashSet<String>> {
+        let db = self.db();
+        let mut stmt = db.prepare(
+            "SELECT claude_session_id FROM nodes WHERE claude_session_id IS NOT NULL
+             UNION SELECT claude_session_id FROM asides WHERE claude_session_id IS NOT NULL
+             UNION SELECT session_id FROM replaced_sessions",
+        )?;
+        stmt.query_map([], |r| r.get(0))?.collect()
     }
 
     pub(crate) fn get_node(&self, id: NodeId) -> DbResult<Option<Node>> {
@@ -698,6 +709,42 @@ mod tests {
             !s.ends_session(reply.id, "asked", None).unwrap(),
             "a side question's, also in its own branch"
         );
+    }
+
+    #[test]
+    fn every_session_that_a_row_of_ours_names_is_known_though_the_row_is_hidden() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("known.db")).unwrap();
+        assert_eq!(s.known_sessions().unwrap(), HashSet::new());
+        let p = s.add_project("/x", "x").unwrap().id;
+        let answered = |message: NodeContent, session: Option<&str>| {
+            let message = s.insert_node(p, None, Role::User, NodeStatus::Done, message);
+            let message = message.unwrap().id;
+            let (role, status) = (Role::Assistant, NodeStatus::Streaming);
+            let mut n =
+                (s.insert_node(p, Some(message), role, status, Default::default())).unwrap();
+            n.claude_session_id = session.map(str::to_owned);
+            s.save_node(&n).unwrap();
+            message
+        };
+        answered(NodeContent::default(), Some("runs"));
+        answered(NodeContent::default(), None);
+        let first = answered(NodeContent::default(), Some("replaced"));
+        let again = NodeContent {
+            resend_of: Some(first),
+            ..Default::default()
+        };
+        answered(again, Some("again"));
+        assert!(s.get_node(first).unwrap().unwrap().content.replaced);
+        let deleted = answered(NodeContent::default(), Some("deleted"));
+        assert!(s.soft_delete_node(deleted).unwrap());
+        let aside = s.insert_aside(p, None, None, "why?").unwrap();
+        s.set_aside_session(aside.id, "aside").unwrap();
+        s.insert_aside(p, None, None, "not begun").unwrap();
+        s.record_replaced_session(clerse_protocol::FIRST_ACCOUNT, "cleared", "/x", 1)
+            .unwrap();
+        let known = ["runs", "replaced", "again", "deleted", "aside", "cleared"];
+        assert_eq!(s.known_sessions().unwrap(), known.map(str::to_owned).into());
     }
 
     fn query_plan(db: &Connection, sql: &str, arg: &dyn rusqlite::ToSql) -> Vec<String> {

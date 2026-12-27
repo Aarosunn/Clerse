@@ -1515,6 +1515,17 @@ fn opened() -> DriverEvent {
     DriverEvent::Opened { session_id }
 }
 
+#[tokio::test]
+async fn the_session_of_a_reply_is_stored_as_soon_as_its_cli_names_it() {
+    let (_dir, app, mut turn) = new_turn();
+    turn.node.content.model = Some("m".into());
+    turn.handle(opened());
+    turn.handle(DriverEvent::Model("m".into()));
+    let stored = app.store.get_node(turn.node.id).unwrap().unwrap();
+    assert_eq!(stored.status, NodeStatus::Streaming);
+    assert_eq!(stored.claude_session_id.as_deref(), Some("s"));
+}
+
 fn started(task: &str) -> DriverEvent {
     DriverEvent::Background(BackgroundLine::Started {
         task: task.into(),
