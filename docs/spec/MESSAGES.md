@@ -94,6 +94,7 @@ One MCP server for all three CLIs, as built for `spawn_agent`: the CLI starts `c
 - **A text of another chat has at most 20,000 characters, and at most 20 of them wait in one inbox.** Every change of an inbox tells each connection all that waits there, and a paused chat reads nothing. More is refused, and the sender told. The user's own messages do not count.
 - **Receiving can be off per chat.** Then a new message from another chat is refused, and its sender told. The user's own and Clerse's notes still come.
 - **A message approves nothing.** The door it came through has no approvals. The model is told in a note beside it who wrote it and that it is not the user. A reply to another chat's message runs in Auto even if the chat is in Bypass: else a chat could borrow the rights of another. So does what Clerse itself sends there afterwards (a note, the end of a command), until the user speaks again. The app says so at that reply ("in Auto: written by another chat"), or it looks like a fault. Rules of "always allow" in the receiver's folder do hold.
+- **A command in it is only words.** `/clear`, `/compact` or a skill that another chat wrote is not run: a sentence that it is not from the user stands before the text in what the CLI gets, also when it is sent again. The stored text stays as it was written.
 - **In an archived chat or folder** the user's own messages go as ever; the others wait until it is back.
 - **The user's words are never changed.** What Clerse adds goes beside them as a note, marked as Clerse's.
 
