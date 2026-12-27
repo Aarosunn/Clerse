@@ -3,7 +3,7 @@ use super::{
     to_json,
 };
 use clerse_protocol::{
-    ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, TurnOptions, WrittenBy,
+    ChatInbox, ChatMessage, MessageId, MessageState, NodeId, Pause, TurnOptions, Writer, WrittenBy,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -100,6 +100,13 @@ impl Store {
             tx.execute(
                 "INSERT INTO message_attachments (attachment_id, message_id) VALUES (?1, ?2)",
                 [stored.id, id],
+            )?;
+        }
+        if let (Writer::Chat, Some(writer)) = (new.by.writer, new.by.chat) {
+            tx.execute(
+                "INSERT INTO inboxes (window_head, in_row) VALUES (?1, 1)
+                 ON CONFLICT (window_head) DO UPDATE SET in_row = in_row + 1",
+                [writer],
             )?;
         }
         tx.commit()?;

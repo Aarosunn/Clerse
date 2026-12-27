@@ -12,6 +12,8 @@ use clerse_protocol::{
 
 pub(crate) const MOST_IN_ROW: u64 = 100;
 const IN_ROW: u32 = 10;
+pub(crate) const MOST_WORDS: usize = 20_000;
+const MOST_FROM_CHATS: usize = 20;
 
 pub(crate) fn most_in_row(app: &App) -> Result<u32, RpcError> {
     let set: Option<u32> = (app.store.global("agent_messages_in_row")).map_err(internal)?;
@@ -67,6 +69,70 @@ pub(crate) fn post(
     announce(app, head)?;
     app.inbox_changed.notify_waiters();
     message(app, id)
+}
+
+pub(crate) fn write(
+    app: &App,
+    from: NodeId,
+    to: NodeId,
+    text: &str,
+) -> Result<ChatMessage, RpcError> {
+    check_prompt(text)?;
+    if text.chars().count() > MOST_WORDS {
+        return Err(bad_request(format!(
+            "a message to another chat has at most {MOST_WORDS} characters: write the rest to a \
+             file and name its path"
+        )));
+    }
+    let _order = app.clear_changes();
+    let writer = window(app, from)?.id;
+    let head = window(app, to)?.id;
+    if writer == head {
+        return Err(bad_request("a chat cannot write to itself"));
+    }
+    let most = most_in_row(app)?;
+    if app.store.chat_inbox(writer).map_err(internal)?.in_row >= most {
+        return Err(bad_request(format!(
+            "{most} messages in a row without a word of the user: this chat writes no more until \
+             the user has said something here. End your turn and say what you wanted to send"
+        )));
+    }
+    let there = app.store.chat_inbox(head).map_err(internal)?;
+    if !there.receives {
+        return Err(bad_request(
+            "that chat takes no messages of other chats: the user has switched it off there",
+        ));
+    }
+    let from_chats = there.waiting.iter().filter(|m| m.by.writer == Writer::Chat);
+    if from_chats.count() >= MOST_FROM_CHATS {
+        return Err(bad_request(format!(
+            "{MOST_FROM_CHATS} messages of other chats wait there already: it takes no more until \
+             it has read some"
+        )));
+    }
+    let new = NewMessage {
+        head,
+        by: WrittenBy {
+            writer: Writer::Chat,
+            chat: Some(writer),
+            reply: Some(from),
+        },
+        text,
+        goes_along: false,
+        options: &TurnOptions::default(),
+        attach: &[],
+    };
+    let id = app.store.add_message(&new).map_err(internal)?;
+    announce(app, writer)?;
+    announce(app, head)?;
+    app.inbox_changed.notify_waiters();
+    message(app, id)
+}
+
+pub(crate) fn title(app: &App, node: NodeId) -> Result<String, RpcError> {
+    let head = window(app, node)?;
+    let title = head.content.title;
+    Ok(title.unwrap_or_else(|| format!("number {}", head.id)))
 }
 
 pub(crate) fn delete(app: &App, id: MessageId) -> Result<(), RpcError> {

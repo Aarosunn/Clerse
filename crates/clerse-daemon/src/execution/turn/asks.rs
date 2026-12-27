@@ -5,7 +5,7 @@ use crate::data::store::{cancel_pending, now_ms};
 use crate::drivers::event::{Ask, AskId};
 use crate::execution::reply;
 use crate::features::spawned::Spawned;
-use crate::features::{agent_tools, spawned};
+use crate::features::{agent_tools, send_message, spawned};
 use clerse_protocol::{PermissionOutcome, ToolPermission};
 use serde_json::Value;
 
@@ -37,7 +37,7 @@ impl Turn {
         if spawned.is_some_and(|agent| agent.other_cli) {
             a.without_rules();
         }
-        self.ask_of_start(&mut a);
+        self.ask_of_ours(&mut a);
         if let Some(tid) = &a.tool_id
             && !reply::ask_tool(&self.app, &mut self.node, tid)
             && !self.agents.ask_tool(&self.app, tid)
@@ -54,28 +54,39 @@ impl Turn {
         self.asks.ask(self.project_id, self.node.id, ask);
     }
 
-    fn ask_of_start(&self, a: &mut Ask) {
-        let ours = agent_tools::ours(&a.tool) == Some(agent_tools::SPAWN);
-        let shown = ours.then(|| a.input.clone());
-        let mut start = shown.clone();
-        let starts = |input: Option<&Value>| spawned::starts(&self.app, &self.setup, input?).ok();
+    fn ask_of_ours(&self, a: &mut Ask) {
+        let shown = agent_tools::acting(&a.tool).map(|tool| (tool, a.input.clone()));
+        let mut about = shown.clone();
+        let starts = |about: Option<&(&str, Value)>| match about {
+            Some((agent_tools::SPAWN, input)) => {
+                spawned::starts(&self.app, &self.setup, input).ok()
+            }
+            _ => None,
+        };
         if let Some(calls) = &self.calls {
             match &a.tool_id {
                 Some(call) => {
-                    // Codex can ask about a call without its input (approvals: dev/fixtures/codex).
-                    let said = calls.said(call).filter(|_| !ours);
-                    a.details
-                        .extend(said.iter().map(|s| format!("it is about this call: {s}")));
-                    start = start.or(said);
-                    calls.asked(call, shown.unwrap_or_default(), starts(start.as_ref()));
+                    if about.is_none() {
+                        // Codex can ask about a call without its input (approvals: dev/fixtures/codex).
+                        about = calls.said(call);
+                        let said = about.iter();
+                        (a.details)
+                            .extend(said.map(|(_, s)| format!("it is about this call: {s}")));
+                    }
+                    let shown = shown.map_or_default(|(_, input)| input);
+                    calls.asked(call, shown, starts(about.as_ref()));
                 }
                 None if a.agent.is_none() && a.tool == agent_tools::SERVER => calls.asked_of_one(),
                 None => {}
             }
         }
-        if let Some(input) = start {
-            a.without_rules();
-            (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
+        match about {
+            Some((agent_tools::SPAWN, input)) => {
+                a.without_rules();
+                (a.details).extend(spawned::start_says(&self.app, &self.setup, &input));
+            }
+            Some((_, input)) => a.details.push(send_message::goes_to(&self.app, &input)),
+            None => {}
         }
     }
 
