@@ -702,8 +702,8 @@ mod tests {
                 ..Default::default()
             })
         };
-        assert_eq!(words(Some(0.367)).as_deref(), Some("Shortens at 37%"));
-        assert_eq!(words(Some(0.967)).as_deref(), Some("Shortens at 97%"));
+        assert_eq!(words(Some(0.367)).as_deref(), Some("Autocompacts at 37%"));
+        assert_eq!(words(Some(0.967)).as_deref(), Some("Autocompacts at 97%"));
         assert_eq!(words(None), None);
     }
 
