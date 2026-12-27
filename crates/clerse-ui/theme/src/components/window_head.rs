@@ -111,6 +111,7 @@ fn look(card: bool, full: bool, clay: bool) -> HeadLook {
 pub(super) struct Head {
     pub id: Option<ElementId>,
     pub selected: bool,
+    pub agent: AgentLook,
     pub card: bool,
     pub full: bool,
     pub picked: bool,
@@ -178,6 +179,7 @@ impl Head {
         let (full_tab, card, look) = (self.full, self.card, self.look());
         let big = !full_tab && (self.selected || !card);
         let tab = folder_tab(look.tab, self.selected)
+            .agent(self.agent)
             .waiting(self.waiting)
             .viewer(card)
             .picked(self.picked)

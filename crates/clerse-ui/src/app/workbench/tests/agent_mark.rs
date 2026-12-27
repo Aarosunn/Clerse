@@ -4,7 +4,9 @@ use super::unsent::{app, chat};
 use super::*;
 use clerse_protocol::NodeStatus;
 use clerse_theme::components::PickAt;
-use clerse_theme::tokens::{BRICK, CREAM, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE};
+use clerse_theme::tokens::{
+    ANTIGRAVITY_BODY, BRICK, CODEX_BODY, CREAM, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE,
+};
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
     let mark = ["tail-mark", "idle-mark"].map(|m| cx.debug_bounds(m));
@@ -57,7 +59,7 @@ fn draw_orders(paths: &[String]) -> usize {
 #[gpui::test]
 fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
     let (claude, codex, agy) = (CREAM, MARK_CODEX_EYE, MARK_ANTIGRAVITY_EYE);
-    for (account, eye, paths, orders) in [(1, claude, 2, 2), (4, codex, 31, 1), (3, agy, 31, 1)] {
+    for (account, eye, paths, orders) in [(1, claude, 2, 2), (4, codex, 2, 2), (3, agy, 31, 1)] {
         let (_, cx) = app(cx, answered_by(account));
         let drawn = paths_of_mark(cx);
         let cost = (drawn.len(), draw_orders(&drawn));
@@ -66,13 +68,17 @@ fn the_mark_of_a_chat_has_the_colours_of_its_cli(cx: &mut TestAppContext) {
         assert_eq!(plain, paths, "a gradient moves with the part in sight");
         let eyes = [claude, codex, agy].map(|of| with(&drawn, of));
         assert_eq!(eyes, [claude, codex, agy].map(|of| usize::from(of == eye)));
-        assert_eq!(with(&drawn, BRICK), usize::from(eye == claude));
+        let bodies = [BRICK, CODEX_BODY].map(|of| with(&drawn, of));
+        assert_eq!(bodies, [claude, codex].map(|of| usize::from(of == eye)));
         let of = |hues: std::ops::Range<f32>| {
             let hues = drawn.iter().filter(|l| hues.contains(&hue_of(l)));
-            hues.count() > 5
+            hues.count()
         };
-        let blue_red_green = [of(0.55..0.75), of(0.0..0.1), of(0.2..0.45)];
-        assert_eq!(blue_red_green, [eye != claude, eye == agy, eye == agy]);
+        if eye == agy {
+            let (blue, green) = (of(0.5..0.6), of(0.35..0.5));
+            assert!(blue > 5 && green > 5, "{blue} blue, {green} green");
+            assert_eq!(blue + green, paths - 1, "all but the eye");
+        }
     }
 }
 
@@ -112,11 +118,15 @@ fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
     }
 }
 
-fn eyes(cx: &mut VisualTestContext) -> [usize; 2] {
+fn all_with(cx: &mut VisualTestContext, colours: [u32; 2]) -> [usize; 2] {
     draw(cx);
     let paths = cx.scene().into_iter().filter(|l| l.contains(" path "));
     let paths: Vec<_> = paths.collect();
-    [CREAM, MARK_CODEX_EYE].map(|eye| with(&paths, eye))
+    colours.map(|colour| with(&paths, colour))
+}
+
+fn eyes(cx: &mut VisualTestContext) -> [usize; 2] {
+    all_with(cx, [CREAM, MARK_CODEX_EYE])
 }
 
 #[gpui::test]
@@ -193,8 +203,17 @@ fn the_bar_of_the_picked_chat_has_the_colour_of_its_cli(cx: &mut TestAppContext)
         let (_, cx) = app(cx, answered_by(account));
         bar_of(cx, "win-tab-frame-1")
     });
-    assert_eq!(claude, format!("{:?}", color(BRICK)));
-    assert_ne!(codex, claude);
-    assert_ne!(agy, claude);
-    assert_ne!(agy, codex);
+    let own = [BRICK, CODEX_BODY, ANTIGRAVITY_BODY].map(|of| format!("{:?}", color(of)));
+    assert_eq!([claude, codex, agy], own);
+}
+
+#[gpui::test]
+fn the_bar_of_a_branch_with_nothing_sent_has_the_colour_of_the_picked_cli(cx: &mut TestAppContext) {
+    let (wb, cx) = app(cx, chat(NodeStatus::Done));
+    super::unsent::select(&wb, cx, 3);
+    later(cx, 2000);
+    let (marks, bar) = (2, 1);
+    assert_eq!(all_with(cx, [BRICK, CODEX_BODY]), [marks + bar, 0]);
+    pick_model(&wb, cx, 3, PickAt::Model(0));
+    assert_eq!(all_with(cx, [BRICK, CODEX_BODY]), [marks - 1, 1 + bar]);
 }

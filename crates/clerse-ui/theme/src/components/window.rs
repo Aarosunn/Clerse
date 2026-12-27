@@ -177,6 +177,7 @@ pub(super) fn ctl_box(look: HeadLook) -> Div {
 pub struct WindowFrame {
     id: Option<ElementId>,
     selected: bool,
+    agent: AgentLook,
     lead: TabLead,
     title: SharedString,
     meta: Option<SharedString>,
@@ -221,6 +222,7 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
     WindowFrame {
         id: None,
         selected,
+        agent: AgentLook::Claude,
         lead: TabLead::Dot(DotState::None),
         title: title.into(),
         meta: None,
@@ -263,6 +265,10 @@ pub fn window_frame(selected: bool, title: impl Into<SharedString>) -> WindowFra
 }
 
 impl WindowFrame {
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.agent = agent;
+        self
+    }
     pub fn waiting(mut self, on: bool) -> Self {
         self.waiting = on;
         self
@@ -641,6 +647,7 @@ impl RenderOnce for WindowFrame {
             let folder = Head {
                 id: self.id.clone(),
                 selected: self.selected,
+                agent: self.agent,
                 card,
                 full: full_tab,
                 picked: self.picked,

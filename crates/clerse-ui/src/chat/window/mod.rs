@@ -633,13 +633,13 @@ impl ThreadWindow {
         };
     }
 
-    fn picked_agent(&self) -> Option<clerse_theme::components::AgentLook> {
-        self.modes.map(|m| crate::derive::agent_look(m.driver))
+    pub(super) fn shown_agent(&self) -> clerse_theme::components::AgentLook {
+        let picked = self.modes.filter(|_| self.win.unsent);
+        picked.map_or_else(|| self.win.agent(), |m| crate::derive::agent_look(m.driver))
     }
 
     pub(super) fn tail_mark(&self) -> gpui::AnyElement {
-        let picked = self.picked_agent().filter(|_| self.win.unsent);
-        let mark = clerse_theme::mark::mark(u(TAIL_MARK)).of(picked.unwrap_or(self.win.agent()));
+        let mark = clerse_theme::mark::mark(u(TAIL_MARK)).of(self.shown_agent());
         if !self.work.moving() {
             return mark.into_any_element();
         }
@@ -649,8 +649,7 @@ impl ThreadWindow {
     }
 
     pub(super) fn idle_mark(&self) -> gpui::AnyElement {
-        let picked = self.picked_agent().unwrap_or(self.win.agent());
-        let mark = clerse_theme::mark::mark(u(46.)).of(picked);
+        let mark = clerse_theme::mark::mark(u(46.)).of(self.shown_agent());
         if clerse_theme::motion::disabled() {
             return mark.into_any_element();
         }

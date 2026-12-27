@@ -56,6 +56,14 @@ impl AgentLook {
         }
     }
 
+    pub fn colour(self) -> u32 {
+        match self {
+            AgentLook::Codex => CODEX_BODY,
+            AgentLook::Antigravity => ANTIGRAVITY_BODY,
+            AgentLook::Claude | AgentLook::Other => BRICK,
+        }
+    }
+
     fn bar_stops(self) -> &'static [(f32, u32)] {
         match self {
             AgentLook::Claude => &[(0., ACCENT_OUTLINE), (1., ACCENT_OUTLINE)],
