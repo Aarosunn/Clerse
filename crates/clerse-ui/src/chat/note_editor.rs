@@ -340,7 +340,7 @@ impl NoteEditor {
         cx.notify();
     }
     fn moved(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoteBuffer)) {
-        let settled = self.buf.settle();
+        let settled = self.settle();
         f(&mut self.buf);
         self.wanted_x = None;
         self.scroll_to_caret = true;

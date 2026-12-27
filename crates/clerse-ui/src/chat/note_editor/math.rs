@@ -433,7 +433,13 @@ impl NoteEditor {
     pub(super) fn settle(&mut self) -> bool {
         match &mut self.math {
             Some(field) => field.editor.is_composing() && field.apply(Editor::keep_marked),
-            None => self.buf.settle(),
+            None => {
+                let is_edit = self.buf.settle();
+                if is_edit {
+                    self.undone_math = None;
+                }
+                is_edit
+            }
         }
     }
 
