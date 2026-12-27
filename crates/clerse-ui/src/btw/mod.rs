@@ -181,7 +181,7 @@ pub(crate) fn answer_start(answer: &str, plain: bool, max: usize) -> String {
     let line = (blocks.iter())
         .map(|b| match b {
             b if figure::is_drawing(b) => String::new(),
-            Block::CodeBlock { text, .. } => text.clone(),
+            Block::CodeBlock { text, .. } | Block::Formula(text) => text.clone(),
             _ if plain => ui::block_text(b),
             _ => ui::block_text(b).replace('\n', " "),
         })

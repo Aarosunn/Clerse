@@ -37,6 +37,7 @@ mod plan;
 mod popover;
 mod radial;
 mod rail;
+mod reply_formula;
 mod scrollbar;
 mod section;
 mod section_grips;
