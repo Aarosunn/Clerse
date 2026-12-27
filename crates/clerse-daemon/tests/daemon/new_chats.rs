@@ -114,6 +114,32 @@ async fn what_an_agent_opens_counts_and_what_is_refused_leaves_no_chat() {
 }
 
 #[tokio::test]
+async fn what_an_agent_opens_needs_room_on_the_canvas_as_what_the_user_opens() {
+    let calls_of = ["one", "two"].map(|words| call_of("open_chat", words, &text(words)));
+    let lines = [&[init_line()][..], &calls_of].concat();
+    let env = chat(&lines, HOLD).await;
+    let mut c = env.client().await;
+    let (project, root) = c.setup(&env.proj()).await;
+    let idle = json!({"project_id": project});
+    let idle = c.call("branch.create", idle).await["id"].clone();
+    setting(&mut c, "max_canvas_chats", json!(2)).await;
+    calls(&mut c, root, "go", 2).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let opened = mcp.call("open_chat", text("one")).await.unwrap()["chat"].clone();
+    until("both work", || spawns(&env) == 2).await;
+    let why = mcp.call("open_chat", text("two")).await.unwrap_err();
+    assert!(why.contains("the canvas is full: 2 work"), "{why}");
+    let on = c.call("canvas.chats", json!({"project_id": project})).await;
+    let on: Vec<_> = (on["chats"].as_array().unwrap().iter())
+        .map(|chat| &chat["chat_id"])
+        .collect();
+    assert!(on.len() == 2 && on.contains(&&opened) && !on.contains(&&idle));
+    let nodes = c.call("node.list", json!({"project_id": project})).await;
+    let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
+    assert_eq!(nodes.iter().filter(|n| n.is_chat()).count(), 3);
+}
+
+#[tokio::test]
 async fn a_branch_knows_what_was_said_before_and_never_takes_bypass() {
     let env = chat(&[init_line(), result_line("the plan")], HOLD).await;
     let mut c = env.client().await;

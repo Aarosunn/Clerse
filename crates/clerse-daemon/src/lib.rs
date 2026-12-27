@@ -74,6 +74,7 @@ pub(crate) struct App {
     commands_changes: Mutex<()>,
     mode_changes: Mutex<()>,
     clear_changes: Mutex<()>,
+    pub(crate) looked_at: features::canvas_chats::LookedAt,
     pub(crate) canvases_stored: Mutex<std::collections::HashMap<ProjectId, u64>>,
     pub(crate) undo_order: tokio::sync::Mutex<()>,
     activity: Mutex<std::collections::HashMap<ProjectId, Option<i64>>>,
@@ -552,6 +553,11 @@ impl App {
         })
     }
 
+    pub(crate) fn working_nodes(&self) -> Vec<NodeId> {
+        let turns = self.turns();
+        (turns.iter().filter_map(|t| t.window_head.or(t.reply))).collect()
+    }
+
     pub(crate) fn busy_windows(&self, nodes: &std::collections::HashSet<NodeId>) -> Vec<NodeId> {
         let turns = self.turns();
         (turns.iter().filter_map(|t| t.window_head))
@@ -581,6 +587,7 @@ impl App {
             commands_changes: Mutex::new(()),
             mode_changes: Mutex::new(()),
             clear_changes: Mutex::new(()),
+            looked_at: Default::default(),
             canvases_stored: Default::default(),
             undo_order: Default::default(),
             activity: Mutex::new(Default::default()),

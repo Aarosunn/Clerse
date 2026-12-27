@@ -3,10 +3,11 @@ use crate::drivers::Setup;
 use crate::errors::internal;
 use crate::features::agent_tools::{BRANCH, OPEN};
 use crate::features::spawned::Made;
-use crate::features::{accounts, chat, inbox};
+use crate::features::{accounts, canvas_chats, chat, inbox};
 use clerse_protocol::{ItemState, Node, NodeId, PermissionMode, Project, ProjectId, TurnOptions};
 use serde_json::{Value, json};
 use std::path::Path;
+use std::sync::Arc;
 
 fn text() -> Value {
     json!({
@@ -59,18 +60,18 @@ pub(crate) fn branch_tool() -> Value {
     })
 }
 
-pub(crate) fn open(app: &App, made: &Made) -> Result<Value, String> {
+pub(crate) fn open(app: &Arc<App>, made: &Made) -> Result<Value, String> {
     let project = folder(app, &made.by, &made.input)?.id;
     begin(app, made, project, None)
 }
 
-pub(crate) fn branch(app: &App, made: &Made) -> Result<Value, String> {
+pub(crate) fn branch(app: &Arc<App>, made: &Made) -> Result<Value, String> {
     let (project, before) = before(app, made.reply)?;
     begin(app, made, project, Some(before))
 }
 
 fn begin(
-    app: &App,
+    app: &Arc<App>,
     made: &Made,
     project: ProjectId,
     parent: Option<NodeId>,
@@ -92,7 +93,12 @@ fn begin(
         chat::create_branch(app, project, parent, None, options, auto)
     };
     let text = made.input["text"].as_str().unwrap_or_default();
-    let message = inbox::write_to(app, made.reply, text, new).map_err(|e| e.message)?;
+    let write = || inbox::write_to(app, made.reply, text, new);
+    let message = match parent {
+        None => canvas_chats::with_room(app, project, write),
+        Some(_) => write(),
+    };
+    let message = message.map_err(|e| e.message)?;
     Ok(json!({"chat": message.node_id, "state": "waiting"}))
 }
 

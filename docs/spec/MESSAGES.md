@@ -119,7 +119,7 @@ A schedule is a message of the user with a time: once, repeating, or when an acc
 ## The canvas (ADR 0043)
 
 - A canvas holds at most 5 chats (`global/max_canvas_chats`); a chat, its branches and its cards count as one, helpers not at all.
-- A sixth sends away the idle one that was used longest ago. Looking at a chat is using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user is answered with the reason.
+- A sixth sends away the idle one that was used longest ago. Looking at a chat is using it. Pinned chats, the one the user is in, and those that work or wait for a permission never leave. If nobody can leave, a message waits, and a click of the user or an agent that opens a chat is answered with the reason.
 - A chat that left is in the chat list as before. A message to it brings it back; the view does not jump.
 - A canvas can hold chats of several folders. The chat keeps its folder: working directory, rules and the answer about the folder's settings go by the chat, never by the canvas.
 - After the upgrade nothing moves. The limit counts from the next chat that is added.
@@ -162,7 +162,7 @@ All `global`, `null` = default, checked by `settings.set`.
 | Part | State |
 |---|---|
 | The two doors, `spawn_agent` and `agent_result` with the switch `agents_may_start`, `send_message` with `agents_may_write`, `open_chat` and `branch_chat` with theirs | built |
-| Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), without the limit of 5; the app does not use it yet | built |
+| Which chats stand on a canvas (`canvas.chats`, `canvas.show`, `canvas.pin`), who leaves when another comes, and `max_canvas_chats`; the app does not use it yet | built |
 | The inbox: `message.*`, taking, pausing, 10 in a row, Auto for what another chat wrote. The user and other chats write into it; the app does not show it yet | built |
 | Everything else on this page | designed |
 
