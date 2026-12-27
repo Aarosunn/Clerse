@@ -120,6 +120,8 @@ pub struct Workbench {
     pub(crate) workspace: Option<clerse_protocol::ProjectId>,
     open_file_pickers: Vec<Rc<std::cell::Cell<BoxAt>>>,
     files_in_reading: Vec<Rc<text_box::Reading>>,
+    pub(crate) newest_drop: u64,
+    pub(crate) refused_drop: Option<crate::chat::RefusedDrop>,
     pub(crate) left: HashMap<clerse_protocol::ProjectId, Left>,
     pub(crate) kept: unsent::Kept,
     pub(crate) history: HashMap<WinId, crate::chat::SentHistory>,
@@ -345,6 +347,7 @@ impl Workbench {
         .detach();
         cx.observe_in(&input, window, |t, _, w, cx| {
             t.kept.changed = true;
+            t.typing_ends_refused_drop(cx);
             t.slash_update(w, cx);
             if (t.live_ref()).is_some_and(|l| l.model.coming.typing().is_some()) {
                 t.sync(cx);
@@ -422,6 +425,8 @@ impl Workbench {
             workspace: None,
             open_file_pickers: vec![],
             files_in_reading: vec![],
+            newest_drop: 0,
+            refused_drop: None,
             left: HashMap::new(),
             kept: Default::default(),
             history: HashMap::new(),
@@ -592,6 +597,7 @@ mod routing;
 mod side;
 mod sync;
 mod text_box;
+pub(crate) use text_box::Dropped;
 mod unsent;
 mod versions;
 

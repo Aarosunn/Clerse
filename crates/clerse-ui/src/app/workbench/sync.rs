@@ -7,6 +7,7 @@ use crate::derive::{Scope, derive_changed};
 use crate::state::IdMap;
 use crate::state::side_windows::SideKind;
 use clerse_protocol::SectionLayout;
+use clerse_theme::components::Tone;
 
 fn follow_target(l: &Live, win: WinId, rect: Rect, section: Option<Rect>) -> Target {
     Target {
@@ -505,16 +506,10 @@ impl Workbench {
             self.controls.apply(UiAction::Close);
         }
         self.input_win = box_at.filter(|_| coming.is_none());
-        let (status, status_win) = match &self.source {
-            Source::Live(l) => (
-                (!l.model.status.is_empty())
-                    .then(|| (l.model.status.clone(), l.model.status_is_error())),
-                l.model
-                    .status_scope()
-                    .map(|n| l.win_of_node.get(&n).copied()),
-            ),
-            Source::Fixture { .. } => (None, None),
-        };
+        let status = self.status_at(box_at);
+        let error = matches!(status, Some((_, Tone::Failed)));
+        let refused = self.draw_refused_drop(box_at.filter(|_| !error), cx);
+        let status = refused.or(status);
         let for_coming = self.typed_for_coming(cx);
         let shown = self.cursor_shown;
         self.sync_chips(cx);
@@ -579,11 +574,7 @@ impl Workbench {
                 .as_ref()
                 .filter(|r| r.win == id)
                 .map(|r| r.input.clone());
-            let status = if full && status_win.is_none_or(|w| w == Some(id)) {
-                status.clone()
-            } else {
-                None
-            };
+            let status = status.clone().filter(|_| full);
             if (full || self.controls.follows(line))
                 && let Source::Live(l) = &self.source
             {
@@ -835,6 +826,17 @@ impl Workbench {
 }
 
 impl Workbench {
+    fn status_at(&self, win: Option<WinId>) -> Option<(String, Tone)> {
+        let l = self.live_ref()?;
+        let scope = l.model.status_scope();
+        let here = scope.is_none_or(|n| l.win_of_node.get(&n).copied() == win);
+        let tone = match l.model.status_is_error() {
+            true => Tone::Failed,
+            false => Tone::Said,
+        };
+        (here && !l.model.status.is_empty()).then(|| (l.model.status.clone(), tone))
+    }
+
     pub(crate) fn crumb_title(
         &self,
         window: &mut Window,

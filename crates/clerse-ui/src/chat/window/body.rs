@@ -116,9 +116,9 @@ impl ThreadWindow {
             model: model.clone().into(),
             effort: effort.to_string().into(),
             quiet: !self.selected || self.muted || !typable,
-            status: (self.status.clone()).map(|(words, error)| ui::ComposerStatus {
+            status: (self.status.clone()).map(|(words, tone)| ui::ComposerStatus {
                 words: words.into(),
-                error,
+                tone,
             }),
         };
         let on = self.on_event.clone();
