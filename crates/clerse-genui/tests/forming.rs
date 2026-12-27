@@ -18,7 +18,7 @@ impl Measure for Rough {
 fn samples() -> Vec<(String, Vec<(f32, String)>)> {
     let mut out = Vec::new();
     let dir = std::env::var("GENUI_SAMPLES")
-        .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/samples").into());
+        .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dev/genui/samples").into());
     for e in std::fs::read_dir(dir).unwrap() {
         let p = e.unwrap().path();
         let v: serde_json::Value =
