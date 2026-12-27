@@ -12,6 +12,8 @@ use clerse_protocol::{
 
 pub(crate) const MOST_IN_ROW: u64 = 100;
 const IN_ROW: u32 = 10;
+pub(crate) const MOST_WORDS: usize = 20_000;
+const MOST_FROM_CHATS: usize = 20;
 
 pub(crate) fn most_in_row(app: &App) -> Result<u32, RpcError> {
     let set: Option<u32> = (app.store.global("agent_messages_in_row")).map_err(internal)?;
@@ -76,6 +78,12 @@ pub(crate) fn write(
     text: &str,
 ) -> Result<ChatMessage, RpcError> {
     check_prompt(text)?;
+    if text.chars().count() > MOST_WORDS {
+        return Err(bad_request(format!(
+            "a message to another chat has at most {MOST_WORDS} characters: write the rest to a \
+             file and name its path"
+        )));
+    }
     let _order = app.clear_changes();
     let writer = window(app, from)?.id;
     let head = window(app, to)?.id;
@@ -89,10 +97,18 @@ pub(crate) fn write(
              the user has said something here. End your turn and say what you wanted to send"
         )));
     }
-    if !app.store.chat_inbox(head).map_err(internal)?.receives {
+    let there = app.store.chat_inbox(head).map_err(internal)?;
+    if !there.receives {
         return Err(bad_request(
             "that chat takes no messages of other chats: the user has switched it off there",
         ));
+    }
+    let from_chats = there.waiting.iter().filter(|m| m.by.writer == Writer::Chat);
+    if from_chats.count() >= MOST_FROM_CHATS {
+        return Err(bad_request(format!(
+            "{MOST_FROM_CHATS} messages of other chats wait there already: it takes no more until \
+             it has read some"
+        )));
     }
     let new = NewMessage {
         head,

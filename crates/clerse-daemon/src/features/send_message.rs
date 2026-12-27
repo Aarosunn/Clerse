@@ -22,7 +22,12 @@ pub(crate) fn tool() -> Value {
                     "type": "integer",
                     "description": "The number of the chat, as in a message you got from it.",
                 },
-                "text": {"type": "string", "minLength": 1, "description": "What to say."},
+                "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": inbox::MOST_WORDS,
+                    "description": "What to say.",
+                },
             },
             "required": ["to", "text"],
             "additionalProperties": false,

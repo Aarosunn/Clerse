@@ -50,7 +50,7 @@ pub(crate) async fn reply_to(c: &mut Client, message: i64) -> i64 {
     node.id
 }
 
-fn from_another_chat(env: &Env, to: i64, text: &str) {
+pub(crate) fn from_another_chat(env: &Env, to: i64, text: &str) {
     not_from_the_user(env, to, "chat", text);
 }
 

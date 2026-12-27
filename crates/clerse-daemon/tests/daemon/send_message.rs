@@ -1,5 +1,5 @@
 use crate::harness::*;
-use crate::messages::{heard, inbox, sent_as};
+use crate::messages::{from_another_chat, heard, inbox, sent_as};
 use crate::spawned::{HOLD, Mcp, calls, chat};
 use clerse_protocol::{ChatInbox, PermissionMode, Writer};
 use serde_json::{Value, json};
@@ -116,4 +116,32 @@ async fn the_card_names_the_chat_and_a_no_sends_nothing() {
     assert!(sent.is_err(), "{sent:?}");
     assert!(inbox(&mut c, TO).await.waiting.is_empty());
     assert_eq!(inbox(&mut c, from).await.in_row, 0);
+}
+
+#[tokio::test]
+async fn no_text_and_no_pile_of_them_grows_without_an_end() {
+    let long = "x".repeat(20_001);
+    let tries = [words(TO, &long[1..]), words(TO, &long), words(TO, "more")];
+    let ids = ["fits", "too long", "too many"];
+    let mut lines = vec![init_line()];
+    lines.extend(
+        ids.iter()
+            .zip(&tries)
+            .map(|(id, input)| call_line(id, input)),
+    );
+    let (env, mut c, from) = two_chats(&lines).await;
+    let put_away = json!({"node_id": TO, "state": "archived", "by": "owner"});
+    c.call("chat.update", put_away).await;
+    for _ in 0..19 {
+        from_another_chat(&env, TO, "waits");
+    }
+    calls(&mut c, from, "write", tries.len()).await;
+    let mut mcp = Mcp::start(&env.argv(0)).await;
+    let [fits, too_long, too_many] = tries;
+    let why = mcp.call("send_message", too_long).await.unwrap_err();
+    assert!(why.contains("20000 characters"), "{why}");
+    mcp.call("send_message", fits).await.unwrap();
+    let why = mcp.call("send_message", too_many).await.unwrap_err();
+    assert!(why.contains("20 messages of other chats"), "{why}");
+    assert_eq!(inbox(&mut c, TO).await.waiting.len(), 20);
 }
