@@ -319,6 +319,22 @@ fn the_frame_stays_when_the_text_changes_also_without_motion() {
 }
 
 #[gpui::test]
+fn a_card_keeps_its_frame_when_an_answer_changes_the_figure(cx: &mut TestAppContext) {
+    let (shown, cx) = open(card(SEARCH, false), cx);
+    let on = button(&shown, "on", cx);
+    cx.simulate_click(on, Default::default());
+    frames_to_rest(cx);
+    let first = turns(&shown, cx);
+    let new = SEARCH.replace("\"72\"]", "\"91\"]");
+    say(&shown, card(&new, false), cx);
+    frames_to_rest(cx);
+    let then = turns(&shown, cx);
+    assert_eq!(then.0, [0, 2]);
+    assert_ne!(then.1, first.1);
+    assert_eq!(button(&shown, "on", cx), on);
+}
+
+#[gpui::test]
 fn two_equal_walkthroughs_in_a_reply_are_turned_by_themselves(cx: &mut TestAppContext) {
     let (shown, cx) = open(chat(&format!("{SEARCH}\n\n{SEARCH}"), false), cx);
     let on = button(&shown, "on", cx);
