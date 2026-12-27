@@ -349,6 +349,8 @@ fn canvas(l: &mut Live, name: &str, chats: u32, at: i64, c: CollectionId, state:
         collection_id: c,
         state,
         restored_at: None,
+        home: None,
+        rules_go: clerse_protocol::RulesGo::Repo,
     });
     let nodes = (0..chats as i64)
         .map(|k| {

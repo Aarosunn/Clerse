@@ -329,6 +329,7 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ProjectFiles { .. }
         | Call::SessionList { .. } => true,
         Call::ProjectAdd { .. }
+        | Call::ProjectCreate { .. }
         | Call::ProjectUpdate { .. }
         | Call::ProjectUpdateMany { .. }
         | Call::CollectionAdd { .. }
@@ -1077,11 +1078,13 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             project_id,
             collection_id,
             state,
+            rules_go,
         } => to_value(projects::update_project(
             app,
             project_id,
             collection_id,
             state,
+            rules_go,
         )?),
         Call::ProjectUpdateMany { updates } => to_value(projects::update_projects(app, &updates)?),
         Call::CollectionList {} => to_value(collections::list(app)?),
@@ -1151,6 +1154,14 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
             let (path, name) = projects::folder_at(&app.looking, &path)?;
             to_value(projects::add_project(app, &path, &name, collection_id)?)
         }
+        Call::ProjectCreate {
+            name,
+            collection_id,
+        } => to_value(projects::create_project(
+            app,
+            name.as_deref(),
+            collection_id,
+        )?),
         Call::PlanGet { node_id } => {
             store
                 .get_node(node_id)

@@ -15,6 +15,7 @@ pub(crate) fn config(dir: &Path) -> Config {
         agent_tools: None,
         socket: dir.join("run/clerse.sock"),
         db_path: dir.join("data/clerse.db"),
+        clerse_home: dir.join("clerse-home"),
         claude_bin: dir.join("no-claude"),
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),

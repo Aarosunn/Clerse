@@ -12,6 +12,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0007_canvas_chats.sql"),
     include_str!("../../../migrations/0008_messages.sql"),
     include_str!("../../../migrations/0009_folder_answers.sql"),
+    include_str!("../../../migrations/0010_project_home.sql"),
 ];
 
 const APPLICATION_ID: i64 = 0x436C_7273;
@@ -394,11 +395,14 @@ mod tests {
         let before = (rows(&conn), indexes(&conn));
         assert_eq!(before.0.len(), 6);
         assert!(before.1.len() > 3, "{:?}", before.1);
+        migrate(&conn, &MIGRATIONS[..6]).unwrap();
+        assert!((rows(&conn), indexes(&conn)) == before);
         drop(conn);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.put_aside(), None);
-        let after = |db: &Connection| (rows(db), indexes(db));
-        assert!(after(&store.db()) == before);
+        assert!(rows(&store.db()) == before.0);
+        let after = indexes(&store.db());
+        assert!(before.1.iter().all(|index| after.contains(index)));
         let old = store.get_aside(3).unwrap().unwrap();
         assert_eq!((old.question.as_str(), old.view_id), ("why?", None));
         assert_eq!(old.content.text, "so");

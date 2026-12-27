@@ -1483,7 +1483,7 @@ mod tests {
             let store = crate::data::store::Store::open_old(&db, 8).unwrap();
             let prints = files::look(&Known::default(), dir.path(), Driver::Claude).prints;
             for (path, choice) in [(&*link, Some(of_link)), (dir.path(), of_target)] {
-                let project = store.add_project(path.to_str().unwrap(), "p").unwrap().id;
+                let project = store.add_project_to_old(path.to_str().unwrap()).unwrap();
                 let old = choice.map(|c| json!({"claude": c, "seen": prints, "at": 5}));
                 if let Some(old) = old {
                     let scope = format!("project:{project}");
@@ -1544,8 +1544,8 @@ mod tests {
             let dir = folder(&[(FILES[0], HOOK), ("now", "1")]);
             let db = dir.path().join("x.db");
             let store = crate::data::store::Store::open_old(&db, 8).unwrap();
-            let project = store.add_project(dir.path().to_str().unwrap(), "p");
-            let scope = format!("project:{}", project.unwrap().id);
+            let project = store.add_project_to_old(dir.path().to_str().unwrap());
+            let scope = format!("project:{}", project.unwrap());
             let prints = files::look(&Known::default(), dir.path(), Driver::Claude).prints;
             let old = match seen {
                 true => json!({"claude": old, "seen": prints, "at": 5}),

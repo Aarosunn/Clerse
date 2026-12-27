@@ -52,6 +52,7 @@ pub type FindBin = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 pub struct Config {
     pub socket: PathBuf,
     pub db_path: PathBuf,
+    pub clerse_home: PathBuf,
     pub claude_bin: PathBuf,
     pub codex_bin: Option<PathBuf>,
     pub find_agy: FindBin,
@@ -109,6 +110,7 @@ pub(crate) struct App {
     pub(crate) agy: drivers::acp::shared::Connections,
     pub transcripts_dir: PathBuf,
     pub data_dir: PathBuf,
+    pub(crate) clerse_home: PathBuf,
     pub(crate) started_at: i64,
     pub(crate) program: Option<program::Program>,
     tasks: Mutex<JoinSet<()>>,
@@ -626,6 +628,7 @@ impl App {
             agy: Default::default(),
             transcripts_dir: PathBuf::new(),
             data_dir: PathBuf::new(),
+            clerse_home: PathBuf::new(),
             tasks: Mutex::new(JoinSet::new()),
         }
     }
@@ -709,6 +712,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         find_agy: config.find_agy,
         transcripts_dir: config.transcripts_dir,
         data_dir,
+        clerse_home: config.clerse_home,
         ..App::idle(store)
     });
     features::folder::resolve_old_answers(&app).map_err(|e| io::Error::other(e.message))?;

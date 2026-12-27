@@ -347,6 +347,7 @@ impl Model {
                 | Call::ChatCanvas { .. }
                 | Call::ReplyUpdate { .. }
                 | Call::ProjectAdd { .. }
+                | Call::ProjectCreate { .. }
                 | Call::NodeList { .. }
                 | Call::NodeDelete { .. }
                 | Call::NodeRestore { .. }

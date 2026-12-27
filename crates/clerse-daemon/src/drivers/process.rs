@@ -762,6 +762,7 @@ mod tests {
             "CLAUDE_CODE_USE_BEDROCK",
             "CLAUDE_SECURESTORAGE_CONFIG_DIR",
             "CLERSE_DATA_DIR",
+            "CLERSE_HOME",
             "CLERSE_SOCKET",
             "CLERSE_TRANSCRIPTS_DIR",
         ];

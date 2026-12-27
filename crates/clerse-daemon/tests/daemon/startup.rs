@@ -16,6 +16,7 @@ pub(crate) fn config(dir: &Path, socket: &str, db: &str) -> Config {
     Config {
         socket: dir.join(socket),
         db_path: dir.join(db),
+        clerse_home: dir.join("clerse-home"),
         claude_bin: "x".into(),
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
@@ -250,6 +251,7 @@ async fn a_full_disk_ends_the_reply_and_not_the_daemon() {
     let mut daemon = tokio::process::Command::new(env!("CARGO_BIN_EXE_clerse-daemon"))
         .env("CLERSE_SOCKET", d.join("run/clerse.sock"))
         .env("CLERSE_DATA_DIR", d.join("data"))
+        .env_remove("CLERSE_HOME")
         .env("CLERSE_TRANSCRIPTS_DIR", d.join("transcripts"))
         .env("CLERSE_TASKS_DIR", d.join("tasks"))
         .env("CLERSE_CLAUDE_BIN", d.join("claude.sh"))
@@ -335,6 +337,7 @@ async fn a_start_that_fails_tells_the_app_which_file() {
     let ended = tokio::process::Command::new(env!("CARGO_BIN_EXE_clerse-daemon"))
         .env("CLERSE_SOCKET", d.join("run/clerse.sock"))
         .env("CLERSE_DATA_DIR", d.join("data"))
+        .env_remove("CLERSE_HOME")
         .env("CLERSE_TRANSCRIPTS_DIR", d.join("transcripts"))
         .env("CLERSE_TASKS_DIR", d.join("tasks"))
         .env("CLERSE_CLAUDE_BIN", "none")

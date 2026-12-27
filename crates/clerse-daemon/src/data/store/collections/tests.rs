@@ -93,9 +93,11 @@ fn delete_moves_every_workspace_to_the_inbox_and_restore_moves_them_back() {
         .map(|i| s.add_project(&format!("/p{i}"), "p").unwrap().id)
         .collect();
     for (pid, c) in [(p[0], work), (p[1], work), (p[2], school)] {
-        s.update_project(pid, Some(c), None).unwrap().unwrap();
+        s.update_project(pid, Some(c), None, None, None)
+            .unwrap()
+            .unwrap();
     }
-    s.update_project(p[1], None, Some(ItemState::Archived))
+    s.update_project(p[1], None, Some(ItemState::Archived), None, None)
         .unwrap()
         .unwrap();
 
@@ -122,7 +124,8 @@ fn delete_moves_every_workspace_to_the_inbox_and_restore_moves_them_back() {
         Err(Refusal::InboxLocked)
     );
     assert_eq!(
-        s.update_project(p[3], Some(work), None).unwrap(),
+        s.update_project(p[3], Some(work), None, None, None)
+            .unwrap(),
         Err(Refusal::NoCollection(work))
     );
     assert_eq!(
@@ -184,17 +187,23 @@ fn update_project_moves_a_workspace_and_says_whether_it_changed() {
     let work = add(&s, "Work");
     let p = s.add_project("/p", "p").unwrap();
     assert_eq!(p.collection_id, INBOX);
-    let (q, changed) = s.update_project(p.id, Some(work), None).unwrap().unwrap();
+    let (q, changed) = s
+        .update_project(p.id, Some(work), None, None, None)
+        .unwrap()
+        .unwrap();
     assert_eq!((q.collection_id, changed), (work, true));
     assert_eq!(s.get_project(p.id).unwrap().unwrap().collection_id, work);
-    let (_, changed) = s.update_project(p.id, Some(work), None).unwrap().unwrap();
+    let (_, changed) = s
+        .update_project(p.id, Some(work), None, None, None)
+        .unwrap()
+        .unwrap();
     assert!(!changed, "same collection");
     assert_eq!(
-        s.update_project(p.id, Some(99), None).unwrap(),
+        s.update_project(p.id, Some(99), None, None, None).unwrap(),
         Err(Refusal::NoCollection(99))
     );
     assert_eq!(
-        s.update_project(42, None, None).unwrap(),
+        s.update_project(42, None, None, None, None).unwrap(),
         Err(Refusal::NoProject(42))
     );
 }
@@ -203,14 +212,20 @@ fn update_project_moves_a_workspace_and_says_whether_it_changed() {
 fn add_project_in_files_only_a_new_workspace() {
     let (_d, s) = store();
     let work = add(&s, "Work");
-    let p = s.add_project_in("/p", "p", work).unwrap().unwrap();
+    let p = s
+        .add_project_in("/p", "p", work, "/home/p")
+        .unwrap()
+        .unwrap();
     assert_eq!(p.collection_id, work);
     assert_eq!(s.get_project(p.id).unwrap().unwrap(), p);
     let old = s.add_project("/old", "old").unwrap();
-    s.update_project(old.id, None, Some(ItemState::Archived))
+    s.update_project(old.id, None, Some(ItemState::Archived), None, None)
         .unwrap()
         .unwrap();
-    let again = s.add_project_in("/old", "old", work).unwrap().unwrap();
+    let again = s
+        .add_project_in("/old", "old", work, "/home/old")
+        .unwrap()
+        .unwrap();
     assert_eq!(
         (again.id, again.collection_id, again.state),
         (old.id, INBOX, ItemState::Archived)
@@ -219,12 +234,12 @@ fn add_project_in_files_only_a_new_workspace() {
     s.delete_collection(gone).unwrap().unwrap();
     for c in [gone, 99] {
         assert_eq!(
-            s.add_project_in("/q", "q", c).unwrap(),
+            s.add_project_in("/q", "q", c, "/home/q").unwrap(),
             Err(Refusal::NoCollection(c))
         );
     }
     assert_eq!(s.list_projects().unwrap().len(), 2);
-    assert_eq!(s.add_project_in("/p", "p", 99).unwrap(), Ok(p));
+    assert_eq!(s.add_project_in("/p", "p", 99, "/home/p").unwrap(), Ok(p));
 }
 
 #[test]
@@ -232,12 +247,12 @@ fn restoring_an_archived_workspace_keeps_its_collection() {
     let (_d, s) = store();
     let work = add(&s, "Work");
     let p = s.add_project("/p", "p").unwrap().id;
-    s.update_project(p, Some(work), Some(ItemState::Archived))
+    s.update_project(p, Some(work), Some(ItemState::Archived), None, None)
         .unwrap()
         .unwrap();
     let restore = |s: &Store| {
         let (q, changed) = s
-            .update_project(p, None, Some(ItemState::Active))
+            .update_project(p, None, Some(ItemState::Active), None, None)
             .unwrap()
             .unwrap();
         (q.collection_id, q.state, changed)
@@ -313,7 +328,9 @@ fn restore_moves_back_only_the_workspaces_still_in_the_inbox() {
         .map(|i| s.add_project(&format!("/p{i}"), "p").unwrap().id)
         .collect();
     for &pid in &p {
-        s.update_project(pid, Some(work), None).unwrap().unwrap();
+        s.update_project(pid, Some(work), None, None, None)
+            .unwrap()
+            .unwrap();
     }
     let moved: Vec<ProjectId> = s
         .delete_collection(work)
@@ -323,7 +340,9 @@ fn restore_moves_back_only_the_workspaces_still_in_the_inbox() {
         .map(|m| m.id)
         .collect();
     assert_eq!(moved, p);
-    s.update_project(p[1], Some(school), None).unwrap().unwrap();
+    s.update_project(p[1], Some(school), None, None, None)
+        .unwrap()
+        .unwrap();
     let (_, back) = s.restore_collection(work, &moved).unwrap().unwrap();
     let back: Vec<ProjectId> = back.unwrap().iter().map(|m| m.id).collect();
     assert_eq!(back, [p[0], p[2]]);
@@ -493,7 +512,10 @@ fn any_sequence_of_changes_matches_a_model_of_the_rules() {
             }
             _ => {
                 let p = projects[next(projects.len() as u64) as usize];
-                let (q, changed) = s.update_project(p, Some(pick), None).unwrap().unwrap();
+                let (q, changed) = s
+                    .update_project(p, Some(pick), None, None, None)
+                    .unwrap()
+                    .unwrap();
                 assert_eq!((q.collection_id, changed), (pick, filed[&p] != pick));
                 filed.insert(p, pick);
                 changed

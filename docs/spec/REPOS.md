@@ -107,4 +107,5 @@ Tried on 2026-12-27 with Claude Code 2.1.358, Codex 0.180.0-alpha.5.1 and Antigr
 | Part | State |
 |---|---|
 | The answers about a folder's own settings go by its path: `folder_answers`, `path` in `folder.get`, `folder.answer` and their records | built |
+| `~/.clerse`: `clerse_home`, `projects.home`, `projects.rules_go`, `project.create`. No agent is told of it yet | built |
 | Everything else on this page | designed |

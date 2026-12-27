@@ -16,6 +16,7 @@ pub(crate) async fn run_daemon(run: &RealRun) -> (Handle, Client) {
     let daemon = start(Config {
         socket: socket.clone(),
         db_path: run.dir().join("data/clerse.db"),
+        clerse_home: run.dir().join("clerse-home"),
         claude_bin: run.claude_bin().to_owned(),
         codex_bin: None,
         find_agy: std::sync::Arc::new(|| None),
