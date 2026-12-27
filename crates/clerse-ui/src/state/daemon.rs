@@ -417,10 +417,10 @@ impl Model {
             }
             Call::ChatSetMode { node_id, .. } => self.mode_not_set(*node_id),
             Call::ChatClear { node_id } => self.returned.push((*node_id, CLEAR.into())),
-            Call::FolderGet { project_id, driver } => self.drop_folder_ask(*project_id, *driver),
-            Call::FolderAnswer {
-                project_id, driver, ..
-            } => self.folder_answer_failed(*project_id, *driver),
+            Call::FolderGet { path, driver, .. } => self.drop_folder_ask(path.as_deref(), *driver),
+            Call::FolderAnswer { path, driver, .. } => {
+                self.folder_answer_failed(path.as_deref(), *driver);
+            }
             Call::PermissionRespond {
                 request_id,
                 message,
@@ -843,7 +843,7 @@ impl Model {
             }
             Err(e)
                 if e.code == ErrorCode::FolderQuestion
-                    && let Some(calls) = self.keep_for_folder(call, e.driver) =>
+                    && let Some(calls) = self.keep_for_folder(call, &e) =>
             {
                 self.new_refused(call);
                 return calls;
@@ -1439,25 +1439,31 @@ impl Model {
                 }
                 vec![]
             }
-            Call::FolderGet { project_id, driver } => match parse(value) {
-                Some(record) => self.folder_read(&record),
+            Call::FolderGet {
+                project_id,
+                path,
+                driver,
+            } => match parse(value) {
+                Some(record) => self.folder_read(*project_id, path.as_deref(), &record),
                 None => {
                     self.unread(call);
-                    self.drop_folder_ask(*project_id, *driver);
+                    self.drop_folder_ask(path.as_deref(), *driver);
                     vec![]
                 }
             },
             Call::FolderAnswer {
                 project_id,
+                path,
                 driver,
                 answer,
                 ..
             } => match parse(value) {
                 Some(record @ clerse_protocol::FolderSettings { answer: None, .. }) => {
-                    self.folder_read(&record)
+                    self.folder_read(*project_id, path.as_deref(), &record)
                 }
                 _ => self.folder_answered(FolderAnswered {
                     project_id: *project_id,
+                    path: path.clone(),
                     driver: *driver,
                     answer: *answer,
                 }),

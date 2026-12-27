@@ -8,7 +8,8 @@ use crate::drivers::{Origin, Purpose, Setup};
 use crate::errors::{bad_request, internal};
 use crate::execution::history::Replay;
 use crate::features::agents::refuse_agents_chat;
-use crate::features::{accounts, btw, folder};
+use crate::features::folder::{self, Folder};
+use crate::features::{accounts, btw};
 use clerse_math::doc::{FORMULA, as_typed, without_formulas};
 use clerse_protocol::{
     Author, ChatDescribed, EndReason, ErrorCode, Event, Node, NodeId, NodeStatus, Role, RpcError,
@@ -87,7 +88,8 @@ pub(crate) async fn describe(app: &Arc<App>, node_id: NodeId) -> Result<ChatDesc
     };
     let cli = accounts::cli(app, fork.account)?;
     btw::check_driver(cli.driver)?;
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let own_settings =
+        folder::for_side_run(app, &Folder::of(app, project.path.as_ref()), cli.driver)?;
     let setup = Setup {
         cli,
         cwd: project.path.into(),

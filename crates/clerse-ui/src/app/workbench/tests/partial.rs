@@ -422,6 +422,7 @@ fn event(l: &Live, kind: usize, (c, i, k): (i64, i64, i64), now: i64, new: i64) 
         },
         17 => Event::FolderAnswered(FolderAnswered {
             project_id: 1,
+            path: None,
             driver: clerse_protocol::Driver::Claude,
             answer: FolderChoice::No,
         }),

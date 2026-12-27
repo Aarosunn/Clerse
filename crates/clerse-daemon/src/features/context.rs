@@ -7,8 +7,9 @@ use crate::drivers::event::ContextNow;
 use crate::drivers::{self, Origin, Purpose, Question, Setup};
 use crate::errors::{internal, not_found};
 use crate::execution::reply;
+use crate::features::folder::{self, Folder};
 use crate::features::usage::{IDLE_LIMIT, START_LIMIT};
-use crate::features::{accounts, btw, figures, folder};
+use crate::features::{accounts, btw, figures};
 use clerse_protocol::{
     ContextCategory, ContextItem, ContextKind, ContextUsage, Driver, Event, Node, NodeId,
     NodeStatus, Role, RpcError,
@@ -262,7 +263,8 @@ fn resumed(app: &Arc<App>, node: &Node) -> Result<Option<(Setup, Origin)>, RpcEr
     let project = (app.store.get_project(node.project_id).map_err(internal)?)
         .ok_or_else(|| internal("the chat's project is missing"))?;
     let cli = accounts::cli(app, fork.account)?;
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let own_settings =
+        folder::for_side_run(app, &Folder::of(app, project.path.as_ref()), cli.driver)?;
     let setup = Setup {
         cli,
         cwd: project.path.into(),

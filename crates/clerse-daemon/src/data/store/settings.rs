@@ -1,8 +1,9 @@
-use super::{DbResult, Store};
-use clerse_protocol::{NodeId, PermissionMode};
+use super::{DbResult, Store, enum_from_row, enum_str};
+use clerse_protocol::{Driver, NodeId, PermissionMode};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::collections::HashMap;
 
 impl Store {
     pub(crate) fn get_setting(&self, scope: &str, key: &str) -> DbResult<Option<Value>> {
@@ -47,6 +48,42 @@ impl Store {
 
     pub(crate) fn set_setting(&self, scope: &str, key: &str, value: &Value) -> DbResult<()> {
         set_setting_on(&self.db(), scope, key, value)
+    }
+
+    pub(crate) fn folder_answer(&self, path: &str, driver: Driver) -> DbResult<Option<Value>> {
+        let raw: Option<String> = self
+            .db()
+            .prepare_cached(
+                "SELECT answer_json FROM folder_answers WHERE path = ?1 AND driver = ?2",
+            )?
+            .query_row([path, &enum_str(&driver)], |r| r.get(0))
+            .optional()?;
+        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    pub(crate) fn folder_answers(&self) -> DbResult<HashMap<(String, Driver), Value>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT path, driver, answer_json FROM folder_answers")?;
+        let rows = q.query_map([], |r| {
+            Ok(((r.get(0)?, enum_from_row(r, 1)?), r.get::<_, String>(2)?))
+        })?;
+        let rows: Vec<((String, Driver), String)> = rows.collect::<DbResult<_>>()?;
+        let read = |(of, raw): (_, String)| Some((of, serde_json::from_str(&raw).ok()?));
+        Ok(rows.into_iter().filter_map(read).collect())
+    }
+
+    pub(crate) fn set_folder_answer(
+        &self,
+        path: &str,
+        driver: Driver,
+        answer: &Value,
+    ) -> DbResult<()> {
+        self.db().execute(
+            "INSERT INTO folder_answers (path, driver, answer_json) VALUES (?1, ?2, ?3)
+             ON CONFLICT (path, driver) DO UPDATE SET answer_json = excluded.answer_json",
+            params![path, enum_str(&driver), answer.to_string()],
+        )?;
+        Ok(())
     }
 }
 

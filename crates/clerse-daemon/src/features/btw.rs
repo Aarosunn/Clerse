@@ -12,7 +12,8 @@ use crate::execution::start::{check_model, check_prompt, task_list_id};
 use crate::execution::turn::per_turn_cost;
 use crate::features::agents::refuse_agents_chat;
 use crate::features::attachments::{input_of, new_attachment, text_block};
-use crate::features::{accounts, agent_tools, figures, folder, mode, usage};
+use crate::features::folder::{self, Folder};
+use crate::features::{accounts, agent_tools, figures, mode, usage};
 use crate::in_time::InOrder;
 use clerse_protocol::{
     AccountId, Aside, AsideId, AttachmentInput, AttachmentKind, Driver, EndReason, ErrorCode,
@@ -100,7 +101,8 @@ pub(crate) fn ask(
     let fork = resolve_fork(app, epoch_chain)?;
     let cli = accounts::cli(app, fork.account)?;
     check_driver(cli.driver)?;
-    let own_settings = folder::for_side_run(app, &project, cli.driver)?;
+    let own_settings =
+        folder::for_side_run(app, &Folder::of(app, project.path.as_ref()), cli.driver)?;
     let figure = view_id
         .map(|v| of_the_figure(app, project.id, v))
         .transpose()?;

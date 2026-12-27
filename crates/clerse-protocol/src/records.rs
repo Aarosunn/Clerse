@@ -601,19 +601,23 @@ pub enum FolderChoice {
     No,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderAnswered {
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     #[serde(alias = "claude")]
     pub answer: FolderChoice,
 }
 
-/// What a workspace's folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
+/// What a folder brings along for a CLI, as it is now. Which files: ADR 0032, 0035.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderSettings {
     pub project_id: ProjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Driver::is_claude")]
     pub driver: Driver,
     /// The answer that counts for the files as they are now. `None`: there is something to ask.

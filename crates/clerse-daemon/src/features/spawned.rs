@@ -12,7 +12,8 @@ use crate::features::agents::{
     MAX_RECENT_TOOLS, format_tool_label, in_short, last_said, last_said_since,
 };
 use crate::features::context::setting_scope;
-use crate::features::{accounts, folder, mode, plan};
+use crate::features::folder::{self, Folder};
+use crate::features::{accounts, mode, plan};
 use clerse_protocol::{
     AccountId, Agent, AgentId, AgentStatus, EndReason, Event, Node, NodeContent, NodeId,
     NodeStatus, PlanTask, Role, ToolCall, ToolKind,
@@ -309,7 +310,11 @@ pub(crate) fn start_says(app: &App, by: &Setup, input: &Value) -> Vec<String> {
         };
         says.push(format!("no model is named, so the agent gets {gets}"));
     }
-    says.extend(folder::start_says(app, &by.cwd, account.driver));
+    says.extend(folder::start_says(
+        app,
+        &Folder::of(app, &by.cwd),
+        account.driver,
+    ));
     says
 }
 
@@ -960,8 +965,9 @@ pub(crate) mod tests {
         let store = crate::data::store::Store::open(&dir.path().join("c.db")).unwrap();
         let path = dir.path().join("p");
         std::fs::create_dir(&path).unwrap();
-        let project = store.add_project(path.to_str().unwrap(), "p").unwrap().id;
+        let project = store.add_project("/elsewhere", "e").unwrap().id;
         let app = App::for_test(store);
+        let folder = Folder::of(&app, &path);
         let by = Setup {
             cwd: path.clone(),
             ..setup()
@@ -970,13 +976,14 @@ pub(crate) mod tests {
         assert_eq!(says().len(), 1, "no such file");
         std::fs::write(path.join(".mcp.json"), "{}").unwrap();
         assert!(says()[1].contains("you are asked about them before"));
-        let seen = folder::get(&app, project, clerse_protocol::Driver::Claude)
+        let seen = folder::get(&app, project, &folder, clerse_protocol::Driver::Claude)
             .unwrap()
             .seen;
         let yes = clerse_protocol::FolderChoice::Yes;
         folder::answer(
             &app,
             project,
+            &folder,
             clerse_protocol::Driver::Claude,
             yes,
             Some(&seen),

@@ -41,7 +41,8 @@ async fn an_answer_is_kept_per_folder_told_to_every_client_and_can_be_changed() 
 
     env.restart().await;
     let mut c = env.client().await;
-    let kept = json!([{"project_id": pid, "answer": "no"}]);
+    let path = env.proj().canonicalize().unwrap();
+    let kept = json!([{"project_id": pid, "path": path, "answer": "no"}]);
     assert_eq!(c.call("folder.list", json!({})).await, kept);
     let r = c.call("folder.get", json!({"project_id": p2})).await;
     assert_eq!((r.get("claude"), &r["files"]), (None, &json!([])));

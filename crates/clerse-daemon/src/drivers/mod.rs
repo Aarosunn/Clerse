@@ -7,8 +7,9 @@ use crate::control::permissions::Verdict;
 use crate::data::store::ModelList;
 use crate::features::accounts::Cli;
 use crate::features::actions::Action;
+use crate::features::agent_tools;
+use crate::features::folder::{self, Folder};
 use crate::features::spawned::Calls;
-use crate::features::{agent_tools, folder};
 use clerse_protocol::{
     AttachmentInput, Capabilities, Driver, EndReason, NodeId, PermissionMode, UsageWindow,
 };
@@ -353,7 +354,9 @@ impl AnySession {
                 let tools = agent_tools::give(app, setup);
                 let mut now = setup.clone();
                 let held = (now.own_settings).then(|| folder::settings_held(app, &now.cwd));
-                if now.own_settings && !folder::still_used(app, &now.cwd, Driver::Claude) {
+                if now.own_settings
+                    && !folder::still_used(app, &Folder::of(app, &now.cwd), Driver::Claude)
+                {
                     if matches!(now.purpose, Purpose::Chat { .. }) {
                         return Err(NotOpen::Failed(Gone {
                             reason: EndReason::CliError,
@@ -374,7 +377,9 @@ impl AnySession {
             }
             Driver::Codex => (codex::CodexSession::open(app, setup, origin).await)
                 .map(|s| AnySession::Codex(Box::new(s))),
-            Driver::Antigravity if !folder::still_used(app, &setup.cwd, Driver::Antigravity) => {
+            Driver::Antigravity
+                if !folder::still_used(app, &Folder::of(app, &setup.cwd), Driver::Antigravity) =>
+            {
                 Err(NotOpen::Failed(Gone {
                     reason: EndReason::CliError,
                     message:

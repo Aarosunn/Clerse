@@ -12,14 +12,25 @@ fn send(node_id: NodeId, prompt: &str) -> Call {
 }
 
 fn refuse(m: &mut Model, call: &Call) -> Vec<Call> {
-    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "ask");
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, "/tmp/a", "ask");
     m.on_response(call, Err(why))
 }
 
-const GET: Call = Call::FolderGet {
-    project_id: 1,
-    driver: clerse_protocol::Driver::Claude,
-};
+fn get() -> Call {
+    get_at("/tmp/a")
+}
+
+fn get_at(path: &str) -> Call {
+    Call::FolderGet {
+        project_id: 1,
+        path: Some(path.into()),
+        driver: clerse_protocol::Driver::Claude,
+    }
+}
+
+fn claudes(path: &str) -> AskedFolder {
+    (clerse_protocol::Driver::Claude, path.into())
+}
 
 fn record() -> Value {
     json!({"project_id": 1, "seen": "ab", "files": [".mcp.json"], "found": [], "problems": []})
@@ -28,11 +39,7 @@ fn record() -> Value {
 fn click(m: &mut Model, claude: FolderChoice) -> Vec<Call> {
     let shown = 50;
     m.folder_request(shown);
-    m.answer_folder(
-        clerse_protocol::Driver::Claude,
-        claude,
-        shown + MODAL_GRACE_MS,
-    )
+    m.answer_folder(claudes("/tmp/a"), claude, shown + MODAL_GRACE_MS)
 }
 
 fn taken(claude: &str) -> Value {
@@ -43,9 +50,9 @@ fn taken(claude: &str) -> Value {
 
 fn asked() -> Model {
     let mut m = model();
-    assert_eq!(refuse(&mut m, &send(2, "go")), [GET]);
+    assert_eq!(refuse(&mut m, &send(2, "go")), [get()]);
     assert!(m.folder_card(|_| true).is_none(), "nothing to show yet");
-    assert_eq!(m.on_response(&GET, Ok(record())), []);
+    assert_eq!(m.on_response(&get(), Ok(record())), []);
     m
 }
 
@@ -58,6 +65,7 @@ fn a_refused_send_waits_and_goes_out_with_the_answer() {
     let calls = click(&mut m, FolderChoice::No);
     let answer = Call::FolderAnswer {
         project_id: 1,
+        path: Some("/tmp/a".into()),
         driver: clerse_protocol::Driver::Claude,
         answer: FolderChoice::No,
         seen: Some("ab".into()),
@@ -95,10 +103,14 @@ fn one_answer_lets_every_window_go_in_order() {
     assert_eq!(refuse(&mut m, &send(2, "and more")), []);
     let told = FolderAnswered {
         project_id: 1,
+        path: Some("/tmp/a".into()),
         driver: clerse_protocol::Driver::Claude,
         answer: FolderChoice::Yes,
     };
-    assert_eq!(m.folder_answered(told), [send(2, "go\n\nand more"), retry]);
+    assert_eq!(
+        m.folder_answered(told.clone()),
+        [send(2, "go\n\nand more"), retry]
+    );
     assert_eq!(m.folder_answered(told), [], "never twice");
 }
 
@@ -108,7 +120,7 @@ fn another_clients_answer_found_on_reading_sends_at_once() {
     refuse(&mut m, &send(2, "go"));
     let mut answered = record();
     answered["answer"] = json!("yes");
-    assert_eq!(m.on_response(&GET, Ok(answered)), [send(2, "go")]);
+    assert_eq!(m.on_response(&get(), Ok(answered)), [send(2, "go")]);
 }
 
 #[test]
@@ -146,7 +158,7 @@ fn a_lost_connection_or_a_failed_read_gives_everything_back() {
 
     let mut m = model();
     refuse(&mut m, &send(2, "go"));
-    m.on_response(&GET, Err(RpcError::new(ErrorCode::Internal, "disk")));
+    m.on_response(&get(), Err(RpcError::new(ErrorCode::Internal, "disk")));
     assert_eq!(m.returned, [(2, "go".into())]);
 }
 
@@ -173,19 +185,15 @@ fn a_yes_that_came_too_late_shows_what_the_files_hold_now() {
         "Why it asks again: .mcp.json changed"
     );
     assert_eq!(
-        m.answer_folder(clerse_protocol::Driver::Claude, FolderChoice::Yes, 1000),
+        m.answer_folder(claudes("/tmp/a"), FolderChoice::Yes, 1000),
         []
     );
     m.folder_request(1000);
     assert_eq!(
-        m.answer_folder(clerse_protocol::Driver::Claude, FolderChoice::Yes, 1200),
+        m.answer_folder(claudes("/tmp/a"), FolderChoice::Yes, 1200),
         []
     );
-    let again = m.answer_folder(
-        clerse_protocol::Driver::Claude,
-        FolderChoice::Yes,
-        1000 + MODAL_GRACE_MS,
-    );
+    let again = m.answer_folder(claudes("/tmp/a"), FolderChoice::Yes, 1000 + MODAL_GRACE_MS);
     let [Call::FolderAnswer { seen, .. }] = &again[..] else {
         panic!("{again:?}");
     };
@@ -207,19 +215,20 @@ fn every_call_that_starts_a_turn_waits_with_the_card_in_its_window() {
         Call::ShellTell { shell_id: 3 },
         Call::AsideBranch { aside_id: 5 },
     ] {
-        assert_eq!(refuse(&mut m, &call), [GET], "{call:?}");
-        assert_eq!(m.on_response(&GET, Ok(record())), []);
+        assert_eq!(refuse(&mut m, &call), [get()], "{call:?}");
+        assert_eq!(m.on_response(&get(), Ok(record())), []);
         let (from, _, later) = m.folder_card(|n| n == 2).unwrap();
         assert_eq!((from, later), (2, true));
         let told = FolderAnswered {
             project_id: 1,
+            path: Some("/tmp/a".into()),
             driver: clerse_protocol::Driver::Claude,
             answer: FolderChoice::No,
         };
         assert_eq!(m.folder_answered(told), [call]);
     }
     refuse(&mut m, &Call::ShellTell { shell_id: 3 });
-    m.on_response(&GET, Ok(record()));
+    m.on_response(&get(), Ok(record()));
     assert!(m.folder_not_now(|n| n == 2));
     assert!(m.returned.is_empty() && m.folder_card(|_| true).is_none());
 }
@@ -237,9 +246,9 @@ fn agents_that_wait_for_the_folder_ask_once() {
     assert_eq!(m.folder_request(0), None);
     m.apply(agent(1, true));
     m.apply(agent(2, true));
-    assert_eq!(m.folder_request(0), Some(GET));
+    assert_eq!(m.folder_request(0), Some(get()));
     assert_eq!(m.folder_request(0), None, "once");
-    m.on_response(&GET, Ok(record()));
+    m.on_response(&get(), Ok(record()));
     let (from, _, later) = m.folder_card(|n| n == 2).unwrap();
     assert_eq!((from, later), (2, false), "nothing to take back");
     assert!(m.folder_card(|n| n == 3).is_none());
@@ -252,17 +261,17 @@ fn agents_that_wait_for_the_folder_ask_once() {
     m.apply(agent(1, false));
 
     m.apply(agent(3, true));
-    assert_eq!(m.folder_request(0), Some(GET));
-    m.on_response(&GET, Ok(record()));
+    assert_eq!(m.folder_request(0), Some(get()));
+    m.on_response(&get(), Ok(record()));
     m.apply(agent(3, false));
     assert_eq!(m.folder_request(0), None);
     assert!(m.folder_card(|_| true).is_none());
 
     m.apply(agent(4, true));
-    assert_eq!(m.folder_request(0), Some(GET));
-    m.on_response(&GET, Err(RpcError::new(ErrorCode::Internal, "disk")));
+    assert_eq!(m.folder_request(0), Some(get()));
+    m.on_response(&get(), Err(RpcError::new(ErrorCode::Internal, "disk")));
     assert_eq!(m.folder_request(0), None);
-    assert_eq!(refuse(&mut m, &send(2, "go")), [GET]);
+    assert_eq!(refuse(&mut m, &send(2, "go")), [get()]);
 }
 
 #[test]
@@ -272,9 +281,10 @@ fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
     let other = send(4, "there");
     let get = Call::FolderGet {
         project_id: 1,
+        path: Some("/tmp/a".into()),
         driver: Driver::Antigravity,
     };
-    let why = RpcError::folder_question(Driver::Antigravity, "ask");
+    let why = RpcError::folder_question(Driver::Antigravity, "/tmp/a", "ask");
     let read = m.on_response(&other, Err(why));
     assert_eq!(read, std::slice::from_ref(&get));
     let mut its = record();
@@ -287,6 +297,7 @@ fn an_answer_about_claude_sends_nothing_that_waits_for_antigravity() {
     assert_eq!(m.folder_card(|n| n == 2).unwrap().1.driver, Driver::Claude);
     let told = |driver| FolderAnswered {
         project_id: 1,
+        path: Some("/tmp/a".into()),
         driver,
         answer: FolderChoice::Yes,
     };
@@ -301,11 +312,11 @@ fn the_question_stays_while_a_lost_connection_is_made_again_at_once() {
     let mut m = asked();
     m.on_closed("socket closed");
     assert!(m.folder_card(|n| n == 2).is_some() && m.returned.is_empty());
-    assert!(m.on_connected().contains(&GET));
+    assert!(m.on_connected().contains(&get()));
     assert!(m.folder_card(|n| n == 2).is_some());
     let mut answered = record();
     answered["answer"] = json!("yes");
-    assert_eq!(m.on_response(&GET, Ok(answered)), [send(2, "go")]);
+    assert_eq!(m.on_response(&get(), Ok(answered)), [send(2, "go")]);
 }
 
 #[test]
@@ -331,6 +342,7 @@ fn an_agent_of_a_workspace_that_is_not_open_waits_in_the_hub() {
     assert_eq!(waits(&m), [6, 7]);
     m.folder_answered(FolderAnswered {
         project_id: 2,
+        path: None,
         driver: Driver::Claude,
         answer: FolderChoice::No,
     });
@@ -348,4 +360,154 @@ fn an_agent_of_a_workspace_that_is_not_open_waits_in_the_hub() {
     assert!(m.menu_refresh().contains(&Call::AgentWaiting {}));
     m.on_disconnected("gone");
     assert!(waits(&m).is_empty());
+}
+
+fn refuse_at(m: &mut Model, call: &Call, path: &str) -> Vec<Call> {
+    let why = RpcError::folder_question(clerse_protocol::Driver::Claude, path, "ask");
+    m.on_response(call, Err(why))
+}
+
+fn told(project_id: i64, path: &str) -> FolderAnswered {
+    FolderAnswered {
+        project_id,
+        path: Some(path.into()),
+        driver: Driver::Claude,
+        answer: FolderChoice::Yes,
+    }
+}
+
+#[test]
+fn two_folders_of_a_project_have_a_question_each() {
+    let mut m = asked();
+    assert_eq!(
+        refuse_at(&mut m, &send(4, "there"), "/repo"),
+        [get_at("/repo")]
+    );
+    m.on_response(&get_at("/repo"), Ok(record()));
+    let path = |m: &Model, at| m.folder_card(|n| n == at).unwrap().1.path.to_string();
+    assert_eq!(
+        (path(&m, 2), path(&m, 4)),
+        ("/tmp/a".into(), "/repo".into())
+    );
+    m.folder_request(50);
+    let answer = m.answer_folder(claudes("/repo"), FolderChoice::Yes, 50 + MODAL_GRACE_MS);
+    let [call @ Call::FolderAnswer { path: Some(at), .. }] = &answer[..] else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(at, "/repo");
+    assert_eq!(m.on_response(call, Ok(taken("yes"))), [send(4, "there")]);
+    assert_eq!(
+        m.folder_answered(told(1, "/repo")),
+        [],
+        "it is of another folder"
+    );
+    assert!(m.folder_card(|n| n == 2).is_some());
+    assert_eq!(m.folders, [], "no workspace has that folder");
+    assert_eq!(m.folder_answered(told(1, "/tmp/a")), [send(2, "go")]);
+    assert_eq!(m.folders, [told(1, "/tmp/a")]);
+}
+
+#[test]
+fn an_answer_counts_in_every_project_with_that_folder() {
+    let mut m = asked();
+    m.projects.push(project(2, "a"));
+    m.projects.push(project(3, "b"));
+    m.projects.push(project(4, "c"));
+    m.folders = vec![told(3, "/tmp/a"), told(4, "/tmp/c")];
+    let mut no = told(2, "/tmp/a");
+    no.answer = FolderChoice::No;
+    let waits = |id: i64| -> clerse_protocol::Agent {
+        serde_json::from_value(json!({"id": id, "project_id": id, "chat_id": 70,
+            "parent_node_id": 71, "tool_call_id": "t", "description": "d",
+            "status": "running", "asks_folder": true, "started_at": id}))
+        .unwrap()
+    };
+    for id in [1, 3, 4] {
+        m.apply(Event::AgentUpdated { agent: waits(id) });
+    }
+    assert_eq!(m.folder_answered(no.clone()), [send(2, "go")]);
+    let of = |project_id| FolderAnswered {
+        project_id,
+        ..no.clone()
+    };
+    assert_eq!(m.folders, [of(1), of(2), of(3), told(4, "/tmp/c")]);
+    assert_eq!(m.folder_waits, [waits(4)]);
+}
+
+#[test]
+fn an_answer_for_the_folder_behind_a_link_reaches_the_question_about_the_link() {
+    let mut m = model();
+    refuse(&mut m, &send(2, "go"));
+    let mut behind = record();
+    behind["path"] = json!("/moved");
+    m.on_response(&get(), Ok(behind));
+    assert_eq!(m.folder_answered(told(9, "/elsewhere")), []);
+    assert_eq!(m.folder_answered(told(9, "/moved")), [send(2, "go")]);
+
+    m.connected = true;
+    let agent = json!({"id": 1, "project_id": 1, "chat_id": 1, "parent_node_id": 2,
+        "tool_call_id": "t", "description": "d", "status": "running", "asks_folder": true,
+        "started_at": 1});
+    let agent = serde_json::from_value(agent).unwrap();
+    m.apply(Event::AgentUpdated { agent });
+    assert_eq!(m.folder_request(0), Some(get()));
+    let mut behind = record();
+    behind["path"] = json!("/moved");
+    m.on_response(&get(), Ok(behind));
+    assert_eq!(m.folder_card(|_| true).unwrap().0, 2, "the agent's card");
+}
+
+#[test]
+fn a_question_two_projects_share_is_seen_anew_in_the_other_one() {
+    let mut m = asked();
+    m.folder_request(50);
+    m.projects.push(project(2, "a"));
+    m.open_project(2);
+    let mut there = node(20, None, Role::User);
+    there.project_id = 2;
+    m.on_response(&Call::NodeList { project_id: 2 }, Ok(json!([there])));
+    assert_eq!(refuse(&mut m, &send(20, "too")), [], "it is read already");
+    assert!(
+        m.folder_card(|n| n == 2).is_none(),
+        "of the project that is not open"
+    );
+    assert_eq!(m.folder_waits(|_| true), ["too"]);
+    assert_eq!(m.folder_card(|_| true).unwrap().0, 20);
+    let later = 50 + MODAL_GRACE_MS;
+    let yes = |m: &mut Model, now| m.answer_folder(claudes("/tmp/a"), FolderChoice::Yes, now);
+    assert_eq!(yes(&mut m, later), [], "nobody has read it here");
+    m.folder_request(later);
+    assert_eq!(yes(&mut m, later), []);
+    assert!(m.folder_not_now(|_| true));
+    assert_eq!(m.returned, [(20, "too".into())]);
+    refuse(&mut m, &send(20, "again"));
+    m.folder_request(later);
+    assert_eq!(yes(&mut m, later + MODAL_GRACE_MS).len(), 1);
+    assert_eq!(
+        m.folder_answered(told(1, "/tmp/a")),
+        [send(2, "go"), send(20, "again")]
+    );
+}
+
+#[test]
+fn a_question_without_a_path_is_about_the_folder_of_its_project() {
+    let mut m = model();
+    let mut why = RpcError::folder_question(Driver::Claude, "", "ask");
+    why.path = None;
+    assert_eq!(m.on_response(&send(2, "go"), Err(why)), [get()]);
+}
+
+#[test]
+fn a_question_that_could_not_be_read_again_is_read_anew_for_the_next_message() {
+    let mut m = model();
+    refuse_at(&mut m, &send(2, "go"), "/repo");
+    m.on_response(&get_at("/repo"), Ok(record()));
+    m.on_closed("socket closed");
+    assert!(m.on_connected().contains(&get_at("/repo")));
+    let disk = RpcError::new(ErrorCode::Internal, "disk");
+    m.on_response(&get_at("/repo"), Err(disk));
+    assert_eq!(m.returned, [(2, "go".into())]);
+    assert_eq!(m.folder_request(0), None);
+    let again = refuse_at(&mut m, &send(2, "go"), "/repo");
+    assert_eq!(again, [get_at("/repo")], "not the old card");
 }

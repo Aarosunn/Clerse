@@ -1002,8 +1002,8 @@ async fn a_retired_session_takes_no_turn_and_ends_with_its_last_task() {
 
 #[tokio::test(start_paused = true)]
 async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
-    use crate::features::folder;
-    use clerse_protocol::FolderChoice;
+    use crate::features::folder::{self, Folder};
+    use clerse_protocol::{Driver, FolderChoice};
     for (choice, begins) in [(FolderChoice::Yes, true), (FolderChoice::No, false)] {
         let (_dir, app) = app(&[]);
         let (_, tip) = chat(&app);
@@ -1011,7 +1011,8 @@ async fn after_a_no_to_the_folder_a_busy_process_starts_no_turn_of_its_own() {
         script.says.send(started("a")).unwrap();
         script.says.send(started("b")).unwrap();
         until(|| app.live.any_busy()).await;
-        folder::answer(&app, 1, clerse_protocol::Driver::Claude, choice, None).unwrap();
+        let folder = Folder::of(&app, "/p".as_ref());
+        folder::answer(&app, 1, &folder, Driver::Claude, choice, None).unwrap();
         script.says.send(over("a")).unwrap();
         script.says.send(DriverEvent::Woken(Woke::Unknown)).unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1047,7 +1048,7 @@ async fn a_turn_whose_rights_cannot_be_read_is_interrupted() {
     for (setup, hidden, ends) in [
         (bypass.clone(), "settings", true),
         (bypass, "nodes", true),
-        (with_folder, "settings", true),
+        (with_folder, "folder_answers", true),
         (without, "nodes", false),
     ] {
         let (_dir, app) = app(&[]);

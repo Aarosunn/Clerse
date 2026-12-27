@@ -9,10 +9,11 @@ use crate::execution::pool::{self, Live, Parked};
 use crate::execution::reply;
 use crate::features::agents::TurnAgents;
 use crate::features::attachments::check_attachments;
+use crate::features::folder::{self, Folder};
 use crate::features::plan::PlanNote;
 use crate::features::shells::Running;
 use crate::features::spawned::{Calls, Spawned};
-use crate::features::{changed, chat, folder, reports, views};
+use crate::features::{changed, chat, reports, views};
 use crate::{App, TurnSlot};
 use clerse_protocol::{
     AgentStatus, AttachmentId, AttachmentKind, EndReason, Event, LeftOutView, Node, NodeId,
@@ -116,28 +117,23 @@ impl Turn {
         loop {
             let mut answered = std::pin::pin!(app.folder_answered.notified());
             answered.as_mut().enable();
-            let project = app.store.get_project(self.project_id).ok().flatten();
-            let own = project.map(|p| folder::for_agent(&app, &p, self.setup.cli.driver));
-            match own {
-                Some(Ok(Some(own))) => {
+            let folder = Folder::of(&app, &self.setup.cwd);
+            match folder::for_agent(&app, &folder, self.setup.cli.driver) {
+                Ok(Some(own)) => {
                     self.setup.own_settings = own;
                     if let Some(agent) = &mut self.spawned {
                         agent.folder_answered(&app);
                     }
                     return true;
                 }
-                Some(Ok(None)) if had_answer => {
+                Ok(None) if had_answer => {
                     if let Some(agent) = &self.spawned {
                         agent.asks_folder_again(&app);
                     }
                 }
-                Some(Ok(None)) => {}
-                Some(Err(e)) => {
+                Ok(None) => {}
+                Err(e) => {
                     self.fail(EndReason::Internal, e.message);
-                    return false;
-                }
-                None => {
-                    self.fail(EndReason::Internal, "the workspace is gone".into());
                     return false;
                 }
             }
@@ -514,8 +510,10 @@ impl Turn {
             let still_current_epoch = epoch == Some(self.node.content.session_epoch);
             let failed = self.node.status == NodeStatus::Error && !stopped;
             // The process has the folder's files from before the user's answer (ADR 0032).
-            let old_files = (session.files_since())
-                .is_some_and(|at| folder::answered_since(&self.app, self.project_id, at));
+            let old_files = (session.files_since()).is_some_and(|at| {
+                let folder = Folder::of(&self.app, &self.setup.cwd);
+                folder::answered_since(&self.app, &folder, at)
+            });
             let id = self.park(session, woken);
             if !still_current_epoch || failed || old_files {
                 self.app.live.expire(id);

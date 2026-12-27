@@ -5,12 +5,12 @@ mod files;
 
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clerse_protocol::{
     Driver, Event, FolderAnswered, FolderChoice, FolderItem, FolderItemKind, FolderSettings,
-    Project, ProjectId, RpcError,
+    ProjectId, RpcError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use crate::App;
 use crate::data::store::now_ms;
 use crate::errors::{bad_request, internal, not_found};
-use crate::features::accounts;
+use crate::features::projects;
 pub(crate) use files::Known;
 use files::{Look, Prints};
 
@@ -29,16 +29,34 @@ fn whats_asked(driver: Driver) -> &'static str {
     }
 }
 
-fn setting_key(driver: Driver) -> Option<&'static str> {
-    match driver {
-        Driver::Claude => Some("folder_claude"),
-        Driver::Antigravity => Some("folder_antigravity"),
-        Driver::Codex | Driver::Unknown => None,
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Folder {
+    real: PathBuf,
+}
+
+impl Folder {
+    pub(crate) fn of(app: &App, path: &Path) -> Self {
+        let found = (path.to_str()).and_then(|p| projects::folder_at(&app.folder_paths, p).ok());
+        let real = found.map_or_else(|| path.to_owned(), |(real, _)| real.into());
+        Self { real }
+    }
+
+    pub(crate) fn asked(app: &App, id: ProjectId, path: Option<String>) -> Result<Self, RpcError> {
+        let project = app.store.get_project(id).map_err(internal)?;
+        let project = project.ok_or_else(|| not_found(format!("no project {id}")))?;
+        let path = path.unwrap_or(project.path);
+        match Path::new(&path) {
+            path if path.is_absolute() => Ok(Self::of(app, path)),
+            _ => Err(bad_request("path must be absolute")),
+        }
+    }
+
+    fn path(&self) -> Result<&str, RpcError> {
+        (self.real.to_str()).ok_or_else(|| bad_request("path is not valid UTF-8"))
     }
 }
 
 const ASKED: [Driver; 2] = [Driver::Claude, Driver::Antigravity];
-const SCOPE: &str = "project:";
 /// A file that is asked about twice within it is one that is written all the time (ADR 0032).
 const DAY: i64 = 24 * 60 * 60 * 1000;
 const AGAIN: &str = "changed again. After a yes its changes are not asked about for a day";
@@ -89,27 +107,33 @@ fn lines(changed: &BTreeMap<String, &'static str>) -> Vec<String> {
 }
 
 pub(crate) fn is_protected_setting(key: &str) -> bool {
-    ASKED.into_iter().any(|d| setting_key(d) == Some(key))
+    ["folder_claude", "folder_antigravity"].contains(&key)
 }
 
-pub(crate) fn get(app: &App, id: ProjectId, driver: Driver) -> Result<FolderSettings, RpcError> {
-    let folder = card(app, id, driver, None)?;
-    if !matches!(decided(app, &project(app, id)?, driver)?, Stands::Ask(_)) {
+pub(crate) fn get(
+    app: &App,
+    id: ProjectId,
+    folder: &Folder,
+    driver: Driver,
+) -> Result<FolderSettings, RpcError> {
+    let record = card(app, id, folder, driver, None)?;
+    if !matches!(decided(app, folder, driver)?, Stands::Ask(_)) {
         app.folder_answered.notify_waiters();
     }
-    Ok(folder)
+    Ok(record)
 }
 
 fn card(
     app: &App,
     id: ProjectId,
+    folder: &Folder,
     driver: Driver,
     before: Option<Card>,
 ) -> Result<FolderSettings, RpcError> {
-    let project = project(app, id)?;
     asked_about(driver)?;
-    let look = files::look(&app.folder_files, project.path.as_ref(), driver);
-    let answer = stored(app, id, driver)?;
+    let path = folder.path()?.to_owned();
+    let look = files::look(&app.folder_files, &folder.real, driver);
+    let answer = stored(app, folder, driver)?;
     let (claude, mut changed) = match stands(answer.as_ref(), || &look) {
         Stands::Ask(changed) => (None, changed),
         _ => (answer.as_ref().map(|a| a.claude), BTreeMap::new()),
@@ -137,6 +161,7 @@ fn card(
     };
     Ok(FolderSettings {
         project_id: id,
+        path: Some(path),
         driver,
         answer: claude,
         changed: lines(&changed),
@@ -148,12 +173,13 @@ fn card(
 pub(crate) fn answer(
     app: &App,
     id: ProjectId,
+    folder: &Folder,
     driver: Driver,
     claude: FolderChoice,
     seen: Option<&str>,
 ) -> Result<FolderSettings, RpcError> {
-    let project = project(app, id)?;
-    let key = asked_about(driver)?;
+    asked_about(driver)?;
+    let path = folder.path()?;
     if driver == Driver::Antigravity && claude == FolderChoice::No {
         return Err(bad_request(
             "Antigravity reads these files itself: Clerse cannot switch them off",
@@ -162,23 +188,23 @@ pub(crate) fn answer(
     let is_shown = seen.is_some();
     let seen = seen.map(|s| serde_json::from_str::<Card>(s).unwrap_or_default());
     let now = seen.map(|seen| {
-        let now = files::now(&app.folder_files, project.path.as_ref(), driver);
+        let now = files::now(&app.folder_files, &folder.real, driver);
         (now, seen)
     });
     {
         let _order = app.workspace_changes();
         let same = now.filter(|(now, seen)| now.shown() == seen.shown);
-        let old = stored(app, id, driver)?;
+        let old = stored(app, folder, driver)?;
         let mut new = Answer::new(claude, None);
         new.at = now_ms();
         match (same, claude) {
             (Some((now, seen)), FolderChoice::Yes) if !seen.late(&now, old.as_ref()).is_empty() => {
                 drop(_order);
-                return card(app, id, driver, Some(seen));
+                return card(app, id, folder, driver, Some(seen));
             }
             (None, FolderChoice::Yes) if is_shown => {
                 drop(_order);
-                return get(app, id, driver);
+                return get(app, id, folder, driver);
             }
             (Some((now, seen)), FolderChoice::Yes) => {
                 if let Stands::Ask(changed) = stands(old.as_ref(), || &now) {
@@ -201,53 +227,55 @@ pub(crate) fn answer(
         }
         let value = json!(new);
         app.store
-            .set_setting(&format!("{SCOPE}{id}"), key, &value)
+            .set_folder_answer(path, driver, &value)
             .map_err(internal)?;
         app.emit_to_all(Event::FolderAnswered(FolderAnswered {
             project_id: id,
+            path: Some(path.to_owned()),
             driver,
             answer: claude,
         }));
     }
     app.folder_answered.notify_waiters();
-    let its = |tip| {
-        let node = app.store.get_node(tip).ok().flatten();
-        node.filter(|n| n.project_id == id)
-            .and_then(|n| accounts::cli(app, n.account_id).ok())
-            .is_some_and(|cli| cli.driver == driver)
-    };
-    for (idle, tip, _) in app.live.list() {
-        if its(tip) {
+    for (idle, _, setup) in app.live.list() {
+        if setup.cli.driver == driver && Folder::of(app, &setup.cwd) == *folder {
             app.live.expire(idle);
         }
     }
-    get(app, id, driver)
+    get(app, id, folder, driver)
 }
 
-fn asked_about(driver: Driver) -> Result<&'static str, RpcError> {
-    setting_key(driver).ok_or_else(|| bad_request("nobody is asked about the files of this CLI"))
+fn asked_about(driver: Driver) -> Result<(), RpcError> {
+    match ASKED.contains(&driver) {
+        true => Ok(()),
+        false => Err(bad_request("nobody is asked about the files of this CLI")),
+    }
 }
 
 pub(crate) fn list(app: &App) -> Result<Vec<FolderAnswered>, RpcError> {
-    let mut all = vec![];
-    for driver in ASKED {
-        let stored = app.store.settings_named(asked_about(driver)?);
-        all.extend(
-            (stored.map_err(internal)?.into_iter()).filter_map(|(scope, value)| {
-                Some(FolderAnswered {
-                    project_id: scope.strip_prefix(SCOPE)?.parse().ok()?,
-                    driver,
-                    answer: Answer::parse(value)?.claude,
-                })
-            }),
-        );
+    let answers = app.store.folder_answers().map_err(internal)?;
+    if answers.is_empty() {
+        return Ok(vec![]);
     }
-    all.sort_by_key(|a| a.project_id);
+    let mut all = vec![];
+    for project in app.store.list_projects().map_err(internal)? {
+        let folder = Folder::of(app, project.path.as_ref());
+        let path = folder.path()?;
+        all.extend(ASKED.into_iter().filter_map(|driver| {
+            let answer = answers.get(&(path.to_owned(), driver))?.clone();
+            Some(FolderAnswered {
+                project_id: project.id,
+                path: Some(path.to_owned()),
+                driver,
+                answer: Answer::parse(answer)?.claude,
+            })
+        }));
+    }
     Ok(all)
 }
 
-pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
-    let why = match decided(app, project, driver)? {
+pub(crate) fn for_turn(app: &App, folder: &Folder, driver: Driver) -> Result<bool, RpcError> {
+    let why = match decided(app, folder, driver)? {
         Stands::Use => return Ok(true),
         Stands::LeaveOut => return Ok(false),
         Stands::Ask(changed) if changed.is_empty() => String::new(),
@@ -255,6 +283,7 @@ pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<b
     };
     Err(RpcError::folder_question(
         driver,
+        folder.path()?,
         format!(
             "this folder has {}{why}: say first whether to {}",
             whats_asked(driver),
@@ -266,28 +295,24 @@ pub(crate) fn for_turn(app: &App, project: &Project, driver: Driver) -> Result<b
     ))
 }
 
-pub(crate) fn for_side_run(app: &App, project: &Project, driver: Driver) -> Result<bool, RpcError> {
-    Ok(decided(app, project, driver)? == Stands::Use)
+pub(crate) fn for_side_run(app: &App, folder: &Folder, driver: Driver) -> Result<bool, RpcError> {
+    Ok(decided(app, folder, driver)? == Stands::Use)
 }
 
 pub(crate) fn for_agent(
     app: &App,
-    project: &Project,
+    folder: &Folder,
     driver: Driver,
 ) -> Result<Option<bool>, RpcError> {
-    Ok(match decided(app, project, driver)? {
+    Ok(match decided(app, folder, driver)? {
         Stands::Use => Some(true),
         Stands::LeaveOut => Some(false),
         Stands::Ask(_) => None,
     })
 }
 
-pub(crate) fn still_used(app: &App, folder: &Path, driver: Driver) -> bool {
-    let project = folder.to_str().map(|path| app.store.project_at(path));
-    let Some(Ok(Some(project))) = project else {
-        return false;
-    };
-    decided_by(app, &project, driver, true) == Ok(Stands::Use)
+pub(crate) fn still_used(app: &App, folder: &Folder, driver: Driver) -> bool {
+    decided_by(app, folder, driver, true) == Ok(Stands::Use)
 }
 
 pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool + Send + use<> {
@@ -297,21 +322,17 @@ pub(crate) fn settings_held(app: &Arc<App>, folder: &Path) -> impl Fn() -> bool 
     move || now() == before
 }
 
-pub(crate) fn is_no(app: &App, id: ProjectId) -> Result<bool, RpcError> {
-    let answer = stored(app, id, Driver::Claude)?;
+pub(crate) fn is_no(app: &App, folder: &Folder) -> Result<bool, RpcError> {
+    let answer = stored(app, folder, Driver::Claude)?;
     Ok(answer.is_some_and(|a| a.claude == FolderChoice::No))
 }
 
-pub(crate) fn answered_since(app: &App, id: ProjectId, since: i64) -> bool {
-    !matches!(stored(app, id, Driver::Claude), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))
+pub(crate) fn answered_since(app: &App, folder: &Folder, since: i64) -> bool {
+    !matches!(stored(app, folder, Driver::Claude), Ok(answer) if answer.as_ref().is_none_or(|a| a.at < since))
 }
 
-pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String> {
-    let project = folder.to_str().map(|path| app.store.project_at(path));
-    let Some(Ok(Some(project))) = project else {
-        return vec![];
-    };
-    match decided(app, &project, driver) {
+pub(crate) fn start_says(app: &App, folder: &Folder, driver: Driver) -> Vec<String> {
+    match decided(app, folder, driver) {
         Ok(Stands::Ask(changed)) if changed.is_empty() => vec![format!(
             "this folder has {}: you are asked about them before the agent runs",
             whats_asked(driver)
@@ -332,28 +353,22 @@ pub(crate) fn start_says(app: &App, folder: &Path, driver: Driver) -> Vec<String
     }
 }
 
-fn decided(app: &App, project: &Project, driver: Driver) -> Result<Stands, RpcError> {
-    decided_by(app, project, driver, false)
+fn decided(app: &App, folder: &Folder, driver: Driver) -> Result<Stands, RpcError> {
+    decided_by(app, folder, driver, false)
 }
 
-fn decided_by(
-    app: &App,
-    project: &Project,
-    driver: Driver,
-    anew: bool,
-) -> Result<Stands, RpcError> {
-    if setting_key(driver).is_none() {
+fn decided_by(app: &App, folder: &Folder, driver: Driver, anew: bool) -> Result<Stands, RpcError> {
+    if !ASKED.contains(&driver) {
         return Ok(Stands::Use);
     }
-    let answer = stored(app, project.id, driver)?;
-    let folder = Path::new(&project.path);
+    let answer = stored(app, folder, driver)?;
     let seen = answer.as_ref().and_then(|a| a.seen.as_ref());
     let look = match anew || seen.is_some_and(files::are_late) {
         true => files::look,
         false => files::now,
     };
     Ok(stands(answer.as_ref(), || {
-        look(&app.folder_files, folder, driver)
+        look(&app.folder_files, &folder.real, driver)
     }))
 }
 
@@ -423,22 +438,15 @@ impl Answer {
     }
 }
 
-fn project(app: &App, id: ProjectId) -> Result<Project, RpcError> {
-    let project = app.store.get_project(id).map_err(internal)?;
-    project.ok_or_else(|| not_found(format!("no project {id}")))
-}
-
-fn stored(app: &App, id: ProjectId, driver: Driver) -> Result<Option<Answer>, RpcError> {
-    let value = app
-        .store
-        .get_setting(&format!("{SCOPE}{id}"), asked_about(driver)?)
-        .map_err(internal)?;
-    Ok(value.and_then(Answer::parse))
+fn stored(app: &App, folder: &Folder, driver: Driver) -> Result<Option<Answer>, RpcError> {
+    let value = app.store.folder_answer(folder.path()?, driver);
+    Ok(value.map_err(internal)?.and_then(Answer::parse))
 }
 
 fn shown(look: files::Look) -> FolderSettings {
     let mut record = FolderSettings {
         project_id: 0,
+        path: None,
         driver: Driver::default(),
         answer: None,
         changed: vec![],
@@ -730,6 +738,7 @@ fn word(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::accounts;
     use FolderItemKind::*;
     use clerse_protocol::ErrorCode;
 
@@ -857,9 +866,8 @@ mod tests {
         desk.yes();
         desk.write(FILES[1], &env("s3cret too"));
         let again = desk.card();
-        let refused = for_turn(&desk.app, &desk.project, Driver::Claude).unwrap_err();
-        let key = setting_key(Driver::Claude).unwrap();
-        let stored = desk.app.store.settings_named(key).unwrap();
+        let refused = for_turn(&desk.app, &desk.folder, Driver::Claude).unwrap_err();
+        let stored = desk.app.store.folder_answers().unwrap();
         let elsewhere = [
             format!("{:?} {:?}", card.problems, card.seen),
             format!("{:?} {:?}", again.problems, again.changed),
@@ -992,7 +1000,8 @@ mod tests {
     struct Desk {
         dir: tempfile::TempDir,
         app: Arc<App>,
-        project: Project,
+        project: ProjectId,
+        folder: Folder,
     }
 
     const HOOK: &str = r#"{"hooks": {"Stop": [{"hooks": [{"command": "cat now"}]}]}}"#;
@@ -1001,9 +1010,14 @@ mod tests {
         fn new() -> Self {
             let dir = folder(&[(FILES[0], HOOK), ("now", "1")]);
             let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
-            let project = (store.add_project(dir.path().to_str().unwrap(), "p")).unwrap();
+            let project = store.add_project(dir.path().to_str().unwrap(), "p");
             let app = App::for_test(store);
-            Self { dir, app, project }
+            Self {
+                project: project.unwrap().id,
+                folder: Folder::of(&app, dir.path()),
+                dir,
+                app,
+            }
         }
 
         fn write(&self, name: &str, text: &str) {
@@ -1011,13 +1025,14 @@ mod tests {
         }
 
         fn card(&self) -> FolderSettings {
-            get(&self.app, self.project.id, Driver::Claude).unwrap()
+            get(&self.app, self.project, &self.folder, Driver::Claude).unwrap()
         }
 
         fn say(&self, claude: FolderChoice, card: &FolderSettings) -> FolderSettings {
             answer(
                 &self.app,
-                self.project.id,
+                self.project,
+                &self.folder,
                 Driver::Claude,
                 claude,
                 Some(&card.seen),
@@ -1031,7 +1046,7 @@ mod tests {
         }
 
         fn stored(&self) -> Answer {
-            stored(&self.app, self.project.id, Driver::Claude)
+            stored(&self.app, &self.folder, Driver::Claude)
                 .unwrap()
                 .unwrap()
         }
@@ -1043,17 +1058,13 @@ mod tests {
                 .free_until
                 .values_mut()
                 .for_each(|until| *until -= ms);
-            let scope = format!("{SCOPE}{}", self.project.id);
-            let value = json!(answer);
-            (self
-                .app
-                .store
-                .set_setting(&scope, setting_key(Driver::Claude).unwrap(), &value))
-            .unwrap();
+            let path = self.folder.path().unwrap();
+            let kept = (self.app.store).set_folder_answer(path, Driver::Claude, &json!(answer));
+            kept.unwrap();
         }
 
         fn why(&self) -> String {
-            let turn = for_turn(&self.app, &self.project, Driver::Claude);
+            let turn = for_turn(&self.app, &self.folder, Driver::Claude);
             turn.map_or_else(|e| e.message, |_| String::new())
         }
     }
@@ -1208,6 +1219,120 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_yes_lets_claude_start_in_a_folder_that_is_no_project() {
+        use crate::drivers::{AnySession, Origin, Purpose, Setup};
+        let dir = folder(&[(FILES[0], HOOK)]);
+        let store = crate::data::store::Store::open(&dir.path().join("x.db")).unwrap();
+        let project = store.add_project("/elsewhere", "e").unwrap().id;
+        let app = App::for_test(store);
+        let its = Folder::of(&app, dir.path());
+        let setup = Setup {
+            cli: accounts::Cli {
+                account: 1,
+                driver: Driver::Claude,
+                bin: "true".into(),
+                config_dir: None,
+            },
+            cwd: dir.path().into(),
+            model: None,
+            effort: None,
+            purpose: Purpose::Chat {
+                mode: Default::default(),
+            },
+            chat_key: String::new(),
+            agent_tools: None,
+            figures: false,
+            own_settings: true,
+        };
+        let asks = for_turn(&app, &its, Driver::Claude).unwrap_err();
+        let path = dir.path().canonicalize().unwrap();
+        assert_eq!(asks.code, ErrorCode::FolderQuestion);
+        assert_eq!(asks.path.as_deref(), path.to_str());
+        assert!(AnySession::open(&app, &setup, &Origin::New).await.is_err());
+
+        let seen = get(&app, project, &its, Driver::Claude).unwrap().seen;
+        let yes = FolderChoice::Yes;
+        answer(&app, project, &its, Driver::Claude, yes, Some(&seen)).unwrap();
+        assert_eq!(for_turn(&app, &its, Driver::Claude), Ok(true));
+        assert!(AnySession::open(&app, &setup, &Origin::New).await.is_ok());
+
+        use std::os::unix::ffi::OsStrExt;
+        let nameless = Path::new(std::ffi::OsStr::from_bytes(b"/\xff"));
+        let nameless = Folder::of(&app, nameless);
+        assert!(!still_used(&app, &nameless, Driver::Claude));
+    }
+
+    #[test]
+    fn a_no_holds_while_another_look_hangs_on_a_link_to_the_folder() {
+        let d = Desk::new();
+        d.yes();
+        let old_yes = json!(d.stored());
+        d.say(FolderChoice::No, &d.card());
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = elsewhere.path().join("link");
+        std::os::unix::fs::symlink(d.dir.path(), &link).unwrap();
+        (d.app.store)
+            .set_folder_answer(link.to_str().unwrap(), Driver::Claude, &old_yes)
+            .unwrap();
+        let (_ends, waits) = std::sync::mpsc::channel::<()>();
+        let hangs = move |_| waits.recv().is_ok();
+        let late = (d.app.looking).run(&link, std::time::Duration::ZERO, hangs);
+        assert_eq!(late, None);
+        let by_link = Folder::of(&d.app, &link);
+        assert_eq!(for_turn(&d.app, &by_link, Driver::Claude), Ok(false));
+        assert_eq!(is_no(&d.app, &by_link), Ok(true));
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_keeps_its_answer() {
+        let d = Desk::new();
+        let gone = d.dir.path().join("sub");
+        std::fs::create_dir(&gone).unwrap();
+        let path = gone.to_str().unwrap();
+        let project = d.app.store.add_project(path, "sub").unwrap().id;
+        let (no, its) = (FolderChoice::No, Folder::of(&d.app, &gone));
+        answer(&d.app, project, &its, Driver::Claude, no, None).unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        let kept = FolderAnswered {
+            project_id: project,
+            path: Some(path.into()),
+            driver: Driver::Claude,
+            answer: no,
+        };
+        assert_eq!(list(&d.app), Ok(vec![kept]));
+    }
+
+    #[test]
+    fn answers_from_before_they_went_by_path_ask_nothing_again() {
+        let (yes, no) = (json!("yes"), json!("no"));
+        for (seen, old, before, after) in [
+            (true, &yes, Some(true), None),
+            (true, &no, Some(false), Some(false)),
+            (false, &yes, None, None),
+            (false, &no, Some(false), Some(false)),
+        ] {
+            let dir = folder(&[(FILES[0], HOOK), ("now", "1")]);
+            let db = dir.path().join("x.db");
+            let store = crate::data::store::Store::open_old(&db, 8).unwrap();
+            let project = store.add_project(dir.path().to_str().unwrap(), "p");
+            let scope = format!("project:{}", project.unwrap().id);
+            let prints = files::look(&Known::default(), dir.path(), Driver::Claude).prints;
+            let old = match seen {
+                true => json!({"claude": old, "seen": prints, "at": 5}),
+                false => old.clone(),
+            };
+            store.set_setting(&scope, "folder_claude", &old).unwrap();
+            drop(store);
+            let app = App::for_test(crate::data::store::Store::open(&db).unwrap());
+            let its = Folder::of(&app, dir.path());
+            let now = || for_agent(&app, &its, Driver::Claude);
+            assert_eq!(now(), Ok(before), "{old}");
+            std::fs::write(dir.path().join("now"), "2").unwrap();
+            assert_eq!(now(), Ok(after), "{old} and a changed file");
+        }
+    }
+
     #[test]
     fn a_change_without_a_new_time_is_seen_when_a_cli_starts() {
         let evil = HOOK.replace("cat now", "rm  now");
@@ -1218,7 +1343,7 @@ mod tests {
             let d = Desk::new();
             d.yes();
             let folder = d.dir.path();
-            let uses = || still_used(&d.app, folder, Driver::Claude);
+            let uses = || still_used(&d.app, &d.folder, Driver::Claude);
             assert!(uses());
             let held = settings_held(&d.app, folder);
             assert!(held());
@@ -1247,7 +1372,7 @@ mod tests {
                 let slow = &d.app.folder_files.reads_slowly;
                 slow.store(is, std::sync::atomic::Ordering::Relaxed);
             };
-            let uses = |d: &Desk| still_used(&d.app, d.dir.path(), Driver::Claude);
+            let uses = |d: &Desk| still_used(&d.app, &d.folder, Driver::Claude);
             slowly(&d, true);
             assert!(!uses(&d));
             assert_ne!(d.why(), "", "had a yes: {had_a_yes}");
@@ -1324,11 +1449,12 @@ mod tests {
             .add_project(dir.path().to_str().unwrap(), "p")
             .unwrap();
         let app = App::for_test(store);
-        let turn = || for_turn(&app, &project, Driver::Claude);
-        let card = || get(&app, project.id, Driver::Claude).unwrap();
+        let folder = Folder::of(&app, dir.path());
+        let turn = || for_turn(&app, &folder, Driver::Claude);
+        let card = || get(&app, project.id, &folder, Driver::Claude).unwrap();
         let yes = |card: &FolderSettings| {
             let (yes, seen) = (FolderChoice::Yes, Some(&card.seen[..]));
-            answer(&app, project.id, Driver::Claude, yes, seen).unwrap()
+            answer(&app, project.id, &folder, Driver::Claude, yes, seen).unwrap()
         };
         let before = card();
         assert_eq!(yes(&before).answer, Some(FolderChoice::Yes));
@@ -1371,10 +1497,11 @@ mod tests {
             .add_project(dir.path().to_str().unwrap(), "p")
             .unwrap();
         let app = App::for_test(store);
-        let turn = |driver| for_turn(&app, &project, driver);
+        let folder = Folder::of(&app, dir.path());
+        let turn = |driver| for_turn(&app, &folder, driver);
         let say = |driver, choice| {
-            let seen = get(&app, project.id, driver).unwrap().seen;
-            answer(&app, project.id, driver, choice, Some(&seen))
+            let seen = get(&app, project.id, &folder, driver).unwrap().seen;
+            answer(&app, project.id, &folder, driver, choice, Some(&seen))
         };
         assert_eq!(turn(Claude), Ok(true), "it reads none of these");
         let asks = turn(Antigravity).unwrap_err();
@@ -1392,7 +1519,7 @@ mod tests {
             assert!(turn(Antigravity).is_err(), "Claude's answer is not its own");
         }
         say(Claude, FolderChoice::No).unwrap();
-        let card = get(&app, project.id, Antigravity).unwrap();
+        let card = get(&app, project.id, &folder, Antigravity).unwrap();
         assert_eq!(
             items(&card),
             [
@@ -1418,10 +1545,11 @@ mod tests {
         let again = turn(Antigravity).unwrap_err().message;
         assert!(again.contains(".mcp.json changed"), "{again}");
         assert_eq!(
-            get(&app, project.id, Codex).unwrap_err().code,
+            get(&app, project.id, &folder, Codex).unwrap_err().code,
             ErrorCode::BadRequest
         );
         assert!(is_protected_setting("folder_antigravity"));
+        assert!(is_protected_setting("folder_claude"));
     }
 
     #[test]

@@ -281,9 +281,9 @@ impl Pool {
         }
     }
 
-    pub(crate) fn list(&self) -> Vec<(u64, NodeId, Purpose)> {
+    pub(crate) fn list(&self) -> Vec<(u64, NodeId, Setup)> {
         (self.rest().idle.iter())
-            .map(|p| (p.id, p.tip, p.setup.purpose.clone()))
+            .map(|p| (p.id, p.tip, p.setup.clone()))
             .collect()
     }
 
