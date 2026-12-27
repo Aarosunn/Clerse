@@ -5,16 +5,17 @@ use crate::node::{Fence, Node, Row, Slot};
 
 impl Editor {
     pub fn backspace(&mut self) {
-        let (pieces, plain) = (self.pieces.take(), self.before_change.take());
+        let plain = self.before_change.take();
+        let before_lines = std::mem::take(&mut self.before_lines);
+        let by_hand = self.marked_by_hand.filter(|_| !self.is_after_marks());
         self.edit(|e| {
-            let is_undone = plain.is_some();
             match plain {
                 Some(plain) => e.now = plain,
                 None => e.take_back(),
             }
             e.settle();
-            e.pieces = pieces;
-            e.forget_deleted(is_undone);
+            e.marked_by_hand = e.marked_by_hand.or(by_hand);
+            e.before_lines = before_lines;
         });
     }
 

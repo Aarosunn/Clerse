@@ -1,4 +1,5 @@
-use super::{Editor, Piece, State};
+use super::{Editor, State};
+use crate::cursor::Cursor;
 use crate::doc::{Cell, Hold};
 use crate::node::{Node, Slot};
 use crate::rules;
@@ -24,7 +25,7 @@ impl Editor {
             self.settle();
         }
         self.anchor = None;
-        self.press(Piece::Key(c));
+        self.press(c);
         let maths = |s: &State| s.doc.cells.iter().filter(|c| c.math.is_some()).count();
         let is_word = c.is_alphanumeric()
             && self.now.cursor.path.is_empty()
@@ -42,17 +43,41 @@ impl Editor {
         self.typing_word = is_word;
     }
 
+    fn press(&mut self, c: char) {
+        self.before_change = None;
+        if self.is_after_marks() {
+            self.insert_text(c, Hold::Chosen);
+        } else {
+            if c == '/' {
+                self.before_lines.push(self.now.clone());
+            }
+            self.key(c);
+            if self.now.cursor.path.is_empty() {
+                self.before_lines.clear();
+            }
+        }
+        self.settle();
+    }
+
+    pub(super) fn is_after_marks(&self) -> bool {
+        let Cursor { path, at } = &self.now.cursor;
+        let last = at.checked_sub(1).filter(|_| path.is_empty());
+        self.marked_by_hand.is_some()
+            && last.is_some_and(|last| self.now.doc.cells[last].math == self.marked_by_hand)
+    }
+
     pub(super) fn key(&mut self, c: char) {
         if !c.is_alphanumeric() {
-            self.words_to_text(c);
+            self.words_below_line_to_text();
+        }
+        if matches!(c, ')' | ']' | '\n') {
+            self.empty_bracket_to_text();
         }
         if matches!(c, '@' | '#') {
             self.address_to_text();
         }
         if c == '\n' {
-            while let Some(outside) = self.now.cursor.after() {
-                self.now.cursor = outside;
-            }
+            self.leave_all();
             self.insert_text('\n', Hold::Free);
         } else if self.now.cursor.path.is_empty() {
             self.key_in_text(c);

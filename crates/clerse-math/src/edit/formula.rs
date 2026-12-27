@@ -2,10 +2,12 @@ use super::Editor;
 use crate::cursor::{Cursor, Step};
 use crate::doc::Hold;
 use crate::node::{
-    Fence, Node, Row, Slot, base_of, char_of, pair, push_letter, typed_sym, without_group,
+    Fence, Node, Row, Slot, base_of, char_of, pair, push_letter, spell_lone_operator, typed_sym,
+    without_group,
 };
 use crate::typed::{MATH_SIGNS, ends_term};
 
+pub(super) const ENDS_FORMULA: &str = "`$\n";
 const LEAVES_SCRIPT: &str = "+-=<>*~'`";
 
 impl Editor {
@@ -95,13 +97,17 @@ impl Editor {
         {
             from -= 1;
         }
+        if from == at {
+            self.insert_node(Node::Char('/'));
+            self.now.cursor.at += 1;
+            return;
+        }
         let num = self.replace(&path, from..at, vec![Node::Frac(vec![], vec![])]);
         let num = without_group(num);
-        let slot = if num.is_empty() { Slot::Num } else { Slot::Den };
         if let Some(Node::Frac(place, _)) = self.now.doc.node_mut(&path, from) {
             *place = num;
         }
-        self.now.cursor = Cursor { path, at: from }.enter(from, slot, 0);
+        self.now.cursor = Cursor { path, at: from }.enter(from, Slot::Den, 0);
     }
 
     pub(super) fn math_after(&self, path: &[Step], at: usize) -> usize {
@@ -208,6 +214,10 @@ impl Editor {
         }
     }
 
+    pub(super) fn leave_all(&mut self) {
+        self.leave_while(|_| true);
+    }
+
     fn leave_while(&mut self, fits: impl Fn(Slot) -> bool) {
         while self.now.cursor.slot().is_some_and(&fits) {
             self.leave();
@@ -236,6 +246,13 @@ impl Editor {
             '$' if row.is_empty() && self.script_to_sign() => self.key(c),
             '`' if slot.is_script() && !row.is_empty() => {
                 self.leave_while(Slot::is_script);
+                self.key(c);
+            }
+            c if ENDS_FORMULA.contains(c)
+                && !(slot.is_script() && row.is_empty())
+                && self.is_at_every_end() =>
+            {
+                self.leave_all();
                 self.key(c);
             }
             ' ' if slot.is_term() => {
@@ -375,13 +392,7 @@ impl Editor {
         let mut is_changed = false;
         let both = row.last().and_then(char_of).and_then(|b| pair(b, c));
         if c.is_alphabetic() {
-            is_changed = push_letter(row, c);
-            if let [Node::Sym(sym)] = row[..]
-                && !sym.is_operand()
-            {
-                *row = sym.typed.chars().map(Node::Char).collect();
-                is_changed = false;
-            }
+            is_changed = push_letter(row, c) && !spell_lone_operator(row);
         } else if let Some(sym) = both {
             row.pop();
             row.push(Node::Sym(sym));

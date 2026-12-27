@@ -1,4 +1,5 @@
-use super::{Editor, Piece};
+use super::Editor;
+use super::formula::ENDS_FORMULA;
 use crate::cursor::{Cursor, Step};
 use crate::doc::{Cell, Doc};
 use crate::latex::{parse_latex, to_latex};
@@ -28,15 +29,18 @@ impl Editor {
     }
 
     pub fn paste(&mut self, text: &str) {
-        let pieces = self.pieces.take();
         self.edit(|e| {
             e.delete_selection();
-            e.pieces = pieces;
-            e.press(Piece::Paste(text.replace("\r\n", "\n")));
+            e.put_text(&text.replace("\r\n", "\n"));
+            e.settle();
         });
     }
 
-    pub(super) fn put_text(&mut self, text: &str) {
+    fn put_text(&mut self, text: &str) {
+        let is_outside = |c: &Cell| c.text_char().is_some_and(|c| ENDS_FORMULA.contains(c));
+        if self.is_at_every_end() && Doc::load(text).cells.iter().any(is_outside) {
+            self.leave_all();
+        }
         let Cursor { path, at } = self.now.cursor.clone();
         if !path.is_empty() {
             self.put_in_formula(&path, at, &on_one_line(text));

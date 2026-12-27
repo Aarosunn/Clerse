@@ -31,7 +31,7 @@ impl Editor {
             cells.iter_mut().for_each(|c| c.math = Some(id));
             let end = range.start + cells.len();
             self.exchange(range, cells);
-            self.after_marks = self.now.cursor == Cursor::top(end);
+            self.marked_by_hand = (self.now.cursor == Cursor::top(end)).then_some(id);
         }
         self.open_groups();
         self.settle_fences();

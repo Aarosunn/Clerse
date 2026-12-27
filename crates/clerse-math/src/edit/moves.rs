@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::{Editor, Piece};
+use super::Editor;
 use crate::cursor::{Cursor, Step, places, selected, step};
 use crate::node::Node;
 
@@ -39,12 +39,7 @@ impl Editor {
             Go::Start => Some(Cursor::top(0)),
             Go::End => Some(Cursor::top(doc.cells.len())),
         };
-        let pieces = self.pieces.take_if(|_| go == Go::Right && !select);
         self.place(to.unwrap_or(from), select);
-        if let Some(mut pieces) = pieces {
-            pieces.list.push(Piece::Right);
-            self.pieces = Some(pieces);
-        }
     }
 
     pub fn place(&mut self, to: Cursor, select: bool) {
@@ -54,8 +49,8 @@ impl Editor {
         let from = std::mem::replace(&mut self.now.cursor, to);
         self.before_change = None;
         self.typing_word = false;
-        self.after_marks = false;
-        self.pieces = None;
+        self.marked_by_hand = None;
+        self.before_lines.clear();
         self.anchor = if select {
             Some(self.anchor.take().unwrap_or(from))
         } else {
