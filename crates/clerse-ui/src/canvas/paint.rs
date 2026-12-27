@@ -531,7 +531,7 @@ fn in_hand(
     })
 }
 
-pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
+pub fn canvas(world: World, camera: Camera, cx: &App) -> AnyElement {
     let World {
         scene,
         windows,
@@ -567,6 +567,11 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
     };
 
     let dim = |s: SectionId| (scene.windows.iter()).all(|w| w.section != Some(s) || w.clay);
+    let picked = (scene.windows.iter()).find(|w| Some(w.id) == scene.selected);
+    let agent_of = |s: SectionId, chat: clerse_protocol::NodeId| {
+        let id = (picked.filter(|w| w.section == Some(s))).map_or(chat as WinId, |w| w.id);
+        (windows.get(&id)).map_or(ui::AgentLook::Claude, |w| w.read(cx).shown_agent())
+    };
     let title_of = |s: &crate::canvas::scene::Section, chat| -> gpui::SharedString {
         (held_titles.get(&chat).cloned()).unwrap_or_else(|| s.label.clone())
     };
@@ -588,6 +593,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
                     .child(
                         ui::section_frame(title_of(s, chat), t.state, (rect.w, rect.h))
                             .id(("section", s.id as u64))
+                            .agent(agent_of(s.id, chat))
                             .dim(!accent)
                             .plain(t.alone.is_some())
                             .map(|f| {
@@ -839,6 +845,7 @@ pub fn canvas(world: World, camera: Camera) -> impl IntoElement {
         .h(px(screen.h))
         .overflow_hidden()
         .child(inner)
+        .into_any_element()
 }
 
 pub fn size_f(s: Size<Pixels>) -> (f32, f32) {

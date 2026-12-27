@@ -87,6 +87,7 @@ pub type HitHandler = Rc<dyn Fn(ComposerHit, &mut Window, &mut App)>;
 
 pub struct FullComposer {
     pub fill: u32,
+    pub agent: AgentLook,
     pub branch: SharedString,
     pub mode: SharedString,
     pub context: ContextMeter,
@@ -315,12 +316,7 @@ fn stop_tip(turn: bool, agents: usize) -> Option<String> {
     (agents > 0).then(|| format!("{what} {agents} agent{s}"))
 }
 
-fn send_button_full(busy: bool, quiet: bool) -> Div {
-    let (fill, ink) = if quiet {
-        (SEND_QUIET, SEND_QUIET_INK)
-    } else {
-        (BRICK, CREAM)
-    };
+fn send_button_full(busy: bool, fill: u32, ink: u32) -> Div {
     let mark = if busy {
         div()
             .size(u(11.))
@@ -636,6 +632,7 @@ fn head(shows: &Head, _: &mut Window, _: &mut App) -> AnyElement {
 }
 
 struct Controls {
+    agent: AgentLook,
     mode: SharedString,
     context: ContextMeter,
     model: SharedString,
@@ -653,7 +650,7 @@ impl PartialEq for Controls {
     fn eq(&self, other: &Self) -> bool {
         let all = |c: &Self| {
             let (busy, quiet, off) = ((c.busy, c.turn), c.quiet, c.off);
-            (c.agents, busy, quiet, off, c.on.is_some())
+            (c.agent, c.agents, busy, quiet, off, c.on.is_some())
         };
         all(self) == all(other)
             && self.mode == other.mode
@@ -755,8 +752,13 @@ fn controls(
         .tooltip(text_tip(ctx_tip))
         .child(meter)
         .into_any_element();
+    let own = st.agent.colours();
+    let (fill, ink, hover) = match st.quiet {
+        true => (SEND_QUIET, SEND_QUIET_INK, SEND_QUIET),
+        false => (own.solid, CREAM, own.solid_hover),
+    };
     let send = pressable(
-        send_button_full(st.busy, st.quiet),
+        send_button_full(st.busy, fill, ink),
         if st.busy {
             "composer-stop"
         } else {
@@ -768,7 +770,7 @@ fn controls(
             ComposerHit::Send
         },
         &on,
-        |s| s.bg(color(if st.quiet { SEND_QUIET } else { SEND_HOVER })),
+        move |s| s.bg(color(hover)),
     );
     let send = match stop_tip(st.turn, st.agents).filter(|_| st.busy) {
         Some(tip) => div()
@@ -863,6 +865,7 @@ impl RenderOnce for Composer {
             Some((ComposerMenu::Context, ..)) | None => None,
         };
         let shows = Controls {
+            agent: st.agent,
             mode: st.mode,
             context: ContextMeter {
                 open: ctx_open,

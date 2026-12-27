@@ -201,6 +201,7 @@ fn selected_body() -> Div {
             text(TYPE_BODY, TEXT_PLACEHOLDER).child("Reply, or press / for commands"),
             FullComposer {
                 fill: WINDOW,
+                agent: AgentLook::Claude,
                 quiet: false,
                 busy: false,
                 turn: false,

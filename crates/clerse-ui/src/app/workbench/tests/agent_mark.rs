@@ -3,9 +3,10 @@ use super::composer::pick_model;
 use super::unsent::{app, chat};
 use super::*;
 use clerse_protocol::NodeStatus;
-use clerse_theme::components::{AgentLook, PickAt};
+use clerse_theme::components::PickAt;
 use clerse_theme::tokens::{
-    ANTIGRAVITY_BODY, BRICK, CODEX_BODY, CREAM, MARK_ANTIGRAVITY_EYE, MARK_CODEX_EYE,
+    ANTIGRAVITY_COLOURS, BRICK, CLAUDE_COLOURS, CODEX_COLOURS, CREAM, FRAME, MARK_ANTIGRAVITY_EYE,
+    MARK_CODEX_EYE, SECTION_ALONE_DIM_A, SECTION_LINE_WAITING, color_a,
 };
 
 fn paths_of_mark(cx: &mut VisualTestContext) -> Vec<String> {
@@ -107,10 +108,16 @@ fn a_chat_that_goes_on_with_another_cli_changes_its_mark(cx: &mut TestAppContext
 fn a_new_chat_shows_the_cli_that_is_picked_for_it(cx: &mut TestAppContext) {
     let (wb, cx) = app(cx, vec![]);
     assert_eq!(with(&paths_of_mark(cx), BRICK), 1);
-    for (account, colour) in [(2, MARK_ANTIGRAVITY_EYE), (3, MARK_CODEX_EYE)] {
+    for (account, colour, own) in [
+        (2, MARK_ANTIGRAVITY_EYE, ANTIGRAVITY_COLOURS),
+        (3, MARK_CODEX_EYE, CODEX_COLOURS),
+    ] {
         pick_model(&wb, cx, account, PickAt::Model(0));
         draw(cx);
         assert_eq!(with(&paths_of_mark(cx), colour), 1);
+        assert_eq!(fill_of_send(cx), format!("{:?}", color(own.solid)));
+        let tint = [color_a(own.alone_a), color(own.alone_line)].map(|c| format!("{c:?}"));
+        assert_eq!(fill_and_line_of_section(cx, crate::derive::NO_CHAT), tint);
     }
 }
 
@@ -199,7 +206,8 @@ fn the_bar_of_the_picked_chat_has_the_colour_of_its_cli(cx: &mut TestAppContext)
         let (_, cx) = app(cx, answered_by(account));
         bar_of(cx, "win-tab-frame-1")
     });
-    let own = [BRICK, CODEX_BODY, ANTIGRAVITY_BODY].map(|of| format!("{:?}", color(of)));
+    let own = [CLAUDE_COLOURS, CODEX_COLOURS, ANTIGRAVITY_COLOURS];
+    let own = own.map(|of| format!("{:?}", color(of.solid)));
     assert_eq!([claude, codex, agy], own);
 }
 
@@ -209,9 +217,9 @@ fn the_bar_of_a_branch_with_nothing_sent_has_the_colour_of_the_picked_cli(cx: &m
     super::unsent::select(&wb, cx, 3);
     later(cx, 2000);
     let (marks, bar) = (2, 1);
-    assert_eq!(all_with(cx, [BRICK, CODEX_BODY]), [marks + bar, 0]);
+    assert_eq!(all_with(cx, [BRICK, CODEX_COLOURS.solid]), [marks + bar, 0]);
     pick_model(&wb, cx, 3, PickAt::Model(0));
-    assert_eq!(all_with(cx, [BRICK, CODEX_BODY]), [marks - 1, bar]);
+    assert_eq!(all_with(cx, [BRICK, CODEX_COLOURS.solid]), [marks - 1, bar]);
 }
 
 fn colours_in(look: &str) -> Vec<String> {
@@ -227,6 +235,7 @@ fn place_of(cx: &mut VisualTestContext, name: &'static str) -> [f32; 4] {
 }
 
 fn fill_of_send(cx: &mut VisualTestContext) -> String {
+    later(cx, 2000);
     let button = place_of(cx, "composer-send");
     let scale = cx.update(|w, _| w.scale_factor());
     let near = |a: f32, b: f32| (a / scale - b).abs() < 1.;
@@ -258,13 +267,6 @@ fn fill_and_line_of_section(cx: &mut VisualTestContext, chat: i64) -> [String; 2
     colours.try_into().expect("a section is a fill and a line")
 }
 
-fn is_tinted_as(cx: &mut VisualTestContext, bar: &str) {
-    for colour in fill_and_line_of_section(cx, 1) {
-        let away = (hue_of(&colour) - hue_of(bar)).abs();
-        assert!(away < 0.06, "{colour} is no tint of {bar}");
-    }
-}
-
 #[gpui::test]
 fn the_send_button_of_the_picked_chat_has_the_colour_of_its_bar(cx: &mut TestAppContext) {
     for account in [1, 4, 3] {
@@ -275,11 +277,25 @@ fn the_send_button_of_the_picked_chat_has_the_colour_of_its_bar(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn the_section_of_the_picked_chat_is_tinted_as_its_bar(cx: &mut TestAppContext) {
-    for account in [1, 4, 3] {
+fn the_send_button_under_the_pointer_is_a_lighter_one_of_its_own_colour(cx: &mut TestAppContext) {
+    let own = [CLAUDE_COLOURS, CODEX_COLOURS, ANTIGRAVITY_COLOURS];
+    for (account, own) in [1, 4, 3].into_iter().zip(own) {
         let (_, cx) = app(cx, answered_by(account));
-        let bar = bar_of(cx, "win-tab-frame-1");
-        is_tinted_as(cx, &bar);
+        later(cx, 2000);
+        let at = cx.debug_bounds("composer-send").unwrap().center();
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        let hover = format!("{:?}", color(own.solid_hover));
+        assert_eq!(fill_of_send(cx), hover, "account {account}");
+    }
+}
+
+#[gpui::test]
+fn the_section_of_the_picked_chat_is_tinted_as_its_bar(cx: &mut TestAppContext) {
+    let own = [CLAUDE_COLOURS, CODEX_COLOURS, ANTIGRAVITY_COLOURS];
+    for (account, own) in [1, 4, 3].into_iter().zip(own) {
+        let (_, cx) = app(cx, answered_by(account));
+        let tint = [color_a(own.alone_a), color(own.alone_line)].map(|c| format!("{c:?}"));
+        assert_eq!(fill_and_line_of_section(cx, 1), tint, "account {account}");
     }
 }
 
@@ -288,7 +304,38 @@ fn a_section_with_branches_is_tinted_as_the_one_that_is_picked(cx: &mut TestAppC
     let (wb, cx) = app(cx, chat(NodeStatus::Done));
     super::unsent::select(&wb, cx, 3);
     pick_model(&wb, cx, 3, PickAt::Model(0));
-    is_tinted_as(cx, &format!("{:?}", color(AgentLook::Codex.colour())));
+    for (picked, own) in [(3, CODEX_COLOURS), (2, CLAUDE_COLOURS)] {
+        super::unsent::select(&wb, cx, picked);
+        let tint = [color_a(own.section_a), color(own.section_line)].map(|c| format!("{c:?}"));
+        assert_eq!(fill_and_line_of_section(cx, 1), tint, "message {picked}");
+    }
+}
+
+#[gpui::test]
+fn a_section_that_waits_for_the_user_has_the_red_line_of_every_cli(cx: &mut TestAppContext) {
+    let mut nodes = chat(NodeStatus::Streaming);
+    nodes[..2].iter_mut().for_each(|n| n.account_id = 4);
+    let (wb, cx) = app(cx, nodes);
     super::unsent::select(&wb, cx, 2);
-    is_tinted_as(cx, &format!("{:?}", color(AgentLook::Claude.colour())));
+    tell(&wb, cx, Event::ControlRequest(permission("r", 1)));
+    let tint = [
+        color_a(CODEX_COLOURS.section_a),
+        color(SECTION_LINE_WAITING),
+    ];
+    assert_eq!(
+        fill_and_line_of_section(cx, 1),
+        tint.map(|c| format!("{c:?}"))
+    );
+}
+
+#[gpui::test]
+fn the_section_of_a_chat_that_is_not_picked_has_no_tint_of_its_cli(cx: &mut TestAppContext) {
+    let mut nodes = answered_by(4);
+    for (id, parent, role) in [(10, None, Role::User), (11, Some(10), Role::Assistant)] {
+        nodes.push(node(id, parent, role));
+    }
+    let (wb, cx) = app(cx, nodes);
+    super::unsent::select(&wb, cx, 11);
+    let neutral = [color_a(SECTION_ALONE_DIM_A), color(FRAME)].map(|c| format!("{c:?}"));
+    assert_eq!(fill_and_line_of_section(cx, 1), neutral);
 }

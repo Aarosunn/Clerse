@@ -56,11 +56,11 @@ impl AgentLook {
         }
     }
 
-    pub fn colour(self) -> u32 {
+    pub fn colours(self) -> AgentColours {
         match self {
-            AgentLook::Codex => CODEX_BODY,
-            AgentLook::Antigravity => ANTIGRAVITY_BODY,
-            AgentLook::Claude | AgentLook::Other => BRICK,
+            AgentLook::Codex => CODEX_COLOURS,
+            AgentLook::Antigravity => ANTIGRAVITY_COLOURS,
+            AgentLook::Claude | AgentLook::Other => CLAUDE_COLOURS,
         }
     }
 

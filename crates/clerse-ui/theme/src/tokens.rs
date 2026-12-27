@@ -441,8 +441,39 @@ pub const ANTIGRAVITY_GREEN: u32 = 0x34A853;
 pub const ANTIGRAVITY_YELLOW: u32 = 0xFBBC05;
 pub const ANTIGRAVITY_RED: u32 = 0xEA4335;
 
-pub const CODEX_BODY: u32 = 0x3C6AA4;
-pub const ANTIGRAVITY_BODY: u32 = 0x377152;
+pub struct AgentColours {
+    pub solid: u32,
+    pub solid_hover: u32,
+    pub section_a: u32,
+    pub section_line: u32,
+    pub alone_a: u32,
+    pub alone_line: u32,
+}
+pub const CLAUDE_COLOURS: AgentColours = AgentColours {
+    solid: BRICK,
+    solid_hover: SEND_HOVER,
+    section_a: SECTION_BOX_A,
+    section_line: SECTION_LINE,
+    alone_a: SECTION_ALONE_A,
+    alone_line: SECTION_ALONE_LINE,
+};
+pub const CODEX_COLOURS: AgentColours = AgentColours {
+    solid: 0x2942C2,
+    solid_hover: 0x3351D1,
+    section_a: 0x1B2A5C38,
+    section_line: 0x4C5A7D,
+    alone_a: 0x1B2A5C42,
+    alone_line: 0x384C86,
+};
+pub const ANTIGRAVITY_COLOURS: AgentColours = AgentColours {
+    solid: 0x117034,
+    solid_hover: 0x257E41,
+    section_a: 0x12402A38,
+    section_line: 0x45634D,
+    alone_a: 0x12402A42,
+    alone_line: 0x2D5C3B,
+};
+
 pub const MARK_CODEX: [u32; 6] = [0xDCD6FF, 0x8F8AF2, 0x5552E2, 0x8C9CF4, 0x4A4FE6, 0x2A26C8];
 pub const MARK_CODEX_EYE: u32 = 0xF5F4FF;
 pub const MARK_ANTIGRAVITY: [u32; 6] = [0x4189F7, 0x009CDE, 0x5BBD8F, 0xAEBF56, 0xED8E27, 0xEF6149];

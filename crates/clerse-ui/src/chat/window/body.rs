@@ -100,6 +100,7 @@ impl ThreadWindow {
         };
         let state = FullComposer {
             fill: self.look().map_or(WINDOW, |l| l.fill),
+            agent: self.shown_agent(),
             busy: typable && (turn || *agents > 0 && self.box_empty),
             turn,
             agents: *agents,

@@ -39,6 +39,7 @@ struct Shows {
     title: SharedString,
     state: SectionState,
     size: (f32, f32),
+    agent: AgentLook,
     dim: bool,
     plain: bool,
 }
@@ -53,6 +54,7 @@ pub fn section_frame(
             title: title.into(),
             state,
             size,
+            agent: AgentLook::Claude,
             dim: false,
             plain: false,
         },
@@ -64,6 +66,11 @@ pub fn section_frame(
 impl SectionFrame {
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
+        self
+    }
+
+    pub fn agent(mut self, agent: AgentLook) -> Self {
+        self.shows.agent = agent;
         self
     }
 
@@ -162,15 +169,15 @@ impl Shows {
             None => (title.into_any_element(), title_w),
         };
         let tab_w = TITLE_X + DOT + DOT_GAP + title_w + TAIL;
+        let own = self.agent.colours();
+        let (fill, line) = match self.dim {
+            true => (SECTION_BOX_DIM_A, SECTION_LINE),
+            false => (own.section_a, own.section_line),
+        };
         let line = if self.state == SectionState::Waiting {
             SECTION_LINE_WAITING
         } else {
-            SECTION_LINE
-        };
-        let fill = if self.dim {
-            SECTION_BOX_DIM_A
-        } else {
-            SECTION_BOX_A
+            line
         };
         let shape = canvas(
             |_, _, _| {},
@@ -187,7 +194,7 @@ impl Shows {
         let shape = if self.plain {
             let (fill, line) = match self.dim {
                 true => (SECTION_ALONE_DIM_A, FRAME),
-                false => (SECTION_ALONE_A, SECTION_ALONE_LINE),
+                false => (own.alone_a, own.alone_line),
             };
             let paint = move |b, (), window: &mut Window, _: &mut App| {
                 let k = f32::from(window.rem_size()) / 16.;

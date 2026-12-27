@@ -16,7 +16,7 @@ fn k(window: &Window) -> f32 {
 
 fn tab_style(selected: bool, agent: AgentLook, k: f32) -> TabStyle {
     if selected {
-        TabStyle::selected(color(agent.colour()), k)
+        TabStyle::selected(color(agent.colours().solid), k)
     } else {
         TabStyle::unselected(k)
     }

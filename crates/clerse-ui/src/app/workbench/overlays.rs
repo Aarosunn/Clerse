@@ -108,6 +108,7 @@ impl Workbench {
                 held_titles: self.held_titles(cx),
             },
             cam,
+            cx,
         );
         let zoom_capture = {
             let this = cx.entity().downgrade();

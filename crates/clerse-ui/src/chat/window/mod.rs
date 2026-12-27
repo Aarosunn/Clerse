@@ -633,7 +633,7 @@ impl ThreadWindow {
         };
     }
 
-    pub(super) fn shown_agent(&self) -> clerse_theme::components::AgentLook {
+    pub(crate) fn shown_agent(&self) -> clerse_theme::components::AgentLook {
         let picked = self.modes.filter(|_| self.win.unsent);
         picked.map_or_else(|| self.win.agent(), |m| crate::derive::agent_look(m.driver))
     }
