@@ -6,7 +6,7 @@ use crate::execution::start;
 use crate::execution::start::{MAX_AGENTS, MAX_TURNS};
 use crate::features::{
     accounts, actions, agents, canvas_chats, chat, clear, collections, commands, context, describe,
-    files, folder, inbox, mode, projects, saved_prompts, shells, usage,
+    files, folder, inbox, mode, projects, saved_prompts, session_files, shells, usage,
 };
 use crate::in_time::in_place;
 use crate::{App, EVENTS_KEPT, NO_PROJECT, execution, lock};
@@ -325,7 +325,8 @@ fn changes_no_answer(call: &Call) -> bool {
         | Call::ShellOutput { .. }
         | Call::ToolOutput { .. }
         | Call::ChatGetMode { .. }
-        | Call::ProjectFiles { .. } => true,
+        | Call::ProjectFiles { .. }
+        | Call::SessionList { .. } => true,
         Call::ProjectAdd { .. }
         | Call::ProjectUpdate { .. }
         | Call::ProjectUpdateMany { .. }
@@ -746,6 +747,13 @@ fn answer(
                 files::list(&app_c, project_id, query, limit)
                     .await
                     .and_then(to_value)
+            });
+            None
+        }
+        Call::SessionList { project_id } => {
+            let find = async move { session_files::find(&app_c, project_id).await };
+            spawn_late(app, id, late, find, |app, found| {
+                to_value(found.unknown_to(&app.store).map_err(internal)?)
             });
             None
         }
@@ -1570,6 +1578,7 @@ fn dispatch(app: &Arc<App>, id: u64, call: Call, sub: &mut Sub) -> Result<Value,
         Call::NodeList { .. }
         | Call::ChatDescribe { .. }
         | Call::ProjectFiles { .. }
+        | Call::SessionList { .. }
         | Call::ShellStop { .. }
         | Call::NodeDelete { .. }
         | Call::NodeRestore { .. }

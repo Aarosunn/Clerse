@@ -31,6 +31,10 @@ fn transcripts_dir_from(variable: Option<std::ffi::OsString>) -> PathBuf {
         .join(".claude/projects")
 }
 
+pub(crate) fn projects_dir(default: &Path, config_dir: Option<&str>) -> PathBuf {
+    config_dir.map_or_else(|| default.to_owned(), |d| Path::new(d).join("projects"))
+}
+
 /// The folder of a project in Claude's transcripts. Recorded: `cwd` and `memory_paths` in
 /// `dev/fixtures/claude/session_clear.ndjson`.
 pub(crate) fn cwd_key(cwd: &str) -> String {
@@ -309,10 +313,9 @@ pub(crate) fn sweep_replaced_sessions(store: &Store, root: &Path, now: i64) -> S
     }
     let swept = store.while_current_sessions_stay(|current| {
         let sweep = |row: &ReplacedSession| {
-            let own = (row.config_dir.as_ref()).map(|d| Path::new(d).join("projects"));
-            let root = own.as_deref().unwrap_or(root);
+            let root = projects_dir(root, row.config_dir.as_deref());
             (!current.contains(&row.session_id))
-                .then(|| delete_transcript_in(root, &cwd_key(&row.cwd), &row.session_id))
+                .then(|| delete_transcript_in(&root, &cwd_key(&row.cwd), &row.session_id))
         };
         expired.iter().map(sweep).collect::<Vec<_>>()
     });

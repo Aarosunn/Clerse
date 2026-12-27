@@ -486,6 +486,8 @@ pub enum Call {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
     },
+    #[serde(rename = "session.list")]
+    SessionList { project_id: ProjectId },
 }
 
 fn default_cost_days() -> u32 {

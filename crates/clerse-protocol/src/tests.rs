@@ -2248,6 +2248,33 @@ fn chat_describe_request_and_response_round_trip() {
 }
 
 #[test]
+fn session_list_and_its_record_round_trip() {
+    let request = json!({"id": 5, "method": "session.list", "params": {"project_id": 7}});
+    let read = parse(request.clone());
+    assert_eq!(read.call, Call::SessionList { project_id: 7 });
+    assert_eq!(serde_json::to_value(&read).unwrap(), request);
+
+    let id = "11111111-1111-4111-8111-111111111111";
+    let named = json!({"session_id": id, "account_id": 2, "title": "The parser",
+        "last_used": 1_798_192_800_000_i64, "messages": 4});
+    let mut session = Session {
+        session_id: id.into(),
+        account_id: 2,
+        title: Some("The parser".into()),
+        last_used: 1_798_192_800_000,
+        messages: 4,
+    };
+    assert_eq!(serde_json::to_value(&session).unwrap(), named);
+    assert_eq!(serde_json::from_value::<Session>(named).unwrap(), session);
+
+    session.title = None;
+    let bare = json!({"session_id": id, "account_id": 2,
+        "last_used": 1_798_192_800_000_i64, "messages": 4});
+    assert_eq!(serde_json::to_value(&session).unwrap(), bare);
+    assert_eq!(serde_json::from_value::<Session>(bare).unwrap(), session);
+}
+
+#[test]
 fn the_attachment_limits_are_the_ones_protocol_md_names() {
     let doc = include_str!("../../../docs/spec/PROTOCOL.md");
     let mib = |b: u64| b / (1024 * 1024);
