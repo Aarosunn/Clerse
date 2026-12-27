@@ -373,15 +373,12 @@ fn m_on_the_permissions_page_does_nothing_and_leaves_it_the_keys() {
 }
 
 #[test]
-fn the_sheet_has_five_sections_and_opens_on_daemon() {
+fn the_sheet_has_four_sections_and_opens_on_daemon() {
     let l = live(vec![]);
     let mut st = MenuState::default();
     assert_eq!(click(&mut st, &l, Click::Settings), None);
     let s = sheet(&l, &st);
-    assert_eq!(
-        labels(&s),
-        ["Daemon", "Permissions", "Usage", "Cost", "Replies"]
-    );
+    assert_eq!(labels(&s)[..4], ["Daemon", "Permissions", "Usage", "Cost"]);
     assert_eq!(
         s.nav.iter().map(|(_, n)| n.current).collect::<Vec<_>>(),
         [true, false, false, false, false]
@@ -390,6 +387,14 @@ fn the_sheet_has_five_sections_and_opens_on_daemon() {
     let st = opened(Section::Cost);
     assert!(matches!(sheet(&l, &st).page, Page::Cost(_)));
     assert_eq!(sheet(&l, &st).title, "Cost");
+}
+
+#[test]
+fn behind_the_four_sections_comes_replies() {
+    let l = live(vec![]);
+    let s = sheet(&l, &opened(Section::Replies));
+    assert_eq!(labels(&s)[4..], ["Replies"]);
+    assert_eq!(s.title, "Replies");
 }
 
 #[test]
