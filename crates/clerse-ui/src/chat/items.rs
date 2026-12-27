@@ -9,7 +9,7 @@ use gpui::{AnyElement, App, IntoElement, MouseButton, SharedString, Window, div,
 use super::live::TurnTime;
 use super::slash::{SuggestBody, SuggestView};
 use crate::app::ui_state::{ComposerView, Hit, Menu, Row};
-use crate::canvas::scene::{Dot, Item, RowTime, ToolGroup, ToolRow, WinId, tenths};
+use crate::canvas::scene::{Dot, Item, RowTime, ToolGroup, ToolRow, WinId};
 use crate::derive::rows_shown;
 use crate::state::side_windows::SideKind;
 
@@ -343,11 +343,7 @@ fn time_passed<'a>(rows: impl Iterator<Item = &'a ToolRow>) -> String {
         passed += (to - from.max(counted_to)).max(0);
         counted_to = counted_to.max(to);
     }
-    if passed < 60_000 {
-        tenths(passed)
-    } else {
-        crate::derive::run_time(passed / 1000)
-    }
+    crate::derive::tool_run_time(passed)
 }
 
 fn summary_end(g: &ToolGroup) -> (&str, String) {
