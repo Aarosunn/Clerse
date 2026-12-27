@@ -44,6 +44,7 @@ pub(crate) struct Figures {
     shown: HashMap<Key, Shown>,
     of_row: HashMap<RowId, DrawFigure>,
     ruler: Option<Rc<Ruler>>,
+    width: Option<f32>,
     out: Rc<Out>,
     held: Option<(NodeId, String)>,
     on_grab: Option<OnGrab>,
@@ -156,7 +157,8 @@ impl Figures {
             return shown.figure().draws();
         }
         self.make_room();
-        let shown = Shown::new(source, ended, still, FIRST_WIDTH, ruler);
+        let width = self.width.unwrap_or(FIRST_WIDTH);
+        let shown = Shown::new(source, ended, still, width, ruler);
         let draws = shown.figure().draws();
         self.shown.insert(key.clone(), shown);
         draws
@@ -177,7 +179,9 @@ impl Figures {
         let Some(shown) = self.shown.get_mut(key) else {
             return 0.;
         };
-        shown.fit(width.max(1.), ruler);
+        let width = width.max(1.);
+        shown.fit(width, ruler);
+        self.width = Some(width);
         shown.height()
     }
 }
