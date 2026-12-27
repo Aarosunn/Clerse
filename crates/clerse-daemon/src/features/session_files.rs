@@ -2,7 +2,9 @@ use super::describe::auto_chat_initial_title;
 use super::transcripts::{self, NoProjectDir};
 use crate::App;
 use crate::data::store::{DbResult, Store};
-use crate::drivers::claude::{RowRead, SessionRow, is_refused, session_rows};
+use crate::drivers::claude::{
+    ENTRYPOINT, RowOrigin, RowRead, SessionRow, is_refused, row_origins, session_rows,
+};
 use crate::errors::{internal, not_found};
 use clerse_protocol::{AccountId, Driver, ProjectId, RpcError, Session};
 use serde_json::Value;
@@ -61,7 +63,7 @@ pub(crate) struct SessionFile {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
+pub(super) struct FileStamp {
     size: u64,
     modified: SystemTime,
 }
@@ -224,7 +226,7 @@ fn read_if_changed(
     Ok(Some(CachedFile { stamp, session }))
 }
 
-fn stamp(meta: &std::fs::Metadata) -> io::Result<FileStamp> {
+pub(super) fn stamp(meta: &std::fs::Metadata) -> io::Result<FileStamp> {
     Ok(FileStamp {
         size: meta.len(),
         modified: meta.modified()?,
@@ -361,6 +363,36 @@ fn replace(title: &mut Option<String>, new: &Value) {
 
 pub(super) fn entrypoint(row: &SessionRow) -> Option<String> {
     row.entrypoint.as_str().map(str::to_owned)
+}
+
+pub(super) enum Written {
+    OnlyByUs(FileStamp),
+    ByAnotherProgram,
+}
+
+pub(super) fn who_wrote(path: &Path) -> io::Result<Written> {
+    let file = open_regular(path)?;
+    let before = stamp(&file.metadata()?)?;
+    let (mut file, mut line) = (BufReader::new(file), vec![]);
+    while file.read_until(b'\n', &mut line)? > 0 {
+        if row_origins(&line).iter().any(is_message_of_another_program) {
+            return Ok(Written::ByAnotherProgram);
+        }
+        line.clear();
+    }
+    Ok(Written::OnlyByUs(before))
+}
+
+fn is_message_of_another_program(row: &RowOrigin) -> bool {
+    let is_another = (row.entrypoint.as_str()).is_some_and(|program| program != ENTRYPOINT);
+    let may_be_message = match row.kind.as_str() {
+        Some("user" | "assistant") => true,
+        Some("attachment") if row.is_broken && row.attachment.is_null() => true,
+        Some("attachment") => is_typed_into_reply(&row.attachment),
+        Some(_) => false,
+        None => row.is_broken,
+    };
+    is_another && may_be_message && row.is_sidechain != true
 }
 
 pub(super) fn timestamp_ms(v: &Value) -> Option<i64> {

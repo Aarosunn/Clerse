@@ -709,7 +709,6 @@ pub async fn start(config: Config) -> io::Result<Handle> {
         data_dir,
         ..App::idle(store)
     });
-    features::transcripts::sweep_now(&app);
     features::transcripts::spawn_hourly_sweep(&app);
     app.spawn(memory::give_back(app.clone()));
     app.spawn(execution::reply::save_running(app.clone()));
@@ -735,6 +734,7 @@ pub async fn start(config: Config) -> io::Result<Handle> {
             serve,
         )));
     }
+    features::transcripts::sweep(app.clone()).await;
     Ok(Handle {
         app,
         accept,
@@ -808,9 +808,9 @@ pub(crate) fn private(path: &std::path::Path, mode: u32) -> io::Result<()> {
 
 pub async fn run(config: Config) -> io::Result<()> {
     let socket = config.socket.clone();
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let handle = start(config).await?;
     eprintln!("clerse-daemon: listening on {}", socket.display());
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = tokio::signal::ctrl_c() => {}
         _ = term.recv() => {}
