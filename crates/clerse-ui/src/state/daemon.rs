@@ -313,7 +313,7 @@ impl Model {
             });
             match there.map(|a| a.id) {
                 None => self.on_send_failed(&call),
-                Some(id) if view_id.is_some() => {
+                Some(id) if view_id.is_some() && !self.figure_answers.contains_key(&id) => {
                     self.figure_asks.insert(id);
                 }
                 Some(_) => {}

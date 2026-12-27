@@ -1,4 +1,4 @@
-use clerse_protocol::{Aside, Call, NodeId, NodeStatus, View, ViewId, ViewItem, ViewKind};
+use clerse_protocol::{Aside, AsideId, Call, NodeId, NodeStatus, View, ViewId, ViewItem, ViewKind};
 use clerse_theme::components::figures_in;
 
 use super::title;
@@ -82,10 +82,46 @@ impl Model {
         redo
     }
 
+    fn asks_from_before_the_start(&mut self) {
+        let Some(project_id) = self.project else {
+            return;
+        };
+        let mut lists = [
+            Call::AsideList { project_id },
+            Call::ViewList { project_id },
+        ]
+        .into_iter();
+        let done = self.figures_caught_up.contains(&project_id);
+        if done || !lists.all(|list| self.listed.contains(&list)) {
+            return;
+        }
+        let still_counts = |a: &&Aside| {
+            let Some(card) = a.view_id.and_then(|v| self.figure(v)) else {
+                return false;
+            };
+            let now = card.item.text.as_deref().unwrap_or_default();
+            match a.status {
+                NodeStatus::Streaming => true,
+                NodeStatus::Done => {
+                    a.content.finished_at > Some(card.updated_at)
+                        && matches!(change_in(&a.content.text, now), Some(Change::To(_)))
+                }
+                _ => false,
+            }
+        };
+        let asks: Vec<AsideId> = (self.asides.iter())
+            .filter(still_counts)
+            .map(|a| a.id)
+            .collect();
+        self.figure_asks.extend(asks);
+        self.figures_caught_up.insert(project_id);
+    }
+
     pub(crate) fn figures_answered(&mut self) -> Vec<Call> {
         if !self.connected {
             return vec![];
         }
+        self.asks_from_before_the_start();
         let done: Vec<Aside> = (self.asides.iter())
             .filter(|a| a.status != NodeStatus::Streaming && self.figure_asks.contains(&a.id))
             .cloned()
