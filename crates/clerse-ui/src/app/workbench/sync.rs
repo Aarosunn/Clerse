@@ -537,7 +537,7 @@ impl Workbench {
             Source::Live(l) => l.turn_times(),
             Source::Fixture { turn_times, .. } => turn_times.clone(),
         };
-        let draws_figures = (self.live_ref()).is_none_or(|l| l.model.figures.unwrap_or(true));
+        let draws_figures = self.draws_figures();
         let figures_out =
             Rc::new((self.live_ref()).map_or_default(|l| crate::figures::out(&l.model)));
         for v in window_views(&self.scene) {
