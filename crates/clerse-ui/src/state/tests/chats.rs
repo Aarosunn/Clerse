@@ -428,6 +428,41 @@ fn a_window_nobody_touched_takes_nothing_back() {
 }
 
 #[test]
+fn a_first_save_that_was_refused_goes_again_unless_the_other_window_has_that_section() {
+    let canvas = |sections: &[_], x| CanvasLayout {
+        camera: Some(clerse_protocol::Camera { x, y: 0., zoom: 1. }),
+        sections: sections.to_vec(),
+        ..Default::default()
+    };
+    let get = Call::CanvasGet { project_id: 1 };
+    let conflict = || Err(RpcError::new(ErrorCode::Conflict, ""));
+    let (ours, theirs) = (placed(1, 50.), placed(1, 70.));
+    for (stored, again) in [
+        (canvas(&[], 5.), Some(canvas(&[ours.clone()], 5.))),
+        (canvas(&[theirs.clone()], 5.), None),
+    ] {
+        let mut m = model();
+        m.on_response(&get, Ok(json!(canvas(&[], 0.))));
+        let own = m.restore_sections(vec![ours.clone()]);
+        assert_eq!(own.len(), 1);
+        for _ in 0..2 {
+            assert_eq!(m.on_response(&own[0], conflict()), vec![get.clone()]);
+            let sent = m.on_response(&get, Ok(json!(stored)));
+            let set = again.clone().map(|layout| Call::CanvasSet {
+                project_id: 1,
+                layout,
+            });
+            assert_eq!(sent, Vec::from_iter(set));
+            assert_eq!(m.layout.as_ref(), Some(again.as_ref().unwrap_or(&stored)));
+        }
+        let later = canvas(std::slice::from_ref(&theirs), 9.);
+        m.on_response(&own[0], conflict());
+        assert_eq!(m.on_response(&get, Ok(json!(later))), vec![]);
+        assert_eq!(m.layout, Some(later), "the other window's came first");
+    }
+}
+
+#[test]
 fn a_labelled_layout_save_offline_changes_nothing() {
     let mut m = model();
     let at = CanvasLayout::default();

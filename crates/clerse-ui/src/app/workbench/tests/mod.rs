@@ -47,6 +47,7 @@ mod questions;
 mod rail;
 mod reconnect;
 mod rename;
+mod reopened;
 mod requests;
 mod rest;
 mod scroll;
