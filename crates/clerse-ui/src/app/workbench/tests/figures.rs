@@ -374,3 +374,47 @@ fn switched_off_a_figure_is_its_text(cx: &mut TestAppContext) {
     assert!(!turn(cx, false));
     assert!(turn(cx, true));
 }
+
+#[gpui::test]
+fn switched_off_a_reply_in_the_hand_shows_its_figure_as_text_too(cx: &mut TestAppContext) {
+    use crate::canvas::carrying::{Pull, Pulled};
+    let (wb, cx) = open_with(TREE, false, cx);
+    let what = Pulled {
+        win: 1,
+        item: 1,
+        what: Pull::Stays(""),
+    };
+    for on in [true, false] {
+        let mini = wb.update(cx, |t, _| {
+            t.live_mut().unwrap().model.figures = Some(on);
+            t.pulled_window(&what, (400., 300.)).unwrap()
+        });
+        assert_eq!(mini.draws_figures, on);
+    }
+}
+
+#[gpui::test]
+fn a_figure_on_its_card_is_text_in_both_places_while_figures_are_off(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(TREE, false, cx);
+    let calls = pull_out(&wb, cx);
+    made(&wb, cx, &calls[0]);
+    sent(&wb, cx);
+    for on in [true, false, true] {
+        wb.update(cx, |t, _| {
+            let l = t.live_mut().unwrap();
+            l.model.figures = Some(on);
+            l.dirty = true;
+        });
+        draw(cx);
+        let draws = wb.read_with(cx, |t, cx| {
+            let card = crate::viewer::view_win(9);
+            [1, card].map(|w| t.windows[&w].read(cx).draws_figures)
+        });
+        assert_eq!(draws, [on, on]);
+        assert!(
+            cx.debug_bounds(HERE).is_none(),
+            "nothing to drag in the reply"
+        );
+    }
+    assert_eq!(sent(&wb, cx), [], "the card itself is not changed");
+}
