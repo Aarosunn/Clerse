@@ -30,7 +30,7 @@ impl Kept {
 #[derive(Clone)]
 pub struct Read {
     text: SharedString,
-    is_readable: bool,
+    tiny_as_typed: bool,
     doc: Rc<Doc>,
     kept: Rc<RefCell<Vec<Kept>>>,
 }
@@ -38,7 +38,7 @@ pub struct Read {
 pub struct FormulaText {
     id: ElementId,
     text: SharedString,
-    is_readable: bool,
+    tiny_as_typed: bool,
 }
 
 impl FormulaText {
@@ -46,15 +46,13 @@ impl FormulaText {
         text.contains("\\(").then(|| Self {
             id: id.into(),
             text: text.to_owned().into(),
-            is_readable: false,
+            tiny_as_typed: false,
         })
     }
 
-    /// A formula that would have to be too small for its room is shown as it was typed. Not in a
-    /// text box, where the editor draws it small.
-    pub fn readable(self) -> Self {
+    pub fn tiny_ones_as_typed(self) -> Self {
         Self {
-            is_readable: true,
+            tiny_as_typed: true,
             ..self
         }
     }
@@ -73,7 +71,7 @@ pub fn words_with_formulas(
     let is_plain = words.same_style(&Inline::default());
     let drawn = FormulaText::of(id, &words.text)
         .filter(|_| is_plain)?
-        .readable();
+        .tiny_ones_as_typed();
     let text = text(size, ink).line_height(gpui::relative(BUBBLE_LINE));
     let words = text.whitespace_normal().pr(u(3.)).child(drawn);
     Some(words.debug_selector(|| "formulas".into()))
@@ -87,11 +85,11 @@ impl IntoElement for FormulaText {
 }
 
 impl Read {
-    fn new(text: SharedString, is_readable: bool) -> Self {
+    fn new(text: SharedString, tiny_as_typed: bool) -> Self {
         Self {
             doc: Rc::new(Doc::load(&text)),
             text,
-            is_readable,
+            tiny_as_typed,
             kept: Rc::default(),
         }
     }
@@ -141,7 +139,7 @@ impl Read {
             FormulaPage::new(doc, &sizes, look.clone(), width, window, cx)
         };
         let page = set(&self.doc);
-        if !self.is_readable {
+        if !self.tiny_as_typed {
             return page;
         }
         let tiny = tiny_formulas(&self.doc, &page, look.px(LEAST_READABLE));
@@ -197,7 +195,7 @@ impl Element for FormulaText {
         let text = &self.text;
         let read = window.with_optional_element_state(id, |known: Option<Option<Read>>, _| {
             let known = known.flatten().filter(|read| read.text == *text);
-            let read = known.unwrap_or_else(|| Read::new(text.clone(), self.is_readable));
+            let read = known.unwrap_or_else(|| Read::new(text.clone(), self.tiny_as_typed));
             (read.clone(), Some(read))
         });
         let (of, measured) = (look.clone(), read.clone());

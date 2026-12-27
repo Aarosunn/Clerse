@@ -66,20 +66,19 @@ fn a_formula_wider_than_the_bubble_stays_inside(cx: &mut TestAppContext) {
 
 type Painted = Rc<RefCell<Option<(Bounds<Pixels>, Rc<ui::FormulaPage>)>>>;
 
-/// Tells which page of the text in it was painted, and the box it was painted in.
-struct Watched {
+struct TellsWhatItPaints {
     text: ui::FormulaText,
     painted: Painted,
 }
 
-impl IntoElement for Watched {
+impl IntoElement for TellsWhatItPaints {
     type Element = Self;
     fn into_element(self) -> Self {
         self
     }
 }
 
-impl Element for Watched {
+impl Element for TellsWhatItPaints {
     type RequestLayoutState = <ui::FormulaText as Element>::RequestLayoutState;
     type PrepaintState = Rc<ui::FormulaPage>;
 
@@ -134,8 +133,10 @@ fn in_a_bubble(
     cx: &mut VisualTestContext,
 ) -> (Bounds<Pixels>, Rc<ui::FormulaPage>) {
     let painted = Painted::default();
-    let text = Watched {
-        text: ui::FormulaText::of("watched", text).unwrap().readable(),
+    let text = TellsWhatItPaints {
+        text: ui::FormulaText::of("watched", text)
+            .unwrap()
+            .tiny_ones_as_typed(),
         painted: painted.clone(),
     };
     cx.draw(point(px(0.), px(0.)), room(chat), |_, _| {
@@ -192,11 +193,12 @@ fn end_of_ink(page: &ui::FormulaPage, cx: &mut VisualTestContext) -> f32 {
     signs.chain(words).fold(0., f32::max)
 }
 
-/// Code is set at 0.8 of the size of the signs around it.
+const CODE_TO_SIGNS: f32 = 0.8;
+
 fn least_letter(page: &ui::FormulaPage) -> f32 {
     let letters = (page.page.inks.iter()).filter_map(|(_, placed)| match placed.ink {
         Ink::Glyph { size, .. } | Ink::Other { size, .. } => Some(size),
-        Ink::Code { size, .. } => Some(size / 0.8),
+        Ink::Code { size, .. } => Some(size / CODE_TO_SIGNS),
         Ink::Rule { .. } | Ink::Empty { .. } => None,
     });
     letters.fold(f32::MAX, f32::min)

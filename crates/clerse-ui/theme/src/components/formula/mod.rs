@@ -90,7 +90,7 @@ impl FormulaPage {
             },
             sizes,
         );
-        let width = px(width_of(&page, doc, f32::from(width)));
+        let width = px(width_without_hanging_space(&page, doc, f32::from(width)));
         Self {
             page,
             look,
@@ -178,14 +178,13 @@ impl FormulaPage {
     }
 }
 
-/// Without the space at the end of a line that hangs over the room.
-fn width_of(page: &Page, doc: &Doc, room: f32) -> f32 {
-    let is_after_a_space = |cursor: &Cursor| {
+fn width_without_hanging_space(page: &Page, doc: &Doc, room: f32) -> f32 {
+    let is_behind_a_space = |cursor: &Cursor| {
         let before = cursor.at.checked_sub(1).and_then(|at| doc.cells.get(at));
         cursor.path.is_empty() && before.is_some_and(|cell| cell.text_char() == Some(' '))
     };
     let spots = page.spots.iter().map(|(_, spot)| spot);
-    let inside = spots.filter(|spot| spot.x <= room || !is_after_a_space(&spot.cursor));
+    let inside = spots.filter(|spot| spot.x <= room || !is_behind_a_space(&spot.cursor));
     inside.map(|spot| spot.x).fold(0., f32::max)
 }
 
