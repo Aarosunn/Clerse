@@ -1,6 +1,7 @@
 mod chart;
 mod circuit;
 mod diagram;
+mod events;
 mod structures;
 mod table;
 mod text;
@@ -33,7 +34,7 @@ pub enum Look {
     Drawn,
 }
 
-pub const KINDS: [&str; 24] = [
+pub const KINDS: [&str; 26] = [
     "Col",
     "Column",
     "Stack",
@@ -51,6 +52,8 @@ pub const KINDS: [&str; 24] = [
     "Flow",
     "Graph",
     "Logic",
+    "Sequence",
+    "Timeline",
     "Tree",
     "Heap",
     "Array",
@@ -129,7 +132,8 @@ pub fn strings(v: &[Value]) -> Vec<String> {
 
 pub fn marked(s: &str) -> (&str, bool) {
     let t = s.trim();
-    t.strip_suffix('*').map_or((t, false), |x| (x.trim(), true))
+    let one = t.strip_suffix('*').filter(|x| !x.ends_with('*'));
+    one.map_or((t, false), |x| (x.trim(), true))
 }
 
 pub fn reply(blocks: &[Block], ended: bool, m: &dyn Measure, w: f32, look: Look) -> Node {
@@ -330,14 +334,19 @@ fn value(cx: &Cx, key: &str, v: &Value, w: f32, inside: bool, depth: usize) -> O
                 stage(cx, name, ready, || chart::plot(cx.m, &a, fw), fw),
             )
         }
-        "Flow" | "Graph" | "Logic" => {
+        "Flow" | "Graph" | "Logic" | "Sequence" => {
             let (title, a) = args.titled();
             let body = || match name {
                 "Flow" => diagram::flow(cx, a.list(0)),
                 "Graph" => diagram::graph(cx, a.list(0)),
+                "Sequence" => events::sequence(cx, a.list(0), fw),
                 _ => diagram::logic(cx, a.list(0)),
             };
             figure(title, stage(cx, name, ready, body, fw))
+        }
+        "Timeline" => {
+            let (title, a) = args.titled();
+            figure(title, events::timeline(cx.m, a.list(0), fw))
         }
         "Tree" | "Heap" | "Array" | "LinkedList" | "Stack" | "Queue" | "HashTable" => {
             let (title, a) = args.titled();
