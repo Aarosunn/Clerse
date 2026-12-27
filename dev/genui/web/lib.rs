@@ -1,18 +1,20 @@
 extern crate self as clerse_theme;
 
-#[path = "../src/build/mod.rs"]
+#[path = "../../../crates/clerse-genui/src/build/mod.rs"]
 pub mod build;
-#[path = "../src/lang.rs"]
+#[path = "../../../crates/clerse-genui/src/figure.rs"]
+pub mod figure;
+#[path = "../../../crates/clerse-genui/src/lang.rs"]
 pub mod lang;
-#[path = "../src/layered.rs"]
+#[path = "../../../crates/clerse-genui/src/layered.rs"]
 pub mod layered;
-#[path = "../src/motion.rs"]
+#[path = "../../../crates/clerse-genui/src/motion.rs"]
 pub mod motion;
-#[path = "../src/node.rs"]
+#[path = "../../../crates/clerse-genui/src/node.rs"]
 pub mod node;
-#[path = "../src/pace.rs"]
+#[path = "../../../crates/clerse-genui/src/pace.rs"]
 pub mod pace;
-#[path = "../src/score.rs"]
+#[path = "../../../crates/clerse-genui/src/score.rs"]
 pub mod score;
 
 pub mod tokens {

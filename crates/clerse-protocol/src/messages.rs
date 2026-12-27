@@ -1,9 +1,10 @@
 use crate::accounts::Driver;
 use crate::events::Event;
 use crate::records::{
-    AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasLayout,
-    CollectionId, Decision, FolderChoice, ItemState, Node, NodeId, PermissionMode, ProjectId,
-    SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace, ViewState,
+    AccountId, AgentId, AllowRuleId, AsideId, AttachmentId, AttachmentInput, Author, CanvasFull,
+    CanvasLayout, CollectionId, Decision, FolderChoice, ItemState, MessageId, Node, NodeId,
+    PermissionMode, ProjectId, SavedPromptId, ShellId, TurnOptions, ViewId, ViewItem, ViewPlace,
+    ViewState,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -115,6 +116,15 @@ pub enum Call {
     /// → the branch head `Node`, docked onto its parent message's version switcher or not.
     #[serde(rename = "branch.dock")]
     BranchDock { node_id: NodeId, docked: bool },
+    #[serde(rename = "canvas.chats")]
+    CanvasChats { project_id: ProjectId },
+    #[serde(rename = "canvas.show")]
+    CanvasShow {
+        project_id: ProjectId,
+        node_id: NodeId,
+    },
+    #[serde(rename = "canvas.pin")]
+    CanvasPin { node_id: NodeId, pinned: bool },
     /// → [`TurnStarted`].
     #[serde(rename = "turn.send")]
     TurnSend {
@@ -274,6 +284,27 @@ pub enum Call {
         #[serde(flatten)]
         options: TurnOptions,
     },
+    #[serde(rename = "message.inbox")]
+    MessageInbox { node_id: NodeId },
+    #[serde(rename = "message.waiting")]
+    MessageWaiting {},
+    #[serde(rename = "message.sent")]
+    MessageSent { node_id: NodeId },
+    #[serde(rename = "message.post")]
+    MessagePost {
+        node_id: NodeId,
+        text: String,
+        #[serde(flatten)]
+        options: TurnOptions,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<AttachmentInput>,
+    },
+    #[serde(rename = "message.delete")]
+    MessageDelete { message_id: MessageId },
+    #[serde(rename = "message.go_on")]
+    MessageGoOn { node_id: NodeId },
+    #[serde(rename = "message.receive")]
+    MessageReceive { node_id: NodeId, on: bool },
     /// → `null`
     #[serde(rename = "permission.respond")]
     PermissionRespond {
@@ -530,6 +561,8 @@ pub struct RpcError {
     /// With `folder_question`: the CLI that the turn would start, whose files the question is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub driver: Option<Driver>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full: Option<CanvasFull>,
 }
 
 impl RpcError {
@@ -538,6 +571,14 @@ impl RpcError {
             code,
             message: message.into(),
             driver: None,
+            full: None,
+        }
+    }
+
+    pub fn canvas_full(full: CanvasFull, message: impl Into<String>) -> RpcError {
+        RpcError {
+            full: Some(full),
+            ..RpcError::new(ErrorCode::CanvasFull, message)
         }
     }
 
@@ -570,6 +611,7 @@ pub enum ErrorCode {
     Conflict,
     WentOn,
     NotAllowed,
+    CanvasFull,
     #[serde(other)]
     Unknown,
 }

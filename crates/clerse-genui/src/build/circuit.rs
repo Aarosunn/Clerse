@@ -612,6 +612,14 @@ fn starts_loose(b: &Block, first: bool, controls: &[&str]) -> bool {
     comes_in && (drives || !first)
 }
 
+pub(super) fn parts(items: &[Value]) -> usize {
+    let of = |v: &Value| match v {
+        Value::Call { args, .. } => 1 + parts(args),
+        v => parts(v.list()),
+    };
+    items.iter().map(of).sum()
+}
+
 pub(super) fn build(m: &dyn Measure, items: &[Value]) -> Option<Node> {
     let hangs = |v: &Value| {
         matches!(v, Value::Call { name, .. } if name == "Down") || matches!(v, Value::List { .. })

@@ -460,6 +460,10 @@ impl Model {
             | Call::NodeList { .. }
             | Call::AsideList { .. }
             | Call::CanvasGet { .. }
+            | Call::CanvasChats { .. }
+            | Call::MessageInbox { .. }
+            | Call::MessageWaiting {}
+            | Call::MessageSent { .. }
             | Call::ViewList { .. }
             | Call::AttachmentGet { .. }
             | Call::ContextUsage { .. }
@@ -510,13 +514,17 @@ impl Model {
                 item: Some(_),
                 ..
             } if own(view_id) => return None,
-            Call::ViewCreate { .. } if self.other_texts.iter().any(|(c, _)| c == call) => {
-                return None;
-            }
+            Call::ViewCreate { .. } if self.is_other_text(call) => return None,
             Call::CanvasSet { project_id, .. } if Some(*project_id) == self.project => return None,
             Call::ChatUpdate { .. } => "rename a chat",
             Call::ChatCanvas { .. } => "close or open a chat",
             Call::BranchDock { .. } => "minimise or open a branch",
+            Call::CanvasShow { .. } => "put a chat on a canvas",
+            Call::CanvasPin { .. } => "pin a chat",
+            Call::MessagePost { .. } => "keep a message for later",
+            Call::MessageDelete { .. } => "remove a waiting message",
+            Call::MessageGoOn { .. } => "go on with the waiting messages",
+            Call::MessageReceive { .. } => "let other chats write here or not",
             Call::ProjectUpdate { .. } | Call::ProjectUpdateMany { .. } => "change a canvas",
             Call::CollectionAdd { .. } => "new collection",
             Call::AccountUpdate { .. } => "change an account",

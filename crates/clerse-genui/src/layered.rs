@@ -1,3 +1,4 @@
+use crate::build::Room;
 use crate::node::P;
 
 pub struct Edge {
@@ -7,7 +8,8 @@ pub struct Edge {
     pub pin: Option<f32>,
 }
 
-pub struct Options {
+pub struct Options<'a> {
+    pub room: &'a Room,
     pub gap: f32,
     pub channel: f32,
     pub ties: bool,
@@ -39,10 +41,10 @@ struct Link {
     net: usize,
 }
 
-pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Layout {
+pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Option<Layout> {
     let n = sizes.len();
     if n == 0 {
-        return Layout::default();
+        return Some(Layout::default());
     }
     let back = back_edges(n, edges);
     let ends = |i: usize| {
@@ -66,6 +68,12 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Layout {
         if !moved {
             break;
         }
+    }
+    let spans = (0..edges.len())
+        .map(ends)
+        .map(|(a, b)| 2 * rank[b].abs_diff(rank[a]));
+    if !opt.room.spend(n + spans.sum::<usize>()) {
+        return None;
     }
     let mut vs: Vec<Vertex> = (0..n)
         .map(|i| Vertex {
@@ -126,14 +134,21 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Layout {
     for (i, v) in vs.iter().enumerate() {
         ranks[v.rank].push(i);
     }
-    order(&mut ranks, vs.len(), &links, opt.ties);
+    let mut of: Vec<Vec<usize>> = vec![Vec::new(); vs.len()];
+    let mut leaving: Vec<Vec<usize>> = vec![Vec::new(); ranks.len()];
+    for (i, l) in links.iter().enumerate() {
+        of[l.a].push(i);
+        of[l.b].push(i);
+        leaving[vs[l.a].rank].push(i);
+    }
+    order(&mut ranks, &links, &of, &leaving, opt.ties);
     let mut pos = vec![0f32; vs.len()];
     for r in &ranks {
         r.iter().enumerate().for_each(|(i, v)| pos[*v] = i as f32);
     }
-    ports(&vs, &mut links, &pos);
-    place(&ranks, &mut vs, &links, opt.gap);
-    straighten(&ranks, &mut vs, &links);
+    ports(&vs, &mut links, &of, &pos);
+    place(&ranks, &mut vs, &links, &of, opt.gap);
+    straighten(&ranks, &mut vs, &links, &of);
 
     let min = vs
         .iter()
@@ -149,13 +164,11 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Layout {
         let depth = members.iter().map(|v| vs[*v].size.0).fold(0., f32::max);
         mid[r] = main + depth / 2.;
         main += depth;
-        let here: Vec<usize> = (0..links.len())
-            .filter(|l| vs[links[*l].a].rank == r)
-            .collect();
+        let here = &leaving[r];
         if here.is_empty() {
             continue;
         }
-        let (track, count) = tracks(&here, &links, &vs);
+        let (track, count) = tracks(here, &links, &vs);
         let gap = opt.channel.max((count + 1) as f32 * 9.);
         for (l, t) in here.iter().zip(track) {
             turn[*l] = main + gap * (t + 1) as f32 / (count + 1) as f32;
@@ -200,7 +213,7 @@ pub fn layout(sizes: &[P], edges: &[Edge], opt: &Options) -> Layout {
         out.labels
             .push(label_at[i].map(|v| (mid[vs[v].rank], vs[v].c)));
     }
-    out
+    Some(out)
 }
 
 fn back_edges(n: usize, edges: &[Edge]) -> Vec<bool> {
@@ -232,36 +245,35 @@ fn back_edges(n: usize, edges: &[Edge]) -> Vec<bool> {
     back
 }
 
-fn crossings(ranks: &[Vec<usize>], n: usize, links: &[Link]) -> usize {
-    let mut pos = vec![0usize; n];
-    let mut at = vec![0usize; n];
-    for (r, m) in ranks.iter().enumerate() {
-        for (i, v) in m.iter().enumerate() {
-            (pos[*v], at[*v]) = (i, r);
+fn crossings(pos: &[f32], links: &[Link], leaving: &[Vec<usize>]) -> usize {
+    let mut count = 0;
+    for here in leaving {
+        let at = |l: &usize| (pos[links[*l].a] as usize, pos[links[*l].b] as usize);
+        let mut ends: Vec<(usize, usize)> = here.iter().map(at).collect();
+        ends.sort_unstable();
+        let mut earlier: Vec<usize> = Vec::with_capacity(ends.len());
+        for (_, b) in ends {
+            let i = earlier.partition_point(|e| *e <= b);
+            count += earlier.len() - i;
+            earlier.insert(i, b);
         }
     }
-    let mut c = 0;
-    for (i, l) in links.iter().enumerate() {
-        for k in &links[i + 1..] {
-            if at[l.a] == at[k.a] {
-                let (a, b) = (
-                    pos[l.a] as i32 - pos[k.a] as i32,
-                    pos[l.b] as i32 - pos[k.b] as i32,
-                );
-                c += usize::from(a * b < 0);
-            }
-        }
-    }
-    c
+    count
 }
 
-fn order(ranks: &mut Vec<Vec<usize>>, n: usize, links: &[Link], ties: bool) {
-    let mut best = (crossings(ranks, n, links), ranks.clone());
-    let mut pos = vec![0f32; n];
+fn order(
+    ranks: &mut Vec<Vec<usize>>,
+    links: &[Link],
+    of: &[Vec<usize>],
+    leaving: &[Vec<usize>],
+    ties: bool,
+) {
+    let mut pos = vec![0f32; of.len()];
     let index = |m: &[usize], pos: &mut [f32]| {
         m.iter().enumerate().for_each(|(i, v)| pos[*v] = i as f32);
     };
     ranks.iter().for_each(|m| index(m, &mut pos));
+    let mut best = (crossings(&pos, links, leaving), ranks.clone());
     for sweep in 0..10 {
         if best.0 == 0 {
             break;
@@ -270,8 +282,9 @@ fn order(ranks: &mut Vec<Vec<usize>>, n: usize, links: &[Link], ties: bool) {
         for k in 0..ranks.len() {
             let r = if down { k } else { ranks.len() - 1 - k };
             let bary = |v: usize| {
-                let near: Vec<f32> = links
+                let near: Vec<f32> = of[v]
                     .iter()
+                    .map(|l| &links[*l])
                     .filter(|l| if down { l.b == v } else { l.a == v })
                     .map(|l| {
                         if down {
@@ -295,7 +308,7 @@ fn order(ranks: &mut Vec<Vec<usize>>, n: usize, links: &[Link], ties: bool) {
             ranks[r] = keyed.into_iter().map(|x| x.1).collect();
             index(&ranks[r], &mut pos);
         }
-        let c = crossings(ranks, n, links);
+        let c = crossings(&pos, links, leaving);
         if c < best.0 {
             best = (c, ranks.clone());
         }
@@ -303,11 +316,12 @@ fn order(ranks: &mut Vec<Vec<usize>>, n: usize, links: &[Link], ties: bool) {
     *ranks = best.1;
 }
 
-fn ports(vs: &[Vertex], links: &mut [Link], pos: &[f32]) {
+fn ports(vs: &[Vertex], links: &mut [Link], of: &[Vec<usize>], pos: &[f32]) {
     for (v, vertex) in vs.iter().enumerate().filter(|(_, v)| v.real) {
         for out in [true, false] {
             let mut sides: Vec<(f32, usize, Vec<usize>)> = Vec::new();
-            for (i, l) in links.iter().enumerate() {
+            for i in of[v].iter().copied() {
+                let l = &links[i];
                 if (if out { l.a } else { l.b }) != v || l.unseen || (!out && l.pin.is_some()) {
                     continue;
                 }
@@ -342,7 +356,7 @@ fn ports(vs: &[Vertex], links: &mut [Link], pos: &[f32]) {
     }
 }
 
-fn place(ranks: &[Vec<usize>], vs: &mut [Vertex], links: &[Link], gap: f32) {
+fn place(ranks: &[Vec<usize>], vs: &mut [Vertex], links: &[Link], of: &[Vec<usize>], gap: f32) {
     let apart = |vs: &[Vertex], a: usize, b: usize| {
         let g = if vs[a].real || vs[b].real { gap } else { 14. };
         (vs[a].size.1 + vs[b].size.1) / 2. + g
@@ -367,7 +381,7 @@ fn place(ranks: &[Vec<usize>], vs: &mut [Vertex], links: &[Link], gap: f32) {
                 }
                 offs.push(off);
                 let (mut sum, mut count) = (0., 0.);
-                for l in links {
+                for l in of[*v].iter().map(|l| &links[*l]) {
                     if l.b == *v {
                         let w = if down { 1. } else { 0.25 };
                         sum += (vs[l.a].c + l.oa - l.ob) * w;
@@ -397,15 +411,13 @@ fn place(ranks: &[Vec<usize>], vs: &mut [Vertex], links: &[Link], gap: f32) {
     }
 }
 
-fn straighten(ranks: &[Vec<usize>], vs: &mut [Vertex], links: &[Link]) {
+fn straighten(ranks: &[Vec<usize>], vs: &mut [Vertex], links: &[Link], of: &[Vec<usize>]) {
     for next in [true, false] {
         for k in 0..ranks.len() {
             let m = &ranks[if next { ranks.len() - 1 - k } else { k }];
             for (i, v) in m.iter().enumerate() {
-                let (into, out) = (
-                    links.iter().find(|l| l.b == *v),
-                    links.iter().find(|l| l.a == *v),
-                );
+                let mut near = of[*v].iter().map(|l| &links[*l]);
+                let (into, out) = (near.clone().find(|l| l.b == *v), near.find(|l| l.a == *v));
                 let (Some(a), Some(b)) = (into, out) else {
                     continue;
                 };
@@ -458,8 +470,9 @@ fn tracks(here: &[usize], links: &[Link], vs: &[Vertex]) -> (Vec<usize>, usize) 
         x.0.cmp(&y.0).then(x.1.total_cmp(&y.1))
     });
     let meets = |x: &Turn, y: &Turn| x.net != y.net && (x.b - y.a).abs() < 7.;
+    let mut from = 0;
     for _ in 0..turns.len() {
-        let late = (0..turns.len()).find_map(|i| {
+        let late = (from..turns.len()).find_map(|i| {
             (i + 1..turns.len())
                 .find(|j| meets(&turns[i], &turns[*j]) && !meets(&turns[*j], &turns[i]))
                 .map(|j| (i, j))
@@ -467,6 +480,7 @@ fn tracks(here: &[usize], links: &[Link], vs: &[Vertex]) -> (Vec<usize>, usize) 
         let Some((i, j)) = late else { break };
         let t = turns.remove(j);
         turns.insert(i, t);
+        from = i;
     }
     let mut out = vec![0; here.len()];
     let mut used: Vec<Vec<(f32, f32, usize)>> = Vec::new();
@@ -508,19 +522,23 @@ mod tests {
             pin: None,
         }
     }
-    const O: Options = Options {
-        gap: 20.,
-        channel: 20.,
-        ties: true,
-    };
+    fn options(room: &Room) -> Options<'_> {
+        Options {
+            room,
+            gap: 20.,
+            channel: 20.,
+            ties: true,
+        }
+    }
 
     #[test]
     fn a_chain_is_straight_and_a_cycle_ends() {
         let l = layout(
             &[(30., 100.), (30., 60.), (30., 140.)],
             &[e(0, 1), e(1, 2), e(2, 0)],
-            &O,
-        );
+            &options(&Room::default()),
+        )
+        .unwrap();
         assert!(l.nodes[0].0 < l.nodes[1].0 && l.nodes[1].0 < l.nodes[2].0);
         assert_eq!(l.edges.len(), 3);
         assert!(l.edges[2].first().unwrap().0 > l.edges[2].last().unwrap().0);
@@ -549,7 +567,7 @@ mod tests {
             ..e(*a, *b)
         })
         .collect();
-        let l = layout(&sizes, &edges, &O);
+        let l = layout(&sizes, &edges, &options(&Room::default())).unwrap();
         for i in 0..9 {
             for j in 0..i {
                 let (a, b) = (l.nodes[i], l.nodes[j]);

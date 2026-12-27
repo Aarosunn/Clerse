@@ -111,6 +111,7 @@ pub(crate) fn update_chat(
         .ok_or_else(|| not_found("node", node_id))??;
     if changed {
         app.emit(node.project_id, Event::NodeUpdated { node: node.clone() });
+        app.inbox_changed.notify_waiters();
     }
     if node.content.state == ItemState::Archived {
         end_put_away(app);
@@ -297,6 +298,7 @@ pub(crate) async fn restore_branch(app: &App, node_id: NodeId) -> Result<Vec<Nod
     }
     views::announce_calls(app, node.project_id, &under);
     saved_prompts::announce_restored(app, node.project_id, &under);
+    app.inbox_changed.notify_waiters();
     Ok(back)
 }
 
@@ -306,6 +308,7 @@ pub(crate) fn create_branch(
     parent_id: Option<NodeId>,
     message_id: Option<NodeId>,
     options: TurnOptions,
+    mode: Option<clerse_protocol::PermissionMode>,
 ) -> Result<Node, RpcError> {
     check_options(app, &options)?;
     let visible = |id: NodeId| {
@@ -343,7 +346,10 @@ pub(crate) fn create_branch(
     };
     let account = (options.account_id.or(account)).or(parent.as_ref().map(|p| p.account_id));
     let mode = (parent_id.or(message_id))
-        .map(|id| mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)))
+        .map(|id| match mode {
+            Some(mode) => Ok(mode),
+            None => mode::for_account(&app.store, id, account.unwrap_or(FIRST_ACCOUNT)),
+        })
         .transpose()?;
     let content = NodeContent {
         session_epoch: epoch,

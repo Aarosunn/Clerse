@@ -115,12 +115,13 @@ impl Turn {
 
     fn tool_start(&mut self, tool: ToolStart) {
         let permission = self.early_permission(&tool.id);
-        let ours = tool.name == agent_tools::SPAWN_ROW;
-        let agent = (tool.kind == ToolKind::Agent).then(|| (tool.id.clone(), tool.input.clone()));
+        let ours = agent_tools::acting_tool_of(&tool.name);
+        let shown = (ours.is_some() || tool.kind == ToolKind::Agent)
+            .then(|| (tool.id.clone(), tool.input.clone()));
         reply::start_tool(&self.app, &mut self.node, tool, permission);
-        match (agent, &self.calls) {
-            (Some((call, input)), Some(calls)) if ours => calls.made(&call, &input),
-            (Some((call, input)), _) if !ours => {
+        match (shown, ours, &self.calls) {
+            (Some((call, input)), Some(tool), Some(calls)) => calls.made(&call, tool, &input),
+            (Some((call, input)), None, _) => {
                 let agent = self.agents.on_spawn(&call, &input, now_ms());
                 self.agents.publish(&self.app, agent);
             }
