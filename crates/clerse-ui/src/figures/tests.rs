@@ -183,18 +183,25 @@ fn turns(chat: &Entity<ThreadWindow>, cx: &VisualTestContext) -> (Vec<usize>, St
     })
 }
 
+fn button(
+    chat: &Entity<ThreadWindow>,
+    side: &str,
+    cx: &mut VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    let of = chat.read_with(cx, |t, _| {
+        let figures = t.figures.borrow();
+        let (row, place) = figures.shown.keys().next().unwrap();
+        format!("{side}-{row}-{place}-0")
+    });
+    cx.debug_bounds(of.leak()).unwrap().center()
+}
+
 #[gpui::test]
 fn a_walkthrough_is_turned_by_its_buttons_in_a_reply_and_on_a_card(cx: &mut TestAppContext) {
     for made in [chat as fn(&str, bool) -> Win, card] {
         let (shown, cx) = open(made(SEARCH, false), cx);
-        let row = shown.read_with(cx, |t, _| {
-            let figures = t.figures.borrow();
-            let (row, place) = figures.shown.keys().next().unwrap();
-            format!("{row}-{place}")
-        });
         let press = |cx: &mut VisualTestContext, side: &str| {
-            let button = format!("{side}-{row}-0").leak();
-            let at = cx.debug_bounds(button).unwrap().center();
+            let at = button(&shown, side, cx);
             cx.simulate_click(at, Default::default());
             frames_to_rest(cx);
         };
@@ -212,6 +219,102 @@ fn a_walkthrough_is_turned_by_its_buttons_in_a_reply_and_on_a_card(cx: &mut Test
         }
         press(cx, "back");
         assert_eq!(turns(&shown, cx), first);
+    }
+}
+
+#[gpui::test]
+fn the_buttons_wait_until_the_whole_reply_has_ended(cx: &mut TestAppContext) {
+    let (shown, cx) = open(chat("", true), cx);
+    say(&shown, chat(SEARCH, true), cx);
+    for _ in 0..600 {
+        cx.next_frame();
+    }
+    let figure_is_whole = |t: &ThreadWindow, _: &_| {
+        let figures = t.figures.borrow();
+        figures.shown.values().all(Shown::rests)
+    };
+    assert!(shown.read_with(cx, figure_is_whole));
+    assert_eq!(turns(&shown, cx).0, [] as [usize; 0]);
+    say(&shown, chat(SEARCH, false), cx);
+    frames_to_rest(cx);
+    assert_eq!(turns(&shown, cx).0, [1]);
+    let on = button(&shown, "on", cx);
+    cx.simulate_click(on, Default::default());
+    assert_eq!(turns(&shown, cx).0, [0, 2]);
+}
+
+#[gpui::test]
+fn a_press_counts_though_the_figure_turned_since(cx: &mut TestAppContext) {
+    let (shown, cx) = open(chat(SEARCH, false), cx);
+    let on = button(&shown, "on", cx);
+    cx.simulate_mouse_down(on, gpui::MouseButton::Left, Default::default());
+    shown.update_in(cx, |t, w, cx| {
+        let mut figures = t.figures.borrow_mut();
+        let key = figures.shown.keys().next().unwrap().clone();
+        figures.turn(&key, 0, true, w);
+        cx.notify();
+    });
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(on, gpui::MouseButton::Left, Default::default());
+    assert_eq!(turns(&shown, cx).0, [1], "the third of three");
+}
+
+#[gpui::test]
+fn the_frame_stays_while_many_other_figures_are_seen(cx: &mut TestAppContext) {
+    let (shown, cx) = open(chat(SEARCH, false), cx);
+    let on = button(&shown, "on", cx);
+    cx.simulate_click(on, Default::default());
+    frames_to_rest(cx);
+    for i in 0..60 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        shown.update_in(cx, |t, w, _| {
+            let mut figures = t.figures.borrow_mut();
+            let ruler = figures.ruler(w);
+            figures.show(
+                &(super::CARD, format!("{i}")),
+                source_of(ADDER),
+                true,
+                &ruler,
+            );
+        });
+    }
+    let (count, turned) = shown.read_with(cx, |t, _| {
+        let figures = t.figures.borrow();
+        let buttons = |s: &Shown| s.figure().buttons().len();
+        let walk = figures.shown.values().find(|s| buttons(s) > 0);
+        (figures.shown.len(), walk.map(leads))
+    });
+    assert_eq!(
+        (count, turned),
+        (super::MOST_AT_REST, Some(vec![("back", 0), ("on", 2)]))
+    );
+}
+
+fn leads(shown: &Shown) -> Vec<(&'static str, usize)> {
+    let side = |on| if on { "on" } else { "back" };
+    let buttons = shown.figure().buttons().iter();
+    let live = |(_, b): &(_, clerse_genui::node::Button)| Some((side(b.on), b.to?));
+    buttons.filter_map(live).collect()
+}
+
+#[test]
+fn the_frame_stays_when_the_text_changes_also_without_motion() {
+    let source = source_of(SEARCH);
+    let words = source.replace("so the left half goes", "so the left goes");
+    let fewer = source.replace(", f3]", "]");
+    for still in [true, false] {
+        let mut shown = Shown::new(source, true, still, 640., &Rough);
+        shown.turn(0, true, &Rough);
+        shown.turn(0, true, &Rough);
+        shown.read(&words, true, still, &Rough);
+        assert_eq!(leads(&shown), [("back", 1)], "{still}: still the third");
+        shown.read(&fewer, true, still, &Rough);
+        assert_eq!(leads(&shown), [("back", 0)], "{still}: the last there is");
+        shown.read(source, true, still, &Rough);
+        assert_eq!(leads(&shown), [("back", 1)], "{still}: undone");
+        shown.read(source, true, !still, &Rough);
+        assert_eq!(leads(&shown), [("back", 1)], "motion switched from {still}");
     }
 }
 

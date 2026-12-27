@@ -141,3 +141,106 @@ fn a_walk_with_a_frame_that_cannot_be_drawn_is_no_figure() {
     assert!(!draws(r#"root = Walkthrough("t", [])"#));
     assert!(draws(&THREE.replace(r#""Found", c"#, r#""Found""#)));
 }
+
+#[test]
+fn figures_without_a_frame_are_frames_too() {
+    let bare = r#"root = Walkthrough("t", [Flow("", ["one -> two"]), Frame(Flow("", ["six -> two"])), Frame(Flow("", ["ten -> two"]), "last")])"#;
+    let mut f = figure(bare, 640.);
+    assert!(has(&f, &["1 / 3", "one", "two"]), "{:?}", says(&f));
+    turn(&mut f, 0, 1);
+    assert!(has(&f, &["2 / 3", "six"]));
+    turn(&mut f, 0, 2);
+    assert!(has(&f, &["3 / 3", "ten", "last"]));
+}
+
+#[test]
+fn the_number_of_frames_is_known_before_they_are_written() {
+    let mut f = Figure::new(640., true);
+    let first = THREE.find("b = ").unwrap();
+    let named = r#"root = Walkthrough("Find 6", [f1, f2, f3])
+f1 = Frame("Start", Array("", ["1"]))
+f2 = Frame("#;
+    for text in [&THREE[..first], named] {
+        f.read(text, false, false, &Rough);
+        assert!(has(&f, &["Start", "1 / 3"]), "{:?}", says(&f));
+    }
+}
+
+#[test]
+fn a_reply_that_was_cut_off_shows_the_frames_it_has() {
+    let cut = &THREE[..THREE.find(r#", "7"]"#).unwrap()];
+    let mut f = figure(cut, 640.);
+    assert!(has(&f, &["1 / 3", "Start"]), "{:?}", says(&f));
+    turn(&mut f, 0, 2);
+    assert!(has(&f, &["3 / 3", "Found"]));
+    let f = figure(&THREE[..THREE.find("b = ").unwrap()], 640.);
+    assert!(has(&f, &["1 / 3", "Start", "9"]), "{:?}", says(&f));
+}
+
+#[test]
+fn one_frame_alone_has_a_caption_and_no_buttons() {
+    let f = figure(
+        r#"root = Walkthrough("t", [Frame("all", Array("", ["5"]))])"#,
+        640.,
+    );
+    assert!(has(&f, &["all", "5"]) && !has(&f, &["1 / 1"]));
+    assert!(f.buttons().is_empty());
+}
+
+#[test]
+fn a_turn_to_a_figure_of_another_kind_rests_as_soon_as_it_stands() {
+    let mut f = Figure::new(640., false);
+    f.read(THREE, true, false, &Rough);
+    f.settle(640., &Rough);
+    turn(&mut f, 0, 2);
+    while f.step(1. / 60.) {}
+    f.turn(0, false, &Rough);
+    let (mut frames, mut stands) = (0, 0);
+    let mut before = String::new();
+    while f.step(1. / 60.) {
+        let now = format!("{:?}", f.frame());
+        stands = if now == before { stands + 1 } else { 0 };
+        (before, frames) = (now, frames + 1);
+    }
+    assert!(stands < 20, "{stands} of {frames} frames show the same");
+}
+
+fn many(frames: usize, cells: usize) -> String {
+    let cells: Vec<_> = (0..cells).map(|c| format!("\"{c}\"")).collect();
+    let names: Vec<_> = (1..=frames).map(|i| format!("f{i}")).collect();
+    let frame = |f: &String| {
+        format!(
+            "{f} = Frame(\"at {f}\", Array(\"\", [{}]))",
+            cells.join(", ")
+        )
+    };
+    let all: Vec<_> = names.iter().map(frame).collect();
+    format!(
+        "root = Walkthrough(\"t\", [{}])\n{}",
+        names.join(", "),
+        all.join("\n")
+    )
+}
+
+#[test]
+fn a_long_walk_is_never_shown_as_text_while_it_comes() {
+    let text = many(110, 16);
+    let mut f = Figure::new(640., true);
+    for end in (text.find("f2 = ").unwrap()..text.len()).step_by(7) {
+        f.read(&text[..end], false, false, &Rough);
+        let said = says(&f);
+        assert!(said.iter().any(|t| t == "1 / 110"), "at {end}: {said:?}");
+    }
+}
+
+#[test]
+fn a_walk_with_a_frame_that_would_be_empty_stays_text() {
+    let own = r#"root = Walkthrough("t", [Frame("a", Array("", ["1"])), Frame("b", root)])"#;
+    assert!(!draws(own));
+    for empty in ["Tree(\"\", [])", "Circuit(\"\", [])", "Col([])"] {
+        assert!(
+            !draws(&THREE.replace("Array(\"\", [\"6\", \"7\"])", empty)),
+            "{empty}"
+        );
+    }
+}

@@ -150,6 +150,16 @@ fn the_buttons_of_a_walkthrough_do_not_take_it_out(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_button_that_leads_nowhere_does_not_take_a_walkthrough_out(cx: &mut TestAppContext) {
+    let (wb, cx) = open_with(SEARCH, false, cx);
+    let [figure, on] = [HERE, "on-4-1-0-1-0"].map(|s| cx.debug_bounds(s).unwrap());
+    let back = point(figure.left() + on.size.width, on.center().y);
+    drag_by(cx, back, point(px(1500.), px(120.)));
+    assert_eq!(sent(&wb, cx), []);
+    assert!(!is_out(cx));
+}
+
+#[gpui::test]
 fn a_figure_that_still_forms_stays_in_the_chat(cx: &mut TestAppContext) {
     let end = TREE.find("tree = ").unwrap();
     let (wb, cx) = open_with(&TREE[..end], true, cx);
