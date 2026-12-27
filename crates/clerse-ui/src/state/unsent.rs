@@ -74,6 +74,8 @@ pub enum What {
     Question {
         text: String,
         open: bool,
+        #[serde(default)]
+        view: Option<Made>,
     },
     About {
         text: String,
@@ -139,6 +141,7 @@ impl Unsent {
             self.what,
             What::Note { .. }
                 | What::OtherText(_)
+                | What::Question { view: Some(_), .. }
                 | What::Step { .. }
                 | What::Name {
                     of: Card { .. } | Step { .. },
