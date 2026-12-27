@@ -249,7 +249,7 @@ impl Rows {
     fn add(&mut self, row: SessionRow) {
         self.last_used = self.last_used.max(timestamp_ms(&row.timestamp));
         if self.entrypoint.is_none() {
-            self.entrypoint = row.entrypoint.as_str().map(str::to_owned);
+            self.entrypoint = entrypoint(&row);
         }
         match row.kind.as_str() {
             Some("custom-title") => replace(&mut self.custom_title, &row.custom_title),
@@ -292,6 +292,10 @@ fn replace(title: &mut Option<String>, new: &Value) {
     if let Some(new) = new.as_str().and_then(auto_chat_initial_title) {
         *title = Some(new);
     }
+}
+
+pub(super) fn entrypoint(row: &SessionRow) -> Option<String> {
+    row.entrypoint.as_str().map(str::to_owned)
 }
 
 pub(super) fn timestamp_ms(v: &Value) -> Option<i64> {
