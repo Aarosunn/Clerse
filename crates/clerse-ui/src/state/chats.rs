@@ -76,7 +76,11 @@ impl Model {
     }
 
     fn undo_step(&mut self, back: bool) -> Vec<Call> {
-        if self.connected && self.surface().is_some_and(|s| self.undo.unsettled(s)) {
+        let unsettled = |s| {
+            let cards = matches!(s, Surface::Canvas(_)) && !self.cards_again.is_empty();
+            cards || self.undo.unsettled(s)
+        };
+        if self.connected && self.surface().is_some_and(unsettled) {
             self.status = "still loading".into();
             return std::mem::take(&mut self.lists_failed);
         }

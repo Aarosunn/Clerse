@@ -706,8 +706,9 @@ fn a_name_or_file_refused_after_another_windows_change_is_told_and_works_when_do
         let mut m = model();
         lists(&mut m, vec![image("mine")]);
         let calls = change(&mut m);
-        let conflict = Err(RpcError::new(ErrorCode::Conflict, ""));
-        assert_eq!(m.on_response(&calls[0], conflict), [LIST]);
+        assert_eq!(conflict(&mut m, &calls[0]), [LIST]);
+        let once_more = lists(&mut m, vec![image("theirs")]);
+        assert_eq!(conflict(&mut m, &once_more[0]), [LIST]);
         assert!(lists(&mut m, vec![image("theirs")]).is_empty());
         assert!(
             m.status.contains("changed in another window"),
@@ -731,7 +732,13 @@ fn image(title: &str, data: &str) -> View {
 
 fn with_image() -> Model {
     let mut m = model();
-    lists(&mut m, vec![image("old", "old")]);
+    let other = View {
+        id: 6,
+        ..image("other", "other")
+    };
+    lists(&mut m, vec![image("oldest", "old"), other]);
+    let calls = viewer::place::rename(&mut m, 5, "old");
+    done(&mut m, &calls);
     m
 }
 
@@ -794,6 +801,8 @@ fn a_name_given_while_a_refused_one_is_read_again_stays_the_last() {
     let first = viewer::place::rename(&mut m, 5, "first");
     assert_eq!(conflict(&mut m, &first[0]), [LIST]);
     let second = viewer::place::rename(&mut m, 5, "second");
+    let of_another_card = viewer::place::rename(&mut m, 6, "third");
+    assert_eq!(names_and_data(&of_another_card), [("third", "other")]);
     let calls = lists(&mut m, vec![image("theirs", "theirs")]);
     assert_eq!(
         names_and_data(&calls),
@@ -802,6 +811,7 @@ fn a_name_given_while_a_refused_one_is_read_again_stays_the_last() {
     done(&mut m, &second);
     done(&mut m, &calls);
     assert_eq!(m.views[0].item.title, "second");
+    m.undo();
     assert_eq!(names_and_data(&m.undo()), [("first", "theirs")]);
 }
 
@@ -831,6 +841,10 @@ fn a_refused_name_that_goes_again_is_undone_only_after_that() {
     assert_eq!(conflict(&mut m, &calls[0]), [LIST]);
     assert!(m.undo().is_empty());
     assert_eq!(m.status, "still loading");
+    m.view = crate::state::View::Menu;
+    m.undo();
+    assert_eq!(m.status, "Nothing to undo", "the Hub has steps of its own");
+    m.view = crate::state::View::Canvas;
     let calls = lists(&mut m, vec![image("theirs", "theirs")]);
     done(&mut m, &calls);
     assert_eq!(names_and_data(&m.undo()), [("theirs", "theirs")]);
@@ -857,8 +871,7 @@ fn a_refused_name_is_told_when_its_card_is_not_in_the_next_list() {
     assert_eq!(m.status, "");
     assert!(lists(&mut m, vec![]).is_empty());
     assert!(m.status.starts_with("not saved: "), "{}", m.status);
-    assert!(m.undo().is_empty());
-    assert_eq!(m.status, "nothing to undo");
+    assert_eq!(names_and_data(&m.undo()), [("oldest", "old")]);
 }
 
 #[test]
